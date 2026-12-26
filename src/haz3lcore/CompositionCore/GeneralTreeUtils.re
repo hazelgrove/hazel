@@ -2,82 +2,82 @@ open Language;
 open Language.Statics;
 
 /* The parts present in a declaration, in pattern, definition, body order. */
-let declaration_parts = (info:Info.t) => {
-  let none = (None,None,None);
-    switch (info) {
-    | InfoExp({ user_term, _ }) =>
-      switch (Exp.term_of(user_term)) {
-      | Theorem(pat,def,body) | Let(pat, def, body) => (
-          Some(Pat.rep_id(pat)),
-          Some(Exp.rep_id(def)),
-          Some(Exp.rep_id(body)),
-        )
-      | TyAlias(tpat, def, body) => (
-          Some(TPat.rep_id(tpat)),
-          Some(Typ.rep_id(def)),
-          Some(Exp.rep_id(body)),
-        )
-      | ModuleExp(mpat, def, body) => (
-          Some(MPat.rep_id(mpat)),
-          Some(Exp.rep_id(def)),
-          Some(Exp.rep_id(body)),
-        )
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | DynamicErrorHole(_)
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | DrvQuote(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Fun(_)
-      | TypFun(_)
-      | Tuple(_)
-      | LabelLit(_)
-      | Dot(_)
-      | LivelitName(_)
-      | Var(_)
-      | ProofObject(_)
-      | Forall(_)
-      | FixF(_)
-      | Use(_)
-      | Ap(_)
-      | TypAp(_)
-      | DeferredAp(_)
-      | If(_)
-      | Seq(_)
-      | Test(_)
-      | HintedTest(_)
-      | Filter(_)
-      | Closure(_)
-      | Cons(_)
-      | ListConcat(_)
-      | UnOp(_)
-      | BinOp(_)
-      | BuiltinFun(_)
-      | Match(_)
-      | TupleExtension(_)
-      | Asc(_)
-      | Parens(_)
-      | Projector(_)
-      | Module(_) => none
-      }
-    | InfoMod({ user_term: item, _ }) =>
-      /* A module item has no body. An item is checked as part of its module. */
-      let id = part =>
-        Option.map(part, ~f=Any.rep_id);
-      (id(Mod.pat(item)), id(Mod.def(item)), None);
-    | InfoPat(_)
-    | InfoTyp(_)
-    | InfoTPat(_)
-    | InfoLabel(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | InfoDrv(_)
-    | Secondary(_) => none
-    };
+let declaration_parts = (info: Info.t) => {
+  let none = (None, None, None);
+  switch (info) {
+  | InfoExp({ user_term, _ }) =>
+    switch (Exp.term_of(user_term)) {
+    | Theorem(pat, def, body)
+    | Let(pat, def, body) => (
+        Some(Pat.rep_id(pat)),
+        Some(Exp.rep_id(def)),
+        Some(Exp.rep_id(body)),
+      )
+    | TyAlias(tpat, def, body) => (
+        Some(TPat.rep_id(tpat)),
+        Some(Typ.rep_id(def)),
+        Some(Exp.rep_id(body)),
+      )
+    | ModuleExp(mpat, def, body) => (
+        Some(MPat.rep_id(mpat)),
+        Some(Exp.rep_id(def)),
+        Some(Exp.rep_id(body)),
+      )
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Parens(_)
+    | Projector(_)
+    | Module(_) => none
+    }
+  | InfoMod({ user_term: item, _ }) =>
+    /* A module item has no body. An item is checked as part of its module. */
+    let id = part => Option.map(part, ~f=Any.rep_id);
+    (id(Mod.pat(item)), id(Mod.def(item)), None);
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoLabel(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) => none
+  };
 };
 /* The infos of the wanted parts of a binding, out of those of the program. A
    part is not checked again by itself: what it means can depend on where it
@@ -93,8 +93,13 @@ let subtree_of =
       ~of_body: bool,
     )
     : Statics.Map.t => {
-  let (pat,def,body) = declaration_parts(info);
-  let roots = List.filter_opt([of_pat ? pat : None, of_def ? def : None, of_body ? body : None]);
+  let (pat, def, body) = declaration_parts(info);
+  let roots =
+    List.filter_opt([
+      of_pat ? pat : None,
+      of_def ? def : None,
+      of_body ? body : None,
+    ]);
   let is_root = List.mem(roots, ~equal=Id.equal);
   Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as part) =>
     is_root(id) || List.exists(Info.ancestors_of(part), ~f=is_root)
@@ -210,37 +215,53 @@ let refusal = ((old, by): renaming, reason: string): string => {
 /* A label read through ? can denote a member at run time even though
    statics cannot link the two. Only the carrier matters: an unrelated
    tuple with a known type can use exactly the same label. */
-let uncertain_read = (m:Statics.Map.t, old, by) => {
+let uncertain_read = (m: Statics.Map.t, old, by) => {
   let unknown = e =>
-    Statics.Map.lookup_exp(Exp.rep_id(e),m)
-    |> Option.exists(~f=(i:Info.exp) => Typ.is_unknown(Typ.weak_head_normalize(i.typ_ctx,i.syn_ty)));
+    Statics.Map.lookup_exp(Exp.rep_id(e), m)
+    |> Option.exists(~f=(i: Info.exp) =>
+         Typ.is_unknown(Typ.weak_head_normalize(i.typ_ctx, i.syn_ty))
+       );
   let reads = info =>
-    List.exists(Info.ancestors_of(info),~f=id =>
-      switch(Statics.Map.lookup(id,m)){
-      | Some(InfoExp({user_term:{term:Dot(e,label),_},_})) =>
+    List.exists(Info.ancestors_of(info), ~f=id =>
+      switch (Statics.Map.lookup(id, m)) {
+      | Some(InfoExp({ user_term: { term: Dot(e, label), _ }, _ })) =>
         Id.equal(Info.id_of(info), Label.rep_id(label)) && unknown(e)
-      | Some(InfoExp({user_term:{term:Asc(e,_),_},_})) => unknown(e)
-      | Some(InfoPat({user_term:{term:Tuple(_),_},ana,ctx,_})) =>
-        Typ.is_unknown(Typ.weak_head_normalize(ctx,ana))
-      | Some(InfoExp({user_term:{term:Ap(_,fn,{term:Tuple([first,..._]),_}),_},ctx,_})) =>
-        switch (Statics.custom_statics_of_head(ctx,fn)){
-        | Some(SelectLabels | OmitLabels | ProjectLabels | GroupByLabel) => unknown(TupleEntry.value(first))
-        | Some(ToLvs | OmitAllLabels) | None => false
+      | Some(InfoExp({ user_term: { term: Asc(e, _), _ }, _ })) =>
+        unknown(e)
+      | Some(InfoPat({ user_term: { term: Tuple(_), _ }, ana, ctx, _ })) =>
+        Typ.is_unknown(Typ.weak_head_normalize(ctx, ana))
+      | Some(
+          InfoExp({
+            user_term:
+              { term: Ap(_, fn, { term: Tuple([first, ..._]), _ }), _ },
+            ctx,
+            _,
+          }),
+        ) =>
+        switch (Statics.custom_statics_of_head(ctx, fn)) {
+        | Some(SelectLabels | OmitLabels | ProjectLabels | GroupByLabel) =>
+          unknown(TupleEntry.value(first))
+        | Some(ToLvs | OmitAllLabels)
+        | None => false
         }
       /* Other ancestors do not read a field of a receiver. */
       | _ => false
-      });
-  let matches = x => String.equal(x,old) || String.equal(x,by);
-  Id.Map.existsi(m,~f=(~key as _, ~data as info) =>
-    switch(info){
-    | InfoLabel({user_term:{term:Label(x),_},_})
-    | InfoExp({user_term:{term:LabelLit(x),_},_}) =>
-      matches(x) && Option.is_none(Statics.Map.binding_site_of(m,info)) && reads(info)
-    | InfoSig({user_term:{term:SigLet(p),_},_}) =>
-      List.exists(Pat.bound_vars(p),~f=matches) && reads(info)
+      }
+    );
+  let matches = x => String.equal(x, old) || String.equal(x, by);
+  Id.Map.existsi(m, ~f=(~key as _, ~data as info) =>
+    switch (info) {
+    | InfoLabel({ user_term: { term: Label(x), _ }, _ })
+    | InfoExp({ user_term: { term: LabelLit(x), _ }, _ }) =>
+      matches(x)
+      && Option.is_none(Statics.Map.binding_site_of(m, info))
+      && reads(info)
+    | InfoSig({ user_term: { term: SigLet(p), _ }, _ }) =>
+      List.exists(Pat.bound_vars(p), ~f=matches) && reads(info)
     /* A tuple's or pattern's written label has its own InfoLabel. */
     | _ => false
-    });
+    }
+  );
 };
 
 /* A module exports the last item of a name in each namespace.
@@ -279,10 +300,18 @@ let member_refusal =
   Id.Set.to_list(sites)
   /* Only a declaration can have sibling declarations. A module read
      from hundreds of other modules need not inspect all their items. */
-  |> List.concat_map(~f=site => switch(Statics.Map.lookup(site,m)){
-    | Some((InfoPat(_) | InfoMPat(_) | InfoTPat(_)) as info) => Info.ancestors_of(info)
-    | Some(InfoExp(_) | InfoMod(_) | InfoSig(_) | InfoTyp(_) | InfoLabel(_) | InfoDrv(_) | Secondary(_)) | None => []
-  })
+  |> List.concat_map(~f=site =>
+       switch (Statics.Map.lookup(site, m)) {
+       | Some((InfoPat(_) | InfoMPat(_) | InfoTPat(_)) as info) =>
+         Info.ancestors_of(info)
+       | Some(
+           InfoExp(_) | InfoMod(_) | InfoSig(_) | InfoTyp(_) | InfoLabel(_) |
+           InfoDrv(_) |
+           Secondary(_),
+         )
+       | None => []
+       }
+     )
   |> Id.Set.of_list
   |> Id.Set.to_list
   |> List.find_map(~f=id =>
@@ -293,15 +322,21 @@ let member_refusal =
            |> List.partition_tf(~f=((_, x: Binding.t)) =>
                 Id.Set.mem(sites, x.id)
               );
-         let collision = List.find_map(others, ~f=((kind, x)) =>
-           List.exists(renamed, ~f=((k, _)) => Bool.equal(k, kind))
-           && (String.equal(x.name, old) || String.equal(x.name, by))
-             ? Some(x.name) : None
-         );
-         switch(collision){
+         let collision =
+           List.find_map(others, ~f=((kind, x)) =>
+             List.exists(renamed, ~f=((k, _)) => Bool.equal(k, kind))
+             && (String.equal(x.name, old) || String.equal(x.name, by))
+               ? Some(x.name) : None
+           );
+         switch (collision) {
          | Some(x) => Some("the module has another member \"" ++ x ++ "\".")
-         | None => List.exists(renamed,~f=((is_type,_))=> !is_type) && uncertain_read(m,old,by)
-              ? Some("a label on a value of unknown type may refer to this member.") : None
+         | None =>
+           List.exists(renamed, ~f=((is_type, _)) => !is_type)
+           && uncertain_read(m, old, by)
+             ? Some(
+                 "a label on a value of unknown type may refer to this member.",
+               )
+             : None
          };
        /* Only an enclosing module has sibling items. */
        | _ => None
@@ -375,9 +410,11 @@ let capture =
       differ(pat_before, pat_after)
       || differ(old.id, by.id)
       || Id.Map.existsi(before, ~f=(~key as id, ~data as prev) =>
-           switch(prev) {
+           switch (prev) {
            | InfoPat(_) =>
-             Option.exists(Id.Map.find(after,id),~f=next=> !Bool.equal(takes_label(prev),takes_label(next)))
+             Option.exists(Id.Map.find(after, id), ~f=next =>
+               !Bool.equal(takes_label(prev), takes_label(next))
+             )
            /* Other terms do not match a label. */
            | _ => false
            }
@@ -391,7 +428,7 @@ let capture =
         ? None : member_refusal(before, uses_before, old.name, by.name)
     );
   if (Option.is_some(collision)) {
-    Some(refusal(renaming,Option.value_exn(collision)));
+    Some(refusal(renaming, Option.value_exn(collision)));
   } else if (changes_label) {
     Some(refusal(renaming, "a parameter would match a different label."));
   } else if (!List.is_empty(lost)) {

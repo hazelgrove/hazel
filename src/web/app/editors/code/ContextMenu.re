@@ -439,7 +439,11 @@ let get_sections =
     /* Section 3: Refactoring */
     [
       command_item(
-        ~shortcut=?Option.map(ShortcutAction.hotkey(~overrides,RenameSymbol),~f=String.uppercase),
+        ~shortcut=?
+          Option.map(
+            ShortcutAction.hotkey(~overrides, RenameSymbol),
+            ~f=String.uppercase,
+          ),
         ShortcutAction.label(RenameSymbol),
         RenameSymbol,
       ),
@@ -480,7 +484,9 @@ let get_all_items =
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~overrides, ~takes, ~info_map, ~elaborated, z));
+  flatten_sections(
+    get_sections(~overrides, ~takes, ~info_map, ~elaborated, z),
+  );
 
 /* ============================================================
  * Update + keyboard
@@ -547,7 +553,7 @@ let view =
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~overrides,~takes, ~info_map, ~elaborated, z);
+  let items = get_all_items(~overrides, ~takes, ~info_map, ~elaborated, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,

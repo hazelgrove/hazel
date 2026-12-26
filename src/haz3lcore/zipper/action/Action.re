@@ -192,7 +192,7 @@ type t =
   | Introduce
   /* Rename the binder at the caret, or the one the reference at the caret
      resolves to, and every reference to it (Rename.go) */
-  | Rename(option(Util.Id.t),string)
+  | Rename(option(Util.Id.t), string)
   | Probe(probe)
   | Format(format)
   /* indent/dedent the caret's line (or all selected lines) one level */

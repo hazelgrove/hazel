@@ -45,7 +45,9 @@ let start = (row, editor: Editor.t, statics: CachedStatics.t) => {
    refused edit writes to the program or replaces the user selection. */
 module Mount =
   Attr.Hooks.Make_js_of_ocaml({
-    module State = {type t = ref(unit => unit);};
+    module State = {
+      type t = ref(unit => unit);
+    };
     module Input = {
       [@deriving sexp]
       type t = option(Id.t);
@@ -55,28 +57,46 @@ module Mount =
     /* A use can be far from the declaration. Bring the anchor into view
        before the first placement and return to the same place on close. */
     let reveal = anchor => {
-      let rec offsets = el => switch(JsUtil.find_scroll_container(el)){
-      | None => []
-      | Some(parent) => [(parent,parent##.scrollTop),...offsets(parent)]
-      };
-      let saved=offsets(anchor);
-      let sideways=JsUtil.CodeScroll.containing(anchor) |> Option.map(~f=box=>{
-        let left=box##.scrollLeft;
-        let rect=anchor##getBoundingClientRect;
-        JsUtil.CodeScroll.scroll_by(box,JsUtil.reveal_delta(~viewport=JsUtil.CodeScroll.visible_x(box),~element=(Js.to_float(rect##.left),Js.to_float(rect##.right))));
-        (box,left);
-      });
+      let rec offsets = el =>
+        switch (JsUtil.find_scroll_container(el)) {
+        | None => []
+        | Some(parent) => [
+            (parent, parent##.scrollTop),
+            ...offsets(parent),
+          ]
+        };
+      let saved = offsets(anchor);
+      let sideways =
+        JsUtil.CodeScroll.containing(anchor)
+        |> Option.map(~f=box => {
+             let left = box##.scrollLeft;
+             let rect = anchor##getBoundingClientRect;
+             JsUtil.CodeScroll.scroll_by(
+               box,
+               JsUtil.reveal_delta(
+                 ~viewport=JsUtil.CodeScroll.visible_x(box),
+                 ~element=(
+                   Js.to_float(rect##.left),
+                   Js.to_float(rect##.right),
+                 ),
+               ),
+             );
+             (box, left);
+           });
       JsUtil.scroll_vertically_into_view_ancestors(anchor);
       () => {
-        Option.iter(sideways,~f=((box,left))=>box##.scrollLeft:=left);
-        List.iter(saved,~f=((parent,top))=>parent##.scrollTop:=top);
-      }
+        Option.iter(sideways, ~f=((box, left)) => box##.scrollLeft := left);
+        List.iter(saved, ~f=((parent, top)) => parent##.scrollTop := top);
+      };
     };
     let on_mount =
       `Schedule_immediately_after_this_dom_patch_completes(
         (row, restore, box) => {
-          if(Option.is_none(row)){
-            Option.iter(JsUtil.find_ancestor_with_class(box,"rename-anchor"),~f=anchor=>restore:=reveal(anchor));
+          if (Option.is_none(row)) {
+            Option.iter(
+              JsUtil.find_ancestor_with_class(box, "rename-anchor"), ~f=anchor =>
+              restore := reveal(anchor)
+            );
           };
           FloatingElement.update_all();
           Js.Opt.iter(
@@ -89,7 +109,8 @@ module Mount =
           );
         },
       );
-    let update = (~old_input as _, ~new_input as _, _, _) => FloatingElement.update_all();
+    let update = (~old_input as _, ~new_input as _, _, _) =>
+      FloatingElement.update_all();
     let destroy = (row, restore, _) => {
       restore^();
       switch (
@@ -135,7 +156,10 @@ let view = (~inject, ~font_metrics, editor: Editor.t, field) => {
   };
   Node.div(
     ~key="rename-anchor",
-    ~attrs=[Attr.class_("rename-anchor"), DecUtil.abs_style(~font_metrics, location)],
+    ~attrs=[
+      Attr.class_("rename-anchor"),
+      DecUtil.abs_style(~font_metrics, location),
+    ],
     [
       Node.div(
         ~attrs=[
@@ -144,8 +168,13 @@ let view = (~inject, ~font_metrics, editor: Editor.t, field) => {
             "floating-fixed",
             Option.is_some(field.row) ? "in-outline" : "in-code",
           ]),
-          Attr.create("data-float-anchor-class", Option.is_some(field.row) ? "outline-name" : "rename-anchor"),
-          Option.value_map(field.row,~default=Attr.empty,~f=id=>Attr.create("data-float-anchor-id",OutlineFollow.row_id(id))),
+          Attr.create(
+            "data-float-anchor-class",
+            Option.is_some(field.row) ? "outline-name" : "rename-anchor",
+          ),
+          Option.value_map(field.row, ~default=Attr.empty, ~f=id =>
+            Attr.create("data-float-anchor-id", OutlineFollow.row_id(id))
+          ),
           Attr.create("data-float-anchor-edge", "top"),
           Attr.create("data-float-local-top", "-3"),
           Attr.create("data-float-local-left", "-3"),

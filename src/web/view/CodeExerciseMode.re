@@ -349,14 +349,37 @@ module Update = {
       let editor =
         CodeExercise.main_editor_of_state(~selection=pos, model.editors);
       let cell = CodeExercise.get_stitched(pos, model.cells);
-      CellEditor.Update.update_stitched(~settings, ~mode=cell_mode(~instructor_mode,pos),
-       ~put=(m:Model.t,c:CellEditor.Model.t) => {...m,
-         editors:CodeExercise.put_main_editor(~selection=pos,m.editors,c.editor.editor),
-         cells:CodeExercise.put_stitched(pos,m.cells,c)},
-       ~map_programs=(m:Model.t,check) => {...m,cells:CodeExercise.map2_stitched(
-      (_,item:CodeExercise.TermItem.t,c) => check(c,item.term),
-      CodeExercise.stitch_term(m.editors),m.cells)},
-       MainEditor(action),CellEditor.Model.with_editor(editor,cell),model);
+      CellEditor.Update.update_stitched(
+        ~settings,
+        ~mode=cell_mode(~instructor_mode, pos),
+        ~put=
+          (m: Model.t, c: CellEditor.Model.t) =>
+            {
+              ...m,
+              editors:
+                CodeExercise.put_main_editor(
+                  ~selection=pos,
+                  m.editors,
+                  c.editor.editor,
+                ),
+              cells: CodeExercise.put_stitched(pos, m.cells, c),
+            },
+        ~map_programs=
+          (m: Model.t, check) =>
+            {
+              ...m,
+              cells:
+                CodeExercise.map2_stitched(
+                  (_, item: CodeExercise.TermItem.t, c) =>
+                    check(c, item.term),
+                  CodeExercise.stitch_term(m.editors),
+                  m.cells,
+                ),
+            },
+        MainEditor(action),
+        CellEditor.Model.with_editor(editor, cell),
+        model,
+      );
     /* the answer for a mutant that has been deleted */
     | Editor(HiddenBugs(i), ResultAction(_))
         when i >= List.length(model.cells.hidden_bugs) =>

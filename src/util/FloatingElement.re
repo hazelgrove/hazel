@@ -166,13 +166,19 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
   | Some(anchor_class) =>
     /* A control rendered by the editor may be attached to an outline
        row outside the editor. Find it again after a row is replaced. */
-    let anchor = switch(get_data_string(el,"anchor-id")){
-    | None => JsUtil.find_ancestor_with_class(el, anchor_class)
-    | Some(id) => JsUtil.get_elem_by_id_opt(id)
-      |> Option.bind(~f=root=>Js.Opt.to_option(root##querySelector(Js.string("." ++ anchor_class))))
-    };
+    let anchor =
+      switch (get_data_string(el, "anchor-id")) {
+      | None => JsUtil.find_ancestor_with_class(el, anchor_class)
+      | Some(id) =>
+        JsUtil.get_elem_by_id_opt(id)
+        |> Option.bind(~f=root =>
+             Js.Opt.to_option(
+               root##querySelector(Js.string("." ++ anchor_class)),
+             )
+           )
+      };
     switch (anchor) {
-    | None => Some(()=>el##.style##.visibility := Js.string("hidden"))
+    | None => Some(() => el##.style##.visibility := Js.string("hidden"))
     | Some(anchor) =>
       let rect = anchor##getBoundingClientRect;
       let spans = (
@@ -288,7 +294,7 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
           el##.style##.visibility := Js.string(visible ? "visible" : "hidden");
         },
       );
-    }
+    };
   };
 };
 

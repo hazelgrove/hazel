@@ -683,7 +683,13 @@ let gen_shadowing: Gen.t(string) = {
   let top = scope =>
     oneof_weighted([
       (4, value(scope, 2)),
-      (2, return(("module M = { let item = 1 } in let m : ? = M in let read = m.item", [(`Int,"read")]))),
+      (
+        2,
+        return((
+          "module M = { let item = 1 } in let m : ? = M in let read = m.item",
+          [(`Int, "read")],
+        )),
+      ),
       (1, return(("let unfinished = ?", [(`Int, "unfinished")]))),
       (
         1,

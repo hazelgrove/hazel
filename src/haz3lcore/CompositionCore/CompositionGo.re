@@ -15,9 +15,14 @@ module Local = {
 
   module Utils = {
     let get_inner_term_id = (inner_term: inner_term, node: node): Id.t => {
-      let (pat,def,body) = GeneralTreeUtils.declaration_parts(node.info);
-      let part = switch(inner_term){ |Pat => pat | Def => def | Body => body};
-      switch(part){
+      let (pat, def, body) = GeneralTreeUtils.declaration_parts(node.info);
+      let part =
+        switch (inner_term) {
+        | Pat => pat
+        | Def => def
+        | Body => body
+        };
+      switch (part) {
       | Some(id) => id
       | None => raise(Failure("This declaration has no such part."))
       };

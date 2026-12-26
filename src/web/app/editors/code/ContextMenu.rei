@@ -16,7 +16,7 @@ let is_read_only: (~takes: command => bool) => bool;
 /* The rows, with a divider between sections. */
 let get_all_items:
   (
-    ~overrides: list((string,option(string)))=?,
+    ~overrides: list((string, option(string)))=?,
     ~takes: command => bool,
     ~info_map: Language.Statics.Map.t,
     ~elaborated: Language.TermBase.exp_t,
@@ -54,7 +54,7 @@ let element_id: string;
 /* [takes] says which rows the editor offers: the others are left out. */
 let view:
   (
-    ~overrides: list((string,option(string)))=?,
+    ~overrides: list((string, option(string)))=?,
     ~takes: command => bool,
     ~inject: command => Ui_effect.t(unit),
     ~inject_menu: Model.action => Ui_effect.t(unit),

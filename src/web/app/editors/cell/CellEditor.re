@@ -105,13 +105,20 @@ module Update = {
      CodeSelectable) on its main editor. What a cell does not take is quietly
      ignored. An action on the main editor runs against the cell's calculated
      statics, so statics-driven moves (go to definition, next problem) work. */
-  let update_with_check = (~check_rename=?, ~settings, ~mode, action, model: Model.t): Updated.t(Model.t) => {
+  let update_with_check =
+      (~check_rename=?, ~settings, ~mode, action, model: Model.t)
+      : Updated.t(Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
         switch (mode) {
         | Editable =>
-          CodeEditable.Update.update(~check_rename?,~settings, action, model.editor)
+          CodeEditable.Update.update(
+            ~check_rename?,
+            ~settings,
+            action,
+            model.editor,
+          )
         | ReadOnly
         | ProveOnly =>
           /* Tab has nothing to accept or put down here, which leaves its move
@@ -165,65 +172,136 @@ module Update = {
     };
   };
 
-  let update = (~settings,~mode,action,cell) => update_with_check(~settings,~mode,action,cell);
+  let update = (~settings, ~mode, action, cell) =>
+    update_with_check(~settings, ~mode, action, cell);
   /* Each mode supplies its usual stitching and the way to put a cell
      back. The command asks here only after it has a candidate zipper.
      Keep the checked programs private until every check has passed. */
   exception Refused(string);
-  let update_stitched = (~settings:Settings.t,~mode,~put,~map_programs,action,cell:Model.t,model) => {
-    let approved:ref(option((_ ,CachedStatics.t))) = ref((None:option(_)));
-    let check_rename = (target:Rename.target,name,zipper,initial:CachedStatics.t) => {
+  let update_stitched =
+      (
+        ~settings: Settings.t,
+        ~mode,
+        ~put,
+        ~map_programs,
+        action,
+        cell: Model.t,
+        model,
+      ) => {
+    let approved: ref(option((_, CachedStatics.t))) =
+      ref(None: option(_));
+    let check_rename =
+        (target: Rename.target, name, zipper, initial: CachedStatics.t) => {
       let editor = cell.editor.editor;
-      let proposed = Model.with_editor({...editor,state:{...editor.state,zipper}},cell);
-      let current:ref(option(CachedStatics.t)) = ref((None:option(_)));
+      let proposed =
+        Model.with_editor(
+          {
+            ...editor,
+            state: {
+              ...editor.state,
+              zipper,
+            },
+          },
+          cell,
+        );
+      let current: ref(option(CachedStatics.t)) = ref(None: option(_));
       let memo = ref([]);
-      let check = (c:Model.t,term) => {
-        let local = Int.equal(c.editor.view_id,cell.editor.view_id);
+      let check = (c: Model.t, term) => {
+        let local = Int.equal(c.editor.view_id, cell.editor.view_id);
         let source = c.editor.editor;
         let z = source.state.zipper;
         /* The same program can have two views. Only the completion comes
            from the individual zipper. A different probe set changes the
            statics request and needs its own result. */
         let probes = CachedStatics.probe_ids_of_zipper(z);
-        let updated = switch(List.find(memo^,~f=(s:CachedStatics.t) =>
-              phys_equal(term,s.term) && Util.Id.Map.equal(Unit.equal,probes,s.probe_ids))){
-        | Some(s) =>
-          let (_,completion) = MakeTerm.from_zip_for_sem_with_completion(z,~root=source.root);
-          {...s,completion:Some(completion)}
-        | None =>
-          let before = local ? initial : CachedStatics.up_to_date(z,c.editor.statics);
-          if (before.outdated || Util.Id.Map.is_empty(before.info_map)) {
-            raise(Refused("Wait for the exercise to finish checking."));
-          } else if (!Util.Id.Map.mem(before.info_map,target.site)) {
-            before;
-          } else {
-            let checked = CachedStatics.init(~settings=settings.core,~is_dynamic_term=false,~root=source.root,~stitch=_=>term,z);
-            switch(Rename.verify(~before=before.info_map,~after=checked.info_map,
-              ~uses_before=?(local ? Some(target.ids) : None),~site=target.site,~old_name=target.name,name)){
-            | Ok() =>
-              memo := [checked,...memo^];
-              checked;
-            | Error(reason) =>
-              /* A refusal must not reveal a name from a hidden test. */
-              raise(Refused(local ? reason : "This change would affect another cell."))
+        let updated =
+          switch (
+            List.find(memo^, ~f=(s: CachedStatics.t) =>
+              phys_equal(term, s.term)
+              && Util.Id.Map.equal(Unit.equal, probes, s.probe_ids)
+            )
+          ) {
+          | Some(s) =>
+            let (_, completion) =
+              MakeTerm.from_zip_for_sem_with_completion(z, ~root=source.root);
+            {
+              ...s,
+              completion: Some(completion),
             };
-          }
+          | None =>
+            let before =
+              local ? initial : CachedStatics.up_to_date(z, c.editor.statics);
+            if (before.outdated || Util.Id.Map.is_empty(before.info_map)) {
+              raise(Refused("Wait for the exercise to finish checking."));
+            } else if (!Util.Id.Map.mem(before.info_map, target.site)) {
+              before;
+            } else {
+              let checked =
+                CachedStatics.init(
+                  ~settings=settings.core,
+                  ~is_dynamic_term=false,
+                  ~root=source.root,
+                  ~stitch=_ => term,
+                  z,
+                );
+              switch (
+                Rename.verify(
+                  ~before=before.info_map,
+                  ~after=checked.info_map,
+                  ~uses_before=?local ? Some(target.ids) : None,
+                  ~site=target.site,
+                  ~old_name=target.name,
+                  name,
+                )
+              ) {
+              | Ok () =>
+                memo := [checked, ...memo^];
+                checked;
+              | Error(reason) =>
+                /* A refusal must not reveal a name from a hidden test. */
+                raise(
+                  Refused(
+                    local ? reason : "This change would affect another cell.",
+                  ),
+                )
+              };
+            };
+          };
+        if (local) {
+          current := Some(updated);
         };
-        if(local){current := Some(updated)};
-        {...c,editor:{...c.editor,statics:updated,checked_edit:true}};
+        {
+          ...c,
+          editor: {
+            ...c.editor,
+            statics: updated,
+            checked_edit: true,
+          },
+        };
       };
-      switch(map_programs(put(model,proposed),check)){
-      | exception Refused(reason) => Error(reason)
+      switch (map_programs(put(model, proposed), check)) {
+      | exception (Refused(reason)) => Error(reason)
       | verified =>
-        approved := Some((verified,Option.value_exn(current^)));
-        Ok()
+        approved := Some((verified, Option.value_exn(current^)));
+        Ok();
       };
     };
-    let* changed = update_with_check(~check_rename,~settings,~mode,action,cell);
-    switch(approved^){
-    | None => put(model,changed)
-    | Some((verified,statics)) =>
-      put(verified,{...changed,editor:{...changed.editor,statics,checked_edit:true}})
+    let* changed =
+      update_with_check(~check_rename, ~settings, ~mode, action, cell);
+    switch (approved^) {
+    | None => put(model, changed)
+    | Some((verified, statics)) =>
+      put(
+        verified,
+        {
+          ...changed,
+          editor: {
+            ...changed.editor,
+            statics,
+            checked_edit: true,
+          },
+        },
+      )
     };
   };
 

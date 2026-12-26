@@ -55,4 +55,4 @@ let mk:
   (Map.t, Exp.t);
 
 /* Used also for recognizing label operations in renaming. */
-let custom_statics_of_head: (Ctx.t,Exp.t) => option(Ctx.custom_statics);
+let custom_statics_of_head: (Ctx.t, Exp.t) => option(Ctx.custom_statics);

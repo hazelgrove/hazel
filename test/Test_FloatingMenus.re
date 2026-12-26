@@ -155,9 +155,16 @@ let check_place = (msg, ~left, ~top, ~side, placed) => {
 };
 
 let floating_tests = [
-  test_case("a field can hang from a row outside its ancestors",`Quick,()=>
-    place(~data=[("anchor-id",Some("main")),("anchor-class",Some("outline-name")),("anchor-edge",Some("top"))],(100.,100.,150.,125.))
-    |> check_place("row",~left=53.,~top=110.,~side="open-down-right")
+  test_case("a field can hang from a row outside its ancestors", `Quick, () =>
+    place(
+      ~data=[
+        ("anchor-id", Some("main")),
+        ("anchor-class", Some("outline-name")),
+        ("anchor-edge", Some("top")),
+      ],
+      (100., 100., 150., 125.),
+    )
+    |> check_place("row", ~left=53., ~top=110., ~side="open-down-right")
   ),
   test_case("a menu opens under its sample where there is room", `Quick, () =>
     place((100., 100., 150., 125.))

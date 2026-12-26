@@ -49,7 +49,8 @@ module Model = {
     statics,
     dynamics,
     context_menu: None,
-    rename: None,checked_edit:false,
+    rename: None,
+    checked_edit: false,
   };
 
   let mk_from_exp =
@@ -226,27 +227,28 @@ module Update = {
     /* A deferred edit can change external typing context even when this
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
-      checked_edit && !probes_differ(editor.state.zipper,statics) ? statics :
-      needs_refresh
-        ? do_init(editor)
-        : is_edited
-            ? {
-              ...statics,
-              completion: None,
-              catch_up:
-                Some(
-                  zipper =>
-                    do_init({
-                      ...editor,
-                      state: {
-                        ...editor.state,
-                        zipper,
-                      },
-                    }),
-                ),
-              outdated: true,
-            }
-            : statics;
+      checked_edit && !probes_differ(editor.state.zipper, statics)
+        ? statics
+        : needs_refresh
+            ? do_init(editor)
+            : is_edited
+                ? {
+                  ...statics,
+                  completion: None,
+                  catch_up:
+                    Some(
+                      zipper =>
+                        do_init({
+                          ...editor,
+                          state: {
+                            ...editor.state,
+                            zipper,
+                          },
+                        }),
+                    ),
+                  outdated: true,
+                }
+                : statics;
     PerfMetrics.record_statics_counts(
       ~recompute=needs_refresh,
       ~mode=statics_mode,
@@ -300,7 +302,8 @@ module Update = {
       dynamics,
       view_id,
       context_menu,
-      rename,checked_edit:false,
+      rename,
+      checked_edit: false,
     };
   };
 };

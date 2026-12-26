@@ -305,11 +305,12 @@ module Map = {
   let ids_referencing_binding = {
     let last = Util.PhysMemo.create();
     (m, id) =>
-      switch (Util.PhysMemo.find(last,m)) {
+      switch (Util.PhysMemo.find(last, m)) {
       | Some((site, ids)) when Id.equal(id, site) => ids
-      | Some(_) | None =>
-        let ids = ids_referencing_binding(m,id);
-        Util.PhysMemo.set(last,m,(id,ids));
+      | Some(_)
+      | None =>
+        let ids = ids_referencing_binding(m, id);
+        Util.PhysMemo.set(last, m, (id, ids));
         ids;
       };
   };

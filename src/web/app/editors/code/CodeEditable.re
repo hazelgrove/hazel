@@ -95,7 +95,7 @@ module Update = {
     | ApplyCompletion(_)
     | Introduce
     | Rename(_)
-      | Probe(_)
+    | Probe(_)
     | Format(_)
     | AdjustIndent(_)
     | ToggleLineComment
@@ -114,6 +114,7 @@ module Update = {
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
+    /* All other edits can proceed with deferred statics. */
     | _ => false
     };
 
@@ -124,29 +125,33 @@ module Update = {
   };
 
   let update =
-      (~check_rename=?,~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
+      (~check_rename=?, ~settings: Settings.t, action: t, model: Model.t)
+      : Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
-      PerfMetrics.time_perform(~action, () =>
-        Editor.Update.update(~check_rename?,
-          ~settings=settings.core,
-          action,
-          model.statics,
-          model.dynamics,
-          model.editor,
+      let edited =
+        PerfMetrics.time_perform(~action, () =>
+          Editor.Update.update(
+            ~check_rename?,
+            ~settings=settings.core,
+            action,
+            model.statics,
+            model.dynamics,
+            model.editor,
+          )
         )
-      )
-      |> (
-        fun
-        | Ok(editor) => {
-            ...model,
-            editor,
-            context_menu: None,
-            rename: None,
-          }
-        | Error(err) => raise(Action.Failure.Exception(err))
-      )
+        |> (
+          fun
+          | Ok(editor) => {
+              ...model,
+              editor,
+              context_menu: None,
+              rename: None,
+            }
+          | Error(err) => raise(Action.Failure.Exception(err))
+        );
+      edited
       |> Updated.return(
            ~historic=Action.is_historic(action),
            /* With probe_all on, a placed probe's samples already exist
@@ -161,7 +166,7 @@ module Update = {
              | Rename(_) =>
                /* The edit has already been checked. Consume its results immediately. */
                CodeWithStatics.StaticsDebounce.force_on_next := true;
-               Never
+               Never;
              | Select(All) => Never
              | Select(Resize(Point(_))) => Never
              | Move(_)

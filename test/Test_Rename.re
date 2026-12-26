@@ -7,7 +7,7 @@ open Haz3lcore;
    (with caret) or the failure. */
 let rename = (init: string, name: string): result(string, Action.Failure.t) =>
   Test_Editing.perform_one(
-    Rename(None,name),
+    Rename(None, name),
     Test_Editing.parse_with_caret(init),
   )
   |> Result.map(~f=Test_Editing.printer);
@@ -215,7 +215,14 @@ let tests = (
       "fun ¦x -> 2",
       "3",
     ),
-    test_case("type alias to a base type",`Quick,()=>check(result,"explanation",Error(CantRename("Renaming this definition would cause an error.")),rename("type ¦T = Int in 1","Int"))),
+    test_case("type alias to a base type", `Quick, () =>
+      check(
+        result,
+        "explanation",
+        Error(CantRename("Renaming this definition would cause an error.")),
+        rename("type ¦T = Int in 1", "Int"),
+      )
+    ),
     invalid_name(
       ~name="constructor to a variable",
       "type T = ¦A + B in A",
@@ -254,7 +261,16 @@ let tests = (
                    _,
                  }) =>
                  Some(id)
-               | InfoPat(_) | InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoMPat(_) | InfoMod(_) | InfoSig(_) | InfoLabel(_) | InfoDrv(_) | Secondary(_) => None
+               | InfoPat(_)
+               | InfoExp(_)
+               | InfoTyp(_)
+               | InfoTPat(_)
+               | InfoMPat(_)
+               | InfoMod(_)
+               | InfoSig(_)
+               | InfoLabel(_)
+               | InfoDrv(_)
+               | Secondary(_) => None
                }
              )
           |> Option.value_exn;
@@ -325,13 +341,37 @@ let tests = (
       "type S = { let n : Int } in module M : S = { let ¦n = 1 } in module N : S = { let n = 2 } in M.n + N.n",
     ),
     refuses(~name="structural label", "let p = (x=1, y=2) in p.¦x", "n"),
-    refuses(~name="unknown carrier", "module M = { let ¦x = 1 } in let m : ? = M in m.x", "z"),
-    refuses(~name="unknown argument", "module M = { let ¦x = 1 } in let f = fun m -> m.x in f(M)", "z"),
-    renames(~name="a different projection outside the known read",
+    refuses(
+      ~name="unknown carrier",
+      "module M = { let ¦x = 1 } in let m : ? = M in m.x",
+      "z",
+    ),
+    refuses(
+      ~name="unknown argument",
+      "module M = { let ¦x = 1 } in let f = fun m -> m.x in f(M)",
+      "z",
+    ),
+    renames(
+      ~name="a different projection outside the known read",
       "module M = { let ¦x = 1 } in let p = (x=1, y=2) in let q : ? = p in (let a = p.x in q).y",
-      "z","module M = { let ¦z = 1 } in let p = (x=1, y=2) in let q : ? = p in (let a = p.x in q).y"),
-    renames(~name="known unrelated carrier", "module M = { let ¦x = 1 } in let p = (x=1, y=2) in p.x", "z", "module M = { let ¦z = 1 } in let p = (x=1, y=2) in p.x"),
-    test_case("a duplicate binding is an error, not a bad spelling",`Quick,()=>check(result,"explanation",Error(CantRename("Renaming this definition would cause an error.")),rename("let (x, ¦y) = (1, 2) in 3","x"))),
+      "z",
+      "module M = { let ¦z = 1 } in let p = (x=1, y=2) in let q : ? = p in (let a = p.x in q).y",
+    ),
+    renames(
+      ~name="known unrelated carrier",
+      "module M = { let ¦x = 1 } in let p = (x=1, y=2) in p.x",
+      "z",
+      "module M = { let ¦z = 1 } in let p = (x=1, y=2) in p.x",
+    ),
+    test_case(
+      "a duplicate binding is an error, not a bad spelling", `Quick, () =>
+      check(
+        result,
+        "explanation",
+        Error(CantRename("Renaming this definition would cause an error.")),
+        rename("let (x, ¦y) = (1, 2) in 3", "x"),
+      )
+    ),
     refuses(~name="prelude", "¦string_length", "len"),
     refuses(
       ~name="module member collision",
@@ -358,14 +398,14 @@ let tests = (
             [Test_Editing.fold, Move(Start)] @ Test_Editing.mv_r(4),
           );
         let forward =
-          Test_Editing.perform_one(Rename(None,"y"), folded)
+          Test_Editing.perform_one(Rename(None, "y"), folded)
           |> Result.ok
           |> Option.value_exn;
         check(
           result,
           "folded use",
           Ok(Test_Editing.printer(folded)),
-          Test_Editing.perform_one(Rename(None,"x"), forward)
+          Test_Editing.perform_one(Rename(None, "x"), forward)
           |> Result.map(~f=Test_Editing.printer),
         );
       },

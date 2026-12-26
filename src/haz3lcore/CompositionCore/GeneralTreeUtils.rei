@@ -1,5 +1,7 @@
 /* Pattern, definition and body, respectively. Module items have no body. */
-let declaration_parts: Language.Info.t => (option(Util.Id.t),option(Util.Id.t),option(Util.Id.t));
+let declaration_parts:
+  Language.Info.t =>
+  (option(Util.Id.t), option(Util.Id.t), option(Util.Id.t));
 let map_tiles: (Tile.t => option(Tile.t), Zipper.t) => Zipper.t;
 let subtree_of:
   (

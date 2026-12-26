@@ -5650,11 +5650,24 @@ let module_member_tests = (
       },
     ),
     test_case("an unresolved label may read the old or new member", `Quick, () =>
-      List.iter(["case m | (x=a) => a | _ => 0 end","case m | (z=a) => a | _ => 0 end",
-         "(m : (x=Int))","(m : { let x : Int })","select_labels(m, `x`)","m.x"],
-        ~f=read => expect_failure_mentioning(
+      List.iter(
+        [
+          "case m | (x=a) => a | _ => 0 end",
+          "case m | (z=a) => a | _ => 0 end",
+          "(m : (x=Int))",
+          "(m : { let x : Int })",
+          "select_labels(m, `x`)",
+          "m.x",
+        ],
+        ~f=read =>
+        expect_failure_mentioning(
           "module M = { let x = 1 } in let m : ? = M in " ++ read,
-          Update(Pattern,"M/x","z"),["unknown type"],read))),
+          Update(Pattern, "M/x", "z"),
+          ["unknown type"],
+          read,
+        )
+      )
+    ),
     test_case("a member used outside follows its binding", `Quick, () =>
       check_rendered(
         "member_path",
@@ -5941,7 +5954,15 @@ let rename_in_value = (~old: string, ~by: string): (Exp.t => Exp.t) =>
             term: ModVal(by, e),
           }
         /* Other items contain their names in patterns. */
-        | ModVal(_) | Invalid(_) | EmptyHole | MultiHole(_) | ModLet(_) | ModType(_) | ModExp(_) | ModuleMod(_) | ModRenamed(_) => item
+        | ModVal(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModType(_)
+        | ModExp(_)
+        | ModuleMod(_)
+        | ModRenamed(_) => item
         };
       },
     ~f_label=
@@ -6079,13 +6100,23 @@ let same_tiles = (z, z') => {
 let command_binders = z => {
   let map = mk_statics(z);
   let found = ref([]);
-  let _ = GeneralTreeUtils.map_tiles(t => {
-    let site = Option.bind(Statics.Map.lookup(t.id,map),~f=Statics.Map.symbol_id(map));
-    if(Option.equal(Id.equal,site,Some(t.id))){
-      Option.iter(Tile.single_token(t),~f=x => found := [(t.id,x,x,x,t.id),...found^]);
-    };
-    None;
-  },z);
+  let _ =
+    GeneralTreeUtils.map_tiles(
+      t => {
+        let site =
+          Option.bind(
+            Statics.Map.lookup(t.id, map),
+            ~f=Statics.Map.symbol_id(map),
+          );
+        if (Option.equal(Id.equal, site, Some(t.id))) {
+          Option.iter(Tile.single_token(t), ~f=x =>
+            found := [(t.id, x, x, x, t.id), ...found^]
+          );
+        };
+        None;
+      },
+      z,
+    );
   found^;
 };
 
@@ -6099,12 +6130,19 @@ let rename_keeps_meaning = command =>
     ((code, (binder, name))) => {
       let z = Zipper.unzip(AgentToolResult.segment_of_text(code));
       let candidates =
-        command ? command_binders(z) : List.concat_map(addressable(z), ~f=((id, path, pattern, bindings)) =>
-          List.filter_map(names_bound(pattern), ~f=x =>
-            List.find(bindings, ~f=(b: Binding.t) => String.equal(b.name, x))
-            |> Option.map(~f=(b: Binding.t) => (id, path, pattern, x, b.id))
-          )
-        );
+        command
+          ? command_binders(z)
+          : List.concat_map(
+              addressable(z), ~f=((id, path, pattern, bindings)) =>
+              List.filter_map(names_bound(pattern), ~f=x =>
+                List.find(bindings, ~f=(b: Binding.t) =>
+                  String.equal(b.name, x)
+                )
+                |> Option.map(~f=(b: Binding.t) =>
+                     (id, path, pattern, x, b.id)
+                   )
+              )
+            );
       switch (candidates) {
       | [] => QCheck.assume_fail()
       | candidates =>
@@ -6159,12 +6197,17 @@ let rename_keeps_meaning = command =>
           let text = render_zipper(z');
           /* It is this binding that was renamed, and not nothing. */
           let (_, path', pattern', _) =
-            command ? {
-              let (_,_,x,_,_) = List.find_exn(command_binders(z'),~f=((i,_,_,_,_))=>Id.equal(id,i));
-              (id,x,x,[])
-            } : List.find_exn(addressable(z'), ~f=((id', _, _, _)) =>
-              Id.equal(id, id')
-            );
+            command
+              ? {
+                let (_, _, x, _, _) =
+                  List.find_exn(command_binders(z'), ~f=((i, _, _, _, _)) =>
+                    Id.equal(id, i)
+                  );
+                (id, x, x, []);
+              }
+              : List.find_exn(addressable(z'), ~f=((id', _, _, _)) =>
+                  Id.equal(id, id')
+                );
           (
             !command
             || same_tiles(z, z')
