@@ -248,9 +248,7 @@ let structural_tests = [
           labeled("beta", string("bbbbbbbbbbbb")),
           labeled("gamma", string("cccccccccccc")),
         ]);
-      /* Budget 14: shows 1 field + annotation (1*5 + 1*2 + 3 = 10 ≤ 12)
-         in the 2 columns of the parentheses. Greedy gives first field
-         surplus budget. */
+      /* Two fields and the count, `(…=…, …=…, …+1)`, take 15. */
       let abbreviated_14: Exp.t = run_abbreviation(~available=14, original);
       switch (abbreviated_14.term) {
       | Tuple(elements) =>
@@ -262,7 +260,7 @@ let structural_tests = [
         };
       | _ => fail("expected tuple at budget 14")
       };
-      /* Budget 22: all 3 fields fit (3*5 + 2*2 = 19 ≤ 20), no annotation. */
+      /* All three fit, without a count. */
       let abbreviated_22: Exp.t = run_abbreviation(~available=22, original);
       switch (abbreviated_22.term) {
       | Tuple(elements) =>
@@ -675,9 +673,6 @@ let module_abbreviation_tests = [
             ),
           ),
         ]);
-      /* Use budget=12 so the TupLabel structure is preserved but value
-         must elide. With the budget/retry system, budget=6 may collapse
-         TupLabel since its min cost is 5. */
       let abbreviated: Exp.t = run_abbreviation(~available=12, original);
       switch (abbreviated.term) {
       | Tuple([Labeled(_, l, value_exp)]) =>
@@ -735,17 +730,7 @@ let module_abbreviation_tests = [
           Mod.mod_let(Pat.var("y"), Exp.int(2)),
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=2, original);
-      check(
-        Alcotest.bool,
-        "abbreviates to something",
-        true,
-        switch (abbreviated.term) {
-        | Invalid(_)
-        | Var(_) => true /* ellipsis or indet */
-        | Module(_) => true /* or still a module */
-        | _ => true
-        },
-      );
+      check(string, "only the mark", ellipsis, render_exp(abbreviated));
     },
   ),
   /* ===== MODULE EXPRESSION (ModuleExp) ABBREVIATION TESTS ===== */
@@ -781,16 +766,7 @@ let module_abbreviation_tests = [
           Exp.var("M"),
         );
       let abbreviated: Exp.t = run_abbreviation(~available=3, original);
-      check(
-        Alcotest.bool,
-        "abbreviates to something",
-        true,
-        switch (abbreviated.term) {
-        | Invalid(_)
-        | Var(_) => true
-        | _ => true
-        },
-      );
+      check(string, "only the mark", ellipsis, render_exp(abbreviated));
     },
   ),
   /* ===== MPat ABBREVIATION via ModuleExp ===== */
