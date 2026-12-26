@@ -684,6 +684,30 @@ let tests = (
           )
         )
       ),
+      test_case(
+        "a constructor beside a value of its type has that type",
+        `Quick,
+        () => {
+          let src = "let f : a -> Int = fun x -> 1 in let z : Option(Int) = None in f([z, None])";
+          let (map, _) = checked(AtOnce.exp(src));
+          let nones =
+            Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+              switch ((info: Info.t)) {
+              | InfoExp({
+                  user_term: { term: Constructor("None", _), _ },
+                  syn_ty,
+                  _,
+                }) => [
+                  Typ.pretty_print(syn_ty),
+                  ...acc,
+                ]
+              /* not a `None` */
+              | _ => acc
+              }
+            );
+          check(list(string), src, ["Option(Int)", "Option(Int)"], nones);
+        },
+      ),
     ],
     [
       /* Each use is known by the one before, as that gives a `poly`. */

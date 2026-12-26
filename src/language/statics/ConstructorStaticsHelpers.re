@@ -310,20 +310,24 @@ let is_poly = (ty: Typ.t): bool =>
   };
 
 /* What [ty], or its result after [arrows] arrows, has where [owner] has its
-   parameters, if it is [owner] applied. */
+   parameters, if it is [owner] applied. The meet of two such types is written
+   out, and says by its names that it is one. */
 let args_of_owner =
     (~arrows=0, ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t): option(list(Typ.t)) => {
-  let (head, args) =
+  let result =
     unfold_to_owner(ctx, ~owner, ty)
-    |> result_of_arrow_to_owner(ctx, ~owner, ~arrows)
-    |> Typ.head_and_args;
-  switch (Typ.var_of(head)) {
+    |> result_of_arrow_to_owner(ctx, ~owner, ~arrows);
+  let (head, args) = Typ.head_and_args(result);
+  let is_owner = ty =>
+    Option.exists(Typ.var_of(ty), ~f=name => TyVar.equal(name, owner));
+  let args =
+    is_owner(head)
+      ? Some(args)
+      : List.find_map(Typ.names_of(result), ~f=({ name, args }) =>
+          is_owner(name) ? Some(args) : None
+        );
   /* `T(a, b)` and `T(a)(b)` give the same. */
-  | Some(name) when TyVar.equal(name, owner) =>
-    Some(List.concat_map(args, ~f=TypDeferral.slots))
-  | Some(_)
-  | None => None
-  };
+  Option.map(args, ~f=List.concat_map(~f=TypDeferral.slots));
 };
 
 /* Instantiation args for a polymorphic constructor whose schema arity
