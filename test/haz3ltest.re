@@ -14,12 +14,12 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_SaveLeft.tests,
       Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
-      Test_LineNumbers.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
@@ -63,6 +63,7 @@ let suites =
       Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
+      Test_NestedTypes.tests,
       Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
@@ -126,6 +127,7 @@ let suites =
     @ [Test_Move.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
+    @ [Test_Arms.tests]
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
@@ -163,7 +165,11 @@ let suites =
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
-    @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
+    @ [
+      Test_SettingsPanel.tests,
+      Test_SidebarDefaults.tests,
+      Test_LineNumbers.tests,
+    ]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [

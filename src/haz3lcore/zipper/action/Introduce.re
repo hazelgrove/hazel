@@ -296,6 +296,7 @@ module Make =
           use_literal_lexemes: true,
           hole_tiles: false,
           show_implicit_quantifiers: true,
+          cut_types: false,
         },
         term,
         already_parenthesized(z),
