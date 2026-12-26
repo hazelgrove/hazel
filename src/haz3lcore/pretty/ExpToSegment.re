@@ -5611,8 +5611,14 @@ let unless_idle = (continue, e: Exp.t): Exp.t =>
 let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
   settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
 
-let any_to_segment =
-    (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, any: Any.t)
+/* [called]: the types of a term by the names that they have where it is shown. */
+let segment_of_any =
+    (
+      ~already_paren=false,
+      ~settings: Settings.t,
+      ~called: Any.t => Any.t,
+      any: Any.t,
+    )
     : Segment.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
@@ -5732,7 +5738,7 @@ let any_to_segment =
        place. */
     any
     |> any_without_idle_casts(~settings)
-    |> Naming.any(ctx)
+    |> called
     |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
     |> Any.written_apart
     |> Any.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig);
@@ -5750,6 +5756,14 @@ let any_to_segment =
   |> finish(~settings, ~written, any)
   |> uniquify_repeated_tiles;
 };
+
+let any_to_segment =
+    (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, any: Any.t)
+    : Segment.t =>
+  segment_of_any(~already_paren, ~settings, ~called=Naming.any(ctx), any);
+
+let read_exp_to_segment = (~settings: Settings.t, exp: Exp.t): Segment.t =>
+  segment_of_any(~settings, ~called=Fn.id, Exp(exp));
 
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, exp: Exp.t)
