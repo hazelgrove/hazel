@@ -300,6 +300,55 @@ let test_probed_module_is_labeled = () => {
   );
 };
 
+/* The body of a `let` is evaluated directly under a closure, which gives a
+   function there its values, so it gets none of its own. The sample at the
+   function has the closure all the same (`omitted_closure` in the evaluator), or
+   it would not say what `x` is. The edit puts the function there. */
+let test_sampled_function_has_closure = () => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let exp =
+    Test_Evaluator_Prelude.parse_exp("let x = 1 in ((fun n -> x), 2)");
+  /* Around the function */
+  let edited =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Fun(_) =>
+            IdTagged.FreshGrammar.(Exp.let_(Pat.var("y"), Exp.int(5), e))
+          /* The program has one function. */
+          | _ => continue(e)
+          },
+      exp,
+    );
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [(probes, exp), (probes, edited)],
+  );
+  let (info_map, elab) =
+    Test_Evaluator_Prelude.statics_with_probes(probes, edited);
+  let eval_info =
+    Test_Evaluator_Prelude.eval_info_with_probes(probes, edited, info_map);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let samples = Id.Map.data(EvaluatorState.get_probes(state)) |> List.concat;
+  let is_bare_function = (s: Sample.t) =>
+    switch (s.value.term) {
+    | Fun(_) => true
+    /* Any other value is no function, or has its closure. */
+    | _ => false
+    };
+  Alcotest.(check(bool))(
+    "a function without its closure",
+    false,
+    List.exists(samples, ~f=is_bare_function),
+  );
+};
+
 /* The function that is given to the other has ascriptions of its own type, which
    it gets again after an edit of that type (#2254). */
 let test_argument_ascriptions = () => {
@@ -495,6 +544,11 @@ let tests = (
       "A probed module that gets a label",
       `Quick,
       test_probed_module_is_labeled,
+    ),
+    Alcotest.test_case(
+      "A probed function that is the body of a let is sampled with its closure",
+      `Quick,
+      test_sampled_function_has_closure,
     ),
   ],
 );

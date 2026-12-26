@@ -18,7 +18,7 @@ type change =
   | Reverse
   /* the first of them is there twice */
   | Repeat
-  /* the last constructor of a sum, if it is there before: it has no meaning */
+  /* the last constructor of a sum, if it is there before too */
   | Change_repeated;
 
 type place =

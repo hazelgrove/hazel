@@ -92,6 +92,26 @@ let continues_delegation =
     delegations,
   );
 
+/* Whether a value was left without its environment (see `omitted_closure`),
+ * and that value with it, once something has asked for it. */
+type omitted_closure =
+  | Not_omitted
+  | Omitted
+  | Put_back(DHExp.t);
+
+/* `value` with the closure that was left out, if one was: the same object for
+ * the probe sample and the cache entry of one expression. */
+let with_omitted_closure =
+    (omitted: ref(omitted_closure), env, value: DHExp.t): DHExp.t =>
+  switch (omitted^) {
+  | Not_omitted => value
+  | Put_back(closed) => closed
+  | Omitted =>
+    let closed = IdTagged.FreshGrammar.Exp.closure(env, value);
+    omitted := Put_back(closed);
+    closed;
+  };
+
 let rec evaluate =
         // Constants
         (
@@ -135,15 +155,16 @@ let rec evaluate =
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
-   * supplies it. Note when that happens, so the cache entry recorded for
-   * this id can carry the environment itself: an entry is replayed wherever
-   * its id is reached again, where no enclosing `Closure` will supply it. */
-  let omitted_closure = ref(false);
+   * supplies it. Note when that happens, so the probe sample and the cache
+   * entry recorded for this id can carry the environment themselves: a sample
+   * is read, and an entry replayed wherever its id is reached again, where no
+   * enclosing `Closure` will supply it. */
+  let omitted_closure = ref(Not_omitted);
   let in_closure =
     Option.map(
       in_closure,
       ~f=(f, ()) => {
-        omitted_closure := true;
+        omitted_closure := Omitted;
         f();
       },
     );
@@ -388,7 +409,7 @@ let rec evaluate =
           state^,
           ObsTrace.SpanClose({
             syntax_id: expr_id,
-            value: final_value,
+            value: with_omitted_closure(omitted_closure, env, final_value),
             env,
             spec: probe,
             step: state^.step_count - 1,
@@ -497,10 +518,7 @@ let rec evaluate =
                 IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
               ),
             prev_probe_targets,
-            value:
-              omitted_closure^
-                ? IdTagged.FreshGrammar.Exp.closure(env, final_value)
-                : final_value,
+            value: with_omitted_closure(omitted_closure, env, final_value),
             state: EvaluatorState.clear_transient(state^),
           };
 

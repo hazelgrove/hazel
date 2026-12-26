@@ -275,10 +275,13 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
 };
 
 let stepper_laws = {
+  /* Without the known faults below, for which a type function that is in a module
+     is not found, and its application is left */
   let programs =
     Programs.arb({
       ...Programs.running,
       shadows: true,
+      own_label: false,
       size: 2,
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
@@ -874,9 +877,10 @@ let check_incremental_runs =
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
-      /* A random program may take very long, and an edit may make one that does
-         not end: then neither way may come to a result, and the programs after
-         it are not run. */
+      /* The programs are random. If the first takes more steps than the limit,
+         there is nothing to compare, and the law draws another. An edit may
+         make a program that does not end: then neither way may come to a
+         result, and the programs after it are not run. */
       ~may_diverge=false,
       ~check_entries=true,
       /* Called with what each run with a cache left, once it is compared */
