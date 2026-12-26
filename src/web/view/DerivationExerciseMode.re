@@ -417,6 +417,7 @@ module Update = {
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
     | MapEditor(f) =>
+      WorkerClient.cancel();
       let editors = model.editors |> f;
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
       {
@@ -450,11 +451,7 @@ module Update = {
         schedule_action(RefreshStatics)
       );
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, expr) => {
-      worker_request :=
-        worker_request^ @ [(pos |> DerivationExercise.key_for_statics, expr)];
-    };
+    let requests = EvalRequest.mk();
     let cells: DerivationExercise.stitched(CellEditor.Model.t) =
       DerivationExercise.map_stitched(
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
@@ -477,7 +474,13 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     DerivationExercise.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              )
@@ -485,26 +488,11 @@ module Update = {
         stitched_elabs,
       );
 
-    EvalRequest.request(
-      worker_request^,
+    EvalRequest.send(
+      requests,
       ~pos_of_key=DerivationExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            DerivationExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+      ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
     /* The cells have calculated the editors that they were given above. */
     let editors =

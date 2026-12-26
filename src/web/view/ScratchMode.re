@@ -1136,6 +1136,7 @@ module Update = {
             ),
         };
       | Drv(_) =>
+        WorkerClient.cancel();
         let new_sp =
           switch (
             is_documentation
@@ -1224,34 +1225,20 @@ module Update = {
           ~is_edited, ~schedule_refresh=() =>
           schedule_action(RefreshStatics)
         );
-      let worker_request = ref([]);
-      let queue_worker =
-        Some(
-          (req_value: WorkerServer.Request.value) => {
-            worker_request := worker_request^ @ [("", req_value)]
-          },
-        );
+      let requests = EvalRequest.mk();
       let new_ed =
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
           ~statics_mode,
-          ~queue_worker,
+          ~queue_worker=Some(EvalRequest.queue(requests, "")),
           ~stitch=Fn.id,
           editor,
         );
       let dispatch = (_key, action) =>
         schedule_action(CellAction(ResultAction(action)));
-      EvalRequest.request(
-        worker_request^,
-        ~pos_of_key=Fn.id,
-        ~dispatch,
-        ~on_timeout=
-          List.iter(~f=((key, _)) =>
-            dispatch(key, UpdateResult(ResultFail(Timeout)))
-          ),
-      );
+      EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
       let new_sp =
         ListUtil.put_nth(
           model.current,

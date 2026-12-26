@@ -247,6 +247,7 @@ module Update = {
         },
       })
     | DeleteBuggyImplementation(i) =>
+      WorkerClient.cancel();
       let editors =
         CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds;
       Updated.return({
@@ -448,11 +449,7 @@ module Update = {
       );
 
     let stitched_elabs = CodeExercise.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request :=
-        worker_request^ @ [(pos |> CodeExercise.key_for_statics, req_value)];
-    };
+    let requests = EvalRequest.mk();
     let cells =
       CodeExercise.map2_stitched(
         (
@@ -474,7 +471,13 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     CodeExercise.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              ),
@@ -482,26 +485,9 @@ module Update = {
         model.cells,
       );
 
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=CodeExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            CodeExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+    EvalRequest.send(
+      requests, ~pos_of_key=CodeExercise.pos_of_key, ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
 
     /* The cells have calculated the editors that they were given above. */

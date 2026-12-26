@@ -356,12 +356,14 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      let model = Store.load();
+      let imported = Store.load();
+      /* Not before the file is read: if that fails, what runs goes on. */
+      WorkerClient.cancel();
       /* In a Probes lesson, the choice to go back to on leaving it. */
       TutorialSlideInit.set_user_autoprobe(
-        model.globals.settings.autoprobe_mode,
+        imported.globals.settings.autoprobe_mode,
       );
-      model |> return;
+      imported |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
