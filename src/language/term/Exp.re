@@ -107,7 +107,9 @@ let unwrap: t => (term, term => t) = IdTagged.unwrap;
    A program is as deep as it is long: the rest of it is the body of a `let`.
    A frame for each on the way down is more than a browser's stack has at a
    thousand of them, so what map_term would go into next waits in a list. */
-let iter_ids = (~patterns=false, ~f: list(Id.t) => unit, root: t): unit => {
+let iter_ids =
+    (~patterns=false, ~skip_exp=_ => false, ~f: list(Id.t) => unit, root: t)
+    : unit => {
   let inside = ref([]);
   let later = (continue, tagged) => {
     let visit = () => {
@@ -117,6 +119,7 @@ let iter_ids = (~patterns=false, ~f: list(Id.t) => unit, root: t): unit => {
     inside := [visit, ...inside^];
     tagged;
   };
+  let exp = (continue, e) => skip_exp(e) ? e : later(continue, e);
   let now = (continue, tagged) => {
     if (patterns) {
       f(IdTagged.ids(tagged));
@@ -134,7 +137,7 @@ let iter_ids = (~patterns=false, ~f: list(Id.t) => unit, root: t): unit => {
   go([
     () =>
       ignore(
-        map_term(~f_exp=later, ~f_mod=later, ~f_pat=now, ~f_mpat=now, root),
+        map_term(~f_exp=exp, ~f_mod=later, ~f_pat=now, ~f_mpat=now, root),
       ),
   ]);
 };

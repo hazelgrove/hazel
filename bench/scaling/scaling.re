@@ -45,6 +45,7 @@ type stage =
   /* evaluating the edited program with the cache of the evaluation before */
   | Reeval
   | SelectAll
+  | Stream
   /* an edit with a `(`, which leaves an item unfinished: the action, then
      the term, for which that item is completed */
   | Unfinished;
@@ -59,6 +60,7 @@ let stage_name = (stage: stage): string =>
   | Edit => "edit"
   | Reeval => "re-eval"
   | SelectAll => "select all"
+  | Stream => "stream"
   | Unfinished => "unfinished"
   };
 
@@ -70,6 +72,7 @@ let expected = (stage: stage): float =>
   | Statics
   | Syntax
   | SelectAll
+  | Stream
   | Eval => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
@@ -391,7 +394,19 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
                 Select.all(model.state.zipper).selection,
               )
             );
-          [(SelectAll, select_all)];
+          let (ids, _) =
+            count(() => EvalWorklist.pending_ids(cached.info_map));
+          let (_, stream) =
+            count(() =>
+              EvalWorklist.remove_streamed_ids(
+                {
+                  ...IncrEval.empty_outbox,
+                  completed: state.incr_eval,
+                },
+                ids,
+              )
+            );
+          [(SelectAll, select_all), (Stream, stream)];
         } else {
           [];
         };

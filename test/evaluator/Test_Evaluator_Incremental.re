@@ -4263,6 +4263,24 @@ module Waiting = {
         let (_, _, prev) = eval_incr(before);
         let after = replace_int_lit(~from=2, ~to_=7, before);
         let (_, _, incr) = eval_incr(~prev, after);
+        /* A batch clears the same pending marks as its entries arriving
+           separately, including when a reused entry subsumes a module. */
+        let covered =
+          Id.Map.fold(
+            incr.entries,
+            ~init=Id.Set.empty,
+            ~f=(~key as id, ~data as entry, ids) => {
+              let one = IncrEval.add_entry(id, entry, IncrEval.empty);
+              Id.Set.union(ids, Id.Set.of_list(IncrEval.visible_ids(one)));
+            },
+          );
+        if (!
+              Id.Set.equal(
+                covered,
+                Id.Set.of_list(IncrEval.visible_ids(incr)),
+              )) {
+          QCheck.Test.fail_report("stream coverage depends on batching");
+        };
         let not_run_again = IncrEval.frozen_ids(incr);
         let found =
           List.filter(List.init(List.length(defs), ~f=Fn.id), ~f=i =>
