@@ -96,7 +96,7 @@ the types of the variables it uses, and on nothing else.
 
 A definition in which nothing is left out is walked once, and notes nothing. One
 with uses is walked once more, and again where a use only shows when another is known,
-as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 100 walks the
+as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 50 walks the
 uses that are left are refused with an error that says so.
 
 Statics walks the whole program at each edit, so there is nothing yet that would

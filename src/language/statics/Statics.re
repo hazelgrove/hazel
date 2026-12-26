@@ -222,13 +222,12 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
    `go` knows them by object, not by place. That is enough, as no term has one
    object in two places: substitution copies a value wherever it puts it.
 
-   It lists the parts that are checked against a type written elsewhere. A
-   labeled tuple type written there has the part looked at twice, once for its
-   type alone (see the end of uexp_to_info_map). If that pass went into such
-   parts of its own, the passes would double at each level of nesting.
-
-   One is walked all the same where it can say a type argument that is looked for
-   (Inference.is_needed), as the argument of `id(1)` does.
+   It lists the parts that are checked against a type written elsewhere, and of
+   those `go` leaves out all but the ones that can say a type argument that is
+   looked for (Inference.is_needed), as the argument of `id(1)` does. A labeled
+   tuple type written there has the part looked at twice, once for its type alone
+   (see the end of uexp_to_info_map). If that pass went into such parts of its
+   own, the passes would double at each level of nesting.
 
    Nothing may read what comes of such a part, be it by way of the info map. */
 let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {

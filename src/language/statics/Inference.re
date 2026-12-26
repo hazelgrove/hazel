@@ -106,7 +106,7 @@ let unknown_id = (site: Id.t, i: int): Id.t =>
    are finitely many uses, which statics cannot promise here: a type argument can
    be a `poly`, and so a use again. So the walk after this many refuses every use
    without its arguments. */
-let max_walks = 100;
+let max_walks = 50;
 
 /* What the next walk knows more than [t] did. */
 let next = (t: t): known => {

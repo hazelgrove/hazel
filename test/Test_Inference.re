@@ -811,7 +811,7 @@ let tests = (
           let src =
             id
             ++ "id"
-            ++ String.concat(List.init(100, ~f=_ => "(id)"))
+            ++ String.concat(List.init(50, ~f=_ => "(id)"))
             ++ "(1)";
           check(
             list(string),
@@ -821,7 +821,7 @@ let tests = (
               ++ at_types
               ++ "e@<Int>",
             ],
-            Test_Statics_ImplicitQuantification.messages(src),
+            messages(fst(checked(AtOnce.exp(src)))),
           );
         },
       ),
