@@ -272,9 +272,7 @@ let hidden_member =
     ~until=Hidden_types,
     "a member of the wrong type, at a type that the signature hides",
     "module B : { type M; let y : M } = { type M = (Int, Int); let y = (true, 2) } in 1",
-    Unread([
-      "Unexpected label y; no labels were expected",
-    ]),
+    Unread(["Unexpected label y; no labels were expected"]),
   );
 
 /* A signature S, what is taken of a module of it, and modules given S. */
@@ -933,18 +931,17 @@ let rec signature_text = (members: list(member)): string => {
   let line = ({ keyword, name, typed }, ty) =>
     Some(keyword ++ " " ++ name ++ (typed ? " : " ++ ty : ""));
   braced(
-       List.map(
-         members,
-         ~f=
-           fun
-           | Value(_, _, Too_many)
-           | Module(_, _, Too_many) => None
-           | Value(l, ty, _) => line(l, ty_text(ty))
-           | Type(name, ty, _) =>
-             Some("type " ++ name ++ " = " ++ ty_text(ty))
-           | Module(l, members, _) => line(l, signature_text(members)),
-       ),
-     );
+    List.map(
+      members,
+      ~f=
+        fun
+        | Value(_, _, Too_many)
+        | Module(_, _, Too_many) => None
+        | Value(l, ty, _) => line(l, ty_text(ty))
+        | Type(name, ty, _) => Some("type " ++ name ++ " = " ++ ty_text(ty))
+        | Module(l, members, _) => line(l, signature_text(members)),
+    ),
+  );
 };
 
 /* The items in another order, drawn by the numbers: but the types stay in

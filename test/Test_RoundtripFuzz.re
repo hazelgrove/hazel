@@ -930,13 +930,14 @@ module Written = {
       |]
     };
 
-    /* Draw the boundary as well as the operands: arbitrary combinations
-       seldom put a stray piece at the end of a type or module item. */
-    let boundary = {
-      open QCheck.Gen;
-      let* name = oneof_list(["x", "y", "z"]);
-      let* op = oneof_list(["!!!", "!:", "@@@"]);
-      let+ words = oneof_list([
+  /* Draw the boundary as well as the operands: arbitrary combinations
+     seldom put a stray piece at the end of a type or module item. */
+  let boundary = {
+    open QCheck.Gen;
+    let* name = oneof_list(["x", "y", "z"]);
+    let* op = oneof_list(["!!!", "!:", "@@@"]);
+    let+ words =
+      oneof_list([
         ["1", op, "-2"],
         ["fun", name, ":", "a", "==", "x", "->", name],
         [name, ":a", "b(c)", op, "1"],
@@ -946,8 +947,8 @@ module Written = {
         ["1", ":", "(a", ">", name, "->", "c)"],
         ["type", "t", "=", "?", "**", "Int", "+", "a", "in", name],
       ]);
-      List.map(words, ~f=t => Token(t));
-    };
+    List.map(words, ~f=t => Token(t));
+  };
   let gen: QCheck.Gen.t(list(node)) = {
     open QCheck.Gen;
     let rec run = (sort: Sort.t, depth) => {
@@ -1234,12 +1235,19 @@ let printed_programs =
           );
         let printed = print(e);
         let direct = term(printed);
-        let reads = same(e, direct) || {
-          let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
-          has_stray_piece(e)
-          && parens(printed) > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e))
-          && same(PrintedHoles.holes_as_text(e), PrintedHoles.holes_as_text(direct));
-        };
+        let reads =
+          same(e, direct)
+          || {
+            let parens = seg =>
+              String.count(print_g(seg), ~f=Char.equal('('));
+            has_stray_piece(e)
+            && parens(printed)
+            > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e))
+            && same(
+                 PrintedHoles.holes_as_text(e),
+                 PrintedHoles.holes_as_text(direct),
+               );
+          };
         let again = () =>
           term(
             has_marked_hole(printed)
@@ -1282,7 +1290,13 @@ let unfinished =
       let gen = {
         let* op = oneof_list(["+", "-", "=="]);
         let* outer = oneof_list(["*", "**", "/"]);
-        let+ tail = oneof_list(["(a > b, c", "[a > b, c", "(a > b -> c", "(a > b !!! c"]);
+        let+ tail =
+          oneof_list([
+            "(a > b, c",
+            "[a > b, c",
+            "(a > b -> c",
+            "(a > b !!! c",
+          ]);
         "(x " ++ op ++ " y) " ++ outer ++ " 1 : " ++ tail;
       };
       QCheck.make(~print=Fn.id, gen);
@@ -1290,13 +1304,20 @@ let unfinished =
     text => {
       let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
       let e = read(text);
-      let bare = Exp.map_term(~f_exp=(continue, e) => switch(continue(e)) {
-        | {term: Parens({term: BinOp(_), _} as inner), _} => inner
-        | e => e
-      }, e);
+      let bare =
+        Exp.map_term(
+          ~f_exp=
+            (continue, e) =>
+              switch (continue(e)) {
+              | { term: Parens({ term: BinOp(_), _ } as inner), _ } => inner
+              | e => e
+              },
+          e,
+        );
       let printed = ReadBack.exp_to_segment(bare);
       let same = Test_Printed.Law.same_reading(e);
-      same(MakeTerm.from_zip_for_sem(Zipper.unzip(printed), ~root=Exp).term) && same(read(print_g(printed)));
+      same(MakeTerm.from_zip_for_sem(Zipper.unzip(printed), ~root=Exp).term)
+      && same(read(print_g(printed)));
     },
   );
 
@@ -1345,7 +1366,10 @@ let tests = [
   typed_regressions,
   replay_regressions,
   retyped_regressions,
-  ("Round-Trip: Printed Programs", [stray_operators, ...unfinished] @ printed_programs),
+  (
+    "Round-Trip: Printed Programs",
+    [stray_operators, ...unfinished] @ printed_programs,
+  ),
   (
     "Round-Trip: Fuzz",
     [

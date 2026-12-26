@@ -230,7 +230,12 @@ let arb_text = (~fuel=?, ()) => {
         (1, oneof_list(["\n", "  ", " # c # ", "#c#"])),
       ]);
     let+ gaps = list_size(pure(List.length(tokens)), gap);
-    List.map2_exn(tokens, gaps, ~f=(text,gap): FastParse.tok => {text, gap});
+    List.map2_exn(tokens, gaps, ~f=(text, gap): FastParse.tok =>
+      {
+        text,
+        gap,
+      }
+    );
   };
   make(~print=Mistyped.text_of, ~shrink=Shrink.list_spine, gen);
 };
@@ -310,13 +315,18 @@ let found = [
     ["type A ( ) = ? in 9", "typfun A ( ) -> x", "type A() = ? in 9"],
   ),
   (
-    "an applied variant after a leading plus",
+    "an applied variant in a sum after a leading plus",
     [
       "type t = + A(Int) + B -> C in 1",
       "type t = + A(Int) + B ... C in 1",
       "type t = + A(Int) + B.c in 1",
       "type t = + A(Int, Bool) + B -> C in 1",
       "type t = + A(_=Int) + B -> C in 1",
+    ],
+  ),
+  (
+    "a single variant after a leading plus",
+    [
       "type t = + A(Int) -> B in 1",
       "type t = + A(Int) ... B in 1",
       "type t = + A(Int).b in 1",

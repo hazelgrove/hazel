@@ -1233,7 +1233,8 @@ let any_order = {
     ~count=2000,
     ~slow_cases=cases(5),
     "reads as the text read whole",
-    cases(3), case =>
+    cases(3),
+    case =>
     switch (check(case)) {
     | None => true
     | Some(failure) =>
@@ -1331,7 +1332,9 @@ let text_after = (text, edit): string => {
 
 let rec select_until = (~tries=1000, from, until, z) =>
   tries == 0
-  || String.length(Printer.selected_text(~shown=false, ~holes="", ~concave_holes="", z))
+  || String.length(
+       Printer.selected_text(~shown=false, ~holes="", ~concave_holes="", z),
+     )
   >= until
   - from
     ? z
@@ -1470,7 +1473,13 @@ let steps = (text, edit): list((string, Zipper.t)) => {
     after(selected(from, until) |> perform(_, Paste(s)))
   | Copied(from, until, i) =>
     let copied = selected(from, until);
-    let s = Printer.selected_text(~shown=false, ~holes="", ~concave_holes="", copied);
+    let s =
+      Printer.selected_text(
+        ~shown=false,
+        ~holes="",
+        ~concave_holes="",
+        copied,
+      );
     /* As CodeEditable does: not for a part of a token. */
     let content = copied.selection.content;
     if (String.equal(print(content), s)) {
@@ -2157,7 +2166,8 @@ let delimiter_taken_for_word = (tree, { at, _ }: change, difference): bool =>
   };
 
 let changed_word = {
-  let cases = size => QCheck.make(gen_change(~size), ~print=((_, change)) =>
+  let cases = size =>
+    QCheck.make(gen_change(~size), ~print=((_, change)) =>
       show_change(change)
     );
   QuickAndSlow.law(
@@ -2952,12 +2962,11 @@ let tests = [
     @ [projected]
     @ owed_spaces
     @ kept
-    @ no_faults
+    @ no_faults,
   ),
   (
     "Typing Order: Changed Words",
-    List.map(changed_words, ~f=changed_case)
-    @ changed_word
+    List.map(changed_words, ~f=changed_case) @ changed_word,
   ),
   ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
   (
@@ -2991,10 +3000,7 @@ let tests = [
         ],
       ),
   ),
-  (
-    "Typing Order: Any Order",
-    any_order
-  ),
+  ("Typing Order: Any Order", any_order),
   (
     "Typing Order: Known Exceptions",
     List.map(known_exceptions, ~f=example_case),

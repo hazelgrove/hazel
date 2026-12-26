@@ -17,7 +17,8 @@ let open_paren_before_newline = text => {
   let lexbuf = Lexing.from_string(text);
   let rec go = opens =>
     switch (Lexer.raw_token(lexbuf)) {
-    | EOF => List.exists(opens, ~f=i => Stdlib.String.contains_from(text, i, '\n'))
+    | EOF =>
+      List.exists(opens, ~f=i => Stdlib.String.contains_from(text, i, '\n'))
     | _ =>
       switch (Lexing.lexeme(lexbuf), opens) {
       | ("(", _) => go([Lexing.lexeme_end(lexbuf), ...opens])
@@ -32,15 +33,22 @@ let open_paren_before_newline = text => {
 /* Completion uses layout. Print over several lines so that an unfinished
    form has the same extent when the editor reads it again. */
 let unfinished_reads_back = (typed, term) => {
-  let printed = ExpToSegment.exp_to_segment(
-    ~settings=ExpToSegment.Settings.editable(~inline=false), term)
+  let printed =
+    ExpToSegment.exp_to_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline=false),
+      term,
+    )
     |> EditingPrelude.print_seg;
   switch (Typed.read(printed)) {
   | None => QCheck.Test.fail_reportf("Unreadable: %s", printed)
   | Some(reread) =>
     Printed.equal.exp(holes_as_text(term), holes_as_text(reread))
     || open_paren_before_newline(typed)
-    || QCheck.Test.fail_reportf("Unfinished %S changed when printed as %S", typed, printed)
+    || QCheck.Test.fail_reportf(
+         "Unfinished %S changed when printed as %S",
+         typed,
+         printed,
+       )
   };
 };
 
@@ -380,11 +388,13 @@ let invalid_input_tests = (
       )
     ),
     /* A hole as a module binder prints its pieces, not a bare `?`. */
-    test_case("A hole as a module binder reads back", `Quick, () =>
-      {
+    test_case(
+      "A hole as a module binder reads back",
+      `Quick,
+      () => {
         let term = Option.value_exn(Typed.read("module B x = 1 in 2"));
         check(bool, "binder", true, print_reads_back(term));
-      }
+      },
     ),
     test_case(
       "An ascription in a hole keeps the next piece out of its type",
@@ -870,8 +880,12 @@ let invalid_input_tests = (
     ),
     /* `->` joins the hole at its own precedence, tighter than `+`. */
     test_case("A hole joined by a known operator reads back", `Quick, () =>
-      check(bool, "reads back", true,
-        print_reads_back(Option.value_exn(Typed.read("w ? -> 1 + 2"))))
+      check(
+        bool,
+        "reads back",
+        true,
+        print_reads_back(Option.value_exn(Typed.read("w ? -> 1 + 2"))),
+      )
     ),
     /* An atomic value after `.` parses as a one-piece hole; it needs no
        parens, or each reprint adds a pair. A projection stays as it is. */
@@ -963,7 +977,12 @@ let invalid_input_tests = (
     ),
     test_case("An unmatched closer keeps the start of its operand", `Quick, () =>
       List.iter(["x )\ny ) != z", "fun x -> (a, b) = b, c\n)"], ~f=text =>
-        check(bool, text, true, unfinished_reads_back(text, Option.value_exn(Typed.read(text))))
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        )
       )
     ),
     ...typed_invalid_forms,

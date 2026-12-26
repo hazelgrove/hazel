@@ -15,120 +15,132 @@ let stray_tokens =
     ],
   );
 
-  let delimiters = [
-    ")",
-    "]",
-    "}",
-    "in",
-    "then",
-    "else",
-    "=",
-    "->",
-    "=>",
-    "end",
-  ];
-  let strays = ["zz", "7", {|"s"|}, "true"];
+let delimiters = [
+  ")",
+  "]",
+  "}",
+  "in",
+  "then",
+  "else",
+  "=",
+  "->",
+  "=>",
+  "end",
+];
+let strays = ["zz", "7", {|"s"|}, "true"];
 
 let change = (~loose=false, seed, render): list(FastParse.tok) => {
-    let st = Stdlib.Random.State.make([|seed|]);
-    let int = n => Stdlib.Random.State.int(st, max(n, 1));
-    let printed = render(int);
-    switch (FastParse.lex_with_gaps(printed)) {
-    | None => [{gap: "", text: printed}]
-    | Some((tokens, trailing)) =>
-      let tokens =
-        List.map(tokens, ~f=(t: FastParse.tok) =>
-          String.equal(t.gap, " ") && int(4) == 0
-            ? {
-              ...t,
-              gap: "\n",
-            }
-            : t
-        );
-      let token = (text): FastParse.tok => {
-        gap: " ",
-        text,
-      };
-      let insert = (i, extra, tokens: list(FastParse.tok)) =>
-        List.take(tokens, i) @ extra @ List.drop(tokens, i);
-      let insert_at = (i, tok, tokens) => insert(i, [tok], tokens);
-      let edit = (tokens: list(FastParse.tok)) => {
-        let n = List.length(tokens);
-        switch (int(loose ? 10 : 6)) {
-        | 0 =>
-          let at =
-            List.filter_mapi(tokens, ~f=(i, t) =>
-              List.mem(delimiters, t.text, ~equal=String.equal)
-                ? Some(i) : None
-            );
-          switch (at) {
-          | [] => tokens
-          | _ =>
-            let i = List.nth_exn(at, int(List.length(at)));
-            List.filteri(tokens, ~f=(j, _) => j != i);
-          };
-        | 1 =>
-          let stray = List.nth_exn(strays, int(List.length(strays)));
-          let is_string = String.is_prefix(~prefix="\"");
-          let after_strings =
-            List.filter_mapi(tokens, ~f=(i, t) =>
-              is_string(t.text) ? Some(i + 1) : None
-            );
-          /* A string often comes right after another, `"a""s"`: seldom so by
-             chance, and a quote there has to open it. */
-          is_string(stray) && !List.is_empty(after_strings) && int(2) == 0
-            ? insert_at(
-                List.nth_exn(
-                  after_strings,
-                  int(List.length(after_strings)),
-                ),
-                {
-                  gap: "",
-                  text: stray,
-                },
-                tokens,
-              )
-            : insert_at(int(n + 1), token(stray), tokens);
-        | 2 => insert_at(int(n + 1), token("!!!"), tokens)
-        | 3 =>
-          /* A second rule started in a pattern, or a stray item before
-             the end of a module. Neither needs a valid program of its own. */
-          let at =
-            List.filter_mapi(tokens, ~f=(i, t) =>
-              switch (t.text) {
-              | "=>"
-              | "}" => Some((i, t.text))
-              | _ => None
-              }
-            );
-          switch (at) {
-          | [_, ..._] when int(2) == 0 =>
-            let (i, before) = List.nth_exn(at, int(List.length(at)));
-            let extra =
-              String.equal(before, "=>")
-                ? ["|", "_", "=>", "w"] : [int(2) == 0 ? "?" : "^w^"];
-            insert(i, List.map(extra, ~f=token), tokens);
-          | _ => insert_at(int(n) + 1, token("w"), tokens)
-          };
-        | 4 => insert_at(int(n + 1), token(int(2) == 0 ? "(" : ")"), tokens)
+  let st = Stdlib.Random.State.make([|seed|]);
+  let int = n => Stdlib.Random.State.int(st, max(n, 1));
+  let printed = render(int);
+  switch (FastParse.lex_with_gaps(printed)) {
+  | None => [
+      {
+        gap: "",
+        text: printed,
+      },
+    ]
+  | Some((tokens, trailing)) =>
+    let tokens =
+      List.map(tokens, ~f=(t: FastParse.tok) =>
+        String.equal(t.gap, " ") && int(4) == 0
+          ? {
+            ...t,
+            gap: "\n",
+          }
+          : t
+      );
+    let token = (text): FastParse.tok => {
+      gap: " ",
+      text,
+    };
+    let insert = (i, extra, tokens: list(FastParse.tok)) =>
+      List.take(tokens, i) @ extra @ List.drop(tokens, i);
+    let insert_at = (i, tok, tokens) => insert(i, [tok], tokens);
+    let edit = (tokens: list(FastParse.tok)) => {
+      let n = List.length(tokens);
+      switch (int(loose ? 10 : 6)) {
+      | 0 =>
+        let at =
+          List.filter_mapi(tokens, ~f=(i, t) =>
+            List.mem(delimiters, t.text, ~equal=String.equal)
+              ? Some(i) : None
+          );
+        switch (at) {
+        | [] => tokens
         | _ =>
-          let (before, after) = List.split_n(tokens, int(n + 1));
-          let stray = token(List.nth_exn(stray_tokens, int(List.length(stray_tokens))));
-          let rest = List.drop(after, 1);
-          switch (int(4)) {
-          | 0 => before @ rest
-          | 1 => before @ [stray, ...rest]
-          | _ => before @ [stray, ...after]
-          };
-
+          let i = List.nth_exn(at, int(List.length(at)));
+          List.filteri(tokens, ~f=(j, _) => j != i);
+        };
+      | 1 =>
+        let stray = List.nth_exn(strays, int(List.length(strays)));
+        let is_string = String.is_prefix(~prefix="\"");
+        let after_strings =
+          List.filter_mapi(tokens, ~f=(i, t) =>
+            is_string(t.text) ? Some(i + 1) : None
+          );
+        /* A string often comes right after another, `"a""s"`: seldom so by
+           chance, and a quote there has to open it. */
+        is_string(stray) && !List.is_empty(after_strings) && int(2) == 0
+          ? insert_at(
+              List.nth_exn(after_strings, int(List.length(after_strings))),
+              {
+                gap: "",
+                text: stray,
+              },
+              tokens,
+            )
+          : insert_at(int(n + 1), token(stray), tokens);
+      | 2 => insert_at(int(n + 1), token("!!!"), tokens)
+      | 3 =>
+        /* A second rule started in a pattern, or a stray item before
+           the end of a module. Neither needs a valid program of its own. */
+        let at =
+          List.filter_mapi(tokens, ~f=(i, t) =>
+            switch (t.text) {
+            | "=>"
+            | "}" => Some((i, t.text))
+            | _ => None
+            }
+          );
+        switch (at) {
+        | [_, ..._] when int(2) == 0 =>
+          let (i, before) = List.nth_exn(at, int(List.length(at)));
+          let extra =
+            String.equal(before, "=>")
+              ? ["|", "_", "=>", "w"] : [int(2) == 0 ? "?" : "^w^"];
+          insert(i, List.map(extra, ~f=token), tokens);
+        | _ => insert_at(int(n) + 1, token("w"), tokens)
+        };
+      | 4 => insert_at(int(n + 1), token(int(2) == 0 ? "(" : ")"), tokens)
+      | _ =>
+        let (before, after) = List.split_n(tokens, int(n + 1));
+        let stray =
+          token(
+            List.nth_exn(stray_tokens, int(List.length(stray_tokens))),
+          );
+        let rest = List.drop(after, 1);
+        switch (int(4)) {
+        | 0 => before @ rest
+        | 1 => before @ [stray, ...rest]
+        | _ => before @ [stray, ...after]
         };
       };
-      let rec edits = (k, tokens) =>
-        k == 0 ? tokens : edits(k - 1, edit(tokens));
-      let count = loose && int(3) == 0 ? 0 : 1 + int(3);
-      let tokens = edits(count, tokens);
-      String.is_empty(trailing) ? tokens : tokens @ [{FastParse.gap: trailing, text: ""}];
     };
+    let rec edits = (k, tokens) =>
+      k == 0 ? tokens : edits(k - 1, edit(tokens));
+    let count = loose && int(3) == 0 ? 0 : 1 + int(3);
+    let tokens = edits(count, tokens);
+    String.is_empty(trailing)
+      ? tokens
+      : tokens
+        @ [
+          {
+            FastParse.gap: trailing,
+            text: "",
+          },
+        ];
+  };
 };
 
 let text_of = tokens =>
@@ -139,7 +151,11 @@ let text = (seed, exp) =>
     int(2) == 0
       ? Printer.of_segment(
           ~holes="?",
-          PrettySegment.prettify(~width=20 + int(60), ReadBack.exp_to_segment(exp)),
+          PrettySegment.prettify(
+            ~width=20 + int(60),
+            ReadBack.exp_to_segment(exp),
+          ),
         )
       : ReadBack.defensive_print(exp)
-  ) |> text_of;
+  )
+  |> text_of;

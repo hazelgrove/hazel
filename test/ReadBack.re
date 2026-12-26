@@ -48,7 +48,9 @@ let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
   let _ =
     Grammar.map_exp_annotation(
       ann => {
-        if (f(ann)) {found := true;};
+        if (f(ann)) {
+          found := true;
+        };
         ann;
       },
       e,
@@ -207,10 +209,7 @@ let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
       };
     } else {
       let same_term =
-        Printed.equal.exp(
-          holes_as_text(term),
-          holes_as_text(reread),
-        );
+        Printed.equal.exp(holes_as_text(term), holes_as_text(reread));
       (
         switch (typed) {
         | Some(typed) =>

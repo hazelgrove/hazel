@@ -68,8 +68,9 @@ let around_caret =
 let merging = (~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t =>
   switch (Insert.will_merge(z)) {
   | Some(_) =>
-    z |> Insert.merge_or_noop(~root)
-      |> around_caret(~was, ~settled, ~d=Left, ~root)
+    z
+    |> Insert.merge_or_noop(~root)
+    |> around_caret(~was, ~settled, ~d=Left, ~root)
   | None => around_caret(~was, ~settled, ~d, z, ~root)
   };
 
