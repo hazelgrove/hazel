@@ -121,6 +121,9 @@ let projector_view =
     parent: action => {
       switch (action) {
       | SetSyntax(segment) => on_syntax(segment)
+      /* A defined livelit's use with splices, written as a term. */
+      | SetTerm(Exp(e), _) =>
+        on_syntax(ProjectorInfo.utility_shown.exp_to_seg(~inline=true, e))
       | SetTerm(_)
       | SampleFocus(_)
       | Probe(_)

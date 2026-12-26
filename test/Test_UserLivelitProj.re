@@ -505,6 +505,23 @@ let init_tests = {
         );
       },
     ),
+    test_case(
+      "a new use's splices hold the code init's new_splice gives",
+      `Quick,
+      () => {
+        let program =
+          Test_UserLivelits.two(
+            "let x = 1 in ^^livelit(^two((lo=(x), hi=(2))))",
+          );
+        let text = started(program, "two");
+        check(
+          bool,
+          "hi=(9) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="hi=(9)"),
+        );
+      },
+    ),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
       check(
         string,
@@ -614,6 +631,57 @@ let cache_tests = {
   ];
 };
 
+/* A model an update answers, with the splices it makes or sets, written
+   into the use (SpliceStore): a ref becomes the splice it names. */
+let splice_store_tests = {
+  let id = Id.to_string(Id.mk());
+  let model =
+    IdTagged.FreshGrammar.Exp.tuple([
+      UserLivelitEval.splice_ref(id, IdTagged.FreshGrammar.Exp.empty_hole()),
+      IdTagged.FreshGrammar.Exp.int(3),
+    ]);
+  let written = (~existing, effects) =>
+    SpliceStore.write_model(
+      ~parse=SpliceStore.parse^,
+      ~effects,
+      ~existing,
+      model,
+    )
+    |> SpliceStore.splice_ids;
+  [
+    test_case("a new splice is written by its id", `Quick, () =>
+      check(
+        list(string),
+        "ids",
+        [id],
+        written(
+          ~existing=[],
+          [UserLivelitEval.NewSplice(id, Some("1 + 2"))],
+        ),
+      )
+    ),
+    test_case("a splice the use holds is written by its id", `Quick, () =>
+      check(list(string), "ids", [id], written(~existing=[id], []))
+    ),
+    test_case("a set splice is written with a fresh id", `Quick, () =>
+      check(
+        bool,
+        "a fresh id",
+        true,
+        switch (
+          written(~existing=[id], [UserLivelitEval.SetSplice(id, "7")])
+        ) {
+        | [other] => !String.equal(other, id)
+        | _ => false
+        },
+      )
+    ),
+    test_case("a ref to no splice of the use is left a value", `Quick, () =>
+      check(list(string), "ids", [], written(~existing=[], []))
+    ),
+  ];
+};
+
 let tests = (
   "UserLivelitProj",
   draw_tests
@@ -622,5 +690,6 @@ let tests = (
   @ shape_tests
   @ key_tests
   @ init_tests
-  @ cache_tests,
+  @ cache_tests
+  @ splice_store_tests,
 );

@@ -199,13 +199,20 @@ module M: Projector = {
     | None => None
     };
 
-  /* A use's parenthesized values are its splices (Shape.splice_parens). */
+  /* A defined livelit's use's parenthesized values are its splices
+     (Shape.splice_parens). A built-in's model has none: its OCaml reads it
+     as written. */
   let init = (any: Language.Any.t, seg: Base.segment) =>
     switch (any) {
     | Exp(e) =>
       switch (livelit_app(e)) {
-      | Some(_) =>
-        Some(((), Option.map(splice_parens(seg), ~f=s => Syntax(s))))
+      | Some((name, _)) =>
+        let builtin =
+          List.exists(Livelit.livelits, ~f=(ll: LivelitCtx.raw_livelit) =>
+            String.equal(ll.name, name)
+          );
+        let override = builtin ? None : splice_parens(seg);
+        Some(((), Option.map(override, ~f=s => Syntax(s))));
       | None => None
       }
     | Pat(_)
@@ -497,6 +504,7 @@ module M: Projector = {
             |> Result.map(~f=((value, model_elab, html)) => {
                  /* The model an update answers, with the splices it makes
                     or sets written into the use (SpliceStore). */
+                 let existing = SpliceStore.splice_ids(model);
                  let inject = action =>
                    switch (
                      UserLivelitEval.update_effects(
@@ -505,12 +513,16 @@ module M: Projector = {
                        action,
                      )
                    ) {
+                   /* A use with no splices before or after is written as a
+                      built-in's is. */
+                   | Ok((new_model, [])) when List.is_empty(existing) =>
+                     write(new_model)
                    | Ok((new_model, effects)) =>
                      write_term(
                        SpliceStore.write_model(
                          ~parse=info.utility.string_to_exp,
                          ~effects,
-                         ~existing=SpliceStore.splice_ids(model),
+                         ~existing,
                          new_model,
                        ),
                      )

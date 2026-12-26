@@ -42,6 +42,17 @@ let shadowing =
     ),
   );
 
+/* A livelit with two splices, made by init, whose use is the sum of their
+   code's values in the client's scope. */
+let two = (body: string): string =>
+  "let ^two = { type Model = (lo=SpliceRef, hi=SpliceRef); type Action = Int; type Expansion = Int; "
+  ++ "let init = NewSplice(((IntT, Some(\"0\")), fun lo -> NewSplice(((IntT, Some(\"9\")), fun hi -> Pure((lo=lo, hi=hi)))))); "
+  ++ "let update = fun m -> fun a -> Pure(m); "
+  ++ "let view = fun m -> Pure(Text(\"n\")); "
+  ++ "let expand = fun m -> case (m.lo, m.hi) | (SpliceRef((_, lo)), SpliceRef((_, hi))) => lo + hi end "
+  ++ "} in "
+  ++ body;
+
 let on_one_line = (text: string): string =>
   String.split_on_chars(text, ~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
@@ -135,6 +146,16 @@ let statics_cases = [
     ),
     [],
   ),
+  (
+    "a splice's code is typed in the client's scope",
+    two("let x = 1 in ^two((lo=(x), hi=(2)))"),
+    [],
+  ),
+  (
+    "a splice's code that is ill-typed is marked where it is written",
+    two("^two((lo=(1 + \"a\"), hi=(2)))"),
+    ["\"a\": Expecting type Int but got inconsistent type String"],
+  ),
 ];
 
 /* Only a module expression defines a livelit, so any other definition is
@@ -202,6 +223,11 @@ let evaluation_cases = [
     "let x = 5 in " ++ def("^dbl(x)"),
   ),
   ("a use of an inner definition is its expansion", "\"a!\"", shadowing),
+  (
+    "a splice's code runs in the client's scope",
+    "7",
+    two("let x = 5 in ^two((lo=(x), hi=(2)))"),
+  ),
   (
     "a use of a definition not yet written is indeterminate, and the program goes on",
     "7",
