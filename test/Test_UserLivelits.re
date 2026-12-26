@@ -28,6 +28,20 @@ let def =
   ++ " } in "
   ++ body;
 
+/* An inner definition of ^dbl, of other types, under the outer one. */
+let shadowing =
+  def(
+    def(
+      ~types=
+        "type Model = String; type Action = Int; type Expansion = String;",
+      ~init="let init = Pure(\"\");",
+      ~update="let update = fun m -> fun a -> Pure(m);",
+      ~view="let view = fun m -> Pure(Text(m));",
+      ~expand="let expand = fun m -> m ++ \"!\"",
+      "^dbl(\"a\")",
+    ),
+  );
+
 let on_one_line = (text: string): string =>
   String.split_on_chars(text, ~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
@@ -111,6 +125,7 @@ let statics_cases = [
     ),
     ["true: Expecting type Int but got inconsistent type Bool"],
   ),
+  ("an inner definition shadows an outer one", shadowing, []),
   (
     "a helper type named HTML, which does not change what view is checked against",
     def(
@@ -178,6 +193,17 @@ let evaluation_cases = [
     "a model is code in the client's scope",
     "10",
     "let x = 5 in " ++ def("^dbl(x)"),
+  ),
+  ("a use of an inner definition is its expansion", "\"a!\"", shadowing),
+  (
+    "a use of a definition not yet written is indeterminate, and the program goes on",
+    "7",
+    "let ^x = ? in let _ = ^x(3) in 7",
+  ),
+  (
+    "a use of a definition that is not a module expression runs what it names",
+    "6",
+    "let m = { type Model = Int; type Action = Int; type Expansion = Int; let init = Pure(1); let update = fun m -> fun a -> Pure(m + a); let view = fun m -> Pure(Text(\"n\")); let expand = fun m -> m * 2 } in let ^x = m in ^x(3)",
   ),
 ];
 
