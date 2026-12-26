@@ -662,13 +662,15 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+let definition_named = name =>
+  List.find(s => EditorWork.name(s) == name, EditorWork.definitions);
+
 /* Split the normal digit edit at the points where the editor can yield.
    Like the UI with deferred statics, draw with the old information first.
    Prime completion on the original program so all three positions
    have a warm source. */
 let definition_counts = (n, name) => {
-  let shape =
-    List.find(s => EditorWork.name(s) == name, EditorWork.definitions);
+  let shape = definition_named(name);
   /* The first insert initializes completion's examples. Include that
      cost in none of the positions, even if the first literal is in an
      expression and the program ends at a different sort. */
@@ -791,6 +793,11 @@ let siblings_budget = () => {
 
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--typing", shape, n] =>
+    /* First the token for the caret, then the clipboard text. */
+    let n = int_of_string(n);
+    print_endline(EditorWork.literal(n / 2));
+    print_string(EditorWork.definition(definition_named(shape), n));
   | ["--definition", shape, n] => definition_counts(int_of_string(n), shape)
   | ["--list"] =>
     self_test();
@@ -802,7 +809,7 @@ let () =
   | []
   | [_, _, ..._] =>
     prerr_endline(
-      "usage: scaling.bc.js --list | --definition SHAPE SIZE | [--verbose] FAMILY",
+      "usage: scaling.bc.js --list | --definition SHAPE SIZE | --typing SHAPE SIZE | [--verbose] FAMILY",
     );
     exit(2);
   };
