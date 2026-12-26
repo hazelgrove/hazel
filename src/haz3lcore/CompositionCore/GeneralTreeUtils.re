@@ -211,12 +211,46 @@ let refusal = ((old, by): renaming, reason: string): string => {
   "Not renaming " ++ old ++ " to \"" ++ by.name ++ "\": " ++ reason;
 };
 
+/* A label read through ? can denote a member at run time even though
+   statics cannot link the two. Only the carrier matters: an unrelated
+   tuple with a known type can use exactly the same label. */
+let uncertain_read = (m:Statics.Map.t, old, by) => {
+  let unknown = e =>
+    Statics.Map.lookup_exp(Exp.rep_id(e),m)
+    |> Option.exists(~f=(i:Info.exp) => Typ.is_unknown(Typ.weak_head_normalize(i.typ_ctx,i.syn_ty)));
+  let reads = info =>
+    List.exists(Info.ancestors_of(info),~f=id =>
+      switch(Statics.Map.lookup(id,m)){
+      | Some(InfoExp({user_term:{term:Dot(e,_) | Asc(e,_),_},_})) => unknown(e)
+      | Some(InfoPat({user_term:{term:Tuple(_),_},ana,ctx,_})) =>
+        Typ.is_unknown(Typ.weak_head_normalize(ctx,ana))
+      | Some(InfoExp({user_term:{term:Ap(_,fn,{term:Tuple([first,..._]),_}),_},ctx,_})) =>
+        switch (Statics.custom_statics_of_head(ctx,fn)){
+        | Some(SelectLabels | OmitLabels | ProjectLabels | GroupByLabel) => unknown(TupleEntry.value(first))
+        | Some(ToLvs | OmitAllLabels) | None => false
+        }
+      /* Other ancestors do not read a field of a receiver. */
+      | _ => false
+      });
+  let matches = x => String.equal(x,old) || String.equal(x,by);
+  Id.Map.existsi(m,~f=(~key as _, ~data as info) =>
+    switch(info){
+    | InfoLabel({user_term:{term:Label(x),_},_})
+    | InfoExp({user_term:{term:LabelLit(x),_},_}) =>
+      matches(x) && Option.is_none(Statics.Map.binding_site_of(m,info)) && reads(info)
+    | InfoSig({user_term:{term:SigLet(p),_},_}) =>
+      List.exists(Pat.bound_vars(p),~f=matches) && reads(info)
+    /* A tuple's or pattern's written label has its own InfoLabel. */
+    | _ => false
+    });
+};
+
 /* A module exports the last item of a name in each namespace.
    Even without a path referring to it, a rename must not reveal an
    earlier item or hide a different one. SITES are the ids it writes to: with a
    signature, a member is also declared in each body. Only count an item's own
    binders (a parameter or a local definition is not a member). */
-let member_collision =
+let member_refusal =
     (m: Statics.Map.t, sites: Id.Set.t, old: string, by: string)
     : option(string) => {
   open Info;
@@ -256,11 +290,16 @@ let member_collision =
            |> List.partition_tf(~f=((_, x: Binding.t)) =>
                 Id.Set.mem(sites, x.id)
               );
-         List.find_map(others, ~f=((kind, x)) =>
+         let collision = List.find_map(others, ~f=((kind, x)) =>
            List.exists(renamed, ~f=((k, _)) => Bool.equal(k, kind))
            && (String.equal(x.name, old) || String.equal(x.name, by))
              ? Some(x.name) : None
          );
+         switch(collision){
+         | Some(x) => Some("the module has another member \"" ++ x ++ "\".")
+         | None => List.exists(renamed,~f=((is_type,_))=> !is_type) && uncertain_read(m,old,by)
+              ? Some("a label on a value of unknown type may refer to this member.") : None
+         };
        /* Only an enclosing module has sibling items. */
        | _ => None
        }
@@ -341,17 +380,10 @@ let capture =
   let collision =
     Option.bind(old, ~f=(old: Binding.t) =>
       String.equal(old.name, by.name)
-        ? None : member_collision(before, uses_before, old.name, by.name)
+        ? None : member_refusal(before, uses_before, old.name, by.name)
     );
   if (Option.is_some(collision)) {
-    Some(
-      refusal(
-        renaming,
-        "the module has another member \""
-        ++ Option.value_exn(collision)
-        ++ "\".",
-      ),
-    );
+    Some(refusal(renaming,Option.value_exn(collision)));
   } else if (changes_label) {
     Some(refusal(renaming, "a parameter would match a different label."));
   } else if (!List.is_empty(lost)) {

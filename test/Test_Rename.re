@@ -330,6 +330,9 @@ let tests = (
       "type S = { let n : Int } in module M : S = { let ¦n = 1 } in module N : S = { let n = 2 } in M.n + N.n",
     ),
     refuses(~name="structural label", "let p = (x=1, y=2) in p.¦x", "n"),
+    refuses(~name="unknown carrier", "module M = { let ¦x = 1 } in let m : ? = M in m.x", "z"),
+    refuses(~name="unknown argument", "module M = { let ¦x = 1 } in let f = fun m -> m.x in f(M)", "z"),
+    renames(~name="known unrelated carrier", "module M = { let ¦x = 1 } in let p = (x=1, y=2) in p.x", "z", "module M = { let ¦z = 1 } in let p = (x=1, y=2) in p.x"),
     refuses(~name="prelude", "¦string_length", "len"),
     refuses(
       ~name="module member collision",
