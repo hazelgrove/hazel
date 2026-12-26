@@ -255,30 +255,32 @@ let tests = (
   "ImplicitQuantification.Display",
   [
     test_case(
-      "inspector shows implicit poly in Ana(InternallyInconsistent) with setting off",
+      "the inspector distinguishes a missing argument from inconsistent elements",
       `Quick,
       () => {
-        /* `id` has implicit `poly a -> a -> a` and `fun (x : ?) -> x` has
-           `? -> ?`, which have no meet, while `[?]` expects elements
-           consistent with `?`. Even with the setting off, the
-           `Ana(InternallyInconsistent _)` arm must show `poly a ->` so the
-           user can see why the types conflict. */
         let src = {|let id : a -> a = fun x -> x in let xs : [?] = [id, fun (x : ?) -> x] in xs|};
+        let id = find_exp_info(src, ~f=is_var("id"));
+        check(
+          string,
+          src,
+          "Type argument a is not determined by this use ; apply it to type arguments, e.g. id@<Int>",
+          inspect_exp(~show_implicit_quantifiers=false, id) |> words,
+        );
+        /* For a genuine conflict show the implicit poly even when hidden. */
+        let src = {|let id : a -> a = fun x -> x in let xs : [?] = [id, 1] in xs|};
         let list_info =
           find_exp_info(src, ~f=info =>
             Poly.equal(info.cls, Cls.Exp(ListLit))
           );
         let id_ty = find_exp_info(src, ~f=is_var("id")).elab_syn_ty;
-        let fn_exp = parse_exp({|fun (x : ?) -> x|});
-        let fn_ty =
-          Option.value_exn(type_of(~static_map=statics(fn_exp), fn_exp));
+        let int_ty = Typ.temp(Atom(Int));
         let message =
           Message.Exp(
             Common(
               Ana(
                 InternallyInconsistent({
                   ana: list_info.ana,
-                  nomeet: [id_ty, fn_ty],
+                  nomeet: [id_ty, int_ty],
                 }),
               ),
             ),

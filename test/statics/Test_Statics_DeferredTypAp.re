@@ -139,6 +139,9 @@ let either_rec = either ++ "type T = Either(T(Int), _) in ";
 /* Declares `L` and `R` again, so the expected type must pick them. */
 let other = "type Other(a) = + L(a) + R(a) in ";
 
+let none_schema = parse_typ("poly a -> Option(a)");
+let option_int = ap(var("Option"), [int_t]);
+
 let mismatch = (ana: Typ.t, syn: Typ.t): Mark.t =>
   ExpectationMismatch({
     ana,
@@ -1122,46 +1125,45 @@ let tests = (
       "a constructor at a recursive function type terminates",
       `Quick,
       () => {
-        /* The constructor is instantiated at `?`, as for any mismatch. */
-        let none = ap(var("Option"), [t(Unknown(Internal))]);
+        /* A bare None retains its schema. Some(1) has its payload type. */
         check_marks(
           "an arrow to itself",
-          [mismatch(var("T"), none)],
+          [mismatch(var("T"), none_schema)],
           "type T = Int -> T in let x : T = None in x",
         );
         check_marks(
           "through another alias",
-          [mismatch(var("U"), none)],
+          [mismatch(var("U"), none_schema)],
           "type T = Int -> T in type U = T in let x : U = None in x",
         );
         check_marks(
           "a curried arrow",
-          [mismatch(var("T"), none)],
+          [mismatch(var("T"), option_int)],
           "type T = Int -> Bool -> T in let x : T = Some(1) in x",
         );
         check_marks(
           "a recursive family",
-          [mismatch(ap(var("T"), [int_t]), none)],
+          [mismatch(ap(var("T"), [int_t]), none_schema)],
           "type T(a) = a -> T(a) in let x : T(Int) = None in x",
         );
         check_marks(
           "through a type function",
-          [mismatch(var("T"), none)],
+          [mismatch(var("T"), none_schema)],
           "type F(a) = Int -> a in type T = F(T) in let x : T = None in x",
         );
         check_marks(
           "through a deferred application",
-          [mismatch(var("T"), none)],
+          [mismatch(var("T"), none_schema)],
           "type F(a, b) = a -> b in type T = F(Int, _)(T) in let x : T = None in x",
         );
         check_marks(
           "a tuple result",
-          [mismatch(var("T"), none)],
+          [mismatch(var("T"), none_schema)],
           "type T = Int -> (T, T) in let x : T = None in x",
         );
         check_marks(
           "a function's body",
-          [mismatch(var("T"), none)],
+          [mismatch(var("T"), none_schema)],
           "type T = Int -> T in let x : T = fun _ -> None in x",
         );
       },
@@ -1260,22 +1262,21 @@ let tests = (
       "a constructor at a growing recursive arrow terminates",
       `Quick,
       () => {
-        let unknown = t(Unknown(Internal));
         let at_int = ap(var("T"), [int_t]);
         let grows = "type T(a) = Int -> T((a, a)) in ";
         check_marks(
           "a nullary constructor",
-          [mismatch(at_int, ap(var("Option"), [unknown]))],
+          [mismatch(at_int, none_schema)],
           grows ++ "let x : T(Int) = None in x",
         );
         check_marks(
           "a unary constructor",
-          [mismatch(at_int, ap(var("Option"), [unknown]))],
+          [mismatch(at_int, option_int)],
           grows ++ "let x : T(Int) = Some(1) in x",
         );
         check_marks(
           "two arrows per unfolding",
-          [mismatch(at_int, ap(var("Option"), [unknown]))],
+          [mismatch(at_int, option_int)],
           "type T(a) = Int -> Int -> T((a, a)) in let x : T(Int) = Some(1) in x",
         );
       },
@@ -1286,17 +1287,15 @@ let tests = (
       "a constructor takes arguments from no further than its own arrows",
       `Quick,
       () => {
-        let option_unknown = ap(var("Option"), [t(Unknown(Internal))]);
-        let option_int = ap(var("Option"), [int_t]);
         let one_arrow = t(Arrow(int_t, option_int));
         check_marks(
           "a nullary constructor at an arrow",
-          [mismatch(one_arrow, option_unknown)],
+          [mismatch(one_arrow, none_schema)],
           "let x : Int -> Option(Int) = None in x",
         );
         check_marks(
           "a unary constructor at two arrows",
-          [mismatch(t(Arrow(int_t, one_arrow)), option_unknown)],
+          [mismatch(t(Arrow(int_t, one_arrow)), option_int)],
           "let x : Int -> Int -> Option(Int) = Some(1) in x",
         );
         no_errors(

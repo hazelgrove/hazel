@@ -677,8 +677,12 @@ let tests = [
             "Expecting type Int but got inconsistent type poly a -> a -> a",
           );
           check_has(
+            "let n : Int = None in n",
+            "Expecting type Int but got inconsistent type poly a -> Option(a)",
+          );
+          check_has(
             "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
-            "Expecting elements to have consistent types but got types: poly a -> a -> a, ? -> ?",
+            "Type argument a is not determined by this use; apply it to type arguments, e.g. f@<Int>",
           );
         },
       ),
