@@ -29,6 +29,7 @@ let download_json: (string, Yojson.Safe.t) => unit;
 let read_file:
   (Js_of_ocaml.Js.t(#Js_of_ocaml.File.blob), option(string) => unit) => unit;
 let reset_file_input: string => unit;
+let alert: string => unit;
 let confirm: string => bool;
 let focus_page: unit => unit;
 let install_text_selection_guards: unit => unit;

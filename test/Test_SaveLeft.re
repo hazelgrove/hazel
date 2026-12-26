@@ -652,6 +652,57 @@ let no_step_for_an_unchanged_deck =
     );
   });
 
+/* Neither text of another kind nor a value of another type is a slide. */
+let import_of_another_file_changes_nothing =
+  with_clean_store(() => {
+    let m = run_all(open_in(Scratch), [paste, undo]);
+    let said = ref([]);
+    let alert = message =>
+      said := [Js_of_ocaml.Js.to_string(message), ...said^];
+    let import = (file): History.Model.t =>
+      FakePage.with_props(
+        FakePage.window,
+        [
+          (
+            "alert",
+            Js_of_ocaml.Js.Unsafe.inject(
+              Js_of_ocaml.Js.wrap_callback(alert),
+            ),
+          ),
+        ],
+        () =>
+        run(m, Editors(Scratch(FinishImportScratchpad(Some(file)))))
+      );
+    let files = ["", "let x = (1 in x", "((editor 1))"];
+    List.iter(
+      files,
+      ~f=file => {
+        let after = import(file);
+        check(bool, "same slide", true, phys_equal(deck(after), deck(m)));
+        check(int, "undo", 0, List.length(after.undo_stack));
+        check(int, "redo", 1, List.length(after.redo_stack));
+      },
+    );
+    check(
+      int,
+      "told once for each",
+      List.length(files),
+      List.length(said^),
+    );
+    let slide_file =
+      Slide.blank_editor()
+      |> CellEditor.Model.persist
+      |> CellEditor.Model.sexp_of_persistent
+      |> Sexplib.Sexp.to_string;
+    check(
+      int,
+      "a slide is imported",
+      1,
+      List.length(import(slide_file).undo_stack),
+    );
+    check(int, "without a word", List.length(files), List.length(said^));
+  });
+
 /* An undo entry holds no conversation. While another mode is on screen, a
    slide's is stored under the name it had last. */
 let undo_of_a_rename_after_a_mode_switch =
@@ -1389,6 +1440,10 @@ let tests = (
     quick(
       "no undo step for a prompt that changes nothing",
       no_step_for_an_unchanged_deck,
+    ),
+    quick(
+      "importing a file that is not a slide changes nothing",
+      import_of_another_file_changes_nothing,
     ),
     quick("undo saves only what it changes", undo_saves_only_what_changed),
     quick("an edit alone does not save", editing_does_not_save),

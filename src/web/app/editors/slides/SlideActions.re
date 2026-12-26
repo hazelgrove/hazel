@@ -426,25 +426,29 @@ let update =
       let slide = SlideDeck.current(model);
       switch (slide.kind) {
       | Code({ agent, _ }) =>
-        let new_data =
-          data
-          |> Sexplib.Sexp.of_string
-          |> CellEditor.Model.persistent_of_sexp
-          |> CellEditor.Model.unpersist(~settings=settings.core);
-
-        return(
-          SlideDeck.replace_current(
-            model,
-            {
-              ...slide,
-              kind:
-                Code({
-                  editor: new_data,
-                  agent,
-                }),
-            },
-          ),
-        );
+        switch (Store.decode(CellEditor.Model.persistent_of_sexp, data)) {
+        | None =>
+          JsUtil.alert("This file cannot be imported: it is not a slide.");
+          model |> return_quiet;
+        | Some(persistent) =>
+          return(
+            SlideDeck.replace_current(
+              model,
+              {
+                ...slide,
+                kind:
+                  Code({
+                    editor:
+                      CellEditor.Model.unpersist(
+                        ~settings=settings.core,
+                        persistent,
+                      ),
+                    agent,
+                  }),
+              },
+            ),
+          )
+        }
       | Drv(_) => model |> return_quiet
       };
     };

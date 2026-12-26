@@ -15,6 +15,8 @@ let key_to_string: key => string;
    and may not be stored, given that all those off screen in `~from` are. */
 let off_screen_unsaved:
   (~from: (int, list('a)), (int, list('a))) => list('a);
+/* The value that a text holds, or None if it cannot be read as one. */
+let decode: (Sexplib.Sexp.t => 'a, string) => option('a);
 module F:
   (
     STORE_KIND: {

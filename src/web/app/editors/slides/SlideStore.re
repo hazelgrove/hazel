@@ -67,11 +67,7 @@ let keys_are_free = (mode: mode, ~names: list(string), name: string): bool => {
 /* Unlike Store.F, a missing value here has no single default. An unopened
    slide can use its source, or stay unopened even during export. */
 let read = (key, decode) =>
-  Option.bind(HazelDB.kv_get(key), ~f=data =>
-    try(Some(data |> Sexplib.Sexp.of_string |> decode)) {
-    | _ => None
-    }
-  );
+  Option.bind(HazelDB.kv_get(key), ~f=Store.decode(decode));
 
 let write = (key, encode, value) =>
   HazelDB.kv_save(key, value |> encode |> Sexplib.Sexp.to_string);
