@@ -45,6 +45,22 @@ let act = (a: Action.t, ed: Editor.Model.t): Editor.Model.t =>
   | Error(e) => Alcotest.fail(Action.Failure.show(e))
   };
 
+let calculated = (~tail_probe=false, ed: Editor.Model.t): Editor.Model.t =>
+  Editor.Update.calculate(
+    ~settings=CoreSettings.on,
+    ~autoprobe_mode=Off,
+    ~tail_probe,
+    ~is_edited=false,
+    ~run=Unsettled,
+    CachedStatics.init_from_term(
+      ~settings=CoreSettings.on,
+      ~is_dynamic_term=false,
+      MakeTerm.from_zip_for_sem(ed.state.zipper, ~root=Exp).term,
+    ),
+    Dynamics.Map.empty,
+    ed,
+  );
+
 /* opening and closing are view state: no edit, no undo step */
 let show_hide = () => {
   let z = parsed();
@@ -67,8 +83,26 @@ let closes = () => {
   check(bool, "open after a move", true, stepping(moved) != None);
   let edited = act(Insert(" "), ed);
   check(bool, "closed by an edit", true, stepping(edited) == None);
-  let removed = act(Probe(RemoveAll), ed);
+  let removed = act(Probe(RemoveAll), ed) |> calculated;
   check(bool, "closed with its probe", true, stepping(removed) == None);
+  let tail = Test_TailProbe.zipper("let x = 1 in x + 1");
+  let ed = Editor.Model.mk(tail, ~root=Exp) |> calculated(~tail_probe=true);
+  let probe_id = Option.get(ed.state.zipper.refractors.tail_target);
+  let steps =
+    act(
+      Probe(
+        ShowSteps({
+          probe_id,
+          stack: [],
+          opened: None,
+        }),
+      ),
+      ed,
+    );
+  let still = calculated(~tail_probe=true, steps);
+  check(bool, "open on the program's drawer", true, stepping(still) != None);
+  let off = calculated(steps);
+  check(bool, "closed with that drawer", true, stepping(off) == None);
 };
 
 let term = (z: Zipper.t): Exp.t =>
