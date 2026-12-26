@@ -259,11 +259,13 @@ let rec go =
           | Secondary(w) when Secondary.is_linebreak(w) =>
             let indent =
               switch (prev, next) {
+              | (_, Some(next)) when !not_top && is_module_semi(next) => base
               | (_, Some(next)) when Piece.is_comma(next) => base + 2
               | (Some(prev), _) when Piece.is_comma(prev) => base + 2
-              /* module members: reset to member level, one step inside
-                 the braces (their `;` has no `in` to exempt it) */
-              | (Some(prev), _) when is_module_semi(prev) => base + 2
+              /* Reset to member level. Only an explicit module has
+                 braces to indent from. */
+              | (Some(prev), _) when is_module_semi(prev) =>
+                not_top ? base + 2 : base
               /* Incomplete case rules (just `|`) shouldn't increment.
                * An incomplete `|` is Concave on right, so would match
                * is_incrementor without this check. */
@@ -544,7 +546,7 @@ let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t =>
    Also strips trailing spaces before linebreaks. */
 let fix_indentation_in_segment =
     (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t =>
-  seg |> strip_trailing_whitespace |> fix_leading_indentation(indent_map);
+  seg |> fix_leading_indentation(indent_map) |> strip_trailing_whitespace;
 
 /* Whole-buffer re-indentation (the Format(Indent) action; also runs
  * before spacing normalization in Format(Spacing)). Rewrites only the

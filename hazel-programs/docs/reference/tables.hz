@@ -1,11 +1,11 @@
 # Sample: Quiz scores from multiple students #
 type GradebookEntry = (
-  name=String, 
-  age=Int, 
-  quiz1=Int, 
-  quiz2=Int, 
-  quiz3=Int, 
-  quiz4=Int, 
+  name=String,
+  age=Int,
+  quiz1=Int,
+  quiz2=Int,
+  quiz3=Int,
+  quiz4=Int,
   final=Int
 );
 
@@ -33,15 +33,15 @@ let gradebook : [GradebookEntry] = [
 # The to_lvs operation on labeled tuples converts them to a list of (label, value) entries. #
 # We can map this over a table to do things like extracting all quiz scores and compute an average. #
 let average = ^^fold(fun (ns: [Int]) -> float_of_int(fold_left(ns, int_plus, 0))  /. float_of_int(length(ns)));
-let gradebook_with_average = 
+let gradebook_with_average =
   map(gradebook,
     fun e: GradebookEntry ->
-      let ^^statics(with_average) = 
+      let ^^statics(with_average) =
         e ... (quiz_average=
-        to_lvs(omit_labels(e, `name`))
-        |> filter(_, fun (label, _score):^^fold((label=String, value=Int)) -> string_match("quiz.*", label))
-        |> map(_, fun e -> e.value)
-        |> average)
+          to_lvs(omit_labels(e, `name`))
+          |> filter(_, fun (label, _score):^^fold((label=String, value=Int)) -> string_match("quiz.*", label))
+          |> map(_, fun e -> e.value)
+          |> average)
       in ^^probe(with_average))
 ;
 ^^probe(gradebook_with_average.quiz_average);
@@ -90,9 +90,9 @@ let counts : [String] -> [(String, Int)] = ^^fold(fun elems -> case elems
   end 
 end);
 # Show counts for each species#
-let sighting_counts =   
+let sighting_counts =
   filter(lvs, fun (label=_l, value=v) -> v).label
   |> sort(fun (a,b) -> string_compare(a,b), _)
-  |> counts 
+  |> counts
 ; ^^probe(sighting_counts);
 gradebook

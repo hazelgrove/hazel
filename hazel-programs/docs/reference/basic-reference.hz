@@ -45,9 +45,9 @@ let comparison =
 
 # "use" lets you set the default number format #
 # for literals and operators. #
-let natural = 
-  use Nat in 
-  1 + 2 * 5 
+let natural =
+  use Nat in
+  1 + 2 * 5
 ;
 
 # Strings #
@@ -96,7 +96,7 @@ let has_at_least_two_elements : [Int] -> Bool =
     | [] => false
     | _::[] => false
     | _::_::_ => true
-    end 
+    end
 ;
 
 # Algebraic Data Types #
@@ -147,6 +147,6 @@ test 2 + 2 == 4 end;
 test 3 + 3 == 6 end;
 test 2 + 2 == 5 end;
 
-# The value of the program is shown at the bottom #  
+# The value of the program is shown at the bottom #
 ¿
 

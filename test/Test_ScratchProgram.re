@@ -6,6 +6,23 @@ module Laws = Test_Evaluator_ModuleLaws;
 let root = ScratchProgram.root;
 let load = text => PersistentZipper.from_backup_text(text, ~root);
 let typed = text => Parser.to_zipper(~root, text) |> Option.value_exn;
+let act = (z, a) =>
+  switch (
+    Perform.go(
+      ~settings=CoreSettings.on,
+      ~statics=CachedStatics.empty,
+      ~syntax=CachedSyntax.init(~root, z),
+      ~root,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+    )
+  ) {
+  | Ok(z) => z
+  | Error(e) => fail(Action.Failure.show(e))
+  };
 let observe = (term, own) => {
   let probes = {
     all: false,
@@ -71,6 +88,12 @@ let reference = () => {
          name,
          Util.StringUtil.strip_final_newline(text),
          MarkerParse.to_text(z),
+       );
+       check(
+         string,
+         name ++ " indentation",
+         MarkerParse.to_text(z),
+         MarkerParse.to_text(act(z, Format(Indent))),
        );
        let expected =
          In_channel.read_all(Filename.concat(golden, name ++ ".sexp"));
@@ -224,6 +247,23 @@ let tests = (
           "one other result",
           1,
           Id.Map.length(z.refractors.multis.ephemerals),
+        );
+      },
+    ),
+    test_case(
+      "Typing and formatting keep items flush",
+      `Quick,
+      () => {
+        let text = "let x = 1;\nlet y = 2;\nx + y";
+        let z =
+          List.fold(
+            Test_Editing.string_to_ltr_actions(text),
+            ~init=Zipper.init(),
+            ~f=act,
+          );
+        List.iter(
+          [z, act(z, Format(Indent)), act(z, Format(Pretty))], ~f=z =>
+          check(string, "flush", text, MarkerParse.to_text(z))
         );
       },
     ),

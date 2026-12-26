@@ -50,7 +50,7 @@ let score = ^^probe(chips * mult);
 # Hover over the empty set symbol to see a tooltip. #
 let check = case ^^check(false)
 | false => ^^probe("checks out")
-| true => ^^probe("you cheated")  
+| true => ^^probe("you cheated")
 end;
 
 # Probes can be placed on expressions #
@@ -88,14 +88,14 @@ let celsius = fun ^^probe(farenheit) ->
 # this means that the sample cursor is aligned to #
 # another function. Just click on the sign to realign it) #
 let cases= fun ^^probe(x) ->
-  case x 
-  # Note how each activate exactly one branch below: #
+  case x
+    # Note how each activate exactly one branch below: #
   | 4 => ^^probe(true)
-  # Select the `5` above and then the `false` below: #
+    # Select the `5` above and then the `false` below: #
   | 5 => ^^probe(false)
-  # Note the same things are highlit as both cells are #
-  # from the same call to cases#
-  | _ => ^^probe(true) end    
+    # Note the same things are highlit as both cells are #
+    # from the same call to cases#
+  | _ => ^^probe(true) end
 ;
 # Select `true` below and then the `4` cell #
 # for the argument x to `cases` above. #
@@ -136,8 +136,8 @@ let fact = fun ^^probe(x) ->
   case ^^probe(x)
   | 1 => ^^probe(1)
   | _ =>
-    let r = ^^probe(fact(x-1)) 
-    in x*^^probe(r)  
+    let r = ^^probe(fact(x-1))
+    in x*^^probe(r)
   end;
 test ^^probe(fact(5)) == 120 end;
 
@@ -148,8 +148,8 @@ let fact1 = let go =
     case ^^probe(x)
     | 1 => ^^probe(acc)
     | _ =>
-      let r = ^^probe(x*acc) 
-      in ^^probe(go(x-1, r)) 
+      let r = ^^probe(x*acc)
+      in ^^probe(go(x-1, r))
     end in
 fun x -> ^^probe(go(x,1));
 test ^^probe(fact1(5)) == 120 end;
@@ -160,11 +160,11 @@ let fib: Int -> Int =
   fun x -> ^^probe(case ^^probe(x)
   | 0 => ^^probe(1)
   | 1 => ^^probe(1)
-  | n =>   
+  | n =>
     # Select the first `1` below, and use left/right arrow keys #
     # to move between samples, considering how the other samples change. #
     ^^probe(fib(x-1))
-    + ^^probe(fib(x-2)) 
+    + ^^probe(fib(x-2))
   end)
 ;
 test ^^probe(fib(1)) == 1 end;
@@ -185,12 +185,12 @@ let frunk_factory = fun ^^probe(y) ->
     ^^probe(x + factor) in
   let factor =
     ^^probe(refactor(factor))
-    - ^^probe(refactor(y)) in 
+    - ^^probe(refactor(y)) in
   let perturb = fun ^^probe(s) ->
     factor + ^^probe(refactor(s)) in
   fun ^^probe(z) ->
     ^^probe(perturb(3*z))
-    + ^^probe(perturb(5*z))  
+    + ^^probe(perturb(5*z))
 ; let new_frunk = ^^probe(frunk_factory(7));
 test ^^probe(new_frunk(4)) == 314 end;
 test ^^probe(new_frunk(6)) == 330 end;
@@ -204,7 +204,7 @@ let a: Bool = ^^statics(1);
 let b: Bool = ^^statics(true);
 let c: (String, ?) = ^^statics((?, 1));
 let d = ^^statics(from_lvs([(label="a", value=a),
-                (label="b", value=b)]));
+  (label="b", value=b)]));
 b;
 
 

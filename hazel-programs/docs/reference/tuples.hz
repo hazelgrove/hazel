@@ -90,8 +90,8 @@ let e : Extended = (a=1, b="", 1, c=2);
 # `to_lvs`: Convert a labeled tuple into a list of (label, value) entries #
 # Example: Character attributes as key-value pairs #
 let ^^statics(attributes) = (strength=10, agility=8, intelligence=7, `magic bonus`=2);
-let ^^probe(lvs) =   
-  ^^statics(to_lvs(attributes)) 
+let ^^probe(lvs) =
+  ^^statics(to_lvs(attributes))
 ;
 
 # `from_lvs`: Convert a list of (label, value) pairs back into a labeled tuple #
@@ -125,7 +125,7 @@ let ^^probe(extended) = base ... (_="Engineer");
 
 # Label Selection and Projection #
 let tup = (a=1,b=2,3,c=4);
-# select_labels keeps selected labels and preserves them #   
+# select_labels keeps selected labels and preserves them #
 ^^probe(select_labels(tup, `a`, `b`));
 # project_labels keeps selected labels but drops label names #
 ^^probe(project_labels(tup, `a`, `b`));
@@ -143,7 +143,7 @@ let ^^statics(dropped) = omit_all_labels(a=1, b="str", true, c=4);
 ^^probe(dropped);
 
 # Edge case: dropping label of singleton labeled tuple gives a singleton unlabeled tuple #
-let ^^statics(i) = 
+let ^^statics(i) =
   omit_all_labels((a=1));
 ^^probe(i);
 
