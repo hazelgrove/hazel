@@ -131,7 +131,16 @@ let tests = [
   (
     "Format reading",
     [
-      example("missing end", "case x\n| 1 => 2\n3"),
+      example(
+        ~expected="case x\n| 1 => 2 + 3\n  4",
+        "missing end",
+        "case x\n| 1 => 2+3\n4",
+      ),
+      example(
+        ~expected="let c = case 1\n| 1 => 2 + 3\nend\n  c",
+        "missing in after a case",
+        "let c = case 1 | 1 => 2+3 end\nc",
+      ),
       example("missing closing paren", "(1\n2"),
       example(
         ~expected="if true then 2 + 3",

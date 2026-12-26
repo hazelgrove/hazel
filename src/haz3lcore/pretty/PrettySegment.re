@@ -524,6 +524,10 @@ let split_at_comma =
 
 let piece_doc = (p: Piece.t): doc => Piece(p, piece_width(p));
 
+/* Completion reads a line that starts no deeper than an unfinished tile
+   as the end of that tile, so what follows one stays on its line. */
+let break_after = (p: Piece.t): doc => Piece.is_complete(p) ? Break : Space;
+
 /* Build doc for a piece followed by trailing comments (Space-separated) */
 let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
   List.fold_left(
@@ -666,11 +670,15 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         },
       ])
     | [] => tile_doc
-    | _ => cats([tile_doc, Break, Group(segment_to_doc(s, rest))])
+    | _ =>
+      cats([
+        tile_doc,
+        break_after(Tile.to_piece(t)),
+        Group(segment_to_doc(s, rest)),
+      ])
     };
 
-  /* A partial tile has only its present shards. Keep it whole, and
-     separate it from what follows just as for a complete tile. */
+  /* A partial tile has only its present shards. Keep it whole. */
   let fallback = () => tile_with_rest(piece_doc(Tile.to_piece(t)));
 
   switch (t.form) {
@@ -1283,7 +1291,11 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     | _ =>
       seg_finish(
         acc_rev,
-        cats([p_doc, Break, Group(segment_to_doc(s, rest_after))]),
+        cats([
+          p_doc,
+          break_after(p),
+          Group(segment_to_doc(s, rest_after)),
+        ]),
       )
     };
   }
