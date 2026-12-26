@@ -85,7 +85,12 @@ let test_isomorphic = (encoding: WorkerServer.encoding): test_case(_) =>
     `Quick,
     () => {
       let rt = rt_of_encoding(WorkerServer.module_of_encoding(encoding));
-      let offered = List.mem(WorkerServer.cloneable_encodings, encoding, ~equal=WorkerServer.equal_encoding);
+      let offered =
+        List.mem(
+          WorkerServer.cloneable_encodings,
+          encoding,
+          ~equal=WorkerServer.equal_encoding,
+        );
       let e =
         IdTagged.FreshGrammar.Exp.(
           tuple([parse("let x = [1, 2, 3] in x"), float(-0.0)])
@@ -98,8 +103,15 @@ let test_isomorphic = (encoding: WorkerServer.encoding): test_case(_) =>
         check(bool, "cloneable encoding is offered", true, offered);
         check(bool, "decoded equals original", true, Exp.fast_equal(e, e'));
       | exception exn when WorkerServer.equal_encoding(encoding, Direct) =>
-        let error_name = Js_of_ocaml.Js.Js_error.of_exn(exn) |> Option.map(~f=Js_of_ocaml.Js.Js_error.name);
-        check(option(string), "clone rejected the raw object", Some("DataCloneError"), error_name);
+        let error_name =
+          Js_of_ocaml.Js.Js_error.of_exn(exn)
+          |> Option.map(~f=Js_of_ocaml.Js.Js_error.name);
+        check(
+          option(string),
+          "clone rejected the raw object",
+          Some("DataCloneError"),
+          error_name,
+        );
         check(bool, "unavailable encoding is not offered", false, offered);
       | _ => fail("round-trip did not preserve response shape")
       };

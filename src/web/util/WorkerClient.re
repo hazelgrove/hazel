@@ -183,7 +183,7 @@ let waiting: ref(option(unit => unit)) = ref(None);
 let on_engine_change: ref(unit => unit) = ref(() => ());
 
 let when_ready = f => {
-  let run = () => Option.iter(worker_ref^, ~f=f);
+  let run = () => Option.iter(worker_ref^, ~f);
   Option.is_some(startup_timeout_id^) ? waiting := Some(run) : run();
 };
 
@@ -258,9 +258,10 @@ let retire = () => {
 
 /* Only the Wasm page installs this hook. The wider JavaScript worker's
    Ready message itself cannot be decoded by a Wasm page. */
-let reload_page = Js.Optdef.to_option(
-  Js.Unsafe.get(Js.Unsafe.global, "__hazelPageFallback"),
-);
+let reload_page =
+  Js.Optdef.to_option(
+    Js.Unsafe.get(Js.Unsafe.global, "__hazelPageFallback"),
+  );
 
 let fallback = why => {
   fell_back := true;
@@ -269,7 +270,9 @@ let fallback = why => {
   | Some(reload) =>
     cancel();
     waiting := None;
-    ignore(Js.Unsafe.fun_call(reload, [|Js.Unsafe.inject(Js.string(why))|]));
+    ignore(
+      Js.Unsafe.fun_call(reload, [|Js.Unsafe.inject(Js.string(why))|]),
+    );
   | None =>
     Console.console##warn(
       Js.string("Hazel: " ++ why ++ ". Using the JavaScript worker."),

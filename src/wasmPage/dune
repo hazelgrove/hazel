@@ -1,5 +1,6 @@
 ; Keep the optional compiler out of the ordinary site build. The executable
 ; shares Main and the web library with the JavaScript page.
+
 (rule
  (alias default)
  (action (progn)))

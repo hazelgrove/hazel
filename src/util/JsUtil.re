@@ -65,7 +65,11 @@ let precise_timestamp = (): float =>
   Js.to_float(Js.Unsafe.global##.performance##now());
 
 let print_timestamp = (ts: float): string => {
-  let date: Js.t(Js.date) = Js.Unsafe.new_obj(Js.date_fromTimeValue, [|Js.Unsafe.inject(Js.float(ts))|]);
+  let date: Js.t(Js.date) =
+    Js.Unsafe.new_obj(
+      Js.date_fromTimeValue,
+      [|Js.Unsafe.inject(Js.float(ts))|],
+    );
   Js.to_string(date##toLocaleString);
 };
 
@@ -123,8 +127,7 @@ let focus_no_scroll = (el: Js.t(Dom_html.element)): unit =>
    makes the app root focusable, so page-level key handlers still see keys. */
 let focus_page = () =>
   switch (get_elem_by_id_opt("page")) {
-  | Some(el) =>
-    focus_no_scroll(el)
+  | Some(el) => focus_no_scroll(el)
   | None => ()
   };
 
@@ -181,8 +184,7 @@ let focus_active_editor = () =>
       Dom_html.document##querySelector(Js.string(".code-editor.selected")),
     )
   ) {
-  | Some(el) =>
-    focus_no_scroll(el)
+  | Some(el) => focus_no_scroll(el)
   | None => focus_page()
   };
 
@@ -379,10 +381,12 @@ let code_viewport_geometry = (): option((float, float)) => {
     | None => None
     | Some(container) =>
       let rect = container##getBoundingClientRect;
-      let scroll_top = Float.max(
-        0.,
-        Js.to_float(rect##.top) -. Js.to_float(code##getBoundingClientRect##.top),
-      );
+      let scroll_top =
+        Float.max(
+          0.,
+          Js.to_float(rect##.top)
+          -. Js.to_float(code##getBoundingClientRect##.top),
+        );
       Some((scroll_top, Js.to_float(rect##.height)));
     }
   };
@@ -710,8 +714,7 @@ let setup_focus_bar_scroll_compensation = () =>
           let new_height: float = get_height(bar);
           let delta = new_height -. last_height^;
           last_height := new_height;
-          let scroll_top: float =
-            Js.to_float(main##.scrollTop);
+          let scroll_top: float = Js.to_float(main##.scrollTop);
           if (Float.(delta != 0.0) && Float.(scroll_top > 0.0)) {
             scroll_main_by(delta);
           };
@@ -959,7 +962,11 @@ let navigate_probes =
     switch (elements##item(i) |> Js.Opt.to_option) {
     | Some(el) =>
       let rect = el##getBoundingClientRect;
-      items := [(el, Js.to_float(rect##.top), Js.to_float(rect##.left)), ...items^];
+      items :=
+        [
+          (el, Js.to_float(rect##.top), Js.to_float(rect##.left)),
+          ...items^,
+        ];
     | None => ()
     };
   };

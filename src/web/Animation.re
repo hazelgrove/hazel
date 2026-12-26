@@ -47,7 +47,8 @@ module Js = {
     };
   };
 
-  let client_height = () => float_of_int(Dom_html.document##.documentElement##.clientHeight);
+  let client_height = () =>
+    float_of_int(Dom_html.document##.documentElement##.clientHeight);
   let inner_height = () => float_of_int(Dom_html.window##.innerHeight);
 
   let check_visible = (client_height, inner_height, box: box): bool => {

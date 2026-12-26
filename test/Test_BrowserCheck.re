@@ -730,8 +730,9 @@ let stale_dismissal_shows_modal = () =>
 /* The URL can be shared, and script errors can arrive after the
    deadline. A failed opt-in must start just one replacement editor. */
 let page_loader = () => {
-  let load = Js.Unsafe.eval_string(
-    {|(function (search, mounted) {
+  let load =
+    Js.Unsafe.eval_string(
+      {|(function (search, mounted) {
         var script, reloads = [], boots = 0;
         var window = {addEventListener() {}, removeEventListener() {}};
         var document = {getElementById: () => mounted, createElement: () => ({}), body: {
@@ -740,7 +741,9 @@ let page_loader = () => {
         var location = {search, href: "https://example.org/" + search,
           replace: url => reloads.push(new URL(url))};
         var console = {warn() {}}, setTimeout = () => 0, clearTimeout = () => {};
-    |} ++ script_source(~id="page-loader", ()) ++ {|
+    |}
+      ++ script_source(~id="page-loader", ())
+      ++ {|
         if (script.onerror) {
           script.onerror();
           script.onerror();
@@ -750,15 +753,33 @@ let page_loader = () => {
           reloads.map(u => u.searchParams.get("share")).join(),
           reloads.some(u => u.searchParams.has("wasm"))].join("/");
       })|},
-  );
-  let run = (~mounted=false, search) => Js.to_string(Js.Unsafe.fun_call(load,
-    [|Js.Unsafe.inject(Js.string(search)), Js.Unsafe.inject(Js.bool(mounted))|]));
+    );
+  let run = (~mounted=false, search) =>
+    Js.to_string(
+      Js.Unsafe.fun_call(
+        load,
+        [|
+          Js.Unsafe.inject(Js.string(search)),
+          Js.Unsafe.inject(Js.bool(mounted)),
+        |],
+      ),
+    );
   List.iter(["", "?wasm", "?share=wasm=page", "?wasm=pages"], ~f=search =>
     check(string, search, "hazel.js/0/0//false", run(search))
   );
   let share = "?share=6%20%2B%207&wasm=page";
-  check(string, "keep the code before mounting", "main.bc.wasm.js/1/0/6 + 7/false", run(share));
-  check(string, "restore edits after mounting", "main.bc.wasm.js/1/0//false", run(~mounted=true, share));
+  check(
+    string,
+    "keep the code before mounting",
+    "main.bc.wasm.js/1/0/6 + 7/false",
+    run(share),
+  );
+  check(
+    string,
+    "restore edits after mounting",
+    "main.bc.wasm.js/1/0//false",
+    run(~mounted=true, share),
+  );
 };
 
 let tests = [

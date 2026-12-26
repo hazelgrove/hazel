@@ -327,12 +327,18 @@ let resize_handle = (): Node.t => {
 
   let handle_mousedown = _ => {
     let listen = (event, handler) =>
-      Dom.addEventListener(Dom_html.document, event, Dom.handler(handler), Js._false);
+      Dom.addEventListener(
+        Dom_html.document,
+        event,
+        Dom.handler(handler),
+        Js._false,
+      );
     if (List.is_empty(listeners^)) {
-      listeners := [
-        listen(Dom_html.Event.mousemove, handle_mousemove),
-        listen(Dom_html.Event.mouseup, handle_mouseup),
-      ];
+      listeners :=
+        [
+          listen(Dom_html.Event.mousemove, handle_mousemove),
+          listen(Dom_html.Event.mouseup, handle_mouseup),
+        ];
     };
     Effect.Ignore;
   };

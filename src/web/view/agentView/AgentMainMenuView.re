@@ -51,7 +51,8 @@ let view =
 
   // API Key keydown handler (submit on Enter)
   let handle_api_key_keydown = event => {
-    let key = Js.Optdef.to_option(event##.key) |> Option.map(~f=Js.to_string);
+    let key =
+      Js.Optdef.to_option(event##.key) |> Option.map(~f=Js.to_string);
     switch (key) {
     | Some("Enter") =>
       // Blur the input after submission
@@ -161,7 +162,10 @@ let view =
                   clss(["agent-api-key-input"]),
                   Attr.placeholder("Enter your OpenRouter API key"),
                   Attr.type_("password"),
-                  Attr.property("autocomplete", Js.Unsafe.inject(Js.string("off"))),
+                  Attr.property(
+                    "autocomplete",
+                    Js.Unsafe.inject(Js.string("off")),
+                  ),
                   Attr.on_focus_js_of_ocaml(_ => {
                     Effect.Many([
                       signal(

@@ -1038,7 +1038,10 @@ let view =
                       clss(["user-message-input"]),
                       Attr.id(unique_id),
                       Attr.value(user_msg.content),
-                      Attr.property("autocomplete", Js.Unsafe.inject(Js.string("off"))),
+                      Attr.property(
+                        "autocomplete",
+                        Js.Unsafe.inject(Js.string("off")),
+                      ),
                       Attr.on_focus_js_of_ocaml(_ => {
                         JsUtil.delay(0.0, () => autosize_textarea(unique_id));
                         Effect.Many([
@@ -1060,7 +1063,8 @@ let view =
                       }),
                       Attr.on_keydown_js_of_ocaml(event => {
                         let key =
-                          Js.Optdef.to_option(event##.key) |> Option.map(~f=Js.to_string);
+                          Js.Optdef.to_option(event##.key)
+                          |> Option.map(~f=Js.to_string);
                         let shift_pressed = Key.shift_held(event);
                         switch (key) {
                         | Some("Enter") when !shift_pressed =>

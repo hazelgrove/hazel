@@ -38,9 +38,13 @@ let cancel: unit => unit;
 let new_request_id: unit => int;
 /* Whether the page has cancelled since this request. */
 let is_abandoned: int => bool;
-type worker = WorkerServer.Js.t(
-  Js_of_ocaml.Worker.worker(WorkerServer.Active.request, WorkerServer.Active.response),
-);
+type worker =
+  WorkerServer.Js.t(
+    Js_of_ocaml.Worker.worker(
+      WorkerServer.Active.request,
+      WorkerServer.Active.response,
+    ),
+  );
 let worker_ref: ref(option(worker));
 let start: unit => unit;
 /* Wait for the evaluating engine's range before the first calculation.

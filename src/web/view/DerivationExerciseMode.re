@@ -685,19 +685,22 @@ module NinjaKeys = {
       };
 
     let from_rule = (rule: RuleImage.t) => {
-      open RuleImage;
-      NinjaKeys.item(
-        ~id=sexp_of_t(rule) |> Sexplib.Sexp.to_string,
-        ~title=show(rule),
-        ~section=show_kind(of_kind(rule)),
-        ~keywords=keywords(rule) |> String.concat(~sep=" "),
-        () =>
+      RuleImage.(
+        NinjaKeys.item(
+          ~id=sexp_of_t(rule) |> Sexplib.Sexp.to_string,
+          ~title=show(rule),
+          ~section=show_kind(of_kind(rule)),
+          ~keywords=keywords(rule) |> String.concat(~sep=" "),
+          () =>
           Ui_effect.Expert.handle(
             ~on_exn=raise,
             M.schedule_action(
-              MapEditor(DerivationExercise.switch_rule(~pos=M.pos, ~rule=Some(rule))),
+              MapEditor(
+                DerivationExercise.switch_rule(~pos=M.pos, ~rule=Some(rule)),
+              ),
             ),
-          ),
+          )
+        )
       );
     };
 

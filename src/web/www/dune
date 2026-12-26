@@ -47,9 +47,11 @@
    --outfile=bundled.js)))
 
 ; ?wasm=page selects the Wasm page and worker together.
+
 (rule
  (enabled_if %{bin-available:wasm_of_ocaml})
- (action (copy ../../wasmPage/main.bc.wasm.js main.bc.wasm.js)))
+ (action
+  (copy ../../wasmPage/main.bc.wasm.js main.bc.wasm.js)))
 
 (rule
  (enabled_if %{bin-available:wasm_of_ocaml})
