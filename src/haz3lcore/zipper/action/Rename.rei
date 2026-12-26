@@ -17,11 +17,13 @@ let verify:
     string
   ) =>
   result(unit, string);
+/* A joined editor verifies the candidate in every program containing it. */
+type check = (target, string, Zipper.t) => result(unit,string);
 let go:
   (
     ~root: Sort.t,
     ~settings: Language.CoreSettings.t=?,
-    ~statics: CachedStatics.t=?,
+    ~statics: CachedStatics.t=?,~check_rename: check=?,
     ~id: Util.Id.t=?,
     Token.t,
     Zipper.t

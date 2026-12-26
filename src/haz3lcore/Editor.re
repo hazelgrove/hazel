@@ -149,7 +149,7 @@ module Update = {
     };
 
   let update =
-      (
+      (~check_rename=?,
         ~settings: Language.CoreSettings.t,
         a: Action.t,
         old_statics: CachedStatics.t,
@@ -177,7 +177,7 @@ module Update = {
 
     /* 3. Update the zipper */
     let+ zipper =
-      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+      Perform.go(~check_rename?,~settings, ~statics=old_statics, ~syntax, a, state, ~root);
 
     /* No edit, but the model of a projector in the code is part of it. Those of
      * probes are among the cache's `sources`. */

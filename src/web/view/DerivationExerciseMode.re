@@ -352,26 +352,13 @@ module Update = {
           /* Update the cell's own model, not a fresh one: statics, dynamics
              and the context menu live there, and actions like completion,
              go-to-definition and the context menu read and write them. */
-          let* new_cell =
-            CellEditor.Update.update(
-              ~settings,
-              ~mode,
-              cell_action,
-              CellEditor.Model.with_editor(editor, cell),
-            );
-          {
-            ...model,
-            pos,
-            editors:
-              DerivationExercise.put_main_editor(
-                ~selection=pos,
-                model.editors,
-                new_cell.editor.editor,
-              ),
-            cells:
-              DerivationExercise.put_stitched(pos, model.cells, new_cell),
-          };
-        | ResultAction(_) =>
+          CellEditor.Update.update_stitched(~settings, ~mode,
+       ~put=(m:Model.t,c:CellEditor.Model.t) => {...m,pos,
+         editors:DerivationExercise.put_main_editor(~selection=pos,m.editors,c.editor.editor),
+         cells:DerivationExercise.put_stitched(pos,m.cells,c)},
+       ~map_programs=(m:Model.t,check) => {...m,cells:DerivationExercise.map_stitched((pos,item:DerivationExercise.TermItem.t) => check(DerivationExercise.get_stitched_opt(pos,m.cells) |> Option.value_exn,item.term), DerivationExercise.stitch_term(m.editors))},
+       cell_action,CellEditor.Model.with_editor(editor,cell),model);
+    | ResultAction(_) =>
           let* new_cell =
             CellEditor.Update.update(~settings, ~mode, cell_action, cell);
           {

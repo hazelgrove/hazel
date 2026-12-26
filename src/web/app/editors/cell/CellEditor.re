@@ -105,13 +105,13 @@ module Update = {
      CodeSelectable) on its main editor. What a cell does not take is quietly
      ignored. An action on the main editor runs against the cell's calculated
      statics, so statics-driven moves (go to definition, next problem) work. */
-  let update = (~settings, ~mode, action, model: Model.t): Updated.t(Model.t) => {
+  let update_with_check = (~check_rename=?, ~settings, ~mode, action, model: Model.t): Updated.t(Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
         switch (mode) {
         | Editable =>
-          CodeEditable.Update.update(~settings, action, model.editor)
+          CodeEditable.Update.update(~check_rename?,~settings, action, model.editor)
         | ReadOnly
         | ProveOnly =>
           /* Tab has nothing to accept or put down here, which leaves its move
@@ -165,8 +165,70 @@ module Update = {
     };
   };
 
-  /* The run that the result's dynamics come from, for the program as it now
-     is. While an edit's statics are deferred, so is the re-run with them. */
+  let update = (~settings,~mode,action,cell) => update_with_check(~settings,~mode,action,cell);
+  /* Each mode supplies its usual stitching and the way to put a cell
+     back. The command asks here only after it has a candidate zipper.
+     Keep the checked programs private until every check has passed. */
+  exception Refused(string);
+  let update_stitched = (~settings:Settings.t,~mode,~put,~map_programs,action,cell:Model.t,model) => {
+    let approved:ref(option((_ ,CachedStatics.t))) = ref((None:option(_)));
+    let check_rename = (target:Rename.target,name,zipper) => {
+      let editor = cell.editor.editor;
+      let proposed = Model.with_editor({...editor,state:{...editor.state,zipper}},cell);
+      let current:ref(option(CachedStatics.t)) = ref((None:option(_)));
+      let memo = ref([]);
+      let check = (c:Model.t,term) => {
+        let local = Int.equal(c.editor.view_id,cell.editor.view_id);
+        let previous = local ? cell.editor : c.editor;
+        let before = CachedStatics.up_to_date(previous.editor.state.zipper,previous.statics);
+        let source = c.editor.editor;
+        let z = source.state.zipper;
+        let updated =
+          if (before.outdated || Util.Id.Map.is_empty(before.info_map)) {
+            raise(Refused("Wait for the exercise to finish checking."));
+          } else if (!Util.Id.Map.mem(before.info_map,target.site)) {
+            before;
+          } else {
+            /* Some views display the same stitched term. Its completion
+               belongs to the local zipper, its type information is shared
+               only when the probes match too. */
+            let probes = CachedStatics.probe_ids_of_zipper(z);
+            let checked = switch(List.find(memo^,~f=((program,s:CachedStatics.t)) =>
+              phys_equal(term,program) && Util.Id.Map.equal(Unit.equal,probes,s.probe_ids))){
+            | Some((_,s)) =>
+              let (_,completion) = MakeTerm.from_zip_for_sem_with_completion(z,~root=source.root);
+              {...s,completion:Some(completion)}
+            | None =>
+              let s = CachedStatics.init(~settings=settings.core,~is_dynamic_term=false,~root=source.root,~stitch=_=>term,z);
+              memo := [(term,s),...memo^];
+              s
+            };
+            switch(Rename.verify(~before=before.info_map,~after=checked.info_map,
+              ~uses_before=?(local ? Some(target.ids) : None),~site=target.site,~old_name=target.name,name)){
+            | Ok() => checked
+            | Error(reason) =>
+              /* A refusal must not reveal a name from a hidden test. */
+              raise(Refused(local ? reason : "This change would affect another cell."))
+            };
+          };
+        if(local){current := Some(updated)};
+        {...c,editor:{...c.editor,statics:updated,checked_edit:true}};
+      };
+      switch(map_programs(put(model,proposed),check)){
+      | exception Refused(reason) => Error(reason)
+      | verified =>
+        approved := Some((verified,Option.value_exn(current^)));
+        Ok()
+      };
+    };
+    let* changed = update_with_check(~check_rename,~settings,~mode,action,cell);
+    switch(approved^){
+    | None => put(model,changed)
+    | Some((verified,statics)) =>
+      put(verified,{...changed,editor:{...changed.editor,statics,checked_edit:true}})
+    };
+  };
+
   let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
     editor.statics.outdated ? Unsettled : EvalResult.Model.run(result);
 

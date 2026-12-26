@@ -109,6 +109,7 @@ module Update = {
   let reads_term_info = (action: Action.t): bool =>
     switch (action) {
     | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Rename(_)
     | Introduce
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
@@ -123,12 +124,12 @@ module Update = {
   };
 
   let update =
-      (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
+      (~check_rename=?,~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
-        Editor.Update.update(
+        Editor.Update.update(~check_rename?,
           ~settings=settings.core,
           action,
           model.statics,
@@ -157,7 +158,10 @@ module Update = {
            ~scroll={
              switch (action) {
              | Move(Point(_)) => Updated.Never
-             | Rename(_) => Never
+             | Rename(_) =>
+               /* The edit has already been checked. Consume its results immediately. */
+               CodeWithStatics.StaticsDebounce.force_on_next := true;
+               Never
              | Select(All) => Never
              | Select(Resize(Point(_))) => Never
              | Move(_)

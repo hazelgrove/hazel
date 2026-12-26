@@ -215,11 +215,7 @@ let tests = (
       "fun ¦x -> 2",
       "3",
     ),
-    invalid_name(
-      ~name="type alias to a base type",
-      "type ¦T = Int in 1",
-      "Int",
-    ),
+    test_case("type alias to a base type",`Quick,()=>check(result,"explanation",Error(CantRename("Renaming this definition would cause an error.")),rename("type ¦T = Int in 1","Int"))),
     invalid_name(
       ~name="constructor to a variable",
       "type T = ¦A + B in A",
