@@ -742,7 +742,8 @@ let definition_counts = (n, name) => {
 };
 /* The work of combining item maps is invisible to the node budget:
    copying one binding constructs no syntax. Replacing nearly the
-   entire program must stay close to the cost of reading it once. */
+   entire program must cost less than reading it once. Setting each
+   binding on its own instead takes 97%, the shared trees 80%. */
 let large_item_budget = () => {
   let n = 128;
   let text = EditorWork.definition(Elements, n);
@@ -757,9 +758,9 @@ let large_item_budget = () => {
   let (_, read) = count(() => MakeTerm.program(~root=Exp, cold));
   let (_, patch) =
     count(() => MakeTerm.program(~root=Exp, ~previous=old.segment, changed));
-  if (patch * 100 > 117 * read) {
+  if (patch * 100 > 88 * read) {
     Printf.eprintf(
-      "scaling: replacing one large item costs %d blocks, more than 117%% of reading it (%d)\n",
+      "scaling: replacing one large item costs %d blocks, more than 88%% of reading it (%d)\n",
       patch,
       read,
     );

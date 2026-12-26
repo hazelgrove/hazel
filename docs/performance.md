@@ -461,7 +461,7 @@ CI edits a number in the middle of each 64-line shape. The work budgets
 count terms kept by identity and the height of chunks measured again. A
 single rebuilt chunk can be the entire definition, so counting chunks
 alone would miss that regression. The scaling harness also checks two
-smaller comparisons on startup. Replacing a list must stay within 117%
+smaller comparisons on startup. Replacing a list must stay within 88%
 of reading it once, and restoring unchanged siblings must take at most
 twice the work of scanning them. Both use the block counter.
 
