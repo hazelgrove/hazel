@@ -1,5 +1,5 @@
 ; Keep bench/dune usable on older merge bases (bench/perf-compare.sh).
-; As for src/wasmWorker, link the Wasm binary only when asked.
+; As for src/web, link the Wasm binary only when asked.
 
 (rule
  (alias default)

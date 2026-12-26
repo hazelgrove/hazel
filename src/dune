@@ -1,5 +1,5 @@
 ; Without this, src's default alias would be `all`, which reaches into every
-; subdirectory, including the opt-in wasm_of_ocaml build in src/wasmWorker.
+; subdirectory, including the opt-in wasm_of_ocaml build in src/web.
 ; `dune build @src/default` still builds each subdirectory's own default.
 
 (rule

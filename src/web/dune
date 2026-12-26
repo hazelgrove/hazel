@@ -114,8 +114,14 @@
   (backend bisect_ppx --exclusions scripts/bisect.exclude)
   (deps %{project_root}/scripts/bisect.exclude))
  (libraries core workerServer)
- ; The wasm_of_ocaml build is in src/wasmWorker (#1131).
- (modes js)
+ ; www's default alias asks only for JS. Separate compilation silently
+ ; supplies throwing stubs for missing Wasm primitives, so link the
+ ; opt-in worker as a whole program in dev as well as release.
+ (modes js wasm)
+ (wasm_of_ocaml
+  (compilation_mode whole_program)
+  ; zarith_stubs_js registers the same runtime.js twice.
+  (flags (:standard -w no-overriding-primitive --Werror)))
  (preprocess
   (pps ppx_fuse_fun js_of_ocaml-ppx)))
 

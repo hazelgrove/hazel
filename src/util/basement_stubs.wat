@@ -1,3 +1,5 @@
+;; Keep the shared exports and behavior in sync with basement_stubs.js.
+;; caml_ba_set_view below is specific to Wasm.
 ;; wasm_of_ocaml counterparts of basement_stubs.js: primitives that Jane
 ;; Street's basement.v0.18~preview declares with C stubs but whose runtime.wat
 ;; does not provide. See basement_stubs.js and #1131.
