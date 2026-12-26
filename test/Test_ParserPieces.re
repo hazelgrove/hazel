@@ -276,7 +276,7 @@ let tests = (
   ]
   @ law(
       ~name="any tokens, cut everywhere",
-      ~quick=20,
+      ~quick=6,
       ~count=150,
       ~min_segment_size=1,
       ~root=Exp,
@@ -294,7 +294,7 @@ let tests = (
   ]
   @ law(
       ~name="any tokens in a derivation, cut everywhere",
-      ~quick=20,
+      ~quick=6,
       ~count=100,
       ~min_segment_size=1,
       ~root=Drv(Exp),
@@ -303,7 +303,7 @@ let tests = (
     )
   @ law(
       ~name="any tokens in a module body, cut everywhere",
-      ~quick=20,
+      ~quick=5,
       ~count=100,
       ~min_segment_size=1,
       ~root=Mod,
@@ -313,12 +313,12 @@ let tests = (
     )
   @ law(
       ~name="Exp programs, cut everywhere",
-      ~quick=12,
+      ~quick=4,
       ~count=20,
       ~slow_cases=arb_exp_text(),
       ~min_segment_size=1,
       ~root=Exp,
-      arb_exp_text(~fuel=2, ()),
+      arb_exp_text(~fuel=1, ()),
       exp_text,
     )
   @ law(

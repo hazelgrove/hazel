@@ -58,18 +58,17 @@ let unselecting: list(Action.t) = [
 
 let faults = (z: Zipper.t): list(string) => {
   let selected = !Selection.is_empty(z.selection);
-  let next = List.map(~f=a => (a, Test_RoundtripFuzz.apply(z, a)));
+  let apply = Test_RoundtripFuzz.apply_from(z);
+  let next = List.map(~f=a => (a, apply(a)));
+  let deleted = next(selected ? selection_deletions : deletions);
   let after = (a, fault) => Action.show(a) ++ ": " ++ fault;
   let caret_faults =
-    List.filter_map(
-      next(unselecting @ (selected ? selection_deletions : deletions)),
-      ~f=((a, z)) =>
+    List.filter_map(next(unselecting) @ deleted, ~f=((a, z)) =>
       Option.map(caret_fault(z), ~f=after(a))
     );
   let selection_faults =
     if (selected) {
-      let texts =
-        List.map(next(selection_deletions), ~f=((a, z)) => (a, text(z)));
+      let texts = List.map(deleted, ~f=((a, z)) => (a, text(z)));
       let (_, expected) = List.hd_exn(texts);
       List.filter(texts, ~f=((_, t)) => !String.equal(t, expected))
       |> List.map(~f=((a, t)) =>
@@ -94,8 +93,13 @@ let faults = (z: Zipper.t): list(string) => {
   let projector_faults =
     switch (List.last(fst(z.relatives.siblings))) {
     | Some(Projector({ id, _ })) =>
-      List.filter(next(keeps_projector), ~f=((_, z)) =>
-        !Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id)
+      List.filter(deleted, ~f=((a, z)) =>
+        List.mem(keeps_projector, a, ~equal=Poly.equal)
+        && !
+             Id.Map.mem(
+               MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors,
+               id,
+             )
       )
       |> List.map(~f=((a, _)) => after(a, "takes the projector before"))
     | Some(Tile(_) | Grout(_) | Secondary(_))
@@ -109,7 +113,7 @@ let faults = (z: Zipper.t): list(string) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=18,
     ~count=1000,
     "edits keep the caret in a token, and delete what is selected or next",
     QCheck.pair(
@@ -141,4 +145,48 @@ let law =
     },
   );
 
-let tests = ("Editing.Selections", law);
+/* Random edits can change a projector and toggle a probe, but seldom
+   do both on the same term. The probe must stay on the visible piece. */
+let probe_follows_projector = () => {
+  let step = (z, action) => {
+    let z = Test_Editing.perform(z, [Select(All), action]);
+    switch (Zipper.zip(z), z.refractors.manuals) {
+    | ([piece], [(id, _)]) =>
+      Alcotest.check(
+        Alcotest.bool,
+        Action.show(action),
+        true,
+        Id.equal(id, Piece.id(piece)),
+      )
+    | _ =>
+      Alcotest.fail(
+        "expected one piece with one probe after " ++ Action.show(action),
+      )
+    };
+    z;
+  };
+  let start = AtOnce.zipper({|"a"|});
+  let projected =
+    List.fold_left(
+      [
+        Action.Probe(ToggleManual),
+        Project(SetIndicated(Specific(TextArea))),
+        Project(SetIndicated(Specific(Fold))),
+      ],
+      ~init=start,
+      ~f=step,
+    );
+  ignore(step(projected, Project(RemoveIndicated)));
+};
+
+let tests = (
+  "Editing.Selections",
+  [
+    Alcotest.test_case(
+      "a probe follows a selected term into, between and out of projectors",
+      `Quick,
+      probe_follows_projector,
+    ),
+    ...law,
+  ],
+);

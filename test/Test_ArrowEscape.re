@@ -45,29 +45,31 @@ let is_escape = (dir: Util.Direction.t, d: CodeEditable.View.key_dispatch) =>
 
 /* A key is to be a move that leaves nothing selected and the text as it was.
    What it does instead, if it is not. */
-let not_collapsing = (z: Zipper.t, key: Util.Key.t): option(string) => {
+let not_collapsing = (z: Zipper.t) => {
   let text = z => EditingPrelude.print_seg(Zipper.unselect_and_zip(z));
   let model = model_of(z);
-  switch (CodeEditable.View.dispatch_key(model, key)) {
-  | Action(Perform(Move(_)) as move) =>
-    let settings = Settings.Model.init;
-    let moved =
-      CodeEditable.Update.update(~settings, move, model).model.editor.state.
-        zipper;
-    if (!Selection.is_empty(moved.selection)) {
-      Some("keeps the selection");
-    } else if (!String.equal(text(moved), text(z))) {
-      Some("changes the text to " ++ text(moved));
-    } else {
-      None;
+  let before = text(z);
+  key =>
+    switch (CodeEditable.View.dispatch_key(model, key)) {
+    | Action(Perform(Move(_)) as move) =>
+      let settings = Settings.Model.init;
+      let moved =
+        CodeEditable.Update.update(~settings, move, model).model.editor.state.
+          zipper;
+      if (!Selection.is_empty(moved.selection)) {
+        Some("keeps the selection");
+      } else if (!String.equal(text(moved), before)) {
+        Some("changes the text to " ++ text(moved));
+      } else {
+        None;
+      };
+    | Action(action) => Some("does " ++ CodeEditable.Update.show(action))
+    | Escape(_) => Some("leaves the editor")
+    | Copy
+    | Cut
+    | Paste
+    | Ignore => Some("is no move")
     };
-  | Action(action) => Some("does " ++ CodeEditable.Update.show(action))
-  | Escape(_) => Some("leaves the editor")
-  | Copy
-  | Cut
-  | Paste
-  | Ignore => Some("is no move")
-  };
 };
 
 let check_collapses = (label: string, z: Zipper.t, key: Util.Key.t) => {
@@ -89,7 +91,7 @@ let programs = [|
 
 let selection_law =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=12,
     ~count=300,
     "with a selection, an arrow or end of line only collapses it",
     QCheck.pair(
@@ -107,8 +109,9 @@ let selection_law =
           ? [Test_RoundtripFuzz.select_of(last)] : [];
       let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, select);
       QCheck.assume(!Selection.is_empty(z.selection));
+      let fault = not_collapsing(z);
       List.for_all([cmd_right, pc_end, ...arrows], ~f=key =>
-        switch (not_collapsing(z, key)) {
+        switch (fault(key)) {
         | None => true
         | Some(fault) =>
           QCheck.Test.fail_reportf(

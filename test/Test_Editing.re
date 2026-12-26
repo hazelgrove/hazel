@@ -42,18 +42,26 @@ let statics_of =
     MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
   );
 
+/* Several alternative actions can start at this exact zipper. */
+let perform_from = (~settings, z: Zipper.t) => {
+  let statics = statics_of(~settings, z);
+  let syntax = CachedSyntax.init(z);
+  a =>
+    Perform.go(
+      ~settings,
+      ~statics,
+      ~syntax,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+      ~root=Exp,
+    );
+};
+
 let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
-  Perform.go(
-    ~settings,
-    ~statics=statics_of(~settings, z),
-    ~syntax=CachedSyntax.init(z),
-    a,
-    {
-      zipper: z,
-      col_target: None,
-    },
-    ~root=Exp,
-  );
+  perform_from(~settings, z, a);
 
 let perform =
     (~settings=default_settings, zip: Zipper.t, actions: list(Action.t))
@@ -3572,9 +3580,10 @@ let edit_unfinished_form = {
         )
       ),
     );
-  QCheck.Test.make(
-    ~name="Every short edit of an unfinished form has a term",
+  QuickAndSlow.law(
+    ~quick=12,
     ~count=40,
+    "Every short edit of an unfinished form has a term",
     arb,
     ((form, n, edits)) => {
       let edit = (z, action) =>
@@ -3625,7 +3634,7 @@ let unfinished_form_tests =
   ]
   @ List.map(unfinished_forms, ~f=type_before_and_finish)
   @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
-  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, edit_unfinished_form)];
+  @ edit_unfinished_form;
 
 /* Segment paste cache tests.
  * These test the internal optimization where copy/paste reuses the
@@ -5307,9 +5316,9 @@ let paste_both = (~name, ~acts, ~text, ~goal): list(test_case(_)) => [
   paste_test(~cache=true, ~name, ~acts, ~text, ~goal),
 ];
 
-let crop_plotter_select_all_copy_paste = () => {
-  let lesson = OneLessonPage.lesson("Probes / Task - Crop Plotter");
-  let z0 = lesson.your_impl;
+let set_col = "let setCol(grove: Grove, col: Col, plant: Plant): Grove =";
+
+let select_all_copy_paste = z0 => {
   let z1 = perform(z0, [Select(All)]);
   let clipboard = copy_selection(z1);
   let z2 = perform(z1, [Paste(StringUtil.trim_leading(clipboard))]);
@@ -5320,7 +5329,6 @@ let crop_plotter_select_all_copy_paste = () => {
     MarkerParse.to_text(z)
     |> String.split(~on='\n')
     |> List.map(~f=String.strip);
-  let set_col = "let setCol(grove: Grove, col: Col, plant: Plant): Grove =";
   let rec after = (l: string) =>
     fun
     | [x, y, ..._] when String.equal(x, l) => Some(y)
@@ -5354,9 +5362,15 @@ let boundary_merges_char_selection = () => {
 let paste_over_selection_tests =
   [
     test_case(
-      "Crop Plotter: select all, copy, paste keeps the program",
-      `Quick,
-      crop_plotter_select_all_copy_paste,
+      "Crop Plotter: select all, copy, paste keeps the stub", `Quick, () =>
+      select_all_copy_paste(AtOnce.zipper(set_col ++ "\n  ¿\nin setCol"))
+    ),
+    /* Building the entire lesson and checking it on each edit takes a second. */
+    test_case(
+      "Crop Plotter: select all, copy, paste keeps the program", `Slow, () =>
+      select_all_copy_paste(
+        OneLessonPage.lesson("Probes / Task - Crop Plotter").your_impl,
+      )
     ),
     test_case(
       "boundary_merges treats a char selection as a merge",

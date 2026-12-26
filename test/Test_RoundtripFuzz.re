@@ -20,12 +20,17 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
-  switch (Test_Editing.perform_one(~settings, a, z)) {
-  | Ok(z) => z
-  | Error(_) => z
-  | exception _ => z
-  };
+let apply_from = (z: Zipper.t) => {
+  let perform = lazy(Test_Editing.perform_from(~settings, z));
+  a =>
+    switch (Lazy.force(perform, a)) {
+    | Ok(z) => z
+    | Error(_) => z
+    | exception _ => z
+    };
+};
+
+let apply = (z, a) => apply_from(z, a);
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.

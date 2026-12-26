@@ -540,6 +540,57 @@ let table_is_well_formed = () => {
   );
 };
 
+/* A complete value need not come from the large example slide. Whatever
+   the fan-out, painting every field one color must paint every target
+   that color. Dropping a single field must leave the old theme intact. */
+let uniform_theme = () => {
+  open IdTagged.FreshGrammar;
+  let colors = fields =>
+    Exp.tuple_entries(
+      List.map(fields, ~f=name =>
+        Exp.labeled(name, CC.C.exp_of(CC.C.Transparent))
+      ),
+    );
+  let theme = palette =>
+    CC.css_vars_of_value(
+      Exp.tuple_entries([
+        Exp.labeled(CC.CS.polarity_field, Exp.bool(true)),
+        Exp.labeled(CC.CS.contrast_field, Exp.bool(true)),
+        Exp.labeled("palette", colors(palette)),
+        Exp.labeled(
+          "roles",
+          Exp.tuple_entries(
+            List.map(CC.CS.role_groups, ~f=((name, fields)) =>
+              Exp.labeled(name, colors(fields))
+            ),
+          ),
+        ),
+      ]),
+    );
+  let expected =
+    List.map(declared_names, ~f=name =>
+      (
+        name,
+        String.equal(name, CC.polarity_target)
+          ? "dark"
+          : String.equal(name, CC.contrast_target)
+              ? "high" : CC.C.to_css(Transparent),
+      )
+    );
+  let sorted =
+    List.sort(
+      ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
+    );
+  let vars = list(pair(string, string));
+  check(
+    vars,
+    "all properties",
+    sorted(expected),
+    sorted(theme(CC.CS.palette)),
+  );
+  check(vars, "one color missing", [], theme(List.drop(CC.CS.palette, 1)));
+};
+
 /* The gate: a slide missing even one property yields nothing rather than a
    half-applied theme. */
 let a_partial_theme_yields_nothing = () => {
@@ -593,8 +644,20 @@ let theme_css_path = () =>
   | None => failwith("cannot find " ++ theme_css_rel)
   };
 
-let render_theme_css = (): string => {
-  let light = scheme_vars(List.hd_exn(schemes));
+/* The full run and regeneration evaluate the slide. Quick tests read the
+   light scheme from the same golden that the full run checks against all
+   four evaluations. Stamp the source too, so a slide edit cannot leave a
+   stale sheet green in the quick tests. */
+let golden_light = () =>
+  In_channel.read_lines(golden_path())
+  |> List.filter_map(~f=line =>
+       switch (String.split(line, ~on='\t')) {
+       | ["light", name, value] => Some((name, value))
+       | _ => None
+       }
+     );
+
+let render_theme_css = light => {
   let decls =
     List.sort(
       ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
@@ -608,6 +671,9 @@ let render_theme_css = (): string => {
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
    by `make update-css-defaults`, which is checked by Test_ColorConfiguration.
    Any edit here is overwritten by the next run.
+   Source digest |}
+  ++ Stdlib.Digest.to_hex(Stdlib.Digest.string(CC.source.backup_text))
+  ++ {|
 
    These are the colors of the slide as committed, and the app embeds this file
    to read them from it. At startup it writes every one of these properties
@@ -632,8 +698,12 @@ let render_theme_css = (): string => {
 
 let theme_css_is_current = () => {
   let path = theme_css_path();
-  let wanted = render_theme_css();
-  if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"))) {
+  let update = Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"));
+  let light =
+    QuickAndSlow.is_quick_run && !update
+      ? golden_light() : scheme_vars(List.hd_exn(schemes));
+  let wanted = render_theme_css(light);
+  if (update) {
     let path = to_rewrite(~rel=theme_css_rel, path);
     Out_channel.write_all(path, ~data=wanted);
     check(bool, "theme stylesheet rewritten (" ++ path ++ ")", true, true);
@@ -641,11 +711,11 @@ let theme_css_is_current = () => {
     /* The app does not evaluate the committed slide, but reads this table. */
     check(
       list(pair(string, string)),
-      "the app's table of the committed slide is what the slide evaluates to "
+      "the app's table matches the light scheme "
       ++ "(run `make update-css-defaults`)",
       List.sort(
         ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
-        scheme_vars(List.hd_exn(schemes)),
+        light,
       ),
       Lazy.force(CC.committed_vars),
     );
@@ -692,6 +762,11 @@ let tests = [
       test_case("slide matches its contract", `Slow, slide_matches_contract),
       test_case("every value is valid CSS", `Slow, every_value_is_css),
       test_case("scheme flags read once", `Quick, flags_are_read_once),
+      test_case(
+        "one color for every field reaches every target or none",
+        `Quick,
+        uniform_theme,
+      ),
       test_case("fan-out table is well formed", `Quick, table_is_well_formed),
       test_case(
         "a partial theme yields nothing",

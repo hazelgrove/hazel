@@ -8,17 +8,18 @@ open Haz3lcore;
    process, where the system's own limit is no higher. */
 let n = 12_500;
 
-/* A call of 65,000 arguments takes half a megabyte of stack, however the
-   function is compiled. Fourteen leave one megabyte of the eight. */
-let on_a_browser_s_stack: (unit => unit) => unit =
+/* Fourteen calls of 65,000 arguments leave about one megabyte of the
+   eight. Fifteen leave just over half a megabyte for the shorter inputs.
+   A quarter megabyte overflows under coverage even with tail calls. */
+let on_limited_stack: (bool, unit => unit) => unit =
   Js_of_ocaml.Js.Unsafe.js_expr(
-    {|(function (f) {
+    {|(function (short, f) {
         const args = new Array(65000).fill(0);
         const go = (calls) =>
           calls === 0
             ? f(0)
             : (function () { return go(calls - 1); }).apply(null, args);
-        return go(14);
+        return go(short ? 15 : 14);
       })|},
   );
 
@@ -49,9 +50,9 @@ let unfinished =
     )
   );
 
-let safe = (name, f) =>
+let safe = (~short=false, name, f) =>
   Alcotest.test_case(name, `Quick, () =>
-    switch (on_a_browser_s_stack(f)) {
+    switch (on_limited_stack(short, f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
@@ -72,6 +73,34 @@ let remold_tests =
 
 let concave = Nib.Shape.(concave(), concave());
 
+/* Keep all three sorts on the same shard as the pieces they share. */
+let labels = (~short=false, name, seg) =>
+  safe(
+    ~short,
+    "remold labels, and a child with none: " ++ name,
+    on_each([seg], seg =>
+      List.iter([Sort.Typ, Pat, Exp], ~f=sort =>
+        ignore(Segment.remold(seg, sort))
+      )
+    ),
+  );
+
+/* Keep enough pieces per byte of stack to catch a non-tail call in
+   remold_typ. The full run still remolds the original 12,500 pieces. */
+let repeated_labels = (name, pattern) => {
+  let short = QuickAndSlow.is_quick_run;
+  let count = (short ? 4_800 : n) / List.length(pattern);
+  labels(
+    ~short,
+    name,
+    lazy(
+      List.concat(
+        List.init(count, ~f=_ => List.map(pattern, ~f=word => tile([word]))),
+      )
+    ),
+  );
+};
+
 let tests = (
   "Long segments",
   remold_tests
@@ -86,31 +115,20 @@ let tests = (
         Segment.remold(_, Sort.Exp),
       ),
     ),
-    safe(
-      "remold labels, and a child with none",
-      on_each(
-        [
-          lazy(repeat(() => [tile(["."]), tile(["a"])])),
-          lazy(
-            repeat(() =>
-              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
-            )
-            |> List.take(_, n)
-          ),
-          lazy([
-            Piece.mk_tile(
-              Form.classify_label(Exp, ["(", ")"]),
-              [Lazy.force(words)],
-            ),
-          ]),
-          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
-        ],
-        seg => {
-          ignore(Segment.remold(seg, Sort.Typ));
-          ignore(Segment.remold(seg, Sort.Pat));
-          Segment.remold(seg, Sort.Exp);
-        },
-      ),
+    repeated_labels("projections", [".", "a"]),
+    repeated_labels("entries", ["a", "=", "b", ","]),
+    labels(
+      "child",
+      lazy([
+        Piece.mk_tile(
+          Form.classify_label(Exp, ["(", ")"]),
+          [Lazy.force(words)],
+        ),
+      ]),
+    ),
+    labels(
+      "trailing spaces",
+      lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
     ),
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),
     safe(

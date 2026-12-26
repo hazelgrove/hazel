@@ -371,7 +371,7 @@ let laws_of_small_tuples =
       (
         "Entries arranged stay as they are: all small tuples",
         arrange_once_is_enough,
-        17,
+        43,
       ),
       /* 2782/F88 */
       (
