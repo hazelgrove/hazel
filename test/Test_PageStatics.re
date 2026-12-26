@@ -166,6 +166,18 @@ let shown = (model: Code.Model.t) => {
     detail(cursor.inspected),
     detail(cursor.entry_value),
     cursor.checking,
+    detail(
+      ImpliedHole.at_caret(
+        ~root=model.editor.root,
+        ~statics=model.statics,
+        z,
+      ),
+    ),
+    Option.bind(Indicated.index(z), ~f=id =>
+      Option.bind(Q.optional(Q.parent(s, id)), ~f=id =>
+        Q.optional(Q.definition_body(s, id))
+      )
+    ),
     Q.marks(s),
     panel(~syntax=model.editor.syntax, model.statics),
     Indicated.binding(z, s),
@@ -663,15 +675,217 @@ let interleaved = {
   };
 };
 
+let delivered = (~root, ~base, ~previous, z) => {
+  let model = Code.Model.mk(Editor.Model.mk(~root, z));
+  let now = calculate(~is_edited=true, ~statics_mode=Force, model);
+  let request_id = Web.WorkerClient.new_request_id();
+  let source = CompletionQuery.engine_seg(~syntax=model.editor.syntax, z);
+  let pending =
+    switch (previous^) {
+    | None =>
+      PageReply.waiting(~request_id, ~root, ~source, CachedStatics.empty)
+    | Some((before, checked, sparse)) =>
+      let pending =
+        PageReply.waiting(
+          ~previous=before,
+          ~request_id,
+          ~root,
+          ~source,
+          sparse,
+        );
+      let local: CachedStatics.t = {
+        ...checked,
+        requested: request_id,
+        revision: 0,
+        touched: Q.touched(~root, z, checked),
+      };
+      require(
+        "worker and local decoration while waiting",
+        Poly.equal(
+          Q.display_marks(Q.of_cache(local)),
+          Q.display_marks(Q.of_cache(pending)),
+        ),
+      );
+      pending;
+    };
+  let waiting =
+    calculate(
+      ~is_edited=true,
+      ~statics_mode=Remote,
+      {
+        ...model,
+        statics: pending,
+      },
+    );
+  require(
+    "no pending problems for commands",
+    switch (Q.problems(Q.of_cache(waiting.statics))) {
+    | Pending(n) => n == request_id
+    | Current(_) => false
+    },
+  );
+  let input =
+    WorkerProgram.input(~settings, ~ana=None, ~pinned=None, now.statics);
+  let cache =
+    WorkerProgram.check_program(
+      ~last=CachedStatics.empty,
+      {
+        input,
+        previous: None,
+        prev: IncrEval.empty,
+      },
+    );
+  let reply =
+    PageReply.answer(
+      ~include_forms=Option.is_none(base^),
+      {
+        ...PageReply.question(waiting.editor),
+        probe_sites: Some([]),
+      },
+      cache,
+    );
+  let full = reply;
+  let reply =
+    Option.value_map(base^, ~default=full, ~f=previous =>
+      PageReply.difference(previous, full)
+    );
+  let wire =
+    WorkerServer.Active.encode_response(
+      Checked({
+        key: "",
+        request_id,
+        reply: Some(reply),
+      }),
+    );
+  switch (WorkerServer.Active.decode_response(wire)) {
+  | Checked({ request_id, reply: Some(reply), _ }) =>
+    if (Option.is_some(base^)) {
+      require(
+        "missing base",
+        Option.is_none(PageReply.expand(None, reply)),
+      );
+      require(
+        "wrong base",
+        Option.is_none(PageReply.expand(Some((request_id, full)), reply)),
+      );
+    };
+    let reply = Option.value_exn(PageReply.expand(base^, reply));
+    require(
+      "all selected details after a patch",
+      Poly.compare(full, reply) == 0,
+    );
+    base := Some((request_id, reply));
+    let receive = PageReply.receive(~request_id, reply);
+    let late = {
+      ...waiting.statics,
+      requested: request_id + 1,
+    };
+    require("displaced", phys_equal(receive(late), late));
+    let statics = receive(waiting.statics);
+    require("duplicate", phys_equal(receive(statics), statics));
+    previous := Some((source, now.statics, statics));
+    let probes = st => {
+      let info_map = Q.of_cache(st);
+      let current = AutoProbePerform.current_toplevel_def(info_map, z);
+      let rows =
+        Option.map(current, ~f=id =>
+          (
+            ProbePerform.function_sugar_param_anchors(info_map, id),
+            ProbeTargets.ids_from_term(
+              ~syntax=now.editor.syntax,
+              ~info_map,
+              id,
+            ),
+          )
+        );
+      let indicated =
+        Option.map(Indicated.index(z), ~f=id =>
+          ProbeTargets.target_subterm_ids(id, info_map)
+        );
+      (current, rows, indicated);
+    };
+    require(
+      "probe and parameter anchors and lines",
+      Poly.equal(probes(statics), probes(now.statics)),
+    );
+    let arrived =
+      calculate(
+        ~is_edited=false,
+        ~statics_mode=Remote,
+        {
+          ...waiting,
+          statics,
+        },
+      );
+    require("worker display", Poly.equal(shown(now), shown(arrived)));
+    let local = Q.of_cache(now.statics);
+    let remote = Q.of_cache(arrived.statics);
+    let cursor = Code.Model.get_cursor_info(now);
+    List.iter(
+      List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
+      ~f=info => {
+        let id = Info.id_of(info);
+        require(
+          "type shown at the cursor",
+          Option.equal(
+            Typ.equal,
+            Q.optional(Q.ty_of(id, local)),
+            Q.optional(Q.ty_of(id, remote)),
+          ),
+        );
+      },
+    );
+    List.iter(
+      Option.value_map(Indicated.site(z), ~default=[], ~f=id =>
+        Q.display_sites(local, id)
+      ),
+      ~f=id =>
+      require(
+        "highlight sort",
+        Option.equal(
+          Sort.equal,
+          Q.optional(Q.sort(local, id)),
+          Q.optional(Q.sort(remote, id)),
+        ),
+      )
+    );
+    Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
+      Option.iter(ProjectorInfo.projection_id(p), ~f=id =>
+        require(
+          "projected expression",
+          Option.equal(
+            Exp.fast_equal,
+            Q.optional(Q.projection(local, id)),
+            Q.optional(Q.projection(remote, id)),
+          ),
+        )
+      )
+    );
+  | _ => QCheck.Test.fail_report("lost reply")
+  };
+};
+
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=100,
-    "answers agree with direct reads at both roots",
-    cases,
-    through_edits((~root, z) => agreement(~root, z)),
+    "late and duplicate replies agree with a local check",
+    /* One change exercises a full answer and a patch at both roots. */
+    QuickAndSlow.is_quick_run
+      ? Fuzz.edits(~steps=1, QCheck.oneof_list([3, 4, 6, 8, 9, 12, 14]))
+      : cases,
+    through_edits((~root) =>
+      delivered(~root, ~base=ref(None), ~previous=ref(None))
+    ),
   )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "answers agree with direct reads at both roots",
+      cases,
+      through_edits((~root, z) => agreement(~root, z)),
+    )
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=100,

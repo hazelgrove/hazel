@@ -43,6 +43,20 @@ let example = (input, expected) =>
         expected,
         ImpliedHole.at_caret(~root=Exp, ~statics, z) |> expected_type,
       );
+      let question = PageReply.question(Editor.Model.mk(~root=Exp, z));
+      let reply = PageReply.answer(question, statics);
+      let pending = {
+        ...CachedStatics.empty,
+        requested: statics.revision,
+      };
+      let remote =
+        PageReply.receive(~request_id=statics.revision, reply, pending);
+      check(
+        string,
+        "hole in the worker's completion",
+        expected,
+        ImpliedHole.at_caret(~root=Exp, ~statics=remote, z) |> expected_type,
+      );
     },
   );
 

@@ -44,16 +44,11 @@ let engine_seg = (~syntax=?, z: Zipper.t): Segment.t =>
    after `4`, `end in` after the next line's indentation), so the
    nearest anchor is NOT the answer — it flips with the caret's
    column inside the indentation and disagrees with the bubble. */
-let chips_at_caret =
-    (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t)
-    : list(CanonicalCompletion.insertion) =>
-  switch (z.caret) {
-  | Inner(_) => []
-  | Outer =>
-    /* ~seg: the caller's already-zipped engine segment (the view
-       zips once per frame); the memoized completion is shared */
-    let seg = Zipper.completion_source(~seg?, z);
-    let result = CanonicalCompletion.for_editor(~root, seg);
+let chips_at_gap =
+    (result: CanonicalCompletion.completion_result, (l, r): Siblings.t) =>
+  switch (result.insertions) {
+  | [] => []
+  | _ =>
     let indexed = List.mapi(~f=(i, ins) => (i, ins), result.insertions);
     /* a witness in progress (typed prefix of a delimiter): its Tab
        text is the token REMAINDER, which only extends the prefix when
@@ -93,10 +88,6 @@ let chips_at_caret =
             )
             @ probe(rest, ~facing, ~adjacent=false)
       };
-    let (l, r) = {
-      let z = z |> Zipper.clear_unparsed_buffer |> Zipper.unselect;
-      z.relatives.siblings;
-    };
     /* PARTITION GATE: the caret's segment, partitioned as the engine
        partitions it. A linebreak that starts a new partition is where
        the completion's reading changes, so a delimiter typed past it
@@ -223,6 +214,44 @@ let chips_at_caret =
       }
     );
   };
+
+let chips_at_caret =
+    (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t)
+    : list(CanonicalCompletion.insertion) =>
+  switch (z.caret) {
+  | Inner(_) => []
+  | Outer =>
+    /* ~seg: the caller's already-zipped engine segment (the view
+       zips once per frame); the memoized completion is shared */
+    let seg = Zipper.completion_source(~seg?, z);
+    let result = CanonicalCompletion.for_editor(~root, seg);
+    let z = z |> Zipper.clear_unparsed_buffer |> Zipper.unselect;
+    chips_at_gap(result, z.relatives.siblings);
+  };
+
+/* The worker already has the completed source. A neighbour identifies
+   the same gap without sending a zipper or completing on the page. */
+let chip_at_site = (~root, ~source, (side: Direction.t, id)) => {
+  let result = CanonicalCompletion.for_editor(~root, source);
+  switch (result.insertions) {
+  | [] => None
+  | _ =>
+    Option.bind(Segment.find_ctx(source, id), ~f=((siblings, index, _)) =>
+      List.hd(
+        chips_at_gap(
+          result,
+          List.split_n(
+            siblings,
+            switch (side) {
+            | Left => index + 1
+            | Right => index
+            },
+          ),
+        ),
+      )
+    )
+  };
+};
 
 /* The record Tab dispatches: the first of the caret's chips. The
    quiver draws the same list as the bubble at the caret (QuiverDec

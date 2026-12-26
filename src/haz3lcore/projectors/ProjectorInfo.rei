@@ -8,6 +8,7 @@ let utility_in:
 /* The two where only what is in scope everywhere is. */
 let utility_shown: ProjectorBase.utility;
 let utility_hidden: ProjectorBase.utility;
+let projection_id: Piece.projector => option(Language.Id.t);
 let mk_info:
   (
     ~terms: TermMap.t=?,

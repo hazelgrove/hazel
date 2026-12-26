@@ -9,6 +9,7 @@ type program('a) =
 
 [@deriving sexp]
 type input('a) = {
+  question: option(PageReply.question),
   program: program('a),
   settings: CoreSettings.t,
   ana: option(Typ.t),
@@ -52,6 +53,7 @@ let input = (~settings, ~ana, ~pinned, s: CachedStatics.t) => {
     | None => Stitched(s.term)
     };
   {
+    question: None,
     program,
     settings,
     ana,
@@ -59,6 +61,26 @@ let input = (~settings, ~ana, ~pinned, s: CachedStatics.t) => {
     pinned,
   };
 };
+
+/* A different question about the same program cannot change its check
+   or its value. Compare the actual source including ids, settings,
+   requested samples and pin, even when the wire edit was empty. */
+let same_input = (a: input(Segment.t), b: input(Segment.t)) =>
+  Poly.compare(
+    {
+      ...a,
+      question: None,
+    },
+    {
+      ...b,
+      question: None,
+    },
+  )
+  == 0;
+let checks_only = (input: input(_)) =>
+  Option.exists(input.question, ~f=q =>
+    q.check_only || !input.settings.dynamics
+  );
 
 let of_statics = (~prev, ~pinned, s: CachedStatics.t): prepared => {
   expr: s.elaborated,
@@ -72,19 +94,23 @@ let of_statics = (~prev, ~pinned, s: CachedStatics.t): prepared => {
   prev,
 };
 
-let prepare =
+let check_program =
     (
-      { previous, input: { program, settings, ana, probe_ids, pinned }, prev }: value,
+      ~last=?,
+      { previous, input: { program, settings, ana, probe_ids, _ }, _ }: value,
     ) => {
-  let term =
+  let (term, completion) =
     switch (program) {
-    | Stitched(term) => term
+    | Stitched(term) => (term, None)
     | Pieces(source, root) =>
-      fst(MakeTerm.from_source(~root, ~previous?, source)).term
+      let (parsed, snapshot) =
+        MakeTerm.from_source(~root, ~previous?, source);
+      (parsed.term, Some(snapshot));
     };
-  let statics =
+  let s =
     settings.statics
       ? CachedStatics.init_from_term(
+          ~previous=?last,
           ~settings,
           ~ana?,
           ~probe_ids,
@@ -92,8 +118,17 @@ let prepare =
           term,
         )
       : CachedStatics.empty;
-  of_statics(~prev, ~pinned, statics);
+  {
+    ...s,
+    completion,
+  };
 };
+let prepare = (value: value) =>
+  of_statics(
+    ~prev=value.prev,
+    ~pinned=value.input.pinned,
+    check_program(value),
+  );
 
 /* A posted edit and a finished evaluation advance independently. Identify
    the latter by its Result number on both sides. A cancelled evaluation

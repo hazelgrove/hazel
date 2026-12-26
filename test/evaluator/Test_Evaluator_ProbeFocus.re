@@ -478,7 +478,8 @@ module Live = {
     switch (statics_mode) {
     | Defer => refresh_waits := true
     | Force => refresh_waits := false
-    | Normal => ()
+    | Normal
+    | Remote => ()
     };
     {
       queued,

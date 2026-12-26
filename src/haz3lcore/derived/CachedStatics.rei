@@ -1,5 +1,25 @@
+/* Relations that cannot be recovered from individual inspector records. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type relations = {
+  probe_sites: option(list(Util.Id.t)),
+  targets_of: Util.Id.Map.t(list(Util.Id.t)),
+  toplevel: Util.Id.Map.t(Util.Id.t),
+  params: Util.Id.Map.t(list(Util.Id.t)),
+  functions: Util.Id.Map.t(unit),
+  unprobeable: Util.Id.Map.t(unit),
+  implied: option(((Util.Direction.t, Util.Id.t), Util.Id.t)),
+  definition_bodies: Util.Id.Map.t(Util.Id.t),
+  sites: Util.Id.Map.t(list(Util.Id.t)),
+  bindings: Util.Id.Map.t(Util.Id.t),
+  definitions_of: Util.Id.Map.t(Util.Id.t),
+  projections: Util.Id.Map.t(Language.Exp.t),
+  sorts: Util.Id.Map.t(Language.Sort.t),
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  relations: option(relations),
+  decorations: Language.Statics.Map.t,
   definitions: option(Language.Statics.cache),
   term: Language.Exp.t,
   elaborated: Language.Exp.t,
@@ -34,6 +54,7 @@ let compute_targets:
   ) =>
   Language.Sample.targets;
 let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
+let probes_differ: (Zipper.t, t) => bool;
 let init_from_term:
   (
     ~settings: Language.CoreSettings.t,

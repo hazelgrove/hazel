@@ -28,6 +28,7 @@ module Model = {
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
+    value_answer: option(Haz3lcore.PageReply.t),
     pending_eval_ids: list(Id.t),
     /* the number of the last request for this result (EvalRequest), if it was
        to be evaluated */
@@ -52,6 +53,7 @@ module Model = {
     incr_eval: Calc.Pending,
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
+    value_answer: None,
     pending_eval_ids: [],
     asked: None,
     display: Evaluation(Calc.Pending),
@@ -80,6 +82,7 @@ module Model = {
         incr_eval: Calc.Pending,
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
+        value_answer: None,
         pending_eval_ids: [],
         asked: None,
         display: Stepper(StepperView.Model.unpersist(stepper)),
@@ -175,6 +178,7 @@ module Update = {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
+    | SlideValue(ProgramResult.inner, Haz3lcore.PageReply.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
     /* The worker has taken the request. It has sent nothing yet, so the
        dynamics of the last run stay. */
@@ -188,6 +192,7 @@ module Update = {
      purpose, so a new action has to be classified here. */
   let rec applies_to_read_only = (action: t): bool =>
     switch (action) {
+    | SlideValue(_)
     | UpdateResult(_)
     | StartStreamingEval
     | MergeStreamingEval(_) => true
@@ -224,6 +229,25 @@ module Update = {
         EvalEditorAction(a),
         { display: Evaluation(Calculated(Some((exp, editor)))), _ },
       ) =>
+      /* Only an explicit interaction inspects arbitrary sites inside this
+         independent, already evaluated term. Keep the walk for later moves. */
+      let editor =
+        if (Option.is_some(editor.statics.relations)) {
+          {
+            ...editor,
+            statics:
+              Haz3lcore.CachedStatics.init_from_term(
+                ~settings={
+                  ...settings.core,
+                  assist: false,
+                },
+                ~is_dynamic_term=true,
+                exp,
+              ),
+          };
+        } else {
+          editor;
+        };
       let* editor = CodeSelectable.Update.update(~settings, a, editor);
       {
         ...model,
@@ -240,6 +264,15 @@ module Update = {
     | (Answer(request_id, action), _) =>
       Model.takes_answer(request_id, model)
         ? update(~settings, action, model) : Updated.return_quiet(model)
+    | (SlideValue(value, reply), _) =>
+      update(
+        ~settings,
+        UpdateResult(ResultOk(value)),
+        {
+          ...model,
+          value_answer: Some(reply),
+        },
+      )
     | (UpdateResult(result), _) =>
       {
         ...model,
@@ -279,6 +312,7 @@ module Update = {
       (
         ~settings: CoreSettings.t,
         ~ana=?,
+        ~remote=false,
         ~queue_worker: option(WorkerServer.Request.value => int),
         ~pinned: option(list(Id.t)),
         statics: Haz3lcore.CachedStatics.t,
@@ -293,6 +327,7 @@ module Update = {
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          value_answer,
           asked,
           display,
           theorems,
@@ -304,7 +339,12 @@ module Update = {
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
+      |> (
+        Model.must_ask_again(model)
+        || remote
+        && !Model.takes_answer(statics.requested, model)
+          ? Calc.make_new : Fn.id
+      );
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -355,6 +395,9 @@ module Update = {
         and.calc _ = targets
         and.calc _ = pinned;
         switch (queue_worker) {
+        | _ when remote =>
+          asked := Some(statics.requested);
+          ProgramResult.awaiting_worker_ack;
         // Dynamics is off:
         | _ when !settings.dynamics =>
           asked := None;
@@ -399,6 +442,18 @@ module Update = {
         };
       };
 
+    /* On a slide the check already schedules a frame. Advance the
+       pending indicator with that frame instead of redrawing on Ack. */
+    let result =
+      switch (result) {
+      | OldValue(ProgramResult.ResultPending(AwaitingWorkerAck))
+          when
+            remote
+            && !Haz3lcore.CachedStatics.outdated(statics)
+            && Calc.get_value(settings).dynamics =>
+        Calc.NewValue(ProgramResult.evaluating)
+      | _ => result
+      };
     let streaming_outbox =
       streaming_outbox
       |> {
@@ -498,7 +553,31 @@ module Update = {
                  so the result editor is rooted at Exp. */
               Some((
                 exp,
-                exp |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
+                {
+                  let editor =
+                    CodeSelectable.Model.mk_from_exp(
+                      ~settings,
+                      ~root=Exp,
+                      exp,
+                    );
+                  switch (value_answer, asked^) {
+                  | (Some(reply), Some(request_id)) =>
+                    let pending = {
+                      ...Haz3lcore.CachedStatics.empty,
+                      requested: request_id,
+                    };
+                    {
+                      ...editor,
+                      statics:
+                        Haz3lcore.PageReply.receive(
+                          ~request_id,
+                          reply,
+                          pending,
+                        ),
+                    };
+                  | _ => editor
+                  };
+                },
               ))
             | ResultFail(_)
             | ResultPending(_) =>
@@ -525,6 +604,7 @@ module Update = {
                (
                  exp,
                  CodeSelectable.Update.calculate(
+                   ~statics_mode=remote ? Remote : Normal,
                    ~settings=settings |> Calc.get_value,
                    ~is_dynamic_term=true,
                    ~stitch=_ => exp,
@@ -579,6 +659,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
+        value_answer: None,
         asked: asked^,
         display,
         theorems,

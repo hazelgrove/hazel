@@ -161,6 +161,7 @@ let edit_law = {
 
 let raw = (segment): value => {
   input: {
+    question: None,
     program: Pieces(segment, Exp),
     settings: CoreSettings.on,
     ana: None,
@@ -303,7 +304,7 @@ let repair = () => {
           ~on_stream=(_, _) => (),
           ~on_timeout=_ => fail("timeout"),
           ~on_result=
-            resp =>
+            (~value_answer as _, resp) =>
               List.iter(
                 resp,
                 ~f=
@@ -376,7 +377,8 @@ let checking = () => {
             ~on_ack=_ => (),
             ~on_stream=(_, _) => (),
             ~on_timeout=_ => expired := [n, ...expired^],
-            ~on_result=_ => results := [n, ...results^],
+            ~on_result=
+              (~value_answer as _, _) => results := [n, ...results^],
           );
         let check_for = (n, f) => {
           ask(n);
@@ -605,10 +607,85 @@ let long_program = () => {
   });
 };
 
+/* Renaming the first unused binder changes every following context.
+   None of the following warnings needs another copy of that context. */
+let many_warnings = () => {
+  let n = 2000;
+  let lines = List.init(n, ~f=i => "let x" ++ Int.to_string(i) ++ " = 1 in");
+  let source = CorpusUtil.seg_of(String.concat(~sep="\n", lines @ ["0"]));
+  let z = Zipper.unzip(~direction=Left, source);
+  let step = (z, a) =>
+    Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty, z, a);
+  let z =
+    List.fold(
+      List.init(6, ~f=_ => Action.Move(Local(Right, ByChar))),
+      ~init=z,
+      ~f=step,
+    );
+  let run = (~last, z) => {
+    let check = check_program(~last, raw(MakeTerm.semantic_source(z)));
+    let q = PageReply.question(Editor.Model.mk(~root=Exp, z));
+    (check, PageReply.answer(q, check));
+  };
+  let (first, base) = run(~last=CachedStatics.empty, z);
+  let (last, after) = run(~last=first, step(z, Insert("a")));
+  let message =
+    WorkerServer.Active.encode_response(
+      Checked({
+        request_id: 2,
+        key: "",
+        reply: Some(PageReply.difference((1, base), after)),
+      }),
+    );
+  let bytes =
+    WorkerServer.Active.size_response(message) |> Byte_units.bytes_int_exn;
+  let reply =
+    switch (WorkerServer.Active.decode_response(message)) {
+    | Checked({ reply: Some(r), _ }) =>
+      Option.value_exn(PageReply.expand(Some((1, base)), r))
+    | _ => fail("no reply")
+    };
+  let page =
+    PageReply.receive(
+      ~request_id=2,
+      reply,
+      {
+        ...CachedStatics.empty,
+        requested: 2,
+        revision: 0,
+      },
+    );
+  check(int, "all warnings", n, List.length(page.warning_ids));
+  let names = s =>
+    List.map(page.warning_ids, ~f=id =>
+      PageStatics.display_info(Decoration, id, PageStatics.of_cache(s))
+      |> Option.map(~f=Info.warnings_of)
+    );
+  check(
+    bool,
+    "same warning names",
+    true,
+    Poly.equal(names(last), names(page)),
+  );
+  check(
+    bool,
+    "the same warnings",
+    true,
+    List.equal(Id.equal, last.warning_ids, page.warning_ids),
+  );
+  check(
+    bool,
+    Printf.sprintf("one changed binder sent %d bytes", bytes),
+    true,
+    bytes < 8192,
+  );
+};
+
 let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case("the first of 2000 warnings", `Slow, many_warnings),
     test_case("a parameterized constructor and its pattern", `Quick, () =>
       replay(
         ~root=Exp,
