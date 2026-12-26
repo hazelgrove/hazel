@@ -424,12 +424,13 @@ let into = (b, k, i: item, taken) => {
   );
 };
 
-/* When an unfinished last binding goes before another item it needs
-   its own closing delimiter. Ask completion for just that tile. */
+/* An unfinished binding holds all that follows it. To be an item of its
+   own it needs its closing delimiter. Ask completion for just that tile,
+   and refuse when the binding also holds later items. */
 let close = (i: item) =>
   if (Sort.equal(i.sort, Exp)
       && Poly.equal(i.kind, Def)
-      && !List.exists(i.body, ~f=Segment.is_in_tile)) {
+      && !Option.exists(List.hd(i.body), ~f=Segment.is_in_tile)) {
     let ps =
       need(
         Incomplete,
@@ -465,6 +466,7 @@ let apply = (~root, program, ids, op) =>
         refuse(Result);
       }
     );
+    let taken = List.map(taken, ~f=close);
     let first = need(Missing, List.hd(taken));
     let before = program;
     let (program, focus) =
@@ -479,7 +481,7 @@ let apply = (~root, program, ids, op) =>
           };
         (render(b, rest), Option.map(next, ~f=i => i.id));
       | Duplicate =>
-        let copies = List.map(taken, ~f=i => copy(close(i)));
+        let copies = List.map(taken, ~f=copy);
         let (k, _) = target(b, List.last_exn(taken).id);
         let (left, right) = List.split_n(b.items, k + 1);
         (
@@ -498,7 +500,6 @@ let apply = (~root, program, ids, op) =>
             )) {
           refuse(InsideSelection);
         };
-        let taken = List.map(taken, ~f=close);
         let local = List.findi(rest, ~f=(_, r) => Id.equal(r.id, dest));
         let (to_, k, there) =
           switch (local, place) {

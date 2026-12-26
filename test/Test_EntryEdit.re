@@ -88,6 +88,22 @@ let open_end = () => {
     Id.equal(id(seg, 0), id(out, 1)),
   );
 };
+/* An unfinished binding takes the rest of the program into itself, so
+   it cannot be edited as if that rest belonged to it. */
+let open_middle = () => {
+  let seg =
+    Option.value_exn(
+      CorpusUtil.typed_seg("let c = 3 in\nlet a = 1\nlet b = 2 in\nb + c"),
+    );
+  let at = id(seg);
+  List.iter([E.Delete, Duplicate, Move(Before(at(0)))], ~f=op =>
+    switch (E.apply(~root=Exp, seg, [at(1)], op)) {
+    | Ok({ program, _ }) => fail("took the rest along: " ++ text(program))
+    | Error(why) =>
+      check(string, "refusal", E.describe(Incomplete), E.describe(why))
+    }
+  );
+};
 let refusals = () => {
   let seg = read("module M = {let x = 1} in theorem t = true in 0");
   let at = id(seg);
@@ -393,6 +409,7 @@ let tests = (
   [
     test_case("move and delete", `Quick, examples),
     test_case("open end", `Quick, open_end),
+    test_case("open middle", `Quick, open_middle),
     test_case("atomic refusals", `Quick, refusals),
   ]
   @ laws(Exp)
