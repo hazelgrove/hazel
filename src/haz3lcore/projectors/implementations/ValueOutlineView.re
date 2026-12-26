@@ -52,11 +52,8 @@ let reveal_later = (head: Js.t(Dom_html.element), key: path): unit =>
         };
       | None => ()
       };
-    /* the open renders on the next frame; measure on the one after */
-    let frame = f =>
-      Dom_html.window##requestAnimationFrame(Js.wrap_callback(_ => f()))
-      |> ignore;
-    frame(() => frame(reveal));
+    /* The render that opens the group comes before this pass. */
+    Util.AfterLayout.scroll(reveal, ());
   | _ => ()
   };
 
