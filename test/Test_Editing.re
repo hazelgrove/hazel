@@ -3186,6 +3186,28 @@ let module_tests = [
     ~goal={|let m = { §let x = 1¦; let y = 2 } in m|},
   ),
   test(
+    ~name="Module: Select from a broken item to the module",
+    ~acts=
+      mk({|let m = { let x = 1; 1 ¦@@ 2; let y = 3 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1; 1 @@ 2; let y = 3 }¦ in m|},
+  ),
+  test(
+    ~name="Module: Select from a stray item to the module",
+    ~acts=
+      mk({|let m = { let x = 1 1 ¦@@ 2 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1 ~1 @@ 2 }¦ in m|},
+  ),
+  test(
     ~name="Module Cmd+D: step 2 ModLet to module",
     ~acts=
       mk({|let m = { let x = ¦1; let y = 2 } in m|})
@@ -5286,10 +5308,7 @@ let paste_both = (~name, ~acts, ~text, ~goal): list(test_case(_)) => [
 ];
 
 let crop_plotter_select_all_copy_paste = () => {
-  let lesson =
-    List.find_exn(Web.TutorialText.all(), ~f=(spec: Web.Tutorial.spec) =>
-      String.is_suffix(~suffix="Task - Crop Plotter", spec.title)
-    );
+  let lesson = OneLessonPage.lesson("Probes / Task - Crop Plotter");
   let z0 = lesson.your_impl;
   let z1 = perform(z0, [Select(All)]);
   let clipboard = copy_selection(z1);
