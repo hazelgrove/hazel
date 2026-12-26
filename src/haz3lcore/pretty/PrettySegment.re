@@ -108,7 +108,13 @@ let rec piece_width = (p: Piece.t): int =>
       List.sum((module Int), t.children, ~f=segment_flat_width);
     label_w + children_w;
   | Grout(_) => 1
-  | Secondary(s) => Secondary.length(s)
+  | Secondary(s) =>
+    /* Only the first row shares this line. Counting indentation added
+       to later rows by follow_comments can change the next layout. */
+    switch (String.lsplit2(Secondary.get_string(s.content), ~on='\n')) {
+    | Some((first, _)) => Token.length(first)
+    | None => Secondary.length(s)
+    }
   | Projector(_) => 10
   }
 and segment_flat_width = (seg: Segment.t): int =>
@@ -216,20 +222,8 @@ let output_to_segment = (outputs: list(output)): Segment.t =>
 
 /* === Segment analysis helpers === */
 
-let is_whitespace = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(s) => Secondary.is_space(s) || Secondary.is_linebreak(s)
-  | _ => false
-  };
-
-let is_linebreak = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(s) => Secondary.is_linebreak(s)
-  | _ => false
-  };
-
 let strip_whitespace = (seg: Segment.t): list(Piece.t) =>
-  List.filter(~f=p => !is_whitespace(p), seg);
+  List.filter(~f=p => !Piece.is_whitespace(p), seg);
 
 /* Detect blank lines in original segment.
    Returns a set of piece IDs that had a blank line (2+ newlines) before them.
@@ -241,8 +235,8 @@ let classify_blank_lines = (seg: Segment.t): Id.Map.t(unit) => {
     List.fold_left(
       ~f=
         ((newline_count, set), p) =>
-          if (is_whitespace(p)) {
-            (is_linebreak(p) ? newline_count + 1 : newline_count, set);
+          if (Piece.is_whitespace(p)) {
+            (Piece.is_linebreak(p) ? newline_count + 1 : newline_count, set);
           } else {
             (
               0,
@@ -257,7 +251,8 @@ let classify_blank_lines = (seg: Segment.t): Id.Map.t(unit) => {
 };
 
 /* Re-insert blank lines into formatted segment based on piece IDs.
-   Inserts a newline before the first occurrence of each flagged ID. */
+   Keep two line breaks even where layout chose a space. A single
+   reinserted break there would disappear on the next format. */
 let reinsert_blank_lines =
     (blank_ids: Id.Map.t(unit), formatted: Segment.t): Segment.t => {
   let nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
@@ -265,15 +260,14 @@ let reinsert_blank_lines =
     switch (formatted) {
     | [] => List.rev(acc)
     | [p, ...rest] =>
-      if (is_whitespace(p)) {
+      if (Piece.is_whitespace(p)) {
         go([p, ...acc], remaining_ids, rest);
       } else {
         let pid = Piece.id(p);
         if (Id.Map.mem(remaining_ids, pid)) {
-          /* Insert blank line and remove ID so we don't double-insert
-             for other shards of the same decomposed tile */
+          let acc = List.drop_while(acc, ~f=Piece.is_whitespace);
           go(
-            [p, nl(), ...acc],
+            [p, nl(), nl(), ...acc],
             Id.Map.remove(remaining_ids, pid),
             rest,
           );
@@ -534,12 +528,23 @@ let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
     comments,
   );
 
-/* Helper: build doc for a child segment (recursive) */
+/* Ask completion before stripping whitespace, including in a tile's
+   children. A boundary ends the preceding form even when its two sides
+   fit on one line. Give each side its own width decision. */
 let rec child_doc = (s: settings, child: Segment.t): doc => {
-  let content = strip_whitespace(child);
-  switch (content) {
-  | [] => Empty
-  | _ => segment_to_doc(s, content)
+  let part = seg => segment_to_doc(s, strip_whitespace(seg));
+  if (List.for_all(child, ~f=Piece.is_complete)) {
+    part(child);
+  } else {
+    switch (CanonicalCompletion.partition_segment(child)) {
+    | [] => Empty
+    | [(_, _)] => part(child)
+    | parts =>
+      parts
+      |> List.map(~f=((seg, _)) => Group(part(seg)))
+      |> List.intersperse(~sep=HardBreak)
+      |> cats
+    };
   };
 }
 
@@ -555,11 +560,6 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   let last_shard_idx = Tile.arity(t) - 1;
   /* Shard doc: extract a single shard from this tile as a doc node */
   let shard = i => piece_doc(Tile.to_piece(Tile.shard_of(t, i)));
-  /* Fallback for unexpected tile structure: emit whole tile + rest.
-     Must be a thunk to avoid eagerly processing the entire rest segment. */
-  let fallback = () =>
-    cats([piece_doc(Tile.to_piece(t)), segment_to_doc(s, rest)]);
-
   /* Build the body doc (content after the tile in the segment).
      For binding forms (let/type/theorem/in, filter/use-in) we always
      HardBreak before the body so the expression after a trailing `in`
@@ -665,7 +665,12 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => cats([tile_doc, Break, Group(segment_to_doc(s, rest))])
     };
 
+  /* A partial tile has only its present shards. Keep it whole, and
+     separate it from what follows just as for a complete tile. */
+  let fallback = () => tile_with_rest(piece_doc(Tile.to_piece(t)));
+
   switch (t.form) {
+  | _ when !Tile.is_complete(t) => fallback()
   /* Definition forms: let/=/in, type/=/in, theorem/=/in, module/=/in */
   | _ when Tile.is_definition_form(t) =>
     switch (triples) {
@@ -1370,27 +1375,27 @@ and build_infix_chain_doc =
             } else if (is_label_eq(op)) {
               cats([
                 acc,
-                comment_suffix,
                 Space,
                 piece_doc(op),
+                comment_suffix,
                 Break,
                 operand_doc,
               ]);
             } else if (hangable) {
               cats([
                 acc,
-                comment_suffix,
                 Space,
                 piece_doc(op),
+                comment_suffix,
                 Space,
                 operand_doc,
               ]);
             } else {
               cats([
                 acc,
-                comment_suffix,
                 Break,
                 piece_doc(op),
+                comment_suffix,
                 Space,
                 operand_doc,
               ]);
@@ -1437,23 +1442,27 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   absorbable_comments := classify_trailing_comments(seg);
 
   /* Step 2: Strip whitespace, build doc */
-  let content = strip_whitespace(seg);
-  switch (content) {
-  | [] => []
-  | _ =>
-    let doc = Group(segment_to_doc(settings, content));
-    /* Step 3: Layout */
-    let outputs = layout(settings.width, 0, [(0, Breaking, doc)]);
-    /* Step 4: Post-process (tight application) */
-    let outputs = tighten_applications(outputs);
-    /* Step 5: Convert to segment */
-    let seg = output_to_segment(outputs);
-    /* Step 6: Re-insert blank lines from original */
-    let seg = reinsert_blank_lines(blank_lines, seg);
-    /* Step 7: Reassemble tiles from single-shard pieces */
-    Segment.reassemble(seg);
-  };
+  let doc = Group(child_doc(settings, seg));
+  /* Step 3: Layout */
+  let outputs = layout(settings.width, 0, [(0, Breaking, doc)]);
+  /* Step 4: Post-process (tight application) */
+  let outputs = tighten_applications(outputs);
+  /* Step 5: Convert to segment */
+  let seg = output_to_segment(outputs);
+  /* Step 6: Re-insert blank lines from original */
+  let seg = reinsert_blank_lines(blank_lines, seg);
+  /* Step 7: Reassemble tiles from single-shard pieces */
+  Segment.reassemble(seg);
 };
+
+/* A new break or different indentation can *create* a boundary. Missing
+   openers also depend on lines within a partition. Check the completed
+   pieces that MakeTerm would see, including nested tiles and hole shapes.
+   Grout.equal already disregards the fresh ids from regrouting. */
+let completion = seg =>
+  CanonicalCompletion.for_make_term(seg)
+  |> fst
+  |> Segment.map_deep(strip_whitespace);
 
 /* Main entry point: pretty-print a segment to fit within width columns */
 let prettify =
@@ -1463,20 +1472,45 @@ let prettify =
       seg: Segment.t,
     )
     : Segment.t => {
-  let out =
-    format_segment(
-      ~settings={
-        ...settings,
-        width,
-      },
-      seg,
-    );
-  /* Canonicalize the indentation of the emitted linebreaks via the
-     editor's single indentation authority, so pretty output is a
-     fixpoint of Format (Indentation.level_map) for every caller */
-  let indent_map = Indentation.level_map(out);
-  Indentation.fix_indentation_in_segment(indent_map, out)
-  |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
+  let render = seg => {
+    let out =
+      format_segment(
+        ~settings={
+          ...settings,
+          width,
+        },
+        seg,
+      );
+    Indentation.fix_indentation_in_segment(Indentation.level_map(out), out)
+    |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
+  };
+  let out = render(seg);
+  if (Segment.deep_tile_complete(seg)) {
+    out;
+  } else {
+    /* The indent of a contentless line, for example, can change which
+       partition owns a hole without changing the completed program. Use
+       the proposed lines only if they are themselves stable. */
+    let layout =
+      Segment.map_deep(
+        List.map(~f=(p: Piece.t) =>
+          switch (p) {
+          | Secondary(w) =>
+            Piece.Secondary({
+              ...w,
+              id: Id.invalid,
+            })
+          | _ => p
+          }
+        ),
+      );
+    if (Segment.equal(completion(seg), completion(out))
+        && Segment.equal(layout(out), layout(render(out)))) {
+      out;
+    } else {
+      seg;
+    };
+  };
 };
 
 /* === Legacy API (used by ExpToSegment.re) === */
