@@ -1929,11 +1929,7 @@ type in_exp = {
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
 let map_types_in_exp =
-    (
-      { f_typ, f_binder, f_decl }: in_exp,
-      ctx: Ctx.t,
-      exp: TermBase.Exp.t,
-    )
+    ({ f_typ, f_binder, f_decl }: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t)
     : TermBase.Exp.t => {
   let rec go = (ctx, exp) =>
     TermBase.Exp.map_term(
@@ -2190,13 +2186,7 @@ let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
 
-let rec resolve_vars =
-        (
-          ~on_line=(_, p) => p,
-          ctx: Ctx.t,
-          ty: t,
-        )
-        : t => {
+let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
     (tp, resolve_vars(~on_line, ctx, body));
@@ -2271,12 +2261,7 @@ let rec resolve_vars =
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
-    (
-      ~on_line=(_, p) => p,
-      ctx: Ctx.t,
-      tp: TPat.t,
-      def: t,
-    )
+    (~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let bound_as = kind =>
@@ -2368,8 +2353,7 @@ and resolve_vars_in_items =
    Statics resolves an annotation each time it looks at it, and an expression
    nested in types once more for each type around it. What is resolved already
    is taken as it is, so that this does not grow with the nesting. */
-and resolve_vars_in_exp =
-    (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
+and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
   let scope = Ctx.type_scope(ctx);
   switch (ObjectTable.find(resolved_exps, exp)) {
   | Some((known, resolved)) when phys_equal(known, scope) => resolved
@@ -2380,8 +2364,7 @@ and resolve_vars_in_exp =
         {
           f_typ: (ctx, ty) => resolve_vars(ctx, ty),
           f_binder: (ctx, tp) => keep_written(ctx, tp),
-          f_decl: (ctx, tp, def) =>
-            resolve_vars_in_decl(ctx, tp, def),
+          f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
         },
         ctx,
         exp,

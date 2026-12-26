@@ -149,11 +149,9 @@ let names_in = (exp: Exp.t): names_found => {
   };
   ignore(Exp.map_term(~f_typ, exp): Exp.t);
   let is_in = (ids, (id, _)) => List.mem(ids, id, ~equal=Id.equal);
-  let (roots, variables) =
-    List.partition_tf(found^, ~f=is_in(roots^));
+  let (roots, variables) = List.partition_tf(found^, ~f=is_in(roots^));
   {
-    variables:
-      List.filter(variables, ~f=one => !is_in(constructors^, one)),
+    variables: List.filter(variables, ~f=one => !is_in(constructors^, one)),
     roots,
   };
 };
@@ -202,7 +200,8 @@ let misread_in_propositions = (map: Statics.Map.t): list(string) =>
       )
       @ misread(
           ~meant=
-            ctx => Ctx.lookup_root_in_term(~leads=Typ.is_path_root(ctx), ctx),
+            ctx =>
+              Ctx.lookup_root_in_term(~leads=Typ.is_path_root(ctx), ctx),
           written.roots,
           resolved.roots,
         )

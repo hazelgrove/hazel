@@ -4177,7 +4177,6 @@ let unless_idle = (continue, e: Exp.t): Exp.t =>
 let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
   settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
 
-
 let any_to_segment =
     (
       ~already_paren=false,

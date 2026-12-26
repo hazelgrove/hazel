@@ -189,10 +189,10 @@ let equal = (a, b) => {
         | (Bound(x, i), Bound(y, j)) =>
           Int.equal(i, j)
           && Option.equal(
-            Int.equal,
-            List.Assoc.find(bindings, x, ~equal=Int.equal),
-            Some(y),
-          )
+               Int.equal,
+               List.Assoc.find(bindings, x, ~equal=Int.equal),
+               Some(y),
+             )
         | (Shape(x, xs), Shape(y, ys)) =>
           String.equal(x, y) && List.equal(go(seen, bindings), xs, ys)
         | (Unordered(xs), Unordered(ys)) =>

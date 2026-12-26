@@ -258,6 +258,19 @@ let design =
     },
   );
 
+/* `a` is a type variable of the definition of `f`, which uses it: so it gets a
+   `typfun`, in which `same` is not at its type yet. A module `a` does neither. */
+let variable_or_module = (binder, t) =>
+  "let same : b -> b = fun x -> x in let f : a -> a = let n = ("
+  ++ binder
+  ++ " = { type t = Int } in type u = a in (1 : "
+  ++ t
+  ++ ")) in same in f@<Bool>(true)";
+let variable_is_used = [
+  "same: Expecting type a -> a but got inconsistent type poly b -> b -> b; apply it to type arguments, e.g. same@<Int>",
+  "u: Expected a module or tuple type, found type a",
+];
+
 /* Types used through a path. */
 let paths =
   [
@@ -376,6 +389,32 @@ let paths =
       "a module's name for a type",
       a ++ "let x : A = A in\nx",
       Errors(["A: A is a module, not a type; its types are A.T"]),
+    ),
+    /* #3546: a module's name is a value's name, and no type's. */
+    (
+      "a module's name for the type of a number",
+      "module M = { type T = Int; let x = 1 } in let y : M = 5 in y",
+      Errors(["M: M is a module, not a type; its types are M.T"]),
+    ),
+    (
+      "a module's name for a type, by another name",
+      "module M = { type T = Int; let x = 1 } in type U = M in (1 : U.T)",
+      Errors(["M: M is a module, not a type; its types are M.T"]),
+    ),
+    (
+      "a module named as a type variable around it, and the variable",
+      variable_or_module("module a", "u.t"),
+      Errors(variable_is_used),
+    ),
+    (
+      "a module of another name, and the variable",
+      variable_or_module("module m", "u.t"),
+      Errors(variable_is_used),
+    ),
+    (
+      "a module named as a type variable around it, and not the variable",
+      "let same : b -> b = fun x -> x in let f : a -> a = let n = (module a = { type t = Int } in (1 : a.t)) in same in f@<Bool>(true)",
+      Runs("true"),
     ),
     (
       "a type for a value",
@@ -2225,7 +2264,11 @@ let gen_members: QCheck.Gen.t(list(member)) = {
   /* A module's name may be capitalized or not. */
   let line = (~depth, i) => {
     let+ (keyword, case) =
-      oneof_list([("let", Fn.id), ("module", Fn.id), ("module", String.uppercase)])
+      oneof_list([
+        ("let", Fn.id),
+        ("module", Fn.id),
+        ("module", String.uppercase),
+      ])
     and+ typed = oneof_weighted([(4, return(true)), (1, return(false))]);
     {
       keyword,
@@ -2539,7 +2582,15 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
   and+ second = oneof_list(["module C", "let c"]);
   let members = [
     Type("S", List(Int), Right),
-    Value({ keyword: "let", name: "s", typed: true }, Named("S"), Right),
+    Value(
+      {
+        keyword: "let",
+        name: "s",
+        typed: true,
+      },
+      Named("S"),
+      Right,
+    ),
     ...members,
   ];
   let nth = (xs, i) => List.nth_exn(xs, i mod List.length(xs));
@@ -2722,14 +2773,18 @@ and is_unknown_at = (scope, path) =>
     is_unknown(before, ty)
   | (
       [
-        Module({ name, _ }, _, Too_many) | Module({ name, typed: false, _ }, _, _),
+        Module({ name, _ }, _, Too_many) |
+        Module({ name, typed: false, _ }, _, _),
         ..._,
       ],
       [m, _, ..._],
     )
       when String.equal(name, m) =>
     true
-  | ([Module({ name, _ }, members, _), ...before], [m, ...[_, ..._] as rest])
+  | (
+      [Module({ name, _ }, members, _), ...before],
+      [m, ...[_, ..._] as rest],
+    )
       when String.equal(name, m) =>
     is_unknown_at(List.rev(members) @ before, rest)
   | ([Value(_) | Type(_) | Module(_), ...before], _) =>
@@ -3079,7 +3134,6 @@ let nested_definitions =
     ~f=((name, level)) =>
     work_at_levels(name, ~innermost="{ let x = 1 }", level)
   );
-
 
 let tests = (
   "Statics.ModuleDesign",
