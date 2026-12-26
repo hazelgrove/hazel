@@ -237,6 +237,16 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
     ],
   });
   SlideStore.import_all(mode, data);
+  List.iter(
+    [
+      SlideStore.slide_key(mode, "Not in the export"),
+      SlideStore.agent_key(mode, "Not in the export"),
+    ],
+    ~f=key =>
+    if (Option.is_some(HazelDB.kv_get(key))) {
+      QCheck.Test.fail_report("survived import: " ++ key);
+    }
+  );
   check(
     SlideStore.load_all(
       mode,
@@ -335,10 +345,25 @@ module Edits = {
       ),
     );
   };
+  /* Compare the keys as well as the visible deck. A dangling record can
+     otherwise stay hidden until its old name is taken. Fresh body ids
+     differ, but the number of reachable bodies must be the same. */
+  let footprint = () =>
+    Util.Maps.StringMap.keys(HazelDB.cache^)
+    |> List.filter_map(~f=k =>
+         if (String.is_prefix(k, ~prefix=SlideStore.slide_key(Scratch, ""))) {
+           Some(k);
+         } else if (String.is_prefix(k, ~prefix="item:")) {
+           Some("item");
+         } else {
+           None;
+         }
+       );
   let check = page => {
     let live = deck(page);
     save(live);
     let actual = load();
+    let keys = footprint();
     HazelDB.kv_clear();
     /* A full save into an empty store, with fresh objects, so even a
        per-slide identity cache cannot turn it into another incremental save. */
@@ -380,6 +405,14 @@ module Edits = {
         "incremental reload differs from saving every slide",
       );
     };
+    if (!List.equal(String.equal, keys, footprint())) {
+      QCheck.Test.fail_report(
+        "keys left by incremental saving: "
+        ++ String.concat(~sep=", ", keys)
+        ++ " vs "
+        ++ String.concat(~sep=", ", footprint()),
+      );
+    };
   };
 
   let programs = [|
@@ -403,7 +436,10 @@ module Edits = {
   let rename = (page, name) =>
     SlideStore.keys_are_free(
       Scratch,
-      ~names=SlideDeck.names(deck(page)),
+      ~names=
+        List.filteri(SlideDeck.names(deck(page)), ~f=(i, _) =>
+          i != deck(page).current
+        ),
       name,
     )
       ? answering([name], () => run(page, Editors(Scratch(RenameSlide))))
@@ -444,7 +480,11 @@ module Edits = {
         switch (n mod 16) {
         | 0 => run(page, Editors(Scratch(AddSlide)))
         | 1 => run(page, Editors(Scratch(DeleteSlide)))
-        | 2 => rename(page, k mod 2 == 0 ? "A:items:1" : "Scratchpad 1")
+        | 2 =>
+          rename(
+            page,
+            [|"A:items:1", "Scratchpad 1", "A", "Scratchpad 1:agent"|][k mod 4],
+          )
         | 3 => run(page, slide(k mod List.length(deck(page).slides)))
         | 4
         | 5 => List.is_empty(page.undo_stack) ? page : run(page, undo)
@@ -503,6 +543,63 @@ module Edits = {
     example("undo a saved rename", page =>
       run_all(rename(page, "A:items:1"), [Save, undo])
     ),
+    example("rename over the old conversation key, then undo", page => {
+      let renamed =
+        answering(["Scratchpad 1:agent"], () =>
+          run(say(page), Editors(Scratch(RenameSlide)))
+        );
+      let page = run(renamed, Save);
+      Alcotest.(
+        check(
+          bool,
+          "only the new name",
+          true,
+          Option.is_none(
+            HazelDB.kv_get(SlideStore.slide_key(Scratch, "Scratchpad 1")),
+          ),
+        )
+      );
+      run(page, undo);
+    }),
+    example("delete a slide, undo, redo and use its name again", page => {
+      let added =
+        run_all(page, [Editors(Scratch(AddSlide)), import(programs[1])])
+        |> say;
+      let deleted =
+        cancelling(() =>
+          run_all(added, [Save, Editors(Scratch(DeleteSlide)), undo, redo])
+        );
+      let key = SlideStore.agent_key(Scratch, "Scratchpad 2");
+      Alcotest.(
+        check(
+          option(string),
+          "no chat to inherit",
+          None,
+          HazelDB.kv_get(key),
+        )
+      );
+      let blank = run(deleted, Editors(Scratch(AddSlide)));
+      Alcotest.(
+        check(
+          bool,
+          "a fresh conversation",
+          false,
+          marked(
+            conversation_text(
+              Agent.Persistent.persist(conversation(blank)),
+            ),
+          ),
+        )
+      );
+      blank;
+    }),
+    example("a colon does not make a slide part of another", page => {
+      let first = rename(page, "A");
+      let second =
+        rename(run(first, Editors(Scratch(AddSlide))), "A:items:1");
+      let page = run_all(second, [import(programs[1]), Save, slide(0)]);
+      cancelling(() => run(page, Editors(Scratch(DeleteSlide))));
+    }),
     example("redo after switching slides", page =>
       run_all(
         page,
@@ -516,6 +613,67 @@ module Edits = {
           redo,
         ],
       )
+    ),
+    Alcotest.test_case(
+      "close during a save, recover, clear and save the same editor",
+      `Quick,
+      () =>
+      Test_HazelDB.DB.run(() => {
+        let name = "A:B";
+        let slide = (source, reply) =>
+          make_slide(
+            ~settings,
+            name,
+            Program({
+              source,
+              stepper: true,
+              reply: Some(reply),
+            }),
+          );
+        let store = s =>
+          save({
+            current: 0,
+            slides: [s],
+          });
+        let read = () => SlideStore.load_slide(~settings, Scratch, name);
+        let expect = (label, s) => {
+          let observe = observe(~built_in=false);
+          Alcotest.(
+            check(
+              bool,
+              label,
+              true,
+              Sexplib.Sexp.equal(observe(s), observe(read())),
+            )
+          );
+        };
+        let old = slide(programs[0], "old");
+        let next = slide(programs[1], "new");
+        store(old);
+        Test_HazelDB.DB.commit();
+        store(slide(programs[2], "in flight"));
+        HazelDB.kv_journal(() => store(next));
+        Test_HazelDB.DB.crash();
+        Test_HazelDB.DB.commit();
+        expect("whole new version, including the chat", next);
+        let reopened = read();
+        HazelDB.kv_journal(() => store(old));
+        store(reopened);
+        Alcotest.(
+          check(
+            int,
+            "returning undoes the hide",
+            0,
+            Test_HazelDB.DB.entries(),
+          )
+        );
+        HazelDB.kv_clear();
+        Test_HazelDB.DB.commit();
+        store(reopened);
+        Test_HazelDB.DB.commit();
+        Test_HazelDB.DB.load();
+        expect("a clear invalidates the gate", reopened);
+      })
     ),
     ...QuickAndSlow.law(
          ~quick=6,

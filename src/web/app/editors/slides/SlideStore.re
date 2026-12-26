@@ -74,8 +74,6 @@ let read = (key, decode) =>
 let write = (key, encode, value) =>
   HazelDB.kv_save(key, value |> encode |> Sexplib.Sexp.to_string);
 
-let save_meta = (mode, meta) =>
-  write(meta_key(mode), sexp_of_slide_meta, meta);
 let load_meta = mode => read(meta_key(mode), slide_meta_of_sexp);
 let save_agent = (mode, name, agent) =>
   write(agent_key(mode, name), Agent.Persistent.sexp_of_t, agent);
@@ -190,6 +188,37 @@ let last_saved_agent: Hashtbl.t(string, (string, Agent.Model.t)) =
 let last_agent_save_ts: Hashtbl.t(string, float) =
   Hashtbl.create(~size=8, (module String));
 
+/* Only exact keys belong to a slide. Its name may itself end with
+   ":agent", or be the beginning of any number of other slide names. */
+let forget_slide = (mode, name) => {
+  let key = slide_key(mode, name);
+  let chat = agent_key(mode, name);
+  clear_items(key);
+  HazelDB.kv_remove(key);
+  HazelDB.kv_remove(chat);
+  Hashtbl.remove(content, key);
+  Hashtbl.remove(last_saved_agent, chat);
+  Hashtbl.remove(last_agent_save_ts, chat);
+};
+
+/* Remove old names before writing new ones. A rename may move a slide
+   onto its own former conversation key, in either direction. */
+let save_meta = (mode, meta) =>
+  HazelDB.kv_batch(() => {
+    let key = meta_key(mode);
+    let value = Sexplib.Sexp.to_string(sexp_of_slide_meta(meta));
+    if (!Option.equal(String.equal, HazelDB.kv_get(key), Some(value))) {
+      Option.iter(load_meta(mode), ~f=old =>
+        List.iter(old.names, ~f=name =>
+          if (!List.mem(meta.names, name, ~equal=String.equal)) {
+            forget_slide(mode, name);
+          }
+        )
+      );
+      HazelDB.kv_save(key, value);
+    };
+  });
+
 let save_slide = (~autosave: bool, mode: mode, sp: Slide.t): unit =>
   switch (sp.dormant, sp.kind) {
   | (true, _) => () /* never write a placeholder over the stored slide */
@@ -261,6 +290,24 @@ let save_current = (~autosave: bool, mode: mode, model: SlideDeck.t): unit =>
 
 let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit =>
   HazelDB.kv_batch(() => {
+    /* Renames, additions and deletions (including undo) change what
+       the roster points to. Save both sides of that change together. */
+    if (!
+          List.equal(
+            (a: Slide.t, b: Slide.t) => String.equal(a.name, b.name),
+            from.slides,
+            to_.slides,
+          )) {
+      save_current(~autosave=false, mode, to_);
+    } else if (from.current != to_.current) {
+      save_meta(
+        mode,
+        {
+          current: to_.current,
+          names: SlideDeck.names(to_),
+        },
+      );
+    };
     Store.off_screen_unsaved(
       ~from=(from.current, from.slides),
       (to_.current, to_.slides),
@@ -473,6 +520,17 @@ let import_all = (mode: mode, data: string): unit =>
   try({
     let (current, slides) = data |> Sexplib.Sexp.of_string |> export_of_sexp;
     let names = List.map(~f=(sp: exported_slide) => sp.name, slides);
+    /* The same free-text names are allowed as in the editor. Reject a
+       collision before making any changes. */
+    List.fold(names, ~init=[], ~f=(seen, name) =>
+      if (keys_are_free(mode, ~names=seen, name)) {
+        [name, ...seen];
+      } else {
+        failwith("overlapping slide keys");
+      }
+    )
+    |> ignore;
+    ignore(List.nth_exn(names, current));
     HazelDB.kv_batch(() => {
       save_meta(
         mode,
@@ -481,14 +539,14 @@ let import_all = (mode: mode, data: string): unit =>
           names,
         },
       );
+      /* Even a placeholder replaces everything at its name. */
+      List.iter(names, ~f=forget_slide(mode));
       List.iter(slides, ~f=({ name, kind }) =>
         switch (kind) {
         | CodePersist({ editor, agent }) =>
           let key = slide_key(mode, name);
           switch (editor) {
-          | None =>
-            clear_items(key);
-            HazelDB.kv_remove(key);
+          | None => ()
           | Some({ editor: { root, zipper }, result }) =>
             save_items(
               key,
