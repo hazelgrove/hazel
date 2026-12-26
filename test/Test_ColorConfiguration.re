@@ -500,6 +500,57 @@ let table_is_well_formed = () => {
   );
 };
 
+/* A complete value need not come from the large example slide. Whatever
+   the fan-out, painting every field one color must paint every target
+   that color. Dropping a single field must leave the old theme intact. */
+let uniform_theme = () => {
+  open IdTagged.FreshGrammar;
+  let colors = fields =>
+    Exp.tuple_entries(
+      List.map(fields, ~f=name =>
+        Exp.labeled(name, CC.C.exp_of(CC.C.Transparent))
+      ),
+    );
+  let theme = palette =>
+    CC.css_vars_of_value(
+      Exp.tuple_entries([
+        Exp.labeled(CC.CS.polarity_field, Exp.bool(true)),
+        Exp.labeled(CC.CS.contrast_field, Exp.bool(true)),
+        Exp.labeled("palette", colors(palette)),
+        Exp.labeled(
+          "roles",
+          Exp.tuple_entries(
+            List.map(CC.CS.role_groups, ~f=((name, fields)) =>
+              Exp.labeled(name, colors(fields))
+            ),
+          ),
+        ),
+      ]),
+    );
+  let expected =
+    List.map(declared_names, ~f=name =>
+      (
+        name,
+        String.equal(name, CC.polarity_target)
+          ? "dark"
+          : String.equal(name, CC.contrast_target)
+              ? "high" : CC.C.to_css(Transparent),
+      )
+    );
+  let sorted =
+    List.sort(
+      ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
+    );
+  let vars = list(pair(string, string));
+  check(
+    vars,
+    "all properties",
+    sorted(expected),
+    sorted(theme(CC.CS.palette)),
+  );
+  check(vars, "one color missing", [], theme(List.drop(CC.CS.palette, 1)));
+};
+
 /* The gate: a slide missing even one property yields nothing rather than a
    half-applied theme. */
 let a_partial_theme_yields_nothing = () => {
@@ -671,6 +722,11 @@ let tests = [
       test_case("slide matches its contract", `Slow, slide_matches_contract),
       test_case("every value is valid CSS", `Slow, every_value_is_css),
       test_case("scheme flags read once", `Quick, flags_are_read_once),
+      test_case(
+        "one color for every field reaches every target or none",
+        `Quick,
+        uniform_theme,
+      ),
       test_case("fan-out table is well formed", `Quick, table_is_well_formed),
       test_case(
         "a partial theme yields nothing",
