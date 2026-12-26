@@ -36,3 +36,14 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.
+
+The same source is a slide by file name, or an expression on request.
+
+  $ mkdir reference
+  $ echo '1' >reference/one.hz
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js run reference/one.hz
+  {}
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js run --root exp reference/one.hz
+  1
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js run --root mod - <reference/one.hz
+  {}

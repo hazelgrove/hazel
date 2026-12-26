@@ -15,18 +15,18 @@ let read_input = path => {
    (PersistentZipper.parse_text); the difference is failure policy —
    a CLI caller wants a reported error (None → failwith below), where
    persistence loads an empty buffer rather than brick boot. */
-let parse_to_zipper = (s: string): option(Haz3lcore.Zipper.t) =>
-  Haz3lcore.(PersistentZipper.parse_text(~source="cli", ~root=Exp, s));
+let parse_to_zipper = (~root, s: string): option(Haz3lcore.Zipper.t) =>
+  Haz3lcore.(PersistentZipper.parse_text(~source="cli", ~root, s));
 
-let parse_program = (s: string) =>
-  switch (parse_to_zipper(s)) {
-  | Some(z) => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term
-  | None => failwith("Failed to parse expression: " ++ s)
+let parse_program = (~root, s: string) =>
+  switch (parse_to_zipper(~root, s)) {
+  | Some(z) => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root).term
+  | None => failwith("Failed to parse program: " ++ s)
   };
 
-let run_hazel = path => {
+let run_hazel = ((root, path)) => {
   let program = read_input(path);
-  let parsed = parse_program(program);
+  let parsed = parse_program(~root, program);
   let evaluated = Run.evaluate(parsed);
   print_endline(Print.print(evaluated));
 };
@@ -40,7 +40,7 @@ let strip_leading_whitespace = (s: string): string => {
   String.concat(~sep="\n", stripped);
 };
 
-let format_hazel = (implicit_hole: string, width, path) => {
+let format_hazel = (implicit_hole: string, width, (root, path)) => {
   let program = read_input(path) |> strip_leading_whitespace;
   /* Parse to a zipper (not just a segment) so we recover manual refractors
      produced by `^^probe(...)` / `^^statics(...)` triggers in the input.
@@ -48,7 +48,7 @@ let format_hazel = (implicit_hole: string, width, path) => {
      back to their trigger syntax. Convex Grout renders as `implicit_hole`;
      concave Grout gets its own marker (an operator hole has no operand
      spelling), so a decode|format|encode pipe stays fast-parseable. */
-  switch (parse_to_zipper(program)) {
+  switch (parse_to_zipper(~root, program)) {
   | None => failwith("Failed to parse: " ++ path)
   | Some(zipper) =>
     let segment =
@@ -66,14 +66,14 @@ let format_hazel = (implicit_hole: string, width, path) => {
 };
 
 let analyze_hazel =
-    (show_warnings: bool, path: string)
+    (show_warnings: bool, (root, path))
     : [>
         | `Error(bool, string)
         | `Ok(unit)
       ] => {
   let program = read_input(path);
   /* Parse to zipper to preserve structure for measurement */
-  switch (parse_to_zipper(program)) {
+  switch (parse_to_zipper(~root, program)) {
   | None =>
     prerr_endline("Failed to parse program");
     `Error((false, "Parse error"));
@@ -83,7 +83,7 @@ let analyze_hazel =
     /* Get segment and term */
     let segment =
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
+    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root).term;
 
     /* Compute measured positions */
     let measured =
@@ -260,13 +260,13 @@ let format_test_result =
 
 /* Run tests in a Hazel program and report results */
 let test_hazel =
-    (verbose: bool, path: string)
+    (verbose: bool, (root, path))
     : [>
         | `Error(bool, string)
         | `Ok(unit)
       ] => {
   let program = read_input(path);
-  switch (parse_to_zipper(program)) {
+  switch (parse_to_zipper(~root, program)) {
   | None =>
     prerr_endline("Failed to parse program");
     `Error((false, "Parse error"));
@@ -276,7 +276,7 @@ let test_hazel =
     /* Get segment and term */
     let segment =
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
+    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root).term;
 
     /* Compute measured positions for source text extraction */
     let measured =
@@ -323,9 +323,9 @@ let test_hazel =
 };
 
 /* Run program with probes and display results inline */
-let probe_hazel = (auto: bool, many: bool, path: string): unit => {
+let probe_hazel = (auto: bool, many: bool, (root, path)): unit => {
   let program = read_input(path);
-  switch (parse_to_zipper(program)) {
+  switch (parse_to_zipper(~root, program)) {
   | None => prerr_endline("Failed to parse program")
   | Some(zipper) =>
     /* Get the segment */
@@ -333,8 +333,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
 
     /* Get term for evaluation */
-    let make_term_result =
-      Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
+    let make_term_result = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root);
     let term = make_term_result.term;
     open Language;
 
@@ -357,6 +356,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
         /* Build syntax cache for MultiProbe */
         let syntax =
           Haz3lcore.CachedSyntax.mk(
+            ~root,
             ~show_implicit_quantifiers=false,
             zipper,
             ~info_map,
@@ -454,7 +454,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
  * "Plain" is the non-incremental path (prev/eval_info empty, as used by the
  * CLI `run` and MVU apps); "Incr" is a cache-seeding incremental run
  * (eval_info populated, prev empty, as used by the web editor's first run). */
-let bench_eval = (iterations: int, paths: list(string)): unit => {
+let bench_eval = (choose_root, iterations: int, paths: list(string)): unit => {
   let now = () =>
     Js_of_ocaml.Js.Unsafe.global##.performance##now()##valueOf
     |> Js_of_ocaml.Js.float_of_number;
@@ -464,7 +464,7 @@ let bench_eval = (iterations: int, paths: list(string)): unit => {
     ~f=
       path => {
         let program = read_input(path);
-        let parsed = parse_program(program);
+        let parsed = parse_program(~root=choose_root(path), program);
         let (elab, eval_info) = Run.elab_and_eval_info(parsed);
         ignore(Run.evaluate_elab(elab));
         let t0 = now();
@@ -486,12 +486,35 @@ let bench_eval = (iterations: int, paths: list(string)): unit => {
   );
 };
 
+let root_arg = {
+  let doc = "Read a module body (mod) or an expression (exp). Defaults to mod in the reference directory and exp elsewhere.";
+  let root =
+    Arg.(
+      value
+      & opt(
+          some(
+            enum([("exp", Language.Sort.Exp), ("mod", Language.Sort.Mod)]),
+          ),
+          None,
+        )
+      & info(["root"], ~doc)
+    );
+  let choose = (override, path) =>
+    switch (override) {
+    | Some(root) => root
+    | None => Haz3lcore.ScratchProgram.root_for_file(path)
+    };
+  Term.(const(choose) $ root);
+};
+
 /* Common arg: path or "-" for stdin */
 let input_arg = {
   let doc = "Path to Hazel source file, or '-' to read from stdin.";
-  Arg.(
-    required & pos(0, some(string), None) & info([], ~docv="INPUT", ~doc)
-  );
+  let file =
+    Arg.(
+      required & pos(0, some(string), None) & info([], ~docv="INPUT", ~doc)
+    );
+  Term.(const((root, path) => (root(path), path)) $ root_arg $ file);
 };
 
 let run_cmd = {
@@ -633,7 +656,10 @@ let bench_eval_cmd = {
     Arg.(non_empty & pos_all(string, []) & info([], ~docv="FILES", ~doc));
   };
   let info = Cmd.info("bench-eval", ~doc);
-  Cmd.v(info, Term.(const(bench_eval) $ iterations_arg $ files_arg));
+  Cmd.v(
+    info,
+    Term.(const(bench_eval) $ root_arg $ iterations_arg $ files_arg),
+  );
 };
 
 /* Default to help if no subcommand is given */
