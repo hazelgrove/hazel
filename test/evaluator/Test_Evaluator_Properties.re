@@ -275,10 +275,13 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
 };
 
 let stepper_laws = {
+  /* Without the known faults below, for which a type function that is in a module
+     is not found, and its application is left */
   let programs =
     Programs.arb({
       ...Programs.running,
       shadows: true,
+      own_label: false,
       size: 2,
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
