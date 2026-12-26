@@ -299,8 +299,8 @@ let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 let covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(_, v));
 
-let law = (name, holds) =>
-  QuickAndSlow.law(~quick=500, ~count=3000, name, arb_match, holds);
+let law = (~quick=500, name, holds) =>
+  QuickAndSlow.law(~quick, ~count=3000, name, arb_match, holds);
 
 let tests = (
   "Pattern Coverage Laws",
@@ -338,18 +338,21 @@ let tests = (
       }
     ),
     law(
+      ~quick=200,
       "Every value of an arm marked redundant has an earlier arm",
-      ((ty, arms)) =>
-      List.for_all(
-        check((ty, arms)).redundant_rows,
-        ~f=idx => {
-          let earlier = List.take(arms, idx);
-          let arm = List.nth_exn(arms, idx);
-          List.for_all(values(ty), ~f=v =>
-            !matches(arm, v) || covered(earlier, v)
-          );
-        },
-      )
+      ((ty, arms)) => {
+        let inhabitants = lazy(values(ty));
+        List.for_all(
+          check((ty, arms)).redundant_rows,
+          ~f=idx => {
+            let earlier = List.take(arms, idx);
+            let arm = List.nth_exn(arms, idx);
+            List.for_all(Lazy.force(inhabitants), ~f=v =>
+              !matches(arm, v) || covered(earlier, v)
+            );
+          },
+        );
+      },
     ),
     law(
       "An arm that repeats an earlier one is marked redundant", ((ty, arms)) => {

@@ -83,37 +83,31 @@ let derivation_doc_slides_round_trip = () => {
   let all = export();
   HazelDB.kv_clear();
   import(all);
-  let m = Editors.Store.load_documentation(~settings);
-  let drv_names = Init.documentation_drv_slide_names();
-  let kinds =
-    m.scratchpads
-    |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) =>
-         List.mem(drv_names, sp.name, ~equal=String.equal)
-       )
-    |> List.map(~f=(sp: ScratchMode.Scratchpad.t) =>
-         ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name)
-       );
+  /* Read the imported names directly: loading the current (code) slide
+     builds an editor we throw away. Missing metadata must fail the test
+     instead of silently supplying the default names. */
+  let meta = ScratchMode.Persist.load_meta("doc") |> Option.value_exn;
+  let names = Init.documentation_drv_slide_names();
+  List.iter(names, ~f=drv =>
+    check(
+      bool,
+      drv ++ " is imported",
+      true,
+      List.mem(meta.names, drv, ~equal=String.equal),
+    )
+  );
+  /* An untouched slide has no stored kind. Open one from its imported
+     name to check that it comes back as a derivation, all five in full. */
   List.iter(
-    ~f=
-      drv =>
-        check(
-          bool,
-          drv ++ " is a derivation slide after import",
-          true,
-          List.exists(
-            ~f=
-              (sp: ScratchMode.Scratchpad.t) =>
-                String.equal(sp.name, drv)
-                && (
-                  switch (sp.kind) {
-                  | Drv(_) => true
-                  | Code(_) => false
-                  }
-                ),
-            kinds,
-          ),
-        ),
-    drv_names,
+    QuickAndSlow.is_quick_run ? List.take(names, 1) : names,
+    ~f=drv => {
+      let slide = ScratchMode.Persist.load_scratchpad(~settings, "doc", drv);
+      check(string, "imported name", drv, slide.name);
+      switch (slide.kind) {
+      | Drv(_) => ()
+      | Code(_) => fail(drv ++ " became a code slide")
+      };
+    },
   );
 };
 
@@ -244,26 +238,25 @@ let edited_config = (): CM.Model.persistent => {
   /* A short program of the slide's kind of text: the whole built-in slide
      takes seconds to parse, and what is exported is the stored text. */
   let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
-  CM.Model.persist(
-    CM.Model.unpersist(
-      ~settings,
+  let stored = (
+    1,
+    [
+      (CM.Model.persistence_key(ColorScheme), None),
       (
-        1,
-        [
-          (CM.Model.persistence_key(ColorScheme), None),
-          (
-            CM.Model.persistence_key(Shortcuts),
-            Some(
-              CellEditor.Model.from_persistent_zipper(
-                ~root=Exp,
-                Haz3lcore.PersistentZipper.of_slide_text(edited),
-              ),
-            ),
+        CM.Model.persistence_key(Shortcuts),
+        Some(
+          CellEditor.Model.from_persistent_zipper(
+            ~root=Exp,
+            Haz3lcore.PersistentZipper.of_slide_text(edited),
           ),
-        ],
+        ),
       ),
-    ),
+    ],
   );
+  /* Import and export work on persistent data. Only the full run also
+     opens both editors, including the large default Colors slide. */
+  QuickAndSlow.is_quick_run
+    ? stored : CM.Model.persist(CM.Model.unpersist(~settings, stored));
 };
 
 let configuration_round_trips = () => {

@@ -465,34 +465,39 @@ let result = (src: string): option(Exp.t) => {
   has_errors(map) ? None : Some(evaluate(elab));
 };
 
+/* Whether the second program gives the same value as the first gave, if it has
+   no errors. */
+let compared_with = (~holes, v: Exp.t, src: string, src': string): verdict =>
+  switch (result(src')) {
+  | None => SaysNothing
+  | Some(v') =>
+    switch (same_value(~holes, v, v')) {
+    | None
+    | Some(true) => Holds
+    | Some(false) =>
+      Fails(
+        Printf.sprintf(
+          "`%s` gives %s, but `%s` gives %s",
+          src,
+          show(v),
+          src',
+          show(v'),
+        ),
+      )
+    }
+  };
+
+/* The value of a program without errors, if it is finished */
+let finished_result = (~holes, src: string): option(Exp.t) =>
+  result(src)
+  |> Option.filter(~f=v => Option.is_some(same_value(~holes, v, v)));
+
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same = (~holes=false, src: string, src': string): verdict =>
-  switch (result(src)) {
+let gives_the_same = (src: string, src': string): verdict =>
+  switch (finished_result(~holes=false, src)) {
   | None => SaysNothing
-  | Some(v) =>
-    switch (same_value(~holes, v, v)) {
-    | None => SaysNothing
-    | Some(_) =>
-      switch (result(src')) {
-      | None => SaysNothing
-      | Some(v') =>
-        switch (same_value(~holes, v, v')) {
-        | None
-        | Some(true) => Holds
-        | Some(false) =>
-          Fails(
-            Printf.sprintf(
-              "`%s` gives %s, but `%s` gives %s",
-              src,
-              show(v),
-              src',
-              show(v'),
-            ),
-          )
-        }
-      }
-    }
+  | Some(v) => compared_with(~holes=false, v, src, src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -514,13 +519,7 @@ let parse_failed = (map: Statics.Map.t): bool =>
 let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
   let more = without_unknowns(raw);
   let less = with_unknowns(Option.value(as_typed, ~default=raw));
-  let finished = src =>
-    switch (result(src)) {
-    | None => None
-    | Some(v) =>
-      Option.is_some(same_value(~holes=false, v, v)) ? Some(v) : None
-    };
-  switch (finished(more)) {
+  switch (finished_result(~holes=false, more)) {
   | None => SaysNothing
   | Some(v) =>
     let fails = why =>
@@ -640,10 +639,8 @@ let filling = (~one_hole=false, src: string): verdict => {
       )
     };
   let verdicts =
-    switch (result(src)) {
-    | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
-      List.map(fills(src), ~f=gives_the_same(~holes=true, src))
-    | Some(_)
+    switch (finished_result(~holes=true, src)) {
+    | Some(v) => List.map(fills(src), ~f=compared_with(~holes=true, v, src))
     | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
@@ -1572,6 +1569,18 @@ let label_operation_type = ({ bind, call, _ }): verdict => {
   };
 };
 
+/* A program after those of the declarations that it needs, each with what the
+   program has in it if it does: to check them all takes longer than the program. */
+let declaring =
+    (declarations: list((string, string)), program: string): string =>
+  String.concat(
+    List.filter_map(declarations, ~f=((name, declaration)) =>
+      String.is_substring(program, ~substring=name)
+        ? Some(declaration) : None
+    ),
+  )
+  ++ program;
+
 /* A value cast from type to type, of which some are recursive, and what is taken
    out of it */
 let cast_chain: Gen.t(string) = {
@@ -1594,19 +1603,40 @@ let cast_chain: Gen.t(string) = {
       "(a=(Int, W))",
       "(a=(?, (a=(Bool, ?))))",
     ]);
-  let* v =
-    pick([
-      "1",
-      "true",
-      "(1, ?)",
-      "(a=1)",
-      "(a=(1, ?))",
-      "(a=(true, ?))",
-      "(b=(1, ?))",
-      "(a=(1, (a=(true, ?))))",
-      "(a=(true, (a=(1, ?))))",
-    ]);
-  let* first = ty;
+  /* What the law is most about, which a chain of any types seldom has: a value,
+     then a recursive type that takes it whatever its entries are, then a tuple
+     type that is wrong of one of them. */
+  let through_recursive = {
+    let* (v, wrong) =
+      pick([
+        ("(a=(1, ?))", "(a=(Bool, ?))"),
+        ("(a=(true, ?))", "(a=(Int, ?))"),
+        ("(a=(1, (a=(true, ?))))", "(a=(Bool, ?))"),
+        ("(a=(1, (a=(true, ?))))", "(a=(?, (a=(Int, ?))))"),
+        ("(a=(true, (a=(1, ?))))", "(a=(?, (a=(Bool, ?))))"),
+      ]);
+    let* recursive = pick(["R", "F(?)", "G(?, ?)"]);
+    Gen.return((v, "?", [recursive, wrong]));
+  };
+  let through_any = {
+    let* v =
+      pick([
+        "1",
+        "true",
+        "(1, ?)",
+        "(a=1)",
+        "(a=(1, ?))",
+        "(a=(true, ?))",
+        "(b=(1, ?))",
+        "(a=(1, (a=(true, ?))))",
+        "(a=(true, (a=(1, ?))))",
+      ]);
+    let* first = ty;
+    let* types = Gen.list_size(Gen.int_range(1, 3), ty);
+    Gen.return((v, first, types));
+  };
+  let* (v, first, types) =
+    Gen.oneof_weighted([(2, through_recursive), (1, through_any)]);
   /* a call is no value yet when it is cast */
   let* start =
     pick([
@@ -1615,9 +1645,12 @@ let cast_chain: Gen.t(string) = {
       Printf.sprintf("(f(0) : %s)", first),
       Printf.sprintf("(w : %s)", first),
     ]);
-  let* n = Gen.int_range(1, 3);
   let* casts =
-    Gen.list_size(Gen.return(n), Gen.pair(ty, pick([" : ?) : ", " : "])));
+    Gen.flatten_list(
+      List.map(types, ~f=ty =>
+        Gen.pair(Gen.return(ty), pick([" : ?) : ", " : "]))
+      ),
+    );
   let e =
     List.fold(casts, ~init=start, ~f=(e, (ty, between)) =>
       (String.is_substring(between, ~substring="?") ? "((" : "(")
@@ -1636,10 +1669,16 @@ let cast_chain: Gen.t(string) = {
       Printf.sprintf("case %s | (a=(b, _)) => b end", e),
     ]);
   Gen.return(
-    Printf.sprintf(
-      "type R = (a=(?, R)) in type S = (a=(Bool, S)) in type W = (a=(Int, W)) in type F(t) = (a=(t, F(t))) in type G(s, t) = (a=(s, G(t, s))) in let w : ? = %s in let f = fun (_ : Int) -> (%s : ?) in %s",
-      v,
-      v,
+    declaring(
+      [
+        ("R", "type R = (a=(?, R)) in "),
+        ("S", "type S = (a=(Bool, S)) in "),
+        ("W", "type W = (a=(Int, W)) in "),
+        ("F(", "type F(t) = (a=(t, F(t))) in "),
+        ("G(", "type G(s, t) = (a=(s, G(t, s))) in "),
+        ("(w ", Printf.sprintf("let w : ? = %s in ", v)),
+        ("f(0)", Printf.sprintf("let f = fun (_ : Int) -> (%s : ?) in ", v)),
+      ],
       use,
     ),
   );
@@ -2215,7 +2254,12 @@ let plain_program: Gen.t(string) = {
   );
 };
 
-let sums = "type O(t) = + N + S(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
+let sum_types = [
+  ("O(", "type O(t) = + N + S(t) in "),
+  ("E(", "type E(s, t) = + L(s) + R(t) + Z in "),
+  ("M(", "type M(t) = + Nil + C(hd=t, tl=M(t)) in "),
+];
+let sums = String.concat(List.map(sum_types, ~f=snd));
 
 /* `c` says less than `a` and `b`, which do not fit each other. */
 let lists =
@@ -2331,7 +2375,8 @@ let sums_with_hole: Gen.t((bool, string)) = {
       "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
     ]);
   let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
-  Gen.return((one_hole, sums ++ "type B(t) = + B(a=t) in " ++ use));
+  let declarations = [("B(", "type B(t) = + B(a=t) in "), ...sum_types];
+  Gen.return((one_hole, declaring(declarations, use)));
 };
 
 let arms: Gen.t((list(string), string, string)) = {
@@ -2427,6 +2472,13 @@ let law =
     },
   );
 };
+
+/* A law whose programs are too costly for that: [quick] of them in the quick run,
+   and all in the full one. */
+let costly_law = (~quick, name, ~count, ~enough, ~print, gen, verdict) =>
+  QuickAndSlow.both(~quick, ~slow=count, name, (speed_level, name, tries) =>
+    law(~speed_level, ~tries, name, ~count, ~enough, ~print, gen, verdict)
+  );
 
 /* The programs that showed the laws to be broken; each has to say something */
 let holds = (name, verdict) =>
@@ -2552,14 +2604,17 @@ let tests = (
       raw =>
       precision(raw)
     ),
-    law(
+  ]
+  @ costly_law(
+      ~quick=8,
       "A constructor gives the same where its type is expected and where a label is around it",
       ~count=800,
       ~enough=800,
       ~print=((plain, labeled)) => plain ++ " and " ++ labeled,
       under_label,
       ((plain, labeled)) => same_program(plain, labeled),
-    ),
+    )
+  @ [
     law(
       "A function put where a labeled tuple is expected gives the same with types unknown",
       ~count=200,
@@ -2645,14 +2700,17 @@ let tests = (
       label_operation_of(~grouped=true),
       grouped_as_omitted,
     ),
-    law(
+  ]
+  @ costly_law(
+      ~quick=10,
       "A cast after another gives no value of another type",
       ~count=400,
       ~enough=100,
       ~print=Fn.id,
       cast_chain,
       cast_keeps_type,
-    ),
+    )
+  @ [
     law(
       "A program gives the same with its types parameterized",
       ~count=320,
@@ -2880,14 +2938,17 @@ let tests = (
       match_of_unknown,
       matches_as_checked,
     ),
-    law(
+  ]
+  @ costly_law(
+      ~quick=3,
       "A program without labels shows none",
       ~count=160,
       ~enough=160,
       ~print=Fn.id,
       plain_program,
       plainness,
-    ),
+    )
+  @ [
     law(
       "Nor does any program of the generator the properties share",
       ~count=120,

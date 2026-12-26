@@ -7,7 +7,7 @@ open Haz3lcore;
    for a `?` that is a type pattern, as in `poly ? -> Int`: read at once it is a
    hole left open. What cannot be read at once, as one with a syntax error, is
    typed. */
-let exp = (text: string): Language.Exp.t =>
+let zipper = (text: string): Zipper.t =>
   switch (
     FastParse.parsed_of_text(
       ~materialize=Triggers.invoked_projector,
@@ -16,11 +16,12 @@ let exp = (text: string): Language.Exp.t =>
       text,
     )
   ) {
-  | Ok({ segment, _ }) =>
-    MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp).term
+  | Ok({ segment, _ }) => Zipper.unzip(segment)
   | Error(_) =>
-    switch (Parser.to_term(text, ~root=Exp)) {
-    | Some(exp) => exp
+    switch (Parser.to_segment(text, ~root=Exp)) {
+    | Some(segment) => Zipper.unzip(segment)
     | None => Alcotest.fail("Failed to parse expression: " ++ text)
     }
   };
+
+let exp = text => MakeTerm.from_zip_for_sem(zipper(text), ~root=Exp).term;

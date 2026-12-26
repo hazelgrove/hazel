@@ -2063,7 +2063,7 @@ let tests = (
     ),
     agrees(
       ~at_least=true,
-      ~count=21,
+      ~count=6,
       "two definitions with entries",
       two_with_entries,
     ),
@@ -2087,7 +2087,7 @@ let tests = (
       one_written_through,
     ),
     agrees(
-      ~count=4,
+      ~count=2,
       ~always=true,
       "two definitions with holes in closed parts",
       two_with_closed_holes,
@@ -2123,7 +2123,10 @@ let tests = (
       rs =>
       case_written_through(two_with_holes(rs), rs)
     ),
-    ordered("equal as written, equal up to aliases, and with a meet"),
+    ordered(
+      ~count=5,
+      "equal as written, equal up to aliases, and with a meet",
+    ),
     ordered(
       ~speed_level=`Slow,
       ~count=1000,

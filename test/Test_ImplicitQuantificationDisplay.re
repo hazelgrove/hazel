@@ -153,17 +153,12 @@ let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
   |> u.seg_to_string;
 
 let cached_statics_of = (code: string): CachedStatics.t => {
-  let z =
-    switch (Parser.to_zipper(~root=Exp, code)) {
-    | Some(z) => z
-    | None => failf("did not parse: %s", code)
-    };
   CachedStatics.init(
     ~settings=CoreSettings.on,
     ~stitch=Fun.id,
     ~is_dynamic_term=false,
     ~root=Exp,
-    z,
+    AtOnce.zipper(code),
   );
 };
 

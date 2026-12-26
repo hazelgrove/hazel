@@ -179,7 +179,9 @@ let check_generator_coverage =
       || List.exists(n, ~f=c => !Hash_set.mem(atoms, c))
     );
   let rec draw = left =>
-    if (left > 0 && (!until_reached || missing())) {
+    /* Scan the constructor lists once per batch. Every draw is still
+       visited, including the rest of the batch after the last new form. */
+    if (left > 0 && (!until_reached || left mod 64 != 0 || missing())) {
       QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
       draw(left - 1);
     } else {
@@ -233,12 +235,15 @@ let check_generator_coverage =
 let full_exp_coverage = (~until_reached, ()) =>
   check_generator_coverage(
     ~until_reached,
-    /* A quick run ends once all are reached, mostly after some 3000 draws. */
+    /* Short lists still reach every constructor. Stop once all have
+       appeared, about 1,700 draws at the fixed seed. */
     ~draws=until_reached ? 20000 : 3000,
     ~reached=[exp_constructors, typ_constructors],
     ~unreached=[],
     MenhirParser.AST.sexp_of_exp,
-    MenhirParser.AST.gen_exp_full(~fuel=?until_reached ? Some(2) : None, ()),
+    until_reached
+      ? MenhirParser.AST.gen_exp_full(~size=3, ~fuel=2, ())
+      : MenhirParser.AST.gen_exp_full(),
   );
 
 /* A type holds expressions only in `ProofOfType`, which is switched off. */

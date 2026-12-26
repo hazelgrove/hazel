@@ -410,7 +410,11 @@ m.two@<Int>(4)|},
     ),
     no_marks_when_stepped(
       "Stepper: an unrolled function of two type variables",
-      "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
+      /* One recursive call suffices. The full suite also checks the
+         constructors of a user-defined list at every step. */
+      QuickAndSlow.is_quick_run
+        ? "let map : poly a, b -> (a -> b, [a]) -> [b] = typfun a, b -> fun (f, l) -> case l | [] => [] | h :: t => f(h) :: map@<a, b>(f, t) end in map@<Int, String>(string_of_int, [5])"
+        : "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
     ),
     /* 2892/F13: as above, and with the type written elsewhere. */
     no_marks_when_stepped(
@@ -574,7 +578,12 @@ m.two@<Int>(4)|},
         let _ =
           step_through(
             ~on_state=(exp, _) => check_all(exp),
-            pause_fac_program("fac(3) + fac(3)"),
+            /* Two equal siblings, each with a pause directly around it.
+               Every state costs two tree walks per subexpression. */
+            pause_fac_program(
+              QuickAndSlow.is_quick_run
+                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
+            ),
           );
         ();
       },

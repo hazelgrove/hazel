@@ -206,7 +206,11 @@ To branch on either from CSS, use a style query:
 2. Add it to `role_groups` in `BuiltinsColorScheme.re`, and a row to
    `ColorConfiguration.aliases` if it should write CSS properties under
    different names.
-3. `make update-css-defaults` to regenerate the stylesheet.
+3. Run `make update-css-defaults` to regenerate the stylesheet. The quick
+   test checks the slide source digest and compares the sheet with the light
+   scheme in `test/goldens/colors.tsv`. The full test evaluates the slide.
+   If colors changed intentionally, update the golden as described in
+   `test/Test_ColorConfiguration.re` and review the changes.
 
 A stylesheet may fade a role without a new field —
 `color-mix(in oklch, var(--role) 40%, transparent)` or

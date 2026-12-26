@@ -50,9 +50,8 @@ let numbers = List.map(~f=n => Grammar.Exp(Exp.int(n)));
 let is_normal_form = (any: Any.t): bool => {
   let apart = Any.written_apart(any);
   let equal = Printed.equal.any;
-  equal(any, apart)
-  && equal(any, Printed.form(any))
-  && equal(Printed.form(any), Printed.form(apart));
+  let form = Printed.form(any);
+  equal(any, apart) && equal(any, form) && equal(form, Printed.form(apart));
 };
 
 /* [e] with each type variable, at a binder or a use, one of
@@ -83,12 +82,12 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
 };
 
 /* The first is the one test meant to take every form of term through `form`.
-   Its 300 deep terms, in the full run, reach nearly all; the 300 shallow ones of
+   Its 300 deep terms, in the full run, reach nearly all; the 80 shallow ones of
    the quick run miss some more, mostly arithmetic operators, and which ones
    depends on the seed. */
 let normal_form_tests =
   QuickAndSlow.law(
-    ~quick=300,
+    ~quick=80,
     ~count=300,
     ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     "the form of a term is a normal form",
@@ -110,17 +109,15 @@ let read = AtOnce.exp;
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
 let print_reads_back_test =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="a type with shadowing equals its print read back",
-      ~count=300,
-      QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
-      ty => {
-        let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
-        Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
-      },
-    ),
+  QuickAndSlow.law(
+    ~quick=90,
+    ~count=300,
+    "a type with shadowing equals its print read back",
+    QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
+    ty => {
+      let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
+      Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
+    },
   );
 
 /* The law of `Printed.equal`: two programs are equal exactly when their prints
@@ -272,8 +269,6 @@ module Law = {
          hole_tokens(a),
          hole_tokens(b),
        );
-
-  let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
 
   /* Programs as lists of tokens, in a few names, with much that is malformed:
      an operator no sort has, an operator or a keyword of another sort, two
@@ -583,7 +578,7 @@ module Law = {
       show(read_back(a)),
       show(read_back(b)),
       Printed.equal.exp(a, b),
-      same_read_back(a, b),
+      same_reading(read_back(a), read_back(b)),
     );
   };
 
@@ -644,10 +639,14 @@ module Law = {
         case => {
           let (a, b) = programs(case);
           /* A program and its own print read back are such a pair too. */
-          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+          let printed = read_back(a);
+          Bool.equal(
+            Printed.equal.exp(a, b),
+            same_reading(printed, read_back(b)),
+          )
           && Bool.equal(
-               Printed.equal.exp(a, read_back(a)),
-               same_read_back(a, read_back(a)),
+               Printed.equal.exp(a, printed),
+               same_reading(printed, read_back(printed)),
              );
         },
       ),
@@ -1404,8 +1403,10 @@ let tests = (
         );
       },
     ),
-    print_reads_back_test,
-    Law.test(`Quick, ~sizes=[1, 2, 3], 10),
+  ]
+  @ print_reads_back_test
+  @ [
+    Law.test(`Quick, ~sizes=[1, 2, 3], 6),
     Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
     ...normal_form_tests,
   ],

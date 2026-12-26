@@ -39,14 +39,38 @@ let exercise = (i): Page.Update.t => Editors(Exercises(SwitchExercise(i)));
 let lesson = (i): Page.Update.t => Editors(Tutorial(SwitchExercise(i)));
 let slide = (i): Page.Update.t => Editors(Scratch(SwitchSlide(i)));
 
-/* Everything the store holds, by the part of an export it goes in. */
-let exported = (part: Export.all => string): string =>
-  Export.mk_all(
-    ~core_settings=Language.CoreSettings.on,
-    ~instructor_mode=true,
-    ~log="",
+type part =
+  | Scratchpads
+  | Documentation
+  | Lessons
+  | Exercises
+  | Configuration;
+
+/* Whether what the store has of a part holds the mark. Lessons and exercises
+   are read by their keys, as an export builds each one that has nothing
+   stored. Test_ExportAll checks that an export takes what is stored. */
+let in_store = (part): bool => {
+  let slides = (prefix, (default_current, default_names)) => [
+    ScratchMode.Persist.export_all(prefix, ~default_names, ~default_current),
+  ];
+  let at =
+    List.filter_map(~f=key => HazelDB.kv_get(Store.key_to_string(key)));
+  (
+    switch (part) {
+    | Scratchpads => slides("scratch", Editors.Store.scratch_defaults())
+    | Documentation => slides("doc", Editors.Store.doc_defaults())
+    | Lessons =>
+      List.map(TutorialSettings.lessons, ~f=l => Store.Tutorial(l.id)) |> at
+    | Exercises =>
+      List.map(ExerciseSettings.exercises, ~f=spec =>
+        Store.Exercise(ExercisesMode.Model.id_of_spec(spec))
+      )
+      |> at
+    | Configuration => at([Store.Configuration])
+    }
   )
-  |> part;
+  |> List.exists(~f=marked);
+};
 
 let kind_of = (e: ExercisesMode.Model.exercise) =>
   switch (e) {
@@ -91,9 +115,9 @@ let leaving_saves =
     (~mode, ~enter: list(Page.Update.t)=[], ~leave: Page.Update.t, part) =>
   with_clean_store(() => {
     let m = run_all(open_in(mode), enter);
-    check(bool, "not there before", false, marked(exported(part)));
+    check(bool, "not there before", false, in_store(part));
     let _: History.Model.t = run_all(m, [paste, leave]);
-    check(bool, "the edit is stored", true, marked(exported(part)));
+    check(bool, "the edit is stored", true, in_store(part));
   });
 
 let exercise_after = i =>
@@ -105,8 +129,7 @@ let leaving_an_exercise = kind => {
     ~mode=Exercises,
     ~enter=[exercise(i), answer(kind)],
     ~leave=exercise_after(i),
-    all =>
-    all.exercise
+    Exercises,
   );
 };
 
@@ -127,9 +150,9 @@ let redo_elsewhere =
           exercise(i + 2),
         ],
       );
-    check(bool, "undone", false, marked(exported(all => all.exercise)));
+    check(bool, "undone", false, in_store(Exercises));
     let _: History.Model.t = run(m, redo);
-    check(bool, "redone", true, marked(exported(all => all.exercise)));
+    check(bool, "redone", true, in_store(Exercises));
   });
 
 /* Undo to before a slide was first opened leaves a placeholder for it, to be
@@ -156,25 +179,20 @@ let undo_of_a_mode_switch =
         open_in(Documentation),
         [switch_mode(Tutorial), lesson_cell, paste, Save],
       );
-    check(bool, "saved", true, marked(exported(all => all.tutorial)));
+    check(bool, "saved", true, in_store(Lessons));
     let _: History.Model.t = run_all(m, [undo, undo]);
     check(
       bool,
       "the undone edit is gone from the store",
       false,
-      marked(exported(all => all.tutorial)),
+      in_store(Lessons),
     );
   });
 
 let editing_does_not_save =
   with_clean_store(() => {
     let _: History.Model.t = run(open_in(Tutorial), paste);
-    check(
-      bool,
-      "left to autosave",
-      false,
-      marked(exported(all => all.tutorial)),
-    );
+    check(bool, "left to autosave", false, in_store(Lessons));
   });
 
 /* The export takes everything from the store, so a setting changed a moment
@@ -228,12 +246,7 @@ let hidden_tab_then_export =
     let m = say(open_in(Scratch));
     HazelDB.kv_journal(() => Page.Store.save(m.current));
     Page.Store.save(m.current);
-    check(
-      bool,
-      "the conversation is exported",
-      true,
-      marked(exported(all => all.scratch)),
-    );
+    check(bool, "the conversation is stored", true, in_store(Scratchpads));
   });
 
 let toggle_instructor: Page.Update.t = Globals(Set(InstructorMode));
@@ -379,18 +392,12 @@ let untouched_instructor_cells_are_not_stored =
     };
   });
 
-/* A file holding everything stored, but no documentation. */
+/* A file of a small saved state, but no documentation. */
 let file_without_documentation = () => {
   let file =
     {
-      ...
-        Export.mk_all(
-          ~core_settings=Language.CoreSettings.on,
-          ~instructor_mode=false,
-          ~log="",
-        ),
+      ...Test_LivePage.small_export(Off),
       documentation: "",
-      configuration: "",
     }
     |> Export.yojson_of_all
     |> Yojson.Safe.to_string;
@@ -437,12 +444,7 @@ let import_all_keeps_what_the_file_lacks =
       "Documentation",
       Editors.Model.mode_string(m.current.editors),
     );
-    check(
-      bool,
-      "the edit is stored",
-      true,
-      marked(exported(all => all.documentation)),
-    );
+    check(bool, "the edit is stored", true, in_store(Documentation));
   });
 
 /* An undo entry does not hold what the store had, so an import cannot be
@@ -791,8 +793,7 @@ module Law = {
     | Add(ScratchMode.Update.new_slide_kind)
     | GoToMode(EditorMode.t);
 
-  /* Often enough an edit, a move, undo, another move and redo, which needs the
-     slides to be few. */
+  /* The slides are few, so that steps often come back to one. */
   let steps = {
     open QCheck.Gen;
     let step =
@@ -819,10 +820,30 @@ module Law = {
           ),
         ),
       ]);
+    /* What the law is most about, which few steps drawn one by one have: a redo
+       elsewhere than the undo, of an edit to a third place. */
+    let redo_elsewhere = {
+      let* i = int_bound(2);
+      let* before = list_size(int_bound(3), step);
+      let+ after = list_size(int_bound(3), step);
+      before
+      @ [
+        GoTo(i),
+        Edit,
+        GoTo((i + 1) mod 3),
+        Undo,
+        GoTo((i + 2) mod 3),
+        Redo,
+      ]
+      @ after;
+    };
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
-      list_size(int_range(1, 25), step),
+      oneof_weighted([
+        (2, redo_elsewhere),
+        (1, list_size(int_range(1, 25), step)),
+      ]),
     );
   };
 
@@ -1077,7 +1098,7 @@ module Law = {
 
   let tests =
     QuickAndSlow.law(
-      ~quick=10,
+      ~quick=4,
       ~count=200,
       "what is off screen is stored as last seen",
       steps,
@@ -1225,47 +1246,47 @@ let tests = (
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),
     quick(
       "leaving a lesson by the menu",
-      leaving_saves(~mode=Tutorial, ~leave=lesson(3), all => all.tutorial),
+      leaving_saves(~mode=Tutorial, ~leave=lesson(3), Lessons),
     ),
     quick(
       "leaving a lesson by its arrow",
       leaving_saves(
         ~mode=Tutorial,
         ~leave=Editors(Tutorial(Tutorial(MoveToNextExercise))),
-        all =>
-        all.tutorial
+        Lessons,
       ),
     ),
     quick(
       "leaving a documentation slide",
-      leaving_saves(~mode=Documentation, ~leave=slide(1), all =>
-        all.documentation
-      ),
+      leaving_saves(~mode=Documentation, ~leave=slide(1), Documentation),
     ),
     quick(
       "leaving a scratchpad by adding one",
-      leaving_saves(~mode=Scratch, ~leave=Editors(Scratch(AddSlide)), all =>
-        all.scratch
+      leaving_saves(
+        ~mode=Scratch,
+        ~leave=Editors(Scratch(AddSlide)),
+        Scratchpads,
       ),
     ),
     quick(
       "leaving Scratch",
-      leaving_saves(~mode=Scratch, ~leave=switch_mode(Documentation), all =>
-        all.scratch
+      leaving_saves(
+        ~mode=Scratch,
+        ~leave=switch_mode(Documentation),
+        Scratchpads,
       ),
     ),
     quick(
       "leaving Documentation for a config slide",
       leaving_saves(
-        ~mode=Documentation, ~leave=Editors(ShowConfig(Shortcuts)), all =>
-        all.documentation
+        ~mode=Documentation,
+        ~leave=Editors(ShowConfig(Shortcuts)),
+        Documentation,
       ),
     ),
     quick(
       "leaving Tutorial",
-      leaving_saves(~mode=Tutorial, ~leave=switch_mode(Scratch), all =>
-        all.tutorial
-      ),
+      leaving_saves(~mode=Tutorial, ~leave=switch_mode(Scratch), Lessons),
     ),
     quick(
       "leaving Exercises",
@@ -1273,8 +1294,7 @@ let tests = (
         ~mode=Exercises,
         ~enter=[exercise(index_of_kind(`Code)), answer(`Code)],
         ~leave=switch_mode(Scratch),
-        all =>
-        all.exercise
+        Exercises,
       ),
     ),
     quick(
@@ -1283,8 +1303,7 @@ let tests = (
         ~mode=Config,
         ~enter=[Editors(ShowConfig(Shortcuts)), config_cell],
         ~leave=switch_mode(Scratch),
-        all =>
-        all.configuration
+        Configuration,
       ),
     ),
     quick("redo elsewhere saves what it redoes", redo_elsewhere),

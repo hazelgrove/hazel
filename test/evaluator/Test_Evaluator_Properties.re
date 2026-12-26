@@ -154,6 +154,8 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
   open QCheck.Gen;
   open IdTagged.FreshGrammar;
   let binder = map(Pat.var, oneof_list(["a", "b"]));
+  let call = f =>
+    Exp.(ap(Forward, var(f), bin_op(Int(Minus), var("n"), int(1))));
   let rec int = (~calls: list(string), depth: int): QCheck.Gen.t(Exp.t) => {
     let atoms = [
       map(Exp.int, int_range(0, 9)),
@@ -162,12 +164,7 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
     let leaf =
       switch (calls) {
       | [] => oneof(atoms)
-      | [_, ..._] =>
-        let call = f =>
-          Exp.(
-            ap(Forward, var(f), bin_op(Int(Minus), var("n"), int(1)))
-          );
-        oneof([map(call, oneof_list(calls)), ...atoms]);
+      | [_, ..._] => oneof([map(call, oneof_list(calls)), ...atoms])
       };
     if (depth == 0) {
       leaf;
@@ -180,9 +177,22 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
       ]);
     };
   };
+  let any_body = calls => pair(int(~calls=[], 1), int(~calls, 2));
+  /* What the law is most about, which a body of any terms seldom has: a call
+     under a new binding of the name that the last call reads. */
+  let rebinding = calls => {
+    let* x = oneof_list(["a", "b"]);
+    let* f = oneof_list(calls);
+    let* bound = int(~calls=[], 0);
+    let+ other = int(~calls, 0);
+    Exp.(
+      var(x),
+      let_(Pat.var(x), bound, bin_op(Int(Plus), call(f), other)),
+    );
+  };
   let fn = calls =>
-    map2(
-      (base, step) =>
+    map(
+      ((base, step)) =>
         Exp.(
           fn(
             Pat.var("n"),
@@ -191,8 +201,7 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
             None,
           )
         ),
-      int(~calls=[], 1),
-      int(~calls, 2),
+      oneof([any_body(calls), rebinding(calls)]),
     );
   let single = map(f => (Pat.var("f"), f), fn(["f"]));
   let mutual = {
@@ -224,9 +233,10 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
 /* The evaluator closes a fixpoint over an environment, the stepper substitutes:
    they agree only if a recursive call sees the names of the definition. */
 let qcheck_recursion_evaluator_stepper_test =
-  QCheck.Test.make(
-    ~name="Evaluator and stepper agree on recursive programs",
+  QuickAndSlow.law(
+    ~quick=9,
     ~count=50,
+    "Evaluator and stepper agree on recursive programs",
     QCheck.make(~print=QCheck_Util.show_core_exp, gen_recursive_program),
     program => {
       check_evaluator_stepper_consistent(
@@ -652,9 +662,10 @@ let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
    evaluator has no context to look an alias up in, so one left in a cast
    leaves the value stuck behind it. */
 let qcheck_cast_to_alias_test =
-  QCheck.Test.make(
-    ~name="A branch cast to a type alias gives the branch's value",
+  QuickAndSlow.law(
+    ~quick=10,
     ~count=120,
+    "A branch cast to a type alias gives the branch's value",
     QCheck.make(
       ~print=((in_module, t)) => cast_to_alias(~in_module, t),
       QCheck.Gen.(pair(bool, gen_aliased(~path="", 3))),
@@ -1384,15 +1395,11 @@ let tests = (
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_recursion_evaluator_stepper_test,
-    ),
-    QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_cast_to_alias_test,
-    ),
+  ]
+  @ qcheck_recursion_evaluator_stepper_test
+  @ [QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test)]
+  @ qcheck_cast_to_alias_test
+  @ [
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
