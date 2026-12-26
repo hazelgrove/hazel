@@ -1389,7 +1389,13 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | { term: EmptyHole, _ } => ret(Module([body]))
         | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
-          (Module(flatten_mod(body)), ids);
+          let items = flatten_mod(body);
+          /* An item that was a piece of the hole until now, a stray `?`
+             or token, is still there as the expression it was. */
+          List.iter(items, ~f=item =>
+            map := TermMap.set_all(IdTagged.ids(item), Mod(item), map^)
+          );
+          (Module(items), ids);
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
