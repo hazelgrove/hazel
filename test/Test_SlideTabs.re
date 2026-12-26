@@ -439,6 +439,8 @@ module DeckHistory = {
     | Commit
     | Abort
     | RefuseOpen
+    | Close
+    | BlockedRestart
     | ExpectName(string)
     | Restart;
   let code = (s: Slide.t) =>
@@ -491,10 +493,16 @@ module DeckHistory = {
       keep(first);
       keep(second);
       let pending = [|[], []|];
+      let closed = [|false, false|];
       let record = (i, f) => pending[i] = [f, ...pending[i]];
       let check = i => {
-        List.iter(List.rev(pending[i]), ~f=f => f());
-        pending[i] = [];
+        /* A fresh reader also recovers any page still closed. */
+        Array.iteri(closed, ~f=(j, hidden) =>
+          if (i == j || hidden) {
+            List.iter(List.rev(pending[j]), ~f=f => f());
+            pending[j] = [];
+          }
+        );
         DB.hold(-1);
         another_tab(() => {
           let actual = deck();
@@ -523,7 +531,14 @@ module DeckHistory = {
           HazelDB.tab^;
         });
       };
+      let reopen = i => {
+        tabs[i] = check(i);
+        closed[i] = false;
+      };
       let step = (n, (i, action)) => {
+        if (closed[i]) {
+          reopen(i);
+        };
         HazelDB.tab := tabs[i];
         DB.hold(i);
         let opens = "opens[" ++ Int.to_string(i) ++ "]";
@@ -660,17 +675,39 @@ module DeckHistory = {
               SlideDeck.current(resolved).name,
             )
           );
-        | Restart =>
+        | Close
+        | Restart
+        | BlockedRestart =>
           HazelDB.kv_journal(() => save(from));
           DB.js(opens ++ ".length=0");
-          tabs[i] = check(i);
+          closed[i] = true;
+          if (Poly.equal(action, Restart)) {
+            reopen(i);
+          } else if (Poly.equal(action, BlockedRestart)) {
+            let entries = DB.entries();
+            HazelDB.tab := HazelDB.new_tab();
+            DB.load();
+            DB.js(opens ++ ".shift()(false)");
+            Alcotest.(
+              check(
+                int,
+                "failed start kept the journal",
+                entries,
+                DB.entries(),
+              )
+            );
+          };
         };
       };
       List.iteri(steps, ~f=step);
-      step(0, (0, Restart));
-      step(0, (1, Restart));
+      Array.iteri(closed, ~f=(i, hidden) =>
+        if (!hidden) {
+          step(0, (i, Close));
+        }
+      );
+      ignore(check(0));
     });
-  /* The final two restarts in run are implicit in each trace. */
+  /* Each trace ends with both tabs closed and a fresh start. */
   let examples = {
     let test = (name, steps) =>
       Alcotest.test_case(name, `Quick, () => run(steps));
@@ -720,6 +757,16 @@ module DeckHistory = {
         [(1, Delete), (1, Restart), (0, Restart), (0, EditAndSwitch)],
       ),
       test(
+        "a refused restart keeps an addition across the other tab's save",
+        [
+          (0, Add),
+          (0, BlockedRestart),
+          (1, Add),
+          (1, Commit),
+          (0, Edit),
+        ],
+      ),
+      test(
         "a refused open leaves a recoverable save",
         [(0, Edit), (0, RefuseOpen), (0, Restart)],
       ),
@@ -739,8 +786,8 @@ module DeckHistory = {
       Abort,
       RefuseOpen,
       Restart,
-      Commit,
-      Restart,
+      Close,
+      BlockedRestart,
     |];
     let decode = n => (n mod 2, actions[n / 2 mod Array.length(actions)]);
     QuickAndSlow.law(
@@ -876,6 +923,67 @@ let collect = () =>
         DB.count("writes.length"),
       )
     );
+  });
+
+/* Both saves touch the list, but only one touches the slide that
+   another tab then edits. The other addition must still replay. */
+let independent_lists = () =>
+  DB.run(() => {
+    let first = Work.make(3, 2);
+    Work.save(first);
+    DB.drain();
+    let other = another_tab(() => HazelDB.tab^);
+    let second = {
+      ...Work.make(2, 1),
+      name: "new",
+    };
+    let both: SlideDeck.t = {
+      current: 1,
+      slides: [first, second],
+    };
+    DB.hold(0);
+    let save = SlideStore.save_current(~autosave=true, Scratch);
+    save(both);
+    let mine = Work.type_key(first);
+    let here: SlideDeck.t = {
+      current: 0,
+      slides: [mine, second],
+    };
+    save(here);
+    HazelDB.kv_journal(() => save(here));
+    DB.hold(-1);
+    let winner =
+      Ref.set_temporarily(
+        HazelDB.tab,
+        other,
+        ~f=() => {
+          let s = Work.act(Insert("7"), Work.load());
+          Work.save(s);
+          DB.drain();
+          s;
+        },
+      );
+    another_tab(() => {
+      same_slide("newer program", winner, Work.load());
+      let names = Option.value_exn(SlideStore.load_meta(Scratch)).names;
+      Alcotest.(
+        check(
+          list(string),
+          "addition survived",
+          SlideDeck.names(both),
+          names,
+        )
+      );
+      same_slide(
+        "added program",
+        second,
+        SlideStore.load_slide(
+          ~settings=Language.CoreSettings.on,
+          Scratch,
+          second.name,
+        ),
+      );
+    });
   });
 
 let damaged_result = () =>
@@ -1034,6 +1142,11 @@ let tests = (
     Alcotest.test_case(
       "only the chat changes after the other tab deletes a slide", `Quick, () =>
       roster_case(~chat=true, true)
+    ),
+    Alcotest.test_case(
+      "a stale slide leaves an unrelated addition recoverable",
+      `Quick,
+      independent_lists,
     ),
     Alcotest.test_case(
       "a bad stepper result leaves the program intact",

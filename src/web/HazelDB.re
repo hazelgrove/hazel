@@ -77,8 +77,7 @@ type tab = {
   mutable committed: KV.t(string),
   mutable staged: option(batch),
   mutable writing: batch,
-  mutable waiting: list(batch),
-  mutable failed: list(batch),
+  mutable queue: list(batch),
   mutable journal: option(list(batch)),
   mutable entries: list(string),
   mutable suspended: bool,
@@ -90,8 +89,7 @@ let new_tab = () => {
   committed: KV.empty,
   staged: None,
   writing: KV.empty,
-  waiting: [],
-  failed: [],
+  queue: [],
   journal: None,
   entries: [],
   suspended: false,
@@ -149,20 +147,14 @@ let writes = c =>
   | Some((before, _)) => !same(before, c.value)
   };
 
-/* Two saves which both update a list can commit independently because
-   they each reconcile it in the transaction. On unload they need one
-   patch if both change it, since the patch stores just the final bytes. */
-let touches = (journal, a, b) =>
+/* Sharing the list is not a dependency. Each transaction merges
+   its own changes into the list it finds, including on replay. */
+let touches = (a, b) =>
   KV.existsi(a, ~f=(~key, ~data) =>
-    (journal || Option.is_none(data.reconcile))
-    && writes(data)
-    && (
-      Option.exists(KV.find(b, key), ~f=writes)
-      || Option.exists(data.guard, ~f=KV.mem(b))
-    )
+    Option.is_none(data.reconcile)
+    && (KV.mem(b, key) || Option.exists(data.guard, ~f=KV.mem(b)))
   );
-let related = (journal, a, b) =>
-  touches(journal, a, b) || touches(journal, b, a);
+let related = (a, b) => touches(a, b) || touches(b, a);
 let overlay = (~key as _, old, next) =>
   switch (old.reconcile, next.reconcile) {
   | (Some((before, _)), Some((_, f))) => {
@@ -171,12 +163,14 @@ let overlay = (~key as _, old, next) =>
     }
   | _ => next
   };
-let enqueue = (~journal=false, queue, changes) =>
+let enqueue = (~writing=KV.empty, queue, changes) =>
   if (!KV.exists(changes, ~f=writes)) {
     queue;
   } else {
     let (same, other) =
-      List.partition_tf(queue, ~f=related(journal, changes));
+      List.partition_tf(queue, ~f=old =>
+        !phys_equal(old, writing) && related(changes, old)
+      );
     other
     @ [
       List.fold_right(same, ~init=changes, ~f=(old, next) =>
@@ -256,36 +250,34 @@ let queue_requests = (t, st: IDBStore.store, view, changes, written) => {
   );
 };
 
-/* One transaction in flight. On abort, a later save of the same keys
-   needs any changes it reused. Otherwise park the batch until the next
-   save and let unrelated writes through now. A clear retires the queue.
-   Whatever failed is older than what waits, and joins it in that order:
-   where two saves share a key, such as the slide list, the later one wins. */
-let rec flush = t =>
-  switch (t.waiting) {
-  | [changes, ...rest] when KV.is_empty(t.writing) =>
+/* One ordered queue. Try each batch once per pass, leaving refused
+   batches in place for the next save. A subsequent save can replace
+   a waiting batch but never the one already in flight. */
+let rec flush = (t, pending) =>
+  switch (pending) {
+  | [changes, ..._] when KV.is_empty(t.writing) =>
     /* A later save may remove pieces from the cache before open returns. */
     let view = t.cache;
     let written = ref(changes);
     t.writing = changes;
-    t.waiting = rest;
     let current = () => phys_equal(t.writing, changes);
     let finish = ok =>
       if (current()) {
         t.writing = KV.empty;
+        let (earlier, rest) =
+          List.split_while(t.queue, ~f=b => !phys_equal(b, changes));
+        let later = List.tl_exn(rest);
+        /* A later edit of the same keys may reuse writes that just failed. */
+        let retry = !ok && List.exists(later, ~f=related(changes));
+        let ready =
+          retry
+            ? List.fold(later, ~init=[changes], ~f=(q, b) => enqueue(q, b))
+            : later;
+        t.queue = earlier @ (ok || retry ? ready : [changes, ...ready]);
         if (ok) {
           t.committed = apply(t.committed, written^);
-        } else if (List.exists(t.waiting, ~f=related(false, changes))) {
-          t.waiting =
-            List.fold(
-              t.waiting,
-              ~init=[changes],
-              ~f=enqueue(~journal=false),
-            );
-        } else {
-          t.failed = t.failed @ [changes];
         };
-        flush(t);
+        flush(t, ready);
       };
     let aborted = () => finish(false);
     let failed = () => {
@@ -336,13 +328,11 @@ let kv_batch = (f: unit => unit) => {
         let changes = Option.value_exn(t.staged);
         t.staged = None;
         switch (t.journal) {
-        | Some(queue) =>
-          t.journal = Some(enqueue(~journal=true, queue, changes))
+        | Some(queue) => t.journal = Some(enqueue(queue, changes))
         | None =>
           drop_entries(t);
-          t.waiting = enqueue(t.failed @ t.waiting, changes);
-          t.failed = [];
-          flush(t);
+          t.queue = enqueue(~writing=t.writing, t.queue, changes);
+          flush(t, t.queue);
         };
       };
     };
@@ -369,7 +359,9 @@ let change = (~dependencies=?, ~guard=?, ~reconcile=?, key, value) => {
           ),
         );
     });
-  } else if (!List.is_empty(t.failed) || !List.is_empty(t.entries)) {
+  } else if (KV.is_empty(t.writing)
+             && !List.is_empty(t.queue)
+             || !List.is_empty(t.entries)) {
     kv_batch(() => ());
   };
 };
@@ -417,13 +409,8 @@ let journal_string = (~pack, s: Js.t(Js.js_string)): Js.t(Js.js_string) =>
 let kv_journal = save => {
   let t = tab^;
   let before = t.cache;
-  let pending =
-    List.fold(
-      t.failed @ [t.writing, ...t.waiting],
-      ~init=[],
-      ~f=enqueue(~journal=true),
-    );
-  t.journal = Some(pending);
+  t.journal =
+    Some(List.fold(t.queue, ~init=[], ~f=(q, b) => enqueue(q, b)));
   Fun.protect(
     () => {
       save();
@@ -434,9 +421,11 @@ let kv_journal = save => {
           /* An in-flight transaction can still commit after the last
              callback, as can the queued changes behind it. */
           let views = [t.committed, apply(t.committed, t.writing), before];
-          List.iter(
+          /* localStorage does not guarantee enumeration order. */
+          let group = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
+          List.iteri(
             Option.value_exn(t.journal),
-            ~f=changes => {
+            ~f=(i, changes) => {
               let (entries, lists) =
                 KV.to_alist(changes)
                 |> List.partition_map(~f=((key, data)) =>
@@ -455,7 +444,7 @@ let kv_journal = save => {
                     lists,
                   }),
                 );
-              let key = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
+              let key = group ++ Printf.sprintf(" %08d", i);
               try({
                 let put = s => ls##setItem(Js.string(key), s);
                 let s = Js.string(text);
@@ -486,7 +475,8 @@ let kv_journal = save => {
 let journal_items = ls =>
   List.init(ls##.length, ~f=i => Js.Opt.to_option(ls##key(i)))
   |> List.filter_map(~f=k => Option.map(k, ~f=Js.to_string))
-  |> List.filter(~f=String.is_prefix(~prefix=journal_prefix));
+  |> List.filter(~f=String.is_prefix(~prefix=journal_prefix))
+  |> List.sort(~compare=String.compare);
 
 let clear_failed = () =>
   Util.JsUtil.alert(
@@ -510,8 +500,7 @@ let clear_kv = (~failed=?, callback) => {
   let t = tab^;
   t.entries = [];
   t.writing = KV.empty;
-  t.waiting = [];
-  t.failed = [];
+  t.queue = [];
   t.cache = KV.empty;
   t.committed = KV.empty;
   clear_table(~failed?, kv_store, callback);
