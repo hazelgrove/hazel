@@ -203,7 +203,7 @@ let item_programs = (~root): array(string) => {
       ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
       : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
   let sep = Sort.equal(root, Mod) ? ";" : " in";
-  [|
+  let programs = [|
     "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
     "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
     "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
@@ -235,6 +235,18 @@ let item_programs = (~root): array(string) => {
       "M.f",
     ),
   |];
+  if (Sort.equal(root, Exp)) {
+    Array.append(
+      programs,
+      Array.of_list(
+        List.map(EditorWork.definitions, ~f=shape =>
+          EditorWork.definition(shape, 3)
+        ),
+      ),
+    );
+  } else {
+    programs;
+  };
 };
 
 /* A closer can take earlier members into its operand. Keep at least

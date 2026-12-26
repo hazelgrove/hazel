@@ -577,6 +577,73 @@ let history = {
   );
 };
 
+/* The general edit generator starts at most 24 tokens from the end.
+   Jump directly into the definition, then check every frame, including
+   one that needs completion. */
+let inside = (shape, n, slow, (index, digit)) => {
+  let root = Sort.Exp;
+  let source = EditorWork.definition(shape, n);
+  let z = load(~root, source);
+  let needle = EditorWork.literal(index);
+  let tile =
+    EditingPrelude.find_tiles(
+      t => Tile.has_label(t, [needle]),
+      Zipper.zip(z),
+    )
+    |> List.hd_exn;
+  let z = Move.jump_to_side_of_id(Right, z, tile.id) |> Option.value_exn;
+  let before = CachedSyntax.init(~root, z);
+  check(~root, z, before);
+  let more: list(Action.t) =
+    slow ? [Destruct(Local(Left, ByChar)), Insert("(")] : [];
+  ignore(
+    List.fold(
+      [Action.Insert(string_of_int(digit)), ...more],
+      ~init=(z, before),
+      ~f=((z, old), action) => {
+        let z = EditorWork.perform(z, [action]);
+        let syntax = recalculate(~root, z, old);
+        require(
+          "edit changed the definition",
+          !same(old.segment, syntax.segment),
+        );
+        check(~root, z, syntax);
+        check_normalization(~root, Left, z);
+        List.iter(
+          Test_CompletionLaw.completion(~root, MakeTerm.semantic_source(z)),
+          ~f=why =>
+          QCheck.Test.fail_report(why)
+        );
+        (z, syntax);
+      },
+    ),
+  );
+  true;
+};
+
+let definitions =
+  List.concat_map(
+    EditorWork.definitions,
+    ~f=shape => {
+      let law = (speed_level, n, count) =>
+        QCheck_alcotest.to_alcotest(
+          ~speed_level,
+          QCheck.Test.make(
+            ~count,
+            ~name=
+              Printf.sprintf(
+                "edit inside one %s of %d lines",
+                EditorWork.name(shape),
+                n,
+              ),
+            QCheck.(pair(int_bound(n - 1), int_bound(9))),
+            inside(shape, n, Poly.equal(speed_level, `Slow)),
+          ),
+        );
+      [law(`Quick, 3, 1), law(`Slow, 160, 1)];
+    },
+  );
+
 let tests = (
   "IncrementalLaw",
   after_edits(~root=Exp)
@@ -587,5 +654,6 @@ let tests = (
   @ stray_closer(~root=Exp)
   @ stray_closer(~root=Mod)
   @ history
+  @ definitions
   @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
 );
