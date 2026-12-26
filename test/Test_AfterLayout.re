@@ -11,14 +11,16 @@ let ordering = () => {
     record("read " ++ name);
     () => record("write " ++ name);
   };
-  let first = AfterLayout.watcher(_ => read("first"));
-  let second = AfterLayout.watcher(_ => read("second"));
+  let first = AfterLayout.watcher(Compensate, _ => read("first"));
+  let second = AfterLayout.watcher(Place, _ => read("second"));
   let el = Js.Unsafe.obj([||]);
   let resized = [Js.Unsafe.inject(el)];
   AfterLayout.watch(first, el);
   AfterLayout.watch(first, el);
   AfterLayout.watch(second, el);
   AfterLayout.schedule(() => read("paint"));
+  AfterLayout.scroll(() => record("scroll"), ());
+  AfterLayout.prepare(Place, () => read("place"), ());
   let request = AfterLayout.once(() => read("last"));
   request();
   request();
@@ -28,12 +30,15 @@ let ordering = () => {
     list(string),
     "one pass",
     [
-      "read first",
       "read second",
+      "read place",
+      "write second",
+      "write place",
+      "read first",
+      "write first",
+      "scroll",
       "read paint",
       "read last",
-      "write first",
-      "write second",
       "write paint",
       "write last",
     ],
@@ -46,7 +51,7 @@ let ordering = () => {
   check(
     list(string),
     "one watcher survives and read can be queued again",
-    ["read second", "read last", "write second", "write last"],
+    ["read second", "write second", "read last", "write last"],
     List.rev(events^),
   );
   events := [];
@@ -61,6 +66,8 @@ let failures = () => {
   let events = ref([]);
   let record = event => events := [event, ...events^];
   let round = name => {
+    AfterLayout.prepare(Place, () => failwith("placement read"), ());
+    AfterLayout.prepare(Place, ((), ()) => failwith("placement write"), ());
     AfterLayout.schedule(() => failwith("read"));
     AfterLayout.schedule(((), ()) => failwith("write"));
     AfterLayout.scroll(() => failwith("scroll"), ());
@@ -78,8 +85,16 @@ let failures = () => {
     );
     events := [];
   };
-  round("the others still run");
-  round("and so does the next frame");
+  let reported = ref(0);
+  with_props(
+    Js.Unsafe.get(window, "console"),
+    [("error", Js.Unsafe.inject(Js.wrap_callback(_ => incr(reported))))],
+    () => {
+      round("the others still run");
+      round("and so does the next frame");
+    },
+  );
+  check(int, "each failure was reported", 10, reported^);
 };
 
 let collection: Js.Unsafe.any =
@@ -386,74 +401,368 @@ let overlapping = () => {
   );
 };
 
-/* Keep one probe mounted while the code and its height change.
-   Compare it on every frame to a second, newly mounted copy. A frame
-   that only changes the code must not remeasure the first probe. */
+/* Step from a small sample to one tall enough to meet the long line
+   below it. The same render opens a drawer above and grows the focus bar.
+   Drive the hook Main calls, including the real placement, follow and
+   floating menu. Check the first paint in each direction. */
+let sample_step = () => {
+  let page =
+    Js.Unsafe.fun_call(
+      make_menu_page,
+      Array.map([|0, 0, 40, 20, 800|], ~f=Js.Unsafe.inject),
+    );
+  let c = Js.Unsafe.fun_call(make_container, [||]);
+  let setup =
+    Js.Unsafe.eval_string(
+      {|((p,c) => {
+        const {main,menu,data} = p, sample=menu.parentNode, box=sample.parentNode;
+        const bar = {height:0, clientWidth:830, reads:0,
+          getBoundingClientRect(){this.reads++;return {height:this.height}}};
+        const code = {isConnected:true, shift:0, reads:0,
+          getBoundingClientRect(){this.reads++;return {top:200+bar.height+this.shift-main.scrollTop}}};
+        const caret = {closest:()=>code};
+        const top = () => 200+bar.height+code.shift-main.scrollTop;
+        main.getBoundingClientRect=()=>({left:0,right:1000,top:bar.height,bottom:800});
+        main.scrollTop=100;
+        main.addEventListener=()=>{};
+        box.set.add("code-scroll");
+        box.scrollTop=0;
+        box.clientHeight=80;
+        box.scrollHeight=120;
+        // Shrinking the reserved width can clamp scrollLeft. Give the
+        // short sample enough space to its left to expose a late clamp.
+        const props={}, display=c.display;
+        let scroll=0;
+        display.style.left="0px";
+        const x=()=>20+parseFloat(display.style.left);
+        const clamp=v=>Math.max(0, Math.min(v,
+          Math.max(x()+40, (parseFloat(props["--code-box-displays-width"])||0)+16)-1000));
+        Object.defineProperty(box,"scrollLeft", {
+          get(){return scroll=clamp(scroll)},set(v){scroll=clamp(v)}});
+        box.style={getPropertyValue:k=>props[k]||"",setProperty(k,v){props[k]=v}};
+        const editor={getBoundingClientRect:()=>({left:-box.scrollLeft,top:0})};
+        box.querySelector=s=>s===":scope > .code-editor"?editor:null;
+        box.querySelectorAll=s=>({length:s===".offside-wrapper"?1:0,item:()=>display});
+        box.getElementsByClassName=c.getElementsByClassName;
+        c.ends="13,120";
+        delete data.flip;
+        display.getBoundingClientRect=sample.getBoundingClientRect=()=>{
+          const left=x()-box.scrollLeft;
+          return {left,right:left+40,top:top(),bottom:top()+display.height,
+                  width:40,height:display.height}
+        };
+        const ids={"sample-focus-bar":bar,main,caret};
+        return {code,bar,box,sample,
+          find:id=>ids[id]||null,
+          query:s=>s.includes('indicated-sample')?sample:null,
+          fits:()=>parseFloat(props["--code-box-displays-width"])===x()+40,
+          bounds:()=>{const r=sample.getBoundingClientRect();
+            return r.left>=0 && r.right<=1000 &&
+              menu.style.visibility==='visible' &&
+              parseFloat(menu.style.left)===r.left+3 && parseFloat(menu.style.top)===r.bottom}}
+      })|},
+    );
+  let fixture = Js.Unsafe.fun_call(setup, [|page, c|]);
+  let prop = name => Js.Unsafe.get(fixture, name);
+  let display = Js.Unsafe.get(c, "display");
+  let main = Js.Unsafe.get(page, "main");
+  let editor =
+    Haz3lcore.Editor.Model.mk(~root=Exp, CorpusUtil.typed_zipper("1"));
+  let editor_key = "stepping";
+  let after = cells =>
+    Web.EditorLayout.after_display(
+      ~font_metrics=
+        Web.FontMetrics.{
+          row_height: 20.,
+          col_width: 10.,
+        },
+      ~editor_key,
+      ~editor,
+      ~cells,
+      ~reveal=false,
+      ~restore=None,
+      ~animate=false,
+    );
+  let step = (cells, height, shift, bar) => {
+    Web.RefractorShift.before_render(
+      ~editor_key,
+      ~own=editor.syntax.refractor_rows,
+      ~cells,
+    );
+    let reads: int = Js.Unsafe.get(prop("code"), "reads");
+    let bar_reads: int = Js.Unsafe.get(prop("bar"), "reads");
+    let left: float = Js.Unsafe.get(prop("box"), "scrollLeft");
+    Js.Unsafe.set(display, "height", height);
+    Js.Unsafe.set(prop("code"), "shift", shift);
+    Js.Unsafe.set(prop("bar"), "height", bar);
+    SampleAnchor.capture();
+    after(cells);
+    check(
+      int,
+      "drawer waits for layout",
+      reads,
+      Js.Unsafe.get(prop("code"), "reads"),
+    );
+    check(
+      int,
+      "bar waits for layout",
+      bar_reads,
+      Js.Unsafe.get(prop("bar"), "reads"),
+    );
+    check(
+      float(0.),
+      "no immediate follow",
+      left,
+      Js.Unsafe.get(prop("box"), "scrollLeft"),
+    );
+    layout(~resized=[display, prop("bar")], ());
+    check(
+      int,
+      "bar measured once",
+      bar_reads + 1,
+      Js.Unsafe.get(prop("bar"), "reads"),
+    );
+    check(
+      int,
+      "breadcrumb budget follows the bar",
+      830,
+      JsUtil.focus_bar_width(),
+    );
+    check(
+      int,
+      "drawer and bar both compensated",
+      100 + shift + bar,
+      Js.Unsafe.get(main, "scrollTop"),
+    );
+    check(
+      bool,
+      "sample and menu together in view at first paint",
+      true,
+      Js.to_bool(Js.Unsafe.fun_call(prop("bounds"), [||])),
+    );
+    check(
+      bool,
+      "reserved width reaches the placed display and shrinks with it",
+      true,
+      Js.to_bool(Js.Unsafe.fun_call(prop("fits"), [||])),
+    );
+  };
+  with_props(
+    document(),
+    [
+      ("activeElement", Js.Unsafe.inject(Js.null)),
+      ("getElementById", prop("find")),
+      ("querySelector", prop("query")),
+    ],
+    () =>
+    with_props(
+      window,
+      [
+        (
+          "getComputedStyle",
+          Js.Unsafe.eval_string(
+            "e=>({overflowX:e.overflow,overflowY:e.overflow})",
+          ),
+        ),
+      ],
+      () =>
+      with_elements(
+        fun
+        | "code-container" => [c]
+        | "offside-wrapper" => [display]
+        | "floating-fixed" => [Js.Unsafe.get(page, "menu")]
+        | "code-scroll" => [prop("box")]
+        | _ => [],
+        () => {
+          after([]);
+          layout(~resized=[display, prop("bar")], ());
+          let drawer = prop("box");
+          JsUtil.sync_at_bottom_class(
+            Js.Unsafe.coerce(Js.Unsafe.obj([|("currentTarget", drawer)|])),
+          );
+          AfterLayout.scroll(
+            () => Js.Unsafe.set(drawer, "scrollTop", 40),
+            (),
+          );
+          step([Haz3lcore.Id.Map.empty], 40, 35, 12);
+          let cls = Js.Unsafe.get(drawer, "classList");
+          check(
+            bool,
+            "fade follows the scroll",
+            true,
+            Js.to_bool(
+              Js.Unsafe.meth_call(
+                cls,
+                "contains",
+                [|Js.Unsafe.inject(Js.string("at-bottom"))|],
+              ),
+            ),
+          );
+          step([], 20, 0, 0);
+        },
+      )
+    )
+  );
+  Js.Unsafe.set(display, "isConnected", Js._false);
+  JsUtil.setup_focus_bar_scroll_compensation();
+  update_probes();
+};
+
+/* Change line ends, origins and display sizes across frames. Compare
+   every mounted display to a fresh twin. Also check the geometry itself,
+   so an error shared by both solves cannot hide behind cache parity. */
 let display_law =
   QuickAndSlow.law(
     ~quick=12,
     ~count=300,
-    "the cached probe lands where a new one does",
+    "cached and new displays clear the code and one another",
     QCheck.(
-      list_size(
-        Gen.int_range(2, 12),
-        triple(int_bound(2), int_bound(60), int_bound(60)),
+      pair(
+        list_size(
+          Gen.int_range(2, 7),
+          quad(int_bound(4), int_bound(18), int_bound(95), int_bound(3)),
+        ),
+        list_size(
+          Gen.int_range(2, 8),
+          quad(
+            int_bound(6),
+            int_bound(3),
+            int_bound(120),
+            list_size(Gen.return(8), int_bound(60)),
+          ),
+        ),
       )
     ),
-    frames => {
-      let create = () => Js.Unsafe.fun_call(make_container, [||]);
-      let display = container => Js.Unsafe.get(container, "display");
-      let left = el =>
-        Js.to_string(Js.Unsafe.get(Js.Unsafe.get(el, "style"), "left"));
-      let remove = el => Js.Unsafe.set(el, "isConnected", Js._false);
+    ((displays, frames)) => {
+      let grid =
+        Js.Unsafe.eval_string(
+          {|(n => {
+            const els = Array.from({length:n}, () => ({
+              isConnected:true, style:{}, reads:0,
+              getAttribute(k) {return String(k==='data-row'?this.row:this.origin)},
+              getBoundingClientRect() {++this.reads;return {width:this.w,height:this.h}}
+            }));
+            return {els, getAttribute(){return this.ends},
+              getElementsByClassName:()=>({length:els.length,item:i=>els[i]})};
+          })|},
+        );
+      let create = () =>
+        Js.Unsafe.fun_call(
+          grid,
+          [|Js.Unsafe.inject(List.length(displays))|],
+        );
+      let elements = c =>
+        Js.to_array(Js.Unsafe.get(c, "els")) |> Array.to_list;
+      let disconnect = c =>
+        List.iter(elements(c), ~f=e =>
+          Js.Unsafe.set(e, "isConnected", Js._false)
+        );
       let mounted = create();
-      let kept = display(mounted);
-      let previous = ref(None);
+      let kept = elements(mounted);
       let containers = ref([]);
+      let frames_ok = () =>
+        List.for_all(
+          frames,
+          ~f=((changed, height, width, ends)) => {
+            let next = create();
+            let fresh = elements(next);
+            containers := [mounted, next];
+            let rows =
+              String.concat(~sep=",", List.map(ends, ~f=string_of_int));
+            List.iter(containers^, ~f=c =>
+              Js.Unsafe.set(c, "ends", Js.string(rows))
+            );
+            let reports = ref([]);
+            let boxes =
+              List.mapi(
+                displays,
+                ~f=(i, (row, origin, initial_width, h)) => {
+                  let n = i == changed ? height : h;
+                  let origin = i == changed ? 0 : origin;
+                  let w =
+                    n == 0 ? 0 : 1 + (i == changed ? width : initial_width);
+                  /* Draw a range of heights that clearly reach row n. Stay
+                     away from the small tolerance for borders and shadows. */
+                  let height_px = n * 20 - w mod 14;
+                  let a = List.nth_exn(kept, i);
+                  let b = List.nth_exn(fresh, i);
+                  let reads: int = Js.Unsafe.get(a, "reads");
+                  let changed =
+                    reads == 0
+                    || !Int.equal(Js.Unsafe.get(a, "h"), height_px)
+                    || !Int.equal(Js.Unsafe.get(a, "w"), w);
+                  if (changed && (n > 0 || reads > 0)) {
+                    reports := [a, ...reports^];
+                  };
+                  if (n > 0) {
+                    reports := [b, ...reports^];
+                  };
+                  List.iter(
+                    [a, b],
+                    ~f=el => {
+                      Js.Unsafe.set(el, "row", row);
+                      Js.Unsafe.set(el, "origin", origin);
+                      Js.Unsafe.set(el, "w", w);
+                      Js.Unsafe.set(el, "h", height_px);
+                    },
+                  );
+                  () => {
+                    let left = el =>
+                      Js.to_string(
+                        Js.Unsafe.get(Js.Unsafe.get(el, "style"), "left"),
+                      );
+                    let px = left(a);
+                    if (!String.equal(px, left(b))
+                        || !
+                             Int.equal(
+                               Js.Unsafe.get(a, "reads"),
+                               reads + (changed ? 1 : 0),
+                             )) {
+                      QCheck.Test.fail_report(
+                        "fresh and cached placements or size reads differ",
+                      );
+                    };
+                    let x =
+                      origin
+                      * 10
+                      + (
+                        String.chop_suffix_exn(px, ~suffix="px")
+                        |> Float.of_string
+                        |> int_of_float
+                      );
+                    (row, row + max(1, n), x, x + w);
+                  };
+                },
+              );
+            update_probes();
+            layout(~resized=reports^, ());
+            disconnect(next);
+            let boxes = List.map(boxes, ~f=f => f());
+            let rec clear =
+              fun
+              | [] => true
+              | [(row, stop, x, right), ...others] =>
+                List.for_all(
+                  List.take(List.drop(ends, row), stop - row), ~f=last =>
+                  x > 10 * last
+                )
+                && List.for_all(others, ~f=((row2, stop2, x2, right2)) =>
+                     stop <= row2 || stop2 <= row || right <= x2 || right2 <= x
+                   )
+                && clear(others);
+            clear(boxes);
+          },
+        );
       with_elements(
         cls =>
           switch (cls) {
           | "code-container" => containers^
-          | "offside-wrapper" => List.map(containers^, ~f=display)
+          | "offside-wrapper" => List.concat_map(containers^, ~f=elements)
           | _ => []
           },
         () => {
-          let ok =
-            List.for_all(
-              frames,
-              ~f=((rows, a, b)) => {
-                let next = create();
-                let fresh = display(next);
-                containers := [mounted, next];
-                List.iter(
-                  containers^,
-                  ~f=c => {
-                    Js.Unsafe.set(
-                      c,
-                      "ends",
-                      Js.string(sprintf("%d,%d", a, b)),
-                    );
-                    Js.Unsafe.set(display(c), "height", rows * 20);
-                  },
-                );
-                let changed =
-                  !Option.equal(Int.equal, previous^, Some(rows));
-                let reports =
-                  changed && (rows > 0 || Option.is_some(previous^));
-                previous := Some(rows);
-                let reads: int = Js.Unsafe.get(kept, "reads");
-                update_probes();
-                let resized = rows == 0 ? [] : [fresh];
-                layout(~resized=reports ? [kept, ...resized] : resized, ());
-                remove(fresh);
-                String.equal(left(kept), left(fresh))
-                && Int.equal(
-                     Js.Unsafe.get(kept, "reads"),
-                     reads + (changed ? 1 : 0),
-                   );
-              },
-            );
-          remove(kept);
+          let ok = frames_ok();
+          disconnect(mounted);
           containers := [];
           update_probes();
           ok;
@@ -466,12 +775,17 @@ let tests = (
   "AfterLayout",
   [
     test_case(
-      "watchers and queued reads precede all writes",
+      "place, scroll, then read and write the final positions",
       `Quick,
       ordering,
     ),
     test_case("an exception stays with its client", `Quick, failures),
     test_case("code boxes own their measurements", `Quick, box_size),
+    test_case(
+      "follow the placed sample before painting its menu",
+      `Quick,
+      sample_step,
+    ),
     test_case("overlapping probes", `Quick, overlapping),
     test_case(
       "a display from first observation through removal",

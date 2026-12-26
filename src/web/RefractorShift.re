@@ -9,7 +9,7 @@
  * Safari) can have moved #main by some or all of the change before
  * after_display runs. So the change in height is not what to scroll by. This
  * measures where the locus stands before the render (`before_render`) and
- * after it (`update`), and scrolls by what is left of the difference. */
+ * after layout (requested by `update`), and scrolls by what is left of the difference. */
 
 open Js_of_ocaml;
 open Haz3lcore;
@@ -142,6 +142,25 @@ let shift =
   | Code => moved +. float_of_int(delta_rows()) *. row_height
   };
 
+/* Both this and the focus bar compensate for movement of the page.
+   Measure them before either correction scrolls, and apply both before
+   following a caret or sample. */
+let correction = ref(None);
+let request =
+  Util.AfterLayout.prepare(
+    Compensate,
+    () => {
+      let measure = correction^;
+      correction := None;
+      let delta = Option.value_map(measure, ~default=0., ~f=f => f());
+      if (Float.equal(delta, 0.)) {
+        () => ();
+      } else {
+        () => Util.JsUtil.scroll_main_by(delta);
+      };
+    },
+  );
+
 let update =
     (
       ~editor_key: string,
@@ -152,21 +171,25 @@ let update =
     )
     : unit => {
   switch (before^, prev^) {
-  /* skip while EdgeScroll is driving the viewport, to avoid fighting it */
-  | (Some({ anchor, el, top }), Some({ own: prev_rows, _ }))
-      when !EdgeScroll.is_active() && Util.JsUtil.connected(el) =>
-    top_in_main(el)
-    |> Option.iter(~f=new_top =>
-         Util.JsUtil.scroll_main_by(
-           shift(
-             ~anchor,
-             ~moved=new_top -. top,
-             ~delta_rows=() => above_locus_delta_rows(~prev_rows, ~syntax, z),
-             ~row_height=font_metrics.row_height,
-           ),
-         )
-       )
-  | (Some(_), Some(_))
+  | (Some({ anchor, el, top }), Some({ own: prev_rows, _ })) =>
+    correction :=
+      Some(
+        () =>
+          if (EdgeScroll.is_active() || !Util.JsUtil.connected(el)) {
+            0.;
+          } else {
+            Option.value_map(top_in_main(el), ~default=0., ~f=new_top =>
+              shift(
+                ~anchor,
+                ~moved=new_top -. top,
+                ~delta_rows=
+                  () => above_locus_delta_rows(~prev_rows, ~syntax, z),
+                ~row_height=font_metrics.row_height,
+              )
+            );
+          },
+      );
+    request();
   | (Some(_), None)
   | (None, _) => ()
   };

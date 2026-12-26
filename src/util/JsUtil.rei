@@ -98,7 +98,10 @@ let sync_at_bottom_class:
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => unit;
 /** `delay(ms, f)` runs `f` after `ms` milliseconds. */
 let delay: (float, unit => unit) => unit;
+/** Watch the sample bar's size for scroll compensation and breadcrumbs. */
 let setup_focus_bar_scroll_compensation: unit => unit;
+/** Available width at the last layout, including when the bar has no height. */
+let focus_bar_width: unit => int;
 let set_local_storage: (string, string) => unit;
 let get_local_storage: string => option(string);
 let set_css_variable: (string, string) => unit;
