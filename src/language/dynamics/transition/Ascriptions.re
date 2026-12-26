@@ -429,7 +429,7 @@ let through_unknown = (d: DHExp.t): option(list(Mod.t)) =>
    member is known only if an item after all the hole items defines it. */
 let seal =
     (
-      ~recur: DHExp.t => DHExp.t,
+      ~cast_part: (DHExp.t, Typ.t) => DHExp.t,
       ~through_unknown: bool,
       e: DHExp.t,
       items: list(Mod.t),
@@ -642,9 +642,9 @@ let seal =
                     /* A cast that only leaves out other members
                        (ModuleHelpers.leave_out). */
                     | Some(v) when Typ.is_syn_switch(ty) => v
-                    | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
+                    | Some(v) => cast_part(v, ty)
                     | None =>
-                      recur(Asc(DHExp.fresh(EmptyHole), ty) |> DHExp.fresh)
+                      cast_part(DHExp.fresh(EmptyHole), ty)
                     };
                   Mod.fresh(ModVal(x, d));
                 });
@@ -1087,6 +1087,11 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   | _ => false
   };
 
+/* A value and each of its parts can skip exactly the same casts. The
+   stepper still shows the ascription it puts on each part. */
+let cast_with = (~recursive, run, d, t) =>
+  recursive && has_type(d, t) ? d : run(Asc(d, t) |> DHExp.fresh);
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -1094,6 +1099,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     } else {
       d;
     };
+  let cast_part = (d, t) => cast_with(~recursive, recur, d, t);
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
@@ -1103,7 +1109,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
         when is_lifted_at(t) && is_value_of_field(field, e) =>
       Some(
-        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
+        Tuple([TupleEntry.labeled(name, cast_part(e, ty))])
         |> DHExp.fresh,
       )
     | (Asc(_), _) when Option.is_some(through_unknown(e)) =>
@@ -1111,7 +1117,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       switch (Typ.term_of(t_unrolled)) {
       | Unknown(_) => Some(e)
       | Sig(_) when Typ.is_any_module(t_unrolled) => Some(e)
-      | Sig(s) => seal(~recur, ~through_unknown=true, e, items, s)
+      | Sig(s) => seal(~cast_part, ~through_unknown=true, e, items, s)
       | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
@@ -1175,7 +1181,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        tuple here, inside the closure, where nothing finds the tuple. */
     | (Closure(ce, d), _) =>
       transition(~recursive, Asc(d, t) |> DHExp.fresh)
-      |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
+      |> Option.map(~f=d' =>
+           phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
+         )
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       let p' = add_cast_pat(p, t1);
       let body' = add_cast_exp(body, t2);
@@ -1193,7 +1201,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Module(items), Sig(_)) when Typ.is_any_module(t_unrolled) =>
       Mod.has_hole_item(items) ? None : Some(e)
     | (Module(items), Sig(s)) =>
-      seal(~recur, ~through_unknown=false, e, items, s)
+      seal(~cast_part, ~through_unknown=false, e, items, s)
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
          does. So does a label not known yet: filling it in could make them
@@ -1221,10 +1229,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         };
       let es' =
         List.map2_exn(arranged, tys, ~f=(entry, ty) =>
-          TupleEntry.map(
-            v => recur(Asc(v, TupleEntry.value(ty)) |> DHExp.fresh),
-            entry,
-          )
+          TupleEntry.map(cast_part(_, TupleEntry.value(ty)), entry)
         );
       Some(
         unchanged(arranged, es)
@@ -1250,7 +1255,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         ),
       )
     | (ListLit((ds, _)), List(ty)) =>
-      let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
+      let ds' = List.map(~f=cast_part(_, ty), ds);
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
@@ -1258,8 +1263,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         ),
       );
     | (Cons(d1, d2, ty0), List(ty)) =>
-      let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
-      let d2' = recur(Asc(d2, t) |> DHExp.fresh);
+      let d1' = cast_part(d1, ty);
+      let d2' = cast_part(d2, t);
       phys_equal(d1', d1) && phys_equal(d2', d2) && Typ.fast_equal(ty0, ty)
         ? Some(e)
         : Some(
@@ -1353,7 +1358,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             | Some(_)
             | None => t'
             };
-          let payload' = recur(Asc(payload, ty_payload) |> DHExp.fresh);
+          let payload' = cast_part(payload, ty_payload);
           phys_equal(payload', payload) && phys_equal(con', con)
             ? Some(e)
             : Some(
@@ -1427,8 +1432,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           ListConcat(
-            recur(Asc(d1, t) |> DHExp.fresh),
-            recur(Asc(d2, t) |> DHExp.fresh),
+            cast_part(d1, t),
+            cast_part(d2, t),
             ty,
           )
           |> DHExp.fresh,
@@ -1515,7 +1520,7 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
 
 /* The value `d`, cast to `t`. */
 let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
-  has_type(d, t) ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
+  cast_with(~recursive=true, transition_multiple, d, t);
 
 /* The elements `ds` of a list that carries `from`, cast to `ty`. */
 let cast_elements =
