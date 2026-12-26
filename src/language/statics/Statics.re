@@ -826,11 +826,14 @@ and uexp_to_info_map_core =
         ~co_ctx=entry.co_ctx,
         ~probe_targets=entry.probe_targets,
         ~label_inference=
-          Some(
-            SingletonLabelInference({
-              label: l,
-              pre_labeled_info: entry,
-            }),
+          Info.singleton_label_inferences(
+            [l, ...inner_labels],
+            ~within=entry.label_inference,
+            ~entry=label_inference =>
+            {
+              ...entry,
+              label_inference,
+            }
           ),
         m,
       );
@@ -4032,11 +4035,14 @@ and upat_to_info_map =
             Tuple([within(entry.constraint_, ~f=(_, c) => Tuple([c]))])
           ),
         ~label_inference=
-          Some(
-            SingletonLabelInference({
-              label: l,
-              pre_labeled_info: entry,
-            }),
+          Info.singleton_label_inferences(
+            [l, ...inner_labels],
+            ~within=entry.label_inference,
+            ~entry=label_inference =>
+            {
+              ...entry,
+              label_inference,
+            }
           ),
         m,
       );
