@@ -7,18 +7,18 @@ open OutlineHarness;
    and the outline's lookup of a head in the tile map. The order of
    visiting siblings in map_term is unspecified, so take source order
    from the pieces. */
-let required = (seg, term) => {
-  let ids = ref(Id.Set.empty);
-  let add = id => ids := Id.Set.add(ids^, id);
+let parsed_items = term => {
+  let items = ref(Id.Map.empty);
+  let add = (key, data) => items := Id.Map.set(items^, ~key, ~data);
   let f_exp = (go, e: Exp.t) => {
     switch (e.term) {
-    | Let(_)
-    | TyAlias(_)
-    | ModuleExp(_)
-    | Theorem(_)
+    | Let(_, _, body)
+    | TyAlias(_, _, body)
+    | ModuleExp(_, _, body)
+    | Theorem(_, _, body)
+    | Use(_, body) => add(Exp.rep_id(e), (e, Some(body)))
     | Test(_)
-    | HintedTest(_)
-    | Use(_) => add(Exp.rep_id(e))
+    | HintedTest(_) => add(Exp.rep_id(e), (e, None))
     | _ => ()
     };
     go(e);
@@ -27,20 +27,21 @@ let required = (seg, term) => {
     switch (m.term) {
     | ModLet(_)
     | ModType(_)
-    | ModuleMod(_) => add(Mod.rep_id(m))
+    | ModuleMod(_) => add(Mod.rep_id(m), (Exp.temp(Module([m])), None))
     | _ => ()
     };
     go(m);
   };
   ignore(Exp.map_term(~f_exp, ~f_mod, term));
-  List.filter(Segment.ids(seg), ~f=Id.Set.mem(ids^));
+  items^;
 };
 
 let check_locations = seg => {
   let rows = Outline.build(Outline.create(), seg);
   let entries = flatten(rows);
   let paths = EntryPath.update(EntryPath.empty, rows);
-  let expected = required(seg, MakeTerm.go(seg).term);
+  let items = parsed_items(MakeTerm.go(seg).term);
+  let expected = List.filter(Segment.ids(seg), ~f=Id.Map.mem(items));
   let actual =
     List.filter_map(entries, ~f=(r: Outline.entry) =>
       switch (r.kind) {
@@ -116,11 +117,239 @@ let repeated = () => {
   check_level([], rows);
 };
 
+module Tree = Web.OutlineTree;
+module Eval = Web.EvalResult;
+
+let statics = source =>
+  CachedStatics.init(
+    ~settings=CoreSettings.on,
+    ~root=Exp,
+    ~is_dynamic_term=false,
+    ~stitch=Fn.id,
+    Zipper.unzip(source),
+  );
+
+/* Parsing puts the continuation of a let under the let. It isn't part of
+   that definition. Subtract it to get each definition's own extent.
+   A folded row must hold exactly the errors in that extent. Opening the
+   row redistributes its count, whatever other rows are open. */
+let extent = ((e, continuation)) => {
+  let ids = ref(Id.Map.empty);
+  Exp.each_tag(
+    t =>
+      List.iter(t.ids, ~f=id => ids := Id.Map.set(ids^, ~key=id, ~data=())),
+    e,
+  );
+  Option.iter(continuation, ~f=body =>
+    Exp.each_tag(
+      t => List.iter(t.ids, ~f=id => ids := Id.Map.remove(ids^, id)),
+      body,
+    )
+  );
+  ids^;
+};
+let check_errors = e => {
+  /* All source errors in this program are inside a definition, including
+     any in an otherwise unlabelled expression. Include one foreign id. */
+  let source =
+    of_exp(
+      Exp.fresh(Let(Pat.fresh(Var("root")), e, Exp.fresh(Var("root")))),
+    );
+  let rows = Outline.build(Outline.create(), source);
+  let paths = EntryPath.update(EntryPath.empty, rows);
+  let checked = statics(source);
+  let regions = Id.Map.map(parsed_items(checked.term), ~f=extent);
+  let verify = (expected, ids) => {
+    let marks =
+      Tree.request(
+        ~source,
+        ~paths,
+        ~statics={
+          ...checked,
+          error_ids: ids,
+        },
+        ~evaluation=Eval.Model.init,
+        Tree.empty,
+      );
+    let rec verify_row = (entry: Outline.entry) => {
+      let folded = Tree.errors(marks, ~folded=true, entry);
+      let open_count =
+        List.fold(
+          entry.children,
+          ~init=Tree.errors(marks, ~folded=false, entry),
+          ~f=(n, c) =>
+          n + verify_row(c)
+        );
+      let expected =
+        Option.value_map(
+          Id.Map.find(regions, entry.id), ~default=folded, ~f=set =>
+          List.count(ids, ~f=Id.Map.mem(set))
+        );
+      if (expected != folded || folded != open_count) {
+        QCheck.Test.fail_reportf(
+          "%s in %s: parsed %d, folded %d, open %d",
+          entry.label,
+          show(rows),
+          expected,
+          folded,
+          open_count,
+        );
+      };
+      folded;
+    };
+    let total = List.fold(rows, ~init=0, ~f=(n, r) => n + verify_row(r));
+    if (expected != total) {
+      QCheck.Test.fail_reportf(
+        "%d errors, counted %d in %s",
+        expected,
+        total,
+        show(rows),
+      );
+    };
+  };
+  verify(0, [Id.mk()]);
+  List.iter(checked.error_ids, ~f=id => verify(1, [id]));
+  verify(List.length(checked.error_ids), checked.error_ids);
+  true;
+};
+let errors =
+  QuickAndSlow.law(
+    ~quick=7,
+    ~count=240,
+    "one count per error at the deepest visible definition",
+    QCheck_Util.arb_program(),
+    check_errors,
+  );
+
+/* Keep ids deliberately. A worker can answer a previous edition long
+   after an edit. Never transfer the answer to an edited row. */
+let late = () => {
+  let before =
+    CorpusUtil.seg_of(
+      "module M = { let one = bad; let two = missing } in test true end; test false end; 0",
+    );
+  let cache = Outline.create();
+  let rows = Outline.build(cache, before);
+  let paths = EntryPath.update(EntryPath.empty, rows);
+  let checked = statics(before);
+  let run = (checked, model) =>
+    Eval.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~is_edited=true,
+      ~queue_worker=None,
+      checked,
+      model,
+    );
+  let done_ = run(checked, Eval.Model.init);
+  /* Moving into a module reassembles the tiles around the caret. */
+  let member = List.nth_exn(flatten(rows), 1);
+  let moved =
+    Option.value_exn(Move.jump_to_tile(Zipper.unzip(before), member.id));
+  let source = Zipper.unselect_and_zip(moved);
+  let marks =
+    Tree.request(
+      ~source,
+      ~paths,
+      ~statics=checked,
+      ~evaluation=done_,
+      Tree.empty,
+    );
+  let edit = (seg, needle, repl) => {
+    let (edited, found) =
+      CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
+    check(bool, needle, true, found);
+    edited;
+  };
+  let after = edit(edit(before, "bad", "1"), "true", "false");
+  let changed = Outline.build(cache, after);
+  let paths = EntryPath.update(paths, changed);
+  let reduced =
+    Tree.request(
+      ~source=after,
+      ~paths,
+      ~statics=checked,
+      ~evaluation=done_,
+      marks,
+    );
+  let fresh = statics(after);
+  let pending =
+    Eval.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~is_edited=true,
+      ~queue_worker=Some(_ => ()),
+      fresh,
+      done_,
+    );
+  let waiting =
+    Tree.request(
+      ~source=after,
+      ~paths,
+      ~statics=fresh,
+      ~evaluation=pending,
+      reduced,
+    );
+  let current =
+    Tree.request(
+      ~source=after,
+      ~paths,
+      ~statics=fresh,
+      ~evaluation=run(fresh, Eval.Model.init),
+      waiting,
+    );
+  let expect = (name, rows, marks, want, tests) => {
+    check(
+      list(int),
+      name,
+      want,
+      List.map(flatten(rows), ~f=r => Tree.errors(marks, ~folded=false, r)),
+    );
+    let results =
+      List.filter_map(flatten(rows), ~f=(e: Outline.entry) =>
+        Poly.equal(e.kind, Test)
+          ? Some(
+              Option.map(Tree.test(marks, e.id), ~f=TestStatus.to_string),
+            )
+          : None
+      );
+    check(list(option(string)), name, tests, results);
+  };
+  expect(
+    "checked",
+    rows,
+    marks,
+    [0, 1, 1, 0, 0, 0],
+    [Some("Pass"), Some("Fail")],
+  );
+  expect(
+    "old check and run",
+    changed,
+    reduced,
+    [0, 0, 1, 0, 0, 0],
+    [None, Some("Fail")],
+  );
+  expect(
+    "old run",
+    changed,
+    waiting,
+    [0, 0, 1, 0, 0, 0],
+    [None, Some("Fail")],
+  );
+  expect(
+    "new run",
+    changed,
+    current,
+    [0, 0, 1, 0, 0, 0],
+    [Some("Fail"), Some("Fail")],
+  );
+};
+
 let tests = (
   "EntryPath",
   [
     test_case("a test after a dot", `Quick, after_dot),
     test_case("repeated names have their own paths", `Quick, repeated),
   ]
-  @ locations,
+  @ locations
+  @ errors
+  @ [test_case("an old answer only annotates unchanged rows", `Quick, late)],
 );

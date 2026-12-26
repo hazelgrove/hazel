@@ -82,3 +82,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.outline-glyph.passing {
+  color: var(--test-pass);
+}
+
+.outline-glyph.failing {
+  color: var(--test-fail);
+}
+
+.outline-glyph.indeterminate {
+  color: var(--test-indet);
+}
+
+.outline-errors {
+  flex: none;
+  margin-left: auto;
+  min-width: 1.5em;
+  padding: 0 0.3em;
+  border-radius: 1em;
+  font: 600 0.95em/1.5 var(--ui-font);
+  text-align: center;
+  background: var(--surface-error-strong);
+  color: var(--text-inverse);
+}
