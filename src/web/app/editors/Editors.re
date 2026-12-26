@@ -31,6 +31,102 @@ module Model = {
     | Config(_) => model
     };
 
+  /* The input owns its text and selection. Never remount it from an undo
+     snapshot. Only the slide on screen can have a live field. */
+  let without_rename = (model: t): t => {
+    let changed = ref(false);
+    let clear = (cell: CellEditor.Model.t) =>
+      switch (cell.editor.rename) {
+      | None => cell
+      | Some(_) =>
+        changed := true;
+        {
+          ...cell,
+          editor: {
+            ...cell.editor,
+            rename: None,
+          },
+        };
+      };
+    let drv = (m: DerivationExerciseMode.Model.t) => {
+      ...m,
+      cells: DerivationExercise.map_stitched((_, c) => clear(c), m.cells),
+    };
+    let scratch = (m: ScratchMode.Model.t) => {
+      ...m,
+      scratchpads:
+        ListUtil.map_nth(
+          m.current,
+          (s: ScratchMode.Scratchpad.t) =>
+            {
+              ...s,
+              kind:
+                switch (s.kind) {
+                | Code(c) =>
+                  Code({
+                    ...c,
+                    editor: clear(c.editor),
+                  })
+                | Drv(d) => Drv(drv(d))
+                },
+            },
+          m.scratchpads,
+        ),
+    };
+    let exercise =
+        (e: ExercisesMode.Model.exercise): ExercisesMode.Model.exercise =>
+      switch (e) {
+      | Code(m) =>
+        Code({
+          ...m,
+          cells: CodeExercise.map_stitched((_, c) => clear(c), m.cells),
+        })
+      | Theorem(m) =>
+        Theorem({
+          ...m,
+          cells: {
+            prelude: clear(m.cells.prelude),
+            lemmas: clear(m.cells.lemmas),
+            theorem: clear(m.cells.theorem),
+          },
+        })
+      | Derivation(m) => Derivation(drv(m))
+      };
+    let cleared: t =
+      switch (model) {
+      | Scratch(m) => Scratch(scratch(m))
+      | Documentation(m) => Documentation(scratch(m))
+      | Config(m) =>
+        Config({
+          ...m,
+          configs:
+            ListUtil.map_nth(
+              m.current,
+              ((k, c)) => (k, clear(c)),
+              m.configs,
+            ),
+        })
+      | Tutorial(m) =>
+        let t = TutorialsMode.Model.get_current(m);
+        let cells = Tutorial.map_stitched((_, c) => clear(c), t.cells);
+        Tutorial(
+          TutorialsMode.Model.put_current(
+            m,
+            {
+              ...t,
+              cells,
+            },
+          ),
+        );
+      | Exercises(m) =>
+        Exercises({
+          ...m,
+          exercises: ListUtil.map_nth(m.current, exercise, m.exercises),
+        })
+      };
+    changed^ ? cleared : model;
+  };
+
   let with_present_chats = (~from: t, model: t): t =>
     switch (model) {
     | Scratch(m) =>

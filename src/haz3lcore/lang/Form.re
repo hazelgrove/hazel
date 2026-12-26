@@ -688,6 +688,16 @@ module Expansion = {
 
 let atomic_defs: list((atomic_form, (Token.t => bool, list(Mold.t)))) =
   List.map(~f=a => (a, get_atomic_form(a)), all_of_atomic_form);
+/* The classes of free-text token t as an atom of mold m: Var and IntLit
+ * share a mold, so this, not the mold, tells a variable from a literal,
+ * a constructor or a wildcard in the same position. */
+let atomic_classes = (t: Token.t, m: Mold.t): list(atomic_form) =>
+  List.filter_map(
+    ~f=
+      ((a, (pred, molds))) =>
+        pred(t) && List.mem(molds, m, ~equal=Mold.equal) ? Some(a) : None,
+    atomic_defs,
+  );
 
 /* Atomic candidates for a token, in atomic_form declaration order
  * (classification/remolding priority): (form, mold) pairs. The

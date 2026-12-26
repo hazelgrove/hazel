@@ -961,6 +961,73 @@ let tests = (
   "Undo",
   [
     test_case(
+      "rename from a row survives a refusal and takes one undo step",
+      `Quick,
+      () =>
+      with_stub_worker((~step, ~reply as _) => {
+        let start =
+          step(
+            step(mk_model(), Start),
+            Globals(ActiveEditor(Paste("let x = 1 in x"))),
+          );
+        let editor = Page.Update.get_editor(start.current);
+        let target =
+          Haz3lcore.Rename.target(
+            editor.statics.info_map,
+            editor.editor.state.zipper,
+          )
+          |> Result.ok_or_failwith;
+        let field = (action): Page.Update.t =>
+          Editors(Scratch(CellAction(MainEditor(RenameField(action)))));
+        let opened = step(start, field(Open(Some(target.site))));
+        let draft = model =>
+          Option.value_exn(
+            Page.Update.get_editor(model.History.Model.current).rename,
+          );
+        let submit = (model, name) =>
+          step(model, field(Submit(draft(model), name)));
+        let concurrent = step(opened, Globals(ActiveEditor(Paste(" "))));
+        let restored = step(concurrent, undo);
+        check(
+          string,
+          "intervening edit undone",
+          text_of(start),
+          text_of(restored),
+        );
+        check(
+          bool,
+          "undo does not reopen a field",
+          true,
+          Option.is_none(Page.Update.get_editor(restored.current).rename),
+        );
+        let refused = submit(opened, "let");
+        check(
+          bool,
+          "reason shown",
+          true,
+          Option.is_some(draft(refused).error),
+        );
+        check(int, "no extra step", undo_len(start), undo_len(refused));
+        let changed = submit(refused, "total");
+        check(
+          string,
+          "name and use",
+          "let total = 1 in total",
+          text_of(changed),
+        );
+        check(int, "one edit", undo_len(start) + 1, undo_len(changed));
+        let back = step(changed, undo);
+        check(string, "text restored", text_of(start), text_of(back));
+        check(
+          bool,
+          "no draft restored",
+          true,
+          Option.is_none(Page.Update.get_editor(back.current).rename),
+        );
+        check(string, "redo", text_of(changed), text_of(step(back, redo)));
+      })
+    ),
+    test_case(
       "edit then undo restores the original state",
       `Quick,
       () => {

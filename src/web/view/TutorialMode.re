@@ -133,23 +133,36 @@ module Update = {
       let editor =
         Tutorial.main_editor_of_state(~selection=pos, model.editors);
       let cell = Tutorial.get_stitched(pos, model.cells);
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ~mode=cell_mode(~instructor_mode, pos),
-          MainEditor(action),
-          CellEditor.Model.with_editor(editor, cell),
-        );
-      {
-        ...model,
-        editors:
-          Tutorial.put_main_editor(
-            ~selection=pos,
-            model.editors,
-            new_cell.editor.editor,
-          ),
-        cells: Tutorial.put_stitched(pos, model.cells, new_cell),
-      };
+      CellEditor.Update.update_stitched(
+        ~settings,
+        ~mode=cell_mode(~instructor_mode, pos),
+        ~put=
+          (m: Model.t, c: CellEditor.Model.t) =>
+            {
+              ...m,
+              editors:
+                Tutorial.put_main_editor(
+                  ~selection=pos,
+                  m.editors,
+                  c.editor.editor,
+                ),
+              cells: Tutorial.put_stitched(pos, m.cells, c),
+            },
+        ~map_programs=
+          (m: Model.t, check) =>
+            {
+              ...m,
+              cells:
+                Tutorial.map2_stitched(
+                  (_, item: Tutorial.TermItem.t, c) => check(c, item.term),
+                  Tutorial.stitch_term(m.editors),
+                  m.cells,
+                ),
+            },
+        MainEditor(action),
+        CellEditor.Model.with_editor(editor, cell),
+        model,
+      );
     | Editor(pos, ResultAction(_) as action) =>
       let cell = Tutorial.get_stitched(pos, model.cells);
       let* new_cell =

@@ -683,6 +683,28 @@ let gen_shadowing: Gen.t(string) = {
   let top = scope =>
     oneof_weighted([
       (4, value(scope, 2)),
+      (
+        2,
+        return((
+          "module M = { let item = 1 } in let m : ? = M in let read = m.item",
+          [(`Int, "read")],
+        )),
+      ),
+      (1, return(("let unfinished = ?", [(`Int, "unfinished")]))),
+      (
+        1,
+        return((
+          "module Outer = { module Inner : { let item : Int } = { let item = ^^fold(1) } } in module Alias = Outer.Inner in let read = Alias.item",
+          [(`Int, "read")],
+        )),
+      ),
+      (
+        1,
+        return((
+          "module Numbers = { type Count = Int } in let number : Numbers.Count = use Numbers.Count in 1",
+          [(`Int, "number")],
+        )),
+      ),
       (3, modul(1, scope)),
       (1, alias(scope)),
       (1, sum),

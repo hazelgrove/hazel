@@ -1,3 +1,8 @@
+/* Pattern, definition and body, respectively. Module items have no body. */
+let declaration_parts:
+  Language.Info.t =>
+  (option(Util.Id.t), option(Util.Id.t), option(Util.Id.t));
+let map_tiles: (Tile.t => option(Tile.t), Zipper.t) => Zipper.t;
 let subtree_of:
   (
     ~info: Language.Statics.Info.t,
@@ -15,25 +20,13 @@ type renaming = (option(Language.Binding.t), Language.Binding.t);
    statics from before the edit. */
 let rename_uses:
   (~before: Language.Statics.Map.t, list(renaming), Zipper.t) => Zipper.t;
-/* The message for a renaming of a module's member that would add or take away
-   another one, or that a label may refer to, as in `M.x`. EXPORTED are the
-   binders of its pattern that are members, and OTHERS the names of the other
-   members. */
-let member_refusal:
-  (
-    ~before: Language.Statics.Map.t,
-    ~after: Language.Statics.Map.t,
-    ~others: list(string),
-    ~exported: Language.Binding.s,
-    renaming
-  ) =>
-  option(string);
 /* The message for a renaming after which a use refers to another binding than
    before it, or a pattern takes a tuple apart by its label only before or after
    it, given the statics of both programs and the ids of the edited
    pattern in them. */
 let capture:
   (
+    ~uses_before: Util.Id.Set.t=?,
     ~before: Language.Statics.Map.t,
     ~after: Language.Statics.Map.t,
     ~pat_before: Language.Id.t,

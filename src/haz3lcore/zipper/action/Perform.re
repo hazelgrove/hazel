@@ -345,6 +345,7 @@ let reindent_zipper = (~root: Sort.t, z: Zipper.t): Zipper.t => {
 
 let rec go =
         (
+          ~check_rename=?,
           ~settings: Language.CoreSettings.t,
           ~statics: CachedStatics.t,
           ~syntax: CachedSyntax.t,
@@ -359,6 +360,9 @@ let rec go =
      reassociation guard rather than the cheap caret-local one. */
   let maybe_reassoc_thorough = Reassociate.go_thorough;
   switch (a) {
+  | Rename(id, name) =>
+    Rename.go(~check_rename?, ~settings, ~statics, ~root, ~id?, name, z)
+    |> Result.map_error(~f=msg => Action.Failure.CantRename(msg))
   | Introduce =>
     Select.current_term(
       syntax.term_data,

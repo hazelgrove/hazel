@@ -120,8 +120,6 @@ module Model = {
 };
 
 module Update = {
-  open Updated;
-
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
@@ -201,54 +199,110 @@ module Update = {
   let theorem_mode = (~instructor_mode): CellEditor.Update.mode =>
     instructor_mode ? Editable : ProveOnly;
 
+  let programs = (model: Model.t) => {
+    // Work out the terms
+    let just_prelude_term =
+      MakeTerm.from_zip_for_sem(
+        model.cells.prelude.editor.editor.state.zipper,
+        ~root=model.cells.prelude.editor.editor.root,
+      ).
+        term;
+    let just_lemmas_term =
+      MakeTerm.from_zip_for_sem(
+        model.cells.lemmas.editor.editor.state.zipper,
+        ~root=model.cells.lemmas.editor.editor.root,
+      ).
+        term;
+    let just_theorem_term =
+      MakeTerm.from_zip_for_sem(
+        model.cells.theorem.editor.editor.state.zipper,
+        ~root=model.cells.theorem.editor.editor.root,
+      ).
+        term;
+
+    let stitched_scratch =
+      EditorUtil.append_exp(just_prelude_term, just_lemmas_term);
+    let stitched_theorem =
+      stitched_scratch
+      |> EditorUtil.append_exp(
+           _,
+           just_prelude_term
+           |> Language.ProofHacks.strip_theorems
+           |> Language.Exp.replace_all_ids,
+         )
+      |> EditorUtil.append_exp(_, just_theorem_term);
+
+    (just_prelude_term, stitched_scratch, stitched_theorem);
+  };
+
+  let map_programs = (m: Model.t, check) => {
+    let (p, l, t) = programs(m);
+    {
+      ...m,
+      cells: {
+        prelude: check(m.cells.prelude, p),
+        lemmas: check(m.cells.lemmas, l),
+        theorem: check(m.cells.theorem, t),
+      },
+    };
+  };
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
     | Prelude(action) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ~mode=prelude_mode(~instructor_mode=settings.instructor_mode),
-          action,
-          model.cells.prelude,
-        );
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          prelude: new_cell,
-        },
-      };
+      CellEditor.Update.update_stitched(
+        ~settings,
+        ~mode=prelude_mode(~instructor_mode=settings.instructor_mode),
+        ~map_programs,
+        ~put=
+          (m: Model.t, c) =>
+            {
+              ...m,
+              cells: {
+                ...m.cells,
+                prelude: c,
+              },
+            },
+        action,
+        model.cells.prelude,
+        model,
+      )
     | Lemmas(action) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ~mode=Editable,
-          action,
-          model.cells.lemmas,
-        );
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          lemmas: new_cell,
-        },
-      };
+      CellEditor.Update.update_stitched(
+        ~settings,
+        ~mode=Editable,
+        ~map_programs,
+        ~put=
+          (m: Model.t, c) =>
+            {
+              ...m,
+              cells: {
+                ...m.cells,
+                lemmas: c,
+              },
+            },
+        action,
+        model.cells.lemmas,
+        model,
+      )
     | Theorem(action) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ~mode=theorem_mode(~instructor_mode=settings.instructor_mode),
-          action,
-          model.cells.theorem,
-        );
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          theorem: new_cell,
-        },
-      };
+      CellEditor.Update.update_stitched(
+        ~settings,
+        ~mode=theorem_mode(~instructor_mode=settings.instructor_mode),
+        ~map_programs,
+        ~put=
+          (m: Model.t, c) =>
+            {
+              ...m,
+              cells: {
+                ...m.cells,
+                theorem: c,
+              },
+            },
+        action,
+        model.cells.theorem,
+        model,
+      )
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
@@ -269,38 +323,8 @@ module Update = {
         schedule_action(RefreshStatics)
       );
 
-    // Work out the terms
-    let just_prelude_term =
-      MakeTerm.from_zip_for_sem(
-        model.cells.prelude.editor.editor.state.zipper,
-        ~root=Exp,
-      ).
-        term;
-    let just_lemmas_term =
-      MakeTerm.from_zip_for_sem(
-        model.cells.lemmas.editor.editor.state.zipper,
-        ~root=Exp,
-      ).
-        term;
-    let just_theorem_term =
-      MakeTerm.from_zip_for_sem(
-        model.cells.theorem.editor.editor.state.zipper,
-        ~root=Exp,
-      ).
-        term;
-
-    let stitched_scratch =
-      EditorUtil.append_exp(just_prelude_term, just_lemmas_term);
-    let stitched_theorem =
-      stitched_scratch
-      |> EditorUtil.append_exp(
-           _,
-           just_prelude_term
-           |> Language.ProofHacks.strip_theorems
-           |> Language.Exp.replace_all_ids,
-         )
-      |> EditorUtil.append_exp(_, just_theorem_term);
-
+    let (just_prelude_term, stitched_scratch, stitched_theorem) =
+      programs(model);
     // Worker Setup
     let requests = EvalRequest.mk();
 

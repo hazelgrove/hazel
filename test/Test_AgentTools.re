@@ -4568,13 +4568,9 @@ let rename_and_path_safety_tests = (
             "module M = { let x = 1 } in case `x` | `x` => 1 | _ => 0 end",
             "M/x",
             "y",
-            Error("uses the label \"x\""),
-          ),
-          (
-            "module M = { type T = Int } in fun (m : { type T = Int }) -> 1",
-            "M/T",
-            "U",
-            Error("uses the label \"T\""),
+            Ok(
+              "module M = { let y = 1 } in case `x` | `x` => 1 | _ => 0 end",
+            ),
           ),
         ],
         ~f=((code, path, by, expected)) => {
@@ -4596,7 +4592,7 @@ let rename_and_path_safety_tests = (
         expect_failure_mentioning(
           "let x = 1 in let y = 2 in x + y",
           Update(Pattern, "x", "y"),
-          ["a use of it is in the scope of another binding of \"y\""],
+          ["a use would refer to another \"y\""],
           "rename_to_shadowing_name",
         )
       ),
@@ -4608,7 +4604,7 @@ let rename_and_path_safety_tests = (
         expect_failure_mentioning(
           "let a = 1 in let b = 2 in a + b",
           Update(Pattern, "b", "a"),
-          ["a use of \"a\" in its scope does not refer to this binding"],
+          ["a use of \"a\" would refer to this definition instead"],
           "rename_captures_outer_reference",
         )
       ),
@@ -5653,21 +5649,43 @@ let module_member_tests = (
         );
       },
     ),
-    test_case("renaming a member used outside is rejected", `Quick, () =>
-      expect_failure_mentioning(
-        "module M = { let x = 1; let y = 2 } in M.x",
-        Update(Pattern, "M/x", "z"),
-        ["uses the label \"x\""],
-        "member_rename_external_rejected",
+    test_case("an unresolved label may read the old or new member", `Quick, () =>
+      List.iter(
+        [
+          "case m | (x=a) => a | _ => 0 end",
+          "case m | (z=a) => a | _ => 0 end",
+          "(m : (x=Int))",
+          "(m : { let x : Int })",
+          "select_labels(m, `x`)",
+          "m.x",
+        ],
+        ~f=read =>
+        expect_failure_mentioning(
+          "module M = { let x = 1 } in let m : ? = M in " ++ read,
+          Update(Pattern, "M/x", "z"),
+          ["unknown type"],
+          read,
+        )
       )
     ),
-    /* Statics gives the type `M.T` that is not there no error. */
-    test_case("renaming a type member used outside is rejected", `Quick, () =>
-      expect_failure_mentioning(
-        "module M = { type T = Int } in let a : M.T = 1 in a",
-        Update(Pattern, "M/T", "U"),
-        ["uses the label \"T\""],
-        "type_member_rename_external_rejected",
+    test_case("a member used outside follows its binding", `Quick, () =>
+      check_rendered(
+        "member_path",
+        "module M = { let z = 1; let y = 2 } in M.z",
+        apply_and_render(
+          "module M = { let x = 1; let y = 2 } in M.x",
+          Update(Pattern, "M/x", "z"),
+        ),
+      )
+    ),
+    test_case("a type path follows its binding", `Quick, () =>
+      check_rendered(
+        "type_member_path",
+        "module M = { type U = Int } in let a : M.U = 1 in a",
+        apply_and_render(
+          "module M = { type T = Int } in let a : M.T = 1 in a",
+          Update(Pattern, "M/T", "U"),
+        ),
       )
     ),
     /* With the outer M, no error would tell that `M.T` changes. */
@@ -5724,24 +5742,15 @@ let module_member_tests = (
         ),
       )
     ),
-    /* The type of m is unknown, so no static error would tell. */
-    test_case("renaming a member read by its label is rejected", `Quick, () =>
-      List.iter(
-        [
-          ("case m | (x=a) => a | _ => 0 end", "z"),
-          /* This one would match only after the renaming. */
-          ("case m | (z=a) => a | _ => 0 end", "z"),
-          ("(m : (x=Int))", "z"),
-          ("(m : { let x : Int })", "z"),
-          ("select_labels(m, `x`)", "z"),
-        ],
-        ~f=((read, by)) =>
-        expect_failure_mentioning(
-          "module M = { let x = 1 } in let m : ? = M in " ++ read,
-          Update(Pattern, "M/x", by),
-          ["which may be this member"],
-          "member_rename_label_rejected",
-        )
+    test_case(
+      "a structural label is independent of a module member", `Quick, () =>
+      check_rendered(
+        "unrelated_label",
+        "module M = { let z = 1 } in (M.z, (x=1))",
+        apply_and_render(
+          "module M = { let x = 1 } in (M.x, (x=1))",
+          Update(Pattern, "M/x", "z"),
+        ),
       )
     ),
     /* `M.x` would become the first one, 1. */
@@ -5884,8 +5893,9 @@ let meaning = (z: Zipper.t): (option(Exp.t), string, list(string)) => {
 /* The bindings that the assistant can address: each with its id, its path and
    its pattern. The members of a module with an annotation are left out: statics
    gives their patterns another one around them, which cannot be selected. */
-let addressable = (z: Zipper.t): list((Id.t, string, string)) =>
-  switch (HighLevelNodeMap.build(z, mk_statics(z))) {
+let addressable = (z: Zipper.t) => {
+  let map = mk_statics(z);
+  switch (HighLevelNodeMap.build(z, map)) {
   | None => []
   | Some(nodes) =>
     let syntax = CachedSyntax.init(~root=Exp, z);
@@ -5905,10 +5915,20 @@ let addressable = (z: Zipper.t): list((Id.t, string, string)) =>
          let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
          CompositionGo.Local.segment_of_term(z, Some(pat), syntax)
          |> Option.map(~f=segment =>
-              (id, numbered(1), Printer.of_segment(~holes="?", segment))
+              (
+                id,
+                numbered(1),
+                Printer.of_segment(~holes="?", segment),
+                Statics.Map.lookup(pat, map)
+                |> Option.value_map(
+                     ~default=[],
+                     ~f=GeneralTreeUtils.binders_of(~params=true),
+                   ),
+              )
             );
        });
   };
+};
 
 let replace_word = (~old: string, ~by: string): (string => string) =>
   StringUtil.replace(
@@ -5925,6 +5945,26 @@ let replace_word = (~old: string, ~by: string): (string => string) =>
 /* The value with the labels and the types called OLD called BY. */
 let rename_in_value = (~old: string, ~by: string): (Exp.t => Exp.t) =>
   Exp.map_term(
+    ~f_mod=
+      (continue, item: Mod.t) => {
+        let item = continue(item);
+        switch (item.term) {
+        | ModVal(x, e) when String.equal(x, old) => {
+            ...item,
+            term: ModVal(by, e),
+          }
+        /* Other items contain their names in patterns. */
+        | ModVal(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModType(_)
+        | ModExp(_)
+        | ModuleMod(_)
+        | ModRenamed(_) => item
+        };
+      },
     ~f_label=
       (continue, l: Label.t) =>
         switch (l.term) {
@@ -5985,9 +6025,9 @@ let names_bound = (pattern: string): list(string) =>
 let is_expected_refusal = (~pattern: string, message: string): bool =>
   List.exists(
     [
+      "a label on a value of unknown type",
       "the module has another member",
-      "which may be this member",
-      "the name of the only label in its definition",
+      "a parameter would match a different label",
       ...String.mem(pattern, '{')
            ? [
              "types of this module are used",
@@ -6032,21 +6072,81 @@ let arb_rename =
    program means, up to the name, and renaming it back gives the program again.
    Renaming it to a name that may be taken keeps the meaning too, or is refused;
    it is not refused without a reason if the program does not have the name. */
-let rename_keeps_meaning =
-  QCheck.Test.make(
-    ~name="renaming a binding keeps the program's value, type and errors",
+/* Compare the actual zipper pieces in order. Ancestors of a changed
+   piece have new children; every unchanged tile must stay physically shared. */
+let same_tiles = (z, z') => {
+  let tiles = z => {
+    let seen = ref([]);
+    let _ =
+      GeneralTreeUtils.map_tiles(
+        t => {
+          seen := [t, ...seen^];
+          None;
+        },
+        z,
+      );
+    seen^;
+  };
+  List.equal(
+    (t: Tile.t, u: Tile.t) =>
+      Id.equal(t.id, u.id) && (phys_equal(t, u) || !Poly.equal(t, u)),
+    tiles(z),
+    tiles(z'),
+  );
+};
+
+/* Written declarations in syntax order, including signature declarations,
+   constructors and binders with no assistant path. */
+let command_binders = z => {
+  let map = mk_statics(z);
+  let found = ref([]);
+  let _ =
+    GeneralTreeUtils.map_tiles(
+      t => {
+        let site =
+          Option.bind(
+            Statics.Map.lookup(t.id, map),
+            ~f=Statics.Map.symbol_id(map),
+          );
+        if (Option.equal(Id.equal, site, Some(t.id))) {
+          Option.iter(Tile.single_token(t), ~f=x =>
+            found := [(t.id, x, x, x, t.id), ...found^]
+          );
+        };
+        None;
+      },
+      z,
+    );
+  found^;
+};
+
+let rename_keeps_meaning = command =>
+  QuickAndSlow.law(
+    ~quick=1,
     ~count=100,
+    (command ? "Rename definition" : "update_pattern")
+    ++ " preserves value, type and errors",
     arb_rename,
     ((code, (binder, name))) => {
       let z = Zipper.unzip(AgentToolResult.segment_of_text(code));
       let candidates =
-        List.concat_map(addressable(z), ~f=((id, path, pattern)) =>
-          List.map(names_bound(pattern), ~f=x => (id, path, pattern, x))
-        );
+        command
+          ? command_binders(z)
+          : List.concat_map(
+              addressable(z), ~f=((id, path, pattern, bindings)) =>
+              List.filter_map(names_bound(pattern), ~f=x =>
+                List.find(bindings, ~f=(b: Binding.t) =>
+                  String.equal(b.name, x)
+                )
+                |> Option.map(~f=(b: Binding.t) =>
+                     (id, path, pattern, x, b.id)
+                   )
+              )
+            );
       switch (candidates) {
       | [] => QCheck.assume_fail()
       | candidates =>
-        let (id, path, pattern, old) =
+        let (id, path, pattern, old, site) =
           List.nth_exn(candidates, binder mod List.length(candidates));
         let fresh =
           is_capital(old)
@@ -6081,12 +6181,11 @@ let rename_keeps_meaning =
         let same = (what, before, after) =>
           String.equal(before, up_to_name(after))
           || fail(what, before, after);
-        switch (
-          run_agent_action_on(
-            z,
-            Update(Pattern, path, replace_word(~old, ~by, pattern)),
-          )
-        ) {
+        let edit = (z, path, by, pattern) =>
+          command
+            ? Test_Editing.perform_one(Rename(Some(site), by), z)
+            : run_agent_action_on(z, Update(Pattern, path, pattern));
+        switch (edit(z, path, by, replace_word(~old, ~by, pattern))) {
         | Error(e) =>
           let e = Action.Failure.show(e);
           !is_unused
@@ -6097,11 +6196,24 @@ let rename_keeps_meaning =
           let (value', ty', errors') = meaning(z');
           let text = render_zipper(z');
           /* It is this binding that was renamed, and not nothing. */
-          let (_, path', pattern') =
-            List.find_exn(addressable(z'), ~f=((id', _, _)) =>
-              Id.equal(id, id')
-            );
+          let (_, path', pattern', _) =
+            command
+              ? {
+                let (_, _, x, _, _) =
+                  List.find_exn(command_binders(z'), ~f=((i, _, _, _, _)) =>
+                    Id.equal(id, i)
+                  );
+                (id, x, x, []);
+              }
+              : List.find_exn(addressable(z'), ~f=((id', _, _, _)) =>
+                  Id.equal(id, id')
+                );
           (
+            !command
+            || same_tiles(z, z')
+            || fail("identity", render_zipper(z), text)
+          )
+          && (
             List.equal(
               String.equal,
               List.map(names_bound(pattern), ~f=x =>
@@ -6156,9 +6268,7 @@ let rename_keeps_meaning =
             !is_fresh
             || same("text", render_zipper(z), text)
             && (
-              switch (
-                run_agent_action_on(z', Update(Pattern, path', pattern))
-              ) {
+              switch (edit(z', path', old, pattern)) {
               | Ok(back) =>
                 String.equal(render_zipper(z), render_zipper(back))
                 || fail("back", render_zipper(z), render_zipper(back))
@@ -6172,10 +6282,9 @@ let rename_keeps_meaning =
     },
   );
 
-/* Slow: the few cases that a quick test has time for find nothing. */
 let rename_law_tests = (
   "AgentTools.RenameLaw",
-  [QCheck_alcotest.to_alcotest(~speed_level=`Slow, rename_keeps_meaning)],
+  List.concat_map([false, true], ~f=rename_keeps_meaning),
 );
 
 let tests = [

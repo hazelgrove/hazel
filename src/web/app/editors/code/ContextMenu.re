@@ -68,6 +68,7 @@ module Shortcuts = {
  * the view layer supplies the text (see CodeEditable.perform_from_menu). */
 type command =
   | Perform(Action.t)
+  | RenameSymbol
   | PasteFromClipboard;
 
 let is_read_only = (~takes: command => bool): bool =>
@@ -422,6 +423,7 @@ let refractor_actions_data =
 /* [takes] says which rows the editor offers: the others are left out. */
 let get_sections =
     (
+      ~overrides,
       ~takes: command => bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
@@ -435,7 +437,18 @@ let get_sections =
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
-    introduce_data(ci),
+    [
+      command_item(
+        ~shortcut=?
+          Option.map(
+            ShortcutAction.hotkey(~overrides, RenameSymbol),
+            ~f=String.uppercase,
+          ),
+        ShortcutAction.label(RenameSymbol),
+        RenameSymbol,
+      ),
+    ]
+    @ introduce_data(ci),
     /* Section 4: Probes/Statics (refractors) */
     refractor_actions_data(~ci, info_map, z),
     /* Section 5: Projectors (fold, livelits) */
@@ -464,13 +477,16 @@ let flatten_sections =
 
 let get_all_items =
     (
+      ~overrides=[],
       ~takes: command => bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~takes, ~info_map, ~elaborated, z));
+  flatten_sections(
+    get_sections(~overrides, ~takes, ~info_map, ~elaborated, z),
+  );
 
 /* ============================================================
  * Update + keyboard
@@ -524,6 +540,7 @@ let element_id = "editor-context-menu";
 
 let view =
     (
+      ~overrides=[],
       ~takes: command => bool,
       ~inject: command => Ui_effect.t(unit),
       ~inject_menu: Menu.action => Ui_effect.t(unit),
@@ -536,7 +553,7 @@ let view =
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~takes, ~info_map, ~elaborated, z);
+  let items = get_all_items(~overrides, ~takes, ~info_map, ~elaborated, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,
