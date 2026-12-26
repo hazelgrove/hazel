@@ -375,18 +375,18 @@ let initial_model = {
   slice_already_scheduled: false,
 };
 
-/* Worker execution model (two phases per request):
- * 1. Instant `Ack` — liveness only.
- * 2. Eval slices — `Stream` updates, then `Result`.
- * A newer request replaces `latest_request`; the next slice abandons stale work. */
+/* A request is answered in two phases: an `Ack` at once, for liveness only,
+   then slices of evaluation, which post `Stream` updates and at the end the
+   `Result`. A newer request replaces `latest_request`, and the next slice
+   abandons stale work.
 
-/* Incremental reuse pays for itself only past a certain program size:
+   The evaluation reuses the run before only past a certain program size:
    every node evaluated in its place runs a reuse check, which for a
    demo-sized program (a few hundred statics entries) cost 2-3x the
-   evaluation itself. Below the threshold, evaluate from scratch.
-   (Measured 2026-09-08 on the graph livelit slide: 2.0s -> see the
-   commit message. A walk of the program that found what to reuse
-   beforehand was part of that cost, and has gone since.) */
+   evaluation itself. Below the threshold it starts from scratch. (Measured
+   2026-09-08 on the graph livelit slide: 2.0s -> see the commit message. A
+   walk of the program that found what to reuse beforehand was part of that
+   cost, and has gone since.) */
 let incremental_min_statics = 2500;
 
 let incremental_min_prev_steps = 100_000;
