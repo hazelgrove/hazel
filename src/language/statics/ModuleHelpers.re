@@ -133,30 +133,22 @@ let exported_type =
     )
     : Typ.t => {
   let keep = List.map(siblings, ~f=fst);
-  let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
-    let local =
-      List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(keep, x, ~equal=TyVar.equal)
-        || Option.is_some(Ctx.lookup_tvar(outer, x))
-          ? None
-          /* Not Ctx.lookup_alias, for which a module that roots a path is
-             an unbound type. */
-          : (
-            switch (Ctx.lookup_tvar(inner, x)) {
-            | Some(Singleton(def)) => Some((x, def))
-            | Some(Abstract | Called(_))
-            | None => None
-            }
-          )
-      );
-    switch (local) {
-    /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty))
-    | None => ty
-    };
-  };
-  Typ.to_member_refs(~siblings, spell_out(ty));
+  let leave = Typ.leave_scope(~keep, ~inner, ~outer);
+  Typ.spell_out(leave(ty), ~def=x =>
+    List.mem(keep, x, ~equal=TyVar.equal)
+    || Option.is_some(Ctx.lookup_tvar(outer, x))
+      ? None
+      /* Not Ctx.lookup_alias, for which a module that roots a path is
+         an unbound type. */
+      : (
+        switch (Ctx.lookup_tvar(inner, x)) {
+        | Some(Singleton(def)) => Some(leave(def))
+        | Some(Abstract | Called(_))
+        | None => None
+        }
+      )
+  )
+  |> Typ.to_member_refs(~siblings);
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */
@@ -267,21 +259,6 @@ let rec expected_pat_type =
   | LabelLit(_) => None
   };
 };
-
-/* The items a body exports: of several bindings of a name and kind, the
-   last; an item that binds no member is kept. */
-let exports = (bound: list(Sig.t)): list(Sig.t) =>
-  List.rev(
-    Util.ListUtil.dedup_f(
-      (a, b) =>
-        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
-        | (Some(a), Some(b)) => Sig.same_kind(a, b)
-        | (None, _)
-        | (_, None) => false
-        },
-      List.rev(bound),
-    ),
-  );
 
 /* The analyzed signature's items the module does not define. */
 let missing_items =

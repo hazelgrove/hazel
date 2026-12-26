@@ -301,7 +301,7 @@ HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
 
 ### Module diagnostic contracts
 
-The part 1 module tests cover inspector/sidebar binding links, source diagnostic
+The module tests cover inspector/sidebar binding links, source diagnostic
 counts, CLI messages and original-source spans, and incremental annotation edits.
 The CLI tests run under `dune runtest`; to run just those tests:
 

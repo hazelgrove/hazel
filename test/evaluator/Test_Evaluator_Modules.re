@@ -1119,34 +1119,20 @@ let check_module_steps = code => {
   check(dhexp_typ, "evaluator agrees with stepper", stepped, evaluated);
 };
 
-let retained_module_programs = (n: int) => {
-  let v = string_of_int(n);
-  [
-    "{type T = Int; let x : T = " ++ v ++ " + 1}",
-    "type A = Int in {type T = A; let x : T = " ++ v ++ " + 1}",
-    "{type T = Int; type U = T; type T = Bool; let x : U = " ++ v ++ " + 1}",
-    "{module N = {type T = Int; let x : T = " ++ v ++ " + 1}}",
-    "({type T = Int; let x = " ++ v ++ " + 1} : {type T = Int; let x : T})",
-    "{type T = Int; let x = " ++ v ++ " + 1; type U = T}",
-  ];
-};
-
-let retained_module_property =
-  QCheck.Test.make(
-    ~name=
-      "Manifest module interface survives elaboration and every evaluation step",
-    ~count=500,
-    QCheck.make(
-      ~print=Fn.id,
-      rs => {
-        let n = QCheck.Gen.int_bound(100, rs);
-        QCheck.Gen.oneof_list(retained_module_programs(n), rs);
-      },
-    ),
-    code => {
-      check_module_steps(code);
-      true;
-    },
+let retained_module_interfaces =
+  List.map(
+    [
+      "{type T = Int; let x : T = 1 + 1}",
+      "type A = Int in {type T = A; let x : T = 1 + 1}",
+      "{type T = Int; type U = T; type T = Bool; let x : U = 1 + 1}",
+      "{module N = {type T = Int; let x : T = 1 + 1}}",
+      "({type T = Int; let x = 1 + 1} : {type T = Int; let x : T})",
+      "{type T = Int; let x = 1 + 1; type U = T}",
+    ],
+    ~f=code =>
+    test_case("Each step keeps the interface of " ++ code, `Quick, () =>
+      check_module_steps(code)
+    )
   );
 
 let retained_type_visibility =
@@ -1279,7 +1265,6 @@ let tests = (
     test_member_annotation_is_checked,
     retained_type_stepper_regression,
     retained_type_visibility,
-    QCheck_alcotest.to_alcotest(retained_module_property),
     test_empty_module,
     test_equal_module_values,
     test_module_equality_matches_members_by_name,
@@ -1360,5 +1345,6 @@ let tests = (
     test_sealing_writes_out_exposed_type,
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
-  ],
+  ]
+  @ retained_module_interfaces,
 );
