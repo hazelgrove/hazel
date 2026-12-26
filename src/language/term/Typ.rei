@@ -376,11 +376,6 @@ let bind_path_root:
    bind different numbers of variables; a single hole takes the other form's. */
 let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
 
-/* What the parameters in a type member's name (`Box(a, b)`) bind in its
-   definition: ctx extended with them, and the pattern with the names they are
-   bound as. */
-let bind_member_params: (Ctx.t, TPat.t) => (Ctx.t, TPat.t);
-
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
    name (Ctx.lookup_in_term). A path's root may be a value too, and is the

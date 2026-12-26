@@ -2479,7 +2479,16 @@ let members_as_vars =
                         }
                       );
                     let inside = in_scopes([declared, ...scopes]);
-                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
+                    /* Its items name each other now, as in one that is
+                       written. */
+                    Sig(
+                      Open(
+                        List.map(
+                          ClosedSig.items(items),
+                          ~f=Sig.map_typ(inside),
+                        ),
+                      ),
+                    )
                     |> rewrap;
                   | ProofOf(_) => ty
                   | Sig(Open(_))

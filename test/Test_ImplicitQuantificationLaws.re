@@ -1506,14 +1506,31 @@ let names_written = (e: Exp.t): Id.Map.t(string) => {
 };
 
 /* The variables in a type, each where it is used. */
-let vars_in = (ty: Typ.t): list((Id.t, TyVar.t)) => {
+let vars_in =
+    (ty: Typ.t)
+    : list(
+        (
+          Id.t,
+          TyVar.t,
+          [
+            | `Type
+            | `Root
+          ],
+        ),
+      ) => {
   let found = ref([]);
+  let roots = ref([]);
   let _ =
     Typ.map_term(
       ~f_typ=
         (continue, t) => {
           switch (t.term) {
-          | Var(x) => found := [(Typ.rep_id(t), x), ...found^]
+          | Var(x) =>
+            let id = Typ.rep_id(t);
+            let place = List.mem(roots^, id, ~equal=Id.equal) ? `Root : `Type;
+            found := [(id, x, place), ...found^];
+          | ProdProjection(root, _) =>
+            roots := [Typ.rep_id(Typ.strip_wrappers(root)), ...roots^]
           /* No other form is a variable. */
           | _ => ()
           };
@@ -1646,14 +1663,14 @@ let tests = (
                   let (ty, shown) = show(ty);
                   let is_free =
                     List.mem(Typ.free_vars(ty), ~equal=TyVar.equal);
-                  List.filter_map(vars_in(ty), ~f=((id, x)) =>
+                  List.filter_map(vars_in(ty), ~f=((id, x, place)) =>
                     Id.Map.find(shown, id)
-                    |> Option.map(~f=s => (x, is_free(x), s))
+                    |> Option.map(~f=s => (x, is_free(x), place, s))
                   );
                 },
               );
             let leads =
-                ((x, is_free, { written: name, site, _ }: Typ.shown_var)) =>
+                ((x, is_free, _, { written: name, site, _ }: Typ.shown_var)) =>
               (
                 switch (site) {
                 | Some(site) =>
@@ -1697,12 +1714,13 @@ let tests = (
                                                              | None => None
                                                              };
             let looks = Hashtbl.Poly.create();
-            let is_alone = ((x, is_free, s)) =>
+            /* A module's name, before a dot, and a type's do not meet. */
+            let is_alone = ((x, is_free, place, s)) =>
               switch (text(is_free, s)) {
               | None => true
               | Some(text) =>
                 TyVar.equal(
-                  Hashtbl.find_or_add(looks, text, ~default=() => x),
+                  Hashtbl.find_or_add(looks, (place, text), ~default=() => x),
                   x,
                 )
                 || QCheck.Test.fail_reportf("two variables are %s", text)

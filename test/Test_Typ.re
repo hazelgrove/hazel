@@ -2643,6 +2643,20 @@ let sig_tests = {
   (
     "Typ.Sig",
     [
+      test_case(
+        "the names shown in a signature are its members",
+        `Quick,
+        () => {
+          let s = close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))]));
+          let (shown, _) = Typ.show_vars_in(~ctx, [s], s);
+          check(
+            list(string),
+            "free in it",
+            [],
+            List.map(Typ.free_vars(shown), ~f=TyVar.show),
+          );
+        },
+      ),
       test_case("meet of identical signatures", `Quick, () =>
         check(
           opt_typ,
