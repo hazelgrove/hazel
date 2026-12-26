@@ -1,4 +1,4 @@
-let experiment = () => {
+let synthetic = () => {
   let shape = Stdlib.Sys.getenv("SHAPE");
   let n = Int.of_string(Stdlib.Sys.getenv("PAIRS"));
   let label = Stdlib.Sys.getenv("CLIENT");
@@ -32,4 +32,7 @@ let experiment = () => {
           });
 
 };
+let experiment = () =>
+  String.equal(Stdlib.Sys.getenv("CLIENT"), "editor") ? editor_probe() : synthetic();
+
 let tests = ("StaticsAdapton", [Alcotest.test_case("Hazel undo", `Quick, experiment)]);

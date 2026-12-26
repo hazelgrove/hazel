@@ -56,7 +56,13 @@ let repair = ((users, env0, outputs0), index, item) => {
     let i = Work.min_elt(todo^);
     todo := Work.remove(i, todo^);
     let (old, names, key, _) = Slots.find(i, outputs^);
-    let next = i == index ? item : old;
+    /* Keep the opening let annotations, without retaining a fresh
+       program suffix from each edit. Only the literal can change. */
+    let next = if (i == index) {
+      let (base, pat, _) = old;
+      let (_, _, replacement) = item;
+      (base, pat, replacement);
+    } else {old};
     let (m, (name, entry)) = evaluate_item(env^, names, next);
     if (!String.equal(key, name)) {failwith("changed binder")};
     outputs := Slots.add(i, (next, names, key, m), outputs^);
@@ -72,17 +78,22 @@ let repair = ((users, env0, outputs0), index, item) => {
 /* A hit requires the identical immutable root within the same session.
    A miss uses the edit relative to the current root, including after undo.
    No patch replay and no mutation of the previous version. */
-let advance = (current, previous, retain, term, index, item) => {
+let advance = (current, previous, capacity, term, index, item) => {
+  let other = ((root, _)) => !phys_equal(root, term);
   let next =
-    switch (previous^, current^) {
-    | (Some((root, result)), _) when phys_equal(root, term) => result
+    switch (List.find(previous^, ~f=pair => !other(pair)), current^) {
+    | (Some((_, result)), _) => result
     | (_, Some((_, state))) => repair(state, index, item)
     | (_, None) => open_program(term)
     };
-  previous := retain ? current^ : None;
+  previous :=
+    switch (current^) {
+    | Some(prior) when capacity > 1 =>
+      [prior, ...List.take(List.filter(previous^, ~f=other), capacity - 2)]
+    | _ => []
+    };
   current := Some((term, next));
 };
-
 
 let verify_version = ((_, _, outputs), e1: Exp.t) => {
   let (_, _, wm) =

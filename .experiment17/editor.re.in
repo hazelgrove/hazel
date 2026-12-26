@@ -1,0 +1,45 @@
+/* Separate probe for real History.Update actions. This calls the public
+   top-level statics initializer on the resulting zippers. The cache here
+   is local to an ordinary, unstitched expression editor in one session. */
+let editor_probe = () => {
+  let current = ref(None);
+  let prior = ref(None);
+  let check = (expected, model: Web.History.Model.t) => {
+    let z = Web.Page.Update.get_editor(model.current).editor.state.zipper;
+    let settings = model.current.globals.settings.core;
+    let fresh = () =>
+      CachedStatics.init(~settings, ~is_dynamic_term=false,
+                         ~stitch=(x => x), ~root=Exp, z);
+    let (hit, st) =
+      switch (prior^) {
+      | Some((old, opts, st)) when phys_equal(z, old) && phys_equal(opts, settings) => (true, st)
+      | _ => (false, fresh())
+      };
+    if (!Bool.equal(hit, expected)) {failwith("unexpected history hit")};
+    let oracle = fresh();
+    if (!List.equal(Id.equal, st.error_ids, oracle.error_ids)
+        || !List.equal(Id.equal, st.warning_ids, oracle.warning_ids)
+        || !Id.Map.equal((a, b) =>
+          Bool.equal(Info.is_error(a), Info.is_error(b)) &&
+          List.equal((x, y) => Typ.fast_equal(x, y), tys_of(a), tys_of(b)),
+          st.info_map, oracle.info_map)) {
+      failwith("editor statics mismatch");
+    };
+    prior := current^;
+    current := Some((z, settings, st));
+  };
+  let a = Test_Undo.apply(Test_Undo.mk_model(), Test_Undo.insert("1"));
+  check(false, a);
+  let b = Test_Undo.apply(a, Test_Undo.insert("2"));
+  check(false, b);
+  let back = Test_Undo.apply(b, Test_Undo.undo);
+  check(true, back);
+  let again = Test_Undo.apply(back, Test_Undo.redo);
+  check(true, again);
+  let restored = Test_Undo.apply(again, Test_Undo.undo);
+  check(true, restored);
+  let branch = Test_Undo.apply(restored, Test_Undo.insert("3"));
+  check(false, branch);
+  check(true, Test_Undo.apply(branch, Test_Undo.undo));
+  Stdlib.print_endline("EDITOR verified undo redo branch");
+};

@@ -23,6 +23,7 @@ module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adap
     let final = version_name(id);''').replace('version(prev.depth, id);','version(prev.depth, id);\n  };')
     graph=graph.replace('H.depth_for(Array.length(ls))','direct^ ? 0 : Int.max(0, H.depth_for(Array.length(ls)) + 1 - bucket^)').replace('j == 0 ? r.empty','direct^ || j == 0 ? r.empty')
     s+=graph+'\n'+Path('.experiment17/version.re.in').read_text()
+    s+=Path('.experiment17/editor.re.in').read_text()
     methods='["dev", "direct", "K0B1"]'
     if kind=='old':
         methods='["old-K0B1","old-K2B1","old-K4B1","old-K0B5","old-K2B5","old-K4B5","old-direct"]'
@@ -34,12 +35,12 @@ module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adap
     bucket := String.is_suffix(label, ~suffix="B5") ? 5 : 1;
     let graph = ref(None);
     let current = ref(None);
-    let previous = ref(None);
-    let retain = String.equal(label, "cache");'''
+    let previous = ref([]);
+    let capacity = String.equal(label, "cache3") ? 3 : String.equal(label, "cache") ? 2 : 1;'''
     step='''if (String.equal(label, "dev")) {
       ignore(Statics.mk(CoreSettings.on, ctx0, term));
-    } else if (retain || String.equal(label, "persistent")) {
-      advance(current, previous, retain, term, index, item);
+    } else if (capacity > 1 || String.equal(label, "persistent")) {
+      advance(current, previous, capacity, term, index, item);
     } else if (String.equal(label, "fresh")) {
       ignore(Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], term, Id.Map.empty));
     } else {
