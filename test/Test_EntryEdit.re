@@ -100,6 +100,32 @@ let open_end = () => {
     check(string, text(seg), want, show(rows(edit(seg, ids, op).program)))
   );
 };
+/* The hole after the last `in` is owed in a nested block as well: without
+   it the parser rejects the program. */
+let nested_end = () =>
+  List.iter(
+    [
+      ("let f = (let a = 1 in let b = 2) in\n0", 2),
+      ("let f = (let b = 2) in\n0", 1),
+      ("let f = (fun x -> let b = 2) in\n0", 1),
+    ],
+    ~f=((src, n)) => {
+      let seg = Option.value_exn(CorpusUtil.typed_seg(src));
+      let at = id(seg);
+      List.iter(
+        [E.Delete, Move(After(at(0)))],
+        ~f=op => {
+          let out = edit(seg, [at(n)], op).program;
+          check(
+            string,
+            text(out),
+            show(rows(read(text(out)))),
+            show(rows(out)),
+          );
+        },
+      );
+    },
+  );
 /* An unfinished binding takes the rest of the program into itself, so
    it cannot be edited as if that rest belonged to it. */
 let open_middle = () => {
@@ -421,6 +447,7 @@ let tests = (
   [
     test_case("move and delete", `Quick, examples),
     test_case("open end", `Quick, open_end),
+    test_case("nested end", `Quick, nested_end),
     test_case("open middle", `Quick, open_middle),
     test_case("atomic refusals", `Quick, refusals),
   ]

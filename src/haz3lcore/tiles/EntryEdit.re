@@ -221,6 +221,19 @@ let close = (i: item) =>
     i;
   };
 
+/* Moving or deleting an open last binding can leave the head before it
+   without its operand. Give it the hole the editor would. */
+let fill_end = (ps: Segment.t): Segment.t =>
+  switch (List.find(List.rev(ps), ~f=p => !Piece.is_secondary(p))) {
+  | Some(p) =>
+    switch (Piece.shapes(p)) {
+    | Some((_, Concave(_))) => ps @ [Piece.mk_grout(Convex)]
+    | Some((_, Convex))
+    | None => ps
+    }
+  | None => [Piece.mk_grout(Convex), ...ps]
+  };
+
 let render = (~permutation=false, b, items) => {
   /* An open last binding would take in what now follows it. */
   let items =
@@ -276,9 +289,9 @@ let render = (~permutation=false, b, items) => {
         gap @ i.above @ i.body @ sep @ i.trail;
       },
     );
+  let ps = b.prefix @ pieces @ b.suffix;
   b.finish(
-    List.is_empty(items) && Sort.equal(b.sort, Mod)
-      ? [] : b.prefix @ pieces @ b.suffix,
+    Sort.equal(b.sort, Mod) ? List.is_empty(items) ? [] : ps : fill_end(ps),
   );
 };
 
@@ -529,15 +542,9 @@ let apply = (~root, program, ids, op) =>
           };
         (out, Some(first.id));
       };
-    /* Moving or deleting an open final binding can leave the previous
-       head without its result. Restore the editor's trailing hole. */
-    let program =
-      switch (List.find(List.rev(program), ~f=p => !Piece.is_secondary(p))) {
-      | Some(p) when Segment.is_in_tile(p) || Piece.is_semi(p) =>
-        program @ [Piece.mk_grout(Convex)]
-      | Some(_) => program
-      | None => [Piece.mk_grout(Convex), ...program]
-      };
+    /* An expression block has its hole from [render]; a program that is a
+       member list gets it here. */
+    let program = fill_end(program);
     Ok({
       program:
         switch (op) {
