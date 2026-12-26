@@ -1042,7 +1042,11 @@ let test_yielding_clears_transient = (): test_case(_) =>
    representations are OCaml blocks that structuredClone cannot copy on Wasm.
    Still check the codecs there. Marshal goes through clone on both engines. */
 let page =
-  Poly.equal(Stdlib.Sys.backend_type, Stdlib.Sys.Other("js_of_ocaml"));
+  switch (Util.Engine.current) {
+  | JavaScript => true
+  | Wasm
+  | Native => false
+  };
 
 let tests = [
   (

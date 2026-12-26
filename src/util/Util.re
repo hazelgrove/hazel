@@ -4,6 +4,7 @@ module Bigint = BigInt;
 module Direction = Direction;
 module IntMap = IntMap;
 module IntUtil = IntUtil;
+module Engine = Engine;
 module FloatUtil = FloatUtil;
 module ListUtil = ListUtil;
 module MapUtil = MapUtil;

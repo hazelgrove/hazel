@@ -268,11 +268,10 @@ let error_response = exn =>
  * with it (WorkerClient.fallback). A frame of JS can. js_of_ocaml makes the
  * same exception of it by itself. */
 let on_wasm =
-  switch (Stdlib.Sys.backend_type) {
-  | Other("wasm_of_ocaml") => true
-  | Native
-  | Bytecode
-  | Other(_) => false
+  switch (Engine.current) {
+  | Wasm => true
+  | JavaScript
+  | Native => false
   };
 let overflows =
   Js.Unsafe.pure_js_expr(

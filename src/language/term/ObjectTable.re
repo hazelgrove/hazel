@@ -2,12 +2,10 @@ open Js_of_ocaml;
 
 /* Both web backends can key a WeakMap by an OCaml block. */
 let available =
-  switch (Stdlib.Sys.backend_type) {
-  | Other("js_of_ocaml")
-  | Other("wasm_of_ocaml") => true
-  | Native
-  | Bytecode
-  | Other(_) => false
+  switch (Util.Engine.current) {
+  | JavaScript
+  | Wasm => true
+  | Native => false
   };
 
 type t('k, 'a) = Lazy.t(option(Js.Unsafe.any));
