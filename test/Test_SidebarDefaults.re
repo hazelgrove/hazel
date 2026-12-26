@@ -135,15 +135,12 @@ let fresh_visit_by_mode = () =>
       default_for,
       fresh.globals.settings,
     );
-    check_all_modes(
-      "Page.Model.reset",
-      default_for,
-      Page.Model.reset().globals.settings,
-    );
-    /* Starting in each mode (as a share link or a saved MODE would) shows
-       that mode's own default. */
+    /* Starting in each other mode (as a share link or a saved MODE would)
+       shows that mode's own default. */
     List.iter(
-      EditorMode.all,
+      List.filter(EditorMode.all, ~f=mode =>
+        !EditorMode.equal(mode, Tutorial)
+      ),
       ~f=mode => {
         HazelDB.kv_clear();
         Editors.StoreMode.save(mode);
@@ -156,6 +153,16 @@ let fresh_visit_by_mode = () =>
       },
     );
   });
+
+/* A reset builds every lesson twice, which takes seconds. */
+let reset_by_mode = () =>
+  with_clean_tutorial_state(() =>
+    check_all_modes(
+      "Page.Model.reset",
+      default_for,
+      Page.Model.reset().globals.settings,
+    )
+  );
 
 /* Mode switches */
 
@@ -421,10 +428,7 @@ let active_panel_of = (page: Page.Model.t) =>
     ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
   );
 
-let find_lesson = title =>
-  List.find_exn(TutorialText.all(), ~f=(s: Tutorial.spec) =>
-    String.equal(s.title, title)
-  );
+let find_lesson = title => OneLessonPage.lesson(title);
 
 /* A Tutorial page on one lesson, with TaskReference selected. */
 let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t =>
@@ -1126,6 +1130,7 @@ let tests = (
       `Quick,
       fresh_visit_by_mode,
     ),
+    test_case("a reset leaves each mode's default", `Slow, reset_by_mode),
     test_case(
       "Scratch's panel survives a trip to Tutorial",
       `Quick,
@@ -1181,14 +1186,19 @@ let tests = (
       `Quick,
       disabled_panel_stays_hidden_across_modes,
     ),
+    /* Slow: each import resets the page, which builds every lesson twice. So no
+       quick test imports a log. These two are the only check that it resets to
+       Tutorial with the right sidebar, and the only examples of what it keeps
+       of the open page (its live state: #3400, whose law in Test_LivePage
+       draws log imports in the full run alone). */
     test_case(
       "importing a log keeps Log Control open",
-      `Quick,
+      `Slow,
       log_import_keeps_log_control_open,
     ),
     test_case(
       "importing a log from Exercises keeps the destination sidebar",
-      `Quick,
+      `Slow,
       log_import_from_exercises,
     ),
     test_case(
