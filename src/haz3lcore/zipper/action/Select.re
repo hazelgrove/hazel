@@ -957,23 +957,14 @@ let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
-/* As moving to the start and extending to the end, but put the pieces
-   back together once. Growing the selection a token at a time reassembles
-   every prefix. Unselect first to join any shards split by a selection. */
-let all = (z: t): t =>
-  /* If no step left is possible, Move.to_start would keep the original
-     selection. Extend that selection from its existing anchor. */
-  if (!Selection.is_empty(z.selection)
-      && Option.is_none(Move.local(ByToken, Left, z))) {
-    to_end(z);
-  } else {
-    let content = Zipper.unselect_and_zip(z);
-    {
-      ...Zipper.unzip([]),
-      selection: Selection.mk(~focus=Right, content),
-      refractors: z.refractors,
-    };
-  };
+/* As extending from the start to the end, but put the pieces back together
+   once. Growing the selection a token at a time reassembles every prefix.
+   Unselect first to join any shards split by a selection. */
+let all = (z: t): t => {
+  ...Zipper.unzip([]),
+  selection: Selection.mk(~focus=Right, Zipper.unselect_and_zip(z)),
+  refractors: z.refractors,
+};
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(

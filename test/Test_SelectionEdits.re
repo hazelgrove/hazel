@@ -134,7 +134,7 @@ let law =
          selection extended from the start, including after a partial
          selection across delimiters. Reassembly can mint fresh grout. */
       let all = Select.all(z);
-      let walked = z |> Move.to_start |> Select.to_end;
+      let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
       let without_content = (z: Zipper.t) => {
         ...z,
         selection: {
@@ -162,4 +162,31 @@ let law =
     },
   );
 
-let tests = ("Editing.Selections", law);
+/* A selection that already reaches the start, made by going left. */
+let select_all_from_start = (): unit =>
+  List.iter(
+    ["fun x -> x¦", "1 + ¦23 + 4", "let abx = 1 in ¦22 + abx", "(1, 2)¦"],
+    ~f=program => {
+      let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(program));
+      let whole = text(z);
+      let z =
+        Test_Editing.perform(z, [Select(Resize(Start)), Select(All)]);
+      Alcotest.(check(string))(
+        program,
+        whole,
+        Test_RoundtripFuzz.print_g(z.selection.content),
+      );
+    },
+  );
+
+let tests = (
+  "Editing.Selections",
+  [
+    Alcotest.test_case(
+      "Select All after selecting back to the start",
+      `Quick,
+      select_all_from_start,
+    ),
+    ...law,
+  ],
+);
