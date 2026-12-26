@@ -17,7 +17,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
-  flex: 1;
+  flex: none;
   width: 2em;
   flex-direction: column;
   gap: 1em;
