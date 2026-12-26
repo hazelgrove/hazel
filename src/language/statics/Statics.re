@@ -1983,18 +1983,39 @@ and uexp_to_info_map_core =
             syn_tys,
             ~f=cast_unless_equal(ctx, unknown),
           );
+        /* At [?] the entries may differ in type, as in [(a=1),(a=true)].
+           But nothing can give the literals different labels. Ask the
+           ordinary meet about the labels alone, keeping a place without a
+           label closed even when its value's type is forgotten. */
+        let labels_disagree = () => {
+          let shape = ty =>
+            switch (MatchedTyp.head(ctx, ty).term) {
+            | Prod(fields) =>
+              Typ.temp(
+                Prod(List.map(fields, ~f=Typ.map_entry(_ => unknown))),
+              )
+            | _ => ty
+            };
+          !ana_written
+          && Typ.is_unknown(inner_ana_ty)
+          && List.exists(es, ~f=(e: Info.exp) =>
+               LabeledTupleStaticsHelpers.gives_labeled_literal(e.user_term)
+             )
+          && Option.is_none(
+               Typ.meet_all(
+                 ~empty=unknown,
+                 ctx,
+                 List.map(syn_tys, ~f=shape),
+               ),
+             );
+        };
         add(
           ~elab_term=ListLit((ds, unknown)) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty=list_syn_ty,
-          /* At [?] nothing tells literals with different labels how to
-             agree. There is no error at an element to say this instead. */
           ~marks=
             should_emit_nomeet_mark(ctx, ana, syn_no_meet)
-            || Typ.is_unknown(inner_ana_ty)
-            && List.exists(es, ~f=(e: Info.exp) =>
-                 LabeledTupleStaticsHelpers.gives_labeled_literal(e.user_term)
-               )
+            || labels_disagree()
               ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
           ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es)),
           ~probe_targets=
