@@ -20,20 +20,6 @@ let temp: term => t;
 /* The pattern with every type variable restored to its written name. */
 let to_written: t => t;
 
-/* [tp] with any enclosing parentheses removed. */
-let unwrap_parens: t => t;
-
-/* The name a (possibly parameterized, possibly parenthesized) alias head
-   binds: `T` for `T`, `T(a, b)` and `(T)`; None for holes and tuples. */
-let head_name_of: t => option(TyVar.t);
-
-/* The name the head of a type declaration binds, the type pattern that binds
-   it, and the head's parameters. None when it names no alias. */
-let head_of: t => option((TyVar.t, t, list(t)));
-
-/* The head of a type declaration with its name and parameters replaced. */
-let rename_head: (TyVar.t, list(t), t) => t;
-
 /* Whether a binder list does not say how many it binds. A hole alone, as in
    `poly ? -> …`, is a list not yet written: it stands for any binders, one or
    more, and names none. In `poly ?, ? -> …` each stands for one. Whatever

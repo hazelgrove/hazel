@@ -198,6 +198,7 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | Deferral
+  | TypeMember(_)
   | Label(_) => acc
   | List(t)
   | Parens(t)
@@ -213,7 +214,7 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | Rec(tp, t)
   | Poly(tp, t) => typ(tpat(acc, tp), t)
   | ProofOf(e) => exp(acc, e)
-  | Sig(l) => list(sig_, acc, l)
+  | Sig(s) => list(sig_, acc, Sig.items(s))
   }
 and variant = (acc, v: ConstructorMap.variant(TermBase.typ_t)) =>
   switch (v) {
@@ -235,10 +236,12 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | Invalid(_)
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
-  | ModLet(p, e) => exp(pat(acc, p), e)
+  | ModLet(p, e)
+  | ModRenamed(_, p, e) => exp(pat(acc, p), e)
   | ModType(tp, t) => typ(tpat(acc, tp), t)
   | ModExp(e) => exp(acc, e)
   | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
+  | ModVal(_, e) => exp(acc, e)
   }
 and sig_ = (acc, s: TermBase.sig_t) =>
   switch (s.term) {

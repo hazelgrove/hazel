@@ -25,6 +25,9 @@ let record = (l, ty) => t(Prod([entry_of(Label(l), ty)]));
 let pair = () => t(TypTuple([int_(), bool_()]));
 let exp = (term: Exp.term): Exp.t => IdTagged.fresh(term);
 let sig_item = (term: Sig.term): Sig.t => IdTagged.fresh(term);
+/* A signature of [items], as statics holds one: closed */
+let signature = (items: list(Sig.t)): Typ.t =>
+  TypeDecl.close(Ctx.empty, t(Sig(Open(items))));
 let variant = (c, arg) =>
   ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
 
@@ -105,16 +108,14 @@ let forms = (): list((string, Typ.t)) => [
   ),
   (
     "signature",
-    t(
-      Sig([
-        sig_item(SigType(tvar("T"), int_())),
-        sig_item(SigType(tp(Param(tvar("P"), [tvar("q")])), var("q"))),
-        sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
-        sig_item(Invalid("?")),
-        sig_item(EmptyHole),
-        sig_item(MultiHole([Typ(var("T"))])),
-      ]),
-    ),
+    signature([
+      sig_item(SigType(tvar("T"), int_())),
+      sig_item(SigType(tp(Param(tvar("P"), [tvar("q")])), var("q"))),
+      sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
+      sig_item(Invalid("?")),
+      sig_item(EmptyHole),
+      sig_item(MultiHole([Typ(var("T"))])),
+    ]),
   ),
 ];
 
@@ -172,9 +173,8 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
 let other = () => t(List(t(List(t(Atom(String))))));
 
 /* Samples of `forms`, by name, with one part changed: one for each part of
-   each form that has parts. A signature is compared as its `let`s alone
-   (Typ.desugar_sig), and here so are the results of a projection and an
-   extension. */
+   each form that has parts. A projection and an extension are
+   compared as their results. */
 let one_part_changed = (): list((string, Typ.t)) => [
   ("quote", t(DrvQuoteTy(Typ))),
   ("var", var("b")),
@@ -232,7 +232,7 @@ let one_part_changed = (): list((string, Typ.t)) => [
   ),
   (
     "signature",
-    t(Sig([sig_item(SigLet(IdTagged.fresh(Var("w"): Pat.term)))])),
+    signature([sig_item(SigLet(IdTagged.fresh(Var("w"): Pat.term)))]),
   ),
 ];
 
@@ -292,7 +292,7 @@ let classification_tests = [
       );
       check_holding(
         "has an unknown",
-        ["unknown", "synswitch", "hole", "invalid"],
+        ["unknown", "synswitch", "hole", "invalid", "signature"],
         Typ.has_unknown,
       );
     },
@@ -435,7 +435,7 @@ let law_tests = [
       same(n ++ " whnf", whnf, Typ.weak_head_normalize(ctx(), whnf));
       let normal = Typ.normalize(ctx(), ty);
       same(n ++ " normalize", normal, Typ.normalize(ctx(), normal));
-      ignore(Typ.desugar_sig(ctx(), ty): Typ.t);
+      ignore(TypeDecl.close(ctx(), ty): Typ.t);
       ignore(Typ.has_fun_up_to_aliases(ctx(), ty): bool);
       ignore(Typ.unfold_recursive(ctx(), ty): option(Typ.t));
       ignore(Typ.get_sum_constructors(ctx(), ty): option(Typ.sum_map));
@@ -474,14 +474,20 @@ let law_tests = [
         ty => t(Rec(tvar("s"), ty)),
         ty => t(Poly(tvar("s"), ty)),
         ty => t(TypAbs(tvar("s"), ty)),
+        ty =>
+          t(
+            Sig(
+              Closed(
+                ClosedSig.of_items([sig_item(SigType(tvar("S"), ty))]),
+              ),
+            ),
+          ),
       ];
       /* Those whose type may not depend on it: projecting from or extending
-         what is not a product is unknown, and a signature's type members are
-         no part of the type it stands for. */
+         what is not a product is unknown. */
       let dropping = [
         ty => t(ProdProjection(ty, label_of(Label("x")))),
         ty => t(ProdExtension(ty, ty)),
-        ty => t(Sig([sig_item(SigType(tvar("S"), ty))])),
       ];
       List.iter(holding, ~f=former =>
         check_equal_up_to_aliases(
@@ -963,7 +969,9 @@ let abbreviate_tests =
         abbreviated_typ(arrow(ty, int_()));
         abbreviated_typ(arrow(int_(), ty));
         abbreviated_typ(t(List(ty)));
-        abbreviated_typ(t(Sig([sig_item(SigType(tvar("T"), ty))])));
+        abbreviated_typ(
+          t(Sig(Open([sig_item(SigType(tvar("T"), ty))]))),
+        );
       },
     );
   })
@@ -973,7 +981,7 @@ let abbreviate_tests =
       List.iter(
         endings(),
         ~f=((n, thing)) => {
-          let ty = t(Sig([sig_item(MultiHole([thing]))]));
+          let ty = t(Sig(Open([sig_item(MultiHole([thing]))])));
           let (kept, _) = Abbreviate.abbreviate_typ(~available=200, ty);
           check(string, n, show_typ(ty), show_typ(kept));
         },
@@ -1147,6 +1155,7 @@ let elaboration_tests = [
         );
       let swapped =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [var("b"), var("a"), int_()],
           binders,
           body(var("a"), var("b")),
@@ -1160,6 +1169,7 @@ let elaboration_tests = [
       );
       let closed =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [int_(), bool_(), int_()],
           binders,
           body(var("a"), var("b")),
@@ -1183,6 +1193,7 @@ let elaboration_tests = [
         );
       let swapped =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [var("b"), var("a")],
           [tvar("a"), tvar("b")],
           annotated(var("a"), var("b")),
@@ -1196,6 +1207,7 @@ let elaboration_tests = [
       /* Of two binders in one `typfun`, only the capturing one is renamed. */
       let renamed =
         DHExp.ty_subst(
+          ~into_closures=false,
           var("d"),
           tvar("a"),
           exp(
@@ -1226,6 +1238,7 @@ let elaboration_tests = [
       /* When both binders capture, each gets its own fresh name. */
       let renamed =
         DHExp.ty_subst(
+          ~into_closures=false,
           tuple([var("d"), var("e")]),
           tvar("a"),
           exp(
@@ -1398,11 +1411,13 @@ let coverage_tests =
             TyVar.fresh(~taken=x => TyVar.equal(x, name("a")), name("a"));
           let ty =
             t(
-              Sig([
-                sig_item(SigType(p, arrow(t(Var(renamed)), var("a")))),
-                sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
-                sig_item(EmptyHole),
-              ]),
+              Sig(
+                Open([
+                  sig_item(SigType(p, arrow(t(Var(renamed)), var("a")))),
+                  sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
+                  sig_item(EmptyHole),
+                ]),
+              ),
             );
           let outer = t(Poly(tvar("a"), ty));
           same("resolve", outer, Typ.resolve_vars(ctx(), outer));
@@ -1417,7 +1432,7 @@ let coverage_tests =
             Typ.written_apart(t(TypAbs(p, t(Var(renamed))))): Typ.t,
           );
           ignore(Typ.show_vars_in(~ctx=ctx(), [outer], outer));
-          ignore(Typ.desugar_sig(ctx(), ty): Typ.t);
+          ignore(TypeDecl.close(ctx(), ty): Typ.t);
         },
       )
     ),
@@ -1566,7 +1581,8 @@ let coverage_tests =
             | Label(_)
             | Any(_) => sig_item(MultiHole([thing]))
             };
-          let ty = t(Sig([item, sig_item(SigLet(pat(Var("z"))))]));
+          let ty =
+            t(Sig(Open([item, sig_item(SigLet(pat(Var("z"))))])));
           for (i in 0 to 60 / every) {
             let budget = i * every;
             let (kept, _) = Abbreviate.abbreviate_typ(~available=budget, ty);

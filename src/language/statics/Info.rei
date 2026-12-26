@@ -43,13 +43,14 @@ type pat = {
   elab_term: Pat.t,
   ancestors,
   ctx: Ctx.t,
-  co_ctx: CoCtx.t,
-  probe_targets: SubexpProbeTargets.t,
+  co_ctx: CoCtx.t, /* of the pattern's scope */
+  typ_co_ctx: CoCtx.t, /* what the types written in the pattern use */
+  probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
-  message: Message.t,
+  message: Message.t, /* DERIVED: non-error inspector payload (Pat only) */
   warnings: list(Warning.list_item),
   ty: Typ.t, /* The type of the value it matches: settled on ana, and what parents build from */
   constraint_: Coverage.Constraint.t,
@@ -59,13 +60,17 @@ type pat = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
   user_term: Typ.t,
+  ty: Typ.t, /* the type the annotation denotes: [user_term] closed (TypeDecl.close) */
   ancestors,
   ctx: Ctx.t,
+  /* What the type uses of the values in scope: the modules its paths start at,
+     and what the expressions in it use. */
+  co_ctx: CoCtx.t,
   expects: TypExpectation.t,
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t),
+  message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
   warnings: list(Warning.list_item),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -73,28 +78,35 @@ type tpat = {
   user_term: TPat.t,
   ancestors,
   ctx: Ctx.t,
+  co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t),
+  message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */
   warnings: list(Warning.list_item),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {
-  id: Util.Id.t,
+  id: Id.t,
   user_term: Mod.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
+  ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
+  co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
+  scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_ = {
-  id: Util.Id.t,
+  id: Id.t,
   user_term: Sig.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
+  member: option(Sig.member) /* the member the item declares, closed */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {

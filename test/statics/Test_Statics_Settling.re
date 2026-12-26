@@ -330,7 +330,7 @@ let other_marks_on_a_typ =
           BuiltinError(ArgumentMustBeTuple),
           Free("x"),
           IsBadPartialAp(NoDeferredArgs),
-          InexhaustiveMatch(ty, [], any),
+          InexhaustiveMatch([], any),
           InvalidUseMode({
             bad_typ: ty,
             inner_typ: ty,
@@ -338,7 +338,7 @@ let other_marks_on_a_typ =
           BadTrivAp(ty),
           DotOperatorRequiresTuple,
           TupleExtensionRequiresTuples,
-          LabelNotFound(Tuple, "a", []),
+          LabelNotFound("a", []),
           BadOperator("+"),
           BadLivelitModel(ty),
           BadTheorem(ty),
@@ -354,12 +354,27 @@ let other_marks_on_a_typ =
           IsDeferral(InAp),
           FreeConstructor("A"),
           CtrPatMissingArg("A"),
-          CompareFun(ty),
+          CompareFun({
+            ty,
+            found: {
+              members: [],
+              ty,
+            },
+          }),
           NoMeet(List, []),
           Redundant,
           ExpectedConstructor,
           IsMulti,
           DuplicateVar("x", ty),
+          ModuleMissingMembers(["x"]),
+          ModuleExtraMembers(["x"]),
+          ModuleMemberNotFound({
+            name: "x",
+            members: [],
+          }),
+          ModuleMemberIsType("x"),
+          SigDuplicateMember(Val("x", ty)),
+          SigLetNotAName,
         ],
       );
     },
@@ -433,6 +448,10 @@ let programs = [
   "let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))",
   /* The function is cast to the order the arguments are written in. */
   "let f = fun (a=x : Int, b=y : Int) -> x - y in f(b=_, a=_)(10, 3)",
+  /* Arms typed at their pattern's module path. */
+  "let x = { type T = Bool; let v : T = true } in case x | m => (m.v : m.T) | _ => 1 end",
+  "case { type T = Int } | m => (fun (x : m.T) -> x) end",
+  "let x = { type T = Bool; let v : T = true } in case x | m => m.v | _ => 1 end",
 ];
 
 /* Fixes whose binder fits what is expected, leaves it open, or conflicts
@@ -791,10 +810,12 @@ let tests = (
       "Expecting type Int but got inconsistent type String",
     ),
     one_mark_on_typ(
-      "A signature of the wrong shape gets the tuple shape message",
+      /* A signature is the type of a module, not a tuple: it meets only a
+         signature, so there are no tuple shapes to compare. */
+      "A signature where a tuple type is expected gets the general message",
       "let x : (a=Int, b=Int) = (? : { let a : Int; let b : Int; let c : Int }) in x",
       ~on="{ let a:Int; let b:Int; let c:Int }",
-      "Expecting a tuple of 2 elements but got 3 elements",
+      "Expecting type (a=Int, b=Int) but got inconsistent type { let a:Int; let b:Int; let c:Int }",
     ),
     one_mark_on_typ(
       "An expected _= entry is read as its type",
@@ -1659,6 +1680,29 @@ let tests = (
       ["Typ: Expecting type Int but got inconsistent type String"],
     ),
     types_of(
+      "A case arm typed at its pattern's module path has what the path means outside the arm",
+      {|case { type T = Int; let v = 1 } | m => (m.v : m.T) end|},
+      fun
+      | Match(_) => true
+      | _ => false,
+      ~syn=T.int(),
+      ~elab_syn=T.int(),
+    ),
+    types_of(
+      "A case arm whose member is typed at its module's type has what that type means outside the arm",
+      {|case { type T = Int; let v : T = 1 } | m => m.v end|},
+      fun
+      | Match(_) => true
+      | _ => false,
+      ~syn=T.int(),
+      ~elab_syn=T.int(),
+    ),
+    ascriptions(
+      "A case arm typed at its pattern's module path is not ascribed again",
+      "case { type T = Int } | m => (fun (x : m.T) -> x) end",
+      0,
+    ),
+    types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
       fun
@@ -2025,8 +2069,9 @@ let tests = (
            ("T", "T", "T"),
            ("rec A -> [A]", "rec A -> [A]", "rec A -> [A]"),
            ("poly A -> A", "poly A -> A", "poly A -> A"),
-           /* A signature is shown as the labeled tuple type it stands for. */
-           ("{ let x : Int }", "{ let x:Int }", "(x=Int)"),
+           /* A signature is shown as written: it is the type of a module,
+              not the labeled tuple type of its members. */
+           ("{ let x : Int }", "{ let x:Int }", "{ let x:Int }"),
          ],
        ),
   ]

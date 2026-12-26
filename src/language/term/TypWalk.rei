@@ -22,7 +22,7 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_other_terms (also what FloatLitBits asks first),
+     TermBase's holds_others (also what FloatLitBits asks first),
      Equality.annotation_trace.
    - Walks, by [each]: LabeledTupleStaticsHelpers.labels_in.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
@@ -32,14 +32,16 @@
      DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
      A walk by it: Exp.each_tag.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
-     has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
-     and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
-     (what each pair became), the types of a program in Statics
-     (resolved_utyp_to_info_map), and by a table of
-     theirs Typ.reduce_within and size_up_to.
+     has_fun_up_to_aliases, Kinding.judge and erase_kind_errors, Equality
+     and Typ.equal_up_to_aliases (what was found equal, in the items of a
+     signature too), Typ.match_synswitch (what each pair became),
+     Typ.to_member_refs, the types of a program in Statics
+     (resolved_utyp_to_info_map), and by a table of theirs Typ.reduce_within and
+     size_up_to.
+   - What of a module goes through `?`: StaticsBase.at_unknown, by a table that
+     lasts and [visits] for each nesting level.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
-   - Typ.desugar_sig goes only into parts that have what it changes, by [visits].
    - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
      unfold_recursive, non_contractive, get_sum_constructors, recursive_spine,
      TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
@@ -60,8 +62,9 @@
 
 type t = TermBase.Typ.t;
 
-/* The types [ty] is made of. A label is no such part, and neither are the types
-   in a proof's expression or a signature, which substitution leaves alone. */
+/* The types [ty] is made of, those of a signature's items among them. A label
+   is no such part, and neither are the types in a proof's expression, which
+   substitution leaves alone. */
 let parts: t => list(t);
 
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
@@ -71,7 +74,11 @@ let map_parts: (t => t, t) => t;
    [holds] once, and not at each use. */
 let somewhere: (t => bool, t) => bool;
 
-/* The free variables of [ty], each once, in the order in which they first occur.
+/* The free variables of [ty], each once, in the order in which they first occur:
+   type variables, and the values that root its paths (`m` in `m.T`). A binding is
+   named by its site, so one name never means both. The items of a signature as
+   written scope sequentially; the members of a closed one bind nothing.
+
    With [types_only], just those that are types themselves, which can be
    quantified: not the type function `f` in `f(a)` and the module `m` in `m.t`,
    nor any in a type that is displayed as `?` (Typ.ill_kinded). */
@@ -87,13 +94,22 @@ let first_uses: t => list((TyVar.t, Util.Id.t));
    VALID on that way, in the scope of the names in the object. A name can mean
    one thing outside a binder and another under it: an alias, and the variable
    its own definition binds. So what is found under a binder is kept apart for
-   the types its names are in ([under]). For a pair, both types count. */
+   the types its names are in ([under]). For a pair, both types count.
+
+   [visits_keeping]: keeps after that many, from the first with 0, for a map
+   that is made anew for each part of a type, such as each signature in it. Each
+   would take an object in two places apart, and the parts of the two again. */
 type visits('a);
 let visits: unit => visits('a);
+let visits_keeping: (~after: int) => visits('a);
 
 /* What [find] gives for the type, found once. It may depend on the type, on what
    is the same all the way, and on the variables of [under]. */
 let visit: (visits('a), t, unit => 'a) => 'a;
+
+/* The same for a type with another beside it: what each pair gives, found once.
+   Most types are beside few others. */
+let visit_pair: (visits(list((t, 'a))), t, t, unit => 'a) => 'a;
 
 /* For the scope of a binder of these names. What was found of a type without
    them holds inside as outside, and is found once for both. */

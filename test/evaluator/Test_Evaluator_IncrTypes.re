@@ -468,26 +468,85 @@ let gen_thrown_away = (scope: scope, st): string => {
   "let _ = " ++ gen_exp(scope, t, 0, st);
 };
 
+/* What is no item of a signature, or a hole for one. */
+let broken_items = ["1 @@ 2", "1abc", "[1]", "?"];
+
+/* The signature of a module with these members, perhaps with a broken item,
+   and its body, perhaps with a member that the signature leaves out. */
+let gen_sealed = (~types, ~values: list((string, ty, string)), scope, st) => {
+  let type_items =
+    List.map(types, ~f=((x, t)) => "type " ++ x ++ " = " ++ show(t));
+  let signature =
+    type_items
+    @ List.map(values, ~f=((x, t, _)) => "let " ++ x ++ " : " ++ show(t))
+    @ (percent(20, st) ? [pick(broken_items, st)] : []);
+  let body =
+    type_items
+    @ (
+      percent(40, st)
+        ? ["let left_out = " ++ gen_exp(scope, gen_ty(1, st), 0, st)] : []
+    )
+    @ List.map(values, ~f=((x, _, value)) => "let " ++ x ++ " = " ++ value);
+  let braced = items => "{ " ++ String.concat(~sep="; ", items) ++ " }";
+  (braced(signature), braced(body));
+};
+
 /* A module. Either it has a type, which an ascription after it uses, and then
    its value is mostly not read; or it throws a value away, and its other value
    can be read. In both, a probe captures a variable that the expression as
-   evaluated does not have. */
+   evaluated does not have. The first kind may have a signature, and be read by
+   a second name or as a member of another module. Or it is an argument, which
+   may have more members than the parameter's signature. */
 let gen_module_definition = (scope: scope, st): (scope, string) => {
   let t = gen_ty(1, st);
   let value = gen_for(scope, t, 1, st);
+  let sealed = types =>
+    gen_sealed(~types, ~values=[("a", t, value)], scope, st);
   let name = "M" ++ Int.to_string(scope.names);
+  let x = fresh(scope, t);
+  let as_argument = percent(20, st);
+  let outer = scope;
   let scope = {
     ...scope,
     names: scope.names + 1,
   };
-  let read = {
+  let read = path => {
     ...scope,
-    vars: [(name ++ ".a", t), ...scope.vars],
+    vars: [(path ++ ".a", t), ...scope.vars],
   };
-  if (percent(50, st)) {
+  if (as_argument) {
+    let (signature, body) = sealed([]);
+    (
+      bind(outer, x, t),
+      Printf.sprintf(
+        "let %s = (fun (m : %s) -> m.a)(%s) in",
+        x,
+        signature,
+        body,
+      ),
+    );
+  } else if (percent(50, st)) {
     let t2 = gen_ty(QCheck.Gen.int_range(0, 1, st), st);
-    let alias = name ++ ".T";
-    let scope = percent(20, st) ? read : scope;
+    let (path, second_name) =
+      switch (QCheck.Gen.int_range(0, 5, st)) {
+      | 0 => (
+          "N" ++ name,
+          Printf.sprintf("\nmodule N%s = %s in", name, name),
+        )
+      | 1 => (
+          "P" ++ name ++ ".Inner",
+          Printf.sprintf(
+            "\nmodule P%s = { module Inner = %s } in",
+            name,
+            name,
+          ),
+        )
+      | _ => (name, "")
+      };
+    let alias = path ++ ".T";
+    let (signature, body) = sealed([("T", t2)]);
+    let signature = percent(50, st) ? " : " ++ signature : "";
+    let scope = percent(40, st) ? read(path) : scope;
     let scope = {
       ...scope,
       aliases: [(alias, t2), ...scope.aliases],
@@ -498,17 +557,18 @@ let gen_module_definition = (scope: scope, st): (scope, string) => {
     (
       bind(scope, x, t2),
       Printf.sprintf(
-        "module %s = { let a = %s; type T = %s } in\nlet %s = %s in",
+        "module %s%s = %s in%s\nlet %s = %s in",
         name,
-        value,
-        show(t2),
+        signature,
+        body,
+        second_name,
         x,
         ascribed,
       ),
     );
   } else {
     (
-      read,
+      read(name),
       Printf.sprintf(
         "module %s = { %s; let a = %s } in",
         name,
@@ -965,7 +1025,11 @@ let spell_out_type = (~index: int, exp: Exp.t): option(Exp.t) => {
   let types = ref([]);
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | ModuleExp({ term: Var(m), _ }, { term: Module(items), _ }, _) =>
+    | ModuleExp(
+        { term: Var(m) | Asc({ term: Var(m), _ }, _), _ },
+        { term: Module(items), _ },
+        _,
+      ) =>
       List.iter(items, ~f=(item: Mod.t) =>
         switch (item.term) {
         | ModType({ term: Var(name), _ }, t) =>
@@ -1361,8 +1425,63 @@ let probes_of =
   };
 };
 
+/* The item of number `index` in the signatures that are written, replaced by
+   what is no item, or put after it. */
+let break_signature =
+    (~index: int, ~item: string, ~replaces: bool, exp: Exp.t): Exp.t => {
+  let broken =
+    lazy(
+      switch (parse("(? : { " ++ item ++ " })").term) {
+      | Parens({ term: Asc(_, { term: Sig(Open([item])), _ }), _ })
+      | Asc(_, { term: Sig(Open([item])), _ }) => item
+      | _ => Alcotest.fail("Not a signature of one item: " ++ item)
+      }
+    );
+  let items_of = (t: Typ.t) =>
+    switch (t.term) {
+    | Sig(Open(items)) => List.length(items)
+    /* No other type has written items. */
+    | _ => 0
+    };
+  let edit = (~at) => {
+    let seen = ref(0);
+    let f_typ = (continue, t: Typ.t) => {
+      let first = seen^;
+      seen := first + items_of(t);
+      let t: Typ.t =
+        switch (t.term) {
+        | Sig(Open(items)) when first <= at && at < seen^ => {
+            ...t,
+            term:
+              Sig(
+                Open(
+                  List.concat_mapi(items, ~f=(i, item) =>
+                    first + i != at
+                      ? [item]
+                      : replaces
+                          ? [Lazy.force(broken)]
+                          : [item, Lazy.force(broken)]
+                  ),
+                ),
+              ),
+          }
+        | _ => t
+        };
+      continue(t);
+    };
+    let edited = Exp.map_term(~f_typ, exp);
+    (edited, seen^);
+  };
+  switch (edit(~at=-1)) {
+  | (_, 0) => exp
+  | (_, n) => fst(edit(~at=index % n))
+  };
+};
+
 type edit =
   | Type(int, change, place)
+  /* and whether it replaces the item */
+  | Break(int, string, bool)
   | Spell_out(int)
   /* and whether it is one in a derivation term */
   | Number(int, bool)
@@ -1380,6 +1499,8 @@ type edit =
 let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
   switch (edit) {
   | Type(index, change, place) => edit_type(~index, ~change, ~place, exp)
+  | Break(index, item, replaces) =>
+    break_signature(~index, ~item, ~replaces, exp)
   | Spell_out(index) =>
     spell_out_type(~index, exp) |> Option.value(~default=exp)
   | Number(index, quoted) => edit_number(~index, ~quoted, exp)
@@ -1408,6 +1529,13 @@ let show_edit =
       },
       index,
       show_change(change),
+    )
+  | Break(index, item, replaces) =>
+    Printf.sprintf(
+      "%s written %s item %d of a signature",
+      item,
+      replaces ? "for" : "after",
+      index,
     )
   | Spell_out(index) =>
     Printf.sprintf("name %d of a module's type written out", index)
@@ -1450,7 +1578,9 @@ let show_probing = ({ all, own }: probing): string =>
 
 let gen_edit = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
-  if (percent(50, st)) {
+  if (percent(8, st)) {
+    Break(index, pick(broken_items, st), percent(50, st));
+  } else if (percent(50, st)) {
     switch (QCheck.Gen.int_range(0, 5, st)) {
     | 0 => Rename(index, percent(70, st))
     | 1 => Add(index, percent(60, st))

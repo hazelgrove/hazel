@@ -282,6 +282,7 @@ let neighbours_test =
           };
           switch (
             DHExp.ty_subst(
+              ~into_closures=true,
               free,
               x,
               Exp.typ_fun(tp, Exp.asc(Exp.int(1), body), None),
@@ -305,7 +306,12 @@ let ty_subst_tests = [
       exp,
       "(1 : a)[Int/a]",
       Exp.asc(Exp.int(1), Typ.int()),
-      DHExp.ty_subst(Typ.int(), tp_a(), Exp.asc(Exp.int(1), ty_a())),
+      DHExp.ty_subst(
+        ~into_closures=false,
+        Typ.int(),
+        tp_a(),
+        Exp.asc(Exp.int(1), ty_a()),
+      ),
     )
   ),
   test_case(
@@ -314,7 +320,12 @@ let ty_subst_tests = [
       exp,
       "(f @ <a>)[Int/a]",
       Exp.typ_ap(Exp.var("f"), Typ.int()),
-      DHExp.ty_subst(Typ.int(), tp_a(), Exp.typ_ap(Exp.var("f"), ty_a())),
+      DHExp.ty_subst(
+        ~into_closures=false,
+        Typ.int(),
+        tp_a(),
+        Exp.typ_ap(Exp.var("f"), ty_a()),
+      ),
     )
   ),
   test_case(
@@ -326,7 +337,10 @@ let ty_subst_tests = [
         bool,
         "returned as-is",
         true,
-        phys_equal(e, DHExp.ty_subst(Typ.int(), tp_a(), e)),
+        phys_equal(
+          e,
+          DHExp.ty_subst(~into_closures=false, Typ.int(), tp_a(), e),
+        ),
       );
     },
   ),
@@ -337,6 +351,7 @@ let ty_subst_tests = [
       "typfun b -> (1 : a)",
       Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), Typ.int()), None),
       DHExp.ty_subst(
+        ~into_closures=false,
         Typ.int(),
         tp_a(),
         Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), ty_a()), None),
@@ -354,6 +369,7 @@ let ty_subst_tests = [
         Exp.var("x"),
       ),
       DHExp.ty_subst(
+        ~into_closures=false,
         Typ.int(),
         tp_a(),
         Exp.let_(Pat.asc(Pat.var("x"), ty_a()), Exp.int(1), Exp.var("x")),
@@ -364,10 +380,11 @@ let ty_subst_tests = [
     "ty_subst avoids capture by binders inside embedded types",
     `Quick,
     () => {
-      /* (1 : forall b -> b -> a)[b/a]: the free `b` substituted for `a`
-         must not be captured by the `forall b`. */
+      /* (1 : poly b -> b -> a)[b/a]: the binder is renamed, so the free `b`
+         substituted for `a` stays free. */
       let result =
         DHExp.ty_subst(
+          ~into_closures=false,
           Typ.var("b"),
           tp_a(),
           Exp.asc(
@@ -407,7 +424,13 @@ let ty_subst_tests = [
       let b = () => Typ.var("b");
       let typfun = (tp, ty) =>
         Exp.typ_fun(tp, Exp.asc(Exp.int(1), ty), None);
-      let result = DHExp.ty_subst(b(), tp_a(), typfun(tp_b(), ty_a()));
+      let result =
+        DHExp.ty_subst(
+          ~into_closures=false,
+          b(),
+          tp_a(),
+          typfun(tp_b(), ty_a()),
+        );
       check(
         exp_type_alpha,
         "(typfun b -> (1 : a))[b/a] = typfun c -> (1 : b)",
@@ -424,7 +447,12 @@ let ty_subst_tests = [
         exp_type_alpha,
         "(typfun b -> (1 : b -> a))[b/a] = typfun c -> (1 : c -> b)",
         typfun(TPat.var("c"), Typ.arrow(Typ.var("c"), b())),
-        DHExp.ty_subst(b(), tp_a(), typfun(tp_b(), Typ.arrow(b(), ty_a()))),
+        DHExp.ty_subst(
+          ~into_closures=false,
+          b(),
+          tp_a(),
+          typfun(tp_b(), Typ.arrow(b(), ty_a())),
+        ),
       );
       /* `b/1`, the first renaming of `b`, is already free in the body. */
       let b1 = () => Language.Typ.temp(Var(TyVar_Util.renamed("b", 1)));
@@ -433,6 +461,7 @@ let ty_subst_tests = [
         "(typfun b -> (1 : b/1 -> a))[b/a] = typfun c -> (1 : b/1 -> b)",
         typfun(TPat.var("c"), Typ.arrow(b1(), b())),
         DHExp.ty_subst(
+          ~into_closures=false,
           b(),
           tp_a(),
           typfun(tp_b(), Typ.arrow(b1(), ty_a())),
@@ -456,6 +485,7 @@ let ty_subst_tests = [
         "(typfun (b, c) -> (1 : b -> a))[b/a] renames only the binder b",
         typfun("d", "c", Typ.arrow(Typ.var("d"), b())),
         DHExp.ty_subst(
+          ~into_closures=false,
           b(),
           tp_a(),
           typfun("b", "c", Typ.arrow(b(), ty_a())),
@@ -466,7 +496,10 @@ let ty_subst_tests = [
         Alcotest.bool,
         "a later binder of the tuple shadows the variable",
         true,
-        phys_equal(shadowing, DHExp.ty_subst(b(), tp_a(), shadowing)),
+        phys_equal(
+          shadowing,
+          DHExp.ty_subst(~into_closures=false, b(), tp_a(), shadowing),
+        ),
       );
     },
   ),
@@ -485,7 +518,8 @@ let ty_subst_tests = [
           arg,
         );
       let id = () => Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
-      let inst = d => DHExp.ty_subst(fn_ty(), tp_a(), d);
+      let inst = d =>
+        DHExp.ty_subst(~into_closures=false, fn_ty(), tp_a(), d);
       check(
         exp,
         "A(id)[Int -> Int/a]",
@@ -516,8 +550,18 @@ let ty_subst_tests = [
         "A(1) and B(2) are comparable once instantiated at Int",
         true,
         DHExp.ty_comparable(
-          DHExp.ty_subst(Typ.int(), tp_a(), ap("A", ty_a(), Exp.int(1))),
-          DHExp.ty_subst(Typ.int(), tp_a(), ap("B", ty_a(), Exp.int(2))),
+          DHExp.ty_subst(
+            ~into_closures=false,
+            Typ.int(),
+            tp_a(),
+            ap("A", ty_a(), Exp.int(1)),
+          ),
+          DHExp.ty_subst(
+            ~into_closures=false,
+            Typ.int(),
+            tp_a(),
+            ap("B", ty_a(), Exp.int(2)),
+          ),
         ),
       );
     },
@@ -544,6 +588,7 @@ let ty_subst_tests = [
           None,
         ),
         DHExp.ty_subst(
+          ~into_closures=false,
           Typ.var("b"),
           tp_a(),
           Exp.typ_fun(tp_b(), ctr(Typ.arrow(b1(), ty_a())), None),
@@ -560,7 +605,15 @@ let ty_subst_tests = [
         bool,
         "returned as-is",
         true,
-        phys_equal(e, DHExp.ty_subst(Typ.int(), TPat.empty_hole(), e)),
+        phys_equal(
+          e,
+          DHExp.ty_subst(
+            ~into_closures=false,
+            Typ.int(),
+            TPat.empty_hole(),
+            e,
+          ),
+        ),
       );
     },
   ),

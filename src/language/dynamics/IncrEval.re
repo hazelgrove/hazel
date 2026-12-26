@@ -184,7 +184,12 @@ let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
       acc := [Exp.rep_id(e), ...acc^];
       continue(e);
     };
-    let _ = TermBase.Exp.map_term(~f_exp, root);
+    /* Module items carry surface ids of their own. */
+    let f_mod = (continue, item: Mod.t): Mod.t => {
+      acc := [Mod.rep_id(item), ...acc^];
+      continue(item);
+    };
+    let _ = TermBase.Exp.map_term(~f_exp, ~f_mod, root);
     ();
   };
   Id.Map.iter(entries, ~f=entry => collect_subtree(entry.prev_program_term));

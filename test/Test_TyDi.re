@@ -507,7 +507,7 @@ let golden_leading: list((string, Typ.t)) = [
 let derived_new: list((string, Typ.t)) = [
   ("()", Typ.temp(Prod([]))),
   ("[]", Typ.temp(List(unk))),
-  ("{}", Typ.temp(Prod([]))),
+  ("{}", Typ.temp(Sig(Closed(ClosedSig.of_items([]))))),
 ];
 
 /* Non-trivial leading entries the manual table lacked */
@@ -710,6 +710,21 @@ let type_tests = (
       ~expect=Some("ring"),
     ),
     tydi_test(
+      ~name="Signature item: type",
+      ~code="module M : { ty¦ } = ? in M",
+      ~expect=Some("pe "),
+    ),
+    tydi_test(
+      ~name="Signature item: let",
+      ~code="module M : { type T = Int; le¦ } = ? in M",
+      ~expect=Some("t "),
+    ),
+    tydi_test(
+      ~name="Signature item: module",
+      ~code="module M : { mod¦ } = ? in M",
+      ~expect=Some("ule "),
+    ),
+    tydi_test(
       ~name="Qualified type: dot label prefix match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.My¦",
       ~expect=Some("Type"),
@@ -718,6 +733,23 @@ let type_tests = (
       ~name="Qualified type: dot label exact match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.MyType¦",
       ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified type: value members are not type members",
+      ~code="module M = { type T = Int; let xylo = 1 } in let y : M.xy¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified type: through a second name of the module",
+      ~code=
+        "module Mod = { type MyType = Int } in module N = Mod in let x : N.My¦",
+      ~expect=Some("Type"),
+    ),
+    tydi_test(
+      ~name="Qualified type: one of a sub-module",
+      ~code=
+        "module P = { module Mod = { type MyType = Int } } in let x : P.Mod.My¦",
+      ~expect=Some("Type"),
     ),
     tydi_test(
       ~name="Qualified type: dot label no match",
@@ -917,6 +949,11 @@ let qualified_tests = (
       ~name="Qualified: no match when field types don't match",
       ~code="let mm : (name=String) = (name=\"a\") in let x : Int = mm¦",
       ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified: value member of a module with a type member",
+      ~code="let m = { type T = Int; let value = 1 } in m.va¦",
+      ~expect=Some("lue"),
     ),
     /* Module keyword syntax */
     tydi_test(

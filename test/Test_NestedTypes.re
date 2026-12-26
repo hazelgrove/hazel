@@ -1014,7 +1014,7 @@ let walks = [
     },
   ),
   /* Types nested inside Sig, ProofOf, or MultiHole must be cut too, while a
-     DAG whose leaves are Sig is cut on the outside before desugar_sig runs. */
+     DAG whose leaves are Sig is cut on the outside. */
   test_case(
     "cut_to_show cuts shared DAG types inside Sig and ProofOf",
     `Quick,
@@ -1022,9 +1022,13 @@ let walks = [
       let deep = doubled(25, int_ty());
       let sig_with_deep =
         t(
-          Sig([
-            Sig.fresh(SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep)))),
-          ]),
+          Sig(
+            Open([
+              Sig.fresh(
+                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep))),
+              ),
+            ]),
+          ),
         );
       let cut_settings = {
         ...inline,
@@ -1079,11 +1083,13 @@ let walks = [
         doubled(
           25,
           t(
-            Sig([
-              Sig.fresh(
-                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
-              ),
-            ]),
+            Sig(
+              Open([
+                Sig.fresh(
+                  SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
+                ),
+              ]),
+            ),
           ),
         );
       let deep_sig_s =

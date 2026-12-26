@@ -514,7 +514,7 @@ let function_sugar_param_anchors =
         | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
-            FunctionSugar.detect(pat)
+            SugaredLet.detect(pat)
             |> Option.map(~f=((_, args, _)) =>
                  List.map(args, ~f=Pat.rep_id)
                );
@@ -637,10 +637,20 @@ let step_into_call_stack =
   Move.jump_to_tile(z, jump_target);
 };
 
-let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
-  Info.is_typable_term(
-    Statics.Map.lookup(ProbeTargets.entry_to_value(id, info_map), info_map),
-  );
+/* An item of a module has no type, but what it defines does: its type probe is
+   there, as its value probe is. */
+let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
+  let id = ProbeTargets.entry_to_value(id, info_map);
+  let typable = id => Info.is_typable_term(Statics.Map.lookup(id, info_map));
+  switch (Statics.Map.lookup(id, info_map)) {
+  | Some(InfoMod(_)) =>
+    switch (target_subterm_ids(id, info_map)) {
+    | [] => false
+    | targets => List.for_all(~f=typable, targets)
+    }
+  | _ => typable(id)
+  };
+};
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =

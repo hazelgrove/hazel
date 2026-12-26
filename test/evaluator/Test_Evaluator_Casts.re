@@ -585,7 +585,7 @@ let holds = (p: program): bool => {
       );
     keeps_type(result, Typ.normalize(ctx, ty));
   };
-  let shown = () => Test_Evaluator_TypAp.printed_with_ascriptions(result);
+  let shown = () => Test_Evaluator_Prelude.printed_with_ascriptions(result);
   let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
   let two_types =
     List.exists(

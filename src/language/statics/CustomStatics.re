@@ -104,6 +104,7 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
         | ProofOf(_)
         | ProdProjection(_)
         | ProdExtension(_)
+        | TypeMember(_)
         | Sig(_) => Failure
         },
     m,

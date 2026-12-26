@@ -20,7 +20,11 @@ type kind =
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
-  name: Var.t,
+  /* A value is named by its binding site (see Typ.bind_var), as a type
+     variable is: a type's path root names its binder exactly (`m` in
+     `m.T`), so a later `m` cannot capture it. An expression looks a value
+     up by its written name. */
+  name: TyVar.t,
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
@@ -40,10 +44,6 @@ type tvar_entry = {
   kind,
   typ_kind: TypKind.t,
 };
-
-type node_or_list =
-  | Node(Virtual_dom.Vdom.Node.t)
-  | List(list(Virtual_dom.Vdom.Node.t));
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry =
@@ -79,7 +79,11 @@ type names = {
   /* By what a term calls the variable (in_term). */
   tvars_in_term: TyVarMap.t(tvar_entry),
   livelits: Maps.StringMap.t(LivelitCtx.raw_livelit),
-  /* These entries from the newest on that a type can name (see is_in_types). */
+  /* The types and values written as a name, all of them, the newest first: what a
+     path may start at. A type is also at what a term calls it. */
+  roots: Maps.StringMap.t(list(entry)),
+  /* These entries from the newest on that a type can name (see the function
+     below). */
   type_scope: list(entry),
 };
 
@@ -112,17 +116,68 @@ let no_names: names = {
   tvars: TyVarMap.empty,
   tvars_in_term: TyVarMap.empty,
   livelits: Maps.StringMap.empty,
+  roots: Maps.StringMap.empty,
   type_scope: [],
 };
 
-/* Whether a type, or an expression in one, can name the entry: a type, or a
-   capitalized name, which is a module's or a constructor's. */
+/* Whether a value of type [ty] may be a module, as far as the form of [ty]
+   tells. A name may stand for the type of one, and `?` be one: a name, say, that
+   a proof's expression binds. */
+let rec may_be_module = (ty: TermBase.typ_t): bool =>
+  switch (ty.term) {
+  | Parens(ty)
+  | Projector(_, ty)
+  | Rec(_, ty) => may_be_module(ty)
+  | Unknown(_)
+  | Var(_)
+  | Sig(_)
+  | TypParamAp(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypeMember(_) => true
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | ProofOf(_) => false
+  };
+
+/* Whether a type can name the entry: a type, or a module that a path starts
+   at. */
 let is_in_types: entry => bool =
   fun
-  | TVarEntry(_)
-  | ConstructorEntry(_) => true
-  | VarEntry({ name, _ }) => Token.is_ctr(name)
+  | TVarEntry(_) => true
+  | VarEntry({ typ, _ }) => may_be_module(typ)
+  | ConstructorEntry(_)
   | LivelitEntry(_) => false;
+
+/* Whether an expression finds the binding by [name]. */
+let binds_value = (v: var_entry, name: string): bool =>
+  String.equal(TyVar.written(v.name), name)
+  && (
+    switch (TyVar.site(v.name)) {
+    | Some(PathRoot(_)) => false
+    | Some(Builtin | Binder(_))
+    | None => true
+    }
+  );
+
+let add_root = (name: TyVar.t, entry: entry, names: names): names => {
+  ...names,
+  roots:
+    Maps.StringMap.add_multi(
+      names.roots,
+      ~key=TyVar.written(name),
+      ~data=entry,
+    ),
+};
 
 let add_name = (entry: entry, names: names): names => {
   let named = name =>
@@ -136,17 +191,24 @@ let add_name = (entry: entry, names: names): names => {
        );
   switch (entry) {
   | VarEntry(v) =>
-    let data = {
-      ...named(v.name),
-      var: Some(v),
-      ctr_is_newest: false,
-    };
-    {
-      ...names,
-      terms: Maps.StringMap.set(names.terms, ~key=v.name, ~data),
+    let written = TyVar.written(v.name);
+    let names = add_root(v.name, entry, names);
+    if (binds_value(v, written)) {
+      let data = {
+        ...named(written),
+        var: Some(v),
+        ctr_is_newest: false,
+      };
+      {
+        ...names,
+        terms: Maps.StringMap.set(names.terms, ~key=written, ~data),
+      };
+    } else {
+      names;
     };
   | ConstructorEntry(c) =>
-    let { var, ctrs, _ } = named(c.name);
+    let written = TyVar.written(c.name);
+    let { var, ctrs, _ } = named(written);
     let data = {
       var,
       ctrs: [c, ...ctrs],
@@ -154,14 +216,21 @@ let add_name = (entry: entry, names: names): names => {
     };
     {
       ...names,
-      terms: Maps.StringMap.set(names.terms, ~key=c.name, ~data),
+      terms: Maps.StringMap.set(names.terms, ~key=written, ~data),
     };
-  | TVarEntry(v) => {
-      ...names,
+  | TVarEntry(v) =>
+    let called =
+      String.equal(TyVar.written(v.name), TyVar.written(v.in_term))
+        ? [v.name] : [v.name, v.in_term];
+    {
+      ...
+        List.fold(called, ~init=names, ~f=(names, x) =>
+          add_root(x, entry, names)
+        ),
       tvars: TyVarMap.set(names.tvars, ~key=v.name, ~data=v),
       tvars_in_term:
         TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v),
-    }
+    };
   | LivelitEntry(l) => {
       ...names,
       livelits: Maps.StringMap.set(names.livelits, ~key=l.name, ~data=l),
@@ -230,9 +299,8 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
-   types' references to its name. Statics binds a written binder through
-   Typ.bind_tvar, which names it by its site, and a module's name through
-   Typ.extend_alias. */
+   types' references to that name. Bind only a name its binding site
+   distinguishes, as Typ.bind_tvar does. */
 let extend_alias =
     (
       ctx: t,
@@ -265,8 +333,92 @@ let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
   Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.id);
 
+/* The variable that [x] refers to, a name in the term being read. A type of
+   statics' can hold a name as written beside one bound at a place
+   (`poly a, a@id -> ...`), so names that are only written alike do not refer to
+   each other. */
 let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
   TyVarMap.find(names(ctx).tvars_in_term, x) |> Option.map(~f=v => v.name);
+
+/* The newest of the types and values written as [written] for which [entry]
+   answers. */
+let newest_root =
+    (~entry: entry => option('a), ctx: t, written: string): option('a) =>
+  Maps.StringMap.find(names(ctx).roots, written)
+  |> Option.bind(~f=List.find_map(_, ~f=entry));
+
+/* What the root of a path may be, a name written as [written]: the newest type and
+   the newest value of the name ([is_type] and [is_value] say which those are), the
+   later one first, unless only the other is one that [leads] on. */
+let lookup_root =
+    (
+      ~leads: entry => bool,
+      ~is_type: tvar_entry => bool,
+      ~is_value: TyVar.t => bool,
+      ctx: t,
+      written: string,
+    )
+    : option(TyVar.t) => {
+  let type_ =
+    fun
+    | TVarEntry(v) as entry when is_type(v) => Some((v.name, entry))
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | LivelitEntry(_) => None;
+  let value =
+    fun
+    | VarEntry({ name, _ }) as entry when is_value(name) =>
+      Some((name, entry))
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | LivelitEntry(_) => None;
+  let first = entry => newest_root(~entry, ctx, written);
+  let of_either = entry =>
+    switch (type_(entry)) {
+    | Some((name, entry)) => Some((name, entry, value))
+    | None =>
+      value(entry)
+      |> Option.map(~f=((name, entry)) => (name, entry, type_))
+    };
+  switch (first(of_either)) {
+  | None => None
+  | Some((name, entry, _)) when leads(entry) => Some(name)
+  | Some((name, _, of_other)) =>
+    switch (first(of_other)) {
+    | Some((other, entry)) when leads(entry) => Some(other)
+    | Some(_)
+    | None => Some(name)
+    }
+  };
+};
+
+let lookup_root_in_term = (~leads, ctx: t, x: TyVar.t): option(TyVar.t) =>
+  lookup_root(
+    ~leads,
+    ~is_type=v => TyVar.equal(v.in_term, x),
+    ~is_value=
+      name =>
+        switch (TyVar.as_written(x)) {
+        | Some(written) => String.equal(TyVar.written(name), written)
+        | None => TyVar.equal(name, x)
+        },
+    ctx,
+    TyVar.written(x),
+  );
+
+let lookup_root_as_written =
+    (~leads, ctx: t, written: string): option(TyVar.t) => {
+  let is_written = name => String.equal(TyVar.written(name), written);
+  lookup_root(
+    ~leads,
+    ~is_type=v => is_written(v.name),
+    ~is_value=is_written,
+    ctx,
+    written,
+  );
+};
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
   Maps.StringMap.find(names(ctx).livelits, name);
@@ -281,8 +433,21 @@ let get_id: entry => Id.t =
 let lookup_named = (ctx: t, name: string): option(named) =>
   Maps.StringMap.find(names(ctx).terms, name);
 
+/* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   Option.bind(lookup_named(ctx, name), ~f=({ var, _ }) => var);
+
+/* The value bound exactly as [name], as a resolved type names it. */
+let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) => {
+  let entry =
+    fun
+    | VarEntry(v) when TyVar.equal(v.name, name) => Some(v)
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | LivelitEntry(_) => None;
+  newest_root(~entry, ctx, TyVar.written(name));
+};
 
 let lookup_value = (ctx: t, name: string): option(value) =>
   switch (lookup_named(ctx, name)) {
@@ -291,6 +456,29 @@ let lookup_value = (ctx: t, name: string): option(value) =>
   | Some({ var, _ }) => Option.map(var, ~f=v => Variable(v))
   | None => None
   };
+
+/* The binding of [name] as a type or a value, as a resolved path root
+   (`M` in `M.T`) names it. A binder is named by its binding site, so one
+   site's entries are all that have [name]; the newest of them, of either
+   kind, is the one in scope. */
+let newest_tvar_or_var =
+    (ctx: t, name: TyVar.t)
+    : option(
+        [
+          | `TVar(tvar_entry)
+          | `Var(var_entry)
+        ],
+      ) => {
+  let entry =
+    fun
+    | TVarEntry(v) when TyVar.equal(v.name, name) => Some(`TVar(v))
+    | VarEntry(v) when TyVar.equal(v.name, name) => Some(`Var(v))
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | LivelitEntry(_) => None;
+  newest_root(~entry, ctx, TyVar.written(name));
+};
 
 /* All constructor entries with a given name, innermost first.
    Multiple sum types in scope can declare a constructor of the same
@@ -337,7 +525,8 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | ProdProjection(_, _)
   | ProdExtension(_, _)
   | ProofOf(_)
-  | Sig(_) => None
+  | Sig(_)
+  | TypeMember(_) => None
   };
 
 /* Physical identity of entry lists, for memo tables keyed by list cells.
@@ -361,9 +550,9 @@ module PhysEntries =
       | [LivelitEntry({ name, _ }), ..._] => String.hash(name);
   });
 
-/* The entries of ctx from the newest on that a type can name (is_in_types). What
-   a type means in ctx depends on no others, so two ctxs for which this is one
-   object read every type alike. */
+/* The entries of ctx from the newest on that a type can name, a type or a module
+   that a path starts at. What a type means in ctx depends on no others, so two
+   ctxs for which this is one object read every type alike. */
 let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
 
 /* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
@@ -481,7 +670,7 @@ let add_ctrs_with_params =
       extend(
         ctx,
         ConstructorEntry({
-          name: ctr,
+          name: TyVar.of_written(ctr),
           id: List.hd_exn(ann.ids),
           typ: quantify_params(List.concat(param_groups), typ),
           custom_statics: None,
@@ -490,46 +679,6 @@ let add_ctrs_with_params =
     | ConstructorMap.BadEntry(_) => ctx
     }
   );
-};
-
-let retype = (ctx: t, ~init: 'acc, ~f): t => {
-  let rec go = (acc, entries: list(entry)) =>
-    switch (entries) {
-    | [] => entries
-    | [e, ...rest] =>
-      let (acc, typ) = f(acc, e);
-      let e' =
-        switch (typ) {
-        | None => e
-        | Some(typ) =>
-          switch (e) {
-          | VarEntry(v) =>
-            VarEntry({
-              ...v,
-              typ,
-            })
-          | ConstructorEntry(c) =>
-            ConstructorEntry({
-              ...c,
-              typ,
-            })
-          | TVarEntry({ kind: Singleton(_), _ } as v) =>
-            TVarEntry({
-              ...v,
-              kind: Singleton(typ),
-            })
-          | TVarEntry({ kind: Abstract | Called(_), _ })
-          | LivelitEntry(_) => e
-          }
-        };
-      let kept = phys_equal(e, e');
-      let rest' = go(acc, rest);
-      kept && phys_equal(rest, rest') ? entries : [e', ...rest'];
-    };
-  {
-    ...ctx,
-    entries: go(init, ctx.entries),
-  };
 };
 
 /* What ctx_after has in front of ctx_before. Only the sizes are looked at: that it
@@ -541,8 +690,8 @@ let added_bindings = (ctx_after: t, ctx_before: t): t =>
   );
 
 /* Removes shadowed variables from the context. A type variable is shadowed
-   by a later one with the same written name; one no term can write is none
-   a program can use. */
+   by a later one with the same written name, whatever site binds it; one no
+   term can write is none a program can use. */
 let filter_shadowed = (ctx: t): t =>
   ctx.entries
   |> List.fold_left(
@@ -551,9 +700,10 @@ let filter_shadowed = (ctx: t): t =>
            switch (entry) {
            | VarEntry({ name, _ })
            | ConstructorEntry({ name, _ }) =>
+             let name = TyVar.written(name);
              Set.mem(term_set, name)
                ? (ctx, term_set, typ_set)
-               : ([entry, ...ctx], Set.add(term_set, name), typ_set)
+               : ([entry, ...ctx], Set.add(term_set, name), typ_set);
            | TVarEntry({ name, in_term, _ }) =>
              let written = TyVar.written(name);
              Option.is_none(TyVar.as_written(in_term))
@@ -574,9 +724,9 @@ let filter_shadowed = (ctx: t): t =>
 let filter_stepper_filter_variables = (ctx: t): t =>
   List.filter(ctx.entries, ~f=entry =>
     switch (entry) {
+    | LivelitEntry({ name, _ }) => !String.is_prefix(name, ~prefix="$")
     | VarEntry({ name, _ })
     | ConstructorEntry({ name, _ })
-    | LivelitEntry({ name, _ }) => !String.is_prefix(name, ~prefix="$")
     | TVarEntry({ name, _ }) =>
       !String.is_prefix(TyVar.written(name), ~prefix="$")
     }

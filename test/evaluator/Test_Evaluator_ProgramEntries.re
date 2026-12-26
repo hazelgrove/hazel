@@ -6,7 +6,7 @@
 let random_programs =
   QuickAndSlow.law(
     ~quick=12,
-    ~count=150,
+    ~count=500,
     "An entry is of the program's expression: random programs",
     QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
     src => {
@@ -56,6 +56,8 @@ let forms = () =>
       "let f : a -> a = ((fun x -> x) : ?) in f(1)",
       "let f = fun (x : a) -> x in f(1)",
       /* A module binding that a cast is put around */
+      /* A tuple's type out of a module, inside an ascribed tuple (3538/F11) */
+      "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "module B = { type T = Bool } in let y : B.T = (module B = { type T = Int } in true) in y",
       "type T = Int in module B = { type T = Bool; let x = true } in B.x",
       "module B = { type T = Int; let x : T = 1 } in let y : B.T = (module B = { type T = Bool; let x = true } in B.x) in y",

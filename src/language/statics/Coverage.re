@@ -202,12 +202,13 @@ module Ctr = {
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Sig(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Var(_) => Infinite
     | Parens(_)
-    | Projector(_)
-    | Sig(_) =>
+    | Projector(_) =>
       failwith(
         "all_ctrs_of_type called with a non-normalized type: " ++ Typ.show(ty),
       )
@@ -442,13 +443,14 @@ module UnseenPatternList: UnseenPatternList = {
       | ProofOf(_)
       | DrvQuoteTy(_)
       | Deferral
+      | Sig(_)
+      | TypeMember(_)
       | Var(_)
       | Label(_) => hidden
       | Parens(_)
       | Projector(_)
       | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_) =>
+      | ProdExtension(_) =>
         failwith(
           "value_of_ctr called with a non-normalized type: "
           ++ Typ.show(col_type),
@@ -568,13 +570,14 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Deferral
+    | Sig(_)
+    | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) =>
+    | ProdExtension(_) =>
       failwith(
         "cons_from_type called with a non-normalized type: "
         ++ Typ.show(col_type),
@@ -618,13 +621,14 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Deferral
+    | Sig(_)
+    | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
     | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) =>
+    | ProdExtension(_) =>
       failwith(
         "prepend_from_type called with a non-normalized type: "
         ++ Typ.show(col_type),

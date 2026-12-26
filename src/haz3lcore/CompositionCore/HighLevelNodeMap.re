@@ -105,7 +105,7 @@ module Utils = {
                  statics, so the ancestor chain reaches this Let via the
                  synthetic Fun wrapper rather than pat/def/body directly;
                  any chain position is necessarily inside the binding. */
-              if (Option.is_some(FunctionSugar.detect(pat))
+              if (Option.is_some(SugaredLet.detect(pat))
                   || Id.equal(def_id, Info.id_of(departure_point))
                   || Id.equal(body_id, Info.id_of(departure_point))
                   || Id.equal(pat_id, Info.id_of(departure_point))) {
@@ -247,6 +247,18 @@ module Namer = {
       | TyAlias(tpat, _, _) => mk_name_from_tpat(tpat)
       | ModuleExp(mp, _, _) => mk_name_from_mpat(mp)
       | _ => raise(Failure("Not a valid expression to make a name from"))
+      }
+    | InfoMod({ user_term: item, _ }) =>
+      switch (item.term) {
+      | ModLet(pat, _)
+      | ModRenamed(_, pat, _) => mk_name_from_pat(pat)
+      | ModType(tpat, _) => mk_name_from_tpat(tpat)
+      | ModuleMod(mp, _) => mk_name_from_mpat(mp)
+      | ModVal(name, _) => name
+      | ModExp(_) => "{expression}"
+      | Invalid(name) => name
+      | EmptyHole => "{empty module hole}"
+      | MultiHole(_) => "{multi module hole}"
       }
     | _ => raise(Failure("Not a valid term to make a name from"))
     };
@@ -467,24 +479,50 @@ let rec build_children =
       // 2. Find siblings (continuation after "in")
       build_children(exp_to_info(body), path, node_map, info_map);
     | Module(items) =>
-      /* Module literal: members become nodes at this path (children of the
-         enclosing binding). Statics checks module literals by expansion
-         into nested Let/TyAlias wrappers KEYED BY THE MOD ITEM IDS
-         (ModuleHelpers.lower; reclassify only rewrites cls), so the first
-         item's wrapper info chains through the remaining members exactly
-         like a top-level binding chain — the Let/TyAlias cases above walk
-         it, making members siblings of one another. Wrapper pat/def ids
-         are the members' real syntax ids, so downstream span selection
-         works unchanged. */
-      switch (items) {
-      | [] => node_map
-      | [first, ..._] =>
-        switch (Id.Map.find(info_map, Mod.rep_id(first))) {
-        | Some(wrapper_info) =>
-          build_children(wrapper_info, path, node_map, info_map)
-        | None => node_map
-        }
-      }
+      /* Module literal: the binding items are nodes at this path, siblings
+         of one another like a binding chain, each with its definition's
+         nodes as children. A bare expression item is its expression. */
+      List.fold_left(
+        ~f=
+          (node_map: t, item: Mod.t) =>
+            switch (item.term) {
+            | ModExp(e) =>
+              build_children(exp_to_info(e), path, node_map, info_map)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModRenamed(_)
+            | ModType(_)
+            | ModuleMod(_)
+            | ModVal(_) =>
+              switch (Id.Map.find(info_map, Mod.rep_id(item))) {
+              | Some(info) =>
+                let def_info =
+                  switch (Mod.def(item)) {
+                  | Some(Exp(def)) => Some(exp_to_info(def))
+                  | Some(Typ(typ)) => Some(typ_to_info(typ))
+                  | Some(
+                      Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+                      MPat(_) |
+                      Label(_) |
+                      Any(_),
+                    )
+                  | None => None
+                  };
+                switch (def_info) {
+                | Some(def_info) =>
+                  let new_path = path @ [Info.id_of(info)];
+                  let node_map = init_node(info, new_path, node_map);
+                  build_children(def_info, new_path, node_map, info_map);
+                | None => node_map
+                };
+              | None => node_map
+              }
+            },
+        ~init=node_map,
+        items,
+      )
     | _ =>
       let es = Utils.child_expressions_of_exp(term);
       let es_mapped = List.map(~f=exp_to_info, es);
@@ -620,7 +658,7 @@ let ambiguous_path_message = (base: string, ids: list(Id.t)): string => {
   "Path \""
   ++ base
   ++ "\" is ambiguous: "
-  ++ string_of_int(n)
+  ++ Int.to_string(n)
   ++ " bindings share this path (same name, e.g. shadowing)."
   ++ "\nRetry with one of the disambiguated paths: "
   ++ options
@@ -653,7 +691,16 @@ let binding_id_to_syntax_projector_target_id =
       | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
       | _ => None
       }
-    | _ => None
+    | InfoMod({ user_term: item, _ }) =>
+      Mod.def(item) |> Option.map(~f=Any.rep_id)
+    | InfoDrv(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => None
     }
   };
 };
@@ -821,7 +868,7 @@ let path_to_id = (node_map: t, path: string): Id.t => {
           "Path \""
           ++ path
           ++ "\": occurrence #"
-          ++ string_of_int(k)
+          ++ Int.to_string(k)
           ++ " is out of range; only "
           ++ string_of_int(List.length(ids))
           ++ " binding(s) match \""

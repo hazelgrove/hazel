@@ -192,10 +192,12 @@ let tests = (
         () => ignore(Exp.annotation_trace(elab): IdTagged.annotation_trace);
       },
     ),
-    /* The value is the only thing that has its types built again. */
+    /* The value is the only thing that has its types built again, and what a
+       closure in it held once more, as each expansion of a closure has its own
+       ids (Substitution.in_exp). */
     takes_each_once(
       "Evaluation",
-      ~objects=3,
+      ~objects=4,
       exp => {
         let evaluation = evaluation(exp);
         () => ignore(evaluation());
@@ -228,6 +230,7 @@ let tests = (
     keeps_objects("Exp.replace_all_ids", Exp.replace_all_ids),
     keeps_objects("DHExp.ty_subst", exp =>
       DHExp.ty_subst(
+        ~into_closures=true,
         Typ.fresh(Atom(Int)),
         TPat.fresh(Var(TyVar.of_written("a"))),
         exp,

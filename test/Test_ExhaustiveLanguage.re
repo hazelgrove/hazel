@@ -33,9 +33,10 @@ let syntax_error_sorts = () => {
   check(bool, "Pat IsMulti", true, is(Pat, [IsMulti]));
   check(bool, "Exp type error", false, is(Exp, [Free("x")]));
   check(bool, "Typ parse failure", true, is(Typ, [TypParseFailure]));
+  check(bool, "Sig IsMulti", true, is(Sig, [IsMulti]));
   check(bool, "Typ BadToken", true, is(Typ, [Free("x"), BadToken("$")]));
   /* The remaining sorts never count as syntax errors, whatever the marks. */
-  List.iter([Sort.Any, TPat, Rul, Mod, Sig, MPat, Drv(Exp)], ~f=s =>
+  List.iter([Sort.Any, TPat, Rul, Mod, MPat, Drv(Exp)], ~f=s =>
     check(
       bool,
       Sort.show(s) ++ " never",
@@ -410,15 +411,15 @@ let info_classes_modules = () => {
     |> List.dedup_and_sort(~compare=String.compare),
   );
   check(
-    bool,
-    "module infos are never errors",
-    false,
-    List.exists(module_infos, ~f=Info.is_error),
+    list(string),
+    "of module infos, only the broken signature item is an error",
+    ["Sig"],
+    List.filter(module_infos, ~f=Info.is_error) |> List.map(~f=Info.class_of),
   );
 };
 
-/* has_fun_up_to_aliases looks through an alias into a sum, where only a
-   constructor carrying a function counts. */
+/* fun_in looks through an alias into a sum, where only a constructor
+   carrying a function counts. */
 let sum_up_to_aliases = () => {
   module F = IdTagged.FreshGrammar;
   let arrow = F.Typ.arrow(F.Typ.int(), F.Typ.int());
@@ -426,7 +427,7 @@ let sum_up_to_aliases = () => {
   let sum = (entries): Typ.t => Typ.temp(Sum(entries));
   let ctx =
     Ctx.extend_alias(Ctx.empty, TyVar.of_written("F"), Id.mk(), arrow);
-  let has = Typ.has_fun_up_to_aliases(ctx);
+  let has = ty => Option.is_some(Typ.fun_in(ctx, ty));
   check(
     bool,
     "BadEntry arrow",
@@ -570,7 +571,7 @@ let tests = (
       `Quick,
       info_classes_modules,
     ),
-    test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
+    test_case("Typ.fun_in sums", `Quick, sum_up_to_aliases),
     test_case("EvaluatorState effect fold", `Quick, reuse_effects),
   ],
 );

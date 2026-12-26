@@ -19,7 +19,8 @@ let scan_var = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.VarEntry(v) when String.equal(v.name, name) => Some(v)
+      | Ctx.VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
       | _ => None,
     ctx.entries,
   );
@@ -28,7 +29,9 @@ let scan_ctr = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
+      | Ctx.ConstructorEntry(v)
+          when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
       | _ => None,
     ctx.entries,
   );
@@ -37,7 +40,9 @@ let scan_ctrs = (ctx: Ctx.t, name) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
+      | Ctx.ConstructorEntry(v)
+          when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
       /* Only a constructor entry declares a constructor. */
       | _ => None,
     ctx.entries,
@@ -68,9 +73,9 @@ let scan_value = (ctx: Ctx.t, name): option(Ctx.value) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.VarEntry(v) when String.equal(v.name, name) =>
+      | Ctx.VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
         Some(Ctx.Variable(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) =>
+      | ConstructorEntry(c) when String.equal(TyVar.written(c.name), name) =>
         Some(Constructor(c))
       /* Any other entry has another name, or is not of a term. */
       | _ => None,
@@ -88,8 +93,8 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
-  | LivelitEntry({ name, _ }) => name
-  | TVarEntry({ name, _ }) => TyVar.written(name);
+  | TVarEntry({ name, _ }) => TyVar.written(name)
+  | LivelitEntry({ name, _ }) => name;
 
 /* Every ctx statics records for a program. */
 let ctxs_of = (name, text): list(Ctx.t) =>
@@ -145,6 +150,69 @@ let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
      );
 };
 
+/* The root of a path is the later of a type and a value of its name, or the other
+   if only that one leads on. */
+let scan_root = (~leads, ctx: Ctx.t, ~is_type, ~is_value): option(TyVar.t) => {
+  let named =
+    List.filter_map(ctx.entries, ~f=e =>
+      switch (e) {
+      | TVarEntry(v) when is_type(v) => Some((`Type, v.name, leads(e)))
+      | VarEntry(v) when is_value(v.name) =>
+        Some((`Value, v.name, leads(e)))
+      /* No path starts at any other entry. */
+      | _ => None
+      }
+    );
+  let newest = of_ =>
+    List.find(named, ~f=((sort, _, _)) => Poly.equal(sort, of_));
+  let candidates = List.filter_opt([newest(`Type), newest(`Value)]);
+  let one = List.hd(named) |> Option.map(~f=((_, name, _)) => name);
+  switch (List.filter(candidates, ~f=((_, _, leads)) => leads)) {
+  | [(_, name, _)] => Some(name)
+  | [_, _, ..._]
+  | [] => one
+  };
+};
+
+/* Only what an entry is of says whether it leads on; any choice will do here. */
+let agree_on_root = (ctx: Ctx.t, x: TyVar.t): bool => {
+  let written = TyVar.written(x);
+  let is_written = name => String.equal(TyVar.written(name), written);
+  let leads_on: list(Ctx.entry => bool) = [
+    _ => true,
+    fun
+    | TVarEntry(_) => false
+    | _ => true,
+    fun
+    | TVarEntry(_) => true
+    | _ => false,
+  ];
+  List.for_all(leads_on, ~f=leads =>
+    Option.equal(
+      TyVar.equal,
+      Ctx.lookup_root_as_written(~leads, ctx, written),
+      scan_root(
+        ~leads,
+        ctx,
+        ~is_type=v => is_written(v.name),
+        ~is_value=is_written,
+      ),
+    )
+    && Option.equal(
+         TyVar.equal,
+         Ctx.lookup_root_in_term(~leads, ctx, x),
+         scan_root(
+           ~leads,
+           ctx,
+           ~is_type=v => TyVar.equal(v.in_term, x),
+           ~is_value=
+             Option.is_some(TyVar.as_written(x))
+               ? is_written : TyVar.equal(x),
+         ),
+       )
+  );
+};
+
 let agree_on_name = (ctx: Ctx.t, name: string): bool =>
   List.equal(phys_equal, Ctx.lookup_ctrs(ctx, name), scan_ctrs(ctx, name))
   && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
@@ -164,7 +232,7 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     @ List.concat_map(ctx.entries, ~f=e =>
         switch (e) {
         | TVarEntry({ name, in_term, _ }) => [name, in_term]
-        | VarEntry(_)
+        | VarEntry({ name, _ }) => [name]
         | ConstructorEntry(_)
         | LivelitEntry(_) => []
         }
@@ -173,9 +241,10 @@ let disagreements = (ctx: Ctx.t): list(string) => {
   let rec type_scope = (entries: list(Ctx.entry)) =>
     switch (entries) {
     | []
-    | [TVarEntry(_) | ConstructorEntry(_), ..._] => entries
-    | [VarEntry({ name, _ }), ..._] when Token.is_ctr(name) => entries
-    | [VarEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
+    | [TVarEntry(_), ..._] => entries
+    | [VarEntry({ typ, _ }), ..._] when Ctx.may_be_module(typ) => entries
+    | [VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), ...rest] =>
+      type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
@@ -183,7 +252,9 @@ let disagreements = (ctx: Ctx.t): list(string) => {
   )
   @ List.filter(names, ~f=name => !agree_on_name(ctx, name))
   @ (
-    List.filter(tvars, ~f=x => !agree_on_tvar(ctx, x))
+    List.filter(tvars, ~f=x =>
+      !agree_on_tvar(ctx, x) || !agree_on_root(ctx, x)
+    )
     |> List.map(~f=TyVar.show)
   );
 };
@@ -213,9 +284,11 @@ let gen_tyvar =
 
 let gen_entry: QCheck.Gen.t(Ctx.entry) =
   QCheck.Gen.(
-    let typ = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
+    let atom = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
+    /* Values that may be modules and values that are not. */
+    let typ = oneof([atom, return(Typ.fresh(Unknown(Internal)))]);
     let var = (name, typ): Ctx.var_entry => {
-      name,
+      name: TyVar.of_written(name),
       id: Id.mk(),
       typ,
       custom_statics: None,
@@ -331,74 +404,6 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
           some,
         ),
       ),
-      /* Every other entry, or those from the third on, given a new type. */
-      (
-        2,
-        oneof_list([i => i mod 2 == 0, i => i >= 2])
-        >|= (
-          chosen => (
-            "retype",
-            (ctx: Ctx.t) => {
-              let asked = ref([]);
-              let ty = Typ.fresh_atom(Float);
-              let retyped =
-                Ctx.retype(
-                  ctx,
-                  ~init=0,
-                  ~f=(i, e) => {
-                    asked := [e, ...asked^];
-                    (i + 1, chosen(i) ? Some(ty) : None);
-                  },
-                );
-              if (!List.equal(phys_equal, List.rev(asked^), ctx.entries)) {
-                QCheck.Test.fail_report("retype: not asked in order");
-              };
-              List.iteri(
-                retyped.entries,
-                ~f=(i, e) => {
-                  let given = List.nth_exn(ctx.entries, i);
-                  let right =
-                    switch (given) {
-                    | VarEntry(v) when chosen(i) =>
-                      Poly.equal(
-                        e,
-                        Ctx.VarEntry({
-                          ...v,
-                          typ: ty,
-                        }),
-                      )
-                    | ConstructorEntry(c) when chosen(i) =>
-                      Poly.equal(
-                        e,
-                        Ctx.ConstructorEntry({
-                          ...c,
-                          typ: ty,
-                        }),
-                      )
-                    | TVarEntry({ kind: Singleton(_), _ } as v)
-                        when chosen(i) =>
-                      Poly.equal(
-                        e,
-                        Ctx.TVarEntry({
-                          ...v,
-                          kind: Singleton(ty),
-                        }),
-                      )
-                    | VarEntry(_)
-                    | ConstructorEntry(_)
-                    | TVarEntry(_)
-                    | LivelitEntry(_) => phys_equal(e, given)
-                    };
-                  if (!right) {
-                    QCheck.Test.fail_reportf("retype: wrong entry %d", i);
-                  };
-                },
-              );
-              (retyped, retyped.entries);
-            },
-          )
-        ),
-      ),
       /* These choose the entries they keep; that is not the index's. */
       (
         1,
@@ -467,7 +472,7 @@ let random_ctxs =
 
 let var = (name): Ctx.entry =>
   VarEntry({
-    name,
+    name: TyVar.of_written(name),
     id: Id.mk(),
     typ: Typ.fresh_atom(Int),
     custom_statics: None,
@@ -521,11 +526,6 @@ let added_bindings_tests = [
       check_rebuilt(
         "of_entries",
         Ctx.of_entries(List.map(after.entries, ~f=Fn.id)),
-      );
-      let ty = Typ.fresh_atom(Float);
-      check_rebuilt(
-        "retype",
-        Ctx.retype(after, ~init=(), ~f=((), _) => ((), Some(ty))),
       );
     },
   ),

@@ -20,6 +20,19 @@ module Delims = {
        })
     |> Token.sort_uniq;
 
+  /* Items that are one keyword and what follows it, `let x : Int` and
+     `module M : S` in a signature. */
+  let prefix_keywords = (sort: Sort.t): list(Token.t) =>
+    Form.delims
+    |> List.filter(~f=token =>
+         Form.compound_defs([token])
+         |> List.exists(~f=((_, m): (Form.family, Mold.t)) =>
+              m.out == sort && Mold.is_prefix_op(m)
+            )
+       )
+    |> List.map(~f=token => token ++ leading_expander);
+
+  let leading_sig = Token.sort_uniq(leading(Sig) @ prefix_keywords(Sig));
   let leading_exp = leading(Exp);
   let leading_pat = leading(Pat);
   let leading_typ = leading(Typ);
@@ -36,6 +49,7 @@ module Delims = {
     | Exp => leading_exp
     | Pat => leading_pat
     | Typ => leading_typ
+    | Sig => leading_sig
     | Drv(Jdmt | Ctx | Prop | Exp) => leading_drv_exp
     | Drv(Typ) => leading_drv_typ
     | Drv(Pat) => leading_drv_pat
@@ -128,6 +142,7 @@ module Typ = {
         TypWalk.once((continue, ty) =>
           switch (Typ.term_of(ty)) {
           | Unknown(_) => Typ.temp(Unknown(Internal))
+          /* Any other form is gone through for the unknown types in it. */
           | _ => continue(ty)
           }
         ),

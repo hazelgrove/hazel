@@ -1495,7 +1495,7 @@ let names_in_two_scopes =
       let by_name = () => t(Var(name));
       let recursive = body => t(Rec(tp, body));
       let written = recursive(t(List(by_name())));
-      let ctx = Typ.extend_alias(Ctx.empty, name, TPat.rep_id(tp), written);
+      let ctx = Ctx.extend_alias(Ctx.empty, name, TPat.rep_id(tp), written);
       let equal = Typ.equal_up_to_aliases(ctx);
       /* Unrolled once inside itself. */
       let unrolled = recursive(t(List(written)));

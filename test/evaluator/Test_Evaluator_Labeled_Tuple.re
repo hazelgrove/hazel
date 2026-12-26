@@ -461,6 +461,59 @@ let tests = (
         {|let x : (a=Int) -> Int = fun a -> a in x(2)|},
       )
     ),
+    /* A name says nothing of the value: one that is the label of the value's only
+       field gives what any other name gives. */
+    test_case(
+      "What a variable is bound to does not depend on its name",
+      `Quick,
+      () => {
+        let values = ["(a=3)", "(a=(b=3))"];
+        let ways = [
+          "let $ = * in $",
+          "let ($, z) = (*, 4) in $",
+          "let ($ : ?) = * in $",
+          "case * | $ => $ end",
+          "case [*] | [$] => $ | _ => ? end",
+          "case (*, 4) | ($, z) => $ end",
+          "{ let $ = * }.$",
+          "{ let ($, z) = (*, 4) }.$",
+          "module M = { let $ = * } in M.$",
+          "module M = { module N = { let $ = * } } in M.N.$",
+        ];
+        List.iter(ways, ~f=way =>
+          List.iter(
+            values,
+            ~f=value => {
+              let program = name =>
+                way
+                |> String.substr_replace_all(~pattern="$", ~with_=name)
+                |> String.substr_replace_all(~pattern="*", ~with_=value);
+              check(
+                list(Alcotest.string),
+                program("a"),
+                [],
+                Haz3lcore.ErrorPrint.all(
+                  fst(
+                    Statics.mk(
+                      CoreSettings.on,
+                      Builtins.ctx_init(Some(Int)),
+                      parse_exp(program("a")),
+                    ),
+                  ),
+                ),
+              );
+              check(
+                dhexp_typ,
+                program("a"),
+                parse_and_evaluate(program("x")),
+                parse_and_evaluate(program("a")),
+              );
+            },
+          )
+        );
+        parse_and_evaluate_test("3", "module M = { let a = (a=3) } in M.a.a");
+      },
+    ),
     test_case("Ascription removal for labels in let pattern", `Quick, () => {
       parse_and_evaluate_test("(a=1)", {|let x : (a=Int) = (a=1) in x|})
     }),
@@ -830,10 +883,10 @@ let tests = (
       )
     ),
     test_case(
-      "A module lifted into a singleton tuple keeps its labels", `Quick, () =>
+      "A module lifted into a singleton tuple keeps its members", `Quick, () =>
       parse_and_evaluate_test(
         "1",
-        {|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|},
+        {|let x : (a={ let y : Int }) = { let y = 1 } in x.a.y|},
       )
     ),
     test_case("Anonymous function with explicit label", `Quick, () => {

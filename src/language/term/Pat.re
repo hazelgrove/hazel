@@ -151,6 +151,30 @@ let show_cls: cls => string =
   | ApFunc => "Function definition"
   | Asc => "Annotation";
 
+/* Whether a hole occurs in a binding position of the pattern: one a
+   variable could fill. Labels, constructors and annotations are not. */
+let rec has_hole_binder = (pat: t): bool =>
+  switch (pat.term) {
+  | EmptyHole
+  | MultiHole(_) => true
+  | Parens(pat)
+  | Projector(_, pat)
+  | Asc(pat, _) => has_hole_binder(pat)
+  | Ap(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
+  | Tuple(entries) =>
+    List.exists(entries, ~f=entry =>
+      has_hole_binder(TupleEntry.value(entry))
+    )
+  | ListLit(pats) => List.exists(~f=has_hole_binder, pats)
+  | Cons(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
+  | Invalid(_)
+  | Wild
+  | Var(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_) => false
+  };
+
 let rec is_var = (pat: t): option(Var.t) => {
   switch (pat.term) {
   | Parens(pat)

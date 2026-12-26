@@ -179,6 +179,21 @@ let hint_case = (name, code, expected) =>
 
 let not_a_literal = term => error_on(term, "Expected a string literal");
 
+/* `module M = { ... }` of 12 items, each [item] with its number for `%d`. */
+let many = (item: string): string =>
+  "module M = { "
+  ++ String.concat(
+       ~sep="; ",
+       List.init(12, ~f=i =>
+         String.substr_replace_all(
+           item,
+           ~pattern="%d",
+           ~with_=Int.to_string(i + 1),
+         )
+       ),
+     )
+  ++ " }";
+
 let hint_tests = (
   "ErrorPrint.HintedTest",
   [
@@ -266,6 +281,36 @@ let hint_tests = (
           ),
         ),
       )
+    ),
+    hint_case(
+      "a module where a type goes",
+      "module M = { type T = Int } in let y : M = ? in y",
+      [error_on("M", "M is a module, not a type; its types are M.T")],
+    ),
+    hint_case(
+      "a module of many types where a type goes",
+      many("type T%d = Int") ++ " in let y : M = ? in y",
+      [
+        error_on(
+          "M",
+          "M is a module, not a type; its types are M.T1, M.T2, M.T3, M.T4, M.T5 and 7 more",
+        ),
+      ],
+    ),
+    hint_case(
+      "a member that a module of many has not",
+      many("let v%d = 1") ++ " in M.v",
+      [
+        error_on(
+          "v",
+          "Module has no member v; its members are v1, v2, v3, v4, v5 and 7 more",
+        ),
+      ],
+    ),
+    hint_case(
+      "a second name of a module where a type goes",
+      "module M : { type T = Int } = { type T = Int } in module N = M in let y : N = ? in y",
+      [error_on("N", "N is a module, not a type; its types are N.T")],
     ),
     hint_case(
       "errors inside the hint show",
@@ -427,6 +472,12 @@ let tests = [
         reports(
           "type T = Int in let x : T = 1 in type T = Bool in !x",
           "Expecting type Bool but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
+        )
+      ),
+      test_case("a tagged path root is printed with its dot tight", `Quick, () =>
+        reports(
+          "module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)",
+          "Expecting type M.T but got inconsistent type M~[0-9a-f][0-9a-f][0-9a-f]\\.T$",
         )
       ),
       test_case(
@@ -674,14 +725,14 @@ let tests = [
         "a missing definition",
         "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = 1 }; let y = 1 } in M",
         [
-          "Error in term:\n  { let x = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label z",
+          "Error in term:\n  { let x = 1 }\nNature of error: Module is missing members required by its signature: z",
         ],
       ),
       module_in_signature(
         "a missing module",
         "module M : { % n : { let x : Int }; let y : Int } = { let y = 1 } in M",
         [
-          "Error in term:\n  { let y = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label n",
+          "Error in term:\n  { let y = 1 }\nNature of error: Module is missing members required by its signature: n",
         ],
       ),
       module_in_signature(
@@ -702,7 +753,7 @@ let tests = [
         () => {
           check_has(
             "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
-            "values of type T~",
+            "Values of type T~",
           );
           check_has(
             "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
@@ -730,7 +781,10 @@ let tests = [
     "ErrorPrint label errors",
     [
       test_case("a projected label missing from the tuple", `Quick, () =>
-        check_has("(a=1, b=2).c", "Label not found")
+        check_has(
+          "(a=1, b=2).c",
+          "Label c not found; the tuple's labels are a, b",
+        )
       ),
       test_case("a label used twice in one tuple", `Quick, () =>
         check_has("(a=1, a=2)", "Duplicate label")
@@ -763,6 +817,79 @@ let tests = [
             "message",
             "Expected a single label",
             ErrorPrint.string_of_marks(info, [IsMulti]),
+          );
+        },
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint.Modules",
+    [
+      /* A member that doesn't fit is reported beside the missing ones, which
+         come first, and the extra ones, each at its name (2493/F17). */
+      test_case(
+        "a mismatched member is reported beside an extra one", `Quick, () =>
+        List.iter(
+          ~f=
+            check_has(
+              "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+            ),
+          [
+            "Nature of error: Expecting type { let x:Bool }",
+            "Error in term:\n  z\nNature of error: Module has members its signature does not declare: z",
+          ],
+        )
+      ),
+      test_case(
+        "a mismatched member is reported beside a missing one", `Quick, () =>
+        check_has(
+          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m",
+          "Module is missing members required by its signature: y; Expecting type { let x:Bool; let y:Int }",
+        )
+      ),
+      test_case("extra members are reported beside missing ones", `Quick, () =>
+        List.iter(
+          ~f=
+            check_has(
+              "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
+            ),
+          [
+            "Nature of error: Module is missing members required by its signature: y",
+            "Error in term:\n  z\nNature of error: Module has members its signature does not declare: z",
+          ],
+        )
+      ),
+      test_case(
+        "path root tag reflects module-vs-type path resolution",
+        `Quick,
+        () => {
+          reports(
+            "type M = { type T = Int } in let x : M.T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
+            "Expecting type M\\.T but got inconsistent type M" ++ tag ++ "\\.T",
+          );
+          check_has(
+            "module M = { type T = Int; let x : T = 1 } in type M = Int in let y : Bool = M.x in y",
+            "Expecting type Bool but got inconsistent type M.T",
+          );
+          check_has(
+            "type m = { type T = Int } in let v : m.T = 1 in let bad : Int = { type R = (a=Int); let m : R = (a=1); let y = v } in bad",
+            "{ type R = (a=Int); let m:R; let y:m.T }",
+          );
+        },
+      ),
+      test_case(
+        "printed signature tags outer and enclosing modules shadowed by an inner module",
+        `Quick,
+        () => {
+          reports(
+            "module M = { type T = Int } in let v : M.T = 1 in let bad : Int = { module M = { type T = Bool }; let y = v } in bad",
+            "{ module M:{ type T = Bool }; let y:M" ++ tag ++ "\\.T }",
+          );
+          reports(
+            "module Outer = { module M = { type T = Int }; let v : M.T = 1; module Inner = { module M = { type T = Bool }; let y = v } } in let bad : Int = Outer in bad",
+            "module Inner:{ module M:{ type T = Bool }; let y:M"
+            ++ tag
+            ++ "\\.T }",
           );
         },
       ),
