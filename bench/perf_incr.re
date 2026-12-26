@@ -341,7 +341,7 @@ let same_tests =
    says nothing against the measurement, as long as both runs agree. */
 let check_results =
     (
-      ~original_tests: TestMap.t,
+      ~original_tests: list(TestMap.report),
       scratch_ids,
       incr_ids,
       (scratch, tests),
@@ -354,7 +354,7 @@ let check_results =
   if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
     raise(Unmeasured(Mismatch("test results")));
   };
-  let has_status = (status, tests: TestMap.t) =>
+  let has_status = (status, tests: list(TestMap.report)) =>
     List.exists(
       ((_, reports)) =>
         List.exists(
@@ -384,7 +384,7 @@ let rep = (~step_limit, ~fresh): rep => {
   let (incr_result, incr_ms, cache) =
     timed_evaluation(~step_limit, ~prev, incr);
   check_results(
-    ~original_tests=seed.tests,
+    ~original_tests=TestMap.to_list(seed.tests),
     scratch_ids,
     incr_ids,
     scratch_result,
