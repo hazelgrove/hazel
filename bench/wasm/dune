@@ -24,3 +24,11 @@
  (modes js)
  (preprocess
   (pps ppx_fuse_fun js_of_ocaml-ppx)))
+
+(executable
+ (name browser)
+ (modules browser)
+ (libraries haz3lcore workerServer js_of_ocaml)
+ (modes js)
+ (preprocess
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
