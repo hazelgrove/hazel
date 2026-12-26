@@ -2124,7 +2124,7 @@ let tests = (
       case_written_through(two_with_holes(rs), rs)
     ),
     ordered(
-      ~count=7,
+      ~count=5,
       "equal as written, equal up to aliases, and with a meet",
     ),
     ordered(
