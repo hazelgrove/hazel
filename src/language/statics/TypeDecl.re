@@ -203,22 +203,7 @@ and sig_item_scopes =
           | (Incomplete, _) => Item(Sig.map_typ(refer, read))
           };
         let ctx_after =
-          switch (declares, read.term, Sig.member_of_item(read)) {
-          | (
-              Some((_, name)),
-              SigType(tp, None),
-              Some(Type(_, params, None)),
-            ) =>
-            Typ.bind_named(
-              ctx,
-              ~name,
-              ~typ_kind=Sig.hidden_kind(params),
-              fst(Typ.head_and_params(tp)),
-              Abstract,
-            )
-          | (Some(_), _, _) => Typ.bind_sig_value(ctx, read)
-          | (None, _, _) => ctx
-          };
+          Option.is_some(declares) ? Typ.bind_sig_item(ctx, read) : ctx;
         (
           after(ctx_after),
           {

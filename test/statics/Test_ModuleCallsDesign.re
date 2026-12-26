@@ -1031,12 +1031,7 @@ let gen_call = {
     ++ " in module D = "
     ++ arg
     ++ " in type N = Int in "
-    ++ names.bind("Arg", arg, a =>
-         Test_ModuleDesign.with_alias(
-           ~nested=names.nested,
-           fst(names.binders),
-           a,
-           b => {
+    ++ Test_ModuleDesign.with_names(names,"Arg",arg,(a,b) => {
              let x =
                switch (which) {
                | `Self => a
@@ -1079,9 +1074,7 @@ let gen_call = {
              ++ "s.read("
              ++ more(count, "t.v")
              ++ ")";
-           },
-         )
-       );
+           });
   return((program, Int.to_string(n)));
 };
 

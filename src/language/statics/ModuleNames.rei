@@ -25,3 +25,7 @@ let note:
   Ctx.t;
 
 let result_of: Exp.t => Exp.t;
+
+/* The paths of modules exported by a binding item, for its InfoMod. */
+let exported:
+  (Ctx.t, list((string, Ctx.var_entry))) => list((list(string), Typ.t));

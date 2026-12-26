@@ -1517,12 +1517,31 @@ let bind_var =
     ~custom_statics,
   );
 
-let bind_sig_value = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
-  switch (Sig.member_of_item(item), Sig.declared_value(item)) {
-  | (Some(Val(_, typ)), Some((name, id))) =>
-    bind_var(ctx, ~name, ~id, ~typ, ()) |> fst
-  | (Some(Val(_)), None)
-  | (Some(Type(_)) | None, _) => ctx
+let bind_sig_item = (ctx: Ctx.t, item: Sig.t) =>
+  switch (item.term) {
+  | SigType(tp, None) =>
+    switch (TPat.alias_head(tp)) {
+    | Some((written, head, params)) =>
+      bind_named(
+        ctx,
+        ~name=TyVar.named_at(written, TPat.rep_id(head)),
+        ~typ_kind=Sig.hidden_kind(params),
+        head,
+        Abstract,
+      )
+    | None => ctx
+    }
+  | SigLet(_)
+  | SigModule(_) =>
+    switch (Sig.member_of_item(item), Sig.declared_value(item)) {
+    | (Some(Val(_, typ)), Some((name, id))) =>
+      bind_var(ctx, ~name, ~id, ~typ, ()) |> fst
+    | _ => ctx
+    }
+  | SigType(_, Some(_))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => ctx
   };
 
 let bind_path_root = (ctx: Ctx.t, ~name: string, ~id: Id.t, ~typ: t) =>
@@ -2462,7 +2481,7 @@ and resolve_vars_in_items =
              item,
            );
          (
-           Option.is_some(declares) ? bind_sig_value(ctx, item') : ctx,
+           Option.is_some(declares) ? bind_sig_item(ctx, item') : ctx,
            item',
          );
        }
@@ -2757,11 +2776,11 @@ let show_vars_in_applied =
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(_, None) => (ctx, [])
           | SigType(tp, Some(def)) => in_decl(ctx, tp, def)
+          | SigType(_, None)
           | SigLet(_)
           | SigModule(_) => (
-              bind_sig_value(ctx, item),
+              bind_sig_item(ctx, item),
               List.concat_map(of_type, ~f=occurrences(ctx)),
             )
           | Invalid(_)
