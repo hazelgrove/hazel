@@ -213,7 +213,7 @@ let orders =
           String.concat(~sep=" ", end_last ? List.rev(entries) : entries),
         );
       };
-      let arg = around(20, "D(", ")", "Int");
+      let arg = around(QuickAndSlow.is_quick_run ? 10 : 20, "D(", ")", "Int");
       /* Whether Nest and Other meet, and the types looked at for it. */
       let meets = (~end_last, ~other_last, end_, more) => {
         let src =

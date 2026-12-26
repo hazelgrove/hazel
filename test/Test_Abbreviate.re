@@ -620,6 +620,92 @@ let unit_cost_atom_tests = [
   ),
 ];
 
+/* The budgets exercise three different shapes. Build each module
+   once, then check every width against the same expression. */
+let module_width_tests = {
+  open IdTagged.FreshGrammar;
+  let member = (x, e) => Language.Mod.fresh(ModVal(x, e));
+  let digits = () =>
+    List.init(10, ~f=i => member("x" ++ Int.to_string(i), Exp.int(i)));
+  let widths = (shape, items, examples) =>
+    test_case(
+      "a module is abbreviated as a signature is, with one … for all that is left: "
+      ++ shape,
+      `Quick,
+      () => {
+        let exp = Exp.module_(items());
+        let shown = (~budget) =>
+          render_exp(run_abbreviation(~available=budget, exp));
+        List.iter(examples, ~f=((budget, expected)) =>
+          check(
+            Alcotest.string,
+            Printf.sprintf("%s within %d", shape, budget),
+            expected,
+            shown(~budget),
+          )
+        );
+        List.iter(
+          List.range(1, 100),
+          ~f=budget => {
+            let printed = shown(~budget);
+            check(
+              Alcotest.bool,
+              Printf.sprintf("%S within %d", printed, budget),
+              true,
+              Util.Unicode.length(printed) <= budget
+              && !String.is_substring(printed, ~substring="; …; …"),
+            );
+          },
+        );
+      },
+    );
+  [
+    widths(
+      "ten members",
+      digits,
+      [
+        (3, "…"),
+        (4, "…"),
+        (6, "{ …}"),
+        (14, "{ …}"),
+        (17, "{ let x0 = 0; …}"),
+        (20, "{ let x0 = 0; …}"),
+        (30, "{ let x0 = 0; let x1 = 1; …}"),
+        (
+          122,
+          "{ let x0 = 0; let x1 = 1; let x2 = 2; let x3 = 3; let x4 = 4; let x5 = 5; let x6 = 6; let x7 = 7; let x8 = 8; let x9 = 9 }",
+        ),
+      ],
+    ),
+    widths(
+      "longer names",
+      () =>
+        [
+          member("alpha", Exp.int(1)),
+          member("beta", Exp.int(2)),
+          member("gamma", Exp.int(3)),
+        ],
+      [],
+    ),
+    widths(
+      "nested",
+      () =>
+        [
+          Mod.mod_let(
+            Pat.asc(Pat.var("name"), Typ.string()),
+            Exp.string("some text"),
+          ),
+          Language.Mod.fresh(EmptyHole),
+          Language.Mod.fresh(
+            ModType(TPat.var("Table"), Typ.list(Typ.int())),
+          ),
+          member("Inner", Exp.module_(digits())),
+        ],
+      [],
+    ),
+  ];
+};
+
 let module_abbreviation_tests = [
   test_case(
     "labeled tuples keep field names under tight budget",
@@ -697,75 +783,6 @@ let module_abbreviation_tests = [
         );
       | _ => fail("expected a labeled tuple")
       };
-    },
-  ),
-  /* ===== MODULE ABBREVIATION TESTS ===== */
-  test_case(
-    "a module is abbreviated as a signature is, with one … for all that is left",
-    `Quick,
-    () => {
-      open IdTagged.FreshGrammar;
-      let member = (x, e) => Language.Mod.fresh(ModVal(x, e));
-      let shown = (~budget, items) =>
-        render_exp(run_abbreviation(~available=budget, Exp.module_(items)));
-      let digits =
-        List.init(10, ~f=i => member("x" ++ Int.to_string(i), Exp.int(i)));
-      List.iter(
-        [
-          (3, "…"),
-          (4, "…"),
-          (6, "{ …}"),
-          (14, "{ …}"),
-          (17, "{ let x0 = 0; …}"),
-          (20, "{ let x0 = 0; …}"),
-          (30, "{ let x0 = 0; let x1 = 1; …}"),
-          (
-            122,
-            "{ let x0 = 0; let x1 = 1; let x2 = 2; let x3 = 3; let x4 = 4; let x5 = 5; let x6 = 6; let x7 = 7; let x8 = 8; let x9 = 9 }",
-          ),
-        ],
-        ~f=((budget, expected)) =>
-        check(
-          Alcotest.string,
-          Printf.sprintf("ten members within %d", budget),
-          expected,
-          shown(~budget, digits),
-        )
-      );
-      let modules = [
-        digits,
-        [
-          member("alpha", Exp.int(1)),
-          member("beta", Exp.int(2)),
-          member("gamma", Exp.int(3)),
-        ],
-        [
-          Mod.mod_let(
-            Pat.asc(Pat.var("name"), Typ.string()),
-            Exp.string("some text"),
-          ),
-          Language.Mod.fresh(EmptyHole),
-          Language.Mod.fresh(
-            ModType(TPat.var("Table"), Typ.list(Typ.int())),
-          ),
-          member("Inner", Exp.module_(digits)),
-        ],
-      ];
-      List.iter(modules, ~f=items =>
-        List.iter(
-          List.range(1, 100),
-          ~f=budget => {
-            let printed = shown(~budget, items);
-            check(
-              Alcotest.bool,
-              Printf.sprintf("%S within %d", printed, budget),
-              true,
-              Util.Unicode.length(printed) <= budget
-              && !String.is_substring(printed, ~substring="; …; …"),
-            );
-          },
-        )
-      );
     },
   ),
   test_case(
@@ -1745,5 +1762,6 @@ let tests = (
   @ type_argument_tests
   @ count_annotation_tests
   @ unit_cost_atom_tests
+  @ module_width_tests
   @ module_abbreviation_tests,
 );

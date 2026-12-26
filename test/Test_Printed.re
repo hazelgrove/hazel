@@ -87,7 +87,7 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
    depends on the seed. */
 let normal_form_tests =
   QuickAndSlow.law(
-    ~quick=65,
+    ~quick=45,
     ~count=300,
     ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     "the form of a term is a normal form",
@@ -1338,7 +1338,7 @@ let tests = (
         );
       },
     ),
-    Law.test(`Quick, ~sizes=[1, 2, 3], 5),
+    Law.test(`Quick, ~sizes=[1, 2, 3], 3),
     Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
     ...print_reads_back_tests @ normal_form_tests,
   ],

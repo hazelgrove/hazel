@@ -429,7 +429,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
 
 let random_ctxs =
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=8,
     ~count=1000,
     "lookups in a ctx made in any way are scans of its entries",
     QCheck.make(

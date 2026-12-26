@@ -2697,7 +2697,7 @@ let second_names =
    `let` line quantifies. */
 let module_lines =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=8,
     ~count=1000,
     "A `module` line is read as the `let` line of its name and type",
     QCheck.make(

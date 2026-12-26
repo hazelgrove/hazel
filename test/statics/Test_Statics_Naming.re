@@ -660,8 +660,7 @@ let note = (ctx: Ctx.t, ty: Typ.t): string => {
   String.concat(~sep="; ", List.rev(notes^));
 };
 
-let named_as = (source: string): (string, string) => {
-  let (ctx, ty) = last(source);
+let named_as = (ctx, ty): (string, string) => {
   (shown(ctx, ty), note(ctx, ty));
 };
 
@@ -673,20 +672,17 @@ let together = (name, ~said="", before, its, ty) =>
       its,
       ~f=it => {
         let source = sprintf("%slet it = %s in it", before ++ " ", it);
+        let (ctx, own) = last(source);
         Alcotest.(check(pair(string, string)))(
           source,
           (ty, said),
-          named_as(source),
+          named_as(ctx, own),
         );
         /* The same written out, as an elaboration has it. */
-        let (ctx, own) = last(source);
         Alcotest.(check(pair(string, string)))(
           "written out: " ++ source,
           (ty, said),
-          {
-            let ty = Typ.normalize(ctx, own);
-            (shown(ctx, ty), note(ctx, ty));
-          },
+          named_as(ctx, Typ.normalize(ctx, own)),
         );
       },
     )
@@ -885,8 +881,10 @@ let together_tests = [
             "type A = + N + C(Int, A) in type B = + N + C(Int, %s) in let a : A = ? in let b : B = ? in ",
             inner,
           );
-        let noted = it =>
-          snd(named_as(sprintf("%slet it = %s in it", types, it)));
+        let noted = it => {
+          let (ctx, ty) = last(sprintf("%slet it = %s in it", types, it));
+          note(ctx, ty);
+        };
         Alcotest.(check(string))("a, b", "A and B", noted("[a, b]"));
         Alcotest.(check(string))("b, a", "A and B", noted("[b, a]"));
       },

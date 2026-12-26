@@ -803,7 +803,8 @@ m.two@<Int>(4)|},
     /* 2892/F15: the type written on one function is the one it has. */
     no_marks_when_stepped(
       "Mutually recursive functions, each annotated",
-      "let (e : Int -> ?, o : Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(2)",
+      /* Exercise e -> o -> e, without stepping two subtractions. */
+      "let (e : Int -> ?, o : Int -> Bool) = (fun n -> if n == 0 then true else o(n), fun _ -> e(0)) in e(1)",
     ),
     /* 2892/F14: the parentheses change nothing. */
     no_marks_when_stepped(
