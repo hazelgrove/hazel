@@ -69,6 +69,9 @@ let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
+
+/* Whether a term has the temporary id, so is nowhere in the program. */
+let is_temp: t('a) => bool;
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of: t('a) => annotation_entry;
@@ -388,6 +391,16 @@ module FreshGrammar: {
     let arrow:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
+    let typ_abs:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let deferral: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let typ_param_ap:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let typ_tuple:
+      (~ann: IdTag.t=?, list(Grammar.typ_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
     let sum:
       (~ann: IdTag.t=?, ConstructorMap.t(Grammar.typ_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);
@@ -440,6 +453,18 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
       Grammar.tpat_t(IdTag.t);
     let var: (~ann: IdTag.t=?, string) => Grammar.tpat_t(IdTag.t);
+    let param:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.tpat_t(IdTag.t),
+        list(Grammar.tpat_t(IdTag.t))
+      ) =>
+      Grammar.tpat_t(IdTag.t);
+    let tuple:
+      (~ann: IdTag.t=?, list(Grammar.tpat_t(IdTag.t))) =>
+      Grammar.tpat_t(IdTag.t);
+    let parens:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t)) => Grammar.tpat_t(IdTag.t);
   };
   module Rul: {
     let rul_invalid: (~ann: IdTag.t=?, string) => Grammar.rul_t(IdTag.t);
