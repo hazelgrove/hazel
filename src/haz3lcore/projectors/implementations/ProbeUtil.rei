@@ -5,8 +5,7 @@
 /** The value printed whole, and the columns it takes. */
 let seg_of_exp: (ProjectorBase.utility, Language.Exp.t) => (Segment.t, int);
 
-/** The abbreviated value, and its length as the abbreviation counts it. Printed
-    it may be longer (see TableCore.column_widths). */
+/** The abbreviated value and its printed width. */
 let abbreviate:
   (ProjectorBase.utility, int, Language.Exp.t) => (Language.Exp.t, int);
 
@@ -14,12 +13,15 @@ let abbreviate:
 let abbreviated_seg_of:
   (ProjectorBase.utility, int, Language.Exp.t) => (Segment.t, int);
 
-/** The greatest budget found at which the value takes at most `~width`
+/** A budget at which the value takes at most `~width`
     columns. */
 let budget_for_width:
   (ProjectorBase.utility, ~width: int, Language.Exp.t) => int;
 
-/** The least budget that shows more, or fewer, columns than `~budget` does. */
+/** A budget that shows more, or fewer, columns than `~budget` does. */
 let wider_budget: (ProjectorBase.utility, ~budget: int, Language.Exp.t) => int;
 let narrower_budget:
   (ProjectorBase.utility, ~budget: int, Language.Exp.t) => int;
+
+/* Exposed for the resize law on all three abbreviated sorts. */
+let passing_boundary: (int => bool, int, int) => int;

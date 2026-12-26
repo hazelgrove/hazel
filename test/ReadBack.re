@@ -279,6 +279,9 @@ let displayed = (~settings: ExpToSegment.Settings.t, e) => {
   let e =
     settings.show_implicit_quantifiers
       ? e : ImplicitQuantification.strip_exp(e);
+  /* Hidden casts can mention a type name that a visible binder must
+     avoid. Name the binders while those types are still in scope. */
+  let e = Any.written_apart(Exp(e)) |> Any.is_exp |> Option.value_exn;
   let e = settings.show_ascriptions ? e : DHExp.strip_ascriptions(e);
   Exp.map_term(
     ~f_exp=
@@ -400,7 +403,14 @@ let elaboration_reads_back =
       QCheck.Test.fail_reportf("Menhir disagrees on %s", text);
     }
   );
-  let fast = FastParse.of_text(~root=Exp, text);
+  /* Programs can include folded values. Use the same projector reader
+     as PersistentZipper.parse_text. */
+  let fast =
+    FastParse.of_text(
+      ~materialize=Triggers.invoked_projector,
+      ~root=Exp,
+      text,
+    );
   Option.iter(fast, ~f=seg => check("FastParse", MakeTerm.go(seg).term));
   (Option.is_some(menhir), Option.is_some(fast));
 };

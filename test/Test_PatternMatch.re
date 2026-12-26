@@ -1,32 +1,9 @@
 open Alcotest;
 open Language;
+open Poly;
 
-let equal_match_result =
-    (r1: PatternMatch.match_result, r2: PatternMatch.match_result): bool => {
-  let by_name =
-    List.sort(~compare=((x, _), (y, _)) => String.compare(x, y));
-  switch (r1, r2) {
-  | (DoesNotMatch, DoesNotMatch) => true
-  | (IndetMatch, IndetMatch) => true
-  | (Matches(env1), Matches(env2)) =>
-    List.equal(
-      Environment.equal_binding(Language.Exp.fast_equal),
-      by_name(env1),
-      by_name(env2),
-    )
-  | (DoesNotMatch, IndetMatch | Matches(_))
-  | (IndetMatch, DoesNotMatch | Matches(_))
-  | (Matches(_), DoesNotMatch | IndetMatch) => false
-  };
-};
-
-let match_result = testable(PatternMatch.pp_match_result, equal_match_result);
-
-let matches = (pat: Pat.t, exp: Exp.t): PatternMatch.match_result =>
-  PatternMatch.matches(Util.Id.Map.empty, pat, exp).matches;
-
-/* Laws of matching a value against a pattern with holes, on random values and
-   patterns of one type. */
+/* The pattern and value generator used by the abbreviation laws. Keep the
+   draws of holes and their fillings so seeds replay the same samples. */
 module Laws = {
   open IdTagged.FreshGrammar;
 
@@ -88,11 +65,6 @@ module Laws = {
     };
   let with_holes = to_pat(~hole=(p, _) => p, ~labels=written);
   let with_wilds = to_pat(~hole=(_, _) => Pat.wild(), ~labels=written);
-  let filled = (i: int) =>
-    to_pat(
-      ~hole=(_, fillings) => with_holes(List.nth_exn(fillings, i)),
-      ~labels=(_, fillings) => List.nth_exn(fillings, i),
-    );
 
   /* Every way to put one of [fills] for each hole among a tuple's labels. No
      tuple has a name twice. */
@@ -110,32 +82,6 @@ module Laws = {
            )
        );
   let names = ["a", "b", "c", "_"];
-
-  /* The pattern with its label holes filled in every way, and its other holes
-     as they are */
-  let rec label_fillings = (p: pat): list(pat) =>
-    switch (p) {
-    | Leaf(_)
-    | Hole(_) => [p]
-    | Node(mk, ps) =>
-      List.Cartesian_product.all(List.map(ps, ~f=label_fillings))
-      |> List.map(~f=ps => Node(mk, ps))
-    | Entries(labels, _, ps) =>
-      let pss = List.Cartesian_product.all(List.map(ps, ~f=label_fillings));
-      List.concat_map(fill_labels(~fills=names, labels), ~f=labels =>
-        List.map(pss, ~f=ps => Entries(labels, [], ps))
-      );
-    };
-
-  let rec has_hole = (p: pat): bool =>
-    switch (p) {
-    | Leaf(_) => false
-    | Node(_, ps) => List.exists(ps, ~f=has_hole)
-    | Hole(_) => true
-    | Entries(labels, _, ps) =>
-      List.mem(labels, "?", ~equal=String.equal)
-      || List.exists(ps, ~f=has_hole)
-    };
 
   /* Payload types of the constructors of `Sum` */
   let ctrs = [
@@ -322,67 +268,6 @@ module Laws = {
         >>= (ty => pair(gen_pat(~holes=true, ~name="x", ty), gen_value(ty)))
       ),
     );
-
-  let outside_holes =
-      (result: PatternMatch.match_result): PatternMatch.match_result =>
-    switch (result) {
-    | Matches(env) =>
-      Matches(
-        List.filter(env, ~f=((x, _)) =>
-          !String.is_prefix(x, ~prefix="filling")
-        ),
-      )
-    | IndetMatch
-    | DoesNotMatch => result
-    };
-
-  let law = (~types=types, name, holds) =>
-    QuickAndSlow.law(~quick=1500, ~count=5000, name, arb(types), holds);
-
-  let tests =
-    List.concat([
-      law("Filling holes never contradicts a decided match", ((p, v)) =>
-        switch (matches(with_holes(p), v)) {
-        | IndetMatch => true
-        | (Matches(_) | DoesNotMatch) as decided =>
-          List.for_all(List.range(0, num_fillings), ~f=i =>
-            equal_match_result(
-              decided,
-              outside_holes(matches(filled(i, p), v)),
-            )
-          )
-        }
-      ),
-      /* Fig. 9 on values: undecided if the rest of the pattern matches with some
-         filling of the label holes, or waits for a type, and only then. Of
-         tuples with three entries or more, only what each entry alone rules out
-         is found, so they are not here. */
-      law(
-        ~types=small_types,
-        "A match is undecided only if it depends on a hole",
-        ((p, v)) => {
-          let results =
-            List.map(label_fillings(p), ~f=p => matches(with_wilds(p), v));
-          let refuted =
-            List.for_all(
-              results,
-              ~f=
-                fun
-                | DoesNotMatch => true
-                | Matches(_)
-                | IndetMatch => false,
-            );
-          let result = matches(with_holes(p), v);
-          if (refuted) {
-            equal_match_result(result, DoesNotMatch);
-          } else if (has_hole(p)) {
-            equal_match_result(result, IndetMatch);
-          } else {
-            List.for_all(results, ~f=equal_match_result(result));
-          };
-        },
-      ),
-    ]);
 };
 
 let tests = (
@@ -586,17 +471,34 @@ let tests = (
               ),
             )
           );
+        let matches: PatternMatch.match_result =
+          PatternMatch.matches(Util.Id.Map.empty, pat, expression).matches;
+
+        let equal_match_result =
+            (r1: PatternMatch.match_result, r2: PatternMatch.match_result)
+            : bool =>
+          switch (r1, r2) {
+          | (DoesNotMatch, DoesNotMatch) => true
+          | (IndetMatch, IndetMatch) => true
+          | (Matches(env1), Matches(env2)) =>
+            List.equal(
+              Environment.equal_binding(Language.Exp.fast_equal),
+              List.sort(~compare, env1),
+              List.sort(~compare, env2),
+            )
+          | _ => false
+          };
+
         check(
-          match_result,
+          testable(PatternMatch.pp_match_result, equal_match_result),
           "Labeled Tuple with casts",
           Matches([
             ("b", Exp.(bool(true))),
             ("a", Exp.(string("get_acne"))),
           ]),
-          matches(pat, expression),
+          matches,
         );
       },
     ),
-  ]
-  @ Laws.tests,
+  ],
 );

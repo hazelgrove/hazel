@@ -46,12 +46,7 @@ let evaluation_test =
     evaluate(unevaluated),
   );
 
-let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  };
-};
+let parse_exp = AtOnce.exp;
 
 /* Build probe capture targets from a zipper's refractors: the union of the
  * manual and ephemeral probe ids, each paired with the refs visible at that
@@ -133,16 +128,10 @@ let eval_info_with_probes =
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
-/* Checks that two runs of `term` have the same samples: at each probe, the
-   same values from the same calls with the same bindings, in the same order.
-   Not the times and the numbers of steps, which tell runs apart. Nor the id
-   of a call that `term` does not have: a call that is put into the tuple of
-   one labeled entry gets a new id at each elaboration, and a reused sample
-   has the one of the run before. So has the binding of a pattern that is put
-   into one. */
-let check_same_samples =
-    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
-    : unit => {
+/* The ids that `term` has, of its expressions and patterns. Elaboration gives a
+   new one, at each run, to what it puts into the tuple of one labeled entry, and
+   a reused result has the one of the run before. */
+let written_ids = (term: Exp.t): Id.Set.t => {
   let ids = ref(Id.Set.empty);
   let _ =
     Exp.map_term(
@@ -163,116 +152,173 @@ let check_same_samples =
         },
       term,
     );
-  let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
-    CallStack.equal_frame(c1, c2)
-    || !Id.Set.mem(ids^, c1.id)
-    && !Id.Set.mem(ids^, c2.id);
-  /* The bodies of the closures and fixpoints in `e`, without the environments */
-  let rec shown = (e: Exp.t): Exp.t =>
+  ids^;
+};
+
+/* The bodies of the closures and fixpoints in `e`, without the environments */
+let rec shown = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e: Exp.t) =>
+        switch (e.term) {
+        | Closure(_, body) => shown(body)
+        | FixF(p, body, Some(_)) =>
+          continue({
+            ...e,
+            term: FixF(p, body, None),
+          })
+        /* Whatever other forms there are, only these two
+           carry an environment. */
+        | _ => continue(e)
+        },
+    e,
+  );
+
+/* Whether two values are the same, and the names whose values in functions have
+   differed so far, which `shown` leaves out */
+type value_comparison = {
+  equal: (Exp.t, Exp.t) => bool,
+  held: ref(String.Set.t),
+};
+let value_comparison = (): value_comparison => {
+  /* What each name in `resolved` stands for: an environment and a name in it */
+  let read = Stdlib.Hashtbl.create(256);
+  /* `e` without environments, where each name that a function reads from one says
+     from which: that of the closest closure around it. So a function directly
+     under a closure is the same with one of its own and without, if both have
+     the same values (`omitted_closure` in the evaluator leaves it out there).
+     Substitution knows which names are free, and gets for each its new name. */
+  let resolved = (e: Exp.t): Exp.t => {
+    let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
+      switch (env) {
+      | Environment.Empty => env
+      | E({ id, _ }) =>
+        Exp.free_vars(body)
+        |> List.filter(~f=x => Option.is_some(Environment.lookup(env, x)))
+        |> List.map(~f=x => {
+             let name = x ++ "@" ++ Id.to_string(id);
+             Stdlib.Hashtbl.replace(read, name, (env, x));
+             (x, Exp.fresh(Var(name)));
+           })
+        |> Environment.of_list
+      };
     Exp.map_term(
       ~f_exp=
         (continue, e: Exp.t) =>
           switch (e.term) {
-          | Closure(_, body) => shown(body)
-          | FixF(p, body, Some(_)) =>
+          | Closure(env, body) =>
             continue({
               ...e,
-              term: FixF(p, body, None),
+              term: Closure(names_in(env, body), body),
             })
-          /* Whatever other forms there are, only these two
-             carry an environment. */
+          | FixF(p, body, Some(env)) =>
+            continue({
+              ...e,
+              term: FixF(p, body, Some(names_in(env, e))),
+            })
+          /* The names that a derivation quotes, as variables beside it: only
+             those are compared by what they stand for. */
+          | DrvQuote(drv, sort) =>
+            let names = DrvTermBase.Any.quoted_names(drv);
+            let unnamed =
+              DrvTermBase.Any.map_quoted(_ => DrvTermBase.Name("$"), drv);
+            IdTagged.FreshGrammar.Exp.(
+              tuple([
+                {
+                  ...e,
+                  term: DrvQuote(unnamed, sort),
+                },
+                ...List.map(names, ~f=x => var(x)),
+              ])
+            );
+          /* As in `shown` */
           | _ => continue(e)
           },
       e,
-    );
-  /* The environments of the closures and fixpoints in `e`, each with the names
-     that the body reads from it. Those inside a body come before its own. */
-  let environments = (e: Exp.t): list((Environment.t(Exp.t), list(Var.t))) => {
-    let found = ref([]);
-    let rec without_closures = (e: Exp.t): Exp.t =>
-      Exp.map_term(
-        ~f_exp=
-          (continue, e: Exp.t) => {
-            let closure = (env, body: Exp.t): Exp.t => {
-              switch (Exp.free_vars(without_closures(body))) {
-              | [] => ()
-              | names => found := [(env, names), ...found^]
-              };
-              {
-                ...e,
-                term: EmptyHole,
-              };
-            };
-            switch (e.term) {
-            | Closure(env, body) => closure(env, body)
-            | FixF(p, body, Some(env)) =>
-              closure(
-                env,
-                {
-                  ...e,
-                  term: FixF(p, body, None),
-                },
-              )
-            /* As in `shown` */
-            | _ => continue(e)
-            };
-          },
-        e,
-      );
-    ignore(without_closures(e));
-    List.rev(found^);
+    )
+    |> Substitution.in_exp(Environment.empty);
   };
-  /* Functions are the same if their bodies are and hold the same values. An
-     environment has all that is in scope, and closures in it have their own:
-     only what a body reads is compared, and a name in two environments once.
-     Without that the time would be exponential in the depth of closures in
-     closures. */
+  /* Only what a function reads is compared, not all that is in scope, and a name
+     in two environments once: closures in an environment have their own, and
+     the time would be exponential in the depth of closures in closures. */
   let compared = Stdlib.Hashtbl.create(256);
   /* The names with different values in functions, which `shown` leaves out */
   let held = ref(String.Set.empty);
   let rec equal_exp = (e1: Exp.t, e2: Exp.t): bool =>
     phys_equal(e1, e2)
-    || Equality.semantic.exp(shown(e1), shown(e2))
-    && {
-      let same = ((env1, names1), (env2, names2)) =>
-        List.equal(String.equal, names1, names2)
-        && List.for_all(names1, ~f=equal_in(env1, env2));
-      /* Directly under a closure the evaluator leaves out that of a function,
-         and a value that is reused there has it (`omitted_closure`). So one
-         side may have closures that the other has not. */
-      let rec within = (fewer, more) =>
-        switch (fewer, more) {
-        | ([], _) => true
-        | ([_, ..._], []) => false
-        | ([a, ...fewer'], [b, ...more']) =>
-          same(a, b) ? within(fewer', more') : within(fewer, more')
-        };
-      let (envs1, envs2) = (environments(e1), environments(e2));
-      List.length(envs1) <= List.length(envs2)
-        ? within(envs1, envs2) : within(envs2, envs1);
+    || Equality.(
+         equality({
+           ...semantic_settings,
+           free_var_handler: Some((_, x, e2) => equal_free(x, e2)),
+         })
+       ).
+         exp(
+         resolved(e1),
+         resolved(e2),
+       )
+  /* Two names that are free in the values as they are resolved */
+  and equal_free = (name1: string, e2: Exp.t) =>
+    switch (e2.term) {
+    | Var(name2) =>
+      String.equal(name1, name2)
+      || (
+        switch (
+          Stdlib.Hashtbl.find_opt(read, name1),
+          Stdlib.Hashtbl.find_opt(read, name2),
+        ) {
+        | (Some((env1, x1)), Some((env2, x2))) =>
+          String.equal(x1, x2)
+          && equal_in((name1, env1), (name2, env2), x1)
+        /* One of them has no value. */
+        | (Some((_, x)), None)
+        | (None, Some((_, x))) =>
+          held := Set.add(held^, x);
+          false;
+        | (None, None) => false
+        }
+      )
+    /* Only a name is the same as one that is free. */
+    | _ => false
     }
-  and equal_in = (env1, env2, name) => {
-    let id =
-      fun
-      | Environment.Empty => None
-      | E({ id, _ }) => Some(id);
-    let key = (id(env1), id(env2), name);
-    switch (Stdlib.Hashtbl.find_opt(compared, key)) {
+  and equal_in = ((name1, env1), (name2, env2), x) =>
+    switch (Stdlib.Hashtbl.find_opt(compared, (name1, name2))) {
     | Some(same) => same
     | None =>
       let same =
         Option.equal(
           equal_exp,
-          Environment.lookup(env1, name),
-          Environment.lookup(env2, name),
+          Environment.lookup(env1, x),
+          Environment.lookup(env2, x),
         );
-      Stdlib.Hashtbl.replace(compared, key, same);
+      Stdlib.Hashtbl.replace(compared, (name1, name2), same);
       if (!same) {
-        held := Set.add(held^, name);
+        held := Set.add(held^, x);
       };
       same;
     };
+  {
+    equal: equal_exp,
+    held,
   };
+};
+
+/* Checks that two runs of the program have the same samples: at each probe, the
+   same values from the same calls with the same bindings, in the same order.
+   Not the times and the numbers of steps, which tell runs apart. Nor the id
+   of a call or of a binding outside the program's `written_ids`. */
+let check_same_samples =
+    (
+      msg: string,
+      ids: Id.Set.t,
+      expected: Sample.Map.t,
+      received: Sample.Map.t,
+    )
+    : unit => {
+  let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
+    CallStack.equal_frame(c1, c2)
+    || !Id.Set.mem(ids, c1.id)
+    && !Id.Set.mem(ids, c2.id);
+  let { equal: equal_exp, held } = value_comparison();
   let equal_value = (v1: CallStack.elided_value, v2: CallStack.elided_value) =>
     switch (v1, v2) {
     | (Opaque, Opaque) => true
@@ -283,8 +329,8 @@ let check_same_samples =
   let equal_binding = (b1: Binding.t, b2: Binding.t) =>
     Binding.equal(b1, b2)
     || String.equal(b1.name, b2.name)
-    && !Id.Set.mem(ids^, b1.id)
-    && !Id.Set.mem(ids^, b2.id);
+    && !Id.Set.mem(ids, b1.id)
+    && !Id.Set.mem(ids, b2.id);
   let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
     equal_binding(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
   /* What of two samples is not the same */
@@ -403,12 +449,22 @@ let equal_limited_result =
   | _ => false
   };
 
+/* A program that goes wrong for a reason that is known. It is what a random law
+   leaves out, so when it is repaired the law can have it too. */
+let known_fault = (name: string, is_repaired: unit => bool) =>
+  test_case("Known fault: " ++ name, `Quick, () =>
+    if (is_repaired()) {
+      fail("repaired: test the right result here, and let the laws draw it");
+    }
+  );
+
 let step_limited =
   testable(
     Fmt.using(Evaluator.show_limited_result, Fmt.string),
     equal_limited_result,
   );
-let single_step = (exp: Exp.t) => {
+/* `choose` takes one of the steps that are offered. */
+let single_step = (~choose=List.hd, exp: Exp.t) => {
   let step =
     EvaluatorStep.get_status(
       ~settings=CoreSettings.on,
@@ -417,8 +473,8 @@ let single_step = (exp: Exp.t) => {
     );
   switch (step) {
   | AutoStep(step) => EvaluatorStep.take_step(step)
-  | AvailableSteps([step, ..._]) => EvaluatorStep.take_step(step)
-  | AvailableSteps([]) => None
+  | AvailableSteps(steps) =>
+    Option.bind(choose(steps), ~f=EvaluatorStep.take_step)
   };
 };
 
@@ -461,12 +517,13 @@ let one_step_preserves = (program: string) =>
   };
 
 let full_small_step_reduction =
-    (~step_limit=1000, exp: TermBase.exp_t): Evaluator.limited_result => {
+    (~step_limit=1000, ~choose=?, exp: TermBase.exp_t)
+    : Evaluator.limited_result => {
   let rec go = (~steps_counter=0, exp: TermBase.exp_t): option(Exp.t) =>
     if (steps_counter > step_limit) {
       None;
     } else {
-      switch (single_step(exp)) {
+      switch (single_step(~choose?, exp)) {
       | Some(new_exp) => go(~steps_counter=steps_counter + 1, new_exp)
       | None => Some(exp)
       };

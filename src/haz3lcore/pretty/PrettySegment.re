@@ -1475,9 +1475,10 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
    pieces that MakeTerm would see, including nested tiles and hole shapes.
    Grout.equal already disregards the fresh ids from regrouting. */
 let completion = seg =>
-  CanonicalCompletion.for_make_term(seg)
-  |> fst
-  |> Segment.map_deep(strip_whitespace);
+  Segment.map_deep(
+    strip_whitespace,
+    CanonicalCompletion.for_make_term(seg).completed_seg,
+  );
 
 /* Main entry point: pretty-print a segment to fit within width columns */
 let try_prettify =

@@ -18,13 +18,15 @@ let split_settled:
   (~root: Sort.t, Zipper.t) => option((Segment.t, Zipper.t));
 /* The pieces [to_segment] reads, in order. Each ends at the last settled place
    at a blank, at least [min_segment_size] characters (100 by default) after
-   the blank before; the last is what is left. */
+   the blank before; the last is what is left. With [max_uncut], give up if
+   that many keys pass without a cut (including inner cuts) and text remains. */
 let to_pieces:
-  (~min_segment_size: int=?, string, ~root: Sort.t) =>
+  (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));
 /* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
 let to_segment:
-  (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
+  (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
+  option(Segment.t);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
 let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;

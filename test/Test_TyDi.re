@@ -1023,8 +1023,12 @@ let ci_sort_tests = (
    the typed token. It must not change what set_buffer keeps: the
    suggestions that start with the token, in order. */
 let prefix_pruning_is_exact = code => {
-  let actions = Test_Editing.mk(code);
-  let z = Test_Editing.perform(Zipper.init(), actions);
+  /* Read at once, with the caret put at the end: typing it takes longer than
+     the suggestions. */
+  let z =
+    PersistentZipper.of_slide_text(String.chop_suffix_exn(code, ~suffix="¦"))
+    |> PersistentZipper.unpersist(~root=Exp)
+    |> Test_Editing.perform(_, [Action.Move(End)]);
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);

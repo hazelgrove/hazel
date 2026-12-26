@@ -50,6 +50,8 @@ module Expansion: {
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
 let base_candidates: FormLabel.t => list((t, Mold.t));
+/* How many tokens' candidates are kept, which has a bound. */
+let remembered_tokens: unit => int;
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;

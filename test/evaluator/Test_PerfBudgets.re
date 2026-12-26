@@ -14,6 +14,9 @@ open Test_Evaluator_Prelude;
    to run, too much to fail a build on. What a count cannot see is a step
    that got slower; timings are left to reports.
 
+   Probe budgets count every piece the printer builds, including failed
+   trials. This catches both too many trials and a single enormous one.
+
    One budget is the editor's: the tiles it remolds for a key typed
    (Segment.tiles_remolded).
 
@@ -50,6 +53,7 @@ type work_kind =
   | Steps
   | Nodes
   | Tiles
+  | Printed
   | Searched;
 
 let within_budget =
@@ -59,6 +63,7 @@ let within_budget =
     | Steps => "steps"
     | Nodes => "nodes"
     | Tiles => "tiles remolded"
+    | Printed => "pieces printed"
     | Searched => "pieces searched"
     };
   /* in the test's log, so a run shows where each count stands */
@@ -959,9 +964,85 @@ let pasted_tests = {
   ];
 };
 
+let probe_test = () => {
+  open Haz3lcore;
+  module E = IdTagged.FreshGrammar.Exp;
+  let display = (name, ~budget, width, value) => {
+    let pieces = ref(0);
+    let utility = ProjectorInfo.utility_shown;
+    let meter = {
+      ...utility,
+      exp_to_seg: (~inline, x) => {
+        let seg = utility.exp_to_seg(~inline, x);
+        pieces := pieces^ + List.length(Segment.ids(seg));
+        seg;
+      },
+    };
+    ignore(ProbeUtil.abbreviated_seg_of(meter, width, value));
+    within_budget(name, ~what=Printed, ~budget, pieces^);
+  };
+  let list = xs => E.list_lit(~ty=Typ.unsettled, xs);
+  let rows =
+    List.init(3, ~f=i =>
+      E.tuple_entries([
+        E.labeled("id", E.int(i)),
+        E.labeled("name", E.string("Alexandria")),
+      ])
+    );
+  display("three records", ~budget=29, 12, list(rows));
+  /* The outer list is short enough to try whole. Neither inner list
+     should reach the printer whole, even in a rejected candidate. */
+  let big = () => list(List.init(20000, ~f=E.int));
+  display("two large lists", ~budget=83, 20, list([big(), big()]));
+};
+
+/* After priming `let x = [0, 1, ..., n-1] in x`, moving the caret at the end
+   (`in x|` -> `in |x`) leaves the entire list tile physically shared. MakeTerm
+   must hit its caches without walking or deep-comparing the unchanged list,
+   so call count does not grow between n = 50 (<1000 pieces) and n = 500
+   (>1000 pieces). */
+let caret_move_maketerm_test = () => {
+  let calls_for = (n: int): int => {
+    let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
+    let z = EditorWork.zipper_of(text);
+    ignore(
+      Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp),
+    );
+    ignore(Haz3lcore.MakeTerm.go(Haz3lcore.Zipper.unselect_and_zip(z)));
+    let moved =
+      Option.value_exn(Haz3lcore.Zipper.move(Util.Direction.Left, z));
+    let seg = Haz3lcore.Zipper.unselect_and_zip(moved);
+    let calls =
+      EditorWork.function_calls(() => {
+        ignore(
+          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(
+            moved,
+            ~root=Exp,
+          ),
+        );
+        ignore(Haz3lcore.MakeTerm.go(seg));
+      });
+    Printf.printf("PERF caret move MakeTerm (n=%d): %d calls\n", n, calls);
+    calls;
+  };
+  let small = calls_for(50);
+  let large = calls_for(500);
+  check(
+    bool,
+    Printf.sprintf(
+      "n=500 (%d calls) stays near n=50 (%d calls)",
+      large,
+      small,
+    ),
+    true,
+    large <= small * 2,
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
+    test_case("Probe candidates stay small", `Quick, probe_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
@@ -1030,6 +1111,11 @@ let tests = (
       "Caret move and deferred key: no nodes, no statics",
       `Quick,
       key_nodes_test,
+    ),
+    test_case(
+      "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
+      `Quick,
+      caret_move_maketerm_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

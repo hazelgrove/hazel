@@ -149,7 +149,7 @@ let programs = (~size, ~fuel) => {
   let pieces =
     map(
       Test_ParserPieces.tokens_text,
-      QCheck.gen(Test_ParserPieces.arb_tokens()),
+      QCheck.gen(Test_ParserPieces.arb_tokens),
     );
   /* The body has to break. Replacing spaces inside the parameter
      must not change whether the header fits next to the binding. */

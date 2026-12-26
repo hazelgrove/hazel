@@ -32,6 +32,8 @@ let nothing_declared = {
 };
 
 let var = (x: string): Typ.t => G.Typ.var(x);
+let polymorphic: Typ.t =
+  G.Typ.poly(G.TPat.var(free), G.Typ.arrow(var(free), var(free)));
 let is_ctr = Token.is_ctr;
 
 /* [copies]: whether a `typfun` may have the very binder of one around it, as a
@@ -63,6 +65,17 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
           ? []
           : [
             (1, map(t => G.Typ.list(t), typ(scope, fuel - 1))),
+            /* A signature, as a proposition's declarations may give one. */
+            (
+              1,
+              map(
+                t =>
+                  IdTagged.fresh(
+                    Sig([G.Sig.sig_let(G.Pat.asc(G.Pat.var("x"), t))]): Typ.term,
+                  ),
+                typ(scope, fuel - 1),
+              ),
+            ),
             (
               1,
               map2(
@@ -103,7 +116,13 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
             4,
             {
               let* x = oneof_list(names);
-              let* t = typ(scope, 1);
+              /* One that a definition annotated with it is put under a
+                 `typfun` for, or any other. */
+              let* t =
+                oneof_weighted([
+                  (3, typ(scope, 1)),
+                  (1, return(polymorphic)),
+                ]);
               let+ e = rest(declare(scope, x));
               G.Exp.ty_alias(G.TPat.var(x), t, e);
             },
@@ -213,11 +232,29 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
      type member T. */
   and definition = (scope, fuel) => {
     let literal = x => {
-      let+ t = typ(scope, 1);
-      G.Exp.module_([
-        G.Mod.mod_type(G.TPat.var("T"), t),
-        G.Mod.mod_let(G.Pat.var("x"), x),
-      ]);
+      let* t = typ(scope, 1);
+      /* Items that give no type, which the ones below are read past. */
+      let+ before =
+        oneof_weighted([
+          (3, return([])),
+          (1, return([G.Mod.mod_type(G.TPat.empty_hole(), t)])),
+          (
+            1,
+            return([
+              G.Mod.module_mod(
+                G.MPat.var("M"),
+                G.Exp.module_([G.Mod.mod_let(G.Pat.var("y"), hole())]),
+              ),
+            ]),
+          ),
+        ]);
+      G.Exp.module_(
+        before
+        @ [
+          G.Mod.mod_type(G.TPat.var("T"), t),
+          G.Mod.mod_let(G.Pat.var("x"), x),
+        ],
+      );
     };
     let identity = G.Exp.fn(G.Pat.var("y"), G.Exp.var("y"), None, None);
     let quantified =
@@ -237,6 +274,21 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
         ),
         (1, map(m => (Some(quantified), m, false), literal(identity))),
       ]
+      /* Annotated with a name, which may be that of a polymorphic type. */
+      @ (
+        List.is_empty(scope.types)
+          ? []
+          : [
+            (
+              2,
+              map2(
+                (x, m) => (Some(var(x)), m, false),
+                oneof_list(scope.types),
+                literal(identity),
+              ),
+            ),
+          ]
+      )
       @ (
         List.is_empty(scope.values)
           ? []
