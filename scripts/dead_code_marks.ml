@@ -20,6 +20,8 @@ let kind attr =
         ] )
     when String.trim reason <> "" ->
       "keep"
+  (* Any payload but the one above is wrong, whatever a payload can be. [scan]
+     only asks about the two names. *)
   | "keep", _ -> "bad_keep"
   | _ -> "bad_for_tests"
 
@@ -40,6 +42,8 @@ let scan file =
           match pat.ppat_desc with
           | Ppat_constraint (p, _) -> bind attrs p
           | Ppat_var name -> register name kind attrs
+          (* The compiler's type, not ours. Every other pattern binds no single
+             name, so its marks stay unowned and [attribute] reports them. *)
           | _ -> ()
         in
         bind binding.pvb_attributes binding.pvb_pat;
