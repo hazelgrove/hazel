@@ -244,6 +244,13 @@ let is_hole_application = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
   | _ => false
   };
 
+/* Whether a hole's operator is an expression's also between types: it ends a
+   type before it (`x:a == y`). */
+let operator_ends_type = (ann: IdTagged.IdTag.t): bool =>
+  Option.exists(op_lexeme(ann), ~f=op =>
+    Sort.equal(snd(op_form(Sort.Typ, op)), Sort.Exp)
+  );
+
 /* The precedence of what joins a hole's pieces: a postfix `(…)`, the operator
    its lexeme prints as, or grout. */
 let hole_precedence =
@@ -766,7 +773,10 @@ let paren_juxtaposed =
     };
   switch (parenthesization) {
   | Structural => pieces
-  | Defensive => close_types(List.mapi(pieces, ~f=operand))
+  | Defensive =>
+    let pieces = List.mapi(pieces, ~f=operand);
+    operator_ends_type(ann)
+      ? List.map(pieces, ~f=fst) : close_types(pieces);
   };
 };
 
@@ -2075,7 +2085,17 @@ and parenthesize_label =
       term:
         MultiHole(
           switch (parenthesization, kids) {
-          | (Defensive, [kid]) when external_precedence(kid) >= beside => [
+          /* Only the side facing the dot or equals sign competes with it.
+             In x.a !!! -1 the minus on the far side cannot take the dot. */
+          | (Defensive, [kid])
+              when
+                Option.exists(
+                  sides(kid).open_at(
+                    beside == Precedence.lab ? Right : Left,
+                  ),
+                  ~f=p =>
+                  p >= beside
+                ) => [
               enclose(kid),
             ]
           | (Defensive | Structural, _) => kids

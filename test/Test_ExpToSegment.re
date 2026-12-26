@@ -3709,6 +3709,10 @@ let operator_hole_operand_tests = {
         },
       ),
       reads_back_test("1 !: -2", "1 !: - 2"),
+      reads_back_test("1: -2", "1:? - 2"),
+      reads_back_test("x.a !!! -1", "x.a !!! - 1"),
+      reads_back_test("x.a !: -1", "x.a !: - 1"),
+      reads_back_test("1 : (A(Int) * Int)", "1:(A(Int) * Int)"),
       /* Each level is looked at once: twice, these would take hours */
       prints_with_hole_as(
         "holes nested on the right",
