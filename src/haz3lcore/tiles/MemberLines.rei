@@ -33,8 +33,6 @@ type follows = {
 let same_follows: (option(follows), option(follows)) => bool;
 /* what a segment starts with, as what follows the one before it */
 let lead: Segment.t => option(follows);
-/* an open `in`: a body slot, which the line below fills */
-let is_body_slot: Piece.t => bool;
 /* the member holding a piece of a member level: its first content's
    index, and the level of the line that content is on */
 let member_at:
