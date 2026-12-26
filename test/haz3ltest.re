@@ -160,7 +160,11 @@ let suites =
       Test_ContextInspector.tests,
       Test_IncrEvalOverlay.tests,
     ]
-    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [
+      Test_CheckboxProj.tests,
+      Test_EvalResult.tests,
+      Test_PendingCode.tests,
+    ]
     @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
@@ -180,6 +184,7 @@ let suites =
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
+      Test_HighlightProjector.tests,
     ],
   );
 
