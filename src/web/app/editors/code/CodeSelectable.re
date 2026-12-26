@@ -1,4 +1,5 @@
 open Haz3lcore;
+open Util;
 
 /* A CodeEditor that's been restricted to only performing selection with
    mouse/keyboard, no edits to the actual code. */
@@ -13,6 +14,7 @@ module Update = {
     | Select(Action.select)
     | Unselect
     | Copy
+    | CopySelection(bool)
     | ContextMenu(ContextMenu.Model.action);
 
   let update = (~settings, action: t, model: Model.t): Updated.t(Model.t) => {
@@ -22,6 +24,7 @@ module Update = {
       | Select(select) => Perform(Select(select))
       | Unselect => Perform(Unselect)
       | Copy => Perform(Copy)
+      | CopySelection(shown) => CopySelection(shown)
       | ContextMenu(action) => ContextMenu(action)
       };
     CodeEditable.Update.update(~settings, action', model);
@@ -34,6 +37,7 @@ module Update = {
     | Perform(Select(select)) => Some(Select(select))
     | Perform(Unselect) => Some(Unselect)
     | Perform(Copy) => Some(Copy)
+    | CopySelection(shown) => Some(CopySelection(shown))
     | ContextMenu(action) => Some(ContextMenu(action))
 
     // These actions are not allowed in a CodeSelectable

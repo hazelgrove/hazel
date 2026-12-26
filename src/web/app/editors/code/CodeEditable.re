@@ -18,6 +18,7 @@ module Update = {
     | Perform(Action.t)
     | RenameField(RenameField.action)
     | TAB
+    | CopySelection(bool)
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
 
@@ -128,6 +129,22 @@ module Update = {
   let update =
       (~check_rename=?, ~settings: Settings.t, action: t, model: Model.t)
       : Updated.t(Model.t) => {
+    let selection_has_refractors =
+        (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
+      if (List.is_empty(refractors.manuals)) {
+        false;
+      } else {
+        let ids = Haz3lcore.Segment.ids(selection);
+        List.exists(
+          ~f=
+            id =>
+              List.exists(
+                ~f=((id2, _)) => Id.equal(id, id2),
+                refractors.manuals,
+              ),
+          ids,
+        );
+      };
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
@@ -220,6 +237,17 @@ module Update = {
         ? Animation.request([Animation.Actions.move("caret")]) : ();
 
       perform(action, model);
+    /* Read the live selection, including any keys since the last draw.
+       Keep clipboard writes out of the log and hence out of replay. */
+    | CopySelection(shown) =>
+      let z = model.editor.state.zipper;
+      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
+      /* A trimmed sub-token must re-parse on paste. */
+      if (is_whole && !selection_has_refractors(z.refractors, segment)) {
+        Haz3lcore.Parser.set_segment_cache(Some(segment), text);
+      };
+      JsUtil.copy_text(text);
+      Updated.return_quiet(model);
     | RenameField(Open(row)) =>
       let model = with_current_statics(model);
       let rename = RenameField.start(row, model.editor, model.statics);
@@ -917,37 +945,7 @@ module View = {
        clipboard events to a focused non-editable element (the editor
        div has tabindex(0) but is not contenteditable). Shared by the
        keyboard shortcuts and the context menu. */
-    let selection_has_refractors =
-        (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
-      if (List.is_empty(refractors.manuals)) {
-        false;
-      } else {
-        let ids = Haz3lcore.Segment.ids(selection);
-        List.exists(
-          ~f=
-            id =>
-              List.exists(
-                ~f=((id2, _)) => Id.equal(id, id2),
-                refractors.manuals,
-              ),
-          ids,
-        );
-      };
-    let copy_selection = () => {
-      let z = model.editor.state.zipper;
-      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
-      /* Cache for paste reuse only when nothing was trimmed: a trimmed
-         sub-token string must re-parse on paste, not round-trip to the
-         full segment. */
-      let cache_for_paste =
-        is_whole && !selection_has_refractors(z.refractors, segment)
-          ? Effect.of_sync_fun(
-              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
-              (),
-            )
-          : Effect.Ignore;
-      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
-    };
+    let copy_selection = () => inject(CopySelection(shown));
     let paste_from_clipboard = () =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         inject(
@@ -958,12 +956,8 @@ module View = {
           ),
         )
       );
-    /* Inject for context-menu rows. Clipboard rows need view-layer side
-       effects the core can't perform: Copy/Cut write the system clipboard
-       before dispatch, and PasteFromClipboard starts an async read whose
-       result is dispatched as the real Paste, closing the menu
-       immediately. Both are Effects, so the clipboard is touched when the
-       row fires rather than when its Effect is built. */
+    /* Copy before the command changes the selection. Paste starts an
+       async read and closes the menu immediately. */
     let perform_from_menu = (c: ContextMenu.command): Ui_effect.t(unit) =>
       switch (c) {
       | Perform(Copy) =>

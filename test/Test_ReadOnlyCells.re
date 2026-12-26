@@ -463,6 +463,7 @@ module Probes = {
       (
         ~mode,
         ~locked=false,
+        ~run=false,
         ~selected=true,
         ~did: list(string) => unit,
         cell,
@@ -473,6 +474,9 @@ module Probes = {
       ~signal=_ => Ui_effect.Ignore,
       ~inject=
         a => {
+          if (run) {
+            ignore(CellEditor.Update.update(~settings, ~mode, a, cell));
+          };
           switch (a) {
           /* making the cell's caret point here is a matter of the page's
              focus, which the cell itself ignores */
@@ -836,7 +840,7 @@ module Probes = {
         ("preventDefault", ignore_fn),
         ("stopPropagation", ignore_fn),
       ];
-      view(~mode, ~did=ignore, selected_cell)
+      view(~mode, ~run=true, ~did=ignore, selected_cell)
       |> H.select_first_exn(~selector=".code-editor")
       |> H.trigger(~event_name="onkeydown", ~extra_fields);
     };

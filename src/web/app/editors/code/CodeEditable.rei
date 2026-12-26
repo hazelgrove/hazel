@@ -6,6 +6,7 @@ module Update: {
     | Perform(Haz3lcore.Action.t)
     | RenameField(RenameField.action)
     | TAB
+    | CopySelection(bool)
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
   exception CantReset;

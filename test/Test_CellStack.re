@@ -1804,6 +1804,31 @@ let mixed = {
   );
 };
 
+let clipboard = () =>
+  with_slide("123", (step, m, rows) => {
+    open Js_of_ocaml;
+    let writes = ref([]);
+    let write =
+      Js.wrap_callback(text => writes := [Js.to_string(text), ...writes^]);
+    let clipboard =
+      Js.Unsafe.obj([|("writeText", Js.Unsafe.inject(write))|]);
+    let m = step(m, act(Open(List.last_exn(rows).id)));
+    let press = frame(step, m);
+    FakePage.with_props(
+      Js.Unsafe.get(Js.Unsafe.global, "navigator"),
+      [("clipboard", Js.Unsafe.inject(clipboard))],
+      () => {
+        let all = press(~ctrl=true, m, "a");
+        let copy = press(~ctrl=true, all, "c");
+        check(list(string), "copy", ["123"], writes^);
+        check(string, "unchanged", U.text_of(m), U.text_of(copy));
+        let cut = press(~ctrl=true, copy, "x");
+        check(list(string), "cut", ["123", "123"], writes^);
+        check(string, "removed", "?", U.text_of(cut));
+      },
+    );
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -1865,6 +1890,7 @@ let tests = (
     test_case("an import opens whole programs", `Quick, import),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
+    test_case("select all and copy or cut in one frame", `Quick, clipboard),
   ]
   @ closer,
 );

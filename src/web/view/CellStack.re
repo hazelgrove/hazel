@@ -290,6 +290,7 @@ let on_pane: CodeEditable.Update.t => bool =
   | RenameField(_)
   | ContextMenu(_)
   | TAB
+  | CopySelection(_)
   | DebugConsole(_) => false;
 
 let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
@@ -498,6 +499,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
             JoinTextLines(_),
           ),
         )
+      | CopySelection(_)
       | ContextMenu(_) => navigate()
       /* Edits, probes and non-local navigation see the whole document. */
       | Perform(
