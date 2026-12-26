@@ -201,6 +201,17 @@ module Model = {
     };
   };
 
+  /* For a copy that is put aside while the page goes on: the page's next
+     request takes the place of the one this waits for, so calculate has to
+     ask again. */
+  let ask_again = (model: t): t =>
+    eval_is_pending(model)
+      ? {
+        ...model,
+        cached_targets: Calc.Pending,
+      }
+      : model;
+
   /* The evaluated value, however the model came to hold it. `UpdateResult`
      announces a FRESH evaluation, which is the right signal for work that
      should happen once per evaluation; anything that has to track the value
