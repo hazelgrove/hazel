@@ -582,6 +582,7 @@ module View = {
           | _ => None
           },
         ~locked=false,
+        ~lines=true,
         List.nth_exn(model.configs, model.current) |> snd,
       ),
     ];
