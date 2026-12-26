@@ -312,7 +312,10 @@ let outcome_faults =
     | (Some(Error(a)), Some(Error(b))) when String.equal(a, b) => None
     /* a cell that the page does not evaluate */
     | (None, None) => None
-    | _ =>
+    | (Some(Ok(_)), Some(Error(_)))
+    | (Some(Error(_)), Some(Ok(_)) | Some(Error(_)))
+    | (Some(_), None)
+    | (None, Some(_)) =>
       Some("result: " ++ show(now.value) ++ ", not " ++ show(due.value))
     };
   /* A failed evaluation leaves the samples of the one before. */
@@ -723,12 +726,9 @@ let exercise = (kind): Page.Model.t => {
         exercises: [model],
       }),
     );
-  switch (Test_SaveLeft.answer(kind)) {
-  | MakeActive(selection) => {
-      ...page,
-      selection,
-    }
-  | _ => Alcotest.fail("expected the selection of an editor")
+  {
+    ...page,
+    selection: Test_SaveLeft.answer_editor(kind),
   };
 };
 
