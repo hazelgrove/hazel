@@ -356,7 +356,7 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
 /* Shard provenance from canonical completion: tile id -> shard mask
  * (physically present indices + partially-typed prefixes). Empty
  * unless parsing a canonically completed segment. Written only by
- * go_impl; read via get_incomplete. */
+ * reset; read via get_incomplete. */
 let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
   ref(Id.Map.empty);
 

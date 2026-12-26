@@ -644,9 +644,8 @@ let member_head_deeper = () => {
 /* ---- the member-line rule reads members the editor molded as members:
    typed into an existing module, as above. Text read whole (loaded or
    pasted) molds the `let` below an unfinished member as an expression's,
-   inside its open slot, so it is swallowed there, as on dev (typing top
-   to bottom is fixed in #2936; load and paste are a follow-up). Pinned so
-   a change to it is seen ---- */
+   inside its open slot, so it is swallowed there, as on dev (#3548
+   is to repair this). Pinned so a change to it is seen ---- */
 
 let unfinished_counter = "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after";
 
