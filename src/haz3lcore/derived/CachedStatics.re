@@ -179,6 +179,14 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
+let probes_differ = (z, statics: t) =>
+  !
+    Language.Id.Map.equal(
+      Unit.equal,
+      probe_ids_of_zipper(z),
+      statics.probe_ids,
+    );
+
 let init_from_term =
     (
       ~settings,

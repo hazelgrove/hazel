@@ -1294,6 +1294,11 @@ module Update = {
         ~dispatch=k => schedule_action(CellAction(MainEditor(k))),
         new_ed.editor,
       );
+      if (remote
+          && !starting
+          && SlideCheck.needs_refresh(editor.editor.editor, new_ed.editor)) {
+        schedule_action(RefreshStatics);
+      };
       let dispatch = (_key, action) => {
         let send = () => schedule_action(CellAction(ResultAction(action)));
         remote

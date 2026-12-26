@@ -7,6 +7,7 @@ module Model: {
     state,
     syntax: CachedSyntax.t,
   };
+  let shown: t => Language.Shown.t;
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {

@@ -52,6 +52,7 @@ let compute_targets:
   ) =>
   Language.Sample.targets;
 let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
+let probes_differ: (Zipper.t, t) => bool;
 let init_from_term:
   (
     ~settings: Language.CoreSettings.t,

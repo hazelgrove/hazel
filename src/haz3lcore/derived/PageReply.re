@@ -84,7 +84,14 @@ let question = (~source=?, editor: Editor.t) => {
           )
         ),
       ])
-      @ syntax.projector_list,
+      @ syntax.projector_list
+      @ (
+        Editor.Model.shown(editor).bar
+        |> List.concat_map(~f=(frame: CallStack.frame) =>
+             [frame.id, ...Option.to_list(frame.fn_def_id)]
+           )
+        |> List.dedup_and_sort(~compare=Id.compare)
+      ),
     projections:
       Option.to_list(selection)
       @ List.filter_map(

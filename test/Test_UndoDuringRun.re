@@ -639,6 +639,12 @@ let ordered = ((which, keys, deliveries)) => {
     | 3 => ("let x = 1 in x + ", "1", Perform(Select(Term(Current))))
     | 4 => ("let f : Int -> Int = ", "?", Perform(Introduce))
     | 5 => ("^slide", "r", Perform(Insert(" ")))
+    | 8
+    | 9 => (
+        "let f(x) =\n x + 1 in\nlet y = f(3) + 1 in\ny + ",
+        "2",
+        Perform(Move(Local(Left, ByChar))),
+      )
     | 6 => ("let f(x) = x + 1 in f(2) + ", "1", Perform(Probe(ToggleAuto)))
     | _ => (
         "let x = 1 in x + tru",
@@ -690,6 +696,12 @@ let ordered = ((which, keys, deliveries)) => {
                   drain(12);
                 };
               };
+              if (which == 9) {
+                take(0, Globals(Set(Dynamics)));
+              };
+              if (which >= 8) {
+                take(0, Globals(Set(SetAutoprobe(All))));
+              };
               take(0, Globals(ActiveEditor(Paste(source))));
               take(1, insert(first));
               take(2, Editors(Scratch(CellAction(MainEditor(command)))));
@@ -713,12 +725,68 @@ let ordered = ((which, keys, deliveries)) => {
                 )
               );
               drain(12);
+              let click_call = which == 8 && List.is_empty(keys);
+              if (click_call) {
+                let samples =
+                  cell(page).editor.editor.syntax.sources.dynamics;
+                let sample =
+                  Util.Id.Map.to_alist(samples)
+                  |> List.concat_map(~f=snd)
+                  |> List.find_exn(~f=(s: Language.Sample.t) =>
+                       !List.is_empty(s.call_stack)
+                     );
+                act(
+                  page,
+                  Globals(
+                    ActiveEditor(
+                      Project(
+                        SampleFocus(
+                          Capture(Language.Sample.capture_of_sample(sample)),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+                drain(12);
+              };
               let editor = cell(page).editor;
               if (Haz3lcore.CachedStatics.outdated(editor.statics)) {
                 fail("unanswered check");
               };
               let z = editor.editor.state.zipper;
               let probes = Haz3lcore.CachedStatics.probe_ids_of_zipper(z);
+              if (!
+                    Util.Id.Map.equal(
+                      Unit.equal,
+                      probes,
+                      editor.statics.probe_ids,
+                    )) {
+                fail("worker missed probes added during display");
+              };
+              let shown = Haz3lcore.Editor.Model.shown(editor.editor);
+              if (click_call && List.is_empty(shown.bar)) {
+                fail("no call bar after clicking a sample");
+              };
+              if (remote && !List.is_empty(shown.bar)) {
+                open Haz3lcore;
+                let fresh =
+                  CachedStatics.init(
+                    ~settings=history(page).current.globals.settings.core,
+                    ~is_dynamic_term=false,
+                    ~root=editor.editor.root,
+                    ~stitch=Fn.id,
+                    z,
+                  );
+                List.iter(shown.bar, ~f=(frame: Language.CallStack.frame) =>
+                  List.iter(
+                    [frame.id, ...Option.to_list(frame.fn_def_id)], ~f=id =>
+                    if (Util.Id.Map.mem(fresh.info_map, id)
+                        && !Util.Id.Map.mem(editor.statics.info_map, id)) {
+                      fail("missing call on sample bar");
+                    }
+                  )
+                );
+              };
               /* A livelit's expansion introduces a projector. The plain
                  text printer removes its id, so read both endpoints from
                  the editor that actually draws them. */
@@ -729,6 +797,8 @@ let ordered = ((which, keys, deliveries)) => {
               answer :=
                 Int.to_string(Util.Id.Map.length(probes))
                 ++ " probes, "
+                ++ Int.to_string(Util.Id.Map.length(shown.lines))
+                ++ " lines, "
                 ++ Util.Point.show(caret)
                 ++ Option.value_map(anchor, ~default="", ~f=Util.Point.show)
                 ++ " "
@@ -874,7 +944,7 @@ let retained_walk = () => {
 let command_rows =
   QCheck.(
     triple(
-      int_bound(7),
+      int_bound(9),
       list_size(Gen.int_range(1, 4), int_bound(17)),
       int_bound(255),
     )
@@ -920,6 +990,14 @@ let tests = (
       "One live worker walk across edits, undo and restart",
       `Slow,
       retained_walk,
+    ),
+    test_case(
+      "New automatic probes receive samples with no further key",
+      `Slow,
+      () => {
+        ignore(ordered((9, [], 128)));
+        ignore(ordered((8, [], 128)));
+      },
     ),
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>

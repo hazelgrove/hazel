@@ -167,13 +167,7 @@ module Update = {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
      * reuse old probes and a new probe shows ∅ until the next refresh. */
-    let probes_differ = (z, statics: CachedStatics.t) =>
-      !
-        Language.Id.Map.equal(
-          (==),
-          CachedStatics.probe_ids_of_zipper(z),
-          statics.probe_ids,
-        );
+    let probes_differ = CachedStatics.probes_differ;
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
      * tool path OFFERED for this very program (CachedStatics.offered_for),

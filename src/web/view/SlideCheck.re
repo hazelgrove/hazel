@@ -65,6 +65,28 @@ let policy =
     }
   );
 
+/* Receiving a result can reveal a call on the bar. A check can place
+   an automatic probe, even with evaluation off. Neither has to wait for
+   the next keystroke to name the new sites. */
+let needs_refresh = (before: Editor.t, after: CodeEditable.Model.t) => {
+  let e = after.editor;
+  !CachedStatics.outdated(after.statics)
+  && (
+    CachedStatics.probes_differ(e.state.zipper, after.statics)
+    || !
+         Poly.equal(
+           before.state.zipper.refractors.sample_focus.pinned,
+           e.state.zipper.refractors.sample_focus.pinned,
+         )
+    || !Poly.equal(before.syntax.projector_list, e.syntax.projector_list)
+    || !
+         Language.CallStack.equal(
+           Editor.Model.shown(before).bar,
+           Editor.Model.shown(e).bar,
+         )
+  );
+};
+
 let prepare =
     (
       ~autoprobe_mode,
