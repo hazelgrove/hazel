@@ -425,8 +425,27 @@ let gen = (~size=Programs.running.size, ~edits: int, st): case => {
 /* What the law says of a program, which is stepped too, and of its edits. */
 let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => (
   judge(~max_steps, exp),
-  List.map(edits, ~f=edit =>
-    judge(~max_steps=0, ProgramEdits.apply(edit, exp))
+  List.map(
+    edits,
+    ~f=edit => {
+      let edited = ProgramEdits.apply(edit, exp);
+      switch (judge(~max_steps=0, edited)) {
+      /* The program that is printed is the one before the edit. */
+      | Breaks(why) =>
+        Breaks(
+          Printf.sprintf(
+            "with %s, %s\nThe edited program:\n%s",
+            ProgramEdits.show(edit),
+            why,
+            Programs.show(edited),
+          ),
+        )
+      | (
+          Marked | With_hole | With_unknown_type | Known_fault | Too_long |
+          Safe(_)
+        ) as judged => judged
+      };
+    },
   ),
 );
 
@@ -498,7 +517,7 @@ let law = {
       };
       List.iter(judged_edits, ~f=judged =>
         switch (judged) {
-        | Breaks(why) => Alcotest.fail("edited, " ++ why)
+        | Breaks(why) => Alcotest.fail(why)
         | Marked => reach(marked)
         | Safe(_) => reach(edited)
         | With_hole
