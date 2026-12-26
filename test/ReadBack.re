@@ -61,7 +61,7 @@ let holes_as_text = (e: Exp.t): Exp.t => {
       ExpToSegment.any_to_segment(~settings=exp_to_segment_settings, hole),
     )
     |> String.filter(~f=c => !Char.equal(c, '(') && !Char.equal(c, ')'))
-    |> String.split(~on=' ')
+    |> String.split_on_chars(~on=[' ', '\n', '\r', '\t'])
     |> List.filter(~f=w => !String.is_empty(w) && !String.equal(w, "?"))
     |> String.concat(~sep=" ");
   /* An item's hole may get parentheses (`{ x y }` prints as `{ (x y) }`). */
@@ -273,14 +273,15 @@ let typed_text_survives = (~typed: string, printed: string): bool => {
    reading layout as it should. For these, and the kinds of hole above
    that don't read back, only the no-crash half is checked. */
 let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
-  let text = defensive_print(term);
+  let segment = exp_to_segment(term);
+  let text = print_seg(segment);
   switch (Typed.read(text)) {
   | None => QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
   | Some(reread) =>
     let text' = defensive_print(reread);
     if (is_incomplete(term)
         || has_stray_keyword(term)
-        || paren_after_hole_piece(exp_to_segment(term))
+        || paren_after_hole_piece(segment)
         || has_split_piece(term)) {
       /* TODO(#2856): from the first print on, check that reading and
          printing again holds still. Case rules in an unclosed paren don't

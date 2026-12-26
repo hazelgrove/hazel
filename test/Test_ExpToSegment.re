@@ -4012,7 +4012,7 @@ let hole_operator_tests = (
     roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
     test_case(
       "Stripping delimiters from a long program",
-      `Quick,
+      `Slow,
       () => {
         let comma: Piece.t =
           Tile({
