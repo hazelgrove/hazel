@@ -79,7 +79,7 @@ let read = (model: ProbeProj.M.model): ProbeProj.probe_model =>
   model |> ProbeProj.M.sexp_of_model |> ProbeProj.probe_model_of_sexp;
 
 let plain: ProbeProj.M.model =
-  ProbeProj.M.init(Exp(G.int(1))) |> Option.value_exn;
+  ProbeProj.M.init(Exp(G.int(1)), []) |> Option.value_exn |> fst;
 
 let update = (info, action: ProbeProj.action, model): ProbeProj.M.model =>
   ProbeProj.M.update(

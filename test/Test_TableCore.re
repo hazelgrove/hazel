@@ -280,7 +280,7 @@ let tests = (
         };
         let table =
           TableProj.M.view({
-            model: TableProj.M.init(Exp(exp)) |> Option.value_exn,
+            model: fst(TableProj.M.init(Exp(exp), []) |> Option.value_exn),
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
@@ -338,7 +338,10 @@ let tests = (
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,
         };
-        let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;
+        let model =
+          TableProj.M.init(Exp(exp), [])
+          |> Option.map(~f=fst)
+          |> Option.value_exn;
         /* what is drawn as a label */
         let drawn = ref([]);
         let _ =

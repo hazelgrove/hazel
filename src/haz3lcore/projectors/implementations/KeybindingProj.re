@@ -66,14 +66,15 @@ module M: Projector = {
     | _ => None
     };
 
-  let init = (any: Language.Any.t) =>
+  let init = (any: Language.Any.t, _: Base.segment) =>
     Option.map(binding_of(any), ~f=b =>
       {
         committed: b,
         pending: None,
         isRecording: false,
       }
-    );
+    )
+    |> Option.map(~f=model => (model, None));
 
   /* Total on purpose: the underlying syntax can be edited out from under a
      projector, and a failwith here takes the whole editor down. */
@@ -171,6 +172,8 @@ module M: Projector = {
 
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (model, info, _) => {
     let cols =
       model.isRecording

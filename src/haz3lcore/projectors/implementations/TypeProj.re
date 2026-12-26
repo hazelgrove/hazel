@@ -40,11 +40,11 @@ module M: Projector = {
   type action =
     | ToggleDisplay;
 
-  let init = (any: Any.t): option(model) => {
+  let init = (any: Any.t, _: Base.segment) => {
     switch (any) {
     | Exp(_)
-    | Pat(_) => Some(Expected)
-    | Any () => Some(Expected) /* Grout don't have sorts rn */
+    | Pat(_) => Some((Expected, None))
+    | Any () => Some((Expected, None)) /* Grout don't have sorts rn */
     | _ => None
     };
   };
@@ -190,6 +190,8 @@ module M: Projector = {
 
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (_, _, _) => ProjectorCore.Shape.default;
   let error = (_, _): option(ProjectorBase.error) => None;
 

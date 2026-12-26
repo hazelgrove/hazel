@@ -2457,11 +2457,11 @@ module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = a;
 
-  let init = (any: Any.t) => {
+  let init = (any: Any.t, _: Base.segment) => {
     switch (any) {
     | Exp(_)
-    | Pat(_) => Some(init_model)
-    | Any(_) => Some(init_model) /* Grout don't have sorts */
+    | Pat(_) => Some((init_model, None))
+    | Any(_) => Some((init_model, None)) /* Grout don't have sorts */
     | _ => None
     };
   };
@@ -2476,6 +2476,8 @@ module M: Projector = {
 
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (model: model, info, _) =>
     if (model.drawer_mode) {
       let rows =

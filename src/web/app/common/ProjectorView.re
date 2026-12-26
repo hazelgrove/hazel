@@ -339,6 +339,8 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | Escape(d) => Project(Escape(idx, d))
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))
+  | SetTerm(term, keep_splices) =>
+    Project(SetTerm(idx, kind, term, keep_splices))
   | JoinTextLines(start, finish, d) =>
     Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))

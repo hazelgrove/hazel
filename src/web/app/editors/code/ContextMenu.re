@@ -268,7 +268,8 @@ module Projectors = {
       : option(ProjectorCore.Kind.t) => {
     let (module P) = ProjectorInit.to_module(kind);
     let* term = target_term(z, info_map);
-    switch (P.init(term)) {
+    /* Whether it takes the term: the syntax it would keep is not asked. */
+    switch (P.init(term, [])) {
     | Some(_) => Some(kind)
     | None =>
       if (P.elaborate_syntax) {
@@ -277,7 +278,7 @@ module Projectors = {
           let term_id = Language.Exp.rep_id(exp);
           switch (Language.Exp.find_by_id(term_id, elaborated)) {
           | Some(elab_exp) =>
-            let+ _ = P.init(Exp(elab_exp));
+            let+ _ = P.init(Exp(elab_exp), []);
             kind;
           | None => None
           };
@@ -427,15 +428,76 @@ let refractor_actions_data =
  * 2. Add it to the appropriate section in get_sections below
  * ============================================================ */
 
+/* The items of the projector whose splice the caret is in, from its
+ * context_actions: of the innermost such projector only, so for a table in
+ * a table's cell, the inner table's. The projector is the frame around the
+ * caret's splice, found from the zipper, as a sub-editor's syntax holds
+ * only its own splice. From #2415. */
+module SpliceHost = {
+  /* The projector around a splice, out through tiles but not through
+     another splice. */
+  let rec host = (outside: Ancestors.t): option(Id.t) =>
+    switch (outside) {
+    | [(Ancestor.Projector(pa), _), ..._] => Some(pa.id)
+    | [(Tile(_), _), ...outside] => host(outside)
+    | [(Splice(_), _), ..._]
+    | [] => None
+    };
+
+  let items =
+      (
+        ~syntax: CachedSyntax.t,
+        ~info_map: Language.Statics.Map.t,
+        ~dynamics: Language.Dynamics.Map.t,
+        ~elaborated: Language.Exp.t,
+        z: Zipper.t,
+      )
+      : option(list(Menu.item(command))) => {
+    let* (splice_id, host_id) =
+      switch (snd(Zipper.split_frame(z))) {
+      | [(Splice(s), _), ...outside] =>
+        Option.map(host(outside), ~f=host_id => (s.id, host_id))
+      | _ => None
+      };
+    let* p = Id.Map.find(syntax.projectors, host_id);
+    let+ (idx, _) =
+      List.findi(syntax.projector_list, ~f=(_, id) => Id.equal(id, host_id));
+    let (module P) = ProjectorInit.to_module(p.kind);
+    let info =
+      ProjectorInfo.mk_info(
+        ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
+        p,
+        ~sample_focus=z.refractors.sample_focus,
+        ~statics=info_map,
+        ~dynamics,
+        ~elaborated=Some(elaborated),
+      );
+    P.context_actions(p.model, info, ~splice=splice_id)
+    |> List.map(~f=({ label, action }: ProjectorBase.context_action) =>
+         action_item(label, ProjectorView.handle(idx, p.kind, action))
+       );
+  };
+
+  let data = (~syntax, ~info_map, ~dynamics, ~elaborated, z) =>
+    Option.value(
+      items(~syntax, ~info_map, ~dynamics, ~elaborated, z),
+      ~default=[],
+    );
+};
+
 let get_sections =
     (
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
+      ~syntax: CachedSyntax.t,
+      ~dynamics: Language.Dynamics.Map.t,
       z: Zipper.t,
     )
     : list(list(Menu.item(command))) => {
   let ci = Indicated.ci_of(z, info_map);
   [
+    /* Section 0: The projector whose splice the caret is in */
+    SpliceHost.data(~syntax, ~info_map, ~dynamics, ~elaborated, z),
     /* Section 1: Navigation & Selection */
     jump_to_binding_data(info_map, ci) @ select_current_term_data(),
     /* Section 2: Clipboard */
@@ -462,10 +524,14 @@ let get_all_items =
     (
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
+      ~syntax: CachedSyntax.t,
+      ~dynamics: Language.Dynamics.Map.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~info_map, ~elaborated, z));
+  flatten_sections(
+    get_sections(~info_map, ~elaborated, ~syntax, ~dynamics, z),
+  );
 
 /* ============================================================
  * Update + keyboard
@@ -491,6 +557,8 @@ module WithContext = {
       (
         ~info_map: Language.Statics.Map.t,
         ~elaborated: Language.Exp.t,
+        ~syntax: CachedSyntax.t,
+        ~dynamics: Language.Dynamics.Map.t,
         ~zipper: Zipper.t,
         ~dispatch_menu: Menu.action => Ui_effect.t(unit),
         ~dispatch_action: command => Ui_effect.t(unit),
@@ -498,7 +566,8 @@ module WithContext = {
         key_str: string,
       )
       : option(Ui_effect.t(unit)) => {
-    let items = get_all_items(~info_map, ~elaborated, zipper);
+    let items =
+      get_all_items(~info_map, ~elaborated, ~syntax, ~dynamics, zipper);
     Menu.key_dispatcher(
       ~items,
       ~dispatch_menu,
@@ -523,13 +592,14 @@ let view =
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
+      ~dynamics: Language.Dynamics.Map.t,
       ~font_metrics: FontMetrics.t,
       ~model: Menu.t,
       z: Haz3lcore.Zipper.t,
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~info_map, ~elaborated, z);
+  let items = get_all_items(~info_map, ~elaborated, ~syntax, ~dynamics, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,

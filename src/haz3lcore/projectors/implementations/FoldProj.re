@@ -31,7 +31,7 @@ module M: Projector = {
     | Toggle;
 
   /* A label is part of its tuple entry or projection, not a term to fold */
-  let init = (any: Language.Any.t) =>
+  let init = (any: Language.Any.t, _: Base.segment) =>
     switch (any) {
     | Exp(_)
     | Pat(_)
@@ -42,7 +42,7 @@ module M: Projector = {
     | Mod(_)
     | Sig(_)
     | MPat(_)
-    | Any(_) => Some(default)
+    | Any(_) => Some((default, None))
     | Label(_) => None
     };
 
@@ -51,6 +51,8 @@ module M: Projector = {
 
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (m, _, _) =>
     ProjectorCore.Shape.inline(Unicode.Width.columns_of_string(m.text));
   let update = (m, _, _) => {

@@ -1614,6 +1614,7 @@ let tests = (
             ~syntax,
             ~info_map,
             ~elaborated=elab,
+            ~dynamics=Language.Dynamics.Map.empty,
             ~font_metrics=Web.FontMetrics.init,
             ~model=Web.ContextMenu.Model.opened,
             z_on_l,

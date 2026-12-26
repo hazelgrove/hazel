@@ -277,11 +277,14 @@ module M: Projector = {
   let focusable = Focusable.non;
   let elaborate_syntax = false;
 
-  let init = (info: TermBase.Any.t): option(model) =>
-    Option.is_some(SyntaxTerm.get_opt(info)) ? Some({ mode: Show }) : None;
+  let init = (info: TermBase.Any.t, _: Base.segment) =>
+    Option.is_some(SyntaxTerm.get_opt(info))
+      ? Some(({ mode: Show }, None)) : None;
 
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (_, info, _): ProjectorCore.Shape.t => {
     horizontal: SyntaxTerm.width_of_any(info),
     vertical: Tab(1),

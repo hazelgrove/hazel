@@ -617,6 +617,7 @@ let menu_text = (cell: Web.CellEditor.Model.t): string => {
     ~syntax=editor.syntax,
     ~info_map=statics.info_map,
     ~elaborated=statics.elaborated,
+    ~dynamics=Language.Dynamics.Map.empty,
     ~font_metrics=Web.FontMetrics.init,
     ~model=context_menu,
     editor.state.zipper,

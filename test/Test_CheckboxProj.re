@@ -34,8 +34,8 @@ let status: ProjectorBase.View.status = {
 
 let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
   let model =
-    switch (CheckboxProj.M.init(Exp(literal(b)))) {
-    | Some(m) => m
+    switch (CheckboxProj.M.init(Exp(literal(b)), [])) {
+    | Some((m, _)) => m
     | None => fail("a boolean literal is a checkbox")
     };
   let args: ProjectorBase.View.args(_, _) = {

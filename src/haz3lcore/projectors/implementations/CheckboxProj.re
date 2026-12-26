@@ -14,7 +14,8 @@ module M: Projector = {
     | _ => None
     };
 
-  let init = (any: Language.Any.t) => Option.map(bool_of(any), ~f=ignore);
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(bool_of(any), ~f=_ => ((), None));
 
   let get = (info: info): bool =>
     switch (
@@ -63,6 +64,8 @@ module M: Projector = {
   let elaborate_syntax = false;
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (_, _, _) => ProjectorCore.Shape.inline(2);
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;

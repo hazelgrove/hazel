@@ -557,8 +557,8 @@ let table_proj_error_tests = {
   module G = IdTagged.FreshGrammar.Exp;
   let good_table = mk_table([[("x", G.int(1))], [("x", G.int(2))]]);
   let model =
-    switch (TableProj.M.init(Exp(good_table))) {
-    | Some(m) => m
+    switch (TableProj.M.init(Exp(good_table), [])) {
+    | Some((m, _)) => m
     | None => fail("TableProj.init should succeed on a valid table")
     };
   [
@@ -614,7 +614,7 @@ let table_proj_error_tests = {
 /* The columns of code the projector reserves for a one-row table. */
 let reserved_width = (cells: list((string, Exp.t))): int => {
   let table = mk_table([cells]);
-  let model = TableProj.M.init(Exp(table)) |> Option.value_exn;
+  let (model, _) = TableProj.M.init(Exp(table), []) |> Option.value_exn;
   TableProj.M.placeholder(model, mk_info(Some(table)), _ => Util.Size.zero).
     horizontal;
 };

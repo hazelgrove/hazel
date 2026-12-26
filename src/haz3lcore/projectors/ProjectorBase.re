@@ -24,6 +24,10 @@ type external_action =
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
   | EscapeToLineEnd(ProjectorCore.Kind.t) /* Pass focus to parent editor, move to end of line */
   | SetSyntax(Base.segment) /* Set underlying syntax */
+  /* Set the underlying syntax to a term, printed. With [true], a splice in
+     the term whose id the old syntax has is the old splice, its code as
+     the user has it. */
+  | SetTerm(Any.t, bool)
   | JoinTextLines(int, int, Direction.t) /* Delete the final linebreak and return to a string */
   | FocusById(Util.Id.t); /* Focus a projector by its term id */
 
@@ -124,6 +128,26 @@ type info = {
 
 /* A projector-reported error, e.g. "can't render as table" */
 type error = {message: string};
+
+/* A context-menu item a projector contributes when the editor's context
+ * menu is opened with the caret in one of the projector's own splices
+ * (e.g. a table's row and column operations). Only the innermost projector
+ * holding the splice is asked, so for a table in a table's cell the menu
+ * shows the inner table's items. From #2415. */
+type context_action = {
+  label: string,
+  action: external_action,
+};
+
+/* A replacement for the projector's underlying syntax, returned by [init].
+ * A projector that changes its syntax as it is projected should prefer
+ * [Term]: the term it wants (e.g. list items in splices), which is printed
+ * to a segment as SetTerm does for later edits. [Syntax] is for a
+ * projector that needs to say which pieces. From #2415. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type init_override =
+  | Term(Any.t)
+  | Syntax(Base.segment);
 
 module View = {
   /* A projector has an inline view, which replaces the underlying
@@ -240,8 +264,13 @@ module type Projector = {
   type action;
   /* Init should return None if the projector doesn't want
    * to handle the provided term. Otherwise, it should
-   * return the desired initial state of the model. */
-  let init: Any.t => option(model);
+   * return the desired initial state of the model, and a
+   * replacement for the underlying syntax if it wants one.
+   * [init] is given the segment that was selected as well as
+   * its term. [Some(Term(t))] stores [t], printed, as the
+   * projector's syntax, as SetTerm does; [Some(Syntax(seg))]
+   * stores [seg]; [None] keeps the selected syntax. */
+  let init: (Any.t, Base.segment) => option((model, option(init_override)));
   /* Does this projector have some notion of internal
    * positions, whose handling should override the editor
    * caret & keyboard handlers? If so, provide handlers
@@ -294,6 +323,10 @@ module type Projector = {
   let update: (model, info, action) => model;
   /* Report an error if the projector can't render properly */
   let error: (model, info) => option(error);
+  /* Context-menu items for the menu opened with the caret in the
+   * projector's splice [splice] (see context_action); [] if it has
+   * none. */
+  let context_actions: (model, info, ~splice: Id.t) => list(context_action);
 };
 
 /* A cooked projector is the same as the base module
@@ -312,7 +345,9 @@ module Cook = (C: Projector) : Cooked => {
   let deserialize_m = s => s |> Sexplib.Sexp.of_string |> C.model_of_sexp;
   let serialize_a = a => a |> C.sexp_of_action |> Sexplib.Sexp.to_string;
   let deserialize_a = s => s |> Sexplib.Sexp.of_string |> C.action_of_sexp;
-  let init = any => C.init(any) |> Option.map(~f=serialize_m);
+  let init = (any, syntax) =>
+    C.init(any, syntax)
+    |> Option.map(~f=((model, override)) => (serialize_m(model), override));
   let focusable = C.focusable;
   let elaborate_syntax = C.elaborate_syntax;
   let view = (args: View.args(model, action)) =>
@@ -350,4 +385,6 @@ module Cook = (C: Projector) : Cooked => {
   let update = (m, i, a) =>
     C.update(m |> deserialize_m, i, a |> deserialize_a) |> serialize_m;
   let error = (m, i) => C.error(m |> deserialize_m, i);
+  let context_actions = (m, i, ~splice) =>
+    C.context_actions(m |> deserialize_m, i, ~splice);
 };

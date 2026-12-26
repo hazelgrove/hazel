@@ -111,8 +111,9 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 let projector_view =
     (~on_syntax, info: ProjectorBase.info, p: Piece.projector)
     : ProjectorBase.View.t => {
-  let model =
-    LivelitProj.M.init(Exp(exp_info(info).user_term)) |> Option.value_exn;
+  let (model, _) =
+    LivelitProj.M.init(Exp(exp_info(info).user_term), p.syntax)
+    |> Option.value_exn;
   LivelitProj.M.view({
     model,
     info,
@@ -120,6 +121,7 @@ let projector_view =
     parent: action => {
       switch (action) {
       | SetSyntax(segment) => on_syntax(segment)
+      | SetTerm(_)
       | SampleFocus(_)
       | Probe(_)
       | Remove
@@ -268,13 +270,13 @@ let tests = (
           bool,
           "doubly parenthesised",
           true,
-          Option.is_some(LivelitProj.M.init(init)),
+          Option.is_some(LivelitProj.M.init(init, [])),
         );
         check(
           bool,
           "not a livelit",
           true,
-          Option.is_none(LivelitProj.M.init(Exp(int_lit(1)))),
+          Option.is_none(LivelitProj.M.init(Exp(int_lit(1)), [])),
         );
       },
     ),

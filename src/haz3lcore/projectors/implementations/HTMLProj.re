@@ -127,9 +127,9 @@ module M: Projector = {
     | Refused(string)
     | Written;
 
-  let init = (any: Any.t): option(model) =>
+  let init = (any: Any.t, _: Base.segment) =>
     switch (any) {
-    | Exp(e) when is_html(e) => Some(None)
+    | Exp(e) when is_html(e) => Some((None, None))
     | Exp(_)
     | Pat(_)
     | Typ(_)
@@ -151,6 +151,8 @@ module M: Projector = {
      needs the editor's cell size; dev's View.args doesn't carry that. */
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (_, _, _) =>
     ProjectorCore.Shape.{
       horizontal: 40,

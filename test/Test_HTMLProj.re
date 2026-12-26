@@ -10,7 +10,7 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 let parse = Test_Statics_Prelude.parse_exp;
 
 let taken = (src: string): bool =>
-  Option.is_some(HTMLProj.M.init(Exp(parse(src))));
+  Option.is_some(HTMLProj.M.init(Exp(parse(src)), []));
 
 /* Programs, and whether the projector takes them. */
 let init_table: list((string, bool)) = [
@@ -96,8 +96,8 @@ let view_args =
     switch (holding) {
     | Some(model) => model
     | None =>
-      switch (HTMLProj.M.init(Exp(parse(src)))) {
-      | Some(model) => model
+      switch (HTMLProj.M.init(Exp(parse(src)), [])) {
+      | Some((model, _)) => model
       | None => fail("not taken: " ++ src)
       }
     };
@@ -106,6 +106,7 @@ let view_args =
     | SetSyntax(seg) =>
       sent := [seg, ...sent^];
       Virtual_dom.Vdom.Effect.Ignore;
+    | SetTerm(_)
     | SampleFocus(_)
     | Probe(_)
     | Remove
@@ -594,7 +595,7 @@ let non_expressions: list((string, Any.t)) =
 let sort_tests =
   List.map(non_expressions, ~f=((what, any)) =>
     test_case("it does not take " ++ what, `Quick, () =>
-      check(bool, "taken", false, Option.is_some(HTMLProj.M.init(any)))
+      check(bool, "taken", false, Option.is_some(HTMLProj.M.init(any, [])))
     )
   )
   @ List.map(

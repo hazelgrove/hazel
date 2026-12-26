@@ -137,11 +137,11 @@ module M: Projector = {
     | None => None
     };
 
-  let init = (any: Language.Any.t) =>
+  let init = (any: Language.Any.t, _: Base.segment) =>
     switch (any) {
     | Exp(e) =>
       switch (livelit_app(e)) {
-      | Some(_) => Some()
+      | Some(_) => Some(((), None))
       | None => None
       }
     | Pat(_)
@@ -232,6 +232,8 @@ module M: Projector = {
 
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (_model, info, _): ProjectorCore.Shape.t => {
     /* Default size */
     let default = ProjectorCore.Shape.inline(32);

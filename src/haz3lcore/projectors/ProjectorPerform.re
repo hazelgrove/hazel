@@ -49,8 +49,14 @@ let init =
   | (None, Some(Exp(exp))) when P.elaborate_syntax =>
     let* elab_exp =
       Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
-    let+ model_str = P.init(Exp(elab_exp));
-    Base.Projector(ProjectorCore.mk(kind, seg, model_str));
+    let+ (model_str, override) = P.init(Exp(elab_exp), seg);
+    Base.Projector(
+      ProjectorCore.mk(
+        kind,
+        ProjectorInit.resolve_override(seg, override),
+        model_str,
+      ),
+    );
   | (None, _) => None
   };
 };
@@ -103,6 +109,33 @@ let unsplice_segment = (seg: Base.segment): Base.segment => {
     );
   go(Segment.close_splices(seg));
 };
+
+/* A term printed as a projector's syntax, as SetTerm and a Term init
+ * override print it: with [~preserve_splices], each splice in the term
+ * that the old syntax has by id keeps its code as the user has it. */
+let term_to_segment =
+    (~original_syntax: Base.segment, ~preserve_splices: bool, term) =>
+  ExpToSegment.any_to_projector_segment(
+    ~settings={
+      ...
+        ExpToSegment.Settings.of_core(
+          ~inline=true,
+          Language.CoreSettings.off,
+        ),
+      show_unknown_as_hole: false,
+    },
+    ~original_syntax,
+    ~preserve_splices,
+    term,
+  );
+
+/* ProjectorInit cannot depend on ExpToSegment (see its term_printer), so
+ * it is handed the printer here, as this module is initialized. */
+ProjectorInit.term_printer :=
+  (
+    (~original_syntax, term) =>
+      term_to_segment(~original_syntax, ~preserve_splices=true, term)
+  );
 
 let update_piece =
     (f: Base.projector => Base.projector, id: Id.t, piece: Base.piece)
@@ -319,17 +352,17 @@ let model_at =
     pr.model;
   };
 
-let go =
-    (
-      term_data: TermData.t,
-      a: Action.project,
-      z: Zipper.t,
-      projector_list: list(Id.t),
-      refractor_list: list(Id.t),
-      ~elaborated: Language.Exp.t,
-      ~root,
-    )
-    : result(ZipperBase.t, Action.Failure.t) => {
+let rec go =
+        (
+          term_data: TermData.t,
+          a: Action.project,
+          z: Zipper.t,
+          projector_list: list(Id.t),
+          refractor_list: list(Id.t),
+          ~elaborated: Language.Exp.t,
+          ~root,
+        )
+        : result(ZipperBase.t, Action.Failure.t) => {
   /* Indices are baked into view closures at render time and can be stale
    * by the time the action runs, so resolve via nth_opt: an out-of-range
    * index drops the action (Cant_project) rather than raising mid-update. */
@@ -529,6 +562,41 @@ let go =
         } else {
           Ok(update(f, id, z));
         };
+      };
+    }
+  /* A refractor's syntax is the program's own code, which has no splices
+     to keep: the term goes as new syntax. */
+  | SetTerm(idx, kind, term, _) when ProjectorCore.Kind.is_refractor(kind) =>
+    let seg =
+      term_to_segment(~original_syntax=[], ~preserve_splices=false, term);
+    go(
+      term_data,
+      SetSyntax(idx, kind, seg),
+      z,
+      projector_list,
+      refractor_list,
+      ~elaborated,
+      ~root,
+    )
+  | SetTerm(idx, kind, term, preserve_splices) =>
+    switch (idx_to_id(kind, idx)) {
+    | None => Error(Cant_project)
+    | Some(id) =>
+      Util.AgentPulse.projector_commit := true;
+      let print = original_syntax =>
+        term_to_segment(~original_syntax, ~preserve_splices, term);
+      let f = (p: Base.projector) => {
+        ...p,
+        syntax: print(p.syntax),
+      };
+      /* Sent from inside one of its splices, the new syntax may not hold
+         the caret's splice: the caret goes beside the projector. */
+      if (inside_projector(id, z)) {
+        let z = update_from_root(f, id, z);
+        let beside = Move.jump_to_side_of_id(Right, z, id);
+        Ok(Option.value(beside, ~default=z));
+      } else {
+        Ok(update(f, id, z));
       };
     }
   | SetModel(idx, kind, new_model) =>

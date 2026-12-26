@@ -27,8 +27,8 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
   | None => failf("no use of %s in: %s", x, code)
   | Some(info) =>
     let model =
-      switch (TypeProj.M.init(Exp(Exp.fresh(EmptyHole)))) {
-      | Some(model) => model
+      switch (TypeProj.M.init(Exp(Exp.fresh(EmptyHole)), [])) {
+      | Some((model, _)) => model
       | None => fail("the type probe applies to expressions")
       };
     let ProjectorBase.View.{ offside, _ } =

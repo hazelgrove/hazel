@@ -67,7 +67,8 @@ module Update = {
       | None => u
       };
     | Project(
-        SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
+        SetSyntax(_) | SetTerm(_) | SetIndicated(_) | RemoveIndicated |
+        Focus(_) |
         SampleFocus(_) |
         Escape(_) |
         EscapeToLineEnd(_) |
@@ -172,6 +173,7 @@ module Update = {
              | Project(
                  SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
                  SetSyntax(_) |
+                 SetTerm(_) |
                  SetModel(_) |
                  Focus(_) |
                  Escape(_) |
@@ -948,6 +950,8 @@ module View = {
             ContextMenu.WithContext.handle_listener_key(
               ~info_map=model.statics.info_map,
               ~elaborated=model.statics.elaborated,
+              ~syntax=model.editor.syntax,
+              ~dynamics,
               ~zipper=model.editor.state.zipper,
               ~dispatch_menu=a => inject(ContextMenu(a)),
               ~dispatch_action=perform_from_menu,
@@ -1004,6 +1008,7 @@ module View = {
                   ~syntax=model.editor.syntax,
                   ~info_map=model.statics.info_map,
                   ~elaborated=model.statics.elaborated,
+                  ~dynamics,
                   ~font_metrics=globals.font_metrics,
                   ~model=model.context_menu,
                   model.editor.state.zipper,

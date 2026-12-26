@@ -55,6 +55,7 @@ type project =
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Util.Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
+  | SetTerm(int, ProjectorCore.Kind.t, Language.Any.t, bool) /* Set underlying syntax to a term, printed, keeping its splices or not */
   | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Util.Direction.t) /* Pass control to parent editor */

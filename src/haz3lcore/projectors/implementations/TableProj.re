@@ -53,7 +53,8 @@ module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
-  let init = (any: Any.t) => Option.map(table_of(any), ~f=ignore);
+  let init = (any: Any.t, _: Base.segment) =>
+    Option.map(table_of(any), ~f=_ => ((), None));
 
   let focusable =
     Focusable.{
@@ -63,6 +64,8 @@ module M: Projector = {
   let elaborate_syntax = true;
   /* Draws no splices. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (_, info, _) =>
     switch (get(info)) {
     | None =>
