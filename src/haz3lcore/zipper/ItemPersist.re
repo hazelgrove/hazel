@@ -18,78 +18,6 @@ type t = {
 let item_key = id => "item:" ++ id;
 let keys = t => List.map(t.roster, ~f=item_key);
 
-/* Zipper.zip concatenates the selection and its siblings, then closes
-   each ancestor around them. Remember where to split them again. Moving
-   the caret by playing editor actions would reassemble unfinished tiles.
-   An unparsed suggestion is a flat token outside the backup program. */
-[@deriving sexp]
-type context = (Zipper.t, list((int, int)), int, int);
-
-let context = (z: Zipper.t) => {
-  let content = Zipper.clear_unparsed_buffer(z).selection.content;
-  let blank: Zipper.t = {
-    ...z,
-    selection:
-      List.is_empty(content)
-        ? z.selection
-        : {
-          ...z.selection,
-          content: [],
-        },
-    relatives: {
-      siblings: ([], []),
-      ancestors: [],
-    },
-  };
-  let path =
-    List.rev_map(z.relatives.ancestors, ~f=((a: Ancestor.t, (pre, _))) =>
-      (List.length(pre), List.length(fst(a.children)))
-    );
-  (
-    blank,
-    path,
-    List.length(fst(z.relatives.siblings)),
-    List.length(content),
-  )
-  |> sexp_of_context
-  |> Sexplib.Sexp.to_string;
-};
-
-let restore = (context, seg): Zipper.t => {
-  let (z, path, left, selected) =
-    context_of_sexp(Sexplib.Sexp.of_string(context));
-  let (seg, ancestors) =
-    List.fold(
-      path,
-      ~init=(seg, []),
-      ~f=((seg, ancestors), (at, child)) => {
-        let (pre, rest) = ListUtil.split_n(at, seg);
-        switch (rest) {
-        | [Piece.Tile(t), ...suf] =>
-          let (seg, a) = Ancestor.unzip(child, t);
-          (seg, [(a, (pre, suf)), ...ancestors]);
-        | _ => failwith("missing ancestor")
-        };
-      },
-    );
-  let (pre, rest) = ListUtil.split_n(left, seg);
-  let (content, suf) = ListUtil.split_n(selected, rest);
-  {
-    ...z,
-    selection:
-      selected == 0
-        ? z.selection
-        : {
-          ...z.selection,
-          content,
-        },
-    relatives: {
-      siblings: (pre, suf),
-      ancestors,
-    },
-  };
-};
-
 type saved = {
   slices: list((string, Segment.t)),
   manuals: Refractors.RefractorList.t,
@@ -123,14 +51,17 @@ let save = (~store, ~prev, z: Zipper.t) => {
   let same_pins =
     phys_equal(previous.manuals, manuals)
     || Poly.equal(previous.manuals, manuals);
-  let reusable = (slice, (_, old)) => {
+  /* The text printer unfolds projectors, so a pin on a piece inside a
+     fold contributes to this backup too. Only look inside pieces when
+     manual probes have changed. */
+  let same_backup = slice => {
+    let ids = Segment.IDs.all(slice);
     let pins =
-      List.filter(~f=((id, _)) =>
-        Option.is_some(Segment.find_ctx(slice, id))
-      );
-    Segment.ptr_eq(old, slice)
-    && (same_pins || Poly.equal(pins(previous.manuals), pins(manuals)));
+      List.filter(~f=((id, _)) => List.mem(ids, id, ~equal=Id.equal));
+    Poly.equal(pins(previous.manuals), pins(manuals));
   };
+  let reusable = (slice, (_, old)) =>
+    Segment.ptr_eq(old, slice) && (same_pins || same_backup(slice));
   let save_item = slice => {
     let candidates =
       Hashtbl.find_multi(by_id, Piece.id(List.hd_exn(slice)));
@@ -143,10 +74,7 @@ let save = (~store, ~prev, z: Zipper.t) => {
     };
   };
   let slices =
-    Zipper.clear_unparsed_buffer(z)
-    |> Zipper.zip
-    |> Segment.top_items
-    |> List.map(~f=save_item);
+    Zipper.Snapshot.segment(z) |> Segment.top_items |> List.map(~f=save_item);
   let roster = List.map(slices, ~f=fst);
   let keep = Hash_set.of_list((module String), roster);
   List.iter(previous.slices, ~f=((id, _)) =>
@@ -157,7 +85,9 @@ let save = (~store, ~prev, z: Zipper.t) => {
   (
     {
       roster,
-      context: context(z),
+      context:
+        Zipper.Snapshot.(sexp_of_context(context(z)))
+        |> Sexplib.Sexp.to_string,
     },
     {
       slices,
@@ -168,7 +98,7 @@ let save = (~store, ~prev, z: Zipper.t) => {
 
 /* The sexp is one line. Keep the text independent of both decoders.
    If either fails parse the entire backup once, with fresh, coherent ids. */
-let load = (~store, ~root, { roster, context }) =>
+let load = (~store, ~root, { roster, context: encoded }) =>
   try({
     let items =
       List.map(
@@ -184,7 +114,13 @@ let load = (~store, ~root, { roster, context }) =>
           List.map(items, ~f=((id, (raw, _))) =>
             (id, Segment.t_of_sexp(Sexplib.Sexp.of_string(raw)))
           );
-        let z = restore(context, List.concat_map(slices, ~f=snd));
+        let z =
+          Zipper.Snapshot.(
+            restore(
+              context_of_sexp(Sexplib.Sexp.of_string(encoded)),
+              List.concat_map(slices, ~f=snd),
+            )
+          );
         (
           z,
           Some({

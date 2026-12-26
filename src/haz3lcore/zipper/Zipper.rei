@@ -11,6 +11,16 @@ let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
 let rescan_reassemble:
   (~with_parent: bool=?, Util.Direction.t, t, ~root: Sort.t) => t;
 let clear_unparsed_buffer: t => t;
+/* Exact decomposition, including incomplete tiles. An unparsed buffer
+   belongs to the context, outside the segment. */
+module Snapshot: {
+  [@deriving sexp]
+  type context;
+  let context: t => context;
+  let segment: t => Segment.t;
+  let restore: (context, Segment.t) => t;
+  let after_move: (t, t) => t;
+};
 let destroy_selection: t => t;
 let char_selection_offsets: t => (option(int), option(int));
 let has_char_selection: t => bool;

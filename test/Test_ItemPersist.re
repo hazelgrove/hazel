@@ -27,7 +27,7 @@ let mem_store = (): (ItemPersist.store, ref(list((string, string)))) => {
 let sets = log =>
   List.filter(~f=((op, _)) => String.equal(op, "set"), log^) |> List.length;
 
-let doc = "let a : Int = 1 in\nlet b : Int = a + 1 in\nlet c : Int = b * 2 in\na + b + c";
+let doc = "module M = {let a = 1; let b = 2} in\nlet b : Int = M.b + 1 in\nlet c : Int = b * 2 in\nM.a + b + c";
 let parse = text =>
   PersistentZipper.from_backup_text(text ++ "\n", ~root=Exp);
 let check_zip = (z, restored) =>
@@ -49,6 +49,39 @@ let round_trip = z => {
   let (restored, _) =
     Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
   check_zip(z, restored);
+};
+
+/* A move can reassemble tiles. When the program really is unchanged,
+   closing and reopening it at the new position must preserve both the
+   raw result of the move and the existing bodies in the store. */
+let movement = {
+  let programs = [|doc, "let x = ^^fold(1) in\nlet y = (2 + 3) in\nx + y"|];
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=120,
+    "a move preserves the zipper and reuses unchanged definitions",
+    Test_RoundtripFuzz.edits_of(programs),
+    case => {
+      let (_, z) =
+        Test_RoundtripFuzz.(
+          edited(programs, ~edit=n => [wide_action_of(n)], case)
+        );
+      let (store, log) = mem_store();
+      let (_, saved) = ItemPersist.save(~store, ~prev=None, z);
+      let raw = Test_RoundtripFuzz.apply(z, Move(Start));
+      let moved = Zipper.Snapshot.after_move(z, raw);
+      check_zip(raw, moved);
+      log := [];
+      let (head, _) = ItemPersist.save(~store, ~prev=Some(saved), moved);
+      if (Poly.equal(Zipper.zip(z), Zipper.zip(raw))) {
+        check(int, "no changed body", 0, sets(log));
+      };
+      let (restored, _) =
+        Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
+      check_zip(raw, restored);
+      true;
+    },
+  );
 };
 
 let tests = (
@@ -114,7 +147,7 @@ let tests = (
         let (store, log) = mem_store();
         let z = parse(doc);
         let (head, _) = ItemPersist.save(~store, ~prev=None, z);
-        check(int, "three definitions and tail", 4, sets(log));
+        check(int, "one module, two definitions and tail", 4, sets(log));
         let (z, prev) =
           Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
         log := [];
@@ -156,7 +189,7 @@ let tests = (
       `Quick,
       () => {
         let (store, log) = mem_store();
-        let text = "let a = ^^fold(1) in\nlet b = ^^probe_drawer(^^slider(30)) in\na + b\n\n";
+        let text = "let a = ^^fold(^^probe(1) + 2) in\nlet b = ^^probe_drawer(^^slider(30)) in\na + b\n\n";
         let z = parse(text);
         let (head, saved) = ItemPersist.save(~store, ~prev=None, z);
         let key = List.nth_exn(ItemPersist.keys(head), 1);
@@ -181,7 +214,7 @@ let tests = (
         let unpinned = Zipper.update_manuals(_ => [], z);
         let (head, _) =
           ItemPersist.save(~store, ~prev=Some(saved), unpinned);
-        check(int, "only the probe's backup changed", 1, sets(log));
+        check(int, "only the two pinned definitions changed", 2, sets(log));
         corrupt(List.last_exn(ItemPersist.keys(head)));
         let (backup, _) =
           Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
@@ -193,5 +226,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ movement,
 );

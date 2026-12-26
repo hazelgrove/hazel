@@ -221,6 +221,8 @@ let arb_editor_source = size =>
          | 0 => body
          | 1 => "# " ++ value ++ " #\n^^fold(" ++ body ++ ")"
          | 2 => "let x = ^^fold(^^slider(" ++ value ++ ")) in\n# x # " ++ body
+         | _ when n mod 8 == 3 =>
+           "module M = { let x = " ++ value ++ "; let y = x } in\n" ++ body
          | _ => "let x = " ++ value ++ " in\nlet y = ^^probe(x) in\n" ++ body
          };
        })

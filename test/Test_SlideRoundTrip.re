@@ -502,7 +502,29 @@ module Edits = {
             ],
           )
         | _ =>
-          try_action(page, perform(Test_RoundtripFuzz.wide_action_of(k)))
+          let a = Test_RoundtripFuzz.wide_action_of(k);
+          /* SaveLeft steps the model without rendering between actions.
+             A click needs the page to have measured the last edit. */
+          let page =
+            switch (a) {
+            | Move(Point(_)) =>
+              /* Take a pending replacement before clicking. A direct
+                 click that clears it can put the caret beside a fresh
+                 hole absent from the measured program. */
+              let z =
+                Page.Update.get_editor(page.current).editor.state.zipper;
+              let page =
+                Selection.non_empty_parsed_buffer(z.selection)
+                  ? try_action(page, perform(Buffer(Accept))) : page;
+              History.Update.calculate(
+                ~schedule_action=_ => (),
+                ~is_edited=true,
+                ~dynamics=false,
+                page,
+              );
+            | _ => page
+            };
+          try_action(page, perform(a));
         };
       n land 16 == 0 ? page : run(page, Save);
     };
@@ -736,20 +758,21 @@ module Work = {
     let editor = CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
     Slide.mk_code(~name, ~editor, ());
   };
-  let type_key = (slide: Slide.t): Slide.t =>
+  let act = (a, slide: Slide.t): Slide.t =>
     switch (slide.kind) {
     | Code({ editor, agent }) =>
       let editor =
         CellEditor.Update.update(
           ~mode=Editable,
           ~settings=Settings.Model.init,
-          MainEditor(Perform(Insert("2"))),
+          MainEditor(Perform(a)),
           editor,
         ).
           model;
       Slide.mk_code(~name, ~editor, ~agent, ());
     | Drv(_) => assert(false)
     };
+  let type_key = act(Insert("2"));
   let save = (slide: Slide.t) =>
     SlideStore.save_current(
       ~autosave=true,
@@ -868,6 +891,60 @@ let size_case = lines =>
     )
   });
 
+let click_case =
+  Alcotest.test_case("click across definitions before typing", `Quick, () => {
+    Test_HazelDB.DB.(
+      run(() => {
+        let initial = Work.make(6, 5);
+        Work.save(initial);
+        commit();
+        let click = (slide, (row, col)) => {
+          reset_count();
+          let goal: Util.Point.t = {
+            row,
+            col,
+          };
+          let moved = Work.act(Move(Point(goal, None)), slide);
+          if (row == 4) {
+            /* A save can also fall between the click and the key. */
+            Work.save(moved);
+            Alcotest.check(
+              Alcotest.int,
+              "just the caret",
+              1,
+              count("writes.length"),
+            );
+            commit();
+            reset_count();
+          };
+          let edited = Work.type_key(moved);
+          Work.save(edited);
+          Alcotest.check(
+            Alcotest.int,
+            "only the edited definition",
+            3,
+            count("writes.length"),
+          );
+          commit();
+          let opened = Work.load();
+          Alcotest.check(
+            Alcotest.bool,
+            "the complete zipper",
+            true,
+            Poly.equal(
+              observe(~built_in=false, edited),
+              observe(~built_in=false, opened),
+            ),
+          );
+          opened;
+        };
+        ignore(
+          List.fold([(0, 10), (4, 15), (2, 15)], ~init=initial, ~f=click),
+        );
+      })
+    )
+  });
+
 let tests = (
   "SlideRoundTrip",
   Edits.tests
@@ -886,5 +963,6 @@ let tests = (
         HazelDB.kv_clear();
         Exn.protect(~f=() => round_trip(sample), ~finally=HazelDB.kv_clear);
       },
-    ),
+    )
+  @ [click_case],
 );

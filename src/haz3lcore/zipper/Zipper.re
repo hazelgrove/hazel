@@ -293,6 +293,140 @@ let clear_unparsed_buffer = (z: t) =>
   | Normal => z
   };
 
+/* A movement disassembles and reassembles every tile it crosses.
+   Keep the original pieces when closing and reopening the same program.
+   Only the outer ancestor needs remembering. All the other pieces are
+   right there in its siblings. */
+module Snapshot = {
+  let content = z => clear_unparsed_buffer(z).selection.content;
+  let enclosing: PhysMemo.t(Relatives.t, (Segment.t, Piece.t)) =
+    PhysMemo.create();
+  let remember = (z: t, piece) =>
+    PhysMemo.set(enclosing, z.relatives, (content(z), piece));
+  let outer = (z: t) => ListUtil.split_last_opt(z.relatives.ancestors);
+  let close = (z: t, ancestors, a) =>
+    switch (PhysMemo.find(enclosing, z.relatives)) {
+    | Some((sel, piece)) when phys_equal(sel, content(z)) => piece
+    | _ =>
+      let child =
+        Relatives.zip(
+          ~sel=content(z),
+          {
+            ...z.relatives,
+            ancestors,
+          },
+        );
+      let piece = Piece.Tile(Ancestor.zip(child, a));
+      remember(z, piece);
+      piece;
+    };
+  let segment = (z: t) =>
+    switch (outer(z)) {
+    | None => Siblings.zip(~sel=content(z), z.relatives.siblings)
+    | Some((ancestors, (a, sibs))) =>
+      Siblings.zip(~sel=[close(z, ancestors, a)], sibs)
+    };
+
+  /* Zipper.zip concatenates the selection and its siblings, then closes
+     each ancestor around them. Remember where to split them again. Moving
+     the caret by playing editor actions would reassemble unfinished tiles.
+     An unparsed suggestion is a flat token outside the backup program. */
+  [@deriving sexp]
+  type context = (t, list((int, int)), int, int);
+
+  let context = (z: t) => {
+    let content = content(z);
+    let blank: t = {
+      ...z,
+      selection:
+        List.is_empty(content)
+          ? z.selection
+          : {
+            ...z.selection,
+            content: [],
+          },
+      relatives: {
+        siblings: ([], []),
+        ancestors: [],
+      },
+    };
+    let path =
+      List.rev_map(z.relatives.ancestors, ~f=((a: Ancestor.t, (pre, _))) =>
+        (List.length(pre), List.length(fst(a.children)))
+      );
+    (
+      blank,
+      path,
+      List.length(fst(z.relatives.siblings)),
+      List.length(content),
+    );
+  };
+
+  let restore = ((z, path, left, selected): context, whole): t => {
+    let (seg, ancestors) =
+      List.fold(
+        path,
+        ~init=(whole, []),
+        ~f=((seg, ancestors), (at, child)) => {
+          let (pre, rest) = ListUtil.split_n(at, seg);
+          switch (rest) {
+          | [Piece.Tile(t), ...suf] =>
+            let (seg, a) = Ancestor.unzip(child, t);
+            (seg, [(a, (pre, suf)), ...ancestors]);
+          | _ => failwith("missing ancestor")
+          };
+        },
+      );
+    let (pre, rest) = ListUtil.split_n(left, seg);
+    let (content, suf) = ListUtil.split_n(selected, rest);
+    let z = {
+      ...z,
+      selection:
+        selected == 0
+          ? z.selection
+          : {
+            ...z.selection,
+            content,
+          },
+      relatives: {
+        siblings: (pre, suf),
+        ancestors,
+      },
+    };
+    Option.iter(List.hd(path), ~f=((at, _)) =>
+      remember(z, List.nth_exn(whole, at))
+    );
+    z;
+  };
+
+  let after_move = (before: t, moved: t) =>
+    if (phys_equal(before.relatives, moved.relatives)) {
+      moved;
+    } else {
+      switch (outer(before), outer(moved)) {
+      | (Some((inner, (a, sides))), Some((inner', (a', sides'))))
+          when phys_equal(sides, sides') =>
+        /* An arrow inside one definition needn't visit all the others. */
+        let piece = close(before, inner, a);
+        if (Poly.equal(piece, close(moved, inner', a'))) {
+          remember(moved, piece);
+        };
+        moved;
+      | _ =>
+        let old = segment(before);
+        let fresh = zip(clear_unparsed_buffer(moved));
+        if (Segment.ptr_eq(old, fresh)) {
+          moved;
+        } else {
+          let seg =
+            Poly.equal(old, fresh)
+              ? old : Segment.restore_identity(old, fresh);
+          restore(context(moved), seg);
+        };
+      };
+    };
+};
+
 let unselect = (~erase_buffer=false, z: t): t => {
   /* NOTE(andrew): Erase buffer flag only applies to unparsed buffer,
    * that is, the buffer style that just contains a single flat token.

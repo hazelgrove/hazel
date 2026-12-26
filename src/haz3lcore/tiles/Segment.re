@@ -803,44 +803,47 @@ and remold_exp = (acc: t, shape, seg: t): t =>
     | Grout(_) => remold_exp([hd, ...acc], shape, tl)
     | Projector(p) =>
       remold_exp([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
-    | Tile(t) =>
-      switch (remold_operand(Exp, shape, t, tl)) {
-      | None => remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+    | Tile(original) =>
+      switch (remold_operand(Exp, shape, original, tl)) {
+      | None => remold_exp([hd, ...acc], snd(Tile.shapes(original)), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
       | Some(t) =>
+        /* At the top level of an expression keep unmodified definitions
+           here, while their children are still shared. */
+        let piece = Poly.equal(original, t) ? hd : Tile(t);
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Pat }) =>
           let (acc, shape, rest) =
-            remold_pat_uni([Tile(t), ...acc], shape, tl, [Exp]);
+            remold_pat_uni([piece, ...acc], shape, tl, [Exp]);
           remold_exp(acc, shape, rest);
         | (_, { shape, sort: TPat }) =>
           let (acc, shape, rest) =
-            remold_tpat_uni([Tile(t), ...acc], shape, tl, [Exp]);
+            remold_tpat_uni([piece, ...acc], shape, tl, [Exp]);
           remold_exp(acc, shape, rest);
         | (_, { shape, sort: Typ }) =>
           let (acc, shape, rest) =
-            remold_typ_uni([Tile(t), ...acc], shape, tl, [Exp]);
+            remold_typ_uni([piece, ...acc], shape, tl, [Exp]);
           remold_exp(acc, shape, rest);
         | (_, { shape, sort: Rul }) =>
-          remold_rul([Tile(t), ...acc], shape, tl)
+          remold_rul([piece, ...acc], shape, tl)
         | (_, { shape, sort: Drv(_) as sort }) =>
           let (acc, shape, rest) =
-            remold_template_uni(sort, [Tile(t), ...acc], shape, tl);
+            remold_template_uni(sort, [piece, ...acc], shape, tl);
           remold_exp(acc, shape, rest);
         | (_, { shape, sort: Mod }) =>
           let (acc, shape, rest) =
-            remold_mod_uni([Tile(t), ...acc], shape, tl, [Sort.Exp]);
+            remold_mod_uni([piece, ...acc], shape, tl, [Sort.Exp]);
           remold_exp(acc, shape, rest);
         | (_, { shape: Concave(_) as shape, sort: Label }) =>
           let (acc, shape, rest) =
-            remold_label_uni([Tile(t), ...acc], shape, tl);
+            remold_label_uni([piece, ...acc], shape, tl);
           remold_exp(acc, shape, rest);
         | (_, { shape: Convex, sort: Label })
         | (_, { sort: Any | Exp | Sig | MPat, _ }) =>
-          remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
-        }
+          remold_exp([piece, ...acc], snd(Tile.shapes(t)), tl)
+        };
       }
     }
   }

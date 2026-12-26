@@ -74,19 +74,23 @@ let nib_sorts =
     _ => (Sort.Any, Sort.Any),
   );
 
+/* A single shard is already disassembled. Keep its identity when the
+   caret passes over it. */
 let pop_l = (p: t): (t, segment) =>
   switch (p) {
-  | Tile(t) => Tile.pop_l(t)
+  | Tile({ shards: [_], children: [], _ })
   | Grout(_)
   | Secondary(_)
   | Projector(_) => (p, [])
+  | Tile(t) => Tile.pop_l(t)
   };
 let pop_r = (p: t): (segment, t) =>
   switch (p) {
-  | Tile(t) => Tile.pop_r(t)
+  | Tile({ shards: [_], children: [], _ })
   | Grout(_)
   | Secondary(_)
   | Projector(_) => ([], p)
+  | Tile(t) => Tile.pop_r(t)
   };
 
 let disassemble = (p: t): segment =>

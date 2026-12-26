@@ -110,7 +110,8 @@ let deletions = (d: Util.Direction.t): list(Action.t) =>
     Action.Destruct(Local(d, chunk))
   );
 /* action_of's edits, and selecting, unselecting, deleting both ways and by
-   word, projecting and probing: for laws whose domain includes projectors. */
+   word, clicking across lines, projecting and probing: for laws whose domain
+   includes projectors. */
 let wide_action_of = (n: int): Action.t => {
   let k = n / 5;
   switch (n mod 5) {
@@ -122,6 +123,12 @@ let wide_action_of = (n: int): Action.t => {
     | 2 => Project(RemoveIndicated)
     | 3 => Probe(ToggleManual)
     | 4 => Probe(ToggleAuto)
+    | _ when k / 6 mod 3 == 0 =>
+      let goal: Util.Point.t = {
+        row: k / 18 mod 4,
+        col: k / 72 mod 24,
+      };
+      Move(Point(goal, None));
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
     }
   | 2 =>
