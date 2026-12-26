@@ -267,7 +267,7 @@ let split_at_label_sep =
   let rec go = (prefix, ps: Base.segment) =>
     switch (ps) {
     | [] => None
-    | [Base.Tile(t) as eq, ...rest] when Tile.label(t) == ["="] =>
+    | [Base.Tile(t) as eq, ...rest] when Tile.has_label(t, ["="]) =>
       Some((List.rev([eq, ...prefix]), rest))
     | [p, ...rest] => go([p, ...prefix], rest)
     };
@@ -326,7 +326,7 @@ let wrap_row_cells = (row: Base.segment): option(Base.segment) => {
   let (lead, core, trail) = split_outer_secondary(row);
   switch (core) {
   | [Tile({ children: [tuple_child], _ } as t)]
-      when Tile.label(t) == ["(", ")"] =>
+      when Tile.has_label(t, ["(", ")"]) =>
     let tuple_child = map_comma_groups(wrap_cell_value, tuple_child);
     Some(
       lead
@@ -350,7 +350,7 @@ let rec splice_table_cells = (seg: Base.segment): option(Base.segment) => {
   let (lead, core, trail) = split_outer_secondary(seg);
   switch (core) {
   | [Tile({ children: [child], _ } as t)]
-      when Tile.label(t) == ["(", ")"] =>
+      when Tile.has_label(t, ["(", ")"]) =>
     let+ child = splice_table_cells(child);
     lead
     @ [
@@ -361,7 +361,7 @@ let rec splice_table_cells = (seg: Base.segment): option(Base.segment) => {
     ]
     @ trail;
   | [Tile({ children: [items], _ } as t)]
-      when Tile.label(t) == ["[", "]"] =>
+      when Tile.has_label(t, ["[", "]"]) =>
     let (rows, commas) = Segment.split_at_commas(items);
     let+ rows = Util.OptUtil.traverse(wrap_row_cells, rows);
     let items =

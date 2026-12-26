@@ -1777,16 +1777,6 @@ let trim_secondary: (Direction.t, t) => t = (d, ps) => {
   trim_f(trim_l, d, ps);
 };
 
-/* The secondary pieces a segment starts with, and the rest */
-let rec take_while_secondary = (seg: t): (t, t) =>
-  switch (seg) {
-  | [] => ([], [])
-  | [Piece.Secondary(_) as p, ...rest] =>
-    let (taken, remaining) = take_while_secondary(rest);
-    ([p, ...taken], remaining);
-  | rest => ([], rest)
-  };
-
 /* The groups between a segment's top-level commas, and the commas */
 let split_at_commas = (seg: t): Aba.t(t, Piece.t) =>
   fold_right(
