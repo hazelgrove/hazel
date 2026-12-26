@@ -31,6 +31,7 @@ type flat;
 type token =
   | Whole(Piece.t)
   | Shard(Tile.t, int);
+let token_eq: (token, token) => bool;
 type chunk = {
   /* its item's anchor (ItemSpans), derived for a module's head and foot:
      the chunk's stable identity */

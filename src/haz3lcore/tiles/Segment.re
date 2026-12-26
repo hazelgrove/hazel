@@ -562,9 +562,7 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     );
   /* Keep a tile when neither its mold nor any child changed. Even a
      same-sort child can need a remold (a stale label, above). */
-  Form.equal(remolded.form, t.form)
-  && Sort.equal(remolded.sort, t.sort)
-  && List.equal(Int.equal, remolded.shards, t.shards)
+  Tile.same_shape(remolded, t)
   && List.for_all2_exn(~f=phys_equal, children, t.children)
     ? t
     : {

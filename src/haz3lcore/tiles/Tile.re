@@ -9,6 +9,12 @@ exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
+/* Everything about this tile's own syntax, independent of identity and
+   descendants. A new tile field must be accounted for here. */
+[@warning "@9"]
+let same_shape = ({ id: _, form, sort, shards, children: _ }: t, other: t) =>
+  form == other.form && Sort.equal(sort, other.sort) && shards == other.shards;
+
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
 let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
 let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;

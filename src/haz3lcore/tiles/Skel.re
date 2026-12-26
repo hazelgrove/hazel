@@ -69,8 +69,10 @@ let alike = (p: Piece.t, q: Piece.t): bool => {
        (ProjectorCore.shapes) */
     | (Projector(_), Projector(_)) => true
     | (Tile(s), Tile(t)) =>
-      s.shards == t.shards
-      && (s.form == t.form && s.sort == t.sort || operand(s) && operand(t))
+      Tile.same_shape(s, t)
+      || s.shards == t.shards
+      && operand(s)
+      && operand(t)
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
     }
   );

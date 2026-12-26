@@ -107,22 +107,14 @@ let token_id = (tok: token): Id.t =>
   | Shard(t, _) => t.id
   };
 
-/* a shard is the same while its tile is, children aside: a member edit
-   rebuilds the tiles around it but keeps their shells; a secondary while
-   it reads the same (an open tile's whitespace is rewrapped each key) */
+/* Whole pieces use the same rule as Segment.same_pieces. For a
+   shard the children are measured in the intervening chunks. */
 let token_eq = (a: token, b: token): bool =>
   switch (a, b) {
-  | (Whole(p), Whole(q)) =>
-    phys_equal(p, q) || Piece.is_secondary(p) && p == q
+  | (Whole(p), Whole(q)) => Piece.identical(p, q)
   | (Shard(t, i), Shard(u, j)) =>
     i == j
-    && (
-      phys_equal(t, u)
-      || Id.equal(t.id, u.id)
-      && t.form == u.form
-      && t.sort == u.sort
-      && t.shards == u.shards
-    )
+    && (phys_equal(t, u) || Id.equal(t.id, u.id) && Tile.same_shape(t, u))
   | (Whole(_), Shard(_))
   | (Shard(_), Whole(_)) => false
   };

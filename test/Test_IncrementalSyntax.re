@@ -426,6 +426,76 @@ let quantifiers = () => {
   );
 };
 
+/* A drawn shard has no children. Compare the reuse decision to the
+   complete record the chunk displays. Keep the ID through each edit. */
+let changed_shards = () => {
+  let t: Tile.t = {
+    id: Id.mk(),
+    form: Compound(ModBody),
+    sort: Exp,
+    shards: [0, 1],
+    children: [],
+  };
+  let old = M.Shard(t, 0);
+  List.iter(
+    [
+      (
+        "form",
+        M.Shard(
+          {
+            ...t,
+            form: Compound(Parens),
+          },
+          0,
+        ),
+      ),
+      (
+        "sort",
+        Shard(
+          {
+            ...t,
+            sort: Typ,
+          },
+          0,
+        ),
+      ),
+      (
+        "shards",
+        Shard(
+          {
+            ...t,
+            shards: [0],
+          },
+          0,
+        ),
+      ),
+      ("position", Shard(t, 1)),
+      (
+        "identity",
+        Shard(
+          {
+            ...t,
+            id: Id.mk(),
+          },
+          0,
+        ),
+      ),
+      (
+        "unchanged",
+        Shard(
+          {
+            ...t,
+            shards: [0, 1],
+          },
+          0,
+        ),
+      ),
+    ],
+    ~f=((what, fresh)) =>
+    check(bool, what, same(old, fresh), M.token_eq(old, fresh))
+  );
+};
+
 let tests = (
   "IncrementalSyntax",
   [
@@ -480,5 +550,6 @@ let tests = (
       buffer_shrinks_and_grows,
     ),
     test_case("complete and unfinished programs", `Quick, small_programs),
+    test_case("a changed shard under the same id", `Quick, changed_shards),
   ],
 );
