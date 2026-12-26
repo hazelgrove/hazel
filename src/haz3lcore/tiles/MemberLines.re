@@ -67,28 +67,23 @@ let level_at =
   };
 };
 
+/* the same, read piece by piece: a line's level so far, and whether only its
+   indentation was read yet */
+let line_start = (line: option(int)): (int, bool) =>
+  switch (line) {
+  | Some(level) => (level, false)
+  | None => (0, true)
+  };
+let line_step = ((level, run): (int, bool), p: Piece.t): (int, bool) =>
+  Piece.is_linebreak(p)
+    ? (0, true)
+    : run && Piece.is_space(p) ? (level + 1, true) : (level, false);
+
 /* the level of the line [seg] ends on, where what follows it starts:
    [seg] is cut after a separator or before a linebreak, so what follows
    starts past that line's indentation */
-let line_after = (~line: option(int), seg: Segment.t): option(int) => {
-  /* the spaces after the last linebreak so far, while they run */
-  let (last, _) =
-    List.fold_left(
-      ~f=
-        ((last, run), p) =>
-          Piece.is_linebreak(p)
-            ? (Some(0), true)
-            : run && Piece.is_space(p)
-                ? (Option.map(~f=n => n + 1, last), true) : (last, false),
-      ~init=(None, false),
-      seg,
-    );
-  switch (last, line) {
-  | (Some(_), _) => last
-  | (None, Some(_)) => line
-  | (None, None) => Some(List.length(fst(Segment.split_space_run(seg))))
-  };
-};
+let line_after = (~line: option(int), seg: Segment.t): option(int) =>
+  Some(fst(List.fold_left(~f=line_step, ~init=line_start(line), seg)));
 
 let count_leading_spaces = (seg: Segment.t): int =>
   List.length(fst(Segment.split_space_run(seg)));

@@ -146,9 +146,10 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   };
 };
 
-let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
+let insert_indentation_spaces = (~root, ~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
-  let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
+  let indent_level =
+    Indentation.level_of(~root, ~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
   if (List.is_empty(spaces)) {
     z;
@@ -175,7 +176,7 @@ let insert_shard_core =
   if (Token.is_secondary(t)) {
     let z = put_down([Piece.mk_secondary(id, t)], z);
     if (auto_indent && t == Token.linebreak) {
-      insert_indentation_spaces(~linebreak_id=id, z);
+      insert_indentation_spaces(~root, ~linebreak_id=id, z);
     } else {
       z;
     };

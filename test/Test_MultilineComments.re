@@ -661,7 +661,7 @@ let tests = (
           |> List.map(~f=String.rstrip)
           |> String.concat(~sep="\n");
         Zipper.unselect_and_zip(~erase_buffer=true, parse(text))
-        |> PrettySegment.prettify
+        |> PrettySegment.prettify(~root=Exp)
         |> Printer.of_segment(~holes="");
       };
       check(

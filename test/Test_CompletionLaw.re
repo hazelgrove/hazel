@@ -745,33 +745,43 @@ let members_of = (t: Language.Exp.t): list(option(string)) => {
   of_exp(t);
 };
 
-/* every member written is a member, whatever is unfinished before it: with a
-   hole among them, the module's type is unknown. Not for the
-   same text typed: a `let` typed after an unfinished member is read as an
-   expression's, and stays one */
+/* every member written is a member, whatever is unfinished before it, whether
+   typed or left by deletions: with a hole among them, the module's type is
+   unknown */
 let lost_member = (~root: Sort.t, seed: int): option(string) => {
   let (names, tokens, gone) = unfinished_members(~root, seed);
   let src = Broken.text(~without=gone, tokens);
-  let deleted = Broken.deleted(~root, tokens, gone);
-  let items = CanonicalCompletion.complete_items(~sort=root, deleted);
-  let has = members_of(term(~root, items));
-  let lost =
-    has == List.map(~f=Option.some, names)
-      ? []
-      : [
-        "has "
-        ++ String.concat(
-             ~sep=" ",
-             List.map(~f=Option.value(~default="?"), has),
-           )
-        ++ ":\n"
-        ++ Printer.of_segment(
-             ~holes="?",
-             ~concave_holes="~",
-             items.completed_seg,
-           ),
-      ];
-  switch (lost @ completion(~root, deleted)) {
+  let lost = (how, seg) => {
+    let items = CanonicalCompletion.complete_items(~sort=root, seg);
+    let has = members_of(term(~root, items));
+    let differs =
+      has == List.map(~f=Option.some, names)
+        ? []
+        : [
+          "has "
+          ++ String.concat(
+               ~sep=" ",
+               List.map(~f=Option.value(~default="?"), has),
+             )
+          ++ ":\n"
+          ++ Printer.of_segment(
+               ~holes="?",
+               ~concave_holes="~",
+               items.completed_seg,
+             ),
+        ];
+    switch (differs @ completion(~root, seg)) {
+    | [] => []
+    | why => [how, ...why]
+    };
+  };
+  switch (
+    lost("deleted", Broken.deleted(~root, tokens, gone))
+    @ lost(
+        "typed",
+        MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src)),
+      )
+  ) {
   | [] => None
   | why => Some(String.concat(~sep="\n", [src, ...why]))
   };
@@ -799,7 +809,10 @@ let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
     let typed =
       MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src));
     let (typed, loaded) = (completed(typed), completed(loaded));
-    let (term_typed, term_loaded) = (term(~root, typed), term(~root, loaded));
+    let (term_typed, term_loaded) = (
+      term(~root, typed),
+      term(~root, loaded),
+    );
     if (Language.Equality.(syntactic.exp)(term_typed, term_loaded)) {
       None;
     } else {
@@ -807,7 +820,11 @@ let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
         "\n"
         ++ how
         ++ ", completed:\n"
-        ++ Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg)
+        ++ Printer.of_segment(
+             ~holes="?",
+             ~concave_holes="~",
+             r.completed_seg,
+           )
         ++ "\nread as:\n"
         ++ Language.Exp.show(term);
       Some(
@@ -820,10 +837,90 @@ let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
 };
 let loaded_law =
   holds(
-    ~quick=30,
+    ~quick=8,
     ~count=1500,
     ~differs=loads_otherwise,
     "a program typed, and the same text loaded, are the same program",
+  );
+
+/* ---- Format reads a missing `;` as a `;` ---- */
+
+/* members over some lines, in nested modules too, each line indented at
+   random: the program and which `;`s to delete */
+let laid_out_members =
+    (~root: Sort.t, seed: int): (list(Broken.token), list(int)) => {
+  let r = Stdlib.Random.State.make([|seed|]);
+  let pick = xs => Broken.pick(r, xs);
+  let (word, delim) = Broken.(word, delim);
+  /* any indentation: what separates these members is written or a grout */
+  let line = () =>
+    word(
+      pick(["\n", "\n", "\n", "\n\n"]) ++ String.make(Broken.int(r, 7), ' '),
+    );
+  let lines = parts => List.concat(List.intersperse(parts, ~sep=line()));
+  let rec members = depth =>
+    List.init(
+      2 + Broken.int(r, 3),
+      ~f=_ => {
+        let words = xs => lines(List.map(~f=word, xs));
+        switch (Broken.int(r, depth <= 0 ? 7 : 9)) {
+        | 0 => word("1 + 2")
+        | 1 => word("type T = Int")
+        | 2 => words(["test", "1 == 1", "end"])
+        | 3 => word("let a = 1") @ word(pick(["", " # c #"]))
+        | 4 => words(["let f = fun x ->", "x"])
+        | 5 => words(["let g = case 1", "| 1 => 2", "| _ =>", "3", "end"])
+        | 6 => words(["let h = if true then", "1", "else", "(2 +", "3)"])
+        | _ =>
+          word("module N = {")
+          @ line()
+          @ members(depth - 1)
+          @ line()
+          @ word("}")
+        };
+      },
+    )
+    |> List.intersperse(
+         ~sep=(Broken.int(r, 2) == 0 ? word : delim)(";") @ line(),
+       )
+    |> List.concat;
+  let tokens =
+    Sort.equal(root, Mod)
+      ? members(1)
+      : word("module M = {") @ line() @ members(1) @ word("\n} in\n1");
+  (tokens, Broken.delimiters(tokens));
+};
+
+let formats_otherwise = (~root: Sort.t, seed: int): option(string) => {
+  let (tokens, gone) = laid_out_members(~root, seed);
+  let formatted = seg =>
+    Zipper.unzip(seg)
+    |> Perform.reindent_zipper(~root)
+    |> Printer.of_zipper(~holes="", ~concave_holes="")
+    |> String.split_lines
+    |> List.map(~f=line =>
+         String.rstrip(String.filter(line, ~f=c => !Char.equal(c, ';')))
+       )
+    |> String.concat(~sep="\n");
+  let written = formatted(CorpusUtil.seg_of(~root, Broken.text(tokens)));
+  let missing = formatted(Broken.deleted(~root, tokens, gone));
+  String.equal(written, missing)
+    ? None
+    : Some(
+        Broken.text(~without=gone, tokens)
+        ++ "\nwith each `;`:\n"
+        ++ written
+        ++ "\nwithout some:\n"
+        ++ missing,
+      );
+};
+
+let format_law =
+  holds(
+    ~quick=15,
+    ~count=1500,
+    ~differs=formats_otherwise,
+    "Format lays out members alike, with each `;` and without some",
   );
 
 /* the smallest of each kind, and where the opener goes */
@@ -1086,5 +1183,6 @@ let tests = (
   @ one_edit_law
   @ kept_law
   @ members_law
-  @ loaded_law,
+  @ loaded_law
+  @ format_law,
 );

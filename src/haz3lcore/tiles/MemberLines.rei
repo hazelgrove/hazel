@@ -16,6 +16,10 @@ let spaces_from: (array(Piece.t), int) => int;
    segment that is the array from [from] on. [line]: its first line's
    level, when it starts mid-line */
 let level_at: (~line: option(int), ~from: int=?, array(Piece.t), int) => int;
+/* the same, read piece by piece: a line's level so far, and whether only its
+   indentation was read yet */
+let line_start: option(int) => (int, bool);
+let line_step: ((int, bool), Piece.t) => (int, bool);
 /* the level of the line the segment ends on */
 let line_after: (~line: option(int), Segment.t) => option(int);
 /* pairs of a subsegment and its incomplete tiles, split by layout after an
@@ -42,6 +46,11 @@ let lead: Segment.t => option(follows);
 let is_body_slot: Piece.t => bool;
 /* what ends a member: a `;`, or a concave grout, which is a missing one */
 let is_member_sep: Piece.t => bool;
+/* does a member end before the line that the segment starts, at its `;` or for
+   a missing one at its grout. [before]: the last content above; [gap]: a
+   concave grout is between */
+let ends_at_line:
+  (~members: bool, ~before: option(Piece.t), ~gap: bool, Segment.t) => bool;
 /* the member holding a piece of a member level: its first content's
    index, and the level of the line that content is on */
 let member_at:

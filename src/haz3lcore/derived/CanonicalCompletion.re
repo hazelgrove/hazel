@@ -2579,20 +2579,12 @@ and complete_segment_deep =
        );
 
   /* the level of the line so far, and whether its indentation still runs */
-  let start =
-    switch (line) {
-    | Some(level) => (level, false)
-    | None => (0, true)
-    };
   let (_, completed) =
     List.fold_map(
       seg,
-      ~init=start,
-      ~f=((level, run), p: Piece.t) => {
-        let at =
-          Piece.is_linebreak(p)
-            ? (0, true)
-            : run && Piece.is_space(p) ? (level + 1, true) : (level, false);
+      ~init=MemberLines.line_start(line),
+      ~f=((level, _) as at, p: Piece.t) => {
+        let at = MemberLines.line_step(at, p);
         switch (p) {
         | Tile(t) =>
           let results = complete_children(~level, t);

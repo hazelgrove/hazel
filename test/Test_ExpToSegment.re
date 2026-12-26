@@ -2173,6 +2173,7 @@ let result_display_test =
       let display = (e: Language.Exp.t) =>
         print_seg(
           PrettySegment.prettify(
+            ~root=Exp,
             ExpToSegment.exp_to_segment(
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),

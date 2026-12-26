@@ -320,7 +320,7 @@ let tests = {
  * keystrokes did not crash (Patrick, 01:53), but calculate reassembles
  * the SOURCE regardless of probes — so the corrupt segment cannot be the
  * source; it must be a probe-sample VALUE (rendered via
- * ProjectorInfo.utility.exp_to_seg -> PrettySegment.prettify, which
+ * ProjectorInfo.utility.exp_to_seg -> PrettySegment.prettify(~root=Exp), which
  * ends in Segment.reassemble — the "Exception during Calculate").
  * Samples are captured mid-eval (values NOT freshened) and incremental
  * adoption can replay prev-run fragments; an id-preserving edit that
@@ -367,7 +367,7 @@ let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
           );
         };
         /* Drawer path: prettify runs Segment.reassemble internally. */
-        switch (PrettySegment.prettify(~width=40, seg)) {
+        switch (PrettySegment.prettify(~root=Exp, ~width=40, seg)) {
         | _ => ()
         | exception (Failure(f)) =>
           fail(
@@ -646,7 +646,7 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
 /* ── Drawer-path variants (EXACT app display pipeline) ──────────────────
  * DrawerHeight.sample_rows (ProbeProj.re) is the code that actually runs
  * during Calculate: exp_to_seg(~inline=false) on strip_ascriptions'd
- * sample values, PrettySegment.prettify at the drawer width, then
+ * sample values, PrettySegment.prettify(~root=Exp) at the drawer width, then
  * Measured.of_segment. The cases above only exercised the INLINE form.
  * New ingredient: RECURSION. A recursive call stuck on a free variable
  * (the mid-fix `col` state) embeds the recursive closure (fixpoint) in
@@ -697,7 +697,7 @@ let check_sample_values_drawer = (msg: string, probes: Language.Sample.Map.t) =>
         };
         /* Full DrawerHeight.sample_rows equivalent: prettify at the
          * default drawer width, then the Measured row-count walk. */
-        switch (PrettySegment.prettify(~width=30, seg)) {
+        switch (PrettySegment.prettify(~root=Exp, ~width=30, seg)) {
         | pretty =>
           switch (
             Measured.of_segment(
@@ -830,7 +830,7 @@ let dup_display_case = (msg: string) => {
   if (ddups != []) {
     fail(msg ++ ": drawer segment contains duplicated (id, shard) pairs");
   };
-  switch (PrettySegment.prettify(~width=30, dseg)) {
+  switch (PrettySegment.prettify(~root=Exp, ~width=30, dseg)) {
   | _ => ()
   | exception (Failure(f)) => fail(msg ++ ": drawer prettify raised: " ++ f)
   | exception (Assert_failure(_)) =>

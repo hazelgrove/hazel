@@ -291,7 +291,11 @@ let go_local =
       switch (d, leading_whitespace_context(z)) {
       | (Left, Some((n, lb_id))) when n > 0 =>
         let level =
-          Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
+          Indentation.level_of(
+            ~root,
+            ~target_id=lb_id,
+            Zipper.unselect_and_zip(z),
+          );
         let to_delete = n > level ? 1 : min(2, n);
         let+ z = delete_spaces(to_delete, z);
         let z =

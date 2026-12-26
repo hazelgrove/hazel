@@ -985,7 +985,7 @@ let reindent_at = (~root, ~name, ~init, ~goal): test_case(_) =>
       switch (FastParse.of_text(~root, init)) {
       | Some(seg) =>
         seg
-        |> Indentation.reindent_segment
+        |> Indentation.reindent_segment(~root=Exp)
         |> Zipper.unzip
         |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char)
       | None => fail("parse")
@@ -1002,7 +1002,7 @@ let typed_format = (~root, ~name, ~init, ~goal): test_case(_) =>
       name,
       goal,
       CorpusUtil.seg_of(~root, init)
-      |> Indentation.reindent_segment
+      |> Indentation.reindent_segment(~root)
       |> Printer.of_segment(~holes="", ~concave_holes=""),
     )
   );
@@ -1190,6 +1190,7 @@ let module_indentation_tests = [
             ~holes="",
             ~concave_holes="",
             Indentation.reindent_segment(
+              ~root=Exp,
               CorpusUtil.seg_of(~root=Exp, program),
             ),
           ),
@@ -1460,7 +1461,7 @@ let level_map_tests = [
         |> string_to_ltr_actions
         |> perform(Zipper.init())
         |> Zipper.unselect_and_zip;
-      let levels = Indentation.level_map(seg);
+      let levels = Indentation.level_map(~root=Exp, seg);
       let printed =
         Printer.of_segment(
           ~holes=convex_char,
