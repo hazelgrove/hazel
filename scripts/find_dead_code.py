@@ -15,7 +15,9 @@ together lets a call in one library keep a definition in another alive.
 
 THE PREDICATE
 
-    A uid is dead iff every real occurrence lies entirely within its definition.
+    Join a binding's implementation and public uids across all indexes.
+    Ignore the declaration in its own interface. A binding is dead if all
+    remaining real occurrences lie entirely within its definition.
     For a wrapped qualified name the dump omits whitespace around dots.
     Check the source across both endpoints, ignoring just that whitespace.
 
@@ -38,9 +40,12 @@ WHAT THIS WILL NOT CATCH
   - Anything suppressed below, notably values reached through a
     signature-ascribed module (`module M: Sig = {...}` -- every *Proj.re looks
     like this) or passed to a functor.
-  - Modules with a .rei or .mli. Warning 32 can catch unused private
-    definitions. Exported values may have no clients, but removing one
-    would also change its interface.
+  - In files with a .rei or .mli, only explicit exports with a matching
+    declaration are checked. Private bindings are left to warning 32.
+    A signature include or a group of related signature members can impose
+    a contract even if there is no direct call.
+  - Exports used only within their own file. A reference outside the
+    definition keeps the value live even if its interface entry could go.
   - Dead modules. This works at definition granularity; a module every one of
     whose members is used only by its siblings is invisible here.
 
@@ -218,6 +223,7 @@ class Occurrence(NamedTuple):
 def load_occurrences(indexes):
     """uid -> set of occurrences, with byte columns on their respective lines."""
     occ = collections.defaultdict(set)
+    related = collections.defaultdict(set)
     for idx in indexes:
         try:
             proc = subprocess.run(
@@ -241,6 +247,10 @@ def load_occurrences(indexes):
         for n, ln in enumerate(lines[1:], 2):
             ln = ln.strip()
             if ln.startswith("and related uids:"):
+                for group in re.findall(r"\(([^()]*)\)", " ".join(lines[n - 1:])):
+                    uids = set(group.split())
+                    for uid in uids:
+                        related[uid].update(uids - {uid})
                 break
             m = UID_RE.search(ln)
             if m and FRAME_RE.fullmatch(ln[:m.start()]):
@@ -255,6 +265,17 @@ def load_occurrences(indexes):
                 ln = ln[lm.end():].lstrip(" ;")
             if ln and not FRAME_RE.fullmatch(ln) and not NO_LOC_RE.fullmatch(ln):
                 die(f"ocaml-index dump format changed: {idx}:{n}: {ln[:100]}")
+
+    # Only join an isolated implementation/interface pair. A client index
+    # can separately relate either end to a required signature, for example
+    # when the client passes the module to a functor.
+    for impl, partners in related.items():
+        if impl not in occ or impl.startswith("[intf]") or len(partners) != 1:
+            continue
+        (public,) = partners
+        unit = impl.split(".")[0]
+        if public.startswith(f"[intf]{unit}.") and related[public] == {impl}:
+            occ[impl].update(occ.get(public, ()))
     return occ
 
 
@@ -358,17 +379,12 @@ class Analyzer:
             self._literals[path] = inside
         return self._literals[path]
 
-    def has_interface(self, path):
-        """Does this module have a sibling .rei/.mli?
-
-        The declaration can have its own uid. Interfaces can also require
-        values indirectly via `include SOME_MODULE_TYPE`, as TableRenderer.rei
-        does for RichProbe.RichProbe.render.
-        """
+    def interface(self, path):
         stem = path.rsplit(".", 1)[0]
-        return any(
-            os.path.isfile(os.path.join(REPO, stem + ext)) for ext in (".rei", ".mli")
-        )
+        for ext in (".rei", ".mli"):
+            if self.src(stem + ext) is not None:
+                return stem + ext
+        return None
 
     def deffile(self, uid):
         parts = uid.split(".")[0].split("__")
@@ -524,10 +540,17 @@ class Analyzer:
             d = min(cands, key=lambda o: (o.line, o.start))
             name = d.name
             lo, hi = self.span(path, d.line)
+            interface = self.interface(path)
+            declarations = {
+                o for o in occs
+                if o.path == interface and o.name == name and self.is_real(o)
+                and re.fullmatch(r"\s*(let|val)\s+", self.src(interface)[o.line - 1][:o.start])
+            }
             uses = [
                 o
                 for o in occs
-                if not (o.path == path and lo <= o.line <= o.end_line <= hi)
+                if o not in declarations
+                and not (o.path == path and lo <= o.line <= o.end_line <= hi)
                 and self.is_real(o)
             ]
             in_test = [o for o in uses if o.path.startswith("test/")]
@@ -545,8 +568,15 @@ class Analyzer:
                 sup.append("entry-point")
             if path in EXERCISE_TEMPLATES and name == "exercise":
                 sup.append("exercise-template")
-            if self.has_interface(path):
-                sup.append("has-interface")
+            # export_transitionary_module writes this call into tutorial source.
+            if (
+                path == "src/web/exercises/Tutorial.re"
+                and scope == "toplevel"
+                and name == "transition"
+            ):
+                sup.append("generated-source")
+            if interface and not declarations:
+                sup.append("private-or-contract")
             filemod = os.path.basename(path).rsplit(".", 1)[0]
             filemod = filemod[0].upper() + filemod[1:]
             if self.contracted_modules() & set(mods + [filemod]):
@@ -571,7 +601,7 @@ class Analyzer:
                     span=[lo, hi],
                     scope=scope,
                     sup=sup,
-                    n_occurrences=len(occs),
+                    n_occurrences=len(occs - declarations),
                     n_test_uses=len(in_test),
                 )
             )
@@ -660,8 +690,8 @@ def main():
         description="Find definitions nothing references, via ocaml-index.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""An unreferenced name can still be required by a functor, an include,
-a ppx such as [@deriving], or code emitted as text (e.g. Tutorial.transition).
-Use --show-suppressed to inspect exclusions, including modules with interfaces
+a ppx such as [@deriving], or code emitted as text.
+Use --show-suppressed to inspect exclusions, including Tutorial.transition
 and the blank exercise templates. See the module docstring for details.""",
     )
     ap.add_argument(
