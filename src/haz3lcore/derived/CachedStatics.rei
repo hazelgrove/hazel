@@ -10,6 +10,9 @@ type t = {
   probe_ids: Util.Id.Map.t(unit),
   probe_all: bool,
   catch_up: option(Zipper.t => t),
+  /* The program has been edited since, and the recompute deferred: a run of
+     these statics is not one of the program as it now is. */
+  outdated: bool,
 };
 let empty: t;
 let up_to_date: (Zipper.t, t) => t;

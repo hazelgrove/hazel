@@ -3470,6 +3470,40 @@ let roundtrip_projector_tests = (
   ],
 );
 
+/* printed_term has every parenthesis that its text has, so that it, or a part
+   of it, can be printed in turn. */
+let printed_term_prints_alike = {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  let text = exp =>
+    ExpToSegment.exp_to_segment(
+      ~settings,
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      exp,
+    )
+    |> Printer.of_segment(~holes="?");
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=500,
+    ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    "printing printed_term gives the same text",
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()), QCheck.int),
+    ((exp, seed)) => {
+      let exp = QCheck_Util.with_multiholes(exp, seed);
+      let once = text(exp);
+      let again =
+        text(
+          ExpToSegment.printed_term(
+            ~settings,
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            exp,
+          ),
+        );
+      String.equal(once, again)
+      || QCheck.Test.fail_reportf("once: %s\nagain: %s", once, again);
+    },
+  );
+};
+
 /* Reading a segment and printing the term exactly gives the segment again. */
 let exact_print_is_identity = (seg: Segment.t): bool => {
   let term = MakeTerm.go(seg).term;
@@ -3780,7 +3814,7 @@ let hidden_fixpoint_tests = (
 
 let property_tests = (
   "Round-Trip: Property",
-  arb_segment_fixpoint @ arb_perturbed_fixpoint,
+  printed_term_prints_alike @ arb_segment_fixpoint @ arb_perturbed_fixpoint,
 );
 
 /* pad_ids: padding/replacement ids must be derived, not minted —

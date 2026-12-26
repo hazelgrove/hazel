@@ -3,6 +3,10 @@ include Base;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = piece;
 
+/* Equality for restoring a rebuilt piece. Unlike [equal], includes
+   all IDs, even those in the children. */
+let identical = (a: t, b: t) => phys_equal(a, b) || Poly.compare(a, b) == 0;
+
 let secondary = w => Secondary(w);
 let grout = g => Grout(g);
 let get = (f_w, f_g, f_t: tile => _, f_p: projector => _, p: t) =>

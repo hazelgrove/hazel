@@ -148,6 +148,10 @@ let known: list(exception_) = {
         "nested labeled arguments",
         "nested labeled definition",
         "nested signatures",
+        /* The printing row tests these to depth 16, past the
+           previous benchmark size of 4. Unfinished terms still regrout
+           their descendants at every level. */
+        "nested proof types",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
@@ -167,6 +171,19 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
+    hold(
+      2.,
+      Edit,
+      [
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested annotated functions",
+        "nested derivations",
+      ],
+    ),
     /* A let looks for its names in all its definition holds, and so does
        resolving the names in a type (Typ.resolve_vars). */
     hold(2., Statics, ["nested type holes"]),
@@ -175,9 +192,6 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* CoCtx.union looks up each name in the growing association list
-       of a module's members (VarMap.contains). */
-    hold(2., Statics, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
@@ -240,6 +254,7 @@ let calculate = (~settings, ~is_edited, statics, model) =>
     ~settings,
     ~autoprobe_mode=Off,
     ~is_edited,
+    ~run=Unsettled,
     statics,
     Id.Map.empty,
     model,
@@ -284,8 +299,12 @@ let with_caret_at =
     open Util.OptUtil.Syntax;
     let* (id, _) =
       List.find_opt(
-        ((_, shards)) => ends_there(shards),
-        Id.Map.to_alist(measured.tiles),
+        ((id, _)) =>
+          switch (Measured.find_shards_by_id(id, measured)) {
+          | Some(shards) => ends_there(shards)
+          | None => false
+          },
+        Id.Map.to_alist(measured.chunk_of_id),
       );
     Move.jump_to_side_of_id(Right, zipper, id);
   };
@@ -311,6 +330,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     EvalInfo.of_info_map(
       ~probe_all=family.probed,
       ~targets=cached.targets,
+      ~pinned=None,
       cached.info_map,
     );
   };

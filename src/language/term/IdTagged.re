@@ -161,18 +161,26 @@ module IdTag = {
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
-     stuck-application semantics) and shard-provenance masks (typing the
-     `)` of `f(5` completes the tile). Mask ids (tile id, prefix token_id,
-     debris) are omitted so comparison stays id-insensitive, matching
-     structural equality; aligned structure guarantees a mask cannot move
-     between nodes, and the per-node mask list is compared in order.
-     Not in it are the names a type was written by, though they are shown:
-     these have types in them (Equality.same_annotations compares both). */
+     stuck-application semantics), shard-provenance masks (typing the
+     `)` of `f(5` completes the tile), and what the ids tell but which they
+     are. Leaving ids out keeps comparison id-insensitive, matching
+     structural equality; the per-node mask list is compared in order. Equality.same_annotations
+     also compares the names of types, which have types in them. */
+  [@deriving eq]
+  type mask_entry = {
+    /* which of the node's ids, and so of its tiles, the mask is for */
+    tile: option(int),
+    present: list(int),
+    /* per typed prefix: (shard, len, whether grout is beside it) */
+    prefixes: list((int, int, bool)),
+  };
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
-    /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
-    masks: list((list(int), list((int, int)))),
+    /* per incomplete tile */
+    masks: list(mask_entry),
+    /* an empty tuple that is the argument of `f()`, not of `f(())` */
+    nullary_ap: bool,
     /* a sum type written with one (ConstructorMap.has_leading_plus) */
     leading_plus: bool,
   };
@@ -180,12 +188,19 @@ module IdTag = {
   let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
     lexeme: ann.lexeme,
     masks:
-      List.map(ann.incomplete, ~f=((_, m: incomplete_mask)) =>
-        (
-          m.present,
-          List.map(m.prefixes, ~f=(p: shard_prefix) => (p.shard, p.len)),
-        )
+      List.map(ann.incomplete, ~f=((id, m: incomplete_mask)) =>
+        {
+          tile:
+            List.findi(ann.ids, ~f=(_, id') => Id.equal(id, id'))
+            |> Option.map(~f=fst),
+          present: m.present,
+          prefixes:
+            List.map(m.prefixes, ~f=(p: shard_prefix) =>
+              (p.shard, p.len, Option.is_some(p.debris))
+            ),
+        }
       ),
+    nullary_ap: Id.is_nullary_ap_flag(ann.ids),
     leading_plus,
   };
 };
@@ -370,7 +385,8 @@ let trace_node =
   nodes: nodes + 1,
   annotated:
     switch (t.annotation) {
-    | { lexeme: None, incomplete: [], _ } when !leading_plus => annotated
+    | { lexeme: None, incomplete: [], _ }
+        when !leading_plus && !Id.is_nullary_ap_flag(t.annotation.ids) => annotated
     | annotation => [
         (nodes, IdTag.annotation_entry_of(~leading_plus, annotation)),
         ...annotated,
@@ -388,7 +404,7 @@ let same_annotation_entry =
       { lexeme: None, incomplete: [], _ },
       { lexeme: None, incomplete: [], _ },
     ) =>
-    true
+    Bool.equal(Id.is_nullary_ap_flag(a.ids), Id.is_nullary_ap_flag(b.ids))
   | (
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },

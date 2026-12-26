@@ -497,8 +497,11 @@ let var_of: t => option(TyVar.t);
    has its name does it print apart, as does an outer signature's member. [exp_binder] gives the type binder
    an expression scopes over all of itself. For printing where no context
    tells renamings apart; a term with no renaming is returned as is. */
+/* [prepare] is applied to each outermost type first, e.g. to cut
+   types to display size before traversing their variables. */
 let written_apart_by:
   (
+    ~prepare: t => t=?,
     ~exp_binder: TermBase.Exp.t => option(TPat.t),
     (
       ~f_exp:

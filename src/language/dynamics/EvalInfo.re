@@ -1,36 +1,52 @@
 open Util;
 
-/* Witness for incremental-eval cache invalidation when probing changes.
- * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
+/* With the pinned call and its distinct ids present in the program, so
+ * replacing an inner call site with a fresh id invalidates both its enclosing
+ * definition and any outer cached call (e.g. an inline lambda in `map`). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets =
-  | ProbeAll(SubexpProbeTargets.t)
-  | ProbeTargets(SubexpProbeTargets.t);
+type pin_witness = {
+  pinned: list(Id.t),
+  present: list(Id.t),
+};
 
-let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
-  switch (a, b) {
-  | (ProbeAll(a), ProbeAll(b))
-  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
-  | (ProbeAll(_), ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll(_)) => false
-  };
+let equal_pin_witness = (a: pin_witness, b: pin_witness): bool =>
+  List.equal(Id.equal, a.pinned, b.pinned)
+  && List.equal(Id.equal, a.present, b.present);
+
+/* What is observed in an expression: its result can be kept only while this is
+ * the same. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type probing = {
+  /* every probeable subexpression is a target (settings.probe_all) */
+  all: bool,
+  own: SubexpProbeTargets.t,
+  /* if the expression is around the pinned call */
+  pin: option(pin_witness),
+};
+
+let equal_probing = (a: probing, b: probing): bool =>
+  Bool.equal(a.all, b.all)
+  && SubexpProbeTargets.equal(a.own, b.own)
+  && Option.equal(equal_pin_witness, a.pin, b.pin);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   program_term: Exp.t,
   co_ctx: CoCtx.t,
-  probe_targets,
+  probing,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
-  targets: Sample.targets /* IDs of expressions/patterns to sample */
+  targets: Sample.targets, /* IDs of expressions/patterns to sample */
+  pinned: option(list(Id.t)) /* A call to look for (Sample.Focus.pinned) */
 };
 
 let empty: t = {
   statics: Id.Map.empty,
   targets: Sample.no_targets,
+  pinned: None,
 };
 
 /* Observation and stream publication key only on PROPER program
@@ -50,25 +66,79 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
+/* The applications that make up the pinned call, and what they are in:
+ * outermost for the cached call itself, and any inner ones so that replacing
+ * an inner call with a fresh id invalidates its enclosing definition too. */
+let around_pinned =
+    (pinned: option(list(Id.t)), info_map: StaticsBase.Map.t)
+    : (Id.Map.t(unit), option(pin_witness)) =>
+  switch (pinned) {
+  | None => (Id.Map.empty, None)
+  | Some(call) =>
+    let (around, present_rev) =
+      List.fold_left(
+        call, ~init=(Id.Map.empty, []), ~f=((ids, present), id) =>
+        if (List.mem(present, id, ~equal=Id.equal)) {
+          (ids, present);
+        } else {
+          switch (Id.Map.find(info_map, id)) {
+          | None => (ids, present)
+          | Some(info) =>
+            /* An implicit typfun has no tile, but the evaluator caches it
+               with the same dependencies as a written one. */
+            let ids =
+              List.fold_left(
+                [id, ...Info.all_ancestors_of(info)],
+                ~init=ids,
+                ~f=(ids, id) =>
+                Id.Map.set(ids, ~key=id, ~data=())
+              );
+            (ids, [id, ...present]);
+          };
+        }
+      );
+    (
+      around,
+      Some({
+        pinned: call,
+        present: List.rev(present_rev),
+      }),
+    );
+  };
+
 /* Copies what statics says of the program (Info.program). */
 let of_info_map =
-    (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
+    (
+      ~probe_all: bool,
+      ~targets: Sample.targets,
+      ~pinned: option(list(Id.t)),
+      info_map: StaticsBase.Map.t,
+    )
     : t => {
-  let entry_of = ({ co_ctx, probe_targets, _ }: Info.program, program_term) => {
+  let (around_pinned, witness) = around_pinned(pinned, info_map);
+  let entry_of =
+      (id, { co_ctx, probe_targets, _ }: Info.program, program_term) => {
     program_term,
     co_ctx,
-    probe_targets:
-      probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
+    probing: {
+      all: probe_all,
+      own: probe_targets,
+      pin: Id.Map.mem(around_pinned, id) ? witness : None,
+    },
   };
   let with_inserted = ref([]);
   let statics =
-    Id.Map.filter_map(info_map, ~f=info =>
+    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | Info.InfoExp({ program, _ }) =>
-        if (!List.is_empty(program.inserted)) {
-          with_inserted := [program, ...with_inserted^];
+        /* Statics stores this program at every syntax id of the expression.
+           Only its representative id occurs in the pinned call's ancestors.
+           Recording an inserted cast again from another id can erase its pin. */
+        if (!List.is_empty(program.inserted)
+            && Id.equal(id, Info.id_of(info))) {
+          with_inserted := [(id, program), ...with_inserted^];
         };
-        Some(entry_of(program, program.program_term));
+        Some(entry_of(id, program, program.program_term));
       | InfoDrv(_)
       | InfoPat(_)
       | InfoTyp(_)
@@ -81,9 +151,13 @@ let of_info_map =
       }
     );
   let statics =
-    List.fold(with_inserted^, ~init=statics, ~f=(statics, program) =>
+    List.fold(with_inserted^, ~init=statics, ~f=(statics, (id, program)) =>
       List.fold(program.inserted, ~init=statics, ~f=(statics, e) =>
-        Id.Map.set(statics, ~key=Exp.rep_id(e), ~data=entry_of(program, e))
+        Id.Map.set(
+          statics,
+          ~key=Exp.rep_id(e),
+          ~data=entry_of(id, program, e),
+        )
       )
     );
   {
@@ -91,5 +165,6 @@ let of_info_map =
        a program expression for reuse. */
     statics: Id.Map.remove(statics, Id.invalid),
     targets,
+    pinned,
   };
 };

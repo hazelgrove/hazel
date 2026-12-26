@@ -40,6 +40,10 @@ let copy_text: string => unit;
 let show_copy_toast: unit => unit;
 let write_clipboard: string => Ui_effect.t(unit);
 let read_clipboard: unit => Ui_effect.t(string);
+/** The element itself, or the nearest one around it, that a selector names. */
+let closest:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
+  option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let find_ancestor_with_class:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
   option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));

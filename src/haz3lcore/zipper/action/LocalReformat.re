@@ -4,7 +4,7 @@
  * children it absorbed are re-indented per the child_plan policy below. */
 
 let incomplete_ids = (seg: Segment.t): Id.Map.t(unit) =>
-  Segment.incomplete_tiles_deep(seg)
+  Segment.incomplete_tiles_incr(seg)
   |> List.fold_left(
        ~f=(acc, t: Tile.t) => Id.Map.set(acc, ~key=t.id, ~data=()),
        ~init=Id.Map.empty,

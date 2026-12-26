@@ -4,7 +4,7 @@ open Poly;
 
 /* ItemSpans at every level of the corpora (module members and definition
    bodies included): slices partition each level, base_col is the line's
-   indentation, and the top level cuts only where Segment.top_items does. Spans, cores and lines are checked directly on
+   indentation, and the top level cuts only where ItemSpans.completion_slices does. Spans, cores and lines are checked directly on
    hand-written programs */
 
 module S = ItemSpans;
@@ -204,7 +204,7 @@ let check_program =
           ((acc, at), s) =>
             ([at + List.length(s), ...acc], at + List.length(s)),
         ~init=([], 0),
-        Segment.top_items(seg),
+        ItemSpans.completion_slices(seg),
       )
       |> fst;
     Array.iter(

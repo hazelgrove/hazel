@@ -20,8 +20,8 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
-  switch (Test_Editing.perform_one(~settings, a, z)) {
+let apply_at = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (Test_Editing.perform_one(~root, ~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
@@ -41,6 +41,8 @@ let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
       )
     }
   );
+
+let apply = apply_at(~root=Sort.Exp);
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
@@ -130,6 +132,22 @@ let wide_action_of = (n: int): Action.t => {
       ...deletions(Left) @ deletions(Right),
     ];
     List.nth_exn(edits, k mod List.length(edits));
+  /* Punctuation that makes and breaks members and comments. */
+  | 3 when k mod 4 == 0 =>
+    switch (k / 4 mod 4) {
+    | 0 => Insert("{")
+    | 1 => Insert("}")
+    | 2 => Insert(";")
+    | _ => Insert("#")
+    }
+  /* Paste can replace a selection with several pieces at once. */
+  | 3 when k mod 4 == 1 =>
+    switch (k / 4 mod 4) {
+    | 0 => Paste("1 + 2")
+    | 1 => Paste("let y = 2 in\ny")
+    | 2 => Paste("#note#\n\n")
+    | _ => Paste("^^slider(42)")
+    }
   | _ => action_of(k)
   };
 };
@@ -141,17 +159,243 @@ let edits_of = (programs: array(string)) =>
     triple(
       int_bound(Array.length(programs) - 1),
       int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      /* Shrink the list of edits. Shrinking an encoding by one simply
+         changes the action, often to the same one thousands of times. */
+      list_size(Gen.int_range(1, 8), no_shrink(int_bound(1000000))),
     )
   );
+/* [observe] sees the initial state at the chosen site and every edit,
+   outside [apply_at]'s handling of inapplicable actions. */
 let edited =
-    (programs, ~edit: int => list(Action.t), (start, left, ns))
+    (
+      ~root=Sort.Exp,
+      ~load=(~root, src) => Option.value_exn(Parser.to_zipper(~root, src)),
+      ~observe=(_, _) => (),
+      programs,
+      ~edit: int => list(Action.t),
+      (start, left, ns),
+    )
     : (list(Action.t), Zipper.t) => {
-  let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-    @ List.concat_map(ns, ~f=edit);
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
-  (actions, List.fold_left(~f=apply, ~init=z, actions));
+  let moves = List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)));
+  let actions = List.concat_map(ns, ~f=edit);
+  let z = load(~root, programs[start]);
+  let z = List.fold_left(moves, ~f=apply_at(~root), ~init=z);
+  observe(None, z);
+  let final =
+    List.fold_left(
+      actions,
+      ~init=z,
+      ~f=(z, a) => {
+        let z = apply_at(~root, z, a);
+        observe(Some(a), z);
+        z;
+      },
+    );
+  (moves @ actions, final);
+};
+
+/* The editor loader restores a trailing hole where a fragment needs
+   one. Keep even a final blank line and start the moves at the end. */
+let load = (~root, src) => {
+  let z =
+    PersistentZipper.parse_text(~root, ~source="random edits", src ++ "\n")
+    |> Option.value_exn;
+  {
+    ...Zipper.unzip(Zipper.zip(z)),
+    refractors: z.refractors,
+  };
+};
+
+/* Small enough for the caret to reach every member. Include blank
+   lines either side of comments, literal projectors and open forms. */
+let item_programs = (~root): array(string) => {
+  let outer = (body, tail) =>
+    Sort.equal(root, Mod)
+      ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
+      : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
+  let sep = Sort.equal(root, Mod) ? ";" : " in";
+  [|
+    "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+    "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
+    "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
+    "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
+    "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
+    "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    outer("  let a = 1;\n  let b = ", "M.a"),
+    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+    outer("  let a = 1\n  let b = 2", "M.b"),
+    outer(
+      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+      "M.N.x",
+    ),
+    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+    "case x\n| 1 => 2\n| y => ",
+    "module M = {\n  let x = 1;\n  let y = (2",
+    "type T = +A + B(Int)"
+    ++ sep
+    ++ "\nlet x : T = A"
+    ++ sep
+    ++ "\ncase x\n| A => 1\n| B(n) => n\nend",
+    "test 1 == 1 end;\nlet a = 2" ++ sep ++ "\ntest a == 2 end",
+    "module M : {let a : Int; type T} = {\n  let a = 1;\n  type T = Int\n}"
+    ++ sep
+    ++ "\nuse M in\nhide 1 in\na",
+    outer(
+      "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
+      "M.f",
+    ),
+  |];
+};
+
+/* A closer can take earlier members into its operand. Keep at least
+   one before it. With none after, the closer can be the body's root. */
+let stray_closer = (~root, ~closer, (before, after, digit, nested)) => {
+  let member = i => {
+    let value =
+      nested ? "fun x -> (x + " ++ string_of_int(i) ++ ", [1, 2, x])" : "1";
+    "  let v" ++ string_of_int(i) ++ " = " ++ value;
+  };
+  let body =
+    List.init(before + after + 2, ~f=member) |> String.concat(~sep=";\n");
+  let (source, first) =
+    Sort.equal(root, Sort.Mod)
+      ? (body, 0) : ("module M = {\n" ++ body ++ "\n} in 3", 1);
+  let move =
+    Action.Move(
+      Point(
+        {
+          row: first + before + 1,
+          col: String.length(member(before + 1)),
+        },
+        None,
+      ),
+    );
+  (
+    source,
+    move,
+    [
+      Action.Insert(closer),
+      /* A second closer wraps the first recovery, including its members. */
+      Insert(closer),
+      Insert(string_of_int(digit + 1)),
+      Insert("2"),
+    ],
+  );
+};
+
+/* An edit can leave extra grout where two runs meet, even a level
+   away from the caret. Produce such splices before normalization rather
+   than only testing editor states after Perform has repaired them. */
+let splices = (n, direction) => {
+  let choices = [|"x", "x+2", "(x)", "x #a#", "x\n\n+1"|];
+  let operand = choices[n];
+  let src = "1+(" ++ operand ++ ")+y";
+  let seg = CorpusUtil.seg_of(src);
+  let extra = (pieces: Segment.t) => {
+    let grout = Piece.Grout(Grout.mk(Convex));
+    switch ((direction: Util.Direction.t)) {
+    | Left => [grout, ...pieces]
+    | Right => pieces @ [grout]
+    };
+  };
+  let inner = splice =>
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile({ children: [child], _ } as t) => [
+          Tile({
+            ...t,
+            children: [splice(child)],
+          }),
+        ]
+      | p => [p],
+      seg,
+    );
+  let nested =
+    apply(
+      Zipper.unzip(seg),
+      Move(
+        Point(
+          {
+            row: 0,
+            col: 4,
+          },
+          None,
+        ),
+      ),
+    );
+  let ancestors =
+    switch (nested.relatives.ancestors) {
+    | [(a, (pre, suf)), ...rest] => [
+        (
+          a,
+          Poly.equal(direction, Util.Direction.Left)
+            ? (extra(pre), suf) : (pre, extra(suf)),
+        ),
+        ...rest,
+      ]
+    | [] =>
+      Alcotest.fail("expected a caret inside the parentheses in " ++ src)
+    };
+  /* Splicing a three-delimiter form can empty a different slot
+     from the one containing the caret, or the run after the form. */
+  let cond =
+    apply(
+      Zipper.unzip(CorpusUtil.seg_of("if " ++ operand ++ " then 1 else 2")),
+      Move(
+        Point(
+          {
+            row: 0,
+            col: 3,
+          },
+          None,
+        ),
+      ),
+    );
+  let (slot, edge) =
+    switch (cond.relatives.ancestors) {
+    | [(a, sibs)] =>
+      let inside = (a, sibs) => {
+        ...cond,
+        relatives: {
+          ...cond.relatives,
+          ancestors: [(a, sibs)],
+        },
+      };
+      (
+        inside(
+          {
+            ...a,
+            children: ([], [[]]),
+          },
+          sibs,
+        ),
+        inside(
+          {
+            ...a,
+            shards: ([0], [1]),
+            children: ([], []),
+          },
+          ([], []),
+        ),
+      );
+    | _ => Alcotest.fail("expected the caret in the condition")
+    };
+  [
+    slot,
+    edge,
+    Zipper.unzip(~direction, inner(extra)),
+    /* Remolding can leave exactly one grout of the wrong shape. A
+       child whose only operand is missing needs a convex one. */
+    Zipper.unzip(~direction, inner(_ => [Grout(Grout.mk(Concave))])),
+    {
+      ...nested,
+      relatives: {
+        ...nested.relatives,
+        ancestors,
+      },
+    },
+  ];
 };
 
 /* The text without the spaces that holes owe (Grout.spaces). Those are what the
@@ -161,9 +405,14 @@ let print_g = (seg: Segment.t): string =>
   Segment.without_owed_spaces(seg)
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
-let roundtrips = (seg: Segment.t): bool => {
+let roundtrips = (~previous=?, seg: Segment.t): bool => {
   let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, seg);
-  let term = MakeTerm.go_impl(~masks, completed).term;
+  let term =
+    switch (previous) {
+    | None => MakeTerm.go_impl(~masks, completed).term
+    | Some(previous) =>
+      MakeTerm.program(~root=Exp, ~previous, ~masks, completed).term
+    };
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
     Segment.deep_tile_complete(completed)
@@ -186,6 +435,61 @@ let roundtrips = (seg: Segment.t): bool => {
     );
   };
   ok;
+};
+
+/* Keep the previous definition parse warm, as the editor does. Change
+   a value or name in place, sometimes keeping even the token id. */
+let edited_items = {
+  let programs = item_programs(~root=Exp);
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=100,
+    "an edited definition prints back as typed from the incremental parse",
+    QCheck.(
+      quad(
+        int_bound(Array.length(programs) - 1),
+        bool,
+        bool,
+        int_bound(999),
+      )
+    ),
+    ((start, last, keep_id, n)) => {
+      let before =
+        MakeTerm.semantic_source(load(~root=Exp, programs[start]));
+      let rec change = xs =>
+        switch (xs) {
+        | [] => Alcotest.fail(programs[start])
+        | [(needle, repl), ...rest] =>
+          let (after, changed) =
+            CorpusUtil.edit_token(
+              ~keep_id,
+              ~at=last ? `Last : `First,
+              ~needle,
+              ~repl,
+              before,
+            );
+          changed ? after : change(rest);
+        };
+      let after =
+        change([
+          ("1", string_of_int(10 + n)),
+          ("2", string_of_int(10 + n)),
+          ("a", "arg"),
+        ]);
+      let (previous, masks) = MakeTerm.semantic_segment(~root=Exp, before);
+      ignore(MakeTerm.program(~root=Exp, ~masks, previous));
+      roundtrips(~previous, after);
+    },
+  );
+};
+
+/* A typed semicolon then a gap are two different separators. */
+let missing_member = () => {
+  let programs = [|"module M = {\n  let a = 1;\n  let b = \n} in\nM.a"|];
+  let (_, z) = edited(programs, ~edit=_ => [Insert("s")], (0, 15, [0]));
+  let seg = MakeTerm.semantic_source(z);
+  Alcotest.(check(bool))("whole", true, roundtrips(seg));
+  Alcotest.(check(bool))("kept", true, roundtrips(~previous=[], seg));
 };
 
 /* Edits around labels, from programs that have some: what comes before and
@@ -1387,7 +1691,9 @@ let tests = [
   ),
   (
     "Round-Trip: Fuzz",
-    [
+    [Alcotest.test_case("missing member semicolon", `Quick, missing_member)]
+    @ edited_items
+    @ [
       QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip),
       QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_labels),
     ],

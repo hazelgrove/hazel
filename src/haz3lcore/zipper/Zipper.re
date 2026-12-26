@@ -54,8 +54,185 @@ let remold = (z: t, ~root): t => {
   };
 };
 
+/* Regrout runs only on a caret window spanning the remold
+   diff and any stale runs, falling back to the global pass when
+   ancestors changed or are stale */
+
+/* keep the old objects for pieces remold/regrout rebuilt unchanged, so
+   pointer-keyed layers downstream see only the actual change */
+let restore_sibs_dirty =
+    (o: Siblings.t, n: Siblings.t): (Siblings.t, Id.Set.t) => {
+  let (pre, d1) = Segment.restore_identity_dirty(fst(o), fst(n));
+  let (suf, d2) = Segment.restore_identity_dirty(snd(o), snd(n));
+  ((pre, suf), Id.Set.union(d1, d2));
+};
+
+/* (restored relatives, current-level dirty ids, ancestors touched) */
+let restore_relatives_dirty =
+    (o: Relatives.t, n: Relatives.t): (Relatives.t, Id.Set.t, bool) =>
+  if (List.length(o.ancestors) != List.length(n.ancestors)) {
+    (n, Id.Set.empty, true);
+  } else {
+    let (siblings, dirty) = restore_sibs_dirty(o.siblings, n.siblings);
+    let anc_dirty = ref(false);
+    let ancestors =
+      List.map2_exn(
+        ~f=
+          ((oa, osibs): Ancestors.generation, (na, nsibs)) => {
+            let a =
+              if (phys_equal(oa, na) || compare(oa, na) == 0) {
+                oa;
+              } else {
+                anc_dirty := true;
+                na;
+              };
+            let (sibs, d) = restore_sibs_dirty(osibs, nsibs);
+            if (!Id.Set.is_empty(d)) {
+              anc_dirty := true;
+            };
+            (a, sibs);
+          },
+        o.ancestors,
+        n.ancestors,
+      );
+    (
+      {
+        Relatives.siblings,
+        ancestors,
+      },
+      dirty,
+      anc_dirty^,
+    );
+  };
+
+let restore_relatives = (o: Relatives.t, n: Relatives.t): Relatives.t => {
+  let (relatives, _, _) = restore_relatives_dirty(o, n);
+  relatives;
+};
+
+let is_solid: Piece.t => bool =
+  fun
+  | Tile(_)
+  | Projector(_) => true
+  | Secondary(_)
+  | Grout(_) => false;
+
+/* the regrout bound at a window's outer edge: a shape fitting the
+   boundary solid's outer face, so the (normal) run beyond is left
+   alone; the far solid's true shape would re-decide that run without
+   its trim, duplicating grout. [mini] is caret-nearest-first, ending at
+   the boundary solid; [outer] is the side facing away from the caret */
+let window_bound =
+    (outer: Direction.t, mini: list(Piece.t)): option(Nib.Shape.t) =>
+  switch (List.last(mini)) {
+  | Some(p) when is_solid(p) =>
+    Piece.shapes(p)
+    |> Option.map(~f=((l, r)) =>
+         Nib.Shape.flip(outer == Direction.Left ? l : r)
+       )
+  | _ => None
+  };
+
+/* split a caret-nearest-first affix into the regrout window (through
+   the last dirty piece, then on to the next clean solid) and the
+   untouched rest. with dirt at the affix end the window is the whole
+   affix, bounded by the level-edge concave as in the global pass */
+let split_window =
+    (~dirty: Id.Set.t, ps: list(Piece.t)): (list(Piece.t), list(Piece.t)) => {
+  let in_dirty = p => Id.Set.mem(dirty, Piece.id(p));
+  let (_, last_dirty) =
+    List.fold_left(
+      ~f=((i, last), p) => (i + 1, in_dirty(p) ? i : last),
+      ~init=(0, (-1)),
+      ps,
+    );
+  let rec take = (i, mini, rest) =>
+    switch (rest) {
+    | [] => (List.rev(mini), [])
+    | [p, ...tl] =>
+      i <= last_dirty || !is_solid(p)
+        ? take(i + 1, [p, ...mini], tl) : (List.rev([p, ...mini]), tl)
+    };
+  take(0, [], ps);
+};
+
+/* the sparse pass reuses ancestors verbatim while the global pass
+   renormalizes them, so any stale ancestor run (e.g. after the caret
+   descends past a caret-relative junction) forces the global pass */
+let ancestors_stale = (ancs: Ancestors.t): bool =>
+  List.exists(
+    ~f=
+      ((a, (pre, suf)): Ancestors.generation) => {
+        let (l', r') = Tuple2.map(~f=Nib.shape, Ancestor.nibs(a));
+        let stale = List.exists(~f=Segment.stale_in_seg);
+        stale(fst(a.children))
+        || stale(snd(a.children))
+        || !
+             Id.Set.is_empty(
+               Segment.stale_affix_ids(~ancestor=(a.id, l'), Left, pre),
+             )
+        || !
+             Id.Set.is_empty(
+               Segment.stale_affix_ids(~ancestor=(a.id, r'), Right, suf),
+             );
+      },
+    ancs,
+  );
+
+let regrout_changed = (~before: Relatives.t, d: Direction.t, z: t): t => {
+  let (relatives, dirty, anc_dirty) =
+    restore_relatives_dirty(before, z.relatives);
+  if (anc_dirty || ancestors_stale(relatives.ancestors)) {
+    let z' =
+      regrout(
+        d,
+        {
+          ...z,
+          relatives,
+        },
+      );
+    {
+      ...z',
+      relatives: restore_relatives(before, z'.relatives),
+    };
+  } else {
+    let (pre, suf) = relatives.siblings;
+    /* stale runs the remold diff can't see join the window */
+    let dirty =
+      dirty
+      |> Id.Set.union(Segment.stale_affix_ids(Left, pre))
+      |> Id.Set.union(Segment.stale_affix_ids(Right, suf));
+    let clean = p => !Id.Set.mem(dirty, Piece.id(p));
+    /* pre is in document order: the caret side is its end */
+    let (mini_pre_rev, far_pre_rev) = split_window(~dirty, List.rev(pre));
+    let (mini_suf, far_suf) = split_window(~dirty, suf);
+    let l_shape =
+      List.is_empty(far_pre_rev) ? None : window_bound(Left, mini_pre_rev);
+    let r_shape =
+      List.is_empty(far_suf) ? None : window_bound(Right, mini_suf);
+    let (mini_pre', mini_suf') =
+      Relatives.regrout_siblings(
+        d,
+        ~l_shape?,
+        ~r_shape?,
+        ~skip_clean=clean,
+        (List.rev(mini_pre_rev), mini_suf),
+      );
+    {
+      ...z,
+      relatives: {
+        siblings: (
+          List.rev_append(far_pre_rev, mini_pre'),
+          mini_suf' @ far_suf,
+        ),
+        ancestors: relatives.ancestors,
+      },
+    };
+  };
+};
+
 let remold_regrout = (d: Direction.t, z: t, ~root): t =>
-  z |> remold(~root) |> regrout(d);
+  remold(z, ~root) |> regrout_changed(~before=z.relatives, d);
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
  * match a parent ancestor's missing shards, giving them the parent's
@@ -459,6 +636,11 @@ let normalize_and_destroy_selection = (z: t, ~root): t =>
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
+
+let completion_source = (~seg=?, z: t): Segment.t =>
+  Option.value_or_thunk(seg, ~default=() =>
+    unselect_and_zip(~erase_buffer=true, z)
+  );
 
 let replace_selection = (focus, segment, z: t): t => {
   ...z,

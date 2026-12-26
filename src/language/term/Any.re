@@ -159,13 +159,12 @@ let value_at_eq = (id: Id.t, any: t): option(t) =>
   | _ => None
   };
 
-let with_types_cut = (any: t): t =>
-  map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
-
 /* The term with the type variables in its types printed apart (see
    Typ.written_apart_by). */
-let written_apart =
+let written_apart = (~cut_types=false, any) =>
   Typ.written_apart_by(
-    ~exp_binder=Exp.tpat_binder, (~f_exp, ~f_typ, ~f_tpat, any) =>
-    map_term(~f_exp, ~f_typ, ~f_tpat, any)
+    ~prepare=cut_types ? ty => Typ.cut_to_show(ty) : Fn.id,
+    ~exp_binder=Exp.tpat_binder,
+    (~f_exp, ~f_typ, ~f_tpat, any) => map_term(~f_exp, ~f_typ, ~f_tpat, any),
+    any,
   );

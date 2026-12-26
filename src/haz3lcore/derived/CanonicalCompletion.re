@@ -2933,7 +2933,7 @@ let derive_insertions =
 
 /* === Integration Points === */
 
-/* per-item completion over Segment.top_items. a complete item comes back
+/* per-item completion over ItemSpans.completion_slices. a complete item comes back
  * physically unchanged, so what is kept downstream by a piece's pointer
  * stays local to the edit. an unfinished one is completed with the items that
  * its open form reaches into (see [units_of]); one after it is re-molded (see
@@ -2977,36 +2977,25 @@ let strip_edge_grout =
   trailing ? completed |> List.rev |> drop |> List.rev : completed;
 };
 
-/* an open tile molds everything after it into its slot (`let foo` reads
-   the rest as patterns), and whole completion re-molds the lot at the
-   root sort. [item] so re-molded and regrouted, when that changes it */
+/* An open tile molds what follows into its slot. Once the slot
+   ends, read those tiles again at the root sort and with the new
+   boundaries. An unchanged tile can still need different grout
+   (for example f(1 followed by a new member). */
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
-    : option(Segment.t) => {
-  let r = Segment.remold(~owed=[], item, sort);
-  Segment.same_tiles(item, r)
-    ? None
-    : Some(
-        Segment.regrout(bounds(~follows), Segment.without_owed_spaces(r)),
-      );
-};
+    : option(Segment.t) =>
+  if (List.exists(item, ~f=p => Option.is_some(Piece.is_tile(p)))) {
+    Some(
+      Segment.regrout(
+        bounds(~follows),
+        Segment.without_owed_spaces(Segment.remold(item, sort)),
+      ),
+    );
+  } else {
+    None;
+  };
 
-/* the editor rewraps the secondaries an open tile reaches on every key
-   (a regrout): an item whose tiles are the ones a memo entry was made for,
-   and whose secondaries equal its, takes the entry */
-let same_pieces = (a: Segment.t, b: Segment.t): bool =>
-  Segment.ptr_eq(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(
-       ~f=
-         (p: Piece.t, q: Piece.t) =>
-           phys_equal(p, q)
-           || Piece.is_secondary(p)
-           && Piece.is_secondary(q)
-           && Piece.equal(p, q),
-       a,
-       b,
-     );
+let same_pieces = Segment.same_pieces;
 
 /* [remolded], memoized like items (only items after an unfinished one ask).
    A miss keeps the last reading's pieces where the new ones equal them,
@@ -3028,7 +3017,7 @@ let remolded_item =
       let r =
         switch (last, remolded(~sort, ~follows, item)) {
         | (Some((_, _, Some(old))), Some(neu)) =>
-          Some(Segment.restore_identity(old, neu))
+          Some(fst(Segment.restore_identity_dirty(old, neu)))
         | (_, r) => r
         };
       Swept.replace(remold_cache, key, (item, follows, r));
@@ -3547,7 +3536,7 @@ and complete_slices =
 let complete_items = (~sort, seg: Segment.t): completion_result => {
   Swept.next_pass(item_cache);
   Swept.next_pass(remold_cache);
-  let results = complete_slices(~sort, Segment.top_items(seg));
+  let results = complete_slices(~sort, ItemSpans.completion_slices(seg));
   {
     completed_seg: List.concat_map(~f=r => r.completed_seg, results),
     shard_records: List.concat_map(~f=r => r.shard_records, results),

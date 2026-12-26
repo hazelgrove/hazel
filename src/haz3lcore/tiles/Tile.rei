@@ -4,6 +4,8 @@ exception Invalid_mold;
 exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
+/* Form, sort and shards, independent of identity and children. */
+let same_shape: (t, t) => bool;
 let label: t => FormLabel.t;
 let mold: t => Mold.t;
 let has_label: (t, FormLabel.t) => bool;
@@ -37,6 +39,9 @@ let has_end: (Util.Direction.t, tile) => bool;
 let nibs: t => (Nib.t, Nib.t);
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
 let to_piece: tile => piece;
+/* the tile with its children mapped; the same tile when every child comes
+   back as the same object */
+let map_children: (segment => segment, t) => t;
 let sorted_children: t => list((Sort.t, segment));
 let contained_children: t => list((t, Base.segment, t));
 let shard_of: (t, int) => t;

@@ -1592,7 +1592,7 @@ let tests = (
           | Some(z) => z
           | None => fail("failed to parse M.L(Int) program")
           };
-        let syntax = CachedSyntax.init(z0);
+        let syntax = CachedSyntax.init(~root=Exp, z0);
         let exp = MakeTerm.go(syntax.segment).term;
         let (info_map, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
@@ -1684,6 +1684,7 @@ let tests = (
         );
         let l_menu_text =
           Web.ContextMenu.view(
+            ~takes=_ => true,
             ~inject=_ => Ui_effect.Ignore,
             ~inject_menu=_ => Ui_effect.Ignore,
             ~syntax,

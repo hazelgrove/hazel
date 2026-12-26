@@ -21,7 +21,11 @@ let term:
   ) =>
   list(Virtual_dom.Vdom.Node.t);
 let lazy_completion:
-  (~root: Haz3lcore.Sort.t, Haz3lcore.Zipper.t) =>
+  (
+    ~root: Haz3lcore.Sort.t,
+    ~syntax: Haz3lcore.CachedSyntax.t=?,
+    Haz3lcore.Zipper.t
+  ) =>
   Core.Lazy.t(Haz3lcore.CanonicalCompletion.completion_result);
 module Errors: {
   /* The nodes drawn for one error/warning id; empty if the id has no

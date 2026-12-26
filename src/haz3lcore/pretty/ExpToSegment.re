@@ -3477,6 +3477,11 @@ let rec module_binder = (p: Pat.t): option(MPat.t) =>
   };
 
 /* Assumes parentheses have already been added as necessary. */
+/* Text must depend on a term's form and on what its nodes'
+   IdTagged.annotation_entry hold, as caches compare no more than those. So a
+   flag read from an annotation here belongs there too. (Secondary, which only
+   PreserveExact prints, is left out: it is spaces and comments, and no cache
+   keeps such text.) */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
@@ -3859,6 +3864,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ e = go(e)
     and+ tp = typ_to_pretty(~settings: Settings.t, t);
     wrap(exp, e @ [mk_form(ApExpTyp, id, [tp])]);
+  | DeferredAp(e, []) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e);
+    wrap(exp, e @ [mk_form(ApEmpty, id, [])]);
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
     let+ e = go(e)
@@ -4987,13 +4996,15 @@ and label_to_pretty =
    Limitations: masks on Drv terms are not collected (drv has its own
    traversal machinery), and projector-internal syntax is left alone. */
 
-let iter_annotations = (record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
+let iter_annotations =
+    (~f_any=?, record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
   let f = (continue, t: IdTagged.t(_)) => {
     record(t.annotation);
     continue(t);
   };
   let _ =
     Any.map_term(
+      ~f_any?,
       ~f_exp=f,
       ~f_pat=f,
       /* A list or cast holds a whole type, one object at many of them. */
@@ -5009,43 +5020,35 @@ let iter_annotations = (record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
   ();
 };
 
-let collect_shard_masks =
-    (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) => {
-  let acc = ref(Id.Map.empty);
-  iter_annotations(
-    ann =>
-      List.iter(ann.incomplete, ~f=((id, mask)) =>
-        acc := Id.Map.set(acc^, ~key=id, ~data=mask)
-      ),
-    any,
-  );
-  acc^;
-};
-
-/* Whether a term has a hole made of pieces: they are the only `Any` in it but
-   the whole. */
-let has_pieces = (any: Any.t): bool => {
+/* The finish pass needs the same annotations for the present shards
+   and the holes someone wrote. A nested Any means a hole made of pieces
+   that needs remolding. Collect all three in a single walk. */
+let print_info = (any: Any.t) => {
+  let masks = ref(Id.Map.empty);
+  let holes = ref(Id.Set.empty);
   let count = ref(0);
-  let f_any = (continue, a: Any.t) => {
-    incr(count);
-    continue(a);
-  };
-  let _: Any.t = Any.map_term(~f_any, any);
-  count^ > 1;
-};
-
-/* The holes someone wrote. Any other is implied by the text around it, even
-   where the settings print it as a `?` too. */
-let collect_written_holes = (any: Any.t): Id.Set.t => {
-  let acc = ref(Id.Set.empty);
   iter_annotations(
-    ann =>
-      if (Option.is_some(hole_lexeme(ann))) {
-        List.iter(ann.ids, ~f=id => acc := Id.Set.add(acc^, id));
+    ~f_any=
+      (continue, a) => {
+        incr(count);
+        continue(a);
       },
+    ann => {
+      List.iter(ann.incomplete, ~f=((id, mask)) =>
+        masks := Id.Map.set(masks^, ~key=id, ~data=mask)
+      );
+      if (Option.is_some(hole_lexeme(ann))) {
+        List.iter(ann.ids, ~f=id => holes := Id.Set.add(holes^, id));
+      };
+    },
     any,
   );
-  acc^;
+  (masks^, holes^, count^ > 1);
+};
+
+let collect_shard_masks = any => {
+  let (masks, _, _) = print_info(any);
+  masks;
 };
 
 let collect_ids = (any: Any.t): Id.Set.t => {
@@ -5512,7 +5515,7 @@ let finish =
       seg: Segment.t,
     )
     : Segment.t => {
-  let masks = collect_shard_masks(any);
+  let (masks, written_holes, has_pieces) = print_info(any);
   let seg =
     if (Id.Map.is_empty(masks)) {
       seg;
@@ -5520,7 +5523,7 @@ let finish =
       let seg =
         strip_synthesized_shards(
           ~secondary=settings.secondary,
-          ~written_holes=collect_written_holes(any),
+          ~written_holes,
           masks,
           seg,
         );
@@ -5542,7 +5545,7 @@ let finish =
        holding an empty hole or unknown type are not cancelled out. */
     heeding_grout(
       seg =>
-        (has_pieces(any) ? remold_printed(sort, seg) : seg)
+        (has_pieces ? remold_printed(sort, seg) : seg)
         |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
       seg,
     );
@@ -5617,14 +5620,14 @@ let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
   settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
 
 /* [called]: the types of a term by the names that they have where it is shown. */
-let segment_of_any =
+let printed_any =
     (
       ~already_paren=false,
       ~settings: Settings.t,
       ~called: Any.t => Any.t,
       any: Any.t,
     )
-    : Segment.t => {
+    : (Any.t, Any.t) => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
@@ -5744,8 +5747,7 @@ let segment_of_any =
     any
     |> any_without_idle_casts(~settings)
     |> called
-    |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
-    |> Any.written_apart
+    |> Any.written_apart(~cut_types=settings.cut_types)
     |> Any.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig);
   let any =
     parenthesize_any(
@@ -5755,11 +5757,39 @@ let segment_of_any =
       ~show_ascriptions=settings.show_ascriptions,
       written,
     );
+  (written, any);
+};
+
+let printed_term = (~already_paren=false, ~settings, ~ctx, exp: Exp.t) =>
+  switch (
+    snd(
+      printed_any(
+        ~already_paren,
+        ~settings,
+        ~called=Naming.any(ctx),
+        Exp(exp),
+      ),
+    )
+  ) {
+  | Exp(e) => e
+  | _ => assert(false)
+  };
+
+let segment_of_printed = (~settings, ~written=?, any) => {
   let p = any_to_pretty(~settings, any);
   p
   |> PrettySegment.select
-  |> finish(~settings, ~written, any)
+  |> finish(~settings, ~written?, any)
   |> uniquify_repeated_tiles;
+};
+
+let printed_to_segment = (~settings, exp) =>
+  segment_of_printed(~settings, Exp(exp));
+
+let segment_of_any = (~already_paren=false, ~settings, ~called, any) => {
+  let (written, printed) =
+    printed_any(~already_paren, ~settings, ~called, any);
+  segment_of_printed(~settings, ~written, printed);
 };
 
 let any_to_segment =

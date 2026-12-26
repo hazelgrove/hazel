@@ -1,3 +1,4 @@
+module IdTbl: Stdlib.Hashtbl.S with type key = Util.Id.t;
 module Point = Util.Point;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type measurement = {
@@ -14,7 +15,6 @@ module Rows: {
     max_col: Util.Point.col,
   };
   type t = Util.IntMap.t(shape);
-  let min_content_start: (list(Util.Point.row), t) => int;
   let max_content_end: (list(Util.Point.row), t) => int;
 };
 module Shards: {
@@ -24,19 +24,37 @@ module Shards: {
   type t = list(shard);
   let split_by_row: t => list(t);
 };
-type t = {
-  tiles: Util.Id.Map.t(Shards.t),
-  grout: Util.Id.Map.t(measurement),
-  secondary: Util.Id.Map.t(measurement),
-  projectors: Util.Id.Map.t(measurement),
-  rows: Rows.t,
-  piece_rows: list(list(Piece.t)),
+/* the measurement of one chunk, rows counted from its own top */
+type flat;
+/* what a chunk holds, in order: whole pieces, and single shards of the
+   tiles a module item splits between its head and foot */
+type token =
+  | Whole(Piece.t)
+  | Shard(Tile.t, int);
+let token_eq: (token, token) => bool;
+type chunk = {
+  /* its item's anchor (ItemSpans), derived for a module's head and foot:
+     the chunk's stable identity */
+  c_anchor: Util.Id.t,
+  c_start: int, /* absolute starting row */
+  c_height: int,
+  c_tokens: list(token), /* the chunk's contents (for chunked views) */
+  c_flat: flat,
 };
-let empty: t;
-let total_rows: t => int;
-/* Each row's line number, from the top. None for a row that a projector
-   above it runs on into: it takes no number. */
-let line_numbers: t => list(option(int));
+/* measured per chunk of whole lines and composed by row offsets; lookups
+   translate chunk rows to absolute ones */
+type t = {
+  chunks: array(chunk),
+  /* piece id -> owning chunk's anchor; a split tile maps to its foot */
+  chunk_of_id: Util.Id.Map.t(Util.Id.t),
+  /* a tile split between a module's head and foot -> (head, foot) */
+  split: Util.Id.Map.t((Util.Id.t, Util.Id.t)),
+  /* anchor -> index in [chunks] */
+  anchor_index: IdTbl.t(int),
+  total_rows: int,
+};
+/* a tile's shards; None when the tile is not measured, e.g. in a fold */
+let find_shards_by_id: (Util.Id.t, t) => option(Shards.t);
 let find_shards: (~msg: string=?, Tile.t, t) => Shards.t;
 let find_w: (~msg: string=?, Secondary.t, t) => measurement;
 let find_g: (~msg: string=?, Grout.t, t) => measurement;
@@ -45,16 +63,17 @@ let find_pr_opt: (Base.projector, t) => option(measurement);
 let find_p: (~msg: string=?, Piece.t, t) => measurement;
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
-type row_content_ = {
-  start_opt: option(int),
-  end_col: int,
-};
-type measure_acc = {
-  seg: Segment.t,
-  pos: Point.t,
-  map: t,
-  row_content: row_content_,
-};
+let row_shape: (Point.row, t) => option(Rows.shape);
+/* the row's indentation: column of its first non-whitespace */
+let row_indent: (Point.row, t) => int;
+let min_col_of_rows: (list(Point.row), t) => Point.col;
+/* every row's pieces, each row reversed */
+let piece_rows: t => list(list(Piece.t));
+let tile_count: t => int;
+let total_rows: t => int;
+/* Each row's line number, from the top. None for a row that a projector
+   above it runs on into: it takes no number. */
+let line_numbers: t => list(option(int));
 module MkDeferredLinebreaks:
   () =>
    {
@@ -66,13 +85,49 @@ module MkDeferredLinebreaks:
     let of_secondary: unit => int;
   };
 let small_cache_bound: int;
-let program_cache_bound: int;
 let of_segment:
-  (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
-let of_program_segment:
   (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
 let start_row_width: (measurement, t) => int;
 
 /* Internal comment newlines reset the column, unlike Point.add. Deferred
    projector rows belong at the first newline and are included in m.last. */
 let point_in_token: (measurement, string, int) => Point.t;
+/* incremental chunked measurement, memoized per chunk anchor: an edit
+   re-measures only chunks whose tokens or shape slices changed */
+module Incr: {
+  /* Working state shared by successive measurements in ProgramMemo. */
+  type cache;
+  let mk_cache: unit => cache;
+  /* test hook: chunks re-measured, cumulative */
+  let built: ref(int);
+  let of_segment:
+    (
+      ~root: Sort.t,
+      ~cache: cache,
+      Segment.t,
+      Util.Id.Map.t(ProjectorCore.Shape.t),
+      Util.Id.Map.t(int)
+    ) =>
+    t;
+};
+
+let program_cache_bound: int;
+let program:
+  (
+    ~root: Sort.t,
+    ~previous:
+      (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int))
+        =?,
+    Segment.t,
+    Util.Id.Map.t(ProjectorCore.Shape.t),
+    Util.Id.Map.t(int)
+  ) =>
+  t;
+let of_program_segment:
+  (
+    ~root: Sort.t,
+    Segment.t,
+    Util.Id.Map.t(ProjectorCore.Shape.t),
+    Util.Id.Map.t(int)
+  ) =>
+  t;

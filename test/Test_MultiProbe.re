@@ -112,6 +112,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
       /* Build the syntax cache with statics */
       let syntax =
         CachedSyntax.mk(
+          ~root=Exp,
           ~show_implicit_quantifiers=true,
           zipper,
           ~info_map,

@@ -918,6 +918,7 @@ let programs = [
         EvalInfo.of_info_map(
           ~probe_all=false,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map,
         ),
       );
@@ -941,6 +942,7 @@ let programs = [
         EvalInfo.of_info_map(
           ~probe_all=false,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map,
         ),
       );

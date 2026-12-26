@@ -1265,6 +1265,7 @@ let yielding_streaming_outbox_test =
         EvalInfo.of_info_map(
           ~targets=Id.Map.empty,
           ~probe_all=false,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1328,6 +1329,7 @@ let yielding_streaming_current_state_test =
         EvalInfo.of_info_map(
           ~targets=Id.Map.empty,
           ~probe_all=false,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1443,6 +1445,7 @@ let yielding_streaming_current_id_invalid_race_test =
         EvalInfo.of_info_map(
           ~targets=Id.Map.empty,
           ~probe_all=false,
+          ~pinned=None,
           info_map,
         );
       let evaluation =

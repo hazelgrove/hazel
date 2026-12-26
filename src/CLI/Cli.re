@@ -358,6 +358,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
         /* Build syntax cache for MultiProbe */
         let syntax =
           Haz3lcore.CachedSyntax.mk(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             zipper,
             ~info_map,

@@ -25,12 +25,25 @@ let find_opt = (t: t('k, 'v), k: 'k): option('v) =>
     Some(v);
   | None => None
   };
+/* A view entry can hold a whole statics map. Those clients also
+   prune periodically when nothing new is being inserted. */
+let prune = (~recent, t: t(_)) =>
+  Stdlib.Hashtbl.filter_map_inplace(
+    (_, (_, seen) as e) => seen^ > t.pass - recent ? Some(e) : None,
+    t.tbl,
+  );
+/* A discarded view can keep its maps alive even far below the bound.
+   Sweep views regularly, allowing for several editors per frame. */
+let next_view = t => {
+  next_pass(t);
+  if (t.pass mod 8 == 0) {
+    prune(~recent=24, t);
+  };
+};
+let clear = (t: t(_)) => Stdlib.Hashtbl.clear(t.tbl);
 let replace = (t: t('k, 'v), k: 'k, v: 'v): unit => {
   if (Stdlib.Hashtbl.length(t.tbl) >= t.bound) {
-    Stdlib.Hashtbl.filter_map_inplace(
-      (_, (_, seen) as e) => seen^ > t.pass - recent ? Some(e) : None,
-      t.tbl,
-    );
+    prune(~recent, t);
     let left = Stdlib.Hashtbl.length(t.tbl);
     if (2 * left >= t.bound) {
       t.bound = 2 * t.bound;

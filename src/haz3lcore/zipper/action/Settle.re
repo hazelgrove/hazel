@@ -60,7 +60,7 @@ let around_caret =
     ...z,
     relatives,
   }
-  |> Zipper.regrout(Direction.toggle(d))
+  |> Zipper.regrout_changed(~before=z.relatives, Direction.toggle(d))
   |> keep_inside;
 };
 

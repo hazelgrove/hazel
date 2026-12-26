@@ -21,7 +21,7 @@ let mk = (~id=?, ~spaces=0, shape: shape): t => {
   shape,
   spaces,
 };
-let equal = (a: t, b: t) => a.shape == b.shape;
+let equal = (a: t, b: t) => a.shape == b.shape && a.spaces == b.spaces;
 let id = g => g.id;
 
 let shapes = g =>

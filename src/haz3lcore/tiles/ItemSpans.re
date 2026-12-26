@@ -1,5 +1,23 @@
 open Util;
 
+/* top-level item slices: each ends with an `…in` tile or top-level `;`
+   (the rest is the tail). Per-item completion's unit
+   (CanonicalCompletion.complete_items). See the distinction in ItemSpans.rei */
+let completion_slices = (seg: Segment.t): list(Segment.t) => {
+  let arr = Array.of_list(seg);
+  let len = Array.length(arr);
+  let slice = (a, b) => Array.to_list(Array.sub(arr, ~pos=a, ~len=b - a));
+  let rec walk = (i, start, acc) =>
+    if (i >= len) {
+      start < len ? List.rev([slice(start, len), ...acc]) : List.rev(acc);
+    } else if (Segment.is_in_tile(arr[i]) || Piece.is_semi(arr[i])) {
+      walk(i + 1, i + 1, [slice(start, i + 1), ...acc]);
+    } else {
+      walk(i + 1, start, acc);
+    };
+  walk(0, 0, []);
+};
+
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
      `;` */
@@ -38,8 +56,8 @@ type span = {
 /* where a member level's items end. Written: at its member `;`s that no
    open form before takes. Read: also where an unfinished member meets its
    member line (MemberLines, where completion ends it), so an open form
-   stays in its member. The parse and the layout divide by Read; cells,
-   outline edits and completion by Written. They differ only at a member
+   stays in its member. Layout uses Read. Parsing, cells, outline edits
+   and completion use Written. They differ only at a member
    level holding an unfinished member */
 [@deriving eq]
 type ends =

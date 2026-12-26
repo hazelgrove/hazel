@@ -2962,6 +2962,7 @@ let names_vars: t => bool =
 
 let written_apart_by =
     (
+      ~prepare=Fn.id,
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
       map:
         (
@@ -2976,11 +2977,24 @@ let written_apart_by =
       x: 'a,
     )
     : 'a => {
+  /* This first pass already reaches every type. If none can have
+     variables and there are no binders outside the types, there are
+     no names to collect in a second pass. */
+  let may_name = ref(false);
   let x =
     map(
       ~f_exp=(continue, exp) => continue(exp),
-      ~f_typ=(_, ty) => members_as_vars(ty),
-      ~f_tpat=(continue, tp) => continue(tp),
+      ~f_typ=
+        (_, ty) => {
+          let ty = members_as_vars(prepare(ty));
+          may_name := may_name^ || names_vars(ty);
+          ty;
+        },
+      ~f_tpat=
+        (continue, tp) => {
+          may_name := true;
+          continue(tp);
+        },
       x,
     );
   /* A type with no variable prints as it is, wherever it is. */
@@ -3012,11 +3026,13 @@ let written_apart_by =
     vars^;
   };
   let all =
-    vars_by(
-      (~f_typ, ~f_tpat, x) =>
-        map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
-      x,
-    );
+    ! may_name^
+      ? []
+      : vars_by(
+          (~f_typ, ~f_tpat, x) =>
+            map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
+          x,
+        );
   let flatten_tpat = (tp: TPat.t): list(TPat.t) =>
     switch (TPat.unwrap_parens(tp).term) {
     | Param(head, params) => [head, ...params]

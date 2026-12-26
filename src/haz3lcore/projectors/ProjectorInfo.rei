@@ -1,14 +1,13 @@
 let seg_settings:
   (~inline: bool, ~show_implicit_quantifiers: bool) => ExpToSegment.Settings.t;
 /* What projectors show terms and types with, with the "Implicit quantifiers"
-   setting on or off, each type by what it is called where only what is in scope
-   everywhere is: that of the projected term in [mk_info] goes by its own ctx. */
+   setting on or off, each type by what it is called where a ctx is in scope:
+   that of the projected term in [mk_info]. */
+let utility_in:
+  (~show_implicit_quantifiers: bool, Language.Ctx.t) => ProjectorBase.utility;
+/* The two where only what is in scope everywhere is. */
 let utility_shown: ProjectorBase.utility;
 let utility_hidden: ProjectorBase.utility;
-/* The pinned span's step interval, when a sample resolves it. */
-let pinned_interval:
-  (~sample_focus: Language.Sample.Focus.t, Language.Dynamics.Map.t) =>
-  option((int, int));
 let mk_info:
   (
     ~show_implicit_quantifiers: bool,

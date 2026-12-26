@@ -7,6 +7,8 @@ let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
 let caret_to_start: t => t;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
+/* Regrout the junctions changed by molding or left stale by an edit. */
+let regrout_changed: (~before: Relatives.t, Util.Direction.t, t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
 let rescan: t => t;
 let clear_unparsed_buffer: t => t;
@@ -17,6 +19,9 @@ let split_char_selection: t => (Segment.t, Segment.t, Segment.t);
 let normalize_char_selection: t => t;
 let normalize_and_destroy_selection: (t, ~root: Sort.t) => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
+/* What completion reads: [seg], the zipper's zip if the caller has it, else
+   a fresh zip without the suggestion */
+let completion_source: (~seg: Segment.t=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 let grow_selection: t => option(t);
 let grow_selection_raw: t => option(t);

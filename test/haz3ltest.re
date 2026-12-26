@@ -14,13 +14,15 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_UndoDuringRun.tests,
+      Test_SaveLeft.tests,
       Test_ResetExercise.tests,
+      Test_ExerciseFocus.tests,
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_SignatureTyping.tests,
       Test_MultilineComments.tests,
-      Test_LineNumbers.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
@@ -42,8 +44,12 @@ let suites =
       Test_Form.tests,
       Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
+      Test_ValueOutline.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_IncrementalSyntax.tests,
+      Test_IncrementalLaw.tests,
+      Test_ProjectorView.tests,
       Test_CardSyntax.tests,
       Test_SyntaxTest.tests,
       Test_ProbeProj.tests,
@@ -174,7 +180,11 @@ let suites =
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
-    @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
+    @ [
+      Test_SettingsPanel.tests,
+      Test_SidebarDefaults.tests,
+      Test_LineNumbers.tests,
+    ]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [
@@ -188,6 +198,7 @@ let suites =
       Test_CompletionItems.tests,
       Test_CompletionLaw.tests,
       Test_ModuleCompletion.tests,
+      Test_ReadOnlyCells.tests,
     ],
   );
 

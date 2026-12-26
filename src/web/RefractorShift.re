@@ -71,17 +71,17 @@ let top_in_main = (el: Js.t(Dom_html.element)): option(float) =>
  * last row, and stays when a toggled drawer moves the samples (and the
  * focus) from the end of the line to below it. */
 let find_anchor = (): option((anchor, Js.t(Dom_html.element))) => {
-  let closest = (el: Js.t(Dom_html.element), selector: string) =>
-    Js.Opt.to_option(el##closest(Js.string(selector)));
   let probe =
     Js.Opt.to_option(Dom_html.document##.activeElement)
-    |> Option.bind(~f=closest(_, ".live-offside[data-probe-id]"))
-    |> Option.bind(~f=closest(_, ".projector"));
+    |> Option.bind(
+         ~f=Util.JsUtil.closest(_, ".live-offside[data-probe-id]"),
+       )
+    |> Option.bind(~f=Util.JsUtil.closest(_, ".projector"));
   switch (probe) {
   | Some(el) => Some((Probe, el))
   | None =>
     Util.JsUtil.get_elem_by_id_opt("caret")
-    |> Option.bind(~f=closest(_, ".code-container"))
+    |> Option.bind(~f=Util.JsUtil.closest(_, ".code-container"))
     |> Option.map(~f=el => (Code, el))
   };
 };
@@ -115,7 +115,14 @@ let above_locus_delta_rows =
     let locus_row = (measured: Measured.t): int =>
       Zipper.Caret.point(measured, z).row;
     locus_row(measured)
-    - locus_row(Measured.of_program_segment(segment, shape_map, prev_rows));
+    - locus_row(
+        Measured.of_program_segment(
+          ~root=syntax.root,
+          segment,
+          shape_map,
+          prev_rows,
+        ),
+      );
   };
 };
 

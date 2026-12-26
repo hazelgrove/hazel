@@ -116,6 +116,20 @@ let in_scope_everywhere: Language.Ctx.t;
 /* [ctx], what is in scope where the term is shown, says what the types in it
    that were written out are called there (Naming). It has no default, so that
    who knows of a scope does not forget it. */
+/* The term whose forms exp_to_segment prints one for one: with the
+   parentheses it adds, and without what it leaves out. Printing it again, or
+   a part of it, gives the same text. */
+let printed_term:
+  (
+    ~already_paren: bool=?,
+    ~settings: Settings.t,
+    ~ctx: Language.Ctx.t,
+    Language.Exp.t
+  ) =>
+  Language.Exp.t;
+/* A subtree of printed_term already has names, cuts and parentheses in
+   the context of the whole expression. Only lay it out. */
+let printed_to_segment: (~settings: Settings.t, Language.Exp.t) => Segment.t;
 let exp_to_segment:
   (
     ~already_paren: bool=?,

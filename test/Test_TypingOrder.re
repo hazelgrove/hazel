@@ -188,7 +188,7 @@ let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
 /* --- Typing --- */
 
 let settings = CoreSettings.on;
-let syntax = lazy(CachedSyntax.init(Zipper.init()));
+let syntax = lazy(CachedSyntax.init(~root=Exp, Zipper.init()));
 
 let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
   switch (

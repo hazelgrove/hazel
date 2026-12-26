@@ -305,38 +305,27 @@ let normalize_row = (e: Exp.t): Exp.t => {
   go(~closed=false, e);
 };
 
+let parse_row = (e: Exp.t): option((list(option(string)), list(Exp.t))) =>
+  switch (normalize_row(e).term) {
+  | Tuple(ds) =>
+    OptUtil.traverse(extract_entry, ds) |> Option.map(~f=List.unzip)
+  | _ => None
+  };
+
 let parse_table = (exp: Exp.t): option(table_data) =>
   switch (exp.term) {
-  | ListLit((es, _)) =>
-    let data =
-      List.map(
-        ~f=
-          (e: Exp.t) =>
-            switch (normalize_row(e).term) {
-            | Tuple(ds) =>
-              OptUtil.traverse(extract_entry, ds)
-              |> Option.map(~f=List.unzip)
-            | _ => None
-            },
-        es,
+  | ListLit(([first, ...rest], _)) =>
+    open OptUtil.Syntax;
+    let* (header, first_row) = parse_row(first);
+    let* rest_rows =
+      OptUtil.traverse(
+        e => {
+          let* (h, row) = parse_row(e);
+          List.equal(Option.equal(String.equal), header, h)
+            ? Some(row) : None;
+        },
+        rest,
       );
-
-    let data_opt = Option.all(data);
-    switch (data_opt) {
-    | Some(data) =>
-      let (headers, rows) = List.unzip(data);
-      switch (headers) {
-      | [] => None
-      | [h, ..._]
-          when
-            List.for_all(
-              ~f=List.equal(Option.equal(String.equal), h),
-              headers,
-            ) =>
-        Some((h, rows))
-      | _ => None
-      };
-    | None => None
-    };
+    Some((header, [first_row, ...rest_rows]));
   | _ => None
   };

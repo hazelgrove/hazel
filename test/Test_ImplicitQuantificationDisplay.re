@@ -176,6 +176,7 @@ let render_eval_result =
     Web.EvalResult.Update.calculate(
       ~settings=globals.settings.core,
       ~queue_worker=None,
+      ~pinned=None,
       ~is_edited=true,
       st,
       Web.EvalResult.Model.init,
@@ -962,6 +963,7 @@ let g : b -> a -> ? = f in g|},
           };
         let drawer_model =
           ProbeProj.sexp_of_probe_model({
+            ...ProbeProj.init_probe_model,
             active_renderer: None,
             drawer_mode: true,
             auto_rich: false,
@@ -994,6 +996,7 @@ let g : b -> a -> ? = f in g|},
 
         let s_off =
           CachedSyntax.mk(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             ~info_map,
             ~dyn_map,
@@ -1020,6 +1023,7 @@ let g : b -> a -> ? = f in g|},
         /* Same setting and identical inputs: calculate reuses cached value. */
         let s_same =
           CachedSyntax.calculate(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             z,
             info_map,
@@ -1036,6 +1040,7 @@ let g : b -> a -> ? = f in g|},
         /* Toggling to true refreshes shapes with the exact same z/info_map/dyn_map. */
         let s_on =
           CachedSyntax.calculate(
+            ~root=Exp,
             ~show_implicit_quantifiers=true,
             z,
             info_map,
@@ -1070,6 +1075,7 @@ let g : b -> a -> ? = f in g|},
         /* Toggling back to false shrinks shapes back to the hidden size. */
         let s_back =
           CachedSyntax.calculate(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             z,
             info_map,
@@ -1615,6 +1621,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           };
           let syntax =
             CachedSyntax.mk(
+              ~root=Exp,
               ~show_implicit_quantifiers,
               z,
               ~info_map,
@@ -1623,6 +1630,8 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           let refractors = Id.Map.of_alist_exn(z.refractors.manuals);
           let data =
             Web.RefractorView.mk_data(
+              ~owner=0,
+              ~read_only=false,
               ~refractors,
               ~syntax,
               ~indicated=None,
