@@ -169,6 +169,34 @@ let draw_table: list((string, string, string)) = [
     ),
     "button('2')",
   ),
+  /* The statics write out the types an elaboration uses, so a closed term
+     needs no type definition from the program around it. */
+  (
+    "a definition whose model is a sum type defined outside draws",
+    "type Dir = + Up + Down in "
+    ++ def(
+         ~name="dir",
+         ~model="Dir",
+         ~init="Pure(Up)",
+         ~update="fun m -> fun a -> Pure(m)",
+         ~view=
+           {|fun m -> Pure(Button([OnClick(1)], [Text(case m | Up => "up" | Down => "down" end)]))|},
+         ~expand="fun m -> 0",
+         "^^livelit(^dir(Down))",
+       ),
+    "button('down')",
+  ),
+  (
+    "a definition that uses an alias defined outside draws",
+    "type Count = Int in "
+    ++ def(
+         ~name="ctr",
+         ~model="Count",
+         ~view={|fun m -> Pure(Button([], [Text(string_of_int(m))]))|},
+         "^^livelit(^ctr(3))",
+       ),
+    "button('3')",
+  ),
   (
     "a use inside an expression is drawn the same",
     counter("1 + ^^livelit(^ctr(7))"),
