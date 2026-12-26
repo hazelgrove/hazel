@@ -880,6 +880,7 @@ module Written = {
     let+ words =
       oneof_list([
         ["1", op, "-2"],
+        [name ++ ".a", op, "-1"],
         ["fun", name, ":", "a", "==", "x", "->", name],
         [name, ":a", "b(c)", op, "1"],
         ["fun", name, op, "-2", "->", name],
@@ -1100,6 +1101,9 @@ let has_stray_piece = (e: Language.Exp.t): bool => {
       ~f_exp=
         (continue, e) => {
           switch (e.term) {
+          /* A field and an operand in x.a !!! -1 are not a type crossing
+             an ascription. Grouping them must preserve both sorts. */
+          | MultiHole([Label(_), Exp(_)]) => ()
           | MultiHole(pieces) => note(Any.is_exp, pieces)
           /* only a hole has pieces */
           | _ => ()

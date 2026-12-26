@@ -3652,6 +3652,7 @@ let hole_operator_tests = (
     reads_back_test("f(x) !!! 1", "f(x) !!! 1"),
     reads_back_test("fun A(x) !!! y -> 1", "fun A(x) !!! y -> 1"),
     reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
+    reads_back_test("1 : { x, y, z }", "1:{ x, y, z }"),
     reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
     reads_back_test("fun a !!! -2 -> 1", "fun a !!! -2 -> 1"),
     reads_back_test("fun - 007 -> 1", "fun -007 -> 1"),
