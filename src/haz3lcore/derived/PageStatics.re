@@ -100,7 +100,6 @@ let lookup_exp = (id, s) =>
   optional(ask(s, s => Statics.Map.lookup_exp(id, s.info_map)));
 let ty_of = (id, s) =>
   optional(ask(s, s => Statics.Map.ty_of(id, s.info_map)));
-let ctx_of = (id, s) => Option.map(lookup(id, s), ~f=Info.ctx_of);
 let refine_sort = (~info_map as s: t, ~id, mold_out) =>
   switch (s) {
   | Pending(_) => mold_out

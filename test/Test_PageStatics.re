@@ -355,6 +355,35 @@ let fast_tab = () => {
   Alcotest.(check(string, "Tab during debounce", immediate, commit(Defer)));
 };
 
+/* The result of a run can arrive when an edit is waiting for its check. If
+   the edit means nothing, as a space does, no other run follows: what the
+   result brings must be complete. */
+let theorem_context = () => {
+  module Live = Test_Evaluator_ProbeFocus.Live;
+  let autoprobe_mode = AutoProbe.Off;
+  let has_a = (t: Live.t) =>
+    switch (Id.Map.data(t.cell.result.theorems.thm_map)) {
+    | [{ ctx, _ }] =>
+      Option.is_some(
+        Ctx.lookup_var(Util.Calc.get_saved(Ctx.empty, ctx), "a"),
+      )
+    | _ => Alcotest.fail("expected one theorem")
+    };
+  let t =
+    Live.load(~autoprobe_mode, "let a = 1 in\ntheorem t = a == a in\na + 2");
+  Alcotest.(check(bool, "at first", true, has_a(t)));
+  let t =
+    t
+    |> Live.caret_to(2, 5)
+    |> Live.act(~autoprobe_mode, Insert("3"))
+    |> Live.act(~autoprobe_mode, ~statics_mode=Defer, Insert(" "))
+    |> Live.finish(~autoprobe_mode);
+  Alcotest.(check(bool, "while the check waits", true, has_a(t)));
+  let t =
+    Live.calculate(~autoprobe_mode, ~statics_mode=Force, ~is_edited=false, t);
+  Alcotest.(check(bool, "after the check", true, has_a(t)));
+};
+
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
@@ -391,5 +420,10 @@ let tests = (
   @ [
     Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
     Alcotest.test_case("Tab during debounce", `Quick, fast_tab),
+    Alcotest.test_case(
+      "a result during debounce keeps the theorem's context",
+      `Quick,
+      theorem_context,
+    ),
   ],
 );

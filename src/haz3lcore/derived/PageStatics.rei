@@ -32,7 +32,6 @@ let here: (t, Language.Id.t) => answer(option(term));
 let lookup: (Language.Id.t, t) => option(Language.Info.t);
 let lookup_exp: (Language.Id.t, t) => option(Language.Info.exp);
 let ty_of: (Language.Id.t, t) => option(Language.Typ.t);
-let ctx_of: (Language.Id.t, t) => option(Language.Ctx.t);
 let parent: (t, Language.Id.t) => option(Language.Id.t);
 let parent_term_of: (t, Language.Id.t) => option(Language.Any.t);
 let entry_value: (t, Language.Id.t) => option(Language.Any.t);
