@@ -16,6 +16,20 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+/* What is still bound after resolving a signature's members on their
+   own. This value needs either a module path or a definition in scope.
+   References bound by signatures inside it belong to those signatures. */
+let unowned_member = ty => {
+  let hidden=ref(None);
+  ignore(Typ.map_member_refs(~f=(member,t)=>{
+    switch(member.root){
+    | TypeRoot(name) when Option.is_none(hidden^) => hidden:=Some(name)
+    | TypeRoot(_) | ValueRoot(_) => ()
+    };t;
+  },ty));
+  hidden^;
+};
+
 /* The custom statics of a call's head: a builtin named by a variable, or
    the builtin value itself, which a stuck call keeps as its head after
    evaluation (#3289) */
@@ -2656,16 +2670,10 @@ and uexp_to_info_map_core =
           | EmptyHole
           | MultiHole(_) => (unknown, [], None)
           };
-        let hidden=ref(None);
-        if(Option.is_none(self)){
-          ignore(Typ.map_member_refs(~f=(member,t)=>{
-            switch(member.root){
-            | TypeRoot(name) => hidden:=Some(name)
-            | ValueRoot(_) => ()
-            };t;
-          },elab_syn_ty));
+        let marks = switch(self){
+        | Some(_) => []
+        | None => Option.value_map(unowned_member(elab_syn_ty),~default=[],~f=name=>[Mark.HiddenType(Unnamed(name))])
         };
-        let marks = Option.value_map(hidden^,~default=[],~f=name=>[Mark.HiddenType(Unnamed(name))]);
         dot(
           ~marks,~cls=ModuleProjection,
           ~label_cls=Cls.Exp(ModuleMember),
@@ -4134,6 +4142,9 @@ and uexp_to_info_map_core =
             ~f=
               (m: Sig.member) =>
                 switch (m) {
+                /* A later type definition is unavailable here. Check the
+                   member against it when the whole module is sealed. */
+                | Val(_,ty) when Option.is_some(unowned_member(ty)) => []
                 | Val(l, ty) =>
                   List.filter_map(exported, ~f=((x, label)) =>
                     String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
@@ -4146,7 +4157,7 @@ and uexp_to_info_map_core =
                 | Grammar.TypeRoot(x) when String.equal(label,x) => Ctx.lookup_alias(ctx,name)
                 | _ => None
                 }
-              ) |> Option.value(~default=Typ.temp(Unknown(Internal))) |> Option.some,
+              ),
               redefined),
 
           );
@@ -4651,7 +4662,11 @@ and uexp_to_info_map_core =
           /* The module with the missing members as the signature declares
              them. */
           let with_missing =
-            sealed @ ModuleHelpers.missing_items(~ana_items, sealed);
+            /* A missing representation has already been reported. Only
+               for this diagnostic check, assume it could fit any value. */
+            sealed @ Typ.define_hidden(~by=(_,params)=>
+              Some(Typ.type_function(params,Typ.temp(Unknown(Internal)))),
+              ModuleHelpers.missing_items(~ana_items, sealed));
           /* A cast that leaves out members leaves out the holes too, so it is to
              the members assumed as well. */
           let kept_items =

@@ -1705,7 +1705,8 @@ let tpat_view =
     | None => div_err([text("(internal) missing type pattern mark")])
     | Some(m) =>
       switch (m) {
-      | TPatNotAVar(NotCapitalized) =>
+      | ModuleExtraMember(name) => div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
+| TPatNotAVar(NotCapitalized) =>
         div_err([text("Not a valid type name")])
       | TPatNotAVar(NotAParameter) =>
         div_err([
@@ -1773,7 +1774,7 @@ let tpat_view =
       | ExpectedConstructor
       | ExpectedStringLiteral
       | IsMulti
-      | ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_)
+      | HiddenType(_) | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)

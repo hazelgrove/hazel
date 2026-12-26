@@ -771,7 +771,8 @@ let sig_mark_string: Mark.t => string =
 
 let tpat_mark_string: Mark.t => string =
   fun
-  | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
+  | ModuleExtraMember(name) => extra_member(name)
+| TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
@@ -789,7 +790,7 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_)
+  | HiddenType(_) | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)
