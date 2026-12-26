@@ -639,7 +639,8 @@ and compute_names_in = (part: Any.t): Names.t => {
         };
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
-        | SigType(tp, def) => names_from_type(tp, def, after)
+        | SigType(_,None) => after
+        | SigType(tp, Some(def)) => names_from_type(tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
         | EmptyHole

@@ -3756,7 +3756,7 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
   | SigLet(p) =>
     let+ p = pat_to_pretty(~settings, p);
     wrap_item(item, [mk_form(SigLet, item |> Sig.rep_id, [])] @ p);
-  | SigType(tp, t) =>
+  | SigType(tp, Some(t)) =>
     let+ tp = tpat_to_pretty(~settings, tp)
     and+ t = typ_to_pretty(~settings, t);
     wrap_item(item, [mk_form(ModType, item |> Sig.rep_id, [tp])] @ t);
@@ -3768,6 +3768,12 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
         @ mpat_to_seg(~settings, mp),
       ),
     )
+  | SigType(tp,None) =>
+    let+ tp = tpat_to_pretty(~settings, tp);
+    wrap_item(
+      item,
+      [mk_form(SigTypeAbstract, item |> Sig.rep_id, [])] @ tp,
+    );
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>
     p_just(

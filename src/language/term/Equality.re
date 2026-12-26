@@ -1183,7 +1183,8 @@ let equality_with =
       |> Option.is_some
       |> binds_nothing
     | (SigLet(_), _) => None
-    | (SigType(tp1, t1), SigType(tp2, t2)) =>
+    | (SigType(tp1,None), SigType(tp2,None)) => tpat(~type_alpha=false,tp1,tp2)
+    | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
       type_def(
         ~type_alpha=false,
         ~equal_to,

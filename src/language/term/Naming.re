@@ -507,7 +507,8 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(tp, def) =>
+      | SigType(_,None) => (ctx,item)
+      | SigType(tp, Some(def)) =>
         let (head, params) = Typ.head_and_params(tp);
         let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
         (ctx, Sig.map_typ(shown(inside), item));

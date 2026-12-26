@@ -7369,7 +7369,8 @@ and sig_to_info_map =
         m,
       );
     (p.typ_co_ctx, Sig(s_term), add_sig_info(m));
-  | SigType(tp, t) =>
+  | SigType(tp,None) => let (co_ctx,_,m) = any_to_info_map(~only_type,~ctx,~ancestors,TPat(tp),m); (co_ctx,Sig(s_term),add_sig_info(m));
+  | SigType(tp, Some(t)) =>
     let (co_ctx, m) =
       type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
     (co_ctx, Sig(s_term), add_sig_info(m));

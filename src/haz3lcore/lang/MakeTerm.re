@@ -1610,7 +1610,12 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | { annotation: { ids, _ }, term: MultiHole(_) } =>
         adopted_ids := ids @ adopted_ids^;
         (Sig(Open(flatten_sig(body))), ids);
-      | { term: Invalid(_) | SigLet(_) | SigType(_) | SigModule(_), _ } =>
+      | {
+          term:
+            Invalid(_) | SigLet(_) | SigType(_) |
+            SigModule(_),
+          _,
+        } =>
         ret(Sig(Open(flatten_sig(body))))
       }
     | ([(_id, tile)], []) =>
@@ -1959,7 +1964,10 @@ and sig_term: unsorted => TermBase.Sig.term = {
     ret(SigLet(p))
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(SigType(tp, ty))
+    ret(SigType(tp, Some(ty)))
+  /* SigTypeAbstract: type T - an abstract type member */
+  | Pre(([(_id, (F(Compound(SigTypeAbstract)), []))], []), TPat(tp)) =>
+    ret(SigType(tp,None))
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(mp))

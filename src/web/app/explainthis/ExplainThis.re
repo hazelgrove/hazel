@@ -907,6 +907,7 @@ let decide =
   | Some(InfoSig({ cls, _ })) =>
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
+    | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
     | Sig(Invalid | EmptyHole | MultiHole)

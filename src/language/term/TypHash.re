@@ -224,7 +224,8 @@ and sig_item = (item: TermBase.Sig.t): option(t) => {
   | SigLet(p) => value(p)
   | SigModule({ term: Asc({ term: Var(x), _ }, ty), _ }) =>
     member(35, x, Some(ty))
-  | SigType(p, ty) =>
+  | SigType(p,None) => let+ hp = tpat(p); combine(36,[hp]);
+  | SigType(p, Some(ty)) =>
     let* hp = tpat(p);
     let+ h = hash(ty);
     combine(36, [hp, h]);

@@ -149,6 +149,7 @@ type example_id =
   | ModType1
   | Sig1
   | SigLet1
+  | SigTypeAbstract1
   | SigType1
   | SigModule1
   | ModuleKeyword1
@@ -301,6 +302,7 @@ type form_id =
   | ModTypeDecl
   | SigTyp
   | SigLetDecl
+  | SigTypeAbstractDecl
   | SigTypeDecl
   | SigModuleDecl
   | ModuleKeywordExp

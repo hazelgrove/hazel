@@ -196,7 +196,7 @@ and sig_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
-  | SigType(tpat_t('a), typ_t('a))
+  | SigType(tpat_t('a), option(typ_t('a)))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
   | SigModule(mpat_t('a))

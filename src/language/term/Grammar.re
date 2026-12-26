@@ -242,7 +242,7 @@ and sig_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
-  | SigType(tpat_t('a), typ_t('a))
+  | SigType(tpat_t('a), option(typ_t('a)))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
   | SigModule(mpat_t('a))
@@ -597,7 +597,7 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
-        SigType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+        SigType(map_tpat_annotation(f, tp), Option.map(t, ~f=map_typ_annotation(f)))
       | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,
@@ -1314,7 +1314,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let sig_type = (~ann=?, tp, t): sig_t(DefaultAnnotation.t) => {
-      term: SigType(tp, t),
+      term: SigType(tp, Some(t)),
       annotation: default_annotation(ann),
     };
     let sig_module = (~ann=?, mp): sig_t(DefaultAnnotation.t) => {

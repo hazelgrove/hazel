@@ -109,8 +109,8 @@ let forms = (): list((string, Typ.t)) => [
   (
     "signature",
     signature([
-      sig_item(SigType(tvar("T"), int_())),
-      sig_item(SigType(tp(Param(tvar("P"), [tvar("q")])), var("q"))),
+      sig_item(SigType(tvar("T"), Some(int_()))),
+      sig_item(SigType(tp(Param(tvar("P"), [tvar("q")])), Some(var("q")))),
       sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
       sig_item(Invalid("?")),
       sig_item(EmptyHole),
@@ -478,7 +478,7 @@ let law_tests = [
           t(
             Sig(
               Closed(
-                ClosedSig.of_items([sig_item(SigType(tvar("S"), ty))]),
+                ClosedSig.of_items([sig_item(SigType(tvar("S"), Some(ty)))]),
               ),
             ),
           ),
@@ -936,7 +936,7 @@ let endings = (): list((string, Any.t)) => {
     ("mpat var", MPat(mpat(Var("Abc")))),
     ("mpat asc", MPat(mpat(Asc(mpat(Var("M")), var("abc"))))),
     ("sig let", Sig(sig_item(SigLet(pat(Var("abc")))))),
-    ("sig type", Sig(sig_item(SigType(tvar("T"), var("abc"))))),
+    ("sig type", Sig(sig_item(SigType(tvar("T"), Some(var("abc")))))),
     (
       "sig module",
       Sig(
@@ -970,7 +970,7 @@ let abbreviate_tests =
         abbreviated_typ(arrow(int_(), ty));
         abbreviated_typ(t(List(ty)));
         abbreviated_typ(
-          t(Sig(Open([sig_item(SigType(tvar("T"), ty))]))),
+          t(Sig(Open([sig_item(SigType(tvar("T"), Some(ty)))]))),
         );
       },
     );
@@ -1413,7 +1413,7 @@ let coverage_tests =
             t(
               Sig(
                 Open([
-                  sig_item(SigType(p, arrow(t(Var(renamed)), var("a")))),
+                  sig_item(SigType(p, Some(arrow(t(Var(renamed)), var("a"))))),
                   sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
                   sig_item(EmptyHole),
                 ]),
@@ -1571,8 +1571,8 @@ let coverage_tests =
             switch (thing) {
             | Sig(item) => item
             | Pat(p) => sig_item(SigLet(p))
-            | TPat(p) => sig_item(SigType(p, int_()))
-            | Typ(ty) => sig_item(SigType(tvar("T"), ty))
+            | TPat(p) => sig_item(SigType(p, Some(int_())))
+            | Typ(ty) => sig_item(SigType(tvar("T"), Some(ty)))
             | Exp(_)
             | Mod(_)
             | MPat(_)

@@ -2321,13 +2321,13 @@ and resolve_vars_in_items =
            | None => ctx
            };
          let (ctx_def, tp') = bind_member_params(bound_as(Abstract), tp);
-         let def = resolve_vars(~on_line, ctx_def, def);
+         let def = Option.map(def,~f=resolve_vars(~on_line, ctx_def));
          let item: Sig.t = {
            ...item,
            term: SigType(tp', def),
          };
          let (_, params) = head_and_params(tp);
-         (bound_as(kind_as_root(ctx_def, ~params, def)), item);
+         (bound_as(Option.value_map(def,~default=Ctx.Abstract,~f=kind_as_root(ctx_def, ~params))), item);
        | SigLet(_)
        | SigModule(_)
        | Invalid(_)
@@ -2640,7 +2640,8 @@ let show_vars_in_applied =
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(tp, def) => in_decl(ctx, tp, def)
+          | SigType(_,None) => (ctx,[])
+          | SigType(tp, Some(def)) => in_decl(ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_value(ctx, item),
@@ -7862,7 +7863,7 @@ let rec print_written = (ty: t): string =>
           }
         )
       | SigType(tp, t) =>
-        "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)
+        "type " ++ pretty_print_tvar(tp) ++ Option.value_map(t,~default="",~f=t=>" = " ++ print_written(t))
       | SigModule(mp) => "module " ++ mpat_pretty_print(mp)
       | EmptyHole => "?"
       | Invalid(s) => s
