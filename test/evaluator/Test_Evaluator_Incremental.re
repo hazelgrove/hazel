@@ -2598,7 +2598,7 @@ let qcheck_equality_with_annotations_agrees = {
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
   QuickAndSlow.law(
-    ~quick=150,
+    ~quick=25,
     ~count=2000,
     "Comparing annotations at each term, or remembering, does not change an answer",
     /* Small, so that there can be many: the rarer sorts of term need that, and

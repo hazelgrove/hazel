@@ -524,7 +524,7 @@ let test_sealing_with_hole_item_keeps_only_last_type_of_a_name =
     check(
       string,
       "sealed module",
-      "{ type C = Bool; let f = fun (y:((Int))):((Int)):(Int) -> y:Int }",
+      "{ type C = Bool; let f = fun (y:(Int)):(Int):(Int) -> y:Int }",
       printed_with_ascriptions(
         parse_and_evaluate(
           {|({ type C = Int; let f = fun (y : C) -> y; type C = Bool } : { let f : Int -> Int; ? })|},

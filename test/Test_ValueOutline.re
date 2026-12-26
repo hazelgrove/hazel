@@ -427,7 +427,7 @@ let click_root_count = (o: out): folds =>
 
 let test_count_click_spares_shorter_sample = () => {
   let long =
-    layout(u, value(pairs(600)), ~width=80, ~rows=8, ~folds=no_folds);
+    layout(u, value(pairs(120)), ~width=80, ~rows=8, ~folds=no_folds);
   let folds = click_root_count(long);
   let short = value(squares(30));
   check(

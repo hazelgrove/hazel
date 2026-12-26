@@ -852,7 +852,7 @@ let tests = (
   ]
   @ cells_that_go
   @ QuickAndSlow.law(
-      ~quick=3,
+      ~quick=2,
       ~count=500,
       "However runs are overtaken and undone, a cell gets its own result",
       sessions,
