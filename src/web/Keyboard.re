@@ -51,7 +51,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
        backspace elsewhere (gated in Perform) */
     | (Down, "Backspace") => now(AdjustIndent(Left, AtBoundary))
     | (_, "Delete") => now(Destruct(Local(Right, ByChar)))
-    | (Up, "Escape") => now(Unselect(None))
+    | (Up, "Escape") => now(Unselect)
     | (Up, "F12") => now(Move(Goal(BindingSiteOfIndicatedVar)))
     | (Down, "Tab") => now(Move(Goal(NextProblem(Left))))
     | (Down, "ArrowLeft") => now(Select(Resize(Local(Left, def))))
@@ -156,11 +156,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
   | { key: D("¬"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     /* † is what holding option turns t into on Mac */
     Some(Project(SetIndicated(ChooseLivelit)))
-  | { key: D("s"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(Project(TogglePlacement))
-  | { key: D("ß"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    /* ß is what holding option turns s into on Mac */
-    Some(Project(TogglePlacement))
   | { key: D("µ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     Some(ApplyCompletion(All))
   | { key: D(key), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>

@@ -15,6 +15,59 @@ let fast_copy: (Id.t, t) => t = IdTagged.fast_copy;
 
 let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 
+/* The value under the layers evaluation and the editor may leave around
+   it: parentheses, a closure's environment, a filter, a cast, a
+   projector. A reader of a value's form looks through these. */
+let rec strip_value_wrappers = (d: t): t =>
+  switch (term_of(d)) {
+  | Parens(inner)
+  | Closure(_, inner)
+  | Filter(_, inner)
+  | Asc(inner, _)
+  | Splice(inner)
+  | Projector(_, inner) => strip_value_wrappers(inner)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => d
+  };
+
 let rec strip_ascriptions =
   map_term(
     ~f_pat=
@@ -72,19 +125,35 @@ let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
   | _ => exp
   };
 
+/* The same for the type stored on a constructor in a pattern. */
+let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
+  switch (Pat.term_of(pat)) {
+  | Constructor(c, Some(Some(ty))) =>
+    let (_, rewrap) = IdTagged.unwrap(pat);
+    (Constructor(c, Some(Some(f(ty)))): Pat.term) |> rewrap;
+  /* As in [map_constructor_typ]. */
+  | _ => pat
+  };
+
 /* The type variables free in some type embedded in [exp], including the
    types stored on constructors. Those bound by a `TypFun` in [exp] are
    included, which is harmless when picking a name apart from all of them. */
 let embedded_ty_vars = (exp: t): list(TyVar.t) => {
   let vars = ref([]);
-  let collect = typ => {
-    vars := Typ.free_vars(typ) @ vars^;
-    typ;
-  };
+  let collect =
+    TypWalk.once_in_term(
+      (_, typ) => {
+        vars := Typ.free_vars(typ) @ vars^;
+        typ;
+      },
+      Fn.id,
+    );
   let _: t =
     Exp.map_term(
       ~f_typ=(_, typ) => collect(typ),
       ~f_exp=(continue, exp) => continue(map_constructor_typ(collect, exp)),
+      ~f_pat=
+        (continue, pat) => continue(map_constructor_pat_typ(collect, pat)),
       exp,
     );
   vars^;
@@ -94,7 +163,8 @@ let embedded_ty_vars = (exp: t): list(TyVar.t) => {
    is renamed, here for `TypFun` and by `Typ.subst` inside embedded types.
    The types stored on constructors are substituted too: the comparability
    guard of `==` reads them, so a generic sum instantiated with a function
-   type must show that function type there.
+   type must show that function type there, and statics takes the type of a
+   pattern's variables from them when it checks a step.
 
    With [~into_closures], the values a closure holds in its environment are
    substituted into too: a closure over a value that mentions the variable
@@ -109,7 +179,10 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
-    let free_in_s = Typ.free_vars(s);
+    let free_in_s = lazy(Typ.free_vars(s));
+    /* Many casts and lists hold one type object, and go on holding one. */
+    let subst =
+      TypWalk.once_in_term((_, typ) => Typ.subst(s, tpat, typ), Fn.id);
     let envs = ref(Id.Map.empty);
     let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
       switch (env) {
@@ -127,14 +200,31 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
     and in_env = env => into_closures ? go_env(env) : env
     and go = exp =>
       Exp.map_term(
-        ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
+        ~f_typ=(_, typ) => subst(typ),
+        ~f_pat=
+          (continue, pat) => continue(map_constructor_pat_typ(subst, pat)),
         ~f_exp=
           (continue, exp) =>
             switch (term_of(exp)) {
-            /* A quotation's body is closed (it is checked in the builtin
-               context), so no type variable of the program occurs in it. */
-            | Quote(_) => exp
-            | Unquote(_) => continue(exp)
+            | TypFun(utpat, body, name) =>
+              /* `utpat` may bind a tuple of names: any of them shadows `x`,
+                 and each one free in `s` is renamed. */
+              let bound = TPat.tyvars_of(utpat);
+              if (List.mem(bound, x, ~equal=TyVar.equal)) {
+                exp;
+              } else {
+                let (utpat, body) =
+                  Typ.avoid_capture(
+                    ~x=tpat,
+                    ~free_in_s,
+                    ~subst=ty_subst(~into_closures),
+                    ~free_vars=embedded_ty_vars,
+                    utpat,
+                    body,
+                  );
+                let (_, rewrap) = IdTagged.unwrap(exp);
+                continue((TypFun(utpat, body, name): term) |> rewrap);
+              };
             | Closure(env, body) =>
               continue({
                 ...exp,
@@ -145,37 +235,7 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
                 ...exp,
                 term: FixF(p, body, Option.map(env, ~f=in_env)),
               })
-            | TypFun(utpat, body, name) =>
-              switch (TPat.tyvar_of_utpat(utpat)) {
-              | Some(x') when TyVar.equal(x, x') => exp
-              | Some(x') when List.mem(free_in_s, x', ~equal=TyVar.equal) =>
-                let taken = [x, ...free_in_s] @ embedded_ty_vars(body);
-                let fresh =
-                  TyVar.fresh(
-                    ~taken=List.mem(taken, ~equal=TyVar.equal),
-                    x',
-                  );
-                let (_, rewrap) = IdTagged.unwrap(exp);
-                continue(
-                  (
-                    TypFun(
-                      TPat.rename(fresh, utpat),
-                      ty_subst(
-                        ~into_closures,
-                        Var(fresh) |> Typ.temp,
-                        utpat,
-                        body,
-                      ),
-                      name,
-                    ): term
-                  )
-                  |> rewrap,
-                );
-              | Some(_)
-              | None => continue(exp)
-              }
-            | Constructor(_) =>
-              continue(map_constructor_typ(Typ.subst(s, tpat), exp))
+            | Constructor(_) => continue(map_constructor_typ(subst, exp))
             | Asc(_)
             | Fun(_)
             | TypAp(_)
@@ -184,7 +244,6 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | HintedTest(_)
             | Seq(_)
             | Let(_)
-            | Bind(_)
             | Theorem(_)
             | ProofObject(_)
             | Forall(_)
@@ -194,10 +253,8 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | Cons(_)
             | ListConcat(_)
             | Tuple(_)
-            | TupLabel(_)
             | TupleExtension(_)
-            | Label(_)
-            | ExplicitNonlabel
+            | LabelLit(_)
             | Dot(_)
             | Match(_)
             | LivelitName(_)
@@ -228,11 +285,101 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
   };
 };
 
+/* Substitute a list of types for a corresponding list of binders all
+   at once. Used for reducing `TypAp(TypFun(TPat.Tuple([a, b, …]),
+   body, _), TypTuple([t1, t2, …]))` and the analogous `Poly` schema
+   specialization in a single step. The lists must have the same
+   length; the caller is expected to enforce that. */
+/* Simultaneous, as Typ.subst_many. */
+let ty_subst_many =
+    (~into_closures: bool, args: list(Typ.t), binders: list(TPat.t), exp: t)
+    : t => {
+  let ty_subst = ty_subst(~into_closures);
+  let names = List.filter_map(~f=TPat.tyvar_of_utpat, binders);
+  let subst_all = (binders, exp) =>
+    List.fold2_exn(args, binders, ~init=exp, ~f=(exp, arg, binder) =>
+      ty_subst(arg, binder, exp)
+    );
+  if (List.exists(
+        ~f=
+          arg =>
+            List.exists(
+              ~f=x => List.mem(names, x, ~equal=TyVar.equal),
+              Typ.free_vars(arg),
+            ),
+        args,
+      )) {
+    let taken_base =
+      names @ List.concat_map(args, ~f=Typ.free_vars) @ embedded_ty_vars(exp);
+    let (_, rev_renamed) =
+      List.fold_left(
+        binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>
+        switch (TPat.tyvar_of_utpat(b)) {
+        | Some(x) =>
+          let x' =
+            TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x);
+          ([x', ...taken], [TPat.rename(x', b), ...acc]);
+        | None => (taken, [b, ...acc])
+        }
+      );
+    let renamed = List.rev(rev_renamed);
+    let exp =
+      List.fold2_exn(binders, renamed, ~init=exp, ~f=(exp, b, b') =>
+        switch (TPat.tyvar_of_utpat(b')) {
+        | Some(x') => ty_subst(Var(x') |> Typ.temp, b, exp)
+        | None => exp
+        }
+      );
+    subst_all(renamed, exp);
+  } else {
+    subst_all(binders, exp);
+  };
+};
+
+/* The type arguments of `e@<tau>` for the binders of [tpat]: one each
+   from a `TypTuple` of matching length, or `tau` itself for a single
+   binder. Any other arity is a type error, which statics marks unless the type
+   does not say the arity (`poly ? -> …`), or one of no names for the arguments
+   (`typfun ? -> …`); the binders are then taken as unknown so evaluation can
+   go on. */
+let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
+  let binders = TPat.binders_of(tpat);
+  let args = TypDeferral.slots(tau);
+  (
+    binders,
+    List.length(args) == List.length(binders)
+      ? args : List.map(~f=_ => Typ.temp(Unknown(Internal)), binders),
+  );
+};
+
+/* The type that a constructor has by itself, at type arguments or not; None for
+   any other term. */
+let rec constructor_type = (d: t): option(Typ.t) =>
+  switch (term_of(d)) {
+  | Constructor(_, Some(Some(ty))) => Some(ty)
+  | TypAp(d, tau) =>
+    switch (constructor_type(d)) {
+    | Some({ term: Poly(tpat, body), _ }) =>
+      let (binders, args) = type_args(tpat, tau);
+      Some(Typ.subst_many(args, binders, body));
+    /* It takes no type. */
+    | Some(_)
+    | None => None
+    }
+  | Parens(d)
+  | Splice(d)
+  | Projector(_, d) => constructor_type(d)
+  /* Another term. */
+  | _ => None
+  };
+
 /* Atoms are comparable only within the same class. */
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
-let rec ty_comparable = (d1, d2) => {
+/* A term that stands for both, if [==] can compare the two: its type is what
+   theirs say together, and its parts are any of theirs. */
+let rec comparable = (d1: t, d2: t): option(t) => {
   switch (term_of(d1), term_of(d2)) {
   | (Invalid(_), _)
   | (EmptyHole, _)
@@ -243,7 +390,6 @@ let rec ty_comparable = (d1, d2) => {
   | (Undefined, _)
   | (Var(_), _)
   | (Let(_), _)
-  | (Bind(_), _)
   | (Theorem(_), _)
   | (ProofObject(_), _)
   | (Forall(_), _)
@@ -253,8 +399,6 @@ let rec ty_comparable = (d1, d2) => {
   | (If(_), _)
   | (Seq(_), _)
   | (Test(_), _)
-  | (Quote(_), _)
-  | (Unquote(_), _)
   | (HintedTest(_), _)
   | (Filter(_), _)
   | (Closure(_), _)
@@ -269,44 +413,51 @@ let rec ty_comparable = (d1, d2) => {
   | (Fun(_), _)
   | (BuiltinFun(_), _)
   | (TypFun(_), _)
-  | (TupleExtension(_), _) => false
+  | (TupleExtension(_), _) => None
   /* Wrapping forms are looked through on either side. The wildcards are safe:
      whatever the other operand is, the recursive call classifies it. */
-  | (Parens(d1), _) => ty_comparable(d1, d2)
-  | (_, Parens(d2)) => ty_comparable(d1, d2)
-  | (Projector(_, d1), _) => ty_comparable(d1, d2)
-  | (_, Projector(_, d2)) => ty_comparable(d1, d2)
-  | (Splice(d1), _) => ty_comparable(d1, d2)
-  | (_, Splice(d2)) => ty_comparable(d1, d2)
-  | (Asc(d1, _), _) => ty_comparable(d1, d2)
-  | (_, Asc(d2, _)) => ty_comparable(d1, d2)
-  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) =>
-    ty_comparable(d1, d2)
-  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) =>
-    ty_comparable(d1, d2)
-  | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2)
-  | (Atom(_), _) => false
-  | (DrvQuote(_, t1), DrvQuote(_, t2)) => DrvSort.equal(t1, t2)
-  | (DrvQuote(_, _), _) => false
-  | (Label(l1), Label(l2)) => String.equal(l1, l2)
-  | (Label(_), _) => false
-  | (TupLabel(l1, d1), TupLabel(l2, d2)) =>
-    ty_comparable(l1, l2) && ty_comparable(d1, d2)
-  | (TupLabel(_), _) => false
-  | (ExplicitNonlabel, ExplicitNonlabel) => true
-  | (ExplicitNonlabel, _) => false
-  /* [ListLit] checks that *all* elements (across both literals) are mutually
-     consistent, unlike [Tuple] below, which checks pairwise consistency. */
-  | (ListLit(ds1), ListLit(ds2)) =>
+  | (Parens(d1), _) => comparable(d1, d2)
+  | (_, Parens(d2)) => comparable(d1, d2)
+  | (Projector(_, d1), _) => comparable(d1, d2)
+  | (_, Projector(_, d2)) => comparable(d1, d2)
+  | (Splice(d1), _) => comparable(d1, d2)
+  | (_, Splice(d2)) => comparable(d1, d2)
+  | (Asc(d1, _), _) => comparable(d1, d2)
+  | (_, Asc(d2, _)) => comparable(d1, d2)
+  | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2) ? Some(d1) : None
+  | (Atom(_), _) => None
+  | (DrvQuote(_, t1), DrvQuote(_, t2)) =>
+    DrvSort.equal(t1, t2) ? Some(d1) : None
+  | (DrvQuote(_, _), _) => None
+  | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2) ? Some(d1) : None
+  | (LabelLit(_), _) => None
+  /* The elements of both have one type, unlike those of a [Tuple] below: each is
+     compared with what those before it say together, and not with the first
+     alone, which may say less than the next. */
+  | (ListLit((ds1, t)), ListLit((ds2, _))) =>
     switch (ds1 @ ds2) {
-    | [] => true
-    | [hd, ...tl] => List.for_all(~f=ty_comparable(hd), tl)
+    | [] => Some(d1)
+    | [hd, ...tl] =>
+      let+ d = OptUtil.fold_left_opt(comparable, tl, hd);
+      ListLit(([d], t)) |> temp;
     }
-  | (ListLit(_), _) => false
-  | (Tuple(ds1), Tuple(ds2)) =>
-    List.length(ds1) == List.length(ds2)
-    && List.for_all2_exn(ds1, ds2, ~f=ty_comparable)
-  | (Tuple(_), _) => false
+  | (ListLit(_), _) => None
+  | (Tuple(ds1), Tuple(ds2)) when List.length(ds1) == List.length(ds2) =>
+    let+ ds =
+      List.map2_exn(ds1, ds2, ~f=(e1, e2) =>
+        switch (TupleEntry.labels_agree(e1, e2)) {
+        | Some(true) =>
+          let+ d = comparable(TupleEntry.value(e1), TupleEntry.value(e2));
+          TupleEntry.map(_ => d, e1);
+        /* an unknown label could be filled to disagree, so no answer is
+           safe until it is known */
+        | Some(false)
+        | None => None
+        }
+      )
+      |> Option.all;
+    Tuple(ds) |> temp;
+  | (Tuple(_), _) => None
   | (
       Constructor(_, Some(Some(t1))) |
       Ap(
@@ -329,23 +480,29 @@ let rec ty_comparable = (d1, d2) => {
     ) =>
     /* Both sides are checked: consistency does not make the types equal, so
        `+A+B(?)` and `+A+B(Int -> Int)` are consistent while only the second
-       has a function, and the guard must not depend on operand order. */
-    Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2)
-    && !Typ.has_fun(t1)
-    && !Typ.has_fun(t2)
-  | (Constructor(_), _) => false
-  | (Ap(_), _) => false
-  /* Module values: members comparable, matched by name. */
+       has a function, and the guard must not depend on operand order. As for
+       tuples above, a label hole on one side could be filled to disagree. */
+    let* ty =
+      Typ.meet(~labels_known=true, Ctx.empty_post_elaboration, t1, t2);
+    Typ.has_fun(t1) || Typ.has_fun(t2)
+      ? None : Some(Constructor("", Some(Some(ty))) |> temp);
+  | (Constructor(_), _) => None
+  | (Ap(_), _) => None
+  /* Members are matched by name. */
   | (Module(items1), Module(items2)) =>
-    switch (Mod.paired_bindings(items1, items2)) {
-    | Some(pairs) =>
-      List.for_all(~f=((v1, v2)) => ty_comparable(v1, v2), pairs)
-    | None => false
-    }
-  | (Module(_), _) => false
-  | (ModuleExp(_), _) => false
+    let* pairs = Mod.paired_bindings(items1, items2);
+    let+ vals =
+      List.map(pairs, ~f=((x, (d1, d2))) =>
+        comparable(d1, d2) |> Option.map(~f=d => Mod.fresh(ModVal(x, d)))
+      )
+      |> Option.all;
+    Module(vals) |> temp;
+  | (Module(_), _) => None
+  | (ModuleExp(_), _) => None
   };
 };
+let ty_comparable = (d1: t, d2: t): bool =>
+  Option.is_some(comparable(d1, d2));
 
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {
@@ -361,7 +518,6 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Undefined, _)
   | (Var(_), _)
   | (Let(_), _)
-  | (Bind(_), _)
   | (Theorem(_), _)
   | (ProofObject(_), _)
   | (Forall(_), _)
@@ -371,8 +527,6 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (If(_), _)
   | (Seq(_), _)
   | (Test(_), _)
-  | (Quote(_), _)
-  | (Unquote(_), _)
   | (HintedTest(_), _)
   | (Filter(_), _)
   | (Closure(_), _)
@@ -399,34 +553,40 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (_, Splice(d2)) => poly_equal(d1, d2)
   | (Asc(d1, _), _) => poly_equal(d1, d2)
   | (_, Asc(d2, _)) => poly_equal(d1, d2)
-  // An explicitly unlabelled element `_=d` is just `d`
-  | (TupLabel({ term: ExplicitNonlabel, _ }, d1), _) => poly_equal(d1, d2)
-  | (_, TupLabel({ term: ExplicitNonlabel, _ }, d2)) => poly_equal(d1, d2)
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>
-    // Same-class literals compare via `Atom.same` (Leibniz float equality);
+    // Same-class literals compare via `Atom.equal` (Leibniz float equality);
     // atoms of different classes are incomparable, not unequal.
-    same_atom_class(t1, t2) ? Some(Atom.same(t1, t2)) : None
+    same_atom_class(t1, t2) ? Some(Atom.equal(t1, t2)) : None
   | (Atom(_), _) => None
   | (DrvQuote(d1, _), DrvQuote(d2, _)) =>
     Drv.Any.eq(d1, d2, ~skip_hole=false) |> Option.some
   | (DrvQuote(_, _), _) => None
-  | (Label(l1), Label(l2)) => String.equal(l1, l2) ? Some(true) : None
-  | (Label(_), _) => None
-  | (ExplicitNonlabel, ExplicitNonlabel) => Some(true)
-  | (ExplicitNonlabel, _) => None
-  | (TupLabel(l1, d1), TupLabel(l2, d2)) =>
-    let* l_eq = poly_equal(l1, l2);
-    let* d_eq = poly_equal(d1, d2);
-    Some(l_eq && d_eq);
-  | (TupLabel(_), _) => None
-  | (ListLit(ds1), ListLit(ds2)) when List.length(ds1) == List.length(ds2) =>
+  | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2) ? Some(true) : None
+  | (LabelLit(_), _) => None
+  | (ListLit((ds1, _)), ListLit((ds2, _)))
+      when List.length(ds1) == List.length(ds2) =>
     ListUtil.forall2_opt(poly_equal, ds1, ds2)
   | (ListLit(_), ListLit(_)) => Some(false)
   | (ListLit(_), _) => None
-  | (Tuple(ds1), Tuple(ds2)) when List.length(ds1) == List.length(ds2) =>
-    ListUtil.forall2_opt(poly_equal, ds1, ds2)
+  /* Check every label before any value: an unknown label could be filled
+     to pair different values, so a value already unequal decides nothing */
+  | (Tuple(ds1), Tuple(ds2))
+      when
+        List.length(ds1) == List.length(ds2)
+        && List.for_all2_exn(ds1, ds2, ~f=(e1, e2) =>
+             Option.equal(
+               Bool.equal,
+               TupleEntry.labels_agree(e1, e2),
+               Some(true),
+             )
+           ) =>
+    ListUtil.forall2_opt(
+      (e1, e2) => poly_equal(TupleEntry.value(e1), TupleEntry.value(e2)),
+      ds1,
+      ds2,
+    )
   | (Tuple(_), _) => None
   | (Constructor(c1, _), Constructor(c2, _)) => Some(String.equal(c1, c2))
   // Note: Only Constructor Ap is comparable
@@ -447,7 +607,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
     let* pairs = Mod.paired_bindings(items1, items2);
     List.fold_left(
       ~f=
-        (eq, (v1, v2)) => {
+        (eq, (_, (v1, v2))) => {
           let* eq = eq;
           let+ v_eq = poly_equal(v1, v2);
           eq && v_eq;
@@ -459,3 +619,18 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (ModuleExp(_), _) => None
   };
 };
+
+let rec with_items_in_front = (items: list(Mod.t), rest: t): t =>
+  switch (rest.term) {
+  | Module(rest_items) => {
+      ...rest,
+      term: Module(Mod.in_front(items, ~rest=rest_items)),
+    }
+  /* The environment is that of the later items of a module that is stuck, and has
+     names that [items] may mention otherwise: they ran before it. */
+  | Closure(env, d) =>
+    with_items_in_front(items, Substitution.in_exp(env, d))
+  /* Transition.re gives it a module, or one in a closure, and the rules of those
+     two make nothing else of them. */
+  | _ => failwith("DHExp.with_items_in_front: not a module")
+  };

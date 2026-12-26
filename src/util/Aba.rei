@@ -15,8 +15,6 @@ let first_a: t('a, 'b) => 'a;
 let last_a: t('a, 'b) => 'a;
 let rev: ('a => 'a, 'b => 'b, t('a, 'b)) => t('a, 'b);
 let cons: ('a, 'b, t('a, 'b)) => t('a, 'b);
-let singleton: 'a => t('a, 'b);
-let map_hd: ('a => 'a, t('a, 'b)) => t('a, 'b);
 let get_as: t('a, 'b) => list('a);
 let get_bs: t('a, 'b) => list('b);
 /* TODO: the same as `first_a` without the assert. */

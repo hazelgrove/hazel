@@ -3,8 +3,30 @@ open Fresh.Typ;
 open BuiltinsUtil;
 open BuiltinsADT;
 
-// NOTE[Matt]: All Hazel builtin functions MUST BE FIXPOINTS even if they are not recursive
-// to ensure that the environments are handled correctly.
+// These are not elaborated, and nothing casts their results (BuiltinsUtil.imp_of_builtin).
+// So a list that one makes is given the element type that `ret` declares, if not `?`.
+
+/* A pair, as `zip` puts it into a list. A function, so each use mints its own
+   ids. */
+let pair_typ = () => prod([unknown(Internal), unknown(Internal)]);
+
+/* A group of `group_on_key`: the key and its elements. A function, so each use
+   mints its own ids. */
+let group_typ = () => prod([unknown(Internal), list(unknown(Internal))]);
+
+/* Other names for some of the builtins below, and those builtins. */
+let aliases = [
+  ("contains", "any"),
+  ("flatten", "concat"),
+  ("rev", "reverse"),
+  ("exists", "any"),
+  ("for_all", "all"),
+  ("exists2", "any2"),
+  ("for_all2", "all2"),
+  ("concat_map", "flat_map"),
+  ("split", "unzip"),
+  ("combine", "zip"),
+];
 
 let builtins =
   [
@@ -19,8 +41,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("length"),
+            fixpoint(
+              "length",
               fn(
                 Pat.var("xs"),
                 match(
@@ -40,7 +62,6 @@ let builtins =
                 None,
                 Some("length+"),
               ),
-              None,
             )
           )
         );
@@ -54,24 +75,25 @@ let builtins =
       name: "map",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(unknown(Internal), unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
         ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("map"),
+            fixpoint(
+              "map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       cons(
+                        ~ty=unknown(Internal),
                         ap(Forward, var("f"), var("x")),
                         ap(
                           Forward,
@@ -85,7 +107,6 @@ let builtins =
                 None,
                 Some("map+"),
               ),
-              None,
             )
           )
         );
@@ -98,24 +119,28 @@ let builtins =
            end|},
       name: "filter",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("filter"),
+            fixpoint(
+              "filter",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       if_(
                         ap(Forward, var("f"), var("x")),
                         cons(
+                          ~ty=unknown(Internal),
                           var("x"),
                           ap(
                             Forward,
@@ -135,7 +160,6 @@ let builtins =
                 None,
                 Some("filter+"),
               ),
-              None,
             )
           )
         );
@@ -149,19 +173,21 @@ let builtins =
       name: "fold_left",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(
-            prod([unknown(Internal), unknown(Internal)]),
-            unknown(Internal),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(
+              prod([unknown(Internal), unknown(Internal)]),
+              unknown(Internal),
+            ),
           ),
-          unknown(Internal),
+          Unlabeled(unknown(Internal)),
         ]),
       ret: Typ.term_of(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("fold_left"),
+            fixpoint(
+              "fold_left",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f"), Pat.var("acc")]),
                 match(
@@ -189,7 +215,6 @@ let builtins =
                 None,
                 Some("fold_left+"),
               ),
-              None,
             )
           )
         );
@@ -200,15 +225,15 @@ let builtins =
       name: "flat_map",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(unknown(Internal), list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), list(unknown(Internal)))),
         ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("flat_map"),
+            fixpoint(
+              "flat_map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -219,19 +244,19 @@ let builtins =
                     fn(
                       Pat.tuple([Pat.var("acc"), Pat.var("x")]),
                       Exp.list_concat(
+                        ~ty=unknown(Internal),
                         var("acc"),
                         ap(Forward, var("f"), var("x")),
                       ),
                       None,
                       None,
                     ),
-                    list_lit([]),
+                    list_lit(~ty=unknown(Internal), []),
                   ]),
                 ),
                 None,
                 Some("flat_map+"),
               ),
-              None,
             )
           )
         );
@@ -244,13 +269,17 @@ let builtins =
              | (x :: xs, y :: ys) => (x,y) :: zip(xs,ys)
            end|},
       name: "zip",
-      arg: Prod([list(unknown(Internal)), list(unknown(Internal))]),
+      arg:
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+        ]),
       ret: List(prod([unknown(Internal), unknown(Internal)])),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("zip"),
+            fixpoint(
+              "zip",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 match(
@@ -258,11 +287,11 @@ let builtins =
                   [
                     (
                       Pat.tuple([Pat.list_lit([]), Pat.wild()]),
-                      list_lit([]),
+                      list_lit(~ty=pair_typ(), []),
                     ),
                     (
                       Pat.tuple([Pat.wild(), Pat.list_lit([])]),
-                      list_lit([]),
+                      list_lit(~ty=pair_typ(), []),
                     ),
                     (
                       Pat.tuple([
@@ -270,6 +299,7 @@ let builtins =
                         Pat.cons(Pat.var("y"), Pat.var("ys")),
                       ]),
                       cons(
+                        ~ty=pair_typ(),
                         tuple([var("x"), var("y")]),
                         ap(
                           Forward,
@@ -283,7 +313,6 @@ let builtins =
                 None,
                 Some("zip+"),
               ),
-              None,
             )
           )
         );
@@ -296,12 +325,16 @@ let builtins =
            end|},
       name: "unzip",
       arg: List(prod([unknown(Internal), unknown(Internal)])),
-      ret: Prod([list(unknown(Internal)), list(unknown(Internal))]),
+      ret:
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+        ]),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("unzip"),
+            fixpoint(
+              "unzip",
               fn(
                 Pat.var("xs"),
                 match(
@@ -309,7 +342,10 @@ let builtins =
                   [
                     (
                       Pat.list_lit([]),
-                      tuple([list_lit([]), list_lit([])]),
+                      tuple([
+                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Internal), []),
+                      ]),
                     ),
                     (
                       Pat.cons(
@@ -320,8 +356,8 @@ let builtins =
                         Pat.tuple([Pat.var("as"), Pat.var("bs")]),
                         ap(Forward, var("unzip"), var("xs")),
                         tuple([
-                          cons(var("a"), var("as")),
-                          cons(var("b"), var("bs")),
+                          cons(~ty=unknown(Internal), var("a"), var("as")),
+                          cons(~ty=unknown(Internal), var("b"), var("bs")),
                         ]),
                       ),
                     ),
@@ -330,7 +366,6 @@ let builtins =
                 None,
                 Some("unzip+"),
               ),
-              None,
             )
           )
         );
@@ -348,19 +383,20 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("reverse"),
+            fixpoint(
+              "reverse",
               fn(
                 Pat.var("xs"),
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       list_concat(
+                        ~ty=unknown(Internal),
                         ap(Forward, var("reverse"), var("xs")),
-                        list_lit([var("x")]),
+                        list_lit(~ty=unknown(Internal), [var("x")]),
                       ),
                     ),
                   ],
@@ -368,7 +404,6 @@ let builtins =
                 None,
                 Some("reverse+"),
               ),
-              None,
             )
           )
         );
@@ -382,25 +417,29 @@ let builtins =
              | x :: xs => x :: take(xs, n - 1)
            end|},
       name: "take",
-      arg: Prod([list(unknown(Internal)), int()]),
+      arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("take"),
+            fixpoint(
+              "take",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 if_(
                   bin_op(Int(LessThanOrEqual), var("n"), int(0)),
-                  list_lit([]),
+                  list_lit(~ty=unknown(Internal), []),
                   match(
                     var("xs"),
                     [
-                      (Pat.list_lit([]), list_lit([])),
+                      (
+                        Pat.list_lit([]),
+                        list_lit(~ty=unknown(Internal), []),
+                      ),
                       (
                         Pat.cons(Pat.var("x"), Pat.var("xs")),
                         cons(
+                          ~ty=unknown(Internal),
                           var("x"),
                           ap(
                             Forward,
@@ -418,7 +457,6 @@ let builtins =
                 None,
                 Some("take+"),
               ),
-              None,
             )
           )
         );
@@ -431,13 +469,13 @@ let builtins =
              | x :: xs => drop(xs, n - 1)
            end|},
       name: "drop",
-      arg: Prod([list(unknown(Internal)), int()]),
+      arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("drop"),
+            fixpoint(
+              "drop",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 if_(
@@ -446,7 +484,10 @@ let builtins =
                   match(
                     var("xs"),
                     [
-                      (Pat.list_lit([]), list_lit([])),
+                      (
+                        Pat.list_lit([]),
+                        list_lit(~ty=unknown(Internal), []),
+                      ),
                       (
                         Pat.cons(Pat.var("x"), Pat.var("xs")),
                         ap(
@@ -464,7 +505,6 @@ let builtins =
                 None,
                 Some("drop+"),
               ),
-              None,
             )
           )
         );
@@ -473,19 +513,20 @@ let builtins =
     {
       str: {|fix range -> fun (start, end) -> if start > end then [] else start :: range(start + 1, end)|},
       name: "range",
-      arg: Prod([int(), int()]),
+      arg: Prod([Unlabeled(int()), Unlabeled(int())]),
       ret: List(int()),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("range"),
+            fixpoint(
+              "range",
               fn(
                 Pat.tuple([Pat.var("start"), Pat.var("stop")]),
                 if_(
                   bin_op(Int(GreaterThan), var("start"), var("stop")),
-                  list_lit([]),
+                  list_lit(~ty=Typ.int(), []),
                   cons(
+                    ~ty=Typ.int(),
                     var("start"),
                     ap(
                       Forward,
@@ -500,7 +541,6 @@ let builtins =
                 None,
                 Some("range+"),
               ),
-              None,
             )
           )
         );
@@ -519,8 +559,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("enumerate"),
+            fixpoint(
+              "enumerate",
               fn(
                 Pat.var("xs"),
                 ap(
@@ -532,10 +572,19 @@ let builtins =
                       match(
                         var("xs"),
                         [
-                          (Pat.list_lit([]), list_lit([])),
+                          (
+                            Pat.list_lit([]),
+                            list_lit(
+                              ~ty=
+                                Typ.prod([Typ.int(), Typ.unknown(Internal)]),
+                              [],
+                            ),
+                          ),
                           (
                             Pat.cons(Pat.var("x"), Pat.var("xs")),
                             cons(
+                              ~ty=
+                                Typ.prod([Typ.int(), Typ.unknown(Internal)]),
                               tuple([var("index"), var("x")]),
                               ap(
                                 Forward,
@@ -559,7 +608,6 @@ let builtins =
                 None,
                 Some("enumerate+"),
               ),
-              None,
             )
           )
         );
@@ -572,13 +620,16 @@ let builtins =
            end|},
       name: "any",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
       ret: Atom(Bool),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("any"),
+            fixpoint(
+              "any",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -602,7 +653,6 @@ let builtins =
                 None,
                 Some("any+"),
               ),
-              None,
             )
           )
         );
@@ -615,13 +665,16 @@ let builtins =
            end|},
       name: "all",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
       ret: Atom(Bool),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("all"),
+            fixpoint(
+              "all",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -645,7 +698,6 @@ let builtins =
                 None,
                 Some("all+"),
               ),
-              None,
             )
           )
         );
@@ -658,25 +710,34 @@ let builtins =
              | x :: xs => x :: sep :: intersperse(xs, sep)
            end|},
       name: "intersperse",
-      arg: Prod([list(unknown(Internal)), unknown(Internal)]),
+      arg:
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(unknown(Internal)),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("intersperse"),
+            fixpoint(
+              "intersperse",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("sep")]),
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
-                    (Pat.list_lit([Pat.var("x")]), list_lit([var("x")])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
+                    (
+                      Pat.list_lit([Pat.var("x")]),
+                      list_lit(~ty=unknown(Internal), [var("x")]),
+                    ),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       cons(
+                        ~ty=unknown(Internal),
                         var("x"),
                         cons(
+                          ~ty=unknown(Internal),
                           var("sep"),
                           ap(
                             Forward,
@@ -691,7 +752,6 @@ let builtins =
                 None,
                 Some("intersperse+"),
               ),
-              None,
             )
           )
         );
@@ -700,20 +760,23 @@ let builtins =
     {
       str: {|fix cons -> fun (x, xs) -> x :: xs|},
       name: "cons",
-      arg: Prod([unknown(Internal), list(unknown(Internal))]),
+      arg:
+        Prod([
+          Unlabeled(unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("cons"),
+            fixpoint(
+              "cons",
               fn(
                 Pat.tuple([Pat.var("x"), Pat.var("xs")]),
-                cons(var("x"), var("xs")),
+                cons(~ty=unknown(Internal), var("x"), var("xs")),
                 None,
                 Some("cons+"),
               ),
-              None,
             )
           )
         );
@@ -730,8 +793,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("head"),
+            fixpoint(
+              "head",
               fn(
                 Pat.var("xs"),
                 match(
@@ -744,7 +807,6 @@ let builtins =
                 None,
                 Some("head+"),
               ),
-              None,
             )
           )
         );
@@ -761,8 +823,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("tail"),
+            fixpoint(
+              "tail",
               fn(
                 Pat.var("xs"),
                 match(
@@ -775,7 +837,6 @@ let builtins =
                 None,
                 Some("tail+"),
               ),
-              None,
             )
           )
         );
@@ -792,8 +853,8 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("is_empty"),
+            fixpoint(
+              "is_empty",
               fn(
                 Pat.var("xs"),
                 match(
@@ -806,7 +867,6 @@ let builtins =
                 None,
                 Some("is_empty+"),
               ),
-              None,
             )
           )
         );
@@ -818,13 +878,13 @@ let builtins =
              | x :: xs => if n == 0 then x else nth(xs, n - 1)
            end|},
       name: "nth",
-      arg: Prod([list(unknown(Internal)), int()]),
+      arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("nth"),
+            fixpoint(
+              "nth",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 match(
@@ -851,7 +911,6 @@ let builtins =
                 None,
                 Some("nth+"),
               ),
-              None,
             )
           )
         );
@@ -865,19 +924,21 @@ let builtins =
       name: "fold_right",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(
-            prod([unknown(Internal), unknown(Internal)]),
-            unknown(Internal),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(
+              prod([unknown(Internal), unknown(Internal)]),
+              unknown(Internal),
+            ),
           ),
-          unknown(Internal),
+          Unlabeled(unknown(Internal)),
         ]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("fold_right"),
+            fixpoint(
+              "fold_right",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f"), Pat.var("acc")]),
                 match(
@@ -904,7 +965,6 @@ let builtins =
                 None,
                 Some("fold_right+"),
               ),
-              None,
             )
           )
         );
@@ -913,20 +973,23 @@ let builtins =
     {
       str: {|fix append -> fun (xs, ys) -> xs @ ys|},
       name: "append",
-      arg: Prod([list(unknown(Internal)), list(unknown(Internal))]),
+      arg:
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("append"),
+            fixpoint(
+              "append",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
-                list_concat(var("xs"), var("ys")),
+                list_concat(~ty=unknown(Internal), var("xs"), var("ys")),
                 None,
                 Some("append+"),
               ),
-              None,
             )
           )
         );
@@ -943,17 +1006,18 @@ let builtins =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("concat"),
+            fixpoint(
+              "concat",
               fn(
                 Pat.var("xss"),
                 match(
                   var("xss"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("xs"), Pat.var("xss")),
                       list_concat(
+                        ~ty=unknown(Internal),
                         var("xs"),
                         ap(Forward, var("concat"), var("xss")),
                       ),
@@ -963,7 +1027,6 @@ let builtins =
                 None,
                 Some("concat+"),
               ),
-              None,
             )
           )
         );
@@ -978,15 +1041,17 @@ let builtins =
       name: "mapi",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(prod([int(), unknown(Internal)]), unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(prod([int(), unknown(Internal)]), unknown(Internal)),
+          ),
         ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("mapi"),
+            fixpoint(
+              "mapi",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -1002,10 +1067,14 @@ let builtins =
                       match(
                         var("xs"),
                         [
-                          (Pat.list_lit([]), list_lit([])),
+                          (
+                            Pat.list_lit([]),
+                            list_lit(~ty=unknown(Internal), []),
+                          ),
                           (
                             Pat.cons(Pat.var("x"), Pat.var("xs")),
                             cons(
+                              ~ty=unknown(Internal),
                               ap(
                                 Forward,
                                 var("f"),
@@ -1034,7 +1103,6 @@ let builtins =
                 None,
                 Some("mapi+"),
               ),
-              None,
             )
           )
         );
@@ -1049,15 +1117,15 @@ let builtins =
       name: "filteri",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(prod([int(), unknown(Internal)]), bool()),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(prod([int(), unknown(Internal)]), bool())),
         ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("filteri"),
+            fixpoint(
+              "filteri",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -1073,7 +1141,10 @@ let builtins =
                       match(
                         var("xs"),
                         [
-                          (Pat.list_lit([]), list_lit([])),
+                          (
+                            Pat.list_lit([]),
+                            list_lit(~ty=unknown(Internal), []),
+                          ),
                           (
                             Pat.cons(Pat.var("x"), Pat.var("xs")),
                             if_(
@@ -1083,6 +1154,7 @@ let builtins =
                                 tuple([var("i"), var("x")]),
                               ),
                               cons(
+                                ~ty=unknown(Internal),
                                 var("x"),
                                 ap(
                                   Forward,
@@ -1117,7 +1189,6 @@ let builtins =
                 None,
                 Some("filteri+"),
               ),
-              None,
             )
           )
         );
@@ -1126,13 +1197,17 @@ let builtins =
     {
       str: {|fix mem -> fun (xs, x) -> any(xs, fun t -> x == t)|},
       name: "mem",
-      arg: Prod([list(unknown(Internal)), unknown(Internal)]),
+      arg:
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(unknown(Internal)),
+        ]),
       ret: Atom(Bool),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("mem"),
+            fixpoint(
+              "mem",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("x")]),
                 ap(
@@ -1151,7 +1226,6 @@ let builtins =
                 None,
                 Some("mem+"),
               ),
-              None,
             )
           )
         );
@@ -1165,13 +1239,20 @@ let builtins =
            end|},
       name: "partition",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
-      ret: Prod([list(unknown(Internal)), list(unknown(Internal))]),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
+      ret:
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+        ]),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("partition"),
+            fixpoint(
+              "partition",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -1179,7 +1260,10 @@ let builtins =
                   [
                     (
                       Pat.list_lit([]),
-                      tuple([list_lit([]), list_lit([])]),
+                      tuple([
+                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Internal), []),
+                      ]),
                     ),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
@@ -1193,12 +1277,20 @@ let builtins =
                         if_(
                           ap(Forward, var("pred"), var("x")),
                           tuple([
-                            cons(var("x"), var("trues")),
+                            cons(
+                              ~ty=unknown(Internal),
+                              var("x"),
+                              var("trues"),
+                            ),
                             var("falses"),
                           ]),
                           tuple([
                             var("trues"),
-                            cons(var("x"), var("falses")),
+                            cons(
+                              ~ty=unknown(Internal),
+                              var("x"),
+                              var("falses"),
+                            ),
                           ]),
                         ),
                       ),
@@ -1208,7 +1300,6 @@ let builtins =
                 None,
                 Some("partition+"),
               ),
-              None,
             )
           )
         );
@@ -1220,13 +1311,17 @@ let builtins =
              | x :: xs => rev_append(xs, x :: ys)
            end|},
       name: "rev_append",
-      arg: Prod([list(unknown(Internal)), list(unknown(Internal))]),
+      arg:
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("rev_append"),
+            fixpoint(
+              "rev_append",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                 match(
@@ -1238,7 +1333,10 @@ let builtins =
                       ap(
                         Forward,
                         var("rev_append"),
-                        tuple([var("xs"), cons(var("x"), var("ys"))]),
+                        tuple([
+                          var("xs"),
+                          cons(~ty=unknown(Internal), var("x"), var("ys")),
+                        ]),
                       ),
                     ),
                   ],
@@ -1246,7 +1344,6 @@ let builtins =
                 None,
                 Some("rev_append+"),
               ),
-              None,
             )
           )
         );
@@ -1261,24 +1358,26 @@ let builtins =
       name: "fold_left2",
       arg:
         Prod([
-          list(unknown(Internal)),
-          list(unknown(Internal)),
-          arrow(
-            prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(
+              prod([
+                unknown(Internal),
+                unknown(Internal),
+                unknown(Internal),
+              ]),
               unknown(Internal),
-              unknown(Internal),
-              unknown(Internal),
-            ]),
-            unknown(Internal),
+            ),
           ),
-          unknown(Internal),
+          Unlabeled(unknown(Internal)),
         ]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("fold_left2"),
+            fixpoint(
+              "fold_left2",
               fn(
                 Pat.tuple([
                   Pat.var("xs"),
@@ -1319,7 +1418,6 @@ let builtins =
                 None,
                 Some("fold_left2+"),
               ),
-              None,
             )
           )
         );
@@ -1334,24 +1432,26 @@ let builtins =
       name: "fold_right2",
       arg:
         Prod([
-          list(unknown(Internal)),
-          list(unknown(Internal)),
-          arrow(
-            prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(
+              prod([
+                unknown(Internal),
+                unknown(Internal),
+                unknown(Internal),
+              ]),
               unknown(Internal),
-              unknown(Internal),
-              unknown(Internal),
-            ]),
-            unknown(Internal),
+            ),
           ),
-          unknown(Internal),
+          Unlabeled(unknown(Internal)),
         ]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("fold_right2"),
+            fixpoint(
+              "fold_right2",
               fn(
                 Pat.tuple([
                   Pat.var("xs"),
@@ -1396,7 +1496,6 @@ let builtins =
                 None,
                 Some("fold_right2+"),
               ),
-              None,
             )
           )
         );
@@ -1411,19 +1510,21 @@ let builtins =
       name: "map2",
       arg:
         Prod([
-          list(unknown(Internal)),
-          list(unknown(Internal)),
-          arrow(
-            prod([unknown(Internal), unknown(Internal)]),
-            unknown(Internal),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(
+              prod([unknown(Internal), unknown(Internal)]),
+              unknown(Internal),
+            ),
           ),
         ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("map2"),
+            fixpoint(
+              "map2",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("f")]),
                 match(
@@ -1431,11 +1532,11 @@ let builtins =
                   [
                     (
                       Pat.tuple([Pat.list_lit([]), Pat.wild()]),
-                      list_lit([]),
+                      list_lit(~ty=unknown(Internal), []),
                     ),
                     (
                       Pat.tuple([Pat.wild(), Pat.list_lit([])]),
-                      list_lit([]),
+                      list_lit(~ty=unknown(Internal), []),
                     ),
                     (
                       Pat.tuple([
@@ -1443,6 +1544,7 @@ let builtins =
                         Pat.cons(Pat.var("y"), Pat.var("ys")),
                       ]),
                       cons(
+                        ~ty=unknown(Internal),
                         ap(
                           Forward,
                           var("f"),
@@ -1460,7 +1562,6 @@ let builtins =
                 None,
                 Some("map2+"),
               ),
-              None,
             )
           )
         );
@@ -1475,16 +1576,18 @@ let builtins =
       name: "all2",
       arg:
         Prod([
-          list(unknown(Internal)),
-          list(unknown(Internal)),
-          arrow(prod([unknown(Internal), unknown(Internal)]), bool()),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(prod([unknown(Internal), unknown(Internal)]), bool()),
+          ),
         ]),
       ret: Atom(Bool),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("all2"),
+            fixpoint(
+              "all2",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("pred")]),
                 match(
@@ -1519,7 +1622,6 @@ let builtins =
                 None,
                 Some("all2+"),
               ),
-              None,
             )
           )
         );
@@ -1534,16 +1636,18 @@ let builtins =
       name: "any2",
       arg:
         Prod([
-          list(unknown(Internal)),
-          list(unknown(Internal)),
-          arrow(prod([unknown(Internal), unknown(Internal)]), bool()),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(prod([unknown(Internal), unknown(Internal)]), bool()),
+          ),
         ]),
       ret: Atom(Bool),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("any2"),
+            fixpoint(
+              "any2",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys"), Pat.var("pred")]),
                 match(
@@ -1581,7 +1685,6 @@ let builtins =
                 None,
                 Some("any2+"),
               ),
-              None,
             )
           )
         );
@@ -1594,13 +1697,16 @@ let builtins =
            end|},
       name: "find",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find"),
+            fixpoint(
+              "find",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -1624,7 +1730,6 @@ let builtins =
                 None,
                 Some("find+"),
               ),
-              None,
             )
           )
         );
@@ -1637,24 +1742,28 @@ let builtins =
            end|},
       name: "take_while",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("take_while"),
+            fixpoint(
+              "take_while",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       if_(
                         ap(Forward, var("pred"), var("x")),
                         cons(
+                          ~ty=unknown(Internal),
                           var("x"),
                           ap(
                             Forward,
@@ -1662,7 +1771,7 @@ let builtins =
                             tuple([var("xs"), var("pred")]),
                           ),
                         ),
-                        list_lit([]),
+                        list_lit(~ty=unknown(Internal), []),
                       ),
                     ),
                   ],
@@ -1670,7 +1779,6 @@ let builtins =
                 None,
                 Some("take_while+"),
               ),
-              None,
             )
           )
         );
@@ -1683,19 +1791,22 @@ let builtins =
            end|},
       name: "drop_while",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("drop_while"),
+            fixpoint(
+              "drop_while",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       if_(
@@ -1705,7 +1816,7 @@ let builtins =
                           var("drop_while"),
                           tuple([var("xs"), var("pred")]),
                         ),
-                        cons(var("x"), var("xs")),
+                        cons(~ty=unknown(Internal), var("x"), var("xs")),
                       ),
                     ),
                   ],
@@ -1713,7 +1824,6 @@ let builtins =
                 None,
                 Some("drop_while+"),
               ),
-              None,
             )
           )
         );
@@ -1730,21 +1840,21 @@ let builtins =
       name: "filter_map",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(unknown(Internal), unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
         ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("filter_map"),
+            fixpoint(
+              "filter_map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       match(
@@ -1761,6 +1871,7 @@ let builtins =
                           (
                             Pat.ap(Option.pat_some, Pat.var("y")),
                             cons(
+                              ~ty=unknown(Internal),
                               var("y"),
                               ap(
                                 Forward,
@@ -1777,7 +1888,6 @@ let builtins =
                 None,
                 Some("filter_map+"),
               ),
-              None,
             )
           )
         );
@@ -1789,13 +1899,13 @@ let builtins =
              | x :: xs => if n == 0 then Some(x) else nth_opt(xs, n - 1)
            end|},
       name: "nth_opt",
-      arg: Prod([list(unknown(Internal)), int()]),
-      ret: Unknown(Internal),
+      arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("nth_opt"),
+            fixpoint(
+              "nth_opt",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 match(
@@ -1822,7 +1932,6 @@ let builtins =
                 None,
                 Some("nth_opt+"),
               ),
-              None,
             )
           )
         );
@@ -1835,13 +1944,16 @@ let builtins =
            end|},
       name: "find_opt",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
-      ret: Unknown(Internal),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find_opt"),
+            fixpoint(
+              "find_opt",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 match(
@@ -1865,7 +1977,6 @@ let builtins =
                 None,
                 Some("find_opt+"),
               ),
-              None,
             )
           )
         );
@@ -1879,13 +1990,16 @@ let builtins =
            end|},
       name: "find_index",
       arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
-      ret: Unknown(Internal),
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), bool())),
+        ]),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find_index"),
+            fixpoint(
+              "find_index",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("pred")]),
                 ap(
@@ -1930,7 +2044,6 @@ let builtins =
                 None,
                 Some("find_index+"),
               ),
-              None,
             )
           )
         );
@@ -1947,15 +2060,15 @@ let builtins =
       name: "find_map",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(unknown(Internal), unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), Option.applied)),
         ]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find_map"),
+            fixpoint(
+              "find_map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
@@ -1987,7 +2100,6 @@ let builtins =
                 None,
                 Some("find_map+"),
               ),
-              None,
             )
           )
         );
@@ -2005,15 +2117,17 @@ let builtins =
       name: "find_mapi",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(prod([int(), unknown(Internal)]), unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(
+            arrow(prod([int(), unknown(Internal)]), Option.applied),
+          ),
         ]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("find_mapi"),
+            fixpoint(
+              "find_mapi",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -2070,7 +2184,6 @@ let builtins =
                 None,
                 Some("find_mapi+"),
               ),
-              None,
             )
           )
         );
@@ -2081,13 +2194,17 @@ let builtins =
            fix init_helper -> fun (n, f, i) -> if i >= n then [] else f(i) :: init_helper(n, f, i + 1)
            end|},
       name: "init",
-      arg: Prod([int(), arrow(int(), unknown(Internal))]),
+      arg:
+        Prod([
+          Unlabeled(int()),
+          Unlabeled(arrow(int(), unknown(Internal))),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("init"),
+            fixpoint(
+              "init",
               fn(
                 Pat.tuple([Pat.var("n"), Pat.var("f")]),
                 ap(
@@ -2106,8 +2223,9 @@ let builtins =
                           var("i"),
                           var("n"),
                         ),
-                        list_lit([]),
+                        list_lit(~ty=unknown(Internal), []),
                         cons(
+                          ~ty=unknown(Internal),
                           ap(Forward, var("f"), var("i")),
                           ap(
                             Forward,
@@ -2130,7 +2248,6 @@ let builtins =
                 None,
                 Some("init+"),
               ),
-              None,
             )
           )
         );
@@ -2144,15 +2261,15 @@ let builtins =
       name: "assoc",
       arg:
         Prod([
-          list(prod([unknown(Internal), unknown(Internal)])),
-          unknown(Internal),
+          Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
+          Unlabeled(unknown(Internal)),
         ]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("assoc"),
+            fixpoint(
+              "assoc",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
@@ -2179,7 +2296,6 @@ let builtins =
                 None,
                 Some("assoc+"),
               ),
-              None,
             )
           )
         );
@@ -2193,15 +2309,15 @@ let builtins =
       name: "assoc_opt",
       arg:
         Prod([
-          list(prod([unknown(Internal), unknown(Internal)])),
-          unknown(Internal),
+          Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
+          Unlabeled(unknown(Internal)),
         ]),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("assoc_opt"),
+            fixpoint(
+              "assoc_opt",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
@@ -2228,7 +2344,6 @@ let builtins =
                 None,
                 Some("assoc_opt+"),
               ),
-              None,
             )
           )
         );
@@ -2242,15 +2357,15 @@ let builtins =
       name: "mem_assoc",
       arg:
         Prod([
-          list(prod([unknown(Internal), unknown(Internal)])),
-          unknown(Internal),
+          Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
+          Unlabeled(unknown(Internal)),
         ]),
       ret: Atom(Bool),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("mem_assoc"),
+            fixpoint(
+              "mem_assoc",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
@@ -2277,7 +2392,6 @@ let builtins =
                 None,
                 Some("mem_assoc+"),
               ),
-              None,
             )
           )
         );
@@ -2291,21 +2405,21 @@ let builtins =
       name: "remove_assoc",
       arg:
         Prod([
-          list(prod([unknown(Internal), unknown(Internal)])),
-          unknown(Internal),
+          Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
+          Unlabeled(unknown(Internal)),
         ]),
       ret: List(prod([unknown(Internal), unknown(Internal)])),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("remove_assoc"),
+            fixpoint(
+              "remove_assoc",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("key")]),
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=pair_typ(), [])),
                     (
                       Pat.cons(
                         Pat.tuple([Pat.var("k"), Pat.var("v")]),
@@ -2319,6 +2433,7 @@ let builtins =
                           tuple([var("xs"), var("key")]),
                         ),
                         cons(
+                          ~ty=pair_typ(),
                           tuple([var("k"), var("v")]),
                           ap(
                             Forward,
@@ -2333,7 +2448,6 @@ let builtins =
                 None,
                 Some("remove_assoc+"),
               ),
-              None,
             )
           )
         );
@@ -2344,22 +2458,26 @@ let builtins =
              | [] => ([], [])
              | x :: xs => let (lefts, rights) = partition_map(xs, f) in
                case f(x)
-               | Left(y) => (y :: lefts, rights)
-               | Right(y) => (lefts, y :: rights)
+               | L(y) => (y :: lefts, rights)
+               | R(y) => (lefts, y :: rights)
              end
            end|},
       name: "partition_map",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(unknown(Internal), unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), Either.applied)),
         ]),
-      ret: Prod([list(unknown(Internal)), list(unknown(Internal))]),
+      ret:
+        Prod([
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Internal))),
+        ]),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("partition_map"),
+            fixpoint(
+              "partition_map",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 match(
@@ -2367,7 +2485,10 @@ let builtins =
                   [
                     (
                       Pat.list_lit([]),
-                      tuple([list_lit([]), list_lit([])]),
+                      tuple([
+                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Internal), []),
+                      ]),
                     ),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
@@ -2384,7 +2505,11 @@ let builtins =
                             (
                               Pat.ap(Either.pat_left, Pat.var("y")),
                               tuple([
-                                cons(var("y"), var("lefts")),
+                                cons(
+                                  ~ty=unknown(Internal),
+                                  var("y"),
+                                  var("lefts"),
+                                ),
                                 var("rights"),
                               ]),
                             ),
@@ -2392,7 +2517,11 @@ let builtins =
                               Pat.ap(Either.pat_right, Pat.var("y")),
                               tuple([
                                 var("lefts"),
-                                cons(var("y"), var("rights")),
+                                cons(
+                                  ~ty=unknown(Internal),
+                                  var("y"),
+                                  var("rights"),
+                                ),
                               ]),
                             ),
                           ],
@@ -2404,7 +2533,6 @@ let builtins =
                 None,
                 Some("partition_map+"),
               ),
-              None,
             )
           )
         );
@@ -2447,15 +2575,17 @@ let go: ([?], [?], [?]) -> [?] =
       name: "sort",
       arg:
         Prod([
-          arrow(prod([unknown(Internal), unknown(Internal)]), Ord.t),
-          list(unknown(Internal)),
+          Unlabeled(
+            arrow(prod([unknown(Internal), unknown(Internal)]), Ord.named),
+          ),
+          Unlabeled(list(unknown(Internal))),
         ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("sort"),
+            fixpoint(
+              "sort",
               fn(
                 Pat.tuple([Pat.var("cmp"), Pat.var("xs")]),
                 let_(
@@ -2521,8 +2651,16 @@ let go: ([?], [?], [?]) -> [?] =
                                         var("go"),
                                         tuple([
                                           var("xs"),
-                                          cons(var("y"), var("ys")),
-                                          cons(var("x"), var("acc")),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("y"),
+                                            var("ys"),
+                                          ),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("x"),
+                                            var("acc"),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2533,8 +2671,16 @@ let go: ([?], [?], [?]) -> [?] =
                                         var("go"),
                                         tuple([
                                           var("xs"),
-                                          cons(var("y"), var("ys")),
-                                          cons(var("x"), var("acc")),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("y"),
+                                            var("ys"),
+                                          ),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("x"),
+                                            var("acc"),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2544,9 +2690,17 @@ let go: ([?], [?], [?]) -> [?] =
                                         Forward,
                                         var("go"),
                                         tuple([
-                                          cons(var("x"), var("xs")),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("x"),
+                                            var("xs"),
+                                          ),
                                           var("ys"),
-                                          cons(var("y"), var("acc")),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("y"),
+                                            var("acc"),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2563,7 +2717,11 @@ let go: ([?], [?], [?]) -> [?] =
                       ap(
                         Forward,
                         var("go"),
-                        tuple([var("xs"), var("ys"), list_lit([])]),
+                        tuple([
+                          var("xs"),
+                          var("ys"),
+                          list_lit(~ty=unknown(Internal), []),
+                        ]),
                       ),
                     ),
                     None,
@@ -2580,11 +2738,20 @@ let go: ([?], [?], [?]) -> [?] =
                           [
                             (
                               Pat.list_lit([]),
-                              tuple([list_lit([]), list_lit([])]),
+                              tuple([
+                                list_lit(~ty=unknown(Internal), []),
+                                list_lit(~ty=unknown(Internal), []),
+                              ]),
                             ),
                             (
                               Pat.list_lit([Pat.var("x")]),
-                              tuple([list_lit([var("x")]), list_lit([])]),
+                              tuple([
+                                list_lit(
+                                  ~ty=unknown(Internal),
+                                  [var("x")],
+                                ),
+                                list_lit(~ty=unknown(Internal), []),
+                              ]),
                             ),
                             (
                               Pat.cons(
@@ -2595,8 +2762,16 @@ let go: ([?], [?], [?]) -> [?] =
                                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                                 ap(Forward, var("split"), var("ys")),
                                 tuple([
-                                  cons(var("x"), var("xs")),
-                                  cons(var("y"), var("ys")),
+                                  cons(
+                                    ~ty=unknown(Internal),
+                                    var("x"),
+                                    var("xs"),
+                                  ),
+                                  cons(
+                                    ~ty=unknown(Internal),
+                                    var("y"),
+                                    var("ys"),
+                                  ),
                                 ]),
                               ),
                             ),
@@ -2616,10 +2791,16 @@ let go: ([?], [?], [?]) -> [?] =
                           match(
                             var("xs"),
                             [
-                              (Pat.list_lit([]), list_lit([])),
+                              (
+                                Pat.list_lit([]),
+                                list_lit(~ty=unknown(Internal), []),
+                              ),
                               (
                                 Pat.list_lit([Pat.var("x")]),
-                                list_lit([var("x")]),
+                                list_lit(
+                                  ~ty=unknown(Internal),
+                                  [var("x")],
+                                ),
                               ),
                               (
                                 Pat.wild(),
@@ -2662,7 +2843,6 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("sort+"),
               ),
-              None,
             )
           )
         );
@@ -2671,13 +2851,18 @@ let go: ([?], [?], [?]) -> [?] =
     {
       str: {|fix slice -> fun (start, end, xs) -> take(drop(xs, start), end - start)|},
       name: "slice",
-      arg: Prod([int(), int(), list(unknown(Internal))]),
+      arg:
+        Prod([
+          Unlabeled(int()),
+          Unlabeled(int()),
+          Unlabeled(list(unknown(Internal))),
+        ]),
       ret: List(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("slice"),
+            fixpoint(
+              "slice",
               fn(
                 Pat.tuple([
                   Pat.var("start"),
@@ -2699,7 +2884,6 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("slice+"),
               ),
-              None,
             )
           )
         );
@@ -2712,12 +2896,12 @@ let go: ([?], [?], [?]) -> [?] =
            end|},
       name: "hd_opt",
       arg: List(unknown(Internal)),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("hd_opt"),
+            fixpoint(
+              "hd_opt",
               fn(
                 Pat.var("xs"),
                 match(
@@ -2733,7 +2917,6 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("hd_opt+"),
               ),
-              None,
             )
           )
         );
@@ -2746,12 +2929,12 @@ let go: ([?], [?], [?]) -> [?] =
            end|},
       name: "tl_opt",
       arg: List(unknown(Internal)),
-      ret: Unknown(Internal),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("tl_opt"),
+            fixpoint(
+              "tl_opt",
               fn(
                 Pat.var("xs"),
                 match(
@@ -2767,117 +2950,9 @@ let go: ([?], [?], [?]) -> [?] =
                 None,
                 Some("tl_opt+"),
               ),
-              None,
             )
           )
         );
-      },
-    },
-    {
-      str: {|any|}, //alias
-      name: "contains",
-      arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("any")));
-      },
-    },
-    {
-      str: {|concat|}, //alias
-      name: "flatten",
-      arg: List(list(unknown(Internal))),
-      ret: List(unknown(Internal)),
-      imp: {
-        Fresh.(Exp.(var("concat")));
-      },
-    },
-    {
-      str: {|reverse|}, //alias
-      name: "rev",
-      arg: List(unknown(Internal)),
-      ret: List(unknown(Internal)),
-      imp: {
-        Fresh.(Exp.(var("reverse")));
-      },
-    },
-    {
-      str: {|any|}, //alias
-      name: "exists",
-      arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("any")));
-      },
-    },
-    {
-      str: {|all|}, //alias
-      name: "for_all",
-      arg:
-        Prod([list(unknown(Internal)), arrow(unknown(Internal), bool())]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("all")));
-      },
-    },
-    {
-      str: {|any2|}, //alias
-      name: "exists2",
-      arg:
-        Prod([
-          list(unknown(Internal)),
-          list(unknown(Internal)),
-          arrow(prod([unknown(Internal), unknown(Internal)]), bool()),
-        ]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("any2")));
-      },
-    },
-    {
-      str: {|all2|}, //alias
-      name: "for_all2",
-      arg:
-        Prod([
-          list(unknown(Internal)),
-          list(unknown(Internal)),
-          arrow(prod([unknown(Internal), unknown(Internal)]), bool()),
-        ]),
-      ret: Atom(Bool),
-      imp: {
-        Fresh.(Exp.(var("all2")));
-      },
-    },
-    {
-      str: {|flat_map|}, //alias
-      name: "concat_map",
-      arg:
-        Prod([
-          list(unknown(Internal)),
-          arrow(unknown(Internal), list(unknown(Internal))),
-        ]),
-      ret: List(unknown(Internal)),
-      imp: {
-        Fresh.(Exp.(var("flat_map")));
-      },
-    },
-    {
-      str: {|unzip|}, //alias
-      name: "split",
-      arg: List(prod([unknown(Internal), unknown(Internal)])),
-      ret: Prod([list(unknown(Internal)), list(unknown(Internal))]),
-      imp: {
-        Fresh.(Exp.(var("unzip")));
-      },
-    },
-    {
-      str: {|zip|}, //alias
-      name: "combine",
-      arg: Prod([list(unknown(Internal)), list(unknown(Internal))]),
-      ret: List(prod([unknown(Internal), unknown(Internal)])),
-      imp: {
-        Fresh.(Exp.(var("zip")));
       },
     },
     {
@@ -2889,8 +2964,8 @@ let go: ([?], [?], [?]) -> [?] =
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("unique"),
+            fixpoint(
+              "unique",
               fn(
                 Pat.var("xs"),
                 ap(
@@ -2910,19 +2985,21 @@ let go: ([?], [?], [?]) -> [?] =
                         ap(
                           Forward,
                           var("append"),
-                          tuple([var("seen"), list_lit([var("x")])]),
+                          tuple([
+                            var("seen"),
+                            list_lit(~ty=unknown(Internal), [var("x")]),
+                          ]),
                         ),
                       ),
                       None,
                       None,
                     ),
-                    list_lit([]),
+                    list_lit(~ty=unknown(Internal), []),
                   ]),
                 ),
                 None,
                 None,
               ),
-              None,
             )
           )
         );
@@ -2943,10 +3020,10 @@ let go: ([?], [?], [?]) -> [?] =
       name: "pivot_table",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(unknown(Internal), string()),
-          arrow(unknown(Internal), unknown(Internal)),
-          arrow(list(unknown(Internal)), unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), string())),
+          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+          Unlabeled(arrow(list(unknown(Internal)), unknown(Internal))),
         ]),
       ret: List(unknown(Internal)),
       imp: {
@@ -3000,12 +3077,9 @@ let go: ([?], [?], [?]) -> [?] =
              value=filter(table, fun r -> index(r) == idx && new_col(r) == col)
              |>value) */
         let lvs =
-          tuple([
-            tup_label(label("label"), var("col")),
-            tup_label(
-              label("value"),
-              ap(Forward, var("value"), filtered_values),
-            ),
+          tuple_entries([
+            labeled("label", var("col")),
+            labeled("value", ap(Forward, var("value"), filtered_values)),
           ]);
 
         let from_lvs =
@@ -3031,7 +3105,7 @@ let go: ([?], [?], [?]) -> [?] =
               fn(
                 Pat.var("idx"),
                 tuple_extension(
-                  tuple([tup_label(label("index"), var("idx"))]),
+                  tuple_entries([labeled("index", var("idx"))]),
                   from_lvs,
                 ),
                 None,
@@ -3056,7 +3130,7 @@ let go: ([?], [?], [?]) -> [?] =
             None,
             None,
           );
-        fix_f(Pat.var("pivot_table"), fn, None);
+        fixpoint("pivot_table", fn);
       },
     },
     {
@@ -3069,15 +3143,15 @@ let go: ([?], [?], [?]) -> [?] =
       name: "group_on_key",
       arg:
         Prod([
-          list(unknown(Internal)),
-          arrow(unknown(Internal), unknown(Internal)),
+          Unlabeled(list(unknown(Internal))),
+          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
         ]),
-      ret: List(prod([unknown(Internal), list(unknown(Internal))])),
+      ret: List(group_typ()),
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("group_on_key"),
+            fixpoint(
+              "group_on_key",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("f")]),
                 ap(
@@ -3100,12 +3174,18 @@ let go: ([?], [?], [?]) -> [?] =
                             [
                               (
                                 Pat.list_lit([]),
-                                list_lit([
-                                  tuple([
-                                    var("key"),
-                                    list_lit([var("x")]),
-                                  ]),
-                                ]),
+                                list_lit(
+                                  ~ty=group_typ(),
+                                  [
+                                    tuple([
+                                      var("key"),
+                                      list_lit(
+                                        ~ty=unknown(Internal),
+                                        [var("x")],
+                                      ),
+                                    ]),
+                                  ],
+                                ),
                               ),
                               (
                                 Pat.cons(
@@ -3119,16 +3199,22 @@ let go: ([?], [?], [?]) -> [?] =
                                     var("key"),
                                   ),
                                   cons(
+                                    ~ty=group_typ(),
                                     tuple([
                                       var("k"),
                                       list_concat(
+                                        ~ty=unknown(Internal),
                                         var("g"),
-                                        list_lit([var("x")]),
+                                        list_lit(
+                                          ~ty=unknown(Internal),
+                                          [var("x")],
+                                        ),
                                       ),
                                     ]),
                                     var("acc_tail"),
                                   ),
                                   cons(
+                                    ~ty=group_typ(),
                                     tuple([var("k"), var("g")]),
                                     ap(
                                       Forward,
@@ -3164,30 +3250,25 @@ let go: ([?], [?], [?]) -> [?] =
                         None,
                       ),
                     ),
-                    list_lit([]),
+                    list_lit(~ty=group_typ(), []),
                   ]),
                 ),
                 None,
                 Some("group_on_key+"),
               ),
-              None,
             )
           )
         );
       },
     },
   ]
-  // De-alias all aliases
-  |> Util.ListUtil.map_with_history((prev, curr) =>
-       switch (curr.imp) {
-       | { term: Var(v), _ } =>
-         switch (List.find(~f=b => String.equal(b.name, v), prev)) {
-         | Some(b: hazel_fn) => {
-             ...curr,
-             imp: b.imp,
-           }
-         | None => curr
-         }
-       | _ => curr
-       }
-     );
+  |> (
+    fns =>
+      fns
+      @ List.map(aliases, ~f=((name, original)) =>
+          {
+            ...List.find_exn(fns, ~f=b => String.equal(b.name, original)),
+            name,
+          }
+        )
+  );

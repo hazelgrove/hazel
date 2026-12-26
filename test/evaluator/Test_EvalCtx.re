@@ -90,23 +90,23 @@ let binary_frame_tests = [
       );
       check_compose(
         "Cons1",
-        in_frame(m => Cons1(m, a())),
-        Exp.cons(hole_fill(), a()),
+        in_frame(m => Cons1(m, a(), Typ.unknown(Internal))),
+        Exp.cons(~ty=Typ.unknown(Internal), hole_fill(), a()),
       );
       check_compose(
         "Cons2",
-        in_frame(m => Cons2(a(), m)),
-        Exp.cons(a(), hole_fill()),
+        in_frame(m => Cons2(a(), m, Typ.unknown(Internal))),
+        Exp.cons(~ty=Typ.unknown(Internal), a(), hole_fill()),
       );
       check_compose(
         "ListConcat1",
-        in_frame(m => ListConcat1(m, a())),
-        Exp.list_concat(hole_fill(), a()),
+        in_frame(m => ListConcat1(m, a(), Typ.unknown(Internal))),
+        Exp.list_concat(~ty=Typ.unknown(Internal), hole_fill(), a()),
       );
       check_compose(
         "ListConcat2",
-        in_frame(m => ListConcat2(a(), m)),
-        Exp.list_concat(a(), hole_fill()),
+        in_frame(m => ListConcat2(a(), m, Typ.unknown(Internal))),
+        Exp.list_concat(~ty=Typ.unknown(Internal), a(), hole_fill()),
       );
       check_compose(
         "TupleExtension1",
@@ -119,14 +119,9 @@ let binary_frame_tests = [
         Exp.tuple_extension(a(), hole_fill()),
       );
       check_compose(
-        "Dot1",
-        in_frame(m => Dot1(m, a())),
-        Exp.dot(hole_fill(), a()),
-      );
-      check_compose(
-        "Dot2",
-        in_frame(m => Dot2(a(), m)),
-        Exp.dot(a(), hole_fill()),
+        "Dot",
+        in_frame(m => Dot(m, Label.label("a"))),
+        Exp.dot(hole_fill(), Label.label("a")),
       );
     },
   ),
@@ -175,9 +170,14 @@ let unary_frame_tests = [
         Exp.un_op(Bool(Not): Operators.op_un, hole_fill()),
       );
       check_compose(
-        "TupLabel",
-        in_frame(m => TupLabel(Exp.label("l"), m)),
-        Exp.tup_label(Exp.label("l"), hole_fill()),
+        "Tuple, labeled entry",
+        in_frame(m =>
+          Tuple(
+            Labeled(IdTagged.IdTag.fresh(), Label.label("l"), m),
+            ([], []),
+          )
+        ),
+        Exp.tuple_entries([Exp.labeled("l", hole_fill())]),
       );
       check_compose(
         "Asc",
@@ -191,7 +191,7 @@ let unary_frame_tests = [
       );
       check_compose(
         "DeferredAp1",
-        in_frame(m => DeferredAp1(m, [a(), b()])),
+        in_frame(m => DeferredAp1(m, [Unlabeled(a()), Unlabeled(b())])),
         Exp.deferred_ap(hole_fill(), [a(), b()]),
       );
     },
@@ -258,15 +258,22 @@ let zipper_frame_tests = [
   test_case("Tuple: left siblings are stored reversed", `Quick, () =>
     check_compose(
       "Tuple",
-      in_frame(m => Tuple(m, ([b(), a()], [c()]))),
+      in_frame(m =>
+        Tuple(
+          Unlabeled(m),
+          ([Unlabeled(b()), Unlabeled(a())], [Unlabeled(c())]),
+        )
+      ),
       Exp.tuple([a(), b(), hole_fill(), c()]),
     )
   ),
   test_case("ListLit: left siblings are stored reversed", `Quick, () =>
     check_compose(
       "ListLit",
-      in_frame(m => ListLit(m, ([b(), a()], [c()]))),
-      Exp.list_lit([a(), b(), hole_fill(), c()]),
+      in_frame(m =>
+        ListLit(m, ([b(), a()], [c()]), Typ.unknown(Internal))
+      ),
+      Exp.list_lit(~ty=Typ.unknown(Internal), [a(), b(), hole_fill(), c()]),
     )
   ),
   test_case(
@@ -275,20 +282,26 @@ let zipper_frame_tests = [
     () => {
       check_compose(
         "first",
-        in_frame(m => ListLit(m, ([], [a(), b()]))),
-        Exp.list_lit([hole_fill(), a(), b()]),
+        in_frame(m => ListLit(m, ([], [a(), b()]), Typ.unknown(Internal))),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [hole_fill(), a(), b()]),
       );
       check_compose(
         "last",
-        in_frame(m => ListLit(m, ([b(), a()], []))),
-        Exp.list_lit([a(), b(), hole_fill()]),
+        in_frame(m => ListLit(m, ([b(), a()], []), Typ.unknown(Internal))),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [a(), b(), hole_fill()]),
       );
     },
   ),
   test_case("DeferredAp2: left args are stored reversed", `Quick, () =>
     check_compose(
       "DeferredAp2",
-      in_frame(m => DeferredAp2(Exp.var("f"), m, ([b(), a()], [c()]))),
+      in_frame(m =>
+        DeferredAp2(
+          Exp.var("f"),
+          Unlabeled(m),
+          ([Unlabeled(b()), Unlabeled(a())], [Unlabeled(c())]),
+        )
+      ),
       Exp.deferred_ap(Exp.var("f"), [a(), b(), hole_fill(), c()]),
     )
   ),
@@ -329,11 +342,18 @@ let structure_tests = [
     `Quick,
     () => {
       /* (1 + [.]) :: 2  with the hole filled */
-      let ctx = in_frame(m => Cons1(frame(BinOp2(plus, a(), m)), b()));
+      let ctx =
+        in_frame(m =>
+          Cons1(frame(BinOp2(plus, a(), m)), b(), Typ.unknown(Internal))
+        );
       check_compose(
         "Cons1(BinOp2)",
         ctx,
-        Exp.cons(Exp.bin_op(plus, a(), hole_fill()), b()),
+        Exp.cons(
+          ~ty=Typ.unknown(Internal),
+          Exp.bin_op(plus, a(), hole_fill()),
+          b(),
+        ),
       );
     },
   ),

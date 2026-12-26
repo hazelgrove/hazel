@@ -32,7 +32,7 @@ type select =
   | All
   | PointToPoint((Util.Point.t, Util.Point.t))
   | Resize(move)
-  | Smart(int)
+  | Smart(int, Util.Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
@@ -40,7 +40,7 @@ type select =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Util.Id.t))
-  | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
+  | TogglePin(Language.CallStack.t)
   | SetIndex(int)
   | Reset;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -55,12 +55,8 @@ type project =
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Util.Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
-  | SetTerm(int, Language.Any.t, bool) /* Set underlying term, optionally preserving original splices */
-  | Unproject(int, Base.segment) /* Replace a projector with this segment, by index */
+  | SetTerm(int, ProjectorCore.Kind.t, Language.Any.t, bool) /* Set underlying syntax to a term, printed, keeping its splices or not */
   | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
-  | SetModelQuiet(int, ProjectorCore.Kind.t, string) /* SetModel minus undo entry */
-  | TogglePlacement /* Dock/undock the indicated projector to/from the sidebar */
-  | ToggleSyntax(int) /* Show/hide a projector's own syntax below its UI */
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Util.Direction.t) /* Pass control to parent editor */
   | EscapeToLineEnd(int, ProjectorCore.Kind.t); /* Pass control to parent editor, move to end of line */
@@ -133,7 +129,7 @@ type t =
   | Project(project)
   | Move(move)
   | Select(select)
-  | Unselect(option(Util.Direction.t))
+  | Unselect
   | Destruct(destruct)
   | Insert(string)
   | Put_down
@@ -168,10 +164,5 @@ module Result: {
   type t('success) = Util.Result.t('success, Failure.t);
 };
 let is_edit: t => bool;
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type recompute_level =
-  | Full
-  | Layout;
-let recompute_level: t => recompute_level;
 let is_historic: t => bool;
 let should_animate: t => bool;

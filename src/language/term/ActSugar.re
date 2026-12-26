@@ -15,7 +15,8 @@
    x |> f is), so that it prints back as m; e and let _ <- m in e as itself. */
 
 let builtin = (name: string): Exp.t => Exp.fresh(BuiltinFun(name));
-let tuple = (es: list(Exp.t)): Exp.t => Exp.fresh(Tuple(es));
+let tuple = (es: list(Exp.t)): Exp.t =>
+  Exp.fresh(Tuple(List.map(es, ~f=e => Grammar.Unlabeled(e))));
 let fn = (p: Pat.t, e: Exp.t): Exp.t => Exp.fresh(Fun(p, e, None, None));
 
 /* the builtins whose calls are actions */
@@ -56,7 +57,7 @@ let cell_parts = (c: Exp.t): option((Exp.t, Exp.t)) =>
   | Ap(
       Forward,
       { term: BuiltinFun("cell"), _ },
-      { term: Tuple([a, i]), _ },
+      { term: Tuple([Grammar.Unlabeled(a), Grammar.Unlabeled(i)]), _ },
     ) =>
     Some((a, i))
   | _ => None
@@ -83,7 +84,7 @@ let view = (e: Exp.t): option(view) =>
   | Ap(
       Forward,
       { term: BuiltinFun("bind"), _ },
-      { term: Tuple([m, { term: Fun(p, body, None, _), _ }]), _ },
+      { term: Tuple([Grammar.Unlabeled(m), Grammar.Unlabeled({ term: Fun(p, body, None, _), _ })]), _ },
     ) =>
     Some(LetBind(p, m, body))
   | Ap(
@@ -91,7 +92,7 @@ let view = (e: Exp.t): option(view) =>
       { term: BuiltinFun("bind"), _ },
       {
         term:
-          Tuple([m, { term: Fun({ term: Wild, _ }, body, None, _), _ }]),
+          Tuple([Grammar.Unlabeled(m), Grammar.Unlabeled({ term: Fun({ term: Wild, _ }, body, None, _), _ })]),
         _,
       },
     )
@@ -102,7 +103,7 @@ let view = (e: Exp.t): option(view) =>
     | Some((a, i)) => Some(Index(a, i))
     | None => None
     }
-  | Ap(Forward, { term: BuiltinFun("set"), _ }, { term: Tuple([c, v]), _ }) =>
+  | Ap(Forward, { term: BuiltinFun("set"), _ }, { term: Tuple([Grammar.Unlabeled(c), Grammar.Unlabeled(v)]), _ }) =>
     switch (cell_parts(c)) {
     | Some((a, i)) => Some(AssignIndex(c, a, i, v))
     | None => Option.is_some(cell_of_index(c)) ? None : Some(Assign(c, v))
@@ -131,19 +132,19 @@ let map_parts =
   };
   let map_cell = (c: Exp.t): Exp.t =>
     switch (Exp.term_of(c)) {
-    | Ap(Forward, f, { term: Tuple([a, i]), _ } as args) =>
+    | Ap(Forward, f, { term: Tuple([Grammar.Unlabeled(a), Grammar.Unlabeled(i)]), _ } as args) =>
       re(
         c,
         Ap(
           Forward,
           f,
-          re(args, Tuple([exp(IndexArray, a), exp(IndexIndex, i)])),
+          re(args, Tuple([Grammar.Unlabeled(exp(IndexArray, a)), Grammar.Unlabeled(exp(IndexIndex, i))])),
         ),
       )
     | _ => c
     };
   switch (view(e), term) {
-  | (Some(LetBind(_)), Ap(d, f, { term: Tuple([m, fun_]), _ } as args)) =>
+  | (Some(LetBind(_)), Ap(d, f, { term: Tuple([Grammar.Unlabeled(m), Grammar.Unlabeled(fun_)]), _ } as args)) =>
     switch (Exp.term_of(fun_)) {
     | Fun(p, body, t, n) =>
       rewrap(
@@ -153,15 +154,14 @@ let map_parts =
           re(
             args,
             Tuple([
-              exp(LetDef, m),
-              re(fun_, Fun(pat(p), exp(LetBody, body), t, n)),
-            ]),
+              Grammar.Unlabeled(exp(LetDef, m)),
+              Grammar.Unlabeled(re(fun_, Fun(pat(p), exp(LetBody, body), t, n)))]),
           ),
         ),
       )
     | _ => e
     }
-  | (Some(SeqBind(_)), Ap(d, f, { term: Tuple([m, fun_]), _ } as args)) =>
+  | (Some(SeqBind(_)), Ap(d, f, { term: Tuple([Grammar.Unlabeled(m), Grammar.Unlabeled(fun_)]), _ } as args)) =>
     switch (Exp.term_of(fun_)) {
     | Fun(p, body, t, n) =>
       rewrap(
@@ -171,23 +171,22 @@ let map_parts =
           re(
             args,
             Tuple([
-              exp(SeqLeft, m),
-              re(fun_, Fun(p, exp(SeqRight, body), t, n)),
-            ]),
+              Grammar.Unlabeled(exp(SeqLeft, m)),
+              Grammar.Unlabeled(re(fun_, Fun(p, exp(SeqRight, body), t, n)))]),
           ),
         ),
       )
     | _ => e
     }
   | (Some(Index(_)), Ap(d, f, c)) => rewrap(Ap(d, f, map_cell(c)))
-  | (Some(AssignIndex(_)), Ap(d, f, { term: Tuple([c, v]), _ } as args)) =>
-    rewrap(Ap(d, f, re(args, Tuple([map_cell(c), exp(AssignRight, v)]))))
-  | (Some(Assign(_)), Ap(d, f, { term: Tuple([c, v]), _ } as args)) =>
+  | (Some(AssignIndex(_)), Ap(d, f, { term: Tuple([Grammar.Unlabeled(c), Grammar.Unlabeled(v)]), _ } as args)) =>
+    rewrap(Ap(d, f, re(args, Tuple([Grammar.Unlabeled(map_cell(c)), Grammar.Unlabeled(exp(AssignRight, v))]))))
+  | (Some(Assign(_)), Ap(d, f, { term: Tuple([Grammar.Unlabeled(c), Grammar.Unlabeled(v)]), _ } as args)) =>
     rewrap(
       Ap(
         d,
         f,
-        re(args, Tuple([exp(AssignLeft, c), exp(AssignRight, v)])),
+        re(args, Tuple([Grammar.Unlabeled(exp(AssignLeft, c)), Grammar.Unlabeled(exp(AssignRight, v))])),
       ),
     )
   | _ => e

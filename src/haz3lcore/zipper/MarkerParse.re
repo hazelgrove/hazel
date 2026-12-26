@@ -65,15 +65,9 @@ let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t =>
       Base.map_piece(~f_piece=(rec_call, p: piece) =>
         switch (p) {
         | Tile(t) when Tile.has_label(t, [implicit_hole]) =>
-          Grout({
-            id: t.id,
-            shape: Convex,
-          })
+          Grout(Grout.mk(~id=t.id, Convex))
         | Tile(t) when Tile.has_label(t, [Token.concave_hole_marker]) =>
-          Grout({
-            id: t.id,
-            shape: Concave,
-          })
+          Grout(Grout.mk(~id=t.id, Concave))
         | _ => rec_call(p)
         }
       ),

@@ -89,7 +89,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "abs",
+    name: "abs_int",
     arg: Atom(Int),
     ret: Atom(Int),
     imp: d => {
@@ -190,37 +190,8 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "atan2",
-    arg: Prod([float(), float()]),
-    ret: Atom(Float),
-    imp:
-      binary((d1, d2) => {
-        let-unbox y = (Atom(Float), d1);
-        let-unbox x = (Atom(Float), d2);
-        Some(Exp.float(Float.atan2(y, x)));
-      }),
-    custom_statics: None,
-  },
-  {
-    name: "to_fixed",
-    arg: Prod([float(), int()]),
-    ret: Atom(String),
-    imp:
-      binary((d1, d2) => {
-        let-unbox f = (Atom(Float), d1);
-        let-unbox n = (Atom(Int), d2);
-        let digits =
-          switch (Bigint.to_int(n)) {
-          | Some(n) => Int.min(Int.max(n, 0), 20)
-          | None => 20
-          };
-        Some(Exp.string(Printf.sprintf("%.*f", digits, f)));
-      }),
-    custom_statics: None,
-  },
-  {
     name: "monus",
-    arg: Prod([nat(), nat()]),
+    arg: Prod([Unlabeled(nat()), Unlabeled(nat())]),
     ret: Atom(Nat),
     imp:
       binary((d1, d2) => {
@@ -236,7 +207,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "int_mod",
-    arg: Prod([int(), int()]),
+    arg: Prod([Unlabeled(int()), Unlabeled(int())]),
     ret: Atom(Int),
     imp:
       binary((d1, d2) => {
@@ -258,7 +229,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "sint_mod",
-    arg: Prod([sint(), sint()]),
+    arg: Prod([Unlabeled(sint()), Unlabeled(sint())]),
     ret: Atom(SInt),
     imp:
       binary((d1, d2) => {
@@ -280,7 +251,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "nat_mod",
-    arg: Prod([nat(), nat()]),
+    arg: Prod([Unlabeled(nat()), Unlabeled(nat())]),
     ret: Atom(Nat),
     imp:
       binary((d1, d2) => {
@@ -302,7 +273,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "float_mod",
-    arg: Prod([float(), float()]),
+    arg: Prod([Unlabeled(float()), Unlabeled(float())]),
     ret: Atom(Float),
     imp:
       binary((d1, d2) => {
@@ -336,7 +307,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "float_min",
-    arg: Prod([float(), float()]),
+    arg: Prod([Unlabeled(float()), Unlabeled(float())]),
     ret: Atom(Float),
     imp:
       binary((d1, d2) => {
@@ -348,7 +319,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "float_max",
-    arg: Prod([float(), float()]),
+    arg: Prod([Unlabeled(float()), Unlabeled(float())]),
     ret: Atom(Float),
     imp:
       binary((d1, d2) => {
@@ -362,7 +333,8 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     /* clamp(x, lo, hi). Bounds are ordered defensively so a caller passing
        them the wrong way round still gets a value inside the interval. */
     name: "float_clamp",
-    arg: Prod([float(), float(), float()]),
+    arg:
+      Prod([Unlabeled(float()), Unlabeled(float()), Unlabeled(float())]),
     ret: Atom(Float),
     imp:
       ternary((d1, d2, d3) => {
@@ -458,7 +430,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "string_join",
-    arg: Prod([string(), list(string())]),
+    arg: Prod([Unlabeled(string()), Unlabeled(list(string()))]),
     ret: Atom(String),
     imp:
       binary((d1, d2) => {
@@ -467,7 +439,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
           Some(s);
         };
         let-unbox s1 = (Atom(String), d1);
-        let-unbox xs = (ListLit, d2);
+        let-unbox (xs, _) = (ListLit, d2);
         let* xs' = List.map(~f=string_of, xs) |> Option.all;
         Some(Exp.string(String.concat(~sep=s1, xs')));
       }),
@@ -475,7 +447,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "string_sub",
-    arg: Prod([string(), int(), int()]),
+    arg: Prod([Unlabeled(string()), Unlabeled(int()), Unlabeled(int())]),
     ret: Atom(String),
     imp:
       /* Offsets and lengths are in graphemes, so a slice never splits a
@@ -505,7 +477,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "string_split",
-    arg: Prod([string(), string()]),
+    arg: Prod([Unlabeled(string()), Unlabeled(string())]),
     ret: List(string()),
     imp:
       /* d1 is the (literal) separator, d2 the string being split. */
@@ -514,13 +486,13 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox sep = (Atom(String), d1);
         let-unbox s = (Atom(String), d2);
         let parts = HazelString.split(sep, s) |> List.map(~f=s => string(s));
-        Some(list_lit(parts));
+        Some(list_lit(~ty=Typ.string(), parts));
       }),
     custom_statics: None,
   },
   {
     name: "string_match",
-    arg: Prod([string(), string()]),
+    arg: Prod([Unlabeled(string()), Unlabeled(string())]),
     ret: Atom(Bool),
     imp:
       binary((d1, d2) => {
@@ -532,7 +504,12 @@ let string_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "string_replace",
-    arg: Prod([string(), string(), string()]),
+    arg:
+      Prod([
+        Unlabeled(string()),
+        Unlabeled(string()),
+        Unlabeled(string()),
+      ]),
     ret: Atom(String),
     imp:
       ternary((d1, d2, d3) => {
@@ -545,7 +522,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "string_search",
-    arg: Prod([string(), string(), int()]),
+    arg:
+      Prod([Unlabeled(string()), Unlabeled(string()), Unlabeled(int())]),
     ret: Atom(Int),
     imp:
       ternary((d1, d2, d3) => {
@@ -567,29 +545,36 @@ let string_fns: list(BuiltinsUtil.fn) = [
   },
 ];
 
+/* Their parameter (?, ?) takes entries with any labels. */
 let pair_fns: list(BuiltinsUtil.fn) = [
   {
     name: "fst",
-    arg: Prod([unknown(Internal), unknown(Internal)]),
+    arg:
+      Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
     ret: Unknown(Internal),
     imp: d => {
-      let-unbox t = (Tuple(2), d);
+      let-unbox t = (TupleEntriesN(2), d);
       switch (t) {
-      | [x, _] => Some(x)
-      | _ => None
+      | [x, _] => Some(TupleEntry.value(x))
+      | []
+      | [_]
+      | [_, _, _, ..._] => None
       };
     },
     custom_statics: None,
   },
   {
     name: "snd",
-    arg: Prod([unknown(Internal), unknown(Internal)]),
+    arg:
+      Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
     ret: Unknown(Internal),
     imp: d => {
-      let-unbox t = (Tuple(2), d);
+      let-unbox t = (TupleEntriesN(2), d);
       switch (t) {
-      | [_, y] => Some(y)
-      | _ => None
+      | [_, y] => Some(TupleEntry.value(y))
+      | []
+      | [_]
+      | [_, _, _, ..._] => None
       };
     },
     custom_statics: None,

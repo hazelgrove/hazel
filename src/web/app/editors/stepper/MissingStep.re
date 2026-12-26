@@ -158,7 +158,7 @@ module Update = {
               TermData.get_root_id_using_ranges(
                 zipper.selection.content,
                 editor.editor.syntax.term_data,
-                CachedSyntax.measured(editor.editor.syntax),
+                editor.editor.syntax.measured,
               );
             Some(id);
           }
@@ -235,7 +235,7 @@ module Update = {
             ~is_dynamic_term=true,
             ~dynamics=Dynamics.Map.empty,
             ~stitch=Fn.id,
-            ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+            ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
             editor,
           );
         // Extract an exp from the editor
@@ -376,7 +376,7 @@ module View = {
     {
       let+ (left, right, top, bottom) =
         get_segment_bounds(
-          ~measured=CachedSyntax.measured(editor.editor.syntax),
+          ~measured=editor.editor.syntax.measured,
           editor.editor.state.zipper.selection.content,
         );
 
@@ -556,8 +556,7 @@ module View = {
                           |> Calc.get_saved_exc(~print="full_exp not cached"),
                         ~selected_exp=
                           model.selected_exp
-                          |> Calc.get_saved_exc(~print="Selected Exp")
-                          |> Option.value(~default=EmptyHole |> Exp.fresh, _),
+                          |> Calc.get_saved_exc(~print="Selected Exp"),
                         m,
                       ),
                     ),
@@ -568,13 +567,15 @@ module View = {
                       ~print="cached exp not calculated",
                       cached_exp,
                     );
+                  let selected_exp =
+                    Calc.get_saved_exc(
+                      ~print="selected exp not calculated",
+                      model.selected_exp,
+                    );
                   let unboxed_selected_exp =
                     Option.value(
                       ~default=EmptyHole |> Exp.fresh,
-                      Calc.get_saved_exc(
-                        ~print="selected exp not calculated",
-                        model.selected_exp,
-                      ),
+                      selected_exp,
                     );
                   [
                     // one element list with a div
@@ -601,6 +602,7 @@ module View = {
                           [
                             CodeEditable.View.view(
                               ~globals,
+                              ~shown=false,
                               ~signal=
                                 fun
                                 | MakeActive =>
@@ -627,29 +629,36 @@ module View = {
                         switch (cached_result) {
                         | Some(true) => [
                             Node.text("Valid"),
-                            Widgets.button(
-                              ~clss=["proof-button"],
-                              Node.text("Replace"),
-                              ~tooltip="replace",
-                              _ =>
-                              signal(
-                                AddAlgebriteStep(
-                                  ProofHacks.exp_idx(
-                                    unboxed_selected_exp,
-                                    model.full_exp
-                                    |> Calc.get_saved_exc(~print="full_exp"),
-                                  ),
-                                  unboxed_selected_exp,
-                                  unboxed_cached_exp
-                                  |> Substitution.in_exp(
-                                       model.cached_env
-                                       |> Calc.get_saved_exc(
-                                            ~print="env not cached",
-                                          ),
-                                     ),
-                                ),
-                              )
-                            ),
+                            ...switch (selected_exp) {
+                               | None => []
+                               | Some(selected_exp) => [
+                                   Widgets.button(
+                                     ~clss=["proof-button"],
+                                     Node.text("Replace"),
+                                     ~tooltip="replace",
+                                     _ =>
+                                     signal(
+                                       AddAlgebriteStep(
+                                         ProofHacks.exp_idx(
+                                           selected_exp,
+                                           model.full_exp
+                                           |> Calc.get_saved_exc(
+                                                ~print="full_exp",
+                                              ),
+                                         ),
+                                         selected_exp,
+                                         unboxed_cached_exp
+                                         |> Substitution.in_exp(
+                                              model.cached_env
+                                              |> Calc.get_saved_exc(
+                                                   ~print="env not cached",
+                                                 ),
+                                            ),
+                                       ),
+                                     )
+                                   ),
+                                 ]
+                               },
                           ]
                         | Some(false) => [Node.text("Invalid")]
                         | None => [

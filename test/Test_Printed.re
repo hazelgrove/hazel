@@ -1,0 +1,1453 @@
+open Alcotest;
+
+open Language;
+open IdTagged.FreshGrammar;
+
+/* The same comparison with its two sides swapped. */
+let flip = (eq: Equality.equality): Equality.equality => {
+  exp: (a, b) => eq.exp(b, a),
+  pat: (a, b) => eq.pat(b, a),
+  typ: (a, b) => eq.typ(b, a),
+  tpat: (a, b) => eq.tpat(b, a),
+  rul: (a, b) => eq.rul(b, a),
+  mod_: (a, b) => eq.mod_(b, a),
+  sig_: (a, b) => eq.sig_(b, a),
+  mpat: (a, b) => eq.mpat(b, a),
+  any: (a, b) => eq.any(b, a),
+};
+
+/* Two terms that differ only in something printing loses are equal under
+   `Printed.equal`, whichever comes first, and not under `syntactic`. */
+let printing_loses = (msg, equal: Equality.equality => bool) => {
+  check(bool, msg ++ " under Printed.equal", true, equal(Printed.equal));
+  check(
+    bool,
+    msg ++ " under Printed.equal, flipped",
+    true,
+    equal(flip(Printed.equal)),
+  );
+  check(bool, msg ++ " under syntactic", false, equal(Equality.syntactic));
+};
+
+/* Two terms that differ in something printing keeps are different under
+   `Printed.equal`, whichever comes first. */
+let printing_keeps = (msg, equal: Equality.equality => bool) => {
+  check(bool, msg ++ " under Printed.equal", false, equal(Printed.equal));
+  check(
+    bool,
+    msg ++ " under Printed.equal, flipped",
+    false,
+    equal(flip(Printed.equal)),
+  );
+};
+
+/* The pieces of a hole: the numbers, as expressions. */
+let numbers = List.map(~f=n => Grammar.Exp(Exp.int(n)));
+
+/* The laws of the normal form: a term has the same form as with its type
+   variables named apart, and as its own form; and two terms of one form still
+   have one form when it is taken again. */
+let is_normal_form = (any: Any.t): bool => {
+  let apart = Any.written_apart(any);
+  let equal = Printed.equal.any;
+  equal(any, apart)
+  && equal(any, Printed.form(any))
+  && equal(Printed.form(any), Printed.form(apart));
+};
+
+/* [e] with each type variable, at a binder or a use, one of
+   Test_Typ.shadowing_pool, which has renamings that clash. Terms are
+   generated with written names only. */
+let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
+  let rand = Stdlib.Random.State.make([|seed|]);
+  let draw = () =>
+    QCheck.Gen.generate1(
+      ~rand,
+      QCheck.Gen.oneof_list(Test_Typ.shadowing_pool),
+    );
+  Language.Exp.map_term(
+    ~f_typ=
+      (continue, t) =>
+        Option.is_some(Language.Typ.var_of(t))
+          ? {
+            ...t,
+            term: Var(draw()),
+          }
+          : continue(t),
+    ~f_tpat=
+      (continue, tp) =>
+        Option.is_some(Language.TPat.tyvar_of_utpat(tp))
+          ? Language.TPat.rename(draw(), tp) : continue(tp),
+    e,
+  );
+};
+
+/* The first is the one test meant to take every form of term through `form`.
+   Its 300 deep terms, in the full run, reach nearly all; the 80 shallow ones of
+   the quick run miss some more, mostly arithmetic operators, and which ones
+   depends on the seed. */
+let normal_form_tests =
+  QuickAndSlow.law(
+    ~quick=80,
+    ~count=300,
+    ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    "the form of a term is a normal form",
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ()), QCheck.int),
+    ((e, seed)) =>
+    is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
+  )
+  @ QuickAndSlow.law(
+      ~quick=300,
+      ~count=1000,
+      "the form of a type with shadowing is a normal form",
+      QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
+      ty =>
+      is_normal_form(Typ(ty))
+    );
+
+let read = AtOnce.exp;
+
+/* Renamed type variables print by names that tell them apart, so a term with
+   them equals its print read back. */
+let print_reads_back_test =
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="a type with shadowing equals its print read back",
+      ~count=300,
+      QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
+      ty => {
+        let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
+        Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
+      },
+    ),
+  );
+
+/* The law of `Printed.equal`: two programs are equal exactly when their prints
+   read back are syntactically equal.
+
+   Parentheses and projectors print, but `Printed.equal` does not compare them,
+   so they are overlooked here too, by `Equality` and with nothing rewritten.
+   `syntactic` does not look at the token of a hole, which prints and is a part
+   of the program, so that is compared beside it. */
+module Law = {
+  let overlooking_parens =
+    Equality.equality({
+      ...Equality.syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+    });
+
+  /* The token of each hole, in order: `??`, or the `!!!` of `1 !!! 2`. */
+  let hole_tokens = (e: Language.Exp.t): list(option(string)) => {
+    let tokens = ref([]);
+    let hole = (ann: IdTagged.IdTag.t) => tokens := [ann.lexeme, ...tokens^];
+    let _: Language.Exp.t =
+      Language.Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(e.annotation)
+            /* Only holes are of interest, whatever else there is. */
+            | _ => ()
+            };
+            continue(e);
+          },
+        ~f_pat=
+          (continue, p) => {
+            switch (p.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(p.annotation)
+            /* As in an expression. */
+            | _ => ()
+            };
+            continue(p);
+          },
+        ~f_typ=
+          (continue, t) => {
+            switch (t.term) {
+            | Unknown(Hole(EmptyHole | MultiHole(_))) => hole(t.annotation)
+            /* As in an expression. */
+            | _ => ()
+            };
+            continue(t);
+          },
+        ~f_tpat=
+          (continue, tp) => {
+            switch (tp.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(tp.annotation)
+            /* As in an expression. */
+            | _ => ()
+            };
+            continue(tp);
+          },
+        ~f_label=
+          (continue, l) => {
+            switch (l.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(l.annotation)
+            | Invalid(_)
+            | Label(_)
+            | ExplicitNonlabel => ()
+            };
+            continue(l);
+          },
+        e,
+      );
+    tokens^;
+  };
+
+  /* The print, with the hole between two terms side by side marked: with a
+     space there, `x (1, 2)` would read as an application. */
+  let show = (e: Language.Exp.t): string =>
+    e
+    |> Haz3lcore.ExpToSegment.exp_to_segment(
+         ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
+         _,
+       )
+    |> Haz3lcore.Printer.of_segment(
+         ~holes="?",
+         ~concave_holes=Token.concave_hole_marker,
+         _,
+       );
+
+  /* Around some holes each print adds a pair of parentheses. Doubled ones are
+     made one, or the text would grow each time it is read and printed. Keep
+     the outer annotation so postfix hole parens keep their opening token
+     and stay attached to their head on reprint. */
+  let read_back = (e: Language.Exp.t): Language.Exp.t =>
+    Language.Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (continue(e)) {
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
+          | e => e
+          },
+      ~f_pat=
+        (continue, p) =>
+          switch (continue(p)) {
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
+          | p => p
+          },
+      ~f_typ=
+        (continue, t) =>
+          switch (continue(t)) {
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
+          | t => t
+          },
+      read(show(e)),
+    );
+
+  /* Equality takes the entries of a sum for a set, and passes over a second one
+     of the same name. In a print each counts, and where it stands. So here each
+     is named by its place. */
+  let with_entries_in_place = (e: Language.Exp.t): Language.Exp.t =>
+    Language.Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          let t = continue(t);
+          switch (t.term) {
+          | Sum(entries) => {
+              ...t,
+              term:
+                Sum(
+                  List.mapi(entries, ~f=(i, entry) =>
+                    switch (entry) {
+                    | ConstructorMap.Variant(name, ann, payload) =>
+                      ConstructorMap.Variant(
+                        Printf.sprintf("%s in place %d", name, i),
+                        ann,
+                        payload,
+                      )
+                    | BadEntry(t) =>
+                      Variant(
+                        Printf.sprintf("in place %d", i),
+                        ConstructorMap.empty_variant_ann,
+                        Some(t),
+                      )
+                    }
+                  ),
+                ),
+            }
+          /* only a sum has entries that Equality reorders */
+          | _ => t
+          };
+        },
+      e,
+    );
+
+  /* Syntactically equal, but for the parentheses, and with the same holes. */
+  let same_reading = (a, b) =>
+    overlooking_parens.exp(
+      with_entries_in_place(a),
+      with_entries_in_place(b),
+    )
+    && List.equal(
+         Option.equal(String.equal),
+         hole_tokens(a),
+         hole_tokens(b),
+       );
+
+  let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
+
+  /* Programs as lists of tokens, in a few names, with much that is malformed:
+     an operator no sort has, an operator or a keyword of another sort, two
+     terms side by side, an entry of a sum that is no constructor. */
+  open QCheck.Gen;
+
+  let one = tokens => map(t => [t], oneof_list(tokens));
+  let between = (l, op, r) =>
+    map3((l, op, r) => l @ op @ r, l, one(op), r);
+  let parens = g => map(ts => ["("] @ ts @ [")"], g);
+  let list_of = g => map(ts => ["["] @ ts @ ["]"], g);
+  let field = g =>
+    map2(
+      (l, ts) => [l, "="] @ ts,
+      oneof_list(["a", "`a`", "_", "?", "1x"]),
+      g,
+    );
+  let holes = ["?", "??", "?a", "1x"];
+  let odd_ops = ["!!!", "%%", "th", "el"];
+
+  let rec exp = n =>
+    if (n <= 0) {
+      one(["1", "2.5", "x", "fst", "A", "a", "true", "()"] @ holes);
+    } else {
+      let e = exp(n / 2);
+      let p = pat(n / 2);
+      oneof_weighted([
+        (2, exp(0)),
+        (4, between(e, ["+", "-", "::", "==", ";"] @ odd_ops, e)),
+        (2, between(e, [","], e)),
+        (1, map2((@), e, e)),
+        (1, map(ts => ["-"] @ ts, e)),
+        (2, parens(e)),
+        (2, parens(field(e))),
+        (2, parens(between(field(e), [","], e))),
+        (1, list_of(e)),
+        (2, map2((f, x) => f @ ["("] @ x @ [")"], e, e)),
+        (4, map2((p, e) => ["fun"] @ p @ ["->"] @ e, p, e)),
+        (
+          3,
+          map3(
+            (p, d, e) => ["let"] @ p @ ["="] @ d @ ["in"] @ e,
+            p,
+            e,
+            e,
+          ),
+        ),
+        (
+          1,
+          map3(
+            (e, p, b) => ["case"] @ e @ ["|"] @ p @ ["=>"] @ b @ ["end"],
+            e,
+            p,
+            e,
+          ),
+        ),
+        (3, map2((e, t) => e @ [":"] @ t, e, typ(n / 2))),
+        (
+          1,
+          map2(
+            (t, e) => ["type", "a", "="] @ t @ ["in"] @ e,
+            typ(n / 2),
+            e,
+          ),
+        ),
+      ]);
+    }
+  and pat = n =>
+    if (n <= 0) {
+      one(["x", "a", "_", "1", "A"] @ holes);
+    } else {
+      let p = pat(n / 2);
+      oneof_weighted([
+        (2, pat(0)),
+        (3, between(p, ["+", "::", ","] @ odd_ops, p)),
+        (1, map(ts => ["-"] @ ts, p)),
+        (1, parens(p)),
+        (1, parens(field(p))),
+        (1, list_of(p)),
+        (4, map2((p, t) => p @ [":"] @ t, p, typ(n / 2))),
+      ]);
+    }
+  and typ = n =>
+    if (n <= 0) {
+      one(["Int", "a", "A", "()"] @ holes);
+    } else {
+      let t = typ(n / 2);
+      let entry =
+        oneof([
+          t,
+          one(["A", "a"]),
+          parens(one(["A", "a"])),
+          parens(one(["A", "a"])),
+          map(ts => ["A", "("] @ ts @ [")"], t),
+        ]);
+      oneof_weighted([
+        (2, typ(0)),
+        (2, between(t, ["->", ","] @ odd_ops, t)),
+        (1, parens(t)),
+        (1, parens(field(t))),
+        (1, list_of(t)),
+        (4, parens(map(ts => ["+"] @ ts, entry))),
+        (2, parens(between(entry, ["+"], entry))),
+        (1, map(ts => ["poly", "a", "->"] @ ts, t)),
+        (1, map(ts => ["rec", "a", "->"] @ ts, t)),
+      ]);
+    };
+
+  /* A small change to a program, which may or may not show once it is read. */
+  type change =
+    | Drop(int)
+    | Replace(int, string)
+    | Insert(int, string)
+    | Wrap(int, int)
+    /* Takes the parentheses off one of the tokens that stand alone in them. */
+    | Unwrap(int);
+
+  let change = {
+    let token =
+      oneof_list(
+        ["1", "x", "a", "A", "Int", "+", "-", ",", "->", ":", "=", "(", ")"]
+        @ holes
+        @ odd_ops,
+      );
+    let place = int_bound(1000);
+    oneof_weighted([
+      (2, map(i => Drop(i), place)),
+      (3, map2((i, t) => Replace(i, t), place, token)),
+      (1, map2((i, t) => Insert(i, t), place, token)),
+      (3, map2((i, n) => Wrap(i, n), place, int_range(1, 3))),
+      (3, map(i => Unwrap(i), place)),
+    ]);
+  };
+
+  let apply = (tokens: list(string), change: change): list(string) => {
+    let split = i => List.split_n(tokens, i mod (List.length(tokens) + 1));
+    switch (change) {
+    | Drop(i) =>
+      let (before, after) = split(i);
+      before @ List.drop(after, 1);
+    | Replace(i, t) =>
+      let (before, after) = split(i);
+      before @ [t] @ List.drop(after, 1);
+    | Insert(i, t) =>
+      let (before, after) = split(i);
+      before @ [t] @ after;
+    | Wrap(i, n) =>
+      let (before, after) = split(i);
+      let (inside, after) = List.split_n(after, n);
+      before @ ["("] @ inside @ [")"] @ after;
+    | Unwrap(i) =>
+      let is_alone = j =>
+        switch (List.sub(tokens, ~pos=j, ~len=3)) {
+        | ["(", _, ")"] => true
+        | _ => false
+        };
+      let places =
+        List.range(0, List.length(tokens) - 2) |> List.filter(~f=is_alone);
+      switch (places) {
+      | [] => tokens
+      | [_, ..._] =>
+        let j = List.nth_exn(places, i mod List.length(places));
+        List.filteri(tokens, ~f=(k, _) => k != j && k != j + 2);
+      };
+    };
+  };
+
+  /* The program in forms that no text reads as, but that elaboration or
+     evaluation makes. Each form is taken or not by the toss of a coin; the
+     seed 0 takes none. */
+  let disguise = (seed: int, e: Language.Exp.t): Language.Exp.t => {
+    let rand = Stdlib.Random.State.make([|seed|]);
+    let coin = () => seed != 0 && Stdlib.Random.State.bool(rand);
+    Language.Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          let e = continue(e);
+          let rewrap = (term: Language.Exp.term): Language.Exp.t => {
+            ...e,
+            term,
+          };
+          switch (e.term) {
+          | _ when !coin() => e
+          | Atom(Int(n)) => rewrap(Atom(Nat(n)))
+          | Var(x) => rewrap(BuiltinFun(x))
+          | Constructor(c, _) =>
+            rewrap(Constructor(c, Some(Some(Typ.int()))))
+          | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {
+              ...e,
+              term: Tuple([Unlabeled(v)]),
+            }
+          | Fun({ term: Asc(p, t), _ }, body, None, _) =>
+            rewrap(Fun(p, body, Some(t), Some("f")))
+          | Fun(p, body, None, _) =>
+            rewrap(Fun(p, body, Some(Typ.int()), None))
+          /* No other form is changed. */
+          | _ => e
+          };
+        },
+      ~f_pat=
+        (continue, p) => {
+          let p = continue(p);
+          switch (p.term) {
+          | _ when !coin() => p
+          | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {
+              ...p,
+              term: Tuple([Unlabeled(v)]),
+            }
+          | Constructor(c, _) => {
+              ...p,
+              term: Constructor(c, Some(Some(Typ.int()))),
+            }
+          /* No other form is changed. */
+          | _ => p
+          };
+        },
+      ~f_typ=
+        (continue, t) => {
+          let t = continue(t);
+          switch (t.term) {
+          | _ when !coin() => t
+          | Unknown(Hole(EmptyHole)) => Typ.unknown(Internal)
+          | Prod([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {
+              ...t,
+              term: Prod([Unlabeled(v)]),
+            }
+          | Sum(variants) => {
+              ...t,
+              term:
+                Sum(
+                  List.map(variants, ~f=v =>
+                    switch (v) {
+                    | Variant(c, _, None) =>
+                      ConstructorMap.BadEntry(Typ.var(c))
+                    | Variant(_, _, Some(_))
+                    | BadEntry(_) => v
+                    }
+                  ),
+                ),
+            }
+          /* No other form is changed. */
+          | _ => t
+          };
+        },
+      e,
+    );
+  };
+
+  type case = {
+    tokens: list(string),
+    changes: list(change),
+    seeds: (int, int),
+  };
+
+  let texts = ({ tokens, changes, _ }) => (
+    String.concat(~sep=" ", tokens),
+    String.concat(~sep=" ", List.fold(changes, ~init=tokens, ~f=apply)),
+  );
+
+  /* The program of a text, printed and read until its reading stays the same.
+     A malformed text reads as a term that lacks a part of it: missing
+     delimiters are only in the annotations, `type (a) = Int in a` has a hole
+     that says nothing of its brackets, and the sort of a stray piece comes from
+     what is around it, which the print can change. */
+  let program = (text: string): Language.Exp.t => {
+    let rec settled = (rounds, e) => {
+      let again = read_back(e);
+      rounds == 0 || same_reading(e, again)
+        ? again : settled(rounds - 1, again);
+    };
+    read(text)
+    |> Grammar.map_exp_annotation((ann: IdTagged.IdTag.t) =>
+         {
+           ...ann,
+           incomplete: [],
+         }
+       )
+    |> settled(5);
+  };
+
+  let programs = case => {
+    let (a, b) = texts(case);
+    let disguised = (seed, text) => disguise(seed, program(text));
+    (disguised(fst(case.seeds), a), disguised(snd(case.seeds), b));
+  };
+
+  let print = case => {
+    let (text_a, text_b) = texts(case);
+    let (a, b) = programs(case);
+    Printf.sprintf(
+      "%s\n%s\nseeds %d, %d\nprints:\n%s\n%s\nread back and printed:\n%s\n%s\nequal: %b, prints read back: %b",
+      text_a,
+      text_b,
+      fst(case.seeds),
+      snd(case.seeds),
+      show(a),
+      show(b),
+      show(read_back(a)),
+      show(read_back(b)),
+      Printed.equal.exp(a, b),
+      same_read_back(a, b),
+    );
+  };
+
+  let shrink = (case, yield) => {
+    let (s1, s2) = case.seeds;
+    QCheck.Shrink.list(case.changes, changes =>
+      yield({
+        ...case,
+        changes,
+      })
+    );
+    if (s1 != 0) {
+      yield({
+        ...case,
+        seeds: (0, s2),
+      });
+    };
+    if (s2 != 0) {
+      yield({
+        ...case,
+        seeds: (s1, 0),
+      });
+    };
+    QCheck.Shrink.list(case.tokens, tokens =>
+      yield({
+        ...case,
+        tokens,
+      })
+    );
+  };
+
+  let gen = (~sizes) =>
+    map3(
+      (tokens, changes, seeds) =>
+        {
+          tokens,
+          changes,
+          seeds,
+        },
+      oneof_list(sizes) >>= exp,
+      list_size(oneof_list([0, 1, 1, 2]), change),
+      pair(int_bound(1000), int_bound(1000)),
+    );
+
+  /* Reading a malformed program takes long, and the more so the longer it is,
+     so the quick tests have few and short ones. */
+  let tests = {
+    let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=500,
+      ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
+      "equal exactly when the prints read back are",
+      cases([1, 2, 3]),
+      case => {
+        let (a, b) = programs(case);
+        /* A program and its own print read back are such a pair too. */
+        Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+        && Bool.equal(
+             Printed.equal.exp(a, read_back(a)),
+             same_read_back(a, read_back(a)),
+           );
+      },
+    );
+  };
+};
+
+/* A module whose single item is `let <p> = 1`. */
+let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
+
+let tests = (
+  "Printed",
+  [
+    test_case(
+      "Nat, SInt and Int literals and operators are equal",
+      `Quick,
+      () => {
+        printing_loses("1 as a Nat ≈ 1 as an Int", eq =>
+          eq.exp(Exp.nat(Bigint.of_int(1)), Exp.int(1))
+        );
+        printing_loses("1 as an SInt ≈ 1 as an Int", eq =>
+          eq.exp(Exp.sint(1), Exp.int(1))
+        );
+        printing_loses("Nat + ≈ Int +", eq =>
+          eq.exp(
+            Exp.bin_op(Nat(Plus), Exp.nat(Bigint.of_int(1)), Exp.int(1)),
+            Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1)),
+          )
+        );
+        printing_loses("SInt - ≈ Int -", eq =>
+          eq.exp(
+            Exp.un_op(SInt(Minus), Exp.int(1)),
+            Exp.un_op(Int(Minus), Exp.int(1)),
+          )
+        );
+        printing_loses("SInt + ≈ Int +", eq =>
+          eq.exp(
+            Exp.bin_op(SInt(Plus), Exp.int(1), Exp.int(1)),
+            Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1)),
+          )
+        );
+        printing_loses("Nat - ≈ Int -", eq =>
+          eq.exp(
+            Exp.un_op(Nat(Minus), Exp.int(1)),
+            Exp.un_op(Int(Minus), Exp.int(1)),
+          )
+        );
+        printing_loses("pattern 1 as a Nat ≈ 1 as an Int", eq =>
+          eq.pat(Pat.nat(Bigint.of_int(1)), Pat.int(1))
+        );
+      },
+    ),
+    test_case("a builtin equals the variable of its name", `Quick, () =>
+      printing_loses("BuiltinFun(sin) ≈ sin", eq =>
+        eq.exp(Exp.builtin_fun("sin"), Exp.var("sin"))
+      )
+    ),
+    test_case(
+      "a `_=` mark is lost alone in a tuple and nowhere else",
+      `Quick,
+      () => {
+        let mark = Label.explicit_non_label;
+        let exp = e => Exp.labeled'(mark(), e);
+        let pat = p => Pat.labeled'(mark(), p);
+        let typ = t => Typ.labeled'(mark(), t);
+        let one = () => Exp.int(1);
+        let two = () => Exp.int(2);
+        let x = () => Pat.var("x");
+        let y = () => Pat.var("y");
+        printing_loses("(_=1) ≈ the one-tuple of 1", eq =>
+          eq.exp(Exp.tuple_entries([exp(one())]), Exp.tuple([one()]))
+        );
+        printing_loses("pattern (_=x) ≈ the one-tuple of x", eq =>
+          eq.pat(Pat.tuple_entries([pat(x())]), Pat.tuple([x()]))
+        );
+        printing_loses("type (_=Int) ≈ the one-tuple of Int", eq =>
+          eq.typ(Typ.prod_entries([typ(Typ.int())]), Typ.prod([Typ.int()]))
+        );
+        printing_keeps("(_=1, 2) vs (1, 2)", eq =>
+          eq.exp(
+            Exp.tuple_entries([exp(one()), Unlabeled(two())]),
+            Exp.tuple([one(), two()]),
+          )
+        );
+        printing_keeps("f(_=1, 2) vs f(1, 2)", eq =>
+          eq.exp(
+            Exp.ap(
+              Forward,
+              Exp.var("f"),
+              Exp.tuple_entries([exp(one()), Unlabeled(two())]),
+            ),
+            Exp.ap(Forward, Exp.var("f"), Exp.tuple([one(), two()])),
+          )
+        );
+        printing_keeps("(_=1) vs 1", eq =>
+          eq.exp(Exp.tuple_entries([exp(one())]), one())
+        );
+        printing_keeps("pattern (_=x, y) vs (x, y)", eq =>
+          eq.pat(
+            Pat.tuple_entries([pat(x()), Unlabeled(y())]),
+            Pat.tuple([x(), y()]),
+          )
+        );
+        printing_keeps("type (_=Int, Bool) vs (Int, Bool)", eq =>
+          eq.typ(
+            Typ.prod_entries([typ(Typ.int()), Unlabeled(Typ.bool())]),
+            Typ.prod([Typ.int(), Typ.bool()]),
+          )
+        );
+      },
+    ),
+    test_case(
+      "a labeled entry of a larger tuple is not a one-tuple in it",
+      `Quick,
+      () => {
+        let differ = (a, b) =>
+          printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
+        differ("((a=1), 2)", "(a=1, 2)");
+        differ("f((a=1), _)", "f(a=1, _)");
+        differ("fun ((a=x), y) -> 1", "fun (a=x, y) -> 1");
+        differ("1 : ((a=Int), Bool)", "1 : (a=Int, Bool)");
+        /* A list's elements are no tuple's, nor is an entry of an entry. */
+        let same = (a, b) =>
+          check(
+            bool,
+            a ++ " ≈ " ++ b,
+            true,
+            Printed.equal.exp(read(a), read(b)),
+          );
+        same("[a=1, 2]", "[(a=1), 2]");
+        same("(b=a=1, 2)", "(b=(a=1), 2)");
+      },
+    ),
+    test_case(
+      "a label keeps its name and not its backticks",
+      `Quick,
+      () => {
+        let same = (a, b) =>
+          check(
+            bool,
+            a ++ " ≈ " ++ b,
+            true,
+            Printed.equal.exp(read(a), read(b)),
+          );
+        let differ = (a, b) =>
+          printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
+        same("(`a`=1, 2)", "(a=1, 2)");
+        same("x.`a`", "x.a");
+        same("fun (`a`=x, y) -> 1", "fun (a=x, y) -> 1");
+        same("1 : (`a`=Int, Bool)", "1 : (a=Int, Bool)");
+        let labels = ["a", "b", "_", "?", "??", "1x"];
+        List.iter(
+          [
+            l => "(" ++ l ++ "=1, 2)",
+            l => "fun (" ++ l ++ "=x, y) -> 1",
+            l => "1 : (" ++ l ++ "=Int, Bool)",
+          ],
+          ~f=program =>
+          List.iteri(labels, ~f=(i, a) =>
+            List.iteri(labels, ~f=(j, b) =>
+              if (i < j) {
+                differ(program(a), program(b));
+              }
+            )
+          )
+        );
+      },
+    ),
+    test_case(
+      "an unknown type in parentheses is no bare one as a tuple's entry",
+      `Quick,
+      () => {
+        /* Only the bare one leaves the label of its values open. */
+        printing_keeps("(?, Int) vs ((?), Int)", eq =>
+          eq.exp(read("1 : (?, Int)"), read("1 : ((?), Int)"))
+        );
+        printing_loses("((?), Int) ≈ (((?)), Int)", eq =>
+          eq.exp(read("1 : ((?), Int)"), read("1 : (((?)), Int)"))
+        );
+        /* Alone in a tuple it has the mark `_=`, and so no open label. */
+        printing_loses("(_=?) ≈ the one-tuple of ?", eq =>
+          eq.typ(
+            Typ.prod_entries([
+              Typ.labeled'(
+                Label.explicit_non_label(),
+                Typ.unknown(Hole(EmptyHole)),
+              ),
+            ]),
+            Typ.prod([Typ.unknown(Hole(EmptyHole))]),
+          )
+        );
+      },
+    ),
+    test_case(
+      "a hole keeps its contents",
+      `Quick,
+      () => {
+        let holes = (msg, differ) => {
+          differ(msg ++ " 1x vs 2y", `Invalid("1x"), `Invalid("2y"));
+          differ(msg ++ " 1x vs a hole", `Invalid("1x"), `Empty);
+          differ(msg ++ " 1 2 vs 3 4", `Multi([1, 2]), `Multi([3, 4]));
+          differ(msg ++ " 1 2 vs 1 2 3", `Multi([1, 2]), `Multi([1, 2, 3]));
+          differ(msg ++ " 1 2 vs a hole", `Multi([1, 2]), `Empty);
+        };
+        let exp =
+          fun
+          | `Invalid(s) => Exp.invalid(s)
+          | `Empty => Exp.empty_hole()
+          | `Multi(ns) => Exp.multi_hole(numbers(ns));
+        let pat =
+          fun
+          | `Invalid(s) => Pat.invalid(s)
+          | `Empty => Pat.empty_hole()
+          | `Multi(ns) => Pat.multi_hole(numbers(ns));
+        let typ =
+          fun
+          | `Invalid(s) => Typ.unknown(Hole(Invalid(s)))
+          | `Empty => Typ.unknown(Hole(EmptyHole))
+          | `Multi(ns) => Typ.unknown(Hole(MultiHole(numbers(ns))));
+        let tpat =
+          fun
+          | `Invalid(s) => TPat.invalid(s)
+          | `Empty => TPat.empty_hole()
+          | `Multi(ns) => TPat.multi_hole(numbers(ns));
+        holes("expression", (msg, a, b) =>
+          printing_keeps(msg, eq => eq.exp(exp(a), exp(b)))
+        );
+        holes("pattern", (msg, a, b) =>
+          printing_keeps(msg, eq => eq.pat(pat(a), pat(b)))
+        );
+        holes("type", (msg, a, b) =>
+          printing_keeps(msg, eq => eq.typ(typ(a), typ(b)))
+        );
+        holes("type pattern", (msg, a, b) =>
+          printing_keeps(msg, eq => eq.tpat(tpat(a), tpat(b)))
+        );
+        printing_loses("what printing loses inside a hole", eq =>
+          eq.exp(
+            Exp.multi_hole([Exp(Exp.parens(Exp.int(1)))]),
+            Exp.multi_hole([Exp(Exp.int(1))]),
+          )
+        );
+      },
+    ),
+    test_case(
+      "a hole keeps the operator between its pieces",
+      `Quick,
+      () => {
+        printing_keeps("1 !!! 2 vs 1 %% 2", eq =>
+          eq.exp(read("1 !!! 2"), read("1 %% 2"))
+        );
+        check(
+          bool,
+          "1 !!! 2 is itself",
+          true,
+          Printed.equal.exp(read("1 !!! 2"), read("1 !!! 2")),
+        );
+        /* A keyword, or the start of one, joins pieces as an operator does. */
+        let joined = [
+          "1 2",
+          "1 !!! 2",
+          "1 e 2",
+          "1 th 2",
+          "1 el 2",
+          "1 in 2",
+          "1 then 2",
+          "1 end 2",
+        ];
+        List.iteri(joined, ~f=(i, a) =>
+          List.iteri(joined, ~f=(j, b) =>
+            check(
+              bool,
+              a ++ " vs " ++ b,
+              Int.equal(i, j),
+              Printed.equal.exp(read(a), read(b)),
+            )
+          )
+        );
+        printing_keeps("pattern x th y vs x el y", eq =>
+          eq.exp(read("let x th y = 1 in 2"), read("let x el y = 1 in 2"))
+        );
+        printing_keeps("type Int th Int vs Int el Int", eq =>
+          eq.exp(
+            read("let x : Int th Int = 1 in 2"),
+            read("let x : Int el Int = 1 in 2"),
+          )
+        );
+      },
+    ),
+    test_case(
+      "a hole to be filled by a model is no plain hole",
+      `Quick,
+      () => {
+        let holes = ["?", "??", "?a"];
+        let differ = (sort, program) =>
+          List.iteri(holes, ~f=(i, a) =>
+            List.iteri(holes, ~f=(j, b) =>
+              check(
+                bool,
+                Printf.sprintf("%s %s vs %s", sort, a, b),
+                Int.equal(i, j),
+                Printed.equal.exp(read(program(a)), read(program(b))),
+              )
+            )
+          );
+        differ("expression", hole => hole);
+        differ("pattern", hole => "fun " ++ hole ++ " -> 1");
+        differ("type", hole => "1 : " ++ hole);
+        differ("type pattern", hole => "type " ++ hole ++ " = Int in 1");
+      },
+    ),
+    test_case(
+      "the kinds of unknown type that print as ? are equal",
+      `Quick,
+      () => {
+        let equal = (msg, a, b) =>
+          printing_loses(msg, eq => eq.typ(Typ.unknown(a), Typ.unknown(b)));
+        equal("internal ≈ ?", Internal, Hole(EmptyHole));
+        equal("switch ≈ ?", SynSwitch, Hole(EmptyHole));
+        equal("internal ≈ switch", Internal, SynSwitch);
+      },
+    ),
+    test_case(
+      "a sum type keeps its constructors' order and repeats",
+      `Quick,
+      () => {
+        let variant = (~of_=?, c) =>
+          ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, of_);
+        let differ = (msg, a, b) =>
+          printing_keeps(msg, eq => eq.typ(Typ.sum(a), Typ.sum(b)));
+        let a_int = () => variant("A", ~of_=Typ.int());
+        let a_bool = () => variant("A", ~of_=Typ.bool());
+        differ(
+          "A + B vs B + A",
+          [variant("A"), variant("B")],
+          [variant("B"), variant("A")],
+        );
+        differ(
+          "A + A vs + A",
+          [variant("A"), variant("A")],
+          [variant("A")],
+        );
+        differ(
+          "A(Int) + A(Bool) vs + A(Int)",
+          [a_int(), a_bool()],
+          [a_int()],
+        );
+        differ(
+          "A(Int) + A(Bool) vs A(Int) + A(Int)",
+          [a_int(), a_bool()],
+          [a_int(), a_int()],
+        );
+        differ(
+          "bad entries Int + Bool vs Bool + Int",
+          [BadEntry(Typ.int()), BadEntry(Typ.bool())],
+          [BadEntry(Typ.bool()), BadEntry(Typ.int())],
+        );
+        printing_keeps("the same inside an expression and a pattern", eq => {
+          let e = (a, b) =>
+            Exp.let_(
+              Pat.asc(Pat.var("x"), Typ.sum([variant(a), variant(b)])),
+              Exp.int(1),
+              Exp.var("x"),
+            );
+          eq.exp(e("A", "B"), e("B", "A"));
+        });
+        check(
+          bool,
+          "A(Int) + A(Bool) is itself",
+          true,
+          Printed.equal.typ(
+            Typ.sum([a_int(), a_bool()]),
+            Typ.sum([a_int(), a_bool()]),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a function's argument type is its pattern's ascription",
+      `Quick,
+      () => {
+        let typed = () =>
+          Exp.fn(Pat.var("x"), Exp.var("x"), Some(Typ.int()), Some("f"));
+        printing_loses("a typed function ≈ fun x : Int -> x", eq =>
+          eq.exp(
+            typed(),
+            Exp.fn(
+              Pat.asc(Pat.var("x"), Typ.int()),
+              Exp.var("x"),
+              None,
+              None,
+            ),
+          )
+        );
+        /* The operator is the pattern's, and not the ascription's. */
+        List.iter(["x + y", "-x", "x !!! y", "x th y"], ~f=text =>
+          switch (read("fun " ++ text ++ " -> 1").term) {
+          | Fun(p, body, None, None) =>
+            printing_loses("a typed function of " ++ text, eq =>
+              eq.exp(
+                Exp.fn(p, body, Some(Typ.int()), None),
+                Exp.fn(Pat.asc(p, Typ.int()), body, None, None),
+              )
+            )
+          | _ => Alcotest.fail("not a function: " ++ text)
+          }
+        );
+        /* In parentheses too the type prints. */
+        let applied = Exp.ap(Forward, Exp.parens(typed()), Exp.int(1));
+        printing_loses("a typed function in parentheses, its own print", eq =>
+          eq.exp(applied, read(QCheck_Util.show_core_exp(applied)))
+        );
+        printing_keeps("a typed function vs fun x -> x", eq =>
+          eq.exp(typed(), Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
+        );
+      },
+    ),
+    test_case(
+      "what a print never shows is lost",
+      `Quick,
+      () => {
+        let fold: Grammar.projector_data = {
+          kind: Fold,
+          model: "",
+        };
+        let one = () => Exp.int(1);
+        let wrapped = (msg, term) =>
+          printing_loses(msg, eq => eq.exp(Language.Exp.fresh(term), one()));
+        wrapped("a projector", Projector(fold, one()));
+        wrapped("a dynamic error", DynamicErrorHole(one(), DivideByZero));
+        wrapped("a closure", Closure(Environment.empty, one()));
+        wrapped("a residue", Filter(Residue(0, (Step, One)), one()));
+        printing_loses("a projector on a pattern", eq =>
+          eq.pat(
+            Language.Pat.fresh(Projector(fold, Pat.var("x"))),
+            Pat.var("x"),
+          )
+        );
+        printing_loses("a projector on a type", eq =>
+          eq.typ(Language.Typ.fresh(Projector(fold, Typ.int())), Typ.int())
+        );
+        printing_loses("a constructor's type", eq =>
+          eq.exp(
+            Exp.constructor("A", Some(Some(Typ.int()))),
+            Exp.constructor("A", None),
+          )
+        );
+        printing_loses("a constructor pattern's type", eq =>
+          eq.pat(
+            Pat.constructor("A", Some(Some(Typ.int()))),
+            Pat.constructor("A", None),
+          )
+        );
+        let typfun = (tp, name) =>
+          Language.Exp.fresh(TypFun(TPat.var(tp), one(), name));
+        /* `syntactic` overlooks these two as well. */
+        let lost = (msg, a, b) =>
+          check(bool, msg, true, Printed.equal.exp(a, b));
+        lost(
+          "a type function's name",
+          typfun("a", Some("f")),
+          typfun("a", None),
+        );
+        printing_keeps("a type function's parameter", eq =>
+          eq.exp(typfun("a", None), typfun("b", None))
+        );
+        let fix = (x, env) =>
+          Language.Exp.fresh(FixF(Pat.var(x), one(), env));
+        lost(
+          "a fixpoint's environment",
+          fix("x", Some(Environment.empty)),
+          fix("x", None),
+        );
+        printing_keeps("a fixpoint's pattern", eq =>
+          eq.exp(fix("x", None), fix("y", None))
+        );
+        /* A filter the user wrote is part of the program. */
+        printing_keeps("a written filter vs its body", eq =>
+          eq.exp(
+            Language.Exp.fresh(
+              Filter(
+                Filter({
+                  pat: one(),
+                  act: (Step, One),
+                }),
+                one(),
+              ),
+            ),
+            one(),
+          )
+        );
+      },
+    ),
+    test_case(
+      "rules, items and module names lose the same things",
+      `Quick,
+      () => {
+        let in_parens = n => Exp.parens(Exp.int(n));
+        let rule = e =>
+          IdTagged.fresh(Grammar.Rules(Exp.var("x"), [(Pat.wild(), e)]));
+        printing_loses("a rule's parentheses", eq =>
+          eq.rul(rule(in_parens(1)), rule(Exp.int(1)))
+        );
+        printing_keeps("a rule's body", eq =>
+          eq.rul(rule(Exp.int(1)), rule(Exp.int(2)))
+        );
+        let item = e => Mod.mod_let(Pat.var("x"), e);
+        printing_loses("a module item's parentheses", eq =>
+          eq.mod_(item(in_parens(1)), item(Exp.int(1)))
+        );
+        printing_keeps("a module item's definition", eq =>
+          eq.mod_(item(Exp.int(1)), item(Exp.int(2)))
+        );
+        let sig_item = t =>
+          Language.Sig.fresh(SigLet(Pat.asc(Pat.var("x"), t)));
+        printing_loses("a signature item's parentheses", eq =>
+          eq.sig_(sig_item(Typ.parens(Typ.int())), sig_item(Typ.int()))
+        );
+        printing_keeps("a signature item's type", eq =>
+          eq.sig_(sig_item(Typ.int()), sig_item(Typ.bool()))
+        );
+        let name = t =>
+          Language.MPat.fresh(Asc(Language.MPat.fresh(Var("M")), t));
+        printing_loses("parentheses in a module name's type", eq =>
+          eq.mpat(name(Typ.parens(Typ.int())), name(Typ.int()))
+        );
+        printing_keeps("a module name's type", eq =>
+          eq.mpat(name(Typ.int()), name(Typ.bool()))
+        );
+      },
+    ),
+    test_case("a sum's bad entry of a name equals the variant", `Quick, () =>
+      printing_loses("+ a as a bad entry ≈ + a as a variant", eq =>
+        eq.typ(
+          Typ.sum([BadEntry(Typ.var("a"))]),
+          Typ.sum([Variant("a", ConstructorMap.empty_variant_ann, None)]),
+        )
+      )
+    ),
+    test_case(
+      "a sum's bad entry that is not a name stays a bad entry",
+      `Quick,
+      () => {
+        let bad = t => Typ.sum([BadEntry(t)]);
+        let a = () => Typ.var("a");
+        let variant =
+          Typ.sum([Variant("a", ConstructorMap.empty_variant_ann, None)]);
+        List.iter(
+          [
+            ("?", Typ.unknown(Hole(EmptyHole))),
+            ("Int", Typ.int()),
+            ("[a]", Typ.list(a())),
+            ("a -> a", Typ.arrow(a(), a())),
+            ("(a, a)", Typ.prod([a(), a()])),
+            ("+ a", bad(a())),
+            ("a=a", Typ.prod_entries([Typ.labeled("a", a())])),
+            ("rec a -> a", Typ.rec_(TPat.var("a"), a())),
+            ("poly a -> a", Typ.poly(TPat.var("a"), a())),
+          ],
+          ~f=((msg, t)) => {
+            check(
+              bool,
+              msg ++ " is not the variant a",
+              false,
+              Printed.equal.typ(bad(t), variant),
+            );
+            check(
+              bool,
+              msg ++ " is itself",
+              true,
+              Printed.equal.typ(bad(t), bad(t)),
+            );
+          },
+        );
+        /* In parentheses the name is no constructor, and prints so. */
+        printing_keeps("+ (a) as a bad entry vs + a as a variant", eq =>
+          eq.typ(bad(Typ.parens(a())), variant)
+        );
+        printing_keeps("+ (A) vs + A", eq =>
+          eq.exp(
+            read("let x : (+ (A)) = A in x"),
+            read("let x : (+ A) = A in x"),
+          )
+        );
+        printing_loses("+ ((a)) ≈ + (a)", eq =>
+          eq.typ(bad(Typ.parens(Typ.parens(a()))), bad(Typ.parens(a())))
+        );
+        printing_loses("+ (Int) ≈ + Int", eq =>
+          eq.typ(bad(Typ.parens(Typ.int())), bad(Typ.int()))
+        );
+      },
+    ),
+    test_case(
+      "an internal unknown type in a module type item is a hole",
+      `Quick,
+      () => {
+        let module_of = unknown =>
+          Exp.module_([Mod.mod_type(TPat.var("T"), Typ.unknown(unknown))]);
+        printing_loses("{ type T = <internal> } ≈ { type T = ? }", eq =>
+          eq.exp(module_of(Internal), module_of(Hole(EmptyHole)))
+        );
+      },
+    ),
+    test_case(
+      "the lost distinctions stay distinct otherwise",
+      `Quick,
+      () => {
+        let differ = (msg, e1, e2) =>
+          check(bool, msg, false, Printed.equal.exp(e1, e2));
+        differ(
+          "Float(+) vs Int(+)",
+          Exp.bin_op(Float(Plus), Exp.float(1.), Exp.float(1.)),
+          Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(1)),
+        );
+        differ(
+          "Float(-) vs Int(-)",
+          Exp.un_op(Float(Minus), Exp.int(1)),
+          Exp.un_op(Int(Minus), Exp.int(1)),
+        );
+        differ(
+          "Nat(3) vs Float(3.)",
+          Exp.nat(Bigint.of_int(3)),
+          Exp.float(3.),
+        );
+        differ(
+          "Float(1e-9) vs Float(2e-9)",
+          Exp.float(1e-9),
+          Exp.float(2e-9),
+        );
+        differ(
+          "BuiltinFun(sin) vs Var(cos)",
+          Exp.builtin_fun("sin"),
+          Exp.var("cos"),
+        );
+        check(
+          bool,
+          "+ a vs + b",
+          false,
+          Printed.equal.typ(
+            Typ.sum([BadEntry(Typ.var("a"))]),
+            Typ.sum([BadEntry(Typ.var("b"))]),
+          ),
+        );
+      },
+    ),
+    test_case("a float equals its print read back", `Quick, () =>
+      List.iter(
+        ~f=
+          x => {
+            let e = Exp.float(x);
+            let text = QCheck_Util.show_core_exp(e);
+            check(bool, text, true, Printed.equal.exp(e, read(text)));
+          },
+        /* the least and the greatest float, and some that need many digits */
+        [5e-324, 1.72128496811e-05, 1. /. 3., 1e20, 1.7976931348623157e308],
+      )
+    ),
+    test_case(
+      "a builtin under a binder of its name equals the variable",
+      `Quick,
+      () => {
+        /* Both print as `fun x -> x`. */
+        let fun_x = body => Exp.fn(Pat.var("x"), body, None, None);
+        printing_loses("fun x -> <builtin x> ≈ fun x -> x", eq =>
+          eq.exp(fun_x(Exp.builtin_fun("x")), fun_x(Exp.var("x")))
+        );
+        printing_loses("fun x -> x ≈ fun x -> <builtin x>", eq =>
+          eq.exp(fun_x(Exp.var("x")), fun_x(Exp.builtin_fun("x")))
+        );
+      },
+    ),
+    test_case(
+      "a module's let binder loses the same things as a pattern", `Quick, () => {
+      printing_loses("{ let (_=x) } ≈ { let <the one-tuple of x> }", eq =>
+        eq.exp(
+          mod_with(
+            Pat.tuple_entries([
+              Pat.labeled'(Label.explicit_non_label(), Pat.var("x")),
+            ]),
+          ),
+          mod_with(Pat.tuple([Pat.var("x")])),
+        )
+      )
+    }),
+    test_case(
+      "a renamed type variable equals the name it prints as",
+      `Quick,
+      () => {
+        let a = Language.TyVar.of_written("a");
+        let a' = TyVar_Util.renamed("a", 1);
+        let var = x => Language.Typ.fresh(Var(x));
+        let poly = (x, body) =>
+          Language.Typ.fresh(Poly(Language.TPat.fresh(Var(x)), body));
+        let typed = ty => Exp.asc(Exp.int(1), ty);
+        let reads_as = (e, text) => {
+          printing_loses(text, eq => eq.exp(e, read(text)));
+          printing_loses(text ++ ", its own print", eq =>
+            eq.exp(e, read(QCheck_Util.show_core_exp(e)))
+          );
+        };
+        reads_as(typed(var(a')), "1 : a");
+        reads_as(typed(poly(a', var(a'))), "1 : poly a -> a");
+        let captures = () =>
+          typed(poly(a, poly(a', Typ.arrow(var(a), var(a')))));
+        reads_as(captures(), "1 : poly a -> poly a1 -> a -> a1");
+        printing_keeps("a renaming that would capture", eq =>
+          eq.exp(captures(), read("1 : poly a -> poly a -> a -> a"))
+        );
+        /* A sum's entry reads as a constructor of the name it prints as. */
+        let entry = Typ.sum([BadEntry(var(a'))]);
+        reads_as(
+          typed(poly(a, poly(a', Typ.arrow(var(a), entry)))),
+          "1 : poly a -> poly a1 -> a -> (+ a1)",
+        );
+      },
+    ),
+    test_case(
+      "Law.read_back keeps postfix grouping when collapsing doubled parens",
+      `Quick,
+      () => {
+        let e = read("x:a b((c)) + 1");
+        check(
+          string,
+          "reprinted without concave grout before the parentheses",
+          "x:a ⧖b(c) + 1",
+          Law.show(Law.read_back(e)),
+        );
+      },
+    ),
+    test_case(
+      "The law reads each entry of a sum, also a second one of a name",
+      `Quick,
+      () => {
+        let one = read("1 : (A + A(((A) + a)))");
+        let other = read("1 : (A + A((A + a)))");
+        check(bool, "the prints", false, Law.same_read_back(one, other));
+        check(bool, "equal", false, Printed.equal.exp(one, other));
+        check(bool, "itself", true, Law.same_read_back(one, one));
+      },
+    ),
+    test_case(
+      "A hole applied to parentheses is not a piece beside them", `Quick, () =>
+      List.iter(
+        [
+          ("x:a ⧖b(()) + 1", "x:a ⧖b (()) + 1"),
+          ("x:a ⧖b(Int) + 1", "x:a ⧖b (Int) + 1"),
+          ("x:a ⧖b(c) + 1", "x:a ⧖b (c) + 1"),
+        ],
+        ~f=((applied, beside)) => {
+          let applied = read(applied);
+          /* the same pieces, without what tells that the last is a postfix */
+          let beside_it =
+            Language.Exp.map_term(
+              ~f_typ=
+                (continue, t) =>
+                  switch (t.term) {
+                  | Parens(_) => {
+                      ...continue(t),
+                      annotation: IdTagged.IdTag.fresh(),
+                    }
+                  /* only the parentheses are changed */
+                  | _ => continue(t)
+                  },
+              applied,
+            );
+          check(
+            bool,
+            "another print",
+            false,
+            String.equal(Law.show(applied), Law.show(beside_it)),
+          );
+          check(
+            bool,
+            beside,
+            Law.same_read_back(applied, beside_it),
+            Printed.equal.exp(applied, beside_it),
+          );
+          check(
+            bool,
+            "itself",
+            true,
+            Printed.equal.exp(applied, Law.read_back(applied)),
+          );
+        },
+      )
+    ),
+    print_reads_back_test,
+    ...Law.tests @ normal_form_tests,
+  ],
+);

@@ -6,12 +6,7 @@ let empty_hole_template = (_sort, str, id): form => {
     sprintf("This should be filled with %s to complete the program.", str);
   {
     id,
-    syntactic_form: [
-      Grout({
-        id: Id.mk(),
-        shape: Convex,
-      }),
-    ],
+    syntactic_form: [Grout(Grout.mk(Convex))],
     colorings: [],
     expandable_id: None,
     explanation,

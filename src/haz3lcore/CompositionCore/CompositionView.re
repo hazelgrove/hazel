@@ -26,7 +26,8 @@ module Local = {
       switch (term) {
       | InfoExp({ user_term, _ }) =>
         switch (Exp.term_of(user_term)) {
-        | Let(_, def, _) => Some(Exp.rep_id(def))
+        | Let(_, def, _)
+        | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
         | _ => None
         }
       | InfoMod({ user_term, _ }) =>
@@ -38,6 +39,7 @@ module Local = {
       | InfoTPat(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoLabel(_)
       | Secondary(_) => None
       };
   };
@@ -69,7 +71,8 @@ module Local = {
               ~root,
             )
           ) {
-          | Ok(z'') => fold_terms(z'', rest, ~root)
+          | Ok(z'') =>
+            fold_terms(Settle.go(~was=z', z'', ~root), rest, ~root)
           | _ => fold_terms(z', rest, ~root)
           }
         | None => fold_terms(z, rest, ~root)
@@ -133,8 +136,8 @@ module Local = {
     | TextArea
     | Table
     | Csv
-    | Keybinding
     | HTML
+    | Keybinding
     | Color => Triggers.projector_to_invoke(pr)
     };
 

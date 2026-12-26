@@ -41,17 +41,20 @@ let intlit_pat = (i: string): form => {
 };
 
 let floatlit_pat = (f: float): form => {
-  id: FloatPat,
-  syntactic_form: [f |> string_of_float |> abbreviate |> pat],
-  colorings: [],
-  expandable_id: None,
-  explanation:
-    sprintf(
-      "Only expressions with value `%f` match the *`%f` pattern*.",
-      f,
-      f,
-    ),
-  examples: [],
+  let literal = Language.Atom.to_literal(Float(f));
+  {
+    id: FloatPat,
+    syntactic_form: [literal |> abbreviate |> pat],
+    colorings: [],
+    expandable_id: None,
+    explanation:
+      sprintf(
+        "Only expressions with value `%s` match the *`%s` pattern*.",
+        literal,
+        literal,
+      ),
+    examples: [],
+  };
 };
 
 let boollit_pat = (b: bool): form => {

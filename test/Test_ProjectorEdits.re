@@ -8,6 +8,7 @@ open CardTypes;
    parentheses needed by the value itself (notably a card's tuple). */
 let info = p =>
   ProjectorInfo.mk_info(
+    ~show_implicit_quantifiers=false,
     p,
     ~sample_focus=Sample.Focus.init,
     ~statics=Statics.Map.empty,
@@ -38,13 +39,12 @@ let edit_card = (~idx, z, update) => {
   let before_info = info(Id.Map.find_exn(parsed.projectors, id));
   let expected =
     CardProj.update(CardProj.SyntaxTerm.get(before_info), update);
-  /* The branch's projectors commit a term (SetTerm), not a segment. */
-  let term =
+  let seg =
     CardProj.SyntaxTerm.put(before_info, expected) |> Option.value_exn;
   let z =
     ProjectorPerform.go(
       parsed.term_data,
-      SetTerm(idx, term, false),
+      SetSyntax(idx, Card, seg),
       z,
       parsed.projector_list,
       [],
@@ -52,7 +52,8 @@ let edit_card = (~idx, z, update) => {
       ~root=Exp,
     )
     |> Result.ok
-    |> Option.value_exn;
+    |> Option.value_exn
+    |> Settle.go(~was=z, ~root=Exp);
   let (after_id, actual) = read(z, idx);
   check(projector_id, "projector identity retained", id, after_id);
   check(state, "chosen card remains readable", expected, actual);
@@ -80,7 +81,7 @@ let resyntax_case = (name, kind, source, inner, expected) =>
       let refractor_list = ProjectorPerform.refractor_list(z);
       let syntax = Zipper.unselect_and_zip(parse(inner));
       let seg =
-        ProjectorInfo.utility.lift_syntax(~inline=false, Fun.id, syntax)
+        ProjectorInfo.utility_shown.lift_syntax(~inline=false, Fun.id, syntax)
         |> Option.value_exn;
       let z' =
         ProjectorPerform.go(
@@ -93,7 +94,8 @@ let resyntax_case = (name, kind, source, inner, expected) =>
           ~root=Exp,
         )
         |> Result.ok
-        |> Option.value_exn;
+        |> Option.value_exn
+        |> Settle.go(~was=z, ~root=Exp);
       check(
         string,
         "program text after SetSyntax",
@@ -138,7 +140,8 @@ let probe_edit_case = (~times=1, name, source, put, expected) =>
           ~root=Exp,
         )
         |> Result.ok
-        |> Option.value_exn;
+        |> Option.value_exn
+        |> Settle.go(~was=z, ~root=Exp);
       };
       check(
         string,

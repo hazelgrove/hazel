@@ -104,7 +104,9 @@ let tests = (
       |> List.dedup_and_sort(~compare=Poly.compare);
     switch (files) {
     | [] => [
-        test_case("corpus unavailable (sandboxed run)", `Quick, () => ()),
+        test_case("corpus unavailable", `Quick, () =>
+          fail("no .hz file under hazel-programs")
+        ),
       ]
     | files =>
       List.map(

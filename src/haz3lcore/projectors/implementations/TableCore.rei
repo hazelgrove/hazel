@@ -7,18 +7,47 @@ open Language;
 let max_column_length: int;
 let value_view: (utility, (Sort.t, Segment.t) => Node.t, Exp.t) => Node.t;
 
+/* --- Heading Rendering --- */
+
+/* A heading is its label as code writes it, backticks included, drawn as a
+   label in the editor is. */
+let heading_view:
+  (utility, (Sort.t, Segment.t) => Node.t, LabeledTuple.label) => Node.t;
+/* Its width, in code columns. */
+let heading_width: (utility, LabeledTuple.label) => int;
+
+/* One flag per column: every cell is a number literal. */
+let numeric_columns: list(list(Exp.t)) => list(bool);
+/* The `numeric` class for column i's header and cells, when it is numeric. */
+let numeric_attrs: (list(bool), int) => list(Attr.t);
+
 /* --- Table Assembly --- */
 
 let row_cells:
   (
+    ~numeric: list(bool)=?,
     utility,
     (Sort.t, Segment.t) => Node.t,
     ~splice_cell: Exp.t => option(Node.t)=?,
     list(Exp.t)
   ) =>
   list(Node.t);
+/* The width of each column's cells, in characters. */
+let column_widths: (utility, list(list(Exp.t))) => list(int);
 let table_view:
   (~header_cells: list(Node.t), ~rows: list(list(Node.t))) => Node.t;
+/* The first rows of the table, and how many more there are, in `max_rows` lines
+   with the header. It is as wide as the whole table. `row` draws one row;
+   `widths` are the rows' `column_widths`. */
+let table_preview:
+  (
+    ~max_rows: int,
+    ~widths: list(int),
+    ~header_cells: list(Node.t),
+    ~row: list(Exp.t) => list(Node.t),
+    list(list(Exp.t))
+  ) =>
+  Node.t;
 
 /* --- Splice Cells --- */
 
@@ -27,41 +56,19 @@ let table_view:
  * syntax isn't a list literal of parenthesized tuples. */
 let splice_table_cells: Base.segment => option(Base.segment);
 
+/* A segment's leading and trailing secondary, and what is between. */
+let split_outer_secondary:
+  Base.segment => (Base.segment, Base.segment, Base.segment);
+
+/* A field's segment split after its top-level `label =`, if it has one. */
+let split_at_label_sep: Base.segment => option((Base.segment, Base.segment));
+
+/* Each comma-separated group of a segment, mapped. */
+let map_comma_groups:
+  (Base.segment => Base.segment, Base.segment) => Base.segment;
+
 /* The id of the outermost splice term in a cell expression, if any. */
 let first_splice_id: Exp.t => option(Id.t);
-
-/* --- Row/Column Editing ---
- * Piece-level edits over a spliced table literal; None when the
- * syntax doesn't have the expected list-of-tuples shape (or the edit
- * would leave the table without any row/column). */
-
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type cell_pos = {
-  row: int,
-  col: int,
-  n_rows: int,
-  n_cols: int,
-};
-
-/* Locate the cell hosting a given splice. */
-let find_cell: (Base.segment, Id.t) => option(cell_pos);
-
-/* Per-cell label tokens of the row at the given index. */
-let row_labels: (Base.segment, int) => list(option(string));
-
-let insert_row:
-  (Base.segment, ~at: int, ~template: int) => option(Base.segment);
-let remove_row: (Base.segment, ~at: int) => option(Base.segment);
-let insert_col:
-  (Base.segment, ~at: int, ~label: option(string)) => option(Base.segment);
-let remove_col: (Base.segment, ~at: int) => option(Base.segment);
-
-/* Labels carried syntactically by every row (renameable columns). */
-let renameable_labels: Base.segment => list(string);
-
-/* Rename a label in every row's `label =` prefix. */
-let rename_label:
-  (Base.segment, ~from: string, ~to_: string) => option(Base.segment);
 
 /* --- Table Parsing --- */
 

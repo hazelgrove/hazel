@@ -289,34 +289,23 @@ let term =
   shards(~refine_sort, ~attr?, ~font_metrics, ~base_clss, tiles)
   @ paths(~refine_sort, tiles, line_clss, font_metrics, rows, range);
 
-/* The shard measurements anchoring a term's arms. Returns None when
- * any anchor tile exists in the syntax but has no position in this
- * frame's measured map — a term anchored inside a projector's hidden
- * syntax (e.g. a table row's comma, which sits between the cell
- * splices and is rendered as projector chrome, not text). Such terms
- * get no arms at all; the projector chrome reports their errors. */
 let tiles_data =
     (
       ~term_data: TermData.t,
       ~terms: TermMap.t,
       ~measured: Measured.t,
       tile: Tile.t,
-    )
-    : option(tile_data) => {
+    ) => {
+  let msg = "Arms.tiles_data";
   let id = Language.Any.rep_id(Id.Map.find_exn(terms, tile.id));
-  let of_tile = (id: Id.t): option(option((Id.t, Mold.t, _))) =>
-    switch (TermData.root_tile(id, term_data)) {
-    | None => Some(None) /* not a tile-anchored id: skip it */
-    | Some(tile) =>
-      switch (Measured.find_shards_opt(tile, measured)) {
-      | None => None /* hidden anchor: no arms for this term */
-      | Some(shards) => Some(Some((id, Tile.mold(tile), shards)))
-      }
-    };
+  let of_tile = (id: Id.t) => {
+    open OptUtil.Syntax;
+    let+ tile = TermData.root_tile(id, term_data);
+    (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
+  };
   Id.Map.find_exn(terms, id)
-  |> Language.Any.ids
-  |> OptUtil.traverse(of_tile)
-  |> Option.map(~f=List.filter_map(~f=Fn.id));
+  |> Language.Any.form_ids
+  |> List.filter_map(~f=of_tile);
 };
 
 let term =
@@ -363,12 +352,10 @@ let term =
     | None => []
     };
   } else {
-    switch (
-      TermData.extreme_measures(id, term_data, measured),
-      tiles_data(~term_data, ~terms, ~measured, tile),
-    ) {
-    | (Some((l, r)), Some(tiles)) =>
+    switch (TermData.extreme_measures(id, term_data, measured)) {
+    | Some((l, r)) =>
       let r = apply_clip(clip_right, r);
+      let tiles = tiles_data(~term_data, ~terms, ~measured, tile);
       let tiles =
         is_module_or_sig ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
       term(
@@ -379,7 +366,7 @@ let term =
         (l, r),
         ~attr?,
       );
-    | _ => []
+    | None => []
     };
   };
 };
@@ -395,7 +382,7 @@ let term =
     ~refine_sort,
     ~term_data=syntax.term_data,
     ~terms=syntax.terms,
-    ~measured=CachedSyntax.measured(syntax),
+    ~measured=syntax.measured,
     ~font_metrics,
     ~clip_right,
   );
@@ -448,12 +435,7 @@ let completion_clip =
         switch (List.find(~f=has_shard, result.insertions)) {
         | None => None
         | Some(ins) =>
-          switch (
-            CanonicalCompletion.anchor_point(
-              CachedSyntax.measured(syntax),
-              ins,
-            )
-          ) {
+          switch (CanonicalCompletion.anchor_point(syntax.measured, ins)) {
           | None => None
           | Some(p) =>
             /* the viz anchor walks left past same-tile pieces, so it
@@ -463,7 +445,7 @@ let completion_clip =
               Measured.find_shards(
                 ~msg="Arms.completion_clip",
                 t,
-                CachedSyntax.measured(syntax),
+                syntax.measured,
               )
               |> List.map(~f=((_, sm): Shards.shard) => sm.last)
               |> List.fold_left(
@@ -488,11 +470,7 @@ let term_range = (~syntax: CachedSyntax.t, p: Piece.t) => {
   | Tile(_) =>
     let id =
       Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
-    TermData.extreme_measures(
-      id,
-      syntax.term_data,
-      CachedSyntax.measured(syntax),
-    );
+    TermData.extreme_measures(id, syntax.term_data, syntax.measured);
   };
 };
 
@@ -536,7 +514,7 @@ module Errors = {
     switch (Id.Map.find(syntax.projectors, id)) {
     | Some(p) =>
       /* Special case for projectors as they are not in tile map */
-      switch (Id.Map.find(CachedSyntax.measured(syntax).projectors, id)) {
+      switch (Id.Map.find(syntax.measured.projectors, id)) {
       | Some(measurement) => [
           ShardDec.simple(
             {
@@ -571,7 +549,7 @@ module Errors = {
             switch (TermData.segment(id, syntax.term_data)) {
             | Some(seg) =>
               Highlight.of_segment(
-                ~measured=CachedSyntax.measured(syntax),
+                ~measured=syntax.measured,
                 ~shape_map=syntax.shape_map,
                 ~font_metrics,
                 ~shape_init=Some(Convex),
@@ -583,7 +561,7 @@ module Errors = {
           backing
           @ simple_arm(
               ~font_metrics,
-              ~rows=CachedSyntax.measured(syntax).rows,
+              ~rows=syntax.measured.rows,
               ~path_cls=[
                 "child-line",
                 "simple",
@@ -643,7 +621,7 @@ module Indicated = {
     | Secondary(_)
     | Splice(_) => []
     | Projector(p) =>
-      switch (Measured.find_pr_opt(p, CachedSyntax.measured(syntax))) {
+      switch (Measured.find_pr_opt(p, syntax.measured)) {
       | Some(measurement) => [
           ShardDec.simple(
             {
@@ -653,9 +631,8 @@ module Indicated = {
             },
             [
               (
-                switch (p.syntax) {
-                | [] => Sort.Any
-                | [head, ..._] => Piece.sort(head) |> fst
+                try(Segment.sort_of(Segment.skel(p.syntax), p.syntax)) {
+                | _ => Sort.Any
                 }
               )
               |> Sort.to_string,
@@ -722,7 +699,7 @@ module Indicated = {
           let sort = refine_sort(rep_id, Piece.sort(root) |> fst);
           simple_arm(
             ~font_metrics,
-            ~rows=CachedSyntax.measured(syntax).rows,
+            ~rows=syntax.measured.rows,
             ~path_cls=["child-line", Sort.class_of(sort)],
             range,
           );
@@ -797,7 +774,7 @@ module Refractors = {
         let kind_cls = ProjectorCore.Kind.name(kind);
         simple_arm(
           ~font_metrics,
-          ~rows=CachedSyntax.measured(syntax).rows,
+          ~rows=syntax.measured.rows,
           ~path_cls=[
             "child-line",
             cls ++ " " ++ kind_cls,
@@ -814,9 +791,9 @@ module Refractors = {
       (
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
-        /* The frame being rendered (None = root editor, Some(sid) =
-         * splice sid's sub-editor): a probe's arms are drawn only in
-         * the frame that owns its term's coordinates. */
+        /* The frame drawn: None for the root editor, Some(sid) for splice
+           sid's sub-editor. A refractor's arms are drawn in the frame that
+           places its term. */
         ~frame: option(Id.t),
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
@@ -857,7 +834,7 @@ module Refractors = {
              Haz3lcore.Indicated.index(z) == Some(id)
                ? [
                  Highlight.indicated_refractor(
-                   ~measured=CachedSyntax.measured(syntax),
+                   ~measured=syntax.measured,
                    ~shape_map=syntax.shape_map,
                    ~font_metrics,
                    ~kind=entry.kind,
@@ -875,7 +852,7 @@ module Refractors = {
       (
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
-        ~frame: option(Id.t),
+        ~frame: option(Id.t)=None,
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       ) =>

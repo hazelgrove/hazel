@@ -199,7 +199,7 @@ let exercise : Exercise.t =
                 b0446624-cf06-4cf0-8faa-cb09d9333d4e)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 719d3da6-0de4-4085-b589-9ad7108c76f3)(content(Whitespace\" \
                 \")))))((Grout((id 2567f067-c8de-4ca2-940e-b2d796774665)(shape \
-                Convex))))))(ancestors())))(caret \
+                Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -223,8 +223,8 @@ let exercise : Exercise.t =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
-                d99aef7b-4e33-4302-8845-ad23ac1f0225)(shape \
-                Convex))))))(ancestors())))(caret \
+                d99aef7b-4e33-4302-8845-ad23ac1f0225)(shape Convex)(spaces \
+                0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -281,7 +281,7 @@ let exercise : Exercise.t =
                 54ab1c04-c94e-4eef-b863-e513ce02e855)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 35640d7b-aa55-4a90-ba71-066d414ebd0a)(content(Whitespace\" \
                 \")))))((Grout((id d672e3e8-daae-461d-88f8-ad3a8deaa4a7)(shape \
-                Convex))))))(ancestors())))(caret \
+                Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";

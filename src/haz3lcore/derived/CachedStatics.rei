@@ -7,20 +7,21 @@ type t = {
   warning_ids: list(Language.Id.t),
   completion: option(MakeTerm.completion_snapshot),
   targets: Language.Sample.targets,
+  probe_ids: Util.Id.Map.t(unit),
+  probe_all: bool,
+  catch_up: option(Zipper.t => t),
 };
 let empty: t;
+let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (
     ~settings: Language.CoreSettings.t,
+    ~term: Language.Exp.t,
     ~info_map: Language.Statics.Map.t,
     ~probe_ids: Language.Id.Map.t(unit)
   ) =>
   Language.Sample.targets;
-let projector_probe_ids:
-  Language.Id.Map.t(Base.projector) => Language.Id.Map.t(unit);
-let probe_ids_of_zipper:
-  (~projectors: Language.Id.Map.t(Base.projector)=?, Zipper.t) =>
-  Language.Id.Map.t(unit);
+let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
 let init_from_term:
   (
     ~settings: Language.CoreSettings.t,
@@ -31,14 +32,7 @@ let init_from_term:
     Language.Exp.t
   ) =>
   t;
-let with_targets:
-  (
-    ~settings: Language.CoreSettings.t,
-    ~projectors: Language.Id.Map.t(Base.projector)=?,
-    Zipper.t,
-    t
-  ) =>
-  t;
+let with_targets: (~settings: Language.CoreSettings.t, Zipper.t, t) => t;
 type cache_entry = {
   settings: Language.CoreSettings.t,
   source: Segment.t,

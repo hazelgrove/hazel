@@ -4,12 +4,11 @@
    read only while the store has no entry for the id (a first load, or a
    page reloaded: the store is not persisted).
 
-   foreign_new and foreign_set (UpdateCmdRunner) write entries;
-   foreign_get (UpdateCmdRunner, ViewCmdRunner, a compiled view) and
-   foreign_query (the %foreign_value builtin; hazel-jit's $R.query by
-   globalThis.hazelForeignRead) read them. `version` counts the writes, so
-   the editor can tell an update that changed foreign data from one that
-   changed nothing. */
+   foreign_new and foreign_set (UserLivelitEval's update_step) write
+   entries when an update succeeds; foreign_get (update_step and
+   view_step) and foreign_query (the %foreign_value builtin) read them.
+   `version` counts the writes, so the editor can tell an update that
+   changed foreign data from one that changed nothing. */
 
 let store: Stdlib.Hashtbl.t(string, Exp.t) = Stdlib.Hashtbl.create(8);
 let version: ref(int) = ref(0);
@@ -42,33 +41,13 @@ let snapshot = (): list((string, Exp.t)) =>
   Stdlib.Hashtbl.fold((id, v, acc) => [(id, v), ...acc], store, [])
   |> Stdlib.List.sort(((a, _), (b, _)) => String.compare(a, b));
 
-/* The worker's side: its store becomes the editor's copy. */
+/* The worker's side: its store becomes the editor's copy. The version is
+   not counted: on the main thread the copy is the store itself, and a
+   count here would make every run look like a write and run again. */
 let replace_all = (entries: list((string, Exp.t))): unit => {
   Stdlib.Hashtbl.reset(store);
   Stdlib.List.iter(
     ((id, v)) => Stdlib.Hashtbl.replace(store, id, v),
     entries,
   );
-  incr(version);
 };
-
-/* ForeignRef(id, v) ~> (id, v), through parentheses and ascriptions */
-let rec strip = (d: Exp.t): Exp.t =>
-  switch (d.term) {
-  | Asc(inner, _)
-  | Parens(inner) => strip(inner)
-  | _ => d
-  };
-let of_ref = (d: Exp.t): option((string, Exp.t)) =>
-  switch (strip(d).term) {
-  | Ap(Forward, fn, body) =>
-    switch (strip(fn).term, strip(body).term) {
-    | (Constructor("ForeignRef", _), Tuple([id, v])) =>
-      switch (strip(id).term) {
-      | Atom(String(s)) => Some((s, v))
-      | _ => None
-      }
-    | _ => None
-    }
-  | _ => None
-  };

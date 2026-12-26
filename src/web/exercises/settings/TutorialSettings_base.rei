@@ -1,2 +1,2 @@
 let filename: string;
-let lessons: list(Tutorial.spec);
+let lessons: list(TutorialText.lesson);

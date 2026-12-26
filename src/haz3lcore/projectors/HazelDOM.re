@@ -1,863 +1,661 @@
 /* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
 [@alert "-deprecated"];
 
-open Virtual_dom.Vdom;
 open Util;
+open OptUtil.Syntax;
+open Virtual_dom.Vdom;
 open Language;
 open IdTagged.FreshGrammar;
-open MvuShape;
 
-/* Where a dispatched msg is committed:
- * - State: the web-side AppStore evaluates update(model, msg) and stores
- *   the new model.
- * - Syntax: the inline projector (HTMLProj) evaluates msg(model) and
- *   splices the result back into the document. A msg is an Html -> Html
- *   transform: self-modifying = Elm with update = apply. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type commit =
-  | State
-  | Syntax;
+/* Renders a value of type HTML (BuiltinsADT.HTML) to the page. Only the
+   constructors in the tables below are drawn; anything else draws as a
+   marked hole, never as raw markup, so the sum types are the whole list
+   of what a livelit may put on the page. From livelits-mvp-core2's
+   HazelDOM.re, without its app (State/Syntax) commits. */
 
-/* How an event's msg relates to the commit target. Mouse down/move are
-   Transient: they preview the next model locally (the livelit renders it
-   optimistically) without committing, so a drag is one commit — issued by
-   the gesture-ending event (mouse up, click, ...), which is Commit like
-   every other event. State-commit targets (apps) treat both alike. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type gesture =
-  | Transient
-  | Commit;
-
-[@deriving (show({ with_path: false }), sexp, yojson)]
+/* Where a fired handler's msg goes, and what a handler that makes none
+   does, given the handler and why. */
 type t = {
-  inject: (gesture, DHExp.t) => Ui_effect.t(unit),
-  view_term: DHExp.t => Node.t,
-  /* Resolve a splice by the id a SpliceRef carries, rendering it as a
-     live sub-editor. By id rather than by position: the ref now comes
-     from the model, which is where Figure 3 puts it, so a view names the
-     splice it means instead of counting. None when no splice of the host
-     has that id -- a stale or forged ref, or a host with no splices at
-     all, which is every projector but a livelit today. */
-  splice_view: string => option(Node.t),
-  commit,
+  inject: DHExp.t => Ui_effect.t(unit),
+  no_msg: (DHExp.t, string) => Ui_effect.t(unit),
+  splice_view: (string, option(DHExp.t)) => option(Node.t),
 };
 
-let render_style_attr = (d: DHExp.t): option(string) =>
-  switch (of_pair(d)) {
-  | Some((name, value)) => Some(name ++ ": " ++ value)
+let no_splices = (_, _) => None;
+
+/* A value's parts, read with Unboxing. An indet part (a hole, say) is no
+   more drawable than a part of the wrong form. */
+let unbox = (request: Unboxing.unbox_request('a), d: DHExp.t): option('a) =>
+  switch (Unboxing.unbox(request, DHExp.strip_value_wrappers(d))) {
+  | Matches(x) => Some(x)
+  | IndetMatch
+  | DoesNotMatch => None
+  };
+
+let str = d => unbox(Atom(String), d);
+let pair = d => {
+  let* parts = unbox(Tuple(2), d);
+  switch (parts) {
+  | [k, v] =>
+    let+ k = str(k)
+    and+ v = str(v);
+    (k, v);
+  /* Tuple(2) unboxes only to two parts. */
+  | _ => None
+  };
+};
+let each = (read, d) => {
+  let* (items, _) = unbox(ListLit, d);
+  Option.all(List.map(items, ~f=read));
+};
+
+/* Which constructor a value is, and its argument. Unboxing can only be
+   asked whether a value is a constructor already named; drawing has to
+   learn the name, to look it up in the tables below. */
+let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
+  switch (DHExp.strip_value_wrappers(d).term) {
+  | Constructor(name, _) => Some((name, None))
+  | Ap(_, fn, arg) =>
+    switch (DHExp.strip_value_wrappers(fn).term) {
+    | Constructor(name, _) => Some((name, Some(arg)))
+    /* Any other function applied is not a constructor value. */
+    | _ => None
+    }
+  /* Only a constructor, alone or applied, is a constructor value; every
+     other form of term, including any added later, is not one. */
   | _ => None
   };
 
-let render_styles = styles =>
-  styles
-  |> List.filter_map(~f=render_style_attr)
-  |> String.concat(~sep=";")
-  |> Attr.create("style");
+/* A handler runs inside the browser's event, so past this it is dropped. */
+let handler_step_limit = 100000;
 
-// === Event handlers ===
-//
-// One dispatch path: a handler's job is always to produce a msg, which is
-// handed to mvu.inject; the commit target decides what committing means
-// (see `commit` above).
-
-let dispatch = (mvu: t, ~gesture=Commit, msg: DHExp.t): Ui_effect.t(unit) =>
-  Effect.Many([Effect.Stop_propagation, mvu.inject(gesture, msg)]);
-
-// Syntax-commit msg for a payload event: fun m -> handler((m, payload)).
-// The already-evaluated handler closure and payload value are embedded
-// directly in the constructed term (the evaluator handles embedded
-// Closures); the commit side applies the msg to the current model.
-let payload_transform = (handler: DHExp.t, payload: DHExp.t): DHExp.t =>
-  Exp.fn(
-    Pat.var("m"),
-    Exp.ap(Forward, handler, Exp.tuple([Exp.var("m"), payload])),
-    None,
-    None,
+/* Whether a finished evaluation's result is a value. A function is one,
+   whatever its body; but evaluation has by now taken off the closure
+   around it, and ValueChecker takes a function with none for a step still
+   to make. So each function is put out of sight first. Every other form
+   is listed, so that a new function-like one must be decided here. */
+let is_value = (d: DHExp.t): bool =>
+  ValueChecker.is_value(
+    Language.Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Fun(_)
+          | TypFun(_)
+          | FixF(_) => Exp.tuple([])
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | DrvQuote(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Tuple(_)
+          | LabelLit(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Let(_)
+          | Theorem(_)
+          | ProofObject(_)
+          | Forall(_)
+          | TyAlias(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Test(_)
+          | HintedTest(_)
+          | Filter(_)
+          | Closure(_)
+          | Parens(_)
+          | Projector(_)
+          | Splice(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Asc(_)
+          | Module(_)
+          | ModuleExp(_) => continue(e)
+          },
+      d,
+    ),
   );
 
-// Simple event: the handler IS the msg (in Syntax mode: an Html -> Html
-// transform).
-let on_ = (mvu: t, handler, _evt) => dispatch(mvu, handler);
+/* The msg a payload event makes: the handler applied to the payload. A
+   handler that loops would freeze the editor, so one that runs past
+   handler_step_limit makes none. Nor does one that fails: a failure does
+   not raise, but ends in a term that is not a value (an error hole, a call
+   that could not be made, a failed cast, a hole), which no update can
+   read.
 
-// Payload event.
-// State: handler is payload -> msg; evaluate it now. On error, dispatch
-//   nothing (never commit garbage).
-// Syntax: handler is (Html, payload) -> Html; the msg is the transform
-//   fun m -> handler((m, payload)), applied at commit time.
-let on_payload =
-    (mvu: t, ~gesture=Commit, what: string, handler, payload: DHExp.t) =>
-  switch (mvu.commit) {
-  | Syntax => dispatch(mvu, ~gesture, payload_transform(handler, payload))
-  | State =>
-    switch (safe_evaluate(Exp.ap(Forward, handler, payload))) {
-    | Ok(msg) => dispatch(mvu, ~gesture, msg)
-    | Error(err) =>
-      prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
-      Effect.Ignore;
+   It runs with the builtins alone, not the program's definitions, which
+   are not at hand here: for now a handler that uses a name only the
+   program defines fails, though the statics, which see the program,
+   accept it. */
+let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
+  try(
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~step_limit=handler_step_limit,
+        ~env=Builtins.env_init,
+        Exp.ap(Forward, handler, payload),
+      )
+    ) {
+    | LimitedCompleted((msg, _)) when is_value(msg) => Ok(msg)
+    | LimitedCompleted(_) =>
+      Error("its result is not a value: a hole or an error is in it")
+    | StepLimitExceeded =>
+      Error(
+        "ran more than "
+        ++ string_of_int(handler_step_limit)
+        ++ " steps, too long to run in the editor",
+      )
     }
+  ) {
+  | exn => Error(Exn.to_string(exn))
   };
 
-let on_input = (mvu: t, ~gesture=Commit, handler, _evt, arg) =>
-  on_payload(mvu, ~gesture, "input", handler, Exp.string(arg));
+/* The event still bubbles, as dev's built-in livelit views let it: the
+   editor listens above, and stopping it here broke undo after a drag. */
+let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
 
-/* An event field read as a float, whichever binding typed it: virtual_dom's
-   Browser_types gives Js.number, jsoo's Dom_html gives int. Both are a JS
-   number at run time. */
-let js_num = (x: 'a): float => Obj.magic(x);
-
-let on_mouse = (mvu: t, ~gesture=Commit, handler, evt) => {
-  /* MouseEvent value (labeled tuple, see BuiltinsADT.Event.mouse) */
-  let mouse_event =
-    Exp.tuple([
-      field("x", Exp.float(js_num(evt##.clientX))),
-      field("y", Exp.float(js_num(evt##.clientY))),
-      field("button", Exp.int(int_of_float(js_num(evt##.button)))),
-      field("ctrl", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.ctrlKey))),
-      field("shift", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.shiftKey))),
-      field("alt", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.altKey))),
-      field("meta", Exp.bool(Js_of_ocaml.Js.to_bool(evt##.metaKey))),
-      /* Not in js_of_ocaml's event class type, so read unsafely -- the
-         same way JsUtil reaches performance.now(). Both clocks share
-         that origin, so handled - occurred is the queue delay. */
-      field(
-        "occurred",
-        Exp.float(Js_of_ocaml.Js.Unsafe.coerce(evt)##.timeStamp),
-      ),
-      field("handled", Exp.float(JsUtil.precise_timestamp())),
-    ]);
-  on_payload(mvu, ~gesture, "mouse", handler, mouse_event);
-};
-
-/* Pointer position relative to the element the handler is attached to, as
-   an (x, y) int pair — what a widget needs to interpret events on its own
-   surface (clientX/clientY in MouseEvent can't be, since Hazel code can't
-   learn the element's origin). Measured against currentTarget's rect, not
-   offsetX/offsetY: offset coords are target-relative, so they jump when the
-   pointer passes over a child element mid-gesture. */
-let relative_xy = evt =>
-  switch (Js_of_ocaml.Js.Opt.to_option(evt##.currentTarget)) {
-  | Some(el) =>
-    let el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =
-      Js_of_ocaml.Js.Unsafe.coerce(el);
-    let rect = el##getBoundingClientRect;
-    (
-      js_num(evt##.clientX) -. js_num(rect##.left),
-      js_num(evt##.clientY) -. js_num(rect##.top),
-    );
-  | None => (js_num(evt##.offsetX), js_num(evt##.offsetY))
+/* A handler that makes no msg dispatches nothing, and hands why to
+   no_msg. */
+let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
+  switch (msg_of(handler, payload)) {
+  | Ok(msg) => dispatch(dom, msg)
+  | Error(err) =>
+    prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
+    dom.no_msg(handler, err);
   };
 
-let px = (f: float): DHExp.t => Exp.int(int_of_float(Float.round(f)));
+/* Event fields, read by name. A JS number is an OCaml float. */
+let js_get = (evt, name: string) =>
+  Js_of_ocaml.Js.Unsafe.get(evt, Js_of_ocaml.Js.string(name));
+let js_num = (evt, name: string): float => js_get(evt, name);
+let js_bool = (evt, name: string): bool =>
+  Js_of_ocaml.Js.to_bool(js_get(evt, name));
+let js_str = (evt, name: string): string =>
+  Js_of_ocaml.Js.to_string(js_get(evt, name));
 
+/* Labeled, as BuiltinsADT.Event declares the payloads. */
+let field = (name: string, v: DHExp.t) => Exp.labeled(name, v);
+
+let mods = evt => [
+  field("ctrl", Exp.bool(js_bool(evt, "ctrlKey"))),
+  field("shift", Exp.bool(js_bool(evt, "shiftKey"))),
+  field("alt", Exp.bool(js_bool(evt, "altKey"))),
+  field("meta", Exp.bool(js_bool(evt, "metaKey"))),
+];
+
+let mouse_event = (evt): DHExp.t =>
+  Exp.tuple_entries([
+    field("x", Exp.float(js_num(evt, "clientX"))),
+    field("y", Exp.float(js_num(evt, "clientY"))),
+    field("button", Exp.int(int_of_float(js_num(evt, "button")))),
+    ...mods(evt),
+  ]);
+
+let key_event = (evt): DHExp.t =>
+  Exp.tuple_entries([
+    field("key", Exp.string(js_str(evt, "key"))),
+    field("code", Exp.string(js_str(evt, "code"))),
+    ...mods(evt),
+  ]);
+
+/* The pointer relative to the element the handler is on, as an (x, y)
+   pair of whole pixels: what a widget needs to read events on its own
+   surface. Measured against currentTarget's box, not offsetX/offsetY,
+   which jump when the pointer crosses a child. */
 let relative_pos = (evt): DHExp.t => {
-  let (x, y) = relative_xy(evt);
+  let target = js_get(evt, "currentTarget");
+  let (x, y) =
+    if (Js_of_ocaml.Js.Opt.test(target)) {
+      let rect =
+        Js_of_ocaml.Js.Unsafe.meth_call(
+          target,
+          "getBoundingClientRect",
+          [||],
+        );
+      (
+        js_num(evt, "clientX") -. js_num(rect, "left"),
+        js_num(evt, "clientY") -. js_num(rect, "top"),
+      );
+    } else {
+      (js_num(evt, "offsetX"), js_num(evt, "offsetY"));
+    };
+  let px = f => Exp.int(int_of_float(Float.round(f)));
   Exp.tuple([px(x), px(y)]);
 };
 
-let on_mouse_at = (mvu: t, ~gesture=Commit, what: string, handler, evt) =>
-  on_payload(mvu, ~gesture, what, handler, relative_pos(evt));
+let on_mouse = (dom, handler, evt) =>
+  on_payload(dom, "mouse", handler, mouse_event(evt));
+let on_mouse_at = (dom, handler, evt) =>
+  on_payload(dom, "mouse", handler, relative_pos(evt));
+let on_key = (dom, handler, evt) =>
+  on_payload(dom, "keyboard", handler, key_event(evt));
+let on_text = (dom, handler, _evt, text: string) =>
+  on_payload(dom, "input", handler, Exp.string(text));
 
-/* Capturing on pointerdown keeps move/up events flowing to this element
-   when a drag leaves it mid-gesture (Chrome retargets the compatibility
-   mouse events with the captured pointer; same pattern as ProbeProj).
-   Effect.Ignore — a re-render here would lose the capture. */
-let capture_on_pointerdown =
-  Attr.on_pointerdown(evt => {
-    switch (Js_of_ocaml.Js.Opt.to_option(evt##.currentTarget)) {
-    | Some(el) =>
-      JsUtil.setPointerCapture(
-        Js_of_ocaml.Js.Unsafe.coerce(el),
-        int_of_float(js_num(evt##.pointerId)),
-      )
-    | None => ()
-    };
-    Effect.Ignore;
-  });
+/* How an attribute's argument is read and drawn. */
+type attr =
+  | Str(string => Attr.t)
+  /* present when true, absent when false */
+  | Flag(Attr.t)
+  /* an Int, drawn as the named attribute */
+  | Num(string)
+  | Strs(list(string) => Attr.t)
+  | Pair(((string, string)) => Attr.t)
+  | Pairs(list((string, string)) => Attr.t)
+  /* (name, present) */
+  | NamedFlag
+  /* the argument is the handler */
+  | Handler((t, DHExp.t) => Attr.t);
 
-/* Wheel payload: (x, y, dx, dy) — element-relative position plus scroll
-   deltas. Default is prevented so a zoom/pan surface doesn't also scroll
-   the page. */
-let on_wheel_at = (mvu: t, handler, evt) => {
-  let (x, y) = relative_xy(evt);
-  let payload =
-    Exp.tuple([
-      px(x),
-      px(y),
-      Exp.float(js_num(evt##.deltaX)),
-      Exp.float(js_num(evt##.deltaY)),
-    ]);
-  Effect.Many([
-    Effect.Prevent_default,
-    on_payload(mvu, "wheel-at", handler, payload),
-  ]);
-};
-
-let on_key = (mvu: t, handler, evt) =>
-  on_payload(
-    mvu,
-    "keyboard",
-    handler,
-    SubManager.key_event_of_js(Js_of_ocaml.Js.Unsafe.coerce(evt)),
-  );
-
-// === Attribute rendering ===
-
-let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
-  let attr_err = (d: DHExp.t) => {
-    let name =
-      switch (of_constructor(d)) {
-      | Some((name, _)) => name
-      | None => "<not a constructor>"
-      };
-    prerr_endline("HazelDOM: unrecognized attribute: " ++ name);
-    Attr.empty;
-  };
-  /* closed, not stripped: handler funs keep their captured bindings */
-  switch (of_constructor_closed(d)) {
-  | Some(x) =>
-    switch (x) {
-    // === Identity ===
-    | ("Id", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.id(s)
-      | None => attr_err(d)
-      }
-    | ("Class", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.class_(s)
-      | None => attr_err(d)
-      }
-    | ("Classes", body) =>
-      switch (of_string_list(body)) {
-      | Some(ss) => Attr.classes(ss)
-      | None => attr_err(d)
-      }
-
-    // === Common properties ===
-    | ("Disabled", body) =>
-      switch (of_bool(body)) {
-      | Some(true) => Attr.disabled
-      | Some(false) => Attr.empty
-      | None => attr_err(d)
-      }
-    | ("Placeholder", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.placeholder(s)
-      | None => attr_err(d)
-      }
-    | ("Value", body) =>
-      switch (of_string(body)) {
-      /* Both the attribute and the property: once a user has typed into an
-         input, the browser stops mirroring the attribute into the displayed
-         value, so an attribute-only update cannot clear or reset the field.
-         An MVU app that empties `Value` after a submit needs the property. */
-      | Some(s) =>
-        Attr.many([Attr.value(s), Attr.string_property("value", s)])
-      | None => attr_err(d)
-      }
-    | ("Checked", body) =>
-      switch (of_bool(body)) {
-      | Some(true) => Attr.checked
-      | Some(false) => Attr.empty
-      | None => attr_err(d)
-      }
-    | ("Selected", body) =>
-      switch (of_bool(body)) {
-      | Some(true) => Attr.create("selected", "selected")
-      | Some(false) => Attr.empty
-      | None => attr_err(d)
-      }
-    | ("ReadOnly", body) =>
-      switch (of_bool(body)) {
-      | Some(true) => Attr.create("readonly", "readonly")
-      | Some(false) => Attr.empty
-      | None => attr_err(d)
-      }
-    | ("Required", body) =>
-      switch (of_bool(body)) {
-      | Some(true) => Attr.create("required", "required")
-      | Some(false) => Attr.empty
-      | None => attr_err(d)
-      }
-    | ("AutoFocus", body) =>
-      switch (of_bool(body)) {
-      | Some(true) => Attr.autofocus(true)
-      | Some(false) => Attr.empty
-      | None => attr_err(d)
-      }
-
-    // === Links/media ===
-    | ("Href", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.href(s)
-      | None => attr_err(d)
-      }
-    | ("Src", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("src", s)
-      | None => attr_err(d)
-      }
-    | ("Alt", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("alt", s)
-      | None => attr_err(d)
-      }
-    | ("Title", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.title(s)
-      | None => attr_err(d)
-      }
-    | ("Target", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("target", s)
-      | None => attr_err(d)
-      }
-
-    // === Input specifics ===
-    | ("Type", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.type_(s)
-      | None => attr_err(d)
-      }
-    | ("Name", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.name(s)
-      | None => attr_err(d)
-      }
-    | ("Min", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("min", s)
-      | None => attr_err(d)
-      }
-    | ("Max", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("max", s)
-      | None => attr_err(d)
-      }
-    | ("Step", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("step", s)
-      | None => attr_err(d)
-      }
-    | ("MaxLength", body) =>
-      switch (of_int(body)) {
-      | Some(n) => Attr.create("maxlength", string_of_int(n))
-      | None => attr_err(d)
-      }
-    | ("Pattern", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("pattern", s)
-      | None => attr_err(d)
-      }
-
-    // === Layout ===
-    | ("Width", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("width", s)
-      | None => attr_err(d)
-      }
-    | ("Height", body) =>
-      switch (of_string(body)) {
-      | Some(s) => Attr.create("height", s)
-      | None => attr_err(d)
-      }
-    | ("ColSpan", body) =>
-      switch (of_int(body)) {
-      | Some(n) => Attr.create("colspan", string_of_int(n))
-      | None => attr_err(d)
-      }
-    | ("RowSpan", body) =>
-      switch (of_int(body)) {
-      | Some(n) => Attr.create("rowspan", string_of_int(n))
-      | None => attr_err(d)
-      }
-
-    // === Styling ===
-    | ("Style", { term: ListLit(styles), _ }) => render_styles(styles)
-
-    // === Data attributes ===
-    | ("Data", p) =>
-      switch (of_pair(p)) {
-      | Some((name, value)) => Attr.create("data-" ++ name, value)
-      | None => attr_err(d)
-      }
-
-    // === Simple event handlers: the handler IS the msg ===
-    | ("OnClick", handler) => Attr.on_click(on_(mvu, handler))
-    | ("OnDoubleClick", handler) => Attr.on_double_click(on_(mvu, handler))
-    | ("OnMouseEnter", handler) => Attr.on_mouseenter(on_(mvu, handler))
-    | ("OnMouseLeave", handler) => Attr.on_mouseleave(on_(mvu, handler))
-    | ("OnFocus", handler) => Attr.on_focus(_ => on_(mvu, handler, ()))
-    | ("OnBlur", handler) => Attr.on_blur(_ => on_(mvu, handler, ()))
-    // Prevent the browser's default form submission (page reload)
-    | ("OnSubmit", handler) =>
-      Attr.on_submit(evt =>
-        Effect.Many([Effect.Prevent_default, on_(mvu, handler, evt)])
-      )
-
-    // === Mouse event handlers (payload: MouseEvent) ===
-    // Down/move are Transient (live preview, no commit); up commits.
-    | ("OnMouseDown", handler) =>
-      Attr.many([
-        capture_on_pointerdown,
-        Attr.on_mousedown(on_mouse(mvu, ~gesture=Transient, handler)),
-      ])
-    | ("OnMouseUp", handler) => Attr.on_mouseup(on_mouse(mvu, handler))
-    | ("OnMouseMove", handler) =>
-      Attr.on_mousemove(on_mouse(mvu, ~gesture=Transient, handler))
-
-    // === Element-relative mouse handlers (payload: (x, y) px int pair) ===
-    | ("OnClickAt", handler) =>
-      Attr.on_click(on_mouse_at(mvu, "click-at", handler))
-    | ("OnMouseDownAt", handler) =>
-      Attr.many([
-        capture_on_pointerdown,
-        Attr.on_mousedown(
-          on_mouse_at(mvu, ~gesture=Transient, "mousedown-at", handler),
+let attrs: list((string, attr)) = [
+  ("Id", Str(s => Attr.id(s))),
+  ("Class", Str(s => Attr.class_(s))),
+  ("Classes", Strs(ss => Attr.classes(ss))),
+  ("Disabled", Flag(Attr.disabled)),
+  ("Placeholder", Str(s => Attr.placeholder(s))),
+  /* The property, not the attribute: once someone has typed into an
+     input, the browser stops showing the attribute, so an update made by
+     the attribute cannot reset the field. */
+  ("Value", Str(s => Attr.string_property("value", s))),
+  ("Checked", Flag(Attr.checked)),
+  ("Selected", Flag(Attr.create("selected", "selected"))),
+  ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
+  ("Required", Flag(Attr.create("required", "required"))),
+  ("AutoFocus", Flag(Attr.autofocus(true))),
+  ("Href", Str(s => Attr.href(s))),
+  ("Src", Str(s => Attr.create("src", s))),
+  ("Title", Str(s => Attr.title(s))),
+  ("Target", Str(s => Attr.create("target", s))),
+  ("Type", Str(s => Attr.type_(s))),
+  ("Name", Str(s => Attr.name(s))),
+  ("Min", Str(s => Attr.create("min", s))),
+  ("Max", Str(s => Attr.create("max", s))),
+  ("Step", Str(s => Attr.create("step", s))),
+  ("MaxLength", Num("maxlength")),
+  ("Pattern", Str(s => Attr.create("pattern", s))),
+  ("Width", Str(s => Attr.create("width", s))),
+  ("Height", Str(s => Attr.create("height", s))),
+  ("ColSpan", Num("colspan")),
+  ("RowSpan", Num("rowspan")),
+  (
+    "Style",
+    Pairs(
+      kvs =>
+        List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
+        |> String.concat(~sep=";")
+        |> Attr.create("style"),
+    ),
+  ),
+  ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
+  /* No payload: the handler IS the msg. */
+  ("OnClick", Handler((dom, h) => Attr.on_click(_ => dispatch(dom, h)))),
+  (
+    "OnDoubleClick",
+    Handler((dom, h) => Attr.on_double_click(_ => dispatch(dom, h))),
+  ),
+  (
+    "OnMouseEnter",
+    Handler((dom, h) => Attr.on_mouseenter(_ => dispatch(dom, h))),
+  ),
+  (
+    "OnMouseLeave",
+    Handler((dom, h) => Attr.on_mouseleave(_ => dispatch(dom, h))),
+  ),
+  ("OnFocus", Handler((dom, h) => Attr.on_focus(_ => dispatch(dom, h)))),
+  ("OnBlur", Handler((dom, h) => Attr.on_blur(_ => dispatch(dom, h)))),
+  /* Not the browser's own submit, which reloads the page. */
+  (
+    "OnSubmit",
+    Handler(
+      (dom, h) =>
+        Attr.on_submit(_ =>
+          Effect.Many([Effect.Prevent_default, dispatch(dom, h)])
         ),
-      ])
-    | ("OnMouseMoveAt", handler) =>
-      Attr.on_mousemove(
-        on_mouse_at(mvu, ~gesture=Transient, "mousemove-at", handler),
-      )
-    | ("OnMouseUpAt", handler) =>
-      Attr.on_mouseup(on_mouse_at(mvu, "mouseup-at", handler))
-    | ("OnWheelAt", handler) => Attr.on_wheel(on_wheel_at(mvu, handler))
-
-    // === Keyboard event handlers (payload: KeyEvent) ===
-    | ("OnKeyDown", handler) => Attr.on_keydown(on_key(mvu, handler))
-    | ("OnKeyUp", handler) => Attr.on_keyup(on_key(mvu, handler))
-    | ("OnKeyPress", handler) => Attr.on_keypress(on_key(mvu, handler))
-
-    // === Input event handlers (payload: String) ===
-    /* For livelits (State commit), input streams are gestures: each
-       input event previews (Transient) and the browser's once-on-release
-       change event commits the composed value (the dirty-flush path
-       accepts the no-op update). Apps (Syntax commit) have no transient
-       tier — they keep plain per-event dispatch, and no change handler
-       is added (it would double-fire the final action). */
-    | ("OnInput", handler) =>
-      switch (mvu.commit) {
-      | State =>
-        Attr.many([
-          Attr.on_input(on_input(mvu, ~gesture=Transient, handler)),
-          Attr.on_change(on_input(mvu, handler)),
-        ])
-      | Syntax => Attr.on_input(on_input(mvu, handler))
-      }
-    | ("OnChange", handler) => Attr.on_change(on_input(mvu, handler))
-
-    // === Generic attributes (escape hatches) ===
-    | ("Create", p) =>
-      switch (of_pair(p)) {
-      | Some((k, v)) => Attr.create(k, v)
-      | None => attr_err(d)
-      }
-    | ("BoolAttr", p) =>
-      switch (of_string_bool_pair(p)) {
-      | Some((k, true)) => Attr.create(k, k)
-      | Some((_, false)) => Attr.empty
-      | None => attr_err(d)
-      }
-
-    | _ => attr_err(d)
-    }
-  | None => attr_err(d)
-  };
-};
-
-/* What to draw where an Html node is not well formed -- which, for a
-   livelit whose view computes from a splice, mostly means the splice does
-   not reduce yet: a hole in a bound, a name not in scope, a type error.
-
-   Dumping the term is right when you are debugging a view and wrong when
-   someone is using the widget: `Html.text(" = " ++ string_of_int(at(m)))`
-   renders as its own unreduced source, which swamps the widget and reads
-   as corruption. Eliding shows a hole instead, which is what an
-   expression with no value actually is. The class is there so a host can
-   mark it; the hole itself carries the meaning. */
-let of_error = (elide_errors: bool, mvu: t, d: DHExp.t): Node.t =>
-  elide_errors
-    ? Node.span(
-        ~attrs=[Attr.classes(["mvu-indet"])],
-        [mvu.view_term(Exp.empty_hole())],
-      )
-    : mvu.view_term(d);
-
-/* Tags a generic Node(tag, attrs, children) creates in the SVG namespace.
-   createElement on these yields an inert HTMLUnknownElement that renders
-   nothing; createElementNS is required. Ambiguous names shared with HTML
-   (a, script, style) are deliberately absent and stay HTML. */
-let svg_tags = [
-  "svg",
-  "g",
-  "defs",
-  "symbol",
-  "use",
-  "circle",
-  "ellipse",
-  "rect",
-  "line",
-  "polyline",
-  "polygon",
-  "path",
-  "text",
-  "tspan",
-  "textPath",
-  "image",
-  "marker",
-  "pattern",
-  "mask",
-  "clipPath",
-  "linearGradient",
-  "radialGradient",
-  "stop",
-  "filter",
-  "feBlend",
-  "feColorMatrix",
-  "feComposite",
-  "feDropShadow",
-  "feFlood",
-  "feGaussianBlur",
-  "feMerge",
-  "feMergeNode",
-  "feMorphology",
-  "feOffset",
-  "feTurbulence",
-  "foreignObject",
-  "desc",
-  "title",
-  "animate",
-  "animateMotion",
-  "animateTransform",
+    ),
+  ),
+  (
+    "OnMouseDown",
+    Handler((dom, h) => Attr.on_mousedown(on_mouse(dom, h))),
+  ),
+  ("OnMouseUp", Handler((dom, h) => Attr.on_mouseup(on_mouse(dom, h)))),
+  (
+    "OnMouseMove",
+    Handler((dom, h) => Attr.on_mousemove(on_mouse(dom, h))),
+  ),
+  ("OnClickAt", Handler((dom, h) => Attr.on_click(on_mouse_at(dom, h)))),
+  (
+    "OnMouseDownAt",
+    Handler((dom, h) => Attr.on_mousedown(on_mouse_at(dom, h))),
+  ),
+  (
+    "OnMouseMoveAt",
+    Handler((dom, h) => Attr.on_mousemove(on_mouse_at(dom, h))),
+  ),
+  (
+    "OnMouseUpAt",
+    Handler((dom, h) => Attr.on_mouseup(on_mouse_at(dom, h))),
+  ),
+  ("OnKeyDown", Handler((dom, h) => Attr.on_keydown(on_key(dom, h)))),
+  ("OnKeyUp", Handler((dom, h) => Attr.on_keyup(on_key(dom, h)))),
+  ("OnInput", Handler((dom, h) => Attr.on_input(on_text(dom, h)))),
+  ("OnChange", Handler((dom, h) => Attr.on_change(on_text(dom, h)))),
+  ("Create", Pair(((k, v)) => Attr.create(k, v))),
+  ("BoolAttr", NamedFlag),
 ];
 
-let is_svg_tag = (tag: string): bool =>
-  List.mem(svg_tags, tag, ~equal=String.equal);
+let attr_names: list(string) = List.map(~f=fst, attrs);
 
-let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
-  switch (of_constructor(d)) {
-  | Some(x) =>
-    switch (x) {
-    // === Text content ===
-    | ("Text", body)
-        when {
-          switch (body.term) {
-          | Atom(String(_)) => false
-          | _ => true
-          };
-        } =>
-      of_error(elide_errors, mvu, d)
-    | ("Text", { term: Atom(String(str)), _ }) => Node.text(str)
+/* Over constructor names, an open set: a name not in the table is not
+   one HazelDOM draws. */
+let lookup = (table, name) =>
+  List.Assoc.find(table, ~equal=String.equal, name);
 
-    // === Primitive value display ===
-    | ("Bool", { term: Atom(Bool(b)), _ }) => Node.text(string_of_bool(b))
-    | ("Int", { term: Atom(Int(n)), _ }) =>
-      switch (Bigint.to_int(n)) {
-      | Some(n) => Node.text(string_of_int(n))
-      | None => of_error(elide_errors, mvu, d)
-      }
-    | ("Float", { term: Atom(Float(f)), _ }) =>
-      Node.text(string_of_float(f))
+let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
+  let* (name, arg) = constructor_of(d);
+  let* arg = arg;
+  let* kind = lookup(attrs, name);
+  switch (kind) {
+  | Str(mk) => Option.map(str(arg), ~f=mk)
+  | Flag(attr) =>
+    let+ b = unbox(Atom(Bool), arg);
+    b ? attr : Attr.empty;
+  | Num(html_name) =>
+    let+ n = unbox(Atom(Int), arg);
+    Attr.create(html_name, Bigint.to_string(n));
+  | Strs(mk) => Option.map(each(str, arg), ~f=mk)
+  | Pair(mk) => Option.map(pair(arg), ~f=mk)
+  | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
+  | NamedFlag =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [k, b] =>
+      let+ k = str(k)
+      and+ b = unbox(Atom(Bool), b);
+      b ? Attr.create(k, k) : Attr.empty;
+    /* Tuple(2) unboxes only to two parts. */
+    | _ => None
+    };
+  | Handler(mk) => Some(mk(dom, arg))
+  };
+};
 
-    // === Utility elements ===
-    | ("Br", _) => Node.br()
-    | ("Hr", body) =>
-      let (attrs, _) = attrs_only(mvu, body);
-      Node.hr(~attrs, ());
+/* An attribute HazelDOM does not draw is left off, and logged. */
+let render_attr = (dom: t, d: DHExp.t): Attr.t =>
+  switch (read_attr(dom, d)) {
+  | Some(attr) => attr
+  | None =>
+    prerr_endline(
+      "HazelDOM: not an attribute: "
+      ++ Language.Exp.show_cls(Language.Exp.cls_of_term(d.term)),
+    );
+    Attr.empty;
+  };
 
-    // === Splice: a hole in the widget holding the CLIENT's code ===
-    /* `Html.splice(n)` places the host projector's nth splice here, as a
-       live sub-editor. The content is the client's own expression, typed
-       in the client's scope (splices are transparent to statics), and is
-       edited in place inside the widget rather than in the surrounding
-       program text. Out-of-range renders as an error rather than nothing,
-       so a miscounted index is visible instead of silently blank. */
-    | ("Splice", body) =>
-      /* SpliceRef((id, value)): only the id matters here. */
-      let ref_id =
-        switch (of_constructor(strip_wrappers(body))) {
-        | Some(("SpliceRef", payload)) =>
-          switch (of_tuple(payload)) {
-          | Some([id, _]) => of_string(id)
-          | _ => None
-          }
-        | _ => None
-        };
-      switch (ref_id) {
-      | Some(id) =>
-        switch (mvu.splice_view(id)) {
-        | Some(node) =>
-          /* Keyed: see the note in CodeEditable's render_splice. The
-             wrapper has to be stable too, or the diff still recreates
-             the subtree it wraps. */
-          Node.div(
-            ~key="livelit-splice-" ++ id,
-            ~attrs=[Attr.classes(["livelit-splice"])],
-            [node],
-          )
-        | None => of_error(elide_errors, mvu, d)
-        }
-      | _ => of_error(elide_errors, mvu, d)
-      };
+/* How an element's argument is read and drawn. */
+type elem =
+  /* (attrs, children) */
+  | Parent((list(Attr.t), list(Node.t)) => Node.t)
+  /* attrs */
+  | Leaf(list(Attr.t) => Node.t)
+  /* (attrs, text) */
+  | Labeled((list(Attr.t), string) => Node.t)
+  /* text */
+  | Text
+  /* no argument */
+  | Break
+  /* (tag, attrs, children) */
+  | Custom
+  /* SpliceRef((id, value)): the splice's code */
+  | SpliceCode
+  /* SpliceRef((id, value)): the value */
+  | SpliceValue;
 
-    // === SpliceResult: a splice's value in this run, drawn by Hazel ===
-    /* result_view's node. SpliceResult(SpliceRef((id, value))): the ref
-       carries the value its code had, so this draws that value the way
-       the projector draws any term, and needs no lookup. result_view only
-       makes one for a value; anything else here is a forged node, and
-       renders as an error. */
-    | ("SpliceResult", body) =>
-      switch (of_constructor(strip_wrappers(body))) {
-      | Some(("SpliceRef", payload)) =>
-        switch (of_tuple(payload)) {
-        | Some([id, v]) =>
-          switch (of_string(id)) {
-          | Some(id) =>
-            Node.span(
-              ~key="livelit-splice-result-" ++ id,
-              ~attrs=[Attr.classes(["livelit-splice-result"])],
-              [mvu.view_term(v)],
-            )
-          | None => of_error(elide_errors, mvu, d)
-          }
-        | _ => of_error(elide_errors, mvu, d)
-        }
-      | _ => of_error(elide_errors, mvu, d)
-      }
-
-    // === Input element ===
-    | ("Input", body) =>
-      let (attrs, _) = attrs_only(mvu, body);
-      Node.input(~attrs, ());
-
-    // === TextArea: (attrs, content) ===
-    | ("TextArea", body) =>
-      switch (attrs_and_string(mvu, body)) {
-      | Some((attrs, content)) =>
-        /* Property as well as attribute, for the same reason as `Value` */
+let elements: list((string, elem)) = [
+  ("Text", Text),
+  ("Div", Parent((attrs, kids) => Node.div(~attrs, kids))),
+  ("Span", Parent((attrs, kids) => Node.span(~attrs, kids))),
+  ("P", Parent((attrs, kids) => Node.p(~attrs, kids))),
+  ("Pre", Parent((attrs, kids) => Node.pre(~attrs, kids))),
+  ("Code", Parent((attrs, kids) => Node.code(~attrs, kids))),
+  ("Blockquote", Parent((attrs, kids) => Node.blockquote(~attrs, kids))),
+  ("H1", Parent((attrs, kids) => Node.h1(~attrs, kids))),
+  ("H2", Parent((attrs, kids) => Node.h2(~attrs, kids))),
+  ("H3", Parent((attrs, kids) => Node.h3(~attrs, kids))),
+  ("H4", Parent((attrs, kids) => Node.h4(~attrs, kids))),
+  ("H5", Parent((attrs, kids) => Node.h5(~attrs, kids))),
+  ("H6", Parent((attrs, kids) => Node.h6(~attrs, kids))),
+  ("Ul", Parent((attrs, kids) => Node.ul(~attrs, kids))),
+  ("Ol", Parent((attrs, kids) => Node.ol(~attrs, kids))),
+  ("Li", Parent((attrs, kids) => Node.li(~attrs, kids))),
+  ("Form", Parent((attrs, kids) => Node.create("form", ~attrs, kids))),
+  ("Label", Parent((attrs, kids) => Node.label(~attrs, kids))),
+  ("Input", Leaf(attrs => Node.input(~attrs, ()))),
+  (
+    "TextArea",
+    /* The property, as for Value. */
+    Labeled(
+      (attrs, s) =>
         Node.textarea(
-          ~attrs=
-            attrs
-            @ [Attr.value(content), Attr.string_property("value", content)],
+          ~attrs=attrs @ [Attr.string_property("value", s)],
           [],
-        )
-      | None => of_error(elide_errors, mvu, d)
-      }
+        ),
+    ),
+  ),
+  ("Button", Parent((attrs, kids) => Node.button(~attrs, kids))),
+  ("Select", Parent((attrs, kids) => Node.select(~attrs, kids))),
+  ("Option", Labeled((attrs, s) => Node.option(~attrs, [Node.text(s)]))),
+  ("Anchor", Parent((attrs, kids) => Node.a(~attrs, kids))),
+  ("Img", Leaf(attrs => Node.create("img", ~attrs, []))),
+  ("Table", Parent((attrs, kids) => Node.table(~attrs, kids))),
+  ("Thead", Parent((attrs, kids) => Node.thead(~attrs, kids))),
+  ("Tbody", Parent((attrs, kids) => Node.tbody(~attrs, kids))),
+  ("Tr", Parent((attrs, kids) => Node.tr(~attrs, kids))),
+  ("Th", Parent((attrs, kids) => Node.th(~attrs, kids))),
+  ("Td", Parent((attrs, kids) => Node.td(~attrs, kids))),
+  ("Header", Parent((attrs, kids) => Node.create("header", ~attrs, kids))),
+  ("Footer", Parent((attrs, kids) => Node.create("footer", ~attrs, kids))),
+  ("Nav", Parent((attrs, kids) => Node.create("nav", ~attrs, kids))),
+  ("Main", Parent((attrs, kids) => Node.create("main", ~attrs, kids))),
+  (
+    "Section",
+    Parent((attrs, kids) => Node.create("section", ~attrs, kids)),
+  ),
+  (
+    "Article",
+    Parent((attrs, kids) => Node.create("article", ~attrs, kids)),
+  ),
+  ("Aside", Parent((attrs, kids) => Node.create("aside", ~attrs, kids))),
+  ("Br", Break),
+  ("Hr", Leaf(attrs => Node.create("hr", ~attrs, []))),
+  ("Node", Custom),
+  ("Splice", SpliceCode),
+  ("SpliceResult", SpliceValue),
+];
 
-    // === Option: (attrs, label) ===
-    | ("Option", body) =>
-      switch (attrs_and_string(mvu, body)) {
-      | Some((attrs, label)) => Node.option(~attrs, [Node.text(label)])
-      | None => of_error(elide_errors, mvu, d)
-      }
+let element_names: list(string) = List.map(~f=fst, elements);
 
-    // === Img (attrs only) ===
-    | ("Img", body) =>
-      let (attrs, _) = attrs_only(mvu, body);
-      Node.img(~attrs, ());
+/* The namespace an element is made in. */
+type namespace =
+  | Html
+  | Svg;
 
-    // === Node: custom element (tagName, attrs, children) ===
-    | ("Node", body) =>
-      switch (node_body(~elide_errors, mvu, body)) {
-      | Some((tag, attrs, children)) =>
-        is_svg_tag(tag)
-          ? Node.create_svg(tag, ~attrs, children)
-          : Node.create(tag, ~attrs, children)
-      | None => of_error(elide_errors, mvu, d)
-      }
-
-    // === Standard elements with (attrs, children) ===
-    // Structural
-    | ("Div", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.div(~attrs, children);
-    | ("Span", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.span(~attrs, children);
-    | ("P", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.p(~attrs, children);
-    | ("Pre", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.pre(~attrs, children);
-    | ("Code", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.code(~attrs, children);
-    | ("Blockquote", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.blockquote(~attrs, children);
-
-    // Headings
-    | ("H1", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.h1(~attrs, children);
-    | ("H2", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.h2(~attrs, children);
-    | ("H3", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.h3(~attrs, children);
-    | ("H4", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.h4(~attrs, children);
-    | ("H5", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.h5(~attrs, children);
-    | ("H6", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.h6(~attrs, children);
-
-    // Lists
-    | ("Ul", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.ul(~attrs, children);
-    | ("Ol", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.ol(~attrs, children);
-    | ("Li", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.li(~attrs, children);
-
-    // Forms
-    | ("Form", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.create("form", ~attrs, children);
-    | ("Label", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.label(~attrs, children);
-    | ("Button", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.button(~attrs, children);
-    | ("Select", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.select(~attrs, children);
-
-    // Tables
-    | ("Table", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.table(~attrs, children);
-    | ("Thead", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.thead(~attrs, children);
-    | ("Tbody", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.tbody(~attrs, children);
-    | ("Tr", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.tr(~attrs, children);
-    | ("Th", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.th(~attrs, children);
-    | ("Td", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.td(~attrs, children);
-
-    // Semantic (using Node.create since Virtual_dom may not have dedicated functions)
-    | ("Header", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.header(~attrs, children);
-    | ("Footer", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.footer(~attrs, children);
-    | ("Nav", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.create("nav", ~attrs, children);
-    | ("Main", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.main(~attrs, children);
-    | ("Section", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.section(~attrs, children);
-    | ("Article", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.create("article", ~attrs, children);
-    | ("Aside", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.create("aside", ~attrs, children);
-
-    // Links
-    | ("A", body) =>
-      let (attrs, children) = attrs_and_elems(~elide_errors, mvu, body);
-      Node.a(~attrs, children);
-
-    // Fallback
-    | (_name, _body) => of_error(elide_errors, mvu, d)
-    }
-  | None => of_error(elide_errors, mvu, d)
-  }
-
-// Extract (attrs, children) from a tuple body
-and attrs_and_elems =
-    (~elide_errors, mvu: t, body: DHExp.t): (list(Attr.t), list(Node.t)) => {
-  let body = strip_wrappers(body);
-  switch (body.term) {
-  | Tuple([attrs_exp, elems_exp]) =>
-    let attrs_exp = strip_wrappers(attrs_exp);
-    let elems_exp = strip_wrappers(elems_exp);
-    switch (attrs_exp.term, elems_exp.term) {
-    | (ListLit(attrs), ListLit(elems)) => (
-        List.map(attrs, ~f=render_attr(mvu)),
-        List.map(elems, ~f=render_elem(~elide_errors, mvu)),
-      )
-    | _ => ([], [mvu.view_term(body)])
-    };
-  | _ => ([], [mvu.view_term(body)])
+/* The namespace of Node(tag, attrs, children), from the namespace its
+   parent makes children in, as the browser's parser decides it: svg starts
+   SVG, and an SVG element's children are SVG. So a, title or script is SVG
+   inside an svg and HTML outside it, and every SVG tag (feBlend, animate,
+   ...) is SVG without a list of them. An element made in the wrong
+   namespace is inert and draws nothing. */
+let namespace_of = (~parent: namespace, tag: string): namespace =>
+  switch (parent) {
+  | Svg => Svg
+  | Html => String.equal(tag, "svg") ? Svg : Html
   };
-}
 
-// Extract attrs from a list body (for elements that don't take children)
-and attrs_only = (mvu: t, body: DHExp.t): (list(Attr.t), unit) => {
-  let body = strip_wrappers(body);
-  switch (body.term) {
-  | ListLit(attrs) => (List.map(attrs, ~f=render_attr(mvu)), ())
-  | _ => ([], ())
+/* The namespace an element makes its children in: its own, except that
+   foreignObject holds HTML. (The parser makes HTML in SVG's desc and title
+   too, which draw nothing.) */
+let kids_namespace = (ns: namespace, tag: string): namespace =>
+  switch (ns) {
+  | Svg when String.equal(tag, "foreignObject") => Html
+  | Svg
+  | Html => ns
   };
-}
 
-// Extract (attrs, string) from a tuple body (for TextArea, Option)
-and attrs_and_string =
-    (mvu: t, body: DHExp.t): option((list(Attr.t), string)) => {
-  let body = strip_wrappers(body);
-  switch (body.term) {
-  | Tuple([attrs_exp, str_exp]) =>
-    let attrs_exp = strip_wrappers(attrs_exp);
-    let str_exp = strip_wrappers(str_exp);
-    switch (attrs_exp.term, str_exp.term) {
-    | (ListLit(attrs), Atom(String(s))) =>
-      Some((List.map(attrs, ~f=render_attr(mvu)), s))
+/* Where a node is not a value of type HTML: a marked hole, rather than
+   the term, which would swamp the widget. */
+let error_node = (): Node.t =>
+  Node.span(
+    ~attrs=[
+      Attr.classes(["hazel-dom-error"]),
+      Attr.title("Expected a value of type HTML"),
+    ],
+    [Node.text("?")],
+  );
+
+/* ~parent is the namespace d's parent makes its children in. */
+let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
+  let attrs_of = d =>
+    Option.map(unbox(ListLit, d), ~f=((attrs, _)) =>
+      List.map(attrs, ~f=render_attr(dom))
+    );
+  let kids_of = (~parent, d) =>
+    Option.map(unbox(ListLit, d), ~f=((kids, _)) =>
+      List.map(kids, ~f=render_in(dom, ~parent))
+    );
+  let* (name, arg) = constructor_of(d);
+  let* kind = lookup(elements, name);
+  switch (kind, arg) {
+  | (Text, Some(arg)) => Option.map(str(arg), ~f=s => Node.text(s))
+  | (Break, None) => Some(Node.br())
+  | (Leaf(mk), Some(arg)) => Option.map(attrs_of(arg), ~f=mk)
+  | (Parent(mk), Some(arg)) =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [a, k] =>
+      /* A named element is an HTML one, so its children are HTML. */
+      let+ a = attrs_of(a)
+      and+ k = kids_of(~parent=Html, k);
+      mk(a, k);
+    /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
-  | _ => None
-  };
-}
-
-// Extract (tagName, attrs, children) for custom Node element
-and node_body =
-    (~elide_errors, mvu: t, body: DHExp.t)
-    : option((string, list(Attr.t), list(Node.t))) => {
-  let body = strip_wrappers(body);
-  switch (body.term) {
-  | Tuple([tag_exp, attrs_exp, elems_exp]) =>
-    let tag_exp = strip_wrappers(tag_exp);
-    let attrs_exp = strip_wrappers(attrs_exp);
-    let elems_exp = strip_wrappers(elems_exp);
-    switch (tag_exp.term, attrs_exp.term, elems_exp.term) {
-    | (Atom(String(tag)), ListLit(attrs), ListLit(elems)) =>
-      Some((
-        tag,
-        List.map(attrs, ~f=render_attr(mvu)),
-        List.map(elems, ~f=render_elem(~elide_errors, mvu)),
-      ))
+  | (Labeled(mk), Some(arg)) =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [a, s] =>
+      let+ a = attrs_of(a)
+      and+ s = str(s);
+      mk(a, s);
+    /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
-  | _ => None
+  | (Custom, Some(arg)) =>
+    let* parts = unbox(Tuple(3), arg);
+    switch (parts) {
+    | [tag, a, k] =>
+      let* tag = str(tag);
+      let ns = namespace_of(~parent, tag);
+      let+ a = attrs_of(a)
+      and+ k = kids_of(~parent=kids_namespace(ns, tag), k);
+      switch (ns) {
+      | Html => Node.create(tag, ~attrs=a, k)
+      | Svg => Node.create_svg(tag, ~attrs=a, k)
+      };
+    /* Tuple(3) unboxes only to three parts. */
+    | _ => None
+    };
+  /* Keyed, wrapper and all, so a redraw keeps the sub-editor it holds. */
+  | (SpliceCode, Some(arg)) =>
+    let* (id, _) = UserLivelitEval.of_splice_ref(arg);
+    let+ node = dom.splice_view(id, None);
+    Node.div(
+      ~key="livelit-splice-" ++ id,
+      ~attrs=[Attr.classes(["livelit-splice"])],
+      [node],
+    );
+  | (SpliceValue, Some(arg)) =>
+    let* (id, value) = UserLivelitEval.of_splice_ref(arg);
+    let+ node = dom.splice_view(id, Some(value));
+    Node.span(
+      ~key="livelit-splice-result-" ++ id,
+      ~attrs=[Attr.classes(["livelit-splice-result"])],
+      [node],
+    );
+  | (SpliceCode | SpliceValue, None)
+  | (Text | Leaf(_) | Parent(_) | Labeled(_) | Custom, None)
+  | (Break, Some(_)) => None
   };
-};
+}
+and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
+  switch (read_elem(dom, ~parent, d)) {
+  | Some(node) => node
+  | None => error_node()
+  };
 
-// Render-only: subscriptions are owned and reconciled by the web-side
-// AppStore update path, never at render time.
-let go = (~elide_errors=false, mvu: t, html: DHExp.t): Node.t => {
-  let attrs = [Attr.tabindex(2), Attr.classes(["MVU-render"])];
-  Node.div(~attrs, [render_elem(~elide_errors, mvu, html)]);
-};
+/* What a livelit draws goes in an HTML element, its box. */
+let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
+
+let read = (dom: t, d: DHExp.t): option(Node.t) =>
+  read_elem(dom, ~parent=Html, d);
+
+/* Whether a key event is aimed at a field whose text the user edits,
+   which has shortcuts of its own, as its undo. :read-write is exactly
+   those: no range, checkbox, button, submit, file or hidden input, and no
+   contenteditable=false. */
+let in_text_field = (evt): bool =>
+  Js_of_ocaml.Js.(
+    to_bool(
+      Unsafe.meth_call(
+        Unsafe.get(evt, "target"),
+        "matches",
+        [|
+          Unsafe.inject(
+            string(
+              "textarea:read-write, input:read-write, [contenteditable]:read-write",
+            ),
+          ),
+        |],
+      ),
+    )
+  );
+
+/* Whether a key event is aimed at a splice's sub-editor, whose keys are
+   the editor's own: they go up to the root editor, which acts on them in
+   the splice. Keys go to the element with focus, which is asked rather
+   than the event, whose target a test's made-up event may not have. */
+let in_splice_editor = (_evt): bool =>
+  Js_of_ocaml.Js.(
+    to_bool(
+      Unsafe.js_expr(
+        "(typeof document !== 'undefined' && document.activeElement !== null && typeof document.activeElement.closest === 'function' && document.activeElement.closest('.splice-editor') !== null)",
+      ),
+    )
+  );
+
+/* Keys typed into the box around what a livelit or projector draws stay
+   out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
+   a drag a slider keeps focus, and Ctrl+Z must still undo the drag. A
+   text field (a textarea, a text input, a contenteditable element) keeps
+   its own shortcuts, as its undo. A slider is no text field. Keys typed
+   in a splice in the box, shortcuts and all, are the editor's. */
+let keep_keys: Attr.t =
+  Attr.on_keydown(evt => {
+    let shortcut = Key.ctrl_held(evt) || Key.meta_held(evt);
+    in_splice_editor(evt) || shortcut && !in_text_field(evt)
+      ? Effect.Ignore : Effect.Stop_propagation;
+  });

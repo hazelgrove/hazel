@@ -97,14 +97,15 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => get_scratchpad_editor(m)
     | Documentation(m) => get_scratchpad_editor(m)
-    | Tutorial(m) =>
-      List.nth_exn(m.exercises, m.current).cells.user_impl.editor
+    | Tutorial(m) => TutorialsMode.Model.get_current(m).cells.user_impl.editor
     | Exercises(m) => ExercisesMode.Model.get_editor(m)
     | Config(m) => (List.nth_exn(m.configs, m.current) |> snd).editor
     };
   };
 
-  /* Editors feeding the Problems sidebar, paired with display labels.
+  /* The editors of the cells shown (but for a tutorial's hidden tests, the
+     last cell, shown to instructors), for the Problems sidebar and for
+     RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
       (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
@@ -126,10 +127,7 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (
-          None,
-          [List.nth_exn(m.exercises, m.current).cells.user_impl.editor],
-        ),
+        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
@@ -168,27 +166,6 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
-    // AppStore effect context: msgs re-enter through AppViewMsg; cmds run
-    // through CmdRunner.
-    let schedule_app_msg = (id, m) =>
-      schedule_action(Globals(AppViewMsg(id, m)));
-    let run_app_cmd = (ctx: Haz3lcore.CmdRunner.context, cmd) =>
-      Bonsai.Effect.Expert.handle(
-        ~on_exn=raise,
-        Haz3lcore.CmdRunner.run(ctx, cmd),
-      );
-    /* The store is an input to projector views that their memo cache can't
-       see (ProjectorView.ViewCache); the counter is how it participates. */
-    let with_apps = (model: Model.t, apps): Model.t => {
-      Haz3lcore.AppBridge.bump();
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          apps,
-        },
-      };
-    };
     let jump_to_tile = id => {
       let jump =
         Editors.Selection.jump_to_tile(
@@ -227,6 +204,9 @@ module Update = {
        (an unconditional scroll here jumped the view back to it, and a click
        aimed below landed on something else). */
     | SetFontMetrics(fm) =>
+      /* Drawn with the metrics as they were */
+      ProjectorView.ViewCache.clear();
+      Haz3lcore.TableRenderer.forget_cells();
       {
         ...model,
         globals: {
@@ -234,7 +214,7 @@ module Update = {
           font_metrics: fm,
         },
       }
-      |> Updated.return_quiet(~scroll=IfCaretVisible)
+      |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(model.editors));
@@ -339,59 +319,10 @@ module Update = {
         },
       }
       |> return_quiet
-    | AppViewMsg(id, msg) =>
-      model
-      |> with_apps(
-           _,
-           AppStore.dispatch(
-             ~schedule_msg=schedule_app_msg,
-             ~run_cmd=run_app_cmd,
-             id,
-             msg,
-             model.globals.apps,
-           ),
-         )
-      |> return_quiet
-    /* Init doubles as rebind: memos re-derive from the incoming closures;
-       the model survives when the new view accepts it (live-edit keeps app
-       state). See AppStore.init. */
-    | InitAppView(id, source_result, init_model, update_fn, view_fn, subs_fn) =>
-      model
-      |> with_apps(
-           _,
-           AppStore.init(
-             ~schedule_msg=schedule_app_msg,
-             id,
-             ~source_result,
-             ~init_model,
-             ~update_fn,
-             ~view_fn,
-             ~subs_fn=Some(subs_fn),
-             ~checkpoint=AppBridgeInstall.take_checkpoint(id),
-             model.globals.apps,
-           ),
-         )
-      |> return_quiet
-    | ToggleContextUnfold(key) =>
-      let unfolded = model.globals.context_unfolded;
+    | Redraw =>
       {
         ...model,
-        globals: {
-          ...model.globals,
-          context_unfolded:
-            List.mem(unfolded, key, ~equal=String.equal)
-              ? List.filter(unfolded, ~f=k => !String.equal(k, key))
-              : [key, ...unfolded],
-        },
-      }
-      |> return_quiet;
-    | SetContextMenu(context_menu) =>
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          context_menu,
-        },
+        globals: model.globals,
       }
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
@@ -400,7 +331,7 @@ module Update = {
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_specs=TutorialSettings.lessons,
+        ~tutorial_lessons=TutorialSettings.lessons,
       );
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
@@ -551,8 +482,6 @@ module Update = {
         explain_this,
       };
     | MakeActive(selection) =>
-      // TODO(gc): run AppStore.gc against the live syntax ids here once they
-      // are cheap to obtain; nothing reclaims store entries today.
       {
         ...model,
         selection,
@@ -690,6 +619,7 @@ module Update = {
               ~mode=Editors.Model.mode_of(editors),
               ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
+              ~indicated=Cursor.indicated_id(cursor_info),
               cursor_info.info,
             )
           }
@@ -817,15 +747,6 @@ module View = {
       let meta_effects =
         Bool.equal(model.globals.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
-      /* Skip page-level shortcuts when the user is typing in a form
-         element (e.g. an <input>/<textarea>/<select> rendered by a
-         HazelDOM sidebar app). (dev's #2649 took out the clipboard shim,
-         a textarea that needed page handling and was carved out here.) */
-      let target_is_input =
-        switch (key.target_tag) {
-        | Some("INPUT" | "TEXTAREA" | "SELECT") => true
-        | _ => false
-        };
       /* Page-level keys only. Editor-specific keys are handled by
        * each editor's own Key.handler and won't bubble here
        * (they call Stop_propagation). */
@@ -906,12 +827,12 @@ module View = {
         };
       Effect.(
         switch (page_action) {
-        | Some(action) when !target_is_input =>
+        | None => meta_effects == [] ? Ignore : Many(meta_effects)
+        | Some(action) =>
           Many(
             [Prevent_default, Stop_propagation, inject(action)]
             @ meta_effects,
           )
-        | _ => meta_effects == [] ? Ignore : Many(meta_effects)
         }
       );
     };
@@ -1075,21 +996,7 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
       export_all: Export.export_all,
-      sidebar_state:
-        SidebarModel.Settings.current(
-          ~mode=Editors.Model.mode_of(editors),
-          globals.settings.sidebar,
-        ),
-      slide_name:
-        switch (editors) {
-        | Documentation(m) =>
-          List.nth(ScratchMode.Model.scratchpad_names(m), m.current)
-        | _ => None
-        },
     };
-    /* Point the core-side app bridge at this frame's store + inject, so
-       inline app projectors (HTMLProj) can reach the AppStore. */
-    AppBridgeInstall.install(~globals);
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
@@ -1187,7 +1094,6 @@ module View = {
       ),
       sidebar,
       bottom_bar,
-      CursorInspector.expanded_view(~globals, cursor),
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),
     ];
@@ -1204,6 +1110,7 @@ module View = {
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
       (() => inject(Globals(Set(SampleStickyInPlace))));
+    OpenMenu.redraw := (() => inject(Globals(Redraw)));
     let cursor =
       Selection.get_cursor_info(~inject, ~selection=model.selection, model);
     NinjaKeys.initialize(
