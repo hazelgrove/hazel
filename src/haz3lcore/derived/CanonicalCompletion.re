@@ -1948,7 +1948,6 @@ let rec complete_segment =
           seg: Segment.t,
         )
         : completion_result => {
-  let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   let partitioned = partition_segment(~use_indent_heuristic, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -1965,9 +1964,15 @@ let rec complete_segment =
     switch (sort) {
     | Exp
     | Any =>
-      switch (Segment.skel(subseg)) {
-      | exception _ => []
-      | skel => rule_chain_spans(subseg, skel)
+      /* A chain needs a rule at this level. Leave building the skeleton
+         to MakeTerm when there is none. */
+      if (List.exists(subseg, ~f=Piece.is_case_rule)) {
+        switch (Segment.skel(subseg)) {
+        | exception _ => []
+        | skel => rule_chain_spans(subseg, skel)
+        };
+      } else {
+        [];
       }
     | _ => []
     };
@@ -2008,9 +2013,14 @@ let rec complete_segment =
     {
       /* No structural changes — but still regrout: edits can leave
          stray grout (glom ( onto an orphan )) and Segment.skel
-         silently drops pieces on shape-invalid segments */
+         silently drops pieces on shape-invalid segments. The children
+         were just completed and regrouted, with the same boundaries. */
       completed_seg:
-        Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), seg),
+        Segment.regrout(
+          ~deep=false,
+          (Nib.Shape.concave(), Nib.Shape.concave()),
+          seg,
+        ),
       shard_records: [],
       insertions: [],
     };
@@ -2267,7 +2277,8 @@ let rec complete_segment =
     let remaining = Segment.incomplete_tiles_deep(completed_seg);
     if (Option.is_none(only_tile)
         && !List.is_empty(remaining)
-        && List.length(remaining) < n_incomplete_in) {
+        && List.length(remaining)
+        < List.length(Segment.incomplete_tiles_deep(seg))) {
       let rest =
         complete_segment_deep(~use_indent_heuristic, ~sort, completed_seg);
       /* later-pass anchors reference intermediate material the buffer

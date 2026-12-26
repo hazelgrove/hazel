@@ -1188,13 +1188,14 @@ module Trim = {
     };
 };
 
-let rec regrout = ((l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
+let rec regrout = (~deep=true, (l, r), seg) => {
+  let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
   Trim.to_seg(trim) @ tl;
 }
 and regrout_affix =
-    (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
+    (~deep=true, d: Direction.t, affix: t, r: Nib.Shape.t)
+    : (Trim.t, Nib.Shape.t, t) => {
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
@@ -1207,15 +1208,19 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
           let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+            if (deep && !List.is_empty(t.children)) {
+              let children =
+                List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
+                  [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
+                );
+              Piece.Tile({
+                ...t,
+                children,
+              });
+            } else {
+              p;
+            };
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
