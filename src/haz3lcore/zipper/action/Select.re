@@ -4,15 +4,19 @@ open Zipper;
 open Poly;
 
 let local = (d: Direction.t, z: t): option(t) =>
-  if (z.caret == Outer) {
+  switch (z.caret, z.selection.content) {
+  | (Outer, _) => Zipper.select(d, z)
+  | (Inner(_), []) =>
+    /* The token is on the right. To select it leftwards, start past it. */
+    let z = Zipper.Caret.set(Outer, z);
+    let* z = d == Left ? Zipper.move(Right, z) : Some(z);
     Zipper.select(d, z);
-  } else if (d == Left) {
-    z
-    |> Zipper.Caret.set(Outer)
-    |> Zipper.move(Right)
-    |> Option.bind(~f=Zipper.select(d));
-  } else {
-    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
+  | (Inner(_), [_, ..._]) =>
+    /* The token is already in the selection. Moving would unselect it
+       and restore the anchor's offset on a different piece. Grow to the
+       token's edge or shrink by returning it to the siblings. */
+    let z = Zipper.Caret.set(Outer, z);
+    d == z.selection.focus ? Some(z) : Zipper.shrink_selection(z);
   };
 
 /* Max inner index for a piece (Token.length - 2, or None for non-tokens / single-char) */
