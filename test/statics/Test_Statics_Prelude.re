@@ -149,6 +149,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     TypKind.equal(a, b)
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
+  | (TypInvalidPath(a), TypInvalidPath(b)) => Mark.equal_path_error(a, b)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
   | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
@@ -217,6 +218,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypInvalidPath(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       ModuleTypeMemberNotFound(_) |

@@ -241,6 +241,10 @@ let rec open_for_colon = function
 %left DOT
 
 %left TILDE
+(* As in the editor, take a following () with the innermost expression,
+   pattern or type. Make the former default shift explicit now that
+   empty calls are also read in types. *)
+%nonassoc UNIT
 %token SLASH_TILDE
 
 
@@ -413,6 +417,8 @@ typ:
        the low precedence lets a following `+` continue the sum. *)
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(TypVar(c), arg) } %prec SUM_TYP
     | t1 = typ; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(t1, arg) }
+    (* Keep an empty call together for the path diagnostic, as MakeTerm does. *)
+    | t1 = typ; UNIT { TypParamAp(t1, TypTuple([])) }
     | t1 = typ; DASH_ARROW; t2 = typ { ArrowType(t1, t2) }
     | t1 = typ; CONCAVE_HOLE; t2 = typ { BinHoleTyp(t1, t2) }
     | s = sumTyp; { SumTyp(s) }
@@ -446,7 +452,8 @@ nonAscriptingPat:
     | OPEN_PAREN; p = tupPatEntry; COMMA; pats = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ParenPat(TuplePat(p :: pats)) }
     |  P_PAT; s = STRING { InvalidPat(s) }
     | WILD { WildPat }
-    | UNIT { TuplePat([]) }
+    (* After FUN UNIT still shift COLON into the ascribed parameter. *)
+    | UNIT { TuplePat([]) } %prec PAT_ASC
     | QUESTION { EmptyHolePat }
     | OPEN_SQUARE_BRACKET; l = separated_list(COMMA, pat); CLOSE_SQUARE_BRACKET; { ListPat(l) }
     | c = CONSTRUCTOR_IDENT { ConstructorPat(c, None)}
@@ -495,22 +502,16 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 55 shift/reduce states and 2 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 5 shift/reduce states and 2 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
-   1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
+   1. Fun parameters (1 state). After `FUN nonAscriptingPat`, CONS
       shifts (s/r), and COLON/CONCAVE_HOLE reduce to funConsPat rather
       than to a generic `pat` (r/r: funConsPat comes first in the
-      grammar), so all three stay parameter-level. After `FUN UNIT`,
-      COLON shifts into the ascribed-unit parameter (s/r). MakeTerm
-      parity.
-   2. 49 s/r states on UNIT after a complete exp or pat: `()` could be
-      a nullary application of what came before. Shift continues the
-      inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
-      `pat ⧖ pat` productions add one each.
-   3. 4 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
+      grammar), so all three stay parameter-level.
+   2. 4 s/r states on PLUS (and OPEN_PAREN) after `C~T`, where T could
       head a sum without a leading plus. Shift continues the sum.
-   4. One r/r state between the two no-leading-plus sum productions
+   3. One r/r state between the two no-leading-plus sum productions
       (bare-ctor head vs general head): identical semantic actions,
       either wins.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
@@ -575,6 +576,8 @@ ascTyp:
     | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(typ_label(l), t)])) }
     (* Type application, as in `typ`: fun x : Option(Int) -> … *)
     | t1 = ascTyp; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(t1, arg) }
+    (* Keep an empty call together for the path diagnostic, as MakeTerm does. *)
+    | t1 = ascTyp; UNIT { TypParamAp(t1, TypTuple([])) }
     | p = ascTyp; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(p,a) }
     | t1 = ascTyp; DOT; t2 = ascTyp { ProdProjection(t1, t2) }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }

@@ -110,25 +110,30 @@ let rec path_of =
 
 /* Check written calls by the same rules as expression calls. Preserve ids
    so errors, inspector and completion all refer to the written parts. */
-let rec as_expression = (ctx, p: Typ.t): option(Exp.t) => {
+let rec as_expression = (ctx, p: Typ.t): result(Exp.t, Mark.path_error) => {
   let wrap = (term): Exp.t => {
     annotation: p.annotation,
     term,
   };
   let go = as_expression(ctx);
   switch (p.term) {
-  | Var(x) => Some(wrap(Var(TyVar.written(x))))
-  | Path(Literal(a)) => Some(wrap(Atom(a)))
+  | Var(x) => Ok(wrap(Var(TyVar.written(x))))
+  | Path(Literal(a)) => Ok(wrap(Atom(a)))
   | Path(Narrow(m, t)) when !hides(ctx, TypeDecl.close(ctx, t)) =>
-    Option.map(go(m), ~f=e => wrap(Asc(e, t)))
-  | Parens(p) => Option.map(go(p), ~f=e => wrap(Parens(e)))
-  | Projector(d, p) => Option.map(go(p), ~f=e => wrap(Projector(d, e)))
-  | ProdProjection(m, l) => Option.map(go(m), ~f=e => wrap(Dot(e, l)))
+    Result.map(go(m), ~f=e => wrap(Asc(e, t)))
+  | Parens(p) => Result.map(go(p), ~f=e => wrap(Parens(e)))
+  | Projector(d, p) => Result.map(go(p), ~f=e => wrap(Projector(d, e)))
+  | ProdProjection(m, l) => Result.map(go(m), ~f=e => wrap(Dot(e, l)))
   | TypParamAp(f, x) =>
-    Option.map2(go(f), go(x), ~f=(f, x) => wrap(Ap(Forward, f, x)))
+    Result.bind(go(f), ~f=f =>
+      Result.map(go(x), ~f=x => wrap(Ap(Forward, f, x)))
+    )
   | Path(Instantiate(f, t)) =>
-    Option.map(go(f), ~f=f => wrap(TypAp(f, t)))
-  | _ => None
+    Result.map(go(f), ~f=f => wrap(TypAp(f, t)))
+  | Path(Narrow(_)) => Error(SealedArgument)
+  /* Every other form requires evaluating an unnamed computation, or
+     is still incomplete. Neither can identify a module in a type. */
+  | _ => Error(ComputedArgument)
   };
 };
 

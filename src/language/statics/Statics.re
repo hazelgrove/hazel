@@ -6792,8 +6792,20 @@ and resolved_utyp_to_info_map_once =
       let (inner, m) = go(t, m);
       add(~co_ctx=inner.co_ctx, ~ty=wrap(inner.ty) |> rewrap, m);
     };
+  let invalid_path = problem =>
+    add_with_status(
+      ~co_ctx=CoCtx.empty,
+      ~ty=Typ.temp(Unknown(Internal)),
+      ~marks=[TypInvalidPath(problem)],
+      ~message=None,
+      m,
+    );
   switch (term) {
-  /* Whatever the form: only this node's type can be read (see
+  /* A literal can only occur as a value argument, which as_expression
+     checks. Recover even in a binder's type-only pass, before its RHS
+     is checked against the annotation. */
+  | Path(Literal(_)) => invalid_path(LiteralType)
+  /* For the remaining forms only this node's type can be read (see
      any_to_info_map), and closing it at once gives what the walk below
      builds. */
   | _ when only_type =>
@@ -6817,7 +6829,7 @@ and resolved_utyp_to_info_map_once =
   | Path(_)
   | TypParamAp(_) when Typ.is_value_call(ctx, utyp) =>
     switch (expects, ModuleHelpers.as_expression(ctx, utyp)) {
-    | (ProductExpected, Some(e)) =>
+    | (ProductExpected, Ok(e)) =>
       let (info, _, m) =
         uexp_to_info_map(
           ~only_type,
@@ -6832,6 +6844,7 @@ and resolved_utyp_to_info_map_once =
         switch (Typ.weak_head_normalize(ctx, signature).term) {
         | Unknown(_)
         | Sig(_) => info.marks
+        /* Keep existing errors. Only a known non-module needs a new one. */
         | _ when List.is_empty(info.marks) => [
             Mark.TypWantModule({
               name: Typ.pretty_print(ty),
@@ -6855,23 +6868,11 @@ and resolved_utyp_to_info_map_once =
           ),
         m,
       );
-    | _ =>
-      add_with_status(
-        ~co_ctx=CoCtx.empty,
-        ~ty=utyp,
-        ~marks=[TypWantTypeFoundAp],
-        ~message=None,
-        m,
-      )
+    | (_, Error(problem)) => invalid_path(problem)
+    /* A value call can only be the left side of a selection. */
+    | (_, Ok(_)) => invalid_path(MissingSelection(Typ.pretty_print(utyp)))
     }
-  | Path(_) =>
-    add_with_status(
-      ~co_ctx=CoCtx.empty,
-      ~ty=utyp,
-      ~marks=[TypParseFailure],
-      ~message=None,
-      m,
-    )
+  | Path(Narrow(_) | Instantiate(_)) => invalid_path(ComputedArgument)
   | Var(name) =>
     /* Only the root of a path can name a value. */
     let co_ctx =

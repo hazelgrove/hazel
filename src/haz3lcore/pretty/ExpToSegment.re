@@ -3513,6 +3513,9 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(TypAbs, id, [tp])] @ t);
+  | TypParamAp(t1, { term: TypTuple([]), _ }) =>
+    let+ t1 = go(t1);
+    wrap(typ, t1 @ [mk_form(ApEmpty, Typ.rep_id(typ), [])]);
   | TypParamAp(t1, t2) =>
     let id = typ |> Typ.rep_id;
     let+ t1 = go(t1)

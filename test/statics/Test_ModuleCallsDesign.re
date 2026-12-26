@@ -268,7 +268,7 @@ let programs: list((string, list(row))) = [
         counter
         ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(I)",
         Errors([
-          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }",
+          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }; give the argument its signature, e.g. (I : Counter)",
         ]),
       ),
       row(
@@ -1230,6 +1230,58 @@ let call_laws = {
     });
 };
 
+/* Some incomplete arguments are only readable by the editor. Keep
+   checking the number of errors too, so a bad call cannot cascade. */
+let path_errors = {
+  let reports = (program, message) =>
+    Alcotest.test_case(
+      program,
+      `Quick,
+      () => {
+        let errors =
+          Test_Statics_Prelude.(statics(parse_exp(program)))
+          |> Haz3lcore.ErrorPrint.all;
+        switch (errors) {
+        | [one] when String.is_substring(one, ~substring=message) => ()
+        | []
+        | [_, ..._] =>
+          Alcotest.fail(String.concat(~sep="\n", [message, ...errors]))
+        };
+      },
+    );
+  let ty = "type S = { type T; let x : T } in ";
+  let maker = "fun (n : Int) -> ({ type T = Int; let x = n } : S)";
+  let call = (t, message) =>
+    reports(
+      ty ++ "let make = " ++ maker ++ " in let x : " ++ t ++ " = ? in x",
+      message,
+    );
+  [
+    reports(
+      ty
+      ++ "module P = { let mk = "
+      ++ maker
+      ++ "; let z = mk(1).x; let mk = 3 } in (P.z + 1, !P.z)",
+      "mk(1).T is hidden",
+    ),
+    call("make(1 + 1).T", "Name the result"),
+    call("make(-1).T", "Name the result"),
+    call("make().T", "Name the result"),
+    call("make(1)", "make(1).T"),
+    reports(
+      ty
+      ++ "module A = { type T = Int; let x = 1 } in let wrap = fun (a : S) -> a in let x : wrap((A : S)).T = ? in x",
+      "sealed module",
+    ),
+    reports("let x : 3 = 3 in x", "literal is not a type"),
+    reports(
+      ty
+      ++ "module W = { type T = Int; let x = 1 } in let h = fun (w : S) -> 1 in h(W)",
+      "(W : S)",
+    ),
+  ];
+};
+
 let tests = (
   "Statics.ModuleCallsDesign",
   [
@@ -1243,6 +1295,7 @@ let tests = (
           "x : Make@<Int>(A).T",
           "x : f((A : S)).T",
           "x : f(1).T",
+          "x : make().T",
         ],
         ~f=s =>
         Alcotest.(check(bool))(
@@ -1288,6 +1341,7 @@ let tests = (
       },
     ),
   ]
+  @ path_errors
   @ printed_paths
   @ cases
   @ call_paths

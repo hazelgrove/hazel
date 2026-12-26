@@ -64,6 +64,13 @@ type member_not_found = {
    zero-based declaration index — so reordering this type reorders priority.
    Do not reorder without understanding the impact on error selection. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type path_error =
+  | ComputedArgument
+  | SealedArgument
+  | MissingSelection(string)
+  | LiteralType;
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type hidden_error =
   | Unnamed(string)
   | SignatureOnly(string)
@@ -164,6 +171,7 @@ type t =
       actual: int,
     })
   | TypDuplicateConstructor(Constructor.t)
+  | TypInvalidPath(path_error)
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
   /* `M.T` where the module has no type member T, or `M.P.T` where it has
@@ -265,6 +273,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypInvalidPath(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
