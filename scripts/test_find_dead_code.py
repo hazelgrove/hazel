@@ -65,6 +65,40 @@ class Locations(unittest.TestCase):
 
 
 class Interfaces(unittest.TestCase):
+    @staticmethod
+    def owner_dump(path, related="([intf]A.1\n                    A.7)"):
+        return mock.Mock(stdout=f"""2 uids:
+{{uid: A.7; locs: "x": File "{path}", line 1, characters 4-5
+ uid: [intf]A.1; locs: "x": File "{path}i", line 1, characters 4-5
+}}, 0 approx shapes: {{}}, and shapes for CUS .
+and related uids:{{{related}}}
+""")
+
+    def test_signature_contract_survives_splitting_the_indexes(self):
+        # Make(A) or (module A : S) relates a signature to A's export.
+        # Only the owner has the definition and declaration locations.
+        path = "src/A.re"
+        owner = self.owner_dump(path)
+        client = mock.Mock(stdout="""0 uids:
+{}, 0 approx shapes: {}, and shapes for CUS .
+and related uids:{(Client.0 [intf]A.1)}
+""")
+        same_library = self.owner_dump(path, "([intf]A.1 A.7 Client.0)")
+        for case, dumps, expected in [
+            ("same library", [same_library], ["private-or-contract"]),
+            ("owner first", [owner, client], ["private-or-contract"]),
+            ("client first", [client, owner], ["private-or-contract"]),
+            ("repeated pair", [owner, owner], []),
+        ]:
+            with self.subTest(case=case):
+                with mock.patch.object(dead.subprocess, "run", side_effect=dumps):
+                    occ = dead.load_occurrences(range(len(dumps)))
+                analyzer = dead.Analyzer(occ, {"A": [path]})
+                analyzer._src = {path: ["let x = 1;"], path + "i": ["let x: int;"]}
+                analyzer._contracted = set()
+                rows, _ = analyzer.run()
+                self.assertEqual([r["sup"] for r in rows], [expected])
+
     def test_same_uid_and_implicit_contract(self):
         path = "src/A.re"
         definition = dead.Occurrence(path, 1, 4, 1, 5, "x")
@@ -93,14 +127,7 @@ class Interfaces(unittest.TestCase):
             ]:
                 with self.subTest(ext=ext, client=client):
                     path = "src/A." + ext
-                    owner = f"""2 uids:
-{{uid: A.7; locs: "x": File "{path}", line 1, characters 4-5
- uid: [intf]A.1; locs: "x": File "{path}i", line 1, characters 4-5
-}}, 0 approx shapes: {{}}, and shapes for CUS .
-and related uids:{{([intf]A.1
-                    A.7)}}
-"""
-                    dumps = [mock.Mock(stdout=owner)]
+                    dumps = [self.owner_dump(path)]
                     sources = {path: ["let x = 1"], path + "i": [decl]}
                     if client:
                         sources[client] = ["let y = A.x"]
@@ -119,6 +146,27 @@ and related uids:{{}}
 
 
 class Suppressions(unittest.TestCase):
+    def test_only_the_emitted_tutorial_entry_point_is_suppressed(self):
+        for module, name, expected in [
+            ("Tutorial", "transition", ["generated-source"]),
+            ("Tutorial", "other", []),
+            ("Other", "transition", []),
+        ]:
+            with self.subTest(module=module, name=name):
+                path = f"src/web/exercises/{module}.re"
+                occ = {module + ".0": {
+                    dead.Occurrence(file, 1, 4, 1, 4 + len(name), name)
+                    for file in (path, path + "i")
+                }}
+                analyzer = dead.Analyzer(occ, {module: [path]})
+                analyzer._src = {
+                    path: [f"let {name} = 1;"],
+                    path + "i": [f"let {name}: int;"],
+                }
+                analyzer._contracted = set()
+                rows, _ = analyzer.run()
+                self.assertEqual([r["sup"] for r in rows], [expected])
+
     def test_only_the_blank_exercise_templates_are_suppressed(self):
         for module, expected in [
             ("BlankCodeExercise", ["exercise-template"]),
