@@ -5,6 +5,7 @@
 ; submission holding one theorem exercise (Reverse! Reverse!): stdout must be
 ; exactly the expected report.
 ; Only the test alias requests the reports. A plain build skips Node.
+
 (alias
  (name default))
 

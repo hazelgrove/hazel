@@ -168,7 +168,7 @@ module Model = {
       )
     | Derivation(d) => (
         module_name ++ ".ml",
-        DerivationExercise.export_module({eds: d.editors}),
+        DerivationExercise.export_module({ eds: d.editors }),
       )
     };
   };
@@ -185,7 +185,7 @@ module Model = {
         module_name_or_default(e) ++ ".ml",
         DerivationExercise.export_transitionary_module(
           d.spec.module_name,
-          {eds: d.editors},
+          { eds: d.editors },
         ),
       ))
     | Code(_)

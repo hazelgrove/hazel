@@ -9,7 +9,7 @@
    text, read by [[ExerciseText.re]]; a derivation exercise module produces
    a value of this type, tagged with its constructor. Either way
    [[ExerciseSettings_base.re]] lists them without additional wrapping. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | Code(CodeExercise.spec)
   | Derivation(DerivationExercise.spec)

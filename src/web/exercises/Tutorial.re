@@ -83,7 +83,6 @@ type pos =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Zipper.t);
 
-
 let map = (p: p('a), f: 'a => 'b, f_hidden: 'a => 'b): p('b) => {
   {
     id: p.id,

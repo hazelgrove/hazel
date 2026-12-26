@@ -28,7 +28,8 @@ type marker =
   | Hints
   | Flags;
 
-let name_of = fun
+let name_of =
+  fun
   | Title => "title"
   | Prompt => "prompt"
   | Code => "code"
@@ -41,18 +42,31 @@ let name_of = fun
 
 let parse_sections = (~rel, content) =>
   HztText.sections(
-    ~marker_of=(name, arg) =>
-      List.find(all_of_marker, ~f=m => String.is_empty(arg) && String.equal(name, name_of(m))),
-    ~rel, ~default=Code, ~repeatable=_ => false, ~equal=equal_marker, content);
+    ~marker_of=
+      (name, arg) =>
+        List.find(all_of_marker, ~f=m =>
+          String.is_empty(arg) && String.equal(name, name_of(m))
+        ),
+    ~rel,
+    ~default=Code,
+    ~repeatable=_ => false,
+    ~equal=equal_marker,
+    content,
+  );
 
 let get = (sections, marker) =>
-  List.find(sections, ~f=(s: HztText.section(marker)) => equal_marker(marker, s.marker));
+  List.find(sections, ~f=(s: HztText.section(marker)) =>
+    equal_marker(marker, s.marker)
+  );
 
 let optional = (sections, marker) =>
-  Option.bind(get(sections, marker), ~f=s => {
-    let body = HztText.body(s.lines);
-    String.is_empty(String.strip(body)) ? None : Some(body);
-  });
+  Option.bind(
+    get(sections, marker),
+    ~f=s => {
+      let body = HztText.body(s.lines);
+      String.is_empty(String.strip(body)) ? None : Some(body);
+    },
+  );
 
 let has_solution = source =>
   Option.is_some(optional(parse_sections(~rel="lesson", source), Solution));
@@ -134,42 +148,70 @@ type lesson = {
 let lesson_of = (i, (rel, raw)): lesson => {
   let sections = parse_sections(~rel, raw);
   let body = (~default="", m) =>
-    Option.value_map(get(sections, m), ~default, ~f=s => HztText.body(s.lines));
-  let flags = switch (get(sections, Flags)) {
-  | None => []
-  | Some(s) => HztText.settings(~rel, ~keys=["version", "id"], ~switches=["wrapper", "show_report"], s)
-  };
+    Option.value_map(get(sections, m), ~default, ~f=s =>
+      HztText.body(s.lines)
+    );
+  let flags =
+    switch (get(sections, Flags)) {
+    | None => []
+    | Some(s) =>
+      HztText.settings(
+        ~rel,
+        ~keys=["version", "id"],
+        ~switches=["wrapper", "show_report"],
+        s,
+      )
+    };
   let flag = key => List.Assoc.find(flags, key, ~equal=String.equal);
-  let id = switch (flag("id")) {
-  | Some(value) => HztText.id(~rel, value)
-  | None => Haz3lcore.Id.of_string(id_string(i)) |> Option.value_exn
-  };
-  let version = Option.value_map(flag("version"), ~default=1, ~f=HztText.number(~rel, "version"));
-  let title = Option.value(optional(sections, Title), ~default=title_of(rel));
+  let id =
+    switch (flag("id")) {
+    | Some(value) => HztText.id(~rel, value)
+    | None => Haz3lcore.Id.of_string(id_string(i)) |> Option.value_exn
+    };
+  let version =
+    Option.value_map(
+      flag("version"),
+      ~default=1,
+      ~f=HztText.number(~rel, "version"),
+    );
+  let title =
+    Option.value(optional(sections, Title), ~default=title_of(rel));
   let zipper = (m, text) => {
-    let line = Option.value_map(get(sections, m), ~default=1, ~f=s => s.line + 1);
-    HztText.zipper_of(~source=Printf.sprintf("%s:%d: @%s", rel, line, name_of(m)), text);
+    let line =
+      Option.value_map(get(sections, m), ~default=1, ~f=s => s.line + 1);
+    HztText.zipper_of(
+      ~source=Printf.sprintf("%s:%d: @%s", rel, line, name_of(m)),
+      text,
+    );
   };
   {
     id,
     title,
-    spec: lazy(Tutorial.{
-      id,
-      title,
-      version,
-      module_name: module_name_of(rel),
-      prompt: body(~default=default_prompt, Prompt),
-      display_hint: body(Hint),
-      task_reference: optional(sections, Reference),
-      your_impl: Haz3lcore.Zipper.caret_to_start(zipper(Code, body(Code))),
-      hidden_tests: {
-        tests: zipper(Test, body(~default=default_test, Test)),
-        hints: Option.value_map(get(sections, Hints), ~default=[], ~f=s => s.lines),
-      },
-      solution: Option.map(optional(sections, Solution), ~f=zipper(Solution)),
-      wrapper: Option.is_some(flag("wrapper")),
-      show_report: Option.is_some(flag("show_report")),
-    }),
+    spec:
+      lazy(
+        Tutorial.{
+          id,
+          title,
+          version,
+          module_name: module_name_of(rel),
+          prompt: body(~default=default_prompt, Prompt),
+          display_hint: body(Hint),
+          task_reference: optional(sections, Reference),
+          your_impl:
+            Haz3lcore.Zipper.caret_to_start(zipper(Code, body(Code))),
+          hidden_tests: {
+            tests: zipper(Test, body(~default=default_test, Test)),
+            hints:
+              Option.value_map(get(sections, Hints), ~default=[], ~f=s =>
+                s.lines
+              ),
+          },
+          solution:
+            Option.map(optional(sections, Solution), ~f=zipper(Solution)),
+          wrapper: Option.is_some(flag("wrapper")),
+          show_report: Option.is_some(flag("show_report")),
+        }
+      ),
   };
 };
 
@@ -180,19 +222,36 @@ let to_text = (spec: Tutorial.spec) => {
   let flags =
     (spec.wrapper ? ["wrapper"] : [])
     @ (spec.show_report ? ["show_report"] : [])
-    @ ["version=" ++ string_of_int(spec.version), "id=" ++ Haz3lcore.Id.to_string(spec.id)];
+    @ [
+      "version=" ++ string_of_int(spec.version),
+      "id=" ++ Haz3lcore.Id.to_string(spec.id),
+    ];
   [
     section(Title, spec.title),
     section(Flags, String.concat(~sep=" ", flags)),
     section(Prompt, spec.prompt),
   ]
-  @ (String.is_empty(spec.display_hint) ? [] : [section(Hint, spec.display_hint)])
-  @ (Option.to_list(spec.task_reference) |> List.map(~f=section(Reference)))
-  @ (List.is_empty(spec.hidden_tests.hints) ? [] : [section(Hints, HztText.body(spec.hidden_tests.hints))])
+  @ (
+    String.is_empty(spec.display_hint)
+      ? [] : [section(Hint, spec.display_hint)]
+  )
+  @ (
+    Option.to_list(spec.task_reference) |> List.map(~f=section(Reference))
+  )
+  @ (
+    List.is_empty(spec.hidden_tests.hints)
+      ? [] : [section(Hints, HztText.body(spec.hidden_tests.hints))]
+  )
   @ [section(Code, program(spec.your_impl))]
-  @ (Option.to_list(spec.solution) |> List.map(~f=z => section(Solution, program(z))))
+  @ (
+    Option.to_list(spec.solution)
+    |> List.map(~f=z => section(Solution, program(z)))
+  )
   /* Lessons without a solution or a test use the default passing test. */
-  @ (Option.is_none(spec.solution) && String.equal(test, default_test) ? [] : [section(Test, test)])
+  @ (
+    Option.is_none(spec.solution) && String.equal(test, default_test)
+      ? [] : [section(Test, test)]
+  )
   |> String.concat(~sep="\n");
 };
 

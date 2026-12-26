@@ -68,17 +68,24 @@ let grading_tests =
   code_specs
   |> List.map(~f=((rel, s)) =>
        test_case(
-         rel ++ ": the solution earns full credit and the tests catch every bug",
+         rel
+         ++ ": the solution earns full credit and the tests catch every bug",
          `Slow,
          () => {
-           let r = model_submission(s)
+           let r =
+             model_submission(s)
              |> CodeExercise.eds_of_spec(~settings=CoreSettings.on)
              |> GradeExercise.grade_code;
            let (earned, max) = CodeGrading.GradingReport.overall_score(r);
            check(bool, "has points", true, Float.is_positive(max));
            check(float(0.), "full credit", max, earned);
            List.iter(r.mutation_testing_report.results, ~f=((status, hint)) =>
-             check(string, hint, TestStatus.show(Pass), TestStatus.show(status))
+             check(
+               string,
+               hint,
+               TestStatus.show(Pass),
+               TestStatus.show(status),
+             )
            );
          },
        )
@@ -218,7 +225,9 @@ let loading_tests =
   );
 
 let fails_to_load = (src: string): bool => {
-  let src = String.is_substring(src, ~substring="@theorem") ? src : src ++ "@code\n@solution\n@test\n";
+  let src =
+    String.is_substring(src, ~substring="@theorem")
+      ? src : src ++ "@code\n@solution\n@test\n";
   switch (ExerciseText.of_text(~rel="t.hzt", src)) {
   | Code(_)
   | Theorem(_)
@@ -249,16 +258,33 @@ let blank =
 let draw_exercise = rs => {
   let pick = xs => QCheck.Gen.oneof_list(xs, rs);
   let many = f => List.init(QCheck.Gen.int_range(0, 5, rs), ~f=_ => f());
-  let line = () => pick(["", "@", "@@x", "@test", "@bug x", "@syntax h", " @code", "Try this."]);
+  let line = () =>
+    pick([
+      "",
+      "@",
+      "@@x",
+      "@test",
+      "@bug x",
+      "@syntax h",
+      " @code",
+      "Try this.",
+    ]);
   let title = pick(["@test", "Title", "Title\n\n@notes", "Two words  "]);
   let prompt = String.concat(~sep="\n", many(line));
   let program = () => {
-    let atom = () => pick(["x", "", string_of_int(QCheck.Gen.int_range(0, 1000, rs))]);
-    let body = pick([
-      atom(), atom() ++ " +", "fun x ->", "let x = " ++ atom() ++ " in",
-      "[" ++ atom() ++ "]\n@ [" ++ atom() ++ "]",
-      atom() ++ " " ++ atom(), "test " ++ atom() ++ " ==  end", "f(" ++ atom() ++ ")",
-    ]);
+    let atom = () =>
+      pick(["x", "", string_of_int(QCheck.Gen.int_range(0, 1000, rs))]);
+    let body =
+      pick([
+        atom(),
+        atom() ++ " +",
+        "fun x ->",
+        "let x = " ++ atom() ++ " in",
+        "[" ++ atom() ++ "]\n@ [" ++ atom() ++ "]",
+        atom() ++ " " ++ atom(),
+        "test " ++ atom() ++ " ==  end",
+        "f(" ++ atom() ++ ")",
+      ]);
     let src = pick(["", "\n", "  "]) ++ body ++ pick(["", "\n", "\n\n"]);
     Option.value_exn(Parser.to_zipper(~root=Exp, src));
   };
@@ -277,35 +303,80 @@ let draw_exercise = rs => {
       ...blank,
       title,
       prompt,
-      point_distribution: {test_validation: points(), mutation_testing: points(), impl_grading: points()},
+      point_distribution: {
+        test_validation: points(),
+        mutation_testing: points(),
+        impl_grading: points(),
+      },
       prelude: program(),
       your_impl: program(),
       correct_impl: program(),
-      your_tests: {tests: program(), required: points(), provided: points()},
-      hidden_tests: {tests: program(), hints: many(line)},
-      hidden_bugs: many(() => {CodeExercise.impl: program(), hint: pick(["", "bad", "@bad"])}),
-      syntax_tests: many(() => (pick(["", "@test", "check f"]), pick([SyntaxTest.IsRecursive("f"), IsNotRecursive("g"), IsTailRecursive("f"), VarApplied("foo")]))),
+      your_tests: {
+        tests: program(),
+        required: points(),
+        provided: points(),
+      },
+      hidden_tests: {
+        tests: program(),
+        hints: many(line),
+      },
+      hidden_bugs:
+        many(() =>
+          {
+            CodeExercise.impl: program(),
+            hint: pick(["", "bad", "@bad"]),
+          }
+        ),
+      syntax_tests:
+        many(() =>
+          (
+            pick(["", "@test", "check f"]),
+            pick([
+              SyntaxTest.IsRecursive("f"),
+              IsNotRecursive("g"),
+              IsTailRecursive("f"),
+              VarApplied("foo"),
+            ]),
+          )
+        ),
     });
   };
 };
 
 let segments = (e: Exercise.t) =>
-  switch (e) {
-  | Code(s) => CodeExercise.editors(s)
-  | Theorem(s) => [s.prelude, s.lemmas, s.theorem]
-  | Derivation(_) => fail("no text form")
-  }
+  (
+    switch (e) {
+    | Code(s) => CodeExercise.editors(s)
+    | Theorem(s) => [s.prelude, s.lemmas, s.theorem]
+    | Derivation(_) => fail("no text form")
+    }
+  )
   |> List.map(~f=z => Zipper.unselect_and_zip(z));
 
 let roundtrips = e => {
   let (rel, src) = Option.value_exn(ExerciseText.to_file(e));
   let loaded = ExerciseText.of_text(~rel, src);
   String.equal(describe(e), describe(loaded))
-  && List.equal(EditingPrelude.equal_segment, segments(e), segments(loaded))
-  || QCheck.Test.fail_reportf("source:\n%s\nloaded:\n%s", src, describe(loaded));
+  && List.equal(
+       EditingPrelude.equal_segment,
+       segments(e),
+       segments(loaded),
+     )
+  || QCheck.Test.fail_reportf(
+       "source:\n%s\nloaded:\n%s",
+       src,
+       describe(loaded),
+     );
 };
 
-let laws = QuickAndSlow.law(~quick=4, ~count=100, "exercise text preserves fields and program structure", QCheck.make(~print=describe, draw_exercise), roundtrips);
+let laws =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=100,
+    "exercise text preserves fields and program structure",
+    QCheck.make(~print=describe, draw_exercise),
+    roundtrips,
+  );
 
 let rejection_tests = {
   let header = "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n";
@@ -327,15 +398,28 @@ let rejection_tests = {
     ("@solution\n@test\n", 7, "@code"),
     ("@code\n@solution\n", 7, "@test"),
     ("@lemmas\n", 6, "@theorem"),
-  ] |> List.mapi(~f=(i, (body, line, expected)) =>
-    test_case(Printf.sprintf("diagnose %s at line %d (%d)", expected, line, i), `Quick, () =>
-      switch (ExerciseText.of_text(~rel="bad.hzt", header ++ body)) {
-      | exception (Failure(msg)) =>
-        check(bool, msg, true, String.is_substring(msg, ~substring=Printf.sprintf("bad.hzt:%d:", line)) && String.is_substring(msg, ~substring=expected))
-      | _ => fail("accepted " ++ body)
-      }
-    )
-  );
+  ]
+  |> List.mapi(~f=(i, (body, line, expected)) =>
+       test_case(
+         Printf.sprintf("diagnose %s at line %d (%d)", expected, line, i),
+         `Quick,
+         () =>
+         switch (ExerciseText.of_text(~rel="bad.hzt", header ++ body)) {
+         | exception (Failure(msg)) =>
+           check(
+             bool,
+             msg,
+             true,
+             String.is_substring(
+               msg,
+               ~substring=Printf.sprintf("bad.hzt:%d:", line),
+             )
+             && String.is_substring(msg, ~substring=expected),
+           )
+         | _ => fail("accepted " ++ body)
+         }
+       )
+     );
 };
 
 let format_tests = [

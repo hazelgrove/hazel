@@ -135,18 +135,28 @@ let filename_of = (module_name: string): string => {
 
 let of_text = (~rel: string, text: string): Exercise.t => {
   let fail = HztText.error(rel);
-  let sections = HztText.sections(~rel, ~marker_of, ~default=Preamble, ~repeatable=takes_arg, ~equal=equal_marker, text);
+  let sections =
+    HztText.sections(
+      ~rel,
+      ~marker_of,
+      ~default=Preamble,
+      ~repeatable=takes_arg,
+      ~equal=equal_marker,
+      text,
+    );
   let all = m => List.filter(sections, ~f=s => equal_marker(s.marker, m));
   let get = m => List.hd(all(m));
   let has = m => Option.is_some(get(m));
   let lines = m => Option.value_map(get(m), ~default=[], ~f=s => s.lines);
-  let location = m => switch (get(m)) {
-  | Some(s) => s.line
-  | None => 1 + String.count(text, ~f=Char.equal('\n'))
-  };
-  let require = m => if (!has(m)) {
-    fail(location(m), "expected @" ++ name_of(m) ++ " section");
-  };
+  let location = m =>
+    switch (get(m)) {
+    | Some(s) => s.line
+    | None => 1 + String.count(text, ~f=Char.equal('\n'))
+    };
+  let require = m =>
+    if (!has(m)) {
+      fail(location(m), "expected @" ++ name_of(m) ++ " section");
+    };
   List.iteri(lines(Preamble), ~f=(i, line) =>
     if (!String.is_empty(String.strip(line))) {
       fail(i + 1, "expected a section marker before exercise content");
@@ -156,21 +166,48 @@ let of_text = (~rel: string, text: string): Exercise.t => {
   if (is_theorem) {
     List.iter(sections, ~f=s =>
       if (is_code_only(s.marker)) {
-        fail(s.line, "unexpected @" ++ name_of(s.marker) ++ ", expected a theorem section");
+        fail(
+          s.line,
+          "unexpected @"
+          ++ name_of(s.marker)
+          ++ ", expected a theorem section",
+        );
       }
     );
   };
-  let settings = (m, keys) => Option.value_map(get(m), ~default=[], ~f=HztText.settings(~rel, ~keys));
-  let flags = settings(Flags, is_theorem ? ["id", "module"] : ["id", "module", "required_tests", "provided_tests"]);
-  let points = settings(Points, is_theorem ? ["max"] : ["test_validation", "mutation_testing", "impl_grading"]);
+  let settings = (m, keys) =>
+    Option.value_map(get(m), ~default=[], ~f=HztText.settings(~rel, ~keys));
+  let flags =
+    settings(
+      Flags,
+      is_theorem
+        ? ["id", "module"]
+        : ["id", "module", "required_tests", "provided_tests"],
+    );
+  let points =
+    settings(
+      Points,
+      is_theorem
+        ? ["max"] : ["test_validation", "mutation_testing", "impl_grading"],
+    );
   let lookup = (kvs, key) => List.Assoc.find(kvs, key, ~equal=String.equal);
   let int_setting = (kvs, key) =>
-    Option.value_map(lookup(kvs, key), ~default=0, ~f=HztText.number(~rel, key));
-  let id = switch (lookup(flags, "id")) {
-  | None => fail(location(Flags), "expected @flags with id=<uuid>")
-  | Some(value) => HztText.id(~rel, value)
-  };
-  let module_name = Option.value_map(lookup(flags, "module"), ~default=module_name_of(rel), ~f=snd);
+    Option.value_map(
+      lookup(kvs, key),
+      ~default=0,
+      ~f=HztText.number(~rel, key),
+    );
+  let id =
+    switch (lookup(flags, "id")) {
+    | None => fail(location(Flags), "expected @flags with id=<uuid>")
+    | Some(value) => HztText.id(~rel, value)
+    };
+  let module_name =
+    Option.value_map(
+      lookup(flags, "module"),
+      ~default=module_name_of(rel),
+      ~f=snd,
+    );
   let title = HztText.body(lines(Title));
   if (String.is_empty(String.strip(title))) {
     fail(location(Title), "expected a nonempty @title");
@@ -178,7 +215,10 @@ let of_text = (~rel: string, text: string): Exercise.t => {
   List.iter(is_theorem ? [Theorem] : [Code, Solution, Test], ~f=require);
   let prompt = HztText.body(lines(Prompt));
   let editor = (m, line, ls) =>
-    HztText.zipper_of(~source=Printf.sprintf("%s:%d: @%s", rel, line, name_of(m)), HztText.body(ls));
+    HztText.zipper_of(
+      ~source=Printf.sprintf("%s:%d: @%s", rel, line, name_of(m)),
+      HztText.body(ls),
+    );
   let editor_of = m => editor(m, location(m), lines(m));
   if (is_theorem) {
     Theorem({
@@ -186,7 +226,7 @@ let of_text = (~rel: string, text: string): Exercise.t => {
       title,
       module_name,
       prompt,
-      max_points: int_setting(points, "max" ),
+      max_points: int_setting(points, "max"),
       prelude: editor_of(Prelude),
       lemmas: editor_of(Lemmas),
       theorem: editor_of(Theorem),
@@ -198,24 +238,24 @@ let of_text = (~rel: string, text: string): Exercise.t => {
       module_name,
       prompt,
       point_distribution: {
-        test_validation: int_setting(points, "test_validation" ),
-        mutation_testing: int_setting(points, "mutation_testing" ),
-        impl_grading: int_setting(points, "impl_grading" ),
+        test_validation: int_setting(points, "test_validation"),
+        mutation_testing: int_setting(points, "mutation_testing"),
+        impl_grading: int_setting(points, "impl_grading"),
       },
       prelude: editor_of(Prelude),
       correct_impl: editor_of(Solution),
       your_tests: {
         tests: editor_of(YourTests),
-        required: int_setting(flags, "required_tests" ),
-        provided: int_setting(flags, "provided_tests" ),
+        required: int_setting(flags, "required_tests"),
+        provided: int_setting(flags, "provided_tests"),
       },
       your_impl: editor_of(Code),
       hidden_bugs:
         all(Bug)
         |> List.map(
              ~f=(s: HztText.section(marker)): CodeExercise.wrong_impl(
-                                                     Zipper.t,
-                                                   ) =>
+                                                  Zipper.t,
+                                                ) =>
              {
                impl: editor(Bug, s.line, s.lines),
                hint: s.arg,
@@ -223,8 +263,7 @@ let of_text = (~rel: string, text: string): Exercise.t => {
            ),
       hidden_tests: {
         tests: editor_of(Test),
-        hints:
-          lines(Hints),
+        hints: lines(Hints),
       },
       syntax_tests:
         all(Syntax)
@@ -239,7 +278,8 @@ let of_text = (~rel: string, text: string): Exercise.t => {
              | exception (Sexplib.Sexp.Parse_error(_))
              | exception (Failure(_))
              | exception (Sexplib.Conv.Of_sexp_error(_)) =>
-               fail(s.line + 1,
+               fail(
+                 s.line + 1,
                  "@syntax "
                  ++ s.arg
                  ++ ": expected a predicate like (IsRecursive f), got "
@@ -311,14 +351,12 @@ let code_to_text = (s: CodeExercise.spec): string =>
     section(Solution, program(s.correct_impl)),
   ]
   @ List.map(
-      s.hidden_bugs, ~f=({impl, hint}: CodeExercise.wrong_impl(Zipper.t)) =>
+      s.hidden_bugs, ~f=({ impl, hint }: CodeExercise.wrong_impl(Zipper.t)) =>
       section(~arg=hint, Bug, program(impl))
     )
   @ [section(Test, program(s.hidden_tests.tests))]
   @ (
-    switch (
-      s.hidden_tests.hints
-    ) {
+    switch (s.hidden_tests.hints) {
     | [] => []
     | hints => [section(Hints, String.concat(~sep="\n", hints))]
     }

@@ -238,7 +238,11 @@ module Update = {
 
   let export_exercise_module = (exercises: Model.t): unit => {
     let (filename, contents) = Model.export_lesson(exercises);
-    JsUtil.download_string_file(~filename, ~content_type="text/plain", ~contents);
+    JsUtil.download_string_file(
+      ~filename,
+      ~content_type="text/plain",
+      ~contents,
+    );
   };
   let export_submission = (~globals: Globals.t) =>
     globals.get_log_and(log => {
@@ -437,10 +441,7 @@ module View = {
     let reset_group_exercises = () =>
       NutMenu.item_group("Reset", [reset_button, reparse, reset_hazel]);
     let dev_group_exercises = () =>
-      NutMenu.item_group(
-        "Developer Export",
-        [instructor_export],
-      );
+      NutMenu.item_group("Developer Export", [instructor_export]);
     if (globals.settings.instructor_mode) {
       [
         file_group_exercises(),
