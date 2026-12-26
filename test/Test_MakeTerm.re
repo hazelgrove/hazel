@@ -38,13 +38,20 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
-      test_case("An unknown operator starts an expression item", `Quick, () => {
-        exp_check(parse_exp("{ ? !!! type e = ?; 1 }"), "{ !!! type e = ?; 1 }");
-        exp_check(
-          parse_exp("1 : { let x; ? !!! let y }"),
-          "1 : { let x; !!! let y }",
-        );
-      }),
+      test_case(
+        "An unknown operator starts an expression item",
+        `Quick,
+        () => {
+          exp_check(
+            parse_exp("{ ? !!! type e = ?; 1 }"),
+            "{ !!! type e = ?; 1 }",
+          );
+          exp_check(
+            parse_exp("1 : { let x; ? !!! let y }"),
+            "1 : { let x; !!! let y }",
+          );
+        },
+      ),
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
       /* Text over 100 characters is parsed in pieces split at whitespace; a
          split must not separate a type's `...` from its operand. */
