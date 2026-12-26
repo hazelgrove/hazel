@@ -811,6 +811,17 @@ let bind_binders =
     }
   );
 
+let bind_unseen = (ctx: Ctx.t, binders: list(TPat.t)): Ctx.t =>
+  List.fold(binders, ~init=ctx, ~f=(ctx, tp) =>
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | Some(name) =>
+      let taken = x => Option.is_some(Ctx.lookup_in_term(ctx, x));
+      let in_term = TyVar.fresh(~taken, name);
+      bind(ctx, ~name, ~in_term, tp, Abstract);
+    | None => ctx
+    }
+  );
+
 /* [name] renamed apart from everything ctx binds, if it binds [name]. */
 let unshadowed = (ctx: Ctx.t, name: TyVar.t): TyVar.t =>
   is_bound(ctx, name) ? TyVar.fresh(~taken=is_bound(ctx), name) : name;
@@ -1948,6 +1959,7 @@ let show_vars_in_displayed =
       )
       |> ignore
     );
+  let in_all_types = lazy(List.concat_map(tys, ~f=occurrences(ctx)));
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. Two variables
      can have one site: that of an implicit `poly` and that of the implicit
@@ -1955,7 +1967,7 @@ let show_vars_in_displayed =
      after the id. */
   let site_tag = {
     let variables =
-      List.concat_map(tys, ~f=occurrences(ctx))
+      Lazy.force(in_all_types)
       |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
            switch (bound_at) {
            | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
@@ -2000,6 +2012,27 @@ let show_vars_in_displayed =
     let binding = ({ var, bound_at, _ }) => (var, bound_at);
     let same_binding = ((x, id), (x', id')) =>
       TyVar.equal(x, x') && Option.equal(Id.equal, id, id');
+    /* Whether a name, which can have primes of its own, is taken: by a
+       variable in the types shown, or by one in ctx. */
+    let is_taken = (name: string): bool => {
+      let is_name = x => String.equal(TyVar.written(x), name);
+      List.exists(occurrences @ Lazy.force(in_all_types), ~f=({ var, _ }) =>
+        is_name(var)
+      )
+      || List.exists(
+           ctx.entries,
+           ~f=
+             fun
+             | Ctx.TVarEntry({ name, _ }) => is_name(name)
+             | VarEntry(_)
+             | ConstructorEntry(_)
+             | LivelitEntry(_) => false,
+         );
+    };
+    let rec free_tag = (written: string, given: list(string), tag: string) =>
+      is_taken(written ++ tag)
+      || List.mem(given, written ++ tag, ~equal=String.equal)
+        ? free_tag(written, given, tag ++ "'") : tag;
     /* The tag of each shadowed binding with no site. */
     let primes =
       List.fold(occurrences, ~init=[], ~f=(primes, occurrence) =>
@@ -2010,12 +2043,12 @@ let show_vars_in_displayed =
           : [
             (
               binding(occurrence),
-              String.make(
-                1
-                + List.count(primes, ~f=(((x, _), _)) =>
-                    same_written(x, occurrence.var)
-                  ),
-                '\'',
+              free_tag(
+                TyVar.written(occurrence.var),
+                List.map(primes, ~f=(((x, _), tag)) =>
+                  TyVar.written(x) ++ tag
+                ),
+                "'",
               ),
             ),
             ...primes,
@@ -3911,9 +3944,10 @@ let unroll = (ctx: Ctx.t, ty: t): option(t) =>
   | None => Some(ty)
   };
 
-/* One step of unfolding, the only one: whatever has to see through a
-   recursive type takes this step, or repeats it (unfold_recursive). Its
-   result is reduced to its head, and may be recursive again. */
+/* One step of looking through a recursive type. [unroll] gives only its
+   definition, as written. Whatever has to see through a recursive type takes
+   this step, or repeats it (unfold_recursive). Its result is reduced to its
+   head, and may be recursive again. */
 type unfolding =
   | Unfolded(t)
   | Loop(t)

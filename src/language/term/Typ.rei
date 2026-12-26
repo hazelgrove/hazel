@@ -246,6 +246,12 @@ let bind_named:
 let bind_binders:
   (~skip_base: bool=?, ~typ_kind: TypKind.t=?, Ctx.t, list(TPat.t)) => Ctx.t;
 
+/* The same for the binders of a `poly` that is hidden from who reads its body:
+   each has its site, and its written name goes on meaning what it did, so that
+   show_vars_in tags it where that is something else. Already named apart from ctx
+   (under_binder). */
+let bind_unseen: (Ctx.t, list(TPat.t)) => Ctx.t;
+
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
    tuple) as an abstract type parameter. With [site] it is a binder of
    the program, a `typfun`'s, named by its site as [bind_tvar] names one;
@@ -318,14 +324,15 @@ type shown_var = {
      variable with a site, `~` and the start of the site's id, as much of
      it as tells apart the sites of that name in the types shown together, and
      a prime for each variable before it that has the same site (that of an
-     implicit `poly` and that of its definition's `typfun` do); otherwise primes, one more for each such binding of the name in the
-     type. */
+     implicit `poly` and that of its definition's `typfun` do); otherwise
+     primes, one more for each such binding of the name in the type, and as
+     many as make a name that nothing there has. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the
      context. For a variable that is quantified implicitly, where it is first
-     written (IdTagged.place). None for a builtin, for an unbound name, and for a binder
-     whose id was lost (see all_ids_temp). */
+     written (IdTagged.place). None for a builtin, for an unbound name, and
+     for a binder whose id was lost (see all_ids_temp). */
   site: option(Id.t),
 };
 
@@ -650,6 +657,9 @@ let is_unknown: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (t => bool, t) => bool;
 
+/* Whether an expected type is only what the form around asks for, and holds
+   nothing that the program says: none, a function (of an application), or what
+   takes types (of a type application). */
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;

@@ -1581,6 +1581,19 @@ let bind_tvar_tests = {
             [Some("T'"), Some("T''")],
             shown_at([first, second], ty),
           );
+          check(
+            list(option(string)),
+            "none that makes a name there",
+            [Some("T''")],
+            shown_at(
+              [first],
+              Prod([
+                Unlabeled(lost(first)),
+                Unlabeled(var(written("T'"))),
+              ])
+              |> Typ.temp,
+            ),
+          );
         },
       ),
       test_case(

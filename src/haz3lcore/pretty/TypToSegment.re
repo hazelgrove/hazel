@@ -16,15 +16,11 @@ let prepare =
      substituting `?` into an unlabeled tuple entry introduces `(?)`, so
      both follow `as_displayed`. */
   let shown =
-    switch (
-      ImplicitQuantification.display(
-        ~hide=!settings.show_implicit_quantifiers && Option.is_some(ctx),
-        Option.value(ctx, ~default=Ctx.empty),
-        typ,
-      )
-    ) {
-    | Hidden(_, typ)
-    | Shown(typ, _) => typ
+    switch (ctx) {
+    | Some(ctx) when !settings.show_implicit_quantifiers =>
+      ImplicitQuantification.to_read_back(ctx, typ)
+    | Some(_)
+    | None => Typ.as_displayed(typ)
     };
   let (typ, _) =
     (as_shown ? Typ.as_shown(shown) : shown)

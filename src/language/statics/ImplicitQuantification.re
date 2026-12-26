@@ -192,8 +192,9 @@ let mk_tpat = (~seed: Id.t, variables: list(variable)): TPat.t => {
 type annotated =
   | By(Typ.t)
   | Not
-  /* It takes the value apart, which a value of a `poly` type can't be. */
-  | No_name;
+  /* It takes the value apart, which a value of a `poly` type can't be; or it
+     names a module. */
+  | Never;
 
 /* `x`, `_`, or either annotated, looking through parentheses and projectors:
    `let (x : t) = e` is read as `let x : t = e`. The type that the line of a
@@ -202,14 +203,14 @@ type annotated =
 let rec annotated = (p: Pat.t): annotated =>
   switch (p.term) {
   | Var(_)
-  | Wild => Not
+  | Wild => MPat.names_module(p) ? Never : Not
   | Parens(p)
   | Projector(_, p) => annotated(p)
   | Asc(inner, t) =>
     switch (annotated(inner)) {
     | Not => has_implicit_id(p.annotation.ids) ? Not : By(t)
     | By(_)
-    | No_name => No_name
+    | Never => Never
     }
   | Invalid(_)
   | EmptyHole
@@ -220,7 +221,7 @@ let rec annotated = (p: Pat.t): annotated =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
-  | Ap(_) => No_name
+  | Ap(_) => Never
   };
 
 /* The function literal [e] is, looking through parentheses and
@@ -353,7 +354,7 @@ let bound_here = (~ctx: Ctx.t, ~def: option(Exp.t), p: Pat.t): quantified => {
       }
     | None => Nothing
     }
-  | No_name => Nothing
+  | Never => Nothing
   };
 };
 
@@ -1192,9 +1193,7 @@ let strip_typ = (ty: Typ.t): Typ.t =>
   };
 
 /* Of an implicit `poly` with the binders [tp]. */
-let reads_the_same_without_poly =
-    (ctx: Ctx.t, ~beside: list(Typ.t), tp: TPat.t, body: Typ.t): bool => {
-  let names = tp => List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
+let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool =>
   !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
   /* Read without the `poly`, the names that nothing binds are quantified. */
   && List.equal(
@@ -1203,31 +1202,15 @@ let reads_the_same_without_poly =
          is_free(ctx, TyVar.written(x))
        ),
        TPat.tyvars_of(tp),
-     )
-  && List.for_all(beside, ~f=other =>
-       switch (split_implicit_poly(other)) {
-       | Some((other_tp, _)) =>
-         List.equal(String.equal, names(tp), names(other_tp))
-       | None => false
-       }
      );
-};
 
-type displayed =
-  | Hidden(TPat.t, Typ.t)
-  | Shown(Typ.t, option((TPat.t, Typ.t)));
-
-let display =
-    (~hide: bool, ~beside: list(Typ.t)=[], ctx: Ctx.t, ty: Typ.t): displayed => {
+let to_read_back = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   /* What a type is displayed as decides what is outermost in it. */
   let ty = Typ.as_displayed(ty);
-  let beside = () => List.map(beside, ~f=Typ.as_displayed);
   switch (split_implicit_poly(ty)) {
-  | Some((tp, body))
-      when
-        hide && reads_the_same_without_poly(ctx, ~beside=beside(), tp, body) =>
-    Hidden(tp, body)
-  | (Some(_) | None) as split => Shown(ty, split)
+  | Some((tp, body)) when reads_the_same_without_poly(ctx, tp, body) => body
+  | Some(_)
+  | None => ty
   };
 };
 

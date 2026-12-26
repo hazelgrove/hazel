@@ -129,6 +129,9 @@ let types_at =
   );
 };
 
+/* Each row with its tags without the start of an id, which differs by the run. */
+let kinds_of_tag = List.map(~f=text_without_tag_ids);
+
 let tests = (
   "ContextInspector",
   [
@@ -294,15 +297,6 @@ let tests = (
       `Quick,
       () => {
         let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
-        /* Each tag without the start of an id, which differs by the run. */
-        let kinds_of_tag =
-          List.map(~f=row =>
-            switch (String.lsplit2(row, ~on='~')) {
-            | Some((before, id)) when String.length(id) >= 3 => before ++ "~"
-            | Some(_)
-            | None => row
-            }
-          );
         check(
           list(string),
           "one that is quantified implicitly",
@@ -311,6 +305,21 @@ let tests = (
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
             ["x:", "y:", "z:"],
+          )
+          |> kinds_of_tag,
+        );
+        check(
+          list(string),
+          "a constructor's type, without the parameters that nobody wrote",
+          [
+            "Bad:err -> Res(err, ok)",
+            "Good:ok -> Res(err, ok)",
+            "Nope:Opt(a~)",
+          ],
+          types_at(
+            "type Res(err, ok) = + Bad(err) + Good(ok) in type Opt(a) = + Nope + Has(a) in type a = Int in let z = 1 in z",
+            ~at="z",
+            ["Bad:", "Good:", "Nope:"],
           )
           |> kinds_of_tag,
         );

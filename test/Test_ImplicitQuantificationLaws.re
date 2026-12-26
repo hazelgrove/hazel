@@ -1542,6 +1542,18 @@ let shown_by_scope = (e: Exp.t): list((Ctx.t, list(Typ.t))) =>
     },
   );
 
+/* Each of these types that has an implicit `poly` as it is shown with that hidden
+   (CodeViewable.view_typ_with), by itself. */
+let without_poly =
+    ((ctx: Ctx.t, tys: list(Typ.t))): list((Ctx.t, list(Typ.t))) =>
+  List.filter_map(tys, ~f=ty =>
+    ImplicitQuantification.split_implicit_poly(Typ.as_displayed(ty))
+    |> Option.map(~f=((tp, body)) => {
+         let (_, tp, body) = Typ.under_binder(ctx, tp, body);
+         (Typ.bind_unseen(ctx, TPat.binders_of(tp)), [body]);
+       })
+  );
+
 /* Whether each variable of [ty] reads as itself, and none has a tag, which is
    not in the text. */
 let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
@@ -1622,8 +1634,9 @@ let tests = (
       p => {
         let e = AtOnce.exp(p.implicit);
         let written = names_written(e);
+        let scopes = shown_by_scope(e);
         List.for_all(
-          shown_by_scope(e),
+          scopes @ List.concat_map(scopes, ~f=without_poly),
           ~f=((ctx, tys)) => {
             let show = Typ.show_vars_in(~ctx, tys);
             let shown =
@@ -1631,17 +1644,16 @@ let tests = (
                 tys,
                 ~f=ty => {
                   let (ty, shown) = show(ty);
-                  let is_bound = x =>
-                    Option.is_some(Ctx.lookup_tvar(ctx, x))
-                    || !List.mem(Typ.free_vars(ty), x, ~equal=TyVar.equal);
+                  let is_free =
+                    List.mem(Typ.free_vars(ty), ~equal=TyVar.equal);
                   List.filter_map(vars_in(ty), ~f=((id, x)) =>
                     Id.Map.find(shown, id)
-                    |> Option.map(~f=s => (x, is_bound(x), s))
+                    |> Option.map(~f=s => (x, is_free(x), s))
                   );
                 },
               );
             let leads =
-                ((x, is_bound, { written: name, site, _ }: Typ.shown_var)) =>
+                ((x, is_free, { written: name, site, _ }: Typ.shown_var)) =>
               (
                 switch (site) {
                 | Some(site) =>
@@ -1649,7 +1661,9 @@ let tests = (
                   |> Option.equal(String.equal, Some(name))
                 /* A builtin, or a module that is out of scope there. */
                 | None =>
-                  TyVar.equal(x, TyVar.at(name, Builtin)) || !is_bound
+                  TyVar.equal(x, TyVar.at(name, Builtin))
+                  || is_free
+                  && Option.is_none(Ctx.lookup_tvar(ctx, x))
                 }
               )
               || QCheck.Test.fail_reportf(
@@ -1661,11 +1675,30 @@ let tests = (
                      ~f=Id.to_string,
                    ),
                  );
-            let text = ({ written, tag, _ }: Typ.shown_var) =>
-              Option.map(tag, ~f=tag => written ++ tag);
+
+            /* Without a tag, one that a binder in the type binds can have the name of
+               one in ctx: the binder says which it is. */ let text =
+                                                               (
+                                                                 is_free,
+                                                                 {
+                                                                   written,
+                                                                   tag,
+                                                                   _,
+                                                                 }: Typ.shown_var,
+                                                               ) =>
+                                                             switch (tag) {
+                                                             | Some(tag) =>
+                                                               Some(
+                                                                 written ++ tag,
+                                                               )
+                                                             | None
+                                                                 when is_free =>
+                                                               Some(written)
+                                                             | None => None
+                                                             };
             let looks = Hashtbl.Poly.create();
-            let is_alone = ((x, _, s)) =>
-              switch (text(s)) {
+            let is_alone = ((x, is_free, s)) =>
+              switch (text(is_free, s)) {
               | None => true
               | Some(text) =>
                 TyVar.equal(

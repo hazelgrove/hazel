@@ -80,15 +80,7 @@ let view_of = (~inject_global, info: Info.t): H.t => {
     };
   H.unsafe_convert_exn(
     switch (info) {
-    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-      Web.CursorInspector.typ_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
+    | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
     | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
@@ -790,15 +782,8 @@ let tests = (
           Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
         let render_typ = (info: Info.t): string =>
           switch (info) {
-          | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-            Web.CursorInspector.typ_view(
-              ~globals,
-              ~ctx,
-              cls,
-              ~marks,
-              ~message,
-              ~warnings,
-            )
+          | InfoTyp(info) =>
+            Web.CursorInspector.typ_view(~globals, info)
             |> H.unsafe_convert_exn
             |> H.inner_text
           | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
@@ -1604,16 +1589,24 @@ let tests = (
             links(code, ~at),
           );
         let (a, b) = (("a", Some(0)), ("b", Some(0)));
+        /* Where the name means another binding. */
+        let (a', b') = (("a~", Some(0)), ("b~", Some(0)));
         shows(
           "below a type of its name",
           ~at="id",
-          [a, a],
+          [a', a'],
           "let id : a -> a = fun x -> x in type a = Int in id",
         );
         let map = body =>
           "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> " ++ body ++ " in 1";
         shows(
           "in its own definition",
+          ~at="map",
+          [a', b', a', b'],
+          map("let g = map in []"),
+        );
+        shows(
+          "there, in an error, which shows the poly",
           ~at="map",
           [a, b, a, b],
           map("map(f, xs)"),
@@ -1627,13 +1620,13 @@ let tests = (
         shows(
           "there, below a type of its name",
           ~at="f",
-          [("a~", Some(0)), b],
+          [a', b],
           map("type a = Int in let g = f in []"),
         );
         shows(
           "in a header",
           ~at="y",
-          [("b~", Some(0))],
+          [b'],
           "let f(x : a)(y : b) : b = type b = Int in y in 1",
         );
         shows(
