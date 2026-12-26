@@ -86,9 +86,20 @@ let to_string:
     Base.segment
   ) =>
   Language.Token.t;
+let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
-  let collect: t => secondary_map;
+  /* A segment as collection read it: its pieces as an array, and its
+     skeleton at sort Exp unless it is nonconvex. */
+  type level = {
+    seg: t,
+    pieces: array(Piece.t),
+    skel: option(Skel.t),
+  };
+  /* By the id of a segment's first piece. */
+  type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
+  /* Adds every segment it reads to [levels]. */
+  let collect: (~levels: levels, t) => secondary_map;
 };
 let ptr_eq: (t, t) => bool;
