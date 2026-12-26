@@ -1,7 +1,9 @@
 # Independent of the required checks. Use the hosted Hazel switch unchanged.
 name: Wasm worker
 on:
+  merge_group:
   push:
+    branches-ignore: ["gh-readonly-queue/**"]
     paths:
       - "src/**"
       - "bench/wasm/**"
@@ -47,7 +49,6 @@ jobs:
           cd compiler
           dune build -p wasm_of_ocaml-compiler @install
           dune install --prefix "$RUNNER_TEMP/wasm-tools" --sections bin,lib wasm_of_ocaml-compiler
-      # Dev keeps imports which release dead-code elimination can hide.
       - name: Start the dev worker and evaluate a program
         run: |
           export PATH="$RUNNER_TEMP/wasm-tools/bin:$PATH"
