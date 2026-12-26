@@ -233,6 +233,8 @@ let check_generator_coverage =
 let full_exp_coverage = (~until_reached, ()) =>
   check_generator_coverage(
     ~until_reached,
+    /* A quick run ends once all are reached, mostly after some 3000 draws. */
+    ~draws=until_reached ? 20000 : 3000,
     ~reached=[exp_constructors, typ_constructors],
     ~unreached=[],
     MenhirParser.AST.sexp_of_exp,
