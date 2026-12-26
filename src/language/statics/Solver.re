@@ -268,7 +268,8 @@ let solve =
               List.filter_map(opens(expected), ~f=((id, path)) =>
                 List.is_empty(path) ? Some((id, (ctx, true, given))) : None
               )
-            /* Neither is an unknown here. */
+            /* Neither is a whole unknown. A part of one tells it nothing: the part
+               is what the unknown is found to have there. */
             | _ => []
             }
           ),
