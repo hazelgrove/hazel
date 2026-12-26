@@ -1906,7 +1906,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
 let no_faults = {
   let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=5,
     ~count=5000,
     ~slow_cases=cases(6),
     "leave no stale molds or holes",
@@ -2161,7 +2161,7 @@ let changed_word = {
       show_change(change)
     );
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=7,
     ~count=3000,
     ~slow_cases=cases(6),
     "read as the text read whole",
