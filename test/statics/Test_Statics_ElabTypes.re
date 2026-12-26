@@ -195,6 +195,10 @@ let rec type_of =
       let ty1 = go(e1);
       let ty2 = go(e2);
       one([ty1, ty2]);
+    /* No rule says a type, and statics records `?`. */
+    | Match(scrut, []) =>
+      ignore(go(scrut));
+      Some(unknown);
     | Match(scrut, rules) =>
       let scrut = go(scrut);
       List.map(rules, ~f=((p, e)) =>

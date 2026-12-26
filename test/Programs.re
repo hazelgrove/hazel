@@ -1836,19 +1836,32 @@ let parse = (src: string): Exp.t =>
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 
-let has_empty_case = (exp: Exp.t): bool => {
+let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
   let found = ref(false);
   let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | Match(_, []) => found := true
-    /* No other form is a `case`. */
-    | _ => ()
+    if (is_one(e.term)) {
+      found := true;
     };
     continue(e);
   };
   ignore(Exp.map_term(~f_exp, exp));
   found^;
 };
+let has_empty_case =
+  has(
+    fun
+    | Match(_, []) => true
+    /* No other form is a `case`. */
+    | _ => false,
+  );
+let has_test =
+  has(
+    fun
+    | Test(_)
+    | HintedTest(_) => true
+    /* No other form is a test. */
+    | _ => false,
+  );
 
 let error_count = info_map => List.length(Statics.Map.error_ids(info_map));
 

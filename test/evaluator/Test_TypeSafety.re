@@ -474,6 +474,8 @@ let law = {
   let left_out = aim("with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
+  let no_rules = aim("with a case without rules");
+  let tested = aim("with a test");
   let with_error = aim("with an error");
   let unknown = aim("with an unknown type or a hole");
   let known_fault = aim("broken by a known fault");
@@ -492,6 +494,8 @@ let law = {
       left_out,
       at_two_types,
       at_labels,
+      no_rules,
+      tested,
       with_error,
       unknown,
       known_fault,
@@ -535,6 +539,8 @@ let law = {
             (left_out, Test_ImplicitQuantificationLaws.inserts(elab)),
             (at_two_types, applied.at_two_types),
             (at_labels, applied.at_labels),
+            (no_rules, Programs.has_empty_case(exp)),
+            (tested, Programs.has_test(exp)),
           ],
           ~f=((aim, is_reached)) =>
           is_reached ? reach(aim) : ()
@@ -580,6 +586,14 @@ let tests = (
     ),
     /* A function in a result is done, though its parameter has no value. */
     holds_of("(fun (x : Int) -> x, 1)"),
+    /* A `case` without rules is of type `?`, whatever is expected of it. */
+    holds_of("fun x : Void -> case x end"),
+    holds_of(
+      "let g : (Void -> String) -> (Void -> String) = fun f -> fun y -> f(y) in g(fun x : Void -> case x end)",
+    ),
+    holds_of(
+      "(fun f : (Void -> Int) -> fun y : Void -> f(y) + 1)(fun x -> case x end)",
+    ),
     /* The type of `option_bind` has a `?` for what the option holds that its
        function returns, so nothing says that it is no Int. A question of design:
        it could be a type function, or its result be of its function's type. */

@@ -98,8 +98,9 @@ let gen_typed: options => QCheck.Gen.t(typed);
 let shrink: QCheck.Shrink.t(Exp.t);
 let show: Exp.t => string;
 
-/* Whether a `case` without rules is in it, for the aims of laws */
+/* Whether a `case` without rules is in it, or a test, for the aims of laws */
 let has_empty_case: Exp.t => bool;
+let has_test: Exp.t => bool;
 
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
