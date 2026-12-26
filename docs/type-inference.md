@@ -126,6 +126,10 @@ solve only the definition that changed. The rule above is what this needs.
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
   `map([1], id)`, nor for one that only stands beside others, in a list or in the
   branches of an `if` or a `case`: `[id, fun (x : Int) -> x]`.
+  A polymorphic value passed through `?` still takes explicit type arguments.
+  When it meets a value argument instead, evaluation supplies one `?` per
+  type parameter first. So after `let f : ? = id in`, both `f(3)` and
+  `f@<Int>(3)` give 3.
 - A parameter without an annotation, in a function whose type is what is looked for,
   keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
   `id@<? -> Int>`, as the function alone is a `? -> Int`.

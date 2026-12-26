@@ -1158,6 +1158,26 @@ module Transition = (EV: EV_MODE) => {
         switch (unboxed_fun) {
         /* One that takes no argument is no function. */
         | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
+        | NeedsTypes(tp) =>
+          /* A cast to ? has dropped away. An ordinary call now demands
+             a function. Supply one group of unknowns and let TypAp do
+             the substitution, including in the closure. As for a cast
+             above, keep the call's id and avoid probing the value twice. */
+          let args =
+            List.map(TPat.binders_of(tp), ~f=_ =>
+              Typ.temp(Unknown(Internal))
+            );
+          let fn =
+            generated(
+              TypAp(fast_copy(Id.mk(), d1'), Typ.temp(TypTuple(args))),
+            );
+          Step({
+            expr: Ap(dir, fn, d2') |> rewrap,
+            side_effects: [],
+            kind: AscriptionAp,
+            is_value: false,
+            at: None,
+          });
         | FunEnv(dp, d3, replacement_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {

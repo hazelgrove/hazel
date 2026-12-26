@@ -26,6 +26,7 @@ type unboxed_tfun =
 
 [@deriving show({ with_path: false })]
 type unboxed_fun =
+  | NeedsTypes(TPat.t)
   | Constructor(string)
   | FunEnv(Pat.t, Exp.t, [@show.opaque] Environment.t(Exp.t))
   | FunNoEnv(Pat.t, Exp.t)
@@ -176,6 +177,9 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (Fun, Fun(dp, d3, _, _)) => Matches(FunNoEnv(dp, d3))
   | (Fun, BuiltinFun(name)) => Matches(BuiltinFun(name))
   | (Fun, DeferredAp(d1, ds)) => Matches(DeferredAp(d1, ds))
+
+  | (Fun, Closure(_, { term: TypFun(tp, _, _), _ }) | TypFun(tp, _, _)) =>
+    Matches(NeedsTypes(tp))
 
   /* TypFun-like things can look like the following when values */
   | (TypFun, Closure(env', { term: TypFun(utpat, tfbody, name), _ })) =>

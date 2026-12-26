@@ -2,6 +2,7 @@ type unboxed_tfun =
   | TypFun(TPat.t, Exp.t, option(string));
 [@deriving show({ with_path: false })]
 type unboxed_fun =
+  | NeedsTypes(TPat.t)
   | Constructor(string)
   | FunEnv(Pat.t, Exp.t, Environment.t(Exp.t))
   | FunNoEnv(Pat.t, Exp.t)
