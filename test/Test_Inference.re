@@ -1374,9 +1374,63 @@ let through_unknown = {
   ];
 };
 
+/* The error must be on the same expression and say the same thing
+   as with the unknown arguments written. */
+let bad_argument = src => {
+  let { written, left_out, instances } = program_of(Written.same(src));
+  let (m, _) = checked(left_out);
+  let (m', _) = checked(written);
+  !List.is_empty(marks_by_id(m'))
+  && same_errors(~instances, m, m')
+  && Written.same_lines(messages(m), messages(m'));
+};
+
+let bad_calls = [
+  len ++ "len@<?>(3)",
+  len ++ "3 |> len@<?>",
+  "let f : Int -> [a] -> Int = fun _ -> fun _ -> 0 in f@<?>(1)(3)",
+  "let hd : [a] -> a = fun xs -> ? in hd@<?>((1,2))",
+  "let first : (a,b) -> a = fun (x,_) -> x in first@<?,?>(1,2,3)",
+  map_def ++ "map@<?,?>(fun x -> x + 1, [1,2])",
+  map_def ++ "map@<?,?>([1],fun x -> x,3)",
+  "let fold : ([a], b, (b,a) -> b) -> b = fun (_,z,_) -> z in fold@<?,?>([1,2],fun (a,b) -> a + b)",
+];
+
+/* The type variable can be inside a parameter or only in the result.
+   Put a non-list where a list is required, at varying tuple positions. */
+let misapplied = rs => {
+  open QCheck.Gen;
+  let bad = oneof_list(["1", "false", "(1,2)", "fun x -> x"], rs);
+  let at = int_bound(3, rs);
+  let n = at + int_bound(3, rs) + 1;
+  let tuple = (other, here) =>
+    List.init(n, ~f=i => i == at ? here : other) |> String.concat(~sep=",");
+  let ty = tuple("Int", bool(rs) ? "[a]" : "[Int]");
+  "let f : ("
+  ++ ty
+  ++ ") -> [a] = fun _ -> [] in f@<?>("
+  ++ tuple("2", bad)
+  ++ ")";
+};
+
 let tests = (
   "Inference",
   List.concat([
+    List.mapi(List.chunks_of(bad_calls, ~length=4), ~f=(i, calls) =>
+      test_case(
+        "bad calls report the ordinary argument error " ++ Int.to_string(i),
+        `Quick,
+        () =>
+        List.iter(calls, ~f=src => check(bool, src, true, bad_argument(src)))
+      )
+    ),
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "a parameter no instance fits has the ordinary error",
+      QCheck.make(misapplied, ~print=Fn.id),
+      bad_argument,
+    ),
     List.mapi(
       List.chunks_of(through_unknown @ examples, ~length=5), ~f=(i, examples) =>
       test_case(

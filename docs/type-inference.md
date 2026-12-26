@@ -20,7 +20,11 @@ stepper and the printer see an ordinary type application, and the setting
    unknown is left, and this walk is the result. It is the walk of
    `id@<Int>(1)`: types, errors and elaboration are those of that program.
 
-An argument that nothing says is an error at the use, and not `?`: the use is
+When a value argument cannot fit even with every remaining unknown a `?`,
+those undetermined type arguments become `?`. The last walk reports the
+ordinary error at the argument, as in `len@<?>(3)` for `len : [a] -> Int`.
+
+Otherwise an argument that nothing says is an error at the use: the use is
 refused, and the last walk gives it its `poly` type and the error.
 
 ## Which fact counts
