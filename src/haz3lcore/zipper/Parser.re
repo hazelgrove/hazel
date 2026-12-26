@@ -221,12 +221,9 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
    in the same sort. Its right nib and the run it starts are the same. */
 let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
   let has_root_sort = (t: Tile.t) =>
-    Option.is_none(after)
-    && Sort.equal(t.sort, root)
-    && Sort.equal(snd(Tile.nibs(t)).sort, root);
+    Sort.equal(t.sort, root) && Sort.equal(snd(Tile.nibs(t)).sort, root);
   let is_operand = (t: Tile.t) =>
-    Sort.equal(t.sort, root)
-    && Nib.Shape.equal(fst(Tile.shapes(t)), Convex)
+    Nib.Shape.equal(fst(Tile.shapes(t)), Convex)
     && (
       switch (Segment.remold_tile(root, Nib.Shape.concave(), t)) {
       | Some(t') => t'.form == t.form && Sort.equal(t'.sort, t.sort)
