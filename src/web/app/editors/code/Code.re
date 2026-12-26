@@ -384,7 +384,8 @@ module ChunkViews = {
     /* The two sorts read by delimiters, including separators inside
        modules. Their context can change even when their text does not. */
     sorts: list((Id.t, Sort.t, Sort.t, option(Sort.t))),
-    mutable checked: int,
+    mutable checked: ref(unit),
+    mutable parsed: ref(unit),
     buffered: bool,
     mutable buffer: list(Id.t),
     font_metrics: FontMetrics.t,
@@ -395,20 +396,22 @@ module ChunkViews = {
   };
 
   let cache: Swept.t((int, Id.t), entry) = Swept.mk();
-  /* A move with the same maps skips the sort checks. Retain a single pair
-     of maps here, never a whole program per entry. */
-  let revision = {
-    let last = ref((PageStatics.empty, TermData.empty));
-    let rev = ref(0);
-    (info: PageStatics.t, data: TermData.t) => {
-      let (i, d) = last^;
-      if (!PageStatics.same(i, info) || !phys_equal(d, data)) {
-        last := (info, data);
-        incr(rev);
+  /* A reply can change sort refinements without changing the syntax.
+     Remember the two inputs separately. Keep only one pair of maps,
+     never a whole program per chunk. */
+  let stamp = (~same, empty) => {
+    let last = ref(empty);
+    let token = ref(ref());
+    data => {
+      if (!same(last^, data)) {
+        last := data;
+        token := ref();
       };
-      rev^;
+      token^;
     };
   };
+  let revision = stamp(~same=PageStatics.same, PageStatics.empty);
+  let parsed = stamp(~same=phys_equal, TermData.empty);
 };
 
 /* Resolve buffered ids through Measured instead of walking the program a
@@ -444,7 +447,7 @@ let view_chunked =
       owner,
       ~f=id => {
         Swept.next_view(cache);
-        (id, ChunkViews.revision(info_map, term_data));
+        (id, ChunkViews.revision(info_map), ChunkViews.parsed(term_data));
       },
     );
   let refine_sort = (id, mold_out) =>
@@ -483,9 +486,10 @@ let view_chunked =
       let final = i == n - 1;
       switch (active) {
       | None => render(ch, final)
-      | Some((owner, revision)) =>
+      | Some((owner, revision, parsed)) =>
         let key = (owner, ch.c_anchor);
-        let valid = (e: ChunkViews.entry) =>
+        let valid = (e: ChunkViews.entry) => {
+          let same_data = phys_equal(e.parsed, parsed);
           phys_equal(e.flat, ch.c_flat)
           && phys_equal(e.font_metrics, font_metrics)
           && e.icons == icons
@@ -495,14 +499,21 @@ let view_chunked =
             phys_equal(e.buffer, buffer_ids) || !e.buffered && !buffered(ch)
           )
           && (
-            e.checked == revision
+            phys_equal(e.checked, revision)
+            && same_data
             || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
-                 refine_sort(id, mold) == s && data_sort(term_data, id) == d
+                 (
+                   phys_equal(e.checked, revision)
+                   || refine_sort(id, mold) == s
+                 )
+                 && (same_data || data_sort(term_data, id) == d)
                )
           );
+        };
         switch (Swept.find_opt(cache, key)) {
         | Some(e) when valid(e) =>
           e.checked = revision;
+          e.parsed = parsed;
           e.buffer = buffer_ids;
           e.node;
         | None
@@ -518,6 +529,7 @@ let view_chunked =
               flat: ch.c_flat,
               sorts: sorts^,
               checked: revision,
+              parsed,
               buffered: buffered(ch),
               buffer: buffer_ids,
               font_metrics,

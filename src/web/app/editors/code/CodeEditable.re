@@ -104,6 +104,7 @@ module Update = {
   /* The actions that ask statics what the term at the caret, or a probed one,
    * is. Typing asks too, and makes do with what it has: it is what statics
    * waits for. */
+  /* Also used by the slide command queue. */
   let reads_term_info = (action: Action.t, z: Zipper.t): bool =>
     switch (action) {
     | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))

@@ -69,11 +69,12 @@ let refresh = page => act(page, refresh_statics(page));
 
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
-let with_page = (~transmit=?, f) =>
+let with_page = (~transmit=?, ~order=?, f) =>
   Test_SaveLeft.with_clean_store(
     () =>
       Test_WorkerServer.Loop.with_client(
         ~transmit?,
+        ~order?,
         (~receive) => {
           let page = {
             model: {
@@ -238,7 +239,7 @@ let programs = [
   "test 1 == 1 end; ",
 ];
 
-let sessions = {
+let sessions = (~short=false, ()) => {
   open QCheck.Gen;
   let step =
     oneof_weighted([
@@ -254,7 +255,10 @@ let sessions = {
       (8, map(n => Slide(n), int_bound(2))),
       (4, return(New_slide)),
       /* rare, as an exercise's cells take long */
-      (1, map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises]))),
+      (
+        short ? 0 : 1,
+        map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises])),
+      ),
       (6, return(Finish)),
     ]);
   QCheck.make(
@@ -268,7 +272,10 @@ let sessions = {
     ~shrink=
       ((program, steps), yield) =>
         QCheck.Shrink.list(steps, steps => yield((program, steps))),
-    pair(oneof_list(programs), list_size(int_range(4, 20), step)),
+    pair(
+      short ? return("") : oneof_list(programs),
+      list_size(int_range(4, short ? 5 : 20), step),
+    ),
   );
 };
 
@@ -281,7 +288,66 @@ let check_cells = (page, ~seen, ~settled) => {
     cells(page),
     ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
       let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
-        editor.statics;
+        if (WorkerClient.slides^ && String.is_empty(key)) {
+          if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
+            fail("a slide never received its check");
+          };
+          if (settled && evaluates) {
+            switch (result.display) {
+            | Evaluation(Calculated(Some((exp, value)))) =>
+              open Haz3lcore;
+              let expected =
+                CachedStatics.init_from_term(
+                  ~settings={
+                    ...history(page).current.globals.settings.core,
+                    assist: false,
+                  },
+                  ~is_dynamic_term=true,
+                  exp,
+                );
+              if (Option.is_none(value.statics.relations)
+                  || !
+                       Poly.equal(
+                         PageStatics.marks(PageStatics.of_cache(expected)),
+                         PageStatics.marks(
+                           PageStatics.of_cache(value.statics),
+                         ),
+                       )) {
+                fail("the value lost its worker check");
+              };
+            | _ => fail("no value editor")
+            };
+          };
+          let fresh =
+            Haz3lcore.CachedStatics.init(
+              ~settings=history(page).current.globals.settings.core,
+              ~is_dynamic_term=false,
+              ~root=editor.editor.root,
+              ~stitch=Fn.id,
+              editor.editor.state.zipper,
+            );
+          if (!Haz3lcore.CachedStatics.outdated(editor.statics)) {
+            open Haz3lcore;
+            let expected = PageStatics.of_cache(fresh);
+            let actual = PageStatics.of_cache(editor.statics);
+            let z = editor.editor.state.zipper;
+            let here = source =>
+              Option.map(
+                Indicated.ci_of(z, source),
+                ~f=Language.Info.cls_of,
+              );
+            if (!
+                  Poly.equal(
+                    (PageStatics.marks(expected), here(expected)),
+                    (PageStatics.marks(actual), here(actual)),
+                  )) {
+              fail("marks or inspector from another program");
+            };
+          };
+          fresh;
+        } else {
+          editor.statics;
+        };
       switch (EvalResult.Model.get_value(result)) {
       /* the statics' debounce holds back the run as well */
       | Some(_) when Haz3lcore.CachedStatics.outdated(editor.statics) => ()
@@ -564,9 +630,473 @@ let history_posts =
     },
   );
 
+/* Compare the real action queue, including the resulting caret, with a
+   page refreshed between every key. Let a worker finish in any gap. */
+let ordered = ((which, keys, deliveries)) => {
+  let (source, first, command) =
+    switch (which) {
+    | 0 => ("let m = (length=1,x=2) in m.l", "e", CodeEditable.Update.TAB)
+    | 1 => (
+        "let xy = 1 in x",
+        "y",
+        Perform(Move(Goal(BindingSiteOfIndicatedVar))),
+      )
+    | 2 => ("let y = 1 in y + ", "2", Perform(Probe(ToggleManual)))
+    | 3 => ("let x = 1 in x + ", "1", Perform(Select(Term(Current))))
+    | 4 => ("let f : Int -> Int = ", "?", Perform(Introduce))
+    | 5 => ("^slide", "r", Perform(Insert(" ")))
+    | 8
+    | 9 => (
+        "let f(x) =\n x + 1 in\nlet y = f(3) + 1 in\ny + ",
+        "2",
+        Perform(Move(Local(Left, ByChar))),
+      )
+    | 6 => ("let f(x) = x + 1 in f(2) + ", "1", Perform(Probe(ToggleAuto)))
+    | _ => (
+        "let x = 1 in x + tru",
+        "e",
+        Perform(Move(Goal(NextProblem(Right)))),
+      )
+    };
+  let order = messages => {
+    let (checks, others) =
+      List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+        switch (m) {
+        | Checked(_) => true
+        | _ => false
+        }
+      );
+    Int.bit_and(deliveries, 128) != 0 ? others @ checks @ checks : messages;
+  };
+  let run = remote => {
+    let answer = ref("");
+    WorkerClient.slides := remote;
+    Exn.protect(
+      ~finally=
+        () => {
+          WorkerClient.slides := false;
+          SlideCommands.pending := None;
+          SlideCheck.current := None;
+        },
+      ~f=
+        () =>
+          with_page(
+            ~order,
+            (page, ~run as _, ~finish) => {
+              let rec drain = budget => {
+                if (budget == 0) {
+                  fail("worker requests never stopped");
+                };
+                finish();
+                if (Test_WorkerServer.Loop.queued^ > 0) {
+                  drain(budget - 1);
+                };
+              };
+              let take = (i, action) => {
+                act(page, action);
+                if (!remote) {
+                  refresh(page);
+                };
+                if (!remote
+                    || Int.bit_and(deliveries, Int.shift_left(1, i)) != 0) {
+                  drain(12);
+                };
+              };
+              if (which == 9) {
+                take(0, Globals(Set(Dynamics)));
+              };
+              if (which >= 8) {
+                take(0, Globals(Set(SetAutoprobe(All))));
+              };
+              take(0, Globals(ActiveEditor(Paste(source))));
+              take(1, insert(first));
+              take(2, Editors(Scratch(CellAction(MainEditor(command)))));
+              List.iteri(keys, ~f=(i, n) =>
+                take(
+                  i + 3,
+                  switch (n) {
+                  | 10 => Editors(Scratch(CellAction(MainEditor(TAB))))
+                  | 11 =>
+                    Globals(
+                      ActiveEditor(Move(Goal(BindingSiteOfIndicatedVar))),
+                    )
+                  | 12 => Globals(ActiveEditor(Move(Local(Left, ByChar))))
+                  | 13 => Globals(ActiveEditor(Probe(ToggleManual)))
+                  | 14 => insert("+")
+                  | 15 => Globals(ActiveEditor(Select(Term(Current))))
+                  | 16 => undo
+                  | 17 => redo
+                  | _ => insert(Int.to_string(n))
+                  },
+                )
+              );
+              drain(12);
+              let click_call = which == 8 && List.is_empty(keys);
+              if (click_call) {
+                let samples =
+                  cell(page).editor.editor.syntax.sources.dynamics;
+                let sample =
+                  Util.Id.Map.to_alist(samples)
+                  |> List.concat_map(~f=snd)
+                  |> List.find_exn(~f=(s: Language.Sample.t) =>
+                       !List.is_empty(s.call_stack)
+                     );
+                act(
+                  page,
+                  Globals(
+                    ActiveEditor(
+                      Project(
+                        SampleFocus(
+                          Capture(Language.Sample.capture_of_sample(sample)),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+                drain(12);
+              };
+              let editor = cell(page).editor;
+              if (Haz3lcore.CachedStatics.outdated(editor.statics)) {
+                fail("unanswered check");
+              };
+              let z = editor.editor.state.zipper;
+              let probes = Haz3lcore.CachedStatics.probe_ids_of_zipper(z);
+              if (!
+                    Util.Id.Map.equal(
+                      Unit.equal,
+                      probes,
+                      editor.statics.probe_ids,
+                    )) {
+                fail("worker missed probes added during display");
+              };
+              let shown = Haz3lcore.Editor.Model.shown(editor.editor);
+              if (click_call && List.is_empty(shown.bar)) {
+                fail("no call bar after clicking a sample");
+              };
+              if (remote && !List.is_empty(shown.bar)) {
+                open Haz3lcore;
+                let fresh =
+                  CachedStatics.init(
+                    ~settings=history(page).current.globals.settings.core,
+                    ~is_dynamic_term=false,
+                    ~root=editor.editor.root,
+                    ~stitch=Fn.id,
+                    z,
+                  );
+                List.iter(shown.bar, ~f=(frame: Language.CallStack.frame) =>
+                  List.iter(
+                    [frame.id, ...Option.to_list(frame.fn_def_id)], ~f=id =>
+                    if (Util.Id.Map.mem(fresh.info_map, id)
+                        && !Util.Id.Map.mem(editor.statics.info_map, id)) {
+                      fail("missing call on sample bar");
+                    }
+                  )
+                );
+              };
+              /* A livelit's expansion introduces a projector. The plain
+                 text printer removes its id, so read both endpoints from
+                 the editor that actually draws them. */
+              let measured = editor.editor.syntax.measured;
+              let caret = Haz3lcore.Zipper.Caret.point(measured, z);
+              let anchor =
+                Haz3lcore.Zipper.selection_anchor_point(measured, z);
+              answer :=
+                Int.to_string(Util.Id.Map.length(probes))
+                ++ " probes, "
+                ++ Int.to_string(Util.Id.Map.length(shown.lines))
+                ++ " lines, "
+                ++ Util.Point.show(caret)
+                ++ Option.value_map(anchor, ~default="", ~f=Util.Point.show)
+                ++ " "
+                ++ Haz3lcore.Printer.of_zipper(~holes="?", z);
+            },
+          ),
+    );
+    answer^;
+  };
+  let expected = run(false);
+  let actual = run(true);
+  if (!String.equal(expected, actual)) {
+    QCheck.Test.fail_reportf("immediate %s, worker %s", expected, actual);
+  };
+  true;
+};
+
+/* Never acknowledge the edit. A deadline must release everything after
+   the command, even when it still cannot answer that command. */
+let no_answer = () => {
+  let message = ref("");
+  let saved = SlideCommands.notice^;
+  SlideCommands.notice :=
+    (
+      text => {
+        message := text;
+        () => message := "";
+      }
+    );
+  WorkerClient.slides := true;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCommands.clear();
+        SlideCommands.notice := saved;
+        SlideCheck.current := None;
+      },
+    ~f=
+      () =>
+        Test_WorkerServer.Loop.with_timers(advance =>
+          with_page(
+            ~transmit=(_, _) => (),
+            (page, ~run as _, ~finish as _) => {
+              let printed = () =>
+                Haz3lcore.Printer.of_zipper(
+                  ~holes="?",
+                  ~caret="|",
+                  cell(page).editor.editor.state.zipper,
+                );
+              act(
+                page,
+                Globals(
+                  ActiveEditor(Paste("let m = (length=1,x=2) in m.l")),
+                ),
+              );
+              act(page, insert("e"));
+              let before = printed();
+              act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
+              act(page, insert("+"));
+              act(page, insert("2"));
+              advance(300.);
+              check(
+                bool,
+                "show the wait",
+                true,
+                String.is_substring(message^, ~substring="queued"),
+              );
+              check(string, "keys held", before, printed());
+              advance(1700.);
+              settle(page);
+              check(
+                bool,
+                "show the skipped command",
+                true,
+                String.is_substring(message^, ~substring="Skipped"),
+              );
+              check(
+                bool,
+                "release following keys in order",
+                true,
+                String.is_substring(printed(), ~substring="m.le+2|"),
+              );
+            },
+          )
+        ),
+  );
+};
+
+/* The page keeps the entire undo stack while a real worker loop owns
+   the checked walk. Count live caches, including anything reachable
+   through closures, replies, samples and suspended continuations. */
+let retained_walk = () => {
+  module Loop = Test_WorkerServer.Loop;
+  let (tag, living) = Test_TypesByDefinition.walk_counter();
+  let seen = ref(0);
+  let on_walk = walk => {
+    incr(seen);
+    tag(walk);
+  };
+  WorkerClient.slides := true;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCheck.current := None;
+      },
+    ~f=
+      () =>
+        with_page((page, ~run as _, ~finish) => {
+          WorkerServer.install_message_handler(~on_walk, ());
+          let change = action => {
+            let before = seen^;
+            act(page, action);
+            finish();
+            if (seen^ <= before) {
+              fail("no new worker walk");
+            };
+            check(
+              bool,
+              "page has no definition walk",
+              true,
+              Option.is_none(cell(page).editor.statics.definitions),
+            );
+          };
+          change(
+            Globals(ActiveEditor(Paste("let a = 1 in let b = a in b + 2"))),
+          );
+          for (i in 1 to 10) {
+            change(insert(Int.to_string(i mod 10)));
+            change(undo);
+          };
+          check(int, "only the current walk after undo", 1, living());
+          Loop.restart(~on_walk, ());
+          check(int, "the retired worker releases its walk", 0, living());
+          change(redo);
+          change(undo);
+          check(int, "only the new worker's last walk", 1, living());
+        }),
+  );
+};
+
+/* Each row starts the page twice, once for immediate checks and once
+   with a worker. The first generated row alone can exceed the quick
+   budget. The quick Undo and silent-worker examples cover both ways a
+   waiting completion can release the keys behind it. */
+let command_rows =
+  QCheck.(
+    triple(
+      int_bound(9),
+      list_size(Gen.int_range(1, 4), int_bound(17)),
+      int_bound(255),
+    )
+  );
+
 let tests = (
   "Undo during a run",
   [
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      QCheck.Test.make(
+        ~name="commands and following keys keep their order",
+        ~count=60,
+        command_rows,
+        ordered,
+      ),
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "slide answers follow undo, settings and changes of slide",
+      sessions(~short=QuickAndSlow.is_quick_run, ()),
+      inputs => {
+        WorkerClient.slides := true;
+        Exn.protect(
+          ~finally=
+            () => {
+              WorkerClient.slides := false;
+              SlideCommands.clear();
+              SlideCheck.current := None;
+            },
+          ~f=() => ends_with_its_own_result(inputs),
+        );
+      },
+    )
+  @ [
+    test_case(
+      "Skip only the waiting command when the worker is silent",
+      `Quick,
+      no_answer,
+    ),
+    test_case("Undo behind a completion undoes the last typed key", `Quick, () =>
+      ignore(ordered((0, [14, 16], 0)))
+    ),
+    test_case(
+      "One live worker walk across edits, undo and restart",
+      `Slow,
+      retained_walk,
+    ),
+    test_case(
+      "New automatic probes receive samples with no further key",
+      `Slow,
+      () => {
+        ignore(ordered((9, [], 128)));
+        ignore(ordered((8, [], 128)));
+      },
+    ),
+    test_case(
+      "Immediate Tab when the worker cannot start",
+      `Quick,
+      () => {
+        let saved = WorkerClient.unavailable^;
+        WorkerClient.unavailable := true;
+        Exn.protect(
+          ~finally=() => WorkerClient.unavailable := saved,
+          ~f=
+            () =>
+              with_page((page, ~run as _, ~finish as _) => {
+                act(
+                  page,
+                  Globals(
+                    ActiveEditor(Paste("let m = (length=1,x=2) in m.l")),
+                  ),
+                );
+                act(page, insert("e"));
+                act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
+                type_(page, "+1");
+                check_shown(
+                  "the checked offer and the local value",
+                  ("let m = (length=1,x=2) in m.length+1", "2"),
+                  page,
+                );
+              }),
+        );
+      },
+    ),
+    test_case(
+      "Replace a worker stopped during the current check",
+      `Quick,
+      () => {
+        let stopped = ref(true);
+        let order = messages =>
+          ! stopped^
+            ? messages
+            : List.filter(
+                messages, ~f=(message: WorkerServer.ServerMessage.t) =>
+                switch (message) {
+                | Ack(_)
+                | Checking(_) => true
+                | _ => false
+                }
+              );
+        WorkerClient.slides := true;
+        Exn.protect(
+          ~finally=
+            () => {
+              WorkerClient.slides := false;
+              SlideCheck.current := None;
+            },
+          ~f=
+            () =>
+              Test_WorkerServer.Loop.with_timers(advance =>
+                with_page(
+                  ~order,
+                  (page, ~run as _, ~finish) => {
+                    act(page, insert("1"));
+                    finish();
+                    check_shown(
+                      "worker went silent",
+                      ("1", "pending"),
+                      page,
+                    );
+                    WorkerServer.install_message_handler();
+                    stopped := false;
+                    advance(60001.);
+                    finish();
+                    check_shown("no new key needed", ("1", "1"), page);
+                    check(
+                      bool,
+                      "restored check",
+                      false,
+                      Haz3lcore.CachedStatics.outdated(
+                        cell(page).editor.statics,
+                      ),
+                    );
+                  },
+                )
+              ),
+        );
+      },
+    ),
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
@@ -954,7 +1484,7 @@ let tests = (
       ~quick=2,
       ~count=500,
       "However runs are overtaken and undone, a cell gets its own result",
-      sessions,
+      sessions(),
       ends_with_its_own_result,
     ),
 );
