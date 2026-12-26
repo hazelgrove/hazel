@@ -23,9 +23,16 @@
    wall time per program, including setup, with at least one repetition.
    The work and reuse counts must agree across repetitions.
 
+   With --compare it only compares: every program once, no counts and no
+   output file. It exits with 1, and says which program, edit and result, if
+   the two evaluations of one differ or cannot be compared. `make test-perf`
+   runs this (bench/dune), so a stale result fails a required check.
+
    Usage: node --expose-gc --stack-size=8192 perf_incr.bc.js
             [--reps N] [--budget-ms MS] [--step-limit N] [--out FILE]
             FILE_OR_DIR...
+          node --stack-size=8192 perf_incr.bc.js --compare
+            [--step-limit N] FILE_OR_DIR...
    Directories are searched recursively for .hz and .hzt files.
    perf_incr.bc.js --same-result A B is for the smoke tests: it compares
    two programs' final results as a repetition compares its two. */
@@ -223,7 +230,17 @@ type rep = {
   counts,
 };
 
+/* Where the incremental run differs from the one from scratch */
+type difference = {
+  /* "final result" or "test results" */
+  what: string,
+  /* the two, as far as they differ */
+  detail: string,
+};
+
 type outcome =
+  /* --compare: the two runs agree */
+  | Compared
   | Measured({
       literal: string,
       reps: list(rep),
@@ -235,10 +252,14 @@ type outcome =
   | Unparsed
   | Indeterminate
   | FailedTest
-  | Mismatch(string)
+  | Mismatch({
+      edit: string,
+      difference,
+    })
   | Failed(string);
 
 exception Unmeasured(outcome);
+exception Differs(difference);
 
 /* Untimed. The work counter omits the worker's streaming outbox. */
 let count_work = (~step_limit, ~prev=?, (elab, eval_info)) =>
@@ -315,35 +336,151 @@ let same_exp = (a: Exp.t, b: Exp.t): bool =>
 let same_result = (a: Exp.t, ~a_is_value=is_value(a), b: Exp.t): bool =>
   a_is_value == is_value(b) && same_exp(a, b);
 
-/* The parses have different ids. Match test sites by source position and
-   compare every instance, including repeated executions of the same test. */
-let same_tests =
+/* --- What differs, for the message --- */
+
+let show = (exp: Exp.t): string =>
+  exp
+  |> ExpToSegment.exp_to_segment(
+       ~settings=ExpToSegment.Settings.editable(~inline=true),
+       _,
+     )
+  |> Printer.of_segment(~holes="?", _);
+
+/* Both texts from shortly before the first byte in which they differ, or from
+   the start if they do not. Cut between characters, as the output is read as UTF-8. */
+let excerpts = (a: string, b: string): (string, string) => {
+  let shorter = min(String.length(a), String.length(b));
+  let rec first_difference = i =>
+    i < shorter && a.[i] == b.[i] ? first_difference(i + 1) : i;
+  let start = a == b ? 0 : max(0, first_difference(0) - 40);
+  let rec boundary = (s, i) =>
+    i > 0 && i < String.length(s) && Char.code(s.[i]) land 0xC0 == 0x80
+      ? boundary(s, i - 1) : min(i, String.length(s));
+  let cut = s => {
+    let from = boundary(s, start);
+    let until = boundary(s, start + 160);
+    (from > 0 ? "..." : "")
+    ++ String.sub(s, from, until - from)
+    ++ (until < String.length(s) ? "..." : "");
+  };
+  (cut(a), cut(b));
+};
+
+let versus = (scratch: string, incr: string): string =>
+  Printf.sprintf("%s from scratch, %s with the cache", scratch, incr);
+
+let show_both = (scratch: Exp.t, incr: Exp.t): string => {
+  let (a, b) = (show(scratch), show(incr));
+  if (a == b) {
+    "both print as " ++ fst(excerpts(a, b));
+  } else {
+    let (a, b) = excerpts(a, b);
+    versus("`" ++ a ++ "`", "`" ++ b ++ "`");
+  };
+};
+
+/* The first test in which the runs differ, if any. The parses have different
+   ids. Match test sites by source position and compare every instance,
+   including repeated executions of the same test. */
+let tests_difference =
     (
       ids,
       other_ids,
       tests: list(TestMap.report),
       other_tests: list(TestMap.report),
-    ) => {
-  let same_instance = (a: TestMap.instance_report, b: TestMap.instance_report) =>
-    a.status == b.status && a.hint == b.hint && same_exp(a.exp, b.exp);
-  List.equal(
-    ((id, reports), (other_id, other_reports)) =>
-      List.find_index(Id.equal(id), ids)
-      == List.find_index(Id.equal(other_id), other_ids)
-      && List.equal(same_instance, reports, other_reports),
-    tests,
-    other_tests,
-  );
+    )
+    : option(string) => {
+  let same_site = (id, other_id) =>
+    List.find_index(Id.equal(id), ids)
+    == List.find_index(Id.equal(other_id), other_ids);
+  let rec instances =
+          (
+            n,
+            reports: list(TestMap.instance_report),
+            others: list(TestMap.instance_report),
+          ) =>
+    switch (reports, others) {
+    | ([], []) => None
+    | ([a, ..._], [b, ..._]) when a.status != b.status =>
+      Some(
+        Printf.sprintf(
+          "run %d is %s: `%s`",
+          n,
+          versus(
+            TestStatus.to_string(a.status),
+            TestStatus.to_string(b.status),
+          ),
+          fst(excerpts(show(a.exp), show(a.exp))),
+        ),
+      )
+    | ([a, ..._], [b, ..._]) when !same_exp(a.exp, b.exp) =>
+      Some(Printf.sprintf("run %d is %s", n, show_both(a.exp, b.exp)))
+    | ([a, ..._], [b, ..._]) when a.hint != b.hint =>
+      let hint = Option.value(~default="none");
+      Some(
+        Printf.sprintf(
+          "run %d has the hint %s",
+          n,
+          versus(hint(a.hint), hint(b.hint)),
+        ),
+      );
+    | ([_, ...reports], [_, ...others]) =>
+      instances(n + 1, reports, others)
+    | ([], [_, ..._])
+    | ([_, ..._], []) =>
+      Some(
+        "runs: "
+        ++ versus(
+             string_of_int(n - 1 + List.length(reports)),
+             string_of_int(n - 1 + List.length(others)),
+           ),
+      )
+    };
+  let rec go = (n, tests, others) =>
+    switch (tests, others) {
+    | ([], []) => None
+    | ([(id, reports), ...tests], [(other_id, others_reports), ...others]) =>
+      let found =
+        same_site(id, other_id)
+          ? instances(1, reports, others_reports)
+          : Some("another test in its place with the cache");
+      switch (found) {
+      | Some(what) => Some(Printf.sprintf("test %d, %s", n, what))
+      | None => go(n + 1, tests, others)
+      };
+    | ([], [_, ..._])
+    | ([_, ..._], []) =>
+      Some(
+        "tests that ran: "
+        ++ versus(
+             string_of_int(n - 1 + List.length(tests)),
+             string_of_int(n - 1 + List.length(others)),
+           ),
+      )
+    };
+  go(1, tests, other_tests);
 };
 
 let check_results =
     (scratch_ids, incr_ids, (scratch, tests), (incr, incr_tests)) => {
   let finished = is_value(scratch);
   if (!same_result(scratch, ~a_is_value=finished, incr)) {
-    raise(Unmeasured(Mismatch("final result")));
+    raise(
+      Differs({
+        what: "final result",
+        detail: show_both(scratch, incr),
+      }),
+    );
   };
-  if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
-    raise(Unmeasured(Mismatch("test results")));
+  switch (tests_difference(scratch_ids, incr_ids, tests, incr_tests)) {
+  | Some(detail) =>
+    raise(
+      Differs({
+        what: "test results",
+        detail,
+      }),
+    )
+  | None => ()
   };
   let has_status = status =>
     List.exists(
@@ -362,18 +499,33 @@ let check_results =
   };
 };
 
-let rep = (~step_limit, ~fresh): rep => {
-  let (original, edited, incr_ids) = fresh();
+type input = {
+  original: Exp.t,
+  edited: Exp.t,
+  /* in source order */
+  ids: list(Id.t),
+};
+
+/* Evaluate the edited program both ways and compare the results: what every
+   mode does with every program. `input` and what `fresh` gives are two parses
+   of it. */
+let compare_runs = (~step_limit, ~fresh: unit => input, input: input) => {
   let (prev, _) =
-    count_work(~step_limit, StandaloneProgram.prepare(original));
-  let (_, other_edited, scratch_ids) = fresh();
-  let scratch = StandaloneProgram.prepare(other_edited);
-  let incr = StandaloneProgram.prepare(edited);
+    count_work(~step_limit, StandaloneProgram.prepare(input.original));
+  let other = fresh();
+  let scratch = StandaloneProgram.prepare(other.edited);
+  let incr = StandaloneProgram.prepare(input.edited);
   let (scratch_result, scratch_ms, _) =
     timed_evaluation(~step_limit, ~prev=IncrEval.empty, scratch);
   let (incr_result, incr_ms, cache) =
     timed_evaluation(~step_limit, ~prev, incr);
-  check_results(scratch_ids, incr_ids, scratch_result, incr_result);
+  check_results(other.ids, input.ids, scratch_result, incr_result);
+  (prev, (scratch, scratch_ms), (incr, incr_ms, cache));
+};
+
+let rep = (~step_limit, ~fresh, input): rep => {
+  let (prev, (scratch, scratch_ms), (incr, incr_ms, cache)) =
+    compare_runs(~step_limit, ~fresh, input);
   let (_, scratch_steps) = count_work(~step_limit, scratch);
   /* Already a value (a lesson that is a bare 0): nothing to re-evaluate,
      and a ratio of two empty runs' overheads would only skew the report. */
@@ -397,47 +549,71 @@ let rep = (~step_limit, ~fresh): rep => {
 };
 
 let measure =
-    (~reps, ~budget_ms, ~step_limit, scenario, path: string): outcome => {
+    (~reps, ~budget_ms, ~step_limit, ~literal, ~fresh, input): outcome => {
+  let start = now();
+  let first = rep(~step_limit, ~fresh, input);
+  let rec go = (remaining, acc) =>
+    if (remaining == 0 || now() -. start >= budget_ms) {
+      List.rev(acc);
+    } else {
+      let next = rep(~step_limit, ~fresh, fresh());
+      if (next.counts != first.counts) {
+        failwith("inconsistent counts across repetitions");
+      };
+      go(remaining - 1, [next, ...acc]);
+    };
+  Measured({
+    literal,
+    reps: go(reps - 1, [first]),
+    counts: first.counts,
+  });
+};
+
+let compare_only = (~step_limit, ~literal as _, ~fresh, input): outcome => {
+  ignore(compare_runs(~step_limit, ~fresh, input));
+  Compared;
+};
+
+/* What `run` finds for a program and its edit */
+let with_edit = (~run, scenario, path: string): outcome => {
   let load = () => scenario == Last ? parse(path) : parse_text(fixture);
+  let edited = ((parsed: MakeTerm.t, ids) as program) =>
+    Option.map(
+      ((target, from, to_)) =>
+        (
+          scenario == Structural
+            ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
+          {
+            original: parsed.term,
+            edited: edit(scenario, ~target, ~to_, parsed.term),
+            ids,
+          },
+        ),
+      literal(scenario, program),
+    );
+  let fresh = () =>
+    switch (load()) {
+    | Some(program) =>
+      switch (edited(program)) {
+      | Some((_, input)) => input
+      | None => failwith("perf_incr: a second parse differs")
+      }
+    | None => failwith("perf_incr: a second parse failed")
+    };
   try(
     switch (load()) {
     | None => Unparsed
-    | Some(original) =>
-      switch (literal(scenario, original)) {
+    | Some(program) =>
+      switch (edited(program)) {
       | None => NoLiteral
-      | Some((_, from, to_)) =>
-        let fresh = () =>
-          switch (load()) {
-          | Some((parsed, ids) as input) =>
-            switch (literal(scenario, input)) {
-            | Some((target, _, to_)) => (
-                parsed.term,
-                edit(scenario, ~target, ~to_, parsed.term),
-                ids,
-              )
-            | None => failwith("perf_incr: a second parse differs")
-            }
-          | None => failwith("perf_incr: a second parse failed")
-          };
-        let start = now();
-        let first = rep(~step_limit, ~fresh);
-        let rec go = (remaining, acc) =>
-          if (remaining == 0 || now() -. start >= budget_ms) {
-            List.rev(acc);
-          } else {
-            let next = rep(~step_limit, ~fresh);
-            if (next.counts != first.counts) {
-              failwith("inconsistent counts across repetitions");
-            };
-            go(remaining - 1, [next, ...acc]);
-          };
-        Measured({
-          literal:
-            scenario == Structural
-              ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
-          reps: go(reps - 1, [first]),
-          counts: first.counts,
-        });
+      | Some((literal, input)) =>
+        try(run(~literal, ~fresh, input)) {
+        | Differs(difference) =>
+          Mismatch({
+            edit: literal,
+            difference,
+          })
+        }
       }
     }
   ) {
@@ -448,6 +624,7 @@ let measure =
 
 let status = outcome =>
   switch (outcome) {
+  | Compared
   | Measured(_) => "ok"
   | NoLiteral => "no-literal"
   | ZeroSteps => "zero-steps"
@@ -455,7 +632,7 @@ let status = outcome =>
   | Unparsed => "unparsed"
   | Indeterminate => "indet"
   | FailedTest => "failed-test"
-  | Mismatch(reason) => "mismatch: " ++ reason
+  | Mismatch({ difference: { what, _ }, _ }) => "mismatch: " ++ what
   | Failed(msg) => "error: " ++ msg
   };
 
@@ -477,13 +654,17 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
           ("scratch_ms", floats(r => r.scratch_ms, reps)),
           ("incr_ms", floats(r => r.incr_ms, reps)),
         ]
+      | Mismatch({ edit, difference }) => [
+          ("literal", `String(edit)),
+          ("difference", `String(difference.detail)),
+        ]
+      | Compared
       | NoLiteral
       | ZeroSteps
       | OverLimit
       | Unparsed
       | Indeterminate
       | FailedTest
-      | Mismatch(_)
       | Failed(_) => []
       }
     ),
@@ -516,6 +697,63 @@ let same_result_of_files = (a: string, b: string) => {
   exit(same ? 0 : 1);
 };
 
+/* --compare: exits with 1 if the two evaluations of a program differ, or could
+   not be compared, which must not pass for agreement. The results of a program
+   that ends unfinished or with a failing test are compared like any other. */
+let compare_programs = (~step_limit, programs) => {
+  let outcomes =
+    List.map(
+      ((scenario, path)) =>
+        (path, with_edit(~run=compare_only(~step_limit), scenario, path)),
+      programs,
+    );
+  let problems =
+    List.filter_map(
+      ((path, outcome)) =>
+        switch (outcome) {
+        | Mismatch({ edit, difference: { what, detail } }) =>
+          Some(
+            Printf.sprintf(
+              "%s, after the edit %s: %s differ: %s",
+              path,
+              edit,
+              what,
+              detail,
+            ),
+          )
+        | OverLimit
+        | Unparsed
+        | Failed(_) =>
+          Some(Printf.sprintf("%s: not compared: %s", path, status(outcome)))
+        | Compared
+        | Measured(_)
+        | NoLiteral
+        | ZeroSteps
+        | Indeterminate
+        | FailedTest => None
+        },
+      outcomes,
+    );
+  let compared =
+    List.length(outcomes)
+    - List.length(List.filter(((_, o)) => o == NoLiteral, outcomes));
+  if (problems == []) {
+    Printf.printf(
+      "Incremental evaluation: %d programs give the same after an edit as from scratch.\n",
+      compared,
+    );
+    exit(0);
+  } else {
+    Printf.printf(
+      "Incremental evaluation FAILED for %d of %d programs. Evaluated again after an edit, with the cache of the run before it, they do not give what an evaluation from scratch gives. See docs/performance.md, \"Stale results\".\n",
+      List.length(problems),
+      compared,
+    );
+    List.iter(p => print_endline("  " ++ p), problems);
+    exit(1);
+  };
+};
+
 let () = {
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--same-result", a, b] => same_result_of_files(a, b)
@@ -527,6 +765,7 @@ let () = {
     prerr_endline("perf_incr: --reps must be a positive integer");
     exit(2);
   };
+  let compare_only = ref(false);
   let rec parse_args = ((reps, budget_ms, step_limit, out, paths)) =>
     fun
     | [] => (reps, budget_ms, step_limit, out, List.rev(paths))
@@ -537,6 +776,10 @@ let () = {
         parse_args((n, budget_ms, step_limit, out, paths), rest)
       | Some(_)
       | None => invalid_reps()
+      }
+    | ["--compare", ...rest] => {
+        compare_only := true;
+        parse_args((reps, budget_ms, step_limit, out, paths), rest);
       }
     | ["--budget-ms", n, ...rest] =>
       parse_args((reps, float_of_string(n), step_limit, out, paths), rest)
@@ -563,17 +806,26 @@ let () = {
       },
     roots,
   );
-  let results =
+  let programs =
     List.map(path => (Last, path), List.concat_map(find_programs, roots))
     @ [
       (Early, "generated/early-literal"),
       (Structural, "generated/structural"),
-    ]
+    ];
+  if (compare_only^) {
+    compare_programs(~step_limit, programs);
+  };
+  let results =
+    programs
     |> List.map(((scenario, path)) => {
          /* the path first, so a hang or crash names the program */
          Printf.eprintf("%s: %!", path);
          let outcome =
-           measure(~reps, ~budget_ms, ~step_limit, scenario, path);
+           with_edit(
+             ~run=measure(~reps, ~budget_ms, ~step_limit),
+             scenario,
+             path,
+           );
          Printf.eprintf(
            "%s\n%!",
            switch (outcome) {
@@ -584,13 +836,20 @@ let () = {
                counts.incr_steps,
                List.length(reps),
              )
+           | Mismatch({ edit, difference }) =>
+             Printf.sprintf(
+               "%s, after %s: %s",
+               status(outcome),
+               edit,
+               difference.detail,
+             )
+           | Compared
            | NoLiteral
            | ZeroSteps
            | OverLimit
            | Unparsed
            | Indeterminate
            | FailedTest
-           | Mismatch(_)
            | Failed(_) => status(outcome)
            },
          );

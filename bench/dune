@@ -28,8 +28,34 @@
  (modules perf_incr)
  (libraries haz3lcore yojson js_of_ocaml)
  (modes js)
+ ; As in scaling/dune: the source map is half the bundle, which node reads.
+ (js_of_ocaml
+  (link_flags
+   (:standard --no-source-map)))
  (preprocess
   (pps js_of_ocaml-ppx)))
+
+; Fails if evaluating a program again after an edit, with the cache, gives
+; another result than from scratch (docs/performance.md, "Stale results"). Here,
+; as the comparison is the report's own. One process: it runs beside the scaling
+; check, which leaves a core free. From the root, so that it names the programs
+; by their paths in the repository.
+
+(rule
+ (alias test-perf)
+ (deps
+  (source_tree ../hazel-programs)
+  (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_RERUN))
+ (action
+  (chdir
+   %{workspace_root}
+   (run
+    node
+    --stack-size=8192
+    %{dep:perf_incr.bc.js}
+    --compare
+    hazel-programs))))
 
 (executable
  (name hazel_bench)
