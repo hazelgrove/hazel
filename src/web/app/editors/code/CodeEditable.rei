@@ -4,11 +4,19 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Perform(Haz3lcore.Action.t)
+    | RenameField(RenameField.action)
     | TAB
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
   exception CantReset;
-  let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  let update:
+    (
+      ~check_rename: Haz3lcore.Rename.check=?,
+      ~settings: Settings.t,
+      t,
+      Model.t
+    ) =>
+    Updated.t(Model.t);
   /* A SetModel is an undo step only if undo would visibly restore
    * something. */
   let model_step:
@@ -146,6 +154,7 @@ module View: {
   };
   let deco:
     (
+      ~rename: option(RenameField.t),
       ~expand_selection: bool=?,
       ~root: Haz3lcore.Sort.t,
       ~syntax: Haz3lcore.CachedSyntax.t,

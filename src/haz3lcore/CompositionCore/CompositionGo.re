@@ -15,64 +15,16 @@ module Local = {
 
   module Utils = {
     let get_inner_term_id = (inner_term: inner_term, node: node): Id.t => {
-      /*
-       Returns the specified "inner_term" from the "curr_node_info"
-
-       E.g. If current node is "x" in a program "let x : Int = 2 + 3 in 100 + 200",
-       calling get_inner_term_id(curr_node_info, Pat) will return the id of the pattern "x : Int",
-       calling get_inner_term_id(curr_node_info, Def) will return the id of the definition "2 + 3",
-       calling get_inner_term_id(curr_node_info, Body) will return the id of the body "100 + 200".
-       */
-      switch (node.info) {
-      | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(pat, def, body) =>
-          switch (inner_term) {
-          | Pat => Pat.rep_id(pat)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
-          }
-        | TyAlias(tpat, tdef, body) =>
-          switch (inner_term) {
-          | Pat => TPat.rep_id(tpat)
-          | Def => Typ.rep_id(tdef)
-          | Body => Exp.rep_id(body)
-          }
-        | ModuleExp(mp, def, body) =>
-          switch (inner_term) {
-          | Pat => MPat.rep_id(mp)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
-          }
-        | _ =>
-          raise(
-            Failure(
-              "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
-            ),
-          )
-        }
-      | InfoMod({ user_term: item, _ }) =>
-        let part =
-          switch (inner_term) {
-          | Pat => Mod.pat(item)
-          | Def => Mod.def(item)
-          | Body => None
-          };
-        switch (part) {
-        | Some(part) => Any.rep_id(part)
-        | None =>
-          raise(
-            Failure(
-              "Module members end at their `;` and have no body; a bare expression or hole item has no pattern",
-            ),
-          )
+      let (pat, def, body) = GeneralTreeUtils.declaration_parts(node.info);
+      let part =
+        switch (inner_term) {
+        | Pat => pat
+        | Def => def
+        | Body => body
         };
-      | _ =>
-        raise(
-          Failure(
-            "Current node is not a let or type alias expression, so no pattern to update",
-          ),
-        )
+      switch (part) {
+      | Some(id) => id
+      | None => raise(Failure("This declaration has no such part."))
       };
     };
 
@@ -1149,7 +1101,10 @@ module Local = {
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
-          let new_node = node_of_cursor(new_node_map, new_z, new_info_map);
+          /* By its id, which the edit of its pattern keeps: the caret is now at
+             the end of the pattern, where a signature has bindings too. */
+          let new_node =
+            HighLevelNodeMap.find(new_node_map, id_of(initial_node));
           switch (
             PerformUtils.static_error_check(
               ~edit_action=e,
@@ -1174,89 +1129,70 @@ module Local = {
               |> OptUtil.get_or_fail(
                    "Failed trying to rename all occurences of the pattern. Could not find the new pattern in the statics map.",
                  );
-            let old_names = GeneralTreeUtils.get_var_names_from_pat(old_pat);
-            let new_names = GeneralTreeUtils.get_var_names_from_pat(new_pat);
-            /* Old pattern binding no names (hole/wild) has no use sites to
-               rewrite; any other bound-name count change makes old→new use
-               site mapping ambiguous, so reject rather than silently leaving
-               stale references. */
-            if (!List.is_empty(old_names)
-                && List.length(old_names) != List.length(new_names)) {
+            let old_binders =
+              GeneralTreeUtils.binders_of(~params=true, old_pat);
+            let new_binders =
+              GeneralTreeUtils.binders_of(~params=true, new_pat);
+            /* A pattern without names, as a hole, has no uses to rewrite. */
+            let renamings =
+              List.is_empty(old_binders)
+                ? Some(List.map(new_binders, ~f=by => (None, by)))
+                : ListUtil.combine_opt(
+                    List.map(old_binders, ~f=Option.some),
+                    new_binders,
+                  );
+            switch (renamings) {
+            | None =>
+              let binds = (binders: Binding.s) =>
+                "binds "
+                ++ string_of_int(List.length(binders))
+                ++ " name(s) ("
+                ++ String.concat(~sep=", ", Binding.variable_names(binders))
+                ++ ")";
               Error(
                 Action.Failure.Composition_action_failure(
-                  "Cannot rewrite use sites: the old pattern binds "
-                  ++ string_of_int(List.length(old_names))
-                  ++ " name(s) ("
-                  ++ String.concat(~sep=", ", old_names)
-                  ++ ") but the new pattern binds "
-                  ++ string_of_int(List.length(new_names))
-                  ++ " ("
-                  ++ String.concat(~sep=", ", new_names)
-                  ++ "). Keep the same number of bound names, or update the definition and body references explicitly.",
+                  "Cannot rewrite use sites: the old pattern "
+                  ++ binds(old_binders)
+                  ++ " but the new pattern "
+                  ++ binds(new_binders)
+                  ++ ". Keep the same number of bound names, or update the definition and body references explicitly.",
                 ),
               );
-            } else {
-              /* Capture pre-check: statics won't flag capture (the reference
-                 still resolves), so reject genuinely-new names that already
-                 occur anywhere in this binding's scope. Conservative:
-                 over-rejects some shadow-safe cases. */
-              let added_names =
-                List.filter(
-                  ~f=n => !List.mem(old_names, n, ~equal=Poly.equal),
-                  new_names,
-                );
-              let scope_root = id_of(initial_node);
-              let taken_name =
-                List.find(
-                  ~f=
-                    GeneralTreeUtils.name_occurs_within(
-                      ~root_id=scope_root,
-                      ~info_map=initial_info_map,
-                    ),
-                  added_names,
-                );
-              switch (taken_name) {
-              | Some(name) =>
-                Error(
-                  Action.Failure.Composition_action_failure(
-                    "Not renaming to \""
-                    ++ name
-                    ++ "\": that name already occurs as a binder or variable reference within this binding's scope, so the rename could silently change which binding existing references point to. Choose a name that is unused in this scope.",
-                  ),
-                )
-              | None =>
-                /* Hybrid refs: pre-edit [[co_ctx]] for the filter, post-edit
-                   term + [[new_info_map]] for the body, so renames see stale
-                   spellings but paths stay consistent after follow-up edits
-                   (see [[GeneralTreeUtils.get_refs_to_after_pattern_edit]]). */
-                let final_z =
-                  List.is_empty(old_names)
-                    ? new_z
-                    : GeneralTreeUtils.update_use_sites_of_pat(
-                        ~z=new_z,
-                        ~co_ctx=
-                          GeneralTreeUtils.get_refs_to_after_pattern_edit(
-                            ~pre_edit_let_info=initial_node.info,
-                            ~post_edit_let_info=new_node.info,
-                            new_info_map,
-                          ),
-                        ~old_names,
-                        ~new_names,
-                      );
-                /* Belt-and-suspenders: re-validate after the use-site rewrite;
-                   anything the pre-checks missed must not grow the error count. */
-                let initial_errors = ErrorPrint.all(initial_info_map);
-                let final_errors = ErrorPrint.all(mk_statics(final_z));
-                if (List.length(final_errors) > List.length(initial_errors)) {
-                  Error(
-                    Action.Failure.Composition_action_failure(
-                      "Not applying the rename: rewriting the use sites would introduce new static error(s): "
-                      ++ String.concat(~sep=", ", final_errors),
-                    ),
-                  );
-                } else {
-                  Ok(final_z);
+            | Some(renamings) =>
+              let before = initial_info_map;
+              let final_z =
+                GeneralTreeUtils.rename_uses(~before, renamings, new_z);
+              let after =
+                phys_equal(final_z, new_z)
+                  ? new_info_map : mk_statics(final_z);
+              let final_errors = ErrorPrint.all(after);
+              let refusal =
+                switch (
+                  List.find_map(renamings, ~f=renaming =>
+                    GeneralTreeUtils.capture(
+                      ~before,
+                      ~after,
+                      ~pat_before=target_id,
+                      ~pat_after=new_target_id,
+                      renaming,
+                    )
+                  )
+                ) {
+                | Some(_) as refused => refused
+                | None
+                    when
+                      List.length(final_errors)
+                      > List.length(ErrorPrint.all(before)) =>
+                  Some(
+                    "Not applying the rename: rewriting the use sites would introduce new static error(s): "
+                    ++ String.concat(~sep=", ", final_errors),
+                  )
+                | None => None
                 };
+              switch (refusal) {
+              | Some(message) =>
+                Error(Action.Failure.Composition_action_failure(message))
+              | None => Ok(final_z)
               };
             };
           };
@@ -1469,7 +1405,7 @@ module Local = {
           Ok(
             PerformUtils.normalize_top_level(
               ~before=z,
-              Materialize.all(new_z, ~root=Exp),
+              Materialize.all(new_z, ~root=syntax.root),
             ),
           )
         | Error(e) => Error(e)
@@ -1493,26 +1429,44 @@ module Local = {
 };
 
 module Public = {
-  let mk_statics_with = (settings: Language.CoreSettings.t, z: Zipper.t) =>
+  let mk_statics_with =
+      (~root=Sort.Exp, settings: Language.CoreSettings.t, z: Zipper.t) =>
     Language.(
       fst(
         Statics.mk(
           settings,
           Builtins.ctx_init(Some(Operators.default_mode)),
-          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          MakeTerm.from_zip_for_sem(z, ~root).term,
         ),
       )
     );
   let mk_statics = (z: Zipper.t): Language.StaticsBase.Map.t =>
     mk_statics_with(Language.CoreSettings.on, z);
-  let go = Local.go(~mk_statics, ~initial_info_map=None);
+  let go = (~syntax: CachedSyntax.t, ~z, ~a) =>
+    Local.go(
+      ~syntax,
+      ~z,
+      ~a,
+      ~mk_statics=
+        mk_statics_with(~root=syntax.root, Language.CoreSettings.on),
+      ~initial_info_map=None,
+    );
   /* With the editor's statics for this zipper in hand (CachedStatics.
      for_zipper), both maps of the error check are computed the editor's
      way — same settings — so the comparison stays fair while the initial
      pass is skipped. */
   let go_with_editor_statics =
-      (~settings: Language.CoreSettings.t, ~initial: CachedStatics.t) =>
+      (
+        ~settings: Language.CoreSettings.t,
+        ~initial: CachedStatics.t,
+        ~syntax: CachedSyntax.t,
+        ~z,
+        ~a,
+      ) =>
     Local.go(
+      ~syntax,
+      ~z,
+      ~a,
       ~mk_statics=
         z => {
           /* The full record, computed with the editor's settings and
@@ -1523,7 +1477,7 @@ module Public = {
               ~settings,
               ~is_dynamic_term=false,
               ~stitch=x => x,
-              ~root=Sort.Exp,
+              ~root=syntax.root,
               z,
             );
           CachedStatics.offer(~settings, z, full);

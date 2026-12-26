@@ -106,6 +106,12 @@ let row_id = id => row_prefix ++ Id.to_string(id);
 let id_of_row = row =>
   Option.bind(String.chop_prefix(row, ~prefix=row_prefix), ~f=Id.of_string);
 
+/* The command registry dispatches the configured shortcut. A row menu
+   can use this same entry point by giving its row focus before dispatch. */
+let focused_row = () =>
+  find(".outline-row:focus")
+  |> Option.bind(~f=el => id_of_row(Js.to_string(el##.id)));
+
 /* The tree only mounts visible rows. Query them when browsing instead
    of maintaining another ordered list on every edit. */
 type row = {

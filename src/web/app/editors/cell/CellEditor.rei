@@ -30,6 +30,17 @@ module Update: {
   let takes: (mode, ContextMenu.command) => bool;
   let update:
     (~settings: Settings.t, ~mode: mode, t, Model.t) => Updated.t(Model.t);
+  let update_stitched:
+    (
+      ~settings: Settings.t,
+      ~mode: mode,
+      ~put: ('m, Model.t) => 'm,
+      ~map_programs: ('m, (Model.t, Language.Exp.t) => Model.t) => 'm,
+      t,
+      Model.t,
+      'm
+    ) =>
+    Updated.t('m);
   /* The run that the result's dynamics come from; Unsettled also while an
      edit's deferred statics are waiting. */
   let run: Model.t => Language.Dynamics.run;

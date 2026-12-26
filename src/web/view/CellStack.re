@@ -413,12 +413,14 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
           AdjustIndent(_) |
           ToggleLineComment |
           EditEntries(_) |
+          Rename(_) |
           Structural(_) |
           Project(
             SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
             NewlineInString,
           ),
         )
+      | RenameField(_)
       | TAB
       | DebugConsole(_) =>
         let* whole =
@@ -492,6 +494,11 @@ module View = {
              ~f=(i, (id, local)) => {
                let active = active(stack, id);
                let last = i + 1 == count;
+               /* The draft lives with the program, including quiet field updates. */
+               let local: CodeEditable.Model.t = {
+                 ...local,
+                 rename: active ? editor.editor.rename : None,
+               };
                /* The value drawer belongs below the entire stack. Keep
                   the probe state intact for all edits. */
                let local: CodeEditable.Model.t =

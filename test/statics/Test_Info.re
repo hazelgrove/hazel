@@ -722,6 +722,14 @@ let binding_tests = [
           exp_where(infos("string_length"), is_var("string_length")),
         ),
       );
+      check(
+        option(id),
+        "a filter's metavariable",
+        None,
+        Info.get_binding_site(
+          exp_where(infos("let $v = 0 in pause $v in 1"), is_var("$v")),
+        ),
+      );
     },
   ),
   test_case(
@@ -802,6 +810,41 @@ let binding_tests = [
         Some(binder),
         Info.get_binding_site(use),
       );
+    },
+  ),
+  test_case(
+    "get_binding_site: a module hides C but not C~T",
+    `Quick,
+    () => {
+      /* MakeTerm drops constructor annotations, so read these with Menhir. */
+      let is =
+        MenhirParser.Interface.parse_program(
+          "type T = +C +D in module C = { let x = 1 } in (C, C~T, C/~, D/~)",
+        )
+        |> MenhirParser.Conversion.Exp.of_menhir_ast
+        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+        |> infos_of_term;
+      let site = (name, written) =>
+        exp_where(
+          is,
+          fun
+          | Constructor(n, ty) => String.equal(n, name) && written(ty)
+          /* Only constructor expressions. */
+          | _ => false,
+        )
+        |> Info.get_binding_site;
+      let m = Some(Info.id_of(pat_where(is, is_pat_var("C"))));
+      let c = Some(Info.id_of(typ_where(is, is_tyvar("C"))));
+      let free = ty => Option.exists(ty, ~f=Option.is_none);
+      check(option(id), "C", m, site("C", Option.is_none));
+      check(
+        option(id),
+        "C~T",
+        c,
+        site("C", ty => Option.is_some(Option.join(ty))),
+      );
+      check(option(id), "C/~", m, site("C", free));
+      check(option(id), "D/~", None, site("D", free));
     },
   ),
   test_case("get_binding_site: non-binding forms have none", `Quick, () =>

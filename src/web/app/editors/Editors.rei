@@ -12,6 +12,7 @@ module Model: {
   let mode_of: t => mode;
   /* `model` as an undo entry holds it, with none of the assistant's state. */
   let without_chats: t => t;
+  let without_rename: t => t;
   /* `model`, from the undo history, with the assistant of each slide as it is
      now; `from` is what the page shows. */
   let with_present_chats: (~from: t, t) => t;

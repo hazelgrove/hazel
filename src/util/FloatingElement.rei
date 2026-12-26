@@ -7,7 +7,8 @@
    simpler alternatives don't work.
 
    To float an element: give it class `floating-fixed`, the data attributes
-   `data-float-anchor-class` (the ancestor to measure against),
+   `data-float-anchor-class` (the ancestor to measure against, or the
+   descendant of the row named by `data-float-anchor-id`),
    `data-float-local-top`/`-left` (offset from that ancestor, in pixels) and
    optionally `data-float-anchor-edge="bottom"` to hang off the anchor's
    bottom rather than its top, `data-float-anchor-edge-x="right"` to measure
@@ -26,6 +27,6 @@ let clip_span:
 /* Position every `.floating-fixed` in the document that is displayed. Call after each render. */
 let update_all: unit => unit;
 
-/* Keep floating elements positioned while `#main`, or a scroller inside it,
+/* Keep floating elements positioned while any pane
    scrolls. Call once at startup; repeat calls are ignored. */
 let setup_scroll_listener: unit => unit;

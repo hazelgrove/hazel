@@ -30,6 +30,7 @@ let escape: Attr.t;
 let row_id: Util.Id.t => string;
 /* The inverse of row_id. */
 let id_of_row: string => option(Util.Id.t);
+let focused_row: unit => option(Util.Id.t);
 let keys:
   (
     ~parent: option(Util.Id.t),

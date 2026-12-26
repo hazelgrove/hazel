@@ -153,6 +153,7 @@ let suites =
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
+      Test_Rename.tests,
       Test_Highlight.tests,
       Test_Evaluator_ProbeNav.tests,
       Test_StepProvenance.tests,

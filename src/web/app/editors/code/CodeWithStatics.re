@@ -24,6 +24,9 @@ module Model = {
        the very same program and share measurements. Not persisted. */
     view_id: int,
     context_menu: context_menu_state,
+    rename: option(RenameField.t),
+    /* Consumed by the calculation immediately following a checked cell edit. */
+    checked_edit: bool,
     statics: CachedStatics.t,
     dynamics: Language.Dynamics.Map.t,
   };
@@ -46,6 +49,8 @@ module Model = {
     statics,
     dynamics,
     context_menu: None,
+    rename: None,
+    checked_edit: false,
   };
 
   let mk_from_exp =
@@ -167,7 +172,7 @@ module Update = {
         ~run: Language.Dynamics.run,
         ~is_dynamic_term,
         ~ana=?,
-        { editor, statics, view_id, context_menu, _ }: Model.t,
+        { editor, statics, view_id, context_menu, rename, checked_edit, _ }: Model.t,
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
@@ -223,26 +228,28 @@ module Update = {
     /* A deferred edit can change external typing context even when this
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
-      needs_refresh
-        ? do_init(editor)
-        : is_edited
-            ? {
-              ...statics,
-              completion: None,
-              catch_up:
-                Some(
-                  zipper =>
-                    do_init({
-                      ...editor,
-                      state: {
-                        ...editor.state,
-                        zipper,
-                      },
-                    }),
-                ),
-              outdated: true,
-            }
-            : statics;
+      checked_edit && !probes_differ(editor.state.zipper, statics)
+        ? statics
+        : needs_refresh
+            ? do_init(editor)
+            : is_edited
+                ? {
+                  ...statics,
+                  completion: None,
+                  catch_up:
+                    Some(
+                      zipper =>
+                        do_init({
+                          ...editor,
+                          state: {
+                            ...editor.state,
+                            zipper,
+                          },
+                        }),
+                    ),
+                  outdated: true,
+                }
+                : statics;
     PerfMetrics.record_statics_counts(
       ~recompute=needs_refresh,
       ~mode=statics_mode,
@@ -297,6 +304,8 @@ module Update = {
       dynamics,
       view_id,
       context_menu,
+      rename,
+      checked_edit: false,
     };
   };
 };

@@ -41,6 +41,7 @@ module Update: {
     (Model.state, CachedSyntax.t);
   let update:
     (
+      ~check_rename: Rename.check=?,
       ~settings: Language.CoreSettings.t,
       Action.t,
       CachedStatics.t,

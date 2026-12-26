@@ -32,6 +32,7 @@ let is_infix_delimiter_op_prefix: Token.t => bool;
 let is_infix_delimiter_prefix_mold: Mold.t => bool;
 let is_ambiguous_polymorph: Token.t => bool;
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t));
+let atomic_classes: (Token.t, Mold.t) => list(atomic_form);
 module Expansion: {
   let expanding_of: def => option(expansions);
   let sorted_expanding_of: def => option(sorted_expansions);
