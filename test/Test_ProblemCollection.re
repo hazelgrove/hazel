@@ -342,8 +342,7 @@ let static_error_inside_fold = () => {
 };
 
 /* The parentheses directly around a marked tuple are drawn with its mark. */
-let tuple_mark_drawn_over_parens = () => {
-  let src = "let p : (Int, Int) = (1, 2, 3) in p";
+let tuple_mark_drawn_over_parens = (src: string, ()) => {
   let editor = editor_of_src(src);
   let statics = statics_of_editor(editor);
   let exp =
@@ -977,7 +976,12 @@ let nearest_measured_id_cases = [
   test_case(
     "A tuple's mark is drawn over its parentheses",
     `Quick,
-    tuple_mark_drawn_over_parens,
+    tuple_mark_drawn_over_parens("let p : (Int, Int) = (1, 2, 3) in p"),
+  ),
+  test_case(
+    "so is one checked under an implicit typfun (2955/F19)",
+    `Quick,
+    tuple_mark_drawn_over_parens("let p : (a, b) = (1, 2, 3) in p"),
   ),
   test_case(
     "An error inside a fold is shown at the projector",

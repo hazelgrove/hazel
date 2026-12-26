@@ -81,7 +81,7 @@ module Update = {
     | Cut
     | Move(_)
     | Select(_)
-    | Unselect(_)
+    | Unselect
     | Destruct(_)
     | Insert(_)
     | Put_down
@@ -177,7 +177,7 @@ module Update = {
                  Escape(_) |
                  EscapeToLineEnd(_),
                )
-             | Unselect(_)
+             | Unselect
              | Structural(_)
              | Probe(_) => Never
              };
@@ -464,14 +464,14 @@ let incr_eval_overlay = (content: option(Node.t)): list(Node.t) => [
   ),
 ];
 
-/* Decides whether the overlay has content (a prediction exists and the
+/* Decides whether the overlay has content (there is a cache and the
    deco is shown or evaluation is pending); the slot is kept either way. */
 let incr_eval_overlay_for =
-    (~predicted_reuse: option('a), ~show: bool, content: 'a => Node.t)
+    (~incr_eval: option('a), ~show: bool, content: 'a => Node.t)
     : list(Node.t) =>
   incr_eval_overlay(
-    switch (predicted_reuse, show) {
-    | (Some(predicted_reuse), true) => Some(content(predicted_reuse))
+    switch (incr_eval, show) {
+    | (Some(incr_eval), true) => Some(content(incr_eval))
     | (Some(_), false)
     | (None, true)
     | (None, false) => None
@@ -796,7 +796,7 @@ module View = {
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
-        ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
+        ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
         ~show_active_eval: bool=false,
         ~expand_selection=?,
@@ -1014,21 +1014,21 @@ module View = {
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
-    /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
+    /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
     let incr_eval_deco =
       incr_eval_overlay_for(
-        ~predicted_reuse,
+        ~incr_eval,
         ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
-        predicted_reuse =>
+        incr_eval =>
         Highlight.incr_eval(
           ~font_metrics=globals.font_metrics,
           ~syntax=model.editor.syntax,
           ~pending_eval_ids,
           ~show_active_eval,
           ~show_frozen=globals.settings.show_incremental_deco,
-          predicted_reuse,
+          incr_eval,
         )
       );
     let overlays =

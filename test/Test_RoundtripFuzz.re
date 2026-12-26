@@ -20,28 +20,12 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
-  let go = (a: Action.t, z: Zipper.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let statics =
-      CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-    Perform.go(
-      ~settings,
-      ~statics,
-      ~syntax=CachedSyntax.init(z),
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  };
-  switch (go(a, z, ~root=Sort.Exp)) {
+let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (Test_Editing.perform_one(~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
   };
-};
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
@@ -97,18 +81,23 @@ let action_of = (n: int): Action.t => {
 
 let select_of = (k: int): Action.t => {
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-  switch (k / 2 mod 4) {
+  switch (k / 2 mod 5) {
   | 0 => Select(All)
   | 1 => Select(Resize(Local(d, ByToken)))
-  | 2 => Select(Resize(Local(d, ByChar)))
-  | _ => Select(Resize(Line(d)))
+  | 2 => Select(Resize(Line(d)))
+  /* often, as this one ends inside tokens */
+  | _ => Select(Resize(Local(d, ByChar)))
   };
 };
-/* action_of's edits, and selecting, projecting and probing: for laws whose
-   domain includes projectors. */
+let deletions = (d: Util.Direction.t): list(Action.t) =>
+  List.map([Action.ByChar, ByToken, BySmart], ~f=chunk =>
+    Action.Destruct(Local(d, chunk))
+  );
+/* action_of's edits, and selecting, unselecting, deleting both ways and by
+   word, projecting and probing: for laws whose domain includes projectors. */
 let wide_action_of = (n: int): Action.t => {
-  let k = n / 4;
-  switch (n mod 4) {
+  let k = n / 5;
+  switch (n mod 5) {
   | 0 => select_of(k)
   | 1 =>
     switch (k mod 6) {
@@ -119,6 +108,13 @@ let wide_action_of = (n: int): Action.t => {
     | 4 => Probe(ToggleAuto)
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
     }
+  | 2 =>
+    let edits = [
+      Action.Unselect,
+      Cut,
+      ...deletions(Left) @ deletions(Right),
+    ];
+    List.nth_exn(edits, k mod List.length(edits));
   | _ => action_of(k)
   };
 };

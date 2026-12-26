@@ -519,6 +519,21 @@ let tests = [
         "let t = (a=1) in let p : (b=Int) = ⟦t⟧ in p",
         "Missing label b; expecting label b",
       ),
+      marked(
+        "an inconsistent expression lifted into a singleton label",
+        "let x : (a=Int) = ⟦true⟧ in x",
+        "Expecting type Int but got inconsistent type Bool",
+      ),
+      marked(
+        "an undefined constructor lifted into a singleton label",
+        "let x : (a=Int) = ⟦Foo⟧ in x",
+        "Constructor is not defined",
+      ),
+      marked(
+        "an inconsistent argument lifted into a parameterized singleton label",
+        "let x : Option(a=Int) = Some(⟦true⟧) in x",
+        "Expecting type Int but got inconsistent type Bool",
+      ),
       /* A label left out is the one its place has, so is never wrong. */
       unmarked(
         "labels a tuple leaves out",

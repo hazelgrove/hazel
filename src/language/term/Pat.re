@@ -213,19 +213,21 @@ let rec get_num_of_vars = (pat: t) =>
   };
 
 /* The ids p's statics info is stored under: a tuple also owns its
-   entries' `=` tiles, as it owns its commas */
+   entries' `=` tiles, as it owns its commas. A name or `_` is one token; that
+   a `module` binds it is told by a second id, which owns nothing
+   (ImplicitQuantification.mark_module_name). */
 let info_ids = (p: t): list(Id.t) =>
   switch (p.term) {
   | Tuple(entries) => IdTagged.ids(p) @ TupleEntry.eq_ids(entries)
+  | Var(_)
+  | Wild => [IdTagged.rep_id(p)]
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
-  | Wild
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
-  | Var(_)
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
