@@ -170,7 +170,8 @@
     %{exe:../scripts/check_test_linkage.exe}
     haz3ltest
     perf_budgets
-    runner_standin))))
+    runner_standin
+    convert_slides))))
 
 (alias
  (name test-linkage)

@@ -2051,8 +2051,10 @@ let clippable_guard_tests = {
            for type parameters (11 -> 12).
            91 -> 93 adds `readonly` and `private`. Like `module`,
            each has identifier molds as well as the item prefix.
-           Pat, Typ and TPat still cover at most 21 of 93 labels. */
-        "Exp 71/93 | Pat 14/93 | Typ 21/93 | TPat 9/93 | Rul 1/93",
+           93 -> 99 adds the theorem item and the five bare use/filter
+           labels. The latter also have identifier molds. Pat, Typ and TPat
+           still cover at most 26 of 99 labels. */
+        "Exp 76/99 | Pat 19/99 | Typ 26/99 | TPat 14/99 | Rul 1/99",
         table,
       )
     ),
