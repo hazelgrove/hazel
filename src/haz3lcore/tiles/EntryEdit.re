@@ -236,6 +236,11 @@ let fill_end = (ps: Segment.t): Segment.t =>
   | None => [Piece.mk_grout(Convex), ...ps]
   };
 
+/* What a member list without members keeps: its comments, if any */
+let comments = (ps: Segment.t): Segment.t =>
+  List.exists(ps, ~f=p => Piece.is_secondary(p) && !Piece.is_whitespace(p))
+    ? List.filter(ps, ~f=Piece.is_secondary) : [];
+
 let render = (~permutation=false, b, items) => {
   /* An open last binding would take in what now follows it. */
   let items =
@@ -293,7 +298,16 @@ let render = (~permutation=false, b, items) => {
     );
   let ps = b.prefix @ pieces @ b.suffix;
   b.finish(
-    Sort.equal(b.sort, Mod) ? List.is_empty(items) ? [] : ps : fill_end(ps),
+    if (Sort.equal(b.sort, Exp)) {
+      fill_end(ps);
+    } else if (List.is_empty(items)) {
+      switch (comments(ps)) {
+      | [] => []
+      | kept => [Piece.mk_grout(Convex), ...kept]
+      };
+    } else {
+      ps;
+    },
   );
 };
 
@@ -437,6 +451,11 @@ let into = (b, k, i: item, taken) => {
             {
               ...inner,
               items: rows,
+              prefix:
+                comments(members)
+                |> List.rev
+                |> List.drop_while(~f=Piece.is_whitespace)
+                |> List.rev,
               suffix: [newline(), ...spaces(i.col)],
             },
             rows,

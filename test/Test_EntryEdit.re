@@ -99,6 +99,24 @@ let comment_before_end = () => {
     "module M = { let y = 2; test true end # c # } in\n0",
   );
 };
+/* An empty module keeps a comment that belongs to no member */
+let comment_in_empty = () => {
+  expect(
+    "let x = 1 in\nmodule M = {\n  # todo #\n} in\n0",
+    [0],
+    at => E.Move(Into(at(1))),
+    "module M = {\n  # todo #\n  let x = 1\n} in\n0",
+  );
+  let src = "module M = {\n  let x = 1\n  # todo #\n} in\n0";
+  let empty = "module M = {¿\n  # todo #\n} in\n";
+  expect(src, [1], _ => E.Delete, empty ++ "0");
+  expect(
+    src,
+    [1],
+    at => E.Move(After(at(0))),
+    empty ++ "let x = 1 in\n0",
+  );
+};
 let open_end = () => {
   let seg = read("let x = 1 in\nlet y =");
   let y = id(seg, 1);
@@ -470,6 +488,7 @@ let tests = (
   [
     test_case("move and delete", `Quick, examples),
     test_case("comment before the end", `Quick, comment_before_end),
+    test_case("comment in an empty module", `Quick, comment_in_empty),
     test_case("open end", `Quick, open_end),
     test_case("nested end", `Quick, nested_end),
     test_case("open middle", `Quick, open_middle),
