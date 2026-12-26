@@ -89,6 +89,7 @@ let split_views:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
+    ~drawer: Util.Id.t => option(Virtual_dom.Vdom.Node.t)=?,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)
@@ -109,3 +110,13 @@ let all:
 let key_handoff:
   (Haz3lcore.Editor.t, Util.Key.t, list(Util.Id.t)) =>
   option(Haz3lcore.Action.project);
+
+let below_wrapper:
+  (
+    FontMetrics.t,
+    int,
+    ~program_value: bool,
+    ~rows: option(int),
+    Util.WebUtil.Node.t
+  ) =>
+  Util.WebUtil.Node.t;

@@ -1,6 +1,14 @@
 /* What the shapes and rows were found from. */
 type sources =
-  ProbeProj.sources((Refractors.RefractorList.t, Refractors.Map.t));
+  ProbeProj.sources(
+    (
+      Refractors.RefractorList.t,
+      Refractors.Map.t,
+      option(Id.t),
+      option(Language.Sample.span_ref),
+      Id.Map.t(int),
+    ),
+  );
 type t = {
   old: bool,
   root: Sort.t,
@@ -51,3 +59,6 @@ let calculate:
     t
   ) =>
   t;
+
+let refractor_entries: Refractors.t => Refractors.Map.t;
+let rows_key: (Id.t, TermData.t) => Id.t;

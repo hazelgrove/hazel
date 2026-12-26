@@ -116,6 +116,7 @@ let has_displays = (box: Js.t(Dom_html.element)): bool => {
 let measure = (box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
   let displays = displays_size(box);
   let stripe = stripe_width(box);
+  let width = Float.of_int(box##.clientWidth);
   () => {
     Option.iter(
       displays,
@@ -124,6 +125,7 @@ let measure = (box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
         set_box_var(box, displays_height_var, height);
       },
     );
+    set_box_var(box, "--drawer-width", width);
     Option.iter(stripe, ~f=width =>
       set_box_var(box, "--code-box-stripe-width", width)
     );

@@ -366,7 +366,12 @@ let called_definitions = (program: string): list(string) => {
     Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | InfoExp(_) =>
-        Some(Sample.{ refs: Statics.Map.refs_in(info_map, id) })
+        Some(
+          Sample.{
+            full: false,
+            refs: Statics.Map.refs_in(info_map, id),
+          },
+        )
       | InfoPat(_)
       | InfoTyp(_)
       | InfoTPat(_)

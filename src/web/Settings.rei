@@ -35,6 +35,7 @@ module Model: {
     show_incremental_deco: bool,
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
+    tail_probe: bool,
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
@@ -128,7 +129,8 @@ module Update: {
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
-    | SimpleIndication;
+    | SimpleIndication
+    | TailProbe;
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update:

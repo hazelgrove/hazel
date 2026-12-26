@@ -6,8 +6,15 @@ open Web;
  * path the UI uses (Globals(ActiveEditor(_)) for edits, Globals(Undo/Redo)
  * for history navigation). */
 
-let mk_model = (): History.Model.t => {
+let mk_model = (~tail_probe=true, ()): History.Model.t => {
   let globals = Globals.Model.init();
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      tail_probe,
+    },
+  };
   let (default_current, slides) = Lazy.force(Init.startup).scratch;
   let default_names = List.map(~f=fst, slides);
   let scratch =
@@ -508,8 +515,11 @@ let pinned = (model: History.Model.t) =>
 /* "1" with a manual probe on it; placing one needs statics. */
 let with_probe = (): History.Model.t => {
   CodeWithStatics.StaticsDebounce.force_on_next := true;
+  /* without the ⇓ tail probe: on "1" it would hold an ephemeral probe,
+     which ToggleManual suppresses instead of placing a manual one */
+  let m = mk_model(~tail_probe=false, ());
   let m =
-    apply(mk_model(), insert("1"))
+    apply(m, insert("1"))
     |> History.Update.calculate(
          ~schedule_action=_ => (),
          ~is_edited=true,

@@ -17,6 +17,16 @@ module Model = {
     | Stepper(StepperView.Model.t);
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type settled = {
+    failed: option(ProgramResult.error),
+    /* the program's value, when it ran */
+    value: option(Exp.t),
+    /* what the run was to sample: it says nothing of other terms */
+    targets: Sample.targets,
+    probes: Sample.Map.t,
+  };
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
@@ -32,8 +42,11 @@ module Model = {
     /* the number of the last request for this result (EvalRequest), if it was
        to be evaluated */
     asked: option(int),
+    settled: option(settled),
     display,
     theorems: Theorems.Model.t,
+    probe_steps: option(ProbeSteps.t),
+    measured_drawers: Util.Id.Map.t(int),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -54,9 +67,39 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
     asked: None,
+    settled: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
+    probe_steps: None,
+    measured_drawers: Id.Map.empty,
   };
+
+  /* a finished run replaces the last one; a pending one keeps it */
+  let settle =
+      (
+        settled: option(settled),
+        r: ProgramResult.t(Exp.t),
+        ~targets: Sample.targets,
+        probes: Sample.Map.t,
+      )
+      : option(settled) =>
+    switch (r) {
+    | ResultOk(value) =>
+      Some({
+        failed: None,
+        value: Some(value),
+        targets,
+        probes,
+      })
+    | ResultFail(err) =>
+      Some({
+        failed: Some(err),
+        value: None,
+        targets,
+        probes,
+      })
+    | ResultPending(_) => settled
+    };
 
   let persist = (model: t): persistent => {
     stepper:
@@ -82,7 +125,10 @@ module Model = {
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
         asked: None,
+        settled: None,
         display: Stepper(StepperView.Model.unpersist(stepper)),
+        probe_steps: None,
+        measured_drawers: Id.Map.empty,
         theorems,
       }
     | None => {
@@ -102,10 +148,69 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
-  let dynamics = (model: t): Dynamics.Map.t =>
-    switch (probe_results(model)) {
-    | Some(dynamics_map) => Dynamics.Map.mk(dynamics_map)
-    | None => Dynamics.Map.mk(Sample.Map.empty)
+  let has_samples = (id: Id.t, probes: Sample.Map.t): bool =>
+    switch (Dynamics.Map.lookup(id, Dynamics.Map.mk(probes))) {
+    | Some([_, ..._]) => true
+    | _ => false
+    };
+
+  /* memoised so views cached on the map's identity stay cached */
+  let kept_tail_memo:
+    ref(option((Id.t, Sample.Map.t, Sample.Map.t, Sample.Map.t))) =
+    ref(None);
+
+  /* the ⇓ probe ([tail]) gets its value last: until this run has it,
+     it keeps the last finished run's */
+  let dynamics = (~tail: option(Id.t)=None, model: t): Dynamics.Map.t => {
+    let probes =
+      probe_results(model) |> Option.value(~default=Sample.Map.empty);
+    switch (tail, model.settled) {
+    | (Some(id), Some({ probes: last, _ }))
+        when !has_samples(id, probes) && has_samples(id, last) =>
+      switch (kept_tail_memo^) {
+      | Some((id', probes', last', kept))
+          when
+            Id.equal(id, id')
+            && phys_equal(probes, probes')
+            && phys_equal(last, last') => kept
+      | _ =>
+        let kept =
+          Id.Map.set(probes, ~key=id, ~data=Id.Map.find_exn(last, id));
+        kept_tail_memo := Some((id, probes, last, kept));
+        kept;
+      }
+    | _ => Dynamics.Map.mk(probes)
+    };
+  };
+
+  /* a finished run that never reached the program's last line: the ⇓
+     probe ([tail]) got no value, so its drawer shows how far the program
+     got instead (a stuck expression, or the error) */
+  type stop =
+    | Stuck(Exp.t)
+    | Failed(ProgramResult.error);
+
+  /* as of the last finished run, until this one gets a value there. That run
+     looked for no value at a last line that is new since, or whose drawer
+     was off. */
+  let stopped = (~tail: option(Id.t), model: t): option(stop) =>
+    switch (tail, model.settled) {
+    | (Some(id), Some(s))
+        when
+          Id.Map.mem(s.targets, id)
+          && !has_samples(id, s.probes)
+          && !
+               has_samples(
+                 id,
+                 probe_results(model)
+                 |> Option.value(~default=Sample.Map.empty),
+               ) =>
+      switch (s.failed, s.value) {
+      | (Some(err), _) => Some(Failed(err))
+      | (None, Some(exp)) => Some(Stuck(exp))
+      | (None, None) => None
+      }
+    | _ => None
     };
 
   let eval_is_pending = (model: t): bool =>
@@ -174,6 +279,9 @@ module Update = {
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
+    | ProbeStepperAction(StepperView.Update.t)
+    | ProbeStepperFocus(option(StepperView.Focus.t))
+    | DrawerRows(Util.Id.t, int)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
     /* The worker has taken the request. It has sent nothing yet, so the
@@ -194,6 +302,9 @@ module Update = {
     | Answer(_, action) => applies_to_read_only(action)
     | ToggleStepper
     | StepperAction(_)
+    | ProbeStepperAction(_)
+    | ProbeStepperFocus(_)
+    | DrawerRows(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
     };
@@ -220,6 +331,31 @@ module Update = {
         display: Stepper(stepper),
       };
     | (StepperAction(_), _) => model |> Updated.raise_invalid_action
+    | (ProbeStepperAction(a), { probe_steps: Some(ps), _ }) =>
+      let* ps = ProbeSteps.update(~settings, a, ps);
+      {
+        ...model,
+        probe_steps: Some(ps),
+      };
+    | (ProbeStepperAction(_), _) => model |> Updated.raise_invalid_action
+    | (ProbeStepperFocus(focus), { probe_steps: Some(ps), _ }) =>
+      {
+        ...model,
+        probe_steps:
+          Some({
+            ...ps,
+            focus,
+          }),
+      }
+      |> Updated.return_quiet
+    | (ProbeStepperFocus(_), _) => model |> Updated.return_quiet
+    | (DrawerRows(id, n), _) =>
+      {
+        ...model,
+        measured_drawers:
+          Id.Map.set(model.measured_drawers, ~key=id, ~data=n),
+      }
+      |> Updated.return_quiet(~recalculate=true)
     | (
         EvalEditorAction(a),
         { display: Evaluation(Calculated(Some((exp, editor)))), _ },
@@ -281,6 +417,8 @@ module Update = {
         ~queue_worker: option(WorkerServer.Request.value => int),
         ~is_edited: bool,
         ~pinned: option(list(Id.t)),
+        ~result_row=true,
+        ~stepping: option(Language.Sample.span_ref)=None,
         statics: Haz3lcore.CachedStatics.t,
         {
           cached_settings,
@@ -294,6 +432,9 @@ module Update = {
           streaming_state,
           pending_eval_ids,
           asked,
+          settled,
+          probe_steps,
+          measured_drawers,
           display,
           theorems,
         } as model: Model.t,
@@ -308,7 +449,7 @@ module Update = {
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
-        statics.targets,
+        ProbeSteps.targets(stepping, statics.targets),
         cached_targets,
       );
     /* Every run looks for the call pinned as it starts. A pin starts none,
@@ -490,6 +631,9 @@ module Update = {
     // Calculate the display
     let display =
       switch (display) {
+      /* A slide needs neither a second editor for its value nor a
+         whole-program stepper restored from an earlier session. */
+      | _ when !result_row => Model.Evaluation(Calc.Calculated(None))
       | Evaluation(ev_display) =>
         let ev_calc =
           ev_display
@@ -535,13 +679,7 @@ module Update = {
         Model.Stepper(
           StepperView.Update.calculate(
             ~settings,
-            ~ctx=
-              OldValue(
-                SemanticCtx.of_ctx_and_env(
-                  Builtins.ctx_init(None),
-                  Builtins.env_init,
-                ),
-              ),
+            ~ctx=OldValue(ProbeSteps.ctx),
             elab,
             stepper,
           ),
@@ -561,6 +699,28 @@ module Update = {
           |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
         : theorems;
 
+    /* only a new result of the program settles (not of the stand-in
+       elaboration a load can briefly run) */
+    let settled' =
+      switch (result) {
+      | NewValue(r)
+          when !Haz3lcore.CachedStatics.is_placeholder(Calc.get_value(elab)) =>
+        Model.settle(
+          settled,
+          switch (r) {
+          | ResultOk({ result, _ }) => ResultOk(result)
+          | ResultFail(err) => ResultFail(err)
+          | ResultPending(phase) => ResultPending(phase)
+          },
+          ~targets=Calc.get_value(targets),
+          Calc.get_value(dynamics)
+          |> Option.value_map(~default=Sample.Map.empty, ~f=(d: Dynamics.t) =>
+               d.probe_map
+             ),
+        )
+      | NewValue(_)
+      | OldValue(_) => settled
+      };
     (
       {
         cached_settings: settings |> Calc.save,
@@ -574,6 +734,21 @@ module Update = {
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
         asked: asked^,
+        settled: settled',
+        measured_drawers,
+        probe_steps:
+          ProbeSteps.calculate(
+            ~settings,
+            ~info_map=Calc.get_value(statics).info_map,
+            ~dynamics=
+              Calc.get_value(dynamics)
+              |> Option.value_map(
+                   ~default=Dynamics.Map.empty, ~f=(d: Dynamics.t) =>
+                   d.probe_map
+                 ),
+            ~stepping,
+            probe_steps,
+          ),
         display,
         theorems,
       }: Model.t
@@ -640,6 +815,14 @@ module View = {
       )
     };
 
+  let status_classes_of = (r: ProgramResult.t('a)) =>
+    switch (r) {
+    | ResultPending(AwaitingWorkerAck) => ["pending", "pending-ack"]
+    | ResultPending(Evaluating) => ["pending", "pending-evaluating"]
+    | ResultOk(_) => ["ok"]
+    | ResultFail(_) => ["fail"]
+    };
+
   /* A failed evaluation has no result to show: just its message, with
      neither the status block (spinner and ≡) nor the result editor. The
      result editor is only built (via [code_view]) when there is a result. */
@@ -649,9 +832,9 @@ module View = {
         result: ProgramResult.t(ProgramResult.inner),
       )
       : list(Node.t) => {
-    let status_and_result = (~status, ~status_classes) => [
+    let status_and_result = status => [
       div(
-        ~attrs=[Attr.classes(["status", ...status_classes])],
+        ~attrs=[Attr.classes(["status", ...status_classes_of(result)])],
         [
           div(~attrs=[Attr.classes(["spinner"])], []),
           div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
@@ -669,17 +852,8 @@ module View = {
           [text(error_msg(err))],
         ),
       ]
-    | ResultPending(AwaitingWorkerAck) =>
-      status_and_result(
-        ~status="pending",
-        ~status_classes=["pending", "pending-ack"],
-      )
-    | ResultPending(Evaluating) =>
-      status_and_result(
-        ~status="pending",
-        ~status_classes=["pending", "pending-evaluating"],
-      )
-    | ResultOk(_) => status_and_result(~status="ok", ~status_classes=["ok"])
+    | ResultPending(_) => status_and_result("pending")
+    | ResultOk(_) => status_and_result("ok")
     };
   };
 
@@ -729,6 +903,133 @@ module View = {
             ]
         ),
       )
+    );
+  };
+
+  /* the ⇓ drawer when the program stopped before its last line: how far
+     it got, marked as such */
+  let stopped_view = (~globals: Globals.t, stop: Model.stop): Node.t =>
+    div(
+      ~attrs=[Attr.classes(["value-stopped", "program-value"])],
+      [
+        span(
+          ~attrs=[
+            Attr.classes(["value-stopped-label"]),
+            Attr.title(
+              "The program stopped before its last line: this is how far it got",
+            ),
+          ],
+          [text("Stopped")],
+        ),
+        switch (stop) {
+        | Stuck(exp) =>
+          div(
+            ~attrs=[Attr.classes(["value-stopped-code"])],
+            [
+              CodeViewable.view_any(
+                ~globals,
+                ~settings=
+                  Haz3lcore.ExpToSegment.Settings.of_core(
+                    ~inline=false,
+                    ~fold_fn_bodies=`Text,
+                    globals.settings.core,
+                  ),
+                Exp(exp),
+              ),
+            ],
+          )
+        | Failed(err) =>
+          div(
+            ~attrs=[Attr.classes(["value-stopped-error"])],
+            [text(error_msg(err))],
+          )
+        },
+      ],
+    );
+
+  /* the program's dynamics, at the cursor inspector's right end: the ⇓
+     toggle (the value in a drawer below the last line), whether it ran,
+     the error if not and, after a finished run, the proofs. A run under
+     way keeps the last finished one, dimmed */
+  let dynamics =
+      /* the ⇓ toggle: the last expression's value in a drawer below it */
+      (
+        ~tail=false,
+        ~toggle_tail=Effect.Ignore,
+        /* the run ended before the program's last line */
+        ~stopped=false,
+        model: Model.t,
+      )
+      : Node.t => {
+    let result = Calc.get_value(model.result);
+    let (mark, msg, outcome) =
+      switch (model.settled) {
+      | None => ("", {js|Running…|js}, "pending")
+      | Some({ failed: None, _ }) when stopped => (
+          "!",
+          "Stopped early",
+          "stuck",
+        )
+      | Some({ failed: None, _ }) => ({js|✓|js}, "Ran", "ok")
+      | Some({ failed: Some(err), _ }) => (
+          {js|✗|js},
+          error_msg(err),
+          "fail",
+        )
+      };
+    let running =
+      switch (result) {
+      | ResultPending(_) => ["running"]
+      | ResultOk(_)
+      | ResultFail(_) => []
+      };
+    let proofs =
+      switch (outcome, Theorems.Model.get_score(model.theorems)) {
+      | ("fail", _)
+      | (_, None)
+      | (_, Some((_, 0.0))) => []
+      | (_, Some((proven, all))) => [
+          div(
+            ~attrs=[
+              Attr.classes(["dyn-chip"]),
+              Attr.title("Theorems proven, of all the program's theorems"),
+            ],
+            [text(Printf.sprintf("Proofs %.0f of %.0f", proven, all))],
+          ),
+        ]
+      };
+    div(
+      ~attrs=[Attr.id("dynamics"), Attr.classes([outcome] @ running)],
+      [
+        div(
+          ~attrs=[
+            Attr.classes(["dyn-glyph"] @ (tail ? ["on"] : [])),
+            Attr.title(
+              tail
+                ? "Hide the program's value"
+                : "Show the program's value below its last line",
+            ),
+            Attr.on_mousedown(e => {
+              e##preventDefault;
+              Effect.Ignore;
+            }),
+            Attr.on_click_js_of_ocaml(_ => toggle_tail),
+          ],
+          [text({js|⇓|js})],
+        ),
+        div(
+          ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
+          [
+            div(~attrs=[Attr.classes(["spinner"])], []),
+            div(~attrs=[Attr.classes(["eq"])], [text(mark)]),
+          ],
+        ),
+        div(
+          ~attrs=[Attr.classes(["dyn-msg"]), Attr.title(msg)],
+          [text(msg)],
+        ),
+      ]
+      @ proofs,
     );
   };
 
@@ -814,6 +1115,8 @@ module View = {
            | `TestSigilsOnly
            | `TestResults
            | `EvalResults
+           /* Slide results live in the inspector and drawers. */
+           | `StatusLine
            | `NoTheorems
            | `JustTheorems
            | `Custom(Node.t)
@@ -824,10 +1127,11 @@ module View = {
     switch (result_kind) {
     // Normal case:
     | `EvalResults
+    | `StatusLine
     | `NoTheorems
     | `JustTheorems when globals.settings.core.dynamics =>
       let result =
-        result_kind == `JustTheorems
+        result_kind == `JustTheorems || result_kind == `StatusLine
           ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
         switch (Model.test_results(model)) {
@@ -841,7 +1145,7 @@ module View = {
         | None => []
         };
       let theorems =
-        result_kind == `NoTheorems
+        result_kind == `NoTheorems || result_kind == `StatusLine
           ? []
           : Theorems.View.view(
               ~globals,
@@ -861,6 +1165,7 @@ module View = {
 
     // Just showing elaboration because evaluation is off:
     | `EvalResults
+    | `StatusLine
     | `NoTheorems when globals.settings.core.elaborate =>
       let result = [
         text("Evaluation disabled, showing elaboration:"),
@@ -897,6 +1202,7 @@ module View = {
 
     // Not showing any results:
     | `EvalResults
+    | `StatusLine
     | `NoTheorems
     | `JustTheorems
     | `TestSigilsOnly

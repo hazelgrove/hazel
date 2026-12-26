@@ -1,10 +1,22 @@
 /* The probes placed, and those of auto-probe, each entry with its model. */
-type models = (Refractors.RefractorList.t, Refractors.Map.t);
+type models = (
+  Refractors.RefractorList.t,
+  Refractors.Map.t,
+  option(Id.t),
+  option(Language.Sample.span_ref),
+  Id.Map.t(int),
+);
 type sources = ProbeProj.sources(models);
 
 let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
   ProbeProj.sources(
-    ~models=(z.refractors.manuals, z.refractors.multis.ephemerals),
+    ~models=(
+      z.refractors.manuals,
+      z.refractors.multis.ephemerals,
+      z.refractors.tail_target,
+      z.refractors.stepping,
+      z.refractors.drawer_rows,
+    ),
     ~statics=info_map,
     ~dynamics=dyn_map,
     ~elaborated,
@@ -13,13 +25,20 @@ let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
 
 /* The list and the map are made anew at each action (ProbeFocus.editor_effects
  * filters them), but not an entry that stays as it is. */
-let same_models = ((manuals, ephemerals): models, (manuals', ephemerals')) =>
-  List.equal(
-    ((id, entry), (id', entry')) =>
-      Id.equal(id, id') && phys_equal(entry, entry'),
-    manuals,
-    manuals',
-  )
+let same_models =
+    (
+      (manuals, ephemerals, tail, stepping, rows): models,
+      (manuals', ephemerals', tail', stepping', rows'),
+    ) =>
+  Id.Map.equal(Int.equal, rows, rows')
+  && Option.equal(Id.equal, tail, tail')
+  && Option.equal(Language.Sample.equal_span_ref, stepping, stepping')
+  && List.equal(
+       ((id, entry), (id', entry')) =>
+         Id.equal(id, id') && phys_equal(entry, entry'),
+       manuals,
+       manuals',
+     )
   && Id.Map.equal(phys_equal, ephemerals, ephemerals');
 
 type t = {
@@ -88,6 +107,23 @@ let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
       }),
   );
 
+let refractor_entries = (r: Refractors.t) =>
+  Id.Map.merge_skewed(
+    Id.Map.of_list(r.manuals),
+    r.multis.ephemerals,
+    ~combine=(~key as _, _, b) =>
+    b
+  );
+
+let rows_key = (id, term_data) =>
+  Option.value_map(TermData.extreme_ids(id, term_data), ~default=id, ~f=snd);
+
+/* Terms can end on the same tile: as on a line, the taller drawer counts. */
+let reserve = (id, term_data, n, rows) =>
+  Id.Map.update(rows, rows_key(id, term_data), ~f=reserved =>
+    Option.value_map(reserved, ~default=n, ~f=max(n))
+  );
+
 let mk_refractor_rows =
     (
       ~show_implicit_quantifiers: bool,
@@ -98,35 +134,50 @@ let mk_refractor_rows =
       ~elaborated: option(Language.Exp.t),
     )
     : Id.Map.t(int) => {
-  let entries =
-    Id.Map.merge_skewed(
-      z.refractors.manuals |> Id.Map.of_list,
-      z.refractors.multis.ephemerals,
-      ~combine=(~key as _, _, b) =>
-      b
+  let entries = refractor_entries(z.refractors);
+  let steps = id =>
+    Option.exists(z.refractors.stepping, ~f=span =>
+      Id.equal(span.probe_id, id)
     );
-  Id.Map.filter_mapi(
+  /* A proof is attached to the theorem tile (its last shard is "in"), which
+     can have a probe of its own. Only a probe steps a whole expression, whose
+     end can be farther on. */
+  let proofs =
+    Id.Map.filteri(z.refractors.drawer_rows, ~f=(~key, ~data as _) =>
+      !steps(key) && Id.Map.mem(term_data, key)
+    );
+  Id.Map.fold(
     entries,
-    ~f=(~key as id, ~data as entry: Refractors.entry) => {
+    ~init=proofs,
+    ~f=(~key as id, ~data as entry: Refractors.entry, rows) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
         ProjectorInfo.mk_info(
           ~show_implicit_quantifiers,
           p,
+          ~tail=z.refractors.tail_target,
           ~sample_focus=z.refractors.sample_focus,
           ~statics=info_map,
           ~dynamics=dyn_map,
           ~elaborated,
         );
-      let (module P) = ProjectorInit.to_module(entry.kind);
-      let shape = P.placeholder(entry.model, info);
-      switch (shape.vertical) {
-      | Inline
-      | Block(0)
-      | Tab(0) => None
-      | Tab(n)
-      | Block(n) => Some(n)
+      if (info.program_value) {
+        rows;
+      } else {
+        switch (steps(id) ? Id.Map.find(z.refractors.drawer_rows, id) : None) {
+        | Some(n) => reserve(id, term_data, n, rows)
+        | None =>
+          let (module P) = ProjectorInit.to_module(entry.kind);
+          let shape = P.placeholder(entry.model, info);
+          switch (shape.vertical) {
+          | Inline
+          | Block(0)
+          | Tab(0) => rows
+          | Tab(n)
+          | Block(n) => reserve(id, term_data, n, rows)
+          };
+        };
       };
     },
   );
@@ -343,7 +394,8 @@ let calculate =
     };
   switch (changed) {
   | Some(segment) =>
-    /* Placeholder heights do not depend on the written syntax. */
+    /* An unchanged probe can now end on a different tile. Only the
+       empty layout is independent of a change to the segment. */
     build(
       ~root,
       ~previous=?same_root ? Some(old) : None,
@@ -353,7 +405,9 @@ let calculate =
       ~info_map,
       ~dyn_map,
       ~elaborated,
-      ~refractor_rows=?same_root && same ? Some(old.refractor_rows) : None,
+      ~refractor_rows=?
+        same_root && same && Id.Map.is_empty(old.refractor_rows)
+          ? Some(old.refractor_rows) : None,
     )
   | None =>
     let old =
