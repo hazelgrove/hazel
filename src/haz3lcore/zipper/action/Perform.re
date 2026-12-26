@@ -989,7 +989,7 @@ let go =
     run(~settings, ~statics, ~syntax, ~root, a, state)
   /* A point in the root frame, from its editor: the caret leaves the
      splice for it. */
-  | (_, Move(Point(_)) | Select(Resize(Point(_)))) =>
+  | (_, Move(Point(_)) | Select(Resize(Point(_)) | PointToPoint(_))) =>
     run(
       ~settings,
       ~statics,
