@@ -2308,6 +2308,10 @@ in f(42)|},
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
     roundtrip_text_test(
+      {|Drv: a quoted name|},
+      {|of_alfa_exp fun $p : $t -> $x end|},
+    ),
+    roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
     ),
