@@ -8,7 +8,7 @@ open Poly;
 
 /* Check if an ID is in user code (present in info_map) */
 let is_in_user_code = (~info_map: PageStatics.t, id: Id.t): bool =>
-  Option.is_some(PageStatics.lookup(id, info_map));
+  Option.is_some(PageStatics.optional(PageStatics.lookup(id, info_map)));
 
 /* Extract function info from an application ID by looking up in statics.
  *
@@ -23,7 +23,7 @@ let is_in_user_code = (~info_map: PageStatics.t, id: Id.t): bool =>
 let get_fn_info =
     (~info_map: PageStatics.t, app_id: Id.t)
     : (option(string), option(Id.t)) =>
-  switch (PageStatics.lookup(app_id, info_map)) {
+  switch (PageStatics.display_info(Layout, app_id, info_map)) {
   | Some(InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ })) =>
     let fn_id = Exp.rep_id(fn_exp);
     switch (fn_exp.term) {
@@ -35,15 +35,16 @@ let get_fn_info =
         if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
           None;
         } else {
-          PageStatics.binding_site_of(info_map, fn_id);
+          PageStatics.optional(PageStatics.binding(info_map, fn_id));
         };
       (Some(name), body_id);
     | Constructor(name, _) =>
-      let body_id = PageStatics.binding_site_of(info_map, fn_id);
+      let body_id =
+        PageStatics.optional(PageStatics.binding(info_map, fn_id));
       (Some(name), body_id);
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */
-      (Some({js|λ|js}), Some(fn_id))
+      (Some({js|λ|js}), PageStatics.pending(info_map) ? None : Some(fn_id))
     | BuiltinFun(name) =>
       /* Built-in functions have no user-visible body */
       (Some(name), None)
@@ -153,7 +154,7 @@ let get_param_target =
     switch (fn_id_opt) {
     | None => None
     | Some(fn_id) =>
-      switch (PageStatics.lookup(fn_id, info_map)) {
+      switch (PageStatics.optional(PageStatics.lookup(fn_id, info_map))) {
       | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
         Some(Pat.rep_id(pat))
       | _ => None

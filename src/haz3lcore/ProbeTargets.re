@@ -7,8 +7,9 @@ open Language;
  * or its label, a probe is on its value. Any other id is itself. */
 let rec entry_to_value = (id: Id.t, info_map: PageStatics.t): Id.t => {
   let value =
-    switch (PageStatics.lookup(id, info_map)) {
-    | Some(InfoLabel(_)) => PageStatics.entry_value(info_map, id)
+    switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
+    | Some(InfoLabel(_)) =>
+      PageStatics.optional(PageStatics.entry_value(info_map, id))
     | info =>
       info
       |> Option.bind(~f=Info.any_of)
@@ -27,7 +28,7 @@ let indicated = (~info_map: PageStatics.t, z: Zipper.t): option(Id.t) =>
 let rec target_subterm_ids =
         (~drill_let=true, id: Id.t, info_map: PageStatics.t) => {
   let id = entry_to_value(id, info_map);
-  switch (PageStatics.lookup(id, info_map)) {
+  switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
   | Some(InfoExp({ user_term: { term: Fun(pat, body, _, _), _ }, _ })) => [
       IdTagged.rep_id(body),
       IdTagged.rep_id(pat),
@@ -39,7 +40,9 @@ let rec target_subterm_ids =
     /* Probe the def (drill_let=false: a nested let chain anchors whole); a test-body let probes itself to show the test result. */
     let is_test_body =
       switch (
-        PageStatics.parent_term_of(info_map, IdTagged.rep_id(let_term))
+        PageStatics.optional(
+          PageStatics.parent_term_of(info_map, IdTagged.rep_id(let_term)),
+        )
       ) {
       | Some(Exp({ term: Test(_) | HintedTest(_, _), _ })) => true
       | _ => false
@@ -93,14 +96,22 @@ let rec target_subterm_ids =
     }
 
   | Some(InfoExp({ user_term: { term: Var(_), _ } as v, _ })) =>
-    switch (PageStatics.parent_term_of(info_map, IdTagged.rep_id(v))) {
+    switch (
+      PageStatics.optional(
+        PageStatics.parent_term_of(info_map, IdTagged.rep_id(v)),
+      )
+    ) {
     | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
         when Poly.equal(f_expr, v) => [
         IdTagged.rep_id(ap),
       ]
     | Some(Exp({ term: DeferredAp(f_expr, _), _ } as dap))
         when Poly.equal(f_expr, v) =>
-      switch (PageStatics.parent_term_of(info_map, IdTagged.rep_id(dap))) {
+      switch (
+        PageStatics.optional(
+          PageStatics.parent_term_of(info_map, IdTagged.rep_id(dap)),
+        )
+      ) {
       | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
           when Poly.equal(f_expr, dap) => [
           IdTagged.rep_id(ap),
@@ -110,7 +121,11 @@ let rec target_subterm_ids =
     | _ => [id]
     }
   | Some(InfoExp({ user_term: { term: DeferredAp(_), _ } as v, _ })) =>
-    switch (PageStatics.parent_term_of(info_map, IdTagged.rep_id(v))) {
+    switch (
+      PageStatics.optional(
+        PageStatics.parent_term_of(info_map, IdTagged.rep_id(v)),
+      )
+    ) {
     | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
         when Poly.equal(f_expr, v) => [
         IdTagged.rep_id(ap),

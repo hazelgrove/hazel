@@ -39,23 +39,25 @@ let agreement = (~root, z) => {
   );
   let at = id => {
     let direct = Statics.Map.lookup(id, map);
-    let here = current(s.revision, Q.here(source, id));
+    let found = current(s.revision, Q.lookup(id, source));
+    let facts = info => (
+      Info.id_of(info),
+      Info.cls_of(info),
+      Info.sort_of(info),
+      Info.is_error(info),
+      Info.is_warning(info),
+    );
     require(
       "term",
-      switch (direct, here) {
-      | (None, None) => true
-      | (Some(info), Some(h)) =>
-        Poly.equal(Info.cls_of(info), h.cls)
-        && Sort.equal(Info.sort_of(info), h.sort)
-        && Bool.equal(Info.is_error(info), h.error)
-        && Bool.equal(Info.is_warning(info), h.warning)
-        && Option.equal(
-             Typ.equal_with_annotations,
-             Statics.Map.ty_of(id, map),
-             h.ty,
-           )
-      | _ => false
-      },
+      Poly.equal(Option.map(found, ~f=facts), Option.map(direct, ~f=facts)),
+    );
+    require(
+      "type",
+      Option.equal(
+        Typ.equal_with_annotations,
+        current(s.revision, Q.ty_of(id, source)),
+        Statics.Map.ty_of(id, map),
+      ),
     );
     require(
       "binding",
@@ -162,7 +164,7 @@ let shown = (model: Code.Model.t) => {
     Q.marks(s),
     panel(~syntax=model.editor.syntax, model.statics),
     Indicated.binding(z, s),
-    Option.value_map(id, ~default=[], ~f=id => Q.items(Q.sites(s, id))),
+    Option.value_map(id, ~default=[], ~f=id => Q.display_sites(s, id)),
     TyDi.get_unparsed_buffer(z),
   );
 };
@@ -209,7 +211,7 @@ let delayed = (~root, previous, z) => {
     require(
       "old answer",
       hidden(Q.completion(source))
-      && hidden(Q.here(source, id))
+      && hidden(Q.lookup(id, source))
       && hidden(Q.sites(source, id))
       && hidden(Q.binding(source, id))
       && hidden(Q.problems(source))
@@ -246,8 +248,8 @@ let delayed = (~root, previous, z) => {
         "type after refresh",
         Option.equal(
           Typ.equal,
-          Q.ty_of(id, at(arrived)),
-          Q.ty_of(id, at(now)),
+          Q.optional(Q.ty_of(id, at(arrived))),
+          Q.optional(Q.ty_of(id, at(now))),
         ),
       );
     },

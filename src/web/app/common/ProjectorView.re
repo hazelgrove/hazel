@@ -544,6 +544,12 @@ let mk_view =
   let key = (owner, p.id, refractor);
   /* A checkbox needs a fresh hook at every patch. */
   let cacheable = p.kind != Checkbox;
+  /* A retained view can keep its dimensions, but its callbacks must
+     not use the previous context to change syntax or select a type. */
+  let read_only =
+    status.read_only
+    || info.checking
+    && (p.kind == Livelit || p.kind == Statics || p.kind == Probe);
   let current = {
     inject,
     make_active,
@@ -575,12 +581,12 @@ let mk_view =
         info,
         /* In a read-only cell even a local update can have effects. */
         local: a =>
-          status.read_only
+          read_only
             ? Effect.Ignore
             : send(outlet^, p.id, idx => local_action(idx, p, info, a)),
         parent: a =>
           switch (a) {
-          | _ when status.read_only => Effect.Ignore
+          | _ when read_only => Effect.Ignore
           | FocusById(id) =>
             send(~activate=true, outlet^, id, idx =>
               Project(Focus(idx, Probe, None))

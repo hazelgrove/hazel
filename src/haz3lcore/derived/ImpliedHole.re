@@ -55,9 +55,11 @@ let at_caret =
           ) {
           | Some(p) =>
             let* info =
-              PageStatics.lookup(
-                Piece.id(p),
-                PageStatics.of_cache(statics),
+              PageStatics.optional(
+                PageStatics.lookup(
+                  Piece.id(p),
+                  PageStatics.of_cache(statics),
+                ),
               );
             switch (info) {
             | InfoExp({ user_term: { term: EmptyHole, _ }, _ })

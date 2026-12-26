@@ -257,11 +257,12 @@ let is_function_type = Language.Typ.is_arrow(~under_polys=true);
    function is what it is expected to be, as for a `?`-typed term in a
    function's place. */
 let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
-  switch (PageStatics.lookup_exp(id, info_map)) {
+  switch (PageStatics.optional(PageStatics.lookup_exp(id, info_map))) {
   | Some({ elab_syn_ty, ana, _ }) =>
     is_function_type(elab_syn_ty) || is_function_type(ana)
   | None =>
-    PageStatics.ty_of(id, info_map) |> Option.exists(~f=is_function_type)
+    PageStatics.optional(PageStatics.ty_of(id, info_map))
+    |> Option.exists(~f=is_function_type)
   };
 
 let term_spans_multiple_rows =
@@ -450,9 +451,9 @@ let candidate_allowed_by_let_hole =
  * filter once statics are available. */
 let candidate_allowed_by_term_sort =
     (candidate_id: Id.t, env: selection_env): bool =>
-  PageStatics.is_empty(env.info_map)
+  PageStatics.count(env.info_map) == 0
   || Language.Info.is_typable_term(
-       PageStatics.lookup(candidate_id, env.info_map),
+       PageStatics.optional(PageStatics.lookup(candidate_id, env.info_map)),
      );
 
 /* Never probe InfixDelimiterPrefix tiles (partial keywords like `th`

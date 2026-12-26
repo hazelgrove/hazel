@@ -189,7 +189,9 @@ let site = z =>
   Option.map(for_decoration(z), ~f=({ piece, _ }) => Piece.id(piece));
 
 let binding = (z, source) =>
-  Option.bind(site(z), ~f=PageStatics.binding_site_of(source));
+  Option.bind(site(z), ~f=id =>
+    PageStatics.optional(PageStatics.binding(source, id))
+  );
 
 let ci_using = (z: ZipperBase.t, lookup): option(Language.Statics.Info.t) =>
   /* First try the decoration indication function. If it succeeds,
@@ -229,7 +231,7 @@ let ci_using = (z: ZipperBase.t, lookup): option(Language.Statics.Info.t) =>
   };
 
 let ci_of = (z, info_map) =>
-  ci_using(z, id => PageStatics.lookup(id, info_map));
+  ci_using(z, id => PageStatics.optional(PageStatics.lookup(id, info_map)));
 
 /* The ci of what the indicated term presents: its own, except that the
    parentheses around a tuple present the tuple, as they are part of its
@@ -245,12 +247,18 @@ let presented_ci =
         _,
       }),
     ) =>
-    PageStatics.lookup(Language.Exp.rep_id(tuple), info_map)
+    PageStatics.optional(
+      PageStatics.lookup(Language.Exp.rep_id(tuple), info_map),
+    )
   | Some(
       InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
       InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
     ) as ci =>
-    switch (PageStatics.lookup(Language.Label.rep_id(label), info_map)) {
+    switch (
+      PageStatics.optional(
+        PageStatics.lookup(Language.Label.rep_id(label), info_map),
+      )
+    ) {
     | Some(InfoLabel({ marks, _ })) as label_ci
         when
           !List.is_empty(marks)
@@ -283,8 +291,10 @@ let entry_value =
     (z: ZipperBase.t, info_map: PageStatics.t)
     : option(Language.Statics.Info.t) => {
   let* id = index(z);
-  let* value = PageStatics.entry_value(info_map, id);
-  PageStatics.lookup(Language.Any.rep_id(value), info_map);
+  let* value = PageStatics.optional(PageStatics.entry_value(info_map, id));
+  PageStatics.optional(
+    PageStatics.lookup(Language.Any.rep_id(value), info_map),
+  );
 };
 
 /* For type-directed completion (TyDi): returns the ci of the
@@ -296,7 +306,7 @@ let ci_for_completion =
   let lookup = id =>
     preview
       ? PageStatics.display_info(Suggestion, id, info_map)
-      : PageStatics.lookup(id, info_map);
+      : PageStatics.optional(PageStatics.lookup(id, info_map));
   /* A witness supplied while waiting is not part of the term. In
      particular it must not change the fallback indication at "=". */
   let z = Zipper.clear_unparsed_buffer(z);

@@ -121,46 +121,24 @@ let optional =
   fun
   | Current(_, v) => v
   | Pending(_) => None;
-let items =
-  fun
-  | Current(_, xs) => xs
-  | Pending(_) => [];
-let enabled =
-  fun
-  | Current(_, b) => b
-  | Pending(_) => false;
-
-type term = {
-  cls: Cls.t,
-  sort: Sort.t,
-  ty: option(Typ.t),
-  error: bool,
-  warning: bool,
-};
 let debug_info_map = s => ask(s, s => Statics.Map.show(s.info_map));
-let here = (s, id) =>
+let lookup = (id, s) => ask(s, s => Statics.Map.lookup(id, s.info_map));
+let parent = (s, id) =>
   ask(s, s =>
-    Option.map(Statics.Map.lookup(id, s.info_map), ~f=info =>
-      {
-        cls: Info.cls_of(info),
-        sort: Info.sort_of(info),
-        ty: Statics.Map.ty_of(id, s.info_map),
-        error: Info.is_error(info),
-        warning: Info.is_warning(info),
-      }
+    Option.bind(Statics.Map.lookup(id, s.info_map), ~f=Info.parent_id_of)
+  );
+let parent_term_of = (s, id) =>
+  ask(s, s => Statics.Map.parent_term_of(s.info_map, id));
+let entry_value = (s, id) =>
+  ask(s, s =>
+    Option.bind(
+      Statics.Map.parent_term_of(s.info_map, id),
+      ~f=Any.value_at_label(id),
     )
   );
-let lookup = (id, s) =>
-  optional(ask(s, s => Statics.Map.lookup(id, s.info_map)));
-let parent = (s, id) => Option.bind(lookup(id, s), ~f=Info.parent_id_of);
-let parent_term_of = (s, id) =>
-  optional(ask(s, s => Statics.Map.parent_term_of(s.info_map, id)));
-let entry_value = (s, id) =>
-  Option.bind(parent_term_of(s, id), ~f=Any.value_at_label(id));
 let lookup_exp = (id, s) =>
-  optional(ask(s, s => Statics.Map.lookup_exp(id, s.info_map)));
-let ty_of = (id, s) =>
-  optional(ask(s, s => Statics.Map.ty_of(id, s.info_map)));
+  ask(s, s => Statics.Map.lookup_exp(id, s.info_map));
+let ty_of = (id, s) => ask(s, s => Statics.Map.ty_of(id, s.info_map));
 let refine_sort = (~info_map as s: t, ~id, mold_out) =>
   display(Decoration, s, id)
     ? Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out)
@@ -172,12 +150,9 @@ let binding = (s, id) =>
       ~f=Statics.Map.binding_site_of(s.info_map),
     )
   );
-let binding_site_of = (s, id) => optional(binding(s, id));
 let enclosing_let_of_binding = (~statics, ~binding_id) =>
-  optional(
-    ask(statics, s =>
-      Statics.Map.enclosing_let_of_binding(~statics=s.info_map, ~binding_id)
-    ),
+  ask(statics, s =>
+    Statics.Map.enclosing_let_of_binding(~statics=s.info_map, ~binding_id)
   );
 let other_sites = (s, id) =>
   Option.value_map(
@@ -225,4 +200,3 @@ let same = (s, t) =>
   && phys_equal(s.touched, t.touched)
   && Bool.equal(pending(s), pending(t));
 let count = s => pending(s) ? 0 : Id.Map.length(s.info_map);
-let is_empty = s => count(s) == 0;
