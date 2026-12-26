@@ -533,23 +533,8 @@ type world = {
   redos: list(Page.Model.t),
 };
 
-/* Whether two pieces have the same id. The parts of one tile, which has it
-   while they are apart, count once. */
-let shares_id = (e: Editor.t): bool => {
-  let rec ids = (seg: Segment.t) =>
-    List.concat_map(seg, ~f=p =>
-      switch (p) {
-      | Tile(t) => [
-          (t.id, t.shards),
-          ...List.concat_map(t.children, ~f=ids),
-        ]
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => [(Piece.id(p), [])]
-      }
-    );
-  List.contains_dup(ids(Zipper.zip(e.state.zipper)), ~compare=Poly.compare);
-};
+let shares_id = (e: Editor.t): bool =>
+  Test_ConfigurationMode.duplicate_ids(Zipper.zip(e.state.zipper)) > 0;
 /* The page after a step, and the one kept of that time if the step went
    back or forth to it. */
 let step = (w: world, step: step): (world, option(Page.Model.t)) =>
