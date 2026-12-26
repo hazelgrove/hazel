@@ -1609,7 +1609,7 @@ let gen_flat_tuples = (~ill, rs): src => {
 type shape =
   | Point
   | Elements(shape)
-  | Beside(shape, bool);
+  | Beside(shape, bool, bool);
 
 let gen_nested = (~mixed=false, rs) => {
   let names = Gen.shuffle_list(["a", "b", "c"], rs);
@@ -1623,15 +1623,17 @@ let gen_nested = (~mixed=false, rs) => {
       ? Point
       : Gen.bool(rs)
           ? Elements(draw(depth - 1))
-          : Beside(draw(depth - 1), Gen.bool(rs));
+          : Beside(draw(depth - 1), Gen.bool(rs), Gen.bool(rs));
   let shape = draw(Gen.int_bound(3, rs));
-  let beside = (left, a, b) =>
+  let beside = (~named=false, left, a, b) => {
+    let b = named ? "n=" ++ b : b;
     left ? "(" ++ a ++ "," ++ b ++ ")" : "(" ++ b ++ "," ++ a ++ ")";
+  };
   let rec typ =
     fun
     | Point => point
     | Elements(t) => "[" ++ typ(t) ++ "]"
-    | Beside(t, left) => beside(left, typ(t), "Int");
+    | Beside(t, left, named) => beside(~named, left, typ(t), "Int");
   let list = e => "[" ++ e ++ "]";
   let singleton = e =>
     Gen.oneof_list(
@@ -1647,7 +1649,8 @@ let gen_nested = (~mixed=false, rs) => {
       switch (t) {
       | Point => leaf
       | Elements(t) => singleton(inhabit(t, typed, leaf))
-      | Beside(t, left) => beside(left, inhabit(t, typed, leaf), n())
+      | Beside(t, left, named) =>
+        beside(~named, left, inhabit(t, typed, leaf), n())
       };
     let term = Gen.int_bound(6, rs) == 0 ? branch(term, term) : term;
     typed && Gen.int_bound(3, rs) == 0

@@ -996,6 +996,9 @@ let nested_examples = {
     ++ "case id@<[(("
     ++ point
     ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)]) | ((r,_),_) :: _ => r.a | _ => 0 end",
+    pair ++ p ++ "pair@<(" ++ point ++ ",x=Int)>(((1,2),x=3),(p,x=4))",
+    id ++ p ++ "id@<[(" ++ point ++ ",x=Int)]>([((1,2),x=3),(p,x=4)])",
+    id ++ p ++ "id@<[(Int,x=Int," ++ point ++ ")]>([(0,x=3,(1,2)),(1,x=4,p)])",
     pair ++ p ++ "pair@<[" ++ point ++ "]>([(1,2)],[p])",
     pair ++ p ++ "pair@<(" ++ point ++ ",Int)>(((1,2),3),(p,4))",
     id ++ p ++ "id@<(" ++ point ++ ",Int)>(if true then ((1,2),3) else (p,4))",

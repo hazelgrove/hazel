@@ -1141,32 +1141,13 @@ let match_entries =
       }
     };
   let tys =
-    Option.value_or_thunk(
-      tys,
-      ~default=() => {
-        let is_labeled = (entry: TupleEntry.t('e)) =>
-          switch (entry) {
-          | Labeled(_) => true
-          | Unlabeled(_) => false
-          };
-        let has_labels = List.exists(entries, ~f=is_labeled);
-        List.mapi(
-          matched,
-          ~f=(i, (_, entry: TupleEntry.t('e))) => {
-            let part: Grammar.type_part =
-              switch (entry) {
-              | Labeled(_, { term: Label(name), _ }, _) => Field(name)
-              | Unlabeled(_) when !has_labels =>
-                Entry(i, List.length(entries))
-              /* Its place depends on the labels of the others. */
-              | Labeled(_)
-              | Unlabeled(_) => Other
-              };
-            Grammar.Unlabeled(Typ.part_of_unknown(part, ana));
-          },
-        );
-      },
-    );
+    Option.value_or_thunk(tys, ~default=() => {
+      List.map(matched, ~f=snd)
+      |> TupleEntry.paths
+      |> List.map(~f=part =>
+           Grammar.Unlabeled(Typ.part_of_unknown(part, ana))
+         )
+    });
   (matched, tys, fits_without_unexpected);
 };
 

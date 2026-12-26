@@ -115,19 +115,13 @@ let part_of = (ctx: Ctx.t, ty: Typ.t, part: Grammar.type_part): option(Typ.t) =>
     | Param => Some(fst(MatchedTyp.arrow_tolerant(ctx, ty)))
     | Result => Some(snd(MatchedTyp.arrow_tolerant(ctx, ty)))
     | Element => Some(MatchedTyp.list_tolerant(ctx, ty))
-    | Entry(i, n) =>
+    | Entry(_) =>
       switch (MatchedTyp.head(ctx, ty).term) {
-      | Prod(entries) when List.length(entries) == n =>
-        List.map(
-          entries,
-          ~f=
-            fun
-            | Unlabeled(ty) => Some(ty)
-            | Labeled(_) => None,
-        )
-        |> Option.all
-        |> Option.bind(~f=List.nth(_, i))
-      /* It has not these entries. */
+      | Prod(entries) =>
+        List.zip_exn(TupleEntry.paths(entries), entries)
+        |> List.Assoc.find(_, part, ~equal=Poly.equal)
+        |> Option.map(~f=TupleEntry.value)
+      /* Only products have positional entries. */
       | _ => None
       }
     | Field(name) =>
@@ -494,22 +488,14 @@ let solve =
           switch (Typ.strip_wrappers(ty).term) {
           | List(elem) => Typ.temp(List(child(Grammar.Element, elem)))
           | Prod(fields) =>
-            let n = List.length(fields);
             Typ.temp(
               Prod(
-                List.mapi(
-                  fields,
-                  ~f=(i, field) => {
-                    let part: Grammar.type_part =
-                      switch (TupleEntry.known_label_name(field)) {
-                      | Some(name) => Field(name)
-                      | None => Entry(i, n)
-                      };
-                    Typ.map_entry(child(part), field);
-                  },
+                List.map2_exn(
+                  TupleEntry.paths(fields), fields, ~f=(part, field) =>
+                  Typ.map_entry(child(part), field)
                 ),
               ),
-            );
+            )
           /* Only list and tuple literals take their types from parts. */
           | _ => ty
           };
