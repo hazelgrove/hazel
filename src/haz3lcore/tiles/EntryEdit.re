@@ -353,7 +353,8 @@ let locate = (~root, program, id) => {
         | (None, Some(Run(_, a, b)))
             when Sort.equal(sort, Mod) && i >= a && i < b =>
           inside(a, b, S.top(~root=Exp, ~ends=Read, slice(lv, a, b)))
-        | _ => Some(block(lv, finish)) /* the head or an ordinary item */
+        | (None, Some(Kid(_) | Run(_)) | None) =>
+          Some(block(lv, finish)) /* the head or an ordinary item */
         };
       } else {
         switch (p) {
@@ -541,7 +542,8 @@ let apply = (~root, program, ids, op) =>
         let (to_, k, there) =
           switch (local, place) {
           | (Some((k, there)), Before(_) | After(_)) => (b, k, there)
-          | _ =>
+          | (Some(_), Into(_))
+          | (None, Before(_) | After(_) | Into(_)) =>
             /* The destination might be an ancestor of the source. */
             let to_ = locate(~root, render(b, rest), dest);
             let (k, there) = target(to_, dest);
