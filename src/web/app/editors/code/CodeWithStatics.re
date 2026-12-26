@@ -184,12 +184,9 @@ module Update = {
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
      * instead of several. */
-    /* A deferred edit must not keep every earlier catch-up closure alive. */
-    let previous: CachedStatics.t = {
-      ...statics,
-      catch_up: None,
-    };
-    let do_init = (~previous=previous, editor: Editor.t) =>
+    /* Pass the state at refresh time. Closing over it would keep the
+       previous walk even in an undo entry, and chain deferred edits. */
+    let do_init = (~previous, editor: Editor.t) =>
       switch (
         ctx == None
         && ana == None
@@ -229,21 +226,24 @@ module Update = {
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? do_init(~previous=statics, editor)
         : is_edited
             ? {
               ...statics,
               completion: None,
               catch_up:
                 Some(
-                  zipper =>
-                    do_init({
-                      ...editor,
-                      state: {
-                        ...editor.state,
-                        zipper,
+                  (previous, zipper) =>
+                    do_init(
+                      ~previous,
+                      {
+                        ...editor,
+                        state: {
+                          ...editor.state,
+                          zipper,
+                        },
                       },
-                    }),
+                    ),
                 ),
               outdated: true,
             }

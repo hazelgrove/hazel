@@ -22,7 +22,7 @@ type t = {
      waits for a pause in typing): computes them for the text as it is now.
      Only the editor's owner can, which knows what surrounds its program. */
   [@opaque] [@sexp.opaque] [@yojson.opaque]
-  catch_up: option(Zipper.t => t),
+  catch_up: option((t, Zipper.t) => t),
   outdated: bool /* See CachedStatics.rei */
 };
 
@@ -50,7 +50,7 @@ let empty: t = {
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
 let up_to_date = (z: Zipper.t, s: t): t =>
   switch (s.catch_up) {
-  | Some(catch_up) => catch_up(z)
+  | Some(catch_up) => catch_up(s, z)
   | None => s
   };
 

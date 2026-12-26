@@ -198,7 +198,7 @@ module Model = {
      Persist.with_present_chats gives the slide its own. */
   let no_chats: Lazy.t(Agent.Model.t) = lazy(Agent.Utils.init());
 
-  let without_chats = (model: t): t => {
+  let for_history = (~cell, ~derivation, model: t): t => {
     ...model,
     scratchpads:
       List.map(model.scratchpads, ~f=(s: Scratchpad.t) =>
@@ -207,11 +207,14 @@ module Model = {
             ...s,
             kind:
               Code({
-                editor,
+                editor: cell(editor),
                 agent: Lazy.force(no_chats),
               }),
           }
-        | Drv(_) => s
+        | Drv(d) => {
+            ...s,
+            kind: Drv(derivation(d)),
+          }
         }
       ),
   };
