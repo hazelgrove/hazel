@@ -118,6 +118,12 @@ type family =
   | ModBody
   | Private
   | Readonly
+  | ModTheorem
+  | ModUse
+  | ModHide
+  | ModEval
+  | ModPause
+  | ModDebug
   | ModLet
   | SigTypeAbstract
   | ModType

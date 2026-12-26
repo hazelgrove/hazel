@@ -336,6 +336,9 @@ let holds_expression: Mod.t => bool = {
     | ModLet(_)
     | ModRenamed(_)
     | ModuleMod(_)
+    | ModTheorem(_)
+    | ModUse(_)
+    | ModFilter(_)
     | ModExp(_)
     | ModVal(_) => false
     };
@@ -709,6 +712,19 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => d |> Substitution.in_exp(env)
       };
 
+    let theorem = (id, n, dp, e) => {
+      let prop = Substitution.in_exp(env, e);
+      let proof = generated(ProofObject(prop));
+      let effects: list(EvaluatorState.effect) = [
+        RecordTheorem(id, n, env, prop),
+        RecordPatMatch({
+          pat: dp,
+          rhs: e,
+          samples: [],
+        }),
+      ];
+      (proof, effects);
+    };
     // Transition rules
     switch (term) {
     | Var(x) =>
@@ -786,18 +802,10 @@ module Transition = (EV: EV_MODE) => {
 
     | Theorem({ term: Var(n), _ } as dp, e, d1) =>
       let. _ = otherwise(env, d);
-      let e' = Substitution.in_exp(env, e);
-      let env' = Environment.extend(env, (n, generated(ProofObject(e'))));
+      let (proof, side_effects) = theorem(DHExp.rep_id(d), n, dp, e);
       Step({
-        expr: subst_env(env', d1),
-        side_effects: [
-          RecordTheorem(DHExp.rep_id(d), n, env, e'),
-          RecordPatMatch({
-            pat: dp,
-            rhs: e,
-            samples: [],
-          }),
-        ],
+        expr: subst_env(Environment.extend(env, (n, proof)), d1),
+        side_effects,
         kind: TheoremBind,
         is_value: false,
         at: None,
@@ -1819,6 +1827,56 @@ module Transition = (EV: EV_MODE) => {
            follow, so once it is done the module is a value. A probed literal
            keeps its id, so re-traversing the module would sample it twice. */
         let is_last = Option.is_none(snd(Mod.split_pending(suffix)));
+        let continue_with = (env', side_effects) => {
+          let prefix' =
+            List.fold_left(
+              ~f=
+                (prefix, (x, v)) =>
+                  Mod.add_modval(prefix, Mod.label(item, x), v),
+              ~init=prefix,
+              env',
+            );
+          let env'' = Environment.add_bindings(env, env');
+          let kind =
+            ModuleBind(
+              env'
+              |> List.map(~f=((x, _)) => Mod.label(item, x))
+              |> String.concat(~sep=", "),
+            );
+          if (is_last) {
+            let suffix = close(env'', suffix);
+            Step({
+              expr: Module(prefix' @ suffix) |> rewrap,
+              side_effects,
+              kind,
+              is_value: true,
+              at: Some(Mod.rep_id(item)),
+            });
+          } else {
+            /* Fresh id: a probe on the module samples its value once, at
+               this level. The new bindings scope over the items after
+               this one, not the members already evaluated before it. */
+            switch (mode) {
+            | `Environment =>
+              ModuleStep({
+                items: prefix',
+                rest: subst_env(env'', Module(suffix) |> DHExp.fresh),
+                side_effects,
+                kind,
+              })
+            | `Substitution =>
+              Step({
+                expr:
+                  Module(prefix' @ Substitution.in_mod_items(env'', suffix))
+                  |> DHExp.fresh,
+                side_effects,
+                kind,
+                is_value: false,
+                at: Some(Mod.rep_id(item)),
+              })
+            };
+          };
+        };
         /* A binding item: its definition evaluated, then matched against
            the pattern, the bindings scoping over the items after it. */
         let bind = (dp: Pat.t, d1) => {
@@ -1835,15 +1893,6 @@ module Transition = (EV: EV_MODE) => {
           | IndetMatch
           | DoesNotMatch => Indet
           | Matches(env') =>
-            let prefix' =
-              List.fold_left(
-                ~f=
-                  (prefix, (x, v)) =>
-                    Mod.add_modval(prefix, Mod.label(item, x), v),
-                ~init=prefix,
-                env',
-              );
-            let env'' = Environment.add_bindings(env, env');
             let side_effects: list(EvaluatorState.effect) = [
               RecordPatMatch({
                 pat: dp,
@@ -1851,47 +1900,7 @@ module Transition = (EV: EV_MODE) => {
                 samples,
               }),
             ];
-            let kind =
-              ModuleBind(
-                env'
-                |> List.map(~f=((x, _)) => Mod.label(item, x))
-                |> String.concat(~sep=", "),
-              );
-            if (is_last) {
-              let suffix = close(env'', suffix);
-              Step({
-                expr: Module(prefix' @ suffix) |> rewrap,
-                side_effects,
-                kind,
-                is_value: true,
-                at: Some(Mod.rep_id(item)),
-              });
-            } else {
-              /* Fresh id: a probe on the module samples its value once, at
-                 this level. The new bindings scope over the items after
-                 this one, not the members already evaluated before it. */
-              switch (mode) {
-              | `Environment =>
-                ModuleStep({
-                  items: prefix',
-                  rest: subst_env(env'', Module(suffix) |> DHExp.fresh),
-                  side_effects,
-                  kind,
-                })
-              | `Substitution =>
-                Step({
-                  expr:
-                    Module(
-                      prefix' @ Substitution.in_mod_items(env'', suffix),
-                    )
-                    |> DHExp.fresh,
-                  side_effects,
-                  kind,
-                  is_value: false,
-                  at: Some(Mod.rep_id(item)),
-                })
-              };
-            };
+            continue_with(env', side_effects);
           };
         };
         /* The module once a non-binding item, that the stepper shows [at] an
@@ -1930,6 +1939,35 @@ module Transition = (EV: EV_MODE) => {
             );
           /* The item is rendered as its expression. */
           discard(DHExp.rep_id(d1'));
+        | ModTheorem(_, { term: Var(n), _ } as dp, e) =>
+          let. _ = otherwise(env, d);
+          let (proof, effects) = theorem(Mod.rep_id(item), n, dp, e);
+          continue_with([(n, proof)], effects);
+        | ModTheorem(_) =>
+          let. _ = otherwise(env, d);
+          Indet;
+        | ModUse(_) =>
+          let. _ = otherwise(env, d);
+          discard(Mod.rep_id(item));
+        | ModFilter(act, pat) =>
+          /* Enter the ordinary filter context only when we reach this item.
+             The prefix is already final and the context ends at the module. */
+          let. _ = otherwise(env, d);
+          Step({
+            expr:
+              Filter(
+                Filter({
+                  act,
+                  pat,
+                }),
+                DHExp.fresh(Module(prefix @ suffix)),
+              )
+              |> rewrap,
+            side_effects: [],
+            kind: ModuleDiscardExp,
+            is_value: false,
+            at: Some(Mod.rep_id(item)),
+          });
         | ModLet(_, dp, d1)
         | ModRenamed(_, dp, d1) => bind(dp, d1)
         /* Elaboration turns a `module` item into a `let` item, as

@@ -719,6 +719,12 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
+    | (ModTheorem(l, p, e), ModTheorem(r, q, f)) =>
+      binds(renamed((l, p), (r, q)), e, f)
+    | (ModFilter(a, e), ModFilter(b, f)) =>
+      binds_nothing(FilterAction.equal(a, b) && exp'(e, f))
+    | (ModUse(t), ModUse(u)) => binds_nothing(any'(Typ(t), Typ(u)))
+    | (ModTheorem(_) | ModUse(_) | ModFilter(_), _) => None
     | (ModLet(q1, p1, e1), ModLet(q2, p2, e2))
         when Grammar.equal_modifier(q1, q2) =>
       let (p1, e1) = exp_alpha ? SugaredLet.desugar(p1, e1) : (p1, e1);

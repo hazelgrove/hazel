@@ -3881,16 +3881,29 @@ let test_rename_invalidates_reuse = () =>
 /* A proof object records its theorem with the values of the variables that it
  * reads. */
 let test_theorem_after_edit = () => {
-  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
-  let edited = replace_int_lit(~from=1, ~to_=2, exp);
-  let goals = state =>
-    EvaluatorState.get_theorems(state)
-    |> List.map(~f=((_, _, _, goal)) => QCheck_Util.show_core_exp(goal));
-  let (_, _, prev) = eval_incr(exp);
-  let (_, fresh, _) = eval_incr(edited);
-  let (_, incremental, _) = eval_incr(~prev, edited);
-  check(list(string), "fresh run", ["2 == 3"], goals(fresh));
-  check(list(string), "incremental run", ["2 == 3"], goals(incremental));
+  List.iter(
+    [
+      "let y = 1 in proof_object y == 3 end",
+      "{ let y = 1; theorem p = y == 3; let p = 0 }",
+    ],
+    ~f=source => {
+      let exp = parse_exp(source);
+      let edited = replace_int_lit(~from=1, ~to_=2, exp);
+      let goals = state =>
+        EvaluatorState.get_theorems(state)
+        |> List.map(~f=((_, _, _, goal)) => QCheck_Util.show_core_exp(goal));
+      let (_, _, prev) = eval_incr(exp);
+      let (_, fresh, _) = eval_incr(edited);
+      let (_, incremental, _) = eval_incr(~prev, edited);
+      check(list(string), "fresh run", ["2 == 3"], goals(fresh));
+      check(
+        list(string),
+        "incremental run",
+        ["2 == 3"],
+        goals(incremental),
+      );
+    },
+  );
 };
 
 /* A variable that nothing binds is not in the reuse map. An expression that

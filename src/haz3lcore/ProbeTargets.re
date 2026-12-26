@@ -60,6 +60,7 @@ let rec target_subterm_ids =
     switch (Mod.def(item)) {
     | Some(Exp(def)) =>
       switch (item.term) {
+      | ModTheorem(_, pat, _)
       | ModLet(_, pat, _) =>
         /* As a `let`: the def, and the args pattern of the function sugar. */
         let def_targets =
@@ -76,6 +77,8 @@ let rec target_subterm_ids =
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
+      | ModUse(_)
+      | ModFilter(_)
       | ModType(_)
       | ModExp(_)
       | ModuleMod(_)

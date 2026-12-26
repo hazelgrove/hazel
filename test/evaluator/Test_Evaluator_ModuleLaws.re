@@ -1365,6 +1365,9 @@ let types_first =
           | ModRenamed(_)
           | ModuleMod(_)
           | ModVal(_)
+          | ModUse(_)
+          | ModFilter(_)
+          | ModTheorem(_)
           | ModExp(_)
           | Invalid(_)
           | EmptyHole
@@ -1498,9 +1501,106 @@ let test_running_is_linear =
     },
   );
 
+/* Compare observations at the same boundary. An item contributes a value
+   via its member, a test contributes a report even when its value is (). */
+let observations = source => {
+  let e = AtOnce.exp(source);
+  let (map, elab) = Statics.mk(CoreSettings.on, Lazy.force(builtins), e);
+  let (v, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let statuses =
+    EvaluatorState.get_tests(state)
+    |> TestMap.to_list
+    |> List.map(~f=((_, rs)) => TestStatus.show(TestMap.joint_status(rs)));
+  let goals =
+    EvaluatorState.get_theorems(state)
+    |> List.map(~f=((_, name, _, goal)) =>
+         name ++ printed_with_ascriptions(goal)
+       );
+  (
+    elaborated_type(map, e),
+    Haz3lcore.ErrorPrint.all(map),
+    statuses,
+    goals,
+    printed_with_ascriptions(v),
+  );
+};
+let same_observations = ((items, expression)) => {
+  let (t, errors, tests, goals, v) = observations(expression);
+  let (u, errors', tests', goals', v') = observations(items);
+  check(
+    testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal),
+    items,
+    t,
+    u,
+  );
+  check(list(string), "errors", errors, errors');
+  check(list(string), "tests", tests, tests');
+  check(list(string), "theorems", goals, goals');
+  check(string, "value", v, v');
+  true;
+};
+let scoped_programs = {
+  open Gen;
+  let* (defs, scope) = gen_items(~depth=0, ~sep=" in ", []);
+  let* (leaf, _) = gen_use(scope);
+  let* mode = oneof_list(["Int", "Float", "Nat", "SInt"]);
+  let* action = oneof_list(["eval", "hide", "pause", "debug"]);
+  let* goal = oneof_list(["true", "false", "1 == 2", "1"]);
+  let* test = oneof_list(["true", "false", "1 == 1"]);
+  let+ result = oneof_list(["p", "1 + 2", leaf]);
+  let prefix = "let z = 7 in let g = string_length in " ++ defs ++ " in ";
+  let heads = ["use " ++ mode, "theorem p = " ++ goal, action ++ " 1"];
+  let effect = "test " ++ test ++ " end; ";
+  (
+    prefix
+    ++ "{ "
+    ++ String.concat(~sep="; ", heads)
+    ++ "; "
+    ++ effect
+    ++ "let answer = "
+    ++ result
+    ++ " }.answer",
+    prefix ++ String.concat(~sep=" in ", heads) ++ " in " ++ effect ++ result,
+  );
+};
+let scoped_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "Scoped items agree with in",
+    QCheck.make(~print=((x, y)) => x ++ "\n" ++ y, scoped_programs),
+    same_observations,
+  );
+
 let tests = (
   "Evaluator.ModuleLaws",
-  [
+  scoped_law
+  @ [
+    test_case(
+      "A theorem is a proof member, and a number mode ends at the brace",
+      `Quick,
+      () => {
+        let proof = "module M : { let p : proof_of true end } = { theorem p = true } in M.p";
+        check(list(string), proof, [], errors(parse_exp(proof)));
+        ignore(same_observations((proof, "theorem p = true in p")));
+        List.iter(
+          [
+            "{ theorem p = true } : { let p : Bool }",
+            "{ use Bool }",
+            "{ theorem _ = true }",
+            "module M : {} = { theorem p = true } in M.p",
+          ],
+          ~f=src =>
+          check(bool, src, false, List.is_empty(errors(parse_exp(src))))
+        );
+        ignore(
+          same_observations((
+            "({ use Float; let x = 1 + 2 }.x, 1)",
+            "((use Float in 1 + 2), 1)",
+          )),
+        );
+      },
+    ),
     test_running_is_linear,
     QCheck_alcotest.to_alcotest(
       QCheck.Test.make(

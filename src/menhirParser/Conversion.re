@@ -811,6 +811,9 @@ module rec Exp: {
             | Invalid(_)
             | EmptyHole
             | MultiHole(_)
+            | ModTheorem(_)
+            | ModUse(_)
+            | ModFilter(_)
             | ModLet(_)
             | ModRenamed(_)
             | ModType(_)
@@ -1387,6 +1390,19 @@ and ModItem: {
   open IndicatedG.Mod;
   let of_menhir_ast = (item: AST.mod_item): IndicatedG.mod_ => {
     switch (item) {
+    | ModItemTheorem(p, e) => {
+        term: ModTheorem([], Pat.of_menhir_ast(p), Exp.of_menhir_ast(e)),
+        annotation: false,
+      }
+    | ModItemUse(t) => {
+        term: ModUse(Typ.of_menhir_ast(t)),
+        annotation: false,
+      }
+    | ModItemFilter(a, e) => {
+        term:
+          ModFilter(FilterAction.of_menhir_ast(a), Exp.of_menhir_ast(e)),
+        annotation: false,
+      }
     | ModItemLet(q, p, e) => {
         term: ModLet(q, Pat.of_menhir_ast(p), Exp.of_menhir_ast(e)),
         annotation: false,
@@ -1416,6 +1432,10 @@ and ModItem: {
 
   let of_core = (mod_: IndicatedG.mod_): AST.mod_item => {
     switch (mod_.term) {
+    | ModTheorem(_, p, e) => ModItemTheorem(Pat.of_core(p), Exp.of_core(e))
+    | ModUse(t) => ModItemUse(Typ.of_core(t))
+    | ModFilter(a, e) =>
+      ModItemFilter(FilterAction.of_core(a), Exp.of_core(e))
     | ModLet(q, p, e) => ModItemLet(q, Pat.of_core(p), Exp.of_core(e))
     | ModRenamed(_, p, e) =>
       ModItemLet(Plain, Pat.of_core(p), Exp.of_core(e))

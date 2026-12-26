@@ -238,6 +238,9 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | Invalid(_)
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
+  | ModUse(t) => typ(acc, t)
+  | ModFilter(_, e) => exp(acc, e)
+  | ModTheorem(_, p, e)
   | ModLet(_, p, e)
   | ModRenamed(_, p, e) => exp(pat(acc, p), e)
   | ModType(_, tp, t) => typ(tpat(acc, tp), t)

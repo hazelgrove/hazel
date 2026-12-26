@@ -135,6 +135,9 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
     |> List.concat
   | ModLet(_, _, _)
   | ModType(_, _, _)
+  | ModTheorem(_)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
   | ModuleMod(_, _, _)
   | ModRenamed(_, _, _)
@@ -1943,6 +1946,17 @@ and mod_term: unsorted => TermBase.Mod.term = {
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
+  | Pre(([(_, (F(Compound(ModTheorem)), [Pat(p)]))], []), Exp(e)) =>
+    ModTheorem([], p, e)
+  | Pre(([(_, (F(Compound(ModUse)), []))], []), Typ(t)) => ModUse(t)
+  | Pre(([(_, (F(Compound(ModHide)), []))], []), Exp(e)) =>
+    ModFilter((Eval, One), e)
+  | Pre(([(_, (F(Compound(ModEval)), []))], []), Exp(e)) =>
+    ModFilter((Eval, All), e)
+  | Pre(([(_, (F(Compound(ModPause)), []))], []), Exp(e)) =>
+    ModFilter((Step, One), e)
+  | Pre(([(_, (F(Compound(ModDebug)), []))], []), Exp(e)) =>
+    ModFilter((Step, All), e)
   /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
   | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
     ret(ModLet(Plain, p, e))

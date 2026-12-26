@@ -97,7 +97,7 @@ let rec open_for_colon = function
 %token <float> FLOAT
 %token PRIVATE READONLY
 %token LET
-%token USE
+%token THEOREM USE
 %token MODULE
 %token FUN
 %token CASE
@@ -663,6 +663,7 @@ exp:
     | f = exp; UNIT { ApExp(f, TupleExp([])) }
     | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
+    | THEOREM; p = pat; SINGLE_EQUAL; d = exp; IN; e = exp { Theorem(p,d,e) } %prec LET_EXP
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
@@ -743,6 +744,9 @@ mpat:
     | { Language.Grammar.Plain }
 
 modItem:
+    | THEOREM; p = pat; SINGLE_EQUAL; d = modItemExp { ModItemTheorem(p,d) }
+    | USE; t = typ { ModItemUse(t) }
+    | a = filterAction; d = modItemExp { ModItemFilter(a,d) }
     | q = modifier; LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(q, i, e) }
     (* Bare tuples, as at an expression let *)
     | q = modifier; LET; p = bareTuplePat; SINGLE_EQUAL; e = modItemExp { ModItemLet(q, p, e) }

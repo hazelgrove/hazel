@@ -267,6 +267,8 @@ module Map = {
       | [ancestor_id, ...rest] =>
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
+        | InfoExp({ user_term: { term: Theorem(pat, def, _), _ }, _ })
+        | InfoMod({ user_term: { term: ModTheorem(_, pat, def), _ }, _ })
         | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })
         | InfoMod({ user_term: { term: ModLet(_, pat, def), _ }, _ }) =>
           List.exists(

@@ -281,6 +281,9 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
       | ModRenamed(_, p, def) => of_binding(p, def)
       | ModuleMod(_, mp, def) => of_binding(MPat.to_pat(mp), def)
       | ModType(_)
+      | ModTheorem(_)
+      | ModUse(_)
+      | ModFilter(_)
       | ModExp(_)
       | ModVal(_)
       | Invalid(_)
@@ -1076,6 +1079,110 @@ and uexp_to_info_map_core =
     fst(
       binder_infos(~ctx?, ~ancestors?, ~is_synswitch?, ~is_param?, ~ana?, p),
     );
+  let use_binding = (~ctx, ~ancestors, typ, m) => {
+    let (typ, m) = utyp_to_info_map(~only_type, ~ctx, ~ancestors, typ, m);
+    let use_mode: option(Operators.mode) =
+      switch (typ.ty |> Typ.weak_head_normalize(ctx) |> Typ.term_of) {
+      | Atom(Nat) => Some(Nat)
+      | Atom(Int) => Some(Int)
+      | Atom(Float) => Some(Float)
+      | Atom(SInt) => Some(SInt)
+      | Atom(Bool | String)
+      | Unknown(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Deferral
+      | Sum(_)
+      | Prod(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_)
+      | Path(_)
+      | TypeMember(_) => None
+      };
+    let ctx' =
+      switch (use_mode) {
+      | Some(mode) => Ctx.set_use_mode(ctx, Some(mode))
+      | None => ctx
+      };
+
+    let marks = (inner_typ): list(Mark.t) =>
+      switch (use_mode) {
+      | Some(_) => []
+      | None
+          when Typ.fast_equal(Unknown(Internal) |> Typ.temp, typ.user_term) =>
+        []
+      | None => [
+          InvalidUseMode({
+            bad_typ: typ.user_term,
+            inner_typ,
+          }),
+        ]
+      };
+    (ctx', typ.co_ctx, marks, m);
+  };
+  let filter_condition = (~ctx, ~ancestors, cond, m) =>
+    go(~ctx, ~ancestors, ~ana=syn, cond, m, ~is_in_filter=true);
+  /* Check the proposition before introducing its name. The binder's
+     references are known once its scope has been checked. */
+  let theorem_binding = (~ctx, ~ancestors, p: Pat.t, e, m) => {
+    let (prop, e_elab, m) =
+      go(~ctx, ~ancestors, ~ana=Atom(Bool) |> Typ.temp, e, m);
+    let valid =
+      switch (p.term) {
+      | Var(_) => true
+      | _ => false
+      };
+    let ty =
+      valid
+        ? ImplicitQuantification.resolve_written(
+            ctx,
+            Typ.fresh(ProofOf(e)),
+          )
+        : syn;
+    let b = binder_info(~ctx, ~ancestors, ~ana=ty, p);
+    let finish = (scope_co_ctx, scope_targets, inner_ty, m) => {
+      let (pat, p_elab, m) =
+        upat_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors,
+          ~probe_ids,
+          ~is_synswitch=false,
+          ~warn_unused=false,
+          ~co_ctx=scope_co_ctx,
+          ~ana=valid ? b.ty : syn,
+          p,
+          m,
+        );
+      let co_ctx =
+        CoCtx.union([
+          pat.typ_co_ctx,
+          prop.co_ctx,
+          CoCtx.mk(ctx, pat.ctx, scope_co_ctx),
+        ]);
+      let probe_targets =
+        SubexpProbeTargets.union_all([
+          pat.probe_targets,
+          prop.probe_targets,
+          scope_targets,
+        ]);
+      let marks: list(Mark.t) = valid ? [] : [BadTheorem(inner_ty)];
+      (p_elab, co_ctx, probe_targets, marks, m);
+    };
+    (b, e_elab, valid, finish, m);
+  };
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
      pattern leaves open taken from [expectation], the signature's on the
@@ -2948,7 +3055,8 @@ and uexp_to_info_map_core =
         m,
       );
     | Filter(Filter({ pat: cond, act }), body) =>
-      let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
+      let (cond, cond_elab, m) =
+        filter_condition(~ctx, ~ancestors=ancestors_inclusive, cond, m);
       let (body, body_elab, m) = go(~ana, body, m);
       add(
         ~elab_term=
@@ -3755,77 +3863,22 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([f.probe_targets, body.probe_targets]),
         m,
       );
-    | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' =
-        binder_info(
-          ~ana=
-            ImplicitQuantification.resolve_written(
-              ctx,
-              Typ.fresh(ProofOf(e1)),
-            ),
-          p,
-        );
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=p'.ty,
-          p,
-          m,
-        );
+    | Theorem(p, e, body) =>
+      let (b, e_elab, valid, finish, m) =
+        theorem_binding(~ctx, ~ancestors=ancestors_inclusive, p, e, m);
+      let (body, body_elab, m) = go(~ctx=b.ctx, ~ana, body, m);
+      let leave = ty =>
+        valid ? ty : Typ.leave_scope(~inner=b.ctx, ~outer=ctx, ty);
+      let elab_syn_ty = leave(body.elab_syn_ty);
+      let (p_elab, co_ctx, probe_targets, marks, m) =
+        finish(body.co_ctx, body.probe_targets, elab_syn_ty, m);
       add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~marks=[],
-        ~co_ctx=
-          CoCtx.union([
-            p.typ_co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-          ]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
-        m,
-      );
-    | Theorem(p, e1, e2) =>
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' = binder_info(~ana=syn, p);
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=syn,
-          p,
-          m,
-        );
-      let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
-      let elab_syn_ty = leave(e2.elab_syn_ty);
-      add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
+        ~elab_term=Theorem(p_elab, e_elab, body_elab) |> rewrap,
         ~elab_syn_ty,
-        ~syn_ty=leave(e2.syn_ty),
-        ~marks=[BadTheorem(elab_syn_ty)],
-        ~co_ctx=
-          CoCtx.union([
-            p.typ_co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-          ]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
+        ~syn_ty=leave(valid ? body.elab_syn_ty : body.syn_ty),
+        ~marks,
+        ~co_ctx,
+        ~probe_targets,
         m,
       );
     | ProofObject(e) =>
@@ -4115,89 +4168,18 @@ and uexp_to_info_map_core =
         );
       }
     | Use(typ, body) =>
-      let (typ, m) =
-        utyp_to_info_map(
-          ~only_type,
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          typ,
-          m,
-        );
-      let use_mode: option(Operators.mode) =
-        switch (typ.ty |> Typ.weak_head_normalize(ctx) |> Typ.term_of) {
-        | Atom(Nat) => Some(Nat)
-        | Atom(Int) => Some(Int)
-        | Atom(Float) => Some(Float)
-        | Atom(SInt) => Some(SInt)
-        | Atom(Bool | String)
-        | Unknown(_)
-        | DrvQuoteTy(_)
-        | Var(_)
-        | List(_)
-        | Arrow(_)
-        | TypAbs(_)
-        | TypParamAp(_)
-        | TypTuple(_)
-        | Deferral
-        | Sum(_)
-        | Prod(_)
-        | Label(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_)
-        | Poly(_)
-        | ProofOf(_)
-        | ProdProjection(_)
-        | ProdExtension(_)
-        | Sig(_)
-        | Path(_)
-        | TypeMember(_) => None
-        };
-      let ctx' =
-        switch (use_mode) {
-        | Some(mode) => Ctx.set_use_mode(ctx, Some(mode))
-        | None => ctx
-        };
+      let (ctx', uses, marks, m) =
+        use_binding(~ctx, ~ancestors=ancestors_inclusive, typ, m);
       let (body, body_elab, m) = go(~ctx=ctx', ~ana, body, m);
-      let co_ctx = CoCtx.union([typ.co_ctx, body.co_ctx]);
-      switch (use_mode) {
-      | Some(_) =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~marks=[],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      | None
-          when Typ.fast_equal(Unknown(Internal) |> Typ.temp, typ.user_term) =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~marks=[],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      | None =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~marks=[
-            InvalidUseMode({
-              bad_typ: typ.user_term,
-              inner_typ: body.elab_syn_ty,
-            }),
-          ],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      };
+      add(
+        ~elab_term=body_elab,
+        ~elab_syn_ty=body.elab_syn_ty,
+        ~syn_ty=body.syn_ty,
+        ~marks=marks(body.elab_syn_ty),
+        ~co_ctx=CoCtx.union([uses, body.co_ctx]),
+        ~probe_targets=body.probe_targets,
+        m,
+      );
     | Module(items) =>
       let declared_items =
         Typ.head_sig(ctx, ana)
@@ -4520,6 +4502,98 @@ and uexp_to_info_map_core =
             go_items(~ctx, ~siblings, ~redefined, rest, m);
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           switch (item.term) {
+          | ModTheorem(ls, p, e) =>
+            let (b, e_elab, _, finish, m) =
+              theorem_binding(~ctx, ~ancestors, p, e, m);
+            let (c, m) = go_rest(~ctx=b.ctx, ~siblings, m);
+            let (p_elab, co_ctx, probe_targets, marks, m) =
+              finish(c.co_ctx, c.probe_targets, syn, m);
+            let members =
+              List.filter_map(Mod.bound_names(item), ~f=x =>
+                Ctx.lookup_var(b.ctx, x)
+                |> Option.map(~f=(v: Ctx.var_entry) =>
+                     Sig.val_item(
+                       ~id=v.id,
+                       Mod.label(item, x),
+                       export(~siblings, b.ctx, v.typ),
+                     )
+                   )
+              );
+            let m =
+              add_item(
+                ~ctx,
+                ~marks,
+                ~ty=Some(b.ty),
+                ~co_ctx,
+                ~scope_co_ctx=c.co_ctx,
+                item,
+                m,
+              );
+            (
+              with_item(
+                {
+                  ...c,
+                  members: members @ c.members,
+                  co_ctx,
+                  probe_targets,
+                },
+                item,
+                ModTheorem(ls, p_elab, e_elab),
+              ),
+              m,
+            );
+          | ModUse(t) =>
+            let (inner, uses, marks, m) =
+              use_binding(~ctx, ~ancestors, t, m);
+            let (c, m) = go_rest(~ctx=inner, ~siblings, m);
+            let co_ctx = CoCtx.union([uses, c.co_ctx]);
+            let m =
+              add_item(
+                ~ctx,
+                ~marks=marks(syn),
+                ~ty=None,
+                ~co_ctx,
+                ~scope_co_ctx=c.co_ctx,
+                item,
+                m,
+              );
+            (
+              {
+                ...c,
+                co_ctx,
+              },
+              m,
+            );
+          | ModFilter(a, e) =>
+            let (cond, e_elab, m) = filter_condition(~ctx, ~ancestors, e, m);
+            let (c, m) = go_rest(~ctx, ~siblings, m);
+            let co_ctx = CoCtx.union([cond.co_ctx, c.co_ctx]);
+            let probe_targets =
+              SubexpProbeTargets.union_all([
+                cond.probe_targets,
+                c.probe_targets,
+              ]);
+            let m =
+              add_item(
+                ~ctx,
+                ~ty=None,
+                ~co_ctx,
+                ~scope_co_ctx=c.co_ctx,
+                item,
+                m,
+              );
+            (
+              with_item(
+                {
+                  ...c,
+                  co_ctx,
+                  probe_targets,
+                },
+                item,
+                ModFilter(a, e_elab),
+              ),
+              m,
+            );
           | ModLet(_, p, def) =>
             let (f, c, m) =
               binding_item(
@@ -7765,6 +7839,15 @@ and mod_to_info_map =
     let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Mod(m_term), add_mod_info(m));
+  | ModUse(t) =>
+    let (co_ctx, _, m) =
+      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Typ(t), m);
+    (co_ctx, Mod(m_term), add_mod_info(m));
+  | ModFilter(_, e) =>
+    let (co_ctx, _, m) =
+      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+    (co_ctx, Mod(m_term), add_mod_info(m));
+  | ModTheorem(_, p, e)
   | ModLet(_, p, e)
   | ModRenamed(_, p, e) =>
     let (co_ctx_e, _, m) =

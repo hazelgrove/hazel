@@ -223,7 +223,10 @@ let term_is_let = (term: Language.Any.t): bool =>
 let term_is_mod_declaration = (term: Language.Any.t): bool =>
   switch (term) {
   | Mod({
-      term: ModLet(_, _, _) | ModType(_, _, _) | ModuleMod(_, _, _),
+      term:
+        ModTheorem(_) | ModUse(_) | ModFilter(_) | ModLet(_, _, _) |
+        ModType(_, _, _) |
+        ModuleMod(_, _, _),
       _,
     }) =>
     true

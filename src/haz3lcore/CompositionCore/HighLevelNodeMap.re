@@ -253,6 +253,9 @@ module Namer = {
       }
     | InfoMod({ user_term: item, _ }) =>
       switch (item.term) {
+      | ModUse(_) => "use"
+      | ModFilter(_) => "filter"
+      | ModTheorem(_, pat, _)
       | ModLet(_, pat, _)
       | ModRenamed(_, pat, _) => mk_name_from_pat(pat)
       | ModType(_, tpat, _) => mk_name_from_tpat(tpat)
@@ -494,6 +497,9 @@ let rec build_children =
             | Invalid(_)
             | EmptyHole
             | MultiHole(_)
+            | ModUse(_)
+            | ModFilter(_)
+            | ModTheorem(_)
             | ModLet(_)
             | ModRenamed(_)
             | ModType(_)

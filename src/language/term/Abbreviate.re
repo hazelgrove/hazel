@@ -1341,6 +1341,27 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         available := available^ - gaps; /* spaces */
         MultiHole(List.map(~f=abbreviate_any, things));
       };
+    | ModTheorem(ls, p, e) =>
+      if (available^ < 13) {
+        elide();
+      } else {
+        let (p, e) = binding(~keyword=8, ~name=() => abbreviate_pat(p), e);
+        ModTheorem(ls, p, e);
+      }
+    | ModUse(t) =>
+      if (available^ < 5) {
+        elide();
+      } else {
+        available := available^ - 4;
+        ModUse(abbreviate_typ(t));
+      }
+    | ModFilter(a, e) =>
+      if (available^ < 7) {
+        elide();
+      } else {
+        available := available^ - 6;
+        ModFilter(a, abbreviate_exp(e));
+      }
     | ModLet(q, p, e) =>
       if (available^ < 9) {
         elide();

@@ -627,6 +627,9 @@ and exp =
   | ModuleExp(mpat, exp, exp)
 
 and mod_item =
+  | ModItemTheorem(pat, exp)
+  | ModItemUse(typ)
+  | ModItemFilter(filter_action, exp)
   | ModItemLet([@gen gen_modifier] Language.Grammar.modifier, pat, exp)
   | ModItemType([@gen gen_modifier] Language.Grammar.modifier, tpat, typ)
   | ModItemExp(exp)
@@ -1096,6 +1099,20 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                   ~f=
                     (size: int) =>
                       oneof([
+                        {
+                          let* x = gen_ident;
+                          let+ e = self(size / 2);
+                          ModItemTheorem(VarPat(x), e);
+                        },
+                        {
+                          let+ t = gen_typ_sized(size / 2);
+                          ModItemUse(t);
+                        },
+                        {
+                          let* a = gen_filter_action;
+                          let+ e = self(size / 2);
+                          ModItemFilter(a, e);
+                        },
                         {
                           let* p = gen_pat_sized(size / 2);
                           let* q = gen_modifier;
@@ -1913,6 +1930,9 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             List.filter_map(
               ~f=
                 fun
+                | ModItemUse(_) => None
+                | ModItemTheorem(_, e)
+                | ModItemFilter(_, e)
                 | ModItemLet(_, _, e)
                 | ModItemExp(e)
                 | ModItemModule(_, _, e) => Some(e)
@@ -1938,6 +1958,11 @@ and shrink_mod_item: QCheck.Shrink.t(mod_item) =
     (item: mod_item) =>
       Iter.(
         switch (item) {
+        | ModItemUse(t) => shrink_typ(t) >|= (t => ModItemUse(t))
+        | ModItemFilter(a, e) =>
+          shrink_exp(e) >|= (e => ModItemFilter(a, e))
+        | ModItemTheorem(p, e) =>
+          shrink_exp(e) >|= (e => ModItemTheorem(p, e))
         | ModItemLet(q, p, e) =>
           shrink_exp(e)
           >|= ((e: exp) => ModItemLet(q, p, e))

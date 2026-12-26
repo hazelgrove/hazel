@@ -222,7 +222,11 @@ and go_mod_items =
     let term: Mod.term =
       switch (renamed) {
       | [] => unrenamed(p', e)
-      | [_, ..._] => ModRenamed(renamed, p', e)
+      | [_, ..._] =>
+        switch (item.term) {
+        | ModTheorem(_) => ModTheorem(renamed, p', e)
+        | _ => ModRenamed(renamed, p', e)
+        }
       };
     (
       env',
@@ -239,6 +243,22 @@ and go_mod_items =
       ~f=((env, acc), item: Mod.t) => {
         let (env', item') =
           switch (item.term) {
+          | ModTheorem(_, p, e) =>
+            binding(env, item, p, e, (p, e) => ModTheorem([], p, e))
+          | ModUse(t) => (
+              env,
+              {
+                ...item,
+                term: (ModUse(in_typ(avoid, env, t)): Mod.term),
+              },
+            )
+          | ModFilter(a, e) => (
+              env,
+              {
+                ...item,
+                term: (ModFilter(a, go(avoid, env, e)): Mod.term),
+              },
+            )
           | ModLet(_, p, e)
           | ModRenamed(_, p, e) =>
             let (p, e) = SugaredLet.desugar(p, e);

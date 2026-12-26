@@ -132,7 +132,10 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
           | ModRenamed(_, p, def) => acc |> find_in_let(name, p, def)
           | ModuleMod(_, _, def)
           | ModVal(_, def)
+          | ModTheorem(_, _, def)
+          | ModFilter(_, def)
           | ModExp(def) => acc |> find_fn(name, def)
+          | ModUse(_)
           | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
@@ -226,7 +229,10 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
           | ModRenamed(_, _, def)
           | ModuleMod(_, _, def)
           | ModVal(_, def)
+          | ModTheorem(_, _, def)
+          | ModFilter(_, def)
           | ModExp(def) => var_mention(name, def)
+          | ModUse(_)
           | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
@@ -321,7 +327,10 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
           | ModRenamed(_, _, def)
           | ModuleMod(_, _, def)
           | ModVal(_, def)
+          | ModTheorem(_, _, def)
+          | ModFilter(_, def)
           | ModExp(def) => var_applied(name, def)
+          | ModUse(_)
           | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
@@ -446,7 +455,10 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
             | ModRenamed(_, _, def)
             | ModuleMod(_, _, def)
             | ModVal(_, def)
+            | ModTheorem(_, _, def)
+            | ModFilter(_, def)
             | ModExp(def) => var_mention(name, def)
+            | ModUse(_)
             | ModType(_, _, _)
             | Invalid(_)
             | EmptyHole

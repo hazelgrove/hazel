@@ -192,6 +192,9 @@ and mod_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
+  | ModTheorem(list((Var.t, Var.t)), pat_t('a), exp_t('a))
+  | ModUse(typ_t('a))
+  | ModFilter(FilterAction.t, exp_t('a))
   | ModLet(modifier, pat_t('a), exp_t('a))
   | ModType(modifier, tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))

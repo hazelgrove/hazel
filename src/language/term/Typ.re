@@ -2053,6 +2053,14 @@ let map_types_in_exp =
     | ModType(q, tp, def) =>
       let (ctx, tp, def) = f_decl(ctx, tp, def);
       (ctx, (ModType(q, tp, def): TermBase.Mod.term) |> rewrap);
+    | ModTheorem(ls, p, def) =>
+      let (below, p) = pat(ctx, p);
+      (
+        below,
+        (ModTheorem(ls, p, go(ctx, def)): TermBase.Mod.term) |> rewrap,
+      );
+    | ModUse(_)
+    | ModFilter(_) => (ctx, map())
     | ModLet(q, p, def) =>
       let (below, p, def) = binding(ctx, p, def);
       (below, (ModLet(q, p, def): TermBase.Mod.term) |> rewrap);

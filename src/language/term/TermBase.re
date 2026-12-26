@@ -1635,6 +1635,10 @@ and Mod: {
         | EmptyHole
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | ModTheorem(ls, p, e) =>
+          ModTheorem(ls, pat_map_term(p), exp_map_term(e))
+        | ModUse(t) => ModUse(typ_map_term(t))
+        | ModFilter(a, e) => ModFilter(a, exp_map_term(e))
         | ModLet(q, p, e) => ModLet(q, pat_map_term(p), exp_map_term(e))
         | ModType(q, tp, t) =>
           ModType(q, tpat_map_term(tp), typ_map_term(t))

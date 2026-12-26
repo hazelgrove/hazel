@@ -91,6 +91,9 @@ let member = ((kind, e, t)): AST.mod_item =>
   | 1 => ModItemLet(Plain, VarPat("x"), e)
   | 2 => ModItemLet(Plain, AscPat(VarPat("x"), t), e)
   | 3 => ModItemType(Plain, VarTPat("T"), t)
+  | 4 => ModItemUse(t)
+  | 5 => ModItemTheorem(VarPat("p"), e)
+  | 6 => ModItemFilter(Pause, e)
   | _ => ModItemModule(Plain, VarMPat("M"), e)
   };
 
@@ -104,7 +107,7 @@ let arb_body_text =
     pair(
       list_size(
         Gen.int_range(2, 3),
-        triple(int_bound(4), arb_program, AST.arb_typ_full(~size=3, ())),
+        triple(int_bound(7), arb_program, AST.arb_typ_full(~size=3, ())),
       ),
       bool,
     )

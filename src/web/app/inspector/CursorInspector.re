@@ -1562,11 +1562,18 @@ let mod_view =
     )
     : Node.t =>
   switch (Mark.highest(marks)) {
+  | Some(InvalidUseMode({ bad_typ, _ })) =>
+    div_err([
+      text("Cannot use type "),
+      view_type(~globals, ~ctx, bad_typ),
+      text(" for number operators and literals."),
+    ])
+  | Some(BadTheorem(_)) =>
+    div_err([text("A theorem needs a variable name.")])
   | Some(InexhaustiveMatch(_, example)) =>
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(
-      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InvalidUseMode(_) |
-      BadTrivAp(_) |
+      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
@@ -1578,7 +1585,6 @@ let mod_view =
       SigLetNotAName |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
@@ -1633,6 +1639,9 @@ let mod_view =
       | MultiHole(_)
       | ModLet(_)
       | ModRenamed(_)
+      | ModTheorem(_)
+      | ModUse(_)
+      | ModFilter(_)
       | ModExp(_)
       | ModuleMod(_)
       | ModVal(_) =>
@@ -1654,6 +1663,9 @@ let mod_view =
         | MultiHole(_)
         | ModLet(_)
         | ModRenamed(_)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => ":"

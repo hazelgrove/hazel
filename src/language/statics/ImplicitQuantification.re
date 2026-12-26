@@ -586,6 +586,9 @@ and compute_names_in = (part: Any.t): Names.t => {
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
         | ModVal(_) => Names.union(names_in(Mod(item)), after)
         }

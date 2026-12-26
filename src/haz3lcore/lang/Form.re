@@ -318,6 +318,12 @@ let rows_of: family => list(row) =
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | Private
   | Readonly => [mk_pre_c(L, P.let_, Mod, []), mk_pre_c(L, P.let_, Sig, [])]
+  | ModTheorem => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
+  | ModUse => [mk_pre_c'(L, P.let_, Mod, [], Typ)]
+  | ModHide
+  | ModEval
+  | ModPause
+  | ModDebug => [mk_pre_c'(L, P.let_, Mod, [], Exp)]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
   | ModType => [
       mk_pre_c'(L, P.let_, Mod, [TPat], Typ),

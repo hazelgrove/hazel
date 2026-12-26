@@ -34,6 +34,12 @@ An item is one of:
 - `module M = exp`, which is `let M = exp` for a name that may be capitalized. A
   `let` cannot bind such a name, as it is read as a constructor. The same form
   binds a module in a program: `module M : { let x : Int } = { let x = 42 } in M.x`.
+- `theorem p = true` exports a proof, declared as `let p : proof_of true end`.
+  The proposition must have type Bool. It is recorded without running it.
+- `use Float` sets the number mode for the following items. As in an
+  expression, a later `use` can change it again.
+- `hide e`, `eval e`, `pause e` and `debug e` filter steps in the following
+  items. The filter and any number mode end at the closing brace.
 - An expression, which is run and is no member.
 
 An item sees the items before it. Where several bind one name the last is the

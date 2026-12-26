@@ -490,6 +490,9 @@ let seal =
     | MultiHole(_)
     | ModLet(_)
     | ModRenamed(_)
+    | ModTheorem(_)
+    | ModUse(_)
+    | ModFilter(_)
     | ModExp(_)
     | ModuleMod(_)
     | ModVal(_) => None
@@ -585,6 +588,9 @@ let seal =
         | MultiHole(_)
         | ModLet(_)
         | ModRenamed(_)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
         | ModuleMod(_) => ([item, ...items], dropped)
         };
@@ -602,6 +608,9 @@ let seal =
       | (
           Invalid(_) | EmptyHole | MultiHole(_) | ModLet(_) | ModVal(_) |
           ModRenamed(_) |
+          ModTheorem(_) |
+          ModUse(_) |
+          ModFilter(_) |
           ModExp(_) |
           ModuleMod(_),
           _,

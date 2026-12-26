@@ -67,7 +67,7 @@ let exp_constructors = {
       ++ "PipelineExp FixF Asc Filter BuiltinFun Seq Test HintedTest TypFun "
       ++ "Cons ListConcat If InvalidExp TypAp DynamicErrorHole TyAlias Use "
       ++ "IndicationExp TupleExtension Module ModuleExp ModItemLet "
-      ++ "ModItemType ModItemExp ModItemModule "
+      ++ "ModItemTheorem ModItemUse ModItemFilter ModItemType ModItemExp ModItemModule "
       ++ "Filter(Pause) Filter(Debug) "
       ++ "Filter(Hide) Filter(Eval) IntOp IntOp(Plus) IntOp(Minus) "
       ++ "IntOp(Times) IntOp(Power) IntOp(Divide) IntOp(LessThan) "

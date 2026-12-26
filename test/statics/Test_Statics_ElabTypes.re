@@ -396,6 +396,17 @@ let rec type_of =
               )
               @ members,
             );
+          | ModTheorem(_, p, e) =>
+            let vars = bound(p, Some(Typ.temp(ProofOf(e))));
+            (
+              vars @ env,
+              List.map(vars, ~f=((x, t)) =>
+                Option.map(t, ~f=t => Sig.Val(x, t))
+              )
+              @ members,
+            );
+          | ModUse(_) => (env, members)
+          | ModFilter(_, e)
           | ModExp(e) =>
             ignore(type_of(~at, env, e));
             (env, members);

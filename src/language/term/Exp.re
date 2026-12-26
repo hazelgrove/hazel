@@ -1060,6 +1060,9 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
           | ModRenamed(_)
           | ModuleMod(_)
           | ModType(_)
+          | ModTheorem(_)
+          | ModUse(_)
+          | ModFilter(_)
           | ModExp(_)
           | Invalid(_)
           | EmptyHole
@@ -1160,6 +1163,9 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
           | ModLet(_)
           | ModuleMod(_)
           | ModType(_)
+          | ModTheorem(_)
+          | ModUse(_)
+          | ModFilter(_)
           | ModExp(_)
           | Invalid(_)
           | EmptyHole
@@ -1172,6 +1178,9 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
           | ModRenamed(_)
           | ModuleMod(_)
           | ModType(_)
+          | ModTheorem(_)
+          | ModUse(_)
+          | ModFilter(_)
           | ModExp(_)
           | Invalid(_)
           | EmptyHole

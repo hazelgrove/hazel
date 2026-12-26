@@ -202,6 +202,9 @@ and exp =
   | Module(list(mod_item))
   | ModuleExp(mpat, exp, exp)
 and mod_item =
+  | ModItemTheorem(pat, exp)
+  | ModItemUse(typ)
+  | ModItemFilter(filter_action, exp)
   | ModItemLet(Language.Grammar.modifier, pat, exp)
   | ModItemType(Language.Grammar.modifier, tpat, typ)
   | ModItemExp(exp)

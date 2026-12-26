@@ -156,6 +156,9 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
         | MultiHole(_)
         | ModLet(_)
         | ModRenamed(_)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => None

@@ -1425,6 +1425,21 @@ and parenthesize_mod =
       ),
     )
     |> rewrap
+  | ModTheorem(ls, p, e) =>
+    ModTheorem(
+      ls,
+      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+      |> paren_pat_at(~parenthesization, Precedence.min),
+      definition(e),
+    )
+    |> rewrap
+  | ModUse(t) =>
+    ModUse(
+      parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
+      |> paren_typ_at(~parenthesization, Precedence.min),
+    )
+    |> rewrap
+  | ModFilter(a, e) => ModFilter(a, definition(e)) |> rewrap
   | ModLet(q, p, e) =>
     ModLet(
       q,
@@ -3785,6 +3800,42 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
         term: Mod.renamed_as_written(labels, p, e),
       },
     )
+  | ModTheorem(_, p, e) =>
+    let+ p = pat_to_pretty(~settings, p)
+    and+ e = exp_to_pretty(~settings, e);
+    wrap_item(
+      item,
+      item_forms(
+        ~settings,
+        Sort.Mod,
+        IdTagged.ids(item),
+        Plain,
+        ModTheorem,
+        [p],
+      )
+      @ e,
+    );
+  | ModUse(t) =>
+    let+ t = typ_to_pretty(~settings, t);
+    wrap_item(
+      item,
+      item_forms(~settings, Sort.Mod, IdTagged.ids(item), Plain, ModUse, [])
+      @ t,
+    );
+  | ModFilter(a, e) =>
+    let+ e = exp_to_pretty(~settings, e);
+    let family: Form.family =
+      switch (a) {
+      | (Eval, One) => ModHide
+      | (Eval, All) => ModEval
+      | (Step, One) => ModPause
+      | (Step, All) => ModDebug
+      };
+    wrap_item(
+      item,
+      item_forms(~settings, Sort.Mod, IdTagged.ids(item), Plain, family, [])
+      @ e,
+    );
   | ModLet(q, p, e) =>
     let+ p = pat_to_pretty(~settings, p)
     and+ e = exp_to_pretty(~settings, e);

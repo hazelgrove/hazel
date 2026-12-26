@@ -892,7 +892,11 @@ let decide =
     | Mod(ModLet) => message_single(ModLetDecl.single)
     | Mod(ModType) => message_single(ModTypeDecl.single)
     | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
-    | Mod(Invalid | EmptyHole | MultiHole | ModExp | ModVal)
+    | Mod(
+        Invalid | EmptyHole | MultiHole | ModTheorem | ModFilter | ModUse |
+        ModExp |
+        ModVal,
+      )
     | Drv(_)
     | Exp(_)
     | Pat(_)

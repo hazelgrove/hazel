@@ -238,6 +238,9 @@ and mod_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
+  | ModTheorem(list((Var.t, Var.t)), pat_t('a), exp_t('a))
+  | ModUse(typ_t('a))
+  | ModFilter(FilterAction.t, exp_t('a))
   | ModLet(modifier, pat_t('a), exp_t('a))
   | ModType(modifier, tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
@@ -591,6 +594,10 @@ and map_mod_annotation: 'a 'b. ('a => 'b, mod_t('a)) => mod_t('b) = (f, e) => {
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+      | ModTheorem(ls, p, e) =>
+        ModTheorem(ls, map_pat_annotation(f, p), map_exp_annotation(f, e))
+      | ModUse(t) => ModUse(map_typ_annotation(f, t))
+      | ModFilter(a, e) => ModFilter(a, map_exp_annotation(f, e))
       | ModLet(q, p, e) =>
         ModLet(q, map_pat_annotation(f, p), map_exp_annotation(f, e))
       | ModType(q, tp, t) =>

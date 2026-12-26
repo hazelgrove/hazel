@@ -140,6 +140,12 @@ type family =
   | ModBody
   | Private
   | Readonly
+  | ModTheorem
+  | ModUse
+  | ModHide
+  | ModEval
+  | ModPause
+  | ModDebug
   | ModLet
   /* SigTypeAbstract precedes ModType: `type` typed in a signature expands to
      the bare form (Form.Expansion takes the first family that matches); `=`
@@ -265,6 +271,12 @@ let label_of_family: family => FormLabel.t =
   | ModBody => Token.mod_lbl
   | Private => ["private"]
   | Readonly => ["readonly"]
+  | ModTheorem => ["theorem", "="]
+  | ModUse => ["use"]
+  | ModHide => ["hide"]
+  | ModEval => ["eval"]
+  | ModPause => ["pause"]
+  | ModDebug => ["debug"]
   | ModLet => ["let", "="]
   | SigTypeAbstract => ["type"]
   | ModType => ["type", "="]
