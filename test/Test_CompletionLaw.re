@@ -54,30 +54,37 @@ let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
     }
   );
 
-/* rules outside any `case` in a completed [seg], which is at [sort]: at an
-   expression's level, or directly in a member beside a form that was
-   [completed] */
-let rec has_bare_rules =
-        (~completed: list(Id.t), ~sort: Sort.t, seg: Segment.t): bool => {
-  let was_completed = (p: Piece.t) =>
-    List.mem(completed, Piece.id(p), ~equal=Id.equal);
+/* rules outside any `case`, at an expression level of [seg], which is at [sort] */
+let rec has_bare_rules = (~sort: Sort.t, seg: Segment.t): bool =>
   List.exists(seg, ~f=(p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
-      Tile.is_case_rule(t)
-      && (
-        Sort.equal(sort, Exp)
-        || Sort.equal(sort, Mod)
-        && List.exists(~f=was_completed, seg)
-      )
+      Sort.equal(sort, Exp)
+      && Tile.is_case_rule(t)
       || List.exists(Tile.sorted_children(t), ~f=((sort, child)) =>
-           has_bare_rules(~completed, ~sort, child)
+           has_bare_rules(~sort, child)
          )
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
     }
   );
+
+/* rules directly in a member, where they are loose tokens, that stand after a
+   form of the member that was [completed], or were taken into it */
+let has_member_rules = (~completed: list(Id.t), seg: Segment.t): bool => {
+  let rec go = (~after, seg: Segment.t) =>
+    switch (seg) {
+    | [] => false
+    | [Tile(t), ..._] when after && Poly.equal(Tile.label(t), ["=>"]) =>
+      true
+    | [Tile(t), ...seg] =>
+      let completed = List.mem(completed, t.id, ~equal=Id.equal);
+      List.exists(~f=go(~after=completed), t.children)
+      || go(~after=(after || completed) && !Tile.is_semi(t), seg);
+    | [Grout(_) | Secondary(_) | Projector(_), ...seg] => go(~after, seg)
+    };
+  go(~after=false, seg);
 };
 
 /* the completion kept per item against the whole segment's: the terms read
@@ -103,7 +110,8 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
       !is_added_semi(whole.completed_seg, r)
     )
     |> List.map(~f=(r: CanonicalCompletion.shard_record) => r.tile_id);
-  if (has_bare_rules(~completed, ~sort=root, whole.completed_seg)) {
+  if (has_bare_rules(~sort=root, whole.completed_seg)
+      || has_member_rules(~completed, whole.completed_seg)) {
     [];
   } else if (!
                Language.Equality.(syntactic.exp)(
