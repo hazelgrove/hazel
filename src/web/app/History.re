@@ -24,7 +24,10 @@ let slim_cell =
     statics: Haz3lcore.CachedStatics.empty,
     dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
   },
-  result: drop_results ? EvalResult.Model.drop_results(c.result) : c.result,
+  result:
+    drop_results
+      ? EvalResult.Model.drop_results(c.result)
+      : EvalResult.Model.ask_again(c.result),
 };
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.
@@ -98,8 +101,11 @@ let push_entry =
 module Update = {
   open Updated;
 
-  /* Undo and redo replace the page without Editors.Update.update. */
+  /* Undo and redo replace the page without Editors.Update.update. What the
+     worker still evaluates is of the page left, and would be shown on this
+     one. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
+    WorkerClient.cancel();
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };

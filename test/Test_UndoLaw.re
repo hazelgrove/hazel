@@ -1,0 +1,603 @@
+open Haz3lcore;
+open Language;
+open Web;
+
+/* Undo and redo, on random programs, edits and rows of undos and redos: the
+   page restored is the page that was there, kept whole beside the history: the
+   program, caret and selection, the types and errors, and the results once
+   evaluation is done. An undo entry drops much of its page (History.slim) and
+   leaves it to be made again.
+
+   The page runs as in the browser (Main.apply): each action is an update and a
+   calculate, statics waits for a pause in typing, and the worker answers when
+   the case says so, which can be after the next edit or undo. */
+
+/* What the page has asked to be done, first to last. */
+let scheduled: ref(list(Page.Update.t)) = ref([]);
+
+/* The page after an action, as Main.apply. An action that cannot be done
+   leaves it as it was. */
+let act = (m: History.Model.t, action: Page.Update.t): History.Model.t => {
+  let schedule_action = a => scheduled := scheduled^ @ [a];
+  switch (
+    History.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action,
+      action,
+      m,
+    )
+  ) {
+  | updated =>
+    History.Update.calculate(
+      ~schedule_action,
+      ~is_edited=updated.is_edit,
+      ~dynamics=true,
+      updated.model,
+    )
+  | exception (Action.Failure.Exception(_)) => m
+  | exception Updated.InvalidAction => m
+  };
+};
+let rec act_scheduled = (m: History.Model.t): History.Model.t =>
+  switch (scheduled^) {
+  | [] => m
+  | [action, ...rest] =>
+    scheduled := rest;
+    act_scheduled(act(m, action));
+  };
+let act = (m, action) => act_scheduled(act(m, action));
+
+let stop_timer = () => {
+  open CodeWithStatics.StaticsDebounce;
+  Option.iter(timer_id^, ~f=id =>
+    Js_of_ocaml.Js.Unsafe.(
+      meth_call(FakePage.window, "clearTimeout", [|inject(id)|])
+    )
+  );
+  timer_id := None;
+};
+
+/* The pause in typing that statics waits for. */
+let pause = (m: History.Model.t): History.Model.t => {
+  open CodeWithStatics.StaticsDebounce;
+  let waiting = pending();
+  stop_timer();
+  waiting
+    ? {
+      force_on_next := true;
+      act(m, Refresh);
+    }
+    : m;
+};
+
+/* The worker answers the last request, if it has not. */
+let answer = (m: History.Model.t): History.Model.t =>
+  switch (WorkerClient.latest_request^) {
+  | None => m
+  | Some({ request: { batch, _ }, callbacks, _ }) =>
+    callbacks.on_ack(batch);
+    let m = act_scheduled(m);
+    WorkerClient.cancel();
+    callbacks.on_result(
+      List.map(batch, ~f=((key, value)) =>
+        (key, WorkerServer.evaluate_sync(value))
+      ),
+    );
+    act_scheduled(m);
+  };
+let settle = m => answer(pause(m));
+
+/* What the browser holds beside the page. */
+let forget = () => {
+  scheduled := [];
+  WorkerClient.cancel();
+  stop_timer();
+  CodeWithStatics.StaticsDebounce.force_on_next := false;
+};
+/* Do something with another page than the one the browser goes on with. */
+let aside = (f: unit => Page.Model.t): Page.Model.t => {
+  open CodeWithStatics.StaticsDebounce;
+  let (request, timer, force) = (
+    WorkerClient.latest_request^,
+    timer_id^,
+    force_on_next^,
+  );
+  let page = f();
+  WorkerClient.latest_request := request;
+  timer_id := timer;
+  force_on_next := force;
+  page;
+};
+let is_waiting = (c: CellEditor.Model.t) =>
+  Option.is_some(c.editor.statics.catch_up)
+  || EvalResult.Model.eval_is_pending(c.result);
+/* A page that was kept, once all is done. If it was still waiting, that is
+   what comes of it when nothing else happens, evaluated from scratch. */
+let finished = (page: Page.Model.t): Page.Model.t => {
+  let waiting = ref(false);
+  let from_scratch = (c: CellEditor.Model.t): CellEditor.Model.t =>
+    if (is_waiting(c)) {
+      waiting := true;
+      {
+        ...c,
+        result: EvalResult.Model.init,
+      };
+    } else {
+      c;
+    };
+  let editors = Editors.Model.map_editors(~cell=from_scratch, page.editors);
+  waiting^
+    ? aside(() => {
+        WorkerClient.latest_request := None;
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+        let current = {
+          ...page,
+          editors,
+        };
+        settle({
+          current,
+          undo_stack: [],
+          redo_stack: [],
+        }).
+          current;
+      })
+    : page;
+};
+
+/* --- What is compared --- */
+
+let editors = (page: Page.Model.t): list(Editor.t) => {
+  let found = ref([]);
+  let note = e => {
+    found := [e, ...found^];
+    e;
+  };
+  ignore(Editors.Model.map_editors(~editor=note, page.editors));
+  List.rev(found^);
+};
+let cells = (page: Page.Model.t): list(CellEditor.Model.t) => {
+  let found = ref([]);
+  let note = c => {
+    found := [c, ...found^];
+    c;
+  };
+  ignore(Editors.Model.map_editors(~cell=note, page.editors));
+  List.rev(found^);
+};
+let shown_editors = (page: Page.Model.t): list(CodeEditable.Model.t) =>
+  Page.Update.get_problem_editors(page) |> List.concat_map(~f=snd);
+
+let same_ids = (what, a: list(Id.t), b: list(Id.t)) =>
+  List.equal(Id.equal, a, b)
+    ? []
+    : [
+      Printf.sprintf("%s: %d, not %d", what, List.length(b), List.length(a)),
+    ];
+
+/* The statics of a page that was still waiting for them are those of its
+   program. Types are compared at the terms of the text: statics makes up other
+   ids each time, as for what a module stands for. */
+let statics_faults = (kept: CodeEditable.Model.t, now: CodeEditable.Model.t) => {
+  let syntax = kept.editor.syntax;
+  let kept =
+    CachedStatics.up_to_date(kept.editor.state.zipper, kept.statics);
+  let now = CachedStatics.up_to_date(now.editor.state.zipper, now.statics);
+  let same_type = (id, a, b) =>
+    Option.equal(phys_equal, a, b)
+    || Option.equal(
+         Typ.fast_equal,
+         Statics.Map.ty_of(id, kept.info_map),
+         Statics.Map.ty_of(id, now.info_map),
+       );
+  let types =
+    Id.Map.for_alli(syntax.terms, ~f=(~key as id, ~data as _) =>
+      same_type(
+        id,
+        Id.Map.find(kept.info_map, id),
+        Id.Map.find(now.info_map, id),
+      )
+    );
+  (types ? [] : ["other types"])
+  @ same_ids("errors", kept.error_ids, now.error_ids)
+  @ same_ids("warnings", kept.warning_ids, now.warning_ids);
+};
+
+/* Results are compared as those of an incremental evaluation are: SameResults. */
+type outcome = {
+  /* None: still to come */
+  value: option(Result.t(SameResults.run, string)),
+  samples: Sample.Map.t,
+};
+let run_of = (result: Exp.t, tests: TestResults.t): SameResults.run => {
+  result,
+  tests:
+    List.map(tests.test_map, ~f=((id, reports)) =>
+      (
+        SameResults.{
+          key: Id.to_string(id),
+          name: () => "test " ++ Id.to_string(id),
+        },
+        reports,
+      )
+    ),
+};
+let outcome_of = (c: CellEditor.Model.t): outcome => {
+  value:
+    switch (
+      Util.Calc.get_value(c.result.result),
+      EvalResult.Model.test_results(c.result),
+    ) {
+    | (ResultOk({ result, _ }), Some(tests)) =>
+      Some(Ok(run_of(result, tests)))
+    | (ResultOk(_), None) => Some(Error("a result without its tests"))
+    | (ResultFail(e), _) => Some(Error(ProgramResult.show_error(e)))
+    | (ResultPending(_), _) => None
+    },
+  samples:
+    EvalResult.Model.probe_results(c.result)
+    |> Option.value(~default=Sample.Map.empty),
+};
+let same_samples = (program: Exp.t, a: Sample.Map.t, b: Sample.Map.t): bool =>
+  switch (Test_Evaluator_Prelude.check_same_samples("", program, a, b)) {
+  | () => true
+  | exception _ => false
+  };
+let show_samples = (samples: Sample.Map.t): string =>
+  Id.Map.to_alist(samples)
+  |> List.concat_map(~f=((_, samples)) =>
+       List.map(samples, ~f=(s: Sample.t) => SameResults.excerpt(s.value))
+     )
+  |> String.concat(~sep=", ")
+  |> Printf.sprintf("[%s]");
+let outcome_faults =
+    (program: Exp.t, due: outcome, now: outcome): list(string) => {
+  let show =
+    fun
+    | None => "none"
+    | Some(Ok((run: SameResults.run))) => SameResults.excerpt(run.result)
+    | Some(Error(e)) => e;
+  let value =
+    switch (due.value, now.value) {
+    | (Some(Ok(scratch)), Some(Ok(run))) =>
+      SameResults.difference(~scratch, run)
+      |> Option.map(~f=(d: SameResults.difference) => d.what ++ ": " ++ d.detail)
+    | (Some(Error(a)), Some(Error(b))) when String.equal(a, b) => None
+    | _ => Some("result: " ++ show(now.value) ++ ", not " ++ show(due.value))
+    };
+  Option.to_list(value)
+  @ (
+    same_samples(program, due.samples, now.samples)
+      ? []
+      : [
+        Printf.sprintf(
+          "samples: %s, not %s",
+          show_samples(now.samples),
+          show_samples(due.samples),
+        ),
+      ]
+  );
+};
+
+let zip_with = (what, f, a, b) =>
+  switch (List.map2(a, b, ~f)) {
+  | Ok(faults) => List.concat(faults)
+  | Unequal_lengths => ["other " ++ what]
+  };
+
+/* But for the completion suggested at the caret, which calculate suggests anew
+   after what it takes for an edit, as an undo is. */
+let zipper_faults = (kept: Zipper.t, now: Zipper.t): list(string) => {
+  let (kept, now) = (Buffer.buffer_clear(kept), Buffer.buffer_clear(now));
+  let text = z =>
+    Printer.of_segment(~holes="?", ~refractors=[], Zipper.unselect_and_zip(z));
+  let selected = (z: Zipper.t) =>
+    Printer.of_segment(~holes="?", ~refractors=[], z.selection.content);
+  let differs = (what, same, show) =>
+    same
+      ? []
+      : [Printf.sprintf("%s: `%s`, not `%s`", what, show(now), show(kept))];
+  differs(
+    "selection",
+    Selection.equal(kept.selection, now.selection),
+    selected,
+  )
+  @ differs(
+      "program or the place in it",
+      Relatives.equal(kept.relatives, now.relatives),
+      text,
+    )
+  @ differs("caret", CaretBase.equal(kept.caret, now.caret), z =>
+      CaretBase.show(z.caret)
+    );
+};
+
+/* What the page shows at once. */
+let shown_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
+  zip_with(
+    "editors",
+    (a: Editor.t, b: Editor.t) =>
+      zipper_faults(a.state.zipper, b.state.zipper),
+    editors(kept),
+    editors(now),
+  )
+  @ (
+    Poly.equal(kept.selection, now.selection)
+      ? [] : ["another cell is selected"]
+  )
+  @ zip_with(
+      "cells",
+      statics_faults,
+      shown_editors(kept),
+      shown_editors(now),
+    );
+let show_refractors = (r: Refractors.t): string =>
+  Printf.sprintf(
+    "%d placed, %d automatic, target %s, focus %s",
+    List.length(r.manuals),
+    Id.Map.length(r.multis.ephemerals),
+    String.concat(~sep=" ", List.map(r.autoprobe_target, ~f=Id.to_string)),
+    Sexp.to_string(Sample.Focus.sexp_of_t(r.sample_focus)),
+  );
+/* What it shows when all is done. */
+let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
+  shown_faults(~kept, now)
+  @ zip_with(
+      "cells",
+      (a: CellEditor.Model.t, b: CellEditor.Model.t) => {
+        /* When the sample was taken, and at which step, tells runs apart, not
+           samples. */
+        let refractors = (c: CellEditor.Model.t): Refractors.t => {
+          let refractors = c.editor.editor.state.zipper.refractors;
+          {
+            ...refractors,
+            sample_focus: {
+              ...refractors.sample_focus,
+              time: None,
+              seq: 0,
+              step_range: None,
+              anchor:
+                Option.map(
+                  refractors.sample_focus.anchor, ~f=(span: Sample.span_ref) =>
+                  {
+                    ...span,
+                    opened: None,
+                  }
+                ),
+            },
+          };
+        };
+        outcome_faults(b.editor.statics.term, outcome_of(a), outcome_of(b))
+        @ (
+          Refractors.equal(refractors(a), refractors(b))
+            ? []
+            : [
+              "probes or focused sample: "
+              ++ show_refractors(refractors(b))
+              ++ ", not "
+              ++ show_refractors(refractors(a)),
+            ]
+        );
+      },
+      cells(kept),
+      cells(now),
+    );
+
+/* --- Cases --- */
+
+[@deriving show({ with_path: false })]
+type step =
+  | Load
+  | Edit(Action.t)
+  | Pause
+  | Wait /* until all is done */
+  | Undo
+  | Redo;
+
+/* What is waited for after a step, by a part of its seed that does not decide
+   what it does. */
+let waits = (n: int): list(step) =>
+  switch (n / 1000 mod 4) {
+  | 0 => [Wait]
+  | 1 => [Pause]
+  | _ => []
+  };
+let edits = (ns: list(int)): list(step) =>
+  List.concat_map(ns, ~f=n =>
+    [Edit(Test_RoundtripFuzz.wide_action_of(n)), ...waits(n)]
+  );
+
+/* Edits, and then rows of undos and redos with some more edits after them. A
+   row is often longer than the entries that keep their results, and so are the
+   first edits, of which one in three or so is an undo step. */
+let cases = programs => {
+  let row = QCheck.(list_size(Gen.int_range(0, 14), int_bound(1000000)));
+  QCheck.pair(
+    Test_RoundtripFuzz.edits_of(
+      ~number=QCheck.Gen.int_range(5, 40),
+      programs,
+    ),
+    QCheck.(
+      list_size(
+        Gen.int_range(1, 3),
+        triple(
+          row,
+          row,
+          Test_RoundtripFuzz.edit_seeds(~number=Gen.int_range(0, 6), ()),
+        ),
+      )
+    ),
+  );
+};
+let steps_of = (((_, left, ns), rows)): list(step) => {
+  let row = (step, ns) => List.concat_map(ns, ~f=n => [step, ...waits(n)]);
+  List.init(left, ~f=_ => Edit(Move(Local(Left, ByToken))))
+  @ edits(ns)
+  @ List.concat_map(rows, ~f=((undos, redos, ns)) =>
+      row(Undo, undos) @ row(Redo, redos) @ edits(ns)
+    );
+};
+
+/* The page and its history, and beside them the same history of whole pages. */
+type world = {
+  model: History.Model.t,
+  undos: list(Page.Model.t),
+  redos: list(Page.Model.t),
+};
+
+/* The page after a step, and the one kept of that time if the step went
+   back or forth to it. */
+let step = (w: world, step: step): (world, option(Page.Model.t)) =>
+  switch (step, w.undos, w.redos) {
+  | (Load, _, _) => (
+      {
+        ...w,
+        model: act(w.model, Refresh),
+      },
+      None,
+    )
+  | (Pause, _, _) => (
+      {
+        ...w,
+        model: pause(w.model),
+      },
+      None,
+    )
+  | (Wait, _, _) => (
+      {
+        ...w,
+        model: settle(w.model),
+      },
+      None,
+    )
+  | (Edit(a), _, _) =>
+    let model = act(w.model, Globals(ActiveEditor(a)));
+    (
+      phys_equal(model.undo_stack, w.model.undo_stack)
+        ? {
+          ...w,
+          model,
+        }
+        : {
+          model,
+          undos: [w.model.current, ...w.undos],
+          redos: [],
+        },
+      None,
+    );
+  | (Undo, [kept, ...undos], _) => (
+      {
+        model: act(w.model, Globals(Undo)),
+        undos,
+        redos: [w.model.current, ...w.redos],
+      },
+      Some(kept),
+    )
+  | (Redo, _, [kept, ...redos]) => (
+      {
+        model: act(w.model, Globals(Redo)),
+        redos,
+        undos: [w.model.current, ...w.undos],
+      },
+      Some(kept),
+    )
+  | (Undo, [], _)
+  | (Redo, _, []) => (w, None)
+  };
+
+let programs =
+  Array.append(
+    Test_SelectionEdits.programs,
+    Test_RoundtripFuzz.label_programs,
+  );
+
+let holds = (page: Page.Model.t, ((program, _, _), _) as case): bool => {
+  let check = (done_, (w: world, kept)) =>
+    Option.iter(
+      kept,
+      ~f=kept => {
+        let faults =
+          switch (shown_faults(~kept, w.model.current)) {
+          | [] => finished_faults(
+              ~kept=finished(kept),
+              aside(() => settle(w.model).current),
+            )
+          | faults => faults
+          };
+        if (!List.is_empty(faults)) {
+          QCheck.Test.fail_reportf(
+            "`%s`, after\n%s:\n%s",
+            programs[program],
+            String.concat(~sep="\n", List.rev_map(done_, ~f=show_step)),
+            String.concat(~sep="\n", faults),
+          );
+        };
+      },
+    );
+  let start = {
+    model: {
+      current: page,
+      undo_stack: [],
+      redo_stack: [],
+    },
+    undos: [],
+    redos: [],
+  };
+  let steps = [
+    Load,
+    Edit(Select(All)),
+    Edit(Paste(programs[program])),
+    Wait,
+    ...steps_of(case),
+  ];
+  forget();
+  Exn.protect(
+    ~f=
+      () => {
+        let _ =
+          List.fold(
+            steps,
+            ~init=(start, []),
+            ~f=((w, done_), next) => {
+              let (w, kept) = step(w, next);
+              let done_ = [next, ...done_];
+              check(done_, (w, kept));
+              (w, done_);
+            },
+          );
+        true;
+      },
+    ~finally=forget,
+  );
+};
+
+let page_of = (editors: Editors.Model.t): Page.Model.t => {
+  globals: Globals.Model.init(),
+  editors,
+  explain_this: ExplainThisModel.init,
+  selection: Editors.Selection.default_selection(editors),
+};
+let slides = (): ScratchMode.Model.t => {
+  current: 0,
+  scratchpads: [ScratchMode.Scratchpad.blank_code("undo")],
+};
+
+let law = (~quick, ~count, mode, page) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    "undo and redo give back the page that was there: " ++ mode,
+    cases(programs),
+    case =>
+    holds(Lazy.force(page), case)
+  );
+
+let tests = (
+  "UndoLaw",
+  law(
+    ~quick=5,
+    ~count=100,
+    "Scratch",
+    lazy(page_of(Scratch(slides()))),
+  ),
+);
