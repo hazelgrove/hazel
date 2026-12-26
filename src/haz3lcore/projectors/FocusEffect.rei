@@ -2,6 +2,8 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type snapshot =
   | EditorFocus
+  /* A stable page element marked history-focus may have been remounted. */
+  | PageFocus(string)
   | TextAreaFocus(string, int, int, string)
   /* the DOM id of a probe, or of the probe around the focused fold */
   | ProbeFocus(string);
