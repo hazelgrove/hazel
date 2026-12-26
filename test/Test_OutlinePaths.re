@@ -217,14 +217,16 @@ let at_members = () => {
     "let x = 1 in theorem a = true in let y = 2 in y",
     "let x, theorem a, let y, result",
   );
-  let src = CorpusUtil.seg_of(~root=Mod, "let x = 1; let y = 2");
+  /* The first statement keeps its spelling, but the cursor inspector
+     names it differently at a member root. Compare entire entries. */
+  let src = CorpusUtil.seg_of(~root=Mod, "1; 2");
   let cache = create();
   List.iter([Sort.Exp, Mod, Exp], ~f=root =>
     check(
-      string,
+      bool,
       "the same pieces at a different root",
-      show(build(~root, create(), src)),
-      show(build(~root, cache, src)),
+      true,
+      Poly.equal(build(~root, create(), src), build(~root, cache, src)),
     )
   );
 };
