@@ -864,9 +864,13 @@ and Typ: {
     /* The lexer gives derivation type names the same token as any
        other capitalized name. Read them as MakeTerm does. */
     | TypVar(s) =>
-      switch (Language.BaseAtom.typ_term_of(s)) {
-      | Some(DrvQuoteTy(sort)) => drv_typ(sort)
-      | _ => var(s)
+      switch (
+        List.find(Language.DrvSort.all, ~f=sort =>
+          String.equal(Language.DrvSort.to_string(sort), s)
+        )
+      ) {
+      | Some(sort) => drv_typ(sort)
+      | None => var(s)
       }
     | ParenTyp(t) => parens(of_menhir_ast(t))
     | TupleType([]) => prod([])
