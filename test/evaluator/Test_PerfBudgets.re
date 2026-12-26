@@ -743,9 +743,53 @@ let drawer_test = () => {
   within_budget("drawer, 200 runs", ~what=Nodes, ~budget=123, nodes^);
 };
 
+/* The shell can be one item even if its children are all re-read.
+   Count terms kept by identity on a same-width literal edit. */
+let definition_test = shape => {
+  open Haz3lcore;
+  let n = 64;
+
+  let name = EditorWork.name(shape);
+  let seg = CorpusUtil.seg_of(EditorWork.definition(shape, n));
+  let (edited, found) =
+    CorpusUtil.edit_token(
+      ~keep_id=true,
+      ~needle=EditorWork.literal(n / 2),
+      ~repl="77777",
+      seg,
+    );
+  check(bool, name ++ " edit", true, found);
+  let before = MakeTerm.program(~root=Exp, seg);
+  let after = MakeTerm.program(~root=Exp, ~previous=seg, edited);
+  let retained =
+    Id.Map.fold(after.terms, ~init=0, ~f=(~key, ~data, count) =>
+      Option.exists(Id.Map.find(before.terms, key), ~f=phys_equal(data))
+        ? count + 1 : count
+    );
+  Printf.printf("PERF %s: %d terms retained\n", name, retained);
+  switch (shape) {
+  | Rows
+  | Rules
+  | Bindings
+  | Members =>
+    check(
+      bool,
+      name ++ " retained terms from untouched lines",
+      true,
+      retained >= n - 1,
+    )
+  | Elements => ()
+  };
+};
+
 let tests = (
   "PerfBudgets",
-  [
+  List.map([EditorWork.Members, Rows, Rules, Bindings], ~f=shape =>
+    test_case("One changed line in a " ++ EditorWork.name(shape), `Quick, () =>
+      definition_test(shape)
+    )
+  )
+  @ [
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),

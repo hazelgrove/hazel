@@ -2180,12 +2180,12 @@ module SecondaryCollection = {
         ~f=
           (acc, idx) =>
             switch (seg[idx]) {
-            | Tile({ id, _ }) when skip(id) => acc
-            | Tile({ children, _ }) =>
+            | Tile({ id, children, _ }) =>
               List.fold_left(
                 ~f=
                   (acc, child_seg) =>
-                    collect_from_seg(~skip, levels, child_seg, acc),
+                    skip(id, child_seg)
+                      ? acc : collect_from_seg(~skip, levels, child_seg, acc),
                 ~init=acc,
                 children,
               )
@@ -2223,6 +2223,7 @@ module SecondaryCollection = {
 
   /* Main entry point: collect outer secondary for all terms in segment */
   let collect =
-      (~levels: levels, ~skip=_ => false, ~skel=?, seg: t): secondary_map =>
+      (~levels: levels, ~skip=(_, _) => false, ~skel=?, seg: t)
+      : secondary_map =>
     collect_from_seg(~known=?skel, ~skip, levels, seg, Id.Map.empty);
 };

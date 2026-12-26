@@ -127,8 +127,8 @@ module SecondaryCollection: {
   /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   /* [levels] receives every level read on the way; [skel] is the top
-     level's, if the caller has it; [skip]'s tiles' children are left out */
+     level's, if the caller has it; [skip] omits children already read */
   let collect:
-    (~levels: levels, ~skip: Util.Id.t => bool=?, ~skel: Skel.t=?, t) =>
+    (~levels: levels, ~skip: (Util.Id.t, t) => bool=?, ~skel: Skel.t=?, t) =>
     secondary_map;
 };

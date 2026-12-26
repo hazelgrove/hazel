@@ -101,6 +101,13 @@ type site =
 let brace_of: (array(Piece.t), site) => option((int, Tile.t));
 /* the span's definition body, if it is a definition */
 let site_of: (level, int) => option(site);
+/* A list or case in the item, and the path of tiles whose last
+   children lead to its interior. */
+type interior = {
+  path: list((int, Tile.t)),
+  content: Segment.t,
+};
+let collection: (level, int) => option(interior);
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);
 /* levels built, cumulative: observability for tests */

@@ -839,6 +839,50 @@ let site_of = (lv: level, k: int): option(site) =>
   | (Use | Stmt | Tail, _) => None
   };
 
+/* As for [brace_of], keep the path to the interior. A list or a
+   case may follow a function head, so it need not be the only piece.
+   Only split a complete pair of delimiters. */
+type interior = {
+  path: list((int, Tile.t)),
+  content: Segment.t,
+};
+let collection = (lv: level, k: int): option(interior) => {
+  let accept = (path, i, p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(ListLit | Case), children: [content], _ } as t)
+        when Tile.is_complete(t) =>
+      Some({
+        path: path @ [(i, t)],
+        content,
+      })
+    | Tile(_)
+    | Secondary(_)
+    | Grout(_)
+    | Projector(_) => None
+    };
+  if (k >= Array.length(lv.spans)) {
+    None;
+  } else {
+    switch (site_of(lv, k)) {
+    | Some(Kid(h, t)) =>
+      List.find_mapi(List.last_exn(t.children), ~f=accept([(h, t)]))
+    | Some(Run(_))
+    | None =>
+      let (lo, hi) = lv.spans[k].core;
+      let rec seek = i =>
+        if (i >= hi) {
+          None;
+        } else {
+          switch (accept([], i, lv.pieces[i])) {
+          | None => seek(i + 1)
+          | Some(_) as found => found
+          };
+        };
+      seek(lo);
+    };
+  };
+};
+
 /* the member level of a module literal's members, in a level starting at
    [line] whose site [s] holds the brace at [m]: its `{`'s line's level, a
    step in */
