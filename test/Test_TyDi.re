@@ -19,7 +19,7 @@ let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
 let tydi_suggest = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let (z, ci) = typed_with_ci(code);
-  let* z = TyDi.set_buffer(~ci, z);
+  let* z = TyDi.set_buffer(~root=Exp, ~ci, z);
   TyDi.get_unparsed_buffer(z);
 };
 
@@ -27,8 +27,8 @@ let tydi_suggest = (code: string): option(string) => {
 let tydi_accept = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let (z, ci) = typed_with_ci(code);
-  let* z = TyDi.set_buffer(~ci, z);
-  let+ z = Buffer.buffer_accept(~ci, z);
+  let* z = TyDi.set_buffer(~root=Exp, ~ci, z);
+  let+ z = Buffer.buffer_accept(~root=Exp, ~ci, z);
   Test_Editing.printer(z);
 };
 
@@ -1091,8 +1091,13 @@ let prefix_pruning_is_exact = code => {
            String.is_prefix(content, ~prefix=tok)
          )
       |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
-    let all = kept(TyDi.suggest(ci, z));
-    check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
+    let all = kept(TyDi.suggest(~root=Exp, ci, z));
+    check(
+      list(string),
+      code,
+      all,
+      kept(TyDi.suggest(~root=Exp, ~prefix=tok, ci, z)),
+    );
     all;
   | _ => fail("no completion point in " ++ code)
   };
@@ -1149,7 +1154,7 @@ let completion_at = (code: string): (list(string), Ctx.t) => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
   | (Some(ci), Some(tok)) => (
-      TyDi.suggest(ci, z)
+      TyDi.suggest(~root=Exp, ci, z)
       |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
            String.is_prefix(content, ~prefix=tok)
          )

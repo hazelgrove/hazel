@@ -1,0 +1,1255 @@
+open Alcotest;
+open Haz3lcore;
+open Poly;
+
+let show_records = (rs: list(CanonicalCompletion.shard_record), seg): string => {
+  let label = id => {
+    let rec find = (seg: Segment.t) =>
+      List.find_map(seg, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          Id.equal(t.id, id)
+            ? Some(String.concat(~sep="_", Tile.label(t)))
+            : List.find_map(t.children, ~f=find)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => None
+        }
+      );
+    Option.value(find(seg), ~default="a tile not there");
+  };
+  String.concat(
+    ~sep=", ",
+    List.map(rs, ~f=r =>
+      label(r.tile_id)
+      ++ " had "
+      ++ String.concat(
+           ~sep=" ",
+           List.map(~f=string_of_int, r.original_shards),
+         )
+      ++ (List.is_empty(r.prefixes) ? "" : " and a part")
+    ),
+  );
+};
+
+/* what the program is read as after a completion */
+let term = (~root: Sort.t, r: CanonicalCompletion.completion_result) => {
+  let masks = CanonicalCompletion.masks_of_records(r.shard_records);
+  (
+    Sort.equal(root, Mod)
+      ? MakeTerm.go_mod_root_impl(~masks, r.completed_seg)
+      : MakeTerm.go_impl(~masks, r.completed_seg)
+  ).
+    term;
+};
+
+/* an added `;` was no part of the program, and has an id made from the piece
+   its member starts with, which the two find in another place */
+let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
+  List.is_empty(r.original_shards)
+  && (
+    switch (Segment.find_ctx(seg, r.tile_id)) {
+    | Some((_, _, p)) => Piece.is_semi(p)
+    | None => false
+    }
+  );
+
+/* the completion kept per item against the whole segment's: the terms read
+   after them, and which shards of which tiles were there. Left open, as the
+   term shows neither: the ids of the grout each run mints, and on which side
+   of a space or line break a restored word goes */
+let completion = (~root: Sort.t, source: Segment.t): list(string) => {
+  let items = CanonicalCompletion.complete_items(~sort=root, source);
+  let whole = CanonicalCompletion.complete_segment_deep(~sort=root, source);
+  let text = Printer.of_segment(~holes="?", ~concave_holes="~");
+  let differ = why => [
+    why
+    ++ ", whole:\n"
+    ++ text(whole.completed_seg)
+    ++ "\nper item:\n"
+    ++ text(items.completed_seg),
+  ];
+  if (!
+        Language.Equality.(syntactic.exp)(
+          term(~root, whole),
+          term(~root, items),
+        )) {
+    differ("read otherwise");
+  } else {
+    let records = (r: CanonicalCompletion.completion_result) =>
+      List.filter(r.shard_records, ~f=x => !is_added_semi(r.completed_seg, x))
+      |> Test_CompletionItems.records_sorted;
+    records(whole) == records(items)
+      ? []
+      : differ(
+          "shard records "
+          ++ show_records(records(whole), whole.completed_seg)
+          ++ " / "
+          ++ show_records(records(items), items.completed_seg),
+        );
+  };
+};
+
+/* ---- the law, on programs with a delimiter or two deleted ---- */
+
+module Broken = {
+  /* [form]: which form a delimiter belongs to, told apart from the others of
+     its program */
+  type token = {
+    text: string,
+    form: option(int),
+  };
+  let word = (text): list(token) => [
+    {
+      text,
+      form: None,
+    },
+  ];
+  let forms = ref(0);
+  /* the delimiters of one form, in order */
+  let form = (): (string => list(token)) => {
+    incr(forms);
+    let form = Some(forms^);
+    text => [
+      {
+        text,
+        form,
+      },
+    ];
+  };
+  let delim = (text): list(token) => form((), text);
+
+  let pick = (r, xs) =>
+    List.nth_exn(xs, Stdlib.Random.State.int(r, List.length(xs)));
+  let int = Stdlib.Random.State.int;
+
+  /* what follows a separator: on its line, or on the next, at the level's
+     indentation or a step deeper, or after a blank line, since by these a
+     form's end is guessed */
+  let gap = (r, indent) => {
+    let line = String.make(indent, ' ');
+    word(
+      pick(r, [" ", " ", " ", "\n" ++ line, "\n  " ++ line, "\n\n" ++ line]),
+    );
+  };
+
+  let rec expression = (r, ~indent, depth): list(token) => {
+    let sub = () => expression(r, ~indent, depth - 1);
+    let delim = form();
+    switch (depth <= 0 ? 0 : int(r, 13)) {
+    | 1 => delim("(") @ statements(r, ~indent, depth - 1) @ delim(")")
+    | 2 => delim("[") @ sub() @ word(", ") @ sub() @ delim("]")
+    | 3
+    | 4 => sub() @ delim(";") @ gap(r, indent) @ sub()
+    | 5
+    | 6
+    | 7 =>
+      delim("let")
+      @ word(" " ++ pick(r, ["x", "y"]) ++ " ")
+      @ delim("=")
+      @ word(" ")
+      @ sub()
+      @ word(" ")
+      @ delim("in")
+      @ gap(r, indent)
+      @ sub()
+    | 8 =>
+      delim("if")
+      @ word(" x ")
+      @ delim("then")
+      @ word(" ")
+      @ sub()
+      @ word(" ")
+      @ delim("else")
+      @ word(" ")
+      @ sub()
+    | 9 => sub() @ word(" + ") @ sub()
+    | 10 => delim("fun") @ word(" x ") @ delim("->") @ word(" ") @ sub()
+    | 11
+    | 12 =>
+      let rule = _ => {
+        let delim = form();
+        gap(r, indent)
+        @ delim("|")
+        @ word(" " ++ pick(r, ["A", "1", "_"]) ++ " ")
+        @ delim("=>")
+        @ word(" ")
+        @ sub();
+      };
+      delim("case")
+      @ word(" ")
+      @ sub()
+      @ List.concat(List.init(1 + int(r, 2), ~f=rule))
+      @ gap(r, indent)
+      @ delim("end");
+    | _ => word(pick(r, ["1", "2", "x"]))
+    };
+  }
+  /* what a bracket holds: an expression, or some, one after the other */
+  and statements = (r, ~indent, depth) =>
+    List.init(1 + int(r, 3), ~f=k =>
+      (k == 0 ? [] : delim(";") @ gap(r, indent))
+      @ expression(r, ~indent, k == 0 ? depth : min(depth, 1))
+    )
+    |> List.concat;
+
+  let members = (r, ~indent, depth): list(token) =>
+    List.init(
+      1 + int(r, 3),
+      ~f=k => {
+        let body = () => expression(r, ~indent=indent + 2, depth);
+        let delim = form();
+        (k == 0 ? [] : word("\n" ++ String.make(indent, ' ')))
+        @ (
+          switch (int(r, 6)) {
+          | 0 => body()
+          | 1 =>
+            delim("test")
+            @ word(" ")
+            @ statements(r, ~indent=indent + 2, depth)
+            @ word(" ")
+            @ delim("end")
+          | 2 =>
+            delim("module")
+            @ word(" N ")
+            @ delim("=")
+            @ word(" { let c = 1 }")
+          | _ =>
+            delim("let")
+            @ word(" " ++ pick(r, ["a", "b"]) ++ " ")
+            @ delim("=")
+            @ word(" ")
+            @ body()
+          }
+        )
+        @ delim(";");
+      },
+    )
+    |> List.concat;
+
+  let program = (r, ~root: Sort.t): list(token) =>
+    switch (root, int(r, 4)) {
+    | (Mod, _) => members(r, ~indent=0, 3)
+    | (_, 0) =>
+      let delim = form();
+      let brace = form();
+      delim("module")
+      @ word(" M ")
+      @ delim("=")
+      @ word(" ")
+      @ brace("{")
+      @ word("\n  ")
+      @ members(r, ~indent=2, 2)
+      @ word("\n")
+      @ brace("}")
+      @ word(" ")
+      @ delim("in")
+      @ word("\n")
+      @ expression(r, ~indent=0, 1);
+    | _ => expression(r, ~indent=0, 4)
+    };
+
+  let opens = token =>
+    List.mem(
+      ["(", "[", "let", "if", "fun", "case", "test", "module"],
+      token,
+      ~equal=String.equal,
+    );
+  /* a form that ends with a delimiter of its own */
+  let closes = token =>
+    List.mem([")", "]", "end"], token, ~equal=String.equal);
+
+  /* a program, and which of its tokens to delete: an opener, two openers next
+     to each other or anywhere, any two delimiters, or a form's opener and
+     closer, alone or with an opener more */
+  let source = (~root, seed: int): (list(token), list(int)) => {
+    let r = Stdlib.Random.State.make([|seed|]);
+    let tokens = program(r, ~root);
+    let at = is =>
+      List.filter_mapi(tokens, ~f=(i, t) =>
+        Option.is_some(t.form) && is(t.text) ? Some(i) : None
+      );
+    let some = (n, places) =>
+      List.is_empty(places) ? [] : List.init(n, ~f=_ => pick(r, places));
+    let openers = at(opens);
+    let neighbours = () =>
+      List.take(
+        List.drop(openers, int(r, max(1, List.length(openers) - 1))),
+        2,
+      );
+    let both_ends = () =>
+      switch (some(1, at(closes))) {
+      | [closer] =>
+        let form = List.nth_exn(tokens, closer).form;
+        List.findi(tokens, ~f=(_, t) => Poly.equal(t.form, form))
+        |> Option.value_map(~default=[], ~f=((opener, _)) =>
+             [opener, closer]
+           );
+      | _ => []
+      };
+    let gone =
+      switch (int(r, 8)) {
+      | 0
+      | 1 => some(1, openers)
+      | 2
+      | 3 => neighbours()
+      | 4 => some(2, openers)
+      | 5 => some(2, at(_ => true))
+      | 6 => both_ends()
+      | _ => both_ends() @ some(1, openers)
+      };
+    (tokens, List.dedup_and_sort(gone, ~compare=Int.compare));
+  };
+
+  let text = (~without=[], tokens) =>
+    String.concat(
+      List.mapi(tokens, ~f=(i, t) =>
+        List.mem(without, i, ~equal=Int.equal) ? "" : t.text
+      ),
+    );
+
+  /* where the delimiters are: in a program written out, those to delete */
+  let delimiters = tokens =>
+    List.filter_mapi(tokens, ~f=(i, t) =>
+      Option.is_some(t.form) ? Some(i) : None
+    );
+
+  /* [tokens] read whole, then the ones at [gone] deleted key by key, the
+     last first: the forms they opened keep their other delimiters, where
+     typing the rest would make names of `end` and `then` */
+  let deleted = (~root, tokens, gone): Segment.t => {
+    let z = Zipper.unzip(CorpusUtil.seg_of(~root, text(tokens)));
+    List.fold_right(
+      gone,
+      ~f=
+        (i, z) => {
+          let lines =
+            String.split(text(List.take(tokens, i + 1)), ~on='\n');
+          let after: Util.Point.t = {
+            row: List.length(lines) - 1,
+            col: String.length(List.last_exn(lines)),
+          };
+          switch (
+            Deletions.delete(
+              ~root,
+              z,
+              (List.nth_exn(tokens, i).text, after),
+            )
+          ) {
+          | Some(z) => z
+          | None => fail("inapplicable: " ++ text(tokens))
+          };
+        },
+      ~init=z,
+    )
+    |> MakeTerm.semantic_source;
+  };
+};
+
+let typed = (~root, src): Segment.t =>
+  switch (CorpusUtil.typed_seg(~root, src)) {
+  | Some(seg) => seg
+  | None => fail("untypeable: " ++ src)
+  };
+
+/* completing item by item (complete_items) reads a segment as completing it
+   whole (complete_segment_deep) does. completion leaves open what
+   the design does. On forms that lost their opening word or bracket, whose
+   place is found by reading back over the items before; what is left of them
+   typed, and deleted from the finished program */
+let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
+  let (tokens, gone) = Broken.source(~root, seed);
+  let src = Broken.text(~without=gone, tokens);
+  List.find_map(
+    [
+      ("typed", typed(~root, src)),
+      ("deleted", Broken.deleted(~root, tokens, gone)),
+    ],
+    ~f=((how, seg)) =>
+    switch (completion(~root, seg)) {
+    | [] => None
+    | diffs =>
+      Some(how ++ ":\n" ++ src ++ "\n" ++ String.concat(~sep="\n", diffs))
+    }
+  );
+};
+
+/* [differs] finds nothing at a random root and seed */
+let holds = (~quick, ~count, ~differs, name) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    name,
+    QCheck.(pair(bool, int_bound(0xffffff))),
+    ((mod_root, seed)) =>
+    switch (differs(~root=mod_root ? Sort.Mod : Exp, seed)) {
+    | None => true
+    | Some(why) => QCheck.Test.fail_report(why)
+    }
+  );
+
+let law =
+  holds(
+    ~quick=5,
+    ~count=2000,
+    ~differs=deleted_differs,
+    "completion by items is completion, openers deleted",
+  );
+
+/* what is kept from the keys before against what is computed from nothing:
+   the same program under ids of its own SALT, which no cache has seen */
+let rec under_fresh_ids = (~salt: string, seg: Segment.t): Segment.t => {
+  let fresh = Util.Id.derive(~salt);
+  List.map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      Piece.Tile({
+        ...t,
+        id: fresh(t.id),
+        children: List.map(~f=under_fresh_ids(~salt), t.children),
+      })
+    | Grout(g) =>
+      Grout({
+        ...g,
+        id: fresh(g.id),
+      })
+    | Secondary(w) =>
+      Secondary({
+        ...w,
+        id: fresh(w.id),
+      })
+    | Projector(_) => fail("a program with a projector")
+    }
+  );
+};
+let cold_reads = ref(0);
+let kept = (~root: Sort.t, source: Segment.t): list(string) => {
+  let read = seg => {
+    let r = CanonicalCompletion.complete_items(~sort=root, seg);
+    (
+      Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg),
+      List.map(r.shard_records, ~f=r =>
+        (r.original_shards, List.length(r.prefixes))
+      ),
+      List.map(r.insertions, ~f=i =>
+        (i.side, List.map(i.delimiters, ~f=d => d.text))
+      ),
+    );
+  };
+  let warm = read(source);
+  /* another salt each time: under the one of the key before, what was kept
+     then would answer here too */
+  incr(cold_reads);
+  let (cold_text, _, _) as cold =
+    read(
+      under_fresh_ids(~salt="cold" ++ string_of_int(cold_reads^), source),
+    );
+  warm == cold
+    ? []
+    : [
+      {
+        let (warm_text, _, _) = warm;
+        "kept, not from nothing:\n"
+        ++ warm_text
+        ++ "\nfrom nothing:\n"
+        ++ cold_text;
+      },
+    ];
+};
+
+/* ---- the law, after each key of an editing session ---- */
+
+/* some members on lines of their own, each a name and a definition, in a closed
+   module or at a Mod root: the names, the finished program, and which of its
+   tokens to delete, so that any of the members are unfinished, with their `;`
+   or without */
+let unfinished_members =
+    (~root: Sort.t, seed: int)
+    : (list(string), list(Broken.token), list(int)) => {
+  let r = Stdlib.Random.State.make([|seed|]);
+  let pick = xs => Broken.pick(r, xs);
+  let one_in = n => Broken.int(r, n) == 0;
+  let (word, delim) = Broken.(word, delim);
+  let nested = !Sort.equal(root, Mod) || one_in(2);
+  let line = nested ? "\n  " : "\n";
+  let names = List.take(["a", "b", "c", "d", "e"], 2 + Broken.int(r, 4));
+  /* the delimiters written with delim are those an unfinished one lacks */
+  let definition = () =>
+    pick([
+      word("(1") @ delim(")"),
+      word("[1") @ delim("]"),
+      word("[1, (2") @ delim(")") @ delim("]"),
+      word("(1; 2") @ delim(")"),
+      word("if true then 1 ") @ delim("else") @ word(" 2"),
+      word("case 1 | 1 => 2 ") @ delim("end"),
+    ]);
+  let members =
+    List.mapi(
+      names,
+      ~f=(k, name) => {
+        let last = k == List.length(names) - 1;
+        let unfinished = !one_in(3);
+        let kept = tokens =>
+          List.map(tokens, ~f=(t: Broken.token) =>
+            {
+              ...t,
+              form: None,
+            }
+          );
+        word("let " ++ name ++ " = ")
+        @ (unfinished ? definition() : kept(definition()))
+        @ (last ? [] : unfinished && one_in(3) ? delim(";") : word(";"))
+        @ word(pick(["", "", "", " # c #"]))
+        @ word(last ? "" : pick(["", "", "", "\n"]) ++ line);
+      },
+    );
+  let body = List.concat(members);
+  let (before, after) =
+    switch (nested, Sort.equal(root, Mod)) {
+    | (false, _) => ("", "")
+    | (true, true) => ("module M = {" ++ line, "\n};\nlet z = M.a")
+    | (true, false) => ("module M = {" ++ line, "\n} in\nM.a")
+    };
+  let tokens = word(before) @ body @ word(after);
+  (names, tokens, Broken.delimiters(tokens));
+};
+
+module Session = {
+  type step = {
+    at: Util.Point.t,
+    keys: list(Action.t),
+    what: string,
+  };
+
+  let words = [
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    ";",
+    "\n",
+    " ",
+    "1",
+    " + ",
+    "let ",
+    "let c = ",
+    " in ",
+    "module N = {",
+    "test ",
+    " end",
+    "type T = ",
+    "fun x -> ",
+  ];
+
+  /* a key with no effect there leaves the program */
+  let act = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
+    Option.value(Deletions.perform(~root, z, a), ~default=z);
+
+  /* somewhere in the program: keys typed or taken away */
+  let step = (r, z: Zipper.t): step => {
+    let lines =
+      String.split(
+        Printer.of_segment(~holes="?", MakeTerm.semantic_source(z)),
+        ~on='\n',
+      );
+    let row = Broken.int(r, List.length(lines));
+    let at: Util.Point.t = {
+      row,
+      col: Broken.int(r, 1 + String.length(List.nth_exn(lines, row))),
+    };
+    switch (Broken.int(r, 3)) {
+    | 0 =>
+      let n = 1 + Broken.int(r, 4);
+      {
+        at,
+        keys: List.init(n, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+        what: Printf.sprintf("delete %d", n),
+      };
+    | _ =>
+      let word = Broken.pick(r, words);
+      {
+        at,
+        keys:
+          List.map(String.to_list(word), ~f=c =>
+            Action.Insert(String.of_char(c))
+          ),
+        what: "type \"" ++ word ++ "\"",
+      };
+    };
+  };
+
+  let show = (z: Zipper.t): string =>
+    Printer.of_segment(
+      ~holes="?",
+      ~concave_holes="~",
+      MakeTerm.semantic_source(z),
+    );
+
+  let finished = (r, ~root): Segment.t =>
+    CorpusUtil.seg_of(~root, Broken.text(Broken.program(r, ~root)));
+  /* or a module with unfinished members, whose completion reads what follows
+     them */
+  let any = (r, ~root): Segment.t =>
+    if (Broken.int(r, 2) == 0) {
+      finished(r, ~root);
+    } else {
+      let (_, tokens, gone) =
+        unfinished_members(~root, Broken.int(r, 0xffffff));
+      Broken.deleted(~root, tokens, gone);
+    };
+
+  /* the first difference [differs] finds after a key, with how it came about */
+  let run =
+      (
+        ~differs: (~root: Sort.t, Segment.t) => list(string),
+        ~program: (Stdlib.Random.State.t, ~root: Sort.t) => Segment.t,
+        ~root: Sort.t,
+        ~steps: int,
+        seed: int,
+      )
+      : option(string) => {
+    let r = Stdlib.Random.State.make([|seed|]);
+    let z = Zipper.unzip(program(r, ~root));
+    let rec go = (n, z) =>
+      if (n == 0) {
+        None;
+      } else {
+        let step = step(r, z);
+        let rec keys = (z', ks) =>
+          switch (ks) {
+          | [] => go(n - 1, z')
+          | [k, ...ks] =>
+            switch (act(~root, z', k)) {
+            /* a key the editor cannot take in a badly broken program, which
+               it could not before either: the session ends */
+            | exception (Assert_failure(_) | Invalid_argument(_)) => None
+            | z' =>
+              switch (differs(~root, MakeTerm.semantic_source(z'))) {
+              | [] => keys(z', ks)
+              | diffs =>
+                Some(
+                  Printf.sprintf(
+                    "%s at %d:%d of\n%s\ngives\n%s\n%s",
+                    step.what,
+                    step.at.row,
+                    step.at.col,
+                    show(z),
+                    show(z'),
+                    String.concat(~sep="\n", diffs),
+                  ),
+                )
+              }
+            }
+          };
+        keys(act(~root, z, Move(Point(step.at, None))), step.keys);
+      };
+    go(steps, z);
+  };
+};
+
+/* in a program with several broken places the whole reading of one depends on
+   the others, which are other items: so one edit of a finished program */
+let one_edit_law =
+  holds(
+    ~quick=12,
+    ~count=3000,
+    ~differs=Session.(run(~differs=completion, ~program=finished, ~steps=1)),
+    "completion by items is completion, after each key of an edit",
+  );
+let kept_law =
+  holds(
+    ~quick=4,
+    ~count=1500,
+    ~differs=Session.(run(~differs=kept, ~program=any, ~steps=5)),
+    "what completion keeps is what it computes from nothing",
+  );
+
+/* ---- the members of a module, some unfinished ---- */
+
+/* the members of the first module, or else of the program; None is a hole or anything
+   else that is no `let` of a name */
+let members_of = (t: Language.Exp.t): list(option(string)) => {
+  let binder = (m: Language.Mod.t) =>
+    switch (Language.IdTagged.term_of(m)) {
+    | ModLet(p, _) => Language.Pat.get_var(p)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModType(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModRenamed(_)
+    | ModVal(_) => None
+    };
+  let rec of_exp = (e: Language.Exp.t) =>
+    switch (Language.IdTagged.term_of(e)) {
+    | ModuleExp(_, def, _) => of_exp(def)
+    | Let(_, _, body) => of_exp(body)
+    | Module(items) =>
+      let nested =
+        List.find_map(items, ~f=m =>
+          switch (Language.IdTagged.term_of(m)) {
+          | ModuleMod(_, def) => Some(def)
+          | _ => None
+          }
+        );
+      switch (nested) {
+      | Some(def) => of_exp(def)
+      | None => List.map(~f=binder, items)
+      };
+    | _ => []
+    };
+  of_exp(t);
+};
+
+/* every member written is a member, whatever is unfinished before it: with a
+   hole among them, the module's type is unknown. Not for the
+   same text typed: a `let` typed after an unfinished member is read as an
+   expression's, and stays one */
+let lost_member = (~root: Sort.t, seed: int): option(string) => {
+  let (names, tokens, gone) = unfinished_members(~root, seed);
+  let src = Broken.text(~without=gone, tokens);
+  let deleted = Broken.deleted(~root, tokens, gone);
+  let items = CanonicalCompletion.complete_items(~sort=root, deleted);
+  let has = members_of(term(~root, items));
+  let lost =
+    has == List.map(~f=Option.some, names)
+      ? []
+      : [
+        "has "
+        ++ String.concat(
+             ~sep=" ",
+             List.map(~f=Option.value(~default="?"), has),
+           )
+        ++ ":\n"
+        ++ Printer.of_segment(
+             ~holes="?",
+             ~concave_holes="~",
+             items.completed_seg,
+           ),
+      ];
+  switch (lost @ completion(~root, deleted)) {
+  | [] => None
+  | why => Some(String.concat(~sep="\n", [src, ...why]))
+  };
+};
+
+let members_law =
+  holds(
+    ~quick=6,
+    ~count=1500,
+    ~differs=lost_member,
+    "a module has every member written, unfinished or not",
+  );
+
+/* the smallest of each kind, and where the opener goes */
+let openers: list((string, Sort.t, string, string)) = [
+  ("over a `;`", Exp, "1;\n2)", "(1;\n2)"),
+  ("over a `;` in a list", Exp, "1; 2]", "[1; 2]"),
+  ("over an `in` on its line", Exp, "let x = 1 in 2)", "(let x = 1 in 2)"),
+  (
+    "over an `in`, to a list's start",
+    Exp,
+    "let x = 1 in x, 2]",
+    "[let x = 1 in x, 2]",
+  ),
+  ("not over a line's `let`", Exp, "let x = 1 in\n2)", "let x = 1 in\n(2)"),
+  (
+    "over the second `let` of a line, not the first",
+    Exp,
+    "let x = 1 in let y = 2 in\n3)",
+    "let x = 1 in (let y = 2 in\n3)",
+  ),
+  (
+    "over a line's `let` that the `case` of the rules below takes in",
+    Exp,
+    "2;\ncase 2\n\nlet y = 3 in 1\n| _ => 4 )",
+    "(2;\ncase 2end\n\ncaselet y = 3 in 1\n| _ => 4end )",
+  ),
+];
+
+/* compared without the spaces, which an inserted word has none of */
+let completes = (~root, seg, want) => {
+  let squash = String.filter(~f=c => !Char.is_whitespace(c));
+  check(
+    string,
+    "alike",
+    "",
+    String.concat(~sep="\n", completion(~root, seg)),
+  );
+  let got = CanonicalCompletion.complete_items(~sort=root, seg);
+  check(
+    string,
+    "completed",
+    squash(want),
+    squash(Printer.of_segment(~holes="?", got.completed_seg)),
+  );
+};
+
+let opener_case = ((name, root, src, want)) =>
+  test_case("a lost opener: " ++ name, `Quick, () =>
+    completes(~root, typed(~root, src), want)
+  );
+
+/* the opener of a member deleted: it goes back into its own member, not over
+   the `;` that ends the one above */
+let member_openers = [
+  ("let a = [1];\n", "test", " 1 == 1 end;\nlet b = 2"),
+  ("let a = 1; ", "test", " 1 == 1 end; let b = 2"),
+  ("let a = 1;\n", "module", " N = { let c = 1 };\nlet b = 2"),
+  ("let a = 1;\n", "case", " 2 | 1 => 2 end;\nlet b = 2"),
+  ("let a = 1;\n", "(", "2 + 1);\nlet b = 2"),
+  ("let a = 1;\n", "let", " b = (let c = 2 in\n  c);\n3"),
+];
+
+let member_case = ((above, opener, below)) =>
+  test_case(
+    "a member's lost opener: " ++ opener ++ below,
+    `Quick,
+    () => {
+      let tokens = Broken.(word(above) @ delim(opener) @ word(below));
+      completes(
+        ~root=Mod,
+        Broken.deleted(~root=Mod, tokens, [1]),
+        Broken.text(tokens),
+      );
+    },
+  );
+
+/* a member that lost its `let` too: the bracket stays in its definition */
+let member_two_case =
+  test_case("a member's two lost openers", `Quick, () =>
+    completes(
+      ~root=Mod,
+      Broken.deleted(
+        ~root=Mod,
+        Broken.(
+          word("let a = 1;\n")
+          @ delim("let")
+          @ word(" b = ")
+          @ delim("(")
+          @ word("let c = 2 in\n  c);\n3")
+        ),
+        [1, 3],
+      ),
+      "let a = 1;\nlet b = let c = 2 in\n  (c);\n3",
+    )
+  );
+
+/* where a level must not be cut, or not without what follows the cut: each
+   program with the delimiters deleted from it, and what completion makes of
+   the rest */
+let cuts =
+  Broken.[
+    (
+      "a `let` without its body before a member",
+      Sort.Mod,
+      word("let a = let y = 2 in let z = y in ")
+      @ delim("z")
+      @ word(";\nlet b = 1;"),
+      "let a = let y = 2 in let z = y in ?;\nlet b = 1;?",
+    ),
+    (
+      "a bracket before a `let`, its body on the next line",
+      Exp,
+      word("let y = 1 in fun x -> (let x = x in\n 2") @ delim(")"),
+      "let y = 1 in fun x -> (let x = x in\n 2)",
+    ),
+    (
+      "a bracket before a member's `let`",
+      Mod,
+      word("1;\n  (let x = 1 in x") @ delim(")") @ word(";\nlet b = 2;"),
+      "1;\n  (let x = 1 in x);\nlet b = 2;?",
+    ),
+    (
+      "a `let` without its `in` in a member's chain",
+      Mod,
+      word("let a = let y = 1 in let x = 2 ")
+      @ delim("in")
+      @ word(" let z = 3 in z;\nlet b = 1;"),
+      "let a = let y = 1 in let x = 2 in let z = 3 in z;\nlet b = 1;?",
+    ),
+    (
+      "rules without `case` and `end`",
+      Exp,
+      delim("case") @ word(" 1 | A => 2 ") @ delim("end"),
+      "case 1 | A => 2 end",
+    ),
+    (
+      "rules without `case` and `end`, in a member's bracket",
+      Mod,
+      word("let a = (")
+      @ delim("case")
+      @ word(" 1 | A => 2 | B => 3 ")
+      @ delim("end")
+      @ word(");"),
+      "let a = (case 1 | A => 2 | B => 3 end);?",
+    ),
+    (
+      "rules without `case` and `end`, which take all of the level",
+      Exp,
+      word("let x = 1 in\n")
+      @ delim("case")
+      @ word(" x | A => 2; 3 ")
+      @ delim("end")
+      @ word("; 4"),
+      "case let x = 1 in x | A => 2; 3; 4 end",
+    ),
+    (
+      "an unfinished form before, which ends at the line of a lost opener",
+      Mod,
+      delim("test")
+      @ word(" ")
+      @ delim("let")
+      @ word(" y = x in 2; let x = 2 in\n  1 end;"),
+      "let y = x in 2; let x = 2 in test 1 end;?",
+    ),
+    (
+      "rules without `case`, whose `end` closes another form's rest",
+      Exp,
+      delim("case") @ word(" 1 | 2 => 3 end);\n\n1"),
+      "case 1 | 2 => (case 3 end);\n\n1 end",
+    ),
+    (
+      "rules without `case` and `end` before a `}` without its `{`",
+      Exp,
+      word("let b = ")
+      @ delim("case")
+      @ word(" 1 | A => 2 ")
+      @ delim("end")
+      @ word("} in\n")
+      @ delim("fun")
+      @ word(" x -> 2"),
+      "let b = {case 1 | A => 2 end} in\nfun x -> 2",
+    ),
+    (
+      "rules without `case` in a module without its `}`",
+      Exp,
+      word("module M = { ")
+      @ delim("case")
+      @ word(" 1 | A => 2 in\n  module"),
+      "module M = { case 1 | A => 2 end} in\n  module?=?in?",
+    ),
+  ];
+let cut_case = ((name, root, tokens, want)) =>
+  test_case("a cut: " ++ name, `Quick, () =>
+    completes(
+      ~root,
+      Broken.deleted(~root, tokens, Broken.delimiters(tokens)),
+      want,
+    )
+  );
+
+/* the `1 +` that a new `let` above it took into its pattern ends at the next
+   member, though it is an operator before a member only once it is read as an
+   expression again */
+let opened_case =
+  test_case("a member's name typed above an open operator", `Quick, () =>
+    completes(
+      ~root=Mod,
+      typed(~root=Mod, "let a\n1 + let b = 2;"),
+      "let a = ?;\n1 + ?; let b = 2;?",
+    )
+  );
+
+/* what one form's closer lets the next pass read: the second form that is open
+   goes on past the blank line, the hole or the line that the first ended at */
+let reaching = [
+  ("a blank line", "test (1;\n    x\n\n  ;2", "test (1;\n    x\n)\n  ;2end"),
+  ("a blank line, to an argument", "(1 in\n\n(2)", "(1 in?)\n\n(2)"),
+  (
+    "a line, to an argument",
+    "(1; let y = 2 in\n(x)",
+    "(1; let y = 2 in?)\n(x)",
+  ),
+  (
+    "a line, the open forms further up",
+    "module M = {\n  fun x  x;\n  let y = 1;\n in\n(2)",
+    "module M = {\n  fun x  ->x;\n  let y = 1;?\n in?}\n(2)in?",
+  ),
+];
+let reaching_case = ((name, src, want)) =>
+  test_case("open forms over " ++ name, `Quick, () =>
+    completes(~root=Exp, typed(~root=Exp, src), want)
+  );
+
+/* a member that is a chain over some lines ends as a whole: its last part is
+   not read as a member that starts on its own line */
+let chain_case =
+  test_case("a member's chain, its last part unfinished", `Quick, () =>
+    completes(
+      ~root=Mod,
+      typed(~root=Mod, "let a = let y = 1 in\n  let z = 2 in (x;\n  "),
+      "let a = let y = 1 in\n  let z = 2 in (x;?)\n  ",
+    )
+  );
+
+/* where an `else` goes depends on the whole chain: there is a second gap in its
+   last part, or a rule, so the first one is not sure to be the place */
+let chain_gaps_case = ((name, src, want)) =>
+  test_case("an `else` missing in a chain " ++ name, `Quick, () =>
+    completes(~root=Mod, typed(~root=Mod, src), want)
+  );
+let chain_gaps = [
+  (
+    "with two gaps",
+    "if x then 2 let y = 1 in 2 x;",
+    "if x then 2 let y = 1 in 2 x;?else?",
+  ),
+  (
+    "with a rule",
+    "let b = if x then 1 let y = 2 in 1 | A => 1;",
+    "let b = if x then 1 let y = 2 in 1 | A => 1;?else?",
+  ),
+];
+
+/* two forms are open, so completion reads the item twice: both times it starts
+   on a line indented by 3, though the item itself starts after an `in` */
+let indented_line_case =
+  test_case("two open brackets on an indented line", `Quick, () =>
+    completes(
+      ~root=Exp,
+      typed(~root=Exp, "   let a = 1 in (let b = (2\n  3"),
+      "   let a = 1 in (let b = (2) in ?)\n  3",
+    )
+  );
+
+/* an `in` goes where the member lacks an operator, though the next member
+   lacks one too */
+let next_gap_case =
+  test_case("an `in` missing before a member with a gap", `Quick, () =>
+    completes(
+      ~root=Mod,
+      typed(~root=Mod, "let a = let y = 1  2; 2\n  1;"),
+      "let a = let y = 1  in 2; 2\n  1;?",
+    )
+  );
+
+/* a blank line before a rule does not end the `case` that the rule can belong
+   to: of nested ones the innermost that its indentation allows */
+let blank_lines = [
+  (
+    "",
+    Sort.Exp,
+    "case 1\n\n| 1 => 7\n| _ => 3",
+    "case 1\n\n| 1 => 7\n| _ => 3end",
+  ),
+  (
+    ", and one between the rules",
+    Exp,
+    "case 1\n\n| 1 => 7\n\n\n| _ => 3",
+    "case 1\n\n| 1 => 7\n\n\n| _ => 3end",
+  ),
+  (
+    ", after another unfinished form",
+    Exp,
+    "fun x  fun x -> 1;\n\n1; case 2\n\n| 1 => 2 ",
+    "fun x->  fun x -> 1;\n\n1; case 2\n\n| 1 => 2end ",
+  ),
+  (
+    ", in a member",
+    Mod,
+    "let a = case 1\n\n  | 1 => 7\n\n  | _ => 3\n2;",
+    "let a = case 1\n\n  | 1 => 7\n\n  | _ => 3end;\n2;?",
+  ),
+  (
+    ", in a nested `case`",
+    Exp,
+    "case 1\n| 1 =>\n  case 2\n\n  | 3 => 4\n\n| _ => 5",
+    "case 1\n| 1 =>\n  case 2\n\n  | 3 => 4end\n\n| _ => 5end",
+  ),
+  (
+    ", in a nested `case` on its rule's line",
+    Exp,
+    "case 1\n| 1 => case 2\n  | 3 => 4\n\n| _ => 5",
+    "case 1\n| 1 => case 2\n  | 3 => 4end\n\n| _ => 5end",
+  ),
+];
+let blank_line_case = ((name, root, src, want)) =>
+  test_case("a blank line before a `case`'s rules" ++ name, `Quick, () =>
+    completes(~root, typed(~root, src), want)
+  );
+
+/* a grout whose neighbours were molded anew since is not kept where it no longer
+   fits: `+` starts a sum in a type, so an operator goes before it there, and as
+   an expression's it lacks its operand */
+let regrouted =
+  test_case(
+    "a grout that no longer fits is replaced",
+    `Quick,
+    () => {
+      let seg = typed(~root=Exp, "1 i + 2");
+      let concave = Nib.Shape.concave();
+      let again =
+        List.map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Grout(g) =>
+            Piece.Grout({
+              ...g,
+              shape: Concave,
+            })
+          | Tile(_)
+          | Secondary(_)
+          | Projector(_) => p
+          }
+        )
+        |> Segment.regrout((concave, concave));
+      /* on either side of a space */
+      let text = seg =>
+        Printer.of_segment(~holes="?", ~concave_holes="~", seg)
+        |> String.filter(~f=c => !Char.equal(c, ' '));
+      check(string, "regrouted", text(seg), text(again));
+    },
+  );
+
+/* a space typed where the editor puts a grout is owed until the grout goes,
+   here for a `=`. A program is read after every key, and the completion of
+   `type T` has no use for the grout */
+let owed_space =
+  test_case(
+    "reading a program keeps the space the editor owes",
+    `Quick,
+    () => {
+      let typed =
+        List.fold_left(
+          ["T", " ", "="],
+          ~init=
+            Session.act(
+              ~root=Exp,
+              Zipper.unzip(typed(~root=Exp, "type 2")),
+              Move(Point(Util.Point.mk(~row=0, ~col=5), None)),
+            ),
+          ~f=(z, key) => {
+            let z = Session.act(~root=Exp, z, Insert(key));
+            ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+            z;
+          },
+        );
+      check(string, "typed", "type T =2", Session.show(typed));
+    },
+  );
+
+/* edits after which an item alone was read otherwise than in its member */
+let edits = [
+  (
+    "a `let` typed before the `in` of another, in a member's chain",
+    "let b = let y = 1 in let x = 2 in 3;\nlet a = 1;",
+    (0, 31),
+    List.map(~f=c => Action.Insert(c), ["l", "e", "t", " ", "c"]),
+  ),
+  (
+    "a bracket typed before a chain's last line",
+    "let b = let y = 1 in let x = 2 in\n  x;",
+    (1, 1),
+    [Insert("[")],
+  ),
+  (
+    "a member's `let` deleted into the slot of an `in`",
+    "let b = let y = 1 in\n  let x = 2 in 1;\nlet a = 1;",
+    (2, 1),
+    List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+  ),
+  (
+    "a member's `=` deleted, so that it takes that of the `let` after it",
+    "let a = let y = 1;\n  1 in\n  2;",
+    (0, 10),
+    List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+  ),
+  (
+    "a bracket deleted with what is before it, which leaves a hole",
+    "let a = [1;\n    let y = 2 in\n\n  1];",
+    (3, 4),
+    List.init(2, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+  ),
+];
+
+/* the end of a module deleted, key by key: its members stay its members, with a
+   `;` missing after the first too */
+let deleted_end_case =
+  test_case(
+    "the end of a module deleted",
+    `Quick,
+    () => {
+      let z =
+        List.fold_left(
+          [
+            Action.Move(Point(Util.Point.mk(~row=4, ~col=4), None)),
+            ...List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+          ],
+          ~init=
+            Zipper.unzip(
+              CorpusUtil.seg_of(
+                "module Shop = {\n  let price = 3\n  test price == 3 end;\n  let count = price\n} in\nShop.count",
+              ),
+            ),
+          ~f=Session.act(~root=Exp),
+        );
+      let seg = MakeTerm.semantic_source(z);
+      check(
+        string,
+        "alike",
+        "",
+        String.concat(~sep="\n", completion(~root=Exp, seg)),
+      );
+      check(
+        list(option(string)),
+        "members",
+        [Some("price"), None, Some("count")],
+        members_of(
+          term(
+            ~root=Exp,
+            CanonicalCompletion.complete_items(~sort=Exp, seg),
+          ),
+        ),
+      );
+    },
+  );
+let edit_case = ((name, program, (row, col), keys)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        List.fold_left(
+          [Action.Move(Point(Util.Point.mk(~row, ~col), None)), ...keys],
+          ~init=Zipper.unzip(CorpusUtil.seg_of(~root=Mod, program)),
+          ~f=Session.act(~root=Mod),
+        );
+      check(
+        string,
+        "alike",
+        "",
+        String.concat(
+          ~sep="\n",
+          completion(~root=Mod, MakeTerm.semantic_source(z)),
+        ),
+      );
+    },
+  );
+
+let tests = (
+  "CompletionLaw",
+  List.map(~f=opener_case, openers)
+  @ List.map(~f=member_case, member_openers)
+  @ List.map(~f=cut_case, cuts)
+  @ List.map(~f=edit_case, edits)
+  @ List.map(~f=chain_gaps_case, chain_gaps)
+  @ List.map(~f=blank_line_case, blank_lines)
+  @ List.map(~f=reaching_case, reaching)
+  @ [
+    member_two_case,
+    opened_case,
+    chain_case,
+    indented_line_case,
+    next_gap_case,
+    deleted_end_case,
+    regrouted,
+    owed_space,
+  ]
+  @ law
+  @ one_edit_law
+  @ kept_law
+  @ members_law,
+);
