@@ -217,13 +217,12 @@ let equality_with =
   let found_equal: ObjectTable.t(Typ.t, Typ.t) = ObjectTable.create();
   /* `compare()`, which says whether two types are equal, unless they are one
      object or were found equal before. That must not depend on where they are:
-     a type with a hash holds no expression, so no `alphas_exp` or environment
-     matters to it, and `alphas_typ` does not where it pairs each name with
-     itself. */
+     to a type that holds no other terms no `alphas_exp` or environment matters,
+     and `alphas_typ` does not where it pairs each name with itself. */
   let equal_objects =
       (alphas_typ: Alphas.t(TyVar.t), t1: Typ.t, t2: Typ.t, compare) =>
     if (List.for_all(alphas_typ, ~f=((x, y)) => TyVar.equal(x, y))
-        && Option.is_some(TypHash.hash(t1))) {
+        && !TermBase.holds_other_terms(t1)) {
       phys_equal(t1, t2)
       || Option.exists(
            ObjectTable.find(found_equal, t1),
