@@ -150,3 +150,15 @@ module Reveal =
     let destroy = ((), (), _) => ();
   });
 let reveal = Attr.create_hook("follow-outline", Reveal.create());
+/* A permutation can leave the same row current. Its mount hook will
+   not run again, and a browser can drop focus when moving the node. */
+let after_edit =
+  AfterLayout.scroll(() =>
+    Option.iter(
+      find(".outline-row[aria-current]"),
+      ~f=el => {
+        Haz3lcore.FocusEffect.focus_no_scroll(el);
+        JsUtil.scroll_vertically_into_view_ancestors(el);
+      },
+    )
+  );

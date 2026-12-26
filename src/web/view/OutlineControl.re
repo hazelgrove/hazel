@@ -54,6 +54,17 @@ let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
       Option.exists(List.last(path), ~f=e => Id.equal(e.id, id))
     );
   OutlineSidebar.view(
+    ~edit=
+      (ids, op) => {
+        control.jumped = (
+          switch (op) {
+          | Move(_) => List.hd(ids)
+          | Delete
+          | Duplicate => None
+          }
+        );
+        inject(Globals.Action.ActiveEditor(EditEntries(ids, op)));
+      },
     ~jump=
       id => {
         control.jumped = Some(id);
