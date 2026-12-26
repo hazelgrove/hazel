@@ -2803,7 +2803,7 @@ let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) =
   let prev = run(probes_before, exp).incr_eval;
   check_same_samples(
     "samples",
-    edited,
+    ids_in(edited),
     EvaluatorState.get_probes(run(probes_after, edited)),
     EvaluatorState.get_probes(run(~prev, probes_after, edited)),
   );
@@ -2829,7 +2829,7 @@ let test_same_samples_of_functions = () => {
     switch (
       check_same_samples(
         "samples",
-        edited,
+        ids_in(edited),
         samples(edited_elab, edited_info_map),
         before,
       )
