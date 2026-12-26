@@ -70,17 +70,8 @@
   writing-mode: vertical-rl;
 }
 
-.outline-resize {
-  position: absolute;
+#outline-sidebar > .resize-handle {
   inset: 0 -3px 0 auto;
-  width: 6px;
-  z-index: 1;
-  cursor: col-resize;
-  touch-action: none;
-}
-
-.outline-resize:is(:hover, :active, :focus-visible) {
-  background: var(--border-default);
 }
 
 .outline-empty {

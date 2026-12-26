@@ -116,15 +116,15 @@
 
 .resize-handle {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
+  inset: 0 auto 0 -3px;
+  width: 6px;
+  z-index: 1;
   cursor: col-resize;
-  background-color: transparent;
-  transition: background-color 0.2s ease;
-  z-index: 1000; /* Ensure resize handle is above other content */
-  pointer-events: auto;
+  touch-action: none;
+}
+
+.resize-handle:is(:hover, :active, :focus-visible) {
+  background: var(--border-default);
 }
 
 /* Problems Panel */

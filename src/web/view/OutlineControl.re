@@ -73,70 +73,6 @@ let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
   );
 };
 
-let px = n => Int.to_string(n) ++ "px";
-
-/* Drag locally with pointer capture. Only the final size is a settings
-   change, so drawing the handle never asks the editor to recalculate. */
-let resize = (~inject: Globals.Action.t => Effect.t(unit), width) => {
-  let minimum = 144;
-  let maximum = max(minimum, min(672, Dom_html.window##.innerWidth / 2));
-  let clamp = n => max(minimum, min(maximum, n));
-  let set = w => inject(Set(OutlineWidth(clamp(w))));
-  let drag = (phase, evt) => {
-    let p = Pointer.Event.mk(evt);
-    let pointer = Pointer.Event.id_of(evt);
-    switch (Js.Opt.to_option(p.current_target)) {
-    | Some(handle)
-        when Poly.equal(phase, `Start) && Poly.equal(p.button, Left) =>
-      Dom.preventDefault(evt);
-      JsUtil.setPointerCapture(handle, pointer);
-      Effect.Ignore;
-    | Some(handle) when JsUtil.hasPointerCapture(handle, pointer) =>
-      let panel = JsUtil.get_elem_by_id("outline-sidebar");
-      let w = Poly.equal(phase, `Cancel) ? width : clamp(p.loc.col);
-      panel##.style##.width := Js.string(px(w));
-      switch (phase) {
-      | `End =>
-        JsUtil.releasePointerCapture(handle, pointer);
-        set(w);
-      | `Start
-      | `Move
-      | `Cancel => Effect.Ignore
-      };
-    | _ => Effect.Ignore
-    };
-  };
-  Node.div(
-    ~attrs=[
-      Attr.class_("outline-resize"),
-      Attr.tabindex(0),
-      Attr.title("Resize outline"),
-      Attr.create("role", "separator"),
-      Attr.create("aria-label", "Outline width"),
-      Attr.create("aria-orientation", "vertical"),
-      Attr.create("aria-valuemin", Int.to_string(minimum)),
-      Attr.create("aria-valuemax", Int.to_string(maximum)),
-      Attr.create("aria-valuenow", Int.to_string(clamp(width))),
-      Attr.on_pointerdown_js_of_ocaml(drag(`Start)),
-      Attr.on_pointermove_js_of_ocaml(drag(`Move)),
-      Attr.on_pointerup_js_of_ocaml(drag(`End)),
-      Attr.on_pointercancel_js_of_ocaml(drag(`Cancel)),
-      Attr.on_keydown_js_of_ocaml(evt =>
-        switch (Key.mk(KeyDown, evt).key) {
-        | D(("ArrowLeft" | "ArrowRight") as key) =>
-          Dom.preventDefault(evt);
-          Dom_html.stopPropagation(evt);
-          set(
-            clamp(width) + (String.equal(key, "ArrowRight") ? 16 : (-16)),
-          );
-        | _ => Effect.Ignore
-        }
-      ),
-    ],
-    [],
-  );
-};
-
 let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
   let inject = globals.inject_global;
   let visible =
@@ -199,15 +135,19 @@ let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
       Attr.id("outline-sidebar"),
       Attr.tabindex(-1),
       OutlineFollow.escape,
-      visible
-        ? Attr.create("style", "width: " ++ px(width))
-        : Attr.class_("closed"),
+      visible ? PanelResize.width_attr(width) : Attr.class_("closed"),
     ],
     visible
       ? [
         button,
         body(~inject, ~toggle, ~problems, cell, Lazy.force(control)),
-        resize(~inject, width),
+        PanelResize.view(
+          ~side=Left,
+          ~minimum=144,
+          ~maximum=min(672, Dom_html.window##.innerWidth / 2),
+          ~save=w => inject(Set(OutlineWidth(w))),
+          width,
+        ),
       ]
       : [button],
   );

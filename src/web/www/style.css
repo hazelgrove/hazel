@@ -160,8 +160,8 @@ textarea {
   border-left: 0.6px solid var(--border-default);
   background-color: var(--surface-default);
   position: relative;
-  min-width: 300px;
-  width: 400px;
+  flex: none;
+  max-width: max(300px, 50vw);
   scrollbar-color: var(--main-scroll-thumb) var(--surface-none);
   scrollbar-width: thin;
 }
