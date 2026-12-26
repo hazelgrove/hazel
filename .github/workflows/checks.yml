@@ -180,11 +180,11 @@ jobs:
 
       # The tests that count work, and the check that the evaluator's cache gives
       # no stale results (docs/performance.md): the evaluator's budgets, the
-      # scaling check, and every program again after an edit. In this job to reuse its build, and to block a
-      # merge without a required check of their own; a step of their own, so
-      # that a failure names itself, and run even if the quick tests failed.
-      # Last, because this build replaces dune's trace of the one above, which
-      # `Measure test times` reads.
+      # scaling check, and every program again after an edit. In this job to
+      # reuse its build, and to block a merge without a required check of their
+      # own; a step of their own, so that a failure names itself, and run even
+      # if the quick tests failed. Last, because this build replaces dune's
+      # trace of the one above, which `Measure test times` reads.
       - name: Performance tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: make ci-test-perf
