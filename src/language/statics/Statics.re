@@ -94,6 +94,83 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
+let inferred_poly = (ty: Typ.t) => switch(ty.term) {
+| Poly(tp,_) => List.exists(TPat.binders_of(tp),~f=b => Id.is_implicit(IdTagged.place(b)))
+| _ => false
+};
+
+/* An edited scope can have a long prefix in common with the last one.
+   Compare each shared tail just once. Use weak keys on both sides so
+   neither version keeps the other alive. */
+let same_spine = equal => {
+  let memo = PhysMemo.create();
+  let rec same = (a,b) =>
+    phys_equal(a,b) || switch (a,b) {
+    | ([x,...xs], [y,...ys]) =>
+      let previous = PhysMemo.find_or_add(memo,a,~compute=PhysMemo.create);
+      PhysMemo.find_or_add(previous,b,~compute=() => equal(x,y) && same(xs,ys))
+    | _ => false
+    };
+  same;
+};
+let same_ancestors = same_spine(Id.equal);
+let same_entries = same_spine((x:Ctx.entry,y:Ctx.entry) =>
+  phys_equal(x,y) || switch(x,y){
+  | (VarEntry(v),VarEntry(w)) =>
+     Poly.equal(v,w) && Typ.equal_with_annotations(v.typ,w.typ)
+  | _ => false
+  });
+
+/* Both a recursive probe and a previous edit have infos rooted in a
+   particular context. Move those infos together or recompute them all. */
+let reuse_definition = (~from, ~onto, m, (def_info, def_elab, m_def)) => {
+  open OptUtil.Syntax;
+  let retail = Ctx.retail(~from, ~onto);
+  let* m =
+    Id.Map.fold(
+      m_def,
+      ~init=Some(m),
+      ~f=(~key as id, ~data as info, m) => {
+        let* m = m;
+        let+ info = Info.map_ctx(retail, info);
+        Id.Map.set(m, ~key=id, ~data=info);
+      },
+    );
+  let+ def_info = Info.map_exp_ctx(retail, def_info);
+  (def_info, def_elab, m);
+};
+
+/* Keep one full walk per recent binding. A body edit can rebuild all
+   enclosing lets. No part of an unchanged right hand side has to be
+   inferred again if its context and position are the same. A different
+   context (including one changed by an export) is a miss. */
+type previous_definition = {
+  given: Inference.given,
+  result: (Info.exp,Exp.t,Map.t),
+};
+let previous_definition: Id.t => ref(option(previous_definition)) =
+  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly,~cache_size_bound=2048,_ => ref(None));
+
+let solve_binding = (~given: Inference.given, m, solve) => {
+  let cell = previous_definition(Exp.rep_id(given.term));
+  let hit = Option.bind(cell^,~f=({given:before,result}) =>
+    Bool.equal(before.is_in_filter,given.is_in_filter)
+    && ModuleHelpers.is_same_settling(before.settling,given.settling)
+    && Poly.equal(before.ctx.use_mode,given.ctx.use_mode)
+    && (phys_equal(before.term,given.term)
+      || Poly.equal(before.term,given.term) && Equality.syntactic_with_annotations.exp(before.term,given.term))
+    && same_ancestors(before.ancestors,given.ancestors)
+    && same_entries(before.ctx.entries,given.ctx.entries)
+      ? reuse_definition(~from=before.ctx,~onto=given.ctx,m,result) : None);
+  switch(hit) {
+  | Some(result) => result
+  | None =>
+    let (info,elab,own) as result = solve(Map.empty);
+    cell := Some({given,result});
+    (info,elab,Id.Map.merge_skewed(m,own,~combine=(~key as _,_,info) => info));
+  };
+};
+
 /* `let p = def`, analyzed before the scope it binds over: see
    [uexp_to_info_map]'s `let_binding`. */
 type let_binding = {
@@ -752,23 +829,21 @@ and uexp_to_info_map =
        independently once its inputs are known. */
     walk(~only_type=true, m, definition)
   | Alone(around) =>
-    Inference.solve(
-      ~around,
-      {
-        generalize, term: uexp,
-        ctx,
-        ana,
-        only_type,
-        is_in_filter,
-        is_ap_head,
-        ana_written,
-        settling,
-        ancestors,
-        scope,
-      },
-      m,
-      walk(~only_type),
-    )
+    let given: Inference.given = {
+      generalize, term: uexp, ctx, ana, only_type, is_in_filter, is_ap_head,
+      ana_written, settling, ancestors, scope,
+    };
+    let solve = m => Inference.solve(~around,given,m,walk(~only_type));
+    /* Only an unannotated binding. Its own
+       quantifiers depend only on the term and the incoming context.
+       When the surrounding solver is looking for answers it also
+       needs facts from this walk, so use its own cache. */
+    if (generalize && !Option.exists(around,~f=Inference.is_looking) && !only_type && !is_ap_head
+        && !ana_written && Typ.is_syn_switch(ana) && Id.Map.is_empty(probe_ids)) {
+      solve_binding(~given,m,solve);
+    } else {
+      solve(m);
+    }
   };
 }
 and uexp_to_info_map_core =
@@ -838,9 +913,8 @@ and uexp_to_info_map_core =
        instance that its use asks for. */
     let instance =
       mark_mismatch && (Option.is_none(met) ||
-        switch(user_term.term, elab_syn_ty.term) {
-        | (Var(_) | Dot(_), Poly(tp,_)) =>
-          List.exists(TPat.binders_of(tp),~f=b => Id.is_implicit(IdTagged.place(b)))
+        switch(user_term.term) {
+        | Var(_) | Dot(_) => inferred_poly(elab_syn_ty)
         | _ => false
         })
         ? Inference.instantiate(
@@ -1119,8 +1193,9 @@ and uexp_to_info_map_core =
      pattern leaves open taken from [expectation], the signature's on the
      binding when it is a module item. [ctx_scope] binds the pattern
      at [ty_p], the definition's type met with that expectation. */
-  let let_binding =
+  let rec let_binding =
       (
+        ~allow_generalization=true,
         ~ctx,
         ~ancestors=ancestors_inclusive,
         ~expectation: option(ModuleHelpers.pat_expectation)=None,
@@ -1131,6 +1206,8 @@ and uexp_to_info_map_core =
       )
       : (let_binding, Map.t) => {
     let written_def = def;
+    let incoming = m;
+    let written_pat = p;
     let (ana_pat, declared) =
       switch (expectation) {
       | Some({ ty, names }) => (Some(ty), names)
@@ -1155,7 +1232,7 @@ and uexp_to_info_map_core =
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
       go(
-        ~generalize=List.is_empty(own_tvars) && !is_ascribed && Option.is_none(ana_pat) && Option.is_some(Pat.get_var(p)),
+        ~generalize=allow_generalization && List.is_empty(own_tvars) && !is_ascribed && Option.is_none(ana_pat) && Option.is_some(Pat.get_var(p)),
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
         ~place=Inference.definition(definition, uexp),
@@ -1371,19 +1448,7 @@ and uexp_to_info_map_core =
         CoCtx.has_any(def_info.co_ctx, Pat.bound_vars(p))
         || Lazy.force(names_binders);
       let* () = !mentions_binders || Lazy.force(same_binders) ? Some() : None;
-      let retail = Ctx.retail(~from=p_syn.ctx, ~onto);
-      let* m =
-        Id.Map.fold(
-          m_def,
-          ~init=Some(m),
-          ~f=(~key as id, ~data as info, m) => {
-            let* m = m;
-            let+ info = Info.map_ctx(retail, info);
-            Id.Map.set(m, ~key=id, ~data=info);
-          },
-        );
-      let+ def_info = Info.map_exp_ctx(retail, def_info);
-      (def_info, def_elab, m);
+      reuse_definition(~from=p_syn.ctx,~onto,m,(def_info,def_elab,m_def));
     };
     let (def, def_elab, def_ty, m) =
       if (!is_rec) {
@@ -1455,6 +1520,15 @@ and uexp_to_info_map_core =
           (def, def_elab, def_base.elab_syn_ty, m);
         };
       };
+    /* A recursive probe only sees enough to determine the result.
+       The complete walk can still find a dynamic use, for instance
+       a case on a parameter. Never cast a plain function to a scheme
+       the probe guessed. Redo the binding with a gradual self type. */
+    if (allow_generalization && is_rec && inferred_poly(def_ty)
+        && !Typ.equal(def_ty,def.elab_syn_ty)) {
+      let_binding(~allow_generalization=false,~ctx,~ancestors,~expectation,
+        ~settling,written_pat,written_def,incoming);
+    } else {
     let ty_p =
       switch (ana_pat) {
       | None => def_ty
@@ -1485,6 +1559,7 @@ and uexp_to_info_map_core =
       },
       m,
     );
+    };
   };
   /* The binding completed once its scope, of co-context [scope_co_ctx], is
      analyzed: the pattern as bound over it, and the definition as a fixpoint

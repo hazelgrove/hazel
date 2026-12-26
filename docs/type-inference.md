@@ -23,7 +23,9 @@ stepper and the printer see an ordinary type application, and the setting
 When nothing more can be learned, a type argument with no evidence
 becomes `?`. For example, with `mk : a -> [b]`, `mk(1)` runs as
 `mk@<Int, ?>(1)`. The solver distinguishes this open `b` from one that
-was given a `?`. Both elaborate to `?` for now.
+was given a `?`. Only the first can become a parameter of an
+unannotated definition. For example, `let xs = mk(1)` gives `xs` the
+type `[b]` with an implicit quantifier. See [generalization](generalization.md).
 
 If an argument cannot fit even then, the ordinary error stands at the
 argument, as in `len@<?>(3)` for `len : [a] -> Int`. Two incompatible
@@ -127,8 +129,10 @@ with uses is walked once more, and again where a use only shows when another is 
 as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 50 walks the
 uses that are left are refused with an error that says so.
 
-Statics walks the whole program at each edit, so there is nothing yet that would
-solve only the definition that changed. The rule above is what this needs.
+Statics still visits the spine of the program after an edit. An unchanged
+unannotated binding can reuse its previous walk if its context, ancestors
+and checking mode agree. The infos are moved into the new context just as
+they are when reusing the probe for a recursive function.
 
 ## What it does not do
 
@@ -152,4 +156,3 @@ solve only the definition that changed. The rule above is what this needs.
   In `apply(id((10,3)), sub)`, `id` has already chosen `(Int,Int)` when
   `apply` sees the parameter type of `sub`. Write
   `apply(id@<(a=Int,b=Int)>((10,3)), sub)` to make the two agree.
-- A definition without an annotation is not made polymorphic.

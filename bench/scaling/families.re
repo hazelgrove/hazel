@@ -476,7 +476,19 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
+/* Each function has its own open parameter. An edit changes one
+   constant and leaves all the exported types unchanged. */
+let unannotated = n =>
+  repeat(n,i => Printf.sprintf("let f%d = fun x -> (x, %s) in\n",i,lit(i)))
+  ++ "f0(1)";
 let all: list(t) = [
+  {
+    name:"unannotated functions",
+    text:unannotated,
+    edit_after:middle_lit,
+    largest:64,
+    probed:false,
+  },
   {
     name: "nested derivations",
     text: nested_derivations,

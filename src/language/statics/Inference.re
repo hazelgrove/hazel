@@ -3,6 +3,7 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
+  gradual:bool,
   computed:bool,
   /* Only when arguments default, the previous walk can still say which
      parts of a type came from the same question. */
@@ -14,6 +15,7 @@ type known = {
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
+  gradual:false,
   computed:false,
   display:None,
   variables: [],
@@ -30,7 +32,9 @@ type use = {
 
 type t = {
   generalize: bool,
+  infer_parameters: bool,
   mutable failed: bool,
+  mutable inferred_use: bool,
   mutable parameters: list(Id.t),
   root: Id.t,
   around: option(t),
@@ -135,9 +139,14 @@ let note_error = (t: t) => t.failed = true;
 /* Try a parameter at an open type only where nothing says its type.
    A constraint closes it back to the original gradual parameter. Making
    that constraint a requirement on callers would reject old programs. */
-let parameter = (t: t, ctx, p: Pat.t, ana) =>
+let rec parameter = (t: t, ctx, p: Pat.t, ana) =>
   switch (Pat.strip_wrappers(p).term) {
-  | Var(_) when t.generalize && Typ.is_syn_switch(ana) =>
+  | Tuple(entries) when t.infer_parameters && Typ.is_syn_switch(ana)
+      && List.for_all(entries,~f=entry => Option.is_some(Pat.get_var(TupleEntry.value(entry)))) =>
+    let tys = List.map(entries,~f=TupleEntry.map(p => parameter(t,ctx,p,ana)));
+    List.for_all(tys,~f=entry => Typ.is_syn_switch(TupleEntry.value(entry))) ?
+      ana : Typ.temp(Prod(tys));
+  | Var(_) when t.infer_parameters && Typ.is_syn_switch(ana) =>
     let id = Pat.rep_id(p);
     switch (Id.Map.find(t.known.types, id)) {
     | Some(Some(ty)) => Typ.resolve_vars(ctx,ty)
@@ -396,9 +405,13 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
              )
            ),
        );
+  /* A function on its own has no binding to quantify. Its open
+     parameter can still be shown by the cursor like any open argument. */
+  let standalone = !generalize && Typ.is_syn_switch(ana)
+    && switch(Exp.strip_wrappers(term).term){ | Fun(_) => true | _ => false };
   let rec go = (generalize, walks, known) => {
     let t = {
-      generalize, failed:false, parameters:[],
+      generalize, infer_parameters: generalize || standalone, failed:false, inferred_use:false, parameters:[],
       root,
       around,
       known,
@@ -414,6 +427,11 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       /* A use such as x.a can require a dynamic type without giving a
          type to x. Check it as before instead of introducing a mark. */
       go(false,1,nothing_known)
+    | [] when t.failed && t.inferred_use && !known.gradual =>
+      /* Even one successful inference can introduce an error at a
+         join. In "if true then 0 else id(false)" the old id returned
+         ?. Use that instance when the sharper one fails. */
+      go(generalize,1,{...nothing_known,computed:known.computed, gradual:true})
     | [] when !known.computed && !List.is_empty(info.marks)
       && ConstructorStaticsHelpers.is_poly(Typ.weak_head_normalize(ctx,ana))
       && !Typ.is_consistent(ctx,ana,info.syn_ty)
@@ -536,13 +554,24 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
           binders,
           ~f=(j, binder) => {
             let id = unknown_id(site, i + j);
+            /* In its own body an inferred function has just the instance
+               bound by its enclosing type abstraction. The name includes
+               the binding site, so an unrelated "a" cannot match. */
+            let inferred = Id.is_implicit(IdTagged.place(binder));
+            if (inferred) {t.inferred_use = true;};
             let found =
-              Id.Map.find(t.known.types, id)
+              switch(TPat.tyvars_of(binder)) {
+              | [name] when inferred
+                   && Option.is_some(Ctx.lookup_tvar(ctx,name)) =>
+                Some(Typ.temp(Var(name)))
+              | _ when inferred && t.known.gradual => Some(Typ.temp(Unknown(Internal)))
+              | _ => Id.Map.find(t.known.types, id)
               |> Option.map(~f=ty =>
                    Option.value_or_thunk(ty, ~default=() =>
                      Typ.temp(Unknown(Internal))
                    ) |> (ty => List.is_empty(t.known.variables) ? ty : Typ.resolve_vars(ctx,ty))
-                 );
+                 )
+              };
             unknowns := [(id, binder, found), ...unknowns^];
             Option.value_or_thunk(found, ~default=() =>
               Unknown(Open(id, [])) |> Typ.temp

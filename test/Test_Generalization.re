@@ -26,6 +26,9 @@ let check_program = (~poly,src,expected) => {
 };
 
 let functions = [
+  (true, "let f(x) = fun (n:Int) -> if n == 0 then x else f(x)(n - 1) in (f(3)(1),f(true)(2))","(3,true)"),
+  (true, "let first(x,y) = x in first@<Int,Bool>(1,true)","1"),
+  (true, "let id(x) = x in if true then 0 else id(false)", "0"),
   (true, "let f(x) = if true then x else f(x) in f(2)", "2"),
   (true, "let id = fun x -> x in (id(1),id(true))", "(1,true)"),
   (true, "let id(x) = x in (id(1),id(true))", "(1,true)"),
@@ -77,6 +80,7 @@ let counts = (~uses, ~failures, ~unfinished, src) =>
    check(int,"reports",uses,List.length(snd(List.hd_exn(results.test_map))));
  });
 let reports = [
+ counts(~uses=2,~failures=1,~unfinished=0,"let f = fun x -> fun (n : Int) -> (test n == 0 end; x) in (f(1)(0),f(true)(1))"),
  counts(~uses=2,~failures=0,~unfinished=0,"let f = (test true end; fun x -> x) in (f(1),f(true))"),
  counts(~uses=2,~failures=1,~unfinished=0,"let f = (test false end; fun x -> x) in (f(1),f(true))"),
  counts(~uses=0,~failures=0,~unfinished=1,"let f = (test false end; fun x -> x) in 0"),
@@ -108,7 +112,15 @@ let shown = (prefix, name) => test_case("list inspected as Option(" ++ name ++ "
     check(Test_Evaluator_Prelude.testable_exp(),src,AtOnce.exp("2"),Written.result(elab));
   };
 });
-let inspector = [shown("","a"),shown("typfun a -> ","b")];
+let inspector = [shown("","a"),shown("typfun a -> ","b"),
+ test_case("standalone identity",`Quick,() => {
+  let term = AtOnce.exp("fun x -> x");
+  let (m,e) = Test_Inference.checked(term);
+  let info = Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(term),m));
+  let text = Test_ImplicitQuantificationDisplay.(words(inspect_exp(~show_implicit_quantifiers=false,info)));
+  check(string,"cursor",": a -> a",text);
+  check(bool,"no runtime type function",false,Written.inserts(e));
+ })];
 
 /* Inputs are the generated closed data of Programs. Exercise the same
    uses through an unannotated, explicitly gradual or quantified binding.
@@ -211,9 +223,40 @@ let cost = () => {
  List.iter(["pair","nested"],~f=shape => List.iter([1,4,8,10],~f=measure(shape)));
 };
 
+let reused = (n:int) => {
+  /* The solver sees one program. Build the list out of short chains
+     to avoid depending on the editor's parse of a 25 kB paste. */
+  let width = Int.min(50,n);
+  let group = start => {
+    let text = List.init(width,~f=i =>
+      Printf.sprintf("let f%d = fun x -> (x,%d) in\n",i,start*width+i+1000))
+      |> String.concat;
+    AtOnce.exp(text ++ "0");
+  };
+  let groups = List.init(n/width,~f=group);
+  let program = Exp.fresh(ListLit((groups, Typ.fresh(Unknown(SynSwitch)))));
+  let changed = Incremental.replace_int_lit(~from=1000+n/2,~to_=9999,program);
+  let (old,_) = Test_Inference.checked(program);
+  let (edited,_) = Test_Inference.checked(changed);
+  check(list(string),"edited",[],messages(edited));
+  /* A fresh pass over the tuple allocates a fresh elaboration. The
+     surrounding function is named again at the let, so inspect its body. */
+  let count = Id.Map.fold(old,~init=0,~f=(~key as id,~data as info,total) =>
+    switch(info,Statics.Map.lookup_exp(id,edited)){
+    | (InfoExp({user_term:{term:Tuple(_),_},elab_term,_}), Some(new_))
+        when Id.equal(id,Info.id_of(info)) && phys_equal(elab_term,new_.elab_term) => total+1
+    | _ => total
+    });
+  check(int,"unchanged bodies retained",n-1,count);
+};
+let reuse = [
+ test_case("reuse across a literal edit",`Quick,()=>reused(4)),
+ test_case("1,000 definitions and one edit",`Slow,()=>reused(1000))
+];
+
 let tests = (
   "Generalization",
-  [test_case("cost of repeated uses",`Slow,cost)] @ laws @ inspector @ observed @ reports @ modules @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
+  reuse @ [test_case("cost of repeated uses",`Slow,cost)] @ laws @ inspector @ observed @ reports @ modules @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
     test_case(src, `Quick, () => check_program(~poly, src, expected))
   ),
 );
