@@ -1,4 +1,5 @@
 type cell = {
+  root: Sort.t,
   id: Id.t,
   zipper: Zipper.t,
 };
@@ -79,6 +80,7 @@ let divide = (~root, ~prefer=?, program) => {
   let stop = List.length(source) - after;
   let slices = ItemSpans.keyed(ItemSpans.top(~ends=Read, ~root, source));
   let copy = ((id, seg)) => {
+    root,
     id,
     zipper: {
       ...Zipper.unzip(seg),
@@ -116,6 +118,7 @@ let divide = (~root, ~prefer=?, program) => {
         Divided(
           List.rev(before),
           {
+            root,
             id,
             zipper,
           },
@@ -135,18 +138,29 @@ let place = (cell, program) => {
   };
 };
 
-let edit = (~root, cell, change, program) =>
+let edit = (cell, change, program) =>
   switch (place(cell, program)) {
   | None => program
-  | Some(z) => divide(~root, ~prefer=cell.id, Whole(change(z)))
+  | Some(z) => divide(~root=cell.root, ~prefer=cell.id, Whole(change(z)))
   };
 
 /* A let ending in "in" (likewise a semicolon) needs an operand for
    local layout and movement. It is never a piece of the program. */
-let padding = c => Id.derive(~salt="cell-end", c.id);
+let padding = id => Id.derive(~salt="cell-end", id);
+let has_padding = (id, seg) =>
+  Option.exists(List.last(seg), ~f=p =>
+    Id.equal(Piece.id(p), padding(id))
+  );
+/* The caret is at the end of the program's part of the copy. */
+let before_padding = (id, z: Zipper.t) =>
+  switch (z.caret, z.relatives) {
+  | (Outer, { siblings: (_, [p]), ancestors: [] }) =>
+    Id.equal(Piece.id(p), padding(id))
+  | (Outer | Inner(_), _) => false
+  };
 
 let for_editor = c => {
-  switch (Segment.end_hole(~id=() => padding(c), Zipper.zip(c.zipper))) {
+  switch (Segment.end_hole(~id=() => padding(c.id), Zipper.zip(c.zipper))) {
   | None => c.zipper
   | Some(hole) =>
     let ((left, right), put) = outer(c.zipper);
@@ -154,10 +168,13 @@ let for_editor = c => {
   };
 };
 
-let from_editor = (c, z) => {
-  let id = padding(c);
+let from_editor = c => {
+  let id = padding(c.id);
   let zipper =
-    Zipper.map_segments(List.filter(~f=p => !Id.equal(Piece.id(p), id)), z);
+    Zipper.map_segments(
+      List.filter(~f=p => !Id.equal(Piece.id(p), id)),
+      c.zipper,
+    );
   {
     ...c,
     zipper,

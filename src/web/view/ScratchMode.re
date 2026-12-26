@@ -7,6 +7,7 @@ open Poly;
 module Scratchpad = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type code = {
+    stack: CellStack.t,
     editor: CellEditor.Model.t,
     agent: Agent.Model.t,
     outline:
@@ -94,8 +95,9 @@ module Scratchpad = {
     };
   };
 
-  let new_code = (~folded=[], editor, agent) =>
+  let new_code = (~folded=[], ~cells=[], editor, agent) =>
     Code({
+      stack: CellStack.restore(cells),
       editor,
       agent,
       outline: lazy(OutlineControl.create(~folded, ())),
@@ -230,7 +232,8 @@ module Model = {
      <prefix>:_meta         → slide_meta (current_index, names)
      <prefix>:<name>        → CellEditor.Model.persistent
      <prefix>:<name>:agent  → Agent.Persistent.t
-     outline:<prefix>:<name> → ids of folded rows */
+     outline:<prefix>:<name> → ids of folded rows
+     cells:<prefix>:<name>   → ids of open definitions */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slide_meta = {
@@ -247,13 +250,19 @@ module Persist = {
   /* Keep the view preference out of exports and independent of the
      format used to save programs. A slide saved here keeps its tile ids. */
   [@deriving sexp]
-  type folds = list(Id.t);
+  type ids = list(Id.t);
   let fold_key = (prefix, name) => "outline:" ++ slide_key(prefix, name);
-  let load_folds = (prefix, name) =>
-    switch (HazelDB.kv_get(fold_key(prefix, name))) {
+  let cells_key = (prefix, name) => "cells:" ++ slide_key(prefix, name);
+  let save_ids = (key, ids) =>
+    if (!List.is_empty(ids) || Option.is_some(HazelDB.kv_get(key))) {
+      HazelDB.kv_save(key, sexp_of_ids(ids) |> Sexplib.Sexp.to_string);
+    };
+  let load_ids = key =>
+    switch (HazelDB.kv_get(key)) {
     | None => []
     | Some(s) =>
-      try(folds_of_sexp(Sexplib.Sexp.of_string(s))) {
+      try(ids_of_sexp(Sexplib.Sexp.of_string(s))) {
+      /* Ignore stale view preferences after a format change. */
       | _ => []
       }
     };
@@ -344,16 +353,13 @@ module Persist = {
   let save_slide = (~autosave: bool, prefix: string, sp: Scratchpad.t): unit =>
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
-    | (false, Code({ editor, agent, outline })) =>
-      /* Also when the outline is hidden: the slide may have a new name. */
-      let folds = OutlineControl.folded(Lazy.force(outline));
-      let folds_at = fold_key(prefix, sp.name);
-      if (!List.is_empty(folds) || Option.is_some(HazelDB.kv_get(folds_at))) {
-        HazelDB.kv_save(
-          folds_at,
-          sexp_of_folds(folds) |> Sexplib.Sexp.to_string,
-        );
-      };
+    | (false, Code({ editor, agent, outline, stack })) =>
+      save_ids(cells_key(prefix, sp.name), stack.ids);
+      /* A hidden outline may have a new slide name as well. */
+      save_ids(
+        fold_key(prefix, sp.name),
+        OutlineControl.folded(Lazy.force(outline)),
+      );
       switch (CellEditor.Model.persist(editor)) {
       | e =>
         /* The slide blob carries the editor only; the conversation
@@ -470,7 +476,8 @@ module Persist = {
         name,
         kind:
           new_code(
-            ~folded=load_folds(prefix, name),
+            ~folded=load_ids(fold_key(prefix, name)),
+            ~cells=load_ids(cells_key(prefix, name)),
             editor,
             Agent.Persistent.unpersist(agent),
           ),
@@ -560,10 +567,11 @@ module Persist = {
     };
   };
 
-  /* `restored`, a state from the undo history, with the assistant of each slide
-     as it is now: in `live`, the page's slides of this mode if it shows them,
-     and otherwise in storage. A slide that has another name in `live` is found by
-     its place; the slides of a mode that is not shown keep their names. */
+  /* `restored`, a state from the undo history, with the assistant and the open
+     definitions of each slide as they are now: in `live`, the page's slides of
+     this mode if it shows them. Otherwise the assistant is in storage. A slide
+     that has another name in `live` is found by its place; the slides of a mode
+     that is not shown keep their names. */
   let with_present_chats =
       (prefix: string, ~live: option(Model.t), restored: Model.t): Model.t => {
     let names = Model.scratchpad_names(restored);
@@ -591,11 +599,12 @@ module Persist = {
               !l.dormant && String.equal(l.name, name)
             )
           );
-        let with_view = (agent, outline): Scratchpad.t => {
+        let with_view = (stack, agent, outline): Scratchpad.t => {
           ...s,
           kind:
             Code({
-              editor,
+              ...code,
+              stack,
               agent,
               outline,
             }),
@@ -605,10 +614,11 @@ module Persist = {
           /* The page's own slide if it is the same, so that save_left finds it
              unchanged */
           phys_equal(l.editor, editor) && String.equal(slide.name, s.name)
-            ? slide : with_view(l.agent, l.outline)
+            ? slide : with_view(l.stack, l.agent, l.outline)
         | Some({ kind: Drv(_), _ })
         | None =>
           with_view(
+            code.stack,
             switch (load_agent(prefix, name)) {
             | Some(p) => Agent.Persistent.unpersist(p)
             | None => Agent.Utils.init()
@@ -691,7 +701,9 @@ module Persist = {
       );
       List.iter(
         ~f=
-          (sp: Scratchpad.persistent) =>
+          (sp: Scratchpad.persistent) => {
+            /* Those that were open are of the slide that this replaces. */
+            save_ids(cells_key(prefix, sp.name), []);
             switch (sp.kind) {
             | CodePersist({ editor, agent }) =>
               switch (editor) {
@@ -708,7 +720,8 @@ module Persist = {
               };
               save_agent(prefix, sp.name, agent);
             | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-            },
+            };
+          },
         scratchpads,
       );
     }) {
@@ -807,6 +820,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    | Stack(CellStack.action)
     | RefreshStatics
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
@@ -957,62 +971,65 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
-    switch (action) {
-    | AgentAction(a) =>
+    let on_code = (apply: Scratchpad.code => Updated.t(Scratchpad.code)) => {
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
-      | Code({ editor, agent, _ } as code) =>
-        let schedule_agent = (a: Agent.Update.Action.t) =>
-          schedule_action(AgentAction(a));
-        let (new_agent, updated_editor) =
-          Agent.Update.update(a, agent, editor, settings, schedule_agent);
-        let* new_ed = updated_editor;
-        let new_sp =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  ...code,
-                  editor: new_ed,
-                  agent: new_agent,
-                }),
-            },
-            model.scratchpads,
-          );
+      | Code(code) =>
+        let* code = apply(code);
         {
           ...model,
-          scratchpads: new_sp,
+          scratchpads:
+            ListUtil.put_nth(
+              model.current,
+              {
+                ...scratchpad,
+                kind: Code(code),
+              },
+              model.scratchpads,
+            ),
         };
       | Drv(_) => model |> return_quiet
       };
-    | CellAction(a) =>
-      let scratchpad = List.nth_exn(model.scratchpads, model.current);
-      switch (scratchpad.kind) {
-      | Code({ editor, _ } as code) =>
-        let* new_ed =
-          CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
-        let new_sp =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  ...code,
-                  editor: new_ed,
-                }),
-            },
-            model.scratchpads,
+    };
+    switch (action) {
+    | AgentAction(a) =>
+      on_code(code => {
+        let schedule_agent = (a: Agent.Update.Action.t) =>
+          schedule_action(AgentAction(a));
+        let (agent, editor) =
+          Agent.Update.update(
+            a,
+            code.agent,
+            code.editor,
+            settings,
+            schedule_agent,
           );
-        let new_model = {
-          ...model,
-          scratchpads: new_sp,
+        let* editor = editor;
+        {
+          ...code,
+          agent,
+          editor,
         };
-        new_model;
-      | Drv(_) => model |> return_quiet
-      };
+      })
+    | CellAction(a) =>
+      on_code(code => {
+        let* editor =
+          CellEditor.Update.update(~settings, ~mode=Editable, a, code.editor);
+        {
+          ...code,
+          editor,
+        };
+      })
+    | Stack(a) =>
+      on_code(code => {
+        let* (stack, editor) =
+          CellStack.update(~settings, a, code.stack, code.editor);
+        {
+          ...code,
+          stack,
+          editor,
+        };
+      })
     | DrvAction(a) =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
@@ -1293,6 +1310,7 @@ module Update = {
             kind:
               Code({
                 ...code,
+                stack: CellStack.refresh(code.stack, new_ed),
                 editor: new_ed,
               }),
           },
@@ -1454,6 +1472,7 @@ module Selection = {
 };
 
 module View = {
+  open Virtual_dom.Vdom;
   type event =
     | MakeActive(Selection.t);
 
@@ -1468,26 +1487,134 @@ module View = {
       ) => {
     let current = List.nth_exn(model.scratchpads, model.current);
     switch (current.kind) {
-    | Code({ editor, _ }) =>
+    | Code({ editor, stack, _ }) =>
       (SlideContent.get_content(current.name) |> Option.to_list)
-      @ [
-        CellEditor.View.view(
-          ~globals,
-          ~signal=
-            fun
-            | MakeActive(selection) => signal(MakeActive(Cell(selection))),
-          ~inject=a => inject(CellAction(a)),
-          ~selected=
-            switch (selected) {
-            | Some(Selection.Cell(s)) => Some(s)
-            | _ => None
-            },
-          ~mode=Editable,
-          ~locked=false,
-          ~result_kind=`StatusLine,
-          editor,
-        ),
-      ]
+      @ {
+        let view =
+            (
+              ~inject,
+              ~selected,
+              ~escape=?,
+              ~cull=true,
+              ~result_kind=`StatusLine,
+              editor,
+            ) =>
+          CellEditor.View.view(
+            ~escape?,
+            ~cull,
+            ~globals,
+            ~signal=
+              fun
+              | MakeActive(selection) =>
+                signal(MakeActive(Cell(selection))),
+            ~inject,
+            ~selected,
+            ~mode=Editable,
+            ~result_kind,
+            editor,
+          );
+        let selected =
+          switch (selected) {
+          | Some(Selection.Cell(s)) => Some(s)
+          | Some(Drv(_) | TextBox)
+          | None => None
+          };
+        let stack_action = a => inject(Update.Stack(a));
+        let button = (title, label, a) =>
+          Node.button(
+            ~attrs=[
+              Attr.title(title),
+              Attr.create("aria-label", title),
+              Attr.on_click(_ => stack_action(a)),
+            ],
+            [Node.text(label)],
+          );
+        let count = List.length(stack.panes);
+        switch (stack.panes) {
+        | [] => [
+            view(
+              ~inject=a => inject(Update.CellAction(a)),
+              ~selected,
+              editor,
+            ),
+          ]
+        | panes => [
+            Node.div(
+              ~attrs=[Attr.class_("cell-toolbar")],
+              [button("Show whole program", "Whole program", Join)],
+            ),
+            ...List.mapi(
+                 panes,
+                 ~f=(i, (id, local)) => {
+                   let active = CellStack.active(stack, id);
+                   let last = i + 1 == count;
+                   /* The value drawer belongs below the entire stack. Keep
+                      the probe state intact for all edits. */
+                   let local: CodeEditable.Model.t =
+                     if (last) {
+                       local;
+                     } else {
+                       let e: Editor.t = (local: CodeEditable.Model.t).editor;
+                       let zipper =
+                         Zipper.update_refractors(e.state.zipper, r =>
+                           {
+                             ...r,
+                             tail_target: None,
+                           }
+                         );
+                       {
+                         ...local,
+                         editor: {
+                           ...e,
+                           state: {
+                             ...e.state,
+                             zipper,
+                           },
+                         },
+                       };
+                     };
+                   Node.div(
+                     ~key=Id.to_string(id),
+                     ~attrs=[
+                       Attr.classes([
+                         "program-cell",
+                         active ? "current" : "",
+                         Program.has_padding(id, local.editor.syntax.segment)
+                           ? "padded" : "",
+                       ]),
+                     ],
+                     [
+                       button("Close cell", {js|×|js}, Close(id)),
+                       view(
+                         ~inject=
+                           fun
+                           | CellEditor.Update.MainEditor(a) =>
+                             stack_action(In(id, a))
+                           | DrawerRows(_) as a =>
+                             inject(Update.CellAction(a))
+                           | ResultAction(a) =>
+                             inject(Update.CellAction(ResultAction(a))),
+                         ~escape=d => stack_action(Leave(id, d)),
+                         ~selected=active ? selected : None,
+                         ~cull=false,
+                         /* Tests and proofs are marked where they stand. Only
+                            the elaboration, shown when nothing is run, is of
+                            the whole program. */
+                         ~result_kind=
+                           last || globals.settings.core.dynamics
+                             ? `StatusLine : `NoResults,
+                         {
+                           ...editor,
+                           editor: local,
+                         },
+                       ),
+                     ],
+                   );
+                 },
+               ),
+          ]
+        };
+      }
     | Drv(m) =>
       DerivationExerciseMode.View.view(
         ~globals,

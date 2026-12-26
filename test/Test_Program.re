@@ -6,7 +6,13 @@ let check = (z, program) => {
   let source = Zipper.zip(z);
   let copies =
     List.concat_map(Program.cells(program), ~f=c =>
-      Zipper.zip(Program.from_editor(c, Program.for_editor(c)).zipper)
+      Zipper.zip(
+        Program.from_editor({
+          ...c,
+          zipper: Program.for_editor(c),
+        }).
+          zipper,
+      )
     );
   if (!Segment.same_pieces(source, copies)) {
     QCheck.Test.fail_report(
@@ -110,12 +116,14 @@ let editing =
         | ([], _) => ()
         | ([_, ..._], None) => QCheck.Test.fail_report("no active cell")
         | ([a, ...rest], Some(cell)) =>
+          if (!Sort.equal(cell.root, root)) {
+            QCheck.Test.fail_report("wrong cell root");
+          };
           /* Compare the input to the whole edit exactly, then run it once:
              two executions would give the inserted pieces unrelated ids. */
           let expected = ref(None);
           let next =
             Program.edit(
-              ~root,
               cell,
               joined => {
                 if (!Poly.equal(z, joined)) {
@@ -169,7 +177,7 @@ let elsewhere =
           ),
         );
       let local = Zipper.caret_to_start(Program.for_editor(c));
-      let measured = CachedSyntax.init(~root, local).measured;
+      let measured = CachedSyntax.init(~root=c.root, local).measured;
       let local =
         Option.value_exn(
           Move.to_point(
@@ -184,8 +192,10 @@ let elsewhere =
       let action = Action.Insert(Int.to_string(digit));
       let next =
         Program.edit(
-          ~root,
-          Program.from_editor(c, local),
+          Program.from_editor({
+            ...c,
+            zipper: local,
+          }),
           z => F.apply_at(~root, z, action),
           p,
         );

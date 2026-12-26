@@ -120,7 +120,7 @@ module Model = {
     | Documentation(m) =>
       Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
-        | Code(_) => true
+        | Code({ stack, _ }) => List.is_empty(stack.ids)
         | Drv(_) => false
         }
       )

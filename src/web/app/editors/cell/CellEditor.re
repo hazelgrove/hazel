@@ -405,6 +405,7 @@ module View = {
         /* opt out for cells that are as wide as their code, which then has
            nowhere to scroll */
         ~scroll_code=true,
+        ~escape=_ => Ui_effect.Ignore,
         model: Model.t,
       ) => {
     let (footer, overlays) =
@@ -543,7 +544,7 @@ module View = {
             ? EditMode.ReadOnly
             : Editable({
                 inject: action => inject(MainEditor(action)),
-                escape: _ => Ui_effect.Ignore,
+                escape,
                 take_focus: _ => Ui_effect.Ignore,
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
