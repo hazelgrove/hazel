@@ -6058,6 +6058,8 @@ type known = {
   /* Told of each `?` of one type and what the other has there, the first type's
      part first ([meet_parts]). */
   on_hole: (Ctx.t, t, t) => unit,
+  /* For inference: two types before their names are unfolded. */
+  on_pair: option((Ctx.t, t, t) => unit),
   settled: Lazy.t(Hashtbl.t(question, option(met))),
   mutable resting: list(question),
   mutable steps: int,
@@ -6217,6 +6219,10 @@ let rec meet_within =
         : option(met) => {
   known.steps = known.steps + 1;
   incr(TypWalk.work);
+  switch (known.on_pair) {
+  | Some(f) => f(ctx, ty1, ty2)
+  | None => ()
+  };
   switch (term_of(ty1), term_of(ty2)) {
   /* Most pairs are of these. */
   | (Atom(c1), Atom(c2)) =>
@@ -7248,6 +7254,7 @@ let found_meet =
     (
       ~labels_known=false,
       ~on_hole=(_, _, _) => (),
+      ~on_pair=?,
       ctx: Ctx.t,
       ty1: t,
       ty2: t,
@@ -7257,6 +7264,7 @@ let found_meet =
     let known = {
       labels_known,
       on_hole,
+      on_pair,
       settled: lazy(Hashtbl.Poly.create()),
       resting: [],
       steps: 0,
@@ -7307,20 +7315,24 @@ let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   );
 
 let meet_parts =
-    (ctx: Ctx.t, ty1: t, ty2: t): option((t, list((Ctx.t, t, t)))) => {
+    (~on_pair=?, ctx: Ctx.t, ty1: t, ty2: t)
+    : option((t, list((Ctx.t, t, t)))) => {
   let parts = ref([]);
   let on_hole = (ctx, part1, part2) =>
     parts := [(ctx, part1, part2), ...parts^];
-  found_meet(~on_hole, ctx, ty1, ty2)
+  found_meet(~on_pair?, ~on_hole, ctx, ty1, ty2)
   |> Option.map(~f=({ ty, _ }: met) => (ty, List.rev(parts^)));
 };
 
-let rec unknown_parts = (ctx: Ctx.t, ty1: t, ty2: t): list((Ctx.t, t, t)) =>
-  switch (meet_parts(ctx, ty1, ty2)) {
+let rec unknown_parts =
+        (~on_pair=?, ctx: Ctx.t, ty1: t, ty2: t): list((Ctx.t, t, t)) =>
+  switch (meet_parts(~on_pair?, ctx, ty1, ty2)) {
   | Some((_, parts)) => parts
   | None =>
     let all =
-      List.concat_map(~f=((ty1, ty2)) => unknown_parts(ctx, ty1, ty2));
+      List.concat_map(~f=((ty1, ty2)) =>
+        unknown_parts(~on_pair?, ctx, ty1, ty2)
+      );
     let (ty1, ty2) = (
       weak_head_normalize(ctx, ty1),
       weak_head_normalize(ctx, ty2),

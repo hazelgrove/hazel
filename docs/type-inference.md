@@ -62,6 +62,13 @@ Where one part of a type does not fit, the others still say what they have
 (`Typ.unknown_parts`): with `f : (a, Int) -> a` and `p : (Int, Bool)`, `f(p)` is
 `f@<Int>(p)`, and the error is at `p`.
 
+A type name can also give an argument that the structure leaves open.
+For `type Q(u) = + Q(Int)`, the body has no `u`. When `add` takes
+`(Q(u), Q(u))` and `a : Q(Int)`, `add(a, a)` is `add@<Int>(a, a)`.
+Arguments, lists and branches use the same lookup through aliases.
+Evidence from the structure still takes priority, since `Q(Int)` and
+`Q(Bool)` have identical bodies.
+
 Where one use is an argument of another, the inner one is found first, from its own
 arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
 `id@<Int>`, and only `pair` has an error. What the outer one says of the inner one is

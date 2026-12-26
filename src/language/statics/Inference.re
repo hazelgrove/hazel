@@ -373,8 +373,15 @@ let next = (t: t, ctx, result, map): known => {
         ...t.known,
         types,
       };
+    } else if (!settle
+               && List.exists(answers, ~f=((_, a)) => Poly.equal(a, Waits))) {
+      /* A waiting call can still give its type to a surrounding one
+         and resolve what looks like a conflict there. */
+      learn(
+        ~settle=true,
+      );
     } else {
-      /* Refuse conflicts first. A use waiting for a refused one can
+      /* Refuse conflicts before defaulting. A use waiting for a refused one can
          then take its type from the program with that error in it. */
       let failures =
         List.filter_map(answers, ~f=((id, answer)) =>
@@ -407,11 +414,6 @@ let next = (t: t, ctx, result, map): known => {
           types,
           refused,
         };
-      } else if (!settle
-                 && List.exists(answers, ~f=((_, a)) =>
-                      Poly.equal(a, Waits)
-                    )) {
-        learn(~settle=true);
       } else {
         /* Nothing more can be learned. */
         let types =
