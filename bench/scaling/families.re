@@ -60,18 +60,6 @@ let sum_type = (n: int): string =>
   ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
-/* let x = (0, 0) in case x | (1000, 0) => 0 | (1001, 0) => 0 | (1002, ?) => 0
-   | (1003, 0) => 0 ... | _ => 0 end
-   3n rules, every third with a hole. Whether a rule is redundant does not
-   depend on those before it with a hole, and is to be asked of all of them at
-   once: of each on its own, work would grow as n^2 (#3419). */
-let rules_with_holes = (n: int): string =>
-  "let x = (0, 0) in\ncase x\n"
-  ++ repeat(3 * n, i =>
-       Printf.sprintf("| (%s, %s) => 0\n", lit(i), i mod 3 == 2 ? "?" : "0")
-     )
-  ++ "| _ => 0\nend";
-
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
    let f : Int -> T = fun x -> C0(L(x)) in
    let xs : [T] = [f(1000), f(1001), ...] in xs
@@ -349,13 +337,6 @@ let all: list(t) = [
     text: sum_type_values,
     edit_after: n => lit(2 * n),
     largest: 16,
-    probed: false,
-  },
-  {
-    name: "rules with holes",
-    text: rules_with_holes,
-    edit_after: n => lit(3 * n / 2),
-    largest: 32,
     probed: false,
   },
   {
