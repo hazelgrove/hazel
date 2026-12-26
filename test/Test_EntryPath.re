@@ -62,14 +62,15 @@ let leading_hole = () => {
   );
 };
 
-let locations =
+let locations = (~root) =>
   QuickAndSlow.law(
     ~quick=12,
     ~count=500,
-    "one row per parsed definition, member, use and test, in order, with a working jump",
-    QCheck_Util.arb_program(),
+    "one row per parsed definition, member, use and test, in order, with a working jump at "
+    ++ Sort.show(root),
+    QCheck_Util.arb_program(~root, ()),
     e =>
-    check_locations(of_exp(e))
+    check_locations(~root, of_exp(~root, e))
   );
 
 let repeated = () => {
@@ -95,10 +96,10 @@ let repeated = () => {
 module Tree = Web.OutlineTree;
 module Eval = Web.EvalResult;
 
-let statics = source =>
+let statics = (~root=Sort.Exp, source) =>
   CachedStatics.init(
     ~settings=CoreSettings.on,
-    ~root=Exp,
+    ~root,
     ~is_dynamic_term=false,
     ~stitch=Fn.id,
     Zipper.unzip(source),
@@ -193,17 +194,21 @@ let extent = ((e, continuation)) => {
   );
   ids^;
 };
-let check_errors = e => {
+let check_errors = (~root, e) => {
   /* All source errors in this program are inside a definition, including
      any in an otherwise unlabelled expression. Include one foreign id. */
+  let p = Pat.fresh(Var("root"));
   let source =
     of_exp(
-      Exp.fresh(Let(Pat.fresh(Var("root")), e, Exp.fresh(Var("root")))),
+      ~root,
+      Sort.equal(root, Mod)
+        ? Exp.fresh(Module([Mod.fresh(ModLet(p, e))]))
+        : Exp.fresh(Let(p, e, Exp.fresh(Var("root")))),
     );
-  let rows = Outline.build(Outline.create(), source);
+  let rows = Outline.build(~root, Outline.create(), source);
   let paths = EntryPath.update(EntryPath.empty, rows);
-  let checked = statics(source);
-  let syntax = CachedSyntax.init(~root=Exp, Zipper.unzip(source));
+  let checked = statics(~root, source);
+  let syntax = CachedSyntax.init(~root, Zipper.unzip(source));
   let regions = Id.Map.map(parsed_items(checked.term), ~f=extent);
   let verify = (expected, ids) => {
     let marks =
@@ -256,15 +261,19 @@ let check_errors = e => {
   verify(0, [Id.mk()]);
   List.iter(checked.error_ids, ~f=id => verify(1, [id]));
   verify(List.length(checked.error_ids), checked.error_ids);
-  /* Stop just before the outer `in`. The generated expression is
-     still complete. While waiting for a first check there should be
-     exactly one syntax error, on the unfinished definition. */
-  let (prefix, _) = Piece.pop_r(List.hd_exn(source));
+  /* Remove the outer in or closing brace. Before the first check the
+     unfinished definition should have exactly one syntax error. */
+  let prefix =
+    if (Sort.equal(root, Mod)) {
+      List.drop_last_exn(source) @ fst(Piece.pop_r(List.last_exn(source)));
+    } else {
+      fst(Piece.pop_r(List.hd_exn(source)));
+    };
   let unfinished = Segment.reassemble(prefix);
-  let rows = Outline.build(Outline.create(), unfinished);
+  let rows = Outline.build(~root, Outline.create(), unfinished);
   let pending =
     request(
-      ~syntax=CachedSyntax.init(~root=Exp, Zipper.unzip(unfinished)),
+      ~syntax=CachedSyntax.init(~root, Zipper.unzip(unfinished)),
       ~paths=EntryPath.update(EntryPath.empty, rows),
       ~statics=CachedStatics.empty,
       ~evaluation=Eval.Model.init,
@@ -274,18 +283,19 @@ let check_errors = e => {
   Tree.errors(pending, ~folded=false, first) == 1
   && Tree.errors(pending, ~folded=true, first) == 1
   || QCheck.Test.fail_reportf(
-       "missing in after %s in %s",
+       "missing closer after %s in %s",
        CorpusUtil.text_of(unfinished),
        show(rows),
      );
 };
-let errors =
+let errors = (~root) =>
   QuickAndSlow.law(
     ~quick=7,
     ~count=240,
-    "one count per error at the deepest visible definition",
-    QCheck_Util.arb_program(),
-    check_errors,
+    "one count per error at the deepest visible definition at "
+    ++ Sort.show(root),
+    QCheck_Util.arb_program(~root, ()),
+    check_errors(~root),
   );
 
 /* Keep ids deliberately. A worker can answer a previous edition long
@@ -337,7 +347,7 @@ let late = () => {
       ~pinned=None,
       ~settings=CoreSettings.on,
       ~is_edited=true,
-      ~queue_worker=Some(_ => 0),
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
       fresh,
       done_,
     );
@@ -349,7 +359,7 @@ let late = () => {
       ~pinned=None,
       ~settings=CoreSettings.on,
       ~is_edited=false,
-      ~queue_worker=Some(_ => 0),
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
       fresh,
       Eval.Update.update(
         ~settings=Web.Settings.Model.init,
@@ -454,7 +464,341 @@ let late = () => {
   );
 };
 
+/* Drive the same request and updates as the worker. Draw whether a
+   batch arrives, how far it gets, and whether the run succeeds. Bound
+   evaluation even if the edits have made a divergent program. */
+let run_worker = (checked, (fail, batch), ~observe) => {
+  let job = ref(None);
+  let calculate = (~is_edited, model) =>
+    Eval.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~pinned=None,
+      ~is_edited,
+      ~queue_worker=
+        Some(
+          request => {
+            job := Some(request);
+            Web.WorkerClient.new_request_id();
+          },
+        ),
+      checked,
+      model,
+    );
+  let update = (model, action) =>
+    Eval.Update.update(~settings=Web.Settings.Model.init, action, model).model
+    |> calculate(~is_edited=false);
+  let pending = calculate(~is_edited=true, Eval.Model.init);
+  let { expr, eval_info_map, prev }: WorkerServer.Request.value =
+    Option.value_exn(job^);
+  let evaluation =
+    Evaluator.start_yielding_evaluation(
+      ~prev,
+      ~eval_info=eval_info_map,
+      ~env=Builtins.env_init,
+      expr,
+    );
+  let rec advance = (model, batch, evaluation) => {
+    /* A timeout is possible at every point where an answer is pending.
+       Try it even when the generated run goes on to report more. */
+    let stopped = update(model, UpdateResult(ResultFail(Timeout)));
+    observe(model, stopped);
+    switch (batch) {
+    | None when fail => stopped
+    | _ =>
+      let step_budget = Option.value(batch, ~default=500);
+      switch (Evaluator.run_yielding_slice(~step_budget, evaluation)) {
+      | EvaluationCompleted(_) when fail => stopped
+      | EvaluationCompleted((result, state)) =>
+        update(
+          model,
+          UpdateResult(
+            ResultOk({
+              result,
+              state,
+            }),
+          ),
+        )
+      | EvaluationYielded(next) =>
+        if (Option.is_none(batch)) {
+          stopped;
+        } else {
+          let model = update(model, StartStreamingEval);
+          let stream = Evaluator.drain_streaming_outbox(next);
+          let model = update(model, MergeStreamingEval(stream));
+          advance(model, None, next);
+        }
+      };
+    };
+  };
+  advance(pending, batch, evaluation);
+};
+
+type edition = {
+  entries: Outline.t,
+  paths: EntryPath.t,
+  checked: CachedStatics.t,
+  evaluation: Eval.Model.t,
+  structural: Tree.t,
+  marks: Tree.t,
+};
+
+let signs = (~root) => {
+  module Fuzz = Test_RoundtripFuzz;
+  let programs = Fuzz.programs_with_tests(~root);
+  let run = QCheck.(pair(bool, option(int_range(1, 20))));
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    "only unchanged entries keep signs until the next answer at "
+    ++ Sort.show(root),
+    QCheck.(
+      pair(
+        Fuzz.edits_of(programs),
+        pair(run, list_size(Gen.int_range(0, 7), run)),
+      )
+    ),
+    (((start, left, ns), (first, more))) => {
+      let runs = Array.of_list([first, ...more]);
+      let cache = Outline.create();
+      let empty = {
+        entries: [],
+        paths: EntryPath.empty,
+        checked: CachedStatics.empty,
+        evaluation: Eval.Model.init,
+        structural: Tree.empty,
+        marks: Tree.empty,
+      };
+      let check_edition = (old, run, z) => {
+        let source = MakeTerm.semantic_source(z);
+        let syntax = CachedSyntax.init(~root, Zipper.unzip(source));
+        let rows = Outline.build(~root, cache, source);
+        let entries = flatten(rows);
+        let paths = EntryPath.update(old.paths, rows);
+        let draw = (statics, evaluation, marks) =>
+          request(~syntax, ~paths, ~statics, ~evaluation, marks);
+        let structural =
+          draw(CachedStatics.empty, Eval.Model.init, Tree.empty);
+        let stale =
+          draw(
+            {
+              ...old.checked,
+              outdated: true,
+            },
+            old.evaluation,
+            old.marks,
+          );
+        let fail = (phase, name) =>
+          QCheck.Test.fail_reportf(
+            "%s at %s in %s",
+            phase,
+            name,
+            CorpusUtil.text_of(source),
+          );
+        let count = marks => Tree.errors(marks, ~folded=false);
+        /* Look for the entry itself anywhere in the old tree. A stable
+           id, name or position alone is insufficient. Structural errors
+           come directly from the new editor, even before a check. */
+        let kept = entry => List.exists(old.entries, ~f=phys_equal(entry));
+        let previous = (entry: Outline.entry) =>
+          kept(entry) ? Tree.test(old.marks, entry.id) : None;
+        List.iter(
+          entries,
+          ~f=(entry: Outline.entry) => {
+            let inherited =
+              kept(entry)
+                ? count(old.marks, entry) - count(old.structural, entry) : 0;
+            if (count(stale, entry) != inherited
+                + count(structural, entry)
+                || !Poly.equal(Tree.test(stale, entry.id), previous(entry))) {
+              fail("outdated check", entry.label);
+            };
+          },
+        );
+        let checked = statics(~root, source);
+        let marks = ref(stale);
+        let finish = (phase, evaluation) => {
+          let done_ = draw(checked, evaluation, marks^);
+          if (!Tree.same_signs(done_, draw(checked, evaluation, Tree.empty))) {
+            fail(phase, show(rows));
+          };
+          done_;
+        };
+        let observe = (evaluation, stopped) => {
+          marks := draw(checked, evaluation, marks^);
+          let fresh = draw(checked, evaluation, Tree.empty);
+          let reports =
+            Option.value_map(
+              Eval.Model.test_results(evaluation), ~default=[], ~f=r =>
+              r.test_map
+            );
+          List.iter(
+            entries,
+            ~f=(entry: Outline.entry) => {
+              let expected =
+                switch (TestMap.lookup(entry.id, reports)) {
+                | None => previous(entry)
+                | Some(instances) => Some(TestMap.joint_status(instances))
+                };
+              if (count(marks^, entry) != count(fresh, entry)
+                  || !Poly.equal(Tree.test(marks^, entry.id), expected)) {
+                fail("pending run", entry.label);
+              };
+            },
+          );
+          ignore(finish("failed run", stopped));
+        };
+        let evaluation = run_worker(checked, run, ~observe);
+        let marks = finish("finished run", evaluation);
+        {
+          entries,
+          paths,
+          checked,
+          evaluation,
+          structural,
+          marks,
+        };
+      };
+      /* Try the first batch before any signs can mask its results, then
+         run to completion to have signs to keep or discard. The quick run
+         checks a short prefix. The full run checks every keystroke. */
+      let z =
+        Fuzz.position(
+          Zipper.unzip(CorpusUtil.seg_of(~root, programs[start])),
+          left,
+        );
+      let initial = check_edition(empty, (false, snd(first)), z);
+      let steps = List.concat_map(ns, ~f=Fuzz.wide_edit);
+      let steps = QuickAndSlow.is_quick_run ? List.take(steps, 2) : steps;
+      ignore(
+        List.foldi(
+          steps,
+          ~init=(initial, z),
+          ~f=(i, (old, z), action) => {
+            let z = Fuzz.apply_at(~root, z, action);
+            (check_edition(old, runs[i mod Array.length(runs)], z), z);
+          },
+        ),
+      );
+      true;
+    },
+  );
+};
+
 module H = Virtual_dom_test_helpers.Node_helpers;
+
+let keyboard = () => {
+  open Web.OutlineFollow;
+  let command = (~closed=false, ~inside=false, marked) =>
+    shortcut(~closed, ~inside, ~marked, ~fallback=() => "M");
+  check(
+    bool,
+    "open even if the button has focus",
+    true,
+    Poly.equal(command(~closed=true, ~inside=true, None), `Open),
+  );
+  check(
+    bool,
+    "enter on marked member",
+    true,
+    Poly.equal(command(Some("b")), `Focus("b")),
+  );
+  check(
+    bool,
+    "first row if nothing is marked",
+    true,
+    Poly.equal(command(None), `Focus("M")),
+  );
+  check(
+    bool,
+    "back to the editor",
+    true,
+    Poly.equal(command(~inside=true, Some("b")), `Editor),
+  );
+  /* Walk M [a, b], z, then fold M. Only visible rows have indices. */
+  let press = (index, key, expected) => {
+    let expanded = index == 0 ? Some(true) : None;
+    let actual = navigate(~expanded, ~position=() => (index, 4), key);
+    check(
+      bool,
+      key ++ " at " ++ Int.to_string(index),
+      true,
+      Poly.equal(actual, expected),
+    );
+  };
+  press(0, "ArrowUp", Stay);
+  press(0, "ArrowRight", Row(1));
+  press(1, "ArrowRight", Stay);
+  press(1, "ArrowDown", Row(2));
+  press(2, "Enter", Jump);
+  press(2, " ", Jump);
+  press(2, "Escape", Editor);
+  press(2, "ArrowLeft", Parent);
+  press(2, "End", Row(3));
+  press(3, "ArrowDown", Stay);
+  press(3, "ArrowUp", Row(2));
+  press(3, "Home", Row(0));
+  press(0, "ArrowLeft", Toggle);
+  let folded = key =>
+    navigate(~expanded=Some(false), ~position=() => (0, 2), key);
+  check(bool, "skip hidden rows", true, Poly.equal(folded("End"), Row(1)));
+  check(bool, "expand", true, Poly.equal(folded("ArrowRight"), Toggle));
+  check(
+    bool,
+    "other keys reach the page",
+    true,
+    Poly.equal(folded("o"), Unhandled),
+  );
+};
+
+let inspector_names = () => {
+  let rows =
+    of_text(
+      "module M = {type T = Int; let f(x) = let y = x in y; module N = {let a = 1}} in "
+      ++ "let g(x) = x in theorem a = true in 1; g(2)",
+    );
+  let node =
+    Web.OutlineSidebar.view(
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~marks=Tree.empty,
+      ~path=[],
+      Web.OutlineSidebar.create(),
+      rows,
+    )
+    |> H.unsafe_convert_exn;
+  let labels =
+    List.map(
+      H.select(node, ~selector=".outline-row"),
+      ~f=
+        fun
+        | Element({ attributes, _ }) => {
+            let get = key =>
+              List.Assoc.find_exn(attributes, key, ~equal=String.equal);
+            let title = get("title");
+            check(string, "screen reader", title, get("aria-label"));
+            title;
+          }
+        | Text(_)
+        | Widget => fail("expected a row"),
+    );
+  check(
+    list(string),
+    "as in the cursor inspector",
+    [
+      Exp.show_cls(ModuleExp) ++ " M",
+      Mod.show_cls(ModType) ++ " T",
+      Mod.show_cls(ModLet) ++ " f",
+      Exp.show_cls(Let) ++ " y",
+      Mod.show_cls(ModuleMod) ++ " N",
+      Mod.show_cls(ModLet) ++ " a",
+      Exp.show_cls(Let) ++ " g",
+      Exp.show_cls(Theorem) ++ " a",
+      Exp.show_cls(Seq),
+      "Result",
+    ],
+    labels,
+  );
+};
 
 let folding = () => {
   let slide = Web.OutlineSidebar.create();
@@ -602,9 +946,19 @@ let tests = (
     test_case("a test after a dot", `Quick, after_dot),
     test_case("repeated names have their own paths", `Quick, repeated),
   ]
-  @ locations
-  @ errors
+  @ locations(~root=Exp)
+  @ locations(~root=Mod)
+  @ errors(~root=Exp)
+  @ errors(~root=Mod)
+  @ signs(~root=Exp)
+  @ signs(~root=Mod)
   @ [
+    test_case("focus and navigate the visible rows", `Quick, keyboard),
+    test_case(
+      "the cursor inspector names rows for sight and speech",
+      `Quick,
+      inspector_names,
+    ),
     test_case("an old answer only annotates unchanged rows", `Quick, late),
     test_case(
       "a fold keeps errors and the caret on its own slide",

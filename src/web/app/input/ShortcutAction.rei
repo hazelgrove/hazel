@@ -21,6 +21,7 @@ type t =
   | GoToDefinition
   | GoToPreviousProblem
   | GoToNextProblem
+  | FocusOutline
   | SelectCurrentTerm
   | SelectAll
   | ToggleSelectionFocus
@@ -82,3 +83,5 @@ let in_section: section => list(t);
 let populated_sections: list(section);
 let section_string: t => option(string);
 let default_hotkey: t => option(string);
+let hotkey:
+  (~overrides: list((string, option(string))), t) => option(string);
