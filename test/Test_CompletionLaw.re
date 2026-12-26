@@ -153,11 +153,15 @@ module Broken = {
     );
   };
 
-  let rec expression = (r, ~indent, depth): list(token) => {
-    let sub = () => expression(r, ~indent, depth - 1);
+  /* [breaks]: what an expression is after, as a definition's `=`, can end its
+     line, also with the expression no deeper than the member it is in */
+  let rec expression = (~breaks=false, r, ~indent, depth): list(token) => {
+    let sub = () => expression(~breaks, r, ~indent, depth - 1);
+    let before_sub = () => breaks ? gap(r, indent) : word(" ");
     let delim = form();
     switch (depth <= 0 ? 0 : int(r, 13)) {
-    | 1 => delim("(") @ statements(r, ~indent, depth - 1) @ delim(")")
+    | 1 =>
+      delim("(") @ statements(~breaks, r, ~indent, depth - 1) @ delim(")")
     | 2 => delim("[") @ sub() @ word(", ") @ sub() @ delim("]")
     | 3
     | 4 => sub() @ delim(";") @ gap(r, indent) @ sub()
@@ -167,7 +171,7 @@ module Broken = {
       delim("let")
       @ word(" " ++ pick(r, ["x", "y"]) ++ " ")
       @ delim("=")
-      @ word(" ")
+      @ before_sub()
       @ sub()
       @ word(" ")
       @ delim("in")
@@ -177,14 +181,14 @@ module Broken = {
       delim("if")
       @ word(" x ")
       @ delim("then")
-      @ word(" ")
+      @ before_sub()
       @ sub()
       @ word(" ")
       @ delim("else")
-      @ word(" ")
+      @ before_sub()
       @ sub()
-    | 9 => sub() @ word(" + ") @ sub()
-    | 10 => delim("fun") @ word(" x ") @ delim("->") @ word(" ") @ sub()
+    | 9 => sub() @ word(" +") @ before_sub() @ sub()
+    | 10 => delim("fun") @ word(" x ") @ delim("->") @ before_sub() @ sub()
     | 11
     | 12 =>
       let rule = _ => {
@@ -193,7 +197,7 @@ module Broken = {
         @ delim("|")
         @ word(" " ++ pick(r, ["A", "1", "_"]) ++ " ")
         @ delim("=>")
-        @ word(" ")
+        @ before_sub()
         @ sub();
       };
       delim("case")
@@ -206,18 +210,20 @@ module Broken = {
     };
   }
   /* what a bracket holds: an expression, or some, one after the other */
-  and statements = (r, ~indent, depth) =>
+  and statements = (~breaks=false, r, ~indent, depth) =>
     List.init(1 + int(r, 3), ~f=k =>
       (k == 0 ? [] : delim(";") @ gap(r, indent))
-      @ expression(r, ~indent, k == 0 ? depth : min(depth, 1))
+      @ expression(~breaks, r, ~indent, k == 0 ? depth : min(depth, 1))
     )
     |> List.concat;
 
-  let members = (r, ~indent, depth): list(token) =>
+  let members = (~breaks=false, r, ~indent, depth): list(token) =>
     List.init(
       1 + int(r, 3),
       ~f=k => {
-        let body = () => expression(r, ~indent=indent + 2, depth);
+        /* a definition that starts a line can start it where the member does */
+        let indent_in = breaks ? indent : indent + 2;
+        let body = () => expression(~breaks, r, ~indent=indent_in, depth);
         let delim = form();
         (k == 0 ? [] : word("\n" ++ String.make(indent, ' ')))
         @ (
@@ -238,7 +244,7 @@ module Broken = {
             delim("let")
             @ word(" " ++ pick(r, ["a", "b"]) ++ " ")
             @ delim("=")
-            @ word(" ")
+            @ (breaks ? gap(r, indent) : word(" "))
             @ body()
           }
         )
@@ -248,11 +254,16 @@ module Broken = {
     |> List.concat;
 
   /* [loads]: of the programs that the fast parser reads, so no `;` after the
-     last member, and always with a module */
+     last member, and always with a module; laid out in more ways */
   let program = (~loads=false, r, ~root: Sort.t): list(token) => {
     let members = (~indent) => {
       let members =
-        members(r, ~indent, Sort.equal(root, Mod) && !loads ? 3 : 2);
+        members(
+          ~breaks=loads,
+          r,
+          ~indent,
+          Sort.equal(root, Mod) && !loads ? 3 : 2,
+        );
       loads ? List.drop_last_exn(members) : members;
     };
     switch (root, loads ? 0 : int(r, 4)) {
