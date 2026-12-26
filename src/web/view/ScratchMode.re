@@ -232,7 +232,8 @@ module Model = {
      <prefix>:_meta         → slide_meta (current_index, names)
      <prefix>:<name>        → CellEditor.Model.persistent
      <prefix>:<name>:agent  → Agent.Persistent.t
-     outline:<prefix>:<name> → ids of folded rows */
+     outline:<prefix>:<name> → ids of folded rows
+     cells:<prefix>:<name>   → ids of open definitions */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slide_meta = {
@@ -249,18 +250,18 @@ module Persist = {
   /* Keep the view preference out of exports and independent of the
      format used to save programs. A slide saved here keeps its tile ids. */
   [@deriving sexp]
-  type folds = list(Id.t);
+  type ids = list(Id.t);
   let fold_key = (prefix, name) => "outline:" ++ slide_key(prefix, name);
   let cells_key = (prefix, name) => "cells:" ++ slide_key(prefix, name);
   let save_ids = (key, ids) =>
     if (!List.is_empty(ids) || Option.is_some(HazelDB.kv_get(key))) {
-      HazelDB.kv_save(key, sexp_of_folds(ids) |> Sexplib.Sexp.to_string);
+      HazelDB.kv_save(key, sexp_of_ids(ids) |> Sexplib.Sexp.to_string);
     };
   let load_ids = key =>
     switch (HazelDB.kv_get(key)) {
     | None => []
     | Some(s) =>
-      try(folds_of_sexp(Sexplib.Sexp.of_string(s))) {
+      try(ids_of_sexp(Sexplib.Sexp.of_string(s))) {
       /* Ignore stale view preferences after a format change. */
       | _ => []
       }
