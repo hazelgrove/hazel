@@ -891,6 +891,15 @@ let tuple_examples = {
       "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
       Error("Number literal: ExpectationMismatch"),
     ),
+    /* A list is made of its parts also where it is written with :: and @. */
+    (id ++ p ++ points ++ "((10,3) :: [p])", Ok("[(a=10,b=3),(a=1,b=2)]")),
+    (id ++ p ++ points ++ "((b=1,a=2) :: [p])", Ok("[(a=2,b=1),(a=1,b=2)]")),
+    (map_def ++ sub ++ over_points ++ "((10,3) :: [],sub)", Ok("[7]")),
+    (
+      map_def ++ sub ++ over_points ++ "((10,3) :: [(b=1,a=2)],sub)",
+      Ok("[7,1]"),
+    ),
+    (map_def ++ sub ++ over_points ++ "([(10,3)] @ [],sub)", Ok("[7]")),
     /* An alias does not leave its scope: the argument is what it stands for. */
     (
       id ++ "id@<(a=Int, b=Int)>((type T = (a=Int, b=Int) in ((10,3) : T)))",

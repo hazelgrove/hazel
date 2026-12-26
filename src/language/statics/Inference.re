@@ -64,6 +64,8 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
       switch (e.term) {
       | Tuple(_) => Literal(Exp.rep_id(e))
       | ListLit(([_, ..._], _))
+      | Cons(_)
+      | ListConcat(_)
       | If(_)
       | Match(_) => Together
       | _ => Value
