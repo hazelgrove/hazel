@@ -44,6 +44,7 @@ let display_settings: ExpToSegment.Settings.t = {
   use_literal_lexemes: false,
   hole_tiles: false,
   show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
@@ -634,7 +635,7 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
   Alcotest.(check(string))(
     msg ++ ": task30 is loaded, and its `row` token is selected",
     "row",
-    Printer.selected_text(selected),
+    Printer.copied(~shown=false, selected).text,
   );
   let _final = List.fold_left(~f=step, ~init=selected, edit_actions);
   ();

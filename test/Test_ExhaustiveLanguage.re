@@ -172,7 +172,9 @@ let constructor_map_pairs = () => {
   check(bool, "equal: other bad", false, eq([bad(1)], [bad(2)]));
   check(bool, "equal: other ctr", false, eq([a(None)], [b(None)]));
   let meet =
-    ConstructorMap.meet(Int.equal, (x, y) => x == y ? Some(x) : None);
+    ConstructorMap.meet(~size=Fn.const(0), Int.equal, (x, y) =>
+      x == y ? Some(x) : None
+    );
   check(
     option(map),
     "meet: same payload",
