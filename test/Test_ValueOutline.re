@@ -906,16 +906,18 @@ let test_one_line_of_source = () =>
       ),
       ("[1,\n\n  # two #\n  2]", "[1, # two # 2]"),
     ],
-    ~f=((source, expected)) =>
-    check(
-      string,
-      expected,
-      expected,
-      Parser.to_segment(source, ~root=Exp)
-      |> Option.value_exn
-      |> PrettySegment.on_one_line
-      |> u.seg_to_string,
-    )
+    ~f=((source, expected)) => {
+      let seg = Parser.to_segment(source, ~root=Exp) |> Option.value_exn;
+      let line = seg => PrettySegment.on_one_line(seg) |> u.seg_to_string;
+      check(string, expected, expected, line(seg));
+      let fold = ProjectorCore.mk(Fold, Segment.parenthesize(seg), "");
+      check(
+        string,
+        "inside a fold",
+        "^^fold(" ++ expected ++ ")",
+        line([Projector(fold)]),
+      );
+    },
   );
 
 /* A constructor at a type, or cast to one, folds and opens like any other. */

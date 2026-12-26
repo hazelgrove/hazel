@@ -1522,10 +1522,16 @@ and tile_on_one_line = (p: Piece.t): Piece.t =>
       ...t,
       children: List.map(t.children, ~f=child),
     });
+  /* Printer expands a projector back into its invocation, including the
+     syntax it wraps. Its line breaks must be flattened too. */
+  | Projector(pr) =>
+    Projector({
+      ...pr,
+      syntax: tile_on_one_line(pr.syntax),
+    })
   | Tile({ children: [], _ })
   | Grout(_)
-  | Secondary(_)
-  | Projector(_) => p
+  | Secondary(_) => p
   };
 
 /* === Legacy API (used by ExpToSegment.re) === */
