@@ -2345,12 +2345,15 @@ let go_impl =
    [is_large] is asked of a new entry's key and value, never on a hit. */
 let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
   open Core.Hash_queue;
-  /* Far more buckets than entries, so that a program shares its bucket only
-     with its own versions. They always share one: the polymorphic hash reads
-     just the first few ids. In a bucket of their own the version added last
-     is found without comparing it with the others, each from end to end; an
-     unrelated program in there (with 16 buckets, the default, every 16th, as
-     ids are random) can put an old version in front of it. */
+  /* Far more buckets than entries, so that a program practically never shares
+     its bucket with an unrelated one (with 16 buckets, the default, every 16th
+     does, as ids are random). Its own versions mostly share one: the
+     polymorphic hash reads just the first few ids. A bucket is a search tree,
+     with the later of two versions at its root, found without comparing it
+     with the other from end to end. An unrelated program in there, or a third
+     version, can put an old version in front of the new one.
+     Zippers with nothing selected gain little from this: the hash stops
+     before their first id, so those of all programs share a few buckets. */
   let table = () => create(~size=16384, Core.Hashtbl.Hashable.poly);
   let (small, large) = (table(), table());
   key =>
