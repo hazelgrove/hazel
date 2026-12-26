@@ -106,30 +106,41 @@ let binding_of =
   };
 };
 
+/* Whether a variable is bound by the builtins (Builtins.ctx_entries name
+   them by the builtin site), which the closed term runs under. */
+let is_builtin = (entry: Ctx.var_entry): bool =>
+  switch (TyVar.site(entry.name)) {
+  | Some(TyVar.Builtin) => true
+  | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
+  | None => false
+  };
+
 /* The lets def depends on, added to found. A name is looked up in the ctx
    def was checked in, so it finds the binding where it stands, not a later
    one of the same spelling: in `let k = 1 in let j = k in let k = 2 in ...`
-   j's k is the first. Each let is taken once, by its id, however many of
-   its names are used: `let (a, b) = ...` goes in whole. */
+   j's k is the first. So a let that shadows a builtin, such as
+   string_of_int, is the program's, not the builtin. Each let is taken
+   once, by its id, however many of its names are used: `let (a, b) = ...`
+   goes in whole. */
 let rec dependencies =
         (~statics_at, ctx: Ctx.t, def: Exp.t, found: list(binding))
         : result(list(binding), string) =>
-  List.fold(
-    Exp.free_vars(def)
-    |> List.filter(~f=x =>
-         Option.is_none(Environment.lookup(Builtins.env_init, x))
-       ),
-    ~init=Ok(found),
-    ~f=(found, x) =>
+  List.fold(Exp.free_vars(def), ~init=Ok(found), ~f=(found, x) =>
     Result.bind(found, ~f=found =>
       switch (Ctx.lookup_var(ctx, x)) {
-      | None => Error("Variable " ++ x ++ " is not bound")
-      | Some({ id: site, _ }) =>
+      | Some({ id: site, _ } as entry) when !is_builtin(entry) =>
         Result.bind(binding_of(~statics_at, x, site), ~f=b =>
           List.exists(found, ~f=(d: binding) => Id.equal(d.let_id, b.let_id))
             ? Ok(found)
             : dependencies(~statics_at, b.ctx, b.def, [b, ...found])
         )
+      /* A builtin, which the closed term runs under, or a name unbound. */
+      | Some(_)
+      | None =>
+        switch (Environment.lookup(Builtins.env_init, x)) {
+        | Some(_) => Ok(found)
+        | None => Error("Variable " ++ x ++ " is not bound")
+        }
       }
     )
   );

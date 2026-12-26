@@ -154,6 +154,14 @@ let draw_table: list((string, string, string)) = [
     "button('3')",
   ),
   (
+    "a let that shadows a builtin's name is the program's, not the builtin",
+    uses_k(
+      ~lets="let string_of_int = fun n -> \"k\" in let k = 2 in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('k')",
+  ),
+  (
     "a let the definition doesn't use can loop",
     uses_k(
       ~lets=loop ++ " let bad = loop(1) in let k = 2 in",
