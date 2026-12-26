@@ -24,6 +24,8 @@ let rep_id: t => Util.Id.t;
 let term_of: t => TermBase.Pat.term;
 let unwrap: t => (term, term => t);
 let fresh: term => t;
+/* After freshening, derive an inserted cast's id from its new child. */
+let keep_inserted_cast: (~original: t, t) => t;
 let hole: list(TermBase.Any.t) => TermBase.Pat.term;
 let strip_wrappers: t => t;
 let without_types: t => t;

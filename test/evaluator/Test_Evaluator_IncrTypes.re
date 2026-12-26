@@ -527,7 +527,9 @@ let has_quotable = (scope: scope): bool =>
 let gen_labeled_function = (scope: scope, st): (scope, string) => {
   let { args, result } = pick(signatures, st);
   let t = List.fold_right(args, ~init=result, ~f=(t1, t2) => Arrow(t1, t2));
-  let at = instantiate(pick([Int, String, Bool], st), t);
+  /* A quotation type can occur even in a program with no quotations,
+     so both parsers see it. */
+  let at = instantiate(pick([Int, String, Bool, Quoted], st), t);
   let x = fresh(scope, at);
   let body = gen_exp(scope, t, 2, st);
   (

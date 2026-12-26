@@ -3162,6 +3162,41 @@ let shrink_and_convert_group = {
           |> List.filter(~f=x => !Float.is_finite(x)),
         )
       ),
+      test_case("Derivation names in binders and applications", `Quick, () =>
+        List.iter(
+          [
+            "type ALFAExp(a) = a in 1",
+            "typfun ALFAExp -> 1",
+            "? : ALFAExp(Int)",
+            "type t = + A(ALFAExp) in 1",
+            "case ALFAExp(1) | ALFAExp(x) => x end",
+          ],
+          ~f=text =>
+          menhir_matches(make_term_read(text), text)
+        )
+      ),
+      test_case("Derivation types read back as base types", `Quick, () =>
+        List.iter(
+          DrvSort.all,
+          ~f=sort => {
+            let name = DrvSort.to_string(sort);
+            let t = Fresh.Typ.drv_typ(sort);
+            let text = "? : " ++ name;
+            let expected = Fresh.Exp.asc(Fresh.Exp.empty_hole(), t);
+            menhir_matches(expected, text);
+            alco_check(text, expected, make_term_read(text));
+            check(typ, name, TypVar(name), of_core(t));
+            /* In a sum such a name is a bad entry, not a constructor. */
+            List.iter(
+              [name, name ++ "(Int)", name ++ "(Int, Bool)"],
+              ~f=entry => {
+                let text = "type t = + " ++ entry ++ " + B in 1";
+                menhir_matches(make_term_read(text), text);
+              },
+            );
+          },
+        )
+      ),
       /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
       test_case("A SynSwitch type converts to a hole", `Quick, () =>
         check(
@@ -3923,6 +3958,15 @@ let found_read_back = [
   menhir_ast_roundtrip_test(
     "A literal alone in a tuple after a dot",
     AST.(Dot(Deferral, TupleExp([Atom(Int(Bigint.zero))]))),
+  ),
+  menhir_ast_roundtrip_test(
+    "A use after a dot stops at the next list element",
+    AST.(
+      ListExp([
+        Dot(Var("x"), Use(IntType, Var("x"))),
+        Atom(Int(Bigint.zero)),
+      ])
+    ),
   ),
   menhir_ast_roundtrip_test(
     "Unit after a dot",

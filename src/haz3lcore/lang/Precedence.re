@@ -112,6 +112,10 @@ let let_ = 45;
 /* Rules looser than commas so can do `case a,b | _ => ... */
 let rule_sep = 46;
 
+/* A missing operator can end a declaration, but never takes in the
+   next item past a real semicolon. */
+let mod_gap = 46;
+
 /* Module-level semicolon: looser than let/type so that
    `let x = 1; let y = 2` parses as two separate module items,
    not as `let x = (1; let y = 2)` */
