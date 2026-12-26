@@ -1091,8 +1091,30 @@ in
   ),
 ];
 
+let every_caret = () => {
+  let rec visit = z => {
+    let actual = Reassociate.go(z);
+    let full = Reassociate.go_with(~thorough=false, z);
+    check(
+      bool,
+      "same repair",
+      true,
+      phys_equal(actual, full) || Zipper.equal(actual, full),
+    );
+    Option.iter(Zipper.move(Right, z), ~f=visit);
+  };
+  Array.iter(Test_RoundtripFuzz.item_programs(~root=Exp), ~f=src =>
+    visit(Zipper.unzip(~direction=Left, CorpusUtil.seg_of(src)))
+  );
+};
 let tests = [
-  ("Editing.DeepReassociate", deep_reassociate_tests),
+  (
+    "Editing.DeepReassociate",
+    [
+      test_case("full rule at every caret", `Slow, every_caret),
+      ...deep_reassociate_tests,
+    ],
+  ),
   ("Editing.CommentToggleReassociate", comment_toggle_reassociate_tests),
   ("Editing.WrapReassociate", wrap_reassociate_tests),
   ("Editing.ReassociateRegressions", reassociate_regression_tests),

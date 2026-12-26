@@ -463,6 +463,54 @@ let each_error_style = f =>
 
 /* An empty attribute does not change an SVG. Attributes bypass the
    drawing memo, so compare with that path as each input changes. */
+let retained_arms = () => {
+  open Haz3lcore;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let html =
+    List.map(~f=node => H.to_string_html(H.unsafe_convert_exn(node)));
+  let z = Test_Editing.parse_zipper("¦other + bad");
+  let after = Test_RoundtripFuzz.apply(z, Insert(" "));
+  let draw = (z, sort, width) => {
+    let syntax = Editor.Model.mk(~root=Exp, z).syntax;
+    let tile =
+      Id.Map.data(syntax.term_data)
+      |> List.find_map_exn(~f=(t: TermData.data) =>
+           switch (t.root_piece) {
+           | Tile(tile) when Tile.has_label(tile, ["+"]) => Some(tile)
+           | _ => None
+           }
+         );
+    let render = (~attr=?, ()) =>
+      Web.Arms.term(
+        ~attr?,
+        ~refine_sort=(_, _) => sort,
+        ~syntax,
+        ~font_metrics={
+          ...Web.FontMetrics.init,
+          col_width: width,
+        },
+        tile,
+      );
+    let kept = render();
+    check(bool, "a drawn mark", true, !List.is_empty(kept));
+    check(
+      list(string),
+      "same SVG as a fresh draw",
+      html(render(~attr=[], ())),
+      html(kept),
+    );
+    tile.id;
+  };
+  let id = draw(z, Exp, 8.);
+  check(
+    bool,
+    "the same token after editing",
+    true,
+    Id.equal(id, draw(after, Exp, 8.)),
+  );
+  ignore(draw(after, Pat, 8.));
+  ignore(draw(after, Pat, 14.));
+};
 let mark_svg = () => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   let html = node => node |> H.unsafe_convert_exn |> H.to_string_html;
@@ -1113,6 +1161,7 @@ let nearest_measured_id_cases = [
     `Quick,
     mark_svg,
   ),
+  test_case("arms after editing, new colour and font", `Quick, retained_arms),
   test_case("a measured module semicolon draws", `Quick, semi_arm_measured),
   test_case(
     "a module semicolon inside a fold draws no arm",
