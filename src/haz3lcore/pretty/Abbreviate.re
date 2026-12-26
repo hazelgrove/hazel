@@ -148,21 +148,48 @@ let layer = (root, f: Any.t => Any.t) => {
         x => MPat(x),
         fun
         | MPat(x) => x
-        | _ => assert(false),
+        | Exp(_)
+        | Pat(_)
+        | Typ(_)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | Label(_)
+        | Any(_) => assert(false),
       ),
     ~f_rul=
       visit(
         x => Rul(x),
         fun
         | Rul(x) => x
-        | _ => assert(false),
+        | Exp(_)
+        | Pat(_)
+        | Typ(_)
+        | TPat(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) => assert(false),
       ),
     ~f_label=
       visit(
         x => Label(x),
         fun
         | Label(x) => x
-        | _ => assert(false),
+        | Exp(_)
+        | Pat(_)
+        | Typ(_)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Any(_) => assert(false),
       ),
     root,
   );
@@ -329,7 +356,7 @@ let sequence = (limit, node: Any.t): option(sequence) => {
         ~f=
           fun
           | Grammar.Labeled(_) => true
-          | _ => false,
+          | Unlabeled(_) => false,
       );
     make(
       ~count=tuple_length(xs),
@@ -517,7 +544,11 @@ let token = (node: Any.t): option(int => Any.t) => {
             : make(String(prefix(w - quotes, s)): Atom.t),
       );
     | Bool(_) => cut(var, Atom.to_literal(a))
-    | _ => Some(width => var(shorten_number(~width, Atom.to_literal(a))))
+    | Int(_)
+    | SInt(_)
+    | Nat(_)
+    | Float(_) =>
+      Some(width => var(shorten_number(~width, Atom.to_literal(a))))
     };
   switch (node) {
   | Exp({ term: Atom(a), _ }) =>
