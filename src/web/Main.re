@@ -350,6 +350,15 @@ let boot = (): unit =>
        thread for 20+ s, so the worker never acknowledged, the page reported
        "Evaluation timed out", and the slide never drew. Created here, it is
        loaded and listening before the first request. */
+    SlideCheck.after_frame :=
+      (
+        f =>
+          ignore(
+            Dom_html.window##requestAnimationFrame(
+              Js.wrap_callback(_ => f()),
+            ),
+          )
+      );
     WorkerClient.slides :=
       (
         try(

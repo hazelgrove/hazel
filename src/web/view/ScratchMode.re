@@ -1293,8 +1293,11 @@ module Update = {
         ~dispatch=k => schedule_action(CellAction(MainEditor(k))),
         new_ed.editor,
       );
-      let dispatch = (_key, action) =>
-        schedule_action(CellAction(ResultAction(action)));
+      let dispatch = (_key, action) => {
+        let send = () => schedule_action(CellAction(ResultAction(action)));
+        remote
+          ? SlideCheck.result(new_ed.editor.statics.requested, send) : send();
+      };
       EvalRequest.send(
         ~checked=
           SlideCheck.deliver(~refresh=() => schedule_action(RefreshStatics)),

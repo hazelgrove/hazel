@@ -9,8 +9,29 @@ type flight = {
   input: WorkerProgram.input(Segment.t),
   mutable base: option((int, PageReply.t)),
   mutable reply: option(PageReply.t),
+  mutable needs_refresh: bool,
 };
 let current: ref(option(flight)) = ref(None);
+
+/* Let a key paint before worker notifications cause another render.
+   If a value, stream update or user action picks up the answer in the
+   meantime, it already schedules that render. Outside a browser the
+   caller drives its own message loop. */
+let after_frame: ref((unit => unit) => unit) = ref(f => f());
+let live = f =>
+  Option.exists(current^, ~f=phys_equal(f))
+  && !WorkerClient.is_abandoned(f.request_id);
+let result = (request_id, dispatch) =>
+  switch (current^) {
+  | Some(f) when f.request_id == request_id =>
+    f.needs_refresh = false;
+    after_frame^(() =>
+      if (live(f)) {
+        dispatch();
+      }
+    );
+  | _ => ()
+  };
 
 let deliver = (~refresh, request_id, reply) =>
   switch (current^) {
@@ -24,7 +45,12 @@ let deliver = (~refresh, request_id, reply) =>
       ~f=full => {
         f.base = None;
         f.reply = Some(full);
-        refresh();
+        f.needs_refresh = true;
+        after_frame^(() =>
+          if (live(f) && f.needs_refresh) {
+            refresh();
+          }
+        );
       },
     )
   | _ => ()
@@ -95,8 +121,13 @@ let prepare =
   let (statics, result) =
     switch (same) {
     | Some(f) when Poly.equal(input.question, f.input.question) => (
-        Option.value_map(f.reply, ~default=statics, ~f=reply =>
-          PageReply.receive(~request_id=f.request_id, reply, statics)
+        Option.value_map(
+          f.reply,
+          ~default=statics,
+          ~f=reply => {
+            f.needs_refresh = false;
+            PageReply.receive(~request_id=f.request_id, reply, statics);
+          },
         ),
         result,
       )
@@ -159,6 +190,7 @@ let prepare =
           input,
           base,
           reply: None,
+          needs_refresh: false,
         });
       let waiting =
         PageReply.waiting(
