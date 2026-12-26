@@ -543,8 +543,7 @@ let act =
            )
        )
     |> return(Cant_move)
-  | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
-  | Unselect(None) => Ok(Zipper.unselect(z))
+  | Unselect => Ok(Move.unselect_at_focus(z))
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
@@ -872,7 +871,7 @@ let reformat =
   | Probe(_)
   | Move(_)
   | Select(_)
-  | Unselect(_) => Fn.id
+  | Unselect => Fn.id
   };
 };
 
