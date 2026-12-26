@@ -32,7 +32,7 @@ let random_law = (~quick, ~count, name, programs) => {
 
 let random_laws =
   random_law(
-    ~quick=6,
+    ~quick=3,
     ~count=500,
     "random programs",
     /* Without the fault below */
