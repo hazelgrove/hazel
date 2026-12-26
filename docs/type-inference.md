@@ -31,6 +31,10 @@ an `==`, only fills in what is not given, and is dropped where it disagrees, so
 that the error is where it is with `@<...>` written. Two things given that do not
 agree, as in `pair(1, true)` for `(a, a) -> a`, are an error at `pair`.
 
+Where one part of a type does not fit, the others still say what they have
+(`Typ.unknown_parts`): with `f : (a, Int) -> a` and `p : (Int, Bool)`, `f(p)` is
+`f@<Int>(p)`, and the error is at `p`.
+
 Where one use is an argument of another, the inner one is found first, from its own
 arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
 `id@<Int>`, and only `pair` has an error. What the outer one says of the inner one is

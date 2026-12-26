@@ -250,8 +250,7 @@ let solve =
   let is_unsought = (ty: Typ.t) => Typ.is_unknown(ty) && !Typ.is_open(ty);
   let parts = (ctx, ty1, ty2) =>
     Typ.is_open(ty1) || Typ.is_open(ty2)
-      ? Option.value_map(Typ.meet_parts(ctx, ty1, ty2), ~default=[], ~f=snd)
-      : [];
+      ? Typ.unknown_parts(ctx, ty1, ty2) : [];
   let given_to =
     List.concat_map(
       facts,

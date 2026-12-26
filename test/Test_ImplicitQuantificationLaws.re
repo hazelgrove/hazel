@@ -461,16 +461,54 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
             t,
             rs,
           );
+    /* A function given a variable whose type fits its parameter's but for a part,
+       which says all the same what the type argument is. */
+    let misfit = () => {
+      let (f, y) = (fresh(counter, "f"), fresh(counter, "y"));
+      let t' = print(t');
+      let (param, typ, value) =
+        Gen.oneof_list(
+          [
+            ("(a, Int)", "(" ++ t' ++ ", Bool)", "(" ++ x ++ ", true)"),
+            ("[(Int, a)]", "[(Bool, " ++ t' ++ ")]", "[(true, " ++ x ++ ")]"),
+            (
+              "(Int -> (Int, a))",
+              "(Int -> (Bool, " ++ t' ++ "))",
+              "fun _ -> (true, " ++ x ++ ")",
+            ),
+            (
+              "Option((a, Int))",
+              "Option((" ++ t' ++ ", Bool))",
+              "Some((" ++ x ++ ", true))",
+            ),
+          ],
+          rs,
+        );
+      cat([
+        same("(let " ++ f ++ " : "),
+        {
+          implicit: "",
+          explicit: poly_of(["a"]),
+        },
+        same(param ++ " -> Int = "),
+        typfun_of(["a"]),
+        same("fun _ -> 1 in let " ++ y ++ " : " ++ typ ++ " = " ++ value),
+        same(" in let _ = " ++ f ++ "@<" ++ t' ++ ">(" ++ y ++ ") in "),
+        e,
+        same(")"),
+      ]);
+    };
     /* A wrong use, in a definition of its own or in that around. */
     let wrong = [value, same(" ++ \"ill\"")];
-    switch (env.is_said ? Gen.int_bound(7, rs) : 7) {
+    switch (env.is_said ? Gen.int_bound(8, rs) : 8) {
     | 0 =>
       cat([same("(let _ = "), ...wrong] @ [same(" in "), e, same(")")])
     | 1 =>
       cat(
         [same("(case "), ...wrong] @ [same(" | _ => "), e, same(" end)")],
       )
-    /* 2 to 7 */
+    | 2 => misfit()
+    /* 3 to 8 */
     | _ => e
     };
   };

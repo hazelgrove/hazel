@@ -559,6 +559,16 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* The parts of an argument that fit say what they have, and the error is at
+     the argument, */
+  (
+    "let f : (a, Int) -> a = fun (x, y) -> x in let p = (1, true) in f(p)",
+    ["Expecting type (Int, Int) but got inconsistent type (Int, Bool)"],
+  ),
+  (
+    "let f : ([(a, Int)], a) -> a = fun (_, x) -> x in let l = [(1, true)] in f(l, true)",
+    ["Type argument a would be both Int and Bool" ++ at_types ++ "f@<Int>"],
+  ),
   /* Only of the use whose arguments disagree, */
   (
     id ++ pair ++ "pair(id(1), true)",

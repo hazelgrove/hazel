@@ -7287,6 +7287,57 @@ let meet_parts =
   |> Option.map(~f=({ ty, _ }: met) => (ty, List.rev(parts^)));
 };
 
+let rec unknown_parts = (ctx: Ctx.t, ty1: t, ty2: t): list((Ctx.t, t, t)) =>
+  switch (meet_parts(ctx, ty1, ty2)) {
+  | Some((_, parts)) => parts
+  | None =>
+    let all =
+      List.concat_map(~f=((ty1, ty2)) => unknown_parts(ctx, ty1, ty2));
+    let (ty1, ty2) = (
+      weak_head_normalize(ctx, ty1),
+      weak_head_normalize(ctx, ty2),
+    );
+    switch (term_of(ty1), term_of(ty2)) {
+    | (Arrow(in1, out1), Arrow(in2, out2)) =>
+      all([(in1, in2), (out1, out2)])
+    | (List(ty1), List(ty2)) => all([(ty1, ty2)])
+    | (Prod(entries1), Prod(entries2))
+        when may_line_up_all(entries1, entries2) =>
+      all(
+        List.map2_exn(entries1, entries2, ~f=(entry1, entry2) =>
+          (TupleEntry.value(entry1), TupleEntry.value(entry2))
+        ),
+      )
+    | (Sum(sum1), Sum(sum2)) =>
+      List.filter_map(
+        sum1,
+        ~f=
+          fun
+          | Variant(name, _, Some(ty1)) =>
+            ConstructorMap.get_entry(name, sum2)
+            |> Option.join
+            |> Option.map(~f=ty2 => (ty1, ty2))
+          | Variant(_, _, None)
+          | BadEntry(_) => None,
+      )
+      |> all
+    /* Two recursive types, whose arguments say what they have; two of other
+       forms, which have no parts in common; or a form that binds a variable. */
+    | _ =>
+      switch (recursive_spine(ty1), recursive_spine(ty2)) {
+      | (Some(call1), Some(call2)) when fast_equal(call1.head, call2.head) =>
+        let slots = List.concat_map(~f=TypDeferral.slots);
+        List.zip(slots(call1.args), slots(call2.args))
+        |> (
+          fun
+          | Ok(args) => all(args)
+          | Unequal_lengths => []
+        );
+      | (Some(_) | None, _) => []
+      }
+    };
+  };
+
 let is_open =
   somewhere(~in_names=true, ty =>
     switch (term_of(ty)) {
