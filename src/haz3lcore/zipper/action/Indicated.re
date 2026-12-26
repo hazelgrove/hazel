@@ -191,15 +191,13 @@ let site = z =>
 let binding = (z, source) =>
   Option.bind(site(z), ~f=PageStatics.binding_site_of(source));
 
-let ci_of =
-    (z: ZipperBase.t, info_map: PageStatics.t)
-    : option(Language.Statics.Info.t) =>
+let ci_using = (z: ZipperBase.t, lookup): option(Language.Statics.Info.t) =>
   /* First try the decoration indication function. If it succeeds,
    * look up the piece's info. If not (e.g. only secondary neighbors),
    * create a 'virtual' info map entry for the secondary notation,
    * borrowing semantic context from a nearby 'proxy' term. */
   switch (site(z)) {
-  | Some(id) => PageStatics.lookup(id, info_map)
+  | Some(id) => lookup(id)
   | None =>
     let sibs = ZipperBase.sibs_with_sel(z);
     let* cls =
@@ -221,7 +219,7 @@ let ci_of =
       | (Some(p), _) => Some(Piece.id(p))
       | _ => None
       };
-    let+ ci = PageStatics.lookup(proxy_id, info_map);
+    let+ ci = lookup(proxy_id);
     Language.Statics.Info.Secondary({
       id: proxy_id,
       cls: Secondary(cls),
@@ -229,6 +227,9 @@ let ci_of =
       ctx: Language.Statics.Info.ctx_of(ci),
     });
   };
+
+let ci_of = (z, info_map) =>
+  ci_using(z, id => PageStatics.lookup(id, info_map));
 
 /* The ci of what the indicated term presents: its own, except that the
    parentheses around a tuple present the tuple, as they are part of its
@@ -290,19 +291,23 @@ let entry_value =
  * left neighbor tile, which is the token being completed.
  * Falls back to ci_of when no suitable left neighbor exists. */
 let ci_for_completion =
-    (z: ZipperBase.t, info_map: PageStatics.t)
+    (~preview=false, z: ZipperBase.t, info_map: PageStatics.t)
     : option(Language.Statics.Info.t) => {
+  let lookup = id =>
+    preview
+      ? PageStatics.display_info(Suggestion, id, info_map)
+      : PageStatics.lookup(id, info_map);
   /* A witness supplied while waiting is not part of the term. In
      particular it must not change the fallback indication at "=". */
   let z = Zipper.clear_unparsed_buffer(z);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
-    switch (PageStatics.lookup(Piece.id(p), info_map)) {
+    switch (lookup(Piece.id(p))) {
     | Some(_) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */
-    | None => ci_of(z, info_map)
+    | None => ci_using(z, lookup)
     }
-  | _ => ci_of(z, info_map)
+  | _ => ci_using(z, lookup)
   };
 };

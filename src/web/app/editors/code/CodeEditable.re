@@ -271,24 +271,6 @@ module Update = {
       }
       |> Updated.return_quiet;
     | TAB =>
-      /* Tab can outrun the offer for the last key. Ask for it before
-         choosing between acceptance and navigation. Keep an offer
-         already on screen for Buffer.Accept to validate. */
-      let model =
-        if (CachedStatics.outdated(model.statics)
-            && settings.core.assist
-            && settings.core.statics
-            && Selection.is_empty(model.editor.state.zipper.selection)) {
-          let ready = perform(Buffer(Set(TyDi)), model).model;
-          Selection.is_buffer(ready.editor.state.zipper.selection)
-            ? ready
-            : {
-              ...model,
-              statics: ready.statics,
-            };
-        } else {
-          model;
-        };
       /* Attempt to act intelligently when TAB is pressed.
        * TODO: Consider more advanced TAB logic. Instead
        * of simply moving to next hole, if shards are missing

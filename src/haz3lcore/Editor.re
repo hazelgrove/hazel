@@ -19,6 +19,8 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
+    /* The last edit still owns the caret and awaits a checked offer. */
+    awaiting_offer: bool,
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -29,6 +31,7 @@ module Model = {
       zipper,
       col_target: None,
     },
+    awaiting_offer: false,
     syntax: CachedSyntax.init(~root, zipper),
   };
 
@@ -153,7 +156,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root }: Model.t,
+        { state, syntax, root, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -191,6 +194,7 @@ module Update = {
 
     Model.{
       root,
+      awaiting_offer: false,
       state: {
         ...state,
         zipper:
@@ -214,7 +218,7 @@ module Update = {
         ~run: Dynamics.run,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root }: Model.t,
+        { syntax, state, root, awaiting_offer }: Model.t,
       )
       : Model.t => {
     /* 1. Recalculate the autocomplete buffer if necessary.
@@ -224,12 +228,13 @@ module Update = {
      * Buffer(Set(TyDi)) path. TyDi reads the zip the syntax then takes,
      * when it sets no buffer, so their completions share the memo. */
     let source = PageStatics.of_cache(statics);
-    /* A refresh can arrive without another key. Recompute the offer at
-       the present caret, including replacing a syntax-only witness. */
-    let arrived =
-      PageStatics.pending(syntax.sources.statics)
-      && !PageStatics.pending(source);
-    let tydi = settings.assist && settings.statics && (is_edited || arrived);
+    /* ProbeFocus consumes line_edited before the check arrives. Keep
+       the offer independently until a key moves or dismisses it. */
+    let waiting = PageStatics.pending(source);
+    let tydi =
+      settings.assist
+      && settings.statics
+      && (is_edited || awaiting_offer && !waiting);
     let segment =
       tydi && state.zipper.selection.mode != Buffer(Unparsed)
         ? Some(Zipper.unselect_and_zip(state.zipper)) : None;
@@ -238,7 +243,7 @@ module Update = {
         ? Buffer.set_tydi_buffer(
             ~root,
             ~seg=?segment,
-            Indicated.ci_for_completion(state.zipper, source),
+            Indicated.ci_for_completion(~preview=true, state.zipper, source),
             state.zipper,
           )
         : state.zipper;
@@ -291,6 +296,7 @@ module Update = {
 
     Model.{
       root,
+      awaiting_offer: waiting && (tydi || awaiting_offer),
       state: {
         ...state,
         zipper,

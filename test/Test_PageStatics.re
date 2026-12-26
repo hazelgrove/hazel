@@ -350,6 +350,15 @@ let fast_tab = () => {
     let result = key(TAB, model);
     Printer.of_segment(MakeTerm.semantic_source(result.editor.state.zipper));
   };
+  let preview = calculate(~is_edited=true, ~statics_mode=Defer, typed);
+  Alcotest.(
+    check(
+      option(string),
+      "visible before Tab",
+      Some("ngth"),
+      TyDi.get_unparsed_buffer(preview.editor.state.zipper),
+    )
+  );
   let immediate = commit(Force);
   require(
     "accepted length",
@@ -447,6 +456,38 @@ let calm_marks = () => {
     && List.is_empty(Q.marks(source).errors),
   );
 };
+let moved_offer = () => {
+  let ui = {
+    ...Web.Settings.Model.init,
+    core: settings,
+  };
+  let key = (action, m) =>
+    Web.CodeEditable.Update.update(~settings=ui, action, m).model;
+  let moved =
+    Test_Editing.parse_zipper("let length = 1 in le + 2¦ + ?")
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk
+    |> calculate(~is_edited=true, ~statics_mode=Force)
+    |> key(Perform(Insert("3")))
+    |> calculate(~is_edited=true, ~statics_mode=Defer)
+    |> key(Perform(Test_Editing.move_point(~col=20, ())))
+    |> calculate(~is_edited=false, ~statics_mode=Defer);
+  let arrived = calculate(~is_edited=false, ~statics_mode=Force, moved);
+  Alcotest.(
+    check(
+      option(string),
+      "no offer after moving",
+      None,
+      TyDi.get_unparsed_buffer(arrived.editor.state.zipper),
+    )
+  );
+  let tabbed = key(TAB, moved);
+  let text = (m: Code.Model.t) =>
+    Printer.of_segment(MakeTerm.semantic_source(m.editor.state.zipper));
+  Alcotest.(
+    check(string, "no invisible acceptance", text(moved), text(tabbed))
+  );
+};
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
@@ -483,6 +524,7 @@ let tests = (
   @ [
     Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
     Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
+    Alcotest.test_case("no completion on moving away", `Quick, moved_offer),
     Alcotest.test_case("Tab during debounce", `Quick, fast_tab),
     Alcotest.test_case(
       "the suggestion comes with the check",
