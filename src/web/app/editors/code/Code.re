@@ -383,7 +383,8 @@ module ChunkViews = {
     flat: Measured.flat,
     /* The two sorts read by delimiters, including separators inside
        modules. Their context can change even when their text does not. */
-    sorts: list((Id.t, Sort.t, Sort.t, option(Sort.t))),
+    sorts: list((Id.t, option(Sort.t))),
+    refinements: list((Id.t, Sort.t, Sort.t)),
     mutable checked: ref(unit),
     mutable parsed: ref(unit),
     buffered: bool,
@@ -500,13 +501,14 @@ let view_chunked =
           )
           && (
             phys_equal(e.checked, revision)
-            && same_data
-            || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
-                 (
-                   phys_equal(e.checked, revision)
-                   || refine_sort(id, mold) == s
-                 )
-                 && (same_data || data_sort(term_data, id) == d)
+            || List.for_all(e.refinements, ~f=((id, mold, s)) =>
+                 refine_sort(id, mold) == s
+               )
+          )
+          && (
+            same_data
+            || List.for_all(e.sorts, ~f=((id, d)) =>
+                 data_sort(term_data, id) == d
                )
           );
         };
@@ -519,8 +521,13 @@ let view_chunked =
         | None
         | Some(_) =>
           let sorts = ref([]);
-          let on_sort = (id, mold, sort, parsed) =>
-            sorts := [(id, mold, sort, parsed), ...sorts^];
+          let refinements = ref([]);
+          let on_sort = (id, mold, sort, parsed) => {
+            sorts := [(id, parsed), ...sorts^];
+            if (Language.Info.sort_needs_statics(mold)) {
+              refinements := [(id, mold, sort), ...refinements^];
+            };
+          };
           let node = render(~on_sort, ch, final);
           Swept.replace(
             cache,
@@ -528,6 +535,7 @@ let view_chunked =
             {
               flat: ch.c_flat,
               sorts: sorts^,
+              refinements: refinements^,
               checked: revision,
               parsed,
               buffered: buffered(ch),
