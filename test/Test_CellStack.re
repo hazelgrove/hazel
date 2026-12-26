@@ -1348,6 +1348,30 @@ let crossing = () =>
     check(bool, "undo keeps current view", false, inside(body, back));
   });
 
+/* An edit of the program from outside its cells: the assistant's tools
+   and its restored versions leave the caret elsewhere. */
+let assistant = () =>
+  with_slide("let a = 1 in module M = {let x = a} in 0", (step, m, rows) => {
+    let body = Option.value_exn(List.nth_exn(rows, 1).body);
+    let zoom = step(m, act(Zoom(body)));
+    let (seg, _) =
+      CorpusUtil.edit_token(
+        ~keep_id=true,
+        ~needle="1",
+        ~repl="2",
+        editor(m).editor.syntax.segment,
+      );
+    let load = AgentUpdate.Action.LoadSegmentIntoEditor(seg);
+    let edited = step(zoom, Editors(Scratch(AgentAction(load))));
+    check(
+      string,
+      "edited",
+      "let a = 2 in module M = {let x = a} in 0",
+      U.text_of(edited),
+    );
+    check(bool, "still zoomed", true, inside(body, edited));
+  });
+
 let rename_use = () =>
   with_slide(
     "let a = 1 in module M = {let x = a; let y = a} in a", (step, m, rows) => {
@@ -1586,6 +1610,7 @@ let tests = (
       `Slow,
       crossing,
     ),
+    test_case("the assistant's edits keep the zoom", `Quick, assistant),
     test_case(
       "rename at a member use edits closed definitions",
       `Quick,

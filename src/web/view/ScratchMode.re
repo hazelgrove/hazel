@@ -1011,7 +1011,8 @@ module Update = {
         {
           ...code,
           agent,
-          editor,
+          /* its edits need not be where the user is looking */
+          editor: CellStack.keep_zoom(code.stack, editor),
         };
       })
     | CellAction(a) =>
