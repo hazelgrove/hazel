@@ -253,7 +253,8 @@ module Active = MarshalEncoding;
 
 let error_response = exn =>
   switch (exn) {
-  | Language.EvaluatorState.StepCountOverflow => Error(Language.ProgramResult.Timeout)
+  | Language.EvaluatorState.StepCountOverflow =>
+    Error(Language.ProgramResult.Timeout)
   | Language.EvaluatorError.Exception(reason) =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));

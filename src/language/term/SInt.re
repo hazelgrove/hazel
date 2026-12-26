@@ -17,5 +17,5 @@ let of_bigint = n => Util.Bigint.to_int(n) |> Option.filter(~f=contains);
    just the evaluator's low bits and sign bit for local stepping. */
 let wrap = n => {
   let max = max_value();
-  max == Int.max_value ? n : (n land max) - (n land (max + 1));
+  max == Int.max_value ? n : n land max - n land (max + 1);
 };

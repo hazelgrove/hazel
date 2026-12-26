@@ -18,7 +18,8 @@
  (target worker.bc.wasm.js)
  (deps ../../wasmWorker/loader-errors.js ../../wasmWorker/worker.bc.wasm.js)
  (action
-  (with-stdout-to %{target}
+  (with-stdout-to
+   %{target}
    (cat %{deps}))))
 
 (rule

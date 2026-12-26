@@ -681,7 +681,8 @@ module Loop = {
       messages;
     };
     switch (take_posted()) {
-    | [Ready(max)] => check(int, "advertised evaluator limit", Int.max_value, max)
+    | [Ready(max)] =>
+      check(int, "advertised evaluator limit", Int.max_value, max)
     | _ => fail("expected a single Ready after handler installation")
     };
     Exn.protect(~f=() => f(~send, ~take_posted), ~finally=() => set(saved));
@@ -1044,21 +1045,31 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
-      test_case("Request numbers always fit the worker", `Quick, () => {
-        let old = SInt.max_value();
-        Exn.protect(
-          ~finally=() => SInt.set_max_value(old),
-          ~f=() => {
-            SInt.set_max_value(3);
-            Web.WorkerClient.cancel();
-            for (_i in 1 to 5) {
-              let id = Web.WorkerClient.new_request_id();
-              check(bool, "in range", true, id >= 1 && id <= 3);
-              check(bool, "live", false, Web.WorkerClient.is_abandoned(id));
-            };
-          },
-        );
-      }),
+      test_case(
+        "Request numbers always fit the worker",
+        `Quick,
+        () => {
+          let old = SInt.max_value();
+          Exn.protect(
+            ~finally=() => SInt.set_max_value(old),
+            ~f=
+              () => {
+                SInt.set_max_value(3);
+                Web.WorkerClient.cancel();
+                for (_i in 1 to 5) {
+                  let id = Web.WorkerClient.new_request_id();
+                  check(bool, "in range", true, id >= 1 && id <= 3);
+                  check(
+                    bool,
+                    "live",
+                    false,
+                    Web.WorkerClient.is_abandoned(id),
+                  );
+                };
+              },
+          );
+        },
+      ),
     ],
   ),
   (

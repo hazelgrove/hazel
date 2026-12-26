@@ -213,7 +213,8 @@ module Update = {
       && !StaticsDebounce.pending();
     let needs_refresh =
       statics_mode == StaticsMode.Force
-      || settings.statics && statics.max_sint != Language.SInt.max_value()
+      || settings.statics
+      && statics.max_sint != Language.SInt.max_value()
       || refresh_missed
       || probes_differ(editor.state.zipper, statics)
       || is_edited

@@ -1,5 +1,6 @@
 ; Keep bench/dune usable on older merge bases (bench/perf-compare.sh).
 ; As for src/wasmWorker, link the Wasm binary only when asked.
+
 (rule
  (alias default)
  (action (progn)))
@@ -15,6 +16,7 @@
   (pps js_of_ocaml-ppx)))
 
 ; A JS page talking to the Wasm worker over the real wire format.
+
 (executable
  (name smoke)
  (modules smoke)

@@ -312,7 +312,9 @@ module Update = {
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (engine_changed || Model.must_ask_again(model) ? Calc.make_new : Fn.id);
+      |> (
+        engine_changed || Model.must_ask_again(model) ? Calc.make_new : Fn.id
+      );
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),

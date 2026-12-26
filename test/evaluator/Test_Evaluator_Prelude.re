@@ -346,8 +346,12 @@ let check_same_samples =
   let order = map =>
     List.map(Sample.Map.prints(map), ~f=(s: Sample.t) => s.syntax_id);
   if (!List.equal(Id.equal, order(expected), order(received))) {
-    Alcotest.failf("%s: prints out of order\nexpected: %s\nreceived: %s",
-      msg, show(Sample.Map.prints(expected)), show(Sample.Map.prints(received)));
+    Alcotest.failf(
+      "%s: prints out of order\nexpected: %s\nreceived: %s",
+      msg,
+      show(Sample.Map.prints(expected)),
+      show(Sample.Map.prints(received)),
+    );
   };
   List.iter(
     Id.Map.keys(

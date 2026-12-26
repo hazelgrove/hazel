@@ -32,7 +32,9 @@ let get_fn_info =
        * Skip for built-in names: their FixF patterns create context entries
        * with fresh IDs that aren't navigable tiles in the user's zipper. */
       let body_id: option(Id.t) =
-        if (Option.is_some(Environment.lookup(Builtins.env_for_evaluator(), name))) {
+        if (Option.is_some(
+              Environment.lookup(Builtins.env_for_evaluator(), name),
+            )) {
           None;
         } else {
           Statics.Map.lookup(fn_id, info_map)

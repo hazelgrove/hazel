@@ -98,7 +98,8 @@ let shift_sample = (delta: int, s: Sample.t): Sample.t => {
 /* Merge `ext` into `base`, shifting probe step bounds when the timelines
  * don't line up (base.step_count vs ext.initial_step_count). */
 let append = (base: t, ext: t): t => {
-  let step_count = add_steps(base.step_count, ext.step_count - ext.initial_step_count);
+  let step_count =
+    add_steps(base.step_count, ext.step_count - ext.initial_step_count);
   let delta = base.step_count - ext.initial_step_count;
   let ext_probes =
     delta == 0

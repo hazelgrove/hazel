@@ -351,9 +351,12 @@ let semantics_of_bin_op = (op: op_bin): bin_semantics =>
   | Int(GreaterThan) => Defined(Int, Int, Bool, just((>)))
   | Int(GreaterThanOrEqual) => Defined(Int, Int, Bool, just((>=)))
 
-  | SInt(Plus) => Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x + y)))
-  | SInt(Minus) => Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x - y)))
-  | SInt(Times) => Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x * y)))
+  | SInt(Plus) =>
+    Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x + y)))
+  | SInt(Minus) =>
+    Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x - y)))
+  | SInt(Times) =>
+    Defined(SInt, SInt, SInt, just((x, y) => SInt.wrap(x * y)))
   | SInt(Power) => Defined(SInt, SInt, SInt, sint_power)
   | SInt(Divide) => Defined(SInt, SInt, SInt, sint_divide)
   | SInt(LessThan) => Defined(SInt, SInt, Bool, just((<)))

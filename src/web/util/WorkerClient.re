@@ -270,7 +270,8 @@ let fallback = why => {
 let get_worker = () =>
   switch (worker_ref^) {
   | Some(w) => w
-  | None when fell_back^ || !Lazy.force(wasm_requested) => create("worker.js")
+  | None when fell_back^ || !Lazy.force(wasm_requested) =>
+    create("worker.js")
   | None when !has_wasm_gc() => fallback("WebAssembly GC is unavailable")
   | None =>
     switch (create("worker.bc.wasm.js")) {
@@ -286,8 +287,8 @@ let get_worker = () =>
           fail("The Wasm worker failed");
           Js._false;
         });
-      set_deadline(startup_timeout_id, ~delay_ms=ack_cold_start_timeout_ms,
-        () => fail("The Wasm worker did not start in time")
+      set_deadline(startup_timeout_id, ~delay_ms=ack_cold_start_timeout_ms, () =>
+        fail("The Wasm worker did not start in time")
       );
       w;
     }
@@ -302,10 +303,13 @@ let restart_worker = () => {
 let send_when_ready = (latest, after_post) => {
   ignore(get_worker());
   when_ready(() =>
-    with_latest(latest.request.request_id, latest => {
-      post_evaluate(get_worker(), latest.request);
-      after_post(latest);
-    })
+    with_latest(
+      latest.request.request_id,
+      latest => {
+        post_evaluate(get_worker(), latest.request);
+        after_post(latest);
+      },
+    )
   );
 };
 
@@ -437,8 +441,11 @@ let request =
     ack_retries: 0,
   };
   latest_request := Some(latest);
-  send_when_ready(latest, latest => {
-    start_eval_timeout(latest);
-    start_ack_timeout(~cold_start=false, latest);
-  });
+  send_when_ready(
+    latest,
+    latest => {
+      start_eval_timeout(latest);
+      start_ack_timeout(~cold_start=false, latest);
+    },
+  );
 };

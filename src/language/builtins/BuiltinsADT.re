@@ -531,7 +531,8 @@ module Color = {
           /* A picker drag can overshoot. Clamp to a byte even if the
              component is too large for a system integer. */
           | (Matches(r), Matches(g), Matches(b)) =>
-            let byte = v => min(255, max(0, Util.Bigint.to_int_saturating(v)));
+            let byte = v =>
+              min(255, max(0, Util.Bigint.to_int_saturating(v)));
             Some(Rgb(byte(r), byte(g), byte(b)));
           | _ => None
           }

@@ -184,7 +184,10 @@ let gen_integer_boundary: QCheck.Gen.t(Bigint.t) = {
 
 let gen_integer_literal =
   QCheck.Gen.(
-    oneof_weighted([(15, map(Bigint.of_int, nat_small)), (1, gen_integer_boundary)])
+    oneof_weighted([
+      (15, map(Bigint.of_int, nat_small)),
+      (1, gen_integer_boundary),
+    ])
   );
 
 /* A float a literal can write. `float_pos` draws raw bits, so one in some 2000
@@ -1009,11 +1012,18 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             /* Two distinct print sites can be reused independently after
                a literal edit. Random identifiers rarely call print at all. */
             let part = self((n - 1) / 2);
-            let print = map(i => ApExp(Var("print"), Atom(Int(i))), gen_integer_literal);
+            let print =
+              map(
+                i => ApExp(Var("print"), Atom(Int(i))),
+                gen_integer_literal,
+              );
             let+ (e1, e2) =
               n < 7
                 ? pair(part, part)
-                : oneof_weighted([(3, pair(part, part)), (1, pair(print, print))]);
+                : oneof_weighted([
+                    (3, pair(part, part)),
+                    (1, pair(print, print)),
+                  ]);
             Seq(e1, e2);
           },
           {

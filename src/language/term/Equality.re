@@ -233,13 +233,13 @@ let equality_with =
               switch (recall(table, y)) {
               | Some(_) => pending
               | None => bodies([(table, x, y), ...pending], x, y)
-              }
+              };
             | _ => pending
             };
           List.iter(bodies([], e1, e2), ~f=((table, x, y)) =>
             ignore(note(table, y, exp_forms(alphas_exp, alphas_typ, x, y)))
           );
-          note(answers, e2, exp_forms(alphas_exp, alphas_typ, e1, e2))
+          note(answers, e2, exp_forms(alphas_exp, alphas_typ, e1, e2));
         };
       }
     }

@@ -82,8 +82,7 @@ let make_env = (): Environment.t(Exp.t) =>
 /* Signatures above are independent of the engine. Only the values of
    the system integer limits differ. Keep one environment per range. */
 let env_for_evaluator = {
-  let by_max =
-    Memo.general(~hashable=Int.hashable, _max => make_env());
+  let by_max = Memo.general(~hashable=Int.hashable, _max => make_env());
   () => by_max(SInt.max_value());
 };
 
