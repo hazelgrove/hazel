@@ -312,9 +312,8 @@ let is_value = (exp: Exp.t): bool =>
 
 /* Equality.semantic compares literals with (==), under which nan is not
    nan. Both sides computing nan at the same place is agreement, so each
-   nan becomes the same free variable before comparing. Not a hole: the
-   comparison takes every hole (Invalid too) as equal to every other, so a
-   nan would agree with a ?. No parse can produce this name (it has a
+   nan becomes the same free variable before comparing. Not a hole, as a
+   nan would then agree with a hole in its place. No parse can produce this name (it has a
    space), and a free variable without an environment equals only a
    variable of the same name, so it matches nothing but another nan. */
 let nan_marker = "perf_incr nan";
@@ -330,8 +329,16 @@ let without_nans = (exp: Exp.t): Exp.t => {
     };
   TermBase.Exp.map_term(~f_exp, exp);
 };
+/* Equality.semantic takes every hole as equal to every other, whatever is in
+   them. An unfinished result can hold the edited literal in a hole, so here
+   holes are compared by what they are and hold. */
+let equality =
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_unknown_provenance: false,
+  });
 let same_exp = (a: Exp.t, b: Exp.t): bool =>
-  Equality.semantic.exp(without_nans(a), without_nans(b));
+  equality.exp(without_nans(a), without_nans(b));
 /* ~a_is_value: is_value(a), for a caller that has already computed it. */
 let same_result = (a: Exp.t, ~a_is_value=is_value(a), b: Exp.t): bool =>
   a_is_value == is_value(b) && same_exp(a, b);

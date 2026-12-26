@@ -153,6 +153,12 @@ class PerfIncr(unittest.TestCase):
         self.assertEqual(run.returncode, verdict[lines[-1]], run.stderr)
         return run.stdout, lines[-1] == "same"
 
+    def test_holes_agree_only_with_what_they_hold(self):
+        self.assertTrue(self.same_result("(5, 1 => 2)", "(5, 1 => 2)"))
+        self.assertFalse(self.same_result("(5, 1 => 2)", "(5, 1 => 3)"))
+        self.assertTrue(self.same_result("(1, ?)", "(1, ?)"))
+        self.assertFalse(self.same_result("(1, ?)", "(1, $)"))
+
     def test_nan_agrees_only_with_nan(self):
         nan = "let n = 0.0 /. 0.0 in "
         for a, b, same in (

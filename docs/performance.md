@@ -192,8 +192,8 @@ The benchmark exercises both paths regardless of the worker's size threshold
 (`WorkerServer.wants_incremental`).
 
 After both timers stop, the harness compares the final expressions with
-`Equality.semantic.exp` (counting a `nan` on both sides at the same place
-as equal) and checks the results of every test instance. A final result
+semantic equality (counting a `nan` on both sides at the same place as
+equal, and holes only if they hold the same) and checks the results of every test instance. A final result
 counts as finished when it is a value in substitution mode, the form the
 evaluator returns it in.
 Disagreement produces a `mismatch` status naming the differing result. On
