@@ -7,6 +7,7 @@ let view:
   (
     ~globals: Globals.t,
     ~problems: Haz3lcore.ProblemCollection.problem_collection,
+    ~edit: Haz3lcore.Action.t => Ui_effect.t(unit),
     ~toggle: Util.Id.t => Ui_effect.t(unit),
     CellEditor.Model.t,
     Lazy.t(t)

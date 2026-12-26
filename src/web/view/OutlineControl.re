@@ -31,7 +31,8 @@ let folded = control => {
       );
 };
 
-let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
+let body =
+    (~inject, ~edit, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
   let editor = cell.editor.editor;
   let syntax = editor.syntax;
   let terms =
@@ -60,6 +61,17 @@ let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
       Option.exists(List.last(path), ~f=e => Id.equal(e.id, id))
     );
   OutlineSidebar.view(
+    ~edit=
+      (ids, op) => {
+        control.jumped = (
+          switch (op) {
+          | Move(_) => List.hd(ids)
+          | Delete
+          | Duplicate => None
+          }
+        );
+        edit(Haz3lcore.Action.EditEntries(ids, op));
+      },
     ~jump=
       id => {
         control.jumped = Some(id);
@@ -73,7 +85,7 @@ let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
   );
 };
 
-let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
+let view = (~globals: Globals.t, ~problems, ~edit, ~toggle, cell, control) => {
   let inject = globals.inject_global;
   let visible =
     switch (globals.settings.outline_visible) {
@@ -140,7 +152,7 @@ let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
     visible
       ? [
         button,
-        body(~inject, ~toggle, ~problems, cell, Lazy.force(control)),
+        body(~inject, ~edit, ~toggle, ~problems, cell, Lazy.force(control)),
         PanelResize.view(
           ~side=Left,
           ~minimum=144,

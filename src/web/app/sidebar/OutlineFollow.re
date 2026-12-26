@@ -101,7 +101,10 @@ let enter = (~show) =>
     ),
   );
 
-let row_id = id => "outline-" ++ Id.to_string(id);
+let row_prefix = "outline-";
+let row_id = id => row_prefix ++ Id.to_string(id);
+let id_of_row = row =>
+  Option.bind(String.chop_prefix(row, ~prefix=row_prefix), ~f=Id.of_string);
 
 /* The tree only mounts visible rows. Query them when browsing instead
    of maintaining another ordered list on every edit. */
@@ -197,3 +200,15 @@ module Reveal =
     let destroy = ((), (), _) => ();
   });
 let reveal = Attr.create_hook("follow-outline", Reveal.create());
+/* A permutation can leave the same row current. Its mount hook will
+   not run again, and a browser can drop focus when moving the node. */
+let after_edit =
+  AfterLayout.scroll(() =>
+    Option.iter(
+      find(".outline-row[aria-current]"),
+      ~f=el => {
+        Haz3lcore.FocusEffect.focus_no_scroll(el);
+        JsUtil.scroll_vertically_into_view_ancestors(el);
+      },
+    )
+  );

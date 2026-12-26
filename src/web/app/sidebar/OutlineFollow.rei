@@ -28,6 +28,8 @@ let navigate:
 let enter: (~show: Effect.t(unit)) => Effect.t(unit);
 let escape: Attr.t;
 let row_id: Util.Id.t => string;
+/* The inverse of row_id. */
+let id_of_row: string => option(Util.Id.t);
 let keys:
   (
     ~parent: option(Util.Id.t),
@@ -38,3 +40,4 @@ let keys:
   Attr.t;
 /* Bring a newly marked row into view after the page has been laid out. */
 let reveal: Attr.t;
+let after_edit: unit => unit;
