@@ -16,15 +16,11 @@ let prepare =
      substituting `?` into an unlabeled tuple entry introduces `(?)`, so
      both follow `as_displayed`. */
   let shown =
-    switch (
-      ImplicitQuantification.display(
-        ~hide=!settings.show_implicit_quantifiers && Option.is_some(ctx),
-        Option.value(ctx, ~default=Ctx.empty),
-        typ,
-      )
-    ) {
-    | Hidden(_, typ)
-    | Shown(typ, _) => typ
+    switch (ctx) {
+    | Some(ctx) when !settings.show_implicit_quantifiers =>
+      ImplicitQuantification.to_read_back(ctx, typ)
+    | Some(_)
+    | None => Typ.as_displayed(typ)
     };
   let (typ, _) =
     (as_shown ? Typ.as_shown(shown) : shown)
@@ -102,10 +98,7 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
-  let displayed = ty => Typ.as_shown(Typ.as_displayed(ty));
-  let (typ, against) =
-    Typ.cut_to_compare(displayed(typ), displayed(against));
-  let prepared = prepare(~settings, ~ctx?, typ);
-  let against = prepare(~settings, ~ctx?, against);
+  let prepared = prepare(~as_shown=true, ~settings, ~ctx?, typ);
+  let against = prepare(~as_shown=true, ~settings, ~ctx?, against);
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

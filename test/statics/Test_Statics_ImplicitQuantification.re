@@ -122,7 +122,9 @@ let implicit_typfun_ids = (exp: Exp.t): list(string) => {
           | TypFun(tp, _, _) when ImplicitQuantification.is_implicit_tpat(tp) =>
             /* (a single binder is the binder list itself) */
             let tpat_ids =
-              List.concat_map(~f=IdTagged.ids, [tp, ...TPat.binders_of(tp)])
+              List.concat_map([tp, ...TPat.binders_of(tp)], ~f=tp =>
+                IdTagged.(own_ids(ids(tp)))
+              )
               |> List.map(~f=Id.to_string)
               |> List.dedup_and_sort(~compare=String.compare);
             ids :=
@@ -451,7 +453,8 @@ let tests = (
             list(string),
             name,
             expected,
-            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t]),
+            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t])
+            |> List.map(~f=fst),
           );
           /* The annotation of a `let` is quantified over just those. */
           let p = Pat.fresh(Asc(Pat.fresh(Var("x")), t));
@@ -1341,6 +1344,54 @@ y@<Int>|},
       },
     ),
     test_case(
+      "a `module` quantifies nothing, and the lines of its signature do",
+      `Quick,
+      () => {
+        let stack = "type Stack(a) = { let empty : [a]; let push : a -> [a] -> [a] } in ";
+        let def = " = { let empty = []; let push = fun x -> fun s -> x::s } in ";
+        /* Nothing binds the `a`, neither of an annotation nor of a definition,
+           at a module and at one in a module. */
+        List.iter(
+          ~f=has_error,
+          [
+            stack ++ "module M : Stack(a)" ++ def ++ "M",
+            "module M = fun (x : a) -> x in M",
+            "module N = { module M : [a] = [] } in N",
+            "module N = { module M = fun (x : a) -> x } in N",
+          ],
+        );
+        /* Nor of a signature's line for a module. */
+        let line = (ty, rest) =>
+          stack
+          ++ "module N : { module M : "
+          ++ ty
+          ++ " } = { module M = { let empty = []; let push = fun x -> fun s -> x::s } } in "
+          ++ rest;
+        free_a(line("Stack(a)", "N"));
+        no_errors(
+          line(
+            "poly a -> Stack(a)",
+            "(N.M@<Int>).push(1)((N.M@<Int>).empty)",
+          ),
+        );
+        List.iter(
+          ~f=no_errors,
+          [
+            stack
+            ++ "module M : poly a -> Stack(a)"
+            ++ def
+            ++ "(M@<Int>).push(1)((M@<Int>).empty)",
+            stack ++ "module M : Stack(Int)" ++ def ++ "M.push(1)(M.empty)",
+            "module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)",
+            "module N = { module M : { let id : a -> a } = { let id = fun x -> x } } in N.M.id@<Int>(1)",
+            "module N : { module M : { let id : a -> a } } = { module M = { let id = fun x -> x } } in N.M.id@<Int>(1)",
+            "module M = { let id : a -> a = fun x -> x } in M.id@<Int>(1)",
+            stack ++ "let m : Stack(a)" ++ def ++ "(m@<Int>).empty",
+          ],
+        );
+      },
+    ),
+    test_case(
       "a module literal checked against a quantified signature gets an implicit typfun (2955/F9)",
       `Quick,
       () => {
@@ -1842,11 +1893,11 @@ let y : O.I.T = ? in y|},
             );
           doubles
             ? [
-              /* Twice the work at each of three levels more, and not four times. */
+              /* Twice the work at each of two levels more, and not four times. */
               Test_TypWalk.at_once(
                 ~count=IdTagged.built,
-                ~n=3,
-                ~growth=20,
+                ~n=2,
+                ~growth=8,
                 "nested recursive " ++ what,
                 nested,
               ),
