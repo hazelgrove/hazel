@@ -199,6 +199,9 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
+    | Globals(Undo | Redo)
+        when SlideCommands.behind_command(() => schedule_action(action)) =>
+      Updated.return_quiet(model)
     | Globals(Undo) => navigate(~schedule_action, ~focus, ~undo=true, model)
     | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
     /* An undo entry holds the page, not what the store has for the other

@@ -19,6 +19,7 @@ type t = {
   problems,
   completion: option(MakeTerm.completion_snapshot),
   touched: option(Id.Map.t(unit)),
+  mark_grace: bool,
 };
 let of_cache = (s: CachedStatics.t): t => {
   relations: s.relations,
@@ -33,6 +34,7 @@ let of_cache = (s: CachedStatics.t): t => {
     warnings: s.warning_ids,
   },
   touched: s.touched,
+  mark_grace: s.mark_grace,
 };
 let pending = s => s.pending;
 /* The current syntax, even when the previous check has the same id. */
@@ -81,6 +83,34 @@ let touched_between = (~root, ~before, ~after, touched) => {
     List.fold(Segment.IDs.all(seg), ~init=ids, ~f=(ids, id) =>
       Id.Map.set(ids, ~key=id, ~data=())
     );
+  /* Within a changed item a different spelling of one name doesn't
+     change its siblings. Inspect only changed slices, including nested
+     tiles. A projector and the syntax it folds share their id. */
+  let changed = (ids, old, now) => {
+    let visit = (pieces, f) =>
+      ignore(
+        Segment.map_deep(
+          seg => {
+            List.iter(seg, ~f);
+            seg;
+          },
+          pieces,
+        ),
+      );
+    let present = Hashtbl.create((module Id.Key));
+    visit(now, p => Hashtbl.set(present, ~key=Piece.id(p), ~data=p));
+    let result = ref(ids);
+    visit(
+      old,
+      p => {
+        let id = Piece.id(p);
+        if (!Option.exists(Hashtbl.find(present, id), ~f=Piece.identical(p))) {
+          result := Id.Map.set(result^, ~key=id, ~data=());
+        };
+      },
+    );
+    result^;
+  };
   let child = (lv: ItemSpans.level, i) =>
     i >= Array.length(lv.spans)
       ? None
@@ -111,14 +141,18 @@ let touched_between = (~root, ~before, ~after, touched) => {
         switch (found) {
         | None => add(ids, seg)
         | Some((_, now)) when Segment.same_pieces(seg, now) => ids
-        | Some((j, _)) =>
+        | Some((j, pieces)) =>
           switch (child(before, i), child(after, j)) {
           | (
               Some({ owner: Members(_), _ } as old),
               Some({ owner: Members(_), _ } as now),
             ) =>
             compare_items(
-              add(ids, ItemSpans.without_members(before, i)),
+              changed(
+                ids,
+                ItemSpans.without_members(before, i),
+                ItemSpans.without_members(after, j),
+              ),
               old,
               now,
             )
@@ -127,7 +161,7 @@ let touched_between = (~root, ~before, ~after, touched) => {
               Some({ owner: Chain(_), _ } as now),
             ) =>
             compare_items(Id.Map.set(ids, ~key=id, ~data=()), old, now)
-          | _ => add(ids, seg)
+          | _ => changed(ids, seg, pieces)
           }
         };
       },
@@ -163,7 +197,15 @@ let display = (use, s, id) =>
     switch (use) {
     | Layout
     | Suggestion => true
-    | Decoration => Option.exists(s.touched, ~f=ids => !Id.Map.mem(ids, id))
+    | Decoration =>
+      Option.exists(s.touched, ~f=ids =>
+        !Id.Map.mem(ids, id)
+        || s.mark_grace
+        && (
+          List.mem(s.problems.errors, id, ~equal=Id.equal)
+          || List.mem(s.problems.warnings, id, ~equal=Id.equal)
+        )
+      )
     }
   );
 let display_info = (use, id, s) =>
@@ -312,5 +354,6 @@ let same = (s, t) =>
   && phys_equal(s.elaborated, t.elaborated)
   && phys_equal(s.relations, t.relations)
   && phys_equal(s.touched, t.touched)
+  && Bool.equal(s.mark_grace, t.mark_grace)
   && Bool.equal(pending(s), pending(t));
 let count = s => pending(s) ? 0 : Id.Map.length(s.info_map);

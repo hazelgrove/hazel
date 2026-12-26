@@ -456,6 +456,7 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
       ...pending,
       revision: request_id,
       touched: None,
+      mark_grace: false,
       relations: Some(reply.relations),
       error_ids: reply.errors,
       warning_ids: reply.warnings,

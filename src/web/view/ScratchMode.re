@@ -961,6 +961,19 @@ module Update = {
     | CellAction(a) =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
+      | Code({ editor, _ })
+          when
+            switch (a) {
+            | MainEditor(key) =>
+              SlideCommands.hold(
+                ~arm=SlideCommands.arm,
+                ~dispatch=k => schedule_action(CellAction(MainEditor(k))),
+                key,
+                editor.editor,
+              )
+            | ResultAction(_) => false
+            } =>
+        Updated.return_quiet(~recalculate=true, model)
       | Code({ editor, agent }) =>
         let* new_ed =
           CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
@@ -1012,7 +1025,7 @@ module Update = {
       | Code(_) => model |> return_quiet
       };
     | RefreshStatics =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
+      CodeWithStatics.StaticsDebounce.force_on_next := ! WorkerClient.slides^;
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
       WorkerClient.cancel();
@@ -1210,6 +1223,8 @@ module Update = {
 
   let calculate =
       (
+        ~starting=false,
+        ~show_incremental_deco=false,
         ~settings,
         ~autoprobe_mode,
         ~schedule_action,
@@ -1224,25 +1239,85 @@ module Update = {
          DerivationExerciseMode.Update.calculate, which consumes the shared
          debounce itself; consuming it here too would swallow force_on_next
          before RefreshStatics reaches the derivation. */
-      let statics_mode =
-        CodeWithStatics.StaticsDebounce.consume(
-          ~is_edited, ~schedule_refresh=() =>
-          schedule_action(RefreshStatics)
-        );
       let requests = EvalRequest.mk();
+      let remote =
+        WorkerClient.slides^
+        && settings.Language.CoreSettings.statics
+        && (
+          switch (editor.result.display) {
+          | Evaluation(_) => true
+          | Stepper(_) => false
+          }
+        );
+      let (statics_mode, editor) =
+        remote
+          ? (
+            StaticsMode.Remote,
+            /* The pre-mount layout has a no-op dispatcher. Start is the
+               first calculation that can actually deliver an answer. */
+            starting
+              ? editor
+              : SlideCheck.prepare(
+                  ~is_edited,
+                  ~refresh=() => schedule_action(RefreshStatics),
+                  ~autoprobe_mode,
+                  ~settings,
+                  ~show_incremental_deco,
+                  ~requests,
+                  editor,
+                ),
+          )
+          : (
+            /* A stepper or a failed worker needs a full local walk even
+               when the slide was already up to date. */
+            /* With no worker, check edits immediately. Tab can arrive
+               before the first provisional offer has any context. */
+            WorkerClient.unavailable^
+            && (starting || is_edited)
+            || Option.is_some(editor.editor.statics.relations)
+            || Haz3lcore.CachedStatics.outdated(editor.editor.statics)
+            && Option.is_none(editor.editor.statics.catch_up)
+              ? StaticsMode.Force
+              : CodeWithStatics.StaticsDebounce.consume(
+                  ~is_edited, ~schedule_refresh=() =>
+                  schedule_action(RefreshStatics)
+                ),
+            editor,
+          );
       let new_ed =
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
           ~statics_mode,
-          ~queue_worker=Some(EvalRequest.queue(requests, "")),
+          ~queue_worker=
+            WorkerClient.unavailable^
+              ? None : Some(EvalRequest.queue(requests, "")),
           ~stitch=Fn.id,
           editor,
         );
-      let dispatch = (_key, action) =>
-        schedule_action(CellAction(ResultAction(action)));
-      EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
+      SlideCommands.resume(
+        ~dispatch=k => schedule_action(CellAction(MainEditor(k))),
+        new_ed.editor,
+      );
+      if (remote
+          && !starting
+          && SlideCheck.needs_refresh(editor.editor.editor, new_ed.editor)) {
+        schedule_action(RefreshStatics);
+      };
+      let dispatch = (_key, action) => {
+        let send = () => schedule_action(CellAction(ResultAction(action)));
+        remote
+          ? SlideCheck.result(new_ed.editor.statics.requested, send) : send();
+      };
+      EvalRequest.send(
+        ~schedule=?remote ? Some(SlideCheck.post) : None,
+        ~checked=
+          SlideCheck.deliver(~refresh=() => schedule_action(RefreshStatics)),
+        requests,
+        ~pos_of_key=Fn.id,
+        ~dispatch,
+      );
       let new_sp =
         ListUtil.put_nth(
           model.current,

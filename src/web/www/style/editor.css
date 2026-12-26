@@ -685,3 +685,17 @@ svg:has(.child-line) {
   white-space: pre;
   opacity: 0.45;
 }
+
+.command-notice {
+  position: fixed;
+  bottom: 3rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  background: var(--surface-default);
+  color: var(--text-default);
+  border: 1px solid var(--border-default);
+  padding: 0.6rem 1rem;
+  border-radius: 0.4rem;
+  pointer-events: none;
+}

@@ -593,6 +593,8 @@ module Update = {
     PerfMetrics.time_frame(() => {
       let editors =
         Editors.Update.calculate(
+          ~starting=!dynamics,
+          ~show_incremental_deco=model.globals.settings.show_incremental_deco,
           ~settings=
             dynamics
               ? model.globals.settings.core
@@ -1111,12 +1113,7 @@ module View = {
     let closure_cursor_bar =
       SampleFocusBar.view(
         ~globals,
-        ~shown=
-          Language.Shown.of_run(
-            current_editor.editor.state.zipper.refractors.sample_focus,
-            /* the samples that it was last drawn with */
-            current_editor.editor.syntax.sources.dynamics,
-          ),
+        ~shown=Haz3lcore.Editor.Model.shown(current_editor.editor),
         ~info_map=Haz3lcore.PageStatics.of_cache(current_editor.statics),
       );
 
@@ -1140,7 +1137,8 @@ module View = {
       sidebar,
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),
-      HoverRuleSpec.view(~globals),
+      Editors.Model.shows_derivation(editors)
+        ? HoverRuleSpec.view(~globals) : Node.none,
     ];
   };
 
