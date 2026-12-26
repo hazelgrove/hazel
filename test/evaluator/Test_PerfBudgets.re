@@ -743,8 +743,8 @@ let drawer_test = () => {
   within_budget("drawer, 200 runs", ~what=Nodes, ~budget=123, nodes^);
 };
 
-/* The shell can be one item even if its children are all re-read.
-   Count terms kept by identity on a same-width literal edit. */
+/* Rebuilding a single chunk can still mean redrawing the entire file.
+   Count the lines actually measured and the retained operands too. */
 let definition_test = shape => {
   open Haz3lcore;
   let n = 64;
@@ -780,11 +780,26 @@ let definition_test = shape => {
     )
   | Elements => ()
   };
+  let empty = Id.Map.empty;
+  let old = Measured.program(~root=Exp, seg, empty, empty);
+  let current =
+    Measured.program(
+      ~root=Exp,
+      ~previous=(seg, empty, empty),
+      edited,
+      empty,
+      empty,
+    );
+  let lines =
+    Array.foldi(current.chunks, ~init=0, ~f=(i, lines, c) =>
+      phys_equal(c.c_flat, old.chunks[i].c_flat) ? lines : lines + c.c_height
+    );
+  check(int, name ++ " lines remeasured", 1, lines);
 };
 
 let tests = (
   "PerfBudgets",
-  List.map([EditorWork.Members, Rows, Rules, Bindings], ~f=shape =>
+  List.map(EditorWork.definitions, ~f=shape =>
     test_case("One changed line in a " ++ EditorWork.name(shape), `Quick, () =>
       definition_test(shape)
     )
