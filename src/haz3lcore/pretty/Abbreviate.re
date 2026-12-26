@@ -226,12 +226,15 @@ let rec value = (e: Exp.t): Exp.t =>
       ...e,
       term: Constructor(c, None),
     }
+  /* Preserve syntax by default. The projector printer already knows how
+     to render every source form. Only runtime wrappers need removal. */
   | _ => e
   };
 
 let rec pattern = (p: Pat.t) =>
   switch (p.term) {
   | Asc(p, _) => pattern(p)
+  /* Only an ascription wraps a pattern in an invisible type. */
   | _ => p
   };
 
@@ -313,9 +316,12 @@ type sequence = {
   count: int,
   build: (int, bool) => Any.t,
   even: bool,
+  least: int,
+  numbered: bool,
 };
 let sequence = (limit, node: Any.t): option(sequence) => {
-  let make = (~even=false, ~count=?, xs, put, last) => {
+  let make = (~even=false, ~least=0, ~count=?, xs, put, last) => {
+    let numbered = Option.is_some(count);
     let count =
       Option.value_or_thunk(count, ~default=() =>
         List.length(List.take(xs, limit + 1))
@@ -328,6 +334,8 @@ let sequence = (limit, node: Any.t): option(sequence) => {
       count,
       build,
       even,
+      least,
+      numbered,
     });
   };
   let ann = (a: IdTagged.IdTag.t) => {
@@ -359,6 +367,7 @@ let sequence = (limit, node: Any.t): option(sequence) => {
           | Unlabeled(_) => false,
       );
     make(
+      ~least=1,
       ~count=tuple_length(xs),
       ~even,
       xs,
@@ -381,6 +390,7 @@ let sequence = (limit, node: Any.t): option(sequence) => {
     )
   | Pat({ term: Tuple(xs), annotation }) =>
     make(
+      ~least=1,
       xs,
       ys =>
         Pat({
@@ -391,6 +401,7 @@ let sequence = (limit, node: Any.t): option(sequence) => {
     )
   | Typ({ term: Prod(xs), annotation }) =>
     make(
+      ~least=1,
       xs,
       ys =>
         Typ({
@@ -401,6 +412,7 @@ let sequence = (limit, node: Any.t): option(sequence) => {
     )
   | Typ({ term: TypTuple(xs), annotation }) =>
     make(
+      ~least=1,
       xs,
       ys =>
         Typ({
@@ -439,6 +451,8 @@ let sequence = (limit, node: Any.t): option(sequence) => {
         }),
       s => IdTagged.fresh(Invalid(s): Mod.term),
     )
+  /* A new form must keep all required children until its syntax has
+     a way to replace a suffix with a single item of the right sort. */
   | _ => None
   };
 };
@@ -486,6 +500,7 @@ let skeleton = (limit, node) => {
           ),
         ),
       )
+    /* A fresh hole is the minimum for every sort without a reservation. */
     | _ => hole(x)
     };
   /* Stop even on variadic syntax with no prefix policy, such as a case
@@ -502,6 +517,7 @@ let skeleton = (limit, node) => {
           /* The tail marker already stands for everything omitted. */
           | Exp({ term: Var(n), _ })
               when String.is_prefix(n, ~prefix=flat_ellipses) => original
+          /* Only synthesized expression markers already include a count. */
           | _ => minimum(original)
           };
         pending :=
@@ -575,6 +591,8 @@ let token = (node: Any.t): option(int => Any.t) => {
       TyVar.written(x),
     )
   | Label({ term: Label(s) | Invalid(s), _ }) => cut(label, s)
+  /* Only cut tokens with a known spelling and a sort-preserving
+     replacement. Other syntax is opened through its children. */
   | _ => None
   };
 };
@@ -583,51 +601,68 @@ let token = (node: Any.t): option(int => Any.t) => {
    of printing a row of holes once for every child we put back. Interpolate
    between measured prefixes. This only chooses the next trial: the printer
    still has to accept that trial in context. A miss narrows the interval.
-   Bound retries even when adjacent items have wildly different sizes. */
-let batch = (room, budget, width, offer, count, build) => {
+   After a miss, finish the bracket even if the items vary wildly: an
+   overestimate at a larger budget must not discard a fitting prefix. */
+let batch = (~cleanup, room, budget, width, offer, count, build) => {
   let trial = n =>
-    Option.map(whole(room, build(n, true)), ~f=x => {
-      let fits = Option.is_some(offer(x));
-      (fits, width^);
-    });
-  let rec search = (n, w, step, hi, fuel) => {
-    if (step > 0 && n < hi && fuel > 0) {
-      let next = min(hi, n + step);
+    Option.map(
+      whole(~cleanup, room, build(n, true)),
+      ~f=x => {
+        let fits = Option.is_some(offer(x));
+        (fits, width^);
+      },
+    );
+  let cap = min(count - 1, room);
+  let rec search = (n, w, step, hi, fuel) =>
+    /* A measured miss bounds the search from above. In that case try
+       at least one more item, switching to bisection after two guesses. */
+    if (n < hi && w < budget && (hi < cap || step > 0)) {
+      let next = fuel > 0 ? min(hi, n + max(1, step)) : (n + hi + 1) / 2;
       switch (trial(next)) {
       | Some((fits, measured)) =>
         let delta = max(1, measured - w);
         let project = left => left * (next - n) / delta;
         if (fits) {
-          search(next, measured, project(budget-measured), hi, fuel-1);
+          search(next, measured, project(budget - measured), hi, fuel - 1);
         } else {
-          search(n, w, project(budget-w), next-1, fuel-1);
-        }
-      | None => ()
+          search(n, w, project(budget - w), next - 1, fuel - 1);
+        };
+      | None => search(n, w, 0, next - 1, 0)
       };
     };
-  };
   switch (trial(1)) {
   | Some((true, w)) =>
-    /* Two samples and at most three corrections. */
-    search(1, w, w < budget ? 1 : 0, min(count-1,room), 4);
+    search(1, w, 1, cap, 3);
     true;
   | Some((false, measured)) =>
     /* When even the first item is too wide, try one recognizable
        part of it before resorting to holes. A string can lose just
        the excess. A nested group can keep its first entry and count. */
-    switch (build(1,true)) {
-    | Exp({term:ListLit(([first, ...tail], ty)),_} as list) =>
-      let partial = switch (first.term) {
-      | Atom(String(_) as a) =>
-        Option.map(token(Exp(first)), ~f=cut =>
-          cut(max(1, columns(Atom.to_literal(a)) - (measured-budget))))
-      /* Structured items use their own prefix policy, if any. */
-      | _ => Option.bind(sequence(room, Exp(first)), ~f=seq =>
-          seq.count > 1 ? Some(seq.build(1,true)) : None)
-      };
-      Option.exists(partial, ~f=x => Option.is_some(offer(Exp({
-        ...list, term:ListLit(([as_exp(x), ...tail],ty))
-      }))));
+    switch (build(1, true)) {
+    | Exp({ term: ListLit(([first, ...tail], ty)), _ } as list) =>
+      let partial =
+        switch (first.term) {
+        | Atom(String(_) as a) =>
+          Option.map(token(Exp(first)), ~f=cut =>
+            cut(max(1, columns(Atom.to_literal(a)) - (measured - budget)))
+          )
+        /* Structured items use their own prefix policy, if any. */
+        | _ =>
+          Option.bind(sequence(room, Exp(first)), ~f=seq =>
+            seq.numbered && seq.count > 1
+              ? whole(~cleanup, room, seq.build(1, true)) : None
+          )
+        };
+      Option.exists(partial, ~f=x =>
+        Option.is_some(
+          offer(
+            Exp({
+              ...list,
+              term: ListLit(([as_exp(x), ...tail], ty)),
+            }),
+          ),
+        )
+      );
     /* Only lists can replace an item without losing its field label. */
     | _ => false
     }
@@ -639,7 +674,7 @@ let batch = (room, budget, width, offer, count, build) => {
    longer than the last item it replaces, so try the whole group before
    bisecting. A single unnamed field would add an explicit _=, and a
    singleton group of arguments would become a different application. */
-let group = (room, budget, width, node, offer) => {
+let group = (~cleanup, room, budget, width, node, offer) => {
   let trial = x => {
     switch (
       try(Some(skeleton(room, x))) {
@@ -654,50 +689,39 @@ let group = (room, budget, width, node, offer) => {
 
   switch (sequence(room, node)) {
   | None => (false, trial(node))
-  | Some({ count, build, even }) =>
-    let numbered =
-      switch (node) {
-      | Exp({ term: ListLit(_) | Tuple(_), _ }) => true
-      | _ => false
-      };
+  | Some({ count, build, even, numbered, least }) =>
     /* On small groups the ordinary search can afford to reserve a
        minimum for every item. On large ones try a batch first, and
        if even one whole item fails, open just the first. */
     let many = numbered && count > 8;
-    if (many && batch(room, budget, width, offer, count, build)) {
+    if (many && batch(~cleanup, room, budget, width, offer, count, build)) {
       (even, None);
     } else {
-    let cap = many ? 1 : min(count, room);
+      let cap = many ? 1 : min(count, room);
 
-    let rec search = (lo, hi, found) =>
-      if (lo > hi) {
-        found;
-      } else {
-        let mid = (lo + hi) / 2;
-        switch (trial(build(mid, numbered))) {
-        | Some(_) as yes => search(mid + 1, hi, yes)
-        | None => search(lo, mid - 1, found)
+      let rec search = (lo, hi, found) =>
+        if (lo > hi) {
+          found;
+        } else {
+          let mid = (lo + hi) / 2;
+          switch (trial(build(mid, numbered))) {
+          | Some(_) as yes => search(mid + 1, hi, yes)
+          | None => search(lo, mid - 1, found)
+          };
         };
-      };
 
-    let least =
-      switch (node) {
-      | Exp({ term: Tuple(_), _ })
-      | Pat({ term: Tuple(_), _ })
-      | Typ({ term: Prod(_) | TypTuple(_), _ }) => 1
-      | _ => 0
-      };
-    let found =
-      switch (trial(build(cap, numbered))) {
-      | Some(_) as yes => yes
-      | None => search(least, cap - 1, None)
-      };
-    let selected =
-      switch (found, node) {
-      | (None, Exp({ term: ListLit(_), _ })) => trial(build(0, false))
-      | _ => found
-      };
-    (even, selected);
+      let found =
+        switch (trial(build(cap, numbered))) {
+        | Some(_) as yes => yes
+        | None => search(least, cap - 1, None)
+        };
+      let selected =
+        switch (found) {
+        | None when numbered && least == 0 => trial(build(0, false))
+        | Some(_)
+        | None => found
+        };
+      (even, selected);
     };
   };
 };
@@ -774,17 +798,21 @@ let shorten = (~render, available, root) => {
           annotation: { lexeme: None, _ },
         }) =>
         columns(Atom.to_literal(a)) > room
+      /* Anything without that precise literal spelling needs the printer. */
       | _ => false
       };
     /* Each list item needs at least one visible token. Avoid sending
        the entire list to the printer when the work guard still permits it. */
-    let many_items = switch (node) {
-    | Exp({term:ListLit((xs,_)),_}) => !List.is_empty(List.drop(xs,room))
-    /* Only list literals can take this shortcut. The ordinary guard
-       bounds work on every shape. */
-    | _ => false
-    };
-    if (many_items || too_long
+    let many_items =
+      switch (node) {
+      | Exp({ term: ListLit((xs, _)), _ }) =>
+        !List.is_empty(List.drop(xs, room))
+      /* Only list literals can take this shortcut. The ordinary guard
+         bounds work on every shape. */
+      | _ => false
+      };
+    if (many_items
+        || too_long
         || !
              Option.exists(whole(~cleanup, room, node), ~f=x =>
                Option.is_some(offer(x))
@@ -798,7 +826,8 @@ let shorten = (~render, available, root) => {
           };
         fit(room);
       | None =>
-        let (even, parts) = group(room, budget, measured, node, offer);
+        let (even, parts) =
+          group(~cleanup, room, budget, measured, node, offer);
         Option.iter(
           parts,
           ~f=((seg, slots, fill)) => {
@@ -816,6 +845,8 @@ let shorten = (~render, available, root) => {
                 switch (slot.shown) {
                 | Exp({ term: Atom(String(_) as a), _ }) =>
                   columns(Atom.to_literal(a))
+                /* Only string slots reserve a quoted token. Start every
+                   other fill with credit for the mark it replaces. */
                 | _ => ellipsis_cost
                 };
               grow(~cleanup, budget, put_child, slot.original, credit);

@@ -653,7 +653,11 @@ let probe_rows = () => {
     row(ProbeWidth(kind), sizes, (n, ()) => show(n, data));
   };
   let samples = (kind, item) =>
-    widths(kind, [20,40,80,160,320], E.list_lit(~ty=Typ.unsettled, List.init(400,item)));
+    widths(
+      kind,
+      [20, 40, 80, 160, 320],
+      E.list_lit(~ty=Typ.unsettled, List.init(400, item)),
+    );
 
   [
     row(
@@ -667,9 +671,12 @@ let probe_rows = () => {
     ),
     widths("10000 numbers", [8, 16, 32, 64, 128], list(10000)),
     samples("400 strings", _ => E.string("Alexandria")),
-    samples("400 records", i => E.tuple_entries([
-      E.labeled("id", E.int(i)), E.labeled("name", E.string("Alexandria")),
-    ])),
+    samples("400 records", i =>
+      E.tuple_entries([
+        E.labeled("id", E.int(i)),
+        E.labeled("name", E.string("Alexandria")),
+      ])
+    ),
     row(
       ProbeSamples,
       [16, 32, 64, 128, 256],

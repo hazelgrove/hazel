@@ -1669,6 +1669,7 @@ let reads = kept => {
           switch (e.term) {
           | Var(s)
           | Atom(String(s)) when marked(s) => Exp.fresh(EmptyHole)
+          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
           | _ => k(e)
           },
       ~f_pat=
@@ -1676,6 +1677,7 @@ let reads = kept => {
           switch (p.term) {
           | Var(s)
           | Atom(String(s)) when marked(s) => Pat.fresh(EmptyHole)
+          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
           | _ => k(p)
           },
       ~f_label=
@@ -1683,6 +1685,7 @@ let reads = kept => {
           switch (l.term) {
           | Label(s) when marked(s) =>
             IdTagged.FreshGrammar.Label.empty_hole()
+          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
           | _ => k(l)
           },
       ~f_typ=
@@ -1690,18 +1693,21 @@ let reads = kept => {
           switch (t.term) {
           | Var(v) when marked(TyVar.written(v)) =>
             Typ.fresh(Unknown(Internal))
+          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
           | _ => k(t)
           },
       ~f_sig=
         (k, s) =>
           switch (s.term) {
           | Invalid(text) when marked(text) => Sig.fresh(EmptyHole)
+          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
           | _ => k(s)
           },
       ~f_tpat=
         (k, t) =>
           switch (t.term) {
           | Var(v) when marked(TyVar.written(v)) => TPat.fresh(EmptyHole)
+          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
           | _ => k(t)
           },
       kept,
@@ -1712,14 +1718,23 @@ let reads = kept => {
     | Pat(_) =>
       switch (AtOnce.exp("let " ++ text ++ " = 0 in 0").term) {
       | Let(p, _, _) => Pat(p)
+      /* The wrapper must survive parsing for us to extract its child. */
       | _ => fail(text)
       }
     | Typ(_) =>
       switch (AtOnce.exp("type T = " ++ text ++ " in 0").term) {
       | TyAlias(_, t, _) => Typ(t)
+      /* The wrapper must survive parsing for us to extract its child. */
       | _ => fail(text)
       }
-    | _ => assert(false)
+    | Mod(_)
+    | MPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Any(_)
+    | TPat(_)
+    | Sig(_)
+    | Label(_) => assert(false)
     };
   if (!Printed.equal.any(expected, got)) {
     QCheck.Test.fail_reportf(
@@ -1761,7 +1776,7 @@ let annotation_tests = [
     "a signature in a value keeps its types, cut or whole",
     `Quick,
     () => {
-      let value = parse("f@<{let x : Int; let y : String}>(1)");
+      let value = AtOnce.exp("f@<{let x : Int; let y : String}>(1)");
       let shown = budget =>
         utility.seg_to_string(
           fst(ProbeUtil.abbreviated_seg_of(utility, budget, value)),

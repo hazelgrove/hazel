@@ -413,9 +413,9 @@ grows a value rather than its text only `eval` (`eval_only`).
 
 The `probe display` family starts with values. It varies the number of
 samples at width 20 and the width of lists of numbers, strings and records.
-It also varies list
-length at width 20. That last check expects constant work on redraw, after
-the first display has counted the linked list for its exact omission marker.
+It also varies list length at width 20. That last check expects constant
+work on redraw, after the first display has counted the linked list for its
+exact omission marker.
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).
