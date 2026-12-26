@@ -680,7 +680,10 @@ x",
       ),
       test_case("Unparenthesized labeled tuple element in list", `Quick, () => {
         exp_check(
-          list_lit([tuple_entries([labeled("l", int(32))]), int(1)]),
+          list_lit(
+            ~ty=Language.Typ.unsettled,
+            [tuple_entries([labeled("l", int(32))]), int(1)],
+          ),
           {|[l=32, 1]|},
         )
       }),
@@ -716,7 +719,11 @@ x",
         exp_check(
           tuple_extension(
             tuple([]),
-            ap(Forward, var("from_lvs"), list_lit([])),
+            ap(
+              Forward,
+              var("from_lvs"),
+              list_lit(~ty=Language.Typ.unsettled, []),
+            ),
           ),
           {|() ... from_lvs([])|},
         )
@@ -753,7 +760,10 @@ x",
           ap(
             Forward,
             var("group_by_label"),
-            tuple([label_lit("l"), list_lit([])]),
+            tuple([
+              label_lit("l"),
+              list_lit(~ty=Language.Typ.unsettled, []),
+            ]),
           ),
           {|group_by_label(`l`,  [])|},
         )
@@ -1068,7 +1078,7 @@ x",
          its shard mask */
       test_case("Cross-sort kid: expression list", `Quick, () =>
         switch (parse_seg([bracket_at(ListLit, Pat)]).term) {
-        | ListLit([{ term: MultiHole([Pat(_)]), _ }]) => ()
+        | ListLit(([{ term: MultiHole([Pat(_)]), _ }], _)) => ()
         | _ => Alcotest.fail("expected a list of a cross-sort hole")
         }
       ),
