@@ -441,9 +441,9 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
 
 For a digit inside **one large definition**, use the same bundle and
 counter directly. Choose `module`, `list`, `table`, `case`, `chain`,
-`member-chain` or
-`chain-case` and a positive size (members, elements, rows, rules
-or local bindings). Use `member-chain` to put the function inside a module.
+`member-chain` or `chain-case` and a positive size (members, elements,
+rows, rules or local bindings). Compare `chain` with `member-chain` to
+edit the same function alone and inside a module.
 
 ```sh
 node --stack-size=8192 -r ./bench/scaling/count_work.js \
@@ -458,14 +458,22 @@ the path to the next draw from work the browser can defer. It excludes the
 draw itself. The last columns count chunks measured anew, items parsed
 and total chunks. These diagnostic sizes do not run in CI.
 
-CI edits a number in the middle of each 64-line shape. The work budgets
-count terms kept by identity, entries added to the program term map for a
-chain and the height of chunks measured again. A
-single rebuilt chunk can be the entire definition, so counting chunks
-alone would miss that regression. The scaling harness also checks two
-smaller comparisons on startup. Replacing a list must stay within 88%
-of reading it once, and restoring unchanged siblings must take at most
-twice the work of scanning them. Both use the block counter.
+CI edits a number in the middle of each 64-line shape. A single rebuilt
+chunk can be the entire definition, so the budgets count lines measured
+again. For a list of numbers the parser keeps the grouping. For a table
+or a case it also keeps the terms of unchanged rows or patterns.
+
+A function with local definitions can keep the very same terms and still
+copy every binding back into the program maps. The chain budget therefore
+also counts the term bindings contributed by changed items. Each enclosing
+`let` needs its new body. Only the edited definition needs a new pattern
+or value. A separate budget checks a table in a function with just one
+or two local definitions.
+
+The scaling harness also checks two smaller comparisons on startup.
+Replacing a list must stay within 88% of reading it once, and restoring
+unchanged siblings must take at most twice the work of scanning them.
+Both use the block counter.
 
 ### When it fails
 
