@@ -10,6 +10,7 @@ Stdlib.Printexc.register_printer(exn => {
 let suites =
   SuiteRunner.prepare(
     [
+      Test_StaticsAdapton.tests,
       Test_LazyHydration.tests,
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,

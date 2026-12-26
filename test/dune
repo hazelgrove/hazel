@@ -19,7 +19,8 @@
   junit_alcotest
   bisect_ppx.runtime
   str
-  virtual_dom.vdom_test_helpers)
+  virtual_dom.vdom_test_helpers
+  adapton)
  (modes js)
  ; No source map: it is nearly half the bundle, every test process reads it,
  ; and node does not use it unless asked. To have it (test/README.md):

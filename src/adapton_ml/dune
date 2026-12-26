@@ -1,0 +1,10 @@
+; adapton-ml (Adapton/adapton-ml, main at 3478627001: release 0.3.0 with the v8 direct repair counts
+; (#18), shared trie path symbols (#15), the obsolete-reader guard (#14) and #24's lower-allocation repair),
+; vendored for the statics experiment of Hazel
+; report 98: Adapton's engine over OCaml data, named cells and thunks in a demanded computation graph, its hash
+; tries and its loops.
+
+(library
+ (name adapton)
+ (flags
+  (:standard -w -a)))

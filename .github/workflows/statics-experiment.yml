@@ -1,0 +1,55 @@
+name: Statics experiment
+# Hazel report 98's statics experiment (test/Test_StaticsAdapton.re), on its own: built without coverage
+# instrumentation, run alone under node with a large stack and no 20-minute limit, its output streamed to the log
+# and kept as an artifact. The regular checks skip it (it runs only when STATICS_EXPERIMENT=1).
+on:
+  push:
+    branches: [ "statics-adapton-experiment" ]
+  workflow_dispatch:
+    inputs:
+      profile_only:
+        description: "only the CPU profiles (statics and MakeTerm), not the experiment"
+        type: boolean
+        default: false
+      shapes:
+        description: "which program shapes, comma-separated: small, large, chain"
+        type: string
+        default: "small,large"
+      verify:
+        description: "the node-by-node check after every edit (1), or none, for timing (0)"
+        type: string
+        default: "0"
+
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build the test bundle (no instrumentation)
+        run: dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
+      - name: Run the experiment
+        if: ${{ !inputs.profile_only }}
+        run: |
+          lscpu | sed -n 's/^Model name: *//p;s/^CPU(s): *//p' | paste -sd' ' | sed 's/^/STATICS-MACHINE /'
+          ulimit -s unlimited || ulimit -s 1000000
+          STATICS_SHAPES="${{ inputs.shapes }}" STATICS_VERIFY="${{ inputs.verify || '0' }}" STATICS_EXPERIMENT=1 node --stack-size=500000 --require ./_build/default/test/idb_stub.js \
+            ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 | tee statics.log
+      - name: Profile dev's statics and MakeTerm alone (2,000 definitions, ten of each)
+        if: always()
+        run: |
+          ulimit -s unlimited || ulimit -s 1000000
+          STATICS_EXPERIMENT=profile node --stack-size=500000 --cpu-prof --cpu-prof-dir=prof --cpu-prof-interval 200 \
+            --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test StaticsAdapton 2>&1 \
+            | grep -E 'STATICS-PROFILE|rror' | tee profile.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: statics-experiment
+          path: |
+            statics.log
+            profile.log
+            prof/
