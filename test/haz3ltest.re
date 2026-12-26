@@ -184,6 +184,7 @@ let suites =
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
+      Test_HighlightProjector.tests,
     ],
   );
 
