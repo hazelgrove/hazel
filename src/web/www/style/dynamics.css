@@ -268,11 +268,8 @@ svg.shard.incremental-active .incremental-sweep {
 
 /* on: the program's value shows in a drawer below its last line */
 #dynamics .dyn-glyph.on {
-  background-color: color-mix(
-    in oklch,
-    var(--ci-dynamics-bkg),
-    var(--ci-status-text) 18%
-  );
+  box-shadow: inset 0 0 0 2rem
+    color-mix(in oklch, var(--ci-status-text) 18%, transparent);
 }
 
 #dynamics .status {
