@@ -5,6 +5,8 @@ module Model: {
   type t = {
     root: Language.Sort.t,
     state,
+    /* The last edit still owns the caret and awaits a checked offer. */
+    awaiting_offer: bool,
     syntax: CachedSyntax.t,
   };
   let shown: t => Language.Shown.t;

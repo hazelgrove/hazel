@@ -304,6 +304,11 @@ let calculate =
       dyn_map,
       old: t,
     ) => {
+  /* Keep the samples that sized the drawers alongside their last
+     checked types, even if an interrupted run delivers no samples. */
+  let dyn_map =
+    PageStatics.pending(info_map) && Sort.equal(old.root, root)
+      ? old.sources.dynamics : dyn_map;
   let same =
     Bool.equal(show_implicit_quantifiers, old.shape_show_implicit_quantifiers)
     && ProbeProj.same_sources(

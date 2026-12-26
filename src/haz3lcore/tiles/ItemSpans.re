@@ -945,6 +945,22 @@ let slice = (lv: level, k: int): Segment.t => {
   Array.to_list(Array.sub(lv.pieces, ~pos=sp.lo, ~len=sp.hi - sp.lo));
 };
 
+/* Keep a module definition's header, signature and brace, leaving its
+   members to their own level. */
+let without_members = (lv: level, k) => {
+  let seg = slice(lv, k);
+  switch (site_of(lv, k)) {
+  | None => seg
+  | Some(site) =>
+    switch (brace_of(lv.pieces, site)) {
+    | None => seg
+    | Some(brace) =>
+      let (i, p) = with_members(site, brace, []);
+      ListUtil.put_nth(i - lv.spans[k].lo, p, seg);
+    }
+  };
+};
+
 /* the level's partition, each slice keyed by its span's anchor; a level
    with no item (only trivia) is one slice, keyed by its first piece */
 let keyed = (lv: level): list((Id.t, Segment.t)) =>

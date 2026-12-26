@@ -257,11 +257,12 @@ let is_function_type = Language.Typ.is_arrow(~under_polys=true);
    function is what it is expected to be, as for a `?`-typed term in a
    function's place. */
 let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
-  switch (PageStatics.lookup_exp(id, info_map)) {
+  switch (PageStatics.optional(PageStatics.lookup_exp(id, info_map))) {
   | Some({ elab_syn_ty, ana, _ }) =>
     is_function_type(elab_syn_ty) || is_function_type(ana)
   | None =>
-    PageStatics.ty_of(id, info_map) |> Option.exists(~f=is_function_type)
+    PageStatics.optional(PageStatics.ty_of(id, info_map))
+    |> Option.exists(~f=is_function_type)
   };
 
 let has_function_type = (id, info_map) =>
@@ -462,8 +463,10 @@ let can_probe = (id, info_map) =>
     info_map,
     ~local=
       () =>
-        PageStatics.is_empty(info_map)
-        || Language.Info.is_typable_term(PageStatics.lookup(id, info_map)),
+        PageStatics.count(info_map) == 0
+        || Language.Info.is_typable_term(
+             PageStatics.optional(PageStatics.lookup(id, info_map)),
+           ),
     ~remote=r => !Id.Map.mem(r.unprobeable, id),
   );
 let candidate_allowed_by_term_sort =

@@ -223,8 +223,13 @@ module Update = {
                      ctx
                      |> {
                        let.calc statics = statics;
-                       Haz3lcore.PageStatics.of_cache(statics)
-                       |> Haz3lcore.PageStatics.ctx_of(id)
+                       /* The theorem and this table are of the same check,
+                          the one that asked for the run. A later edit may
+                          be waiting for its own check by now, and brings
+                          no new result if it changes no meaning. So this
+                          does not ask about the present program. */
+                       statics.info_map
+                       |> Statics.Map.ctx_of(id)
                        |> Option.value(~default=Ctx.empty)
                        |> List.fold_left(
                             ~f=Ctx.extend,

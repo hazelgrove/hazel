@@ -31,7 +31,11 @@ let print =
     switch (index) {
     | Some(index) =>
       print("id:" ++ Id.to_string(index));
-      switch (PageStatics.lookup(index, PageStatics.of_cache(statics))) {
+      switch (
+        PageStatics.optional(
+          PageStatics.lookup(index, PageStatics.of_cache(statics)),
+        )
+      ) {
       | Some(ci) => print(Language.Info.show(ci))
       | None => print("DEBUG: No CI found for index")
       };

@@ -58,12 +58,12 @@ let at_caret =
         Poly.equal(request, answered) ? Some(id) : None;
       | None =>
         let* snapshot =
-          PageStatics.optional(PageStatics.completion(statics));
+          PageStatics.optional(PageStatics.completion(checked));
         /* Segment.equal ignores ids. A local check must refer to this source. */
         Poly.compare(source, snapshot.source) == 0
           ? resolve(snapshot.completed, request) : None;
       };
-    let* info = PageStatics.lookup(id, checked);
+    let* info = PageStatics.optional(PageStatics.lookup(id, checked));
     switch (info) {
     | InfoExp({ user_term: { term: EmptyHole, _ }, _ })
     | InfoPat({ user_term: { term: EmptyHole, _ }, _ }) => Some(info)

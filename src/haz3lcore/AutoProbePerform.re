@@ -15,7 +15,7 @@ let local_toplevel_def_body_id =
   open Language;
 
   let unwrap_test = (id: Id.t): Id.t =>
-    switch (PageStatics.lookup(id, statics)) {
+    switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
     | Some(
         InfoExp({
           user_term: { term: Test(body) | HintedTest(body, _), _ },
@@ -27,7 +27,7 @@ let local_toplevel_def_body_id =
     };
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
-    switch (PageStatics.lookup(id, statics)) {
+    switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
     | Some(
         InfoExp({
           user_term: { term: Let(_, def, _) | ModuleExp(_, def, _), _ },
@@ -83,7 +83,7 @@ let local_toplevel_def_body_id =
         let anc_id = ancestors[idx];
         let child_id = idx == 0 ? starting_id : ancestors[idx - 1];
         let at = e => Id.equal(child_id, IdTagged.rep_id(e));
-        switch (PageStatics.lookup(anc_id, statics)) {
+        switch (PageStatics.optional(PageStatics.lookup(anc_id, statics))) {
         | Some(InfoExp({ user_term, _ })) =>
           let rest = Exp.item_rest(user_term);
           if (Option.exists(rest, ~f=at)) {
@@ -148,7 +148,7 @@ let local_toplevel_def_body_id =
   let dedup_adjacent = ids =>
     List.remove_consecutive_duplicates(~equal=Id.equal, ids);
 
-  switch (PageStatics.lookup(id, statics)) {
+  switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
   | Some(info) =>
     let ancestors = dedup_adjacent(Info.ancestors_of(info));
     let target =
@@ -329,7 +329,7 @@ let update_autoprobe =
     switch (prev_anchors, current_anchors) {
     | ([_, ..._], [_, ..._]) when !same_mode => false
     | ([prev, ..._], [current, ..._]) =>
-      switch (PageStatics.lookup(prev, info_map)) {
+      switch (PageStatics.optional(PageStatics.lookup(prev, info_map))) {
       | None => true
       | Some(info) =>
         List.mem(Info.ancestors_of(info), current, ~equal=Id.equal)

@@ -511,7 +511,13 @@ let probearium =
        );
   let indicated_can_probe =
     Option.exists(indicated_id, ~f=id =>
-      switch (PageStatics.lookup(id, PageStatics.of_cache(editor.statics))) {
+      switch (
+        PageStatics.display_info(
+          Decoration,
+          id,
+          PageStatics.of_cache(editor.statics),
+        )
+      ) {
       | Some(InfoExp(_) | InfoPat(_)) => true
       | Some(
           InfoDrv(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |

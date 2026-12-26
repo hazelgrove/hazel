@@ -15,8 +15,8 @@ let current = (revision, answer) =>
   | _ => QCheck.Test.fail_report("missing or wrong revision")
   };
 
-/* Compare with the checker and the old highlighting convention, including
-   the selected label of a projected type. Use all ids, not just binders. */
+/* Compare answers with the checker and check the group of names from
+   every member. Include ids that are neither binders nor uses. */
 let agreement = (~root, z) => {
   let s =
     CachedStatics.init(
@@ -39,23 +39,25 @@ let agreement = (~root, z) => {
   );
   let at = id => {
     let direct = Statics.Map.lookup(id, map);
-    let here = current(s.revision, Q.here(source, id));
+    let found = current(s.revision, Q.lookup(id, source));
+    let facts = info => (
+      Info.id_of(info),
+      Info.cls_of(info),
+      Info.sort_of(info),
+      Info.is_error(info),
+      Info.is_warning(info),
+    );
     require(
       "term",
-      switch (direct, here) {
-      | (None, None) => true
-      | (Some(info), Some(h)) =>
-        Poly.equal(Info.cls_of(info), h.cls)
-        && Sort.equal(Info.sort_of(info), h.sort)
-        && Bool.equal(Info.is_error(info), h.error)
-        && Bool.equal(Info.is_warning(info), h.warning)
-        && Option.equal(
-             Typ.equal_with_annotations,
-             Statics.Map.ty_of(id, map),
-             h.ty,
-           )
-      | _ => false
-      },
+      Poly.equal(Option.map(found, ~f=facts), Option.map(direct, ~f=facts)),
+    );
+    require(
+      "type",
+      Option.equal(
+        Typ.equal_with_annotations,
+        current(s.revision, Q.ty_of(id, source)),
+        Statics.Map.ty_of(id, map),
+      ),
     );
     require(
       "binding",
@@ -65,32 +67,37 @@ let agreement = (~root, z) => {
         Option.bind(direct, ~f=Statics.Map.binding_site_of(map)),
       ),
     );
-    let expected =
-      Option.value_map(
-        direct,
-        ~default=[],
-        ~f=info => {
-          let indicated =
-            switch (info) {
-            | InfoTyp({
-                user_term: { term: ProdProjection(_, label), _ },
-                _,
-              }) =>
-              Label.rep_id(label)
-            | _ => Info.id_of(info)
-            };
-          List.filter(Statics.Map.var_highlight_ids(map, info), ~f=other =>
-            !Id.equal(other, indicated)
-          );
-        },
-      );
+    /* Membership is symmetric. Start at a recorded name, since the
+       caret on a projection can be an alias for its label, and a
+       builtin binding can live outside this program. */
+    let others = id => current(s.revision, Q.sites(source, id));
+    let group = id => [id, ...others(id)] |> List.sort(~compare=Id.compare);
+    let peers = others(id);
     require(
-      "other sites",
-      List.equal(
-        Id.equal,
-        current(s.revision, Q.sites(source, id)),
-        expected,
-      ),
+      "never highlight the indicated id",
+      !List.mem(peers, id, ~equal=Id.equal),
+    );
+    Option.iter(
+      List.find(peers, ~f=Id.Map.mem(map)),
+      ~f=other => {
+        let members = group(other);
+        require(
+          "all the other sites form one group",
+          List.length(members) == List.length(peers)
+          + 1
+          && List.for_all(peers, ~f=peer =>
+               List.mem(members, peer, ~equal=Id.equal)
+             ),
+        );
+        List.iter(members, ~f=site =>
+          if (Id.Map.mem(map, site)) {
+            require(
+              "the same group from every member",
+              List.equal(Id.equal, members, group(site)),
+            );
+          }
+        );
+      },
     );
     require(
       "projection",
@@ -158,6 +165,7 @@ let shown = (model: Code.Model.t) => {
     detail(cursor.info),
     detail(cursor.inspected),
     detail(cursor.entry_value),
+    cursor.checking,
     detail(
       ImpliedHole.at_caret(
         ~root=model.editor.root,
@@ -166,13 +174,14 @@ let shown = (model: Code.Model.t) => {
       ),
     ),
     Option.bind(Indicated.index(z), ~f=id =>
-      Option.bind(Q.parent(s, id), ~f=Q.definition_body(s))
+      Option.bind(Q.optional(Q.parent(s, id)), ~f=id =>
+        Q.optional(Q.definition_body(s, id))
+      )
     ),
-    cursor.error_ids,
     Q.marks(s),
     panel(~syntax=model.editor.syntax, model.statics),
     Indicated.binding(z, s),
-    Option.value_map(id, ~default=[], ~f=id => Q.items(Q.sites(s, id))),
+    Option.value_map(id, ~default=[], ~f=id => Q.display_sites(s, id)),
     TyDi.get_unparsed_buffer(z),
   );
 };
@@ -208,15 +217,19 @@ let delayed = (~root, previous, z) => {
       Option.is_none(cursor.info)
       && Option.is_none(cursor.inspected)
       && Option.is_none(cursor.entry_value)
-      && List.is_empty(cursor.error_ids)
+      && Option.is_some(cursor.checking)
+      && List.is_empty(Q.marks(source).errors)
       && List.is_empty(Q.marks(source).warnings)
-      && List.is_empty(panel(~syntax=waiting.editor.syntax, st))
+      && (
+        Option.is_some(st.touched)
+        || List.is_empty(panel(~syntax=waiting.editor.syntax, st))
+      )
       && Option.is_none(ImpliedHole.at_caret(~root, ~statics=st, z)),
     );
     require(
       "old answer",
-      hidden(Q.completion(st))
-      && hidden(Q.here(source, id))
+      hidden(Q.completion(source))
+      && hidden(Q.lookup(id, source))
       && hidden(Q.sites(source, id))
       && hidden(Q.binding(source, id))
       && hidden(Q.problems(source))
@@ -253,8 +266,8 @@ let delayed = (~root, previous, z) => {
         "type after refresh",
         Option.equal(
           Typ.equal,
-          Q.ty_of(id, at(arrived)),
-          Q.ty_of(id, at(now)),
+          Q.optional(Q.ty_of(id, at(arrived))),
+          Q.optional(Q.ty_of(id, at(now))),
         ),
       );
     },
@@ -264,7 +277,7 @@ let delayed = (~root, previous, z) => {
 
 let cases =
   Fuzz.edits(
-    ~steps=5,
+    ~steps=QuickAndSlow.is_quick_run ? 1 : 5,
     QCheck.int_bound(Array.length(Fuzz.item_programs(~root=Exp)) - 1),
   );
 let through_edits = (check, inputs) => {
@@ -275,6 +288,7 @@ let through_edits = (check, inputs) => {
       ignore(
         Fuzz.edited(
           ~root,
+          ~load=Test_IncrementalLaw.load,
           ~observe=(_, z) => observe(z),
           Fuzz.item_programs(~root),
           ~edit=n => [Fuzz.wide_action_of(n)],
@@ -357,6 +371,15 @@ let fast_tab = () => {
     let result = key(TAB, model);
     Printer.of_segment(MakeTerm.semantic_source(result.editor.state.zipper));
   };
+  let preview = calculate(~is_edited=true, ~statics_mode=Defer, typed);
+  Alcotest.(
+    check(
+      option(string),
+      "visible before Tab",
+      Some("ngth"),
+      TyDi.get_unparsed_buffer(preview.editor.state.zipper),
+    )
+  );
   let immediate = commit(Force);
   require(
     "accepted length",
@@ -365,8 +388,293 @@ let fast_tab = () => {
   Alcotest.(check(string, "Tab during debounce", immediate, commit(Defer)));
 };
 
-/* Deliver a real wire answer twice, then out of order against a different
-   request. Compare the drawn page with one that never used a worker. */
+/* The check comes without a key: the suggestion that it allows has to come
+   with it. */
+let late_offer = () => {
+  let offered = (model: Code.Model.t) =>
+    TyDi.get_unparsed_buffer(model.editor.state.zipper);
+  let waiting =
+    Test_Editing.parse_zipper("let m = (length=1,x=2) in m.le¦")
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk(
+         ~statics={
+           ...CachedStatics.empty,
+           requested: CachedStatics.fresh_revision(),
+         },
+       )
+    |> calculate(~is_edited=true, ~statics_mode=Defer);
+  Alcotest.(check(option(string), "while waiting", None, offered(waiting)));
+  let arrived = calculate(~is_edited=false, ~statics_mode=Force, waiting);
+  Alcotest.(
+    check(option(string), "with the check", Some("ngth"), offered(arrived))
+  );
+};
+
+/* The result of a run can arrive when an edit is waiting for its check. If
+   the edit means nothing, as a space does, no other run follows: what the
+   result brings must be complete. */
+let theorem_context = () => {
+  module Live = Test_Evaluator_ProbeFocus.Live;
+  let autoprobe_mode = AutoProbe.Off;
+  let has_a = (t: Live.t) =>
+    switch (Id.Map.data(t.cell.result.theorems.thm_map)) {
+    | [{ ctx, _ }] =>
+      Option.is_some(
+        Ctx.lookup_var(Util.Calc.get_saved(Ctx.empty, ctx), "a"),
+      )
+    | _ => Alcotest.fail("expected one theorem")
+    };
+  let t =
+    Live.load(~autoprobe_mode, "let a = 1 in\ntheorem t = a == a in\na + 2");
+  Alcotest.(check(bool, "at first", true, has_a(t)));
+  let t =
+    t
+    |> Live.caret_to(2, 5)
+    |> Live.act(~autoprobe_mode, Insert("3"))
+    |> Live.act(~autoprobe_mode, ~statics_mode=Defer, Insert(" "))
+    |> Live.finish(~autoprobe_mode);
+  Alcotest.(check(bool, "while the check waits", true, has_a(t)));
+  let t =
+    Live.calculate(~autoprobe_mode, ~statics_mode=Force, ~is_edited=false, t);
+  Alcotest.(check(bool, "after the check", true, has_a(t)));
+};
+
+let awaiting_edit = code => {
+  let start =
+    Test_Editing.parse_zipper(code)
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk
+    |> calculate(~is_edited=true, ~statics_mode=Force);
+  let edit = (m: Code.Model.t) =>
+    Web.CodeEditable.Update.update(
+      ~settings={
+        ...Web.Settings.Model.init,
+        core: settings,
+      },
+      Perform(Insert("a")),
+      m,
+    ).
+      model
+    |> calculate(~is_edited=true, ~statics_mode=Defer);
+  (start, edit(edit(start)));
+};
+let calm_marks = () => {
+  let (start, waiting) =
+    awaiting_edit("let y : Int = true in let b : Int = false¦ in b + y");
+  let source = Q.of_cache(waiting.statics);
+  let marks = Q.display_marks(source);
+  require(
+    "two errors originally",
+    List.length(start.statics.error_ids) == 2,
+  );
+  require(
+    "only the untouched definition stays marked",
+    Q.pending(source)
+    && List.length(marks.errors) == 1
+    && List.equal(
+         Id.equal,
+         panel(~syntax=waiting.editor.syntax, waiting.statics),
+         marks.errors,
+       )
+    && List.is_empty(Q.marks(source).errors),
+  );
+};
+/* A module's header and each member have independent decoration. */
+let module_marks = () => {
+  let (start, waiting) =
+    awaiting_edit("module M¦ = { let x : Int = true; let y = 2 } in M.y");
+  let id = Option.value_exn(Indicated.site(start.editor.state.zipper));
+  let source = Q.of_cache(waiting.statics);
+  require(
+    "module originally highlighted",
+    !List.is_empty(Q.display_sites(Q.of_cache(start.statics), id)),
+  );
+  require(
+    "hide changed module name",
+    List.is_empty(Q.display_sites(source, id)),
+  );
+  require(
+    "keep its member's error",
+    List.length(Q.display_marks(source).errors) == 1,
+  );
+};
+let moved_offer = () => {
+  let ui = {
+    ...Web.Settings.Model.init,
+    core: settings,
+  };
+  let key = (action, m) =>
+    Web.CodeEditable.Update.update(~settings=ui, action, m).model;
+  let moved =
+    Test_Editing.parse_zipper("let length = 1 in le + 2¦ + ?")
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk
+    |> calculate(~is_edited=true, ~statics_mode=Force)
+    |> key(Perform(Insert("3")))
+    |> calculate(~is_edited=true, ~statics_mode=Defer)
+    |> key(Perform(Test_Editing.move_point(~col=20, ())))
+    |> calculate(~is_edited=false, ~statics_mode=Defer);
+  let arrived = calculate(~is_edited=false, ~statics_mode=Force, moved);
+  Alcotest.(
+    check(
+      option(string),
+      "no offer after moving",
+      None,
+      TyDi.get_unparsed_buffer(arrived.editor.state.zipper),
+    )
+  );
+  let tabbed = key(TAB, moved);
+  let text = (m: Code.Model.t) =>
+    Printer.of_segment(MakeTerm.semantic_source(m.editor.state.zipper));
+  Alcotest.(
+    check(string, "no invisible acceptance", text(moved), text(tabbed))
+  );
+};
+let pending_inspector = () => {
+  let check = (code, expected) => {
+    let m =
+      Test_Editing.parse_zipper(code)
+      |> Editor.Model.mk(~root=Exp)
+      |> Code.Model.mk
+      |> calculate(~is_edited=true, ~statics_mode=Defer);
+    let cursor =
+      Code.Model.get_cursor_info(m) |> Web.Cursor.map(_ => assert(false));
+    let shown =
+      Web.CursorInspector.view(
+        ~globals=
+          Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+        cursor,
+      )
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.inner_text;
+    require(
+      shown,
+      String.is_substring(shown, ~substring=expected)
+      && !String.is_substring(shown, ~substring="Whitespace"),
+    );
+  };
+  check("let x = 1 in x¦", "Variable reference");
+  check("123¦", "Number literal");
+  check("let m = (length=1,x=2) in m.le¦", "Label");
+};
+/* One evaluation is already in flight when a new edit defers checking.
+   Run the same edit both ways. Deliver the result before or after a move
+   to another word, and sometimes move back. */
+let tails =
+  QuickAndSlow.is_quick_run ? [|""|] : Fuzz.item_programs(~root=Exp);
+let interleaved = {
+  module Live = Test_Evaluator_ProbeFocus.Live;
+  let act = Live.act(~autoprobe_mode=Off);
+  let finish = Live.finish(~autoprobe_mode=Off);
+  let code = tail => {
+    let views = "(^^probe_drawer(length), ^^table([(x=1,y=2)]), ^^livelit(^slider(50)))";
+    "let length = 1 in\nlet miss = le in\n"
+    ++ (
+      String.is_empty(tail)
+        ? views : "let views = " ++ views ++ " in\n" ++ tail
+    );
+  };
+  let point = (row, col) => Action.Move(Point(Live.point(row, col), None));
+  let started =
+    Array.map(tails, ~f=tail =>
+      lazy(
+        Live.load(
+          ~autoprobe_mode=Off,
+          ~parse=
+            PersistentZipper.parse_text(~root=Exp, ~source="delayed check"),
+          code(tail),
+        )
+        |> act(point(0, 14))
+        |> act(Insert("2"))
+      )
+    );
+  ((i, (digit, moves, deliver_first))) => {
+    let start = Lazy.force(started[i]);
+    let before = {
+      ...start,
+      queued: ref(start.queued^),
+    };
+    let syntax = (t: Live.t) => t.cell.editor.editor.syntax;
+    let same_layout = (a, b) =>
+      Id.Map.equal(Poly.equal, syntax(a).shape_map, syntax(b).shape_map)
+      && Id.Map.equal(
+           Int.equal,
+           syntax(a).refractor_rows,
+           syntax(b).refractor_rows,
+         );
+    let marks = (t: Live.t) =>
+      Q.display_marks(Q.of_cache(t.cell.editor.statics));
+    require("open drawer", !Id.Map.is_empty(syntax(before).refractor_rows));
+    require(
+      "table and livelit",
+      Id.Map.length(syntax(before).shape_map) >= 2,
+    );
+    require("marked definitions", !List.is_empty(marks(before).errors));
+    require("result in flight", !List.is_empty(before.queued^));
+    let edit = (t: Live.t, mode) =>
+      act(~statics_mode=mode, Insert(Int.to_string(digit)), t);
+    let move = t =>
+      switch (moves) {
+      | 0 => t
+      | 1 => act(point(1, 13), t)
+      | _ => t |> act(point(1, 13)) |> act(point(0, 16))
+      };
+    let immediate =
+      edit(
+        {
+          ...before,
+          queued: ref([]),
+        },
+        Force,
+      )
+      |> move;
+    let stable = (t: Live.t) => {
+      let q = Q.of_cache(t.cell.editor.statics);
+      require("pending", Q.pending(q));
+      require("layout while waiting", same_layout(before, t));
+      require("untouched marks", Poly.equal(marks(before), marks(t)));
+      List.iter(marks(t).errors, ~f=id =>
+        require(
+          "no command evidence",
+          Option.is_none(Q.optional(Q.lookup(id, q)))
+          && Option.is_none(Q.optional(Q.binding(q, id))),
+        )
+      );
+      t;
+    };
+    let waiting = edit(before, Defer) |> stable;
+    /* A run without samples (for example an interrupted run) can also
+       arrive while waiting. Do not collapse the drawer in that frame. */
+    ignore(
+      Live.time_out(
+        ~autoprobe_mode=Off,
+        {
+          ...waiting,
+          queued: ref(waiting.queued^),
+        },
+      )
+      |> stable,
+    );
+    let waiting =
+      deliver_first
+        ? waiting |> finish |> stable |> move |> stable
+        : waiting |> move |> stable |> finish |> stable;
+    let arrived =
+      Live.calculate(
+        ~autoprobe_mode=Off,
+        ~is_edited=false,
+        ~statics_mode=Force,
+        waiting,
+      );
+    require("same layout after arrival", same_layout(arrived, immediate));
+    require(
+      "arrival after a move or result",
+      Poly.equal(shown(arrived.cell.editor), shown(immediate.cell.editor)),
+    );
+    true;
+  };
+};
+
 let delivered = (~root, ~base, z) => {
   let model = Code.Model.mk(Editor.Model.mk(~root, z));
   let now = calculate(~is_edited=true, ~statics_mode=Force, model);
@@ -473,18 +781,26 @@ let delivered = (~root, ~base, z) => {
         let id = Info.id_of(info);
         require(
           "type shown at the cursor",
-          Option.equal(Typ.equal, Q.ty_of(id, local), Q.ty_of(id, remote)),
+          Option.equal(
+            Typ.equal,
+            Q.optional(Q.ty_of(id, local)),
+            Q.optional(Q.ty_of(id, remote)),
+          ),
         );
       },
     );
     List.iter(
       Option.value_map(Indicated.site(z), ~default=[], ~f=id =>
-        Q.items(Q.sites(local, id))
+        Q.display_sites(local, id)
       ),
       ~f=id =>
       require(
         "highlight sort",
-        Option.equal(Sort.equal, Q.sort(local, id), Q.sort(remote, id)),
+        Option.equal(
+          Sort.equal,
+          Q.optional(Q.sort(local, id)),
+          Q.optional(Q.sort(remote, id)),
+        ),
       )
     );
     Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
@@ -513,16 +829,16 @@ let tests = (
     through_edits((~root) => delivered(~root, ~base=ref(None))),
   )
   @ QuickAndSlow.law(
-      ~quick=1,
+      ~quick=3,
       ~count=100,
       "answers agree with direct reads at both roots",
       cases,
       through_edits((~root, z) => agreement(~root, z)),
     )
   @ QuickAndSlow.law(
-      ~quick=1,
+      ~quick=3,
       ~count=100,
-      "only current answers reach the page after an edit",
+      "commands wait and the display catches up after an edit",
       cases,
       through_edits((~root) => {
         let before = ref(None);
@@ -543,8 +859,34 @@ let tests = (
             );
       }),
     )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=36,
+      "edits with moves and arriving results",
+      QCheck.(
+        pair(
+          int_bound(Array.length(tails) - 1),
+          triple(int_bound(9), int_bound(2), bool),
+        )
+      ),
+      interleaved,
+    )
   @ [
+    Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),
+    Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
+    Alcotest.test_case("module and member marks", `Quick, module_marks),
     Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
+    Alcotest.test_case("no completion on moving away", `Quick, moved_offer),
     Alcotest.test_case("Tab during debounce", `Quick, fast_tab),
+    Alcotest.test_case(
+      "the suggestion comes with the check",
+      `Quick,
+      late_offer,
+    ),
+    Alcotest.test_case(
+      "a result during debounce keeps the theorem's context",
+      `Quick,
+      theorem_context,
+    ),
   ],
 );

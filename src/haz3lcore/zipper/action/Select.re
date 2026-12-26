@@ -702,8 +702,9 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
 /* See `select_as_parent` */
 let def_body_indicated = (z: t, info_map: PageStatics.t): option(Id.t) => {
   let* id = Indicated.index(z);
-  let* parent_id = PageStatics.parent(info_map, id);
-  let* body_id = PageStatics.definition_body(info_map, parent_id);
+  let* parent_id = PageStatics.optional(PageStatics.parent(info_map, id));
+  let* body_id =
+    PageStatics.optional(PageStatics.definition_body(info_map, parent_id));
   id == body_id ? Some(body_id) : None;
 };
 
@@ -731,10 +732,10 @@ let parent_is_rule = (id: Id.t, z: t, info_map): option(Id.t) => {
     };
   };
   let parent_cls = {
-    let* parent_id = PageStatics.parent(info_map, id);
+    let* parent_id = PageStatics.optional(PageStatics.parent(info_map, id));
     let+ parent_statics =
-      PageStatics.optional(PageStatics.here(info_map, parent_id));
-    parent_statics.cls;
+      PageStatics.optional(PageStatics.lookup(parent_id, info_map));
+    Language.Info.cls_of(parent_statics);
   };
   switch (is_inside_rule(z)) {
   | Some(rule_id) when parent_cls == Some(Exp(Match)) => Some(rule_id)
@@ -745,7 +746,7 @@ let parent_is_rule = (id: Id.t, z: t, info_map): option(Id.t) => {
 let parent_term_id = (id: Id.t, z: t, info_map) =>
   switch (parent_is_rule(id, z, info_map)) {
   | Some(rule_id) => Some(rule_id)
-  | None => PageStatics.parent(info_map, id)
+  | None => PageStatics.optional(PageStatics.parent(info_map, id))
   };
 
 let is_rule_tile =
@@ -756,7 +757,7 @@ let is_rule_tile =
 /* Check if from_id is the body of the definition at parent_id. */
 let is_def_body = (from_id, parent_id, info_map) =>
   Option.exists(
-    PageStatics.definition_body(info_map, parent_id),
+    PageStatics.optional(PageStatics.definition_body(info_map, parent_id)),
     ~f=Id.equal(from_id),
   );
 
@@ -849,7 +850,8 @@ let select_enclosing_term =
           z'.selection.content == sel
         );
       if (sel_matches) {
-        let* parent_id = PageStatics.parent(info_map, root_id);
+        let* parent_id =
+          PageStatics.optional(PageStatics.parent(info_map, root_id));
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {
         /* Selection is partial or matches only def header:

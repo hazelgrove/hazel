@@ -127,7 +127,15 @@ let answer = (q, cache: CachedStatics.t) => {
   let { PageStatics.errors, warnings } = Q.marks(source);
   let sites =
     Option.value_map(q.indicated, ~default=Id.Map.empty, ~f=id =>
-      Id.Map.set(Id.Map.empty, ~key=id, ~data=Q.items(Q.sites(source, id)))
+      Id.Map.set(
+        Id.Map.empty,
+        ~key=id,
+        ~data=
+          switch (Q.sites(source, id)) {
+          | Current(_, ids) => ids
+          | Pending(_) => []
+          },
+      )
     );
   let collect = (ids, get) =>
     List.fold(ids, ~init=Id.Map.empty, ~f=(map, id) =>
@@ -135,7 +143,10 @@ let answer = (q, cache: CachedStatics.t) => {
         Id.Map.set(map, ~key=id, ~data)
       )
     );
-  let sorts = collect(List.concat(values(sites)), Q.sort(source));
+  let sorts =
+    collect(List.concat(values(sites)), id =>
+      Q.optional(Q.sort(source, id))
+    );
   let projections =
     collect(q.projections, id => Q.optional(Q.projection(source, id)));
   let implied =
@@ -153,15 +164,15 @@ let answer = (q, cache: CachedStatics.t) => {
     @ Id.Map.keys(cache.probe_ids);
   let definition_bodies =
     collect(
-      List.filter_map(focus, ~f=Q.parent(source)),
-      Q.definition_body(source),
+      List.filter_map(focus, ~f=id => Q.optional(Q.parent(source, id))), id =>
+      Q.optional(Q.definition_body(source, id))
     );
   let related =
     List.concat_map(
       focus,
       ~f=id => {
         let children =
-          switch (Q.lookup(id, source)) {
+          switch (Q.optional(Q.lookup(id, source))) {
           | Some(InfoExp({ user_term: { term: Dot(_, label), _ }, _ }))
           | Some(
               InfoTyp({
@@ -180,8 +191,8 @@ let answer = (q, cache: CachedStatics.t) => {
           | _ => []
           };
         let parent =
-          Option.bind(Q.parent(source, id), ~f=parent =>
-            switch (Q.lookup(parent, source)) {
+          Option.bind(Q.optional(Q.parent(source, id)), ~f=parent =>
+            switch (Q.optional(Q.lookup(parent, source))) {
             /* A let includes the rest of the file. Its body is not a local detail. */
             | Some(
                 InfoExp({
@@ -198,7 +209,10 @@ let answer = (q, cache: CachedStatics.t) => {
         /* The inspector stops at the first value of a nested label.
            A probe follows the entry chain all the way down. */
         @ Option.to_list(
-            Option.map(Q.entry_value(source, id), ~f=Any.rep_id),
+            Option.map(
+              Q.optional(Q.entry_value(source, id)),
+              ~f=Any.rep_id,
+            ),
           )
         @ [ProbeTargets.entry_to_value(id, source)];
       },
@@ -210,12 +224,12 @@ let answer = (q, cache: CachedStatics.t) => {
   let ids =
     ids
     @ List.filter_map(ids, ~f=id =>
-        Option.map(Q.lookup(id, source), ~f=Info.id_of)
+        Option.map(Q.optional(Q.lookup(id, source)), ~f=Info.id_of)
       );
-  let bindings = collect(ids, Q.binding_site_of(source));
+  let bindings = collect(ids, id => Q.optional(Q.binding(source, id)));
   let definitions_of =
     collect(values(bindings), binding_id =>
-      Q.enclosing_let_of_binding(~statics=source, ~binding_id)
+      Q.optional(Q.enclosing_let_of_binding(~statics=source, ~binding_id))
     );
   let anchor_sites =
     Option.is_none(q.probe_sites)
@@ -273,7 +287,7 @@ let answer = (q, cache: CachedStatics.t) => {
       );
   let strip = Ctx.retail(~from=builtins, ~onto=Ctx.empty);
   let details =
-    Id.Map.to_alist(collect(ids, id => Q.lookup(id, source)))
+    Id.Map.to_alist(collect(ids, id => Q.optional(Q.lookup(id, source))))
     |> List.map(~f=((id, info)) =>
          switch (Info.map_ctx(strip, info)) {
          | Some(short) => (id, true, short)
@@ -415,6 +429,7 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
     {
       ...pending,
       revision: request_id,
+      touched: None,
       relations: Some(reply.relations),
       error_ids: reply.errors,
       warning_ids: reply.warnings,
@@ -442,51 +457,27 @@ let waiting =
     ...CachedStatics.empty,
     requested: request_id,
   };
-  switch (policy, previous, old.relations) {
-  | (Hide, _, _)
-  | (_, None, _)
-  | (_, _, None) => base
-  | (_, Some(previous), Some(relations)) =>
+  switch (previous, old.relations) {
+  | (Some(before), Some(_)) =>
     let touched =
-      if (Poly.equal(policy, Keep) || phys_equal(previous, source)) {
-        Id.Set.empty;
-      } else {
-        let items = seg => ItemSpans.keyed(ItemSpans.top(~root, seg));
-        let now = Id.Map.of_list(items(source));
-        List.fold(
-          items(previous), ~init=Id.Set.empty, ~f=(ids, (id, pieces)) =>
-          switch (Id.Map.find(now, id)) {
-          | Some(other) when Poly.compare(pieces, other) == 0 => ids
-          | _ => List.fold(Segment.ids(pieces), ~init=ids, ~f=Id.Set.add)
-          }
-        );
+      switch (policy) {
+      | Hide => None
+      | Keep => Some(Id.Map.empty)
+      | Unchanged =>
+        Some(
+          PageStatics.touched_between(
+            ~root,
+            ~before,
+            ~after=source,
+            old.touched,
+          ),
+        )
       };
-    let keep = id => !Id.Set.mem(touched, id);
-    let retain = List.filter(~f=keep);
     {
-      ...base,
-      revision: old.revision,
-      error_ids: retain(old.error_ids),
-      warning_ids: retain(old.warning_ids),
-      info_map: Id.Map.filter_keys(old.info_map, ~f=keep),
-      relations:
-        Some({
-          ...relations,
-          sites: Id.Map.map(relations.sites, ~f=retain),
-          projections: Id.Map.empty,
-          bindings: Id.Map.empty,
-          definitions_of: Id.Map.empty,
-        }),
+      ...old,
+      requested: request_id,
+      touched,
     };
+  | _ => base
   };
 };
-
-let decorations = (s: CachedStatics.t) =>
-  Q.of_cache(
-    Option.is_some(s.relations)
-      ? {
-        ...s,
-        requested: s.revision,
-      }
-      : s,
-  );

@@ -461,6 +461,38 @@ let each_error_style = f =>
     )
   );
 
+/* An empty attribute does not change an SVG. Attributes bypass the
+   drawing memo, so compare with that path as each input changes. */
+let mark_svg = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let html = node => node |> H.unsafe_convert_exn |> H.to_string_html;
+  let draw = (~absolute=true, ~tip=None, ~col=5, ~width=10., cls) => {
+    let font_metrics: Web.FontMetrics.t = {
+      ...Web.FontMetrics.init,
+      col_width: width,
+    };
+    let origin = Util.Point.mk(~row=3, ~col=1);
+    let last = Util.Point.mk(~row=3, ~col);
+    let dims: Web.ShardDec.shard_dims = {
+      font_metrics,
+      measurement: {
+        origin,
+        last,
+      },
+      tips: (tip, None),
+    };
+    let f = attr =>
+      html(Web.ShardDec.simple(dims, ~absolute, ~attr, [cls]));
+    check(string, "same mark", f([Virtual_dom.Vdom.Attr.empty]), f([]));
+  };
+  draw("warning");
+  draw("error");
+  draw(~absolute=false, "error");
+  draw(~tip=Some(Convex), "error");
+  draw(~width=15., "error");
+  draw(~col=6, "error");
+};
+
 /* a measured error draws an arm (the control for the test below) */
 let error_arms_measured = () => {
   let (measured_ids, _, nodes) = error_arms("let g = f in 1");
@@ -1075,6 +1107,11 @@ let nearest_measured_id_cases = [
     "an error inside a fold draws no arm, with or without Simple Indication",
     `Quick,
     error_arms_inside_fold,
+  ),
+  test_case(
+    "retained marks use the current geometry and colour",
+    `Quick,
+    mark_svg,
   ),
   test_case("a measured module semicolon draws", `Quick, semi_arm_measured),
   test_case(

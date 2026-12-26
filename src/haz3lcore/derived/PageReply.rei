@@ -40,4 +40,3 @@ let waiting:
     CachedStatics.t
   ) =>
   CachedStatics.t;
-let decorations: CachedStatics.t => PageStatics.t;

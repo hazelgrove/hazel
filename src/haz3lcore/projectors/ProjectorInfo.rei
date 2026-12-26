@@ -11,6 +11,7 @@ let utility_hidden: ProjectorBase.utility;
 let projection_id: Piece.projector => option(Language.Id.t);
 let mk_info:
   (
+    ~terms: TermMap.t=?,
     ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,

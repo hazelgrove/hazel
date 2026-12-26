@@ -172,7 +172,7 @@ let is_set = (z: Zipper.t): bool =>
  * expression is deleted. */
 let is_left = (~info_map: PageStatics.t, id: Id.t, z: Zipper.t): bool =>
   SampleFocusPerform.has_probe(id, z)
-  && Option.is_some(PageStatics.lookup(id, info_map));
+  && Option.is_some(PageStatics.optional(PageStatics.lookup(id, info_map)));
 
 /* Whether this run can meet or end the pending request; see THE LIFE OF A
  * REQUEST. A probe that a finished run did not have, because it was just
@@ -207,7 +207,7 @@ let is_lost =
     AutoProbe.equal(autoprobe_mode, Caret)
     && List.is_empty(shown.focus.calls)
     && !SampleFocusPerform.has_probe(id, z)
-    && PageStatics.lookup(id, info_map)
+    && PageStatics.optional(PageStatics.lookup(id, info_map))
     |> Option.exists(~f=info =>
          !
            List.exists([id, ...Info.ancestors_of(info)], ~f=id =>

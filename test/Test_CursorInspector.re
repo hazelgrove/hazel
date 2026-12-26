@@ -1674,8 +1674,8 @@ let tests = (
           };
         check(
           list(testable(Id.pp, Id.equal)),
-          "At L, its binding and its uses are highlighted, not the projection",
-          List.sort([l_binding_id, l_use_id], ~compare=Id.compare),
+          "At L, highlight the binding alone",
+          [l_binding_id],
           Indicated.ci_of(z_on_l, Haz3lcore.PageStatics.local(info_map))
           |> Option.value_map(
                ~default=[],

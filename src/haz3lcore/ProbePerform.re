@@ -460,7 +460,7 @@ let toggle_multi =
 
 /* Definition forms (Let/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
 let is_definition_form = (id: Id.t, info_map: PageStatics.t): bool =>
-  switch (PageStatics.lookup(id, info_map)) {
+  switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
   | Some(InfoExp({ user_term: { term: Let(_, _, _), _ }, _ })) => true
   | Some(
       InfoExp({ user_term: { term: Test(_) | HintedTest(_, _), _ }, _ }),
@@ -511,12 +511,12 @@ let toggle_probe =
 let function_sugar_param_anchors =
     (info_map: PageStatics.t, def_id: Id.t): list(Id.t) => {
   let anchors = {
-    let* ci = PageStatics.lookup(def_id, info_map);
+    let* ci = PageStatics.optional(PageStatics.lookup(def_id, info_map));
     let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
       switch (ancs) {
       | [] => None
       | [anc_id, ...rest] =>
-        switch (PageStatics.lookup(anc_id, info_map)) {
+        switch (PageStatics.optional(PageStatics.lookup(anc_id, info_map))) {
         | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
@@ -558,17 +558,21 @@ let step_into_call =
   let ap_id = frame.id;
   /* Tier 1 (static): resolve the fn via its name's let-binding (fn position is a let-bound var). */
   let static_body_id = {
-    let* ci_ap = PageStatics.lookup(ap_id, info_map);
+    let* ci_ap = PageStatics.optional(PageStatics.lookup(ap_id, info_map));
     let* binding_id =
       switch (ci_ap) {
       | InfoExp({
           user_term: { term: Ap(_, { term: Var(_), _ } as fun_expr, _), _ },
           _,
         }) =>
-        PageStatics.binding_site_of(info_map, IdTagged.rep_id(fun_expr))
+        PageStatics.optional(
+          PageStatics.binding(info_map, IdTagged.rep_id(fun_expr)),
+        )
       | _ => None
       };
-    PageStatics.enclosing_let_of_binding(~statics=info_map, ~binding_id);
+    PageStatics.optional(
+      PageStatics.enclosing_let_of_binding(~statics=info_map, ~binding_id),
+    );
   };
   /* Tier 2 (dynamic): fall back to the frame's recorded fn_def_id, for higher-order calls where the static binding site is only a parameter. */
   let* body_id =
@@ -576,7 +580,7 @@ let step_into_call =
     | Some(id) => Some(id)
     | None => frame.fn_def_id
     };
-  let* ci_body = PageStatics.lookup(body_id, info_map);
+  let* ci_body = PageStatics.optional(PageStatics.lookup(body_id, info_map));
 
   /* Promote any multi probe on ap_id to manual so it persists across the jump. */
   let z =
@@ -639,8 +643,11 @@ let step_into_call =
    there, as its value probe is. */
 let can_statics = (id: Id.t, info_map: PageStatics.t): bool => {
   let id = ProbeTargets.entry_to_value(id, info_map);
-  let typable = id => Info.is_typable_term(PageStatics.lookup(id, info_map));
-  switch (PageStatics.lookup(id, info_map)) {
+  let typable = id =>
+    Info.is_typable_term(
+      PageStatics.optional(PageStatics.lookup(id, info_map)),
+    );
+  switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
   | Some(InfoMod(_)) =>
     switch (target_subterm_ids(id, info_map)) {
     | [] => false

@@ -567,13 +567,20 @@ module Live = {
       },
     );
 
-  let load = (~autoprobe_mode=?, ~probe_all as all=false, code: string): t => {
+  let load =
+      (
+        ~autoprobe_mode=?,
+        ~probe_all as all=false,
+        ~parse=s => Haz3lcore.Parser.to_zipper(~root=Exp, s),
+        code: string,
+      )
+      : t => {
     probe_all := all;
     /* another test may have left them: no timer fires while tests run */
     Web.CodeWithStatics.StaticsDebounce.timer_id := None;
     refresh_waits := false;
     let z =
-      switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
+      switch (parse(code)) {
       | Some(z) => z
       | None => fail("Failed to parse: " ++ code)
       };
@@ -4679,6 +4686,7 @@ run(early, [30, 40, 50])|},
                 shown:
                   Shown.of_run(ed.z.refractors.sample_focus, ed.dynamics),
               }),
+            checking: None,
             elaborated: None,
             utility: Haz3lcore.ProjectorInfo.utility_shown,
           };

@@ -874,7 +874,7 @@ let rec go =
     let run =
       switch (CachedStatics.for_zipper(~settings, z, statics)) {
       | Some(initial)
-          when !PageStatics.is_empty(PageStatics.of_cache(initial)) =>
+          when PageStatics.count(PageStatics.of_cache(initial)) > 0 =>
         CompositionGo.Public.go_with_editor_statics(~settings, ~initial)
       | _ => CompositionGo.Public.go
       };

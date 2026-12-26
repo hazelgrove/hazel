@@ -112,6 +112,8 @@ let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;
 let members: (level, int) => option(level);
 /* the span's let chain, if it is a module member that is one */
 let chain: (level, int) => option(level);
+/* A definition's slice without its module literal's members, if any. */
+let without_members: (level, int) => Segment.t;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
 /* a lone module literal item: its member slices, the item with a new

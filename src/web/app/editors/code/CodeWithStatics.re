@@ -68,21 +68,36 @@ module Model = {
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     let info_map = PageStatics.of_cache(model.statics);
+    let indicated_piece =
+      Indicated.for_decoration(model.editor.state.zipper)
+      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece);
     {
       info: Indicated.ci_of(model.editor.state.zipper, info_map),
+      checking:
+        if (PageStatics.pending(info_map)) {
+          let id =
+            Indicated.for_syntax(model.editor.state.zipper)
+            |> Option.map(~f=({ piece, _ }: Indicated.piece) =>
+                 Piece.id(piece)
+               );
+          PageStatics.checking(
+            ~terms=model.editor.syntax.terms,
+            ~id?,
+            info_map,
+          );
+        } else {
+          None;
+        },
       inspected: Indicated.presented_ci(model.editor.state.zipper, info_map),
       entry_value: Indicated.entry_value(model.editor.state.zipper, info_map),
       implied_hole: Lazy.from_val(None),
-      indicated_piece:
-        Indicated.for_decoration(model.editor.state.zipper)
-        |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+      indicated_piece,
       selection: Some(model.editor.state.zipper.selection.content),
       editor: Some(model.editor),
       editor_read_only: true,
       editor_action: x => Some(x),
       undo_action: None,
       redo_action: None,
-      error_ids: PageStatics.marks(info_map).errors,
       contextual_actions: [],
     };
   };
@@ -259,6 +274,12 @@ module Update = {
                     ),
                 ),
               requested: CachedStatics.fresh_revision(),
+              touched:
+                PageStatics.touched(
+                  ~root=editor.root,
+                  editor.state.zipper,
+                  statics,
+                ),
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -349,8 +370,8 @@ module View = {
         },
       _,
     }: Model.t = model;
-    let info_map = PageReply.decorations(model.statics);
-    let marks = PageStatics.marks(info_map);
+    let info_map = PageStatics.of_cache(model.statics);
+    let marks = PageStatics.display_marks(info_map);
     let refine_sort = (id, mold_out) =>
       PageStatics.refine_sort(~info_map, ~id, mold_out);
     let code_text_view =

@@ -7,6 +7,9 @@ type piece = {
   side: Util.Direction.t,
   relation,
 };
+/* The piece itself. A label still indicates its label before the
+   decoration rule points to the projection instead. */
+let for_syntax: ZipperBase.t => option(piece);
 let for_decoration: ZipperBase.t => option(piece);
 let for_index: ZipperBase.t => option(piece);
 let direction: ZipperBase.t => option(Util.Direction.t);
@@ -19,5 +22,7 @@ let presented_ci:
   (ZipperBase.t, PageStatics.t) => option(Language.Statics.Info.t);
 let entry_value:
   (ZipperBase.t, PageStatics.t) => option(Language.Statics.Info.t);
+/* Only a preview may use the last types. Acceptance uses the current ones. */
 let ci_for_completion:
-  (ZipperBase.t, PageStatics.t) => option(Language.Statics.Info.t);
+  (~preview: bool=?, ZipperBase.t, PageStatics.t) =>
+  option(Language.Statics.Info.t);

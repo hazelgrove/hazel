@@ -116,7 +116,41 @@ module Update = {
     | Buffer(Accept) => z.selection.mode == Buffer(Unparsed)
     | Insert(" ") =>
       Option.exists(TyDi.token_to_left(z), ~f=Language.Token.is_livelit)
-    | _ => false
+    /* Each by name: one that asks and is not above acts on no answer. */
+    | Probe(RemoveAll)
+    | Select(
+        All | PointToPoint(_) | Resize(_) | Tile(_) | Term(Id(_)) |
+        ToggleFocus |
+        SetFocus(_),
+      )
+    | Move(
+        Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+        Goal(Hole(_) | TileId(_)),
+      )
+    | Project(
+        SampleFocus(_) | RemoveIndicated | NewlineInString | JoinTextLines(_) |
+        SetSyntax(_) |
+        SetModel(_) |
+        ResetModel(_) |
+        Focus(_) |
+        Escape(_) |
+        EscapeToLineEnd(_),
+      )
+    | Buffer(Set(LLM(_)) | Clear)
+    | Insert(_)
+    | Reparse
+    | Paste(_)
+    | Copy
+    | Cut
+    | Unselect
+    | Destruct(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    /* it looks for statics of this very program itself */
+    | Structural(_) => false
     };
 
   let with_current_statics = (model: Model.t): Model.t => {
@@ -238,24 +272,6 @@ module Update = {
       }
       |> Updated.return_quiet;
     | TAB =>
-      /* Tab can outrun the offer for the last key. Ask for it before
-         choosing between acceptance and navigation. Keep an offer
-         already on screen for Buffer.Accept to validate. */
-      let model =
-        if (CachedStatics.outdated(model.statics)
-            && settings.core.assist
-            && settings.core.statics
-            && Selection.is_empty(model.editor.state.zipper.selection)) {
-          let ready = perform(Buffer(Set(TyDi)), model).model;
-          Selection.is_buffer(ready.editor.state.zipper.selection)
-            ? ready
-            : {
-              ...model,
-              statics: ready.statics,
-            };
-        } else {
-          model;
-        };
       /* Attempt to act intelligently when TAB is pressed.
        * TODO: Consider more advanced TAB logic. Instead
        * of simply moving to next hole, if shards are missing
@@ -960,7 +976,7 @@ module View = {
             ~expand_selection?,
             ~root=model.editor.root,
             ~syntax=model.editor.syntax,
-            ~info_map=PageReply.decorations(model.statics),
+            ~info_map=PageStatics.of_cache(model.statics),
             ~globals,
             ~on_apply=
               Some(id => inject(Perform(ApplyCompletion(One(id))))),
@@ -1004,6 +1020,10 @@ module View = {
     let visible =
       cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
         ? globals.visible_rows : None;
+    /* While waiting draw the same samples the syntax reserved rows for. */
+    let sources = model.editor.syntax.sources;
+    let dynamics =
+      PageStatics.pending(sources.statics) ? sources.dynamics : dynamics;
     let refractor_data =
       RefractorView.mk_data(
         ~owner=model.view_id,

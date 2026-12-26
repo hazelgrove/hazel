@@ -35,6 +35,7 @@ type t = {
      only while an edit is waiting for statics. Ids can survive edits. */
   revision: int,
   requested: int,
+  touched: option(Util.Id.Map.t(unit)),
 };
 let fresh_revision: unit => int;
 let outdated: t => bool;

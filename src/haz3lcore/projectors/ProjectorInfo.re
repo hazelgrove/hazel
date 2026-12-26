@@ -115,6 +115,7 @@ let projection_id = (p: Piece.projector) => {
 };
 let mk_info =
     (
+      ~terms=?,
       ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
@@ -122,10 +123,11 @@ let mk_info =
       ~dynamics: Dynamics.Map.t,
     )
     : ProjectorBase.info => {
-  let info = PageStatics.lookup(p.id, statics);
+  let info = PageStatics.display_info(Layout, p.id, statics);
   {
     id: p.id,
     syntax: Piece.unparenthesize(p.syntax),
+    checking: PageStatics.checking(~terms?, ~id=p.id, statics),
     statics: info,
     dynamics:
       Dynamics.Map.lookup(p.id, dynamics)
@@ -142,7 +144,7 @@ let mk_info =
          }),
     elaborated: {
       Option.bind(projection_id(p), ~f=id =>
-        PageStatics.optional(PageStatics.projection(statics, id))
+        PageStatics.display_projection(statics, id)
       );
     },
     utility:
