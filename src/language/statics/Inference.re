@@ -230,8 +230,12 @@ let solve = (~around, ~ctx, ~ana, e, walk) => {
           around.facts = t.facts @ around.facts;
           /* Also where a walk began with what one for the type alone found, which
              leaves out parts with uses of their own. Before that one in the list,
-             it is what is found next. */
-          if (walks > 1) {
+             it is what is found next. A definition without uses of its own is
+             kept for those inside of it: a walk that starts anew would solve
+             them again. */
+          if (walks > 1
+              || Option.is_none(before)
+              && !Id.Map.is_empty(solved^)) {
             around.solved :=
               Id.Map.add_multi(
                 around.solved^,
