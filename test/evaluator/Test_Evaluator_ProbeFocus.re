@@ -409,9 +409,22 @@ let last_request = (~queued): WorkerServer.Request.value =>
   | [] => fail("no evaluation was requested")
   };
 
+/* Probe actions run headlessly. Do not request a DOM animation or
+   consult the page's caret timer when simulating a click. */
+let session_settings = {
+  let settings = Web.Settings.Model.init;
+  {
+    ...settings,
+    core: {
+      ...settings.core,
+      flip_animations: false,
+    },
+  };
+};
+
 let on_result = (action, cell: Web.CellEditor.Model.t) =>
   Web.CellEditor.Update.update(
-    ~settings=Web.Settings.Model.init,
+    ~settings=session_settings,
     ~mode=Editable,
     ResultAction(action),
     cell,
@@ -543,7 +556,7 @@ module Live = {
         queued,
         cell:
           Web.CellEditor.Update.update(
-            ~settings=Web.Settings.Model.init,
+            ~settings=session_settings,
             ~mode=Editable,
             MainEditor(Perform(action)),
             cell,

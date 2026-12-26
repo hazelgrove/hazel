@@ -121,7 +121,8 @@
  (wasm_of_ocaml
   (compilation_mode whole_program)
   ; zarith_stubs_js registers the same runtime.js twice.
-  (flags (:standard -w no-overriding-primitive --Werror)))
+  (flags
+   (:standard -w no-overriding-primitive --Werror)))
  (preprocess
   (pps ppx_fuse_fun js_of_ocaml-ppx)))
 
