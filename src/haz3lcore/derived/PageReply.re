@@ -188,6 +188,11 @@ let answer = (q, cache: CachedStatics.t) => {
           );
         children
         @ Option.to_list(parent)
+        /* The inspector stops at the first value of a nested label.
+           A probe follows the entry chain all the way down. */
+        @ Option.to_list(
+            Option.map(Q.entry_value(source, id), ~f=Any.rep_id),
+          )
         @ [ProbeTargets.entry_to_value(id, source)];
       },
     );
