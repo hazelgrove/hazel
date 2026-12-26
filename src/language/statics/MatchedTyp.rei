@@ -5,6 +5,11 @@ let arrow:
     (Grammar.typ_t(IdTagged.IdTag.t), Grammar.typ_t(IdTagged.IdTag.t)),
   );
 let arrow_tolerant: (Ctx.t, Typ.t) => (Typ.t, Typ.t);
+/* The binder pattern and body of a `poly`; None of a type that is not one.
+   For the synthetic expected type, `poly ? -> ?` with no binder pattern. */
+let poly_pair:
+  (Ctx.t, Typ.t) =>
+  option((option(Grammar.tpat_t(IdTagged.IdTag.t)), Typ.t));
 let poly_pair_tolerant:
   (Ctx.t, Typ.t) => (option(Grammar.tpat_t(IdTagged.IdTag.t)), Typ.t);
 let prod_strict:

@@ -80,15 +80,7 @@ let view_of = (~inject_global, info: Info.t): H.t => {
     };
   H.unsafe_convert_exn(
     switch (info) {
-    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-      Web.CursorInspector.typ_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
+    | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
     | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
@@ -790,15 +782,8 @@ let tests = (
           Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
         let render_typ = (info: Info.t): string =>
           switch (info) {
-          | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-            Web.CursorInspector.typ_view(
-              ~globals,
-              ~ctx,
-              cls,
-              ~marks,
-              ~message,
-              ~warnings,
-            )
+          | InfoTyp(info) =>
+            Web.CursorInspector.typ_view(~globals, info)
             |> H.unsafe_convert_exn
             |> H.inner_text
           | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
@@ -970,10 +955,10 @@ let tests = (
           };
         check(
           bool,
-          "f@<Int> shows type abstraction arity mismatch: " ++ typap_arity_text,
+          "f@<Int> shows the arity mismatch: " ++ typap_arity_text,
           true,
           in_order(
-            ["Type abstraction expects", "2", "got", "1"],
+            ["The polymorphic value takes", "2", "got", "1"],
             typap_arity_text,
           ),
         );
@@ -1471,6 +1456,55 @@ let tests = (
         )
       )
     ),
+    test_case(
+      "'a is called b' links to the typfun's b, whatever else is called b",
+      `Quick,
+      () => {
+        /* The first binder of the outermost typfun, which is `b` in each. */
+        let typfun_binder = infos =>
+          List.filter_map(infos, ~f=(info: Info.t) =>
+            switch (info) {
+            | InfoExp({ user_term: { term: TypFun(tp, _, _), _ }, _ }) =>
+              Some((List.length(Info.ancestors_of(info)), tp))
+            /* only the typfuns, of all the forms */
+            | _ => None
+            }
+          )
+          |> List.min_elt(~compare=((m, _), (n, _)) => Int.compare(m, n))
+          |> Option.bind(~f=((_, tp)) => List.hd(TPat.binders_of(tp)))
+          |> Option.map(~f=TPat.rep_id);
+        List.iter(
+          [
+            "let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in 1",
+            "type b = Int in let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in 1",
+            "let f : poly a -> a -> a = typfun b -> fun x -> (type b = Int in (x : a)) in 1",
+            "let f : poly a -> a -> a = typfun b -> fun x -> (let g = typfun b -> (x : a) in x) in 1",
+            "let f : poly a, b -> a -> b -> a = typfun b, c -> fun (x : a) -> fun y -> x in 1",
+          ],
+          ~f=code => {
+            let infos = infos(code);
+            let error =
+              find(infos, ~f=info =>
+                List.exists(Info.marks_of(info), ~f=m =>
+                  switch (m) {
+                  | TypVariableCalled(_) => true
+                  /* only this message is asked for */
+                  | _ => false
+                  }
+                )
+              );
+            check(
+              list(option(testable(Id.pp, Id.equal))),
+              code,
+              [typfun_binder(infos)],
+              inspect(error)
+              |> List.filter(~f=t => String.equal(t.text, "b"))
+              |> List.map(~f=t => t.jumps_to),
+            );
+          },
+        );
+      },
+    ),
     test_case("a binder is a type parameter whatever it shadows", `Quick, () =>
       List.iter(
         [
@@ -1483,12 +1517,16 @@ let tests = (
           let messages =
             List.filter_map(infos(src), ~f=info =>
               switch (info) {
+              /* Not the binder of the implicit typfun around `?`, which the
+                 program does not show. */
               | InfoTPat({
-                  user_term: { term: Var(x), _ },
+                  user_term: { term: Var(x), _ } as binder,
                   message: Some(TPatOk(message)),
                   _,
                 })
-                  when String.equal(TyVar.written(x), "a") =>
+                  when
+                    String.equal(TyVar.written(x), "a")
+                    && !ImplicitQuantification.is_implicit_tpat(binder) =>
                 Some(message)
               /* Only the binders named `a` are sought. */
               | _ => None
