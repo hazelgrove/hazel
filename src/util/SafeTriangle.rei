@@ -1,6 +1,5 @@
 /* Hover-menu safe-triangle tracking: keeps a dropdown open while the cursor
-   moves diagonally from trigger to menu, with Virtual_dom handler and CSS
-   class-toggling wrappers. */
+   moves diagonally from trigger to menu, with Virtual_dom event handlers. */
 
 module Config: {
   let debug: ref(bool);
@@ -15,7 +14,6 @@ module Config: {
         | `Right
       ],
     );
-  let show_delay: ref(float);
   let debug_color: ref(string);
   let debug_border_color: ref(string);
 };
@@ -67,11 +65,4 @@ module Handlers: {
     list(Virtual_dom.Vdom.Attr.t);
   let menu_attrs:
     (instance_state, ~menu_elem_id: string) => list(Virtual_dom.Vdom.Attr.t);
-};
-
-module CSSDropdown: {
-  let trigger_attrs:
-    (~on_activate: option(unit => unit)=?, string) =>
-    list(Virtual_dom.Vdom.Attr.t);
-  let menu_attrs: string => list(Virtual_dom.Vdom.Attr.t);
 };

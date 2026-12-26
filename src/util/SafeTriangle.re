@@ -47,10 +47,6 @@ module Config = {
     ) =
     ref(`Below);
 
-  /* Delay in ms before showing a dropdown on hover.
-   * Set to 0.0 to show immediately. */
-  let show_delay: ref(float) = ref(300.0);
-
   /* Debug overlay color (CSS color string) */
   let debug_color: ref(string) = ref("rgba(255, 0, 0, 0.25)");
 
@@ -614,92 +610,4 @@ module Handlers = {
       Effect.Ignore;
     }),
   ];
-};
-
-/* ============================================================================
- * CSS Class-based Dropdown Integration
- * ============================================================================
- *
- * High-level API for dropdowns that show/hide via CSS class toggling.
- * Manages single-active-dropdown semantics and instance caching.
- *
- * Usage:
- *   - Trigger element: add CSSDropdown.trigger_attrs(menu_id)
- *   - Menu element: add CSSDropdown.menu_attrs(menu_id)
- *   - CSS: style .your-menu.dropdown-active { display: block; }
- */
-module CSSDropdown = {
-  open Virtual_dom.Vdom;
-
-  let active_class = "dropdown-active";
-
-  /* Currently active dropdown ID (only one dropdown open at a time) */
-  let active_id: ref(option(string)) = ref(None);
-
-  /* Cached handler instances by menu ID */
-  let instances: Hashtbl.t(string, Handlers.instance_state) =
-    Hashtbl.create(~size=50, (module String));
-
-  /* Helper to add/remove CSS class on element by ID */
-  let set_class = (elem_id: string, add: bool): unit =>
-    switch (
-      Dom_html.document##getElementById(Js.string(elem_id))
-      |> Js.Opt.to_option
-    ) {
-    | Some(elem) =>
-      if (add) {
-        elem##.classList##add(Js.string(active_class));
-      } else {
-        elem##.classList##remove(Js.string(active_class));
-      }
-    | None => ()
-    };
-
-  /* Get or create handler instance for a menu ID */
-  let get_instance = (menu_id: string): Handlers.instance_state =>
-    switch (Hashtbl.find(instances, menu_id)) {
-    | Some(inst) => inst
-    | None =>
-      let inst =
-        Handlers.make_instance(
-          ~on_show=
-            () => {
-              /* Hide previous dropdown if different */
-              switch (active_id^) {
-              | Some(prev) when !String.equal(prev, menu_id) =>
-                set_class(prev, false)
-              | _ => ()
-              };
-              set_class(menu_id, true);
-              active_id := Some(menu_id);
-            },
-          ~on_hide=
-            () => {
-              set_class(menu_id, false);
-              if (Option.equal(String.equal, active_id^, Some(menu_id))) {
-                active_id := None;
-              };
-            },
-          ~show_delay=Config.show_delay^,
-          ~skip_delay=() => Option.is_some(active_id^),
-          (),
-        );
-      Hashtbl.set(instances, ~key=menu_id, ~data=inst);
-      inst;
-    };
-
-  /* Attributes for the trigger element (e.g., the hoverable item) */
-  let trigger_attrs =
-      (~on_activate: option(unit => unit)=None, menu_id: string)
-      : list(Attr.t) =>
-    Handlers.trigger_attrs(
-      get_instance(menu_id),
-      ~menu_elem_id=menu_id,
-      ~on_activate,
-      (),
-    );
-
-  /* Attributes for the menu element (the dropdown that appears) */
-  let menu_attrs = (menu_id: string): list(Attr.t) =>
-    Handlers.menu_attrs(get_instance(menu_id), ~menu_elem_id=menu_id);
 };

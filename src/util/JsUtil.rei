@@ -11,8 +11,6 @@ let get_elem_by_id_opt:
     the same projector. What a click selects counts from the next render. */
 let get_elem_in_selected_cell:
   string => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
-let get_elem_by_selector:
-  string => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element);
 let get_child_with_class:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
   option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
@@ -21,8 +19,6 @@ let timestamp: unit => float;
 /** `performance.now()`: milliseconds since page load, sub-millisecond and
     monotonic. For measuring durations, not for dates. */
 let precise_timestamp: unit => float;
-/** Formats a `timestamp` in the browser's locale. */
-let print_timestamp: float => string;
 let download_string_file:
   (~filename: string, ~content_type: string, ~contents: string) => unit;
 let download_json: (string, Yojson.Safe.t) => unit;

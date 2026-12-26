@@ -1,5 +1,3 @@
-open Sexplib.Std;
-open Ppx_yojson_conv_lib.Yojson_conv;
 open Virtual_dom.Vdom;
 
 module Node = Node;
@@ -33,24 +31,6 @@ let range = (~attrs=[], ~min="0", ~max="100", value) =>
 module TextArea = {
   type t = Js.t(Dom_html.textAreaElement);
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type pos = {
-    row: int,
-    col: int,
-  };
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type rel =
-    | First
-    | Middle
-    | Last;
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type rel_pos = {
-    rows: rel,
-    cols: rel,
-  };
-
   let get = (id: string): Js.t(Dom_html.textAreaElement) =>
     (
       switch (Js.Opt.to_option(Dom_html.document##.activeElement)) {
@@ -63,58 +43,6 @@ module TextArea = {
          Js.Opt.to_option(Dom_html.CoerceTo.textarea(el))
        )
     |> Option.value_or_thunk(~default=() => failwith("TextArea.get"));
-
-  let content = (textarea: t): string => Js.to_string(textarea##.value);
-
-  let lines = (textarea: t): list(string) =>
-    textarea |> content |> StringUtil.to_lines;
-
-  let caret_pos = (textarea: t): pos => {
-    let rec find_position = (lines, cur_pos, row, col) => {
-      switch (lines) {
-      | [] => {
-          row,
-          col,
-        }
-      | [line, ...rest] =>
-        let line_length = Js.string(line)##.length;
-        if (cur_pos <= line_length) {
-          {
-            row,
-            col: cur_pos,
-          };
-        } else {
-          find_position(rest, cur_pos - line_length - 1, row + 1, 0);
-        };
-      };
-    };
-    let lines = lines(textarea);
-    let caret_position =
-      try(textarea##.selectionStart) {
-      | _ => 0
-      };
-    find_position(lines, caret_position, 0, 0);
-  };
-
-  let rel = (current: int, max: int): rel =>
-    if (current == 0) {
-      First;
-    } else if (current == max) {
-      Last;
-    } else {
-      Middle;
-    };
-
-  let caret_rel_pos = (textarea: t): rel_pos => {
-    /* precondition: lines nonempty */
-    let lines = textarea |> lines;
-    let { row, col } = caret_pos(textarea);
-    let full_row = List.nth_exn(lines, row);
-    {
-      rows: rel(row, List.length(lines) - 1),
-      cols: rel(col, Js.string(full_row)##.length),
-    };
-  };
 
   /* DOM selection offsets are UTF-16, and a range at a boundary is still a
    * selection: arrows should collapse/extend it before leaving the field. */

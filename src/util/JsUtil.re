@@ -13,17 +13,6 @@ let get_elem_by_id_opt = id =>
   | e => Some(e)
   };
 
-let get_elem_by_selector = selector => {
-  let doc = Dom_html.document;
-  Js.Opt.get(
-    doc##querySelector(Js.string(selector)),
-    () => {
-      print_endline("Selector could not be found: " ++ selector);
-      assert(false);
-    },
-  );
-};
-
 /* Projectors take their DOM ids from the syntax, and Exercises draw the same
  * syntax in two cells. So the id of one is looked up in the selected cell,
  * which is the one the user works in. Not for use before the render that
@@ -60,13 +49,6 @@ let date_now = () => {
 let timestamp = () => Js.to_float(date_now()##valueOf);
 
 let precise_timestamp = () => Js.Unsafe.global##.performance##now()##valueOf;
-
-let print_timestamp = (ts: float): string => {
-  let date =
-    Js.Unsafe.new_obj(Js.date_fromTimeValue, [|Js.Unsafe.inject(ts)|]);
-  let date_str = date##toLocaleString(Js.undefined, Js.undefined);
-  date_str;
-};
 
 let download_string_file =
     (~filename: string, ~content_type: string, ~contents: string) => {
