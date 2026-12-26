@@ -422,6 +422,7 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
     let runs = (v, i) =>
       switch (Exp.strip_wrappers(v).term) {
       | Atom(Int(n)) => Bigint.equal(n, Bigint.of_int(i))
+      /* An arm gives its number, so any other form is no arm's result. */
       | _ => false
       };
     let redundant = marked_arms(map, exp);

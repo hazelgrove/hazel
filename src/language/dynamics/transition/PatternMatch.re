@@ -191,7 +191,8 @@ let record_sample =
           ),
         sample_closures^,
       )
-  | _ => ()
+  | (Some(_), DoesNotMatch | IndetMatch)
+  | (None, DoesNotMatch | IndetMatch | Matches(_)) => ()
   };
 
 /* Main matching function - coordinates pattern matching and sample recording */
