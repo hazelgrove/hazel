@@ -220,6 +220,19 @@ build just leaves the PR link off), but it's also handy for working with PRs
   `wasm-merge`.
 
   Serve `_build/default/src/web/www` as usual and add `?wasm` to the URL.
+  JavaScript remains the default. If the browser lacks Wasm GC or the
+  Wasm worker fails to start, Hazel logs a warning and uses JavaScript.
+  The worker determines the range of `SInt`. Try `(min_sint, max_sint)`
+  with and without the flag. `Int` and `Nat` keep their arbitrary precision.
+
+  For the same startup and evaluation check as CI, use a Node with Wasm GC
+  and run
+
+  ```sh
+  dune build @src/web/www/wasm-worker bench/wasm/smoke.bc.js
+  node bench/wasm/smoke.js
+  ```
+
   To compare the two evaluators in Node with the same benchmark, run
 
   ```sh
