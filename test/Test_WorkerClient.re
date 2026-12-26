@@ -269,6 +269,23 @@ let engine = (
         Alcotest.check(int, "nothing anew", 0, page.recalculated());
       })
     ),
+    test_case("A slide named wasm asks for no other engine", `Quick, () =>
+      List.iter(
+        ["?name=wasm", "?name=%26wasm&share=wasm", "?wasmer", "#wasm"],
+        ~f=search =>
+        Page.open_(
+          ~search,
+          page => {
+            ignore(WorkerClient.get_worker());
+            Alcotest.(check(list(string)))(
+              search,
+              [js],
+              Page.files(page),
+            );
+          },
+        )
+      )
+    ),
     test_case("The page waits for the range of a Wasm worker", `Quick, () =>
       Page.open_(page => {
         ignore(WorkerClient.get_worker());
