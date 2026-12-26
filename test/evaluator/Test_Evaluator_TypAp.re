@@ -567,7 +567,6 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
       },
     ),
     /* Test_Statics_Polymorphism pins the type this result has to agree with. */
-    /* The binder is numbered by statics since `y` is in scope (Typ.unshadow). */
     test_case(
       "typfun binder shadows a type alias, so the body keeps `y` (#1717)",
       `Quick,
@@ -576,11 +575,8 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         "type y = Int in typfun y -> (? : y)",
         Language.IdTagged.FreshGrammar.(
           Exp.typ_fun(
-            Language.TPat.rename(TyVar_Util.renamed("y", 1), TPat.var("y")),
-            Exp.asc(
-              Exp.empty_hole(),
-              Language.Typ.temp(Var(TyVar_Util.renamed("y", 1))),
-            ),
+            TPat.var("y"),
+            Exp.asc(Exp.empty_hole(), Typ.var("y")),
             None,
           )
         ),
@@ -1044,7 +1040,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
-            "typfun b1, b -> (fun x : (?) -> x) : ? -> (b1, b)",
+            "typfun b, b1 -> (fun x : (?) -> x) : ? -> (b, b1)",
           ),
         ],
         ~f=((src, value)) => {

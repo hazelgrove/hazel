@@ -17,13 +17,12 @@ type lowered = {
 let collect_module_refs_in_typ: (Ctx.t, Id.t, Typ.t) => CoCtx.t;
 let collect_pat_type_refs:
   (Ctx.t, Grammar.pat_t(IdTagged.IdTag.t)) => CoCtx.t;
-let mpat_to_pat: MPat.t => Pat.t;
 let single_bound_var: Pat.t => option(Var.t);
 /* The type aliases that a definition checked against [ana] exports to the
    name it is bound to, as one labeled tuple type. None when it exports
    none: it is not a module, or is one under an implicit `typfun`. */
 let definition_type_exports: (Ctx.t, ~ana: Typ.t, Exp.t) => option(Typ.t);
-let lower: (~ctx: Ctx.t, ~ana: Typ.t=?, list(Mod.t)) => lowered;
+let lower: (~ctx: Ctx.t, ~ana: Typ.t, list(Mod.t)) => lowered;
 let reclassify_expanded_module_items:
   (list(Mod.t), StaticsBase.Map.t) => StaticsBase.Map.t;
 let module_actual_type:
