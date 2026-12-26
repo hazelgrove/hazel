@@ -204,42 +204,46 @@ let after_edits = (~root) => {
 };
 /* A stray closer takes the preceding members into its operand. Neither
    this edit nor the next digit needs to read those members again. */
-let stray_closer =
+let stray_closer = (~root) => {
+  let expected = Sort.equal(root, Mod) ? 1 : 2;
+  let exercise = (case, closer) => {
+    let (source, move, keys) = Fuzz.stray_closer(~root, ~closer, case);
+    let z = Fuzz.apply_at(~root, load(~root, source), move);
+    let step = ((z, old), a) => {
+      let fallback = MakeTerm.Incr.fell_back^;
+      let z = Fuzz.apply_at(~root, z, a);
+      let count = MakeTerm.Incr.full_analyzed^;
+      let syntax = recalculate(~root, z, old);
+      let analyzed = MakeTerm.Incr.full_analyzed^ - count;
+      check(~root, z, syntax);
+      let extra = MakeTerm.Incr.fell_back^ - fallback;
+      if (extra > 0 || !Int.equal(analyzed, expected)) {
+        QCheck.Test.fail_reportf(
+          "%s\n%s: %d fallback(s), %d items read",
+          EditingPrelude.print_seg(syntax.segment),
+          Action.show(a),
+          extra,
+          analyzed,
+        );
+      };
+      (z, syntax);
+    };
+    ignore(
+      List.fold(keys, ~init=(z, CachedSyntax.init(~root, z)), ~f=step),
+    );
+  };
   QuickAndSlow.law(
     ~quick=1,
     ~count=30,
-    "each stray } rereads one member and the shell, with no whole read",
-    QCheck.(triple(int_bound(3), int_bound(3), int_bound(8))),
-    ((before, after, digit)) => {
-      let (source, move, keys) = Fuzz.stray_closer(before, after, digit);
-      let root = Sort.Exp;
-      let start = load(~root, source);
-      let fallback = MakeTerm.Incr.fell_back^;
-      let step = ((z, old), a) => {
-        let z = Fuzz.apply_at(~root, z, a);
-        let count = MakeTerm.Incr.full_analyzed^;
-        let syntax = recalculate(~root, z, old);
-        let analyzed = MakeTerm.Incr.full_analyzed^ - count;
-        check(~root, z, syntax);
-        let extra = MakeTerm.Incr.fell_back^ - fallback;
-        if (extra > 0 || !Int.equal(analyzed, 2)) {
-          QCheck.Test.fail_reportf(
-            "%s\n%s: %d fallback(s), %d items read",
-            EditingPrelude.print_seg(syntax.segment),
-            Action.show(a),
-            extra,
-            analyzed,
-          );
-        };
-        (z, syntax);
-      };
-      let z = Fuzz.apply_at(~root, start, move);
-      ignore(
-        List.fold(keys, ~init=(z, CachedSyntax.init(~root, z)), ~f=step),
-      );
+    "a stray closer rereads just the member and its enclosing level at "
+    ++ Sort.show(root),
+    QCheck.(quad(int_bound(3), int_bound(3), int_bound(8), bool)),
+    case => {
+      List.iter([")", "]", "}"], ~f=exercise(case));
       true;
     },
   );
+};
 
 /* One edit can keep the identity of a piece while changing the way
    adjacent operators group. Include a shift from a secondary, too. */
@@ -587,7 +591,8 @@ let tests = (
   @ operators
   @ presentation
   @ splices
-  @ stray_closer
+  @ stray_closer(~root=Exp)
+  @ stray_closer(~root=Mod)
   @ history
   @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
 );

@@ -476,6 +476,63 @@ type parsed = {
   refractors: list((Id.t, string)),
 };
 
+/* The AST and the printer nest the whole continuation under each
+   definition. The scaffold is flat there: render bounded groups, with
+   an explicit hole for the continuation, and splice at that last tile.
+   Weave still checks every token, once, against the complete source. */
+let scaffold = ast => {
+  open MenhirParser.AST;
+  let render = ast => {
+    let term =
+      Language.Grammar.map_exp_annotation(
+        _ => Language.IdTagged.IdTag.fresh(),
+        MenhirParser.Conversion.Exp.of_menhir_ast(ast),
+      );
+    let settings =
+      ExpToSegment.Settings.{
+        ...ExpToSegment.Settings.editable(~inline=true),
+        secondary: PreserveExact,
+        parenthesization: Structural,
+        /* a source `?` lands as the explicit hole TILE; `¿` (the
+           MarkerParse marker, lexed like ?) becomes Grout in zip */
+        hole_tiles: true,
+        show_implicit_quantifiers: true,
+      };
+
+    ExpToSegment.exp_to_segment(~settings, term);
+  };
+  let rec group = (acc, n, heads: list(exp => exp), ast: exp) => {
+    let close = tail =>
+      List.fold(heads, ~init=tail, ~f=(e, head) => head(e));
+    if (n == 64) {
+      switch (List.rev(render(close(EmptyHole)))) {
+      | [Piece.Tile(t), ...rev] when Tile.is_explicit_hole(t) =>
+        group(rev @ acc, 0, [], ast)
+      | _ => raise(Mismatch)
+      };
+    } else {
+      let next =
+        switch (ast) {
+        | Let(p, d, b) => Some(((e => Let(p, d, e)), b))
+        | Theorem(p, d, b) => Some(((e => Theorem(p, d, e)), b))
+        | ModuleExp(p, d, b) => Some(((e => ModuleExp(p, d, e)), b))
+        | TyAlias(p, d, b) => Some(((e => TyAlias(p, d, e)), b))
+        | Seq(d, b) => Some(((e => Seq(d, e)), b))
+        | Filter(a, d, b) => Some(((e => Filter(a, d, e)), b))
+        | Use(t, b) => Some(((e => Use(t, e)), b))
+        /* Any other form is the end of the chain, and is rendered whole. One
+           with a body that is not listed is too, only on a deeper stack. */
+        | _ => None
+        };
+      switch (next) {
+      | Some((head, body)) => group(acc, n + 1, [head, ...heads], body)
+      | None => List.rev_append(acc, render(close(ast)))
+      };
+    };
+  };
+  group([], 0, [], ast);
+};
+
 let attempt =
     (~materialize: materialize, ~collect_refractors: bool, text: string)
     : option(parsed) =>
@@ -487,22 +544,7 @@ let attempt =
       note("menhir: " ++ Exn.to_string(e));
       None;
     | ast =>
-      let term =
-        Language.Grammar.map_exp_annotation(
-          _ => Language.IdTagged.IdTag.fresh(),
-          MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-        );
-      let settings =
-        ExpToSegment.Settings.{
-          ...ExpToSegment.Settings.editable(~inline=true),
-          secondary: PreserveExact,
-          parenthesization: Structural,
-          /* a source `?` lands as the explicit hole TILE; `¿` (the
-             MarkerParse marker, lexed like ?) becomes Grout in zip */
-          hole_tiles: true,
-          show_implicit_quantifiers: true,
-        };
-      switch (ExpToSegment.exp_to_segment(~settings, term)) {
+      switch (scaffold(ast)) {
       | exception _ => None
       | seg =>
         switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
@@ -513,7 +555,7 @@ let attempt =
             refractors,
           })
         }
-      };
+      }
     }
   };
 

@@ -4,7 +4,6 @@ open Core;
 module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai;
 open Bonsai.Let_syntax;
-open Js_of_ocaml;
 
 module Alarm = {
   module Action = {
@@ -63,54 +62,5 @@ module OnStartup = {
       };
     };
     Edge.after_display(after_display);
-  };
-};
-
-module SizeObserver = {
-  module Size = {
-    [@deriving sexp]
-    type t = {
-      width: float,
-      height: float,
-    };
-
-    let equal = phys_equal;
-  };
-
-  let observer =
-      (node: unit => Js.t(Dom_html.element), ~default: Size.t)
-      : Computation.t(Size.t) => {
-    let%sub (size, update) =
-      state(~sexp_of_model=Size.sexp_of_t, ~equal=Size.equal, default);
-    let startup = {
-      let%map update = update;
-      Effect.of_sync_fun(
-        () => {
-          let _ =
-            ResizeObserver.observe(
-              ~node=node(),
-              ~f=
-                (_, _) => {
-                  let el = node();
-                  let rect = el##getBoundingClientRect;
-                  Size.{
-                    width:
-                      Js.to_float(rect##.right) -. Js.to_float(rect##.left),
-                    height:
-                      Js.to_float(rect##.bottom) -. Js.to_float(rect##.top),
-                  }
-                  |> update
-                  |> Effect.Expert.handle(~on_exn=raise);
-                },
-              (),
-            );
-          ();
-        },
-        (),
-      );
-    };
-    let%sub () = OnStartup.on_startup(startup);
-    let%arr size = size;
-    size;
   };
 };

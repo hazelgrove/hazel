@@ -429,7 +429,7 @@ let curated = [
       |> List.exists(~f=z => unfaithful(~strict=true, z) != None),
     )
   ),
-  /* Segment.fresh_line_prefix: a keyword's first letters that start a line
+  /* Segment.fresh_line_prefixes: a keyword's first letters that start a line
      are an operand, unless a form is open before them that wants the keyword.
      So `i` no longer continues the paren, as an operator did */
   check_sweep(

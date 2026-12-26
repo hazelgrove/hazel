@@ -1,0 +1,557 @@
+open Alcotest;
+open Language;
+
+open Haz3lcore;
+open Poly;
+
+let settings = CoreSettings.on;
+let ctx = Builtins.ctx_init(Some(Int));
+
+/* Enter through the text loader. Building the AST directly would
+   miss stack overflows in conversion, completion and item assembly. */
+let long = members => {
+  let lines =
+    List.init(4000, ~f=i => "let x" ++ Int.to_string(i) ++ " = true");
+  let src =
+    members
+      ? "module M = {\n"
+        ++ String.concat(~sep=";\n", lines)
+        ++ "\n} in M.x3999"
+      : String.concat(~sep=" in\n", lines) ++ " in\nx3999";
+  let seg = Option.value_exn(FastParse.of_text(~root=Exp, src));
+  let z =
+    Zipper.unzip(~direction=Left, seg)
+    |> Zipper.remold_regrout(Left, ~root=Exp);
+  let st =
+    CachedStatics.init(
+      ~previous=CachedStatics.empty,
+      ~settings,
+      ~root=Exp,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      z,
+    );
+  let (whole, _) = Statics.mk(settings, ctx, st.term);
+  check(int, "no errors", 0, List.length(st.error_ids));
+  check(int, "all infos", Id.Map.length(whole), Id.Map.length(st.info_map));
+  check(bool, "all bindings", true, Id.Map.length(st.info_map) >= 12001);
+  let info =
+    Option.value_exn(
+      Statics.Map.lookup_exp(Exp.rep_id(st.term), st.info_map),
+    );
+  check(
+    bool,
+    "body type",
+    true,
+    Typ.fast_equal(info.syn_ty, Typ.temp(Atom(Bool))),
+  );
+};
+
+/* Check every field, including contexts, rather than projecting marks to
+   their names. Elaboration can mint new ids on each run. Pair these by
+   first occurrence, never renaming any source id or the temporary id.
+   Only serialize when plain equality does not settle the question. */
+let compare_walk = (current: CachedStatics.t) => {
+  let (whole, elab) =
+    Statics.mk(~probe_ids=current.probe_ids, settings, ctx, current.term);
+  let source = ref(Id.Set.add(Id.Set.empty, Id.invalid));
+  Exp.each_tag(
+    tag => List.iter(tag.ids, ~f=id => source := Id.Set.add(source^, id)),
+    current.term,
+  );
+  let normalize = () => {
+    let names = ref(Id.Map.empty);
+    let rec go = (s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
+      switch (s) {
+      | Atom(a) when String.length(a) == 36 =>
+        switch (Id.of_string(a)) {
+        | Some(id) when !Id.Set.mem(source^, id) =>
+          let n =
+            Option.value_or_thunk(
+              Id.Map.find(names^, id),
+              ~default=() => {
+                let n = Id.Map.length(names^);
+                names := Id.Map.set(names^, ~key=id, ~data=n);
+                n;
+              },
+            );
+          Atom("fresh" ++ Int.to_string(n));
+        | _ => s
+        }
+      | Atom(_) => s
+      | List(xs) => List(List.map(xs, ~f=go))
+      };
+    go;
+  };
+  let left = normalize();
+  let right = normalize();
+  let same = (what, sexp, a, b) =>
+    if (Poly.compare(a, b) != 0) {
+      let x = left(sexp(a));
+      let y = right(sexp(b));
+      let rec why = (x: Sexplib.Sexp.t, y: Sexplib.Sexp.t) =>
+        switch (x, y) {
+        | (List(xs), List(ys)) when List.length(xs) == List.length(ys) =>
+          List.find_map(List.zip_exn(xs, ys), ~f=((a, b)) =>
+            a != b ? Some(why(a, b)) : None
+          )
+          |> Option.value(~default="")
+        | _ =>
+          Sexplib.Sexp.to_string(x) ++ " vs " ++ Sexplib.Sexp.to_string(y)
+        };
+      if (x != y) {
+        failwith(what ++ " differs: " ++ why(x, y));
+      };
+    };
+  same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
+  let ids = ids => Sexplib.Sexp.List(List.map(ids, ~f=Id.sexp_of_t));
+  same("error ids", ids, Statics.Map.error_ids(whole), current.error_ids);
+  same(
+    "warning ids",
+    ids,
+    Statics.Map.warning_ids(whole),
+    current.warning_ids,
+  );
+  let trim = Ctx.retail(~from=ctx, ~onto=Ctx.empty);
+  let sexp = i =>
+    Info.sexp_of_t(Option.value(Info.map_ctx(trim, i), ~default=i));
+  if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
+    fail("different numbers of infos");
+  };
+  /* Synthetic ids can be minted in a different order on each walk. */
+  let generated = m =>
+    Id.Map.fold(m, ~init=[], ~f=(~key, ~data, acc) =>
+      Id.Set.mem(source^, key) ? acc : [normalize((), sexp(data)), ...acc]
+    )
+    |> List.sort(~compare=Poly.compare);
+  if (generated(whole) != generated(current.info_map)) {
+    failwith("different synthetic infos");
+  };
+  List.iter(Id.Set.to_list(source^), ~f=id =>
+    switch (Id.Map.find(whole, id), Id.Map.find(current.info_map, id)) {
+    | (None, None) => ()
+    | (Some(a), Some(b)) => same(Info.class_of(a), sexp, a, b)
+    | _ => fail("missing or extra info")
+    }
+  );
+};
+
+let step = (~root, previous, z) => {
+  let st =
+    CachedStatics.init(
+      ~previous,
+      ~settings,
+      ~root,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      z,
+    );
+  compare_walk(st);
+  st;
+};
+
+let example = (text, needle, repl, assertion, ()) => {
+  let seg = CorpusUtil.seg_of(text);
+  let (edited, changed) =
+    CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
+  check(bool, "edited", true, changed);
+  let before = step(~root=Exp, CachedStatics.empty, Zipper.unzip(seg));
+  let after = step(~root=Exp, before, Zipper.unzip(edited));
+  assertion(before, after);
+};
+
+let unused = (_, after: CachedStatics.t) => {
+  check(int, "one unused binder", 1, List.length(after.warning_ids));
+  let info =
+    Option.value_exn(
+      Statics.Map.lookup_exp(Exp.rep_id(after.term), after.info_map),
+    );
+  check(
+    bool,
+    "the let synthesizes Int",
+    true,
+    Typ.fast_equal(info.syn_ty, Typ.temp(Atom(Int))),
+  );
+};
+
+let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
+  let second = (e: Exp.t) =>
+    switch (e.term) {
+    | Let(_, _, { term: Let(_, d, _), _ }) => d
+    | _ => fail("expected two lets")
+    };
+  check(
+    bool,
+    "unchanged elaboration",
+    true,
+    phys_equal(second(before.elaborated), second(after.elaborated)),
+  );
+};
+
+/* The context that completion reads, before any cursor action. */
+let renamed = (before: CachedStatics.t, after: CachedStatics.t) => {
+  let hole = (st: CachedStatics.t) =>
+    Id.Map.fold(st.info_map, ~init=None, ~f=(~key as _, ~data, found) =>
+      switch ((data: Info.t)) {
+      | InfoExp({ user_term: { term: EmptyHole, _ }, ctx, _ }) => Some(ctx)
+      | _ => found
+      }
+    )
+    |> Option.value_exn;
+  let names = ctx =>
+    List.filter(["x", "xyz", "T", "U"], ~f=name =>
+      Option.is_some(Ctx.lookup_var(ctx, name))
+      || Option.is_some(Ctx.lookup_in_term(ctx, TyVar.of_written(name)))
+    );
+  let expected =
+    switch (before.term.term) {
+    | Let(_) =>
+      shared(before, after);
+      ["xyz"];
+    | TyAlias(_) => ["U"]
+    | _ => fail("expected a value or type alias")
+    };
+  check(list(string), "new name only", expected, names(hole(after)));
+};
+
+/* A token replacement keeps the id, unlike delete followed by paste.
+   Here we know exactly which definition can be kept. Exercise its
+   identity in both directions, including under an unrelated rename.
+   Each is a case of its own, so that a quick run has them all: what is
+   changed, the program, the token and its replacement, and whether the
+   second definition is kept. */
+let replacements = [
+  (
+    "a value of the same type",
+    "let a = 1 in let f = fun n -> n + a in f(2)",
+    "1",
+    "2",
+    true,
+  ),
+  ("a name that is not used", "let a = 1 in let f = ? in f", "a", "v", true),
+  (
+    "a type behind two aliases",
+    "type T = Int in type U = T in let a : U = 1 in type U = Bool in let b = a in b + 1",
+    "Int",
+    "Float",
+    false,
+  ),
+  (
+    "a member of a nested module",
+    "module M = { module N = { let x = 1; let y = x }; let p = N.y } in let b = M.p in b + 1",
+    "1",
+    "true",
+    false,
+  ),
+  (
+    "a named signature",
+    "type S = { let x : Int; let y : Int } in module O = { module M : S = { let x = 1; let y = 2 } } in O.M.x",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
+    "a constructor's name",
+    "type S = Aa + Bb in let h : S = Aa in case h | Aa => 1 | Bb => 2 end",
+    "Bb",
+    "Cc",
+    false,
+  ),
+  (
+    "the mode of operators",
+    "use Float in let x = 1.0 + 2.0 in let y = x in y",
+    "Float",
+    "Int",
+    false,
+  ),
+  (
+    "a type member",
+    "module M = { type T = Int; let x = 1 } in type U = M.T in let y : U = M.x in y",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
+    "a type that only the signature around names",
+    "type T = Int in module M : { let x : T } = { let x = 1 } in M.x",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
+    "a constructor that only a pattern names",
+    "type T = + A(Int) in let f = fun A(n) -> n in f",
+    "Int",
+    "Bool",
+    false,
+  ),
+];
+
+let replacement = ((_, program, needle, repl, keeps_second), ()) => {
+  let seg = CorpusUtil.seg_of(program);
+  let (new_seg, changed) =
+    CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
+  if (!changed) {
+    failwith(program);
+  };
+  let (a, b) = (Zipper.unzip(seg), Zipper.unzip(new_seg));
+  let first = step(~root=Exp, CachedStatics.empty, a);
+  List.fold(
+    [b, a, b],
+    ~init=first,
+    ~f=(before, z) => {
+      let after = step(~root=Exp, before, z);
+      if (keeps_second) {
+        shared(before, after);
+      };
+      after;
+    },
+  )
+  |> ignore;
+};
+
+let law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=500,
+    "after edits, undo and redo every info agrees with a whole walk",
+    QCheck.(pair(bool, int_bound(0xffffff))),
+    ((members, seed)) => {
+      let root: Sort.t = members ? Mod : Exp;
+      let rand = Stdlib.Random.State.make([|seed|]);
+      let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);
+      let broken = Test_CompletionLaw.Broken.text(~without=gone, tokens);
+      let programs =
+        Array.append(Test_RoundtripFuzz.item_programs(~root), [|broken|]);
+      let (i, left, actions) =
+        QCheck.Gen.generate1(
+          ~rand,
+          Test_RoundtripFuzz.edits_of(programs).gen,
+        );
+      let i = seed mod 4 == 0 ? Array.length(programs) - 1 : i;
+      let history = ref([]);
+      let observe = (_, z) => history := [z, ...history^];
+      let edit = n =>
+        switch (n mod 5) {
+        | 0 => Test_RoundtripFuzz.label_edit(n / 5)
+        | 1 => [
+            Action.Select(Resize(Local(Left, ByToken))),
+            Paste(n mod 2 == 0 ? "true" : "1"),
+          ]
+        | _ => [Test_RoundtripFuzz.wide_action_of(n / 5)]
+        };
+      ignore(
+        Test_RoundtripFuzz.edited(
+          ~root,
+          ~observe,
+          programs,
+          ~edit,
+          (i, left, actions),
+        ),
+      );
+      let forward = List.rev(history^);
+      let states = forward @ List.tl_exn(history^) @ List.tl_exn(forward);
+      ignore(
+        List.fold(states, ~init=CachedStatics.empty, ~f=(previous, z) =>
+          switch (step(~root, previous, z)) {
+          | st => st
+          | exception exn =>
+            QCheck.Test.fail_report(
+              Printf.sprintf(
+                "seed %d, %s\n%s",
+                seed,
+                programs[i],
+                Exn.to_string(exn),
+              ),
+            )
+          }
+        ),
+      );
+      true;
+    },
+  );
+
+/* Which of two declarations a path starts at is a matter of their order,
+   and neither changes. */
+let reordered = () => {
+  let items =
+    Segment.top_items(
+      CorpusUtil.seg_of(
+        "module A = { type T = Int } in type A = (T=Bool) in let f : A.T = 1 in f",
+      ),
+    );
+  let swapped =
+    switch (items) {
+    | [a, b, ...rest] => [b, a, ...rest]
+    | []
+    | [_] => fail("expected three items")
+    };
+  List.fold(
+    [items, swapped, items], ~init=CachedStatics.empty, ~f=(previous, items) =>
+    step(~root=Exp, previous, Zipper.unzip(List.concat(items)))
+  )
+  |> ignore;
+};
+
+let statement = () => {
+  let seg = CorpusUtil.seg_of(~root=Mod, "let a = 1; a + 1; let b = 3");
+  let (edited, changed) =
+    CorpusUtil.edit_token(~keep_id=true, ~needle="3", ~repl="4", seg);
+  check(bool, "edited", true, changed);
+  let before = step(~root=Mod, CachedStatics.empty, Zipper.unzip(seg));
+  let after = step(~root=Mod, before, Zipper.unzip(edited));
+  let expression = (st: CachedStatics.t) =>
+    switch (st.elaborated.term) {
+    | Module([_, { term: ModExp(e), _ }, ..._]) => e
+    | _ => fail("expected a statement")
+    };
+  check(
+    bool,
+    "kept statement",
+    true,
+    phys_equal(expression(before), expression(after)),
+  );
+};
+
+let probe = () => {
+  let before =
+    step(
+      ~root=Exp,
+      CachedStatics.empty,
+      Zipper.unzip(
+        CorpusUtil.seg_of("let a = 1 in let f = fun x -> x + a in f(3)"),
+      ),
+    );
+  let (p, d) =
+    switch (before.term.term) {
+    | Let(p, d, _) => (Pat.rep_id(p), Exp.rep_id(d))
+    | _ => fail("expected a binding")
+    };
+  List.fold(
+    [Some(p), Some(d), None],
+    ~init=before,
+    ~f=(previous, probe) => {
+      let probe_ids =
+        Option.value_map(probe, ~default=Id.Map.empty, ~f=id =>
+          Id.Map.singleton(id, ())
+        );
+      let after =
+        CachedStatics.init_from_term(
+          ~settings,
+          ~is_dynamic_term=false,
+          ~previous,
+          ~probe_ids,
+          before.term,
+        );
+      compare_walk(after);
+      shared(before, after);
+      after;
+    },
+  )
+  |> ignore;
+};
+
+/* A lazy input once closed over the pass which held the previous walk.
+   Counting fields by walking JS objects would miss that edge. Give each
+   walk a private marker and let V8 count the survivors after a full GC.
+   Keep the last walk live through the count. */
+let retained = () => {
+  open Js_of_ocaml;
+  let mark =
+    Js.Unsafe.eval_string(
+      {|(() => {
+          class Walk {}
+          const key = Symbol();
+          return walk => {
+            if (walk) { walk[key] = new Walk(); return 0; }
+            return process.getBuiltinModule("v8").queryObjects(Walk);
+          };
+        })()|},
+    );
+  let count = walk: int =>
+    Js.Unsafe.fun_call(mark, [|Js.Unsafe.inject(walk)|]);
+  let seg = CorpusUtil.seg_of("let a = 1 in let b = a in b");
+  let (changed, _) =
+    CorpusUtil.edit_token(~keep_id=true, ~needle="1", ~repl="true", seg);
+  let versions = [|Zipper.unzip(seg), Zipper.unzip(changed)|];
+  let rec edit = (n, previous) =>
+    if (n == 0) {
+      previous;
+    } else {
+      let st =
+        CachedStatics.init(
+          ~previous,
+          ~settings,
+          ~root=Exp,
+          ~is_dynamic_term=false,
+          ~stitch=Fn.id,
+          versions[n mod 2],
+        );
+      ignore(count(Option.value_exn(st.definitions)));
+      edit(n - 1, st);
+    };
+  let last = edit(100, CachedStatics.empty);
+  let alive = count(0);
+  check(bool, "last walk exists", true, Option.is_some(last.definitions));
+  check(int, "only the current walk survives", 1, alive);
+};
+
+let tests = (
+  "TypesByDefinition",
+  [
+    test_case(
+      "unused binder and root type",
+      `Quick,
+      example("let x = 1 in\nlet y = 2 in\ny + 1", "2", "3", unused),
+    ),
+    test_case(
+      "value renamed above a hole",
+      `Quick,
+      example("let x = 1 in\nlet y = ¿ in\ny", "x", "xyz", renamed),
+    ),
+    test_case(
+      "type renamed above a hole",
+      `Quick,
+      example("type T = Int in\nlet y = ¿ in\ny", "T", "U", renamed),
+    ),
+    test_case(
+      "type behind a shadowed alias",
+      `Quick,
+      example(
+        "type T = Int in type U = T in let a : U = 1 in type U = Bool in let b = a in b + 1",
+        "Int",
+        "Float",
+        (_, _) =>
+        ()
+      ),
+    ),
+    test_case(
+      "a kept function",
+      `Quick,
+      example(
+        "let x = 1 in let f = fun n -> n + x in f(3)",
+        "1",
+        "2",
+        shared,
+      ),
+    ),
+    test_case(
+      "a type and a module of one name change places",
+      `Quick,
+      reordered,
+    ),
+    test_case("a statement at Mod", `Quick, statement),
+    test_case("a probe moves from binder to definition", `Quick, probe),
+    test_case("walks retained after type changes", `Slow, retained),
+    test_case("4000 lets", `Slow, () => long(false)),
+    test_case("4000 members", `Slow, () => long(true)),
+  ]
+  @ List.map(replacements, ~f=((name, _, _, _, _) as r) =>
+      test_case(
+        "changed, undone and redone: " ++ name,
+        `Quick,
+        replacement(r),
+      )
+    )
+  @ law,
+);

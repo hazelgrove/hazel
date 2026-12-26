@@ -167,8 +167,16 @@ let ctx_of: t => Ctx.t;
    from [ctx_of] in a definition with an implicit `typfun`: its type is that of
    the `typfun`, which does not bind the names yet. */
 let typ_ctx_of: t => Ctx.t;
-let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
-let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
+let map_exp_ctx:
+  (
+    ~parents: ancestors => option(ancestors)=?,
+    Ctx.t => option(Ctx.t),
+    exp
+  ) =>
+  option(exp);
+let map_ctx:
+  (~parents: ancestors => option(ancestors)=?, Ctx.t => option(Ctx.t), t) =>
+  option(t);
 /* The terms this one is in, innermost first. With [all_ancestors_of], also
    those that statics put around it, such as the `typfun` of a definition whose
    type variables are quantified implicitly: they have no syntax to go to. */

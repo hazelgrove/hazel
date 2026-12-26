@@ -60,7 +60,7 @@ module Incr: {
   /* Work counters and forced fallback for tests. */
   let full_analyzed: ref(int);
   let fell_back: ref(int);
-  let refuse_items: ref(bool);
+  let refuse_join: ref(option(Language.Sort.t));
   let skels_kept: ref(int);
   let go_incr:
     (
@@ -107,7 +107,8 @@ let semantic_segment:
   (Segment.t, Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask));
 let semantic_source: Zipper.t => Segment.t;
 let from_zip_for_sem_with_completion:
-  (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
+  (~previous: Segment.t=?, Zipper.t, ~root: Language.Sort.t) =>
+  (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;
 let from_source:
   (~root: Language.Sort.t, ~previous: Segment.t=?, Segment.t) =>

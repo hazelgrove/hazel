@@ -415,10 +415,7 @@ let lazy_completion =
   Lazy.from_fun(() =>
     CanonicalCompletion.for_editor(
       ~root,
-      switch (syntax) {
-      | Some(syntax) => CompletionQuery.engine_seg(~syntax, z)
-      | None => Zipper.unselect_and_zip(~erase_buffer=true, z)
-      },
+      CompletionQuery.engine_seg(~syntax?, z),
     )
   );
 

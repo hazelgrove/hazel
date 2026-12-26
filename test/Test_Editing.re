@@ -3420,6 +3420,20 @@ let counter = (~root) =>
 let module_select_tests = [
   cmd_d(
     ~root=Exp,
+    ~name="Select term at a module member separator",
+    ~n=1,
+    ~init="module M = { let a = 1;¦ let b = 2 } in M.a",
+    ~goal="module M = { let a = 1§;¦ let b = 2 } in M.a",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Select term at a separator in a file of members",
+    ~n=1,
+    ~init="let a = 1;¦ let b = 2",
+    ~goal="let a = 1§;¦ let b = 2",
+  ),
+  cmd_d(
+    ~root=Exp,
     ~name="Module Cmd+D (editor statics): member to its module",
     ~n=4,
     ~init=counter(~root=Exp),

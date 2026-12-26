@@ -2,9 +2,8 @@
  * which, absolutely positioned inside the code, can neither size themselves
  * to it nor make room for themselves. This runs on every animation frame
  * (Main's after_display), so it also follows what comes without a re-render,
- * a sidebar drag or a window resize, and what ProbeStagger moves after the
- * frame it was read in. It reads after layout (AfterLayout), and only the
- * boxes that hold a display or still have room for one. */
+ * a sidebar drag or a window resize. It reads after layout (AfterLayout),
+ * and only the boxes that hold a display or still have room for one. */
 
 open Js_of_ocaml;
 
@@ -46,7 +45,10 @@ let stripe_width = (box: Js.t(Dom_html.element)): option(float) =>
 
 let right_and_bottom = (el: Js.t(Dom_html.element)): (float, float) => {
   let rect = el##getBoundingClientRect;
-  (Js.to_float(rect##.right), Js.to_float(rect##.bottom));
+  (
+    Js.to_float(rect##.right) +. ProbeStagger.pending_shift(el),
+    Js.to_float(rect##.bottom),
+  );
 };
 
 /* The largest right and bottom edge of the elements that match. */
@@ -110,9 +112,8 @@ let has_displays = (box: Js.t(Dom_html.element)): bool => {
   || has_room(displays_height_var);
 };
 
-/* A stripe inherits the editor's current width. If reserving room or
-   staggering a display changes that width, the next pass follows it.
-   Never measure the result in the middle of a batch of writes. */
+/* Reserve room at the same time as the displays move. Leaving this
+   until after the menu reads can change scrollLeft under an open menu. */
 let measure = (box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
   let displays = displays_size(box);
   let stripe = stripe_width(box);
@@ -141,10 +142,13 @@ let with_displays = () => {
 };
 
 let fit =
-  Util.AfterLayout.once(() => {
-    let writes = List.map(with_displays(), ~f=measure);
-    () => List.iter(writes, ~f=write => write());
-  });
+  Util.AfterLayout.prepare(
+    Place,
+    () => {
+      let writes = List.map(with_displays(), ~f=measure);
+      () => List.iter(writes, ~f=write => write());
+    },
+  );
 /* Avoid walking the cells on idle pages. Do run once after the last
    display leaves to release the space it reserved. */
 let had_displays = ref(false);

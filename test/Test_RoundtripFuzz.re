@@ -241,6 +241,8 @@ let item_programs = (~root): array(string) => {
       : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
   let sep = Sort.equal(root, Mod) ? ";" : " in";
   [|
+    Sort.equal(root, Mod)
+      ? "let a = use Float in 1 + 2; a" : "use Float in let a = 1 + 2 in a",
     "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
     "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
     "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
@@ -249,6 +251,28 @@ let item_programs = (~root): array(string) => {
     "let x : (a=b=Int) = 1" ++ sep ++ "\nx",
     "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
     outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    "type T = Int"
+    ++ sep
+    ++ " type U = T"
+    ++ sep
+    ++ " let a : U = 1"
+    ++ sep
+    ++ " type U = Bool"
+    ++ sep
+    ++ " let b = a"
+    ++ sep
+    ++ " b + 1",
+    "type T = + A + B(Int)" ++ sep ++ " let x = B(1)" ++ sep ++ " x",
+    "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 }"
+    ++ sep
+    ++ " let y : M.T = M.x"
+    ++ sep
+    ++ " y",
+    "let p = (a=1,b=true)" ++ sep ++ " let y = p.a" ++ sep ++ " y",
+    outer(
+      "  module N = { type T = Float; let a = 1.0 };\n  let y : N.T = N.a",
+      "M.y",
+    ),
     outer("  let a = 1;\n  let b = ", "M.a"),
     outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
     outer("  let a = 1\n  let b = 2", "M.b"),
@@ -261,31 +285,51 @@ let item_programs = (~root): array(string) => {
     "module M = {\n  let x = 1;\n  let y = (2",
     "let m = (length=1, x=2)" ++ sep ++ "\nm.le",
     option_program(~root),
+    "type T = +A + B(Int)"
+    ++ sep
+    ++ "\nlet x : T = A"
+    ++ sep
+    ++ "\ncase x\n| A => 1\n| B(n) => n\nend",
+    "test 1 == 1 end;\nlet a = 2" ++ sep ++ "\ntest a == 2 end",
+    "module M : {let a : Int; type T} = {\n  let a = 1;\n  type T = Int\n}"
+    ++ sep
+    ++ "\nuse M in\nhide 1 in\na",
+    outer(
+      "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
+      "M.f",
+    ),
   |];
 };
 
-/* Type two stray closers, then type on that line. Keep siblings
-   on both sides so each closer reaches across a member boundary. */
-let stray_closer = (before, after, digit) => {
-  let member = i => "  let v" ++ string_of_int(i) ++ " = 1";
+/* A closer can take earlier members into its operand. Keep at least
+   one before it. With none after, the closer can be the body's root. */
+let stray_closer = (~root, ~closer, (before, after, digit, nested)) => {
+  let member = i => {
+    let value =
+      nested ? "fun x -> (x + " ++ string_of_int(i) ++ ", [1, 2, x])" : "1";
+    "  let v" ++ string_of_int(i) ++ " = " ++ value;
+  };
   let body =
-    List.init(before + after + 3, ~f=member) |> String.concat(~sep=";\n");
+    List.init(before + after + 2, ~f=member) |> String.concat(~sep=";\n");
+  let (source, first) =
+    Sort.equal(root, Sort.Mod)
+      ? (body, 0) : ("module M = {\n" ++ body ++ "\n} in 3", 1);
   let move =
     Action.Move(
       Point(
         {
-          row: before + 2,
+          row: first + before + 1,
           col: String.length(member(before + 1)),
         },
         None,
       ),
     );
   (
-    "module M = {\n" ++ body ++ "\n} in 3",
+    source,
     move,
     [
-      Action.Insert("}"),
-      Insert("}"),
+      Action.Insert(closer),
+      Insert(closer),
       Insert(string_of_int(digit + 1)),
       Insert("2"),
     ],

@@ -320,15 +320,10 @@ and walk =
      is a linebreak: a run of linebreaks must share one indent, not
      staircase (each one's EFFECTIVE prev is still the incrementor) */
   let prev_is_lb = {
-    let is_lb = (pc: Piece.t) =>
-      switch (pc) {
-      | Secondary(w) => Secondary.is_linebreak(w)
-      | _ => false
-      };
     let rec mark = (acc, flag, xs) =>
       switch (xs) {
       | [] => List.rev(acc)
-      | [x, ...rest] => mark([flag, ...acc], is_lb(x), rest)
+      | [x, ...rest] => mark([flag, ...acc], Piece.is_linebreak(x), rest)
       };
     mark([], false, complete_trimmed_seg);
   };

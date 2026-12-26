@@ -10,31 +10,6 @@ open FakePage;
 
 /* --- FloatingElement --- */
 
-/* A 180x200 menu on a sample, given by its left, top, right and bottom, in a
-   code box that clips, in a #main spanning 0..1000 by 0..800. */
-let make_page: Js.Unsafe.any =
-  Js.Unsafe.eval_string(
-    {|((left, top, right, bottom, boxBottom) => {
-      const el = (parentNode, classes, [left, top, right, bottom], overflow) => {
-        const set = new Set(classes);
-        return Object.assign(new HTMLElement(), {parentNode, overflow, set,
-          classList: {contains: c => set.has(c), add: c => set.add(c), remove: c => set.delete(c)},
-          getClientRects: () => ({length: 1}),
-          getBoundingClientRect: () => ({left, top, right, bottom})});
-      };
-      const main = el(null, [], [0, 0, 1000, 800], "auto");
-      const box = el(main, [], [0, 0, 1000, boxBottom], "auto");
-      const sample = el(box, ["sample"], [left, top, right, bottom], "visible");
-      const menu = el(sample, ["sample-context-menu"], [0, 0, 180, 200], "visible");
-      const data = {"anchor-class": "sample", "anchor-edge": "bottom",
-        "local-top": "0", "local-left": "3", "flip": "true"};
-      menu.getAttribute = n => data[n.replace("data-float-", "")] ?? null;
-      menu.offsetWidth = 180; menu.offsetHeight = 200;
-      menu.style = {setProperty: () => {}, visibility: "hidden", left: "0px", top: "0px"};
-      return {main, menu, data};
-    })|},
-  );
-
 type placed = {
   visible: bool,
   left: float,
@@ -53,7 +28,7 @@ let place =
     : placed => {
   let page =
     Js.Unsafe.fun_call(
-      make_page,
+      make_menu_page,
       Array.map([|left, top, right, bottom, box_bottom|], ~f=x =>
         Js.Unsafe.inject(Js.float(x))
       ),
