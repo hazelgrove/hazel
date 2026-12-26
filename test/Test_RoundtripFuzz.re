@@ -96,18 +96,23 @@ let action_of = (n: int): Action.t => {
 
 let select_of = (k: int): Action.t => {
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-  switch (k / 2 mod 4) {
+  switch (k / 2 mod 5) {
   | 0 => Select(All)
   | 1 => Select(Resize(Local(d, ByToken)))
-  | 2 => Select(Resize(Local(d, ByChar)))
-  | _ => Select(Resize(Line(d)))
+  | 2 => Select(Resize(Line(d)))
+  /* often, as this one ends inside tokens */
+  | _ => Select(Resize(Local(d, ByChar)))
   };
 };
-/* action_of's edits, and selecting, projecting and probing: for laws whose
-   domain includes projectors. */
+let deletions = (d: Util.Direction.t): list(Action.t) =>
+  List.map([Action.ByChar, ByToken, BySmart], ~f=chunk =>
+    Action.Destruct(Local(d, chunk))
+  );
+/* action_of's edits, and selecting, unselecting, deleting both ways and by
+   word, projecting and probing: for laws whose domain includes projectors. */
 let wide_action_of = (n: int): Action.t => {
-  let k = n / 4;
-  switch (n mod 4) {
+  let k = n / 5;
+  switch (n mod 5) {
   | 0 => select_of(k)
   | 1 =>
     switch (k mod 6) {
@@ -118,6 +123,13 @@ let wide_action_of = (n: int): Action.t => {
     | 4 => Probe(ToggleAuto)
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
     }
+  | 2 =>
+    let edits = [
+      Action.Unselect,
+      Cut,
+      ...deletions(Left) @ deletions(Right),
+    ];
+    List.nth_exn(edits, k mod List.length(edits));
   | _ => action_of(k)
   };
 };
@@ -375,7 +387,7 @@ let typed_between_case = (before, inserted, after) => {
   let text = before ++ inserted ++ after;
   Alcotest.test_case(
     "typed out of order: " ++ text,
-    `Quick,
+    `Slow,
     () => {
       let z =
         List.range(0, String.length(after))
@@ -408,10 +420,10 @@ let typing_order_case = (before, inserted) =>
 /* Deleting any one character of `text` and typing it again, with the caret
    still there, holds the same segment as before. The caret is inside a token
    when the character is, as at the `n` of `end`. */
-let retyped_case = (~speed_level=`Quick, text) =>
+let retyped_case = text =>
   Alcotest.test_case(
     "each character retyped: " ++ text,
-    speed_level,
+    `Slow,
     () => {
       let typed = type_string(text, text);
       let segment = Zipper.unselect_and_zip(~erase_buffer=true);
@@ -494,7 +506,7 @@ let letter_deleted_case = (before, extra, after) => {
   let text = before ++ after;
   Alcotest.test_case(
     "a letter deleted: " ++ before ++ extra ++ after,
-    `Quick,
+    `Slow,
     () => {
       let z =
         List.range(0, String.length(after))
@@ -558,7 +570,7 @@ let retyped_regressions = (
     deleted_in_an_unfinished_form,
   ]
   @ List.map(
-      ~f=text => retyped_case(~speed_level=`Slow, text),
+      ~f=retyped_case,
       [
         "let m = {let a = 1; case a | b => c end; let d = 2} in m",
         "let m = {let f = if a then b else c; type t = Int} in m",
@@ -577,7 +589,6 @@ let retyped_regressions = (
     retyped_case("of_alfa_pat x end"),
     /* long, and every character is an edit of all of it */
     retyped_case(
-      ~speed_level=`Slow,
       "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
     ),
   ],
