@@ -146,6 +146,7 @@ let wide_action_of = (n: int): Action.t => {
     | 12 => Format(Pretty)
     | 13 => Destruct(Local(Right, ByChar))
     | 14 => Buffer(Set(TyDi))
+    /* The last slot accepts what the buffer offers. */
     | _ => Buffer(Accept)
     }
   | 2 =>
@@ -252,8 +253,8 @@ let item_programs = (~root): array(string) => {
   |];
 };
 
-/* Close a module from the middle of a member, then type on that line.
-   Keep at least one sibling to each side so the closer crosses a cut. */
+/* Type two stray closers, then type on that line. Keep siblings
+   on both sides so each closer reaches across a member boundary. */
 let stray_closer = (before, after, digit) => {
   let member = i => "  let v" ++ string_of_int(i) ++ " = 1";
   let body =
@@ -271,7 +272,12 @@ let stray_closer = (before, after, digit) => {
   (
     "module M = {\n" ++ body ++ "\n} in 3",
     move,
-    [Action.Insert("}"), Insert(string_of_int(digit + 1)), Insert("2")],
+    [
+      Action.Insert("}"),
+      Insert("}"),
+      Insert(string_of_int(digit + 1)),
+      Insert("2"),
+    ],
   );
 };
 

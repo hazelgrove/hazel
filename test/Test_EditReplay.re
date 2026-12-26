@@ -42,6 +42,7 @@ let law =
             );
           };
           copies := Some((first, second));
+        /* Only the first observation has no action and no copies. */
         | _ => assert(false)
         };
       };

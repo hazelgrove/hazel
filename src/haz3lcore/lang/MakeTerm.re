@@ -3111,21 +3111,25 @@ module Incr = {
       let m = List.fold_left(~f=Id.Map.remove, ~init=m, seps);
       /* Like the separators, an absorbed root can change owner when
          another item arrives, without a change in this item. */
-      let m =
-        List.fold(mods, ~init=m, ~f=(m, child: Mod.t) =>
-          switch (child.term) {
-          /* A close read at Exp after a missing separator also belongs
-             to the frame. Its operand may include earlier members. */
-          | ModExp({ term: MultiHole([Mod(_)]), _ })
-              when
-                Option.exists(
-                  TermData.root_piece(Mod.rep_id(child), td),
-                  ~f=closes_module,
-                ) =>
-            Id.Map.remove(m, Mod.rep_id(child))
-          | _ => List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
-          }
-        );
+      /* Each stray } takes the preceding members into its operand,
+         even under another }. compose_members supplies all these
+         entries. An item-local copy would overwrite them with only
+         the last member in the operand. A missing separator can make
+         the outermost closer an expression. */
+      let rec remove_frame = (m, child: Mod.t) =>
+        switch (child.term) {
+        | MultiHole([Mod(inner)])
+        | ModExp({ term: MultiHole([Mod(inner)]), _ })
+            when
+              Option.exists(
+                TermData.root_piece(Mod.rep_id(child), td),
+                ~f=closes_module,
+              ) =>
+          remove_frame(Id.Map.remove(m, Mod.rep_id(child)), inner)
+        /* The remaining member has no more closers around it. */
+        | _ => List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
+        };
+      let m = List.fold(mods, ~init=m, ~f=remove_frame);
       let td =
         Core.Set.Tree.fold(tops, ~init=td, ~f=(td, id) =>
           Id.Map.remove(td, id)

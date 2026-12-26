@@ -34,6 +34,7 @@ let split_change = (~equal, old, fresh) => {
     switch (old, fresh) {
     | ([a, ...aa], [b, ...bb]) when equal(a, b) =>
       prefix(aa, bb, [a, ...acc])
+    /* Stop at the first difference or the end of either list. */
     | _ => (List.rev(acc), old, fresh)
     };
   let (pre, old, fresh) = prefix(old, fresh, []);
@@ -141,6 +142,7 @@ let rec between = (~before: Segment.t, ~after: Segment.t): edit =>
           between(~before, ~after)
         ),
       )
+    /* Only a single surviving tile can be patched from within. */
     | _ => Replace(start, List.length(old), fresh)
     };
   };
@@ -164,6 +166,7 @@ let rec apply = (edit, before: Segment.t): Segment.t =>
         }),
         ...tail,
       ];
+    /* An Inside edit requires the tile it was computed against. */
     | _ => invalid_arg("EditIdentity.apply: expected the original tile")
     };
   };
