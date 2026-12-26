@@ -1072,6 +1072,32 @@ let cuts =
       @ word(" y = x in 2; let x = 2 in\n  1 end;"),
       "let y = x in 2; let x = 2 in test 1 end;?",
     ),
+    (
+      "rules without `case`, whose `end` closes another form's rest",
+      Exp,
+      delim("case") @ word(" 1 | 2 => 3 end);\n\n1"),
+      "case 1 | 2 => (case 3 end);\n\n1 end",
+    ),
+    (
+      "rules without `case` and `end` before a `}` without its `{`",
+      Exp,
+      word("let b = ")
+      @ delim("case")
+      @ word(" 1 | A => 2 ")
+      @ delim("end")
+      @ word("} in\n")
+      @ delim("fun")
+      @ word(" x -> 2"),
+      "let b = {case 1 | A => 2 end} in\nfun x -> 2",
+    ),
+    (
+      "rules without `case` in a module without its `}`",
+      Exp,
+      word("module M = { ")
+      @ delim("case")
+      @ word(" 1 | A => 2 in\n  module"),
+      "module M = { case 1 | A => 2 end} in\n  module?=?in?",
+    ),
   ];
 let cut_case = ((name, root, tokens, want)) =>
   test_case("a cut: " ++ name, `Quick, () =>
@@ -1092,6 +1118,27 @@ let opened_case =
       typed(~root=Mod, "let a\n1 + let b = 2;"),
       "let a = ?;\n1 + ?; let b = 2;?",
     )
+  );
+
+/* what one form's closer lets the next pass read: the second form that is open
+   goes on past the blank line, the hole or the line that the first ended at */
+let reaching = [
+  ("a blank line", "test (1;\n    x\n\n  ;2", "test (1;\n    x\n)\n  ;2end"),
+  ("a blank line, to an argument", "(1 in\n\n(2)", "(1 in?)\n\n(2)"),
+  (
+    "a line, to an argument",
+    "(1; let y = 2 in\n(x)",
+    "(1; let y = 2 in?)\n(x)",
+  ),
+  (
+    "a line, the open forms further up",
+    "module M = {\n  fun x  x;\n  let y = 1;\n in\n(2)",
+    "module M = {\n  fun x  ->x;\n  let y = 1;?\n in?}\n(2)in?",
+  ),
+];
+let reaching_case = ((name, src, want)) =>
+  test_case("open forms over " ++ name, `Quick, () =>
+    completes(~root=Exp, typed(~root=Exp, src), want)
   );
 
 /* a member that is a chain over some lines ends as a whole: its last part is
@@ -1276,7 +1323,14 @@ let edits = [
     (0, 10),
     List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
   ),
+  (
+    "a bracket deleted with what is before it, which leaves a hole",
+    "let a = [1;\n    let y = 2 in\n\n  1];",
+    (3, 4),
+    List.init(2, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+  ),
 ];
+
 /* the end of a module deleted, key by key: its members stay its members, with a
    `;` missing after the first too */
 let deleted_end_case =
@@ -1349,6 +1403,7 @@ let tests = (
   @ List.map(~f=edit_case, edits)
   @ List.map(~f=chain_gaps_case, chain_gaps)
   @ List.map(~f=blank_line_case, blank_lines)
+  @ List.map(~f=reaching_case, reaching)
   @ [
     member_two_case,
     opened_case,
