@@ -1341,10 +1341,5 @@ let read_back = {
 
 let tests = (
   "Statics.Naming",
-  kept_tests
-  @ unseen_tests
-  @ shown_tests
-  @ result_tests
-  @ laws
-  @ read_back,
+  kept_tests @ unseen_tests @ shown_tests @ result_tests @ laws @ read_back,
 );
