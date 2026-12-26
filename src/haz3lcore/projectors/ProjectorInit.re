@@ -79,7 +79,11 @@ let init_or_noop_from_str =
   | None => syntax
   | Some((_, override)) => [
       Projector(
-        ProjectorCore.mk(kind, resolve_override(syntax, override), model_str),
+        ProjectorCore.mk(
+          kind,
+          resolve_override(syntax, override),
+          model_str,
+        ),
       ),
     ]
   };

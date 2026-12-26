@@ -31,7 +31,9 @@ module M: Projector = {
     | Toggle;
 
   /* A label is part of its tuple entry or projection, not a term to fold */
-  let init = (any: Language.Any.t, _: Base.segment) =>
+  let init =
+      (any: Language.Any.t, _: Base.segment)
+      : option((model, option(init_override))) =>
     switch (any) {
     | Exp(_)
     | Pat(_)

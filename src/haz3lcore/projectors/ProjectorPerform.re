@@ -577,7 +577,7 @@ let rec go =
       refractor_list,
       ~elaborated,
       ~root,
-    )
+    );
   | SetTerm(idx, kind, term, preserve_splices) =>
     switch (idx_to_id(kind, idx)) {
     | None => Error(Cant_project)

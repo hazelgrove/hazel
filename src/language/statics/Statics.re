@@ -5593,7 +5593,8 @@ and upat_to_info_map =
         m,
       );
     | Splice(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~binds_livelit, p, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, ~livelit_binder, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Splice(p_elab) |> rewrap,
