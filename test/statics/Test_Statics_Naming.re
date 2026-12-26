@@ -382,11 +382,6 @@ let shown_tests = [
     );
   },
   shows(
-    "TMP",
-    "type V = + L + N(Int, V) in module M = { type T = V } in let it : (poly a1 -> M.T, M.T) = ? in module M = { type T = Int } in it",
-    "(poly a1 -> V, V)",
-  ),
-  shows(
     "A signature with a member of the name of an outer alias",
     "type T = Bool in let it : { type U = T; type T = Int; let y : U; let z : T } = ? in it",
     "{ type U = Bool; type T = Int; let y:U; let z:T }",
@@ -782,13 +777,17 @@ let gen_program = rs => {
 };
 
 /* A type as it is written, where [ctx] is in scope. */
-let read = (ctx: Ctx.t, written: string): Typ.t =>
+let read = (ctx: Ctx.t, written: string): Typ.t => {
+  /* A sum that starts with `+` is no type after a `:` as it stands. */
+  let written =
+    String.is_prefix(written, ~prefix="+") ? "(" ++ written ++ ")" : written;
   switch (parse_exp("(? : " ++ written ++ ")")) {
   | { term: Asc(_, ty), _ }
   | { term: Parens({ term: Asc(_, ty), _ }), _ } =>
     TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty))
   | _ => Alcotest.fail("not an ascription: " ++ written)
   };
+};
 
 let law = (~quick=3, ~count, name, holds) =>
   QuickAndSlow.law(
@@ -861,7 +860,12 @@ let reads_as = (ctx, ty, shown) =>
     List.is_empty(recursive_names(ctx))
     || !String.is_substring(shown, ~substring="rec ")
   )
-  || QCheck.Test.fail_reportf("shown as %s", shown);
+  || QCheck.Test.fail_reportf(
+       "shown as %s\nread as %s\nis %s",
+       shown,
+       Typ.pretty_print(read(ctx, shown)),
+       Typ.pretty_print(ty),
+     );
 
 let laws =
   List.concat([
@@ -1098,23 +1102,29 @@ let has_type_member = (ty: Typ.t, name: string): bool => {
 };
 
 /* A tag is for a variable that stands for no type, where another has its
-   name, at the error or in [ty] itself: there is no other way to write it. */
+   name, at the error or in [ty] itself: there is no other way to write it. And
+   for a recursive type whose name is hidden. */
 let needs_tag = (ctx: Ctx.t, ty: Typ.t, name: string): bool => {
   let ty = Typ.normalize(ctx, ty);
-  List.exists(Typ.free_vars(ty), ~f=x =>
-    String.equal(TyVar.written(x), name)
-    && (
-      !Option.exists(Typ.read_in(~as_root=false, ctx, x), ~f=TyVar.equal(x))
-      || has_type_member(ty, name)
-    )
-    && (
-      switch (Ctx.lookup_tvar(ctx, x)) {
-      | Some(Abstract | Called(_))
-      | None => true
-      | Some(Singleton(def)) => Option.is_some(Typ.recursive_head(def))
-      }
-    )
-  );
+  List.mem(recursive_names(ctx), name, ~equal=String.equal)
+  || List.exists(Typ.free_vars(ty), ~f=x =>
+       String.equal(TyVar.written(x), name)
+       && (
+         !
+           Option.exists(
+             Typ.read_in(~as_root=false, ctx, x),
+             ~f=TyVar.equal(x),
+           )
+         || has_type_member(ty, name)
+       )
+       && (
+         switch (Ctx.lookup_tvar(ctx, x)) {
+         | Some(Abstract | Called(_))
+         | None => true
+         | Some(Singleton(def)) => Option.is_some(Typ.recursive_head(def))
+         }
+       )
+     );
 };
 
 /* [ctx], with a name for each variable of [ty] that belongs to an implicit
