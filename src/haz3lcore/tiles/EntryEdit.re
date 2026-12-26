@@ -87,10 +87,13 @@ let convert = (~sort, kind: S.kind, body: Segment.t) =>
         List.rev(def) |> List.drop_while(~f=Piece.is_whitespace) |> List.rev;
       /* At member level an exposed expression separator would become
          a member separator when the program is loaded. */
-      let def = if (List.exists(def,~f=Piece.is_semi)) {
-        let (gap, body) = Segment.split_space_run(def);
-        gap @ [Segment.parenthesize(~sort=Exp,body)];
-      } else {def;};
+      let def =
+        if (List.exists(def, ~f=Piece.is_semi)) {
+          let (gap, body) = Segment.split_space_run(def);
+          gap @ [Segment.parenthesize(~sort=Exp, body)];
+        } else {
+          def;
+        };
       [reform(t, mem, Mod, [pat]), ...def];
     | (false, [pat], _) => [
         reform(t, exp, Exp, [pat, after @ [space()]]),
@@ -153,7 +156,7 @@ let block = (lv: S.level, finish) => {
            may be dropped or stay behind when the item moves. */
         let end_ = Option.is_some(sp.sep) ? b : trim(b);
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
-        let (next,last) = sp.attached;
+        let (next, last) = sp.attached;
         let id =
           switch (sp.kind) {
           | Def
@@ -243,13 +246,17 @@ let render = (~permutation=false, b, items) => {
         /* The first newline is a boundary. If the item starts with
            another newline, its indentation comes after that one. */
         let gap =
-          if (permutation && phys_equal(slots[k],i)) {gap;} else
-          switch (gap, List.hd(i.above)) {
-          | ([lb, ...indent], above) when Piece.is_linebreak(lb) =>
-            let blank = Option.exists(above, ~f=Piece.is_linebreak);
-            blank
-              ? [lb] : List.is_empty(indent) ? [lb, ...spaces(i.col)] : gap;
-          | _ => gap /* inline boundary */
+          if (permutation && phys_equal(slots[k], i)) {
+            gap;
+          } else {
+            switch (gap, List.hd(i.above)) {
+            | ([lb, ...indent], above) when Piece.is_linebreak(lb) =>
+              let blank = Option.exists(above, ~f=Piece.is_linebreak);
+              blank
+                ? [lb]
+                : List.is_empty(indent) ? [lb, ...spaces(i.col)] : gap;
+            | _ => gap /* inline boundary */
+            };
           };
         let term =
           Sort.equal(b.sort, Mod)
@@ -282,16 +289,27 @@ let locate = (~root, program, id) => {
   let rec search = (sort, seg: Segment.t, finish) =>
     List.find_mapi(seg, ~f=(i, p) =>
       if (Id.equal(Piece.id(p), id)) {
-        let rec part = (left,i,parts) => switch(parts) {
-        | [] => refuse(Missing)
-        | [ps,...rest] when i < List.length(ps) =>
-          (ps,i,qs => finish(List.concat(List.rev(left)) @ qs @ List.concat(rest)))
-        | [ps,...rest] => part([ps,...left],i-List.length(ps),rest)
-        };
-        let (seg,i,finish) = switch(S.rule_parts(seg)) {
-        | [] | [_] => (seg,i,finish)
-        | parts => part([],i,parts)
-        };
+        let rec part = (left, i, parts) =>
+          switch (parts) {
+          | [] => refuse(Missing)
+          | [ps, ...rest] when i < List.length(ps) => (
+              ps,
+              i,
+              (
+                qs =>
+                  finish(
+                    List.concat(List.rev(left)) @ qs @ List.concat(rest),
+                  )
+              ),
+            )
+          | [ps, ...rest] => part([ps, ...left], i - List.length(ps), rest)
+          };
+        let (seg, i, finish) =
+          switch (S.rule_parts(seg)) {
+          | []
+          | [_] => (seg, i, finish)
+          | parts => part([], i, parts)
+          };
         let lv = S.top(~ends=Read, ~root=sort, seg);
         let at =
           Array.find_mapi(lv.spans, ~f=(j, sp: S.span) =>
@@ -385,41 +403,40 @@ let insert = (b, k, col, taken) => {
 };
 
 let into = (b, k, i: item, taken) => {
-  let lv = S.top(~root=b.sort, ~ends=Read,i.body);
-  let site = need(NotModule,S.site_of(lv,0));
-  let (m,t) = need(NotModule,S.brace_of(~empty=true,lv.pieces,site));
+  let lv = S.top(~root=b.sort, ~ends=Read, i.body);
+  let site = need(NotModule, S.site_of(lv, 0));
+  let (m, t) = need(NotModule, S.brace_of(~empty=true, lv.pieces, site));
   let members = Option.value(List.hd(t.children), ~default=[]);
-      let inner = block(S.top(~root=Mod, ~ends=Read, members), Fn.id);
-      let ps =
-        switch (List.last(inner.items)) {
-        | Some(last) =>
-          insert(inner, List.length(inner.items), last.col, taken)
-        | None =>
-          let col = i.col + MemberLines.indent_step;
-          let gap = [newline(), ...spaces(col)];
-          let rows =
-            List.mapi(taken, ~f=(j, x) =>
-              {
-                ...arrive(Mod, col, x),
-                gap: j == 0 ? gap : [newline(), ...spaces(col)],
-              }
-            );
-          render(
-            {
-              ...inner,
-              items: rows,
-              prefix:
-                comments(members)
-                |> List.rev
-                |> List.drop_while(~f=Piece.is_whitespace)
-                |> List.rev,
-              suffix: [newline(), ...spaces(i.col)],
-            },
-            rows,
-          );
-        };
-  let (at,q) = S.with_members(site,(m,t),ps);
-  let body = ListUtil.put_nth(at,q,i.body);
+  let inner = block(S.top(~root=Mod, ~ends=Read, members), Fn.id);
+  let ps =
+    switch (List.last(inner.items)) {
+    | Some(last) => insert(inner, List.length(inner.items), last.col, taken)
+    | None =>
+      let col = i.col + MemberLines.indent_step;
+      let gap = [newline(), ...spaces(col)];
+      let rows =
+        List.mapi(taken, ~f=(j, x) =>
+          {
+            ...arrive(Mod, col, x),
+            gap: j == 0 ? gap : [newline(), ...spaces(col)],
+          }
+        );
+      render(
+        {
+          ...inner,
+          items: rows,
+          prefix:
+            comments(members)
+            |> List.rev
+            |> List.drop_while(~f=Piece.is_whitespace)
+            |> List.rev,
+          suffix: [newline(), ...spaces(i.col)],
+        },
+        rows,
+      );
+    };
+  let (at, q) = S.with_members(site, (m, t), ps);
+  let body = ListUtil.put_nth(at, q, i.body);
   render(
     b,
     ListUtil.put_nth(
@@ -436,35 +453,56 @@ let into = (b, k, i: item, taken) => {
 /* Completion can also have supplied ends to unrelated items. Keep the
    written slices where the edit left the entire completed slice alone.
    A written item may have become several rows, e.g. after a missing in. */
-let keep_written = (~source, ~completed, ~touched, result) => {
-  if (phys_equal(source,completed)) {result;} else {
+let keep_written = (~source, ~completed, ~touched, result) =>
+  if (phys_equal(source, completed)) {
+    result;
+  } else {
     let key = ps => Piece.id(List.hd_exn(ps));
     /* A new delimiter can coalesce several written slices, or split
        one. Align at ends present in both versions, allowing a new
        leading space or hole in the following slice. */
     let cuts = ps =>
-      Segment.top_items(ps) |> List.drop_last |> Option.value(~default=[])
-      |> List.map(~f=xs=>Piece.id(List.last_exn(xs))) |> Id.Set.of_list;
-    let (written,read) = (cuts(source),cuts(completed));
-    let parts = ps => List.group(ps,~break=(p,_)=>Id.Set.mem(written,Piece.id(p)) && Id.Set.mem(read,Piece.id(p)));
-    let (raw,old) = (parts(source),parts(completed));
-    if (List.length(raw)!=List.length(old)) {refuse(Incomplete);};
-    let originals = List.map2_exn(raw,old,~f=(raw,old)=>(key(old),(raw,old))) |> Id.Map.of_list;
-    List.group(result,~break=(_,p)=>Id.Map.mem(originals,Piece.id(p))) |> List.concat_map(~f=ps=>switch(Id.Map.find(originals,key(ps))) {
-    | Some((raw,old)) when Segment.ptr_eq(old,ps) && !List.exists(Segment.IDs.all(raw), ~f=Id.Set.mem(touched)) => raw
-    | _ => ps /* moved boundary or edited content */
-    });
+      Segment.top_items(ps)
+      |> List.drop_last
+      |> Option.value(~default=[])
+      |> List.map(~f=xs => Piece.id(List.last_exn(xs)))
+      |> Id.Set.of_list;
+    let (written, read) = (cuts(source), cuts(completed));
+    let parts = ps =>
+      List.group(ps, ~break=(p, _) =>
+        Id.Set.mem(written, Piece.id(p)) && Id.Set.mem(read, Piece.id(p))
+      );
+    let (raw, old) = (parts(source), parts(completed));
+    if (List.length(raw) != List.length(old)) {
+      refuse(Incomplete);
+    };
+    let originals =
+      List.map2_exn(raw, old, ~f=(raw, old) => (key(old), (raw, old)))
+      |> Id.Map.of_list;
+    List.group(result, ~break=(_, p) => Id.Map.mem(originals, Piece.id(p)))
+    |> List.concat_map(~f=ps =>
+         switch (Id.Map.find(originals, key(ps))) {
+         | Some((raw, old))
+             when
+               Segment.ptr_eq(old, ps)
+               && !List.exists(Segment.IDs.all(raw), ~f=Id.Set.mem(touched)) => raw
+         | _ => ps /* moved boundary or edited content */
+         }
+       );
   };
-};
 let apply = (~root, program, ids, op) =>
   try({
     let id = need(Missing, List.hd(ids));
     let source = program;
     /* The same per-item completion as MakeTerm.semantic_segment and Outline. */
-    let completed = CanonicalCompletion.for_editor(~root, source).completed_seg;
-    let program = if (Segment.ptr_eq(source,completed)) {source;} else {
-      EditIdentity.restore(source,SpaceNormalize.go(completed));
-    };
+    let completed =
+      CanonicalCompletion.for_editor(~root, source).completed_seg;
+    let program =
+      if (Segment.ptr_eq(source, completed)) {
+        source;
+      } else {
+        EditIdentity.restore(source, SpaceNormalize.go(completed));
+      };
     let b = locate(~root, program, id);
     let selected = Id.Set.of_list(ids);
     let chose = (i: item) => Id.Set.mem(selected, i.id);
@@ -526,7 +564,11 @@ let apply = (~root, program, ids, op) =>
           if (phys_equal(b, to_)) {
             let (left, right) = List.split_n(rest, k);
             let order = left @ taken @ right;
-            if (List.equal((a:item,b:item)=> Id.equal(a.id,b.id), b.items,order)) {
+            if (List.equal(
+                  (a: item, b: item) => Id.equal(a.id, b.id),
+                  b.items,
+                  order,
+                )) {
               refuse(AlreadyThere);
             };
             render(~permutation=true, b, order);
@@ -544,11 +586,14 @@ let apply = (~root, program, ids, op) =>
       };
     /* An expression block has its hole from [render]; a program that is a
        member list gets it here. */
-    let touched = switch(op) {
-    | Move(Before(d) | After(d) | Into(d)) => Id.Set.of_list([d,...ids])
-    | Delete | Duplicate => selected
-    };
-    let program = keep_written(~source,~completed=before,~touched, fill_end(program));
+    let touched =
+      switch (op) {
+      | Move(Before(d) | After(d) | Into(d)) => Id.Set.of_list([d, ...ids])
+      | Delete
+      | Duplicate => selected
+      };
+    let program =
+      keep_written(~source, ~completed=before, ~touched, fill_end(program));
     Ok({
       program:
         switch (op) {

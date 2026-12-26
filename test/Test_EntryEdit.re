@@ -19,8 +19,18 @@ let expect = (src, ns, op, want) => {
   check(string, src, want, text(program));
 };
 let examples = () => {
-  expect("case 1 | 1 => let a = 1 in let b = 2 in b | _ => 0 end",[1],_=>E.Delete,"case 1 | 1 => let b = 2 in b | _ => 0 end");
-  expect("case 1 | 1 => 3 | _ => let a = 1 in let b = 2 in b end",[1],at=>E.Move(After(at(2))),"case 1 | 1 => 3 | _ => let b = 2 in let a = 1 in b end");
+  expect(
+    "case 1 | 1 => let a = 1 in let b = 2 in b | _ => 0 end",
+    [1],
+    _ => E.Delete,
+    "case 1 | 1 => let b = 2 in b | _ => 0 end",
+  );
+  expect(
+    "case 1 | 1 => 3 | _ => let a = 1 in let b = 2 in b end",
+    [1],
+    at => E.Move(After(at(2))),
+    "case 1 | 1 => 3 | _ => let b = 2 in let a = 1 in b end",
+  );
   expect(
     "let a = 1 in # a #\n\n# b #\nlet b = 2 in\nlet c = 3 in\na",
     [1],
@@ -169,28 +179,54 @@ let nested_end = () =>
     },
   );
 let open_middle = () => {
-  let seg = Test_CompletionLaw.typed(~root=Exp,"let c = 3 in\nlet a = 1\nlet b = 2 in\nb + c");
+  let seg =
+    Test_CompletionLaw.typed(
+      ~root=Exp,
+      "let c = 3 in\nlet a = 1\nlet b = 2 in\nb + c",
+    );
   let at = id(seg);
   let verify = (k, op, want) => {
-    let out = edit(seg,[at(k)],op).program;
-    check(string,text(out),want,show(rows(out)));
-    check(string,"reload",want,show(rows(read(text(out)))));
+    let out = edit(seg, [at(k)], op).program;
+    check(string, text(out), want, show(rows(out)));
+    check(string, "reload", want, show(rows(read(text(out)))));
   };
-  verify(1, Delete,"let c, let b, result");
-  verify(2, Delete,"let c, let a, result");
-  verify(1, Duplicate,"let c, let a, let a, let b, result");
-  verify(2,Move(Before(at(1))),"let c, let b, let a, result");
-  verify(0,Move(Before(at(3))),"let a, let b, let c, result");
-  let seg = Test_CompletionLaw.typed(~root=Exp,"module M = {\n  let a = (1\n  let b = 2;\n  let c = 3\n} in 0");
+  verify(1, Delete, "let c, let b, result");
+  verify(2, Delete, "let c, let a, result");
+  verify(1, Duplicate, "let c, let a, let a, let b, result");
+  verify(2, Move(Before(at(1))), "let c, let b, let a, result");
+  verify(0, Move(Before(at(3))), "let a, let b, let c, result");
+  let seg =
+    Test_CompletionLaw.typed(
+      ~root=Exp,
+      "module M = {\n  let a = (1\n  let b = 2;\n  let c = 3\n} in 0",
+    );
   let at = id(seg);
-  List.iter([E.Delete, Move(After(at(3))),Move(After(at(0)))], ~f=op=>{
-    let out = edit(seg,[at(1)],op).program;
-    check(string,text(out),show(rows(out)),show(rows(read(text(out)))));
-  });
+  List.iter(
+    [E.Delete, Move(After(at(3))), Move(After(at(0)))],
+    ~f=op => {
+      let out = edit(seg, [at(1)], op).program;
+      check(
+        string,
+        text(out),
+        show(rows(out)),
+        show(rows(read(text(out)))),
+      );
+    },
+  );
   let seg = read("module M = { let y = 2 } in let x = print(\"a\"); 2 in x");
-  let out = edit(seg,[id(seg,2)],Move(Into(id(seg,0)))).program;
-  check(string,"group sequence","module M = { let y = 2; let x = (print(\"a\"); 2) } in x", text(out));
-  check(string,text(out),show(rows(out)),show(rows(read(text(out)))));
+  let out = edit(seg, [id(seg, 2)], Move(Into(id(seg, 0)))).program;
+  check(
+    string,
+    "group sequence",
+    "module M = { let y = 2; let x = (print(\"a\"); 2) } in x",
+    text(out),
+  );
+  check(
+    string,
+    text(out),
+    show(rows(out)),
+    show(rows(read(text(out)))),
+  );
 };
 let refusals = () => {
   let seg = read("module M = {let x = 1} in theorem t = true in 0");
@@ -219,7 +255,7 @@ let laws = (root: Sort.t) => {
   let observe = seg =>
     mod_root
       ? [Piece.mk_tile((Form.Compound(ModBody), Exp), [seg])] : seg;
-  let rows = seg => Outline.build(~root,Outline.create(),seg);
+  let rows = seg => Outline.build(~root, Outline.create(), seg);
   let edit = edit(~root);
   let id = (seg, k) => List.nth_exn(flatten(rows(seg)), k).id;
   let read = src => read(~root, src);
@@ -227,7 +263,11 @@ let laws = (root: Sort.t) => {
   let generated = seed => {
     let (_, tokens, gone) =
       Test_CompletionLaw.unfinished_members(~root=Exp, seed);
-    let src = Test_CompletionLaw.Broken.text(~without=seed mod 2 == 0 ? gone : [],tokens);
+    let src =
+      Test_CompletionLaw.Broken.text(
+        ~without=seed mod 2 == 0 ? gone : [],
+        tokens,
+      );
     mod_root
       ? String.substr_replace_all(src, ~pattern="} in", ~with_="};") : src;
   };
@@ -265,8 +305,9 @@ let laws = (root: Sort.t) => {
     List.concat_map(ps, ~f=p =>
       switch (p) {
       | Grout(_) => []
-      | Secondary(s) when Secondary.is_comment(s) =>
-        [(s.id, Secondary.get_string(s.content))]
+      | Secondary(s) when Secondary.is_comment(s) => [
+          (s.id, Secondary.get_string(s.content)),
+        ]
       | Secondary(_) => []
       | Projector(_) => [(Piece.id(p), "projector")]
       | Tile(_) when Piece.is_semi(p) => []
@@ -278,33 +319,55 @@ let laws = (root: Sort.t) => {
   /* Exercise a final open head in a nested expression, an omitted
      middle in, and an insertion after an open head. The visible rows
      supply identities, the source order supplies the oracle. */
-  let bindings = QuickAndSlow.law(~quick=1,~count=25,
-    name("edits do not take the continuation of an unfinished binding"),
-    QCheck.int_bound(9999),n=>{
-      let wrap = body => "let f = (" ++ body ++ (mod_root ? ")" : ") in f");
-      let a = "let a = " ++ Int.to_string(n);
-      let exercise = (body,k,op,want) => {
-        let seg = Test_CompletionLaw.typed(~root, wrap(body));
-        let f = List.hd_exn(rows(seg));
-        let at = j => List.nth_exn(f.children,j).id;
-        let out = edit(seg,[at(k)],op(at)).program;
-        let after = List.hd_exn(rows(out));
-        require("child order in " ++ text(seg),out,List.equal(Id.equal,List.map(want,~f=at),List.map(after.children,~f=r=>r.id)));
-        reload(out);
-      };
-      exercise(a ++ "\nlet b = 2 in b",0,_=>Delete,[1]);
-      exercise(a ++ " in let b = 2",0,at=>Move(After(at(1))),[1,0]);
-      exercise(a ++ " in let b = 2",1,_=>Delete,[0]);
-      true;
-    });
+  let bindings =
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=25,
+      name("edits do not take the continuation of an unfinished binding"),
+      QCheck.int_bound(9999),
+      n => {
+        let wrap = body => "let f = (" ++ body ++ (mod_root ? ")" : ") in f");
+        let a = "let a = " ++ Int.to_string(n);
+        let exercise = (body, k, op, want) => {
+          let seg = Test_CompletionLaw.typed(~root, wrap(body));
+          let f = List.hd_exn(rows(seg));
+          let at = j => List.nth_exn(f.children, j).id;
+          let out = edit(seg, [at(k)], op(at)).program;
+          let after = List.hd_exn(rows(out));
+          require(
+            "child order in " ++ text(seg),
+            out,
+            List.equal(
+              Id.equal,
+              List.map(want, ~f=at),
+              List.map(after.children, ~f=r => r.id),
+            ),
+          );
+          reload(out);
+        };
+        exercise(a ++ "\nlet b = 2 in b", 0, _ => Delete, [1]);
+        exercise(
+          a ++ " in let b = 2",
+          0,
+          at => Move(After(at(1))),
+          [1, 0],
+        );
+        exercise(a ++ " in let b = 2", 1, _ => Delete, [0]);
+        true;
+      },
+    );
   let conservation =
     QuickAndSlow.law(
-      ~quick=1, ~count=90,
-      name("an unfinished member edit conserves every content piece and comment"),
+      ~quick=1,
+      ~count=90,
+      name(
+        "an unfinished member edit conserves every content piece and comment",
+      ),
       QCheck.int_bound(0xffffff),
       seed => {
         module C = Test_CompletionLaw;
-        let (names, tokens, gone) = C.unfinished_members(~editing=true, ~root, seed);
+        let (names, tokens, gone) =
+          C.unfinished_members(~editing=true, ~root, seed);
         let src = C.Broken.text(~without=gone, tokens);
         let seg = C.typed(~root, src);
         let m = List.hd_exn(rows(seg));
@@ -313,38 +376,74 @@ let laws = (root: Sort.t) => {
           let out = edit(seg, [id], op).program;
           let old = Id.Set.of_list(List.map(before, ~f=fst));
           let got = content(out);
-          let original = List.filter(got, ~f=((i, _)) => Id.Set.mem(old,i));
-          let describe = ps => String.concat(~sep=" ",List.map(ps,~f=((i,t))=>String.prefix(Id.to_string(i),5) ++ t));
-          require("lost, repeated or reordered content in " ++ src ++ "\nwant " ++ describe(spelling) ++ "\ngot " ++ describe(got), out,
-            List.equal((a,b) => Id.equal(fst(a),fst(b)),expected,original)
-            && List.equal(String.equal, List.map(spelling,~f=snd), List.map(got,~f=snd))
-            && !List.contains_dup(List.map(got,~f=fst), ~compare=Id.compare));
+          let original =
+            List.filter(got, ~f=((i, _)) => Id.Set.mem(old, i));
+          let describe = ps =>
+            String.concat(
+              ~sep=" ",
+              List.map(ps, ~f=((i, t)) =>
+                String.prefix(Id.to_string(i), 5) ++ t
+              ),
+            );
+          require(
+            "lost, repeated or reordered content in "
+            ++ src
+            ++ "\nwant "
+            ++ describe(spelling)
+            ++ "\ngot "
+            ++ describe(got),
+            out,
+            List.equal(
+              (a, b) => Id.equal(fst(a), fst(b)),
+              expected,
+              original,
+            )
+            && List.equal(
+                 String.equal,
+                 List.map(spelling, ~f=snd),
+                 List.map(got, ~f=snd),
+               )
+            && !List.contains_dup(List.map(got, ~f=fst), ~compare=Id.compare),
+          );
           reload(out);
         };
         /* The generator labels both edges of the member list, independently
            of the parser's idea of where a definition ends. */
         let split = (xs, marker) =>
-          List.split_while(xs, ~f=((_, s)) => !String.equal(s,marker));
-        let (inside, after) = split(before,"# footer #");
+          List.split_while(xs, ~f=((_, s)) => !String.equal(s, marker));
+        let (inside, after) = split(before, "# footer #");
         let after = List.tl_exn(after);
-        let (module_, tail) = List.split_n(before,List.length(before)-List.length(after));
-        switch (names,m.children) {
+        let (module_, tail) =
+          List.split_n(before, List.length(before) - List.length(after));
+        switch (names, m.children) {
         | ([], []) =>
-          let x = List.nth_exn(rows(seg),1);
+          let x = List.nth_exn(rows(seg), 1);
           verify(x.id, Move(Into(m.id)), before, before);
-        | ([_, ..._], [a,...others]) =>
-          let (prefix, body) = split(inside,"# above #");
+        | ([_, ..._], [a, ...others]) =>
+          let (prefix, body) = split(inside, "# above #");
           let (taken, rest) =
             switch (others) {
             | [] => (body, [])
-            | [b,..._] => List.split_while(body,~f=((i,_)) => !Id.equal(i,b.id))
+            | [b, ..._] =>
+              List.split_while(body, ~f=((i, _)) => !Id.equal(i, b.id))
             };
-          let keep = prefix @ rest @ List.drop(before,List.length(inside));
-          let moved = prefix @ rest @ [List.last_exn(module_)] @ taken @ tail;
-          verify(a.id, Delete,keep,keep);
-          verify(a.id, Duplicate,before,prefix @ taken @ taken @ rest @ List.drop(before,List.length(inside)));
-          verify(a.id, Move(After(m.id)), moved,moved);
-        | ([], [_, ..._]) | ([_, ..._], []) => QCheck.Test.fail_report(src)
+          let keep = prefix @ rest @ List.drop(before, List.length(inside));
+          let moved =
+            prefix @ rest @ [List.last_exn(module_)] @ taken @ tail;
+          verify(a.id, Delete, keep, keep);
+          verify(
+            a.id,
+            Duplicate,
+            before,
+            prefix
+            @ taken
+            @ taken
+            @ rest
+            @ List.drop(before, List.length(inside)),
+          );
+          verify(a.id, Move(After(m.id)), moved, moved);
+        | ([], [_, ..._])
+        | ([_, ..._], []) => QCheck.Test.fail_report(src)
         };
         true;
       },
@@ -352,14 +451,18 @@ let laws = (root: Sort.t) => {
   /* Missing delimiters can become written during the trip. In that
      case compare the program read at the two ends, retaining the
      stronger check on spelling for the finished drawings. */
-  let back = (seed,seg,out) => {
-    if (seed mod 2 == 1) {same(seg,out);} else {
-      let term = ps => fst(MakeTerm.from_segment_for_sem(~root,ps)).term;
-      require("round trip from " ++ text(seg),out,
-        Language.Equality.syntactic.exp(term(seg),term(out))
-        && String.equal(show(rows(seg)),show(rows(out))));
+  let back = (seed, seg, out) =>
+    if (seed mod 2 == 1) {
+      same(seg, out);
+    } else {
+      let term = ps => fst(MakeTerm.from_segment_for_sem(~root, ps)).term;
+      require(
+        "round trip from " ++ text(seg),
+        out,
+        Language.Equality.syntactic.exp(term(seg), term(out))
+        && String.equal(show(rows(seg)), show(rows(out))),
+      );
     };
-  };
   let draw = seed => Test_CompletionLaw.typed(~root, generated(seed));
   let members =
     QuickAndSlow.law(
@@ -403,7 +506,7 @@ let laws = (root: Sort.t) => {
             )
           );
           reload(out);
-          back(seed,seg, edit(out, [a.id], Move(Before(b.id))).program);
+          back(seed, seg, edit(out, [a.id], Move(Before(b.id))).program);
           true;
         | []
         | [_] => QCheck.Test.fail_report(src)
@@ -588,7 +691,7 @@ let laws = (root: Sort.t) => {
           | Some(next) => Before(next.id)
           | None => Into(m.id)
           };
-        back(seed,seg, edit(out, [a.id], Move(place)).program);
+        back(seed, seg, edit(out, [a.id], Move(place)).program);
         true;
       },
     );

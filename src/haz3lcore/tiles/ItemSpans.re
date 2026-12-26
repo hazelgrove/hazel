@@ -49,7 +49,7 @@ type span = {
   lines: option((int, int)),
   /* From the first attached comment or blank line to just past the
      last inline comment, excluding the boundary space and indent. */
-  attached: (int,int),
+  attached: (int, int),
   /* the indentation of the line its core starts on */
   base_col: int,
   /* a module literal's brace tile, whose child is the member level */
@@ -163,19 +163,26 @@ let right_operand = (p: Piece.t): Precedence.t =>
 /* A case stores the scrutinee and all arms in one segment. Keep the
    rule head with its body, like the head of a function. */
 let rule_parts = (seg: Segment.t) =>
-  List.group(seg, ~break=(_,p) =>switch (p) {
-  | Piece.Tile(t) => Tile.is_case_rule(t)
-  | Grout(_) | Secondary(_) | Projector(_) => false
-  });
+  List.group(seg, ~break=(_, p) =>
+    switch (p) {
+    | Piece.Tile(t) => Tile.is_case_rule(t)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
 
 let is_body_head = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
-    Tile.is_case_rule(t) || switch (Tile.label(t)) {
-    | ["fun", "->"]
-    | ["typfun", "->"] => true
-    | _ => false
-    }
+    Tile.is_case_rule(t)
+    || (
+      switch (Tile.label(t)) {
+      | ["fun", "->"]
+      | ["typfun", "->"] => true
+      | _ => false
+      }
+    )
   | _ => false
   };
 
@@ -452,13 +459,25 @@ let only_content_seg = (seg: Segment.t): option((int, Piece.t)) => {
 let brace = (t: Tile.t, members): Piece.t =>
   if (List.is_empty(members)) {
     let (form, sort) = Form.classify_label(Exp, [Token.empty_module]);
-    Tile({...t,form,sort,shards:[0],children:[]});
+    Tile({
+      ...t,
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    });
   } else {
-    Tile({...t,form:Compound(ModBody),sort:Exp,shards:[0,1],children:[members]});
+    Tile({
+      ...t,
+      form: Compound(ModBody),
+      sort: Exp,
+      shards: [0, 1],
+      children: [members],
+    });
   };
 
-let with_members = (s:site, (m,t),members) => {
-  let brace' = brace(t,members);
+let with_members = (s: site, (m, t), members) => {
+  let brace' = brace(t, members);
   switch (s) {
   | Kid(h, t) =>
     let (init, kid) = ListUtil.split_last(t.children);
@@ -474,25 +493,35 @@ let with_members = (s:site, (m,t),members) => {
 };
 
 /* An empty literal has no level to visit, but can take new members. */
-let literal = (~empty, p) => switch (p) {
-| Piece.Tile(t) when empty && Tile.has_label(t,[Token.empty_module]) && Sort.equal(Tile.mold(t).out,Exp) => Some(t)
-| Tile(_) | Secondary(_) | Projector(_) | Grout(_) => module_body(p)
-};
+let literal = (~empty, p) =>
+  switch (p) {
+  | Piece.Tile(t)
+      when
+        empty
+        && Tile.has_label(t, [Token.empty_module])
+        && Sort.equal(Tile.mold(t).out, Exp) =>
+    Some(t)
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_)
+  | Grout(_) => module_body(p)
+  };
 let child_brace = (~empty, t: Tile.t) =>
   Option.bind(List.last(t.children), ~f=kid =>
     Option.bind(only_content_seg(kid), ~f=((m, p)) =>
-      Option.map(~f=b => (m, b), literal(~empty,p))
+      Option.map(~f=b => (m, b), literal(~empty, p))
     )
   );
 
 /* a module literal's brace, and its index in the segment holding it: the
    head's last child, or the member level */
-let brace_of = (~empty=false, arr: array(Piece.t), s: site): option((int, Tile.t)) =>
+let brace_of =
+    (~empty=false, arr: array(Piece.t), s: site): option((int, Tile.t)) =>
   switch (s) {
-  | Kid(_, t) => child_brace(~empty,t)
+  | Kid(_, t) => child_brace(~empty, t)
   | Run(_, a, b) =>
     Option.bind(only_content(arr, a, b), ~f=m =>
-      Option.map(~f=br => (m, br), literal(~empty,arr[m]))
+      Option.map(~f=br => (m, br), literal(~empty, arr[m]))
     )
   };
 
@@ -673,11 +702,16 @@ let build =
            separates a heading from the definition. Inline comments go
            with the preceding item. A function/rule head stays outside. */
         let rec above = i =>
-          i > floor^ && Piece.is_secondary(arr[i-1]) ? above(i-1) : i;
+          i > floor^ && Piece.is_secondary(arr[i - 1]) ? above(i - 1) : i;
         let start = above(f);
-        let rec spaces = i => i < f && Piece.is_space(arr[i]) ? spaces(i+1) : i;
+        let rec spaces = i =>
+          i < f && Piece.is_space(arr[i]) ? spaces(i + 1) : i;
         let i = spaces(start);
-        let lo = (!line_start(start) || k == 0 && Sort.equal(sort,Mod)) && i < f && Piece.is_linebreak(arr[i]) ? i+1 : start;
+        let lo =
+          (!line_start(start) || k == 0 && Sort.equal(sort, Mod))
+          && i < f
+          && Piece.is_linebreak(arr[i])
+            ? i + 1 : start;
         let leading = spaces(lo);
         let end_ =
           switch (hole) {
@@ -692,12 +726,13 @@ let build =
           i < len && (Piece.is_space(arr[i]) || is_comment(arr[i]))
             ? same_line(i + 1) : i;
         let s = same_line(end_);
-        let edge = Option.value_map(r.r_semi,~default=end_,~f=k=>k+1);
-        let rec trim = i => i>edge && Piece.is_space(arr[i-1]) ? trim(i-1) : i;
+        let edge = Option.value_map(r.r_semi, ~default=end_, ~f=k => k + 1);
+        let rec trim = i =>
+          i > edge && Piece.is_space(arr[i - 1]) ? trim(i - 1) : i;
         /* A trailing hole after a member separator belongs to layout,
            never to the member that happens to precede it. */
-        let attached = (leading,trim(same_line(edge)));
-        let hi = s < len && Piece.is_linebreak(arr[s]) ? s+1 : s;
+        let attached = (leading, trim(same_line(edge)));
+        let hi = s < len && Piece.is_linebreak(arr[s]) ? s + 1 : s;
         floor := hi;
         let lines =
           line_start(lo)
@@ -754,7 +789,8 @@ let build =
    case always go back through [build]. Test_OutlinePaths compares
    against [rebuild] at every level after each generated edit. */
 let same_for_spans = (p: Piece.t, q: Piece.t) => {
-  let brace = t => Option.map(child_brace(~empty=false,t), ~f=((_, b: Tile.t)) => b.id);
+  let brace = t =>
+    Option.map(child_brace(~empty=false, t), ~f=((_, b: Tile.t)) => b.id);
   phys_equal(p, q)
   || (
     switch (p, q) {

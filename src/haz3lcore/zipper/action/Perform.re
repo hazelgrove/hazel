@@ -889,10 +889,7 @@ let rec go =
     |> return(Cant_destruct)
   | EditEntries(ids, op) =>
     switch (EntryEdit.apply(~root, Zipper.unselect_and_zip(z), ids, op)) {
-    | Error(why) =>
-      Error(
-        Action.Failure.Entry_edit_failure(why),
-      )
+    | Error(why) => Error(Action.Failure.Entry_edit_failure(why))
     | Ok({ program, focus }) =>
       let next = {
         ...Zipper.unzip(program),

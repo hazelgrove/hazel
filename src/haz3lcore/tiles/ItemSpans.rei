@@ -47,7 +47,7 @@ type span = {
   lines: option((int, int)),
   /* From the first attached comment or blank line to just past the
      last inline comment, excluding the boundary space and indent. */
-  attached: (int,int),
+  attached: (int, int),
   /* the indentation of the line its core starts on */
   base_col: int,
   /* a module literal's brace tile, whose child is the member level */
@@ -100,9 +100,10 @@ type site =
   | Run(int, int, int);
 
 /* a module literal's brace, and its index in the segment holding it */
-let brace_of: (~empty:bool=?, array(Piece.t), site) => option((int, Tile.t));
-let brace: (Tile.t,Segment.t) => Piece.t;
-let with_members: (site,(int, Tile.t),Segment.t) => (int,Piece.t);
+let brace_of:
+  (~empty: bool=?, array(Piece.t), site) => option((int, Tile.t));
+let brace: (Tile.t, Segment.t) => Piece.t;
+let with_members: (site, (int, Tile.t), Segment.t) => (int, Piece.t);
 /* the span's definition body, if it is a definition */
 let site_of: (level, int) => option(site);
 /* the ids of a member level's separators */

@@ -507,7 +507,11 @@ let unfinished_members =
   let (word, delim) = Broken.(word, delim);
   let nested = editing || !Sort.equal(root, Mod) || one_in(2);
   let line = nested ? "\n  " : "\n";
-  let names = List.take(["a", "b", "c", "d", "e"], editing ? Broken.int(r, 6) : 2 + Broken.int(r, 4));
+  let names =
+    List.take(
+      ["a", "b", "c", "d", "e"],
+      editing ? Broken.int(r, 6) : 2 + Broken.int(r, 4),
+    );
   /* the delimiters written with delim are those an unfinished one lacks */
   let definition = () =>
     pick([
@@ -533,21 +537,26 @@ let unfinished_members =
           );
         word("let " ++ name ++ " = ")
         @ (unfinished ? definition() : kept(definition()))
-        @ word(editing && !last ? " # before #": "")
+        @ word(editing && !last ? " # before #" : "")
         @ (last ? [] : unfinished && one_in(3) ? delim(";") : word(";"))
         @ word(pick(["", "", "", " # c #"]))
         @ word(last ? "" : pick(["", "", "", "\n"]) ++ line);
       },
     );
-  let body = editing ? word(List.is_empty(names) ? "" : "# above #" ++ line)
-      @ List.concat(members) @ word(line ++ "# footer #") : List.concat(members);
+  let body =
+    editing
+      ? word(List.is_empty(names) ? "" : "# above #" ++ line)
+        @ List.concat(members)
+        @ word(line ++ "# footer #")
+      : List.concat(members);
   let (before, after) =
     switch (nested, Sort.equal(root, Mod)) {
     | (false, _) => ("", "")
     | (true, true) => ("module M = {" ++ line, "\n};\nlet z = M.a")
     | (true, false) => ("module M = {" ++ line, "\n} in\nM.a")
     };
-  let after = editing && Sort.equal(root, Exp) ? "\n} in\nlet z = 9 in 0" : after;
+  let after =
+    editing && Sort.equal(root, Exp) ? "\n} in\nlet z = 9 in 0" : after;
   let tokens = word(before) @ body @ word(after);
   (names, tokens, Broken.delimiters(tokens));
 };

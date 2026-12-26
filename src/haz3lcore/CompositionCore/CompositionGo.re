@@ -466,8 +466,7 @@ module Local = {
                 ~f=(old, child) => {
                   let child = walk(child);
                   is_mod_body(t)
-                    ? normalize_member_whitespace(~before=old,child)
-                    : child;
+                    ? normalize_member_whitespace(~before=old, child) : child;
                 },
               );
             List.for_all2_exn(children, t.children, ~f=Segment.ptr_eq)
@@ -1384,10 +1383,24 @@ module Local = {
       };
     | Delete(BindingClause, path) =>
       let target_id = path_to_id(initial_node_map, path);
-      switch (EntryEdit.apply(~root=syntax.root, Zipper.unselect_and_zip(initial_z),[target_id],Delete)) {
-      | Ok({program,_}) => Ok({...Zipper.unzip(program),refractors:initial_z.refractors})
-      | Error(why) => Error(Action.Failure.Composition_action_failure(EntryEdit.describe(why)))
-      }
+      switch (
+        EntryEdit.apply(
+          ~root=syntax.root,
+          Zipper.unselect_and_zip(initial_z),
+          [target_id],
+          Delete,
+        )
+      ) {
+      | Ok({ program, _ }) =>
+        Ok({
+          ...Zipper.unzip(program),
+          refractors: initial_z.refractors,
+        })
+      | Error(why) =>
+        Error(
+          Action.Failure.Composition_action_failure(EntryEdit.describe(why)),
+        )
+      };
     | Delete(Body, path)
         when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
       Utils.member_body_error("delete the body")
