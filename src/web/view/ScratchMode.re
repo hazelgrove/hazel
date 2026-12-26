@@ -354,10 +354,9 @@ module Persist = {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({ editor, agent, outline, stack })) =>
       save_ids(cells_key(prefix, sp.name), stack.ids);
-      if (Lazy.is_val(outline)) {
-        let folds = OutlineControl.folded(Lazy.force(outline));
-        save_ids(fold_key(prefix, sp.name), folds);
-      };
+      /* Also when the outline is hidden, since the slide may have a new name. */
+      let folds = OutlineControl.folded(Lazy.force(outline));
+      save_ids(fold_key(prefix, sp.name), folds);
       switch (CellEditor.Model.persist(editor)) {
       | e =>
         /* The slide blob carries the editor only; the conversation
@@ -1168,7 +1167,7 @@ module Update = {
     | ResetCurrent =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
-      | Code({ agent, _ }) =>
+      | Code(code) =>
         let source =
           switch (is_documentation) {
           | false =>
@@ -1184,7 +1183,13 @@ module Update = {
               model.current,
               {
                 ...scratchpad,
-                kind: Scratchpad.new_code(data, agent),
+                /* Undo shares the outline with this state. Folds of the old
+                   rows wait there for it, and are not saved meanwhile. */
+                kind:
+                  Code({
+                    ...code,
+                    editor: data,
+                  }),
               },
               model.scratchpads,
             ),
@@ -1221,7 +1226,7 @@ module Update = {
       | Some(data) =>
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
-        | Code({ agent, _ }) =>
+        | Code(code) =>
           let new_data =
             data
             |> Sexplib.Sexp.of_string
@@ -1233,7 +1238,11 @@ module Update = {
               model.current,
               {
                 ...scratchpad,
-                kind: Scratchpad.new_code(new_data, agent),
+                kind:
+                  Code({
+                    ...code,
+                    editor: new_data,
+                  }),
               },
               model.scratchpads,
             );

@@ -61,7 +61,13 @@ let row =
     | Statement when String.equal(entry.label, "statement") => kind
     | Result => kind
     | Test when String.equal(entry.label, "test") => kind
-    | _ => kind ++ " " ++ entry.label
+    | Module
+    | Function
+    | Value
+    | Type
+    | Theorem
+    | Test
+    | Statement => kind ++ " " ++ entry.label
     };
   let (glyph, cls, title) =
     switch (status) {

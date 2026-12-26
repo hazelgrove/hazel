@@ -94,8 +94,9 @@ let request =
        );
   let error_ids =
     !settings.statics ? Some([]) : checked ? Some(statics.error_ids) : None;
-  /* EvalResult keeps the previous dynamics until the first batch arrives,
-     and on failure. A partial run replaces just the tests it has reached. */
+  /* EvalResult keeps the previous dynamics until the first batch arrives.
+     A partial run replaces just the tests it has reached. A failed run is
+     final: EvalResult keeps only what that run itself had sent. */
   let (complete, results) =
     if (!settings.statics || !settings.dynamics) {
       (true, None);
@@ -105,15 +106,15 @@ let request =
                     ~f=phys_equal(statics.elaborated),
                   )) {
       switch (Calc.get_value(evaluation.result)) {
-      | ResultOk(_) => (true, EvalResult.Model.test_results(evaluation))
+      | ResultOk(_)
+      | ResultFail(_) => (true, EvalResult.Model.test_results(evaluation))
       | ResultPending(_)
           when
             Option.is_some(Calc.get_saved(None, evaluation.streaming_state)) => (
           false,
           EvalResult.Model.test_results(evaluation),
         )
-      | ResultPending(_)
-      | ResultFail(_) => (false, None)
+      | ResultPending(_) => (false, None)
       };
     } else {
       (false, None);
