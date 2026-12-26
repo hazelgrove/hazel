@@ -22,8 +22,12 @@ let kind_mismatch = (actual: TypKind.t): Mark.t =>
   });
 
 /* The marks of [src], parsed by both Menhir and MakeTerm. */
-let check_marks = (name, expected: list(Mark.t), src) => {
-  let marks = (exp: Exp.t) => List.map(~f=m => Marks([m]), errors_of(exp));
+let check_marks = (~arguments=?, name, expected: list(Mark.t), src) => {
+  let marks = (exp: Exp.t) =>
+    List.map(
+      ~f=m => Marks([m]),
+      check_arguments(~arguments?, name, errors_of(exp)),
+    );
   let expected = List.map(~f=m => Marks([m]), expected);
   check(
     list(testable_issue),
@@ -124,6 +128,7 @@ let abs = (name: string, body: Typ.t): Typ.t =>
 let int_t = t(Atom(Int));
 let bool_t = t(Atom(Bool));
 let string_t = t(Atom(String));
+let ok_at = ty => [("err", None), ("ok", Some(ty))];
 
 let testable_typ_pp =
   testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
@@ -165,12 +170,14 @@ let typ_marks = (src: string): list(string) =>
 /* As [check_typ_marks], parsed by MakeTerm only (see
    [check_marks_make_term]). */
 let check_typ_marks_make_term =
-    (name, expected: list((string, Mark.t)), src) => {
+    (~arguments=?, name, expected: list((string, Mark.t)), src) => {
   check(
     int,
     name ++ ": mark count (MakeTerm)",
     List.length(expected),
-    List.length(errors_of(parse_make_term(src))),
+    List.length(
+      check_arguments(~arguments?, name, errors_of(parse_make_term(src))),
+    ),
   );
   check(
     list(string),
@@ -185,15 +192,18 @@ let check_typ_marks_make_term =
   );
 };
 
-/* [src]'s marks are on its types only, as [expected], each "type: mark". */
-let check_typ_marks = (name, expected: list((string, Mark.t)), src) => {
+/* Check the type marks and any arguments missing at the use. */
+let check_typ_marks =
+    (~arguments=?, name, expected: list((string, Mark.t)), src) => {
   check(
     int,
     name ++ ": mark count",
     List.length(expected),
-    List.length(errors_of(parse_menhir_exp(src))),
+    List.length(
+      check_arguments(~arguments?, name, errors_of(parse_menhir_exp(src))),
+    ),
   );
-  check_typ_marks_make_term(name, expected, src);
+  check_typ_marks_make_term(~arguments?, name, expected, src);
 };
 
 /* The marks of [src], parsed by MakeTerm only: the Menhir parser has
@@ -307,6 +317,7 @@ let tests = (
       `Quick,
       () => {
         check_marks(
+          ~arguments=ok_at(int_t),
           "kind mismatch, once",
           [kind_mismatch(type_to_type)],
           result_param ++ "let x : Result(String, _) = Ok(1) in x",
@@ -549,9 +560,9 @@ let tests = (
     ),
     /* The reference slides: section E of ADTs documents parameterized
        types (including `Result(String, _)`), and Polymorphism documents
-       poly/typfun. ADTs shows five errors on purpose: a mismatched
+       poly/typfun. ADTs shows six errors on purpose: a mismatched
        constructor, an inexhaustive and a redundant match, an unapplied
-       type function, and a type parameter applied as a type function.
+       type function, a missing argument on Ok, and a type parameter applied as a type function.
        Polymorphism shows none. */
     test_case(
       "the ADTs and Polymorphism slides show only their intended errors",
@@ -605,6 +616,7 @@ let tests = (
               "InexhaustiveMatch",
               "Redundant",
               "TypKindMismatch",
+              "TypeArgumentsNotFound",
               "TypParamApplyNonArrowKind",
             ],
           ),
@@ -964,25 +976,27 @@ let tests = (
       },
     ),
     /* 2254/F66: an ill-kinded argument is marked once, where it is
-       written; its application, a type function all the same, is not
-       marked again, nor is anything around it. */
+       written. An erased annotation can also leave err undetermined. */
     test_case(
       "an ill-kinded supplied argument does not cascade",
       `Quick,
       () => {
         let at_option = ("Option", kind_mismatch(type_to_type));
         check_typ_marks(
+          ~arguments=ok_at(int_t),
           "applied inline",
           [at_option],
           result_param ++ "let x : Result(Option, _)(Int) = Ok(1) in x",
         );
         check_typ_marks(
+          ~arguments=ok_at(int_t),
           "through an alias",
           [at_option],
           result_param
           ++ "type Bad = Result(Option, _) in let x : Bad(Int) = Ok(1) in x",
         );
         check_typ_marks(
+          ~arguments=ok_at(int_t),
           "through two aliases",
           [at_option],
           result_param
@@ -995,6 +1009,7 @@ let tests = (
           ++ "let x : Triple(Option, _, _)(Int, Bool) = (1, 2, true) in x",
         );
         check_typ_marks(
+          ~arguments=ok_at(int_t),
           "the later argument ill-kinded too",
           [at_option, at_option],
           result_param ++ "let x : Result(Option, _)(Option) = Ok(1) in x",
@@ -1004,6 +1019,8 @@ let tests = (
           [at_option],
           "type C = abs a -> abs b -> (a, b) in let x : C(Option)(Int) = (1, 2) in x",
         );
+        /* Only Option(Int, Bool) is erased. Result(?, Int) still
+           supplies both arguments to Ok. */
         check_typ_marks(
           "an ill-applied argument",
           [
@@ -1023,11 +1040,11 @@ let tests = (
       },
     ),
     test_case("an unapplied ill-kinded deferred application", `Quick, ()
-      /* Two errors, each fixable apart: `Option` is no type, and the
-         application is a type function where a type is expected. The
-         annotation is erased, so `Ok(1)` is not marked for either. */
+      /* Both kind errors survive. The erased annotation also
+         leaves the err argument of Ok(1) undetermined. */
       =>
         check_typ_marks(
+          ~arguments=ok_at(int_t),
           "the argument and the application",
           [
             ("Option", kind_mismatch(type_to_type)),
@@ -1040,14 +1057,15 @@ let tests = (
       "an ill-kinded application is erased whole",
       `Quick,
       () => {
-        /* `Ok(true)` is not checked against `Int`: the annotation's
-           erroneous part is `?`, so the kind mark is the only one. */
+        /* The payload determines Bool. Only err is missing. */
         check_typ_marks(
+          ~arguments=ok_at(bool_t),
           "inline",
           [("Option", kind_mismatch(type_to_type))],
           result_param ++ "let x : Result(Option, _)(Int) = Ok(true) in x",
         );
         check_typ_marks(
+          ~arguments=ok_at(bool_t),
           "an alias",
           [("Option", kind_mismatch(type_to_type))],
           result_param
@@ -1060,6 +1078,7 @@ let tests = (
       `Quick,
       () => {
         check_marks(
+          ~arguments=ok_at(int_t),
           "too few slots",
           [
             TypParamApplyArityMismatch({
@@ -1169,20 +1188,21 @@ let tests = (
       },
     ),
     /* 2254/F69: a folded type is erased as a parenthesized one is, so
-       an ill-kinded argument under a fold is marked once and the
-       annotated term not again. */
+       the same kind and inference errors are reported under a fold. */
     test_case(
       "a folded ill-kinded application is erased whole",
       `Quick,
       () => {
         let at_option = ("Option", kind_mismatch(type_to_type));
         check_typ_marks_make_term(
+          ~arguments=ok_at(bool_t),
           "a folded deferred callee",
           [at_option],
           result_param
           ++ "let x : ^^fold(Result(Option, _))(Int) = Ok(true) in x",
         );
         check_typ_marks_make_term(
+          ~arguments=ok_at(bool_t),
           "parenthesized, the same",
           [at_option],
           result_param ++ "let x : (Result(Option, _))(Int) = Ok(true) in x",
@@ -1193,6 +1213,7 @@ let tests = (
           "let x : ^^fold(Option(Option)) = Some(true) in x",
         );
         check_typ_marks_make_term(
+          ~arguments=ok_at(bool_t),
           "a folded application in an arrow",
           [at_option],
           result_param

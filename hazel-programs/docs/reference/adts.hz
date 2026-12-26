@@ -208,7 +208,7 @@ let ok7 : Result(String, _)(Int) = ok in # applied inline #
 
 # 11. Kinds: only kind Type has values. Result : (Type, Type) -> Type #
 # and Result(String, _) : Type -> Type are type functions, not types. #
-# Error: an unapplied type function is not a type #
+# Result needs two type arguments. Ok(1) alone also leaves err unknown. #
 let bad : Result = Ok(1) in
 
 # 12. Limitation: parameters have kind Type, so a type function cannot #

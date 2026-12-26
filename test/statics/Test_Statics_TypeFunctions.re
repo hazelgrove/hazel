@@ -18,12 +18,15 @@ let kind_mismatch = (actual: TypKind.t): Mark.t =>
 
 let type_to_type = TypKind.Arrow([TypKind.Type], TypKind.Type);
 
-let check_marks = (name, expected: list(Mark.t), src) =>
+let check_marks = (~arguments=?, name, expected: list(Mark.t), src) =>
   check(
     list(testable_issue),
     name,
     List.map(~f=m => Marks([m]), expected),
-    List.map(~f=m => Marks([m]), static_errors(src)),
+    List.map(
+      ~f=m => Marks([m]),
+      check_arguments(~arguments?, name, static_errors(src)),
+    ),
   );
 
 let no_errors = (name, src) => check_marks(name, [], src);
@@ -183,26 +186,12 @@ let f = Some in
 type PResult = abs err -> abs ok -> + E(err) + D(ok) in
 let d = D(true) in
 (a, b, f(2), d)|};
-        switch (static_errors(src)) {
-        | [
-            TypeArgumentsNotFound({
-              arguments:
-                [
-                  [
-                    { name: "err", missing: Some(Unsaid), _ },
-                    { name: "ok", found: Some({ term: Atom(Bool), _ }), _ },
-                  ],
-                ],
-              _,
-            }),
-          ] =>
-          ()
-        | marks =>
-          failf(
-            "expected only the missing err of D(true), got %s",
-            String.concat(List.map(marks, ~f=Mark.show)),
-          )
-        };
+        check_marks(
+          ~arguments=[("err", None), ("ok", Some(Typ.temp(Atom(Bool))))],
+          "D(true)",
+          [],
+          src,
+        );
       },
     ),
     test_case("an analyzed constructor is still checked", `Quick, () =>
@@ -343,18 +332,22 @@ f(Mk(1)) + g(Mk(1, 2))|},
             actual: 1,
           });
         let e = "type E(a, b) = + Lf(a) + Rt(b) in ";
-        check_marks("arity", [arity], e ++ "let x : E(Int) = Lf(1) in x");
-        check_marks(
+        let check_left =
+          check_marks(
+            ~arguments=[("a", Some(Typ.temp(Atom(Int)))), ("b", None)],
+          );
+        check_left("arity", [arity], e ++ "let x : E(Int) = Lf(1) in x");
+        check_left(
           "arity, nested",
           [arity],
           e ++ "let x : (Int, E(Int)) = (1, Lf(1)) in x",
         );
-        check_marks(
+        check_left(
           "arity, function argument",
           [arity],
           e ++ "let f = fun (x : E(Int)) -> 1 in f(Lf(1))",
         );
-        check_marks(
+        check_left(
           "arity, alias definition",
           [arity],
           e ++ "type T = E(Int) in let x : T = Lf(1) in x",
