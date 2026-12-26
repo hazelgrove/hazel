@@ -16,9 +16,6 @@ open Util;
    signature's */
 let at_members: Sort.t => bool = Sort.is_member_list;
 
-/* a form only a member level holds (a sig's `let` included) */
-let is_member_label: FormLabel.t => bool = Form.is_member_label;
-
 /* A member head is a tile of a member form, whatever sort it was read at: the
    form tells the variable `let` from a sig's `let`, which have one label. A
    projector is not one, even over a member: its syntax is a parenthesized term
@@ -26,7 +23,8 @@ let is_member_label: FormLabel.t => bool = Form.is_member_label;
    operand's place, never a member's head */
 let is_member_head = (p: Piece.t): bool =>
   switch (p) {
-  | Tile({ form: Compound(_), _ } as t) => is_member_label(Tile.label(t))
+  | Tile({ form: Compound(_), _ } as t) =>
+    Form.is_member_label(Tile.label(t))
   | Tile({ form: Tok(_) | TokInfix(_), _ })
   | Grout(_)
   | Secondary(_)

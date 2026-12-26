@@ -1,6 +1,4 @@
 let at_members: Sort.t => bool;
-/* a form only a member level holds */
-let is_member_label: FormLabel.t => bool;
 let is_member_head: Piece.t => bool;
 /* the spaces of one step of indentation */
 let indent_step: int;
