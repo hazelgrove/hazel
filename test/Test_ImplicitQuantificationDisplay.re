@@ -442,6 +442,40 @@ let tests = (
           ~f=((src, text)) =>
           check(string, src, text, shown(res ++ src))
         );
+        /* In a pattern as in an expression. */
+        let shown_in_pattern = src =>
+          Id.Map.fold(
+            statics(parse_exp(src)), ~init=[], ~f=(~key as _, ~data, acc) =>
+            switch (data) {
+            | InfoPat({ cls: Pat(Constructor), message, _ } as pat) => [
+                Web.CursorInspector.pat_view(
+                  ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
+                  pat.cls,
+                  message,
+                  pat,
+                )
+                |> H.unsafe_convert_exn
+                |> words,
+                ...acc,
+              ]
+            /* Only constructors are asked for. */
+            | _ => acc
+            }
+          );
+        check(
+          list(string),
+          "in a pattern, nothing said",
+          [": err -> Res ( err , ok )"],
+          shown_in_pattern(res ++ "fun x -> case x | Bad(e) => 1 end"),
+        );
+        check(
+          list(string),
+          "in a pattern, said",
+          [": Int -> Res ( Int , Bool ) equals expected type"],
+          shown_in_pattern(
+            res ++ "fun (x : Res(Int, Bool)) -> case x | Bad(e) => 1 end",
+          ),
+        );
       },
     ),
     test_case(
