@@ -116,7 +116,7 @@ let qcheck_elaboration_preserves_type =
     },
   );
 
-/* Enabled for the retained-type experiment. Compare semantic interfaces:
+/* Compare semantic interfaces:
    nested module declarations elaborate to value bindings, and signature
    member order is not semantic. Manifest members must still be present. */
 
@@ -468,7 +468,7 @@ let qcheck_types_resolved = (~name, ~count) =>
     },
   );
 
-/* Experimental contract: manifest type members remain in the stepped term. */
+/* Manifest type members remain in the stepped term. */
 let module_interface_preservation =
   Alcotest.test_case(
     "module elaboration retains the full manifest interface", `Quick, () => {

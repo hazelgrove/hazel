@@ -119,7 +119,6 @@ let known: list(exception_) = {
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
-    hold(2., Edit, ["module type chain"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. */
     hold(

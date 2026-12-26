@@ -229,9 +229,11 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     );
   let (term, rewrap) = Typ.unwrap(ty);
   /* By one of [names], if one can be read here and is this type. */
-  let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
+  let by_name =
+      (~is_usable=can_read(ctx), names: list(IdTagged.IdTag.called))
+      : option(Typ.t) =>
     List.find_map(names, ~f=({ name, args } as called) =>
-      if (can_read(ctx, name)) {
+      if (is_usable(name)) {
         let by = {
           ...called,
           args:
@@ -256,6 +258,13 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
         None;
       }
     );
+  let definition_of = (name: Typ.t): Typ.t =>
+    switch (Typ.var_of(name)) {
+    | Some(x) => Ctx.lookup_alias(ctx, x) |> Option.value(~default=name)
+    | None => Typ.path_definition(ctx, name)
+    };
+  let is_recursive = name =>
+    Option.is_some(Typ.recursive_head(definition_of(name)));
   let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
     let names = itself @ Typ.names_of(ty);
     switch (by_name(names)) {
@@ -265,7 +274,11 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
         by_name(List.concat_map(names, ~f=other_names(definitions, ctx)))
       ) {
       | Some(ty) => ty
-      | None => written_out()
+      | None =>
+        /* Its definition has the type in it again, so a recursive type keeps a
+           name that is hidden here, which is shown with a tag. */
+        by_name(~is_usable=is_recursive, names)
+        |> Option.value_or_thunk(~default=written_out)
       }
     };
   };
@@ -325,11 +338,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   /* What a name or a path that cannot be read here is defined as, at the
      arguments it is applied to. One step, as that can have a name here. */
   let defined = ({ name, args }: IdTagged.IdTag.called): Typ.t => {
-    let definition =
-      switch (Typ.var_of(name)) {
-      | Some(x) => Ctx.lookup_alias(ctx, x) |> Option.value(~default=name)
-      | None => Typ.path_definition(ctx, name)
-      };
+    let definition = definition_of(name);
     /* A variable that is no alias is its own definition, and what nothing
        binds has none. */
     if (fuel <= 0

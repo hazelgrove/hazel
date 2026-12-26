@@ -3028,7 +3028,8 @@ let written_apart_by =
       Sig.items(s)
       |> List.filter_map(~f=(item: Sig.t) =>
            switch (item.term) {
-           | SigType(tp, _) => List.hd(flatten_tpat(tp))
+           | SigType(tp, _) =>
+             TPat.alias_head(tp) |> Option.map(~f=((x, _, _)) => x)
            | SigLet(_)
            | SigModule(_)
            | Invalid(_)
@@ -3036,7 +3037,6 @@ let written_apart_by =
            | MultiHole(_) => None
            }
          )
-      |> List.filter_map(~f=TPat.tyvar_of_utpat)
     /* Only a signature declares members. */
     | _ => []
     };
@@ -5076,6 +5076,17 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
       Sig.find_type_def,
     );
 };
+
+let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>
+  switch (
+    List.find_map(free_vars(ty), ~f=x =>
+      Option.map(def(x), ~f=defined => (x, defined))
+    )
+  ) {
+  | Some((x, defined)) =>
+    spell_out(~def, subst(defined, Var(x) |> TPat.fresh, ty))
+  | None => ty
+  };
 
 /* Where in a type a function is: under the value members [members], at [ty]. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

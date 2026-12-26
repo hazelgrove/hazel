@@ -33,6 +33,7 @@ type sig_item_scope = {
   /* The member as [ctx] reads it: the members before it are bound there by
      name, where the closed item says where they are. */
   member: option(Sig.member),
+  decl: option(t),
   ctx: Ctx.t,
 };
 
@@ -215,6 +216,7 @@ and sig_item_scopes =
               | NotAName
               | BaseType => None
               },
+            decl: None,
             ctx,
           },
         );
@@ -229,6 +231,7 @@ and sig_item_scopes =
               written,
               closed: BaseType,
               member: None,
+              decl: Some(decl),
               ctx,
             },
           )
@@ -262,8 +265,8 @@ and sig_item_scopes =
                 Option.is_some(declares)
                   ? Some(TypeManifest(TyVar.written(label), decl.typ))
                   : None,
-              /* A type's name is in scope in its own definition. */
-              ctx: ctx_after,
+              decl: Some(decl),
+              ctx,
             },
           );
         }
