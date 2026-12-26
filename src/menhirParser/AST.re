@@ -688,6 +688,7 @@ let after_angle = (name, label) => {
     (1, pure(TupleExtension(m, Var(x)))),
     (1, pure(BinExp(m, PolyOp(Equals), Var(x)))),
     (1, pure(BinExp(m, FloatOp(Equals), Var(x)))),
+    (1, pure(BinExp(BinExp(Var(x), IntOp(Plus), m), PolyOp(Equals), Var(x)))),
   ]);
 };
 let gen_exp_full = {

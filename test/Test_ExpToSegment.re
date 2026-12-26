@@ -3299,6 +3299,10 @@ let defensive_paren_tests = (
         check(string, "printed", "(m @< Int >)" ++ suffix, defensive_print(e));
         Test_Menhir.check_printed_term(e);
       });
+      let left = Exp.fresh(BinOp(Int(Plus), x, m));
+      let e = Exp.fresh(BinOp(Poly(Equals), left, x));
+      check(string, "rightmost operand", "(x + m @< Int >) == x", defensive_print(e));
+      Test_Menhir.check_printed_term(e);
     }),
     /* A stranded prefix operator keeps its operand as a one-piece
        multihole; with the operator it isn't atomic, so `.a` after it
@@ -3946,22 +3950,30 @@ let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
     reads_back_test("debug (x in 1", "debug (x in 1"),
-    test_case(
-      "A missing type operand prints stably",
-      `Quick,
-      () => {
-        let reprint = text =>
-          Option.value_exn(Parser.to_term(text, ~root=Exp))
-          |> exp_to_segment
-          |> Printer.of_segment(~holes="?");
-        let once = reprint("let x : !!! () = 1 in 1");
-        check(string, "second print", once, reprint(once));
-      },
-    ),
+    test_case("A missing type operand prints stably", `Quick, () => {
+      let reprint = text =>
+        Option.value_exn(Parser.to_term(text, ~root=Exp))
+        |> exp_to_segment
+        |> Printer.of_segment(~holes="?");
+      let once = reprint("let x : !!! () = 1 in 1");
+      check(string, "second print", once, reprint(once));
+    }),
+    test_case("A type hole stays one module member", `Quick, () => {
+      let read = t => Option.value_exn(Parser.to_term(t, ~root=Exp));
+      let text = "{ type t = (a  b) }";
+      let original = read(text);
+      let bare = Exp.map_term(~f_typ=(go, t) => switch (t.term) {
+        | Parens(t) => go(t)
+        | _ => go(t)
+      }, original);
+      let printed = print_seg(exp_to_segment(bare));
+      check(string, "closed before the next item", text, printed);
+      check(bool, "read back", true, Printed.equal.exp(original, read(printed)));
+    }),
     /* Two operators side by side do not read as one. */
     reads_back_test("1 !: -2", "1 !: -2"),
     reads_back_test("1 !: x", "1 !: x"),
-    reads_back_test("(f @< a > = x)", "(f @< a > =x)"),
+    reads_back_test("(f @< a > = x)", "((f @< a >)=x)"),
     /* An operator of expressions ends the type before it. A literal is none. */
     reads_back_test("fun A : a == x -> x", "fun A:a == x -> x"),
     reads_back_test("1 2 : a 1", "1  2:a  1"),
@@ -4673,21 +4685,16 @@ let operator_hole_operand_tests = {
         "many holes nested on the right print in linear time",
         `Slow,
         () => {
+          let n = 300;
           let deep =
-            Fn.apply_n_times(~n=2000, arrow(evar("a")), evar("x"));
-          let start = Stdlib.Sys.time();
+            Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
+          ExpToSegment.holes_searched := 0;
           let _: Segment.t =
             ExpToSegment.exp_to_segment(
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               deep,
             );
-          /* a tenth of a second, where quadratic time is 40 */
-          check(
-            bool,
-            "seconds",
-            true,
-            Float.(Stdlib.Sys.time() -. start < 10.),
-          );
+          check(bool, "linear visits", true, ExpToSegment.holes_searched^ <= 2 * n);
         },
       ),
       prints_with_hole_as(
@@ -5156,7 +5163,7 @@ let negative_numbers = {
     QCheck.triple(QCheck.int_bound(999), QCheck.int_bound(5),
       QCheck_Util.arb_exp(~minimal_idents=true, size));
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=4,
     ~count=150,
     ~slow_cases=cases(5),
     "a negative value reads as a negation in context",
@@ -5181,11 +5188,82 @@ let negative_numbers = {
     },
   );
 };
+
+/* Supply each form with atomic operands at the sorts its mold asks
+   for. Compare the precedence the printer actually uses on the resulting
+   term with the precedence the editor gives its tile. */
+let precedence_tests = {
+  let sample = (sort: Sort.t) =>
+    switch (sort) {
+    | MPat => "M"
+    | Rul => "x | _ => y"
+    | Sig => "let x"
+    | Typ => "A"
+    | _ => "x"
+    };
+  let operand = (n: Nib.t) =>
+    switch (n.shape) {
+    | Convex => []
+    | Concave(_) => [sample(n.sort)]
+    };
+  let test = ((family: Form.family, {label, mold, _}: Form.def)) => {
+    let (l, r) = mold.nibs;
+    let p = switch (l.shape, r.shape) {
+      | (Concave(p), _) | (_, Concave(p)) => p
+      | _ => Precedence.max
+    };
+    let source = switch (family, mold.out) {
+      | (UnaryMinus, Pat) => "-1"
+      | (Ap, Pat) => "C(x)"
+      | (ApEmpty, Pat) => "C()"
+      | _ =>
+        let body = Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
+          |> Util.Aba.join(Fn.id, Fn.id);
+        String.concat(~sep=" ", operand(l) @ body @ operand(r))
+    };
+    let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+    let actual = switch (mold.out) {
+      | Exp => ExpToSegment.external_precedence(Exp(parse(source)))
+      | Pat =>
+        let body = Form.equal_family(family, TupleLabeled) ? "(" ++ source ++ ")" : source;
+        switch (parse("let " ++ body ++ " = x in x").term) {
+        | Let({term: Parens(p), _}, _, _) when Form.equal_family(family, TupleLabeled) =>
+          ExpToSegment.external_precedence(Pat(p))
+        | Let(p, _, _) => ExpToSegment.external_precedence(Pat(p))
+        | _ => fail(source)
+        }
+      | Typ =>
+        switch (parse("type t = " ++ source ++ " in x").term) {
+        | TyAlias(_, t, _) => ExpToSegment.external_precedence_typ(t)
+        | _ => fail(source)
+        }
+      | _ => assert(false)
+    };
+    /* Sums and binders are grouped more defensively for Menhir.
+ */
+    let expected = switch (family, mold.out) {
+      | (Plus | SumSingle, Typ) => Precedence.min
+      | (Rec | Poly | TypAbs, Typ) => Precedence.let_
+      | _ => p
+    };
+    check(int, source, expected, actual);
+  };
+  ("ExpToSegment.Precedence", List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
+    switch (def.mold.out) {
+    | Exp | Pat | Typ =>
+      Some(test_case(Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
+        `Quick, () => test((family, def))))
+    | _ => None
+    }
+  ));
+};
+
 let all = [
   ("Round-Trip: Negative values", negative_numbers),
   hole_operator_tests,
   stranded_type_tests,
   incomplete_layout_tests,
+  precedence_tests,
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,

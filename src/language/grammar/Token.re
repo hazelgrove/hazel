@@ -288,15 +288,6 @@ let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
 let is_typ_keyword =
   match(regexp("^(" ++ concat("|", typ_keywords) ++ ")$"));
 
-/* Every word that opens, continues or is a form by itself. */
-let words =
-  keywords
-  @ typ_keywords
-  @ bools
-  @ [undefined, "end", "theorem", "proof_object", "proof_of"];
-let begins_word = (name: t): bool =>
-  List.exists(words, ~f=String.is_prefix(~prefix=name));
-
 let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
   is_keyword(t)
   || (
