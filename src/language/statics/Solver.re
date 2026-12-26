@@ -332,7 +332,7 @@ let solve =
           },
     )
     |> Id.Map.of_alist_multi;
-  let preferred = givens => {
+  let preferred = (ctx, givens) => {
     let of_kind = (xs, kind) =>
       List.filter(xs, ~f=((origin, _)) => Poly.equal(origin, kind));
     let joined = of_kind(givens, Joined);
@@ -355,6 +355,22 @@ let solve =
       );
     let single = ((_, (ctx, ty))) =>
       Option.is_some(LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty));
+    /* A value can leave out the label of a type with one field, as 5 does
+       for (a=Int). A Bool does not fit there, with its label or without. */
+    let rec leaves_out_label = (ty, other) =>
+      Typ.is_consistent(ctx, ty, other)
+      || Option.exists(
+           LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
+           ~f=((_, _, inner)) =>
+           leaves_out_label(inner, other)
+         );
+    let here = ((_, (inner, ty))) =>
+      Option.value(taken_out(~inner, ~outer=ctx, ty), ~default=ty);
+    let labels_the_others = given =>
+      single(given)
+      && List.for_all(types, ~f=other =>
+           leaves_out_label(here(given), here(other))
+         );
     let parameters = of_kind(types, InType);
 
     /* A parameter can ask for a field around even a variable. A failed
@@ -362,7 +378,8 @@ let solve =
     List.find(
       [
         List.exists(parameters, ~f=single) ? parameters : [],
-        List.is_empty(parameters) ? List.filter(types, ~f=single) : [],
+        List.is_empty(parameters)
+          ? List.filter(types, ~f=labels_the_others) : [],
         types,
         of_kind(givens, Expected),
         List.exists(joined, ~f=((_, (_, ty))) => Typ.is_unknown(ty))
@@ -437,7 +454,7 @@ let solve =
         (origin, (ctx, ty));
       };
     if (Map.is_empty(children)) {
-      preferred(here);
+      preferred(ctx, here);
     } else {
       let refined = List.map(here, ~f=refine);
       /* A failed branch meet has no shape to refine. Its alternatives
@@ -452,6 +469,7 @@ let solve =
               None,
         );
       preferred(
+        ctx,
         List.map(
           refined,
           ~f=

@@ -1671,7 +1671,17 @@ let gen_nested = rs => {
   let other = Gen.oneof_list(["true", n()], rs);
   switch (Gen.int_bound(9, rs)) {
   | 0 => call(ty, "(type T = " ++ ty ++ " in (" ++ b ++ " : T))")
-  | 1 => call("[?]", together("p", other))
+  | 1 =>
+    /* A number would take the label of a tuple with one field. */
+    Gen.bool(rs)
+      ? call("[?]", together("p", other))
+      : call(
+          "[?]",
+          together(
+            "(let r : (" ++ x ++ "=Int) = (" ++ x ++ "=1) in r)",
+            "true",
+          ),
+        )
   | 2 => call("[?]", together(named, other))
   | 3 => call(list(ty), "(" ++ a ++ " :: " ++ list(b) ++ ")")
   | 4 => call(list(ty), "(" ++ list(a) ++ " @ " ++ list(b) ++ ")")
