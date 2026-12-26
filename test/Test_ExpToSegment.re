@@ -185,6 +185,30 @@ let tests = (
         ],
       )
     ),
+    test_case("A sum has a space on both sides of each plus", `Quick, () =>
+      List.iter(
+        ~f=
+          text =>
+            check(
+              string,
+              text,
+              "1:(" ++ text ++ ")",
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(
+                    Parser.to_term("1 : (" ++ text ++ ")", ~root=Exp),
+                  ),
+                ),
+              ),
+            ),
+        [
+          "+ B + C(Int) + N",
+          "B + C(Int) + N",
+          "C(Int) + B + D(Int) + N",
+          "+ A + B + C",
+        ],
+      )
+    ),
     test_case(
       "One pattern in a signature stays one item",
       `Quick,
@@ -219,6 +243,38 @@ let tests = (
           e,
           Test_Menhir.make_term_parse(printed),
         );
+      },
+    ),
+    test_case(
+      "An extension can end in an arrow",
+      `Quick,
+      () => {
+        let src = "type t = A ... (B -> C) in 1";
+        let e = Test_Menhir.make_term_parse(src);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, src, "type t = A ... B -> C in 1", printed);
+        Test_Menhir.alco_check(
+          "editor",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+        Test_Menhir.menhir_matches(e, printed);
+      },
+    ),
+    test_case(
+      "A closed module binder type needs no parentheses",
+      `Quick,
+      () => {
+        let src = "module M : Int = 100 in M";
+        let e = Test_Menhir.make_term_parse(src);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, src, "module M:Int = 100 in M", printed);
+        Test_Menhir.alco_check(
+          "editor",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+        Test_Menhir.menhir_matches(e, printed);
       },
     ),
     test_case("A signature before an operator keeps its braces", `Quick, () =>
@@ -850,6 +906,33 @@ let tests = (
         let serialized = print_seg(segment);
 
         check(string, "Pause", serialized, {|pause 1 in 2|});
+      },
+    ),
+    test_case(
+      "Hidden filters do not affect tuple field precedence",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let settings = {
+          ...exp_to_segment_settings,
+          show_filters: false,
+        };
+        let field =
+          filter(
+            Filter({
+              pat: int(1),
+              act: (Step, One),
+            }),
+            int(2),
+          );
+        check(
+          Alcotest.string,
+          "filter body",
+          "(2, 3)",
+          print_seg(
+            ExpToSegment.exp_to_segment(~settings, tuple([field, int(3)])),
+          ),
+        );
       },
     ),
     test_case(
@@ -1840,6 +1923,118 @@ let roundtrip_defensive_paren_tests = (
        The type-level construct is `poly` (type poly tpat -> typ). */
     /* Nested rec/poly types */
     roundtrip_test({|Nested rec types|}, {|1 : rec t -> rec u -> (t, u)|}),
+    test_case(
+      "An invalid face in a type needs no parentheses of its own",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let face = Fresh.Typ.unknown(Hole(Invalid("^w^")));
+        let check_type = (t, expected) => {
+          let e =
+            Fresh.Exp.ty_alias(Fresh.TPat.var("R"), t, Fresh.Exp.int(1));
+          let text = print_seg(exp_to_segment(e));
+          check(string, "alias", "type R = " ++ expected ++ " in 1", text);
+          let actual = Parser.to_term(text, ~root=Exp) |> Option.value_exn;
+          let eq =
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+              })
+            );
+          check(bool, "editor round trip", true, eq.exp(e, actual));
+        };
+        open Fresh.Typ;
+        check_type(arrow(face, int()), "^w^ -> Int");
+        check_type(arrow(parens(face), int()), "(^w^) -> Int");
+        check_type(prod([face, int()]), "(^w^, Int)");
+        check_type(
+          arrow(int(), prod_extension(face, int())),
+          "Int -> (^w^ ... Int)",
+        );
+        check_type(sum([ConstructorMap.BadEntry(face)]), "(+ ^w^)");
+      },
+    ),
+    test_case(
+      "A test in a hint takes parentheses",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let test_in_hint = hint => Fresh.Exp.(hinted_test(bool(true), hint));
+        let inner = Fresh.Exp.(test(bool(false)));
+        List.iter(
+          [inner, Fresh.Exp.parens(inner)],
+          ~f=hint => {
+            let exp = test_in_hint(hint);
+            let printed = print_seg(exp_to_segment(exp));
+            check(
+              string,
+              "printed",
+              "hint (test false end) test true end",
+              printed,
+            );
+            let read_back =
+              Parser.to_term(printed, ~root=Exp) |> Option.value_exn;
+            let eq =
+              Equality.(
+                equality({
+                  ...syntactic_settings,
+                  ignore_parens: true,
+                })
+              );
+            check(bool, "reads back", true, eq.exp(exp, read_back));
+          },
+        );
+      },
+    ),
+    /* Menhir reads a labeled type only in parens, after a module binder as
+       after a pattern. */
+    test_case(
+      "Module binder ascribed a labeled type",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let exp =
+          Fresh.Exp.(
+            module_exp(
+              Fresh.MPat.(
+                asc(
+                  var("M"),
+                  Fresh.Typ.(prod_entries([labeled("a", int())])),
+                )
+              ),
+              int(1),
+              int(2),
+            )
+          );
+        let printed = print_seg(exp_to_segment(exp));
+        check(string, "printed", {|module M:(a=Int) = 1 in 2|}, printed);
+        let menhir =
+          MenhirParser.Interface.parse_program(printed)
+          |> MenhirParser.Conversion.Exp.of_menhir_ast
+          |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+        switch (Parser.to_term(printed, ~root=Exp)) {
+        | Some(make_term) =>
+          check(
+            bool,
+            "Menhir reads it as MakeTerm does",
+            true,
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+                ignore_projectors: true,
+              })
+            ).
+              exp(
+              make_term,
+              menhir,
+            ),
+          )
+        | None => Alcotest.fail("MakeTerm did not parse " ++ printed)
+        };
+      },
+    ),
   ],
 );
 
@@ -2503,6 +2698,49 @@ let arb_perturbed_fixpoint =
       };
     },
   );
+
+/* A recursive `let` elaborates to a fixpoint, which printing hides when
+   asked, whether or not ascriptions show. */
+let hidden_fixpoint_tests = (
+  "ExpToSegment: Hidden fixpoints",
+  List.map(
+    [true, false],
+    ~f=show_ascriptions => {
+      let name =
+        "Recursive let hides its fixpoint, ascriptions "
+        ++ (show_ascriptions ? "shown" : "hidden");
+      test_case(
+        name,
+        `Quick,
+        () => {
+          let src = "let f = fun x -> f(x) in f";
+          let (_, elab) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              Option.value_exn(Parser.to_term(src, ~root=Exp)),
+            );
+          let printed =
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                show_ascriptions,
+                hide_fixpoints: true,
+              },
+              elab,
+            )
+            |> print_seg;
+          check(
+            bool,
+            "no fix in " ++ printed,
+            false,
+            String.is_substring(printed, ~substring="fix"),
+          );
+        },
+      );
+    },
+  ),
+);
 
 let property_tests = (
   "Round-Trip: Property",
@@ -3500,7 +3738,141 @@ let float_text_tests = (
   ],
 );
 
+/* Supply each form with atomic operands at the sorts its mold asks
+   for. Compare the precedence the printer actually uses on the resulting
+   term with the precedence the editor gives its tile. */
+let precedence_tests = {
+  let sample = (sort: Sort.t) =>
+    switch (sort) {
+    | MPat => "M"
+    | Rul => "x | _ => y"
+    | Sig => "let x"
+    | Typ => "A"
+    | _ => "x"
+    };
+  let operand = (n: Nib.t) =>
+    switch (n.shape) {
+    | Convex => []
+    | Concave(_) => [sample(n.sort)]
+    };
+  let test = ((family: Form.family, { label, mold, _ }: Form.def)) => {
+    let (l, r) = mold.nibs;
+    let p =
+      switch (l.shape, r.shape) {
+      | (Concave(p), _)
+      | (_, Concave(p)) => p
+      | _ => Precedence.max
+      };
+    let source =
+      switch (family, mold.out) {
+      | (UnaryMinus, Pat) => "-1"
+      | (Ap, Pat) => "C(x)"
+      | (ApEmpty, Pat) => "C()"
+      | _ =>
+        let body =
+          Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
+          |> Util.Aba.join(Fn.id, Fn.id);
+        String.concat(~sep=" ", operand(l) @ body @ operand(r));
+      };
+    let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+    let actual =
+      switch (mold.out) {
+      | Exp => ExpToSegment.external_precedence(parse(source))
+      | Pat =>
+        let body =
+          Form.equal_family(family, TupleLabeled)
+            ? "(" ++ source ++ ")" : source;
+        switch (parse("let " ++ body ++ " = x in x").term) {
+        | Let({ term: Parens(p), _ }, _, _)
+            when Form.equal_family(family, TupleLabeled) =>
+          ExpToSegment.external_precedence_pat(p)
+        | Let(p, _, _) => ExpToSegment.external_precedence_pat(p)
+        | _ => fail(source)
+        };
+      | Typ =>
+        switch (parse("type t = " ++ source ++ " in x").term) {
+        | TyAlias(_, t, _) => ExpToSegment.external_precedence_typ(t)
+        | _ => fail(source)
+        }
+      | _ => assert(false)
+      };
+    /* Sums and binders are grouped more defensively for Menhir.
+       Negative patterns are literals and a labeled entry is a tuple. */
+    let expected =
+      switch (family, mold.out) {
+      /* The legacy disjunction is an expression hole. */
+      | (LogicalOrLegacy, Exp) => Precedence.min
+      | (Plus | SumSingle | ModBody, Typ) => Precedence.min
+      | (Rec | Poly | TypAbs, Typ) => Precedence.let_
+      | (UnaryMinus, Pat) => Precedence.max
+      | (TupleLabeled, _) => Precedence.comma
+      | _ => p
+      };
+    check(int, source, expected, actual);
+  };
+  (
+    "ExpToSegment.Precedence",
+    List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
+      switch (def.mold.out) {
+      | Exp
+      | Pat
+      | Typ =>
+        Some(
+          test_case(
+            Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
+            `Quick,
+            () =>
+            test((family, def))
+          ),
+        )
+      | _ => None
+      }
+    ),
+  );
+};
+
 let all = [
+  (
+    "ExpToSegment: Defensive printing",
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=50,
+      "Printing an annotated binder twice adds no parentheses",
+      QCheck.pair(
+        QCheck.oneof_list([
+          ("fun x : ", " -> x"),
+          ("let x : ", " = 1 in 2"),
+          ("module M : ", " = 1 in 2"),
+        ]),
+        QCheck.oneof_list([
+          "Int",
+          "(Int)",
+          "[Int]",
+          "(Int -> Int)",
+          "(Int, Bool)",
+          "(a=Int)",
+        ]),
+      ),
+      (((binder, body), typ)) => {
+        let src = binder ++ typ ++ body;
+        let print = s =>
+          Parser.to_term(s, ~root=Exp)
+          |> Option.value_exn
+          |> exp_to_segment
+          |> print_seg;
+        let once = print(src);
+        let twice = print(once);
+        String.equal(once, twice)
+        || QCheck.Test.fail_reportf(
+             "%s printed as %s then %s",
+             src,
+             once,
+             twice,
+           );
+      },
+    ),
+  ),
+  precedence_tests,
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
@@ -3512,5 +3884,6 @@ let all = [
   roundtrip_larger_programs,
   roundtrip_grout_string_tests,
   roundtrip_projector_tests,
+  hidden_fixpoint_tests,
   property_tests,
 ];
