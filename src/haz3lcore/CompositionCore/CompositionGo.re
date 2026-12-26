@@ -560,7 +560,7 @@ module Local = {
       }
       and piece = (p: Piece.t) =>
         switch (Id.Map.find(originals, Piece.id(p))) {
-        | Some(old) when phys_equal(old, p) || Poly.compare(old, p) == 0 => old
+        | Some(old) when Piece.identical(old, p) => old
         | previous =>
           switch (p) {
           | Tile(t) =>

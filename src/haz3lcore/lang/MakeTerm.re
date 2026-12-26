@@ -2517,29 +2517,12 @@ let for_projection =
    item gets a temporary hole, replaced when the items are composed. */
 module Incr = {
   let same_item = Segment.same_pieces;
-  /* per-item parses that gave up for a whole parse; parity tests assert 0 */
+  /* Count both whole-program reads and module bodies that could not
+     be composed. A broken edit is routine, so neither logs to the page. */
   let fell_back = ref(0);
-  /* an item that won't parse alone, or whose parse lost its body hole or
-     separator */
   exception Unparseable_item(string);
-  /* for tests: every item refuses to parse alone, so a test can check what
-     the fallback builds. Its give-ups are expected, so they go unsaid */
+  /* Exercise the whole-program fallback, including masked parses. */
   let refuse_items = ref(false);
-  /* a give-up the whole parse stands in for: a division that doesn't
-     recompose (Recompose) or an item that won't parse alone
-     (Unparseable_item). Said on the console; any other exception is a
-     bug, and raises */
-  let fall_back = (where: string, exn: exn): unit => {
-    incr(fell_back);
-    if (! refuse_items^) {
-      print_endline(
-        "WARN: MakeTerm.Incr."
-        ++ where
-        ++ " fell back to a whole parse: "
-        ++ Exn.to_string(exn),
-      );
-    };
-  };
 
   /* [attempt] on an item's pieces; if they're nonconvex (the item's body
      operand was the next item), on them plus a convex grout standing in,
@@ -3009,9 +2992,11 @@ module Incr = {
      the nodes below the root returned for the level's map. */
   exception Recompose;
 
-  type seps =
-    | Leaf(Skel.t)
-    | Node(list(Piece.t), list(seps));
+  let closes_module = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(ModBody), sort: Exp, shards: [1], _ }) => true
+    | _ => false
+    };
 
   let compose_members =
       (
@@ -3021,98 +3006,117 @@ module Incr = {
         kids: list((Id.t, entry_full)),
       )
       : (Any.t, TermMap.t) => {
-    let items = List.concat_map(~f=((_, e)) => e.f_mods, kids);
-    let ends = List.concat_map(~f=((_, e)) => e.f_seps, kids);
-    let rec tree = (sk: Skel.t): seps =>
+    /* Consume from the right. In [a; b}; c], the item parse has [b}]
+       but the level has [(a; b)}]. The closer belongs to the next
+       item we take, even when its left operand crosses several cuts. */
+    let rest = ref([]);
+    let ends = ref([]);
+    List.iter(
+      kids,
+      ~f=((_, e)) => {
+        rest := List.rev_append(e.f_mods, rest^);
+        ends := List.rev_append(e.f_seps, ends^);
+      },
+    );
+    let take = () =>
+      switch (rest^) {
+      | [m, ...ms] =>
+        rest := ms;
+        m;
+      | [] => raise(Recompose)
+      };
+    let separator = p => {
+      let id = Piece.id(p);
+      switch (ends^) {
+      | [i, ...is] when Id.equal(i, id) => ends := is
+      | _ => raise(Recompose)
+      };
+      (id, (head(p), []));
+    };
+    let below = ref(TermMap.empty);
+    let piece = i => ml.pieces[i];
+    let rec kid = (~top=false, sort: Sort.t, sk: Skel.t): Any.t =>
       switch (sk) {
       | Bin(l, root, r)
-          when List.for_all(~f=i => is_sep(ml.pieces[i]), Aba.get_as(root)) =>
-        Node(
-          List.map(~f=i => ml.pieces[i], Aba.get_as(root)),
-          [tree(l), ...List.map(~f=tree, Aba.get_bs(root))] @ [tree(r)],
-        )
-      | _ => Leaf(sk)
-      };
-    /* its leaves, and its separators in order */
-    let rec walk = (t: seps): (int, list(Id.t)) =>
-      switch (t) {
-      | Leaf(_) => (1, [])
-      | Node(ps, ks) =>
-        let ws = List.map(~f=walk, ks);
-        let rec ids = (ws, ps) =>
-          switch (ws, ps) {
-          | ([(_, i)], []) => i
-          | ([(_, i), ...ws], [p, ...ps]) =>
-            i @ [Piece.id(p), ...ids(ws, ps)]
-          | _ => []
-          };
-        (
-          List.fold_left(~f=(n, (m, _)) => n + m, ~init=0, ws),
-          ids(ws, ps),
-        );
-      };
-    let t = tree(skel);
-    let (leaves, tree_ends) = walk(t);
-    if (leaves == List.length(items) && tree_ends == ends) {
-      let rest = ref(items);
-      let below = ref(TermMap.empty);
-      /* a leaf as go reads it at [sort]: at Any, at its first piece's */
-      let rec kid = (sort: Sort.t, t: seps): Any.t =>
-        switch (t, rest^) {
-        | (Leaf(sk), [m, ...ms]) =>
-          rest := ms;
-          let first = ml.pieces[Aba.first_a(Skel.root(sk))];
-          switch (sort, fst(Piece.sort(first)), m.term) {
-          | (Mod, _, _)
-          | (_, Mod, _) =>
-            let leaf = Grammar.Mod(m);
-            below := TermMap.set_all(module_body_ids(m), leaf, below^);
-            leaf;
-          | (_, Exp | Any, ModExp(e)) => Exp(e)
-          | _ => raise(Recompose)
-          };
-        | (Leaf(_), []) => raise(Recompose)
-        | (Node(ps, ks), _) => node(~is_below=true, ps, ks)
-        }
-      and node = (~is_below: bool, ps, ks): Any.t => {
-        let ks =
-          List.map(
-            ~f=kid(List.for_all(~f=Piece.is_semi, ps) ? Mod : Any),
-            ks,
+          when List.for_all(~f=i => is_sep(piece(i)), Aba.get_as(root)) =>
+        let ps = Aba.map_a(piece, root);
+        let (left, right) = sides(ps);
+        let b = kid(right, r);
+        let last = separator(Aba.last_a(ps));
+        let (tiles, middle) =
+          List.fold_right(
+            Aba.aba_triples(ps),
+            ~init=([last], []),
+            ~f=((p, child, q), (tiles, middle)) => {
+              let term = kid(between(p, q), child);
+              ([separator(p), ...tiles], [term, ...middle]);
+            },
           );
-        let tiles =
-          Aba.mk(
-            List.map(~f=p => (Piece.id(p), (head(p), [])), ps),
-            ListUtil.sublist((1, List.length(ks) - 1), ks),
-          );
+        let a = kid(left, l);
         let (m, mm) =
           fresh(
             ~masks,
             [],
             () => {
-              let m =
-                mod_(
-                  Bin(List.hd_exn(ks), tiles, List.last_exn(ks)): unsorted,
-                );
+              let m = mod_(Bin(a, Aba.mk(tiles, middle), b): unsorted);
               (m, map^);
             },
           );
-        if (is_below) {
+        if (!top) {
           below :=
             Id.Map.merge_skewed(mm, below^, ~combine=(~key as _, a, _) => a);
         };
         Mod(m);
+      | Post(l, ([i], [])) when closes_module(piece(i)) =>
+        let id = Piece.id(piece(i));
+        let m = take();
+        if (!Id.equal(Mod.rep_id(m), id)) {
+          raise(Recompose);
+        };
+        /* A missing separator reads the closer at its own sort (Exp).
+           Keep the wrapper the parser built, including whitespace and
+           shard masks. Only its operand belongs to the larger frame. */
+        let operand = inner => {
+          rest := [inner, ...rest^];
+          kid(Mod, l);
+        };
+        let post: Any.t =
+          switch (sort, m.term) {
+          | (Mod, MultiHole([Mod(inner)])) =>
+            Mod({
+              ...m,
+              term: MultiHole([operand(inner)]),
+            })
+          | (Any | Exp, ModExp({ term: MultiHole([Mod(inner)]), _ } as e)) =>
+            Exp({
+              ...e,
+              term: MultiHole([operand(inner)]),
+            })
+          | _ => raise(Recompose)
+          };
+        if (!top) {
+          below := TermMap.set_all([id], post, below^);
+        };
+        post;
+      | _ =>
+        let m = take();
+        let first = piece(Aba.first_a(Skel.root(sk)));
+        switch (sort, fst(Piece.sort(first)), m.term) {
+        | (Mod, _, _)
+        | (_, Mod, _) =>
+          let leaf = Grammar.Mod(m);
+          if (!top) {
+            below := TermMap.set_all(module_body_ids(m), leaf, below^);
+          };
+          leaf;
+        | (_, Exp | Any, ModExp(e)) => Exp(e)
+        | _ => raise(Recompose)
+        };
       };
-      switch (t) {
-      /* The enclosing call (or the module expression itself) registers
-         the root. Only terms below a separator go in [below]. */
-      | Leaf(_) => (kid(Mod, t), TermMap.empty)
-      | Node(ps, ks) =>
-        let top = node(~is_below=false, ps, ks);
-        (top, below^);
-      };
-    } else {
-      raise(Recompose);
+    let term = kid(~top=true, Mod, skel);
+    switch (rest^, ends^) {
+    | ([], []) => (term, below^)
+    | _ => raise(Recompose)
     };
   };
 
@@ -3169,8 +3173,19 @@ module Incr = {
       /* Like the separators, an absorbed root can change owner when
          another item arrives, without a change in this item. */
       let m =
-        List.fold(mods, ~init=m, ~f=(m, child) =>
-          List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
+        List.fold(mods, ~init=m, ~f=(m, child: Mod.t) =>
+          switch (child.term) {
+          /* A close read at Exp after a missing separator also belongs
+             to the frame. Its operand may include earlier members. */
+          | ModExp({ term: MultiHole([Mod(_)]), _ })
+              when
+                Option.exists(
+                  TermData.root_piece(Mod.rep_id(child), td),
+                  ~f=closes_module,
+                ) =>
+            Id.Map.remove(m, Mod.rep_id(child))
+          | _ => List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
+          }
         );
       let td =
         Core.Set.Tree.fold(tops, ~init=td, ~f=(td, id) =>
@@ -3397,8 +3412,8 @@ module Incr = {
           }
         ) {
         | r => Some(r)
-        | exception ((Recompose | Unparseable_item(_)) as exn) =>
-          fall_back("parse_whole", exn);
+        | exception (Recompose | Unparseable_item(_)) =>
+          incr(fell_back);
           None;
         };
       };
@@ -3641,8 +3656,8 @@ module Incr = {
       }
     ) {
     | r => Some(r)
-    | exception ((Recompose | Unparseable_item(_)) as exn) =>
-      fall_back("parse_chain", exn);
+    | exception (Recompose | Unparseable_item(_)) =>
+      incr(fell_back);
       None;
     }
 
@@ -3764,8 +3779,8 @@ module Incr = {
       () =>
         switch (build(~root, ~masks, ~previous, seg)) {
         | r => r
-        | exception ((Recompose | Unparseable_item(_)) as exn) =>
-          fall_back("go_incr", exn);
+        | exception (Recompose | Unparseable_item(_)) =>
+          incr(fell_back);
           let parsed =
             Sort.equal(root, Sort.Mod)
               ? go_mod_root_impl(~masks, seg) : go_impl(~masks, seg);

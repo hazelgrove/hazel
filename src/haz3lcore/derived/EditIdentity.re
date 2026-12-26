@@ -93,7 +93,7 @@ let restore = (before: Segment.t, after: Segment.t): Segment.t => {
   let rec seg = ps => Util.ListUtil.map_keep(piece, ps)
   and piece = p =>
     switch (Id.Map.find(originals, Piece.id(p))) {
-    | Some(old) when phys_equal(old, p) || Poly.compare(old, p) == 0 => old
+    | Some(old) when Piece.identical(old, p) => old
     | _ =>
       switch (p) {
       | Tile(t) =>

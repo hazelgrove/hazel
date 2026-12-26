@@ -2042,18 +2042,11 @@ let top_items = (seg: t): list(t) => {
   walk(0, 0, []);
 };
 
-/* [ptr_eq], but a secondary may be a new record equal to the old: the
-   editor rewraps the whitespace an open tile reaches on every key */
-let same_pieces = (a: t, b: t): bool => {
-  let rec go = (xs, ys) =>
-    switch (xs, ys) {
-    | ([], []) => true
-    | ([x, ...xs], [y, ...ys]) =>
-      (phys_equal(x, y) || Piece.is_secondary(x) && x == y) && go(xs, ys)
-    | _ => false
-    };
-  phys_equal(a, b) || go(a, b);
-};
+/* A closer can rewrap unchanged siblings as well as whitespace.
+   Compare the rebuilt pieces including all IDs. Shared subtrees
+   short-circuit in [compare]. */
+let same_pieces = (a: t, b: t) =>
+  phys_equal(a, b) || List.equal(Piece.identical, a, b);
 
 /* restore piece identity after a whole-segment rebuild: a rebuilt piece
    equal to [old]'s same-id piece becomes that old object. remold/regrout
@@ -2072,7 +2065,7 @@ let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
         ~f=
           p =>
             switch (Hashtbl.find(tbl, Piece.id(p))) {
-            | Some(o) when phys_equal(o, p) || Poly.equal(o, p) => o
+            | Some(o) when Piece.identical(o, p) => o
             | _ =>
               dirty := Id.Set.add(dirty^, Piece.id(p));
               p;

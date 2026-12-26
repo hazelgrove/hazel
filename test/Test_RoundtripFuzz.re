@@ -207,6 +207,29 @@ let item_programs = (~root): array(string) => {
   |];
 };
 
+/* Close a module from the middle of a member, then type on that line.
+   Keep at least one sibling to each side so the closer crosses a cut. */
+let stray_closer = (before, after, digit) => {
+  let member = i => "  let v" ++ string_of_int(i) ++ " = 1";
+  let body =
+    List.init(before + after + 3, ~f=member) |> String.concat(~sep=";\n");
+  let move =
+    Action.Move(
+      Point(
+        {
+          row: before + 2,
+          col: String.length(member(before + 1)),
+        },
+        None,
+      ),
+    );
+  (
+    "module M = {\n" ++ body ++ "\n} in 3",
+    move,
+    [Action.Insert("}"), Insert(string_of_int(digit + 1)), Insert("2")],
+  );
+};
+
 /* An edit can leave extra grout where two runs meet, even a level
    away from the caret. Produce such splices before normalization rather
    than only testing editor states after Perform has repaired them. */
