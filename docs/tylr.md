@@ -312,3 +312,66 @@ There is a third one, which is what you see near the caret. Type `(  )` and Left
 |`PersistentZipper`|old saved zippers contain holes|a reader that drops them|
 |`Indentation`|a line with only an operand hole counts as content|the same test on the computed hole|
 
+## 5. The drafts, by the question they answer
+
+I ran each draft except #2888, which is contained in the row. The conflicts are those of a trial merge with layout.
+
+|Draft|Question|Files in conflict|Conflicts|
+|---|---|---|---|
+|#2406|does the zipper store holes|55|188|
+|#2888|when is an edit finished|36|87|
+|#2137|may an earlier word become a delimiter|5|9|
+|#2695|where does a token end|0|0|
+|#2398|what may be added to the copy|37|118|
+|#3208|where does the next line begin in an unfinished form|7|23|
+
+### Does the zipper store holes? #2406
+
+In #2406 the zipper has no holes. `GroutPlace.place` computes them, by the same rule for shapes, for the display and for the term.
+
+|Keys|Layout|#2406|
+|---|---|---|
+|`12`, Left, Space|a hole, no space|a space|
+|`(1↵··2` in the two ways of section 3|two programs|the same segment|
+|`1 +` and three spaces|hole after the last space|hole after the first space|
+|`1+`, Right|moves over the hole|does not move|
+|`1+`, Shift-Right|selects the hole|does nothing|
+
+*Where a hole is shown.* `HolePlacement.decide` puts it one space after the left token. If there is a space there, the hole is drawn in the column of that space, so nothing moves. If there is none, as in `1+`, the hole has no width and is drawn as a thin mark. The place does not depend on the caret. The caret does depend on the hole: it takes a shape that points toward it. This is part of what you want. A hole that follows the caret is not there.
+
+*What identifies a hole.* The id is computed from the enclosing place, the ids of the neighbors and the shape. A probe on the hole in `1+` stays on the hole when you type `2`. The `2` has a new id and no probe. After Backspace the hole and its probe are back. The other way fails: in `1+2` with a probe on `2`, Backspace loses the target, and typing `3` does not bring it back.
+
+*A defect.* In `(1+`, a probe set at the hole lands on another piece. After `(1+`, probe, `2)` it is on `1+2`. The caret computes the id from the zipper, where `(` is unfinished. The display computes it from the completed copy, where the hole is inside the parentheses. The enclosing places differ, so the ids differ. This affects every hole inside an unfinished form, so also our program at the key `+`.
+
+The draft starts from an older state, before layout read members by lines and kept results by part. With 188 conflicts, I would take `GroutPlace` and `HolePlacement` from it and write the rest again on the base that you choose. I have not tried this.
+
+### When is a form decided? #2888, #2137, #2695
+
+**#2888** collects what has to happen after an edit in one function, `Settle.go`: join tokens, find separated delimiters, remold, place holes, and repeat while something changes. On layout, `Insert.go` and `Destruct.go` each call these steps themselves. It also stores the owed spaces in the hole and brings the test of typing orders. It does not change what `a|b` before `case` does. If you take the row, you have it.
+
+**#2137** lets an earlier word become a delimiter when its sort changes:
+
+|Keys|Layout|#2137|
+|---|---|---|
+|`a\|b=>c end`, Left ten times, `case `|the bar is a word|the bar is a rule|
+|`a\|b`, Left three times, `case `|the bar is a word|the bar is a word|
+
+The second fails because `Segment.reforge` runs only when a new complete tile encloses the bar. Without `end` there is none. The other direction, from delimiter to word when the `case` is deleted, is left out.
+
+**#2695** changes the possible tokens. `1+-2` becomes a sum, and `1--2`, `1,-2` and `a::-b` read as one expects. It has a cost at `f@<-1`: `<` now ends the token, so a type application opens. The merge has no conflicts but does not compile: it removes `Token.is_potential_token`, which `Destruct.re` on layout still calls.
+
+### What may be added to the copy? #2398
+
+The completion of today adds delimiters. #2398 also adds what types require. With `f : (Int, String) -> Int`, the text `f(1` reads today as `f(1)`, which has a type error. The draft reads the program once, sees in `TypeObligations.derive` that a String is missing, and reads a second copy with a comma and a hole. The setting `reify_obligations` turns this on. I ran its tests of `TypeObligations`, which pass, but did not see its display. My trace covers only its delimiters, which are those of today.
+
+### Where does the next line begin? #3208
+
+Type `(`, Enter, `1`, Enter. Today the caret returns to column 0, because the copy has a `)` after the `1`. In #3208 the line stays indented until you type `)`. This also changes meaning, by the rule on lines:
+
+|Keys|Layout|#3208|
+|---|---|---|
+|`(↵1↵2`|reads `(1) ~ 2`|reads `(1 ~ 2)`|
+|`let x =↵1↵`|the caret is at column 0|the caret stays indented; the line moves to column 0 at the `n` of `in`|
+
+So this draft is not only about looks. It answers a part of the question on indentation in section 6.
+
