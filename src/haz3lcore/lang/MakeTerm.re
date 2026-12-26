@@ -278,7 +278,7 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
 /* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
    mask under that tile's id, so a `)` not yet typed isn't printed. */
 let hole_parens_annotation = (id: Id.t): IdTagged.IdTag.t => {
-  ...IdTagged.IdTag.mk_internal([IdTagged.IdTag.hole_parens_id(id)]),
+  ...IdTagged.IdTag.hole_parens(id),
   incomplete: get_incomplete([id]),
 };
 
@@ -604,16 +604,16 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
               }),
               Typ({
                 term: Parens(u),
-                annotation: { ids: [paren_id], incomplete, _ },
+                annotation: { incomplete, _ } as parens,
               }),
             ]),
           ),
         ),
       annotation: { ids: [ap_id], secondary: (_, outer_after), _ },
     }
-      /* Only a postfix has the derived id. In `A !!! (Int)` the parens
+      /* Only a postfix keeps the opening token. In `A !!! (Int)` the parens
          belong to the right operand and the operator must survive. */
-      when Id.equal(paren_id, IdTagged.IdTag.hole_parens_id(ap_id)) =>
+      when IdTagged.IdTag.is_hole_parens(parens) =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping.
        An argument whose `)` is still to be typed carries the parens' mask, so
