@@ -440,6 +440,7 @@ module DeckHistory = {
     | Abort
     | RefuseOpen
     | Close
+    | CloseCommitting
     | BlockedRestart
     | ExpectName(string)
     | Restart;
@@ -676,9 +677,15 @@ module DeckHistory = {
             )
           );
         | Close
+        | CloseCommitting
         | Restart
         | BlockedRestart =>
           HazelDB.kv_journal(() => save(from));
+          if (Poly.equal(action, CloseCommitting)
+              && DB.count(opens ++ ".length") > 0) {
+            DB.start(i);
+            DB.commit();
+          };
           DB.js(opens ++ ".length=0");
           closed[i] = true;
           if (Poly.equal(action, Restart)) {
@@ -777,6 +784,16 @@ module DeckHistory = {
         ],
       ),
       test(
+        "an addition commits after journaling its first edit",
+        [
+          (0, Add),
+          (0, Edit),
+          (1, Add),
+          (0, CloseCommitting),
+          (1, Restart),
+        ],
+      ),
+      test(
         "a refused open leaves a recoverable save",
         [(0, Edit), (0, RefuseOpen), (0, Restart)],
       ),
@@ -797,6 +814,7 @@ module DeckHistory = {
       RefuseOpen,
       Restart,
       Close,
+      CloseCommitting,
       BlockedRestart,
     |];
     let decode = n => (n mod 2, actions[n / 2 mod Array.length(actions)]);
@@ -1235,6 +1253,41 @@ let crossed_deletions = () =>
     });
   });
 
+let initial_placeholders = () =>
+  DB.run(() => {
+    let first = Work.make(2, 0);
+    let builtin = Slide.dormant_code("Unopened");
+    let added = {
+      ...Work.make(2, 1),
+      name: "Added",
+    };
+    let save = (current, slides) =>
+      SlideStore.save_current(
+        ~autosave=true,
+        Documentation,
+        {
+          current,
+          slides,
+        },
+      );
+    save(0, [first, builtin]);
+    save(2, [first, builtin, added]);
+    HazelDB.kv_journal(() =>
+      save(0, [Work.type_key(first), builtin, added])
+    );
+    DB.crash();
+    DB.drain();
+    let deck = Option.value_exn(SlideStore.load_meta(Documentation));
+    Alcotest.(
+      check(
+        list(string),
+        "unopened built-in retained",
+        [first.name, builtin.name, added.name],
+        deck.names,
+      )
+    );
+  });
+
 let tests = (
   "SlideTabs",
   [
@@ -1321,6 +1374,11 @@ let tests = (
       "two tabs delete opposite slides",
       `Quick,
       crossed_deletions,
+    ),
+    Alcotest.test_case(
+      "the first journal keeps unopened documentation",
+      `Quick,
+      initial_placeholders,
     ),
   ]
   @ history

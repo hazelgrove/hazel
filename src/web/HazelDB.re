@@ -162,12 +162,13 @@ let touches = (a, b) =>
     && (KV.mem(b, key) || Option.exists(data.guard, ~f=KV.mem(b)))
   );
 let related = (a, b) => touches(a, b) || touches(b, a);
-/* Compose consecutive list changes. If a different save changed the
-   list in between, keep the newer base. Otherwise a combined write of
-   b, c, b would also publish c, even if the save of c failed. */
+/* Keep the initial list and compose consecutive changes. Across an
+   independent save use the newer base, so a combined write of b, c, b
+   does not publish c if the save of c failed. */
 let overlay = (~key as _, old, next) =>
   switch (old.reconcile, next.reconcile) {
-  | (Some((before, _)), Some((base, f))) when same(old.value, base) => {
+  | (Some((before, _)), Some((base, f)))
+      when Option.is_none(before) || same(old.value, base) => {
       ...next,
       reconcile: Some((before, f)),
     }

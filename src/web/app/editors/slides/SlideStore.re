@@ -341,8 +341,19 @@ let labels = slots => List.map(slots, ~f=snd);
 /* Apply membership changes by id. A deleted slide comes back only if
    this transaction writes it. A later save from the tab that got a
    different name still identifies its slide by the original id. */
-let reconcile = (mode, requested, value, ~writing, before, found) =>
-  if (Option.equal(String.equal, before, found)) {
+let reconcile = (mode, requested, value, ~writing, before, found) => {
+  /* A coalesced save can include changes from before the last local
+     list change. Its puts and removals still belong to this save. */
+  let changed = id =>
+    writing(program_key(mode, id)) || writing(chat_key(mode, id));
+  /* Only the initial deck can introduce unopened built-ins. Later
+     additions have their own ids and must supply their contents. */
+  let supplies = ((id, name)) =>
+    changed(id) || Option.is_none(before) && String.equal(id, name);
+  if (Option.equal(String.equal, before, found)
+      && (
+        Option.is_some(before) || List.for_all(requested.slots, ~f=supplies)
+      )) {
     value;
   } else {
     let old = Option.value_map(decode(before), ~default=[], ~f=m => m.slots);
@@ -355,10 +366,6 @@ let reconcile = (mode, requested, value, ~writing, before, found) =>
         },
       );
     let active = List.nth_exn(requested.slots, requested.selected) |> fst;
-    /* A coalesced save can include changes from before the last local
-       list change. Its puts and removals still belong to this save. */
-    let changed = id =>
-      writing(program_key(mode, id)) || writing(chat_key(mode, id));
     let kept =
       List.filter(disk.slots, ~f=((id, _)) =>
         has(requested.slots, id) || !has(old, id) && !changed(id)
@@ -367,7 +374,7 @@ let reconcile = (mode, requested, value, ~writing, before, found) =>
       switch (pending) {
       | [] => slots
       | [(id, name), ...later] =>
-        if (has(slots, id) || has(old, id) && !changed(id)) {
+        if (has(slots, id) || !supplies((id, name))) {
           add(slots, later);
         } else {
           let is_free = keys_are_free(mode, ~names=labels(slots));
@@ -398,6 +405,7 @@ let reconcile = (mode, requested, value, ~writing, before, found) =>
       slots,
     });
   };
+};
 
 /* At startup a list carries its local before and after, exactly as
    for a live write. A chat can follow edits to the program, but cannot
