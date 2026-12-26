@@ -935,6 +935,9 @@ and remold_rul = (acc: t, shape, seg: t): t =>
       | None =>
         // TODO: not sure whether we should add Rul to parent_sorts here
         switch (remold_exp_uni([], shape, seg, [])) {
+        /* a member's `let` that still owes its `=`, below a `case` without its
+           `end` */
+        | ([], _, _) when !Tile.has_end(Right, t) => remold_owed(acc, t, tl)
         | ([], shape, _) => remold_rul([hd, ...acc], shape, tl)
         | ([_, ..._] as remolded, shape, rest) =>
           remold_rul(remolded @ acc, shape, rest)
