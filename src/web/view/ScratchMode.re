@@ -7,6 +7,7 @@ open Poly;
 module Scratchpad = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type code = {
+    stack: CellStack.t,
     editor: CellEditor.Model.t,
     agent: Agent.Model.t,
     outline:
@@ -94,8 +95,9 @@ module Scratchpad = {
     };
   };
 
-  let new_code = (~folded=[], editor, agent) =>
+  let new_code = (~folded=[], ~cells=[], editor, agent) =>
     Code({
+      stack: CellStack.restore(cells),
       editor,
       agent,
       outline: lazy(OutlineControl.create(~folded, ())),
@@ -249,11 +251,17 @@ module Persist = {
   [@deriving sexp]
   type folds = list(Id.t);
   let fold_key = (prefix, name) => "outline:" ++ slide_key(prefix, name);
-  let load_folds = (prefix, name) =>
-    switch (HazelDB.kv_get(fold_key(prefix, name))) {
+  let cells_key = (prefix, name) => "cells:" ++ slide_key(prefix, name);
+  let save_ids = (key, ids) =>
+    if (!List.is_empty(ids) || Option.is_some(HazelDB.kv_get(key))) {
+      HazelDB.kv_save(key, sexp_of_folds(ids) |> Sexplib.Sexp.to_string);
+    };
+  let load_ids = key =>
+    switch (HazelDB.kv_get(key)) {
     | None => []
     | Some(s) =>
       try(folds_of_sexp(Sexplib.Sexp.of_string(s))) {
+      /* Ignore stale view preferences after a format change. */
       | _ => []
       }
     };
@@ -344,16 +352,11 @@ module Persist = {
   let save_slide = (~autosave: bool, prefix: string, sp: Scratchpad.t): unit =>
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
-    | (false, Code({ editor, agent, outline })) =>
+    | (false, Code({ editor, agent, outline, stack })) =>
+      save_ids(cells_key(prefix, sp.name), stack.ids);
       if (Lazy.is_val(outline)) {
         let folds = OutlineControl.folded(Lazy.force(outline));
-        let key = fold_key(prefix, sp.name);
-        if (!List.is_empty(folds) || Option.is_some(HazelDB.kv_get(key))) {
-          HazelDB.kv_save(
-            key,
-            sexp_of_folds(folds) |> Sexplib.Sexp.to_string,
-          );
-        };
+        save_ids(fold_key(prefix, sp.name), folds);
       };
       switch (CellEditor.Model.persist(editor)) {
       | e =>
@@ -471,7 +474,8 @@ module Persist = {
         name,
         kind:
           new_code(
-            ~folded=load_folds(prefix, name),
+            ~folded=load_ids(fold_key(prefix, name)),
+            ~cells=load_ids(cells_key(prefix, name)),
             editor,
             Agent.Persistent.unpersist(agent),
           ),
@@ -596,7 +600,7 @@ module Persist = {
           ...s,
           kind:
             Code({
-              editor,
+              ...code,
               agent,
               outline,
             }),
@@ -605,7 +609,9 @@ module Persist = {
         | Some({ kind: Code(l), _ } as slide) =>
           /* The page's own slide if it is the same, so that save_left finds it
              unchanged */
-          phys_equal(l.editor, editor) && String.equal(slide.name, s.name)
+          phys_equal(l.editor, editor)
+          && phys_equal(l.stack, code.stack)
+          && String.equal(slide.name, s.name)
             ? slide : with_view(l.agent, l.outline)
         | Some({ kind: Drv(_), _ })
         | None =>
@@ -808,6 +814,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    | Stack(CellStack.action)
     | RefreshStatics
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
@@ -958,6 +965,33 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
+    let on_code = apply => {
+      let scratchpad = List.nth_exn(model.scratchpads, model.current);
+      switch (scratchpad.kind) {
+      | Code(code) =>
+        let* (stack, new_ed) = apply(code);
+        let new_sp =
+          ListUtil.put_nth(
+            model.current,
+            {
+              ...scratchpad,
+              kind:
+                Code({
+                  ...code,
+                  stack,
+                  editor: new_ed,
+                }),
+            },
+            model.scratchpads,
+          );
+        let new_model = {
+          ...model,
+          scratchpads: new_sp,
+        };
+        new_model;
+      | Drv(_) => model |> return_quiet
+      };
+    };
     switch (action) {
     | AgentAction(a) =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
@@ -989,31 +1023,13 @@ module Update = {
       | Drv(_) => model |> return_quiet
       };
     | CellAction(a) =>
-      let scratchpad = List.nth_exn(model.scratchpads, model.current);
-      switch (scratchpad.kind) {
-      | Code({ editor, _ } as code) =>
-        let* new_ed =
-          CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
-        let new_sp =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  ...code,
-                  editor: new_ed,
-                }),
-            },
-            model.scratchpads,
-          );
-        let new_model = {
-          ...model,
-          scratchpads: new_sp,
-        };
-        new_model;
-      | Drv(_) => model |> return_quiet
-      };
+      on_code(code => {
+        let* e =
+          CellEditor.Update.update(~settings, ~mode=Editable, a, code.editor);
+        (code.stack, e);
+      })
+    | Stack(a) =>
+      on_code(code => CellStack.update(~settings, a, code.stack, code.editor))
     | DrvAction(a) =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
@@ -1284,6 +1300,7 @@ module Update = {
             kind:
               Code({
                 ...code,
+                stack: CellStack.refresh(code.stack, new_ed),
                 editor: new_ed,
               }),
           },
@@ -1427,6 +1444,7 @@ module Selection = {
 };
 
 module View = {
+  open Virtual_dom.Vdom;
   type event =
     | MakeActive(Selection.t);
 
@@ -1441,26 +1459,127 @@ module View = {
       ) => {
     let current = List.nth_exn(model.scratchpads, model.current);
     switch (current.kind) {
-    | Code({ editor, _ }) =>
+    | Code({ editor, stack, _ }) =>
       (SlideContent.get_content(current.name) |> Option.to_list)
-      @ [
-        CellEditor.View.view(
-          ~globals,
-          ~signal=
-            fun
-            | MakeActive(selection) => signal(MakeActive(Cell(selection))),
-          ~inject=a => inject(CellAction(a)),
-          ~selected=
-            switch (selected) {
-            | Some(Selection.Cell(s)) => Some(s)
-            | _ => None
-            },
-          ~mode=Editable,
-          ~locked=false,
-          ~result_kind=`StatusLine,
-          editor,
-        ),
-      ]
+      @ {
+        let view =
+            (
+              ~inject,
+              ~selected,
+              ~escape=?,
+              ~cull=true,
+              ~result_kind=`StatusLine,
+              editor,
+            ) =>
+          CellEditor.View.view(
+            ~escape?,
+            ~cull,
+            ~globals,
+            ~signal=
+              fun
+              | MakeActive(selection) =>
+                signal(MakeActive(Cell(selection))),
+            ~inject,
+            ~selected,
+            ~mode=Editable,
+            ~result_kind,
+            editor,
+          );
+        let selected =
+          switch (selected) {
+          | Some(Selection.Cell(s)) => Some(s)
+          | Some(Drv(_) | TextBox)
+          | None => None
+          };
+        let stack_action = a => inject(Update.Stack(a));
+        let button = (title, label, a) =>
+          Node.button(
+            ~attrs=[
+              Attr.title(title),
+              Attr.create("aria-label", title),
+              Attr.on_click(_ => stack_action(a)),
+            ],
+            [Node.text(label)],
+          );
+        let count = List.length(stack.panes);
+        switch (stack.panes) {
+        | [] => [
+            view(
+              ~inject=a => inject(Update.CellAction(a)),
+              ~selected,
+              editor,
+            ),
+          ]
+        | panes => [
+            Node.div(
+              ~attrs=[Attr.class_("cell-toolbar")],
+              [button("Show whole program", "Whole program", Join)],
+            ),
+            ...List.mapi(
+                 panes,
+                 ~f=(i, (id, local)) => {
+                   let active = CellStack.active(stack, id);
+                   let last = i + 1 == count;
+                   /* The value drawer belongs below the entire stack. Keep
+                      the probe state intact for all edits. */
+                   let local: CodeEditable.Model.t =
+                     if (last) {
+                       local;
+                     } else {
+                       let e: Editor.t = (local: CodeEditable.Model.t).editor;
+                       let zipper =
+                         Zipper.update_refractors(e.state.zipper, r =>
+                           {
+                             ...r,
+                             tail_target: None,
+                           }
+                         );
+                       {
+                         ...local,
+                         editor: {
+                           ...e,
+                           state: {
+                             ...e.state,
+                             zipper,
+                           },
+                         },
+                       };
+                     };
+                   Node.div(
+                     ~key=Id.to_string(id),
+                     ~attrs=[
+                       Attr.classes([
+                         "program-cell",
+                         active ? "current" : "",
+                         Program.has_padding(id, local.editor.syntax.segment)
+                           ? "padded" : "",
+                       ]),
+                     ],
+                     [
+                       button("Close cell", {js|×|js}, Close(id)),
+                       view(
+                         ~inject=
+                           fun
+                           | CellEditor.Update.MainEditor(a) =>
+                             stack_action(In(id, a))
+                           | ResultAction(a) =>
+                             inject(Update.CellAction(ResultAction(a))),
+                         ~escape=d => stack_action(Leave(id, d)),
+                         ~selected=active ? selected : None,
+                         ~cull=false,
+                         ~result_kind=last ? `StatusLine : `NoResults,
+                         {
+                           ...editor,
+                           editor: local,
+                         },
+                       ),
+                     ],
+                   );
+                 },
+               ),
+          ]
+        };
+      }
     | Drv(m) =>
       DerivationExerciseMode.View.view(
         ~globals,

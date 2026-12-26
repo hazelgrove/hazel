@@ -19,3 +19,4 @@ let edit: (~root: Sort.t, cell, Zipper.t => Zipper.t, t) => t;
    temporary end hole on the copy and take it off before an edit. */
 let for_editor: cell => Zipper.t;
 let from_editor: (cell, Zipper.t) => cell;
+let has_padding: (Id.t, Segment.t) => bool;

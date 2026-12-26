@@ -126,7 +126,11 @@ let edit = (~root, cell, change, program) =>
 
 /* A let ending in "in" (likewise a semicolon) needs an operand for
    local layout and movement. It is never a piece of the program. */
-let padding = c => Id.derive(~salt="cell-end", c.id);
+let padding = id => Id.derive(~salt="cell-end", id);
+let has_padding = (id, seg) =>
+  Option.exists(List.last(seg), ~f=p =>
+    Id.equal(Piece.id(p), padding(id))
+  );
 
 let for_editor = c => {
   let shape =
@@ -135,12 +139,12 @@ let for_editor = c => {
   | Convex => c.zipper
   | Concave(_) =>
     let ((left, right), put) = outer(c.zipper);
-    put((left, right @ [Piece.mk_grout(~id=padding(c), Convex)]));
+    put((left, right @ [Piece.mk_grout(~id=padding(c.id), Convex)]));
   };
 };
 
 let from_editor = (c, z) => {
-  let id = padding(c);
+  let id = padding(c.id);
   let zipper =
     Zipper.map_segments(List.filter(~f=p => !Id.equal(Piece.id(p), id)), z);
   {

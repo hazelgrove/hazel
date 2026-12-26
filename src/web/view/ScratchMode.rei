@@ -1,6 +1,7 @@
 module Scratchpad: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type code = {
+    stack: CellStack.t,
     editor: CellEditor.Model.t,
     agent: Agent.Model.t,
     outline:
@@ -106,6 +107,7 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    | Stack(CellStack.action)
     | RefreshStatics
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)

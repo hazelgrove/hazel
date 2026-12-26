@@ -89,6 +89,7 @@ module View: {
       ~lines: bool=?,
       ~cull: bool=?,
       ~scroll_code: bool=?,
+      ~escape: Util.Direction.t => Ui_effect.t(unit)=?,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

@@ -182,3 +182,71 @@
   background: var(--surface-error-strong);
   color: var(--text-inverse);
 }
+
+.open-cell,
+.cell-toolbar button,
+.program-cell > button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.3em;
+  color: var(--text-strong);
+  font: inherit;
+  cursor: pointer;
+}
+
+.open-cell {
+  margin-left: auto;
+  line-height: 1.3;
+  font-size: 1.15em;
+  padding: 0 0.25em;
+}
+
+.cell-toolbar button,
+.program-cell > button {
+  font-family: var(--ui-font);
+  padding: 0.25em 0.6em;
+}
+
+.cell-toolbar button {
+  font-size: 0.85em;
+  margin: 0.5em 1em;
+  border-color: var(--border-default);
+}
+
+.program-cell {
+  position: relative;
+  border-top: 1px solid var(--border-default);
+  padding: 0.45em 2em 0.45em 0;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.program-cell.current {
+  border-left: 3px solid var(--border-stronger);
+}
+
+.program-cell > button {
+  position: absolute;
+  right: 0;
+  top: 0.5em;
+  z-index: 1;
+}
+
+.open-cell:hover,
+.cell-toolbar button:hover,
+.program-cell > button:hover {
+  background: var(--surface-raised);
+  border-color: var(--border-stronger);
+}
+
+@media (max-width: 650px) {
+  #page:has(.program-cell) #outline-sidebar {
+    max-width: 34vw;
+  }
+}
+
+/* The operand added to measure a copy ending in "in" is not a hole
+   for the user to fill. Leave real holes visible, even at the end. */
+.program-cell.padded .code-container > .code > .code-text > .code-chunk:last-child > .empty-hole:last-child {
+  visibility: hidden;
+}
