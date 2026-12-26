@@ -822,8 +822,10 @@ let check_incremental_runs =
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
-      /* An edit may make a program that does not end: then neither way may
-         come to a result, and the programs after it are not run. */
+      /* The programs are random. If the first takes more steps than the limit,
+         there is nothing to compare, and the law draws another. An edit may
+         make a program that does not end: then neither way may come to a
+         result, and the programs after it are not run. */
       ~may_diverge=false,
       runs: list((probes, Exp.t)),
     )
@@ -858,6 +860,7 @@ let check_incremental_runs =
       | (None, _) => no_comparison("the program did not pass statics")
       | (Some((eval_info, elab)), None) =>
         switch (try_eval(eval_info, elab)) {
+        | Some(StepLimitExceeded) when may_diverge => QCheck.assume_fail()
         | None
         | Some(StepLimitExceeded) =>
           no_comparison("the unedited program did not evaluate to a result")
@@ -874,8 +877,8 @@ let check_incremental_runs =
           check(
             test_reports(testable),
             msg ++ " (test reports)",
-            state_fresh.tests,
-            state_incr.tests,
+            TestMap.to_list(state_fresh.tests),
+            TestMap.to_list(state_incr.tests),
           );
           check(testable, msg, e_fresh, e_incr);
           check_same_samples(
@@ -1294,7 +1297,7 @@ let rec check_streaming_tests_monotonic =
           accumulated,
         );
       let collected = StreamCollector.collect_stream_state(accumulated, exp);
-      TestMap.count(collected.tests);
+      List.length(TestMap.to_list(collected.tests));
     | EvaluationYielded(evaluation) =>
       let update = Evaluator.drain_streaming_outbox(evaluation);
       switch (update.current) {
@@ -1315,7 +1318,7 @@ let rec check_streaming_tests_monotonic =
       };
       let accumulated = IncrEval.merge_outbox(update, accumulated);
       let collected = StreamCollector.collect_stream_state(accumulated, exp);
-      let test_count = TestMap.count(collected.tests);
+      let test_count = List.length(TestMap.to_list(collected.tests));
       check(
         bool,
         "streamed test count is monotonic",

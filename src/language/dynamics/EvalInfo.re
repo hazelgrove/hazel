@@ -33,15 +33,12 @@ let empty: t = {
   targets: Sample.no_targets,
 };
 
-let find_opt = (id: Id.t, map: t): option(entry) =>
-  Id.Map.find(map.statics, id);
-
 /* Observation and stream publication key only on PROPER program
  * structure — ids of the elaborated program the user wrote. Stepped
  * intermediates (administrative structure: Id.invalid temps, fresh ids
- * minted mid-evaluation) are never program nodes. */
-let is_program_node = (id: Id.t, map: t): bool =>
-  Id.Map.mem(map.statics, id);
+ * minted mid-evaluation) have no entry. */
+let find_opt = (id: Id.t, map: t): option(entry) =>
+  Id.Map.find(map.statics, id);
 
 /* Statics presence (not targets) is what enables incr-entry snapshots
  * and reuse_check hits. */
