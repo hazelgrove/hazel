@@ -22,15 +22,7 @@ let rec atom = (ctx, ty) =>
   | _ => None
   };
 
-let rec arrow = (ctx, ty) =>
-  switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => arrow(ctx, ty)
-  | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
-  | Unknown(SynSwitch) =>
-    Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
-  /* No other head has the form of an arrow type. */
-  | _ => None
-  };
+let arrow = (ctx, ty) => arrow_of_head(head(ctx, ty));
 
 let arrow_tolerant = (ctx, ty) =>
   arrow(ctx, ty)
@@ -38,14 +30,7 @@ let arrow_tolerant = (ctx, ty) =>
        ~default=(Unknown(Internal) |> temp, Unknown(Internal) |> temp),
      );
 
-let rec poly_pair = (ctx, ty) =>
-  switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => poly_pair(ctx, ty)
-  | Poly(t, ty) => Some((Some(t), ty))
-  | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
-  /* No other head has the form of a polymorphic type. */
-  | _ => None
-  };
+let poly_pair = (ctx, ty) => poly_of_head(head(ctx, ty));
 
 let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)

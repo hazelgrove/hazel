@@ -200,6 +200,7 @@ let free_vars:
 let has_unknown: t => bool;
 
 /* As free_vars, with those in the arguments of names (TypWalk). */
+let has_names: t => bool;
 let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 /* [ty] without the names that it and its parts were written by. What is
@@ -446,6 +447,14 @@ let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 
+/* The call rules shared with MatchedTyp. The caller exposes the head
+   before asking for its arrow or poly. */
+let arrow_of_head: t => option((t, t));
+let poly_of_head: t => option((option(TPat.t), t));
+let instantiate_poly:
+  (option(TPat.t), t, t) => result(t, (list(TPat.t), int));
+/* The result of a checked value path, without repeating argument checks. */
+let value_path_type: (Ctx.t, t) => option(t);
 /* Does the application in this path call a value? */
 let is_value_call: (Ctx.t, t) => bool;
 /* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
@@ -779,7 +788,12 @@ let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
 /* The first function in [ty], looked for as [has_fun_up_to_aliases] does.
    Functions have no equality, so a type with one in it cannot be compared. */
 let fun_in:
-  (~on_hidden: ((t, t)) => unit=?, ~on_visit: t => unit=?, Ctx.t, t) =>
+  (
+    ~on_hidden: ((t, option(t))) => unit=?,
+    ~on_visit: t => unit=?,
+    Ctx.t,
+    t
+  ) =>
   option(fun_in);
 
 /* Equality up to alias expansion, WITHOUT deep normalization: the decision

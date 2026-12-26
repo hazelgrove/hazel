@@ -1898,6 +1898,23 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     }
   | Post(l, tiles) as tm =>
     switch (tiles) {
+    /* Keep the call together while editing f().T. The empty group
+       does not name a value argument (ModuleHelpers.as_expression). */
+    | ([(_, (F(f), []))], []) when is_empty_tuple_form(f) =>
+      switch (l) {
+      | Typ(p) =>
+        ret(
+          TypParamAp(
+            p,
+            IdTagged.mk_internal(
+              [Id.nullary_ap_flag],
+              TypTuple([]): Typ.term,
+            ),
+          ),
+        )
+      /* A type application requires a type on the left. */
+      | _ => ret(hole(tm))
+      }
     | ([(_, (F(Compound(ApExpTyp)), [Typ(arg)]))], []) =>
       switch (l) {
       | Typ(p) => ret(Path(Instantiate(p, typ_args(arg))))

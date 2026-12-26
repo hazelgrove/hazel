@@ -328,26 +328,48 @@ let expectation_message =
     |> with_hidden_label(ctx, ~ana, [syn]);
   };
 
-/* What helps where a module has more members than are expected. */
-let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
-  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn))
-  && (
-    !ModuleHelpers.hides(ctx, ana)
-    || (
-      switch (Typ.head_sig(ctx, ana), Typ.head_sig(ctx, syn)) {
-      | (Some(want), Some(have)) =>
-        !
-          List.is_empty(
-            ModuleHelpers.missing_items(
-              ~ana_items=Sig.items(have),
-              Sig.items(want),
-            ),
-          )
-      | _ => false
-      }
-    )
-  );
-let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+let signature_hint =
+    (~term: option(Exp.t)=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>
+  switch (ModuleHelpers.at_written_signature(ctx, ~ana, syn)) {
+  | None => ""
+  | Some(_) =>
+    switch (Typ.head_sig(ctx, ana), Typ.head_sig(ctx, syn)) {
+    | (Some(want), Some(have)) =>
+      let extra =
+        ModuleHelpers.missing_items(
+          ~ana_items=Sig.items(have),
+          Sig.items(want),
+        );
+      if (!List.is_empty(extra)) {
+        "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+      } else if (Option.is_none(Typ.name_of(ana))) {
+        "";
+      } else {
+        let name =
+          switch (term) {
+          | Some({ term: Var(x) | Constructor(x, _), _ }) => x
+          /* Long expressions are clearer with a short example name. */
+          | Some(_)
+          | None => "m"
+          };
+        prn(
+          "; give the argument its signature, e.g. (%s : %s)",
+          name,
+          Typ.pretty_print(ana),
+        );
+      };
+    | (None, _)
+    | (_, None) => ""
+    }
+  };
+
+let path_error: Mark.path_error => string =
+  fun
+  | ComputedArgument => "Name the result of the call first, e.g. let m = f(1 + 1) in ... and use m.T"
+  | SealedArgument => "This signature hides a type. Give the sealed module a name first and pass that name to the call"
+  | MissingSelection(call) =>
+    prn("A module is not a type. Select a type such as %s.T", call)
+  | LiteralType => "A literal is not a type";
 
 let hidden_error: Mark.hidden_error => string =
   fun
@@ -375,6 +397,8 @@ let hidden_error: Mark.hidden_error => string =
     ++ " cannot be compared: "
     ++ owner
     ++ " hides what the type is"
+  | Shadowed(path, root) =>
+    "Expecting type " ++ path ++ " but got the type of another " ++ root
   | SeparateViews(name, owner) =>
     "These signatures hide "
     ++ name
@@ -409,7 +433,7 @@ let hidden_error: Mark.hidden_error => string =
   | MisplacedReadonly => "readonly must precede a type with a sum definition";
 
 let core_mark_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+    (~term=?, ~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
   | HiddenType(problem) => hidden_error(problem)
   | BadLabel(_) => "Invalid label"
@@ -439,7 +463,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
+    ++ signature_hint(~term?, ctx, ~ana, ~syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     let tys = Typ.of_source(tys);
@@ -492,6 +516,7 @@ let core_mark_string =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypInvalidPath(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
@@ -530,7 +555,7 @@ let drv_error: DrvInfo.error => string =
 let exp_mark_to_string =
     (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
     : string => {
-  let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
+  let common_from_core = () => core_mark_string(~term?, ~cls, ctx, ana, m);
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
@@ -610,6 +635,7 @@ let exp_mark_to_string =
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypInvalidPath(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
@@ -693,6 +719,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
     prn("Expected a constructor, found type %s", Print.typ(~ctx, ty))
+  | TypInvalidPath(problem) => path_error(problem)
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
@@ -822,6 +849,7 @@ let sig_mark_string: Mark.t => string =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypInvalidPath(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
@@ -888,6 +916,7 @@ let tpat_mark_string: Mark.t => string =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypInvalidPath(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | TypWantConstructorFoundType(_)

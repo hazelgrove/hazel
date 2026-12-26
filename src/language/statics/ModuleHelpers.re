@@ -17,16 +17,29 @@ let path_root = (ctx: Ctx.t, e: Exp.t): option(Ctx.var_entry) =>
   | _ => None
   };
 
-/* A seal has a fresh identity even when the value underneath is named. */
-let hides_member = s =>
-  List.exists(Sig.items(s), ~f=item =>
-    switch (Sig.member_of_item(item)) {
-    | Some(Type(_, Hidden(_))) => true
-    | _ => false
+/* Inside a signature do not unfold recursive types. A recursive
+   reference cannot introduce another declaration on the next visit. */
+let sig_inside = (ctx, ty) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Sig(s) => Some(s)
+  /* Only a signature has module members. */
+  | _ => None
+  };
+
+/* A seal has a fresh identity even when only an inner module hides a type. */
+let rec hides_member = (ctx, members) =>
+  List.exists(members, ~f=(member: Sig.member) =>
+    switch (member) {
+    | Type(_, Hidden(_)) => true
+    | Val(_, ty) =>
+      Option.exists(sig_inside(ctx, ty), ~f=signature_hides(ctx))
+    | Type(_, Visible(_)) => false
     }
-  );
+  )
+and signature_hides = (ctx, s) => hides_member(ctx, Typ.sig_members(s));
+
 let hides = (ctx, t) =>
-  Option.exists(Typ.head_sig(ctx, t), ~f=hides_member);
+  Option.exists(Typ.head_sig(ctx, t), ~f=signature_hides(ctx));
 
 /* Only a call whose parts all have names can itself be named. */
 
@@ -110,25 +123,30 @@ let rec path_of =
 
 /* Check written calls by the same rules as expression calls. Preserve ids
    so errors, inspector and completion all refer to the written parts. */
-let rec as_expression = (ctx, p: Typ.t): option(Exp.t) => {
+let rec as_expression = (ctx, p: Typ.t): result(Exp.t, Mark.path_error) => {
   let wrap = (term): Exp.t => {
     annotation: p.annotation,
     term,
   };
   let go = as_expression(ctx);
   switch (p.term) {
-  | Var(x) => Some(wrap(Var(TyVar.written(x))))
-  | Path(Literal(a)) => Some(wrap(Atom(a)))
+  | Var(x) => Ok(wrap(Var(TyVar.written(x))))
+  | Path(Literal(a)) => Ok(wrap(Atom(a)))
   | Path(Narrow(m, t)) when !hides(ctx, TypeDecl.close(ctx, t)) =>
-    Option.map(go(m), ~f=e => wrap(Asc(e, t)))
-  | Parens(p) => Option.map(go(p), ~f=e => wrap(Parens(e)))
-  | Projector(d, p) => Option.map(go(p), ~f=e => wrap(Projector(d, e)))
-  | ProdProjection(m, l) => Option.map(go(m), ~f=e => wrap(Dot(e, l)))
+    Result.map(go(m), ~f=e => wrap(Asc(e, t)))
+  | Parens(p) => Result.map(go(p), ~f=e => wrap(Parens(e)))
+  | Projector(d, p) => Result.map(go(p), ~f=e => wrap(Projector(d, e)))
+  | ProdProjection(m, l) => Result.map(go(m), ~f=e => wrap(Dot(e, l)))
   | TypParamAp(f, x) =>
-    Option.map2(go(f), go(x), ~f=(f, x) => wrap(Ap(Forward, f, x)))
+    Result.bind(go(f), ~f=f =>
+      Result.map(go(x), ~f=x => wrap(Ap(Forward, f, x)))
+    )
   | Path(Instantiate(f, t)) =>
-    Option.map(go(f), ~f=f => wrap(TypAp(f, t)))
-  | _ => None
+    Result.map(go(f), ~f=f => wrap(TypAp(f, t)))
+  | Path(Narrow(_)) => Error(SealedArgument)
+  /* Every other form requires evaluating an unnamed computation, or
+     is still incomplete. Neither can identify a module in a type. */
+  | _ => Error(ComputedArgument)
   };
 };
 
@@ -191,30 +209,33 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
 
 let exported_type =
     (
-      ~on_hidden=?,
+      ~on_hidden,
       ~inner: Ctx.t,
       ~outer: Ctx.t,
       ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
       ty: Typ.t,
     )
-    : Typ.t => {
-  let keep = Ctx.TyVarMap.mem(siblings);
-  let leave = Typ.leave_scope(~on_hidden?, ~keep, ~inner, ~outer);
-  Typ.spell_out(leave(ty), ~def=x =>
-    keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
-      ? None
-      /* Not Ctx.lookup_alias, for which a module that roots a path is
-         an unbound type. */
-      : (
-        switch (Ctx.lookup_tvar(inner, x)) {
-        | Some(Singleton(def)) => Some(leave(def))
-        | Some(Abstract | Called(_))
-        | None => None
-        }
-      )
-  )
-  |> Typ.to_member_refs(~siblings);
-};
+    : Typ.t =>
+  if (List.is_empty(Typ.mentioned_vars(ty)) && !Typ.has_names(ty)) {
+    ty;
+  } else {
+    let keep = Ctx.TyVarMap.mem(siblings);
+    let leave = Typ.leave_scope(~on_hidden, ~keep, ~inner, ~outer);
+    Typ.spell_out(leave(ty), ~def=x =>
+      keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
+        ? None
+        /* Not Ctx.lookup_alias, for which a module that roots a path is
+           an unbound type. */
+        : (
+          switch (Ctx.lookup_tvar(inner, x)) {
+          | Some(Singleton(def)) => Some(leave(def))
+          | Some(Abstract | Called(_))
+          | None => None
+          }
+        )
+    )
+    |> Typ.to_member_refs(~siblings);
+  };
 
 /* An expectation on a binder pattern and the names it holds to it. */
 type pat_expectation = {
@@ -326,33 +347,25 @@ let rec expected_pat_type =
   };
 };
 
-/* The analyzed signature's items the module does not define. */
-let missing_items =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
-  let have = Sig.members(have);
-  ana_items
-  |> List.filter(~f=item =>
-       switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(Type(t, _)) => !Sig.has_type(have, t)
-       | None => false
-       }
-     );
+/* Missing and retained members are opposite queries on the same
+   two namespaces. Index once, preserving the order of the items. */
+let select = (~present, among, items) => {
+  let members = Sig.members(among);
+  let values = String.Set.of_list(Sig.value_names(members));
+  let types = String.Set.of_list(Sig.type_names(members));
+  List.filter(items, ~f=item =>
+    switch (Sig.member_of_item(item)) {
+    | Some(Val(x, _)) => Bool.equal(present, Set.mem(values, x))
+    | Some(Type(t, _)) => Bool.equal(present, Set.mem(types, t))
+    | None => false
+    }
+  );
 };
 
-/* The items of [have] the analyzed signature declares. */
-let declared_items =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
-  let want = Sig.members(ana_items);
-  have
-  |> List.filter(~f=item =>
-       switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(Type(t, _)) => Sig.has_type(want, t)
-       | None => false
-       }
-     );
-};
+let missing_items = (~ana_items, have) =>
+  select(~present=false, have, ana_items);
+let declared_items = (~ana_items, have) =>
+  select(~present=true, ana_items, have);
 
 /* The items of [have] that the signature leaves a module: those it declares, or
    all if a hole item in it may declare any. One that mentions a member that is
@@ -402,13 +415,14 @@ let named_items = (path, items) =>
 
 let argument_type = (ctx, infos, e, ty) =>
   switch (Typ.head_sig(ctx, ty)) {
-  | Some(s) when hides_member(s) =>
+  | Some(s) when signature_hides(ctx, s) =>
     Option.map(path_of(ctx, infos, e), ~f=path =>
       Typ.temp(
         Sig(Closed(ClosedSig.of_items(named_items(path, Sig.items(s))))),
       )
     )
-  | _ => None
+  | Some(_)
+  | None => None
   };
 
 let narrowed =
@@ -457,7 +471,9 @@ let narrowed =
           | Val(x, ty) =>
             Sig.find_value(expected, x)
             |> Option.filter(~f=ana => !Typ.is_consistent(ctx, ana, ty))
-            |> Option.map(~f=ana => (x, go(~sig_of=sig_inside, ana, ty)))
+            |> Option.map(~f=ana =>
+                 (x, go(~sig_of=sig_inside(ctx), ana, ty))
+               )
           | Type(_) => None
           }
         );
@@ -477,22 +493,16 @@ let narrowed =
       let signature = items =>
         Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
       let kept = signature(items);
-      hides_member(ana_sig)
+      signature_hides(ctx, ana_sig)
       && Typ.is_consistent(ctx, signature(filled), kept)
         ? ana : kept;
     | (None, _)
     | (_, None) => ty
-    }
-  and sig_inside = ty =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    | Sig(s) => Some(s)
-    /* No other type is a signature. */
-    | _ => None
     };
   go(
     ~self?,
     ~has_hole,
-    ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx),
+    ~sig_of=is_inside ? sig_inside(ctx) : Typ.head_sig(ctx),
     ana,
     ty,
   );

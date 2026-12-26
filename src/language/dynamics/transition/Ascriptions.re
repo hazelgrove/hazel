@@ -35,6 +35,7 @@ let private_name = (ty: Typ.t) =>
   List.find(IdTagged.called(ty), ~f=({ name, _ }) =>
     switch (name.term) {
     | TypeMember(_) => true
+    /* Only a member reference records private evidence. */
     | _ => false
     }
   );
@@ -631,11 +632,15 @@ let seal =
       | ValueRoot(_) => ref_ty
       }
     );
-  let type_member = (name, ty) =>
+  /* Fit and construct the member with the same private definitions
+     that the casts on values use. */
+  let type_member = (name, declared) => {
+    let ty = private_cast(declared);
     switch (Map.find(own_types, name)) {
     | Some((_, own)) => meet_for_good(own, ty)
     | None => has_hole ? Some(ty) : None
     };
+  };
   /* The last item of a name is the member. */
   let fits = bindings => {
     let names = String.Set.of_list(List.map(bindings, ~f=fst));
@@ -695,6 +700,7 @@ let seal =
                     switch (Typ.term_of(fst(Typ.head_and_args(declared)))) {
                     | TypeMember(_) =>
                       DHExp.fresh(Asc(d, Typ.temp(Unknown(Internal))))
+                    /* All other heads have no private wrapper to keep. */
                     | _ => d
                     };
                   Mod.fresh(ModVal(x, d));

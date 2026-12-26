@@ -986,15 +986,15 @@ let invalid_input_tests = (
       )
     ),
     test_case(
-      "A split type after an unfinished readonly declaration",
+      "An empty call after an unfinished readonly declaration",
       `Quick,
       () => {
         let text = "{ readonly type\nx () }";
         let term = Option.value_exn(Typed.read(text));
         check(
           bool,
-          "unit split off from the type",
-          true,
+          "the type and empty argument stay together",
+          false,
           has_split_piece(term),
         );
         check(

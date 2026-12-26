@@ -1,7 +1,7 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
 let hides: (Ctx.t, Typ.t) => bool;
-let as_expression: (Ctx.t, Typ.t) => option(Exp.t);
+let as_expression: (Ctx.t, Typ.t) => result(Exp.t, Mark.path_error);
 
 /* Read names, projections and calls from the checked expression. [root]
    may supply a name for a block result when recording aliases. */
@@ -30,7 +30,7 @@ let exported_names: list(Mod.t) => Id.Map.t(exported);
    other name the body binds is spelled out. */
 let exported_type:
   (
-    ~on_hidden: ((Typ.t, TyVar.t)) => unit=?,
+    ~on_hidden: ((Typ.t, TyVar.t)) => unit,
     ~inner: Ctx.t,
     ~outer: Ctx.t,
     ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
@@ -47,6 +47,7 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
+let hides_member: (Ctx.t, list(Sig.member)) => bool;
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* A module may have more members than the signature it is checked against in two
    cases, and the others are then left out, values and types alike: one that is

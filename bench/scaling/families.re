@@ -65,6 +65,33 @@ let module_chain = (n: int): string =>
   )
   ++ Printf.sprintf("M%d.a", n - 1);
 
+/* All n values use one representation. Checking another value should
+   not require opening the whole signature again. */
+let wide_signature = n =>
+  "module M : { type T"
+  ++ repeat(n, i => Printf.sprintf("; let x%d : T", i))
+  ++ " } = { type T = Int"
+  ++ repeat(n, i => Printf.sprintf("; let x%d = %s", i, lit(i)))
+  ++ " } in M.x0";
+
+/* Each path has two edges to its predecessor. Independent bindings
+   give the same path without sharing its call nodes between chains. */
+let repeated_calls = n => {
+  let chain = x =>
+    "let "
+    ++ x
+    ++ "0 = M in "
+    ++ repeat(n, i =>
+         Printf.sprintf("let %s%d = g(%s%d)(%s%d) in ", x, i + 1, x, i, x, i)
+       );
+  "type S = { type T; let x : T; let f : T -> Int } in "
+  ++ "module M : S = { type T = Int; let x = 1000; let f(x) = x } in "
+  ++ "let g : S -> S -> S = fun m -> fun n -> m in "
+  ++ chain("a")
+  ++ chain("b")
+  ++ Printf.sprintf("a%d.f(b%d.x)", n, n);
+};
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -522,6 +549,20 @@ let all: list(t) = [
     text: type_chain,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
+  },
+  {
+    name: "wide hidden signature",
+    text: wide_signature,
+    edit_after: middle_lit,
+    largest: 64,
+    probed: false,
+  },
+  {
+    name: "shared call paths",
+    text: repeated_calls,
+    edit_after: _ => "1000",
+    largest: 16,
     probed: false,
   },
   {

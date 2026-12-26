@@ -1586,6 +1586,7 @@ let take_back = (seg: t): t => {
    when an edit restores the keyword. In either order the same prefix
    starts a manifest declaration. The name may still have its old sort. */
 let upgrade_bare_sig_type = (rev: t): option((Tile.t, t)) => {
+  /* Only an intact, single-token operand can name the type. */
   let is_bare_operand = (t: Tile.t) =>
     switch (Tile.label(t), t.shards) {
     | ([token], [0]) =>
@@ -1596,6 +1597,7 @@ let upgrade_bare_sig_type = (rev: t): option((Tile.t, t)) => {
       || Token.is_ctr(token);
     | _ => false
     };
+  /* Only a complete pair can enclose the parameters. */
   let are_params = (t: Tile.t) =>
     switch (Tile.label(t), t.shards) {
     | (["(", ")"], [0, 1]) => true

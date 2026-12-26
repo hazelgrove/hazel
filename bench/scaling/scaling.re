@@ -108,10 +108,6 @@ let known: list(exception_) = {
       families,
     );
   List.concat([
-    /* A member is looked for among all of its module's: for each item that
-       binds one, for each that is sealed to a signature, and at each use
-       (Mod.add_modval, Ascriptions.seal, Mod.member). */
-    hold(2., Eval, ["module members"]),
     /* A member is looked for among all of its signature's, for each item and
        at each use (Sig.find_value). A use `M.x` also reads the whole signature
        through the path `M`, though it takes one member from it
@@ -203,9 +199,11 @@ let known: list(exception_) = {
 /* Families of which only the statics is measured. The fast parser reads no
    type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. The last is there for statics; nesting is measured at
-   the other stages by the other nested families. */
+   goes into a type hole. For wide modules and shared call paths the budgets concern
+   checking signatures and comparing paths, independent of evaluation. */
 let statics_only = [
+  "shared call paths",
+  "wide hidden signature",
   "nested type holes",
   "nested proof types with types",
   "nested mismatched members",

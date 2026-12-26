@@ -59,6 +59,26 @@ let showing_and_equal =
 
 let programs: list((string, list(row))) = [
   (
+    "a call with a name in both namespaces",
+    [
+      row(
+        "a value after the type function",
+        "type s(a) = { type T = a } in let s = 1 in let x : s(Int).T = 1 in x",
+        int("1"),
+      ),
+      row(
+        "a type function after the value",
+        "let s = 1 in type s(a) = { type T = a } in let x : s(Int).T = 1 in x",
+        int("1"),
+      ),
+      row(
+        "a parameter",
+        "type s(a) = { type T = a } in let f = fun (s : Int) -> (1 : s(Int).T) in f(2)",
+        int("1"),
+      ),
+    ],
+  ),
+  (
     "a type parameter for what a module is about",
     [
       row(
@@ -227,7 +247,7 @@ let programs: list((string, list(row))) = [
         counter
         ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(I)",
         Errors([
-          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }",
+          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }; give the argument its signature, e.g. (I : Counter)",
         ]),
       ),
       row(
@@ -1063,12 +1083,16 @@ let call_paths = {
    result's representation contains the number supplied by the argument. */
 let gen_call = {
   open QCheck.Gen;
-  let* (names, n, count, boxed) = Test_HiddenTypesDesign.draw;
+  let* (names, n, count, boxed, dependent) = Test_HiddenTypesDesign.draw;
   let* poly = bool;
+  let* anonymous = bool;
+  let param = anonymous ? "?" : "a";
+  let types = x => poly ? "@<" ++ x ++ (anonymous ? ", Bool>" : ">") : "";
   let* narrowed = bool;
   let* fn = oneof_list(["f", "g"]);
   let* local = bool;
   let* header = oneof_list(["let f", "module f", ""]);
+  let extra = dependent ? "; type U = [T]" : "";
   let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
   let signature = "{ let n : Int }";
   let ty = boxed ? "[Int]" : "Int";
@@ -1094,22 +1118,26 @@ let gen_call = {
            let x = narrowed ? "(" ++ x ++ " : Arg)" : x;
            let rec more = (i, x) =>
              i == 0 ? x : "s.next(" ++ more(i - 1, x) ++ ")";
-           let first = (poly ? "f@<Int>" : "f") ++ "(" ++ a ++ ")";
-           let second = fn ++ (poly ? "@<N>" : "") ++ "(" ++ x ++ ")";
+           let first = "f" ++ types("Int") ++ "(" ++ a ++ ")";
+           let second = fn ++ types("N") ++ "(" ++ x ++ ")";
            let maker =
              (
                switch (header) {
                | "" =>
                  "let f : "
-                 ++ (poly ? "poly a -> " : "")
+                 ++ (poly ? "poly " ++ param ++ " -> " : "")
                  ++ "Arg -> S = "
-                 ++ (poly ? "typfun a -> " : "")
+                 ++ (poly ? "typfun " ++ param ++ " -> " : "")
                  ++ "fun m -> "
-               | _ => header ++ (poly ? "@<a>" : "") ++ "(m : Arg) : S = "
+               | _ =>
+                 header
+                 ++ (poly ? "@<" ++ param ++ ">" : "")
+                 ++ "(m : Arg) : S = "
                }
              )
              ++ "{ type T = "
              ++ ty
+             ++ extra
              ++ "; let v = "
              ++ v
              ++ "; let read = fun x -> "
@@ -1117,6 +1145,7 @@ let gen_call = {
              ++ "; let next = fun x -> x } in let g = f in ";
            "type S = { type T"
            ++ (shown ? " = " ++ ty : "")
+           ++ extra
            ++ "; let v : T; let read : T -> Int; let next : T -> T } in "
            ++ (
              local
@@ -1134,7 +1163,7 @@ let gen_call = {
                  ++ second
                  ++ " in let v : "
                  ++ fn
-                 ++ (poly ? "@<N>" : "")
+                 ++ types("N")
                  ++ "("
                  ++ b
                  ++ ").T = s.v in "
@@ -1150,8 +1179,8 @@ let gen_call = {
 let call_laws = {
   let cases =
     QCheck.make(~print=((p, _)) => p(~shown=false, `Alias), gen_call);
-  let law = (name, holds) =>
-    QuickAndSlow.law(~quick=1, ~count=40, name, cases, holds);
+  let law = (~quick=1, name, holds) =>
+    QuickAndSlow.law(~quick, ~count=40, name, cases, holds);
   let run = program => show(given(program));
   let gives = (program, expected) =>
     Alcotest.(check(list(string)))(
@@ -1174,11 +1203,117 @@ let call_laws = {
       );
       true;
     })
+  @ law(
+      ~quick=4,
+      "Every accepted call path has the type recorded by statics",
+      ((p, _)) => {
+        open Language;
+        let source = p(~shown=false, `Alias);
+        let infos = Test_Statics_Prelude.statics(read(source));
+        let check = (ctx, path, ty) =>
+          switch (Typ.value_path_type(ctx, path)) {
+          | Some(actual) when Typ.equal_up_to_aliases(ctx, actual, ty) => ()
+          | actual =>
+            QCheck.Test.fail_report(
+              source
+              ++ "\n"
+              ++ Typ.pretty_print(path)
+              ++ " expected "
+              ++ Typ.pretty_print(ty)
+              ++ " got "
+              ++ Option.value_map(
+                   actual,
+                   ~f=Typ.pretty_print,
+                   ~default="no type",
+                 ),
+            )
+          };
+        let seen = ref(false);
+        Id.Map.iter(
+          infos,
+          ~f=
+            fun
+            | Info.InfoTyp({
+                ctx,
+                marks: [],
+                message: Some(TypOk(ModulePath({ path, signature }))),
+                _,
+              })
+                when Typ.is_value_call(ctx, path) =>
+              check(ctx, path, signature)
+            | InfoExp({ ctx, marks: [], user_term, elab_syn_ty, _ }) =>
+              Option.iter(
+                ModuleHelpers.path_of(ctx, infos, user_term),
+                ~f=path => {
+                  if (Typ.is_value_call(ctx, path)) {
+                    seen := true;
+                  };
+                  check(ctx, path, elab_syn_ty);
+                },
+              )
+            /* Only successful value paths have a type to compare. */
+            | _ => (),
+        );
+        seen^ && List.is_empty(Haz3lcore.ErrorPrint.all(infos));
+      },
+    )
   @ law("Exposing the representation preserves an accepted call", ((p, n)) => {
       gives(p(~shown=false, `Alias), n);
       gives(p(~shown=true, `Alias), n);
       true;
     });
+};
+
+/* Some incomplete arguments are only readable by the editor. Keep
+   checking the number of errors too, so a bad call cannot cascade. */
+let path_errors = {
+  let reports = (program, message) =>
+    Alcotest.test_case(
+      program,
+      `Quick,
+      () => {
+        let errors =
+          Test_Statics_Prelude.(statics(parse_exp(program)))
+          |> Haz3lcore.ErrorPrint.all;
+        switch (errors) {
+        | [one] when String.is_substring(one, ~substring=message) => ()
+        | []
+        | [_, ..._] =>
+          Alcotest.fail(String.concat(~sep="\n", [message, ...errors]))
+        };
+      },
+    );
+  let ty = "type S = { type T; let x : T } in ";
+  let maker = "fun (n : Int) -> ({ type T = Int; let x = n } : S)";
+  let call = (t, message) =>
+    reports(
+      ty ++ "let make = " ++ maker ++ " in let x : " ++ t ++ " = ? in x",
+      message,
+    );
+  [
+    reports(
+      ty
+      ++ "module P = { let mk = "
+      ++ maker
+      ++ "; let z = mk(1).x; let mk = 3 } in (P.z + 1, !P.z)",
+      "mk(1).T is hidden",
+    ),
+    call("make(1 + 1).T", "Name the result"),
+    call("make(-1).T", "Name the result"),
+    call("make().T", "Name the result"),
+    call("make(1)", "make(1).T"),
+    reports(
+      ty
+      ++ "module A = { type T = Int; let x = 1 } in let wrap = fun (a : S) -> a in let x : wrap((A : S)).T = ? in x",
+      "sealed module",
+    ),
+    reports("let x : 3 = 3 in x", "literal is not a type"),
+    reports(
+      ty
+      ++ "module W = { type T = Int; let x = 1 } in let h = fun (w : S) -> 1 in h(W)",
+      "(W : S)",
+    ),
+  ];
 };
 
 let tests = (
@@ -1194,6 +1329,7 @@ let tests = (
           "x : Make@<Int>(A).T",
           "x : f((A : S)).T",
           "x : f(1).T",
+          "x : make().T",
         ],
         ~f=s =>
         Alcotest.(check(bool))(
@@ -1239,6 +1375,7 @@ let tests = (
       },
     ),
   ]
+  @ path_errors
   @ printed_paths
   @ cases
   @ call_paths

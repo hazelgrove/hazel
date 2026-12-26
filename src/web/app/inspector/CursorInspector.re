@@ -277,6 +277,7 @@ let hidden_label_view = (~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
 
 let core_mark_err_view =
     (
+      ~term=?,
       ~globals,
       ~show_type_colon=true,
       ~introduced_labels: list(LabeledTuple.label),
@@ -376,8 +377,10 @@ let core_mark_err_view =
     | ExpectationMismatch({ ana, syn, written_size }) =>
       expectation_view(~written_size, ~ana, ~syn)
       @ (
-        Haz3lcore.ErrorPrint.fits_at_written_signature(ctx, ~ana, ~syn)
-          ? [text(Haz3lcore.ErrorPrint.write_signature)] : []
+        switch (Haz3lcore.ErrorPrint.signature_hint(~term?, ctx, ~ana, ~syn)) {
+        | "" => []
+        | hint => [text(hint)]
+        }
       )
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
@@ -434,6 +437,7 @@ let core_mark_err_view =
     | TypParamApplyArityMismatch(_)
     | TypFunApplyArityMismatch(_)
     | TypDuplicateConstructor(_)
+    | TypInvalidPath(_)
     | TypWantTypeFoundAp
     | TypWantProduct(_)
     | ModuleTypeMemberNotFound(_)
@@ -841,6 +845,9 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
     ]
   | TypWantConstructorFoundAp
   | TypWantConstructorFoundType(_) => [text("Expected a constructor")]
+  | TypInvalidPath(problem) => [
+      text(Haz3lcore.ErrorPrint.path_error(problem)),
+    ]
   | TypWantTypeFoundAp => [text("Must be part of a sum type")]
   | TypDuplicateConstructor(name) => [
       view_typ_name(~globals, name),
@@ -990,6 +997,7 @@ let exp_mark_err_view =
   let ana = info.ana;
   let from_core = () =>
     core_mark_err_view(
+      ~term=info.user_term,
       ~globals,
       ~show_type_colon,
       ~introduced_labels,
@@ -1049,6 +1057,7 @@ let exp_mark_err_view =
           TypParamApplyArityMismatch(_) |
           TypFunApplyArityMismatch(_) |
           TypDuplicateConstructor(_) |
+          TypInvalidPath(_) |
           TypWantTypeFoundAp |
           TypWantProduct(_) |
           ModuleTypeMemberNotFound(_) |
@@ -1228,6 +1237,7 @@ let exp_mark_err_view =
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypInvalidPath(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
@@ -1602,6 +1612,7 @@ let mod_view =
       TypFreeTypeVariable(_) |
       TypVariableCalled(_) |
       TypDuplicateConstructor(_) |
+      TypInvalidPath(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       ModuleTypeMemberNotFound(_) |
@@ -1772,6 +1783,7 @@ let tpat_view =
       | TypParamApplyArityMismatch(_)
       | TypFunApplyArityMismatch(_)
       | TypDuplicateConstructor(_)
+      | TypInvalidPath(_)
       | TypWantTypeFoundAp
       | TypWantProduct(_)
       | TypWantConstructorFoundType(_)
@@ -1909,6 +1921,7 @@ let label_info_view =
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypInvalidPath(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypWantModule(_) |
@@ -1948,7 +1961,11 @@ let sig_view =
       let head =
         switch (user_term.term) {
         | SigType(_, tp, _) => Typ.pretty_print_tvar(tp)
-        | _ => name
+        | SigLet(_)
+        | SigModule(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Invalid(_) => name
         };
       switch (patterns) {
       | None => div_ok([text("Hidden type "), code(head)])
@@ -2014,6 +2031,7 @@ let sig_view =
       TypFreeTypeVariable(_) |
       TypVariableCalled(_) |
       TypDuplicateConstructor(_) |
+      TypInvalidPath(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       ModuleTypeMemberNotFound(_) |
@@ -2083,6 +2101,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypInvalidPath(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       ModuleTypeMemberNotFound(_) |

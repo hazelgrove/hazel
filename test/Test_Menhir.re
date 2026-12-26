@@ -1504,11 +1504,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           ],
         ),
         /* A literal or a type argument in a path is now part of the type
-           in both parsers. Empty and labeled applications still need
+           in both parsers. Only labeled applications still need
            the editor's recovery. */
         agrees_on_each_test(
           "a path after a bare ascription",
           [
+            "x : A()",
+            "x : A -> B()",
+            "let x : A() = 1 in 2",
             "x : A(1)",
             "x : Int(1)",
             "x : A@<B>",
@@ -1523,13 +1526,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         gives_up_on_each_test(
           "an argument after a bare ascription",
-          [
-            "x : A(a=1)",
-            "x : A(_=1)",
-            "x : A()",
-            "x : A -> B()",
-            "let x : A() = 1 in 2",
-          ],
+          ["x : A(a=1)", "x : A(_=1)"],
         ),
         gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",
@@ -1694,7 +1691,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "type t = A(Int, _) + b(Int) + (A)(Int) in 1",
           ],
         ),
-        gives_up_on_each_test(
+        agrees_on_each_test(
           "`()` after a fun parameter's bare ascription",
           ["fun x : T() -> 1"],
         ),

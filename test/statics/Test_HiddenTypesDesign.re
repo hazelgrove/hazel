@@ -1,7 +1,7 @@
 open Language;
 open Test_ModuleDesign;
 
-/* The current answer, and where relevant what a path with calls would allow. */
+/* Each example checks both the type and the value, or all its errors. */
 
 type gives =
   | Gives({
@@ -281,11 +281,6 @@ let programs: list((string, list(row))) = [
         Errors(["a.start: Expecting type A.T but got inconsistent type a.T"]),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Int",
-            value: "0",
-          }),
         "a result of the argument's type",
         a ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(A))",
         Errors([
@@ -293,11 +288,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Int",
-            value: "1",
-          }),
         "a set of an ordering's type",
         ordering ++ "let s = makeSet(Up) in\ns.size(s.add(Up.one, s.empty))",
         Errors([
@@ -305,11 +295,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Up.T",
-            value: "1",
-          }),
         "arguments of the argument's type",
         "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet larger = fun (o : Ord, x : o.T, y : o.T) -> if o.less(x, y) then y else x in\nlarger(Up, Up.one, Up.one)",
         Errors(["o.T: Type o.T is hidden, and o is not in scope outside"]),
@@ -511,10 +496,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~later=
-          Errors([
-            "first(O): Expecting type A.T but got inconsistent type O.T",
-          ]),
         "a result of another argument's type",
         two ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(O))",
         Errors([
@@ -522,10 +503,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~later=
-          Errors([
-            "true: Expecting type Up.T but got inconsistent type Bool",
-          ]),
         "a set of an ordering's type, a wrong element",
         ordering ++ "let s = makeSet(Up) in\ns.size(s.add(true, s.empty))",
         Errors([
@@ -596,7 +573,7 @@ let programs: list((string, list(row))) = [
         "an existing module needs an explicit signature",
         "let f = fun (m : { type T; let x : T }) -> 1 in module W = { type T = Int; let helper = 1; let x = helper } in f(W)",
         Errors([
-          "W: Expecting type { type T; let x:T' } but got inconsistent type { type T = Int; let helper:Int; let x:Int }; to leave out its other members, write the signature at the module, e.g. (m : S)",
+          "W: Expecting type { type T; let x:T } but got inconsistent type { type T = Int; let helper:Int; let x:Int }; to leave out its other members, write the signature at the module, e.g. (m : S)",
         ]),
       ),
       row(
@@ -628,10 +605,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~later=
-          Errors([
-            "true: Expecting type Up.T but got inconsistent type Bool",
-          ]),
         "arguments of the argument's type, a wrong one",
         "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet larger = fun (o : Ord, x : o.T, y : o.T) -> if o.less(x, y) then y else x in\nlarger(Up, Up.one, true)",
         Errors(["o.T: Type o.T is hidden, and o is not in scope outside"]),
@@ -751,6 +724,71 @@ let cases =
   List.map(named_rows(programs), ~f=case)
   @ [
     steps_where_hidden,
+    Alcotest.test_case("a second module of the same name", `Quick, () =>
+      Alcotest.(check(list(string)))(
+        "shadow",
+        ["z: Expecting type A.T but got the type of another A"],
+        show(given(a ++ "let z = A.start in " ++ a ++ "A.read(z)")),
+      )
+    ),
+    Alcotest.test_case(
+      "a named implementation of a dependent signature", `Quick, () =>
+      Alcotest.(check(list(string)))(
+        "seal",
+        ["Int", "2"],
+        show(
+          given(
+            "let m = { type T = Int; type P = (T, Int); let n = 2 } in module M : { type T; type P = (T, Int); let n : Int } = m in M.n",
+          ),
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "a module cannot expose equality on its hidden values",
+      `Quick,
+      () => {
+        let m = "module A : { type T; let x : T } = { type T = Int -> Int; let x = fun n -> n } in ";
+        List.iter(["A == A", "(A, 1) == (A, 1)"], ~f=e =>
+          Alcotest.(check(list(string)))(
+            e,
+            [
+              e
+              ++ ": Values of type T cannot be compared: the signature hides what the type is",
+            ],
+            show(given(m ++ e)),
+          )
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "the last expression supplies the program result", `Quick, () =>
+      List.iter(["test true end; ", "hide 1 in ", "use Float in "], ~f=prefix =>
+        Alcotest.(check(list(string)))(
+          prefix,
+          ["A.T", "0"],
+          show(
+            given(
+              prefix
+              ++ "module A : { type T; let x : T } = { type T = Int; let x = 0 } in A.x",
+            ),
+          ),
+        )
+      )
+    ),
+    Alcotest.test_case("an unnamed projection has one error", `Quick, () =>
+      Alcotest.(check(list(string)))(
+        "read",
+        [
+          "hd([A, O]).read: Type T is hidden, and its module has no name; name the module with let first",
+        ],
+        show(
+          given(
+            two
+            ++ "let hd = fun (xs : [Counter]) -> case xs | h :: _ => h | [] => A end in hd([A, O]).read(A.start)",
+          ),
+        ),
+      )
+    ),
     Alcotest.test_case(
       "an escaping value still runs",
       `Quick,
@@ -776,8 +814,9 @@ let draw = {
   let+ names = gen_second_names
   and+ seed = int_range(0, 9)
   and+ count = int_range(0, 3)
-  and+ boxed = bool;
-  (names, seed, count, boxed);
+  and+ boxed = bool
+  and+ dependent = bool;
+  (names, seed, count, boxed, dependent);
 };
 
 let program =
@@ -786,19 +825,24 @@ let program =
       ~alias=true,
       ~other=false,
       ~misuse=false,
-      (names: second_names, seed, count, boxed),
+      ~rebind=false,
+      ~reseal=false,
+      (names: second_names, seed, count, boxed, dependent),
     ) => {
   let base = other ? "Bool" : "Int";
   let typ = boxed ? "[" ++ base ++ "]" : base;
   let initial = other ? "true" : Int.to_string(seed);
   let initial = boxed ? "[" ++ initial ++ "]" : initial;
+  let extra = dependent ? "; type U = [T]" : "";
   let signature =
     "{ type T"
     ++ (shown ? " = " ++ typ : "")
+    ++ extra
     ++ "; let x : T; let next : T -> T; let read : T -> Int }";
   let body =
     "{ type T = "
     ++ typ
+    ++ extra
     ++ "; let x = "
     ++ initial
     ++ "; let next(t) = t; let read(t) = "
@@ -808,39 +852,60 @@ let program =
         : other ? "if t then 1 else 0" : "t"
     )
     ++ " }";
-  with_names(
-    names,
-    signature,
-    body,
-    (name, b) => {
-      let path = alias ? b : name;
-      let rec apply = (i, x) =>
-        i == 0 ? x : name ++ ".next(" ++ apply(i - 1, x) ++ ")";
-      let value = path ++ ".x";
-      misuse
-        ? value ++ " + 1"
-        /* The last place in used_at takes a fresh module parameter. Its
-           private type is different. Use the original module directly here. */
-        : {
-          let typed =
-            names.place == 4
-              ? value
-              : List.nth_exn(
-                  used_at(~signature, ~ty="T", ~x="x"),
-                  names.place,
-                  ~at=name,
-                  ~value=path,
-                );
-          name ++ ".read(" ++ apply(count, typed) ++ ")";
-        };
-    },
-  );
+  if (reseal) {
+    let (binder, _) = names.binders;
+    let alias = List.last_exn(String.split(binder, ~on=' '));
+    "type S = "
+    ++ signature
+    ++ " in module P = { module I : S = "
+    ++ body
+    ++ " } in "
+    ++ binder
+    ++ " : { module I : S } = P in P.I.read("
+    ++ alias
+    ++ ".I.x)";
+  } else if (rebind) {
+    let item = "module I : " ++ signature ++ " = " ++ body;
+    "module P = { "
+    ++ item
+    ++ "; let z = I.x; "
+    ++ item
+    ++ " } in P.I.read(P.z)";
+  } else {
+    with_names(
+      names,
+      signature,
+      body,
+      (name, b) => {
+        let path = alias ? b : name;
+        let rec apply = (i, x) =>
+          i == 0 ? x : name ++ ".next(" ++ apply(i - 1, x) ++ ")";
+        let value = path ++ ".x";
+        misuse
+          ? value ++ " + 1"
+          /* The last place in used_at takes a fresh module parameter. Its
+             private type is different. Use the original module directly here. */
+          : {
+            let typed =
+              names.place == 4
+                ? value
+                : List.nth_exn(
+                    used_at(~signature, ~ty="T", ~x="x"),
+                    names.place,
+                    ~at=name,
+                    ~value=path,
+                  );
+            name ++ ".read(" ++ apply(count, typed) ++ ")";
+          };
+      },
+    );
+  };
 };
 
 let laws = {
-  let law = (name, holds) =>
+  let law = (~quick=2, name, holds) =>
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick,
       ~count=100,
       name,
       QCheck.make(draw, ~print=d => program(d)),
@@ -854,21 +919,46 @@ let laws = {
         source ++ "\n" ++ String.concat(~sep="\n", errors),
       )
     };
-  law("Changing a private representation preserves outside errors", d => {
-    let errors = other =>
-      switch (given(program(~other, ~misuse=true, d))) {
-      | Errors(es) => es
-      | Gives(_) => []
-      };
-    let a = errors(false);
-    let b = errors(true);
-    !List.is_empty(a)
-    && List.equal(String.equal, a, b)
-    || QCheck.Test.fail_report(
-         String.concat(~sep="\n", ["Int", ...a] @ ["Bool", ...b]),
-       );
-  })
+  law(
+    ~quick=1,
+    "Changing a private representation preserves outside errors",
+    d => {
+      let errors = (reseal, other) =>
+        switch (given(program(~other, ~reseal, ~misuse=true, d))) {
+        | Errors(es) => es
+        | Gives(_) => []
+        };
+      List.for_all(
+        [true, false],
+        ~f=reseal => {
+          let a = errors(reseal, false);
+          let b = errors(reseal, true);
+          !List.is_empty(a)
+          && List.equal(String.equal, a, b)
+          || QCheck.Test.fail_report(
+               program(~reseal, ~misuse=true, d)
+               ++ "\n"
+               ++ String.concat(~sep="\n", ["Int", ...a] @ ["Bool", ...b]),
+             );
+        },
+      );
+    },
+  )
   @ law("Every use of a module without holes has a known type", d => {
+      /* Rebinding removes the only path to the first private type.
+         Report that escape, even when both representations coincide. */
+      let shadowed = program(~rebind=true, d);
+      switch (given(shadowed)) {
+      | Errors([message])
+          when
+            String.is_substring(
+              message,
+              ~substring="I is not in scope outside",
+            ) =>
+        ()
+      | Errors(_)
+      | Gives(_) => QCheck.Test.fail_report(shadowed)
+      };
       let source = program(d);
       let m = Test_Statics_Prelude.statics(read(source));
       let errors = Haz3lcore.ErrorPrint.all(m);

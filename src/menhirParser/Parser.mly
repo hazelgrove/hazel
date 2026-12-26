@@ -690,6 +690,8 @@ typ_proj:
     | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(left_typ p,a) }
     | t = typ_operand { t }
     | t1 = typ_proj; DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
+    (* As in MakeTerm, keep an empty call together for the path diagnostic. *)
+    | t = typ_proj; UNIT { TypParamAp(left_typ t, TypTuple([])) }
     | t = typ_proj; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
 
 (* A binder type. `body` is the type sort its body is of. *)

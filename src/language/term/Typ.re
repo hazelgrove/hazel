@@ -1241,10 +1241,12 @@ let resolved_items =
     /* A path from outside finds the later members too, and the one whose type
        it is in. */
     let all = Sig.members(items);
-    let (_, rev) =
+    /* Keep type and value bindings apart. A reference to T after
+       many values should visit just the type definitions. */
+    let (_, _, rev) =
       List.fold_left(
         ~f=
-          ((members, acc), item: Sig.t) => {
+          ((types, values, acc), item: Sig.t) => {
             let item =
               Sig.map_typ(
                 map_member_refs(~f=(member, ref_ty) =>
@@ -1257,26 +1259,26 @@ let resolved_items =
                       when
                         switch (member.root) {
                         | TypeRoot(x) =>
-                          Option.is_some(Sig.hidden_params(members, x))
+                          Option.is_some(Sig.hidden_params(types, x))
                         | ValueRoot(_) => false
                         } => ref_ty
                   /* A path to nothing is unknown, as any is. */
                   | Some(_)
                   | None =>
-                    member_of(members, member)
+                    member_of(types, values, member)
                     |> Option.value(~default=Unknown(Internal) |> temp)
                   }
                 ),
                 item,
               );
-            let members =
-              switch (Sig.member_of_item(item)) {
-              | Some(member) => [member, ...members]
-              | None => members
-              };
-            (members, [item, ...acc]);
+            let acc = [item, ...acc];
+            switch (Sig.member_of_item(item)) {
+            | Some(Type(_) as member) => ([member, ...types], values, acc)
+            | Some(Val(_) as member) => (types, [member, ...values], acc)
+            | None => (types, values, acc)
+            };
           },
-        ~init=([], []),
+        ~init=([], [], []),
         items,
       );
     List.rev(rev);
@@ -1293,12 +1295,11 @@ let resolved_items =
     }
   /* What a reference leads to among [members], each already read on its own. */
   and member_of =
-      (members: list(Sig.member), { root, path, _ }: Grammar.member_ref)
-      : option(t) =>
+      (types, values, { root, path, _ }: Grammar.member_ref): option(t) =>
     (
       switch (root) {
-      | ValueRoot(name) => Sig.find_value(members, name)
-      | TypeRoot(name) => Sig.find_type_def(members, name)
+      | ValueRoot(name) => Sig.find_value(values, name)
+      | TypeRoot(name) => Sig.find_type_def(types, name)
       }
     )
     |> Option.map(~f=ty => member_in(ty, path))
@@ -1568,6 +1569,7 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t) =>
     switch (Sig.member_of_item(item), Sig.declared_value(item)) {
     | (Some(Val(_, typ)), Some((name, id))) =>
       bind_var(ctx, ~name, ~id, ~typ, ()) |> fst
+    /* An incomplete binding has no value to add. */
     | _ => ctx
     }
   | SigType(_, _, Some(_))
@@ -2269,23 +2271,6 @@ let value_root = (ctx, t) =>
     }
   );
 
-let may_be_value_call = (ctx, ty) =>
-  switch (term_of(ty)) {
-  | TypParamAp(fn, _) =>
-    /* A bound type in T(Int) can share its spelling with a value.
-       Reading it as a call would make renaming a type binder observable. */
-    switch (path_root(fn)) {
-    | Some({ name, _ })
-        when
-          Option.is_some(Ctx.lookup_in_term(ctx, name))
-          || Option.is_some(Ctx.lookup_tvar(ctx, name)) =>
-      false
-    | _ => Option.is_some(value_root(ctx, fn))
-    }
-  | Path(Instantiate(_)) => true
-  | _ => false
-  };
-
 /* Whether a path may go on from [ty], or, if [is_value], from a value of that type:
    from a module, or from a type with members or entries. */
 let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
@@ -2331,6 +2316,79 @@ let is_path_root = (ctx: Ctx.t, entry: Ctx.entry): bool =>
   | ConstructorEntry(_)
   | LivelitEntry(_) => false
   };
+
+let rec is_arrow_like = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | Unknown(_) => true
+  | Arrow(_, _) => true
+  | Poly(_, t) => is_arrow_like(t)
+  | Parens(t)
+  | Projector(_, t) => is_arrow_like(t)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Rec(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_)
+  | Path(_)
+  | TypeMember(_) => false
+  };
+
+/* A bare application needs a callable binding. For a selected
+   function it is the module path that must lead on. As for M.T,
+   lookup_root_in_term considers the latest binding in each namespace. */
+let may_be_value_call = (ctx, ty) => {
+  let rec callable = ty =>
+    switch (term_of(strip_wrappers(ty))) {
+    | Var(x) => Option.exists(Ctx.lookup_alias(ctx, x), ~f=callable)
+    /* All other shapes are decided by the usual arrow test. */
+    | _ => is_arrow_like(ty)
+    };
+  let leads = (entry: Ctx.entry) =>
+    switch (entry) {
+    | VarEntry({ typ, _ }) => callable(typ)
+    /* An unknown kind admits application (TypKind.apply_slots), as for
+       the binder in rec x -> x(Int), even beside a callable value x. */
+    | TVarEntry({ typ_kind: Arrow(_) | Unknown, _ }) => true
+    | TVarEntry(_)
+    | ConstructorEntry(_)
+    | LivelitEntry(_) => false
+    };
+  let rec value = fn =>
+    switch (term_of(strip_wrappers(fn))) {
+    | TypParamAp(f, _) => value(f)
+    | Path(Instantiate(_)) => true
+    | Var(x) =>
+      Ctx.lookup_root_in_term(~leads, ctx, x)
+      |> Option.value(~default=x)
+      |> Ctx.newest_tvar_or_var(ctx)
+      |> Option.exists(
+           ~f=
+             fun
+             | `Var(_) => true
+             | `TVar(_) => false,
+         )
+    | ProdProjection(_) => Option.is_some(value_root(ctx, fn))
+    /* Other types cannot name a function. */
+    | _ => false
+    };
+  switch (term_of(ty)) {
+  | TypParamAp(fn, _) => value(fn)
+  | Path(Instantiate(_)) => true
+  /* Only a call or instantiation needs expression checking here. */
+  | _ => false
+  };
+};
 
 /* What an alias of [params] parameters is bound as while names are resolved: it
    is asked only whether a path may start at it (is_path_root), which differs
@@ -2387,6 +2445,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
       wrap(Path(Narrow(value(f), resolve_vars(~on_line, ctx, t))))
     | Parens(p) => wrap(Parens(value(p)))
     | Projector(d, p) => wrap(Projector(d, value(p)))
+    /* The remaining forms have no value operands to resolve. */
     | _ => p
     };
   };
@@ -2854,7 +2913,11 @@ let show_vars_in_applied =
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
           | SigType(_, tp, Some(def)) => in_decl(ctx, tp, def)
-          | SigType(_, _, None)
+          | SigType(_, tp, None) =>
+            /* members_as_vars uses the name on the binder. Giving it
+               a fresh site here makes every mention look shadowed. */
+            let (head, _) = head_and_params(tp);
+            (bind(ctx, head), binders(head));
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_item(ctx, item),
@@ -4180,6 +4243,38 @@ let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
   );
 };
 
+let arrow_of_head = ty =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
+  | Unknown(SynSwitch) =>
+    Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of an arrow type. */
+  | _ => None
+  };
+
+let poly_of_head = ty =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Poly(t, ty) => Some((Some(t), ty))
+  | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of a polymorphic type. */
+  | _ => None
+  };
+
+/* Both expression checking and value paths instantiate a poly at the
+   written argument group. An unnamed binder accepts any arity. On
+   mismatch only the checker needs the binders, to cast the recovery. */
+let instantiate_poly = (binder, body, arg) =>
+  switch (binder) {
+  | None => Ok(body)
+  | Some(tp) when TPat.binds_any_number(tp) => Ok(body)
+  | Some(tp) =>
+    let binders = TPat.binders_of(tp);
+    let args = TypDeferral.slots(arg);
+    let actual = List.length(args);
+    List.length(binders) == actual
+      ? Ok(subst_many(args, binders, body)) : Error((binders, actual));
+  };
+
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
@@ -4461,8 +4556,8 @@ and projected_from =
    expression checker, and no binding for a value parameter is introduced. */
 and value_path_type = (ctx, p: t): option(t) => {
   let head = f =>
-    Option.map(value_path_type(ctx, f), ~f=ty =>
-      weak_head_normalize(ctx, ty)
+    Option.bind(value_path_type(ctx, f), ~f=ty =>
+      pick_entries(ctx, ~pick=ty => Some(ty), ty)
     );
   switch (term_of(p)) {
   | Var(x) => Option.map(Ctx.lookup_var_named(ctx, x), ~f=v => v.typ)
@@ -4474,19 +4569,17 @@ and value_path_type = (ctx, p: t): option(t) => {
     switch (head(m)) {
     | Some({ term: Sig(s), _ }) =>
       Sig.find_value(sig_members(~self=m, s), l)
-    | _ => None
+    /* Only a signature has module members. */
+    | Some(_)
+    | None => None
     }
   | TypParamAp(f, _) =>
-    switch (head(f)) {
-    | Some({ term: Arrow(_, result), _ }) => Some(result)
-    | _ => None
-    }
+    Option.bind(head(f), ~f=arrow_of_head) |> Option.map(~f=snd)
   | Path(Instantiate(f, arg)) =>
-    switch (head(f)) {
-    | Some({ term: Poly(tp, body), _ }) =>
-      beta(temp(TypAbs(tp, body)), arg)
-    | _ => None
-    }
+    let* ty = head(f);
+    let* (binder, body) = poly_of_head(ty);
+    Result.ok(instantiate_poly(binder, body, arg));
+  /* A type or an unfinished selection cannot name a value. */
   | _ => None
   };
 }
@@ -5255,6 +5348,7 @@ let is_value_call = (ctx, ty) =>
     let (head, _) = head_and_args(ty);
     switch (term_of(head)) {
     | ProdProjection(_) => Option.is_some(value_path_type(ctx, head))
+    /* Only a selection can name a type member of a value. */
     | _ => true
     };
   };
@@ -5334,15 +5428,24 @@ let pattern_head = (ctx, ty) => {
 /* Paths are compared by their names, not by the definition of a member.
    A new path form only has to say which names it has here. */
 let same_path = (~same_type, a, b) => {
+  /* Canonical calls share their arguments. Remember pairs only within
+     this comparison, where same_type has one fixed context. */
+  let compared = ObjectTable.create();
   let rec same = (a, b) =>
-    switch (term_of(a), term_of(b)) {
-    | (ProdProjection(p, l), ProdProjection(q, r)) =>
-      Label.equal(l, r) && same(p, q)
-    | (TypParamAp(f, x), TypParamAp(g, y)) => same(f, g) && same(x, y)
-    | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
-      same(f, g) && same_type(x, y)
-    | _ => fast_equal(a, b)
-    };
+    phys_equal(a, b)
+    || (
+      switch (term_of(a), term_of(b)) {
+      | (ProdProjection(p, l), ProdProjection(q, r)) =>
+        Label.equal(l, r) && same(p, q)
+      | (TypParamAp(f, x), TypParamAp(g, y)) =>
+        let right = ObjectTable.find_or_add(compared, a, ObjectTable.create);
+        ObjectTable.find_or_add(right, b, () => same(f, g) && same(x, y));
+      | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
+        same(f, g) && same_type(x, y)
+      /* Canonical leaves compare structurally. Different forms are unequal. */
+      | _ => fast_equal(a, b)
+      }
+    );
   same(a, b);
 };
 
@@ -5481,7 +5584,8 @@ let define_hidden = (~open_patterns=true, ~by, items) =>
       | Some(def) => Sig.item_of_member(Type(name, Visible(def)))
       | None => item
       }
-    | _ => item
+    | Some(Type(_, Visible(_)) | Val(_))
+    | None => item
     }
   );
 
@@ -5709,7 +5813,7 @@ let fun_in =
       if (phys_equal(reduced, ty)) {
         if (Option.is_none(readonly_definition(ctx, ty))) {
           Option.iter(hidden_path(ctx, ty), ~f=((owner, _, _)) =>
-            on_hidden((ty, owner))
+            on_hidden((ty, Some(owner)))
           );
         };
         None;
@@ -5721,8 +5825,11 @@ let fun_in =
     | DrvQuoteTy(_)
     | Label(_)
     | Path(_)
-    | TypeMember(_)
     | Deferral => None
+    | TypeMember(member) =>
+      /* The signature has already substituted all shown definitions. */
+      on_hidden((member_as_written(member), None));
+      None;
     | Sig(_) =>
       List.find_map(members_of(ty), ~f=(member: Sig.member) =>
         switch (member) {
@@ -8039,33 +8146,6 @@ let rec is_syn_plus = (ty: t): bool =>
   | Path(_)
   | TypeMember(_)
   | Sig(_) => false
-  };
-
-let rec is_arrow_like = (ty: t): bool =>
-  switch (term_of(ty)) {
-  | Unknown(_) => true
-  | Arrow(_, _) => true
-  | Poly(_, t) => is_arrow_like(t)
-  | Parens(t)
-  | Projector(_, t) => is_arrow_like(t)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Deferral
-  | Sum(_)
-  | Prod(_)
-  | Label(_)
-  | Rec(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_)
-  | Path(_)
-  | TypeMember(_) => false
   };
 
 /* The elements of a tuple of two or more. Written bare as an argument, in

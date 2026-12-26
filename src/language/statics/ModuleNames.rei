@@ -24,6 +24,7 @@ let note:
   ) =>
   Ctx.t;
 
+let result_child: Exp.t => option(Exp.t);
 let result_of: Exp.t => Exp.t;
 
 /* The paths of modules exported by a binding item, for its InfoMod. */
