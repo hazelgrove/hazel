@@ -236,18 +236,23 @@ let prepare =
          performs it only if program and cursor are as they were. */
       Option.iter(command, ~f=w => w.request_id = request_id);
       let previous =
-        Option.bind(current^, ~f=f =>
+        switch (current^) {
+        | Some(f)
+            when f.view_id == view_id && f.request_id == statics.requested =>
           switch (f.input.program) {
           | Pieces(before, previous_root)
               when
-                f.view_id == view_id
-                && f.request_id == statics.requested
-                && Language.Sort.equal(root, previous_root)
+                Language.Sort.equal(root, previous_root)
                 && Language.CoreSettings.equal(settings, f.input.settings) =>
             Some(before)
-          | _ => None
+          | Pieces(_)
+          | Stitched(_) => None
           }
-        );
+        /* Undo, redo or another slide brought back an editor with the marks
+           and touched pieces of this very program. Show them meanwhile. */
+        | Some(_)
+        | None => Some(source)
+        };
       let waiting =
         PageReply.waiting(~previous?, ~request_id, ~root, ~source, statics);
       /* One deadline per displayed answer. A second edit while

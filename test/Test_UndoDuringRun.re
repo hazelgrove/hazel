@@ -858,6 +858,57 @@ let setting_behind_command = () => {
   );
 };
 
+/* An editor that comes back has its own marks. They stay in view while the
+   worker is asked again. */
+let marks_come_back = () => {
+  WorkerClient.slides := true;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCheck.current := None;
+      },
+    ~f=
+      () =>
+        with_page((page, ~run as _, ~finish) => {
+          open Haz3lcore;
+          let two_marks = msg => {
+            let statics = cell(page).editor.statics;
+            let shown =
+              PageStatics.display_marks(PageStatics.of_cache(statics));
+            check(
+              pair(bool, int),
+              msg,
+              (true, 2),
+              (CachedStatics.outdated(statics), List.length(shown.errors)),
+            );
+          };
+          let slide =
+            switch (history(page).current.editors) {
+            | Scratch({ current, _ }) => current
+            | Documentation(_)
+            | Tutorial(_)
+            | Exercises(_)
+            | Config(_) => fail("expected scratch")
+            };
+          act(page, Globals(ActiveEditor(Paste("other + bad + 1"))));
+          finish();
+          act(page, insert("2"));
+          finish();
+          act(page, undo);
+          two_marks("after undo");
+          finish();
+          act(page, redo);
+          two_marks("after redo");
+          finish();
+          act(page, Editors(Scratch(AddSlide)));
+          finish();
+          act(page, Editors(Scratch(SwitchSlide(slide))));
+          two_marks("back on the slide");
+        }),
+  );
+};
+
 /* Never acknowledge the edit. A deadline must release everything after
    the command, even when it still cannot answer that command. */
 let no_answer = () => {
@@ -1216,6 +1267,11 @@ let tests = (
       "A setting changed while Tab waits does not skip it",
       `Quick,
       setting_behind_command,
+    ),
+    test_case(
+      "Marks stay when undo or a slide brings back their program",
+      `Quick,
+      marks_come_back,
     ),
     test_case("Undo behind a completion undoes the last typed key", `Quick, () =>
       ignore(ordered((0, [14, 16], 0)))
