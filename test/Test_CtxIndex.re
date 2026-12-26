@@ -292,6 +292,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
       id: Id.mk(),
       typ,
       custom_statics: None,
+      stands_for: None,
     };
     oneof_weighted([
       (3, map2((x, ty) => Ctx.VarEntry(var(x, ty)), gen_name, typ)),
@@ -476,6 +477,7 @@ let var = (name): Ctx.entry =>
     id: Id.mk(),
     typ: Typ.fresh_atom(Int),
     custom_statics: None,
+    stands_for: None,
   });
 
 let check_added = (what, expected, ~after, ~before) =>

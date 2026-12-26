@@ -9,6 +9,9 @@ type label_inference('a) =
   | MultiLabelInference({
       reordered: bool,
       introduced_labels: list(LabeledTuple.label),
+      /* The values of the entries, by their ids, in the order of the fields
+         they were matched with. */
+      matched: list(Util.Id.t),
     });
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type program = {

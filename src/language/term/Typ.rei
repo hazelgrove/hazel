@@ -445,6 +445,10 @@ let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 
 /* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
 let long_path_root: t => option(TyVar.t);
+/* A path (`B.I.T`) by the first name of the module it starts at: `A.I.T` where
+   `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
+   module are one path then. */
+let canonical_path: (Ctx.t, t) => t;
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */
@@ -730,10 +734,11 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
    being [outer] with some values and type aliases bound: each type path rooted
-   at one of those (`m` in `m.T`) is replaced by what it denotes in [inner], or
-   by `?` where it denotes nothing there, so no type names a value outside its
-   scope. An alias by itself stays, for the caller to substitute. Those in
-   [keep] may stay named. */
+   at one of those (`m` in `m.T`) is replaced by the path of the module it is
+   another name for, if that is in scope in [outer], or else by what it denotes
+   in [inner], `?` where it denotes nothing there, so no type names a value
+   outside its scope. An alias by itself stays, for the caller to substitute.
+   Those in [keep] may stay named. */
 let leave_scope:
   (~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
@@ -813,6 +818,12 @@ let synswitch_to_internal: t => t;
    Remove synswitches from t1 by matching against t2 */
 let match_synswitch: (t, t) => t;
 
+/* [met], the meet of the two, by the names that both were written by, or by those
+   of the one that has any, at each place; the order of the two does not matter. */
+let shared_names: (Ctx.t, ~met: t, t, t) => t;
+/* The first type, by the names it shares with the second, unless it says less. */
+let called_as: (Ctx.t, t, t) => t;
+/* The meet of all, by the names they share. */
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
 let is_consistent: (Ctx.t, t, t) => bool;

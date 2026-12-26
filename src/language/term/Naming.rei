@@ -11,8 +11,8 @@
    - a name it was written by, the outermost that can be read there: `T`,
      `M.T`, `Tag(Int)`
    - the name it has, if that can be
-   - another name of that name: `U` where `type U = T`, `P.T` where `P` has
-     `type T = A.T`
+   - another name of that name: `B.T` for `A.T` where `module B = A`, `U` where
+     `type U = T`, `P.T` where `P` has `type T = A.T`
    - what it is defined as, the names in it as they are there.
    A variable that stands for no type has only its name: Typ.show_vars_in tags
    it where another has that name. In an argument that a type does not depend
@@ -31,6 +31,10 @@ let called_here: (Ctx.t, Typ.t) => Typ.t;
    functions applied (Typ.as_displayed). In an expression they stay as
    written. */
 let called_applied: (Ctx.t, Typ.t) => Typ.t;
+
+/* Two names for [ty] that met, so that it has neither, if both can be read where
+   [ctx] is in scope. */
+let disagreement: (Ctx.t, Typ.t) => option((Typ.t, Typ.t));
 
 /* [exp], evaluated or elaborated, with each type in it as it is called where
    [ctx], and the type variables bound around it, are in scope. A type as

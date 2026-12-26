@@ -66,7 +66,8 @@ module IdTag = {
     lexeme: option(string),
     /* The names a type was written by, before they were written out, for
        showing it (Naming); the outermost first, `U` before `T` in
-       `type U = T`. Empty for any other term. No part of what the type is:
+       `type U = T`. A `?` with two arguments: types of these names met, which
+       have none in common (Typ.shared_names). Empty for any other term. No part of what the type is:
        comparison and hashing do not see it. */
     [@equal (_, _) => true]
     called: list(called),
