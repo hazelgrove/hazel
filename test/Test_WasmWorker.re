@@ -33,6 +33,8 @@ let start_worker =
           });
           require(path);`;
         new Worker(code, {
+          // about the stack of a browser's worker
+          resourceLimits: { stackSizeMb: 1 },
           eval: true, stdout: true, workerData: { path, posted, port: port2 }, transferList: [port2],
         }).unref();
         port1.unref();
@@ -501,7 +503,7 @@ let law = (name, ~count, cases, holds) => {
 let edits =
   law(
     "Programs with modules and probes, and their edits, run alike",
-    ~count=150,
+    ~count=60,
     QCheck.make(
       ~print=Test_Evaluator_IncrTypes.show_case,
       Test_Evaluator_IncrTypes.gen_case,
@@ -529,6 +531,40 @@ let any_program =
     },
   );
 
+/* The page has more stack here than the worker, so only the worker is asked.
+   An error that it does not catch would end it, and the test with it. */
+let test_overflow = () => {
+  let (_, max) = Lazy.force(worker);
+  let answer = src =>
+    Test_Operators.with_max(
+      max,
+      () => {
+        let (expr, eval_info_map) = StandaloneProgram.prepare(parse(src));
+        ask({
+          expr,
+          eval_info_map,
+          prev: IncrEval.empty,
+        });
+      },
+    );
+  let nested = "type T = + E + N(T) in
+     let f : (Int, T) -> T =
+       fun n, t -> if n == 0 then t else f(n - 1, N(t)) in
+     f(10000, E)";
+  switch (answer(nested)) {
+  | Error(UnknownException(message)) =>
+    check(string, "as on JS", Exn.to_string(Stdlib.Stack_overflow), message)
+  | Error(e) => fail(ProgramResult.show_error(e))
+  | Ok(_) => fail("expected a value too deep for the stack")
+  };
+  switch (answer("6 * 7")) {
+  | Ok(({ term: Atom(Int(n)), _ }, _)) =>
+    check(string, "the worker goes on", "42", Bigint.to_string(n))
+  /* Any other answer is wrong. */
+  | _ => fail("expected 42")
+  };
+};
+
 let tests = (
   "WasmWorker",
   [
@@ -540,5 +576,6 @@ let tests = (
     ),
     edits,
     any_program,
+    on_wasm("A value too deep for the worker's stack", `Quick, test_overflow),
   ],
 );

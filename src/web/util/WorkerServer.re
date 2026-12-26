@@ -263,6 +263,41 @@ let error_response = exn =>
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
+/* Code compiled to Wasm cannot catch its own stack overflow: the engine lets no
+ * Wasm handler see it, and it would end the worker, and the page's use of Wasm
+ * with it (WorkerClient.fallback). A frame of JS can. js_of_ocaml makes the
+ * same exception of it by itself. */
+let on_wasm =
+  switch (Stdlib.Sys.backend_type) {
+  | Other("wasm_of_ocaml") => true
+  | Native
+  | Bytecode
+  | Other(_) => false
+  };
+let overflows =
+  Js.Unsafe.pure_js_expr(
+    {|(function (f) {
+        try { f(); return false; } catch (e) {
+          if (e && /maximum call stack|too much recursion/i.test(e.message))
+            return true;
+          throw e;
+        }
+      })|},
+  );
+let catching_overflow: 'a. (unit => 'a) => 'a = f =>
+  if (on_wasm) {
+    let result = ref(None);
+    let run = Js.wrap_callback(() => result := Some(f()));
+    if (Js.to_bool(
+          Js.Unsafe.fun_call(overflows, [|Js.Unsafe.inject(run)|]),
+        )) {
+      raise(Stdlib.Stack_overflow);
+    };
+    Option.value_exn(result^);
+  } else {
+    f();
+  };
+
 let evaluate_sync = (req_value: Request.value): Response.value => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
@@ -376,11 +411,13 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
 let start_evaluation = (req_value: Request.value): evaluation_start => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
-    Language.Evaluator.start_yielding_evaluation(
-      ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
-      ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_for_evaluator(),
-      expr,
+    catching_overflow(() =>
+      Language.Evaluator.start_yielding_evaluation(
+        ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
+        ~eval_info=eval_info_map,
+        ~env=Language.Builtins.env_for_evaluator(),
+        expr,
+      )
     )
   ) {
   | exception exn => CompletedImmediately(error_response(exn))
@@ -560,9 +597,11 @@ and run_scheduled_slice = model => {
   | Running(running) =>
     switch (
       timed_eval(() =>
-        Language.Evaluator.run_yielding_slice(
-          ~step_budget=slice_step_budget,
-          running.evaluation,
+        catching_overflow(() =>
+          Language.Evaluator.run_yielding_slice(
+            ~step_budget=slice_step_budget,
+            running.evaluation,
+          )
         )
       )
     ) {
