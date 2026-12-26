@@ -132,6 +132,14 @@ let wide_action_of = (n: int): Action.t => {
     | 4 => Destruct(Local(Right, ByChar))
     | _ => Destruct(Local(Left, ByToken))
     }
+  /* Paste can replace a selection with several pieces at once. */
+  | 2 when k mod 4 == 1 =>
+    switch (k / 4 mod 4) {
+    | 0 => Paste("1 + 2")
+    | 1 => Paste("let y = 2 in\ny")
+    | 2 => Paste("#note#\n\n")
+    | _ => Paste("^^slider(42)")
+    }
   | _ => action_of(k)
   };
 };

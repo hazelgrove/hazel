@@ -6,7 +6,9 @@ open Poly;
      open, data-driven system, so adding a syntactic form
      there will not trigger a static error here; you must
      remember to add a case below for each new form added
-     to the syntax.
+     to the syntax. If it can end a definition or join module members,
+     check the cuts in ItemSpans and the corresponding composition in
+     Incr below. Test_IncrementalLaw compares both reads after edits.
 
      WARNING: This module is still structurally in flux.
    */
@@ -881,17 +883,8 @@ let rec go_s = (~outer=?, s: Sort.t, skel: Skel.t, level: level): Any.t => {
   let unsorted = unsorted(~outer?);
   switch (s) {
   | Drv(drv) =>
-    Drv(
-      switch (drv) {
-      | Jdmt
-      | Ctx
-      | Prop
-      | Exp => Exp(drv_exp(unsorted(Drv(Exp), skel, level)))
-      | Pat => Pat(drv_pat(unsorted(Drv(Pat), skel, level)))
-      | Typ => Typ(drv_typ(unsorted(Drv(Typ), skel, level)))
-      | TPat => TPat(drv_tpat(unsorted(Drv(TPat), skel, level)))
-      },
-    )
+    let (sort, read) = derivation(drv);
+    read(unsorted(sort, skel, level));
   | Pat => Pat(pat(unsorted(Pat, skel, level)))
   | TPat => TPat(tpat(unsorted(TPat, skel, level)))
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
@@ -909,6 +902,18 @@ let rec go_s = (~outer=?, s: Sort.t, skel: Skel.t, level: level): Any.t => {
   | Any => go_s(~outer?, resolved(skel, level), skel, level)
   };
 }
+/* Judgements, contexts and propositions are read as expressions.
+   Use that same sort when recording a term's place in a larger frame. */
+and derivation = (drv: DrvSort.t): (Sort.t, unsorted => Any.t) =>
+  switch (drv) {
+  | Jdmt
+  | Ctx
+  | Prop
+  | Exp => (Drv(Exp), (tm => Drv(Exp(drv_exp(tm)))))
+  | Pat => (Drv(Pat), (tm => Drv(Pat(drv_pat(tm)))))
+  | Typ => (Drv(Typ), (tm => Drv(Typ(drv_typ(tm)))))
+  | TPat => (Drv(TPat), (tm => Drv(TPat(drv_tpat(tm)))))
+  }
 and drv_exp = unsorted => {
   let (term, inner_ids) = drv_exp_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
@@ -2141,10 +2146,7 @@ and non_label = (root: Sort.t, unsorted): option(Any.t) =>
     | Mod => Some(Mod(mod_(unsorted)))
     | Sig => Some(Sig(sig_(unsorted)))
     | MPat => Some(MPat(mpat(unsorted)))
-    | Drv(Jdmt | Ctx | Prop | Exp) => Some(Drv(Exp(drv_exp(unsorted))))
-    | Drv(Pat) => Some(Drv(Pat(drv_pat(unsorted))))
-    | Drv(Typ) => Some(Drv(Typ(drv_typ(unsorted))))
-    | Drv(TPat) => Some(Drv(TPat(drv_tpat(unsorted))))
+    | Drv(d) => Some(snd(derivation(d), unsorted))
     | Label
     | Any => None
     }
@@ -2873,7 +2875,7 @@ module Incr = {
         };
       let s =
         switch (s) {
-        | Drv(Jdmt | Ctx | Prop) => Sort.Drv(Exp)
+        | Drv(d) => fst(derivation(d))
         | sort => sort
         };
       record_term_data(td, s, level, skel);

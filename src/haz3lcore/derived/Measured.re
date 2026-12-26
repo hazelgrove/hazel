@@ -1171,8 +1171,9 @@ module Partition = {
 };
 
 /* incremental chunked measurement, memoized per chunk anchor: an edit
-   re-measures only chunks whose tokens or shape slices changed. parity
-   with the monolithic build is test-gated (Test_MeasuredChunks) */
+   re-measures only chunks whose tokens or shape slices changed.
+   IncrementalCheck.check_drawn compares the layout and lines to a
+   whole measurement and draw. */
 module Incr = {
   type entry = {
     e_tokens: list(token),

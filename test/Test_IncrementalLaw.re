@@ -27,7 +27,8 @@ let has_completion = (~root, source) => {
 /* From a warm editor, compare every read used in a patch to a whole
    read on the pieces the zipper now contains. In particular, none of
    the IDs (including those in nested term maps) are normalized away. */
-let check = (~root, z: Zipper.t, syntax: CachedSyntax.t) => {
+let check =
+    (~root, ~settings=?, ~info_map=?, z: Zipper.t, syntax: CachedSyntax.t) => {
   let segment = Zipper.unselect_and_zip(z);
   require("segment", same(segment, syntax.segment));
   require(
@@ -71,6 +72,8 @@ let check = (~root, z: Zipper.t, syntax: CachedSyntax.t) => {
     Selection.is_buffer(z.selection) ? syntax.selection_ids : [];
   ignore(
     check_drawn(
+      ~settings?,
+      ~info_map?,
       ~shapes=syntax.shape_map,
       ~rows=syntax.refractor_rows,
       ~term_data=syntax.term_data,
@@ -423,6 +426,145 @@ let change_root = () => {
   );
 };
 
+/* Drive the same history and statics debounce as the page. Restore
+   the snapshot both before and after the delayed result arrives.
+   Every draw competes for the same chunk cache, as it does in one
+   editor when undo takes it back to an earlier program. */
+let history = {
+  module H = Test_Undo;
+  module D = Web.CodeWithStatics.StaticsDebounce;
+  let calculate = (~refresh, m) => {
+    D.force_on_next := refresh;
+    let m =
+      Web.History.Update.calculate(
+        ~schedule_action=_ => (),
+        ~dynamics=false,
+        ~is_edited=!refresh,
+        m,
+      );
+    let { editor, statics, dynamics, _ }: Web.CodeWithStatics.Model.t =
+      Web.Page.Update.get_editor(m.current);
+    let z = editor.state.zipper;
+    let info_map = statics.info_map;
+    let settings = m.current.globals.settings;
+    let root = editor.root;
+    let fresh =
+      CachedSyntax.mk(
+        ~root,
+        ~show_implicit_quantifiers=settings.core.show_implicit_quantifiers,
+        ~info_map,
+        ~dyn_map=dynamics,
+        ~elaborated=Some(statics.elaborated),
+        z,
+      );
+    require(
+      "projector shapes",
+      Id.Map.equal(same, fresh.shape_map, editor.syntax.shape_map),
+    );
+    require(
+      "display rows",
+      Id.Map.equal(
+        Int.equal,
+        fresh.refractor_rows,
+        editor.syntax.refractor_rows,
+      ),
+    );
+    check(~root, ~settings, ~info_map, z, editor.syntax);
+    m;
+  };
+  let segment = (m: Web.History.Model.t) =>
+    Web.Page.Update.get_editor(m.current).editor.syntax.segment;
+  let edit = (m, action) => H.apply(m, Globals(ActiveEditor(action)));
+  let programs = Fuzz.item_programs(~root=Exp);
+  let examples = [|
+    "table-api-properties-nrows.hz",
+    "table-api-access-subcomponents-getrow.hz",
+  |];
+  let paste = i =>
+    i < Array.length(programs)
+      ? programs[i]
+      : CorpusUtil.repo_file(
+          "hazel-programs/docs/b2t2/" ++ examples[i - Array.length(programs)],
+        );
+  let roundtrip = (prior, current) => {
+    let back = H.apply(current, H.undo) |> calculate(~refresh=false);
+    require("undo restores ids", same(segment(prior), segment(back)));
+    let again = H.apply(back, H.redo) |> calculate(~refresh=false);
+    require("redo restores ids", same(segment(current), segment(again)));
+    again;
+  };
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=36,
+    "paste, undo and redo still agree when statics arrive late",
+    QCheck.(
+      pair(
+        int_bound(Array.length(programs) + Array.length(examples) - 1),
+        int_bound(999),
+      )
+    ),
+    ((index, n)) => {
+      let saved = D.force_on_next^;
+      Exn.protect(
+        ~finally=
+          () => {
+            /* Cancel the outstanding debounce even after a failed comparison. */
+            D.force_on_next := true;
+            ignore(D.consume(~is_edited=false, ~schedule_refresh=() => ()));
+            D.force_on_next := saved;
+          },
+        ~f=
+          () => {
+            let head = "let x = " ++ string_of_int(n);
+            let source = head ++ " in\n" ++ paste(index);
+            let start =
+              edit(H.mk_model(), Paste("0")) |> calculate(~refresh=true);
+            let start = edit(start, Select(All));
+            let info = (m: Web.History.Model.t) =>
+              Web.Page.Update.get_editor(m.current).statics.info_map;
+            let before = info(start);
+            let pending =
+              edit(start, Paste(source)) |> calculate(~refresh=false);
+            require("statics pending", phys_equal(before, info(pending)));
+            require(
+              "paste changed the code",
+              !same(segment(start), segment(pending)),
+            );
+            let ready =
+              roundtrip(start, pending) |> calculate(~refresh=true);
+            require(
+              "late statics arrived",
+              !phys_equal(before, info(ready)),
+            );
+            ignore(roundtrip(start, ready));
+            /* Edit a definition without changing its anchor. A cache keyed
+               by the ID alone would now display the old digit. */
+            let at =
+              edit(
+                ready,
+                Move(
+                  Point(
+                    {
+                      row: 0,
+                      col: String.length(head),
+                    },
+                    None,
+                  ),
+                ),
+              );
+            let typed = edit(at, Insert("7")) |> calculate(~refresh=false);
+            require(
+              "key changed the pasted program",
+              !same(segment(at), segment(typed)),
+            );
+            ignore(roundtrip(at, typed) |> calculate(~refresh=true));
+            true;
+          },
+      );
+    },
+  );
+};
+
 let tests = (
   "IncrementalLaw",
   after_edits(~root=Exp)
@@ -431,5 +573,6 @@ let tests = (
   @ presentation
   @ splices
   @ stray_closer
+  @ history
   @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
 );
