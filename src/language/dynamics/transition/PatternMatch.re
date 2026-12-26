@@ -19,24 +19,14 @@ let combine_result = (r1: match_result, r2: match_result): match_result =>
  * Collected during pattern matching when patterns are targeted. */
 type sample_closures = list((CallStack.t, int, int) => Sample.t);
 
-/* Core pattern matching logic - just a switch on pattern structure.
-   `may_match` is whether `recur` gives anything but DoesNotMatch, asked of
-   parts that need not go together: it records no samples. */
+/* Core pattern matching logic - just a switch on pattern structure */
 let match_pattern =
-    (
-      recur: (Pat.t, DHExp.t) => match_result,
-      ~may_match: (Pat.t, DHExp.t) => bool,
-      dp: Pat.t,
-      d: DHExp.t,
-    )
+    (recur: (Pat.t, DHExp.t) => match_result, dp: Pat.t, d: DHExp.t)
     : match_result =>
   switch (DHPat.term_of(dp)) {
-  /* Until it is filled, it is not known whether a value matches a pattern
-     hole, empty or not: rules MMEHole and MMHole of "Live Pattern Matching
-     with Typed Holes" (Yuan et al., OOPSLA 2023). */
   | Invalid(_)
   | EmptyHole
-  | MultiHole(_) => IndetMatch
+  | MultiHole(_)
   | Wild => Matches([])
   | Atom(c) =>
     let V(_, kind) = Atom.unpack(c);
@@ -48,7 +38,9 @@ let match_pattern =
     |> List.fold_left(~f=combine_result, ~init=Matches([]));
   | Cons(x, xs) =>
     let* (x', xs') = Unboxing.unbox(Cons, d);
-    combine_result(recur(x, x'), recur(xs, xs'));
+    let* m_x = recur(x, x');
+    let* m_xs = recur(xs, xs');
+    Matches(m_x @ m_xs);
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     Matches([]);
@@ -84,42 +76,10 @@ let match_pattern =
         ps,
         entries,
       );
-    /* (_=3) is written without a label, so it may be the value of the entry a,
-       which the type would say: the match waits, as for a value that is no
-       tuple. (b=3) has its label, which is not a. A label hole may be filled
-       to be either's. */
-    let may_be_the_value =
-      switch (ps, entries) {
-      | ([p], [entry]) =>
-        switch (TupleEntry.label_status(p), TupleEntry.label_status(entry)) {
-        | (Named(_) | UnknownLabel, NoLabel | UnknownLabel) => true
-        | (NoLabel, _)
-        | (_, Named(_)) => false
-        }
-      | (_, _) => false
-      };
-    /* While it is not known which entries go together, neither is the match,
-       unless some entry matches none of those it may line up with. Filling a
-       hole only makes these fewer (TupleEntry.line_up). */
-    let undecided = () => {
-      let may_go_together = (p, entry) =>
-        TupleEntry.may_line_up(
-          TupleEntry.term_claim(p),
-          TupleEntry.value_claim(entry),
-        )
-        && may_match(TupleEntry.value(p), TupleEntry.value(entry));
-      may_be_the_value
-      || List.for_all(ps, ~f=p =>
-           List.exists(entries, ~f=may_go_together(p))
-         )
-      && List.for_all(entries, ~f=entry =>
-           List.exists(ps, ~f=may_go_together(_, entry))
-         )
-        ? IndetMatch : DoesNotMatch;
-    };
     switch (line_up(entries), by_name) {
     | (Fit(_), _) => in_place(entries)
-    | (MayFit(_), _) => undecided()
+    /* While it is not known whether the labels fit, neither is the match. */
+    | (MayFit(_), _) => IndetMatch
     | (Misfit, Some(entries)) => in_place(entries)
     | (Misfit, None) =>
       /* Other entries that fit only in another order are left waiting, as by
@@ -136,8 +96,19 @@ let match_pattern =
         )
       ) {
       | Fit(_)
-      | MayFit(_) => undecided()
-      | Misfit => may_be_the_value ? IndetMatch : DoesNotMatch
+      | MayFit(_) => IndetMatch
+      | Misfit =>
+        switch (ps, entries) {
+        /* (_=3) is written without a label, so it may be the value of the
+           entry a, which the type would say: the match waits, as for a value
+           that is no tuple. (b=3) has its label, which is not a. */
+        | ([p], [entry])
+            when
+              Option.is_some(TupleEntry.known_label_name(p))
+              && Option.is_some(TupleEntry.unlabeled_value(entry)) =>
+          IndetMatch
+        | (_, _) => DoesNotMatch
+        }
       }
     };
   | Parens(p)
@@ -188,14 +159,7 @@ let rec matches_inner =
   let maybe_spec = Id.Map.find(targets, pat_id);
   let recur = matches_inner(targets, sample_closures);
 
-  let may_match = (dp, d) =>
-    switch (matches_inner(Id.Map.empty, ref([]), dp, d)) {
-    | DoesNotMatch => false
-    | IndetMatch
-    | Matches(_) => true
-    };
-
-  let result = match_pattern(recur, ~may_match, dp, d);
+  let result = match_pattern(recur, dp, d);
   record_sample(sample_closures, pat_id, maybe_spec, d, result);
   result;
 };
