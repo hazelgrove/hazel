@@ -1008,6 +1008,21 @@ let suspended = () => {
             act(page, Editors(Scratch(SwitchSlide(slide))));
             resume();
             check_shown("back to the first slide", ("12", "12"), page);
+            let baseline = sent^;
+            type_(page, "5");
+            drain(frames);
+            type_(page, "6");
+            drain(frames);
+            type_(page, "7");
+            drain(frames);
+            drain(timers);
+            check(int, "skip the overtaken question", baseline + 2, sent^);
+            resume();
+            check_shown(
+              "the worker received the whole burst",
+              ("12567", "12567"),
+              page,
+            );
           },
         ),
   );

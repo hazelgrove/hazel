@@ -1258,6 +1258,7 @@ module Update = {
             starting
               ? editor
               : SlideCheck.prepare(
+                  ~is_edited,
                   ~refresh=() => schedule_action(RefreshStatics),
                   ~autoprobe_mode,
                   ~settings,

@@ -347,6 +347,7 @@ module View = {
       (
         ~globals: Globals.t,
         ~overlays: list(Node.t)=[],
+        ~has_displays=false,
         /* Explain This constructs a fresh editor at every draw. Only
            the persistent editors in CodeEditable can reuse their nodes. */
         ~cache_chunks=false,
@@ -440,11 +441,11 @@ module View = {
          (JsUtil.code_viewport_geometry) */
       @ (cull ? ["cull-scope"] : []);
     Node.div(
-      ~attrs=[
-        Attr.classes(container_classes),
-        /* this editor's line ends, for the per-container offside stagger */
-        ProbeStagger.row_ends_attr(measured),
-      ],
+      ~attrs=
+        [Attr.classes(container_classes)]
+        /* Only projectors and refractors can place offside displays.
+           Skip serializing all rows when none made it into the view. */
+        @ (has_displays ? [ProbeStagger.row_ends_attr(measured)] : []),
       // errors after warnings to prioritize errors over warnings
       [code_text_view, warning_decos, error_decos] @ overlays,
     );
