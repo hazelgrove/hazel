@@ -166,18 +166,12 @@ let variables = (t: t) => t.known.variables;
    that constraint a requirement on callers would reject old programs. */
 let rec parameter = (t: t, ctx, p: Pat.t, ana) =>
   switch (Pat.strip_wrappers(p).term) {
-  | Tuple(entries)
-      when
-        t.infer_parameters
-        && Typ.is_syn_switch(ana)
-        && List.for_all(entries, ~f=entry =>
-             Option.is_some(Pat.get_var(TupleEntry.value(entry)))
-           ) =>
+  | Tuple(entries) when t.infer_parameters && Typ.is_syn_switch(ana) =>
     let tys =
       List.map(entries, ~f=TupleEntry.map(p => parameter(t, ctx, p, ana)));
     List.for_all(tys, ~f=entry => Typ.is_syn_switch(TupleEntry.value(entry)))
       ? ana : Typ.temp(Prod(tys));
-  | Var(_) when t.infer_parameters && Typ.is_syn_switch(ana) =>
+  | Wild | Var(_) when t.infer_parameters && Typ.is_syn_switch(ana) =>
     let id = Pat.rep_id(p);
     switch (Id.Map.find(t.known.types, id)) {
     | Some(Some(ty)) => Typ.resolve_vars(ctx, ty)
@@ -203,8 +197,11 @@ let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
 let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
-  /* A deferred argument supplies no value, including no dynamic value. */
+  /* Neither a deferred argument nor a result still to be synthesized
+     (for example the recursive call in the first pass over x :: f(x))
+     supplies a dynamic value. An actual ? still supplies evidence. */
   if (is_looking(t)
+      && !Typ.is_syn_switch(given)
       && Option.is_none(Exp.deferral_number(e))
       && (Typ.is_open(expected) || Typ.is_open(given))) {
     let source: Solver.source =

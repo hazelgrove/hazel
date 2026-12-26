@@ -4437,6 +4437,16 @@ and uexp_to_info_map_core =
             expected,
           )
           |> ModuleHelpers.expected_pat_type(~ctx, _, p);
+        /* Only a complete signature tells us that a member is extra.
+           A hole in a type declaration can hide later members while
+           the signature is being edited. */
+        let extra = Option.exists(ana_items, ~f=items =>
+          !Sig.has_hole_item(items)
+          && !List.exists(expected, ~f=fun
+              | TypeManifest(_, ty) => Typ.has_unknown(ty)
+              | Val(_) => false
+             )
+        );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let bind =
             (
@@ -4444,7 +4454,7 @@ and uexp_to_info_map_core =
               expectation: option(ModuleHelpers.pat_expectation),
             ) =>
           let_binding(
-            ~allow_generalization=!ana_written,
+            ~allow_generalization=!ana_written || extra && Option.is_none(expectation),
             ~ctx,
             ~ancestors,
             ~settling,

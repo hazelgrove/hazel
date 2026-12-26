@@ -640,9 +640,16 @@ let repairs = [
  }),
 ];
 
+let patterns = List.map([
+ "let f = fun (x,_) -> x in f@<Int,Bool>(1,true)",
+ "let f = fun ((x,y),z) -> x in f@<Int,Bool,Int>((1,true),3)",
+ "let rep = fun x -> fun (n:Int) -> if n == 0 then [] else x :: rep(x)(n - 1) in case rep@<Int>(1)(2) | x :: xs => x | [] => 0 end",
+ "let nil : () -> [a] = fun () -> [] in let e = nil() in let l : [Int] = e@<Int> in 1",
+ "module M : { let n : Int } = { let id = fun x -> x; let n = if id@<Bool>(true) then id@<Int>(1) else 0 } in M.n",
+], ~f=src=>test_case(src,`Quick,()=>ignore(check_value(src,"1"))));
 let tests = (
   "Generalization",
-  repairs @ reuse
+  patterns @ repairs @ reuse
   @ [test_case("cost of repeated uses", `Slow, cost)]
   @ laws
   @ [
