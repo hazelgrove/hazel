@@ -1060,6 +1060,17 @@ module View = {
             Id.Map.to_alist(zipper.refractors.multis.ephemerals),
           ),
       );
+    let projector_data =
+      ProjectorView.Model.mk(
+        ~owner=model.view_id,
+        ~syntax=model.editor.syntax,
+        ~indicated=Indicated.for_decoration(zipper),
+        ~statics=PageStatics.of_cache(model.statics),
+        ~dynamics,
+        ~sample_focus=zipper.refractors.sample_focus,
+        ~editor_active=selected,
+        ~read_only,
+      );
     let projectors =
       ProjectorView.all(
         x => inject(Perform(x)),
@@ -1067,16 +1078,7 @@ module View = {
         globals.font_metrics,
         ~core_settings=globals.settings.core,
         ~visible?,
-        ProjectorView.Model.mk(
-          ~owner=model.view_id,
-          ~syntax=model.editor.syntax,
-          ~indicated=Indicated.for_decoration(zipper),
-          ~statics=PageStatics.of_cache(model.statics),
-          ~dynamics,
-          ~sample_focus=zipper.refractors.sample_focus,
-          ~editor_active=selected,
-          ~read_only,
-        ),
+        projector_data,
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
@@ -1107,6 +1109,8 @@ module View = {
       CodeWithStatics.View.view(
         ~globals,
         ~overlays,
+        ~has_displays=
+          !List.is_empty(projector_data) || !List.is_empty(refractor_data),
         ~cache_chunks=true,
         ~cull,
         model,
