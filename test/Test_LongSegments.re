@@ -8,17 +8,18 @@ open Haz3lcore;
    process, where the system's own limit is no higher. */
 let n = 12_500;
 
-/* A call of 65,000 arguments takes half a megabyte of stack, however the
-   function is compiled. Fourteen leave one megabyte of the eight. */
-let on_a_browser_s_stack: (unit => unit) => unit =
+/* Fourteen calls of 65,000 arguments leave about one megabyte of the
+   eight. For a quarter as many pieces, leave a quarter megabyte instead
+   (16 calls of 63,488 eight-byte arguments take 7.75 MiB). */
+let on_limited_stack: (bool, unit => unit) => unit =
   Js_of_ocaml.Js.Unsafe.js_expr(
-    {|(function (f) {
-        const args = new Array(65000).fill(0);
+    {|(function (quarter, f) {
+        const args = new Array(quarter ? 63488 : 65000).fill(0);
         const go = (calls) =>
           calls === 0
             ? f(0)
             : (function () { return go(calls - 1); }).apply(null, args);
-        return go(14);
+        return go(quarter ? 16 : 14);
       })|},
   );
 
@@ -49,9 +50,9 @@ let unfinished =
     )
   );
 
-let safe = (name, f) =>
+let safe = (~quarter=false, name, f) =>
   Alcotest.test_case(name, `Quick, () =>
-    switch (on_a_browser_s_stack(f)) {
+    switch (on_limited_stack(quarter, f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
@@ -73,8 +74,9 @@ let remold_tests =
 let concave = Nib.Shape.(concave(), concave());
 
 /* Keep all three sorts on the same shard as the pieces they share. */
-let labels = (name, seg) =>
+let labels = (~quarter=false, name, seg) =>
   safe(
+    ~quarter,
     "remold labels, and a child with none: " ++ name,
     on_each([seg], seg =>
       List.iter([Sort.Typ, Pat, Exp], ~f=sort =>
@@ -82,6 +84,22 @@ let labels = (name, seg) =>
       )
     ),
   );
+
+/* Keep enough pieces per byte of stack to catch a non-tail call in
+   remold_typ. The full run still remolds the original 12,500 pieces. */
+let repeated_labels = (name, pattern) => {
+  let quarter = QuickAndSlow.is_quick_run;
+  let count = (quarter ? 3_200 : n) / List.length(pattern);
+  labels(
+    ~quarter,
+    name,
+    lazy(
+      List.concat(
+        List.init(count, ~f=_ => List.map(pattern, ~f=word => tile([word]))),
+      )
+    ),
+  );
+};
 
 let tests = (
   "Long segments",
@@ -97,19 +115,8 @@ let tests = (
         Segment.remold(_, Sort.Exp),
       ),
     ),
-  ]
-  @ [
-    labels("projections", lazy(repeat(() => [tile(["."]), tile(["a"])]))),
-    labels(
-      "entries",
-      lazy(
-        List.concat(
-          List.init(n / 4, ~f=_ =>
-            [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
-          ),
-        )
-      ),
-    ),
+    repeated_labels("projections", [".", "a"]),
+    repeated_labels("entries", ["a", "=", "b", ","]),
     labels(
       "child",
       lazy([
