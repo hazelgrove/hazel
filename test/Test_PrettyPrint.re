@@ -728,6 +728,16 @@ test 3 + 3 == 6 end;
 5|},
     (),
   ),
+  /* An item of several pieces is a group of its own, also after an item of one
+     piece */
+  test_format_seg(
+    ~name="Longer item after a short one",
+    ~input="1; 2 + 3; 4",
+    ~expected={|1;
+2 + 3;
+4|},
+    (),
+  ),
   /* Nested typfun waterfall (matches basic.hz polymorphic section) */
   test_format_seg(
     ~name="Nested typfun waterfall",

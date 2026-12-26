@@ -62,7 +62,15 @@ let hole: list(TermBase.Any.t) => term;
 let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);
-let iter_ids: (~patterns: bool=?, ~f: list(Util.Id.t) => unit, t) => unit;
+/* A skipped expression and its descendants are omitted. */
+let iter_ids:
+  (
+    ~patterns: bool=?,
+    ~skip_exp: t => bool=?,
+    ~f: list(Util.Id.t) => unit,
+    t
+  ) =>
+  unit;
 let strip_ascriptions: t => t;
 let strip_projectors: t => t;
 /* strip_ascriptions followed by strip_projectors in one pass. */

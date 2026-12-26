@@ -4,15 +4,19 @@ open Zipper;
 open Poly;
 
 let local = (d: Direction.t, z: t): option(t) =>
-  if (z.caret == Outer) {
+  switch (z.caret, z.selection.content) {
+  | (Outer, _) => Zipper.select(d, z)
+  | (Inner(_), []) =>
+    /* The token is on the right. To select it leftwards, start past it. */
+    let z = Zipper.Caret.set(Outer, z);
+    let* z = d == Left ? Zipper.move(Right, z) : Some(z);
     Zipper.select(d, z);
-  } else if (d == Left) {
-    z
-    |> Zipper.Caret.set(Outer)
-    |> Zipper.move(Right)
-    |> Option.bind(~f=Zipper.select(d));
-  } else {
-    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
+  | (Inner(_), [_, ..._]) =>
+    /* The token is already in the selection. Moving would unselect it
+       and restore the anchor's offset on a different piece. Grow to the
+       token's edge or shrink by returning it to the siblings. */
+    let z = Zipper.Caret.set(Outer, z);
+    d == z.selection.focus ? Some(z) : Zipper.shrink_selection(z);
   };
 
 /* Max inner index for a piece (Token.length - 2, or None for non-tokens / single-char) */
@@ -957,7 +961,19 @@ let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
-let all = (z: t): t => z |> Move.to_start |> to_end;
+/* As extending from the start to the end, but put the pieces back together
+   once. Growing the selection a token at a time reassembles every prefix.
+   Unselect first to join any shards split by a selection. That leaves apart
+   those of unfinished forms outside of the one the caret is in. */
+let all = (z: t): t => {
+  ...Zipper.unzip([]),
+  selection:
+    Selection.mk(
+      ~focus=Right,
+      Segment.reassemble(Zipper.unselect_and_zip(z)),
+    ),
+  refractors: z.refractors,
+};
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(

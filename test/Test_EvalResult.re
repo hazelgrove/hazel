@@ -96,7 +96,6 @@ let calculate = (~queue_worker=None, model, term) => {
   Web.EvalResult.Update.calculate(
     ~settings,
     ~queue_worker,
-    ~is_edited=true,
     ~pinned=None,
     Haz3lcore.CachedStatics.init_from_term(
       ~settings,
@@ -228,9 +227,73 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+/* Only the definitions and final expression outside the two functions
+   should be pending. The same chain occurs at three different depths. */
+let pending = () => {
+  let chain = EditorWork.let_chain(4);
+  let source =
+    Printf.sprintf(
+      "let f = fun x -> (%s) in let g = typfun a -> (%s) in %s",
+      chain,
+      chain,
+      chain,
+    );
+  let st = EditorWork.statics(EditorWork.zipper_of(source));
+  let ids = Language.EvalWorklist.pending_ids(st.info_map);
+  check(
+    int,
+    "two functions, four definitions and the body",
+    7,
+    List.length(ids),
+  );
+};
+
+/* The result editor is checked when a result arrives, and is then kept until
+   the next one does. */
+let result_is_checked_once = () => {
+  let settings = Language.CoreSettings.on;
+  let calculate = (program, model) =>
+    Web.EvalResult.Update.calculate(
+      ~settings,
+      ~queue_worker=None,
+      ~pinned=None,
+      EditorWork.statics(~settings, EditorWork.zipper_of(program)),
+      model,
+    );
+  let statics_of = (model: Web.EvalResult.Model.t) =>
+    switch (model.display) {
+    | Evaluation(Calculated(Some((_, editor)))) => editor.statics
+    | Evaluation(Pending | Calculated(None))
+    | Stepper(_) => fail("expected a displayed result")
+    };
+  let first = Web.EvalResult.Model.init |> calculate("1 + 2");
+  let second = first |> calculate("3 + 4");
+  check(
+    bool,
+    "the second result is checked",
+    false,
+    Language.Id.Map.is_empty(statics_of(second).info_map),
+  );
+  check(
+    bool,
+    "and kept",
+    true,
+    phys_equal(
+      statics_of(second),
+      statics_of(second |> calculate("3 + 4")),
+    ),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
+    test_case(
+      "a new result is checked, and only once",
+      `Quick,
+      result_is_checked_once,
+    ),
+    test_case("pending marks stop at functions", `Quick, pending),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(

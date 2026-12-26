@@ -181,10 +181,25 @@ let copy_descendant_entries =
  * items carry surface ids of their own. */
 let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
-  Id.Map.iter(entries, ~f=entry =>
-    Exp.iter_ids(entry.prev_program_term, ~f=ids =>
-      acc := [List.hd_exn(ids), ...acc^]
-    )
+  Id.Map.iter(
+    entries,
+    ~f=entry => {
+      /* An entry for a let covers the remaining program. Stop where another
+         entry will walk the very same subtree. An id alone is not enough:
+         elaboration can wrap an expression under its own id. */
+      let root = entry.prev_program_term;
+      let skip_exp = e =>
+        !phys_equal(root, e)
+        && (
+          switch (Id.Map.find(entries, Exp.rep_id(e))) {
+          | Some(other) => phys_equal(other.prev_program_term, e)
+          | None => false
+          }
+        );
+      Exp.iter_ids(root, ~skip_exp, ~f=ids =>
+        acc := [List.hd_exn(ids), ...acc^]
+      );
+    },
   );
   acc^;
 };

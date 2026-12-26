@@ -4291,6 +4291,76 @@ module Waiting = {
            );
       },
     );
+
+  /* ProgramEntries requires every runnable occurrence at a cached id to
+     match its one program_term. Inserted casts get derived ids. Build the
+     overlap by hand: the let wraps the cached body under the body's id.
+     Only the outer entry covers the definition. */
+  let wrapped_body = () => {
+    let program = parse_exp("let x = 1 in 2");
+    let (def, body) =
+      switch (program.term) {
+      | Let(_, def, body) => (def, body)
+      | _ => fail("expected a let")
+      };
+    let (_, _, incr) = eval_incr(program);
+    let wrapped = {
+      ...program,
+      annotation: body.annotation,
+    };
+    let outer: Exp.t = {
+      ...program,
+      term: Parens(wrapped),
+    };
+    let completed = (term, stream) => {
+      let id = Exp.rep_id(term);
+      let entry = Id.Map.find_exn(incr.entries, id);
+      IncrEval.add_outbox_entry(
+        id,
+        {
+          ...entry,
+          prev_program_term: term,
+        },
+        stream,
+      );
+    };
+    let stream =
+      IncrEval.empty_outbox |> completed(outer) |> completed(body);
+    check(
+      bool,
+      "the definition is no longer pending",
+      true,
+      List.is_empty(
+        EvalWorklist.remove_streamed_ids(stream, [Exp.rep_id(def)]),
+      ),
+    );
+  };
+
+  /* A batch clears the same pending marks as its entries arriving
+     separately, including when a reused entry subsumes a module. */
+  let batching_law =
+    QuickAndSlow.law(
+      ~quick=7,
+      ~count=500,
+      "the ids found for many entries are those found for each",
+      QCheck.make(~print=source_of, program),
+      defs => {
+        let before = parse_exp(source_of(defs));
+        let (_, _, prev) = eval_incr(before);
+        let (_, _, incr) =
+          eval_incr(~prev, replace_int_lit(~from=2, ~to_=7, before));
+        let covered =
+          Id.Map.fold(
+            incr.entries,
+            ~init=Id.Set.empty,
+            ~f=(~key as id, ~data as entry, ids) => {
+              let one = IncrEval.add_entry(id, entry, IncrEval.empty);
+              Id.Set.union(ids, Id.Set.of_list(IncrEval.visible_ids(one)));
+            },
+          );
+        Id.Set.equal(covered, Id.Set.of_list(IncrEval.visible_ids(incr)));
+      },
+    );
 };
 
 let tests = (
@@ -4840,5 +4910,13 @@ let tests = (
     )
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_equality_with_annotations_agrees
-  @ Waiting.law,
+  @ Waiting.law
+  @ Waiting.batching_law
+  @ [
+    test_case(
+      "a let sharing its cached body's id still clears its definition",
+      `Quick,
+      Waiting.wrapped_body,
+    ),
+  ],
 );

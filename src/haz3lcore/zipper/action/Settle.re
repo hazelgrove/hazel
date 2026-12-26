@@ -26,14 +26,6 @@ let selected_code = (z: Zipper.t): Segment.t =>
 let program = (z: Zipper.t): Segment.t =>
   Relatives.zip(~sel=selected_code(z), z.relatives);
 
-/* A hole between the caret and the token that it is inside goes before it. */
-let keep_inside = (z: Zipper.t): Zipper.t =>
-  switch (z.caret, z.relatives.siblings) {
-  | (Inner(_), (l, [Grout(_) as hole, ...r])) =>
-    Zipper.update_siblings(_ => (l @ [hole], r), z)
-  | (Inner(_) | Outer, _) => z
-  };
-
 /* Put together, with the delimiters that lost their form set free (the `=`,
  * where the `let` before it became `letter`), molded and grouted around the
  * caret. New holes go to the `d` side of it. */
@@ -60,8 +52,7 @@ let around_caret =
     ...z,
     relatives,
   }
-  |> Zipper.regrout_changed(~before=z.relatives, Direction.toggle(d))
-  |> keep_inside;
+  |> Zipper.regrout_changed(~before=z.relatives, Direction.toggle(d));
 };
 
 /* Merge adjacent tokens, if possible, before settling the edit. */

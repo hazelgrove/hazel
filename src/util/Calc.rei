@@ -12,7 +12,6 @@ let combine_list: list(t('a)) => t(list('a));
 let make_old: t('a) => t('a);
 let make_new: t('a) => t('a);
 let get_value: t('a) => 'a;
-let map_if_new: ('a => 'a, t('a)) => t('a);
 let is_new: t('a) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type saved('a) =

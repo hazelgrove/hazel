@@ -39,7 +39,7 @@ let caret_to_start = (z: t): t => {
 
 let regrout = (d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
-  let relatives = Relatives.regrout(d, z.relatives);
+  let relatives = Relatives.regrout(~caret=z.caret, d, z.relatives);
   {
     ...z,
     relatives,
@@ -212,6 +212,7 @@ let regrout_changed = (~before: Relatives.t, d: Direction.t, z: t): t => {
       List.is_empty(far_suf) ? None : window_bound(Right, mini_suf);
     let (mini_pre', mini_suf') =
       Relatives.regrout_siblings(
+        ~caret=z.caret,
         d,
         ~l_shape?,
         ~r_shape?,
@@ -1083,12 +1084,9 @@ module Caret = {
 
   /* Max internal index of the shard the caret is adjacent to */
   let nhbr_max_idx = (d: Direction.t, z: t): option(int) => {
-    let* t =
-      switch (d, neighbor_tokens(z)) {
-      | (Left, (Some(t), _)) => Some(t)
-      | (Right, (_, Some(t))) => Some(t)
-      | _ => None
-      };
+    /* Asking for both tokens splits the whole left prefix even on a
+       step to the right. */
+    let* t = neighbor_token(d, z);
     let max_idx = Token.length(t) - 2;
     max_idx < 0 ? None : Some(max_idx);
   };
