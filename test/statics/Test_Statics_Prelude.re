@@ -316,14 +316,12 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
          ty,
          () => {
            let free = Typ.free_vars(ty);
-           !List.exists(free, ~f=of_module)
-           && (
-             List.exists(free, ~f=x =>
-               Option.is_none(Ctx.lookup_tvar(ctx, x))
-             )
-             || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
-             && !has_unbound(ty)
-           );
+           List.exists(free, ~f=x =>
+             !of_module(x) && Option.is_none(Ctx.lookup_tvar(ctx, x))
+           )
+           || !List.exists(free, ~f=of_module)
+           && !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
+           && !has_unbound(ty);
          },
        );
   Id.Map.fold(
@@ -718,3 +716,13 @@ let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
   | [_, _, ..._] => Alcotest.fail("several cases")
   };
 };
+
+/* What a view shows, with each tag of a type variable (`a~3f2`) without the
+   start of its site's id, which differs by the run: `a~`. */
+let text_without_tag_ids = (text: string): string =>
+  switch (String.split(text, ~on='~')) {
+  | [] => text
+  | [first, ...rest] =>
+    [first, ...List.map(rest, ~f=String.lstrip(~drop=Char.is_hex_digit))]
+    |> String.concat(~sep="~")
+  };
