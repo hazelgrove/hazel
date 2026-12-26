@@ -167,7 +167,9 @@ counts as finished when it is a value in substitution mode, the form the
 evaluator returns it in.
 Disagreement produces a `mismatch` status naming the differing result.
 Indeterminate results (including dynamic error holes) or unfinished tests
-produce `indet`. Matching failed assertions produce `failed-test`. These
+produce `indet`. A program with a test that fails as written produces
+`failed-test`. A test that fails only after the edit (the last literal is
+often what a test expects) does not, as long as both runs agree. These
 programs are excluded from the timing comparison. Separate untimed
 evaluations count trampoline steps on the prepared inputs.
 
@@ -262,10 +264,17 @@ copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
 `bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
 and in the head; both sides run on the head's programs.
 
+So the base may be given a program it cannot read, for instance one in syntax
+that the PR adds. It then evaluates whatever it recovers, which may stop early
+or go wrong. Both harnesses record each program's number of static errors, and
+where the base has more than the head, its result is shown as `static-errors`
+and not compared.
+
 If the head's harness does not compile against the base, typically because
 the PR changes an API the harness calls and updates the harness to match, the
 base is built with its own harness instead, and the report says so (the two
-harnesses may then differ in what they measure). If that does not build
+harnesses may then differ in what they measure, and an older base harness
+without `static_errors` leaves the guard above off). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
 measurement is reported as not compared, and the rest of the report still runs.
 Only the first of these two turns the check red.
@@ -282,9 +291,10 @@ checks` and has to fix it in the same PR. The three bundles themselves are not
 part of `dune build`'s default target (nor of `make watch-test`), so nothing
 but the report, or asking for them by name, links them.
 
-The comparison and rendering (`bench/perf_report.py`) and the sticky comment
-(`bench/perf_comment.js`, run by the workflow's comment jobs) have tests,
-standard library only, which the workflow runs before measuring:
+The comparison and rendering (`bench/perf_report.py`), the sticky comment
+(`bench/perf_comment.js`, run by the workflow's comment jobs) and the builds in
+`bench/perf-compare.sh` (`bench/test_perf_compare.py`, which compiles nothing)
+have tests, standard library only, which the workflow runs before measuring:
 
 ```sh
 python3 -m unittest discover -s bench -p 'test_*.py'
@@ -390,7 +400,8 @@ stored for the merge base on `dev`, or for the nearest `dev` commit before it th
 has some from the same kind of machine. It is green, or grey when a total differs
 by more than `TOLD_PCT` percent and more than twice the spread. It says how much
 of that is tests the branch adds or drops, and names old ones that got slower
-(one or so may be there by chance). The summary of the job **Compare test times**
+(one or so may be there by chance), and the quick tests that are new or slower and
+take clearly more than one should (over 1.5 times `SLOW_TEST_S`). The summary of the job **Compare test times**
 has the tables, for forks too, which get no check of their own.
 
 ## Scaling benchmarks

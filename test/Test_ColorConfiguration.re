@@ -319,6 +319,46 @@ let schemes_are_pairwise_distinct = () => {
   check(list(string), "no two schemes render identically", [], collisions);
 };
 
+/* Faint text can be read on every background it stands on, and is still
+   fainter there than muted text. Measured in OKLCh lightness points, the
+   perceptual axis the schemes are built on. */
+let faint_text_backgrounds = [
+  "cell-active",
+  "ui-bkg",
+  "surface-code",
+  "surface-raised",
+];
+
+let faint_text_is_legible_and_faint = () =>
+  List.iter(
+    ~f=
+      (((label, _, _), vars)) => {
+        let lightness = name =>
+          Stdlib.Scanf.sscanf(
+            List.Assoc.find_exn(vars, name, ~equal=String.equal),
+            "oklch(%f%%",
+            Fn.id,
+          );
+        let contrast = (text, bg) =>
+          Float.abs(lightness(text) -. lightness(bg));
+        check(
+          list(string),
+          label ++ ": backgrounds where faint text is lost, or not faint",
+          [],
+          List.filter(
+            ~f=
+              bg =>
+                Float.(
+                  contrast("text-faint", bg) < 8.
+                  || contrast("text-faint", bg) >= contrast("text-muted", bg)
+                ),
+            faint_text_backgrounds,
+          ),
+        );
+      },
+    Lazy.force(evaluated_schemes),
+  );
+
 /* The startup path rests on this: a slide that does not satisfy the contract
    must yield NO colors -- not a partial theme, and not an exception.
    `apply_theme_at_startup` reads `[]` as "change nothing", which keeps the
@@ -673,6 +713,11 @@ let tests = [
         "every scheme is complete and valid CSS",
         `Slow,
         every_scheme_is_complete_and_css,
+      ),
+      test_case(
+        "faint text is legible, and faint",
+        `Slow,
+        faint_text_is_legible_and_faint,
       ),
       test_case(
         "schemes are pairwise distinct",
