@@ -405,6 +405,28 @@ class CompareWork(unittest.TestCase):
         self.assertTrue(w["programs"][0]["changed"])
 
 
+class ProgramSources(unittest.TestCase):
+    def test_each_harness_reads_its_own_slide(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roots = {side: Path(tmp, side) for side in ("base", "head")}
+            harness = Path(tmp, "read.py")
+            harness.write_text("""
+import json, sys
+from pathlib import Path
+name = sys.argv[-1]
+steps = int(Path(name).read_text())
+json.dump({"programs": [{"program": name, "steps": steps, "status": "ok"}]},
+          open(sys.argv[sys.argv.index('--out') + 1], 'w'))
+""")
+            with mock.patch.object(pr, "NODE", [sys.executable]):
+                for i, (side, root) in enumerate(roots.items()):
+                    root.mkdir()
+                    (root / "slide.hz").write_text(str(i))
+                    result = pr.measure_work(str(harness), ["slide.hz"], tmp,
+                                             side, 10, root)
+                    self.assertEqual(result["programs"]["slide.hz"]["steps"], i)
+
+
 class WorkSides(unittest.TestCase):
     def test_head_not_run_when_base_failed(self):
         ran = []
