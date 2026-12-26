@@ -466,7 +466,8 @@ let edits = (ns: list(int)): list(step) =>
 /* Edits, and then rows of undos and redos with some more edits after them. A
    row is often longer than the entries that keep their results, and so are the
    first edits, of which one in three or so is an undo step. */
-let gen_steps = (programs): QCheck.Gen.t((string, list(step))) => {
+let gen_steps =
+    (~most_edits, ~most_rows, programs): QCheck.Gen.t((string, list(step))) => {
   open QCheck.Gen;
   let seeds = (least, most) =>
     QCheck.gen(
@@ -475,11 +476,14 @@ let gen_steps = (programs): QCheck.Gen.t((string, list(step))) => {
   let row = (step, ns) => List.concat_map(ns, ~f=n => [step, ...waits(n)]);
   let+ (program, left, ns) =
     QCheck.gen(
-      Test_RoundtripFuzz.edits_of(~number=int_range(5, 40), programs),
+      Test_RoundtripFuzz.edits_of(
+        ~number=int_range(5, most_edits),
+        programs,
+      ),
     )
   and+ rows =
     list_size(
-      int_range(1, 3),
+      int_range(1, most_rows),
       triple(seeds(0, 14), seeds(0, 14), seeds(0, 6)),
     );
   (
@@ -513,12 +517,12 @@ let fewer_steps = (steps: list(step), try_) => {
     };
   leave_out(number / 2);
 };
-let cases = programs =>
+let cases = (~most_edits=40, ~most_rows=3, programs) =>
   QCheck.(
     make(
       ~print=show_steps,
       ~shrink=Shrink.(pair(nil, fewer_steps)),
-      gen_steps(programs),
+      gen_steps(~most_edits, ~most_rows, programs),
     )
   );
 
@@ -758,6 +762,9 @@ let slow_law = (~count, mode, page) => {
   );
 };
 
+/* For the quick tests: one row of undos and one of redos. */
+let short_cases = cases(~most_edits=12, ~most_rows=1, programs);
+
 let example = (name, steps) =>
   Alcotest.test_case(name, `Quick, () =>
     ignore(holds(page_of(Scratch(slides())), ("1 + 2", steps)): bool)
@@ -778,7 +785,14 @@ let tests = (
   @ {
     let (name, cases, holds) =
       law_in("Scratch", lazy(page_of(Scratch(slides()))));
-    QuickAndSlow.law(~quick=2, ~count=100, name, cases, holds);
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      ~slow_cases=cases,
+      name,
+      short_cases,
+      holds,
+    );
   }
   @ [
     slow_law(
