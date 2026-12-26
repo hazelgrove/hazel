@@ -977,7 +977,6 @@ type outcome =
   | Mismatch
   | Missing(list(string))
   | Schema
-  | Scrutinee
   | Shadowed;
 
 let constructors = {
@@ -1000,7 +999,7 @@ let constructors = {
     ("if true then None@<Int> else Some@<Int>(3)", Same),
     ("let f : Option(Int) -> Int = fun _ -> 1 in f(None@<Int>)", Same),
     ("let x : Option(Int) = None@<Int> in x", Same),
-    ("case None@<Int> | None => 0 | Some(x) => x end", Scrutinee),
+    ("case None@<Int> | None => 0 | Some(x) => x end", Same),
     ("case Some@<Int>(3) | None => 0 | Some(x) => x end", Same),
     (result ++ "Error@<Bool,Int>(true)", Missing(["Bool", "a"])),
     (result ++ "[Error@<Bool,Int>(true), Ok@<Bool,Int>(1)]", Same),
@@ -1074,6 +1073,54 @@ let constructors = {
       "[(x=Some@<Int>(1),y=None@<Bool>),(x=None@<Int>,y=Some@<Bool>(true))]",
       Same,
     ),
+    /* A constructor is a use even when no join can ask for it. */
+    ("None@<Int> :: [Some@<Int>(1)]", Same),
+    ("let xs : [Option(Int)] = [Some@<Int>(1)] in None@<Int> :: xs", Same),
+    ("[Some@<Int>(1)] @ [None@<Int>]", Same),
+    ("[None@<Int>] @ [Some@<Int>(1)]", Same),
+    ("[[None@<Int>], [Some@<Int>(1)], []]", Same),
+    ("if true then [None@<Int>] else [Some@<Int>(1)]", Same),
+    ("[None@<Int>] == [Some@<Int>(1)]", Same),
+    (
+      "[Some@<Option(Int)>(None@<Int>), Some@<Option(Int)>(Some@<Int>(1))]",
+      Same,
+    ),
+    (
+      "Some@<Option(Int)>(None@<Int>) == Some@<Option(Int)>(Some@<Int>(1))",
+      Same,
+    ),
+    (
+      result
+      ++ "[Ok@<String,Option(Int)>(None@<Int>), Error@<String,Option(Int)>(\"x\"), Ok@<String,Option(Int)>(Some@<Int>(1))]",
+      Same,
+    ),
+    (
+      "[Some@<(Option(Int),Int)>((None@<Int>,1)), Some@<(Option(Int),Int)>((Some@<Int>(2),3))]",
+      Same,
+    ),
+    (
+      "let f = if true then fun (x : Int) -> None@<Int> else fun (x : Int) -> Some@<Int>(x) in f(2)",
+      Same,
+    ),
+    (
+      chain
+      ++ "Cons@<Option(Int)>(None@<Int>, Cons@<Option(Int)>(Some@<Int>(1), Nil@<Option(Int)>))",
+      Same,
+    ),
+    (
+      id
+      ++ "let r : (Option(String), Bool) = id(id((None@<String>, false))) in r",
+      Same,
+    ),
+    (
+      "let fold : ([a], b, (b, a) -> b) -> b = fun (xs, z, f) -> case xs | [] => z | x :: r => fold(r, f(z, x), f) end in fold([1, 5, 2], None@<Int>, fun (acc : Option(Int), x : Int) -> Some@<Int>(x))",
+      Same,
+    ),
+    (
+      tree
+      ++ "let get : (Option(a), a) -> a = fun (o, fallback) -> case o | None => fallback | Some(x) => x end in let r : Tree(Bool) = get(Some@<Tree(Bool)>(Node@<Bool>(Leaf@<Bool>,false,Leaf@<Bool>)),Leaf@<Bool>) in r",
+      Same,
+    ),
   ];
 };
 
@@ -1132,13 +1179,6 @@ let check_constructor = ((src, expected)) => {
         snd(Option.value_exn(type_at(m, Exp.rep_id(left_out)))),
       ),
     );
-  | Scrutinee =>
-    check(
-      list(string),
-      src,
-      ["ExpectationMismatch", "ExpectationMismatch"],
-      List.map(marks, ~f=((_, mark)) => Mark.Variants.to_name(mark)),
-    )
   | Shadowed =>
     check(list(string), src, [], messages(m));
     check(int, src, 1, List.length(messages(fst(checked(written)))));
@@ -1509,6 +1549,28 @@ let tests = (
       ~ill=false,
       elaborated_is_as_written,
     ),
+    [
+      test_case(
+        "a long chain discovers all its constructor uses together",
+        `Slow,
+        () => {
+          let src =
+            String.concat(List.init(120, ~f=_ => "if false then None else "))
+            ++ "Some(1)";
+          let (m, _) = checked(AtOnce.exp(src));
+          check(list(string), src, [], messages(m));
+        },
+      ),
+      test_case(
+        "only the join asks for the instance of a function",
+        `Quick,
+        () => {
+          let src = id ++ "[id, fun (x:Int) -> x]";
+          let (m, _) = checked(AtOnce.exp(src));
+          check(list(string), src, [], messages(m));
+        },
+      ),
+    ],
     [
       test_case(
         "KNOWN: writing the inferred argument of id removes an error on f",

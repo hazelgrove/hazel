@@ -284,7 +284,7 @@ let solve = (~around, ~ctx, ~ana, e, walk) => {
     };
   let rec go = (walks, known) => {
     let t = {
-      root,
+      root: Exp.rep_id(Exp.strip_wrappers(e)),
       around,
       known,
       is_last: walks > max_walks,
@@ -296,7 +296,7 @@ let solve = (~around, ~ctx, ~ana, e, walk) => {
     let result = walk(t);
     switch (t.uses) {
     /* The failed meet gave a provisional ? to the surrounding
-       expression. Discard it before solving, e.g. id([None,Some(1)]). */
+       expression. Discard it before solving, e.g. id([id, fun (x : Int) -> x]). */
     | _ when !phys_equal(known.joined, t.joined) =>
       go(
         walks + 1,
@@ -373,6 +373,21 @@ let is_poly = (ctx, ty) =>
   switch (Typ.weak_head_normalize(ctx, ty).term) {
   | Poly(_) => true
   /* Only a `poly` takes type arguments. */
+  | _ => false
+  };
+
+/* A bare constructor is an instance even without an expectation,
+   unless it is the whole definition. A polymorphic sum can also
+   come through a name, as in let n = None in [n]. */
+let nested_use = (t, ctx, e: Exp.t, syn: Typ.t) =>
+  switch (syn.term) {
+  | Poly(_, body) when !Id.equal(t.root, Exp.rep_id(Exp.strip_wrappers(e))) =>
+    switch (e.term) {
+    | Constructor(_, None) => true
+    /* A reference to a nullary value need not be a constructor token. */
+    | _ => Option.is_some(Typ.get_sum_constructors(ctx, body))
+    }
+  /* A monomorphic value needs no instance. */
   | _ => false
   };
 
@@ -461,9 +476,9 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
     };
   };
 
-/* A poly can stand alone. Only at the join do we know that it
-   stands beside a monomorphic value. Ask for its instance there,
-   then use the answer on the next walk just as at an application. */
+/* A polymorphic function can stand alone. In [id, fun (x : Int) -> x]
+   only the join asks for its instance. Constructors are already uses
+   on the first walk, even in a chain of branches. */
 let rec at_join = (t, ctx, m, sites, tys) => {
   let poly = is_poly(ctx);
   if (List.exists(tys, ~f=poly)) {

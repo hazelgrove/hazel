@@ -821,6 +821,7 @@ and uexp_to_info_map_core =
       mark_mismatch
       && (
         Option.is_none(met)
+        || Inference.nested_use(definition, ctx, user_term, elab_syn_ty)
         || Option.is_some(Inference.requested(definition, user_term))
       )
         ? Inference.instantiate(

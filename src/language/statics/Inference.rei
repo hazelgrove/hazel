@@ -33,6 +33,8 @@ type instance =
   | At(list(list(Typ.t)))
   | NotFound(Mark.type_arguments);
 
+/* Is this an instance even without an expectation? */
+let nested_use: (t, Ctx.t, Exp.t, Typ.t) => bool;
 /* The type arguments of [e], of type [syn], where [ana] is expected and [syn]
    alone does not fit, and the type at them; one list for each `poly`. None if
    [syn] is no `poly`, or does not fit at any arguments. */
