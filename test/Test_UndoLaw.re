@@ -186,6 +186,11 @@ let shown_editors = (page: Page.Model.t): list(CodeEditable.Model.t) =>
    complete a program: of those only the number of errors and warnings. */
 let statics_faults = (kept: CodeEditable.Model.t, now: CodeEditable.Model.t) => {
   let syntax = kept.editor.syntax;
+  let is_of_program =
+    Segment.equal(
+      now.editor.syntax.segment,
+      Zipper.unselect_and_zip(now.editor.state.zipper),
+    );
   let (kept, now) = (statics_of(kept), statics_of(now));
   let same_type = (id, a, b) =>
     Option.equal(phys_equal, a, b)
@@ -223,7 +228,8 @@ let statics_faults = (kept: CodeEditable.Model.t, now: CodeEditable.Model.t) => 
         ),
       ];
   };
-  (types ? [] : ["other types"])
+  (is_of_program ? [] : ["the syntax of another program is drawn"])
+  @ (types ? [] : ["other types"])
   @ same_places("errors", kept.error_ids, now.error_ids)
   @ same_places("warnings", kept.warning_ids, now.warning_ids);
 };
@@ -247,6 +253,15 @@ let run_of = (result: Exp.t, tests: TestResults.t): SameResults.run => {
       )
     ),
 };
+let ids_of = (program: Exp.t): Id.Set.t => {
+  let ids = ref(Id.Set.empty);
+  let note = (continue, t: IdTagged.t(_)) => {
+    ids := List.fold(IdTagged.ids(t), ~init=ids^, ~f=Id.Set.add);
+    continue(t);
+  };
+  ignore(Exp.map_term(~f_exp=note, ~f_pat=note, program));
+  ids^;
+};
 let outcome_of = (c: CellEditor.Model.t): outcome => {
   value:
     switch (
@@ -259,12 +274,14 @@ let outcome_of = (c: CellEditor.Model.t): outcome => {
     | (ResultFail(e), _) => Some(Error(ProgramResult.show_error(e)))
     | (ResultPending(_), _) => None
     },
-  /* Not those of a term that has been replaced by an equal one, for which the
-     program is not evaluated again. */
+  /* At the terms that the program has. One that was replaced by an equal one
+     leaves its samples: the program is not evaluated again for that. */
   samples:
     EvalResult.Model.probe_results(c.result)
     |> Option.value(~default=Sample.Map.empty)
-    |> Id.Map.filter_keys(~f=Id.Map.mem(c.editor.editor.syntax.terms)),
+    |> Id.Map.filter_keys(
+         ~f=Id.Set.mem(ids_of(c.editor.statics.elaborated)),
+       ),
 };
 let same_samples = (program: Exp.t, a: Sample.Map.t, b: Sample.Map.t): bool =>
   switch (Test_Evaluator_Prelude.check_same_samples("", program, a, b)) {
@@ -651,23 +668,97 @@ let slides = (): ScratchMode.Model.t => {
   current: 0,
   scratchpads: [ScratchMode.Scratchpad.blank_code("undo")],
 };
+/* The first exercise of a kind. */
+let exercise = (is_kind: Exercise.t => bool): Editors.Model.t =>
+  Exercises({
+    current: 0,
+    exercises: [
+      ExercisesMode.Model.exercise_of_spec(
+        ~settings=CoreSettings.on,
+        ~instructor_mode=false,
+        List.find_exn(ExerciseSettings.exercises, ~f=is_kind),
+      ),
+    ],
+  });
 
-let law = (~quick, ~count, mode, page) =>
-  QuickAndSlow.law(
-    ~quick,
-    ~count,
-    "undo and redo give back the page that was there: " ++ mode,
-    cases(programs),
-    case =>
-    holds(Lazy.force(page), case)
+let law_in = (mode, page) => (
+  "undo and redo give back the page that was there: " ++ mode,
+  cases(programs),
+  case => holds(Lazy.force(page), case),
+);
+/* The entries of all modes are made in one pass (Editors.Model.map_editors),
+   so the quick tests try only Scratch. */
+let slow_law = (mode, page) => {
+  let (name, cases, holds) = law_in(mode, page);
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Slow,
+    QCheck.Test.make(~name, ~count=20, cases, holds),
+  );
+};
+
+let example = (name, steps) =>
+  Alcotest.test_case(name, `Quick, () =>
+    ignore(holds(page_of(Scratch(slides())), ("1 + 2", steps)): bool)
   );
 
 let tests = (
   "UndoLaw",
-  law(
-    ~quick=5,
-    ~count=100,
-    "Scratch",
-    lazy(page_of(Scratch(slides()))),
-  ),
+  [
+    example(
+      "undo to a page whose evaluation an edit cut short evaluates it",
+      [Edit(Insert("3")), Pause, Edit(Insert("4")), Pause, Undo],
+    ),
+    example(
+      "undo during an evaluation does not show its result",
+      [Edit(Insert("3")), Pause, Undo],
+    ),
+  ]
+  @ {
+    let (name, cases, holds) =
+      law_in("Scratch", lazy(page_of(Scratch(slides()))));
+    QuickAndSlow.law(~quick=2, ~count=100, name, cases, holds);
+  }
+  @ [
+    slow_law("Documentation", lazy(page_of(Documentation(slides())))),
+    slow_law("Tutorial", lazy(OneLessonPage.first())),
+    slow_law(
+      "code exercise",
+      lazy(
+        page_of(
+          exercise(
+            fun
+            | Code(_) => true
+            | Derivation(_)
+            | Theorem(_) => false,
+          ),
+        ),
+      ),
+    ),
+    slow_law(
+      "derivation exercise",
+      lazy(
+        page_of(
+          exercise(
+            fun
+            | Derivation(_) => true
+            | Code(_)
+            | Theorem(_) => false,
+          ),
+        ),
+      ),
+    ),
+    slow_law(
+      "theorem exercise",
+      lazy(
+        page_of(
+          exercise(
+            fun
+            | Theorem(_) => true
+            | Code(_)
+            | Derivation(_) => false,
+          ),
+        ),
+      ),
+    ),
+  ],
 );
