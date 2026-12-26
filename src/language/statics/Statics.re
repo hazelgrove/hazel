@@ -2732,8 +2732,14 @@ and uexp_to_info_map_core =
         Option.value_map(name_expected_opt, ~default=ctx, ~f=expected =>
           ImplicitQuantification.call_otherwise(ctx, scope, ~expected, utpat)
         );
-      let (ctx_body, utpat) =
-        Typ.bind_tpat_abstract(~skip_base=true, ctx_called, utpat);
+      let bind_in = ctx =>
+        Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, utpat);
+      /* A name of the annotation that has no other here is `?`, also in the
+         type of the `typfun`, which is read where nothing binds it. */
+      let leave =
+        phys_equal(ctx_called, ctx)
+          ? Fn.id : Typ.unbound_to_unknown(fst(bind_in(ctx)));
+      let (ctx_body, utpat) = bind_in(ctx_called);
       let user_binders = TPat.binders_of(utpat);
       let mode_body =
         switch (name_expected_opt) {
@@ -2770,8 +2776,8 @@ and uexp_to_info_map_core =
         go(~ctx=ctx_body, ~ana=mode_body, ~chain, ~reads_binders, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
-        ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,
-        ~syn_ty=Poly(utpat, body.syn_ty) |> Typ.temp,
+        ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
+        ~syn_ty=Poly(utpat, leave(body.syn_ty)) |> Typ.temp,
         ~marks=[],
         ~co_ctx=body.co_ctx,
         ~probe_targets=body.probe_targets,
@@ -3219,7 +3225,15 @@ and uexp_to_info_map_core =
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' = binder_info(~ana=Typ.fresh(ProofOf(e1)), p);
+      let p' =
+        binder_info(
+          ~ana=
+            ImplicitQuantification.resolve_written(
+              ctx,
+              Typ.fresh(ProofOf(e1)),
+            ),
+          p,
+        );
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
@@ -3286,7 +3300,8 @@ and uexp_to_info_map_core =
       let (info, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.temp(ProofOf(e)),
+        ~elab_syn_ty=
+          ImplicitQuantification.resolve_written(ctx, Typ.temp(ProofOf(e))),
         ~marks=[],
         /* Evaluation records the theorem with its variables' values. */
         ~co_ctx=info.co_ctx,
@@ -3622,8 +3637,10 @@ and uexp_to_info_map_core =
          Process expansion in syn mode: definition errors are caught via pattern
          annotations, and the Module's own add() checks the overall type against
          ana. Using ~ana here would double-count type inconsistencies (once on
-         the expansion's inner tuple, once on the Module expression). */
-      let lowered = ModuleHelpers.lower(~ctx, ~ana, items);
+         the expansion's inner tuple, once on the Module expression).
+         A signature's members are looked for through its name. */
+      let lowered =
+        ModuleHelpers.lower(~ctx, ~ana=MatchedTyp.head(ctx, ana), items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
       /* Build actual Prod type from module's exported bindings, rather than
@@ -3680,7 +3697,7 @@ and uexp_to_info_map_core =
           MPat(mp),
           m,
         );
-      let pat = ModuleHelpers.mpat_to_pat(mp);
+      let pat = MPat.to_pat(mp);
       let expanded =
         IdTagged.fast_copy(
           Exp.rep_id(uexp),
@@ -5635,19 +5652,20 @@ and resolved_utyp_to_info_map_once =
   | Sig(items) =>
     let (_, m) =
       List.fold_left(
-        items,
+        ~f=
+          ((ctx, m), item: Sig.t) => {
+            let (_, _, m) =
+              sig_to_info_map(
+                ~only_type,
+                ~ctx,
+                ~ancestors=ancestors_inclusive,
+                item,
+                m,
+              );
+            (TypeDecl.bind_sig_item(ctx, item), m);
+          },
         ~init=(ctx, m),
-        ~f=((ctx, m), item) => {
-          let (_, _, m) =
-            sig_to_info_map(
-              ~only_type,
-              ~ctx,
-              ~ancestors=ancestors_inclusive,
-              item,
-              m,
-            );
-          (TypeDecl.bind_sig_item(ctx, item), m);
-        },
+        items,
       );
     add(m);
   };
@@ -6297,6 +6315,8 @@ let utpat_to_info_map =
   );
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  /* A type from outside names bindings as a program would. */
+  let ana = Typ.resolve_vars(ctx, ana);
   let (_, elab, m) =
     uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
