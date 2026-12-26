@@ -110,6 +110,17 @@ let shops = [
       ["price", "tax", "z", "count"],
     ),
   ),
+  /* the line after the blank one is indented like a member */
+  (
+    "a blank line in a top-level module not yet closed",
+    shop(
+      ~root=Exp,
+      ~src="let a = 1 in\na",
+      ~line="let a = 1 in",
+      "module Shop = {\nlet price = 3;\n\n  let count = price",
+      ["price", "count"],
+    ),
+  ),
 ];
 
 /* ---- the Modules slide's shapes ---- */

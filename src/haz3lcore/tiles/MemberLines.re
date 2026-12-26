@@ -195,14 +195,15 @@ let partition_segment =
     | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
     /* Heuristic 1: blank line (two consecutive linebreaks), except in a
-       member list (an unclosed `{`), whose members blank lines part; the
-       indent rule still ends it */
+       member list (an unclosed `{`, whatever before or after it is open
+       too: at an expression level its `module` lacks the `in`), whose members
+       blank lines part; the indent rule still ends it */
     | [Secondary(w1), Secondary(w2), ...rest]
         when
           Secondary.is_linebreak(w1)
           && Secondary.is_linebreak(w2)
           && incomplete_before
-          && opens_members(List.last_exn(incomplete_acc)) =>
+          && List.exists(~f=opens_members, incomplete_acc) =>
       go(
         parts,
         [Secondary(w2), ...rest],
