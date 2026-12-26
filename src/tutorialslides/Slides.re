@@ -1,7 +1,7 @@
 /* Tutorial-mode lesson sources: the committed .hzt files in
  * hazel-programs/tutorial ARE the slides — embedded at compile time
- * (ppx_blob), parsed into Tutorial.spec records at startup by
- * Web.TutorialText. Slide order is this list's order; a lesson's folder
+ * (ppx_blob), and each parsed into a Tutorial.spec record when first used,
+ * by Web.TutorialText. Slide order is this list's order; a lesson's folder
  * comes from its @title, and lessons of one folder are kept adjacent here.
  * Adding a slide = add the file and a line here. */
 let all: list((string, string)) = [

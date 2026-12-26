@@ -6,16 +6,19 @@ type external_action =
   | Remove
   | Escape(Util.Direction.t)
   | EscapeToLineEnd(ProjectorCore.Kind.t)
-  | ToggleSyntax
   | SetSyntax(Base.segment)
   | SetTerm(Language.Any.t, bool)
-  | Unproject(Base.segment)
   | JoinTextLines(int, int, Util.Direction.t)
   | FocusById(Util.Id.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
-  term_to_seg: (~inline: bool, Language.Any.t) => Base.segment,
+  /* Whether implicit quantifiers / type instantiations are shown */
+  show_implicit_quantifiers: bool,
+  exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
+  label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
+  typ_to_seg:
+    (~inline: bool, ~ctx: Language.Ctx.t, Language.Typ.t) => Base.segment,
   typ_to_seg_with_diff_ids:
     (
       ~inline: bool,
@@ -25,12 +28,10 @@ type utility = {
     ) =>
     (Base.segment, Language.Id.Set.t),
   seg_to_string: Base.segment => string,
+  string_to_exp: string => option(Language.Exp.t),
   lift_syntax:
     (~inline: bool, Language.Any.t => Language.Any.t, Base.segment) =>
     option(Base.segment),
-  lift_term:
-    (Language.Any.t => Language.Any.t, Base.segment) => option(Language.Any.t),
-  string_to_exp: string => option(Language.Exp.t),
 };
 module Focusable: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -49,16 +50,19 @@ type info = {
   id: Language.Id.t,
   syntax: Base.segment,
   statics: option(Language.Statics.Info.t),
+  statics_at: Language.Id.t => option(Language.Statics.Info.t),
   dynamics: option(Language.Dynamics.Info.t),
-  dynamics_at: Util.Id.t => option(list(Language.Sample.t)),
+  dynamics_at: Language.Id.t => option(list(Language.Sample.t)),
   elaborated: option(Language.Exp.t),
   utility,
 };
 type error = {message: string};
+/* A context-menu item a projector contributes for its own splices. */
 type context_action = {
   label: string,
   action: external_action,
 };
+/* A replacement for the projector's underlying syntax, from [init]. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type init_override =
   | Term(Language.Any.t)
@@ -75,11 +79,13 @@ module View: {
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Language.Sort.t,
+    /* Is the parent editor the selected one? Exercises may draw a program,
+       and so a projector, in two cells. */
+    editor_active: bool,
     indication: option(Util.Direction.t),
     selected: bool,
     error: bool,
     warning: bool,
-    placement: ProjectorCore.Placement.t,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type seg =
@@ -87,20 +93,24 @@ module View: {
       ~background: bool=?,
       ~classes: Language.Id.t => list(string)=?,
       ~text_only: bool=?,
+      /* Only the box and the tokens in it: a third less DOM, for many small
+         pieces of code */
+      ~bare: bool=?,
       Language.Sort.t,
       Base.segment
     ) =>
     Virtual_dom.Vdom.Node.t;
+  /* A splice's view, by its id: a sub-editor of its own. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type splice_view = Language.Id.t => Virtual_dom.Vdom.Node.t;
+  /* The size of a splice's content, measured in its own frame. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type splice_size = Language.Id.t => Util.Point.t;
+  type splice_size = Language.Id.t => Util.Size.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
     info,
     local: 'action => Ui_effect.t(unit),
-    local_quiet: 'action => Ui_effect.t(unit),
     parent: external_action => Ui_effect.t(unit),
     view_seg: seg,
     splice_view,
@@ -108,8 +118,6 @@ module View: {
     splices: list(Base.splice),
     status,
     core_settings: Language.CoreSettings.t,
-    col_width: float,
-    row_height: float,
   };
   let mk:
     (
@@ -129,7 +137,6 @@ module type Projector = {
   let init:
     (Language.Any.t, Base.segment) => option((model, option(init_override)));
   let focusable: Focusable.t;
-  let dynamics: bool;
   let elaborate_syntax: bool;
   let view: View.args(model, action) => View.t;
   let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
@@ -157,7 +164,6 @@ module type Cooked = {
   let init:
     (Language.Any.t, Base.segment) => option((model, option(init_override)));
   let focusable: Focusable.t;
-  let dynamics: bool;
   let elaborate_syntax: bool;
   let view: View.args(model, action) => View.t;
   let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;

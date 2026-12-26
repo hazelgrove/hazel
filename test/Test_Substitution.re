@@ -104,10 +104,10 @@ let tests = (
         check(exp, "f -> g, g -> h in fix f. f", expected, result);
       },
     ),
-    /* A member's name is its label: substitution shadows it instead of
-       renaming it. */
+    /* A binder that would capture is renamed, and the member keeps its
+       label. */
     test_case(
-      "a module member is shadowed, not renamed",
+      "a module member's binder is renamed, its label is not",
       `Quick,
       () => {
         let env =
@@ -120,10 +120,58 @@ let tests = (
         let result = Substitution.in_exp(env, expr);
         let expected =
           Exp.module_([
-            Mod.mod_let(Pat.var("x"), Exp.int(1)),
+            Language.Mod.fresh(
+              ModRenamed([("x'", "x")], Pat.var("x'"), Exp.int(1)),
+            ),
             Mod.mod_let(Pat.var("z"), Exp.var("x")),
           ]);
-        check(exp, "member x keeps its name", expected, result);
+        check(exp, "the outer x is not captured", expected, result);
+        check(
+          list(string),
+          "the member is still x",
+          ["x", "z"],
+          switch (result.term) {
+          | Module(items) => List.concat_map(~f=Language.Mod.labels, items)
+          /* Substitution keeps the form. */
+          | _ => []
+          },
+        );
+      },
+    ),
+    /* Renaming one binder of a pattern must not take a name another binder in
+       the same pattern already uses. */
+    test_case(
+      "a renamed module binder avoids sibling binders in the same pattern",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("z", Exp.var("x"))]);
+        let expr =
+          Exp.module_([
+            Mod.mod_let(
+              Pat.tuple([Pat.var("x"), Pat.var("x'")]),
+              Exp.tuple([Exp.int(1), Exp.int(2)]),
+            ),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.tuple([Exp.var("x"), Exp.var("x'"), Exp.var("z")]),
+            ),
+          ]);
+        let result = Substitution.in_exp(env, expr);
+        let expected =
+          Exp.module_([
+            Language.Mod.fresh(
+              ModRenamed(
+                [("x''", "x")],
+                Pat.tuple([Pat.var("x''"), Pat.var("x'")]),
+                Exp.tuple([Exp.int(1), Exp.int(2)]),
+              ),
+            ),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.tuple([Exp.var("x''"), Exp.var("x'"), Exp.var("x")]),
+            ),
+          ]);
+        check(named, "x and x' stay distinct", expected, result);
       },
     ),
     /* And a later item sees the member, not the substitution. */
@@ -168,6 +216,26 @@ let tests = (
         check(exp, "z sees the value x was bound to", expected, result);
       },
     ),
+    /* A type item's definition can mention values inside proof_of. */
+    test_case(
+      "a module type item's definition is substituted",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("n", Exp.int(1))]);
+        let mod_with = e =>
+          Exp.module_([
+            Mod.mod_type(TPat.var("P"), Typ.proof_of(e)),
+            Mod.mod_let(Pat.var("x"), e),
+          ]);
+        let result = Substitution.in_exp(env, mod_with(Exp.var("n")));
+        check(
+          exp,
+          "n -> 1 inside ModType proof_of",
+          mod_with(Exp.int(1)),
+          result,
+        );
+      },
+    ),
     /* A signature's item types are types like any other: an expression a
        member's type mentions is substituted. */
     test_case(
@@ -195,7 +263,7 @@ let tests = (
        `let x = (x, 2) in x` the definition's x is the OUTER x. The binder
        is renamed away from capture (x is in env), and the definition once
        got that renaming too, `let x' = (x', 2) in x'`, which left it
-       unbound -- a shadowing let inside a do-block stuck on it. */
+       unbound. */
     test_case(
       "a let's definition sees the outer binding",
       `Quick,
@@ -215,63 +283,6 @@ let tests = (
             Exp.var("x"),
           );
         check(exp, "x -> 1 in let x = (x, 2) in x", expected, result);
-      },
-    ),
-    /* So does a do-block's command. */
-    test_case(
-      "a bind's command sees the outer binding",
-      `Quick,
-      () => {
-        let env = Environment.of_list([("x", Exp.int(1))]);
-        let expr = Exp.bind_(Pat.var("x"), Exp.var("x"), Exp.var("x"));
-        let result = Substitution.in_exp(env, expr);
-        let expected = Exp.bind_(Pat.var("x"), Exp.int(1), Exp.var("x"));
-        check(exp, "x -> 1 in do x <- x in x", expected, result);
-      },
-    ),
-    /* A module member's name is its label, so it must not be renamed away
-       from capture the way an ordinary binder is: `M.x` would stop finding
-       it. The substitution shadows for the items that follow instead. This
-       bites through the stepper, which substitutes the whole builtin
-       environment, so a member named after any builtin would break. */
-    test_case(
-      "a module member is shadowed, not renamed",
-      `Quick,
-      () => {
-        let env =
-          Environment.of_list([("x", Exp.var("x")), ("y", Exp.var("x"))]);
-        let expr =
-          Exp.module_([
-            Mod.mod_let(Pat.var("x"), Exp.int(1)),
-            Mod.mod_let(Pat.var("z"), Exp.var("y")),
-          ]);
-        let result = Substitution.in_exp(env, expr);
-        let expected =
-          Exp.module_([
-            Mod.mod_let(Pat.var("x"), Exp.int(1)),
-            Mod.mod_let(Pat.var("z"), Exp.var("x")),
-          ]);
-        check(exp, "member x keeps its name", expected, result);
-      },
-    ),
-    /* And a later item sees the member, not the substitution. */
-    test_case(
-      "a later item sees the member it follows",
-      `Quick,
-      () => {
-        let env = Environment.of_list([("x", Exp.int(9))]);
-        let expr =
-          Exp.module_([
-            Mod.mod_let(Pat.var("x"), Exp.int(1)),
-            Mod.mod_let(Pat.var("z"), Exp.var("x")),
-          ]);
-        let result = Substitution.in_exp(env, expr);
-        let expected =
-          Exp.module_([
-            Mod.mod_let(Pat.var("x"), Exp.int(1)),
-            Mod.mod_let(Pat.var("z"), Exp.var("x")),
-          ]);
-        check(exp, "x is the member, not 9", expected, result);
       },
     ),
     named_case(
@@ -344,6 +355,12 @@ let tests = (
       [("y", "x")],
       "let x = y in (x, y)",
       "let x' = x in (x', x)",
+    ),
+    named_case(
+      "function sugar's parameter is bound in the definition, not the body",
+      [("x", "1")],
+      "let g(x) = (x, g) in (x, g)",
+      "let g = fun x' -> (x', g) in (1, g)",
     ),
     named_case(
       "a forall's binder is renamed like a function's",
@@ -481,6 +498,64 @@ let tests = (
           "f" ++ Int.to_string(depth),
           fun_(~prime=true, depth),
           Substitution.in_exp(chain(depth), Exp.var(name(depth))),
+        );
+      },
+    ),
+    /* An element type can be far larger than its list. */
+    test_case(
+      "a list's element type is not rebuilt",
+      `Quick,
+      () => {
+        let ty = Typ.prod([Typ.int(), Typ.string()]);
+        let list = Exp.list_lit(~ty, [Exp.var("x")]);
+        let env = Environment.of_list([("x", Exp.int(1))]);
+        check(
+          bool,
+          "one object",
+          true,
+          switch (Substitution.in_exp(env, list).term) {
+          | ListLit(([_], ty')) => phys_equal(ty, ty')
+          /* Intentionally a wildcard: it must give back the list, so any
+             other form fails. */
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
+      "an element type that holds an expression is substituted in",
+      `Quick,
+      () => {
+        let list = x =>
+          Exp.list_lit(~ty=Typ.list(Typ.proof_of(x)), [Exp.var("y")]);
+        let env =
+          Environment.of_list([("x", Exp.int(1)), ("y", Exp.int(2))]);
+        check(
+          testable(
+            Fmt.using(Language.Exp.show, Fmt.string),
+            Language.Exp.fast_equal,
+          ),
+          "[y] : [[proof_of x]]",
+          Exp.list_lit(
+            ~ty=Typ.list(Typ.proof_of(Exp.int(1))),
+            [Exp.int(2)],
+          ),
+          Substitution.in_exp(env, list(Exp.var("x"))),
+        );
+        /* A value put under the binder must not have its y captured. */
+        let env = Environment.of_list([("x", Exp.var("y"))]);
+        let under = (y, x) =>
+          Exp.fn(
+            Pat.var(y),
+            Exp.list_lit(~ty=Typ.proof_of(x), []),
+            None,
+            None,
+          );
+        check(
+          named,
+          "fun y -> [] : [proof_of x]",
+          under("y'", Exp.var("y")),
+          Substitution.in_exp(env, under("y", Exp.var("x"))),
         );
       },
     ),

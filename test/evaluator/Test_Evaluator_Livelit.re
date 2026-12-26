@@ -16,7 +16,14 @@ let tests = (
       List.iter(
         ~f=
           (livelit: LivelitCtx.raw_livelit) => {
-            let model = livelit.model_default;
+            let model =
+              switch (livelit.impl) {
+              | LivelitCtx.Builtin({ model_default, _ }) => model_default
+              | Defined(_) =>
+                Alcotest.fail(
+                  "Livelit.livelits are built in: " ++ livelit.name,
+                )
+              };
             let expected_eval =
               switch (livelit.name) {
               | "slider" => sint(50)
@@ -40,5 +47,17 @@ let tests = (
         Livelit.livelits,
       )
     }),
+    test_case("emotion of a number past the machine integers", `Quick, () =>
+      parse_and_evaluate_test({|"happy"|}, "^emotion(12345678901)")
+    ),
+    test_case(
+      "livelits of a negative number",
+      `Quick,
+      () => {
+        parse_and_evaluate_test({|"sad"|}, "^emotion(-5)");
+        parse_and_evaluate_test({|"sad"|}, "^emotion(-12345678901)");
+        parse_and_evaluate_test("0", "^slider(-5) + 5");
+      },
+    ),
   ],
 );

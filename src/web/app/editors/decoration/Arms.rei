@@ -9,7 +9,7 @@ let tiles_data:
     ~measured: Haz3lcore.Measured.t,
     Haz3lcore.Tile.t
   ) =>
-  option(tile_data);
+  list((Haz3lcore.Id.t, Haz3lcore.Mold.t, Haz3lcore.Measured.Shards.t));
 let term:
   (
     ~refine_sort: (Haz3lcore.Id.t, Haz3lcore.Sort.t) => Haz3lcore.Sort.t=?,
@@ -107,7 +107,7 @@ module Refractors: {
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
-      ~frame: option(Haz3lcore.Id.t),
+      ~frame: option(Util.Id.t),
       ~completion:
         Core.Lazy.t(Haz3lcore.CanonicalCompletion.completion_result),
       Haz3lcore.Zipper.t
@@ -117,7 +117,7 @@ module Refractors: {
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
-      ~frame: option(Haz3lcore.Id.t),
+      ~frame: option(Util.Id.t)=?,
       ~completion:
         Core.Lazy.t(Haz3lcore.CanonicalCompletion.completion_result),
       Haz3lcore.Zipper.t

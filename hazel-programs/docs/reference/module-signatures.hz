@@ -91,10 +91,10 @@ module M : {
   let x = true
 } in
 
-# 23a. Error: a member declared twice in a signature #
+# 23. Error: a member declared twice in a signature #
 let d : {let x : Int; let x : Bool} = {let x = 1} in
 
-# 23b. Error: a signature declares a member by name #
+# 24. Error: a signature declares a member by name #
 let e : {let (a, b) : (Int, Int)} = {} in
 
 # 25. Error: a hole-typed member is still required #
@@ -105,4 +105,41 @@ let m : {let x : ?} = {let y = 1} in
 let f : poly a -> {type X = Int; let v : a -> Int} =
   typfun a -> {type X = Int; let v = fun x -> 1} in
 let g = typfun X -> f@<X> in
+
+
+# E. MEMBERS A SIGNATURE DOES NOT LIST #
+
+# 27. A module that is written out may have more members than its #
+# signature lists, such as helpers. They are left out. #
+module Stack : {
+  let empty : [Int];
+  let push : (Int, [Int]) -> [Int];
+  let top : [Int] -> Int
+} = {
+  let default = 0;
+  let empty = [];
+  let push = fun (x, s) -> x :: s;
+  let top = fun s -> case s | h :: _ => h | [] => default end
+} in
+let t = Stack.top(Stack.push(1, Stack.empty)) in
+
+# 28. Error: a member that is left out is not in the module #
+let hidden = Stack.default in
+
+# 29. So may one that is written out as an argument #
+let greet = fun (m : {let name : String}) -> "hello " ++ m.name in
+let g1 = greet({let first = "Ada"; let name = first ++ "!"}) in
+
+# 30. Error: a variable must have exactly the members, so that none is #
+# dropped unseen #
+module Bob = {let name = "Bob"; let email = "bob@example.com"} in
+let g2 = greet(Bob) in
+
+# 31. Writing the signature at the module leaves out the others #
+let g3 = greet((Bob : {let name : String})) in
+module Named : {let name : String} = Bob in
+let g4 = greet(Named) in
+
+# 32. Bob keeps all of its own #
+let e = Bob.email in
 ¿

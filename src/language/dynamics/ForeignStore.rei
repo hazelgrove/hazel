@@ -12,6 +12,3 @@ let clear: unit => unit;
 let snapshot: unit => list((string, Exp.t));
 /* make the store exactly these entries (the eval worker, from its copy) */
 let replace_all: list((string, Exp.t)) => unit;
-let strip: Exp.t => Exp.t;
-/* ForeignRef(id, v) ~> (id, v) */
-let of_ref: Exp.t => option((string, Exp.t));

@@ -1,64 +1,6 @@
-/* Function-definition syntactic sugar for `let`-bindings.
-
-   Hazel supports a user-facing shorthand for defining functions:
-
-       let f(x: Int, y) = x + y
-
-   is sugar for the explicit `Fun` form:
-
-       let f = fun (x: Int, y) -> x + y
-
-   A curried header gives one function per argument group:
-
-       let f(x: Int)(y: Int) = x + y
-
-   is `let f = fun (x: Int) -> fun (y: Int) -> x + y`. An optional
-   return-type annotation on the binder
-
-       let f(x: Int, y): Ret = x + y
-
-   desugars to an ascription on the body:
-
-       let f = fun (x: Int, y) -> (x + y : Ret)
-
-   The desugaring is handled entirely within the statics pass: the
-   surface parser produces `Let(Ap(Var(f), args), def, body)` (optionally
-   wrapped in `Asc(_, ret_ty)`), and the `Let` and `ModLet` cases of
-   `Statics.re` check the binding [binding] gives, then fill in the
-   binder's own nodes with [add_binder_infos]. */
-
-/* The binding `let p = def` makes: for the shorthand, the function's
-   name bound to
-
-       Fun(args, … Fun(last_args, (def : ret_ty)?, None, None) …, None, None)
-
-   with one `Fun` per argument group, and otherwise the binding as
-   written. The `Fun` and (optional) `Asc` wrappers use fresh
-   deterministic ids derived from adjacent surface ids, keeping the
-   rewrite stable across runs. */
-let binding = (p: Pat.t, def: Exp.t): (Pat.t, Exp.t) =>
-  switch (Pat.function_sugar(p)) {
-  | Some((f_name, args, ret_ty)) =>
-    let def_in_fun =
-      switch (ret_ty) {
-      | Some(ty) =>
-        (Asc(def, ty): Exp.term)
-        |> IdTagged.fresh_deterministic(Typ.rep_id(ty))
-      | None => def
-      };
-    (
-      f_name,
-      List.fold_right(
-        ~f=
-          (args, body) =>
-            (Fun(args, body, None, None): Exp.term)
-            |> IdTagged.fresh_deterministic(Pat.rep_id(args)),
-        args,
-        ~init=def_in_fun,
-      ),
-    );
-  | None => (p, def)
-  };
+/* Function sugar, `let f(x) = e`, for statics: the terms are in SugaredLet, and
+   the info map is here. */
+include SugaredLet;
 
 /* After statics has processed the binding, the info map is missing
    entries for ids that only exist in the shorthand's binder pattern --
@@ -77,7 +19,7 @@ let binding = (p: Pat.t, def: Exp.t): (Pat.t, Exp.t) =>
 let add_binder_infos =
     (m: StaticsBase.Map.t, ~user_pat: Pat.t): StaticsBase.Map.t => {
   switch (
-    Option.bind(Pat.function_sugar(user_pat), ~f=((f_name, _, _)) =>
+    Option.bind(SugaredLet.detect(user_pat), ~f=((f_name, _, _)) =>
       StaticsBase.Map.lookup_pat(Pat.rep_id(f_name), m)
     )
   ) {

@@ -68,15 +68,13 @@ module M: Projector = {
 
   let init = (any: Language.Any.t, _: Base.segment) =>
     Option.map(binding_of(any), ~f=b =>
-      (
-        {
-          committed: b,
-          pending: None,
-          isRecording: false,
-        },
-        None,
-      )
-    );
+      {
+        committed: b,
+        pending: None,
+        isRecording: false,
+      }
+    )
+    |> Option.map(~f=model => (model, None));
 
   /* Total on purpose: the underlying syntax can be edited out from under a
      projector, and a failwith here takes the whole editor down. */
@@ -172,6 +170,10 @@ module M: Projector = {
   let display_len = (s: string): int =>
     String.for_all(s, ~f=c => Char.to_int(c) < 128) ? String.length(s) : 1;
 
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (model, info, _) => {
     let cols =
       model.isRecording
@@ -198,20 +200,14 @@ module M: Projector = {
      focus, so the widget never receives the keydown that stops recording nor
      the blur that ends it — recording would start on click and never clear. */
   let focus_element = (id: Id.t) =>
-    switch (JsUtil.get_elem_by_id_opt(Id.cls(id))) {
+    switch (JsUtil.get_elem_in_selected_cell(Id.cls(id))) {
     | Some(el) => el##focus
     | None => ()
     };
 
-  /* Edits a literal in the syntax; nothing about it depends on a value
-     computed at run time, and it holds no splices of its own. */
-  let dynamics = false;
-  let splice_rows = (_, _, _) => Id.Map.empty;
-  let context_actions = (_, _, ~splice as _) => [];
-
   let focusable =
     Focusable.{
-      pointer: Some(focus_element),
+      pointer: Some(FocusEffect.schedule),
       keyboard: Some((id, _d: Direction.t) => focus_element(id)),
     };
 
@@ -227,7 +223,7 @@ module M: Projector = {
   let blur = info =>
     Effect.of_sync_fun(
       () =>
-        switch (JsUtil.get_elem_by_id_opt(Id.cls(info.id))) {
+        switch (JsUtil.get_elem_in_selected_cell(Id.cls(info.id))) {
         | Some(el) => el##blur
         | None => ()
         },
@@ -236,9 +232,7 @@ module M: Projector = {
 
   let set_binding = (info, ~parent, b: S.binding) =>
     parent(
-      SetSyntax(
-        info.utility.term_to_seg(~inline=true, Exp(S.exp_of_binding(b))),
-      ),
+      SetSyntax(info.utility.exp_to_seg(~inline=true, S.exp_of_binding(b))),
     );
 
   /* The physical key, normalised to what hotkeys-js expects. Modifier-only

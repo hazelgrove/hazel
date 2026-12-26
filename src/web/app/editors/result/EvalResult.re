@@ -26,10 +26,8 @@ module Model = {
     cached_foreign: Calc.saved(int),
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
+    /* The cache that the last finished evaluation left. */
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
-    /* ReusePass prediction for the current/last eval. Feeds the frozen debug
-     * tint; kept after completion so fast evals remain inspectable. */
-    predicted_reuse: EvaluatorState.incr_eval,
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
@@ -51,7 +49,6 @@ module Model = {
     result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
     dynamics: Calc.Pending,
     incr_eval: Calc.Pending,
-    predicted_reuse: IncrEval.empty,
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
@@ -79,7 +76,6 @@ module Model = {
         result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
         dynamics: Calc.Pending,
         incr_eval: Calc.Pending,
-        predicted_reuse: IncrEval.empty,
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
@@ -109,15 +105,23 @@ module Model = {
     | None => Dynamics.Map.mk(Sample.Map.empty)
     };
 
-  let predicted_reuse = (model: t): EvaluatorState.incr_eval =>
-    model.predicted_reuse;
-
   let eval_is_pending = (model: t): bool =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultPending(_) => true
     | ProgramResult.ResultOk(_)
     | ProgramResult.ResultFail(_) => false
     };
+
+  /* The entries of the current evaluation so far, or of the last one if it
+     has finished, with what it reused, for the frozen debug tint. */
+  let latest_incr_eval = (model: t): EvaluatorState.incr_eval =>
+    eval_is_pending(model)
+      ? model.streaming_outbox
+        |> Calc.get_saved(None)
+        |> Option.value_map(~default=IncrEval.empty, ~f=outbox =>
+             outbox.IncrEval.completed
+           )
+      : model.incr_eval |> Calc.get_saved(IncrEval.empty);
 
   let pending_eval_ids = (model: t): list(Id.t) =>
     eval_is_pending(model) ? model.pending_eval_ids : [];
@@ -147,18 +151,9 @@ module Update = {
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
-    | UpdateStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    /* The worker has taken the request. */
+    | StartStreamingEval
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
-    /* What UpdateStreamingEval, MergeStreamingEval and UpdateResult do, in
-       order, as one action: the reuse plan if it was held back (see
-       EvalRequest), streams, and the result if it has come. The page
-       recomputes its view after every action, so as separate actions they
-       cost a redraw each, most of them showing nothing new. */
-    | ApplyWorkerMessages(
-        option(IncrEval.outbox(EvaluatorState.t)),
-        list(IncrEval.outbox(EvaluatorState.t)),
-        option(ProgramResult.t(ProgramResult.inner)),
-      )
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
@@ -167,66 +162,13 @@ module Update = {
   let applies_to_read_only = (action: t): bool =>
     switch (action) {
     | UpdateResult(_)
-    | UpdateStreamingEval(_)
-    | MergeStreamingEval(_)
-    | ApplyWorkerMessages(_) => true
+    | StartStreamingEval
+    | MergeStreamingEval(_) => true
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
     };
-
-  let with_result = (result, model: Model.t): Model.t => {
-    ...model,
-    result: Calc.NewValue(result),
-    pending_eval_ids:
-      switch (result) {
-      | ProgramResult.ResultPending(_) => model.pending_eval_ids
-      | ProgramResult.ResultOk(_)
-      | ProgramResult.ResultFail(_) => []
-      },
-  };
-
-  /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
-   * frozen debug tint; also seed the streaming outbox / pending worklist. */
-  let with_plan =
-      (
-        ~settings: Settings.t,
-        stream: IncrEval.outbox(EvaluatorState.t),
-        model: Model.t,
-      )
-      : Model.t => {
-    ...model,
-    result: Calc.NewValue(ProgramResult.evaluating),
-    predicted_reuse: stream.completed,
-    streaming_outbox: Calc.Calculated(Some(stream)),
-    streaming_state: Calc.Pending,
-    pending_eval_ids:
-      /* The pending sweep feeds only the (default-off) incremental
-         deco, and clearing it walks every reused elaboration subtree
-         — skip the walk when nothing will read it. */
-      settings.show_incremental_deco
-        ? EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids)
-        : [],
-  };
-
-  let with_merged_stream =
-      (~settings: Settings.t, stream, model: Model.t): Model.t => {
-    let current =
-      model.streaming_outbox
-      |> Calc.get_saved(None)
-      |> Option.value(~default=IncrEval.empty_outbox);
-    {
-      ...model,
-      streaming_outbox:
-        Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
-      streaming_state: Calc.Pending,
-      pending_eval_ids:
-        settings.show_incremental_deco
-          ? EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids)
-          : [],
-    };
-  };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
@@ -268,30 +210,39 @@ module Update = {
         theorems,
       };
     | (UpdateResult(result), _) =>
-      with_result(result, model) |> Updated.return_quiet
-    | (ApplyWorkerMessages(plan, streams, result), _) =>
-      let model =
-        List.fold_left(
-          streams,
-          ~init=
-            switch (plan) {
-            | Some(plan) => with_plan(~settings, plan, model)
-            | None => model
-            },
-          ~f=(model, stream) =>
-          with_merged_stream(~settings, stream, model)
-        );
-      (
-        switch (result) {
-        | Some(result) => with_result(result, model)
-        | None => model
-        }
-      )
-      |> Updated.return_quiet;
-    | (UpdateStreamingEval(stream), _) =>
-      with_plan(~settings, stream, model) |> Updated.return_quiet
+      {
+        ...model,
+        result: Calc.NewValue(result),
+        pending_eval_ids:
+          switch (result) {
+          | ProgramResult.ResultPending(_) => model.pending_eval_ids
+          | ProgramResult.ResultOk(_)
+          | ProgramResult.ResultFail(_) => []
+          },
+      }
+      |> Updated.return_quiet
+    | (StartStreamingEval, _) =>
+      {
+        ...model,
+        result: Calc.NewValue(ProgramResult.evaluating),
+        streaming_outbox: Calc.Calculated(Some(IncrEval.empty_outbox)),
+        streaming_state: Calc.Pending,
+      }
+      |> Updated.return_quiet
     | (MergeStreamingEval(stream), _) =>
-      with_merged_stream(~settings, stream, model) |> Updated.return_quiet
+      let current =
+        model.streaming_outbox
+        |> Calc.get_saved(None)
+        |> Option.value(~default=IncrEval.empty_outbox);
+      {
+        ...model,
+        streaming_outbox:
+          Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
+        streaming_state: Calc.Pending,
+        pending_eval_ids:
+          EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
+      }
+      |> Updated.return_quiet;
     };
   };
 
@@ -309,7 +260,6 @@ module Update = {
           result,
           dynamics,
           incr_eval,
-          predicted_reuse,
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
@@ -333,20 +283,22 @@ module Update = {
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
-     * (during which `result` itself is ResultPending). */
-    let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
+     * (during which `result` itself is ResultPending). What an evaluation
+     * that an edit cut short has sent is not added: entries hold for each
+     * other only when one evaluation made or reused them all. */
+    /* a cache from before a foreign write may hold a query's old answer */
+    let prev_incr =
+      Calc.is_new(foreign)
+        ? IncrEval.empty : incr_eval |> Calc.get_saved(IncrEval.empty);
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
-     * entries contain OCaml closures. LAZY: the projection folds the
-     * WHOLE info_map (O(program)), and this calculate runs on every
-     * action — including each streaming-eval update, where nothing
-     * forces it. Post-load stream processing on mega programs was
-     * paying it hundreds of times. */
+     * entries contain OCaml closures. Lazy so unchanged updates skip
+     * going through the info map. */
     let eval_info_map =
       lazy(
         EvalInfo.of_info_map(
-          ~probe_all=Calc.get_value(settings).probe_all,
           ~targets=Calc.get_value(targets),
+          ~probe_all=Calc.get_value(settings).probe_all,
           statics.info_map,
         )
       );
@@ -366,11 +318,8 @@ module Update = {
           queue_worker({
             expr: elab,
             eval_info_map: Lazy.force(eval_info_map),
-            /* The worker keeps its own cache from this key's last run. */
-            prev: IncrEval.empty,
-            use_held_prev: true,
+            prev: prev_incr,
             foreign: Language.ForeignStore.snapshot(),
-            foreign_version: Language.ForeignStore.version^,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -379,12 +328,8 @@ module Update = {
             WorkerServer.evaluate_sync({
               expr: elab,
               eval_info_map: Lazy.force(eval_info_map),
-              /* a cache from before a foreign write may hold a query's
-                 old answer */
-              prev: Calc.is_new(foreign) ? IncrEval.empty : prev_incr,
-              use_held_prev: false,
+              prev: prev_incr,
               foreign: Language.ForeignStore.snapshot(),
-              foreign_version: Language.ForeignStore.version^,
             })
           ) {
           | Ok((exp, state)) =>
@@ -431,22 +376,6 @@ module Update = {
       | OldValue(ProgramResult.ResultFail(_)) => []
       };
 
-    /* Clear on a fresh eval request; ReusePlan / sync path re-fills it.
-     * Otherwise keep the last prediction so the frozen tint stays useful
-     * after a fast eval completes. */
-    let predicted_reuse =
-      switch (result, queue_worker) {
-      | (NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)), _) => IncrEval.empty
-      | (NewValue(ProgramResult.ResultOk(_)), None) =>
-        ReusePass.reuse_pass(
-          ~prev=prev_incr,
-          ~eval_info=Lazy.force(eval_info_map),
-          ~env=Builtins.env_init,
-          Calc.get_value(elab),
-        )
-      | _ => predicted_reuse
-      };
-
     let streaming_state =
       streaming_state
       |> {
@@ -472,39 +401,7 @@ module Update = {
         and.calc streaming_state = streaming_state;
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
-          let fresh = dynamics_of_state(state);
-          /* Streaming restarts with empty results on every eval, so for
-             short evaluations test marks blink out and probe/livelit
-             samples drop to nothing (livelits then dim to their
-             last-good view). Keep the previous run's entries for
-             anything the stream hasn't reached yet — fresh results win
-             per id, and entries for deleted ids are harmless (nothing
-             looks them up) and are replaced wholesale at ResultOk. */
-          switch (dynamics |> Calc.get_saved(None)) {
-          | Some(old) =>
-            let fresh_ids =
-              List.map(~f=fst, fresh.Dynamics.test_results.test_map);
-            let carried =
-              List.filter(
-                ~f=((id, _)) => !List.mem(fresh_ids, id, ~equal=Id.equal),
-                old.Dynamics.test_results.test_map,
-              );
-            Some({
-              ...fresh,
-              test_results:
-                TestResults.mk_results(
-                  fresh.Dynamics.test_results.test_map @ carried,
-                ),
-              probe_map:
-                Id.Map.merge_skewed(
-                  fresh.Dynamics.probe_map,
-                  old.Dynamics.probe_map,
-                  ~combine=(~key as _, fresh_samples, _old) =>
-                  fresh_samples
-                ),
-            });
-          | None => Some(fresh)
-          };
+          Some(dynamics_of_state(state))
         | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
           dynamics |> Calc.get_saved(None)
@@ -516,17 +413,12 @@ module Update = {
     let incr_eval =
       incr_eval
       |> {
-        let.calc result = result
-        and.calc streaming_outbox = streaming_outbox;
-        switch (result, streaming_outbox) {
-        | (ProgramResult.ResultPending(_), Some(streaming_outbox)) => {
-            ...streaming_outbox.completed,
-            steps: Calc.get_saved(IncrEval.empty, incr_eval).steps,
-          }
-        | (ProgramResult.ResultPending(_), None) =>
+        let.calc result = result;
+        switch (result) {
+        | ProgramResult.ResultPending(_) =>
           incr_eval |> Calc.get_saved(IncrEval.empty)
-        | (ProgramResult.ResultFail(_), _) => IncrEval.empty
-        | (ProgramResult.ResultOk({ state, _ }), _) => state.incr_eval
+        | ProgramResult.ResultFail(_) => IncrEval.empty
+        | ProgramResult.ResultOk({ state, _ }) => state.incr_eval
         };
       };
 
@@ -581,7 +473,7 @@ module Update = {
               OldValue(
                 SemanticCtx.of_ctx_and_env(
                   Builtins.ctx_init(None),
-                  Builtins.closure_env,
+                  Builtins.env_init,
                 ),
               ),
             elab,
@@ -612,7 +504,6 @@ module Update = {
         result: result |> Calc.make_old,
         dynamics: dynamics |> Calc.save,
         incr_eval: incr_eval |> Calc.save,
-        predicted_reuse,
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
@@ -876,7 +767,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
+              ~measured=editor.syntax.measured,
               result,
             ),
           ]
@@ -929,7 +820,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
+              ~measured=editor.syntax.measured,
               result,
             ),
           ]
@@ -952,7 +843,7 @@ module View = {
             | Some(result) => [
                 test_result_layer(
                   ~font_metrics=globals.font_metrics,
-                  ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
+                  ~measured=editor.syntax.measured,
                   result,
                 ),
               ]
@@ -969,7 +860,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
+              ~measured=editor.syntax.measured,
               result,
             ),
           ]

@@ -5,21 +5,24 @@ type row_data = {
   left_tip: option(Util.Direction.t),
   right_tip: option(Util.Direction.t),
 };
+/* A segment's rows, with blank rows bridged from their neighbours. */
 let rows_of_segment:
   (
-    ~trim_ws: bool=?,
     ~measured: Haz3lcore.Measured.t,
     ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,
     ~shape_init: ShardDec.tip,
     Haz3lcore.Segment.t
   ) =>
   list((Haz3lcore.Measured.measurement, (ShardDec.tip, ShardDec.tip)));
-/* Clip partial-token boundaries for char-level selections. */
-let clip_char_selection:
-  (~measured: Haz3lcore.Measured.t, Haz3lcore.Zipper.t, list(row_data)) =>
+/* The rows a selection's backing covers, clipped to the boundaries of a
+   char-level selection. */
+let selection_rows:
+  (
+    ~measured: Haz3lcore.Measured.t,
+    ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,
+    Haz3lcore.Zipper.t
+  ) =>
   list(row_data);
-let row_data_of:
-  (Haz3lcore.Measured.measurement, (ShardDec.tip, ShardDec.tip)) => row_data;
 type bbox = {
   min_col: float,
   max_col: float,
@@ -28,7 +31,6 @@ type bbox = {
 };
 let of_segment:
   (
-    ~trim_ws: bool=?,
     ~measured: Haz3lcore.Measured.t,
     ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,
     ~font_metrics: FontMetrics.t,

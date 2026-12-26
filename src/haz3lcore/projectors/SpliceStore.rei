@@ -1,30 +1,34 @@
-type effect =
-  | New(string, Language.TermBase.exp_t)
-  | Set(string, Language.TermBase.exp_t)
-  | Declare(string, Language.TermBase.typ_t);
-let splice_ref:
-  Language.TermBase.exp_t => option((string, Language.TermBase.exp_t));
-let mk_ref: (string, Language.TermBase.exp_t) => Language.TermBase.exp_t;
-let has_unwritable_string: Language.TermBase.exp_t => bool;
-let code_of_exp:
-  Language.TermBase.exp_t => result(Language.TermBase.exp_t, string);
-let code_of_init:
-  Language.TermBase.exp_t => result(Language.TermBase.exp_t, string);
-let mk_splice: (Uuidm.t, Language.TermBase.exp_t) => Language.TermBase.exp_t;
-let mk_typed_splice:
-  (Uuidm.t, Language.TermBase.exp_t, Language.TermBase.typ_t) =>
-  Language.TermBase.exp_t;
-let typ_of_typ_value:
-  Language.TermBase.exp_t => option(Language.TermBase.typ_t);
-let declared_types:
-  Language.TermBase.exp_t => list((string, Language.TermBase.typ_t));
+/* Where a defined livelit's splices live: in the program text, each
+   written into its use's model where the ref to it is. See SpliceStore.re. */
+
+/* Code as text, parsed as an expression, for a module below the parser:
+   ProjectorInfo sets it. */
+let parse: ref(string => option(Language.Exp.t));
+
+/* A splice holding code, by its id, in parens. */
+let mk_splice: (Util.Id.t, Language.Exp.t) => Language.Exp.t;
+
+/* The ids of the splices a use's model argument holds. */
+let splice_ids: Language.Exp.t => list(string);
+
+/* A model with each ref's value given by the function, from the splice's
+   id and the value the ref holds. */
+let map_refs:
+  ((string, Language.Exp.t) => Language.Exp.t, Language.Exp.t) =>
+  Language.Exp.t;
+
+/* A model with every ref holding a hole, as an update is given it. */
+let blank_refs: Language.Exp.t => Language.Exp.t;
+
+/* The model value an init or update answered, as program text: each ref
+   written as the splice it names, with the new and set splices of the
+   effects, in which code is text, parsed by ~parse. ~existing are the
+   ids of the splices the use holds. */
 let write_model:
   (
-    ~effects: list(effect),
+    ~parse: string => option(Language.Exp.t),
+    ~effects: list(Language.UserLivelitEval.splice_effect),
     ~existing: list(string),
-    ~declared: list((string, Language.TermBase.typ_t))=?,
-    Language.TermBase.exp_t
+    Language.Exp.t
   ) =>
-  Language.TermBase.exp_t;
-let splice_ids:
-  Language.Grammar.exp_t(Language.IdTagged.IdTag.t) => list(string);
+  Language.Exp.t;

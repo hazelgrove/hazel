@@ -53,6 +53,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
         InfoMod(_) |
         InfoSig(_) |
         InfoMPat(_) |
+        InfoLabel(_) |
         Secondary(_),
       )
     | None => None

@@ -125,5 +125,5 @@ jobs:
       - name: Run quick tests
         run: |
           export DUNE_CACHE=enabled
-          dune build @test-quick --profile dev --force
+          dune build @test-quick --profile dev
         timeout-minutes: 30

@@ -39,7 +39,7 @@ module ValueCheckerEVMode: {
     | (Expr, Indet) => Expr
     | (_, Indet) => Indet
     | (_, Value) => Value
-    | (_, Step(_)) => Expr
+    | (_, Step(_) | ModuleStep(_)) => Expr
     };
 
   let (and.) = ((v1, r1), (v2, r2)) => {

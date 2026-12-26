@@ -11,24 +11,11 @@ open Poly;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type v = (list(option(string)), list(list(Exp.t))); /* (headers, rows) */
 
-/* Open column menu: column index + Menu state (path + selected_idx).
- * The Menu module owns the inner state — projector code never reads it. */
+/* Nothing to persist: its only state is the open column menu (OpenMenu). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type menu_state = option((int, Menu.t));
+type model = unit;
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type m = {menu_state};
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type a =
-  | CloseMenu
-  | ShowMenu(int)
-  | MenuAction(Menu.action);
-
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type model = m;
-
-/* Table actions that can be performed on columns */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type action = a;
+type action = unit;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type value = v;
@@ -36,11 +23,30 @@ type value = v;
 /* Column menu items use the shared `Util.Menu` framework. */
 type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 
+/* A drawer is drawn again for each letter typed, and in Many mode with up to
+ * 30 tables. What depends only on a table's value is done once for it. */
+let parsed: PhysMemo.t(Exp.t, option(v)) = PhysMemo.create();
+type columns = {
+  numeric: list(bool),
+  widths: Lazy.t(list(int)),
+};
+let columns: PhysMemo.t(list(list(Exp.t)), columns) = PhysMemo.create();
+/* By row: `parse` makes a list for each, so none is in two tables. */
+let cells: PhysMemo.t(list(Exp.t), list(Node.t)) = PhysMemo.create();
+/* By header list, which `parse` makes once for a table */
+let headings: PhysMemo.t(list(option(string)), list(option(Node.t))) =
+  PhysMemo.create();
+let forget_cells = () => {
+  PhysMemo.clear(cells);
+  PhysMemo.clear(headings);
+};
+
 /* Parse an expression into table structure */
-let parse = (_sort: Sort.t, exp: Exp.t) => parse_table(exp);
+let parse = (_sort: Sort.t, exp: Exp.t) =>
+  PhysMemo.find_or_add(parsed, exp, ~compute=() => parse_table(exp));
 
 /* Initialize table model from parsed value */
-let empty = { menu_state: None };
+let empty = ();
 let init = (_: v) => empty;
 
 /* Never auto-selected: any list of tuples parses as a table, and the
@@ -50,6 +56,9 @@ let auto_applies = (_: value): bool => false;
 /* Header + data rows; each table row is one line-height tall (proj-table.css
  * zeroes cell padding and cells hold single-line abbreviated values). */
 let drawer_rows = ((_, rows): v): int => List.length(rows) + 1;
+
+/* Column menus and + act on the value */
+let drawer_only = true;
 
 /* Local builders that wrap Menu.item constructors with the column menu's
  * conventions: hover updates selection, tooltips on every leaf row. */
@@ -66,7 +75,7 @@ let build_column_menu =
       info: info,
       h: string,
       dyn_type: option(Typ.t),
-      local: action => Ui_effect.t(unit),
+      close: unit => Ui_effect.t(unit),
       parent: external_action => Ui_effect.t(unit),
     )
     : menu_data => {
@@ -77,8 +86,8 @@ let build_column_menu =
   let can_move_right = can_move_column(columns_opt, h, false);
   let apply = ts =>
     switch (to_segment(info, ts)) {
-    | Some(seg) => Effect.Many([local(CloseMenu), parent(SetSyntax(seg))])
-    | None => local(CloseMenu)
+    | Some(seg) => Effect.Many([close(), parent(SetSyntax(seg))])
+    | None => close()
     };
 
   let column_cls = Option.bind(column_type, ~f=atom_cls_of_typ);
@@ -179,13 +188,13 @@ let build_column_menu =
     leaf(~tooltip="Sort from lowest to highest", "Ascending", () =>
       switch (sort_column(column_type, h, false)) {
       | Some(ts) => apply(ts)
-      | None => local(CloseMenu)
+      | None => close()
       }
     ),
     leaf(~tooltip="Sort from highest to lowest", "Descending", () =>
       switch (sort_column(column_type, h, true)) {
       | Some(ts) => apply(ts)
-      | None => local(CloseMenu)
+      | None => close()
       }
     ),
   ];
@@ -200,7 +209,7 @@ let build_column_menu =
             () =>
             switch (move_column(dyn_type, h, true)) {
             | Some(t) => apply([t])
-            | None => local(CloseMenu)
+            | None => close()
             }
           ),
         ]
@@ -215,7 +224,7 @@ let build_column_menu =
             () =>
             switch (move_column(dyn_type, h, false)) {
             | Some(t) => apply([t])
-            | None => local(CloseMenu)
+            | None => close()
             }
           ),
         ]
@@ -230,7 +239,7 @@ let build_column_menu =
     leaf(~tooltip="Change this column's label", "Rename", () => {
       let new_column_name = JsUtil.prompt("New column name:", h);
       switch (new_column_name) {
-      | None => local(CloseMenu)
+      | None => close()
       | Some(new_name) => apply([rename_column(h, new_name)])
       };
     }),
@@ -308,7 +317,7 @@ let items_for_column =
       info: info,
       exp: Exp.t,
       headers: list(option(string)),
-      local: action => Ui_effect.t(unit),
+      close: unit => Ui_effect.t(unit),
       parent: external_action => Ui_effect.t(unit),
       col: int,
     )
@@ -321,18 +330,30 @@ let items_for_column =
       | Some(_) as ty => ty
       | None => get_dynamic_type(exp)
       };
-    build_column_menu(info, name, dyn_type, local, parent);
+    build_column_menu(info, name, dyn_type, close, parent);
   };
+
+/* Tells this table from the others on the page, by its probe and `scope` (the
+   sample, in Many mode): they all draw the ids made from it. */
+let table_key = (probe: Id.t, ~scope: string): string =>
+  Id.to_string(probe) ++ (scope == "" ? "" : "-" ++ scope);
+let column_menu = (probe: Id.t, ~scope: string, i: int): OpenMenu.owner => {
+  probe,
+  element: Printf.sprintf("column-menu-%s-%d", table_key(probe, ~scope), i),
+};
 
 /* Main table rendering function */
 let render =
     (
+      ~scope: string,
+      ~max_rows: option(int),
+      ~editor_active: bool,
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
       ~view_seg: (Sort.t, Segment.t) => Node.t,
-      ~model: model, /* (column_index, menu_path) */
-      ~local: action => Ui_effect.t(unit),
+      ~model as (): model,
+      ~local as _: action => Ui_effect.t(unit),
       ~parent: external_action => Ui_effect.t(unit),
       ~sort: Sort.t,
       _: unit,
@@ -340,34 +361,41 @@ let render =
     : Node.t => {
   let is_readonly = sort != Sort.Exp;
   let (headers, rows) = value;
-  let menu_button_id = i => "column-menu-button-" ++ string_of_int(i);
+  let { numeric, widths } =
+    PhysMemo.find_or_add(columns, rows, ~compute=() =>
+      {
+        numeric: numeric_columns(rows),
+        widths: lazy(column_widths(info.utility, rows)),
+      }
+    );
+  let menu_of = column_menu(info.id, ~scope);
   let make_menu_button = i =>
     Node.div(
       ~attrs=[
-        Attr.id(menu_button_id(i)),
         /* `menu-trigger` exempts the button from MenuListener's
          * click-outside detection so opening + closing both flow
-         * through ShowMenu, letting it toggle the same column. */
+         * through the toggle. */
         Attr.classes(["icon", "closure-nav-button", "menu-trigger"]),
-        Attr.on_click_js_of_ocaml(_ => local(ShowMenu(i))),
+        Attr.on_click_js_of_ocaml(_ => OpenMenu.toggle(menu_of(i))),
         Attr.title("Column options"),
       ],
       [Node.text("⋮")],
     );
 
+  let heading_views =
+    PhysMemo.find_or_add(headings, headers, ~compute=() =>
+      List.map(
+        ~f=Option.map(~f=heading_view(info.utility, view_seg)),
+        headers,
+      )
+    );
   let header_cells =
     List.mapi(
       ~f=
         (i, h) => {
           let (label_node, has_name) =
-            switch (h) {
-            | Some(name) => (
-                Node.span(
-                  ~attrs=[Attr.classes(["column-label"])],
-                  [Node.text(name)],
-                ),
-                true,
-              )
+            switch (List.nth_exn(heading_views, i)) {
+            | Some(view) => (view, true)
             | None => (WebUtil.empty_hole_svg(), false)
             };
           let menu_button = make_menu_button(i);
@@ -376,53 +404,49 @@ let render =
             is_readonly || !has_name ? Node.none : menu_button,
           ];
 
+          let menu = menu_of(i);
+          let menu_t = editor_active ? OpenMenu.state(menu) : None;
+          let close = () => OpenMenu.close(menu);
+          let items = () =>
+            items_for_column(info, exp, headers, close, parent, i);
+          if (editor_active) {
+            ColumnMenuListener.sync(
+              ~owner=menu.element,
+              ~menu_open=Menu.is_open(menu_t),
+              ~on_close=close,
+              ~handle_key=
+                key =>
+                  Menu.key_dispatcher(
+                    ~items=items(),
+                    ~dispatch_menu=OpenMenu.update(menu),
+                    ~dispatch_action=thunk => thunk(),
+                    menu_t,
+                    key,
+                  ),
+              (),
+            );
+          };
           let full_content =
-            switch (h, model.menu_state) {
-            | (Some(_), Some((j, menu_t))) when i == j =>
-              let items =
-                items_for_column(info, exp, headers, local, parent, j);
+            switch (h, menu_t) {
+            | (Some(_), Some(_)) =>
               let menu_nodes =
                 Menu.render(
                   ~inject_action=thunk => thunk(),
-                  ~inject_menu=a => local(MenuAction(a)),
+                  ~inject_menu=OpenMenu.update(menu),
                   ~item_class="named-menu-item",
-                  ~items,
+                  ~items=items(),
                   menu_t,
                 );
-              let dir =
-                Menu.direction_from_id(
-                  ~menu_height=200.0,
-                  ~menu_width=180.0,
-                  menu_button_id(i),
-                );
-              let dir_class =
-                switch (dir) {
-                | { vertical: `Down, horizontal: `Right } => "cm-down-right"
-                | { vertical: `Down, horizontal: `Left } => "cm-down-left"
-                | { vertical: `Up, horizontal: `Right } => "cm-up-right"
-                | { vertical: `Up, horizontal: `Left } => "cm-up-left"
-                };
               /* A FloatingElement (position: fixed) at the corner of the
                * header cell it opens from, as the boxes around a table
                * clip: the box a cell's code scrolls in (cell.css) and a
-               * scrolling drawer. The .cm-* class translates the menu to
-               * open away from that corner. */
+               * scrolling drawer. `flip` opens it where there is room,
+               * measured after the render: before, a cell that the press
+               * selects isn't yet the selected one. */
               let float_attrs = [
                 Attr.create("data-float-anchor-class", "menu-open"),
-                Attr.create(
-                  "data-float-anchor-edge",
-                  switch (dir.vertical) {
-                  | `Down => "bottom"
-                  | `Up => "top"
-                  },
-                ),
-                Attr.create(
-                  "data-float-anchor-edge-x",
-                  switch (dir.horizontal) {
-                  | `Right => "left"
-                  | `Left => "right"
-                  },
-                ),
+                Attr.create("data-float-anchor-edge", "bottom"),
+                Attr.create("data-float-flip", "true"),
                 Attr.create("data-float-local-top", "0"),
                 Attr.create("data-float-local-left", "0"),
                 Attr.create(
@@ -434,13 +458,11 @@ let render =
               @ [
                 Node.div(
                   ~attrs=[
-                    Attr.id("column-menu-" ++ string_of_int(i)),
+                    Attr.id(menu.element),
                     Attr.classes([
                       "context-menu",
-                      "nut-menu",
                       "column-menu",
                       "floating-fixed",
-                      dir_class,
                     ]),
                     ...float_attrs,
                   ],
@@ -454,10 +476,10 @@ let render =
               ];
             | _ => content
             };
-          let is_menu_open =
-            Option.exists(model.menu_state, ~f=((j, _)) => i == j);
           Node.th(
-            ~attrs=is_menu_open ? [Attr.classes(["menu-open"])] : [],
+            ~attrs=
+              (Menu.is_open(menu_t) ? [Attr.classes(["menu-open"])] : [])
+              @ numeric_attrs(numeric, i),
             full_content,
           );
         },
@@ -486,62 +508,28 @@ let render =
       header_cells;
     };
 
-  /* Sync the document-level click-outside + keyboard listeners. */
-  let handle_key = (key: string): option(Ui_effect.t(unit)) =>
-    switch (model.menu_state) {
-    | None => None
-    | Some((col, menu_t)) =>
-      let items = items_for_column(info, exp, headers, local, parent, col);
-      Menu.key_dispatcher(
-        ~items,
-        ~dispatch_menu=a => local(MenuAction(a)),
-        ~dispatch_action=thunk => thunk(),
-        menu_t,
-        key,
+  let row = (row: list(Exp.t)): list(Node.t) => {
+    let cells =
+      PhysMemo.find_or_add(cells, row, ~compute=() =>
+        row_cells(~numeric, info.utility, view_seg, row)
       );
-    };
-  ColumnMenuListener.sync(
-    ~menu_open=Option.is_some(model.menu_state),
-    ~on_close=() => local(CloseMenu),
-    ~handle_key,
-    (),
-  );
-  table_view(
-    ~header_cells,
-    ~rows=
-      List.map(
-        ~f=
-          row => {
-            let cells = row_cells(info.utility, view_seg, row);
-            is_readonly ? cells : cells @ [Node.td([])];
-          },
-        rows,
-      ),
-  );
-};
-
-let menu_col = (st: menu_state): option(int) =>
-  Option.map(~f=((c, _)) => c, st);
-
-let update: (model, action) => model = (model, action) => {
-  switch (action) {
-  | CloseMenu => { menu_state: None }
-  | ShowMenu(i) when Some(i) == menu_col(model.menu_state) => {
-      menu_state: None,
-    }
-  | ShowMenu(i) => { menu_state: Some((i, Menu.opened)) }
-  | MenuAction(a) =>
-    switch (model.menu_state) {
-    | Some((col, menu_t)) =>
-      let new_menu = Menu.update(a, menu_t);
-      switch (new_menu) {
-      | None => { menu_state: None }
-      | Some(_) => { menu_state: Some((col, new_menu)) }
-      };
-    | None => model
-    }
+    is_readonly ? cells : cells @ [Node.td([])];
+  };
+  switch (max_rows) {
+  | Some(max_rows) when List.length(rows) + 1 > max_rows =>
+    table_preview(
+      ~max_rows,
+      ~widths=Lazy.force(widths),
+      ~header_cells,
+      ~row,
+      rows,
+    )
+  | Some(_)
+  | None => table_view(~header_cells, ~rows=List.map(~f=row, rows))
   };
 };
+
+let update = ((): model, (): action): model => ();
 
 let table_icon =
   SvgUtil.simple_icon(

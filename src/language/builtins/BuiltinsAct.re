@@ -189,8 +189,10 @@ let ctx_entries: list(Ctx.entry) =
   List.map(type_names, ~f=name =>
     Ctx.TVarEntry({
       name: TyVar.of_written(name),
+      in_term: TyVar.of_written(name),
       id: Id.invalid,
       kind: Ctx.Abstract,
+      typ_kind: TypKind.of_param_count(0),
     })
   );
 
@@ -232,8 +234,15 @@ let adopt = (k: kind, xs: array(float)): (int, DHExp.t) => {
 let record_fields = (d: DHExp.t): option(list((string, DHExp.t))) =>
   switch (DHExp.term_of(peel(d))) {
   | Tuple([_, ..._] as es) =>
-    Option.all(List.map(es, ~f=DHExp.match_tup_label))
-  | TupLabel(_) => Option.map(DHExp.match_tup_label(peel(d)), ~f=f => [f])
+    Option.all(
+      List.map(es, ~f=entry =>
+        switch (entry) {
+        | Grammar.Labeled(_, { term: Label(l), _ }, v) => Some((l, v))
+        | Labeled(_)
+        | Unlabeled(_) => None
+        }
+      ),
+    )
   | _ => None
   };
 /* a record's fields under a new handle: obj, and a host's record, handed over */
@@ -248,10 +257,8 @@ let adopt_obj = (fs: list((string, DHExp.t))): (int, DHExp.t) => {
 };
 /* an object's fields as a record, a copy */
 let record_of = (fs: array((string, DHExp.t))): DHExp.t =>
-  Fresh.Exp.tuple(
-    List.map(Array.to_list(fs), ~f=((l, v)) =>
-      Fresh.Exp.tup_label(Fresh.Exp.label(l), v)
-    ),
+  Fresh.Exp.tuple_entries(
+    List.map(Array.to_list(fs), ~f=((l, v)) => Fresh.Exp.labeled(l, v)),
   );
 /* the field k of the object o: its object's fields and its index there */
 let field_at =
@@ -323,12 +330,12 @@ let sum_of = (d: DHExp.t): option((string, DHExp.t)) =>
   };
 let parts = (d: DHExp.t): list(DHExp.t) =>
   switch (DHExp.term_of(peel(d))) {
-  | Tuple(ds) => List.map(ds, ~f=peel)
+  | Tuple(ds) => List.map(ds, ~f=entry => peel(TupleEntry.value(entry)))
   | _ => [d]
   };
 let unit = (): DHExp.t => Fresh.Exp.tuple([]);
 /* (Matthew and Cyrus, 12-24) A JS(T) runs only in a livelit's mutation context, its init and update: the livelit
-   runner (UpdateCmdRunner) runs it by this builtin, which no program can name (`%` is not lexable), so a JS value
+   runner (UserLivelitEval.walk_js) runs it by this builtin, which no program can name (`%` is not lexable), so a JS value
    anywhere else is just a value. run_in's scoped ST runs are pure and run through it too. */
 let run_js_name = "%run_js";
 let run = (d: DHExp.t): DHExp.t =>
@@ -542,7 +549,7 @@ let fns: list(fn) = [
     /* a pure read, for an array filled once and not changed while Hazel holds it (a table of constants) */
 
     name: "peek",
-    arg: Prod([unknown(Internal), int()]),
+    arg: prod([unknown(Internal), int()]).term,
     ret: Unknown(Internal),
     imp:
       binary((a, i) =>
@@ -555,7 +562,7 @@ let fns: list(fn) = [
   },
   {
     name: "cell",
-    arg: Prod([unknown(Internal), int()]),
+    arg: prod([unknown(Internal), int()]).term,
     ret: Named("Cell", [q()]),
     imp: binary((a, i) => Some(ctr("%Cell", Fresh.Exp.tuple([a, i])))),
     custom_statics: None,
@@ -569,7 +576,7 @@ let fns: list(fn) = [
   },
   {
     name: "set",
-    arg: Prod([cell_of(q()), unknown(Internal)]),
+    arg: prod([cell_of(q()), unknown(Internal)]).term,
     ret: Named("JS", [prod([])]),
     imp: binary((c, v) => Some(ctr("%Set", Fresh.Exp.tuple([c, v])))),
     custom_statics: None,
@@ -583,14 +590,14 @@ let fns: list(fn) = [
   },
   {
     name: "bind",
-    arg: Prod([js_of(q()), arrow(unknown(Internal), js_of(q()))]),
+    arg: prod([js_of(q()), arrow(unknown(Internal), js_of(q()))]).term,
     ret: Named("JS", [q()]),
     imp: binary((m, k) => Some(ctr("%Bind", Fresh.Exp.tuple([m, k])))),
     custom_statics: None,
   },
   {
     name: "each",
-    arg: Prod([int(), int(), arrow(int(), js_of(q()))]),
+    arg: prod([int(), int(), arrow(int(), js_of(q()))]).term,
     ret: Named("JS", [prod([])]),
     imp: d => {
       let-unbox ds = (Tuple(3), d);
@@ -624,7 +631,7 @@ let fns: list(fn) = [
   },
   {
     name: "field",
-    arg: Prod([obj_of(q()), string()]),
+    arg: prod([obj_of(q()), string()]).term,
     ret: Named("Cell", [q()]),
     imp: binary((o, k) => Some(ctr("%Cell", Fresh.Exp.tuple([o, k])))),
     custom_statics: None,
@@ -641,7 +648,7 @@ let fns: list(fn) = [
        tuple (each part an argument), () (none) or one value; its answer the method's. A host's object only: here, in
        the interpreter, it has no host to call, and stays as it is */
     name: "call",
-    arg: Prod([q(), string(), q()]),
+    arg: prod([q(), string(), q()]).term,
     ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
@@ -664,7 +671,7 @@ let fns: list(fn) = [
     /* (ticket 926) try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
        operations, which still propagate), answer d instead */
     name: "try_act",
-    arg: Prod([js_of(q()), q()]),
+    arg: prod([js_of(q()), q()]).term,
     ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
@@ -673,7 +680,7 @@ let fns: list(fn) = [
     /* (ticket 926) try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
        action answers instead */
     name: "try_catch",
-    arg: Prod([js_of(q()), arrow(string(), js_of(q()))]),
+    arg: prod([js_of(q()), arrow(string(), js_of(q()))]).term,
     ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
@@ -682,7 +689,7 @@ let fns: list(fn) = [
     /* (ticket 924) try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
        what it threw, thrown on (JavaScript's try ... finally) */
     name: "try_finally",
-    arg: Prod([js_of(q()), js_of(prod([]))]),
+    arg: prod([js_of(q()), js_of(prod([]))]).term,
     ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
@@ -698,7 +705,7 @@ let fns: list(fn) = [
   {
     /* (ticket 927) construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
     name: "construct",
-    arg: Prod([q(), q()]),
+    arg: prod([q(), q()]).term,
     ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
@@ -706,7 +713,7 @@ let fns: list(fn) = [
   {
     /* (ticket 929) defined(o, "f"): whether o has the field f, neither missing nor null */
     name: "defined",
-    arg: Prod([q(), string()]),
+    arg: prod([q(), string()]).term,
     ret: Named("JS", [bool()]),
     imp: _ => None,
     custom_statics: None,
@@ -714,7 +721,7 @@ let fns: list(fn) = [
   {
     /* (ticket 929) field_or(o, "f", d): o's field f, or d where it is missing or null */
     name: "field_or",
-    arg: Prod([q(), string(), q()]),
+    arg: prod([q(), string(), q()]).term,
     ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
@@ -722,7 +729,7 @@ let fns: list(fn) = [
   {
     /* (ticket 930) obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
     name: "obj_with",
-    arg: Prod([q(), q()]),
+    arg: prod([q(), q()]).term,
     ret: Named("JS", [q()]),
     imp: _ => None,
     custom_statics: None,
@@ -769,10 +776,11 @@ let fns: list(fn) = [
   {
     name: "bind_in",
     arg:
-      Prod([
+      prod([
         st_of(var("s"), var("a")),
         arrow(var("a"), st_of(var("s"), var("b"))),
-      ]),
+      ]).
+        term,
     ret: Named("ST", [var("s"), var("b")]),
     imp: binary((m, k) => Some(ctr("%Bind", Fresh.Exp.tuple([m, k])))),
     custom_statics: None,
@@ -791,7 +799,7 @@ let fns: list(fn) = [
        run's answer either (a cell made by cell, of no scope, can: cell's array is ?) */
 
     name: "cell_in",
-    arg: Prod([floats32_in_of(var("s")), int()]),
+    arg: prod([floats32_in_of(var("s")), int()]).term,
     ret: Named("CellIn", [var("s"), float()]),
     imp: binary((a, i) => Some(ctr("%Cell", Fresh.Exp.tuple([a, i])))),
     custom_statics: None,
@@ -805,7 +813,7 @@ let fns: list(fn) = [
   },
   {
     name: "set_in",
-    arg: Prod([cell_in_of(var("s"), float()), float()]),
+    arg: prod([cell_in_of(var("s"), float()), float()]).term,
     ret: Named("ST", [var("s"), prod([])]),
     imp: binary((c, v) => Some(ctr("%Set", Fresh.Exp.tuple([c, v])))),
     custom_statics: None,

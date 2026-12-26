@@ -17,6 +17,11 @@ let is_typ: t => option(TermBase.Typ.t) =
   fun
   | Typ(t) => Some(t)
   | _ => None;
+let is_tpat: t => option(TermBase.TPat.t) =
+  fun
+  | TPat(t) => Some(t)
+  /* Only a `TPat` wraps a type pattern. */
+  | _ => None;
 let is_drv_exp: t => option(DrvTermBase.Exp.t) =
   fun
   | Drv(Exp(e)) => Some(e)
@@ -61,6 +66,7 @@ let is_module_or_sig: t => bool =
   | Mod(_)
   | Sig(_)
   | MPat(_)
+  | Label(_)
   | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =
@@ -74,7 +80,33 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | Mod(tm) => IdTagged.ids(tm)
   | Sig(tm) => IdTagged.ids(tm)
   | MPat(tm) => IdTagged.ids(tm)
+  | Label(tm) => IdTagged.ids(tm)
   | Any () => [];
+
+/* The ids of the tiles of any's form, which are drawn together when the caret
+   is at one of them: its own, for a tuple also its entries' `=` tiles, and for
+   a projection also its label.
+   Without repeats, as the `=` of a tuple of one entry is also its own. */
+let form_ids = (any: t): list(Id.t) =>
+  (
+    switch (any) {
+    | Exp({ term: Dot(_, label), _ })
+    | Typ({ term: ProdProjection(_, label), _ }) =>
+      ids(any) @ Label.ids(label)
+    | Exp(tm) => Exp.info_ids(tm)
+    | Pat(tm) => Pat.info_ids(tm)
+    | Typ(tm) => Typ.info_ids(tm)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any () => ids(any)
+    }
+  )
+  |> List.stable_dedup(~compare=Id.compare);
 
 // Terms may consist of multiple tiles, eg the commas in an n-tuple,
 // the rules of a case expression + the surrounding case-end tile,
@@ -98,7 +130,38 @@ let rep_id =
   | Mod(tm) => IdTagged.rep_id(tm)
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
+  | Label(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
+
+let value_at_label = (id: Id.t, any: t): option(t) =>
+  switch (any) {
+  | Exp({ term: Tuple(entries) | DeferredAp(_, entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Exp(v))
+  | Pat({ term: Tuple(entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Pat(v))
+  | Typ({ term: Prod(entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Typ(v))
+  /* No other term has entries */
+  | _ => None
+  };
+
+let value_at_eq = (id: Id.t, any: t): option(t) =>
+  switch (any) {
+  | Exp({ term: Tuple(entries) | DeferredAp(_, entries), _ }) =>
+    TupleEntry.value_at_eq(id, entries) |> Option.map(~f=(v): t => Exp(v))
+  | Pat({ term: Tuple(entries), _ }) =>
+    TupleEntry.value_at_eq(id, entries) |> Option.map(~f=(v): t => Pat(v))
+  | Typ({ term: Prod(entries), _ }) =>
+    TupleEntry.value_at_eq(id, entries) |> Option.map(~f=(v): t => Typ(v))
+  /* No other term has entries */
+  | _ => None
+  };
+
+let with_types_cut = (any: t): t =>
+  map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
 
 /* The term with the type variables in its types printed apart (see
    Typ.written_apart_by). */

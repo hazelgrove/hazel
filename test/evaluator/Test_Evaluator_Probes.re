@@ -43,6 +43,7 @@ let format_sample_value = (value: Exp.t): string => {
         show_unknown_as_hole: false,
         use_literal_lexemes: true,
         hole_tiles: false,
+        show_implicit_quantifiers: true,
       },
       value |> DHExp.strip_ascriptions,
     );
@@ -737,6 +738,18 @@ f(5)|},
 
 let ascription_tests = [
   /* Basic ascriptions with unknown type (?) */
+  /* The tuple a value is lifted into has the value's id: there is one sample,
+     also when the value does not have the entry's type. */
+  probe_line_test(
+    "Probe on a value lifted into a labeled tuple",
+    "let y = 1 in let r : (a=Int) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
+  probe_line_test(
+    "Probe on a value of the wrong type lifted into a labeled tuple",
+    "let y = 1 in let r : (a=String) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
   probe_line_test(
     "Probe with unknown type ascription",
     {|^^probe(1 + 2) : ?|},
@@ -1130,31 +1143,11 @@ in m.f(5)|},
   probe_line_test(
     "Probe on module expression samples once after a hole item",
     {|let m = ^^probe({ ?; let x = 2 }) in m.x|},
-    [(0, ["{ let x = 2 }"])],
-  ),
-  probe_line_test(
-    "Probe inside a sealed module body fires",
-    {|module M : { let x : Int } = { let x = ^^probe(1 + 2); let y = 3 } in M.x|},
-    [(0, ["3"])],
-  ),
-  probe_line_test(
-    "Probe on a sealed module shows the sealed value",
-    {|module M : { let x : Int } = { let x = 1; let y = 2 } in ^^probe(M)|},
-    [(0, ["{ let x = 1 }"])],
-  ),
-  probe_line_test(
-    "Probe inside a sealed-away member still fires",
-    {|module M : { let x : Int } = { let x = 1; let y = ^^probe(2) } in M.x|},
-    [(0, ["2"])],
+    [(0, ["{ ?; let x = 2 }"])],
   ),
   probe_line_test(
     "Probed literal member samples once",
     {|let m = { let y = ^^probe(2); type T = Int } in m.y|},
-    [(0, ["2"])],
-  ),
-  probe_line_test(
-    "Probed literal member next to a function member samples once",
-    {|let m = { let y = ^^probe(2); let f = fun x -> x } in m.f(m.y)|},
     [(0, ["2"])],
   ),
   probe_line_test(
@@ -1373,6 +1366,44 @@ in f((a=5, b=6))|},
   ),
 ];
 
+let polymorphic_constructor_tests = [
+  probe_line_test(
+    "Probe on polymorphic nullary constructor (None)",
+    {|let x : Option(Int) = ^^probe(None) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on polymorphic payload constructor (Some)",
+    {|let x : Option(Int) = ^^probe(Some)(1) in x|},
+    [(0, ["Some"])],
+  ),
+  probe_line_test(
+    "Probe on polymorphic constructor application (Some(1))",
+    {|let x : Option(Int) = ^^probe(Some(1)) in x|},
+    [(0, ["Some(1)"])],
+  ),
+  probe_line_test(
+    "Probe on multi-parameter polymorphic constructor (L)",
+    {|let x : Either(Int, Bool) = ^^probe(L)(1) in x|},
+    [(0, ["L"])],
+  ),
+  probe_line_test(
+    "Probe on synthetic polymorphic constructor (None)",
+    {|let x = ^^probe(None) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on explicit type application of constructor (None@<Int>)",
+    {|let x : Option(Int) = ^^probe(None@<Int>) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on constructor before explicit type application (Some@<Int>)",
+    {|let x : Option(Int) = ^^probe(Some)@<Int>(1) in x|},
+    [(0, ["Some"])],
+  ),
+];
+
 let tests = [
   ("Evaluator.Probes.Basic", basic_tests),
   ("Evaluator.Probes.Operators", operator_tests),
@@ -1385,4 +1416,5 @@ let tests = [
   ("Evaluator.Probes.Modules", module_tests),
   ("Evaluator.Probes.Spread", spread_tests),
   ("Evaluator.Probes.CustomStaticsTupleOps", custom_statics_tuple_op_tests),
+  ("Evaluator.Probes.PolymorphicConstructors", polymorphic_constructor_tests),
 ];

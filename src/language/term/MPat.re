@@ -44,6 +44,16 @@ let rec name = (mp: t): option(Var.t) =>
   | MultiHole(_) => None
   };
 
+/* The id of the name itself, without its annotation. */
+let rec name_id = (mp: t): option(Id.t) =>
+  switch (mp.term) {
+  | Var(_) => Some(rep_id(mp))
+  | Asc(inner, _) => name_id(inner)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+
 /* Whether the name is a hole, which a module could still be bound by. */
 let rec has_hole = (mp: t): bool =>
   switch (mp.term) {
@@ -59,16 +69,56 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+/* The value pattern that a module's name is elaborated to, as that name. None
+   for any other pattern: a `let` binds no capitalized name. */
+let rec of_pat = (p: TermBase.Pat.t): option(t) => {
+  let at = (term: term) =>
+    IdTagged.fast_copy(IdTagged.rep_id(p), IdTagged.fresh(term));
+  switch (p.term) {
+  | Var(name) when Token.is_ctr(name) => Some(at(Var(name)))
+  | Asc(inner, typ) =>
+    of_pat(inner) |> Option.map(~f=inner => at(Asc(inner, typ)))
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_)
+  | Splice(_)
+  | Ap(_) => None
+  };
+};
+
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
+let module_name_id = Id.derive_implicit(~salt="module-name");
 let rec to_pat = (mp: t): TermBase.Pat.t => {
   let at = (term: TermBase.Pat.term) =>
     IdTagged.fast_copy(rep_id(mp), IdTagged.fresh(term));
   switch (mp.term) {
-  | Var(name) => at(Var(name))
+  | Var(name) =>
+    let id = rep_id(mp);
+    IdTagged.mk_internal(
+      [id, module_name_id(id)],
+      Var(name): TermBase.Pat.term,
+    );
   | Asc(inner, typ) => at(Asc(to_pat(inner), typ))
   | Invalid(token) => at(Invalid(token))
   | EmptyHole => at(EmptyHole)
   | MultiHole(tms) => at(MultiHole(tms))
   };
 };
+
+let names_module = (p: TermBase.Pat.t): bool =>
+  switch (IdTagged.ids(p)) {
+  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
+  | [_]
+  | [] => false
+  };

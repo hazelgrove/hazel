@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Generates BuildInfo.ml on stdout; invoked by the rule in src/web/dune.
+# Generates BuildInfo.ml on stdout; invoked by the rule in
+# src/buildInfo/stamped/dune.
 set -u
 
 SHA_FULL=$(git rev-parse HEAD 2>/dev/null || echo unknown)

@@ -56,22 +56,10 @@ let make_problem_context =
       ~syntax: CachedSyntax.t,
     )
     : problem_context => {
-  let measured = syntax.main_splice.measured;
+  let measured = syntax.measured;
   /* Build row→display-line mapping: skip empty rows added by projectors */
   let row_to_line = {
-    let reversed = List.rev(measured.piece_rows);
-    let (line_numbers_rev, _) =
-      List.fold_left(
-        ~f=
-          ((acc, line_count), row) =>
-            switch (row) {
-            | [] => ([None, ...acc], line_count)
-            | _ => ([Some(line_count), ...acc], line_count + 1)
-            },
-        ~init=([], 1),
-        reversed,
-      );
-    let mapping = Array.of_list(List.rev(line_numbers_rev));
+    let mapping = Array.of_list(Measured.line_numbers(measured));
     let num_rows = Array.length(mapping);
     row => row >= 0 && row < num_rows ? mapping[row] : None;
   };
@@ -93,39 +81,6 @@ let make_problem_context =
      own term so problems don't leak across groups. */
   let id_in_this_editor = id =>
     Option.is_some(TermData.root_piece(id, syntax.term_data));
-  /* One error, one row. A transparent wrapper re-states the marks of the
-     term it wraps (`Parens` and `Projector` in Statics pass `~marks`
-     straight through), so a single error occupies a chain of nested ids:
-     `(y)` carries the free-variable mark on the variable AND on the
-     parens, and a projected livelit use carries the expansion mark on
-     `^name(model)` AND on the projector around it. Statics hands the
-     wrapper the child's mark list itself, so physical equality picks out
-     exactly the ids that inherited a mark and never two equal-looking
-     marks on unrelated terms. */
-  let inherits_marks = (marks: list(Mark.t), id: Id.t): bool =>
-    switch (Statics.Map.lookup(id, info_map)) {
-    | Some(anc) => phys_equal(Info.marks_of(anc), marks)
-    | None => false
-    };
-  let wrappers_of = (id: Id.t): list(Id.t) =>
-    switch (Option.map(Statics.Map.lookup(id, info_map), ~f=Info.marks_of)) {
-    /* An error reported without marks (Drv) has no chain to collapse;
-       [] is physically equal to every other [], so never compare it. */
-    | None
-    | Some([]) => []
-    | Some(marks) =>
-      Statics.Map.ancestors_of(id, info_map)
-      /* A term can share its id with the node around it (dev's MakeTerm
-         gives a kid its host's root tile ids), so its own id can be
-         among its ancestors: never drop the term itself. */
-      |> List.filter(~f=a => !Id.equal(a, id) && inherits_marks(marks, a))
-    };
-  /* The innermost id of a chain owns the mark; the wrappers above it are
-     the ones to drop. */
-  let inherited =
-    List.fold(statics.error_ids, ~init=Id.Set.empty, ~f=(acc, id) =>
-      List.fold(wrappers_of(id), ~init=acc, ~f=Id.Set.add)
-    );
   /* Partition error_ids into syntax and static in a single pass */
   let (syntax_error_ids, static_error_ids) =
     List.fold_right(
@@ -136,10 +91,7 @@ let make_problem_context =
              shown, as syntax a projector folds away has no piece here. */
           switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
           | (Some(ci), Some(shown))
-              when
-                Info.is_error(ci)
-                && id_in_this_editor(shown)
-                && !Id.Set.mem(inherited, id) =>
+              when Info.is_error(ci) && id_in_this_editor(shown) =>
             if (Info.is_syntax_error(ci)) {
               ([(id, ci), ...syn], stat);
             } else {
@@ -168,7 +120,7 @@ let make_problem_context =
       [];
     };
   /* Collect holes once and partition into convex (empty holes) and concave (missing operators) */
-  let all_holes = Segment.holes(syntax.main_splice.segment);
+  let all_holes = Segment.holes(syntax.segment);
   let (hole_ids, concave_holes) =
     List.partition_tf(~f=(g: Grout.t) => g.shape == Convex, all_holes);
   /* Collect projector errors with their kinds */
@@ -190,7 +142,7 @@ let make_problem_context =
     static_error_ids,
     warning_ids,
     projector_errors,
-    segment: syntax.main_splice.segment,
+    segment: syntax.segment,
     measured,
     row_to_line,
     pos,

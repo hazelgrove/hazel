@@ -27,11 +27,12 @@ let find_hole_id = (e: Exp.t): option(Id.t) => {
   };
 };
 
-let introduction_test = (before: string, expected: string) => {
+/* The program with the form introduced at its first hole, and whether the
+   context menu offers that there. */
+let introduced = (before: string): (option(string), option(bool)) => {
   open Util.OptUtil.Syntax;
-
-  let serialized = {
-    open Haz3lcore;
+  open Haz3lcore;
+  let at_hole = {
     let* zip = Parser.to_zipper(before, ~root=Exp);
     let MakeTerm.{ term: exp, term_data, _ } =
       MakeTerm.from_zip_for_sem(zip, ~root=Exp);
@@ -45,18 +46,76 @@ let introduction_test = (before: string, expected: string) => {
         ~case_rules=false,
         zip,
       );
-    let (statics, _) =
+    let (statics, elaborated) =
       Statics.mk(
         CoreSettings.on,
         Builtins.ctx_init(Some(Operators.default_mode)),
         exp,
       );
-    let+ zip = Introduce.introduce(Indicated.ci_of(zip, statics), zip);
-    Printer.of_zipper(~holes="?", zip);
+    Some((zip, statics, elaborated));
   };
-
-  check(option(string), "Introduce", Some(expected), serialized);
+  (
+    {
+      let* (zip, statics, _) = at_hole;
+      let+ introduced =
+        Introduce.introduce(Indicated.ci_of(zip, statics), zip);
+      let zip = Settle.go(~was=zip, introduced, ~root=Exp);
+      Printer.of_zipper(~holes="?", zip);
+    },
+    {
+      let+ (zip, info_map, elaborated) = at_hole;
+      Web.ContextMenu.view(
+        ~inject=_ => Ui_effect.Ignore,
+        ~inject_menu=_ => Ui_effect.Ignore,
+        ~syntax=CachedSyntax.init(zip),
+        ~info_map,
+        ~elaborated,
+        ~dynamics=Language.Dynamics.Map.empty,
+        ~font_metrics=Web.FontMetrics.init,
+        ~model=Web.ContextMenu.Model.opened,
+        zip,
+      )
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.inner_text
+      |> Core.String.is_substring(~substring="Introduce");
+    },
+  );
 };
+
+let introduction_test = (before: string, expected: string) => {
+  let (after, offered) = introduced(before);
+  check(option(string), "Introduce", Some(expected), after);
+  check(option(bool), "offered in the menu", Some(true), offered);
+};
+let no_introduction_test = (before: string) => {
+  let (after, offered) = introduced(before);
+  check(option(string), "Introduce at " ++ before, None, after);
+  check(option(bool), "offered at " ++ before, Some(false), offered);
+};
+
+/* The type pattern with the caret right after what Introduce asks to put it
+   after: a binder left to name, or else the body. */
+let introduced_caret = (ty: Typ.t): option(string) =>
+  Haz3lcore.Introduce.IntroduceExp.introduce(ty)
+  |> Option.map(~f=((e: Exp.t, id, _)) =>
+       switch (e.term) {
+       | TypFun(tp, body, _) =>
+         Id.equal(IdTagged.rep_id(body), id)
+           ? "body"
+           : (
+             switch (
+               List.findi(TPat.binders_of(tp), ~f=(_, b) =>
+                 Id.equal(IdTagged.rep_id(b), id)
+               )
+             ) {
+             | Some((i, _)) => "binder " ++ Int.to_string(i)
+             | None => "elsewhere"
+             }
+           )
+       /* The types asked about are all `poly` types. */
+       | _ => fail("Introduce on a poly type writes a typfun")
+       }
+     );
 
 let introduce_expression = (x: Typ.t): option(Exp.t) =>
   Haz3lcore.Introduce.IntroduceExp.introduce(
@@ -144,9 +203,9 @@ let tests =
             check(
               option(exp),
               "Singleton",
-              Some(Exp.(tuple([tup_label(label("l"), empty_hole())]))),
+              Some(Exp.(tuple_entries([labeled("l", empty_hole())]))),
               introduce_expression(
-                Typ.(prod([tup_label(label("l"), int())])),
+                Typ.(prod_entries([labeled("l", int())])),
               ),
             );
             check(
@@ -154,17 +213,17 @@ let tests =
               "Multiple",
               Some(
                 Exp.(
-                  tuple([
-                    tup_label(label("l"), empty_hole()),
-                    tup_label(label("l2"), empty_hole()),
+                  tuple_entries([
+                    labeled("l", empty_hole()),
+                    labeled("l2", empty_hole()),
                   ])
                 ),
               ),
               introduce_expression(
                 Typ.(
-                  prod([
-                    tup_label(label("l"), int()),
-                    tup_label(label("l2"), string()),
+                  prod_entries([
+                    labeled("l", int()),
+                    labeled("l2", string()),
                   ])
                 ),
               ),
@@ -187,10 +246,34 @@ let tests =
           check(
             option(exp),
             "Function",
-            Some(Exp.(typ_fun(TPat.empty_hole(), empty_hole(), None))),
+            Some(Exp.(typ_fun(TPat.var("a"), empty_hole(), None))),
             introduce_expression(Typ.(poly(TPat.var("a"), var("a")))),
           )
         }),
+        test_case(
+          "The caret after a type function's first hole",
+          `Quick,
+          () => {
+            check(
+              option(string),
+              "all binders named",
+              Some("body"),
+              introduced_caret(
+                Typ.(poly(TPat.(tuple([var("a"), var("b")])), var("a"))),
+              ),
+            );
+            check(
+              option(string),
+              "the second binder unnamed",
+              Some("binder 1"),
+              introduced_caret(
+                Typ.(
+                  poly(TPat.(tuple([var("a"), empty_hole()])), var("a"))
+                ),
+              ),
+            );
+          },
+        ),
         test_case("String", `Quick, () => {
           check(
             option(exp),
@@ -203,7 +286,7 @@ let tests =
           check(
             option(exp),
             "List",
-            Some(Exp.(list_lit([]))),
+            Some(Exp.(list_lit(~ty=Language.Typ.unsettled, []))),
             introduce_expression(Typ.(list(int()))),
           )
         }),
@@ -213,15 +296,12 @@ let tests =
           () => {
             let duplicate_prod =
               Typ.(
-                prod([
-                  tup_label(label("a"), int()),
-                  tup_label(label("a"), string()),
-                ])
+                prod_entries([labeled("a", int()), labeled("a", string())])
               );
             check(
               option(exp),
               "Duplicate labels should introduce single label",
-              Some(Exp.(tuple([tup_label(label("a"), empty_hole())]))),
+              Some(Exp.(tuple_entries([labeled("a", empty_hole())]))),
               introduce_expression(duplicate_prod),
             );
           },
@@ -273,6 +353,29 @@ let tests =
           },
         ),
         test_case(
+          "Type function",
+          `Quick,
+          () => {
+            introduction_test(
+              "let f : poly a -> a -> a = ? in f",
+              "let f : poly a -> a -> a = typfun a -> ? in f",
+            );
+            introduction_test(
+              "let f : poly a, b -> (a, b) -> a = ? in f",
+              "let f : poly a, b -> (a, b) -> a = typfun a, b -> ? in f",
+            );
+            introduction_test(
+              "let f : poly (a, b) -> (a, b) -> a = ? in f",
+              "let f : poly (a, b) -> (a, b) -> a = typfun a, b -> ? in f",
+            );
+            /* A binder named like a type variable in scope */
+            introduction_test(
+              "type a = Int in let f : poly a, b -> a = ? in f",
+              "type a = Int in let f : poly a, b -> a = typfun a, b -> ? in f",
+            );
+          },
+        ),
+        test_case(
           "Recursive type",
           `Quick,
           () => {
@@ -317,6 +420,12 @@ let tests =
             );
           },
         ),
+        test_case("Labeled tuple pattern", `Quick, () => {
+          introduction_test(
+            "let x : (a=Int, Int) -> Int = fun ? -> 1 in x",
+            "let x : (a=Int, Int) -> Int = fun (a=?, ?) -> 1 in x",
+          )
+        }),
         test_case("Tuple Pattern already parenthesized", `Quick, () => {
           introduction_test(
             "let x : (Int, Int) -> Int = fun (?) -> 1 in x",
@@ -332,6 +441,45 @@ let tests =
               "let ? : +A(Int) = A(1) in 1",
               "let A(?) : +A(Int) = A(1) in 1",
             );
+          },
+        ),
+        test_case(
+          "A pattern does not take apart what an implicit quantifier is around",
+          `Quick,
+          () =>
+          no_introduction_test(
+            "let p : (a -> a, Int) = (fun x -> x, 1) in case p | ? => 1 end",
+          )
+        ),
+        test_case(
+          "The type under implicit quantifiers (2955/F28)",
+          `Quick,
+          () => {
+            introduction_test(
+              "let id : a -> a = ? in id",
+              "let id : a -> a = fun ? -> ? in id",
+            );
+            introduction_test(
+              "let p : (a, b) = ? in p",
+              "let p : (a, b) = (?, ?) in p",
+            );
+            introduction_test(
+              "module M : { let id : a -> a } = { let id = ? } in M",
+              "module M : { let id : a -> a } = { let id = fun ? -> ? } in M",
+            );
+            /* One that is written, if only in an alias, is still offered. */
+            introduction_test(
+              "type P = poly a -> a -> a in let f : P = ? in f",
+              "type P = poly a -> a -> a in let f : P = typfun a -> ? in f",
+            );
+          },
+        ),
+        test_case(
+          "Nothing is offered where the type under them has no form (2955/F34)",
+          `Quick,
+          () => {
+            no_introduction_test("let x : a = ? in x");
+            no_introduction_test("let x : Option(a) = ? in x");
           },
         ),
         test_case(

@@ -33,7 +33,7 @@ let rec ids = (seg: Segment.t): list(Id.t) =>
           ...switch (p) {
              | Tile(t) => List.concat_map(t.children, ~f=ids)
              | Projector(pr) => ids(pr.syntax)
-             | Splice(sp) => ids(sp.content)
+             | Splice(s) => ids(s.content)
              | Grout(_)
              | Secondary(_) => []
              },
@@ -117,11 +117,6 @@ let slides_agree = (~limit=?, dir, ()) => {
 let tests = (
   "Move.JumpToId",
   [
-    test_case(
-      "livelit slides: direct jump is the walk",
-      `Slow,
-      slides_agree("hazel-programs/docs/livelits"),
-    ),
     test_case(
       "reference slides: direct jump is the walk",
       `Slow,

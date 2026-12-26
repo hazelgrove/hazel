@@ -2,7 +2,6 @@ include (module type of Base);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = piece;
 let secondary: Secondary.t => piece;
-let tile: tile => piece;
 let splice: splice => piece;
 let get:
   (
@@ -29,11 +28,8 @@ let is_whitespace: t => bool;
 let is_grout: t => bool;
 let is_secondary: t => bool;
 let is_tile: t => option(Tile.t);
-let is_projector: t => option(projector);
 let is_splice: t => option(splice);
-let label: t => option(Label.t);
 let is_complete: t => bool;
-let replace_id: (Util.Id.t, t) => t;
 let is_comma: t => bool;
 let is_semi: t => bool;
 let is_dot: t => bool;

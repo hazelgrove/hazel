@@ -23,6 +23,13 @@ let rec are_alpha_equiv = (alphas: alphas, x: string, y: string): bool =>
 let is_in_alphas_l = (alphas: alphas, x: string): bool =>
   List.exists(~f=((x1, _)) => String.equal(x, x1), alphas);
 
+/* A label still unknown on either side does not match */
+let known_to_agree: option(bool) => bool =
+  fun
+  | Some(true) => true
+  | Some(false)
+  | None => false;
+
 /* Match exp against another pattern exp_r.
 
      - alphas: list of alpha equivalences, e.g. [("x", "y")] means x in exp_r
@@ -43,14 +50,29 @@ let rec match_exp =
         )
         : option(match_ctx) => {
   let match_exp = match_exp(~info_map);
+  /* Entries match when their labels agree and their values match */
+  let match_entries = (alphas, ctx, xs, ys) =>
+    OptUtil.fold_left_opt(
+      (ctx, (x, y)) =>
+        known_to_agree(TupleEntry.labels_agree(x, y))
+          ? match_exp(
+              alphas,
+              ctx,
+              TupleEntry.value(x),
+              TupleEntry.value(y),
+            )
+          : None,
+      List.zip_exn(xs, ys),
+      ctx,
+    );
   switch (exp_r |> Exp.term_of, exp |> Exp.term_of) {
   /* Parens */
   | (Parens(e1), _)
-  | (Projector(_, e1), _)
-  | (Splice(e1), _) => match_exp(alphas, ctx, e1, exp)
+  | (Splice(e1), _)
+  | (Projector(_, e1), _) => match_exp(alphas, ctx, e1, exp)
   | (_, Parens(e2))
-  | (_, Projector(_, e2))
-  | (_, Splice(e2)) => match_exp(alphas, ctx, exp_r, e2)
+  | (_, Splice(e2))
+  | (_, Projector(_, e2)) => match_exp(alphas, ctx, exp_r, e2)
   // TODO: Better cast logic
   | (Asc(e1, _), _) => match_exp(alphas, ctx, e1, exp)
   | (_, Asc(e2, _)) => match_exp(alphas, ctx, exp_r, e2)
@@ -108,9 +130,10 @@ let rec match_exp =
   | (Deferral(_), _) => None
   | (Undefined, Undefined) => Some(ctx)
   | (Undefined, _) => None
-  | (Atom(a1), Atom(a2)) when Atom.same(a1, a2) => Some(ctx)
+  | (Atom(a1), Atom(a2)) when Atom.equal(a1, a2) => Some(ctx)
   | (Atom(_), _) => None
-  | (ListLit(xs), ListLit(ys)) when List.length(xs) == List.length(ys) =>
+  | (ListLit((xs, _)), ListLit((ys, _)))
+      when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
       (ctx, (x, y)) => match_exp(alphas, ctx, x, y),
       List.zip_exn(xs, ys),
@@ -134,28 +157,19 @@ let rec match_exp =
     match_exp(alphas, ctx, e1, e2);
   | (TypFun(_, _, _), _) => None
   | (Tuple(xs), Tuple(ys)) when List.length(xs) == List.length(ys) =>
-    OptUtil.fold_left_opt(
-      (ctx, (x, y)) => match_exp(alphas, ctx, x, y),
-      List.zip_exn(xs, ys),
-      ctx,
-    )
+    match_entries(alphas, ctx, xs, ys)
   | (Tuple(_), _) => None
   | (TupleExtension(xs1, ys1), TupleExtension(xs2, ys2)) =>
     let* ctx = match_exp(alphas, ctx, xs1, xs2);
     match_exp(alphas, ctx, ys1, ys2);
   | (TupleExtension(_, _), _) => None
   | (Let(p1, d1, e1), Let(p2, d2, e2)) =>
+    let (p1, d1) = SugaredLet.desugar(p1, d1);
+    let (p2, d2) = SugaredLet.desugar(p2, d2);
     let* alphas' = match_pat(p1, p2);
     let* ctx = match_exp(alphas, ctx, d1, d2);
     match_exp(alphas' @ alphas, ctx, e1, e2);
   | (Let(_, _, _), _) => None
-  /* Same three children and the same scoping as Let: the pattern's names
-     reach the body only. */
-  | (Bind(p1, d1, e1), Bind(p2, d2, e2)) =>
-    let* alphas' = match_pat(p1, p2);
-    let* ctx = match_exp(alphas, ctx, d1, d2);
-    match_exp(alphas' @ alphas, ctx, e1, e2);
-  | (Bind(_, _, _), _) => None
   | (Theorem(p1, e3, e1), Theorem(p2, e4, e2)) =>
     let* alphas' = match_pat(p1, p2);
     let* ctx = match_exp(alphas, ctx, e3, e4);
@@ -184,11 +198,7 @@ let rec match_exp =
   | (DeferredAp(e1, es1), DeferredAp(e2, es2))
       when List.length(es1) == List.length(es2) =>
     let* ctx = match_exp(alphas, ctx, e1, e2);
-    OptUtil.fold_left_opt(
-      (ctx, (x, y)) => match_exp(alphas, ctx, x, y),
-      List.zip_exn(es1, es2),
-      ctx,
-    );
+    match_entries(alphas, ctx, es1, es2);
   | (DeferredAp(_, _), _) => None
   | (DrvQuote(e1, _), DrvQuote(e2, _))
       when DrvTermBase.Any.eq(e1, e2, ~skip_hole=false) =>
@@ -205,8 +215,6 @@ let rec match_exp =
   | (Seq(_, _), _) => None
   | (Test(e1), Test(e2)) => match_exp(alphas, ctx, e1, e2)
   | (Test(_), _) => None
-  | (Quote(_), _) => None
-  | (Unquote(_), _) => None
   | (HintedTest(e1, e2), HintedTest(e3, e4)) =>
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
@@ -217,14 +225,14 @@ let rec match_exp =
   // Note: This code should never be called with closures
   | (Closure(_, e1), Closure(_, e2)) => match_exp(alphas, ctx, e1, e2)
   | (Closure(_, _), _) => None
-  | (Cons(e1, e2), Cons(e3, e4)) =>
+  | (Cons(e1, e2, _), Cons(e3, e4, _)) =>
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
-  | (Cons(_, _), _) => None
-  | (ListConcat(e1, e2), ListConcat(e3, e4)) =>
+  | (Cons(_), _) => None
+  | (ListConcat(e1, e2, _), ListConcat(e3, e4, _)) =>
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
-  | (ListConcat(_, _), _) => None
+  | (ListConcat(_), _) => None
   | (UnOp(op1, e1), UnOp(op2, e2)) when op1 == op2 =>
     match_exp(alphas, ctx, e1, e2)
   | (UnOp(_, _), _) => None
@@ -246,18 +254,12 @@ let rec match_exp =
       ctx,
     );
   | (Match(_, _), _) => None
-  | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(ctx)
-  | (Label(_), _) => None
-  | (ExplicitNonlabel, ExplicitNonlabel) => Some(ctx)
-  | (TupLabel(l1, e1), TupLabel(l2, e2)) when l1 == l2 =>
-    match_exp(alphas, ctx, e1, e2)
-  | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _) =>
-    match_exp(alphas, ctx, e1, exp)
-  | (_, TupLabel({ term: ExplicitNonlabel, _ }, e2)) =>
-    match_exp(alphas, ctx, exp_r, e2)
-  | (TupLabel(_, _), _) => None
-  | (ExplicitNonlabel, _) => None
-  | (Dot(e1, l1), Dot(e2, l2)) when l1 == l2 =>
+  | (LabelLit(l1), LabelLit(l2)) when String.equal(l1, l2) => Some(ctx)
+  | (LabelLit(_), _) => None
+  /* Only a written name projects: `e._` projects nothing, so it matches
+     nothing */
+  | (Dot(e1, { term: Label(n1), _ }), Dot(e2, { term: Label(n2), _ }))
+      when String.equal(n1, n2) =>
     match_exp(alphas, ctx, e1, e2)
   | (Dot(_, _), _) => None
   | (LivelitName(l1), LivelitName(l2)) when String.equal(l1, l2) =>
@@ -279,11 +281,11 @@ and match_any = (_: match_ctx, _: Any.t, _: Any.t): option(unit) => None
 and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   switch (pat_r |> Pat.term_of, pat |> Pat.term_of) {
   | (Parens(p1), _)
-  | (Projector(_, p1), _)
-  | (Splice(p1), _) => match_pat(p1, pat)
+  | (Splice(p1), _)
+  | (Projector(_, p1), _) => match_pat(p1, pat)
   | (_, Parens(p2))
-  | (_, Projector(_, p2))
-  | (_, Splice(p2)) => match_pat(pat_r, p2)
+  | (_, Splice(p2))
+  | (_, Projector(_, p2)) => match_pat(pat_r, p2)
   | (Asc(p1, _), _) => match_pat(p1, pat)
   | (_, Asc(p2, _)) => match_pat(pat_r, p2)
   | (Invalid(x), Invalid(y)) when String.equal(x, y) => Some([])
@@ -300,7 +302,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (Wild, _) => None
   | (Var(x), Var(y)) => Some([(x, y)])
   | (Var(_), _) => None
-  | (Atom(a1), Atom(a2)) when Atom.same(a1, a2) => Some([])
+  | (Atom(a1), Atom(a2)) when Atom.equal(a1, a2) => Some([])
   | (Atom(_), _) => None
   | (ListLit(xs), ListLit(ys)) when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
@@ -317,11 +319,14 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
     let* alphas1 = match_pat(x1, y1);
     let* alphas2 = match_pat(x2, y2);
     Some(alphas1 @ alphas2);
-  | (Cons(_, _), _) => None
+  | (Cons(_), _) => None
   | (Tuple(xs), Tuple(ys)) when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
       (alphas, (x, y)) =>
-        match_pat(x, y) |> Option.map(~f=alphas1 => alphas1 @ alphas),
+        known_to_agree(TupleEntry.labels_agree(x, y))
+          ? match_pat(TupleEntry.value(x), TupleEntry.value(y))
+            |> Option.map(~f=alphas1 => alphas1 @ alphas)
+          : None,
       List.zip_exn(xs, ys),
       [],
     )
@@ -331,23 +336,8 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
     let* alphas2 = match_pat(x2, y2);
     Some(alphas1 @ alphas2);
   | (Ap(_, _), _) => None
-  | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some([])
-  | (Label(_), _) => None
-  | (TupLabel({ term: ExplicitNonlabel, _ }, pat_r), _) =>
-    match_pat(pat_r, pat)
-  | (_, TupLabel({ term: ExplicitNonlabel, _ }, pat)) =>
-    match_pat(pat_r, pat)
-  | (ExplicitNonlabel, _) =>
-    raise(
-      Failure(
-        "match_pat ExplicitNonlabel shouldn't show up since they're matched above",
-      ),
-    )
-  | (TupLabel(e1, e2), TupLabel(e3, e4)) =>
-    let* alphas1 = match_pat(e1, e3);
-    let* alphas2 = match_pat(e2, e4);
-    Some(alphas1 @ alphas2);
-  | (TupLabel(_, _), _) => None
+  | (LabelLit(l1), LabelLit(l2)) when String.equal(l1, l2) => Some([])
+  | (LabelLit(_), _) => None
   }
 
 // TODO complete

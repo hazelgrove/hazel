@@ -9,7 +9,17 @@ type t = {
   error_ids: list(Id.t),
   warning_ids: list(Id.t),
   completion: option(MakeTerm.completion_snapshot),
-  targets: Sample.targets /* Maps expr/pat IDs to capture specs for sampling */
+  targets: Sample.targets, /* Maps expr/pat IDs to capture specs for sampling */
+  /* The probes placed in the text that `targets` was computed from. Under
+     probe_all the targets are everything, so they do not tell. */
+  probe_ids: Id.Map.t(unit),
+  /* Whether `targets` was computed under probe_all */
+  probe_all: bool,
+  /* Set while the program has been edited since these were computed (statics
+     waits for a pause in typing): computes them for the text as it is now.
+     Only the editor's owner can, which knows what surrounds its program. */
+  [@opaque] [@sexp.opaque] [@yojson.opaque]
+  catch_up: option(Zipper.t => t),
 };
 
 let empty: t = {
@@ -26,7 +36,17 @@ let empty: t = {
   warning_ids: [],
   completion: None,
   targets: Sample.no_targets,
+  probe_ids: Id.Map.empty,
+  probe_all: false,
+  catch_up: None,
 };
+
+/* Statics for the text of [z]: [s] itself unless an edit has outrun it */
+let up_to_date = (z: Zipper.t, s: t): t =>
+  switch (s.catch_up) {
+  | Some(catch_up) => catch_up(z)
+  | None => s
+  };
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
@@ -39,45 +59,47 @@ let should_probe = (info: Info.t): bool =>
   | _ => false
   };
 
-/* Collect all expression and pattern IDs from info_map that pass the should_probe predicate. */
-let all_probeable_ids = (info_map: Statics.Map.t): Id.Map.t(unit) =>
-  Id.Map.fold(
-    info_map, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
-    should_probe(info) ? Id.Map.set(acc, ~key=id, ~data=()) : acc
+/* The ids in `term` whose info passes should_probe. info_map also has ids that
+ * statics made, as for what a module stands for. They are other ones each
+ * time and nothing shows their samples, but as targets they would keep the
+ * incremental evaluator from reusing what is around them. */
+let all_probeable_ids =
+    (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
+  let found = ref(Id.Map.empty);
+  let visit = (continue, t: IdTagged.t(_)) => {
+    List.iter(IdTagged.ids(t), ~f=id =>
+      if (Option.exists(Id.Map.find(info_map, id), ~f=should_probe)) {
+        found := Id.Map.set(found^, ~key=id, ~data=());
+      }
+    );
+    continue(t);
+  };
+  ignore(
+    Exp.map_term(
+      ~f_exp=visit,
+      ~f_pat=visit,
+      ~f_mod=visit,
+      ~f_mpat=visit,
+      term,
+    ),
   );
+  found^;
+};
 
 /* Compute targets from probe_ids. For each ID, determine whether it's
  * an expression or pattern target, then look up the appropriate refs to capture.
- * When probe_all is enabled, we target everything in info_map that passes
+ * When probe_all is enabled, we target everything in `term` that passes
  * should_probe, ignoring the passed probe_ids (which are a subset anyway). */
 let compute_targets =
     (
       ~settings: CoreSettings.t,
+      ~term: Exp.t,
       ~info_map: Statics.Map.t,
       ~probe_ids: Id.Map.t(unit),
     )
     : Sample.targets => {
   let effective_probe_ids =
-    settings.probe_all ? all_probeable_ids(info_map) : probe_ids;
-  /* The model argument of a projected livelit use, whose value the commit
-     path reads when writing a ^name.update(model, action) transition, and
-     the shape and the drag read too. Under parens; under the splice that
-     holds a use while it shows its syntax (missed, the model went
-     unsampled whenever the syntax showed: the GUI stopped following
-     commits and a livelit whose shape follows its model shrank to the
-     default); and in a direct use with parameters, ^a(args)(model). */
-  let rec livelit_model = (e: Exp.t): option(Id.t) =>
-    switch (e.term) {
-    | Parens(e)
-    | Splice(e) => livelit_model(e)
-    /* the head a bare `^f` or a module member `Lib.^f` */
-    | Ap(_, head, model)
-        when
-          Option.is_some(Language.UserLivelit.head_key(head))
-          || Option.is_some(Language.UserLivelit.ap_head_key(head)) =>
-      Some(Exp.rep_id(model))
-    | _ => None
-    };
+    settings.probe_all ? all_probeable_ids(term, info_map) : probe_ids;
   /* AMBIENT sites (probe_all, not an explicit probe) capture no
      environment: only the probe context menu displays it, and a
      sample's env copy of the enclosing bindings was ~80% of the
@@ -88,64 +110,29 @@ let compute_targets =
     effective_probe_ids,
     ~init=Id.Map.empty,
     ~f=(~key as id, ~data as (), acc) => {
-      let entries =
+      let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
-        /* A livelit projector's samples are read only for their value;
-           its refs would capture the whole livelit record per sample.
-           Also target the model argument, for the commit path. */
-        | Some({
-            user_term: { term: Projector({ kind: Livelit, _ }, inner), _ },
-            _,
-          }) =>
-          let model =
-            switch (livelit_model(inner)) {
-            | Some(model_id) => [(model_id, { Sample.refs: [] })]
-            | None => []
-            };
-          [(id, { Sample.refs: [] }), ...model];
-        | Some(_) when ambient(id) => [(id, { refs: [] })]
-        | Some(_) => [(id, { refs: Statics.Map.refs_in(info_map, id) })]
+        | Some(_) when ambient(id) => []
+        | Some(_) => Statics.Map.refs_in(info_map, id)
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
-          | Some(_) when ambient(id) => [(id, { refs: [] })]
-          | Some(_) => [(id, { refs: Statics.Map.bound_in(info_map, id) })]
-          | None => [(id, { refs: [] })]
+          | Some(_) when ambient(id) => []
+          | Some(_) => Statics.Map.bound_in(info_map, id)
+          | None => []
           }
         };
-      List.fold(entries, ~init=acc, ~f=(acc, (id, spec)) =>
-        Id.Map.set(acc, ~key=id, ~data=spec)
-      );
+      let spec: Sample.capture_spec = { refs: refs };
+      Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );
 };
 
-/* Ids of projectors which opt into dynamic information (Projector.dynamics).
- * Probing a projector's term id is what populates its `info.dynamics`, so
- * such a projector can see the live value of the syntax it replaces. */
-let projector_probe_ids =
-    (projectors: Id.Map.t(Base.projector)): Id.Map.t(unit) =>
-  Id.Map.fold(
-    projectors,
-    ~init=Id.Map.empty,
-    ~f=(~key as id, ~data as p: Base.projector, acc) => {
-      let (module P) = ProjectorInit.to_module(p.kind);
-      P.dynamics ? Id.Map.set(acc, ~key=id, ~data=()) : acc;
-    },
-  );
-
-/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals),
- * plus the ids of any dynamics-requesting projectors.
+/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals).
  * Map values to unit since we only need the IDs as keys. */
-let probe_ids_of_zipper =
-    (~projectors=Id.Map.empty, z: Zipper.t): Id.Map.t(unit) =>
+let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
   Id.Map.merge_skewed(
-    Id.Map.merge_skewed(
-      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
-      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
-      ~combine=(~key as _, _, _) =>
-      ()
-    ),
-    projector_probe_ids(projectors),
+    Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+    Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
     ~combine=(~key as _, _, _) =>
     ()
   );
@@ -176,7 +163,12 @@ let init_from_term =
       dh_err("Dynamics & Elaboration disabled")
     | _ => elaborated
     };
-  let targets = compute_targets(~settings, ~info_map, ~probe_ids);
+  /* A result or a step is shown, not evaluated, so nothing samples it: with
+     every probe on, this would walk it at every key. */
+  let targets =
+    is_dynamic_term
+      ? Sample.no_targets
+      : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
   {
     term,
     elaborated,
@@ -185,21 +177,36 @@ let init_from_term =
     warning_ids,
     completion: None,
     targets,
+    probe_ids,
+    probe_all: settings.probe_all,
+    catch_up: None,
   };
 };
 
 /* Recompute only `targets` from the zipper's current refractors, reusing the
- * existing info_map. Cheap: O(|probe_ids|) fold. Used at the end of
- * Editor.Update.calculate to pick up refractor changes made by probe
- * effects (collision cleanup, auto-probe regen), without redoing statics. */
-let with_targets =
-    (~settings: CoreSettings.t, ~projectors=Id.Map.empty, z: Zipper.t, s: t)
-    : t => {
-  let probe_ids = probe_ids_of_zipper(~projectors, z);
-  let targets = compute_targets(~settings, ~info_map=s.info_map, ~probe_ids);
-  {
-    ...s,
-    targets,
+ * existing info_map. Used at the end of Editor.Update.calculate to pick up
+ * refractor changes made by probe effects (collision cleanup, auto-probe
+ * regen), without redoing statics. Most keys change neither the probes nor
+ * probe_all, and keep the targets: under probe_all, computing them walks the
+ * whole info_map. */
+let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
+  let probe_ids = probe_ids_of_zipper(z);
+  if (Bool.equal(settings.probe_all, s.probe_all)
+      && Id.Map.equal(Unit.equal, probe_ids, s.probe_ids)) {
+    s;
+  } else {
+    {
+      ...s,
+      targets:
+        compute_targets(
+          ~settings,
+          ~term=s.term,
+          ~info_map=s.info_map,
+          ~probe_ids,
+        ),
+      probe_ids,
+      probe_all: settings.probe_all,
+    };
   };
 };
 
@@ -255,8 +262,7 @@ let init =
   let (make_term_result, completion) =
     MakeTerm.from_zip_for_sem_with_completion(z, ~root);
   let term = make_term_result.term |> stitch;
-  let probe_ids =
-    probe_ids_of_zipper(~projectors=make_term_result.projectors, z);
+  let probe_ids = probe_ids_of_zipper(z);
 
   let st = {
     ...

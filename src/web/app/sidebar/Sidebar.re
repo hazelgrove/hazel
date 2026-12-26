@@ -83,17 +83,6 @@ let probes_tab =
     ~state,
   );
 
-let projectors_tab =
-    (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
-  tab_of(
-    ~panel=Projectors,
-    ~cls=["projectors-button"],
-    ~icon=Icons.library,
-    ~tooltip="Switch to Projectors Panel",
-    ~globals,
-    ~state,
-  );
-
 let log_control_tab =
     (~globals: Globals.t, ~state: SidebarModel.Settings.panel_state): Node.t =>
   tab_of(
@@ -252,7 +241,6 @@ let persistent_view =
           explain_this_tab(~globals, ~state),
           assistant_tab(~globals, ~state),
           probes_tab(~globals, ~state),
-          projectors_tab(~globals, ~state),
           problems_tab(~globals, ~state, ~counts),
           settings_tab(~globals, ~state),
         ]
@@ -363,7 +351,6 @@ type resolved_panel =
   | LanguageDocumentation
   | HelpfulAssistant
   | Probes
-  | Projectors
   | LogControl
   | Problems
   | TaskReference(TutorialReferencePanel.context)
@@ -391,7 +378,6 @@ let resolve_panel =
     | LanguageDocumentation => Some(LanguageDocumentation)
     | HelpfulAssistant => Some(HelpfulAssistant)
     | Probes => Some(Probes)
-    | Projectors => Some(Projectors)
     | LogControl => Some(LogControl)
     | Problems => Some(Problems)
     | DebugInfo => Some(DebugInfo)
@@ -421,7 +407,6 @@ let active_panel =
       | LanguageDocumentation => LanguageDocumentation
       | HelpfulAssistant => HelpfulAssistant
       | Probes => Probes
-      | Projectors => Projectors
       | LogControl => LogControl
       | Problems => Problems
       | DebugInfo => DebugInfo
@@ -494,6 +479,7 @@ let view =
               ~explainThisModel,
               {
                 cursor: cursor.info,
+                indicated: Cursor.indicated_id(cursor),
                 deduction: derivation_info,
               },
             )
@@ -506,7 +492,6 @@ let view =
               ~cursor,
               ~editor,
             )
-          | Projectors => ProjectorPanel.view(~globals, ~editor)
           | LogControl =>
             LogSidebar.view(
               ~globals,

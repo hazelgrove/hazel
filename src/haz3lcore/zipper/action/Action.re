@@ -34,11 +34,9 @@ type move =
    * Move(Point(...)), which always lands the caret at the closest
    * grid position. */
   | Point(Point.t, option(chunkiness))
-  /* Point in a splice's own coordinate frame. Moves the caret into the
-   * splice (descending through the containing projector) if it isn't
-   * already there, then resolves the point against the splice's own
-   * measured. Emitted by sub-editor views, whose pointer coordinates
-   * are container-relative and hence already splice-local. */
+  /* A point in a splice's own frame, from that splice's sub-editor, whose
+   * coordinates are its own: the caret goes into the splice, if it is not
+   * there already, and to the point there. */
   | SplicePoint([@equal (_, _) => true] Id.t, Point.t)
   | Goal(goal);
 
@@ -52,7 +50,8 @@ type select =
   | All
   | PointToPoint((Point.t, Point.t))
   | Resize(move)
-  | Smart(int)
+  /* A number of clicks, with the mouse on this side of the caret */
+  | Smart(int, Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
@@ -61,7 +60,7 @@ type select =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Id.t))
-  | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
+  | TogglePin(Language.CallStack.t)
   | SetIndex(int) /* Navigate to a specific depth in the call stack */
   | Reset;
 
@@ -82,14 +81,8 @@ type project =
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
-  | SetTerm(int, Language.Any.t, bool) /* Set underlying term, optionally preserving original splices */
-  | Unproject(int, Base.segment) /* Replace a projector with this segment, by index: a livelit turned back into code */
+  | SetTerm(int, ProjectorCore.Kind.t, Language.Any.t, bool) /* Set underlying syntax to a term, printed, keeping its splices or not */
   | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
-  | SetModelQuiet(int, ProjectorCore.Kind.t, string) /* SetModel minus undo entry: for streaming
-   * drag ticks (e.g. HTML projector resize). The first tick of a gesture
-   * should be a normal SetModel so undo restores the pre-gesture state. */
-  | TogglePlacement /* Dock/undock the indicated projector to/from the sidebar */
-  | ToggleSyntax(int) /* Show/hide a projector's own syntax, editable, below its UI */
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Direction.t) /* Pass control to parent editor */
   | EscapeToLineEnd(int, ProjectorCore.Kind.t); /* Pass control to parent editor, move to end of line */
@@ -188,7 +181,7 @@ type t =
   | Project(project)
   | Move(move)
   | Select(select)
-  | Unselect(option(Direction.t))
+  | Unselect
   | Destruct(destruct)
   | Insert(string)
   | Put_down
@@ -245,50 +238,25 @@ let is_edit: t => bool =
   | Copy
   | Move(_)
   | Select(_)
-  | Unselect(_) => false
+  | Unselect => false
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
-    | Unproject(_)
     | SetTerm(_)
-    | ToggleSyntax(_)
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
     | RemoveIndicated => true
+    | SetModel(_)
     /* SetModel isn't an edit: CachedSyntax detects shape-affecting model
      * changes via map reference equality, keeping the statics recompute
-     * out of continuous actions like slider drags. The same holds for
-     * its quiet twin and for TogglePlacement (see recompute_level). */
-    | SetModel(_)
-    | SetModelQuiet(_)
-    | TogglePlacement
+     * out of continuous actions like slider drags. */
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
   | Probe(_) => true;
-
-/* How much recomputation an edit action requires. Layout edits change
- * only serialized projector/refractor model strings, which are opaque to
- * statics/elaboration/evaluation -- projector changes with semantic
- * import flow through SetSyntax instead. Layout edits still rebuild
- * CachedSyntax (a projector's placeholder shape can depend on its model)
- * but reuse the previous CachedStatics and trigger no re-evaluation. */
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type recompute_level =
-  | Full
-  | Layout;
-
-let recompute_level: t => recompute_level =
-  fun
-  /* TogglePlacement only moves a projector's UI between the code site and
-   * the sidebar panel; the underlying syntax is untouched, so semantics
-   * can't change. It does change the projector's placeholder shape (full
-   * projector vs. chip), which is a CachedSyntax concern only. */
-  | Project(SetModel(_) | SetModelQuiet(_) | TogglePlacement) => Layout
-  | _ => Full;
 
 /* Determines whether undo/redo skips action. CodeEditable.Update refines
  * two cases: pin_step makes SampleFocus historic when the pin changes, and
@@ -298,7 +266,7 @@ let is_historic: t => bool =
   | Copy
   | Move(_)
   | Select(_)
-  | Unselect(_) => false
+  | Unselect => false
   | Cut
   | Buffer(Accept | Clear | Set(_))
   | Paste(_)
@@ -315,16 +283,12 @@ let is_historic: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
-    | Unproject(_)
     | SetTerm(_)
     | SetModel(_)
     | SetIndicated(_)
-    | TogglePlacement
-    | ToggleSyntax(_)
     | NewlineInString
     | JoinTextLines(_)
     | RemoveIndicated => true
-    | SetModelQuiet(_)
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)
@@ -345,7 +309,7 @@ let should_animate: t => bool =
     | ToggleFocus
     | SetFocus(_) => true
     }
-  | Unselect(_)
+  | Unselect
   | Paste(_)
   | Cut
   | Reparse
@@ -365,18 +329,14 @@ let should_animate: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
-    | Unproject(_)
     | SetTerm(_)
     | SetModel(_)
     | SetIndicated(_)
-    | TogglePlacement
-    | ToggleSyntax(_)
     | NewlineInString
     | JoinTextLines(_)
     | RemoveIndicated
     | Focus(_)
     | SampleFocus(_)
     | Escape(_) => true
-    | SetModelQuiet(_) /* streaming drag ticks; animating would thrash */
     | EscapeToLineEnd(_) => false
     };

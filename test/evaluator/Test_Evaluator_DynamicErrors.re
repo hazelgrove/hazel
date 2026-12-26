@@ -66,8 +66,14 @@ let evaluation_tests = [
     tuple([int_mod_hole, int_mod_hole]),
   ),
   /* evaluating the hole again (here, after projecting it out) keeps it */
-  evaluates_to("[(a = int_mod(7, 0), b = 1)].a", list_lit([int_mod_hole])),
-  evaluates_to("[(a = 7 / 0, b = 1)].a", list_lit([div_hole])),
+  evaluates_to(
+    "[(a = int_mod(7, 0), b = 1)].a",
+    list_lit(~ty=Typ.unknown(Internal), [int_mod_hole]),
+  ),
+  evaluates_to(
+    "[(a = 7 / 0, b = 1)].a",
+    list_lit(~ty=Typ.unknown(Internal), [div_hole]),
+  ),
   evaluates_to("fst((7 / 0, 1))", div_hole),
   /* in a larger context: the hole is kept and the rest is left unevaluated */
   evaluates_to("(7 / 0) + 1", bin_op(Int(Plus), div_hole, int(1))),

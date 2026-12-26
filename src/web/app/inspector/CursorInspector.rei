@@ -23,15 +23,7 @@ let pat_view:
   Virtual_dom.Vdom.Node.t;
 
 let typ_view:
-  (
-    ~globals: Globals.t,
-    ~ctx: Language.Ctx.t,
-    Language.Cls.t,
-    ~marks: list(Language.Mark.t),
-    ~message: option(Language.Message.t),
-    ~warnings: list(Language.Warning.list_item)
-  ) =>
-  Virtual_dom.Vdom.Node.t;
+  (~globals: Globals.t, Language.Info.typ) => Virtual_dom.Vdom.Node.t;
 
 let mod_view:
   (
@@ -65,25 +57,18 @@ let tpat_view:
   ) =>
   Virtual_dom.Vdom.Node.t;
 
+let label_info_view:
+  (~globals: Globals.t, Language.Info.label) => Virtual_dom.Vdom.Node.t;
+
+let mpat_view:
+  (Language.Cls.t, Language.MPat.t, list(Language.Mark.t)) =>
+  Virtual_dom.Vdom.Node.t;
+
 let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
   Virtual_dom.Vdom.Node.t;
-
-/** The inspector's expanded panel, below the bar. */
-let expanded_view:
-  (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
-  Virtual_dom.Vdom.Node.t;
-
-let code_view_settings: Haz3lcore.ExpToSegment.Settings.t;
 
 /** The info the bar describes: the implied hole's when quiver is on, else
     the cursor's. Exported for Test_ImpliedHole. */
 let info_for_view:
   (~quiver: bool, Cursor.cursor('action)) => option(Language.Info.t);
-
-/** What a type name that is not found may have meant: a module of that
-    name, or an old global alias that moved into a builtin module. */
-type free_type_hint =
-  | ModuleTypes(list(string))
-  | MovedTo(string);
-let free_type_hint: (Language.Ctx.t, string) => option(free_type_hint);

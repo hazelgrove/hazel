@@ -22,42 +22,39 @@ module M: Projector = {
     | ToggleHeaders
     | Reset;
 
-  let init = (a: Language.Any.t, _) => {
+  let init = (a: Language.Any.t, _: Base.segment) => {
     switch (a) {
-    | Exp({ term: ListLit([]), _ }) => Some((NoFile, None)) // No file selected
+    // No file selected
+    | Exp({ term: ListLit(([], _)), _ }) => Some((NoFile, None))
     | _ => None
     };
   };
-  let put = (info, rows: CsvUtil.csv_data): Language.Any.t => {
+  let put = (info, rows: CsvUtil.csv_data): Base.segment => {
     let exp: Language.Exp.term =
       switch (rows) {
       | CsvUtil.WithHeaders(rows) =>
-        ListLit(
-          List.map(
-            ~f=
-              (row: list((string, string))) =>
-                Language.IdTagged.FreshGrammar.Exp.(
-                  tuple(
-                    List.map(
-                      ~f=
-                        ((header: string, value: string)) =>
-                          tup_label(
-                            label(StringUtil.sanitize_for_label(header)),
-                            string(
-                              StringUtil.sanitize_for_string_expression(
-                                value,
-                              ),
-                            ),
-                          ),
-                      row,
-                    ),
-                  )
+        ListLit((
+          List.map(rows, ~f=(row: list((string, string))) =>
+            Language.IdTagged.FreshGrammar.(
+              Exp.tuple_entries(
+                List.map(
+                  ~f=
+                    ((header: string, value: string)) =>
+                      Exp.labeled(
+                        StringUtil.sanitize_for_label(header),
+                        Exp.string(
+                          StringUtil.sanitize_for_string_expression(value),
+                        ),
+                      ),
+                  row,
                 ),
-            rows,
+              )
+            )
           ),
-        )
+          Language.Typ.unsettled,
+        ))
       | CsvUtil.WithoutHeaders(rows) =>
-        ListLit(
+        ListLit((
           List.map(
             ~f=
               (row: list(string)) =>
@@ -75,11 +72,13 @@ module M: Projector = {
                 ),
             rows,
           ),
-        )
+          Language.Typ.unsettled,
+        ))
       };
 
     switch (
-      info.utility.lift_term(
+      info.utility.lift_syntax(
+        ~inline=true,
         fun
         | Exp(any) =>
           Exp({
@@ -95,22 +94,24 @@ module M: Projector = {
     };
   };
 
-  let reset_syntax = (info: info): Language.Any.t => {
+  let reset_syntax = (info: info): Base.segment => {
     put(info, CsvUtil.WithoutHeaders([]));
   };
 
   let focusable = Focusable.non;
-  let dynamics = false;
   let elaborate_syntax = false;
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (m, _, _) =>
     switch (m) {
     | FileLoaded({ filename, _ }) =>
       ProjectorCore.Shape.inline(
         Unicode.Width.columns_of_string(filename) + 6,
       ) // Account for reset button and toggle
-    | NoFile => ProjectorCore.Shape.inline(11)
+    | NoFile => ProjectorCore.Shape.inline(13)
     };
-  let splice_rows = (_, _, _) => Id.Map.empty;
   let update = (m: model, _, action: action) => {
     switch (action) {
     | SetFile({ filename, content }) =>
@@ -136,7 +137,7 @@ module M: Projector = {
   let file_select_button =
       (
         ~tooltip="",
-        input_id: string,
+        _,
         icon,
         on_input:
           option(Js_of_ocaml.Js.t(Js_of_ocaml.File.file)) =>
@@ -144,31 +145,20 @@ module M: Projector = {
       ) => {
     Node.(
       Util.WebUtil.(
-        /* Programmatic click, not label activation: Firefox refuses to
-           open the picker for a label wrapping a hidden file input. */
-        span([
+        /* https://stackoverflow.com/questions/572768/styling-an-input-type-file-button */
+        label([
+          // ~attrs=[Attr.for_(id)],
           File_select.single(
             ~extra_attrs=[
               Attr.class_("file-select-button"),
-              Attr.id(input_id),
+              // Attr.id(id),
             ],
             ~accept=[`Extension("csv")],
             ~on_input,
             (),
           ),
           span(
-            ~attrs=[
-              clss(["icon"]),
-              Attr.title(tooltip),
-              Attr.on_click(_ => {
-                switch (JsUtil.get_elem_by_id_opt(input_id)) {
-                | Some(el) =>
-                  Js_of_ocaml.Js.Unsafe.meth_call(el, "click", [||]) |> ignore
-                | None => ()
-                };
-                Virtual_dom.Vdom.Effect.Stop_propagation;
-              }),
-            ],
+            ~attrs=[clss(["icon"]), Attr.title(tooltip)],
             [text(icon)],
           ),
         ])
@@ -176,7 +166,6 @@ module M: Projector = {
     );
   };
   let error = (_, _): option(ProjectorBase.error) => None;
-  let context_actions = (_, _, ~splice as _) => [];
 
   let view = ({ model, info, local, parent, _ }: View.args(model, action)) =>
     View.mk(
@@ -185,7 +174,7 @@ module M: Projector = {
         | NoFile => [
             file_select_button(
               ~tooltip="Load CSV",
-              "csv-file-" ++ Id.cls(info.id),
+              "import-csv",
               "Load CSV",
               (file: option(Js_of_ocaml.Js.t(Js_of_ocaml.File.file))) => {
               switch (file) {
@@ -208,7 +197,7 @@ module M: Projector = {
                             content,
                           }),
                         ),
-                        parent(SetTerm(put(info, csv_data), false)),
+                        parent(SetSyntax(put(info, csv_data))),
                       ]),
                     );
                   },
@@ -227,7 +216,7 @@ module M: Projector = {
                     Attr.on_click_js_of_ocaml(_ => {
                       Effect.Many([
                         local(Reset),
-                        parent(SetTerm(reset_syntax(info), false)),
+                        parent(SetSyntax(reset_syntax(info))),
                       ])
                     }),
                     Attr.class_("reset-button"),
@@ -257,7 +246,7 @@ module M: Projector = {
                         };
                       Effect.Many([
                         local(ToggleHeaders),
-                        parent(SetTerm(put(info, csv_data), false)),
+                        parent(SetSyntax(put(info, csv_data))),
                       ]);
                     }),
                     Attr.title("Toggle headers"),

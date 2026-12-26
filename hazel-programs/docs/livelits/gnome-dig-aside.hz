@@ -364,8 +364,7 @@ let ^dig = {
   # the way to go as the rules take it, -1 for none #
   let want : Float -> Float = fun d -> if d >=. 4. then 0. -. 1. else d;
   let with_keys : (State, Float, Bool, Bool) -> State = fun (m, d, fl, bl) -> (play = m.play, dir = d, flash = fl, blast = bl, clock = m.clock, bot = m.bot, last = m.last);
-  # (this stack does not run a livelit's subscriptions; the buttons step the game) #
-  let subs = fun _m : Model -> Sub.animation_frame(fun t -> Tick(t));
+  # (no subscriptions run a livelit; the step buttons advance the game) #
   # one game step (1/60 s) #
   let tick1 : (State, Float) -> State = fun (m, now) ->
     let g = game_of(m) in
@@ -399,64 +398,65 @@ let ^dig = {
     end;
   # update reads the state, steps it and stores it; the model, the ref, #
   # is as it was #
+  # (Part 8) the JS monad: update is a JS(Model), whose binds run the #
+  # foreign commands; a JS update runs on the interpreter, as compiled #
+  # updates take only Pure #
   let update = fun r : Model -> fun a : Action ->
-    do m <- foreign_get(r) in
-    do _u <- foreign_set(r, step_state(m)(a)) in
-    Pure(r);
+    let step : JS(Model) =
+      bind(foreign_get(r), fun m -> bind(foreign_set(r, step_state(m)(a)), fun _ -> pure(r))) in
+    step;
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let new_game_style : Bool -> [(String, String)] = fun over ->
     if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b")] else [];
   # ---- The drawing: SVG, a cell 30 pixels square ---- #
   let u : Float = 30.;
   let sq = fun (c : Float, r : Float, col : String) ->
-    Html.node("rect", [Attr.create("x", num(c *. u)), Attr.create("y", num(r *. u)), Attr.create("width", num(u)), Attr.create("height", num(u)), Attr.create("fill", col)], []);
+    Node("rect", [Create("x", num(c *. u)), Create("y", num(r *. u)), Create("width", num(u)), Create("height", num(u)), Create("fill", col)], []);
   let dot = fun (c : Float, r : Float, rad : Float, col : String) ->
-    Html.node("circle", [Attr.create("cx", num(c *. u +. u /. 2.)), Attr.create("cy", num(r *. u +. u /. 2.)), Attr.create("r", num(rad)), Attr.create("fill", col)], []);
+    Node("circle", [Create("cx", num(c *. u +. u /. 2.)), Create("cy", num(r *. u +. u /. 2.)), Create("r", num(rad)), Create("fill", col)], []);
   # a cell: 0 dug out (sky on row 0), 1 earth, darker with depth, 2 a gem, 3 bedrock #
   let earth : Float -> String = fun r -> if r <. 5. then "#8b6a28" else if r <. 10. then "#735a22" else "#5b4a1b";
-  let cell_svg : (Float, Float) -> [Html.T] = fun (i, v) ->
+  let cell_svg : (Float, Float) -> [HTML] = fun (i, v) ->
     let r = floor(i /. 14.) in
     let c = i -. r *. 14. in
     if v ==. 0. then [sq(c, r, if r <. 1. then "#9fd3ff" else "#2b1d14")]
     else if v ==. 1. then [sq(c, r, earth(r))]
     else if v ==. 2. then [sq(c, r, earth(r)), dot(c, r, 6., "#7ef9ff")]
     else [sq(c, r, "#4a4a4a")];
-  let cells_svg : ([Float], Float) -> [Html.T] = fun (cs, i) ->
+  let cells_svg : ([Float], Float) -> [HTML] = fun (cs, i) ->
     case cs | [] => [] | v :: rest => cell_svg(i, v) @ cells_svg(rest, i +. 1.) end;
-  let rocks_svg : [Rock] -> [Html.T] = fun rs ->
+  let rocks_svg : [Rock] -> [HTML] = fun rs ->
     case rs | [] => [] | k :: rest => dot(k.c, k.r, 13., if k.wob >=. 0. || k.falling then "#c0c0c0" else "#9a9a9a") :: rocks_svg(rest) end;
-  let mons_svg : [Mon] -> [Html.T] = fun ms ->
+  let mons_svg : [Mon] -> [HTML] = fun ms ->
     case ms | [] => [] | k :: rest => dot(k.c, k.r, 11., if k.stun >. 0. then "#7aa2ff" else "#f5f5f5") :: mons_svg(rest) end;
-  let animals_svg : [Animal] -> [Html.T] = fun ans ->
+  let animals_svg : [Animal] -> [HTML] = fun ans ->
     case ans | [] => [] | k :: rest => dot(k.c, k.r, 7., if k.kind ==. 15. then "#5a4636" else if k.kind ==. 17. then "#c8b49a" else "#d9d9d9") :: animals_svg(rest) end;
   let ground_svg = fun (g : Game) ->
-    Html.node("svg", [Attr.create("viewBox", "0 0 420 480"), Attr.create("width", "420"), Attr.create("height", "480")],
+    Node("svg", [Create("viewBox", "0 0 420 480"), Create("width", "420"), Create("height", "480")],
       cells_svg(g.cells, 0.) @ animals_svg(g.animals) @ rocks_svg(g.rocks) @ mons_svg(g.mons) @
       [dot(g.px, g.py, 12., "#3366aa"), dot(g.px, g.py -. 0.3, 6., "#cc3333")]);
   let draw_state = fun m : State -> (
     let g = game_of(m) in
-    Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
-      Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
-                Attr.on_key_down(fun (e : Key) -> KeyDown(e.key)),
-                Attr.on_key_up(fun (e : Key) -> KeyUp(e.key))], [ground_svg(g)]),
-      Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
-        Html.div([Attr.style([("font-weight", "600")])], [Html.text("Gnome Dig, level " ++ num(g.level +. 1.))]),
-        Html.div([], [Html.text("score " ++ num(g.score))]),
-        Html.div([], [Html.text("gems left " ++ num(g.gems))]),
-        Html.div([], [Html.text("lives " ++ num(g.lives) ++ (if g.over then ", game over" else ""))]),
-        Html.button([Attr.on_click(Frames(1.)), Attr.title("one step, 1/60 s")], [Html.text("▶ step")]),
-        Html.button([Attr.on_click(Frames(30.)), Attr.title("30 steps, half a second")], [Html.text("▶▶ 0.5 s")]),
-        Html.button([Attr.on_click(NewGame(m.clock +. 7.)), Attr.style(new_game_style(g.over))], [Html.text("new game")]),
-        Html.button([Attr.on_click(Robot), Attr.title("Dig's robot, in Hazel, plays (R)")], [Html.text(if m.bot then "🤖 stop" else "🤖 Hazel plays")])
+    Div([Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
+      Div([Create("tabindex", "0"), Title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
+                OnKeyDown(fun (e : KeyEvent) -> KeyDown(e.key)),
+                OnKeyUp(fun (e : KeyEvent) -> KeyUp(e.key))], [ground_svg(g)]),
+      Div([Style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
+        Div([Style([("font-weight", "600")])], [Text("Gnome Dig, level " ++ num(g.level +. 1.))]),
+        Div([], [Text("score " ++ num(g.score))]),
+        Div([], [Text("gems left " ++ num(g.gems))]),
+        Div([], [Text("lives " ++ num(g.lives) ++ (if g.over then ", game over" else ""))]),
+        Button([OnClick(Frames(1.)), Title("one step, 1/60 s")], [Text("▶ step")]),
+        Button([OnClick(Frames(30.)), Title("30 steps, half a second")], [Text("▶▶ 0.5 s")]),
+        Button([OnClick(NewGame(m.clock +. 7.)), Style(new_game_style(g.over))], [Text("new game")]),
+        Button([OnClick(Robot), Title("Dig's robot, in Hazel, plays (R)")], [Text(if m.bot then "🤖 stop" else "🤖 Hazel plays")])
       ])
     ]));
   let view = fun r : Model ->
-    do m <- foreign_get(r) in
-    Pure(draw_state(m));
+    Bind((foreign_get(r), fun m -> Pure(draw_state(m))));
   # expand builds the program's query: the ref, how stale an answer #
   # may be (2 seconds), and a projection from the state #
-  let expand = Functional(fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play | Waiting => (score = 0., gems = 10., lives = 3., level = 0., over = false) | Playing(g) => (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over) end));
-  let shape = Block(90, 34)
+  let expand = fun r : Model -> (foreign_ref = r, period = 2., project = fun m : State -> case m.play | Waiting => (score = 0., gems = 10., lives = 3., level = 0., over = false) | Playing(g) => (score = g.score, gems = g.gems, lives = g.lives, level = g.level, over = g.over) end)
 } in
 
 # The game. Its model is the ref init answered: the id foreign_new #

@@ -514,54 +514,54 @@ let ^pinball = {
 
   # update reads the state, steps it and stores it; the model, the ref, #
   # is as it was #
+  # (Part 8) the JS monad: update is a JS(Model), whose binds run the #
+  # foreign commands; a JS update runs on the interpreter, as compiled #
+  # updates take only Pure #
   let update = fun r : Model -> fun a : Action ->
-    do m <- foreign_get(r) in
-    do _u <- foreign_set(r, step_state(m)(a)) in
-    Pure(r);
+    let step : JS(Model) =
+      bind(foreign_get(r), fun m -> bind(foreign_set(r, step_state(m)(a)), fun _ -> pure(r))) in
+    step;
 
-  # The subscriptions: a tick each animation frame, with the wall clock's #
-  # time (for the dataset's dates), and the window's size. The keys are #
-  # the table's own (click it first), so typing never reaches the code #
-  let subs = fun _r : Model ->
-    Sub.batch([Sub.animation_frame(fun t -> Tick(t)),
-               Sub.on_resize(fun (w, h) -> Resize(float_of_int(w), float_of_int(h)))]);
+  # No subscriptions run a livelit, so no tick comes each animation #
+  # frame: the frame buttons advance the game. The keys are the table's #
+  # own (click it first), so typing never reaches the code #
 
   # A button held down: pressed on the mouse's down, let go on its up or #
   # when the mouse leaves it #
   let hold = fun (label : String, key : String) ->
-    Html.button([Attr.on_mouse_down(fun _ -> KeyDown(key)), Attr.on_mouse_up(fun _ -> KeyUp(key)),
-                 Attr.on_mouse_leave(KeyUp(key)), Attr.style([("min-width", "4.5em"), ("padding", "0.4em")])],
-                [Html.text(label)]);
+    Button([OnMouseDown(fun _ -> KeyDown(key)), OnMouseUp(fun _ -> KeyUp(key)),
+                 OnMouseLeave(KeyUp(key)), Style([("min-width", "4.5em"), ("padding", "0.4em")])],
+                [Text(label)]);
 
   # ---- Drawing: the table as SVG, 600 by 1000 units, y down ---- #
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
-  let at = fun (k : String, x : Float) -> Attr.create(k, num(x));
+  let at = fun (k : String, x : Float) -> Create(k, num(x));
   # a piece on a mezzanine (level 1) in bright gold, outlined dark brown, a cousin of the paler gold ball up there but not it; on the table, the board's own colours (Matthew: "color-code the obstacles depending on their level", "a variation of the ball that's different -- add stroked outlines at least", "like bright gold, with outlines") #
   let mez_fill : String = "#ffc400";
   let mez_edge : String = "#5c3d00";
   # a line drawn, with a dark outline under it on a mezzanine #
-  let level_line : (Float, Float, Float, Float, Float, String, Float) -> [Html.T] = fun (x1, y1, x2, y2, level, ink, wd) ->
+  let level_line : (Float, Float, Float, Float, Float, String, Float) -> [HTML] = fun (x1, y1, x2, y2, level, ink, wd) ->
     let line = fun (col : String, width : Float) ->
-      Html.node("line", [at("x1", x1), at("y1", y1), at("x2", x2), at("y2", y2), Attr.create("stroke", col),
-                         at("stroke-width", width), Attr.create("stroke-linecap", "round")], []) in
+      Node("line", [at("x1", x1), at("y1", y1), at("x2", x2), at("y2", y2), Create("stroke", col),
+                         at("stroke-width", width), Create("stroke-linecap", "round")], []) in
     if level >=. 1. then [line(mez_edge, wd +. 4.), line(mez_fill, wd)] else [line(ink, wd)];
-  let draw_walls : ([Wall], String) -> [Html.T] = fun (ws, ink) ->
+  let draw_walls : ([Wall], String) -> [HTML] = fun (ws, ink) ->
     case ws
     | [] => []
     | v :: rest => level_line(v.ax, v.ay, v.bx, v.by, v.level, ink, if v.kick >. 0. then 6. else 4.) @ draw_walls(rest, ink)
     end;
-  let draw_bumpers : ([Bumper], [Track], Float, String) -> [Html.T] = fun (bs, ts, t, glow) ->
+  let draw_bumpers : ([Bumper], [Track], Float, String) -> [HTML] = fun (bs, ts, t, glow) ->
     case bs
     | [] => []
     | p :: rest =>
       let (x, y, _, _) = spot(ts, p, t) in
       let up = p.level >=. 1. in
-      Html.node("circle", [at("cx", x), at("cy", y), at("r", p.r), Attr.create("fill", if up then mez_fill else glow),
-                           Attr.create("fill-opacity", if up then "0.85" else "0.7"), Attr.create("stroke", if up then mez_edge else "none"),
-                           Attr.create("stroke-width", "3")], [])
+      Node("circle", [at("cx", x), at("cy", y), at("r", p.r), Create("fill", if up then mez_fill else glow),
+                           Create("fill-opacity", if up then "0.85" else "0.7"), Create("stroke", if up then mez_edge else "none"),
+                           Create("stroke-width", "3")], [])
         :: draw_bumpers(rest, ts, t, glow)
     end;
-  let draw_flippers : ([Flipper], [Float], String) -> [Html.T] = fun (fs, angles, ink) ->
+  let draw_flippers : ([Flipper], [Float], String) -> [HTML] = fun (fs, angles, ink) ->
     case (fs, angles)
     | (f :: frest, a :: arest) =>
       let (tx, ty) = tip(f, a /. 1000.) in
@@ -608,18 +608,18 @@ let ^pinball = {
     case ps | [] => false | first :: _ => crossings(ps, first, px, py) end;
   let portal_at : ([Portal], Float) -> Portal = fun (ps, k) -> use Float in
     case ps | [] => link(0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, []) | x :: rest => if k <= 0 then x else portal_at(rest, k - 1) end;
-  let draw_links : ([Portal], String) -> [Html.T] = fun (ps, glow) -> use Float in
+  let draw_links : ([Portal], String) -> [HTML] = fun (ps, glow) -> use Float in
     case ps
     | [] => []
     | p :: rest =>
       (if p.kind == 0 then
-         [Html.node("circle", [at("cx", p.x), at("cy", p.y), at("r", p.r), Attr.create("fill", "none"), Attr.create("stroke", glow), Attr.create("stroke-width", "4")], []),
-          Html.node("circle", [at("cx", p.tx), at("cy", p.ty), Attr.create("r", "8"), Attr.create("fill", "none"), Attr.create("stroke", glow), Attr.create("stroke-dasharray", "4 4")], [])]
+         [Node("circle", [at("cx", p.x), at("cy", p.y), at("r", p.r), Create("fill", "none"), Create("stroke", glow), Create("stroke-width", "4")], []),
+          Node("circle", [at("cx", p.tx), at("cy", p.ty), Create("r", "8"), Create("fill", "none"), Create("stroke", glow), Create("stroke-dasharray", "4 4")], [])]
        else
-         [Html.node("polyline", [Attr.create("points", points(p.path)), Attr.create("fill", "none"),
-                                 Attr.create("stroke", if p.kind == 3 then glow else "#e2e8f0"), Attr.create("stroke-width", "3"),
-                                 Attr.create("stroke-opacity", "0.45"), Attr.create("stroke-dasharray", if p.kind == 3 then "3 7" else "none")], []),
-          Html.node("circle", [at("cx", p.x), at("cy", p.y), at("r", p.r), Attr.create("fill", "none"), Attr.create("stroke", "#e2e8f0"), Attr.create("stroke-width", "2.5")], [])])
+         [Node("polyline", [Create("points", points(p.path)), Create("fill", "none"),
+                                 Create("stroke", if p.kind == 3 then glow else "#e2e8f0"), Create("stroke-width", "3"),
+                                 Create("stroke-opacity", "0.45"), Create("stroke-dasharray", if p.kind == 3 then "3 7" else "none")], []),
+          Node("circle", [at("cx", p.x), at("cy", p.y), at("r", p.r), Create("fill", "none"), Create("stroke", "#e2e8f0"), Create("stroke-width", "2.5")], [])])
       @ draw_links(rest, glow)
     end;
   # where the ball is drawn: its place, or along the link that holds it #
@@ -634,10 +634,10 @@ let ^pinball = {
   # pairs behind it (Matthew: "collision lines that are colored differently, and go out to each side (perpendicular to the #
   # direction of travel)") #
   let rung_side = fun (x, y, nx, ny, a, d) : (Float, Float, Float, Float, Float, Float) -> use Float in
-    Html.node("line", [at("x1", x + d * nx * 15), at("y1", y + d * ny * 15), at("x2", x + d * nx * 30), at("y2", y + d * ny * 30),
-                       Attr.create("stroke", "#7ef9ff"), Attr.create("stroke-width", "3"), Attr.create("stroke-linecap", "round"),
-                       Attr.create("stroke-opacity", string_of_float(a))], []);
-  let rung : (Float, Float, Float, Float, Float) -> [Html.T] = fun (x, y, nx, ny, a) -> use Float in
+    Node("line", [at("x1", x + d * nx * 15), at("y1", y + d * ny * 15), at("x2", x + d * nx * 30), at("y2", y + d * ny * 30),
+                       Create("stroke", "#7ef9ff"), Create("stroke-width", "3"), Create("stroke-linecap", "round"),
+                       Create("stroke-opacity", string_of_float(a))], []);
+  let rung : (Float, Float, Float, Float, Float) -> [HTML] = fun (x, y, nx, ny, a) -> use Float in
     [rung_side(x, y, nx, ny, a, 1), rung_side(x, y, nx, ny, a, 0 - 1)];
   # the ball's fill, its opacity, its edge and the edge's dashes: on a mezzanine, under one, or elsewhere on the table. Three ways #
   # (Matthew: "I want the ball to look different under the mez. than when its on the other parts of the lower board") #
@@ -646,7 +646,7 @@ let ^pinball = {
     else if inside then ("#8a93b8", "0.55", "#e8e8e8", "4 3")
     else ("#e8e8e8", "1", "#888888", "none");
   # the pair of lines across the path, some steps behind the ball #
-  let ramp_rung : (Portal, Float, Float) -> [Html.T] = fun (p, left, behind) -> use Float in
+  let ramp_rung : (Portal, Float, Float) -> [HTML] = fun (p, left, behind) -> use Float in
     let hold = (if p.hold > 0 then p.hold else 40) in
     let u = (hold - left - behind) / hold in
     let u0 = (if u < 0 then 0 else u) in
@@ -657,7 +657,7 @@ let ^pinball = {
     let dy = y1 - y0 in
     let len = sqrt(dx * dx + dy * dy) in
     (if len < 0.001 then [] else rung(x0, y0, 0 - dy / len, dx / len, 0.9 - behind / 8));
-  let ramp_lines : (Board, Game) -> [Html.T] = fun (b, g) -> use Float in
+  let ramp_lines : (Board, Game) -> [HTML] = fun (b, g) -> use Float in
     if g.warp > 0 && g.gate >= 0 then
       let p = portal_at(b.portals, g.gate) in
       (if p.kind == 0 then [] else ramp_rung(p, g.warp, 0) @ ramp_rung(p, g.warp, 3) @ ramp_rung(p, g.warp, 6))
@@ -666,7 +666,7 @@ let ^pinball = {
   # fanned into it (from straight in to nearly along it, either way), #
   # moving outward and fading over its 12 steps #
   let fan : [(Float, Float)] = [(0.17, 0. -. 0.98), (0.64, 0. -. 0.77), (0.94, 0. -. 0.34), (1., 0.), (0.94, 0.34), (0.64, 0.77), (0.17, 0.98)];
-  let strike_lines : (Float, Float, Float, Float, Float, [(Float, Float)]) -> [Html.T] = fun (x, y, nx, ny, a, cs) -> use Float in
+  let strike_lines : (Float, Float, Float, Float, Float, [(Float, Float)]) -> [HTML] = fun (x, y, nx, ny, a, cs) -> use Float in
     case cs
     | [] => []
     | (c, sn) :: rest =>
@@ -674,32 +674,32 @@ let ^pinball = {
       let dy = (0 - ny) * c + nx * sn in
       let r1 = 3 + 3 * a in
       let r2 = r1 + 16 - a in
-      Html.node("line", [at("x1", x + dx * r1), at("y1", y + dy * r1), at("x2", x + dx * r2), at("y2", y + dy * r2),
-                         Attr.create("stroke", "#ffffff"), Attr.create("stroke-width", "3"), Attr.create("stroke-linecap", "round"),
-                         Attr.create("stroke-opacity", string_of_float(1 - a / 12))], [])
+      Node("line", [at("x1", x + dx * r1), at("y1", y + dy * r1), at("x2", x + dx * r2), at("y2", y + dy * r2),
+                         Create("stroke", "#ffffff"), Create("stroke-width", "3"), Create("stroke-linecap", "round"),
+                         Create("stroke-opacity", string_of_float(1 - a / 12))], [])
         :: strike_lines(x, y, nx, ny, a, rest)
     end;
-  let draw_strikes : ([(Float, Float, Float, Float, Float)], Float) -> [Html.T] = fun (ss, t) -> use Float in
+  let draw_strikes : ([(Float, Float, Float, Float, Float)], Float) -> [HTML] = fun (ss, t) -> use Float in
     case ss
     | [] => []
     | (x, y, nx, ny, t0) :: rest => strike_lines(x, y, nx, ny, t - t0, fan) @ draw_strikes(rest, t)
     end;
   let table = fun (b : Board, g : Game, pull : Float, strikes : [(Float, Float, Float, Float, Float)]) ->
-    Html.node("svg", [Attr.create("viewBox", "0 0 600 1000"),
-                      Attr.style([("height", "max(400px, min(1000px, calc(100vh - 240px)))"), ("aspect-ratio", "3 / 5"),
+    Node("svg", [Create("viewBox", "0 0 600 1000"),
+                      Style([("height", "max(400px, min(1000px, calc(100vh - 240px)))"), ("aspect-ratio", "3 / 5"),
                                   ("background", b.bg), ("border-radius", "8px")])],
-      (case b.glass | [] => [] | _ => [Html.node("polygon", [Attr.create("points", points(b.glass)), Attr.create("fill", b.glow),
-                                     Attr.create("fill-opacity", "0.07"), Attr.create("stroke", b.glow), Attr.create("stroke-opacity", "0.5")], [])] end) @
+      (case b.glass | [] => [] | _ => [Node("polygon", [Create("points", points(b.glass)), Create("fill", b.glow),
+                                     Create("fill-opacity", "0.07"), Create("stroke", b.glow), Create("stroke-opacity", "0.5")], [])] end) @
       draw_links(b.portals, b.glow) @
       draw_walls(b.walls, b.ink) @ draw_bumpers(b.bumpers, b.tracks, g.t, b.glow) @ draw_flippers(b.flippers, g.flips, b.ink) @
-      [Html.node("rect", [Attr.create("x", "551"), at("y", 968. +. pull *. 0.22), Attr.create("width", "24"), Attr.create("height", "10"),
-                          Attr.create("fill", b.ink)], []),
+      [Node("rect", [Create("x", "551"), at("y", 968. +. pull *. 0.22), Create("width", "24"), Create("height", "10"),
+                          Create("fill", b.ink)], []),
        let (bx, by) = ball_at(b, g) in
        let look = ball_look(g.lv >=. 1., inside_outline(b.glass, bx, by)) in
        let (fill, opacity, edge, dash) = look in
-       Html.node("circle", [at("cx", bx), at("cy", by), Attr.create("r", "12"), Attr.create("fill", fill),
-                            Attr.create("fill-opacity", opacity), Attr.create("stroke", edge),
-                            Attr.create("stroke-dasharray", dash), Attr.create("stroke-width", "2")], [])] @
+       Node("circle", [at("cx", bx), at("cy", by), Create("r", "12"), Create("fill", fill),
+                            Create("fill-opacity", opacity), Create("stroke", edge),
+                            Create("stroke-dasharray", dash), Create("stroke-width", "2")], [])] @
       ramp_lines(b, g) @ draw_strikes(strikes, g.t));
 
   # "new game", emphasized when the game is over (Matthew: "let's have the new game button show up emphasized somehow") #
@@ -710,46 +710,41 @@ let ^pinball = {
   let draw_state = fun m : State -> (
     let b = board(m.board) in
     let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
-    Html.div([Attr.style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
-      Html.div([Attr.create("tabindex", "0"), Attr.title("click, then: Left or Z, Right or /, hold Down to pull, R the robot"),
-                Attr.on_key_down(fun (e : Key) -> KeyDown(e.key)),
-                Attr.on_key_up(fun (e : Key) -> KeyUp(e.key)),
-                Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em"), ("align-items", "center")])], [
+    Div([Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
+      Div([Create("tabindex", "0"), Title("click, then: Left or Z, Right or /, hold Down to pull, R the robot"),
+                OnKeyDown(fun (e : KeyEvent) -> KeyDown(e.key)),
+                OnKeyUp(fun (e : KeyEvent) -> KeyUp(e.key)),
+                Style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em"), ("align-items", "center")])], [
         table(b, g, m.keys.pull, m.strikes),
-        Html.div([Attr.style([("display", "flex"), ("gap", "0.4em")])], [
+        Div([Style([("display", "flex"), ("gap", "0.4em")])], [
           hold("◀ flip", "ArrowLeft"), hold("launch", "ArrowDown"), hold("flip ▶", "ArrowRight"),
-          Html.button([Attr.on_click(Robot), Attr.title("pinball's robot, in Hazel, plays (R)")], [Html.text(if m.keys.bot then "🤖 stop" else "🤖 Hazel plays")]),
-          Html.button([Attr.on_click(Frames(1.)), Attr.title("one frame, 1/60 s")], [Html.text("▶ frame")]),
-          Html.button([Attr.on_click(Frames(60.)), Attr.title("60 frames, one second")], [Html.text("▶▶ 1 s")]),
-          Html.button([Attr.on_click(History), Attr.title("plays to finish games fast, not to win: no flippers, every ball launched at once, 30 steps a frame; each finished game a row in the history")], [Html.text(if m.keys.hist then "📜 stop" else "📜 make history")])
+          Button([OnClick(Robot), Title("pinball's robot, in Hazel, plays (R)")], [Text(if m.keys.bot then "🤖 stop" else "🤖 Hazel plays")]),
+          Button([OnClick(Frames(1.)), Title("one frame, 1/60 s")], [Text("▶ frame")]),
+          Button([OnClick(Frames(60.)), Title("60 frames, one second")], [Text("▶▶ 1 s")]),
+          Button([OnClick(History), Title("plays to finish games fast, not to win: no flippers, every ball launched at once, 30 steps a frame; each finished game a row in the history")], [Text(if m.keys.hist then "📜 stop" else "📜 make history")])
         ])
       ]),
-      Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
-        Html.div([Attr.style([("font-weight", "600")])], [Html.text(b.name)]),
-        Html.div([], [Html.text("score " ++ num(g.score))]),
-        Html.div([], [Html.text("balls " ++ num(g.balls) ++ (if g.over then ", game over" else ""))]),
-        Html.div([], [Html.text("games played " ++ num(count_rows(m.log.history)))]),
-        Html.button([Attr.on_click(NewGame(m.board)), Attr.style(new_game_style(g.over))], [Html.text("new game")]),
-        Html.button([Attr.on_click(NewGame(if m.board >=. 9. then 0. else m.board +. 1.))], [Html.text("next board")])
+      Div([Style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
+        Div([Style([("font-weight", "600")])], [Text(b.name)]),
+        Div([], [Text("score " ++ num(g.score))]),
+        Div([], [Text("balls " ++ num(g.balls) ++ (if g.over then ", game over" else ""))]),
+        Div([], [Text("games played " ++ num(count_rows(m.log.history)))]),
+        Button([OnClick(NewGame(m.board)), Style(new_game_style(g.over))], [Text("new game")]),
+        Button([OnClick(NewGame(if m.board >=. 9. then 0. else m.board +. 1.))], [Text("next board")])
       ])
     ]));
 
   let view = fun r : Model ->
-    do m <- foreign_get(r) in
-    Pure(draw_state(m));
+    Bind((foreign_get(r), fun m -> Pure(draw_state(m))));
 
   # expand builds the program's query: the ref, how stale an answer #
   # may be, and a projection from the state to what the program reads #
-  let expand = Functional(fun r : Model -> fun (every : Float) ->
+  let expand = fun r : Model -> fun (every : Float) ->
     (foreign_ref = r, period = every, project = fun m : State ->
     let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
     (current = (board = board(m.board).name, score = g.score, balls = g.balls, over = g.over,
                 seconds = (m.log.clock -. m.log.started) /. 1000., games = count_rows(m.log.history)),
-     history = m.log.history)));
-  # The table is as tall as the window allows, up to 1,000 pixels (CSS, #
-  # below); the block the editor sets aside is a literal, so the editor #
-  # reads it without running anything, and as big as that table needs #
-  let shape = Block(80, 40)
+     history = m.log.history))
 } in
 
 # A table. Its model is the ref init answered: the id foreign_new #
@@ -771,8 +766,8 @@ let ^history = {
   type Model = (zone = ForeignRef, rows = SpliceRef);
   type Action = Zone;
   type Expansion = Zone;
-  let init = do z <- foreign_new(Boulder) in do r <- new_splice((AnyT, None)) in Pure((zone = z, rows = r));
-  let update = fun m : Model -> fun a : Action -> do _u <- foreign_set(m.zone, a) in Pure(m);
+  let init = bind(foreign_new(Boulder), fun z -> bind(new_splice((AnyT, None)), fun r -> pure((zone = z, rows = r))));
+  let update = fun m : Model -> fun a : Action -> bind(foreign_set(m.zone, a), fun _ -> pure(m));
   let zones : [(String, Zone)] =
     [("Cambridge UK (Cyrus)", Cambridge), ("Ann Arbor (the lab)", AnnArbor),
      ("Boulder (Matthew)", Boulder), ("California (Andrew)", California)];
@@ -840,34 +835,32 @@ let ^history = {
     string_of_int(n / 60) ++ ":" ++ pad2(n - (n / 60) * 60);
 
   let cell = fun (text : String, align : String) ->
-    Html.td([Attr.style([("padding", "0.2em 0.8em"), ("text-align", align), ("white-space", "nowrap")])], [Html.text(text)]);
+    Td([Style([("padding", "0.2em 0.8em"), ("text-align", align), ("white-space", "nowrap")])], [Text(text)]);
   let head = fun (text : String, align : String) ->
-    Html.th([Attr.style([("padding", "0.2em 0.8em"), ("text-align", align), ("border-bottom", "1px solid currentColor")])], [Html.text(text)]);
+    Th([Style([("padding", "0.2em 0.8em"), ("text-align", align), ("border-bottom", "1px solid currentColor")])], [Text(text)]);
   # the newest twenty rows #
   let shown : ([Row], Int) -> [Row] = fun (rs, n) ->
     case rs | [] => [] | r :: rest => if n <= 0 then [] else r :: shown((rest, n - 1)) end;
   let row_html = fun (z, r) : (Zone, Row) ->
-    Html.tr([], [cell((date_in((z, r.date)), "left")), cell((r.board, "left")),
+    Tr([], [cell((date_in((z, r.date)), "left")), cell((r.board, "left")),
                  cell((duration(r.seconds), "right")), cell((string_of_int(int_of_float(r.score)), "right"))]);
   let table = fun (z, rows) : (Zone, [Row]) ->
-    Html.div([Attr.style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.5em"), ("font-family", "system-ui, sans-serif")])], [
-      Html.div([Attr.style([("display", "flex"), ("gap", "0.3em"), ("flex-wrap", "wrap")])],
-        map((zones, fun (label, y) : (String, Zone) -> Html.button([Attr.disabled(y == z), Attr.on_click(y)], [Html.text(label)])))),
+    Div([Style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.5em"), ("font-family", "system-ui, sans-serif")])], [
+      Div([Style([("display", "flex"), ("gap", "0.3em"), ("flex-wrap", "wrap")])],
+        map((zones, fun (label, y) : (String, Zone) -> Button([Disabled(y == z), OnClick(y)], [Text(label)])))),
       (case rows
-       | [] => Html.text("No finished games yet: play one to the end, and it appears here.")
+       | [] => Text("No finished games yet: play one to the end, and it appears here.")
        | _ =>
-         Html.table([Attr.style([("border-collapse", "collapse")])], [
-           Html.thead([], [Html.tr([], [head(("began", "left")), head(("board", "left")), head(("time", "right")), head(("score", "right"))])]),
-           Html.tbody([], map((shown((rows, 20)), fun r : Row -> row_html((z, r)))))
+         Table([Style([("border-collapse", "collapse")])], [
+           Thead([], [Tr([], [head(("began", "left")), head(("board", "left")), head(("time", "right")), head(("score", "right"))])]),
+           Tbody([], map((shown((rows, 20)), fun r : Row -> row_html((z, r)))))
          ])
        end)
     ]);
   let view = fun m : Model ->
-    do zone <- foreign_get(m.zone) in
-    do v <- eval_splice(m.rows) in
-    Pure(case v | Some(Val(rows)) => table((zone, rows)) | _ => table((zone, [])) end);
-  let expand = Functional(fun m : Model -> foreign_query(m.zone, fun z -> z, 1.));
-  let shape = Block(72, 26)
+    Bind((foreign_get(m.zone), fun zone -> Bind((eval_splice(m.rows), fun v ->
+    Pure(case v | Some(Val(rows)) => table((zone, rows)) | _ => table((zone, [])) end)))));
+  let expand = fun m : Model -> foreign_query(m.zone, fun z -> z, 1.)
 } in
 
 # The history, in the zone its switch picks, the zone foreign too (a #
