@@ -436,7 +436,29 @@ module Update = {
         model,
       );
     Store.save_left(~from=model, updated.model);
-    updated;
+    /* Leaving a slide cancels the evaluation it waits for, so it has to ask
+       again when it is back. */
+    let is_left =
+      !
+        String.equal(
+          Model.editor_key(model),
+          Model.editor_key(updated.model),
+        );
+    is_left
+      ? {
+        ...updated,
+        model:
+          Model.map_editors(
+            ~cell=
+              cell =>
+                {
+                  ...cell,
+                  result: EvalResult.Model.ask_again(cell.result),
+                },
+            updated.model,
+          ),
+      }
+      : updated;
   };
 
   let calculate =

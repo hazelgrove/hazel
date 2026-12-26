@@ -770,6 +770,61 @@ let example = (name, steps) =>
     ignore(holds(page_of(Scratch(slides())), ("1 + 2", steps)): bool)
   );
 
+/* Not about undo, but it takes a page whose worker answers when asked. */
+let left_while_evaluating = () => {
+  forget();
+  Exn.protect(
+    ~f=
+      () => {
+        let page = OneLessonPage.first();
+        let lessons =
+          Test_Undo.in_mode(
+            ~tutorial=m => m.exercises @ m.exercises,
+            page.editors,
+          );
+        let current = {
+          ...page,
+          editors:
+            Tutorial({
+              current: 0,
+              exercises: lessons,
+            }),
+        };
+        let go_to = (i, m) =>
+          settle(act(m, Editors(Tutorial(SwitchExercise(i)))));
+        let waiting = (m: History.Model.t) =>
+          List.exists(cells(m.current), ~f=is_waiting);
+        let edited =
+          settle(
+            act(
+              {
+                current,
+                undo_stack: [],
+                redo_stack: [],
+              },
+              Refresh,
+            ),
+          )
+          |> go_to(1)
+          |> go_to(0)
+          |> act(_, Globals(ActiveEditor(Insert("3"))))
+          |> pause;
+        Alcotest.(
+          check(bool, "is evaluated when left", true, waiting(edited))
+        );
+        Alcotest.(
+          check(
+            bool,
+            "has its results when back",
+            false,
+            waiting(edited |> go_to(1) |> go_to(0)),
+          )
+        );
+      },
+    ~finally=forget,
+  );
+};
+
 let tests = (
   "UndoLaw",
   [
@@ -780,6 +835,11 @@ let tests = (
     example(
       "undo during an evaluation does not show its result",
       [Edit(Insert("3")), Pause, Undo],
+    ),
+    Alcotest.test_case(
+      "a lesson left during its evaluation gets the result when it is back",
+      `Quick,
+      left_while_evaluating,
     ),
   ]
   @ {
