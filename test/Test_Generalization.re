@@ -50,9 +50,13 @@ let functions = [
   (false, "let f(x : ?) = x in (f(1),f(true))", "(1,true)"),
 ];
 
-let compose = "let compose : (b -> c, a -> b) -> a -> c = fun (g,f) -> fun x -> g(f(x)) in let id : a -> a = fun x -> x in ";
+let composition = "let compose : (b -> c, a -> b) -> a -> c = fun (g,f) -> fun x -> g(f(x)) in ";
+let compose = composition ++ "let id : a -> a = fun x -> x in ";
+let with_id = composition ++ "let id = fun x -> x in ";
 let take = "let take : ([a],Int) -> [a] = fun (xs,n) -> if n == 0 then [] else case xs | [] => [] | x :: ys => x :: take(ys,n - 1) end in ";
 let computed = [
+  (true,compose ++ "let h : a -> a = if true then compose(id,id) else id in (h(1),h(true))","(1,true)"),
+  (true,compose ++ "let h : a -> a = (let u = 1 in compose(id,id)) in (h(1),h(true))","(1,true)"),
   (
     true,
     "let pair : (a,a) -> (a,a) = fun (x,y) -> (x,y) in let f(x) = x in let a1 = pair(f,f) in (fun (left,right) -> left(1))(a1@<Int>)",
@@ -324,6 +328,8 @@ let example = (~small, rs) => {
         ("", "fun x -> let copy(y : a) = y in copy(x)"),
         ("", "if true then fun x -> x else fun y -> y"),
         (compose, "compose(id,id)"),
+        (with_id, "if true then compose(id,id) else id"),
+        (compose, "(let u = 1 in compose(id,id))"),
         ("let same : a -> a = fun x -> x in ", "fun x -> same(x)"),
       ],
       rs,
@@ -647,9 +653,18 @@ let patterns = List.map([
  "let nil : () -> [a] = fun () -> [] in let e = nil() in let l : [Int] = e@<Int> in 1",
  "module M : { let n : Int } = { let id = fun x -> x; let n = if id@<Bool>(true) then id@<Int>(1) else 0 } in M.n",
 ], ~f=src=>test_case(src,`Quick,()=>ignore(check_value(src,"1"))));
+let write_back = List.map(
+  ["if true then compose(id,id) else id","(let u = 1 in compose(id,id))"],
+  ~f=definition=> test_case("write " ++ definition, `Quick, () => ignore(exercise({
+      prelude: with_id,
+      definition,
+      calls: "(identity(1),identity(true))",
+      change_definition: false,
+    }))),
+);
 let tests = (
   "Generalization",
-  patterns @ repairs @ reuse
+  write_back @ patterns @ repairs @ reuse
   @ [test_case("cost of repeated uses", `Slow, cost)]
   @ laws
   @ [

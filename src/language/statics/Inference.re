@@ -478,6 +478,14 @@ let next = (t: t, ctx, result, map): known => {
   learn(~settle=false);
 };
 
+let is_poly = (ctx, ty) =>
+  ConstructorStaticsHelpers.is_poly(Typ.weak_head_normalize(ctx, ty));
+
+let new_marks = (~before, after) =>
+  Id.Map.existsi(after, ~f=(~key, ~data) =>
+    Info.is_error(data) && !Option.exists(Id.Map.find(before, key), ~f=Info.is_error)
+  );
+
 let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
   let root = Exp.rep_id(term);
   let depends_on = lazy([ana, ...types_used(ctx, term)]);
@@ -534,10 +542,7 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
     let introduced =
       !discarded(t)
       && (!List.is_empty(known.variables) || t.inferred_use)
-      && Id.Map.existsi(map, ~f=(~key, ~data) =>
-           Info.is_error(data)
-           && !Option.exists(Id.Map.find(known.prior, key), ~f=Info.is_error)
-         );
+      && new_marks(~before=known.prior, map);
     switch (t.uses) {
     | _ when introduced && !List.is_empty(known.variables) =>
       /* A use such as x.a can require a dynamic type without giving a
@@ -559,27 +564,26 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
     | []
         when
           !known.computed
-          && !List.is_empty(info.marks)
-          && ConstructorStaticsHelpers.is_poly(
-               Typ.weak_head_normalize(ctx, ana),
-             )
-          && !Typ.is_consistent(ctx, ana, info.syn_ty)
-          && (
-            switch (Exp.strip_wrappers(term).term) {
-            | Ap(_) => true
+          && Option.is_some(ImplicitQuantification.split_implicit_poly(ana))
+          && Id.Map.exists(map, ~f=fun
+            | InfoExp({marks: [_, ..._], ana, syn_ty, typ_ctx, _}) =>
+              is_poly(typ_ctx,ana) && !is_poly(typ_ctx,syn_ty)
             | _ => false
-            }
           ) =>
-      /* An application can itself produce a poly. Only when it didn't
-         can we read a written scheme as abstracting the computation. */
-      go(
+      /* First try the computation as already producing a poly. A failed
+         check may mark a branch or a nested binding rather than the root.
+         Try the same scheme around the entire computation. */
+      let ((_, _, retried), _) as alternative = go(
         false,
         1,
         {
           ...nothing_known,
           computed: true,
         },
-      )
+      );
+      /* An unrelated error should not change an already polymorphic
+         value. Keep the retry only if it removes a mark. */
+      new_marks(~before=retried,map) && !new_marks(~before=map,retried) ? alternative : (result, t.facts)
     | [] =>
       /* Also where a walk began with what one for the type alone found, which
          leaves out parts with uses of their own. Before that one in the list,
@@ -679,9 +683,6 @@ let at = (ctx, ty, groups) => {
     ),
   );
 };
-
-let is_poly = (ctx, ty) =>
-  ConstructorStaticsHelpers.is_poly(Typ.weak_head_normalize(ctx, ty));
 
 let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
   if (!is_poly(ctx, syn) || is_poly(ctx, ana)) {
