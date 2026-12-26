@@ -630,7 +630,8 @@ let break_fun_params_tests = [
 
 let comment_tests = [
   test_format_seg(
-    ~name="A long continuation row does not push a short comment opener off the line",
+    ~name=
+      "A long continuation row does not push a short comment opener off the line",
     ~width=20,
     ~input="1 + #a\n    long continuation# 2",
     ~expected="1 + #a\n    long continuation# 2",
@@ -762,8 +763,10 @@ f|},
   ),
   test_format_seg(
     ~name="The tuple fits below the function header",
-    ~input="let day = fun crop -> (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in day(1)",
-    ~expected={|let day = fun crop ->
+    ~input=
+      "let day = fun crop -> (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in day(1)",
+    ~expected=
+      {|let day = fun crop ->
   (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in
 day(1)|},
     (),

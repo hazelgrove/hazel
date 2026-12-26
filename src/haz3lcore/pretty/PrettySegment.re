@@ -746,7 +746,10 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
             cats([
               Space,
               header,
-              Nest(indent_unit, cats([Break, Group(child_doc(s, fun_body))])),
+              Nest(
+                indent_unit,
+                cats([Break, Group(child_doc(s, fun_body))]),
+              ),
               in_suffix,
             ]);
           | None =>
