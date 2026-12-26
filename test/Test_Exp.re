@@ -52,6 +52,8 @@ let iter_ids_laws =
     "iter_ids visits what map_term does, in its order",
     QCheck_Util.arb_exp_full(~size=12, ~fuel=3, ~loose_rules=true, ()),
     e => {
+      /* No generated pattern has an expression in it, as a malformed one can. */
+      let e = F.Exp.(let_(F.Pat.multi_hole([Exp(e)]), e, int(1)));
       let visited = iter => {
         let found = ref([]);
         iter(ids => found := [ids, ...found^]);
