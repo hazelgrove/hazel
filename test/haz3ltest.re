@@ -158,6 +158,7 @@ let suites =
       Test_IncrEvalOverlay.tests,
     ]
     @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
