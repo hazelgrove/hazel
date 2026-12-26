@@ -126,7 +126,7 @@ let cls_view = (ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
   let cls_text =
     switch (Info.projector_kind_of(ci)) {
-    | Some(kind) => "Projector (" ++ ProjectorKind.show(kind) ++ ")"
+    | Some(kind) => ProjectorKind.label(kind)
     | None =>
       switch (cls) {
       | Typ(EmptyHole)

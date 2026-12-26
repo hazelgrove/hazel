@@ -666,6 +666,9 @@ let function_ap_exp = (~con_id: Id.t, ~arg_id: Id.t, ~body_id: Id.t): form => {
   examples: [ap_fun_ex],
 };
 
+/* For a pattern of which no more is to be said, such as a folded one */
+let functions_base = (~pat_id: Id.t, ~body_id: Id.t): group =>
+  singleton(function_exp(~pat_id, ~body_id));
 let functions_empty_hole = (~pat_id: Id.t, ~body_id: Id.t): group => {
   id: FunctionExp(EmptyHole),
   forms: [
