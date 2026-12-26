@@ -29,13 +29,25 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
     )
   );
 
+/* The private name of a cast belongs to its evidence. Keep it when
+   two checks combine, even if the other check says the same thing. */
+let private_name = (ty:Typ.t) =>
+  List.find(IdTagged.called(ty),~f=({name,_})=> switch(name.term){
+   | TypeMember(_)=>true | _=>false
+  });
+let keep_private_name = (from,ty) => switch(private_name(from)){
+| Some(name) => IdTagged.with_called([name],ty)
+| None => ty
+};
+
 /* What two types say together, which has to hold however the label holes of the
    program are filled, and whatever its type variables stand for: a cast that goes
    through must still go through then. So types that differ in a label hole do not
    meet yet, and a cast between them waits. The same hole on both sides is no
    difference. */
-let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
-  Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) => {
+  let+ met=Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+  met |> keep_private_name(ty1) |> keep_private_name(ty2);};
 
 /* Whether [ty1] says all that [ty2] does, whatever their variables stand for. */
 let says_all = (ty1: Typ.t, ty2: Typ.t): bool =>
@@ -436,14 +448,10 @@ let seal =
       s: TermBase.signature,
     )
     : option(DHExp.t) => {
-  let members =
-    Typ.sig_members(s)
-    |> List.filter_map(~f=(m: Sig.member) =>
-         switch (m) {
-         | Val(x, ty) => Some((x, ty))
-         | Type(_) => None
-         }
-       );
+  let declared_members = Typ.sig_members(s);
+  let members = List.filter_map(declared_members,~f=fun
+    | Sig.Val(x,ty)=>Some((x,ty))
+    | Type(_)=>None);
   let has_hole = Mod.has_hole_item(items);
   let sig_has_hole = Sig.has_hole_item(Sig.items(s));
   let last_hole =
@@ -456,7 +464,7 @@ let seal =
      mentions no type it does not bind, and a member of the same name
      placed first cannot capture a mention. */
   let is_type_member = name =>
-    List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
+    List.exists(declared_members, ~f=(m: Sig.member) =>
       switch (m) {
       | Type(member, _, _) => String.equal(member, name)
       | Val(_) => false
@@ -589,6 +597,18 @@ let seal =
         ) => types
       }
     );
+  /* The bound references left in a resolved signature are the ones it
+     hides. Check against the definition, but retain the reference as the
+     name of that cast. A failed check then shows T, even outside its scope. */
+  let private_cast = Typ.map_member_refs(~f=(member,ref_ty) =>
+    switch (member.root) {
+    | TypeRoot(name) =>
+      switch(Map.find(own_types,name)){
+      | Some((_,own)) => IdTagged.with_called([{name:ref_ty,args:[]}],own)
+      | None => Typ.temp(Unknown(Internal))
+      }
+    | ValueRoot(_) => ref_ty
+    });
   let type_member = (name, ty) =>
     switch (Map.find(own_types, name)) {
     | Some((_, own)) => meet_for_good(own, ty)
@@ -605,7 +625,7 @@ let seal =
       );
     let is_known = in_items =>
       through_unknown && has_hole ? Lazy.force(in_items) : true;
-    List.for_all(Typ.sig_members(s), ~f=(m: Sig.member) =>
+    List.for_all(declared_members, ~f=(m: Sig.member) =>
       switch (m) {
       | Val(x, _) =>
         (has_hole || Set.mem(names, x))
@@ -635,7 +655,8 @@ let seal =
       |> Option.map(~f=bindings => {
            let declared =
              members
-             |> List.map(~f=((x, ty: Typ.t)) => {
+             |> List.map(~f=((x, declared: Typ.t)) => {
+                  let ty=private_cast(declared);
                   let d =
                     switch (
                       Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
@@ -647,6 +668,12 @@ let seal =
                     | None =>
                       recur(Asc(DHExp.fresh(EmptyHole), ty) |> DHExp.fresh)
                     };
+                  /* Keep the erased evidence beside an already evaluated
+                     member. A projection takes its plain value. */
+                  let d = switch(Typ.term_of(fst(Typ.head_and_args(declared)))){
+                    | TypeMember(_) => DHExp.fresh(Asc(d,Typ.temp(Unknown(Internal))))
+                    | _ => d
+                    };
                   Mod.fresh(ModVal(x, d));
                 });
            let undeclared =
@@ -655,10 +682,10 @@ let seal =
                  |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
                : [];
            let type_members =
-             Typ.sig_members(s)
+             declared_members
              |> List.filter_map(~f=(m: Sig.member) =>
                   switch (m) {
-                  | Type(_,_,None) => None
+                  | Type(name,_,None) => Some(Mod.fresh(ModType(TPat.fresh(Var(TyVar.of_written(name))),Typ.temp(Unknown(Internal)))))
                   | Type(name, _, Some(ty)) =>
                     type_member(name, ty)
                     |> Option.map(~f=ty =>
@@ -965,7 +992,7 @@ let add_cast =
   | Some((d', t')) =>
     let (first, last) = inner_first ? (t', t) : (t, t');
     switch (
-      Typ.fast_equal(first, last) ? Some(t') : as_one_cast(~first, ~last)
+      Typ.fast_equal(first, last) ? Some(keep_private_name(t,t')) : as_one_cast(~first, ~last)
     ) {
     | Some(one) =>
       let rec without_repeats = d =>
@@ -975,7 +1002,7 @@ let add_cast =
         | None => d
         };
       let rest = without_middle(one, without_repeats(d'));
-      Typ.fast_equal(one, t') && phys_equal(rest, d')
+      Typ.fast_equal(one, t') && Option.is_none(private_name(t)) && phys_equal(rest, d')
         ? d : recast(d, rest, one);
     | None => apart()
     };

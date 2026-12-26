@@ -78,5 +78,3 @@ let sealed:
     list(Sig.t)
   ) =>
   list(Sig.t);
-
-let define_hidden: (~by: (string,list(TPat.t))=>option(Typ.t),list(Sig.t))=>list(Sig.t);

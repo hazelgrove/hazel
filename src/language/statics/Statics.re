@@ -4042,7 +4042,7 @@ and uexp_to_info_map_core =
          the same thing. */
       let expected_of = (~by=(_,_)=>None,redefined: list(string)) =>
         Option.value_map(declared_items, ~default=[], ~f=items =>
-          List.map(ModuleHelpers.define_hidden(~by,items), ~f=(item: Sig.t) =>
+          List.map(Typ.define_hidden(~by,items), ~f=(item: Sig.t) =>
             switch (Sig.member_of_item(item)) {
             | Some(Type(label, _, _))
                 when List.mem(redefined, label, ~equal=String.equal) =>
@@ -4576,15 +4576,22 @@ and uexp_to_info_map_core =
       let (c, m) = go_items(~ctx, ~siblings=[], items, m);
       let have_items = ModuleHelpers.exports(c.members);
       let m = switch(ana_items){
-      | Some(expected) when argument && !Sig.has_hole_item(expected) =>
+      /* A direct argument must supply exactly the declared members. If it
+         already lacks one, report the missing member first. */
+      | Some(expected) when argument && !Sig.has_hole_item(expected) && List.is_empty(ModuleHelpers.missing_items(~ana_items=expected,have_items)) =>
         let extra = ModuleHelpers.missing_items(~ana_items=have_items,expected);
         List.fold(extra,~init=m,~f=(m,item) =>
-          switch(Sig.declared_value(item)){
-          | Some((name,id)) => switch(Map.lookup(id,m)){
-            | Some(InfoPat(p)) => append_mark_any(m,Pat(p.user_term),[HiddenType(ExtraMember(name))])
+          switch(Sig.declared_value(item),item.term){
+          | (Some((name,id)),_) => switch(Map.lookup(id,m)){
+            | Some(InfoPat(p)) => append_mark_any(m,Pat(p.user_term),[ModuleExtraMember(name)])
             | _ => m
             }
-          | None => m
+          | (None,SigType({term:Var(x),_} as tp,_)) =>
+            switch(Map.lookup(TPat.rep_id(tp),m)){
+            | Some(InfoTPat(p)) => append_mark_any(m,TPat(p.user_term),[ModuleExtraMember(TyVar.written(x))])
+            | _ => m
+            }
+          | _ => m
           }
         )
       | _ => m

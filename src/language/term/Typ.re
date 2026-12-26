@@ -5267,6 +5267,30 @@ let leave_scope =
     go(ty);
   };
 
+/* Open only the members this signature hides. The ordinary signature
+   comparison checks the resulting types, including every value that uses
+   the representation. An already abstract member remains abstract. */
+let define_hidden = (~by, items) =>
+  List.map(items,~f=item =>
+    switch(Sig.member_of_item(item)){
+    | Some(Type(name,params,None)) =>
+      switch(by(name,params)){
+      | Some(def) => Sig.item_of_member(Type(name,[],Some(def)))
+      | None => item
+      }
+    | _ => item
+    }
+  );
+
+/* In evaluation a hidden path has no binding. A signature still
+   declares what it hides until the cast checks that the module has it. */
+let erase_hidden = (ctx,ty) =>
+  !has_projection(ty) ? ty : map_term(~f_typ=TypWalk.once((continue,t) =>
+    switch(term_of(t)){
+    | ProdProjection(_) | TypParamAp(_) when Option.is_some(hidden_path(ctx,fst(head_and_args(t)))) => Unknown(Internal) |> temp
+    | _ => continue(t)
+    }),ty);
+
 let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
   let members = Sig.members(items);
   let continues = (~through_tuple, ty) =>

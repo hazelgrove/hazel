@@ -384,21 +384,6 @@ let without_extra_members =
   || List.length(declared_items(~ana_items, have)) == List.length(have)
     ? have : left_in(~ana_items, have);
 
-/* Open only the members this signature hides. The ordinary signature
-   comparison checks the resulting types, including every value that uses
-   the representation. An already abstract member remains abstract. */
-let define_hidden = (~by, items) =>
-  List.map(items,~f=item =>
-    switch(Sig.member_of_item(item)){
-    | Some(Type(name,params,None)) =>
-      switch(by(name,params)){
-      | Some(def) => Sig.item_of_member(Type(name,[],Some(def)))
-      | None => item
-      }
-    | _ => item
-    }
-  );
-
 let at_written_signature =
     (~self=?, ~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
   /* Inside, a recursive type is not unfolded, so this ends. */
@@ -408,11 +393,11 @@ let at_written_signature =
       let written = ClosedSig.items(Sig.closed(ana_sig));
       let source = ClosedSig.items(Sig.closed(ty_sig));
       let ty_items = switch(self){
-      | Some(path) => define_hidden(~by=(name,_) => Some(Typ.project(path,[name])),source)
+      | Some(path) => Typ.define_hidden(~by=(name,_) => Some(Typ.project(path,[name])),source)
       | None => source
       };
       let own = Typ.sig_members(Closed(ClosedSig.of_items(ty_items)));
-      let filled = define_hidden(~by=(name,_)=>Sig.find_type_def(own,name),written);
+      let filled = Typ.define_hidden(~by=(name,_)=>Sig.find_type_def(own,name),written);
       let ana_items = Typ.resolved_items(Closed(ClosedSig.of_items(filled)));
       let expected = Sig.members(ana_items);
       let narrowed =
