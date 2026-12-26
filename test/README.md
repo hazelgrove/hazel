@@ -69,6 +69,17 @@ QCHECK_SEED=42 TEST_JS="$PWD/_build/default/test/haz3ltest.bc.wasm.js" \
   bash test/run_node.sh test "$filter"
 ```
 
+To run the full suite on Wasm, omit the filter and arguments to the runner.
+
+```sh
+TEST_JS="$PWD/_build/default/test/haz3ltest.bc.wasm.js" bash test/run_node.sh
+```
+
+The `TypWalk` tests that count reads by installing a JavaScript getter on
+a type record require the JavaScript build. The browser cannot install a
+getter on a Wasm GC object. Those tests report skips on Wasm. The whole
+programs in the same suite count work in OCaml and run on both.
+
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running
