@@ -3,7 +3,10 @@ open Node;
 open Widgets;
 
 let option_view = (selected: bool, n) =>
+  // If a save renames the selected slide, install a new selected option.
+  // Setting the select's value happens before the new name is in the DOM.
   option(
+    ~key=n,
     ~attrs=selected ? [Attr.create("selected", "selected")] : [],
     [text(n)],
   );
