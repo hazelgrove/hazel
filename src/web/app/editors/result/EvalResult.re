@@ -1171,7 +1171,7 @@ module View = {
         | None => []
         };
       let theorems =
-        result_kind == `NoTheorems
+        result_kind == `NoTheorems || result_kind == `StatusLine
           ? []
           : Theorems.View.view(
               ~globals,

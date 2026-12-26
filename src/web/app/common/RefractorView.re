@@ -175,3 +175,40 @@ let all =
     ),
   ];
 };
+
+/* A proof has no probe, selection or syntax replacement. Its attachment
+   point is the theorem tile itself, including the closing shard. */
+let proofs = (~font_metrics, ~syntax: CachedSyntax.t, ~groups, ~view) => {
+  let nodes =
+    List.filter_map(
+      groups,
+      ~f=((id, group)) => {
+        open Util.OptUtil.Syntax;
+        let* m = Measured.find_opt_by_id(id, syntax.measured);
+        let+ node = view(id, group);
+        let at =
+          Measured.{
+            origin: m.last,
+            last: m.last,
+          };
+        Virtual_dom.Vdom.Node.div(
+          ~key="proof-" ++ Id.to_string(id),
+          ~attrs=[
+            Virtual_dom.Vdom.Attr.classes(["projector", "proof"]),
+            DecUtil.abs_style(at, ~font_metrics),
+          ],
+          [
+            ProjectorView.below_wrapper(
+              font_metrics,
+              m.last.col,
+              ~program_value=false,
+              ~rows=None,
+              node,
+            ),
+          ],
+        );
+      },
+    );
+  List.is_empty(nodes)
+    ? [] : [div_c("refractors", [div_c("base", nodes)])];
+};

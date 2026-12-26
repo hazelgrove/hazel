@@ -15,18 +15,21 @@ module Model: {
   type t = {
     thm_map: Language.Id.Map.t(theorem),
     thms: Util.Calc.saved(list(Language.Id.t)),
+    focus: option((int, StepperView.Focus.t)),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {thm_map: Language.Id.Map.t(persistent_theorem)};
   let init: t;
   let persist: t => persistent;
   let unpersist: persistent => t;
+  /* (proven, all) */
   let get_score: t => option((float, float));
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
-    | TheoremUpdate(int, StepperView.Update.t);
+    | TheoremUpdate(int, StepperView.Update.t)
+    | TheoremFocus(option((int, StepperView.Focus.t)));
   let update: (~settings: Settings.Model.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
@@ -44,7 +47,26 @@ module Focus: {
     (~inject: Update.t => Ui_effect.t(unit), ~focus: t, Model.t) =>
     Cursor.cursor(Update.t);
 };
+type group = list((int, Language.Id.t));
+let groups:
+  (~measured: Haz3lcore.Measured.t, Model.t) => list((Language.Id.t, group));
+let rows:
+  (
+    ~measured: Haz3lcore.Measured.t,
+    ~settings: Language.CoreSettings.t,
+    Model.t
+  ) =>
+  Language.Id.Map.t(int);
 module View: {
+  /* One theorem's proof, for its drawer. */
+  let view_one:
+    (
+      ~globals: Globals.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      Model.t,
+      (int, Language.Id.t)
+    ) =>
+    option(Virtual_dom.Vdom.Node.t);
   let view:
     (
       ~globals: Globals.t,

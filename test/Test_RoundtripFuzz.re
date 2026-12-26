@@ -195,8 +195,6 @@ let edited =
   (moves @ actions, final);
 };
 
-/* Small enough for the caret to reach every member. Include blank
-   lines either side of comments, literal projectors and open forms. */
 /* Closed programs where evaluation reaches the result. Vary both the
    surrounding bindings and which of them the last expression uses. */
 let drawer_programs =
@@ -220,6 +218,8 @@ let drawer_programs =
     ),
   );
 
+/* Small enough for the caret to reach every member. Include blank
+   lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
   let outer = (body, tail) =>
     Sort.equal(root, Mod)
@@ -233,6 +233,8 @@ let item_programs = (~root): array(string) => {
     "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
     "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
     "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+    outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+    "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
     outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
     outer("  let a = 1;\n  let b = ", "M.a"),
     outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),

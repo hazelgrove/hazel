@@ -126,9 +126,15 @@ let mk_refractor_rows =
     )
     : Id.Map.t(int) => {
   let entries = refractor_entries(z.refractors);
+  /* A proof is attached to the theorem tile (its last shard is "in").
+     Only a probe steps a whole expression, whose end can be farther on. */
+  let proofs =
+    Id.Map.filteri(z.refractors.drawer_rows, ~f=(~key, ~data as _) =>
+      !Id.Map.mem(entries, key) && Id.Map.mem(term_data, key)
+    );
   Id.Map.fold(
     entries,
-    ~init=Id.Map.empty,
+    ~init=proofs,
     ~f=(~key as id, ~data as entry: Refractors.entry, rows) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
@@ -375,7 +381,8 @@ let calculate =
     };
   switch (changed) {
   | Some(segment) =>
-    /* Placeholder heights do not depend on the written syntax. */
+    /* An unchanged probe can now end on a different tile. Only the
+       empty layout is independent of a change to the segment. */
     build(
       ~root,
       ~previous=?same_root ? Some(old) : None,
@@ -385,7 +392,9 @@ let calculate =
       ~info_map,
       ~dyn_map,
       ~elaborated,
-      ~refractor_rows=?same_root && same ? Some(old.refractor_rows) : None,
+      ~refractor_rows=?
+        same_root && same && Id.Map.is_empty(old.refractor_rows)
+          ? Some(old.refractor_rows) : None,
     )
   | None =>
     let old =

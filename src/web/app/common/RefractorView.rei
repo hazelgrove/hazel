@@ -26,3 +26,12 @@ let all:
     list(Haz3lcore.Id.t)
   ) =>
   list(Util.WebUtil.Node.t);
+
+let proofs:
+  (
+    ~font_metrics: FontMetrics.t,
+    ~syntax: Haz3lcore.CachedSyntax.t,
+    ~groups: list((Util.Id.t, 'a)),
+    ~view: (Util.Id.t, 'a) => option(Util.WebUtil.Node.t)
+  ) =>
+  list(Util.WebUtil.Node.t);

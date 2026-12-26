@@ -177,6 +177,7 @@ module Update = {
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~tail_probe=false,
+        ~proof_drawers=false,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
@@ -227,11 +228,23 @@ module Update = {
       );
     /* A trace has a known minimum height before its first paint. A
        rendered panel may need more. Only live drawers own space. */
+    let proofs =
+      proof_drawers && settings.dynamics
+        ? Theorems.rows(
+            ~measured=editor.editor.syntax.measured,
+            ~settings,
+            result.theorems,
+          )
+        : Id.Map.empty;
     let counted =
       switch (result.probe_steps) {
       | Some(ps) =>
-        Id.Map.singleton(ps.span.probe_id, ProbeSteps.rows(~settings, ps))
-      | None => Id.Map.empty
+        Id.Map.set(
+          proofs,
+          ~key=ps.span.probe_id,
+          ~data=ProbeSteps.rows(~settings, ps),
+        )
+      | None => proofs
       };
     let measured_drawers =
       Id.Map.filteri(result.measured_drawers, ~f=(~key, ~data as _) =>
@@ -482,6 +495,42 @@ module View = {
         )
       };
     };
+    let proof_views =
+      switch (result_kind) {
+      | Some(`StatusLine) when globals.settings.core.dynamics =>
+        RefractorView.proofs(
+          ~font_metrics=globals.font_metrics,
+          ~syntax=model.editor.editor.syntax,
+          ~groups=
+            Theorems.groups(
+              ~measured=model.editor.editor.syntax.measured,
+              model.result.theorems,
+            ),
+          ~view=(id, group) => {
+            let views =
+              List.filter_map(
+                group,
+                ~f=
+                  Theorems.View.view_one(
+                    ~globals,
+                    ~inject=a => steps_inject(TheoremsAction(a)),
+                    model.result.theorems,
+                  ),
+              );
+            List.is_empty(views)
+              ? None
+              : Some(
+                  Drawer.view(
+                    ~globals,
+                    ~report=n => steps_inject(DrawerRows(id, n)),
+                    ~cls="proof-drawer",
+                    Virtual_dom.Vdom.Node.div(views),
+                  ),
+                );
+          },
+        )
+      | _ => []
+      };
     let editor =
       CodeEditable.View.view(
         ~drawer,
@@ -502,7 +551,7 @@ module View = {
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
         ~takes=Update.takes(mode),
-        ~overlays=overlays(model.editor.editor),
+        ~overlays=overlays(model.editor.editor) @ proof_views,
         ~lines,
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(~tail, model.result),

@@ -323,8 +323,7 @@ let one_line = () => {
 
 /* Follow the same StepForward actions the drawer offers, including
    intervening automatic steps, until the trace has no next transition. */
-let reaches_sample = src => {
-  let (z, id) = Test_TailProbe.tail_on(src);
+let reaches = ((z: Zipper.t, id)) => {
   let statics =
     CachedStatics.init_from_term(
       ~settings=CoreSettings.on,
@@ -355,36 +354,45 @@ let reaches_sample = src => {
       statics.elaborated,
     );
   let dynamics = EvaluatorState.get_probes(state);
-  let sample = List.hd(Id.Map.find_exn(dynamics, id));
-  let calc = prev =>
-    Web.ProbeSteps.calculate(
-      ~settings=Util.Calc.OldValue(CoreSettings.on),
-      ~info_map=statics.info_map,
-      ~dynamics,
-      ~stepping=Some(Sample.ref_of_sample(sample)),
-      prev,
-    )
-    |> Option.get;
-  let rec advance = (fuel, ps: Web.ProbeSteps.t) => {
-    let rec last = (wrap, m: Web.StepperBase.step_model) =>
-      switch (m.next_step) {
-      | Some(n) => last(a => wrap(Web.StepperBase.NextStep(a)), n)
-      | None => (wrap(Web.StepperBase.StepForward(0)), m)
-      };
-    let (action, m) = last(a => a, ps.stepper.root);
-    switch (m.step_kind) {
-    | MissingStep({ next_steps: Calculated(AvailableSteps([_, ..._])), _ })
-        when fuel > 0 =>
-      advance(fuel - 1, step(calc, action, ps))
-    | MissingStep({ next_steps: Calculated(AvailableSteps([])), _ }) =>
-      Exp.fast_equal(
-        Util.Calc.get_saved_exc(~print="final step", m.expr),
-        sample.value,
-      )
-    | _ => false
-    };
-  };
-  advance(20, calc(None));
+  let samples = Id.Map.find_exn(dynamics, id);
+  samples != []
+  && List.for_all(
+       sample => {
+         let calc = prev =>
+           Web.ProbeSteps.calculate(
+             ~settings=Util.Calc.OldValue(CoreSettings.on),
+             ~info_map=statics.info_map,
+             ~dynamics,
+             ~stepping=Some(Sample.ref_of_sample(sample)),
+             prev,
+           )
+           |> Option.get;
+         let rec advance = (fuel, ps: Web.ProbeSteps.t) => {
+           let rec last = (wrap, m: Web.StepperBase.step_model) =>
+             switch (m.next_step) {
+             | Some(n) => last(a => wrap(Web.StepperBase.NextStep(a)), n)
+             | None => (wrap(Web.StepperBase.StepForward(0)), m)
+             };
+           let (action, m) = last(a => a, ps.stepper.root);
+           switch (m.step_kind) {
+           | MissingStep({
+               next_steps: Calculated(AvailableSteps([_, ..._])),
+               _,
+             })
+               when fuel > 0 =>
+             advance(fuel - 1, step(calc, action, ps))
+           | MissingStep({ next_steps: Calculated(AvailableSteps([])), _ }) =>
+             Exp.fast_equal(
+               Util.Calc.get_saved_exc(~print="final step", m.expr),
+               sample.value,
+             )
+           | _ => false
+           };
+         };
+         advance(20, calc(None));
+       },
+       samples,
+     );
 };
 
 let tests = (
@@ -394,9 +402,23 @@ let tests = (
     ~count=40,
     "stepping reaches the sample",
     Test_RoundtripFuzz.drawer_programs,
-    reaches_sample,
+    src =>
+    reaches(Test_TailProbe.tail_on(src))
   )
   @ [
+    test_case(
+      "each call steps with its own bindings",
+      `Quick,
+      () => {
+        let z =
+          Parser.to_zipper(
+            ~root=Exp,
+            "let f = fun x -> ^^probe(x + 1) in (f(1),f(2))",
+          )
+          |> Option.get;
+        check(bool, "both samples", true, reaches((z, probe_id(z))));
+      },
+    ),
     test_case("show and hide", `Quick, show_hide),
     test_case("edits and probe loss close", `Quick, closes),
     test_case("the stepping probe keeps values", `Quick, full_targets),
