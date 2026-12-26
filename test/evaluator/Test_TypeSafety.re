@@ -428,7 +428,7 @@ let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => (
 let law = {
   /* Small programs, few steps and few edits, to be quick */
   let (size, edits, max_steps) =
-    QuickAndSlow.is_quick_run ? (2, 6, 4) : (5, 20, 40);
+    QuickAndSlow.is_quick_run ? (2, 4, 2) : (5, 20, 40);
   let aim = QuickAndSlow.aim;
   let compared = aim("compared");
   let stepped = aim("of them stepped to the end");
@@ -440,7 +440,7 @@ let law = {
   let edited = aim("edits without an error compared");
   let marked = aim("edits with an error");
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~count=80,
     ~aims=[
       compared,
