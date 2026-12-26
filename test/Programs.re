@@ -945,6 +945,8 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
     (scope, [alias]);
   } else if (percent(15, st)) {
     gen_projected_definition(scope, st);
+  } else if (percent(12, st)) {
+    gen_twice_labeled(scope, st);
   } else if (percent(10, st)) {
     (scope, [gen_thrown_away(scope, st)]);
   } else if (percent(40, st)) {
@@ -971,6 +973,40 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
     let body = gen_for(defining(scope, [x], t), t, ~annotation, fuel, st);
     (bind(scope, x, t), [Printf.sprintf("let %s = %s", binder, body)]);
   };
+}
+/* A tuple with an entry of one label: `let x : (a=(c=Int), b=Int) = (1, 2)`. The
+   entry gets two labels from the annotation, one after the other, or one if the
+   first is written. */
+and gen_twice_labeled = (scope, st) => {
+  /* No tuple itself, which would have labels of its own */
+  let value = () => {
+    let t = gen_ty(scope, 0, st);
+    (t, gen_exp(scope, t, 1, st));
+  };
+  let (inner, entry) = value();
+  let (other_t, other) = value();
+  let label = pick(["c", "e"], st);
+  let fields = [
+    ("a", Labeled([(label, inner)]), entry),
+    ("b", other_t, other),
+  ];
+  let fields = percent(50, st) ? fields : List.rev(fields);
+  let t = Labeled(List.map(fields, ~f=((l, t, _)) => (l, t)));
+  let written =
+    List.map(fields, ~f=((l, _, e)) => percent(20, st) ? l ++ "=" ++ e : e);
+  let x = name(scope, t, st);
+  let scope = bind(scope, x, t);
+  (
+    add_vars(scope, [(Printf.sprintf("%s.a.%s", x, label), inner)]),
+    [
+      Printf.sprintf(
+        "let %s : %s = (%s)",
+        x,
+        named(scope, t, st),
+        String.concat(~sep=", ", written),
+      ),
+    ],
+  );
 }
 /* A function, or a module of some, whose quantifiers are left out, and variables
    that are uses of it, of a function mostly two. A module is defined inside an

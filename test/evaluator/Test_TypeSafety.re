@@ -431,7 +431,7 @@ let gen = (~size=Programs.running.size, ~edits: int, st): case => {
     edits:
       List.init(edits, ~f=_ =>
         Programs.percent(75, st)
-          ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 2999, st))
+          ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
           : ProgramEdits.gen(st)
       ),
   };

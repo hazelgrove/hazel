@@ -63,6 +63,7 @@ let written_changes =
       "Int",
       "String",
       "Bool",
+      "Float",
       "?",
       "a",
       "[Int]",
@@ -542,8 +543,9 @@ let apply_at_another_type = (index, exp: Exp.t): option(Exp.t) => {
   );
 };
 
-/* An expression replaced by a literal, mostly of another type: half of the times
-   the body of a function, whose type is seldom written at it */
+/* An expression replaced by a literal, mostly of another type: often the body of
+   a function or a tuple's entry without a label, whose types are seldom written
+   at them */
 let misplace = (index, exp: Exp.t): option(Exp.t) => {
   let literal: Exp.term =
     switch (index mod 3) {
@@ -555,27 +557,58 @@ let misplace = (index, exp: Exp.t): option(Exp.t) => {
     ...e,
     term: literal,
   };
-  let anywhere = () => change_exp(index / 6, e => Some(replaced(e)), exp);
-  if (index / 3 mod 2 == 0) {
-    let in_body =
-      change_exp(
-        index / 6,
-        e =>
-          switch (e.term) {
-          | Fun(p, body, ty, name) =>
-            Some({
-              ...e,
-              term: Fun(p, replaced(body), ty, name),
-            })
-          /* No other form is a function. */
-          | _ => None
-          },
-        exp,
-      );
-    Option.is_some(in_body) ? in_body : anywhere();
-  } else {
-    anywhere();
+  let index = index / 3;
+  let nth = index / 4;
+  let anywhere = () => change_exp(nth, e => Some(replaced(e)), exp);
+  let in_body = () =>
+    change_exp(
+      nth,
+      e =>
+        switch (e.term) {
+        | Fun(p, body, ty, name) =>
+          Some({
+            ...e,
+            term: Fun(p, replaced(body), ty, name),
+          })
+        /* No other form is a function. */
+        | _ => None
+        },
+      exp,
+    );
+  let in_entry = () => {
+    let entries = ref([]);
+    let f_exp = (continue, e: Exp.t) => {
+      switch (e.term) {
+      | Tuple(es) =>
+        entries :=
+          List.filter_map(
+            es,
+            ~f=
+              fun
+              | Unlabeled(entry) => Some(entry)
+              | Labeled(_) => None,
+          )
+          @ entries^
+      /* No other form is a tuple. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, exp));
+    change_exp(
+      nth,
+      e =>
+        List.mem(entries^, e, ~equal=phys_equal) ? Some(replaced(e)) : None,
+      exp,
+    );
   };
+  let edited =
+    switch (index mod 4) {
+    | 0 => in_body()
+    | 1 => in_entry()
+    | _ => None
+    };
+  Option.is_some(edited) ? edited : anywhere();
 };
 
 type edit =
@@ -679,7 +712,7 @@ let gen = (st): edit => {
     | 2 => Delete(index)
     | 3 => Swap(index)
     | 4 => Spell_out(index)
-    | 5 => Misplace(QCheck.Gen.int_range(0, 2999, st))
+    | 5 => Misplace(QCheck.Gen.int_range(0, 5999, st))
     | _ => Apply(index)
     };
   } else if (percent(35, st)) {
