@@ -82,9 +82,9 @@ let init = {
   pending_probe_cursor: None,
 };
 
-/* Prepares refractors for serialization by resetting non-persistable state.
- * Only `manuals` is persisted - see state location docs at top of file.
- * Used by show serialization (Exercise export). */
+/* Resets the state that is not persisted: only `manuals` is - see state
+ * location docs at top of file. For serialization (Exercise export) and for
+ * a copy of a zipper (Zipper.refresh_ids). */
 let for_serialization = (refractors: t): t => {
   ...init,
   manuals: refractors.manuals,
