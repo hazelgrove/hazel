@@ -123,11 +123,13 @@ let resolve = el => {
     | _ => None /* selection is local to the view */
     };
 };
-/* A Mac's delete key reports Backspace. */
-let command_key =
-  fun
+/* A Mac's delete key reports Backspace, and Caps Lock gives capitals. */
+let command_key = key =>
+  switch (key) {
   | "Backspace" => "Delete"
-  | key => key;
+  | _ when String.length(key) == 1 => String.lowercase(key)
+  | _ => key /* keys are strings from the browser */
+  };
 let command = (~edit, el, key) =>
   if (String.equal(key, "x")) {
     select(el);
