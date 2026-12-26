@@ -68,7 +68,46 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
       | ListConcat(_)
       | If(_)
       | Match(_) => Together
-      | _ => Value
+      | ListLit(([], _))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | Test(_)
+      | HintedTest(_)
+      | Closure(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | Parens(_)
+      | Projector(_)
+      | Let(_)
+      | Theorem(_)
+      | TyAlias(_)
+      | Use(_)
+      | Seq(_)
+      | Filter(_)
+      | ModuleExp(_) => Value
       };
     /* A wrapper and what gives it its value have the same expectation. */
     switch (LabeledTupleStaticsHelpers.value_positions(e)) {
