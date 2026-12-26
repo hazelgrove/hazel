@@ -1,11 +1,11 @@
 (include_subdirs unqualified)
 
 ; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
-; (docs/performance.md). runner_standin is for test_run_node.js. One stanza, as
-; they share modules.
+; (docs/performance.md). runner_standin is for test_run_node.js. small_stack is
+; for a node with less stack. One stanza, as they share modules.
 
 (executables
- (names haz3ltest perf_budgets runner_standin)
+ (names haz3ltest perf_budgets runner_standin small_stack)
  (flags
   (:standard -open Core))
  (libraries
@@ -48,7 +48,12 @@
 
 (alias
  (name default)
- (deps haz3ltest.bc.js perf_budgets.bc.js runner_standin.bc.js idb_stub.js))
+ (deps
+  haz3ltest.bc.js
+  perf_budgets.bc.js
+  runner_standin.bc.js
+  small_stack.bc.js
+  idb_stub.js))
 
 (rule
  (alias runtest)
@@ -153,6 +158,33 @@
     %{dep:perf_budgets.bc.js}
     (run bash %{dep:run_node.sh} test --verbose)))))
 
+; Long programs with the stack of a browser's worker, not run_node.sh's: a
+; stack is given to node as it starts, so these have a process of their own.
+
+(rule
+ (alias test-small-stack)
+ (deps
+  %{bin:node}
+  (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_RERUN))
+ (action
+  (run
+   node
+   --stack-size=500
+   --require
+   ./%{dep:idb_stub.js}
+   %{dep:small_stack.bc.js})))
+
+(alias
+ (name test-quick)
+ (deps
+  (alias test-small-stack)))
+
+(alias
+ (name runtest)
+ (deps
+  (alias test-small-stack)))
+
 ; Every module here compiles, but only those a runner reaches get linked: a
 ; test file nobody references would never run (issue #2329).
 ; Read the post-PPX trees Dune compiles (foo.re.pp.ml), as expansion can add
@@ -169,7 +201,8 @@
     %{exe:../scripts/check_test_linkage.exe}
     haz3ltest
     perf_budgets
-    runner_standin))))
+    runner_standin
+    small_stack))))
 
 (alias
  (name test-linkage)

@@ -44,6 +44,53 @@ let labeled_prod = () =>
     F.Typ.labeled("b", F.Typ.int()),
   ]);
 
+/* Exp.iter_ids goes in a loop where map_term recurses, and visits the same. */
+let iter_ids_laws =
+  QuickAndSlow.law(
+    ~quick=25,
+    ~count=1000,
+    "iter_ids visits what map_term does, in its order",
+    QCheck_Util.arb_exp_full(~size=12, ~fuel=3, ~loose_rules=true, ()),
+    e => {
+      /* No generated pattern has an expression in it, as a malformed one can. */
+      let e = F.Exp.(let_(F.Pat.multi_hole([Exp(e)]), e, int(1)));
+      let visited = iter => {
+        let found = ref([]);
+        iter(ids => found := [ids, ...found^]);
+        found^;
+      };
+      let by_map_term = (~patterns, note) => {
+        let visit = (continue, t) => {
+          note(IdTagged.ids(t));
+          continue(t);
+        };
+        let _: Exp.t =
+          patterns
+            ? Exp.map_term(
+                ~f_exp=visit,
+                ~f_mod=visit,
+                ~f_pat=visit,
+                ~f_mpat=visit,
+                e,
+              )
+            : Exp.map_term(~f_exp=visit, ~f_mod=visit, e);
+        ();
+      };
+      let equal = List.equal(List.equal(Id.equal));
+      /* A pattern is visited with what it is written in, before the
+         expressions there, so with patterns the order differs. */
+      let sorted = List.sort(~compare=List.compare(Id.compare));
+      equal(
+        visited(note => Exp.iter_ids(~f=note, e)),
+        visited(by_map_term(~patterns=false)),
+      )
+      && equal(
+           sorted(visited(note => Exp.iter_ids(~patterns=true, ~f=note, e))),
+           sorted(visited(by_map_term(~patterns=true))),
+         );
+    },
+  );
+
 let tests = (
   "Exp",
   [
@@ -163,5 +210,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ iter_ids_laws,
 );

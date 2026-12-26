@@ -247,6 +247,24 @@ let equality_with =
   let differently_called = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2) =>
     compare_annotations && !same_names(same, t1, t2);
 
+  /* A program is as deep as it is long: what follows a definition is inside
+     it. Comparing that inside the comparison of the definition would take
+     more stack than a browser has at a few hundred of them. So exp_forms
+     compares all but what follows, which it leaves here as the last thing it
+     does, and `exp`, its only caller, goes on with that in a loop. */
+  let rest = ref(None);
+  let compare_rest = (alphas_exp, alphas_typ, e1, e2) => {
+    rest := Some((alphas_exp, alphas_typ, e1, e2));
+    true;
+  };
+  let take_rest = () => {
+    let taken = rest^;
+    if (Option.is_some(taken)) {
+      rest := None;
+    };
+    taken;
+  };
+
   let rec exp =
           (
             alphas_exp: Alphas.t(string),
@@ -256,18 +274,46 @@ let equality_with =
           )
           : bool =>
     switch (memory) {
-    | None => exp_forms(alphas_exp, alphas_typ, e1, e2)
+    | None =>
+      exp_forms(alphas_exp, alphas_typ, e1, e2)
+      && (
+        switch (take_rest()) {
+        | Some((alphas_exp, alphas_typ, e1, e2)) =>
+          exp(alphas_exp, alphas_typ, e1, e2)
+        | None => true
+        }
+      )
     | Some({ exps, _ }) =>
-      phys_equal(e1, e2)
-      || {
-        let answers = answers_for(exps, e1);
-        switch (recall(answers, e2)) {
-        | Some(answer) => answer
-        | None =>
-          note(answers, e2, exp_forms(alphas_exp, alphas_typ, e1, e2))
-        };
-      }
+      exp_remembering(exps, [], alphas_exp, alphas_typ, e1, e2)
     }
+  /* `waiting`: the terms around these that are equal if these are. */
+  and exp_remembering = (exps, waiting, alphas_exp, alphas_typ, e1, e2): bool => {
+    let settle = (waiting, equal) => {
+      List.iter(waiting, ~f=((answers, e2)) =>
+        ignore(note(answers, e2, equal): bool)
+      );
+      equal;
+    };
+    if (phys_equal(e1, e2)) {
+      settle(waiting, true);
+    } else {
+      let answers = answers_for(exps, e1);
+      switch (recall(answers, e2)) {
+      | Some(answer) => settle(waiting, answer)
+      | None =>
+        let waiting = [(answers, e2), ...waiting];
+        if (exp_forms(alphas_exp, alphas_typ, e1, e2)) {
+          switch (take_rest()) {
+          | Some((alphas_exp, alphas_typ, e1, e2)) =>
+            exp_remembering(exps, waiting, alphas_exp, alphas_typ, e1, e2)
+          | None => settle(waiting, true)
+          };
+        } else {
+          settle(waiting, false);
+        };
+      };
+    };
+  }
   and exp_forms =
       (
         alphas_exp: Alphas.t(string),
@@ -292,8 +338,10 @@ let equality_with =
     | (_, Projector(_, x)) when ignore_projectors => exp'(e1, x)
     | (Asc(x, _), _) when ignore_ascriptions => exp'(x, e2)
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
-    | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
-    | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
+    | (Filter(_, x), _) when ignore_filters =>
+      compare_rest(alphas_exp, alphas_typ, x, e2)
+    | (_, Filter(_, x)) when ignore_filters =>
+      compare_rest(alphas_exp, alphas_typ, e1, x)
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -377,7 +425,8 @@ let equality_with =
     | (Projector(_), _) => false
     | (Asc(x, t1), Asc(y, t2)) => typ'(t1, t2) && exp'(x, y)
     | (Asc(_), _) => false
-    | (Filter(f1, x), Filter(f2, y)) => filter'(f1, f2) && exp'(x, y)
+    | (Filter(f1, x), Filter(f2, y)) =>
+      filter'(f1, f2) && compare_rest(alphas_exp, alphas_typ, x, y)
     | (Filter(_), _) => false
 
     // Forms with expression binders
@@ -423,7 +472,12 @@ let equality_with =
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
         exp(alphas_exp, alphas_typ, e1, e3)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
+        && compare_rest(
+             Alphas.combine(alphas_exp', alphas_exp),
+             alphas_typ,
+             e2,
+             e4,
+           )
       | None => false
       };
     | (Let(_, _, _), _) => false
@@ -431,7 +485,12 @@ let equality_with =
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
         exp(alphas_exp, alphas_typ, e1, e3)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
+        && compare_rest(
+             Alphas.combine(alphas_exp', alphas_exp),
+             alphas_typ,
+             e2,
+             e4,
+           )
       | None => false
       }
     | (Theorem(_, _, _), _) => false
@@ -457,7 +516,12 @@ let equality_with =
         )
       ) {
       | Some(alphas_typ') =>
-        exp(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), e1, e2)
+        compare_rest(
+          alphas_exp,
+          Alphas.combine(alphas_typ', alphas_typ),
+          e1,
+          e2,
+        )
       | None => false
       }
     | (TyAlias(_, _, _), _) => false
@@ -522,7 +586,8 @@ let equality_with =
         when List.length(xs1) == List.length(xs2) =>
       List.equal(exp', xs1, xs2) && (ignore_list_types || typ'(t1, t2))
     | (ListLit(_), _) => false
-    | (Use(t1, e1), Use(t2, e2)) => typ'(t1, t2) && exp'(e1, e2)
+    | (Use(t1, e1), Use(t2, e2)) =>
+      typ'(t1, t2) && compare_rest(alphas_exp, alphas_typ, e1, e2)
     | (Use(_, _), _) => false
     | (Ap(d1, e11, e12), Ap(d2, e21, e22)) =>
       d1 == d2 && exp'(e11, e21) && exp'(e12, e22)
@@ -537,7 +602,8 @@ let equality_with =
     | (If(e11, e12, e13), If(e21, e22, e23)) =>
       exp'(e11, e21) && exp'(e12, e22) && exp'(e13, e23)
     | (If(_, _, _), _) => false
-    | (Seq(e1, e2), Seq(e3, e4)) => exp'(e1, e3) && exp'(e2, e4)
+    | (Seq(e1, e2), Seq(e3, e4)) =>
+      exp'(e1, e3) && compare_rest(alphas_exp, alphas_typ, e2, e4)
     | (Seq(_, _), _) => false
     | (Test(e1), Test(e2)) => exp'(e1, e2)
     | (Test(_), _) => false
@@ -601,7 +667,7 @@ let equality_with =
       ) {
       | Some(alphas_exp') =>
         exp'(def1, def2)
-        && exp(
+        && compare_rest(
              Alphas.combine(alphas_exp', alphas_exp),
              alphas_typ,
              body1,
