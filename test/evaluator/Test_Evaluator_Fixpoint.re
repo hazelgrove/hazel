@@ -61,6 +61,11 @@ let stops_at_the_cast = {
         "((f : Int -> Int), g) : (?, ?)",
         two,
       ),
+      recursive(
+        "of two names, inside a `?`",
+        "((f : Int -> Int), g) : ?",
+        two,
+      ),
       recursive("of one name, inside a `?`", "(f : Int -> Int) : ?", f),
       recursive("around one that says less", "(f : ?) : Int -> Int", f),
       recursive("in two halves", "((f : Int -> ?) : ?) : ? -> Int", f),

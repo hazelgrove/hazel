@@ -2811,7 +2811,10 @@ and uexp_to_info_map_core =
           | Prod(syns) when List.length(syns) == num_vars =>
             syns
             |> List.for_all(~f=entry => arrow_like(TupleEntry.value(entry)))
+          /* As a tuple of as many: `(f, g) : ?` is `(f, g) : (?, ?)`. */
+          | Unknown(_) => true
           | _ when arrow_like(norm) => num_vars == 1
+          /* Only functions are recursive, whatever other types there are. */
           | _ => false
           };
         };
