@@ -24,7 +24,7 @@ type marker =
   | Syntax
   | Lemmas
   | Theorem
-  /* text before the first marker; ignored */
+  /* text before the first marker */
   | Preamble;
 
 let name_of =
@@ -131,112 +131,60 @@ let filename_of = (module_name: string): string => {
   ++ ".hzt";
 };
 
-/* Drop trailing empty lines (such as section-separating blank lines) while
-   keeping earlier empty entries so positional hints stay aligned with tests. */
-let drop_trailing_empty = (xs: list(string)): list(string) => {
-  let rec drop =
-    fun
-    | ["", ...rest] => drop(rest)
-    | rest => rest;
-  xs |> List.rev |> drop |> List.rev;
-};
-
 /* ---------- text -> spec ---------- */
 
 let of_text = (~rel: string, text: string): Exercise.t => {
-  let fail = msg => failwith("ExerciseText: " ++ rel ++ ": " ++ msg);
-  let sections = HztText.sections(~marker_of, ~default=Preamble, text);
-  let all = m =>
-    List.filter(sections, ~f=(s: HztText.section(marker)) =>
-      equal_marker(s.marker, m)
-    );
-  let lines = m =>
-    all(m) |> List.concat_map(~f=(s: HztText.section(marker)) => s.lines);
-  let has = m => !List.is_empty(all(m));
-  let settings = (m, ~keys) =>
-    HztText.tokens(lines(m))
-    |> List.map(~f=tok =>
-         switch (HztText.key_value(tok)) {
-         | Some((k, v)) when List.mem(keys, k, ~equal=String.equal) => (
-             k,
-             v,
-           )
-         | Some(_)
-         | None =>
-           fail(
-             "@"
-             ++ name_of(m)
-             ++ ": expected one of "
-             ++ String.concat(~sep=", ", List.map(keys, ~f=k => k ++ "="))
-             ++ ", got "
-             ++ tok,
-           )
-         }
-       );
-  let int_setting = (kvs, key, ~default) =>
-    switch (List.Assoc.find(kvs, key, ~equal=String.equal)) {
-    | None => default
-    | Some(v) =>
-      switch (Int.of_string_opt(v)) {
-      | Some(n) => n
-      | None => fail(key ++ "=" ++ v ++ " is not a number")
-      }
-    };
+  let fail = HztText.error(rel);
+  let sections = HztText.sections(~rel, ~marker_of, ~default=Preamble, ~repeatable=takes_arg, ~equal=equal_marker, text);
+  let all = m => List.filter(sections, ~f=s => equal_marker(s.marker, m));
+  let get = m => List.hd(all(m));
+  let has = m => Option.is_some(get(m));
+  let lines = m => Option.value_map(get(m), ~default=[], ~f=s => s.lines);
+  let location = m => switch (get(m)) {
+  | Some(s) => s.line
+  | None => 1 + String.count(text, ~f=Char.equal('\n'))
+  };
+  let require = m => if (!has(m)) {
+    fail(location(m), "expected @" ++ name_of(m) ++ " section");
+  };
+  if (has(Preamble)) {
+    fail(1, "expected a section marker before exercise content");
+  };
   let is_theorem = has(Lemmas) || has(Theorem);
   if (is_theorem) {
-    switch (List.find(all_of_marker, ~f=m => is_code_only(m) && has(m))) {
-    | Some(m) =>
-      fail("@" ++ name_of(m) ++ " is not part of a theorem exercise")
-    | None => ()
-    };
-  };
-  let flags =
-    settings(
-      Flags,
-      ~keys=
-        is_theorem
-          ? ["id", "module"]
-          : ["id", "module", "required_tests", "provided_tests"],
-    );
-  let points =
-    settings(
-      Points,
-      ~keys=
-        is_theorem
-          ? ["max"] : ["test_validation", "mutation_testing", "impl_grading"],
-    );
-  /* Saved progress is keyed on the id, so it is never derived. */
-  let id =
-    switch (List.Assoc.find(flags, "id", ~equal=String.equal)) {
-    | None => fail("@flags needs id=<uuid>")
-    | Some(s) =>
-      switch (Id.of_string(s)) {
-      | Some(id) => id
-      | None => fail("id=" ++ s ++ " is not a UUID")
+    List.iter(sections, ~f=s =>
+      if (is_code_only(s.marker)) {
+        fail(s.line, "unexpected @" ++ name_of(s.marker) ++ ", expected a theorem section");
       }
-    };
-  let module_name =
-    switch (List.Assoc.find(flags, "module", ~equal=String.equal)) {
-    | None => module_name_of(rel)
-    | Some("") => fail("@flags: module= must not be empty")
-    | Some(m) => m
-    };
-  let title =
-    switch (HztText.prose(lines(Title))) {
-    | "" => fail("@title is missing")
-    | t => t
-    };
-  let prompt = HztText.prose(lines(Prompt));
-  let editor = (~label, ls) =>
-    HztText.zipper_of(~source=label ++ " of " ++ rel, HztText.code(ls));
-  let editor_of = m => editor(~label="@" ++ name_of(m), lines(m));
+    );
+  };
+  let settings = (m, keys) => Option.value_map(get(m), ~default=[], ~f=HztText.settings(~rel, ~keys));
+  let flags = settings(Flags, is_theorem ? ["id", "module"] : ["id", "module", "required_tests", "provided_tests"]);
+  let points = settings(Points, is_theorem ? ["max"] : ["test_validation", "mutation_testing", "impl_grading"]);
+  let lookup = (kvs, key) => List.Assoc.find(kvs, key, ~equal=String.equal);
+  let int_setting = (kvs, key) =>
+    Option.value_map(lookup(kvs, key), ~default=0, ~f=HztText.number(~rel, key));
+  let id = switch (lookup(flags, "id")) {
+  | None => fail(location(Flags), "expected @flags with id=<uuid>")
+  | Some(value) => HztText.id(~rel, value)
+  };
+  let module_name = Option.value_map(lookup(flags, "module"), ~default=module_name_of(rel), ~f=snd);
+  let title = HztText.body(lines(Title));
+  if (String.is_empty(String.strip(title))) {
+    fail(location(Title), "expected a nonempty @title");
+  };
+  List.iter(is_theorem ? [Theorem] : [Code, Solution, Test], ~f=require);
+  let prompt = HztText.body(lines(Prompt));
+  let editor = (m, line, ls) =>
+    HztText.zipper_of(~source=Printf.sprintf("%s:%d: @%s", rel, line, name_of(m)), HztText.body(ls));
+  let editor_of = m => editor(m, location(m), lines(m));
   if (is_theorem) {
     Theorem({
       id,
       title,
       module_name,
       prompt,
-      max_points: int_setting(points, "max", ~default=0),
+      max_points: int_setting(points, "max" ),
       prelude: editor_of(Prelude),
       lemmas: editor_of(Lemmas),
       theorem: editor_of(Theorem),
@@ -248,38 +196,38 @@ let of_text = (~rel: string, text: string): Exercise.t => {
       module_name,
       prompt,
       point_distribution: {
-        test_validation: int_setting(points, "test_validation", ~default=0),
-        mutation_testing: int_setting(points, "mutation_testing", ~default=0),
-        impl_grading: int_setting(points, "impl_grading", ~default=0),
+        test_validation: int_setting(points, "test_validation" ),
+        mutation_testing: int_setting(points, "mutation_testing" ),
+        impl_grading: int_setting(points, "impl_grading" ),
       },
       prelude: editor_of(Prelude),
       correct_impl: editor_of(Solution),
       your_tests: {
         tests: editor_of(YourTests),
-        required: int_setting(flags, "required_tests", ~default=0),
-        provided: int_setting(flags, "provided_tests", ~default=0),
+        required: int_setting(flags, "required_tests" ),
+        provided: int_setting(flags, "provided_tests" ),
       },
       your_impl: editor_of(Code),
       hidden_bugs:
         all(Bug)
-        |> List.mapi(
-             ~f=(i, s: HztText.section(marker)): CodeExercise.wrong_impl(
+        |> List.map(
+             ~f=(s: HztText.section(marker)): CodeExercise.wrong_impl(
                                                      Zipper.t,
                                                    ) =>
              {
-               impl: editor(~label="@bug #" ++ string_of_int(i + 1), s.lines),
+               impl: editor(Bug, s.line, s.lines),
                hint: s.arg,
              }
            ),
       hidden_tests: {
         tests: editor_of(Test),
         hints:
-          lines(Hints) |> List.map(~f=String.strip) |> drop_trailing_empty,
+          lines(Hints),
       },
       syntax_tests:
         all(Syntax)
         |> List.map(~f=(s: HztText.section(marker)) => {
-             let src = HztText.code(s.lines);
+             let src = HztText.body(s.lines);
              switch (
                Sexplib.Sexp.of_string(src) |> SyntaxTest.predicate_of_sexp
              ) {
@@ -289,7 +237,7 @@ let of_text = (~rel: string, text: string): Exercise.t => {
              | exception (Sexplib.Sexp.Parse_error(_))
              | exception (Failure(_))
              | exception (Sexplib.Conv.Of_sexp_error(_)) =>
-               fail(
+               fail(s.line + 1,
                  "@syntax "
                  ++ s.arg
                  ++ ": expected a predicate like (IsRecursive f), got "
@@ -316,15 +264,8 @@ let title_or_default = (title: string): string =>
   | t => t
   };
 
-let section = (~arg="", m: marker, body: string): string => {
-  let arg = one_line(arg);
-  "@"
-  ++ name_of(m)
-  ++ (String.is_empty(arg) ? "" : " " ++ arg)
-  ++ "\n"
-  ++ body
-  ++ "\n";
-};
+let section = (~arg="", m: marker, body) =>
+  HztText.section(~arg=one_line(arg), name_of(m), body);
 
 let program = (z: Zipper.t): string => MarkerParse.to_text(z);
 
@@ -364,7 +305,7 @@ let code_to_text = (s: CodeExercise.spec): string =>
         s.point_distribution.impl_grading,
       ),
     ),
-    section(Prompt, String.strip(s.prompt)),
+    section(Prompt, s.prompt),
     section(Prelude, program(s.prelude)),
     section(Code, program(s.your_impl)),
     section(YourTests, program(s.your_tests.tests)),
@@ -377,7 +318,7 @@ let code_to_text = (s: CodeExercise.spec): string =>
   @ [section(Test, program(s.hidden_tests.tests))]
   @ (
     switch (
-      s.hidden_tests.hints |> List.map(~f=one_line) |> drop_trailing_empty
+      s.hidden_tests.hints
     ) {
     | [] => []
     | hints => [section(Hints, String.concat(~sep="\n", hints))]
@@ -397,7 +338,7 @@ let theorem_to_text = (s: TheoremExercise.spec): string =>
     section(Title, title_or_default(s.title)),
     section(Flags, flags(~id=s.id, ~module_name=s.module_name, [])),
     section(Points, "max=" ++ string_of_int(s.max_points)),
-    section(Prompt, String.strip(s.prompt)),
+    section(Prompt, s.prompt),
     section(Prelude, program(s.prelude)),
     section(Lemmas, program(s.lemmas)),
     section(Theorem, program(s.theorem)),

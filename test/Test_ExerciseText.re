@@ -311,13 +311,15 @@ let loading_tests =
        )
   );
 
-let fails_to_load = (src: string): bool =>
+let fails_to_load = (src: string): bool => {
+  let src = String.is_substring(src, ~substring="@theorem") ? src : src ++ "@code\n@solution\n@test\n";
   switch (ExerciseText.of_text(~rel="t.hzt", src)) {
   | Code(_)
   | Theorem(_)
   | Derivation(_) => false
   | exception (Failure(_)) => true
   };
+};
 
 let blank =
   CodeExercise.blank_spec(
@@ -332,6 +334,92 @@ let blank =
     ~provided_tests=1,
     ~num_wrong_impls=2,
   );
+
+/* Draw editor contents through the typing parser. Reload goes through
+   the same fast-first parser as the app. Neither piece IDs nor the caret
+   belong to an exercise. */
+let draw_exercise = rs => {
+  let pick = xs => QCheck.Gen.oneof_list(xs, rs);
+  let many = f => List.init(QCheck.Gen.int_range(0, 5, rs), ~f=_ => f());
+  let line = () => pick(["", "@", "@@x", "@test", "@bug x", "@syntax h", " @code", "Try this."]);
+  let prompt = String.concat(~sep="\n", many(line));
+  let program = () => {
+    let body = pick(["¿", "1 +", "fun x ->", "let x = ¿ in ¿", "[1]\n@ [2]", "1 ⧖ 2", "test true end", "f(¿)", "x"]);
+    let src = pick(["", "\n", "  "]) ++ body ++ pick(["", "\n", "\n\n"]);
+    Option.value_exn(MarkerParse.of_text(~root=Exp, src));
+  };
+  let points = () => QCheck.Gen.int_range(0, 10, rs);
+  if (QCheck.Gen.bool(rs)) {
+    Exercise.Theorem({
+      ...TheoremExercise.blank_spec(~title="Proof", ~module_name="Ex_Proof"),
+      prompt,
+      max_points: points(),
+      prelude: program(),
+      theorem: program(),
+      lemmas: program(),
+    });
+  } else {
+    Exercise.Code({
+      ...blank,
+      prompt,
+      prelude: program(),
+      your_impl: program(),
+      correct_impl: program(),
+      your_tests: {tests: program(), required: points(), provided: points()},
+      hidden_tests: {tests: program(), hints: many(line)},
+      hidden_bugs: many(() => {CodeExercise.impl: program(), hint: pick(["", "bad", "@bad"])}),
+      syntax_tests: many(() => (pick(["", "@test", "check f"]), pick([SyntaxTest.IsRecursive("f"), IsNotRecursive("g"), IsTailRecursive("f"), VarApplied("foo")]))),
+    });
+  };
+};
+
+let segments = (e: Exercise.t) =>
+  switch (e) {
+  | Code(s) => CodeExercise.editors(s)
+  | Theorem(s) => [s.prelude, s.lemmas, s.theorem]
+  | Derivation(_) => fail("no text form")
+  }
+  |> List.map(~f=z => Zipper.unselect_and_zip(z));
+
+let roundtrips = e => {
+  let (rel, src) = Option.value_exn(ExerciseText.to_file(e));
+  let loaded = ExerciseText.of_text(~rel, src);
+  String.equal(describe(e), describe(loaded))
+  && List.equal(EditingPrelude.equal_segment, segments(e), segments(loaded))
+  || QCheck.Test.fail_reportf("source:\n%s\nloaded:\n%s", src, describe(loaded));
+};
+
+let laws = QuickAndSlow.law(~quick=4, ~count=100, "exercise text preserves fields and program structure", QCheck.make(~print=describe, draw_exercise), roundtrips);
+
+let rejection_tests = {
+  let header = "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n";
+  let core = "@code\n@solution\n@test\n";
+  [
+    (core ++ "@title\nT\n", 8, "@title"),
+    (core ++ "@code\n", 8, "@code"),
+    ("id=a\n" ++ core, 5, "id"),
+    ("required_tests=2\nrequired_tests=3\n" ++ core, 6, "required_tests"),
+    ("provided_tests=-2\n" ++ core, 5, "provided_tests"),
+    ("required_tests=-1\n" ++ core, 5, "required_tests"),
+    (core ++ "@points\nimpl_grading=1 impl_grading=0", 9, "impl_grading"),
+    (core ++ "@points\nmutation_testing=-1", 9, "mutation_testing"),
+    ("@theorem\n@points\nmax=-1", 7, "max"),
+    (core ++ "@sytnax hint", 8, "@sytnax"),
+    (core ++ "@test extra", 8, "@test"),
+    ("@code\n@test\n", 7, "@solution"),
+    ("@solution\n@test\n", 7, "@code"),
+    ("@code\n@solution\n", 7, "@test"),
+    ("@lemmas\n", 6, "@theorem"),
+  ] |> List.mapi(~f=(i, (body, line, expected)) =>
+    test_case(Printf.sprintf("diagnose %s at line %d (%d)", expected, line, i), `Quick, () =>
+      switch (ExerciseText.of_text(~rel="bad.hzt", header ++ body)) {
+      | exception (Failure(msg)) =>
+        check(bool, msg, true, String.is_substring(msg, ~substring=Printf.sprintf("bad.hzt:%d:", line)) && String.is_substring(msg, ~substring=expected))
+      | _ => fail("accepted " ++ body)
+      }
+    )
+  );
+};
 
 let format_tests = [
   test_case(
@@ -450,7 +538,7 @@ let format_tests = [
     switch (
       ExerciseText.of_text(
         ~rel="t.hzt",
-        "@bug second\n1\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@title\nT\n@bug first\n2\n",
+        "@bug second\n1\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@title\nT\n@bug first\n2\n@solution\n@code\n@test\n",
       )
     ) {
     | Code(s) =>
@@ -467,15 +555,15 @@ let format_tests = [
     }
   ),
   test_case(
-    "CRLF endings, preamble, and column-0 @ Hazel lines parse cleanly",
+    "CRLF endings and escaped column-0 @ Hazel lines parse cleanly",
     `Quick,
     () => {
       let src =
-        "ignored preamble line\r\n"
-        ++ "another preamble line\r\n"
+        "@code\r\n"
+        ++ "@test\r\n"
         ++ "@title\r\nCRLF Title\r\n"
         ++ "@flags\r\nid=3335e34d-d211-4332-91e2-815e9e183885\r\n"
-        ++ "@solution\r\nlet xs = [1]\r\n@ [2]\r\nin xs\r\n";
+        ++ "@solution\r\nlet xs = [1]\r\n@@ [2]\r\nin xs\r\n";
       switch (ExerciseText.of_text(~rel="t.hzt", src)) {
       | Code(s) =>
         check(string, "title", "CRLF Title", s.title);
@@ -661,8 +749,8 @@ let format_tests = [
       | Code(loaded) =>
         check(
           list(string),
-          "all-empty hints omitted",
-          [],
+          "trailing empty hints keep their positions",
+          ["", "   "],
           loaded.hidden_tests.hints,
         )
       | Theorem(_)
@@ -767,7 +855,7 @@ let format_tests = [
         ++ "@points\ntest_validation=1\timpl_grading=2\n"
         ++ "@prompt\nSee:\n  @code\n  @bug example\n"
         ++ "@solution\nlet xs = [1]\n  @bug @ [2]\nin xs\n"
-        ++ "@bug\ttab hint\n1\n";
+        ++ "@bug\ttab hint\n1\n@code\n@test\n";
       switch (ExerciseText.of_text(~rel="t.hzt", src)) {
       | Code(s) =>
         check(int, "required_tests via tab", 3, s.your_tests.required);
@@ -806,6 +894,8 @@ let format_tests = [
 
 let tests = [
   ("ExerciseText.format", format_tests),
+  ("ExerciseText.law", laws),
+  ("ExerciseText.reject", rejection_tests),
   ("ExerciseText.bundled", loading_tests),
   ("ExerciseText.grading", grading_tests),
 ];

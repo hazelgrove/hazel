@@ -124,11 +124,11 @@ let marker_of_name = (name: string): option(marker) =>
 
 /* Every content line tagged with the section it fell in, in file order.
    Lesson markers take no argument: `@title foo` is a line of text. */
-let tag_lines = (content: string): list((marker, string)) =>
+let tag_lines = (~rel, content: string): list((marker, string)) =>
   HztText.sections(
     ~marker_of=
       (name, arg) => String.is_empty(arg) ? marker_of_name(name) : None,
-    ~default=Code,
+    ~rel, ~default=Code, ~repeatable=_ => false, ~equal=equal_marker,
     content,
   )
   |> List.concat_map(~f=({marker, lines, _}: HztText.section(marker)) =>
@@ -143,8 +143,8 @@ let body = (tagged: list((marker, string)), m: marker): string =>
      )
   |> String.concat(~sep="");
 
-let parse_sections = (content: string): sections => {
-  let body = body(tag_lines(content));
+let parse_sections = (~rel="lesson", content: string): sections => {
+  let body = body(tag_lines(~rel, content));
   let trimmed_opt = (section: string): option(string) =>
     switch (String.strip(section)) {
     | "" => None
@@ -276,7 +276,7 @@ let spec_of =
 };
 
 let lesson_of = (i: int, (rel, raw): (string, string)): lesson => {
-  let s = parse_sections(raw);
+  let s = parse_sections(~rel, raw);
   let id =
     Option.value_exn(
       Haz3lcore.Id.of_string(Option.value(s.id, ~default=id_string(i))),

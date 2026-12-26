@@ -5,10 +5,9 @@
 /* The exercise a .hzt source describes; `rel` is its filename, which names
    it in error messages and gives its module name unless its @flags set
    `module=`. A file with @lemmas or @theorem is a theorem exercise, any
-   other a code exercise. Fails on a malformed source (no `id=`, a bad
-   number or key, an unreadable @syntax predicate): a bundled exercise is
-   committed text, so that is an authoring error, caught by the tests. An
-   editor whose text does not parse loads empty, as a tutorial's does. */
+   other a code exercise. Requires @code, @solution and
+   @test for code, @theorem for theorems. A malformed file fails with
+   the filename, line and expected input. */
 let of_text: (~rel: string, string) => Exercise.t;
 
 /* The .hzt source of an exercise. Parsing it back gives the same exercise
