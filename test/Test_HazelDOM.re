@@ -374,8 +374,20 @@ let builtin = (name: string): LivelitCtx.raw_livelit =>
   | None => fail("no built-in livelit " ++ name)
   };
 
+/* A built-in livelit's OCaml view and update. */
+let builtin_view = (name: string) =>
+  switch (builtin(name).impl) {
+  | LivelitCtx.Builtin({ view, _ }) => view
+  | Defined => fail(name ++ " is not built in")
+  };
+let builtin_update = (name: string) =>
+  switch (builtin(name).impl) {
+  | LivelitCtx.Builtin({ update, _ }) => update
+  | Defined => fail(name ++ " is not built in")
+  };
+
 let html_view = (name: string, model: DHExp.t): DHExp.t =>
-  switch (builtin(name).view(model, _ => Virtual_dom.Vdom.Effect.Ignore)) {
+  switch (builtin_view(name, model, _ => Virtual_dom.Vdom.Effect.Ignore)) {
   | LivelitCtx.Html(html) => html
   | LivelitCtx.Vdom(_) => fail(name ++ " does not draw an HTML value")
   };
@@ -559,7 +571,7 @@ let event_tests =
 let livelit_tests = [
   test_case("a livelit given a model it cannot read says so", `Quick, () =>
     switch (
-      builtin("slider").view(IdTagged.FreshGrammar.Exp.string("x"), _ =>
+      builtin_view("slider", IdTagged.FreshGrammar.Exp.string("x"), _ =>
         Virtual_dom.Vdom.Effect.Ignore
       )
     ) {
@@ -581,7 +593,8 @@ let livelit_tests = [
       let model =
         IdTagged.FreshGrammar.Exp.(tuple([string("1 + 1"), string("")]));
       switch (
-        builtin("js").view(
+        builtin_view(
+          "js",
           model,
           action => {
             sent := [action, ...sent^];
@@ -605,7 +618,7 @@ let livelit_tests = [
             IdTagged.FreshGrammar.Exp.(
               tuple([string("2 + 2"), string("")])
             ),
-            builtin("js").update(action, model),
+            builtin_update("js", action, model),
           );
         /* none, or more than one */
         | _ => fail("expected one action")
@@ -670,7 +683,7 @@ let livelit_tests = [
           Test_Evaluator_Prelude.dhexp_typ,
           "new model",
           int_exp(7),
-          builtin("slider").update(action, int_exp(42)),
+          builtin_update("slider", action, int_exp(42)),
         )
       /* none, or more than one */
       | _ => fail("expected one action")

@@ -152,25 +152,18 @@ let entry =
   let member_type = name =>
     Sig.find_type_def(members, name)
     |> Option.value(~default=F.Typ.unknown(Internal));
-  let model_t = member_type("Model");
   {
     LivelitCtx.name,
     id,
-    model_t,
-    /* What a projected use starts from; the editor projects none yet. */
-    model_default: F.Exp.empty_hole(),
+    model_t: member_type("Model"),
     expansion_t: member_type("Expansion"),
-    expand: model => Some(expansion(~name, model)),
+    expand: (~written as _, ~elab) => Some(expansion(~name, elab)),
     action_t: member_type("Action"),
-    /* The definition's update and view run in the program, not here. */
-    update: (_action, model) => model,
-    view: (_model, _send) =>
-      LivelitCtx.Vdom(Virtual_dom.Vdom.Node.text("^" ++ name)),
     size: {
       ProjectorShape.horizontal: 24,
       vertical: Inline,
     },
-    user_defined: true,
+    impl: LivelitCtx.Defined,
   };
 };
 

@@ -1767,22 +1767,18 @@ and uexp_to_info_map_core =
       };
 
     | LivelitName(name) =>
-      let (syn_lit, marks_lit, used) =
+      let (syn_lit, marks_lit) =
         switch (Ctx.lookup_livelit(ctx, name)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(name)], name)
-        /* A defined livelit's uses read the variable `^name` that binds it
-           (UserLivelit.expansion). */
-        | Some(livelit) => (
-            livelit.expansion_t,
-            [],
-            livelit.user_defined ? "^" ++ name : name,
-          )
+        | None => (SynTy.unknown_internal(), [Mark.Free(name)])
+        | Some(livelit) => (livelit.expansion_t, [])
         };
       add(
         ~elab_term=LivelitName(name) |> rewrap,
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
-        ~co_ctx=CoCtx.singleton(used, Exp.rep_id(uexp), ana),
+        /* A use reads the variable `^name` that binds a defined livelit
+           (UserLivelit.expansion). No variable binds a builtin. */
+        ~co_ctx=CoCtx.singleton("^" ++ name, Exp.rep_id(uexp), ana),
         m,
       );
     | ListLit((es, elem_ty)) =>
@@ -2923,13 +2919,12 @@ and uexp_to_info_map_core =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, user_defined, _ }) =>
+        | Some({ expansion_t, model_t, expand, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
-          /* A builtin reads the model as written; a defined livelit's
-             expansion runs it, so it is given the model elaborated. */
-          switch (expand(user_defined ? arg_elab : arg.user_term)) {
+          // try to expand
+          switch (expand(~written=arg.user_term, ~elab=arg_elab)) {
           | Some(expanded) =>
             let (info, elab, m) =
               add(
