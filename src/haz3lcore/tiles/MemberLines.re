@@ -43,6 +43,11 @@ let indent_step = 2;
    Enter indents the module's own-line members */
 let member_level = (level: int): int => level + indent_step;
 
+/* the level that the first line of a tile's child of that sort has, the tile
+   on a line at [level]: a member list's is its members' */
+let child_level = (sort: Sort.t, level: int): int =>
+  at_members(sort) ? member_level(level) : level;
+
 /* the spaces from [arr]'s piece [j] on */
 let spaces_from = (arr: array(Piece.t), j: int): int => {
   let rec go = (k, n) =>

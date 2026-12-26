@@ -10,6 +10,9 @@ let opens_members: Tile.t => bool;
 let closes_members: Tile.t => bool;
 /* the member level of a module whose `{` is on a line at [level] */
 let member_level: int => int;
+/* the level that the first line of a tile's child of that sort has, the tile
+   on a line at that level */
+let child_level: (Sort.t, int) => int;
 /* the spaces from the piece at that index on */
 let spaces_from: (array(Piece.t), int) => int;
 /* the level of the line holding the array's piece at the index, of a
