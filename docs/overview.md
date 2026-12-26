@@ -142,10 +142,11 @@ The app follows the component pattern in
   view, and `agentCore/`/`agentView/` for the AI assistant.
 - **`exercises/`, `derivation/`**: exercise and derivation-exercise models and
   grading.
-- **Evaluation worker**: `Worker.re` is the worker's entry point;
-  `util/WorkerServer.re` runs `Evaluator` on request batches and streams back
-  results; `util/WorkerClient.re` is the UI side (timeouts, restarts,
-  superseding stale requests); `view/EvalRequest.re` connects modes to it.
+- **Evaluation worker**. `view/EvalRequest.re` batches requests from the modes.
+  `util/WorkerClient.re` sends source changes to `Worker.re`.
+  `util/WorkerServer.re` prepares the updated program and runs the yielding
+  evaluator. See [the worker's program](worker-program.md) for revisions,
+  history, timeouts and the exception for stitched cells.
 - **Persistence**: `HazelDB.re` is the IndexedDB database (an action log and
   a key-value store). There is one database per git branch
   (`HazelDB.db_name_for_branch`), so preview builds don't clobber each other's
@@ -165,7 +166,7 @@ flowchart TD
   maketerm --> statics["Statics.mk (debounced)<br/>(info map + elaborated Exp.t)"]
   statics --> syntax["Editor.Update.calculate<br/>(CachedSyntax, Measured, probes)"]
   statics --> request["EvalRequest / WorkerClient"]
-  request --> worker["Worker: WorkerServer → Evaluator"]
+  request --> worker["WorkerServer → WorkerProgram.prepare → Evaluator"]
   worker --> result["EvalResult<br/>(value, test results, probe samples)"]
   result --> syntax
   syntax --> view["View<br/>(code, decorations, probes, results)"]
@@ -190,11 +191,11 @@ flowchart TD
    same program, they are reused (`CachedStatics.offered_for`). Then
    `Editor.Update.calculate` refreshes the cached syntax (`CachedSyntax`,
    `Measured`, projector shapes) and the probe state.
-4. **Evaluate.** The mode (`ScratchMode` and friends) sends the elaborated
-   expression to the web worker via `EvalRequest`/`WorkerClient`. The worker
-   (`WorkerServer`) runs `Language.Evaluator`, reusing previous results where
-   it can, and streams partial results and then the final value, test results
-   and probe samples back.
+4. **Evaluate.** `EvalRequest` and `WorkerClient` send changes to the
+   worker's copy of the source, or the combined term for stitched cells.
+   `WorkerProgram.prepare` produces the elaborated expression and evaluation
+   information there. `WorkerServer` runs `Language.Evaluator`, reuses previous
+   results where it can and streams partial results before the final answer.
 5. **Results.** `EvalResult` stores what comes back. Probe samples
    (`Dynamics.Map`) feed back into the next `Editor.Update.calculate`, so probe
    projectors can display them inline.
