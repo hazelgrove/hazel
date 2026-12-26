@@ -7,7 +7,7 @@ let pending_ids: StaticsBase.Map.t => t;
    gone from the worklist already. */
 let remove_streamed_ids:
   (
-    ~finished: IncrEval.outbox(EvaluatorState.t)=?,
+    ~finished: IncrEval.outbox(EvaluatorState.t),
     IncrEval.outbox(EvaluatorState.t),
     t
   ) =>

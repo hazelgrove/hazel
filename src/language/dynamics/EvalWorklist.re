@@ -70,6 +70,7 @@ let shape_of = (exp: Exp.t): shape =>
   };
 
 /* Whether one of these ancestors, given from the innermost out, is a function.
+ * An inserted typfun delays its body just as a written one does.
  * The answer for each is kept in `known`: asked for every expression, this would
  * otherwise cost a chain of definitions the square of its length. */
 let rec is_inside_function =
@@ -119,7 +120,9 @@ let is_top_level_leaf =
     !is_inside_function(~known, info_map, ancestors)
     && (
       switch (ancestors) {
-      | [] => body_waits(user_term)
+      /* A root such as `case` has the same Info for several tiles. Only
+         its representative names the expression in the program. */
+      | [] => Id.equal(id, Exp.rep_id(user_term)) && body_waits(user_term)
       | [parent_id, ..._] =>
         switch (StaticsBase.Map.lookup_exp(parent_id, info_map)) {
         | None => false
@@ -156,10 +159,10 @@ let pending_ids = (info_map: StaticsBase.Map.t): t => {
 
 let remove_streamed_ids =
     (
-      ~finished: IncrEval.outbox(EvaluatorState.t)=IncrEval.empty_outbox,
+      ~finished: IncrEval.outbox(EvaluatorState.t),
       stream: IncrEval.outbox(EvaluatorState.t),
       pending_ids: t,
     )
     : t =>
-  IncrEval.newly_finished_ids(~finished=finished.completed, stream.completed)
+  IncrEval.visible_ids(~finished=finished.completed, stream.completed)
   |> List.fold_left(~init=pending_ids, ~f=Id.Map.remove);

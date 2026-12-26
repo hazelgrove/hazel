@@ -185,7 +185,10 @@ module Model = {
           let* p = Id.Map.find(projectors, id);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
+            /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
@@ -358,16 +361,28 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (~background=false, ~bare=false, ~classes=?, font_metrics, _sort, segment)
+    (
+      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
+      ~background=false,
+      ~bare=false,
+      ~classes=?,
+      font_metrics,
+      _sort,
+      segment,
+    )
     : Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
+  let settings = {
+    ...Settings.Model.init,
+    core: core_settings,
+  };
   let code =
     Code.view(
       ~classes?,
       ~measured,
-      ~settings=Settings.Model.init,
+      ~settings,
       ~shape_map,
       ~refractor_rows,
       ~font_metrics,
@@ -419,6 +434,7 @@ let text_code = (segment): Node.t =>
 
 let flex_code =
     (
+      ~core_settings: Language.CoreSettings.t,
       ~font_metrics,
       ~background=?,
       ~text_only=false,
@@ -430,6 +446,7 @@ let flex_code =
   text_only
     ? text_code(segment)
     : simple_code(
+        ~core_settings,
         ~background?,
         ~bare?,
         ~classes?,
@@ -514,6 +531,7 @@ let mk_view =
         view_seg:
           (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(
+            ~core_settings,
             ~font_metrics,
             ~background?,
             ~classes?,
@@ -682,39 +700,46 @@ let move_dir = (key: Key.t): option(Direction.t) =>
   | _ => None
   };
 
-/* When the caret is directly adjacent to a projector, keyboard commands
- * can be overidden here. Right now, trying to move into the projector,
- * that is, pressing left when it's to the right or vice-versa, without
- * holding down a modifier, will give the projector focus (if its can_focus)
- * flag is set. Be conservative about these kind of overloads; you need
- * to consider how they interact with all the editor keyboard commands.
- * For example, without the modifiers check, this would break selection
- * around a projector. */
+/* When a bare caret (the caller checks that nothing is selected) is
+ * directly adjacent to a projector, keyboard commands can be overridden
+ * here. Right now, trying to move into the projector, that is, pressing
+ * left when it's to the left or right when it's to the right, without
+ * holding down a modifier, will give the projector focus if its
+ * focusable.keyboard is set. Be conservative about these kind of
+ * overloads; you need to consider how they interact with all the editor
+ * keyboard commands. */
 let key_handoff =
     (editor: Editor.t, key: Key.t, projector_list: list(Id.t))
     : option(Action.project) => {
   let z = editor.state.zipper;
-  switch (
-    move_dir(key),
-    Siblings.neighbors(editor.state.zipper.relatives.siblings),
-  ) {
-  | _ when z.caret != Outer => None
-  | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
+  let focus_projector =
+      (id: Id.t, kind: ProjectorCore.Kind.t, dir: Direction.t) => {
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
       |> Option.map(~f=fst)
       |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
-      ? Some(Focus(idx, kind, Some(Right))) : None;
-  | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
-    let (module P) = ProjectorInit.to_module(kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
-    Option.is_some(P.focusable.keyboard)
-      ? Some(Focus(idx, kind, Some(Left))) : None;
-  | _ => None
+      ? Some(Action.Focus(idx, kind, Some(dir))) : None;
+  };
+  if (z.caret != Outer) {
+    None;
+  } else {
+    let (l, r) = Siblings.neighbors(z.relatives.siblings);
+    switch (move_dir(key)) {
+    | None => None
+    | Some(Left) =>
+      switch (l) {
+      | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Right)
+      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | None => None
+      }
+    | Some(Right) =>
+      switch (r) {
+      | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Left)
+      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | None => None
+      }
+    };
   };
 };

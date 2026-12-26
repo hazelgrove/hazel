@@ -69,7 +69,9 @@ let mk_data =
        let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
        let p = Refractors.to_projector(syntax_piece, id, entry);
        let info =
+         /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,
            ~statics,

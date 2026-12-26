@@ -1024,7 +1024,6 @@ let pending =
   };
 };
 
-/* `predicted_reuse` is the ReusePass plan (not the accumulating cache). */
 let incr_eval =
     (
       ~font_metrics: FontMetrics.t,
@@ -1033,7 +1032,7 @@ let incr_eval =
       ~visible: option(Globals.VisibleRows.t)=?,
       ~show_active_eval: bool=false,
       ~show_frozen: bool=true,
-      predicted_reuse: Language.EvaluatorState.incr_eval,
+      incr_eval: Language.EvaluatorState.incr_eval,
     ) => {
   let range_contains = ((o1, l1), (o2, l2)) =>
     Point.compare(o1, o2) <= 0 && Point.compare(l2, l1) <= 0;
@@ -1054,7 +1053,7 @@ let incr_eval =
       ranged_ids,
     );
   let frozen_ids =
-    show_frozen ? Language.IncrEval.frozen_ids(~incr=predicted_reuse) : [];
+    show_frozen ? Language.IncrEval.frozen_ids(incr_eval) : [];
   let frozen_outermost =
     frozen_ids
     |> List.dedup_and_sort(~compare=Id.compare)

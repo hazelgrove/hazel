@@ -474,9 +474,7 @@ let normalize_char_selection = (z: t): t =>
     let delims = (p: Piece.t): option((Token.t, Token.t)) =>
       switch (Piece.token_of(p)) {
       | Some(tok) when Token.is_string_or_comment(tok) =>
-        let (opening, _) = Token.split_nth(tok, 1);
-        let (_, closing) = Token.split_nth(tok, Token.length(tok) - 1);
-        Some((opening, closing));
+        Some(Token.delims(tok))
       | Some(_)
       | None => None
       };
@@ -737,6 +735,8 @@ let directional_unselect = (d: Direction.t, z: t): t => {
   };
 };
 
+/* Leaves an Inner caret uncorrected: for callers that set the caret next, as a
+   jump does. Otherwise use Move.unselect_at_focus. */
 let unselect = (z: t): t =>
   List.is_empty(z.selection.content)
     ? z : directional_unselect(z.selection.focus, z);
@@ -1185,7 +1185,7 @@ let multiline_step = (d: Direction.t, z: t): bool => {
  * of the printed selection content string. Returns (left_chars_to_skip,
  * right_chars_to_skip). `printed` is the segment actually printed, when
  * it differs from selection.content only in its multiline comments' row
- * indentation (Printer.copied_segment): Inner offsets index the boundary
+ * indentation (Printer.copied): Inner offsets index the boundary
  * tokens of selection.content, so they are realigned onto `printed`. */
 let selection_trim_offsets =
     (~printed: option(Segment.t)=?, z: t): (int, int) => {

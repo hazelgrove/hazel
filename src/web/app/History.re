@@ -67,6 +67,12 @@ module Update = {
       };
   };
 
+  /* Undo and redo replace the page without Editors.Update.update. */
+  let restore = (~from: Model.state, state: Model.state): Model.state => {
+    Editors.Store.save_left(~from=from.editors, state.editors);
+    keep_environment(~from, state);
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
@@ -92,7 +98,7 @@ module Update = {
         {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model.state),
+            current: restore(~from=model.current, x.model.state),
             undo_stack: rest,
             redo_stack: [
               {
@@ -118,7 +124,7 @@ module Update = {
         {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model.state),
+            current: restore(~from=model.current, x.model.state),
             undo_stack: [
               {
                 ...x,
@@ -134,6 +140,27 @@ module Update = {
           },
         };
       }
+    /* An undo entry holds the page, not what the store has for the other
+       modes and the slides not opened, all of which an import replaces. So
+       what came before it cannot be brought back. */
+    | Globals(FinishImportAll(Some(_))) =>
+      let current =
+        Page.Update.update(
+          ~import_log,
+          ~get_log_and,
+          ~schedule_action,
+          action,
+          model.current,
+        );
+      print_endline("Import All cannot be undone: undo history cleared");
+      {
+        ...current,
+        model: {
+          current: current.model,
+          undo_stack: [],
+          redo_stack: [],
+        },
+      };
     | action =>
       let current =
         Page.Update.update(

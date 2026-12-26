@@ -4,7 +4,7 @@ module Update: {
   type t =
     | Move(Haz3lcore.Action.move)
     | Select(Haz3lcore.Action.select)
-    | Unselect(option(Util.Direction.t))
+    | Unselect
     | Copy;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let convert_action: CodeEditable.Update.t => option(t);
@@ -44,10 +44,10 @@ module View: {
       ~globals: Globals.t,
       ~signal: CodeEditable.View.event => Ui_effect.t(unit),
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
-      ~lines: bool=?,
+      ~lines: bool,
       ~cull: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
-      ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
+      ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: Language.EvalWorklist.t=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,

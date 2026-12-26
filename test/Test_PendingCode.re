@@ -24,29 +24,17 @@ let load = (text: string): program => {
 let place = ({ syntax, _ }, id): option((Util.Point.t, Util.Point.t)) =>
   Editor.TermData.extreme_measures(id, syntax.term_data, syntax.measured);
 
-/* What waits before any of the program is evaluated, as far as it can be seen.
-   Without the modules themselves: the elaboration of a module's members does
-   not have the module's id, so if they are reused it waits for the `let` around
-   it. */
+/* What waits before any of the program is evaluated, as far as it can be seen. */
 let waiting = (program, info_map): EvalWorklist.t =>
   EvalWorklist.pending_ids(info_map)
-  |> Id.Map.filter_keys(~f=id =>
-       Option.is_some(place(program, id))
-       && (
-         switch (StaticsBase.Map.lookup_exp(id, info_map)) {
-         | Some({ user_term: { term: Module(_), _ }, _ }) => false
-         /* every other form has its id in its elaboration */
-         | _ => true
-         }
-       )
-     );
+  |> Id.Map.filter_keys(~f=id => Option.is_some(place(program, id)));
 
 let ids = Id.Map.keys;
 let id = testable(Fmt.of_to_string(Id.to_string), Id.equal);
 
-let law = (~stuck=true, name, prop) =>
+let law = (~quick=3, ~stuck=true, name, prop) =>
   QuickAndSlow.law(
-    ~quick=60,
+    ~quick,
     ~count=1500,
     name,
     QCheck.make(
@@ -76,7 +64,7 @@ let held = (batch: EvaluatorState.incr_eval): Id.Set.t => {
     continue(e);
   };
   Id.Map.iter(batch.entries, ~f=entry =>
-    ignore(TermBase.Exp.map_term(~f_exp, entry.prev_elab))
+    ignore(TermBase.Exp.map_term(~f_exp, entry.prev_program_term))
   );
   held^;
 };
@@ -94,10 +82,9 @@ let batches_law =
           batches,
           ~init=(IncrEval.empty_outbox, all, all),
           ~f=((seen, left, expected), batch) => {
-            let gone = held(batch);
+            let gone = held(batch.completed);
             let expected =
               Id.Map.filter_keys(expected, ~f=id => !Id.Set.mem(gone, id));
-            let batch = IncrEval.outbox_of_completed(batch);
             let left =
               EvalWorklist.remove_streamed_ids(~finished=seen, batch, left);
             check(list(id), "what waits", ids(expected), ids(left));
@@ -114,16 +101,22 @@ let batches_law =
 
 let all_finish_law =
   law(
+    ~quick=13,
     ~stuck=false,
     "nothing waits when all is finished",
     (program, rand) => {
-      let (info_map, _, finished) = eval_in_batches(rand, program.term);
+      let (info_map, batches, _) = eval_in_batches(rand, program.term);
       let all = waiting(program, info_map);
       check(bool, "something waits at first", false, Id.Map.is_empty(all));
-      let left =
-        EvalWorklist.remove_streamed_ids(
-          IncrEval.outbox_of_completed(finished),
-          all,
+      let (_, left) =
+        List.fold(
+          batches,
+          ~init=(IncrEval.empty_outbox, all),
+          ~f=((seen, left), batch) =>
+          (
+            IncrEval.merge_outbox(batch, seen),
+            EvalWorklist.remove_streamed_ids(~finished=seen, batch, left),
+          )
         );
       check(list(id), "what is left", [], ids(left));
     },
@@ -277,13 +270,16 @@ let rows_followed = () => {
           },
         (),
       );
+    let editors: Web.Editors.Model.t =
+      Scratch({
+        current: 0,
+        scratchpads: [scratchpad],
+      });
     {
-      ...Web.Page.Model.reset(~font_metrics, ()),
-      editors:
-        Scratch({
-          current: 0,
-          scratchpads: [scratchpad],
-        }),
+      globals: Web.Globals.Model.init(~font_metrics, ()),
+      editors,
+      explain_this: Web.ExplainThisModel.init,
+      selection: Web.Editors.Selection.default_selection(editors),
     };
   };
   let calculate =

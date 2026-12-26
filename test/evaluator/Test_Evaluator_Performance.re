@@ -67,5 +67,76 @@ let tests = (
       "a long list is built and walked on the trampoline (quick)", `Quick, () =>
       deep_list_test(2000)
     ),
+    /* Passing a function value of unknown type to `map` (`? -> ?`) or wrapping
+       its tuple argument in parentheses must not add per-element cast work. */
+    test_case(
+      "unknown-type function casts add no per-element steps",
+      `Quick,
+      () => {
+        let work_steps = (src: string): int => {
+          let (elab, eval_info) =
+            Language.StandaloneProgram.prepare(parse_exp(src));
+          Language.Evaluator.evaluate_counting_work(
+            ~eval_info,
+            ~env=Language.Builtins.env_init,
+            elab,
+          )
+          |> snd;
+        };
+        let list_of = n =>
+          "["
+          ++ String.concat(~sep=", ", List.init(n, ~f=Int.to_string))
+          ++ "]";
+        let check_constant_overhead = (label, with_cast, without_cast) => {
+          let overhead = n =>
+            work_steps(with_cast(n)) - work_steps(without_cast(n));
+          check(int, label, overhead(2), overhead(10));
+        };
+        check_constant_overhead(
+          "partial application through ?",
+          n =>
+            Printf.sprintf(
+              "let f = fun (a : Int, b : Int) -> a + b in let apply_all = fun (xs, g) -> map(xs, g) in apply_all(%s, f(0, _))",
+              list_of(n),
+            ),
+          n =>
+            Printf.sprintf(
+              "let f = fun (a : Int, b : Int) -> a + b in map(%s, f(0, _))",
+              list_of(n),
+            ),
+        );
+        check_constant_overhead(
+          "builtin function through ?",
+          n =>
+            Printf.sprintf(
+              "let apply_all = fun (xs, g) -> map(xs, g) in apply_all(%s, string_of_int)",
+              list_of(n),
+            ),
+          n => Printf.sprintf("map(%s, string_of_int)", list_of(n)),
+        );
+        check_constant_overhead(
+          "lambda through ?",
+          n =>
+            Printf.sprintf(
+              "let apply_all = fun (xs, g) -> map(xs, g) in apply_all(%s, fun x -> x + 1)",
+              list_of(n),
+            ),
+          n => Printf.sprintf("map(%s, fun x -> x + 1)", list_of(n)),
+        );
+        check_constant_overhead(
+          "parenthesized tuple argument to map",
+          n =>
+            Printf.sprintf(
+              "let xs : ? = %s in map((xs, fun n : Int -> n + 1))",
+              list_of(n),
+            ),
+          n =>
+            Printf.sprintf(
+              "let xs : [Int] = %s in map((xs, fun n : Int -> n + 1))",
+              list_of(n),
+            ),
+        );
+      },
+    ),
   ],
 );

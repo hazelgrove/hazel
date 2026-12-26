@@ -161,16 +161,28 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,738 nodes on 2026-12-20, after merging dev (#3011: the one
+  /* 15,937 nodes on 2026-12-25: a recursive call no longer binds its
+     fixpoint again. 17,738 on 2026-12-20, after merging dev (#3011: the one
      Substitution.in_exp an evaluation makes, Evaluator.finish's, first
      walks its value for Exp.free_vars, with map_term, one node more).
      17,737 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (301 of them; 17,436 without). 17,466 on 2026-12-14, map_term's rebuilds counted (17,464
      without, 2026-10-16) */
-  within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
+  within_budget("nodes: cold run", ~what=Nodes, ~budget=17_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 800 nodes on 2026-12-20, after merging dev (#3011, as above). 799
+  /* 249 nodes on 2026-12-25: each two expressions and types are compared once
+     in an evaluation, and annotations with them, without a walk of their own.
+     767 the same day: the evaluator notes what it reuses as it goes,
+     so the program is no longer walked once before that to find it.
+     1,322 the same day: a variable's type is compared in full at every
+     read, as comparing no longer replaces the new type by the old one.
+     1,112 on 2026-12-23: a variable's type was compared in full once in
+     each pass, but at a recursive definition its annotation is compared too.
+     1,128 on 2026-12-22: the reuse check now compares the types that
+     annotated variables have too, a few nodes for each variable read (the
+     steps are the same 270).
+     800 on 2026-12-20, after merging dev (#3011, as above). 799
      on 2026-12-18, with the nodes built through IdTagged.FreshGrammar
      counted (52 of them). 747 on 2026-12-14,
      map_term's rebuilds counted: the re-run copies subtrees with
@@ -178,7 +190,36 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=880,
+    ~budget=273,
+    rerun,
+  );
+};
+
+/* The type of an annotated variable is part of what is compared to reuse an
+   expression that reads it. An evaluation compares it once: 153 nodes on
+   2026-12-25, and 19,529 when each read compared it. */
+let annotated_reads_test = () => {
+  let constructors =
+    List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
+    |> String.concat(~sep=" + ");
+  let reads =
+    List.init(20, ~f=i => Printf.sprintf("let r%d = [x] in ", i))
+    |> String.concat;
+  let exp =
+    parse_exp(
+      Printf.sprintf(
+        "type T = %s in let x : T = C0(1, \"a\", [1]) in %slet k = 7 in (r19, k)",
+        constructors,
+        reads,
+      ),
+    );
+  let (_, prev, _) = work(exp);
+  let (_, _, _, rerun) =
+    work_and_nodes(~prev, replace_int_lit(~from=7, ~to_=8, exp));
+  within_budget(
+    "nodes: re-run with an annotated variable read 20 times",
+    ~what=Nodes,
+    ~budget=168,
     rerun,
   );
 };
@@ -221,11 +262,40 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
+  /* 16,738 nodes on 2026-12-25 (as in the cold run; 18,762 before).
+     21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=18_400, nodes);
+};
+
+/* A call casts an argument only if it does not have its parameter's type. The
+   cast of the others is work that no result shows: a tuple cast as a whole, for
+   one entry of an unknown type, also cast the function below to `? -> ?`, and
+   with that the argument and the result of each call of it. Now `xs` alone is
+   cast, which takes as long however many elements it has. */
+let needless_casts_test = () => {
+  let steps = (~ty, ~n) => {
+    let (_, _, steps) =
+      work(
+        parse_exp(
+          Printf.sprintf(
+            "let xs : %s = [%s] in map(xs, fun n : Int -> n + 1)",
+            ty,
+            String.concat(~sep=", ", List.init(n, ~f=Int.to_string)),
+          ),
+        ),
+      );
+    steps;
+  };
+  let steps_of_cast = n => steps(~ty="?", ~n) - steps(~ty="[Int]", ~n);
+  check(
+    int,
+    "the cast of a list of 20 takes the steps of that of a list of 2",
+    steps_of_cast(2),
+    steps_of_cast(20),
+  );
 };
 
 /* The performance report's work counter (bench/perf_work.re) counts under
@@ -427,20 +497,14 @@ let waiting_code_test = () =>
           ~init=(0, IncrEval.empty_outbox),
           ~f=((walked, seen), batch) => {
             let finished = seen.completed;
-            let ids = IncrEval.newly_finished_ids(~finished, batch);
-            (
-              walked + List.length(ids),
-              IncrEval.merge_outbox(
-                IncrEval.outbox_of_completed(batch),
-                seen,
-              ),
-            );
+            let ids = IncrEval.visible_ids(~finished, batch.completed);
+            (walked + List.length(ids), IncrEval.merge_outbox(batch, seen));
           },
         );
       within_budget(
         Printf.sprintf("waiting code: terms walked, %d definitions", n),
         ~what=Nodes,
-        ~budget=n * 13,
+        ~budget=n * 9,
         walked,
       );
     },
@@ -453,9 +517,19 @@ let tests = (
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
     test_case(
+      "Reads of an annotated variable: nodes within budget",
+      `Quick,
+      annotated_reads_test,
+    ),
+    test_case(
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Casts that change nothing take no steps",
+      `Quick,
+      needless_casts_test,
     ),
     test_case(
       "Caret move and deferred key: no nodes, no statics",

@@ -308,6 +308,7 @@ module F = (Stepper: STEPPER) => {
     let pattern_editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           fun
           | MakeActive => take_focus(Pattern()),
@@ -322,6 +323,7 @@ module F = (Stepper: STEPPER) => {
               | _ => None
               },
           }),
+        ~lines=false,
         ~dynamics=Dynamics.Map.empty,
         model.pattern,
       );
