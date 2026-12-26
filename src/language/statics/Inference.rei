@@ -25,6 +25,7 @@ let scope: (t, Exp.t) => place;
 
 /* What a walk over an expression is given, but for the infos so far. */
 type given = {
+  generalize: bool,
   term: Exp.t,
   ctx: Ctx.t,
   ana: Typ.t,
@@ -47,6 +48,10 @@ let solve:
     (StaticsBase.Map.t, t) => (Info.exp, Exp.t, StaticsBase.Map.t)
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);
+
+let variables: t => list(ImplicitQuantification.variable);
+let parameter: (t, Ctx.t, Pat.t, Typ.t) => Typ.t;
+let note_error: t => unit;
 
 /* What to write for an argument that is not found, and why it is not. */
 type instance =

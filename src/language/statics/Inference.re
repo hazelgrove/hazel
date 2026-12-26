@@ -3,12 +3,14 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
+  variables: list(ImplicitQuantification.variable),
   /* A solved argument with no evidence (None) stays distinct from
      one given a ? (Some(?)), also across walks. Both run at ?. */
   types: Id.Map.t(option(Typ.t)),
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
+  variables: [],
   types: Id.Map.empty,
   refused: Id.Map.empty,
 };
@@ -21,6 +23,9 @@ type use = {
 };
 
 type t = {
+  generalize: bool,
+  mutable failed: bool,
+  mutable parameters: list(Id.t),
   root: Id.t,
   around: option(t),
   known,
@@ -46,6 +51,7 @@ and walked = {
   found_facts: list(Solver.fact),
 }
 and given = {
+  generalize: bool,
   term: Exp.t,
   ctx: Ctx.t,
   ana: Typ.t,
@@ -62,7 +68,8 @@ and given = {
    the same binding. The ctxs are compared as objects: that takes no time, and they
    are one where nothing around has changed. */
 let is_same = (given1: given, given2: given): bool =>
-  phys_equal(given1.term, given2.term)
+  Bool.equal(given1.generalize, given2.generalize)
+  && phys_equal(given1.term, given2.term)
   && phys_equal(given1.ctx, given2.ctx)
   && Bool.equal(given1.only_type, given2.only_type)
   && Bool.equal(given1.is_in_filter, given2.is_in_filter)
@@ -88,6 +95,28 @@ let around = (t: t, e: Exp.t): option(t) =>
 let definition = (t, e) => Alone(around(t, e));
 let scope = (t, e) =>
   Id.equal(t.root, Exp.rep_id(e)) ? Alone(t.around) : Within(t);
+
+let variables = (t: t) => t.known.variables;
+let note_error = (t: t) => t.failed = true;
+
+/* Try a parameter at an open type only where nothing says its type.
+   A constraint closes it back to the original gradual parameter. Making
+   that constraint a requirement on callers would reject old programs. */
+let parameter = (t: t, ctx, p: Pat.t, ana) =>
+  switch (Pat.strip_wrappers(p).term) {
+  | Var(_) when t.generalize && Typ.is_syn_switch(ana) =>
+    let id = Pat.rep_id(p);
+    switch (Id.Map.find(t.known.types, id)) {
+    | Some(Some(ty)) => Typ.resolve_vars(ctx,ty)
+    | Some(None) => ana
+    | None when !t.is_last =>
+      t.parameters = [id,...t.parameters];
+      t.uses = [{site:id, ctx, unknowns:[id]}, ...t.uses];
+      Typ.temp(Unknown(Open(id,[])));
+    | None => ana
+    }
+  | _ => ana
+  };
 
 let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
@@ -202,7 +231,7 @@ let unknown_id = (site: Id.t, i: int): Id.t =>
 let max_walks = 50;
 
 /* What the next walk knows more than [t] did. */
-let next = (t: t): known => {
+let next = (t: t, ctx): known => {
   let uses = List.rev(t.uses);
   let ask = (~settle) => {
     let unknowns =
@@ -221,9 +250,12 @@ let next = (t: t): known => {
   };
   let rec learn = (~settle) => {
     let answers = ask(~settle);
+    let parameter = id => List.mem(t.parameters,id,~equal=Id.equal);
     let types =
       List.fold(answers, ~init=t.known.types, ~f=(types, (id, answer)) =>
         switch (answer) {
+        | Found(_) | Clash(_) | Endless | OutOfScope(_) when parameter(id) =>
+          Id.Map.set(types, ~key=id, ~data=Some(StaticsBase.syn))
         | Found(ty) => Id.Map.set(types, ~key=id, ~data=Some(ty))
         | Waits
         | Nothing
@@ -267,7 +299,7 @@ let next = (t: t): known => {
             }
           );
         {
-          types,
+          ...t.known, types,
           refused,
         };
       } else if (!settle
@@ -281,17 +313,19 @@ let next = (t: t): known => {
           List.fold(answers, ~init=types, ~f=(types, (id, _)) =>
             Id.Map.set(types, ~key=id, ~data=None)
           );
-        {
-          ...t.known,
-          types,
-        };
+        let free = List.filter_map(answers,~f=((id,_)) =>
+          parameter(id) ? Some(id) : None);
+        let variables = ImplicitQuantification.names_for(ctx,free);
+        let types = List.fold(variables,~init=types,~f=(types,(name,id)) =>
+          Id.Map.set(types,~key=id,~data=Some(Typ.temp(Var(name)))));
+        {...t.known,types,variables};
       };
     };
   };
   learn(~settle=false);
 };
 
-let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
+let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
   let root = Exp.rep_id(term);
   let depends_on = lazy([ana, ...types_used(ctx, term)]);
   let (solved, walked) =
@@ -311,8 +345,9 @@ let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
              )
            ),
        );
-  let rec go = (walks, known) => {
+  let rec go = (generalize, walks, known) => {
     let t = {
+      generalize, failed:false, parameters:[],
       root,
       around,
       known,
@@ -324,6 +359,10 @@ let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
     };
     let result = walk(t);
     switch (t.uses) {
+    | _ when t.failed && !List.is_empty(known.variables) =>
+      /* A use such as x.a can require a dynamic type without giving a
+         type to x. Check it as before instead of introducing a mark. */
+      go(false,1,nothing_known)
     | [] =>
       /* Also where a walk began with what one for the type alone found, which
          leaves out parts with uses of their own. Before that one in the list,
@@ -340,11 +379,11 @@ let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
           );
       };
       (result, t.facts);
-    | [_, ..._] => go(walks + 1, next(t))
+    | [_, ..._] => go(generalize, walks + 1, next(t, ctx))
     };
   };
   go(
-    1,
+    generalize, 1,
     Option.value_map(before, ~default=nothing_known, ~f=({ known, _ }) =>
       known
     ),

@@ -76,6 +76,20 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list((string, Id.t)) =>
 /* A variable to quantify, and its place in the program (IdTagged.place). */
 type variable = (TyVar.t, Id.t);
 
+/* In order of occurrence, skipping names already in scope. Only look up
+   candidates, so that unrelated additions to the context do not matter. */
+let names_for = (ctx: Ctx.t, ids: list(Id.t)): list(variable) => {
+  let rec next = i => {
+    let letter = String.make(1, Char.of_int_exn(97 + i mod 26));
+    let name = i < 26 ? letter : letter ++ Int.to_string(i / 26);
+    is_free(ctx, name) ? (i + 1, TyVar.of_written(name)) : next(i + 1);
+  };
+  List.fold_map(ids, ~init=0, ~f=(i,id) => {
+    let (i, name) = next(i);
+    (i,(name,id));
+  }) |> snd;
+};
+
 /* A binder list for [variables], with implicit ids derived from [seed]: a
    single `Var` or a `Tuple` of them, as a written `poly a, b` parses. */
 let mk_tpat = (~seed: Id.t, variables: list(variable)): TPat.t => {

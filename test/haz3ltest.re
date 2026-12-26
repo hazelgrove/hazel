@@ -181,6 +181,7 @@ let suites =
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
       Test_Inference.tests,
+      Test_Generalization.tests,
       Test_RefractorShift.tests,
     ],
   );

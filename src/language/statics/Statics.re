@@ -660,6 +660,7 @@ and uexp_to_info_map =
       /* What the let that [uexp] is the definition of quantifies it over, and
          what the annotation around it lets it name
          (ImplicitQuantification.wrap_exp) */
+      ~generalize=false,
       ~own_tvars=[],
       ~scope=ImplicitQuantification.empty_scope,
       ~chain=ImplicitQuantification.empty_chain,
@@ -687,7 +688,7 @@ and uexp_to_info_map =
       ImplicitQuantification.wrap_exp(
         ~ctx,
         ~ana,
-        ~own=own_tvars,
+        ~own=generalize ? Inference.variables(definition) : own_tvars,
         ~scope,
         ~chain,
         uexp,
@@ -753,7 +754,7 @@ and uexp_to_info_map =
     Inference.solve(
       ~around,
       {
-        term: uexp,
+        generalize, term: uexp,
         ctx,
         ana,
         only_type,
@@ -998,6 +999,7 @@ and uexp_to_info_map_core =
       label_inference,
       inferred_label,
     };
+    if (!List.is_empty(marks)) {Inference.note_error(definition);};
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
   /* Whether [add] finds that an expression of type [ty] fits ana. */
@@ -1020,7 +1022,8 @@ and uexp_to_info_map_core =
         ~ana_written=false,
         ~settling=settling,
         ~ancestors=ancestors_inclusive,
-        ~own_tvars=[],
+        ~generalize=false,
+      ~own_tvars=[],
         ~scope=scope,
         ~chain=ImplicitQuantification.empty_chain,
         ~place=Inference.Within(definition),
@@ -1041,7 +1044,7 @@ and uexp_to_info_map_core =
           ~settling,
           ~ancestors,
           ~probe_ids,
-          ~own_tvars,
+          ~generalize, ~own_tvars,
           ~scope,
           ~chain,
           ~place,
@@ -1143,6 +1146,7 @@ and uexp_to_info_map_core =
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
       go(
+        ~generalize=List.is_empty(own_tvars) && !is_ascribed && Option.is_none(ana_pat) && Exp.is_fun(def) && Option.is_some(Pat.get_var(p)),
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
         ~place=Inference.definition(definition, uexp),
@@ -3547,6 +3551,7 @@ and uexp_to_info_map_core =
          now stands: a step can put it under a binder of the same name. */
       let mode_pat =
         Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
+      let mode_pat = Inference.parameter(definition,ctx,p,mode_pat);
       let p' = binder_info(~is_param=true, ~ana=mode_pat, p);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
       let mode_pat = joined_parameter(ctx, m, e.co_ctx, p, mode_pat);
@@ -7795,6 +7800,7 @@ let uexp_to_info_map =
   uexp_to_info_map(
     ~is_ap_head=false,
     ~ana_written=false,
+    ~generalize=false,
     ~place=Inference.Alone(None),
     ~settling=ModuleHelpers.Unsettled,
   );

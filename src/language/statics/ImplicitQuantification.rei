@@ -57,6 +57,8 @@
    wrote a binder for is shown and found by the place where it is written. */
 type variable = (TyVar.t, Id.t);
 
+let names_for: (Ctx.t, list(Id.t)) => list(variable);
+
 /* Rule 1: what a binding with this pattern quantifies over, and where. It looks
    only at what is written and what is in scope. [def] is the definition, which
    a line of a signature has none of. */
