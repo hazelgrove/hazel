@@ -95,7 +95,7 @@ module Update = {
       | Haz3lcore.Action.Failure.Exception(t) =>
         printf(
           "ERROR: Action.Failure: %s\n",
-          t |> Haz3lcore.Action.Failure.show,
+          t |> Haz3lcore.Action.Failure.message,
         );
         model |> Updated.return_quiet;
       | Updated.InvalidAction =>

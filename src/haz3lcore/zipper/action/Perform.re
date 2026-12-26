@@ -480,12 +480,11 @@ let act =
        contain bare glom junctions) but repairs the glom junctions in
        synthesized segments (agent/structural edits) so prettify is
        safe to run on them. */
-    let f = seg => seg |> SpaceNormalize.go |> PrettySegment.prettify;
-    Some(
-      CaretPreserving.transform(z, f)
-      |> LocalReformat.keep_inner_caret(~before=z),
+    CaretPreserving.try_transform(z, seg =>
+      seg |> SpaceNormalize.go |> PrettySegment.try_prettify
     )
-    |> return(CantReparse);
+    |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
+    |> return(CantFormat);
   | Buffer(a) =>
     Buffer.go(
       ~ci=Indicated.ci_for_completion(z, statics.info_map),

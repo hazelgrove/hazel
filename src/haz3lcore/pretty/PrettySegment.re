@@ -1462,13 +1462,13 @@ let completion = seg =>
   |> Segment.map_deep(strip_whitespace);
 
 /* Main entry point: pretty-print a segment to fit within width columns */
-let prettify =
+let try_prettify =
     (
       ~width: int=default_settings.width,
       ~settings=default_settings,
       seg: Segment.t,
     )
-    : Segment.t => {
+    : option(Segment.t) => {
   let render = seg => {
     let out =
       format_segment(
@@ -1483,7 +1483,7 @@ let prettify =
   };
   let out = render(seg);
   if (Segment.deep_tile_complete(seg)) {
-    out;
+    Some(out);
   } else {
     /* The indent of a contentless line, for example, can change which
        partition owns a hole without changing the completed program. Use
@@ -1505,12 +1505,15 @@ let prettify =
       );
     if (Segment.equal(completion(seg), completion(out))
         && Segment.equal(layout(out), layout(render(out)))) {
-      out;
+      Some(out);
     } else {
-      seg;
+      None;
     };
   };
 };
+
+let prettify = (~width=?, ~settings=?, seg) =>
+  try_prettify(~width?, ~settings?, seg) |> Option.value(~default=seg);
 
 /* === Legacy API (used by ExpToSegment.re) === */
 

@@ -181,7 +181,15 @@ let holds = ((input, width)) => {
     CaretPreserving.transform(z, seg =>
       seg |> SpaceNormalize.go |> PrettySegment.prettify(~width)
     );
-  check_format(format, z) && check_format(narrow, z);
+  /* The editor keeps the original buffer on a refused edit. The
+     progress law and the examples above require an actual success. */
+  let command = z =>
+    switch (Test_Editing.perform_one(Format(Pretty), z)) {
+    | Ok(out) => out
+    | Error(CantFormat) => z
+    | Error(err) => QCheck.Test.fail_report(Action.Failure.message(err))
+    };
+  check_format(command, z) && check_format(narrow, z);
 };
 
 let law =
@@ -261,6 +269,18 @@ let tests = [
         "space after then (#3052)",
         "if true then 2",
       ),
+    ]
+    @ [
+      test_case("Cmd-S explains a refused layout", `Quick, () => {
+        let z = Option.value_exn(Parser.to_zipper(~root=Exp, "let v = let x = 1\n2 in v"));
+        switch (Test_Editing.perform_one(Format(Pretty), z)) {
+        | Error(CantFormat as err) =>
+          check(bool, "names the unfinished part", true,
+            String.is_substring(Action.Failure.message(err), ~substring="unfinished"))
+        | Error(err) => fail(Action.Failure.message(err))
+        | Ok(out) => fail("unexpected success: " ++ text(out))
+        };
+      }),
     ]
     @ progress
     @ law @ [
