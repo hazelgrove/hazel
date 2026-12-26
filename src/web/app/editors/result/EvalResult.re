@@ -679,13 +679,7 @@ module Update = {
         Model.Stepper(
           StepperView.Update.calculate(
             ~settings,
-            ~ctx=
-              OldValue(
-                SemanticCtx.of_ctx_and_env(
-                  Builtins.ctx_init(None),
-                  Builtins.env_init,
-                ),
-              ),
+            ~ctx=OldValue(ProbeSteps.ctx),
             elab,
             stepper,
           ),
