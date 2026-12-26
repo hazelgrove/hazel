@@ -412,11 +412,59 @@ m.two@<Int>(4)|},
       "Stepper: an unrolled function of two type variables",
       "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
     ),
+    /* 2892/F13: as above, and with the type written elsewhere. */
+    no_marks_when_stepped(
+      "An unrolled polymorphic function, annotated",
+      "let f : poly A -> A -> Int -> Int = typfun A -> fun x -> fun n -> if n == 0 then 0 else f@<A>(x)(n - 1) in f@<Bool>(true)(3)",
+    ),
+    no_marks_when_stepped(
+      "An unrolled polymorphic function, its parameter annotated",
+      "let f = typfun A -> fun x : A -> fun n : Int -> if n == 0 then 0 else f@<A>(x)(n - 1) in f@<Bool>(true)(3)",
+    ),
+    no_marks_when_stepped(
+      "A list literal's type in an unrolled polymorphic function",
+      "let f : poly A -> A -> Int -> [A] = typfun A -> fun x -> fun n -> if n == 0 then [] else [x] @ f@<A>(x)(n - 1) in f@<Bool>(true)(2)",
+    ),
+    no_marks_when_stepped(
+      "A constructor's type in an unrolled polymorphic function",
+      "let f : poly A -> A -> Int -> (+ No + Yes(A)) = typfun A -> fun x -> fun n -> if n == 0 then Yes(x) else case f@<A>(x)(n - 1) | Yes(y) => Yes(y) | No => No end in f@<Bool>(true)(2)",
+    ),
+    no_marks_when_stepped(
+      "Mutually recursive functions",
+      "let (e, o) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    no_marks_when_stepped(
+      "Mutually recursive functions, annotated",
+      "let (e, o) : (Int -> Bool, Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    /* 2892/F15: the type written on one function is the one it has. */
+    no_marks_when_stepped(
+      "Mutually recursive functions, each annotated",
+      "let (e : Int -> ?, o : Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    /* 2892/F14: the parentheses change nothing. */
+    no_marks_when_stepped(
+      "A recursive function with its type in parentheses",
+      "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f(2)",
+    ),
     /* Beside an alias of its name, a binder is renamed when the program is
        elaborated; a step then puts it under another so renamed. */
     no_marks_when_stepped(
       "Stepper: a function under a binder renamed as its own was",
       "type a = Int in let k : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> x in let once : poly b, a -> b -> a -> b = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    /* 2892/F16: the same for the type that a list carries. */
+    no_marks_when_stepped(
+      "Stepper: a list under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> a -> b -> [a] = typfun a, b -> fun x -> fun y -> [x] in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a cons under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> a -> b -> [a] = typfun a, b -> fun x -> fun y -> x :: [] in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: an append under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> [a] -> b -> [a] = typfun a, b -> fun x -> fun y -> x @ x in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>([x])(y) in once@<Int, Bool>(3)(true)",
     ),
     no_marks_when_stepped(
       "Stepper: two binders, each renamed as one around them was",
@@ -454,6 +502,18 @@ m.two@<Int>(4)|},
     no_marks_when_stepped(
       "Stepper: an alias of the outer of two types of one name, annotated",
       "let f : poly b -> b -> Bool = typfun a -> fun x -> (type b = a in (let g : poly a -> a -> Option(b) = typfun a -> fun y -> Some(x) in case g@<Int>(1) | Some(z) => true | None => true end)) in f@<Int>(1)",
+    ),
+    no_marks_when_stepped(
+      "A parameter's type at the outer of two type variables of one name",
+      "(typfun A -> fun k : ((A -> Int) -> Int) -> typfun A -> k(fun y -> 0))@<Bool>(fun g -> g(true))@<Int>",
+    ),
+    no_marks_when_stepped(
+      "A list literal's type at the outer of two type variables of one name",
+      "(typfun A -> fun x : A -> typfun A -> fun y : A -> ([x], [y]))@<Int>(1)@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "A constructor and its pattern at the outer of two type variables of one name",
+      "(typfun A -> fun x : (+ No + Yes(A)) -> typfun A -> fun y : A -> case x | Yes(z) => (Yes(z) : (+ No + Yes(?)), y) | No => (No : (+ No + Yes(?)), y) end)@<Int>(Yes(1))@<Bool>(true)",
     ),
     no_marks_when_stepped(
       "Stepper: a written recursive type function",
