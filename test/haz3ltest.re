@@ -14,6 +14,7 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_LivePage.tests,
       Test_SaveLeft.tests,
       Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
@@ -165,6 +166,7 @@ let suites =
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
+    @ Test_LoadTimeline.tests
     @ [
       Test_SettingsPanel.tests,
       Test_SidebarDefaults.tests,
