@@ -98,10 +98,7 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
-  let displayed = ty => Typ.as_shown(Typ.as_displayed(ty));
-  let (typ, against) =
-    Typ.cut_to_compare(displayed(typ), displayed(against));
-  let prepared = prepare(~settings, ~ctx?, typ);
-  let against = prepare(~settings, ~ctx?, against);
+  let prepared = prepare(~as_shown=true, ~settings, ~ctx?, typ);
+  let against = prepare(~as_shown=true, ~settings, ~ctx?, against);
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

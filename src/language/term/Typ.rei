@@ -308,11 +308,6 @@ let cut_to_show: (~among: list(t)=?, t) => t;
 /* The `…`. What is copied has `?` for it: see CutTypes. */
 let cut_mark: TyVar.t;
 
-/* Two types cut at one level, if either is to be cut, so that what is found to
-   differ between them does, and is not just cut in one of them. A difference
-   below that level is not found. */
-let cut_to_compare: (t, t) => (t, t);
-
 /* For types shown together, [tys], where [ctx] is in scope: how each type
    variable in one of them shows, by the id of each use and each binder. A
    use is read as written where it occurs, under ctx and the binders of the

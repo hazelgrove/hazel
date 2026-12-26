@@ -2187,15 +2187,6 @@ let cut_nested_terms = (ty: t): t =>
 let cut_to_show = (~among: list(t)=[], ty: t): t =>
   cut_outer(~among, ty) |> cut_nested_terms;
 
-let cut_to_compare = (ty1: t, ty2: t): (t, t) =>
-  switch (fewest_levels([ty1, ty2])) {
-  | None => (cut_nested_terms(ty1), cut_nested_terms(ty2))
-  | Some(levels) => (
-      cut_nested_terms(cut_below(levels, ty1)),
-      cut_nested_terms(cut_below(levels, ty2)),
-    )
-  };
-
 /* What a type application is of, under all its arguments, and these, the first
    given first: `T` and `[(a, b), c]` for `T(a, b)(c)`. Argument groups stay
    whole, as each is a beta step of its own. A type that is no application is its
