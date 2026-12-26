@@ -211,16 +211,27 @@ let calculate =
     ~dynamics=false,
   );
 
+/* Which of the two slides of waiting_start is shown */
+let slide = (m: CrashHandling.Model.t): option(int) =>
+  switch (page_of(m).editors) {
+  | Scratch({ current, scratchpads: [_, _] }) => Some(current)
+  | Scratch(_)
+  | Documentation(_)
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => None
+  };
+
 let run = (step: step, m: CrashHandling.Model.t): CrashHandling.Model.t =>
   switch (step) {
   /* A change of setting takes effect on the range in calculate. */
   | Act(Globals(Set(_)) as action) => calculate(m, update(action, m))
   | Act(action) => update(action, m)
   | OtherSlide =>
-    switch (page_of(m).editors) {
-    | Scratch({ current, scratchpads: [_, _] }) =>
+    switch (slide(m)) {
+    | Some(current) =>
       update(Editors(Scratch(SwitchSlide(1 - current))), m)
-    | _ => m
+    | None => m
     }
   | EnlargeWindow => m
   | Scroll(rows) =>
@@ -300,9 +311,10 @@ let expected =
    layout is on screen, its visible text must be drawn even if it all fits. */
 let follow = (step, before, after) => {
   let height = m =>
-    switch (page_of(m).editors) {
-    | Scratch({ current: 0, _ }) => 200
-    | _ => 10
+    switch (slide(m)) {
+    | Some(0) => 200
+    | Some(_)
+    | None => 10
     };
   Test_PendingCode.with_screen(set => {
     let show = (m, ~window, ~top) => {
@@ -314,14 +326,21 @@ let follow = (step, before, after) => {
     let top =
       switch (live_of(before).visible_rows) {
       | Some(rows) when height(before) > 30 => rows.first
-      | _ => 0
+      | Some(_)
+      | None => 0
       };
     show(before, ~window=30, ~top);
     let calculated = calculate(before, after);
     let window =
       switch (step) {
       | EnlargeWindow => 250
-      | _ => 30
+      | Act(_)
+      | Scroll(_)
+      | OtherSlide
+      | Import(_)
+      | ImportLog
+      | Draw
+      | CrashScreen(_) => 30
       };
     show(calculated, ~window, ~top=0);
     let followed =
@@ -339,7 +358,8 @@ let follow = (step, before, after) => {
         rows.last,
         last,
       )
-    | _ => followed
+    | Some(_)
+    | None => followed
     };
   });
 };
@@ -376,13 +396,19 @@ let live_state_outlives_the_page = {
           );
         };
         let after =
-          switch (step, page_of(after).editors) {
-          | (
-              OtherSlide | EnlargeWindow | Act(Globals(Undo | Redo)),
-              Scratch({ scratchpads: [_, _], _ }),
-            ) =>
+          switch (step) {
+          | OtherSlide
+          | EnlargeWindow
+          | Act(Globals(Undo | Redo)) when Option.is_some(slide(after)) =>
             follow(step, before, after)
-          | _ => after
+          | OtherSlide
+          | EnlargeWindow
+          | Act(_)
+          | Scroll(_)
+          | Import(_)
+          | ImportLog
+          | Draw
+          | CrashScreen(_) => after
           };
         (
           after,
