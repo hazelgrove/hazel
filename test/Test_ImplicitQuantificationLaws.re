@@ -1443,6 +1443,124 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
   );
 };
 
+let definition_of = (f, params, t, e) =>
+  cat([
+    same("let " ++ f ++ " : "),
+    {
+      implicit: "",
+      explicit: "poly " ++ params ++ " -> ",
+    },
+    same(t ++ " = "),
+    {
+      implicit: "",
+      explicit: "typfun " ++ params ++ " -> ",
+    },
+    same(e ++ " in "),
+  ]);
+
+/* A list whose elements get their labels from a function parameter, a
+   variable in the list, or a result annotation. The type is chosen first.
+   After shuffling, a literal may leave out any of its labels. */
+let gen_tuples = (~ill, rs): src => {
+  let names =
+    Gen.shuffle_list(["a", "b", "c", "d"], rs)
+    |> List.take(_, 1 + Gen.int_bound(3, rs));
+  let tuple = entries =>
+    cat([same("("), sep_by(", ", entries), same(")")]);
+  let point =
+    tuple(List.map(names, ~f=name => same(name ++ "=Int"))).implicit;
+  let number = () => gen_exp(~ill=false, ref(0), empty_env, 0, Int, rs);
+  let literal = (~omit, ~bad=false, ()) => {
+    let entries =
+      List.mapi(
+        Gen.shuffle_list(names, rs),
+        ~f=(i, name) => {
+          let value = bad && i == 0 ? same("false") : number();
+          omit && Gen.bool(rs) ? value : cat([same(name ++ "="), value]);
+        },
+      );
+    tuple(entries);
+  };
+  let one = List.length(names) == 1;
+  let omitted = () =>
+    one ? same("n") : tuple(List.map(names, ~f=_ => number()));
+  let branch = () =>
+    Gen.bool(rs)
+      ? cat([
+          same("(if true then "),
+          omitted(),
+          same(" else "),
+          literal(~omit=true, ()),
+          same(")"),
+        ])
+      : cat([
+          same("(case false | true => "),
+          literal(~omit=true, ()),
+          same(" | false => "),
+          omitted(),
+          same(" end)"),
+        ]);
+  let source = Gen.int_bound(2, rs);
+  let entries = [
+    omitted(),
+    literal(~omit=true, ~bad=ill, ()),
+    Gen.bool(rs) ? branch() : literal(~omit=false, ()),
+  ];
+  let entries = source == 1 ? [same("p"), ...entries] : entries;
+  let elements =
+    cat([
+      same("["),
+      sep_by(", ", Gen.shuffle_list(entries, rs)),
+      same("]"),
+    ]);
+  let list_ty = "[" ++ point ++ "]";
+  let (definition, call) =
+    if (source == 0) {
+      (
+        definition_of(
+          "run",
+          "x, y",
+          "([x], x -> y) -> [y]",
+          "fun (xs, f) -> case xs | [] => [] | h :: _ => [f(h)] end",
+        ),
+        cat([
+          same("run@<" ++ point ++ ",Int>("),
+          elements,
+          same(", read)"),
+        ]),
+      );
+    } else {
+      (
+        definition_of("same", "x", "x -> x", "fun x -> x"),
+        cat([same("same@<" ++ list_ty ++ ">("), elements, same(")")]),
+      );
+    };
+  cat([
+    definition,
+    one ? same("let n = 2 in ") : same(""),
+    switch (source) {
+    | 0 =>
+      same(
+        "let read : "
+        ++ point
+        ++ " -> Int = fun r -> r."
+        ++ List.hd_exn(names)
+        ++ " in ",
+      )
+    | 1 =>
+      cat([
+        same("let p : " ++ point ++ " = "),
+        literal(~omit=false, ()),
+        same(" in "),
+      ])
+    | _ => same("")
+    },
+    same(source == 2 ? "let answer : " ++ list_ty ++ " = " : "let answer = "),
+    call,
+    same(" in answer"),
+  ]);
+};
+
 let gen_program = (~ill, ~is_said): Gen.t(src) =>
   rs => {
     let counter = ref(0);
@@ -1457,20 +1575,6 @@ let gen_program = (~ill, ~is_said): Gen.t(src) =>
           ...empty_env,
           is_said,
         };
-    let definition_of = (f, params, t, e) =>
-      cat([
-        same("let " ++ f ++ " : "),
-        {
-          implicit: "",
-          explicit: "poly " ++ params ++ " -> ",
-        },
-        same(t ++ " = "),
-        {
-          implicit: "",
-          explicit: "typfun " ++ params ++ " -> ",
-        },
-        same(e ++ " in "),
-      ]);
     let (definition, uses) =
       Gen.int_bound(2, rs) == 0
         ? gen_module(~ill, counter, env, fuel, rs)
@@ -1496,7 +1600,12 @@ let gen_program = (~ill, ~is_said): Gen.t(src) =>
   };
 
 let programs = (~ill, ~is_said) =>
-  QCheck.make(gen_program(~ill, ~is_said), ~print=p =>
+  QCheck.make(
+    Gen.oneof_weighted([
+      (8, gen_program(~ill, ~is_said)),
+      (1, gen_tuples(~ill)),
+    ]),
+    ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
   );
 

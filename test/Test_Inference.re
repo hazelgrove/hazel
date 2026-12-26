@@ -388,9 +388,7 @@ let means_what_is_written = p => {
 let same_errors = (~instances, left_out, written): bool => {
   let kinds = (~of_=Fn.id, map) =>
     List.map(marks_by_id(map), ~f=((id, mark)) =>
-      Id.to_string(of_(id))
-      ++ " "
-      ++ List.hd_exn(String.split(Mark.show(mark), ~on='('))
+      Id.to_string(of_(id)) ++ " " ++ Mark.Variants.to_name(mark)
     )
     |> List.sort(~compare=String.compare);
   let instance_of = id =>
@@ -894,6 +892,104 @@ let check_tuple = ((src, expected)) => {
   };
 };
 
+/* Keep casts, tuple order, labels and the types carried by lists. The
+   inserted argument can have different parentheses and hole provenance. */
+/* Inference.apply always bundles a group of arguments. The parser
+   leaves a group of one unbundled. */
+let single_arg =
+  Exp.map_term(~f_typ=(continue, ty) =>
+    switch (ty.term) {
+    | TypTuple([t]) => continue(t)
+    | _ => continue(ty)
+    }
+  );
+let same_program =
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_list_types: false,
+    ignore_explicit_unlabelling: false,
+  }).
+    exp;
+
+let tuples_as_written = p => {
+  let { written, left_out, instances } = program_of(p);
+  let (m, el) = checked(left_out);
+  let (m', el') = checked(written);
+  same_errors(~instances, m, m')
+  && none(
+       "different types",
+       types_that_differ(~instances, ~holds=Typ.equal_up_to_aliases, m, m'),
+     )
+  && (
+    same_program(single_arg(el), single_arg(el'))
+    || QCheck.Test.fail_reportf(
+         "different elaborations\n%s\n%s",
+         Test_Evaluator_Prelude.printed_with_ascriptions(el),
+         Test_Evaluator_Prelude.printed_with_ascriptions(el'),
+       )
+  )
+  && (
+    !List.is_empty(marks_by_id(m))
+    || same_result(Written.result(el), Written.result(el'))
+  );
+};
+
+/* The list has the same elements after a permutation. Compare by the ids
+   they kept, including the names and places of entries inside them. */
+let list_order = p => {
+  let { left_out, _ } = program_of(p);
+  let other =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | ListLit((xs, ty)) =>
+            continue({
+              ...e,
+              term: ListLit((List.rev(xs), ty)),
+            })
+          | _ => continue(e)
+          },
+      left_out,
+    );
+  let (m, _) = checked(left_out);
+  let (m', _) = checked(other);
+  let labels = (info: Info.exp) => (
+    info.inferred_label,
+    switch (info.label_inference) {
+    | Some(SingletonLabelInference({ label, _ })) => ([label], [])
+    | Some(MultiLabelInference({ introduced_labels, matched, _ })) => (
+        introduced_labels,
+        matched,
+      )
+    | None => ([], [])
+    },
+  );
+  same_errors(~instances=Id.Map.empty, m, m')
+  && Id.Map.for_alli(m, ~f=(~key as id, ~data as info) =>
+       switch (info) {
+       | InfoExp(info) =>
+         Statics.Map.lookup_exp(id, m')
+         |> Option.exists(~f=other =>
+              Poly.equal(labels(info), labels(other))
+            )
+       | _ => true
+       }
+     );
+};
+
+let tuple_law = (~quick, name, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count=300,
+    name,
+    QCheck.make(
+      rs => Written.gen_tuples(~ill=QCheck.Gen.bool(rs), rs),
+      ~print=(p: Written.src) => p.implicit,
+    ),
+    holds,
+  );
+
 let tests = (
   "Inference",
   List.concat([
@@ -1041,6 +1137,22 @@ let tests = (
       test_case("tuple arguments " ++ Int.to_string(i), `Quick, () =>
         List.iter(examples, ~f=check_tuple)
       )
+    ),
+    tuple_law(
+      ~quick=2,
+      "leaving out tuple arguments preserves the program",
+      tuples_as_written,
+    ),
+    tuple_law(~quick=4, "list order preserves errors and labels", list_order),
+    tuple_law(
+      ~quick=2,
+      "code after a tuple definition changes nothing in it",
+      code_after_changes_nothing,
+    ),
+    tuple_law(
+      ~quick=4,
+      "tuple arguments do not depend on ids",
+      fresh_ids_change_nothing,
     ),
     Written.law(
       ~quick=7,
