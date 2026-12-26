@@ -882,6 +882,17 @@ let test_match_untaken_arm_edit_reuses = () => {
   );
 };
 
+let test_value_after_empty_case = () => {
+  let before =
+    parse_exp("let absurd : Void -> Int = fun v -> case v end in 1");
+  let (info, _) = statics_and_elab(before);
+  check(bool, "no rule tile", false, Id.Map.mem(info, Id.invalid));
+  let (_, _, prev) = eval_incr(before);
+  let (value, _, _) =
+    eval_incr(~prev, replace_int_lit(~from=1, ~to_=2, before));
+  check(dhexp_typ, "the edited body", parse_exp("2"), value);
+};
+
 /* Match: editing the TAKEN arm produces the new value. */
 let test_match_taken_arm_edit_updates = () => {
   let src = "case 0 | 0 => 11 | _ => 22 end";
@@ -4145,6 +4156,11 @@ let tests = (
       "Match: untaken-arm edit preserves result and reuses",
       `Quick,
       test_match_untaken_arm_edit_reuses,
+    ),
+    test_case(
+      "Editing the value after an empty case",
+      `Quick,
+      test_value_after_empty_case,
     ),
     test_case(
       "Match: taken-arm edit produces new value",
