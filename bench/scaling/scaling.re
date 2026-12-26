@@ -44,6 +44,7 @@ type stage =
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
   | Reeval
+  | SelectAll
   /* an edit with a `(`, which leaves an item unfinished: the action, then
      the term, for which that item is completed */
   | Unfinished;
@@ -57,6 +58,7 @@ let stage_name = (stage: stage): string =>
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
+  | SelectAll => "select all"
   | Unfinished => "unfinished"
   };
 
@@ -67,6 +69,7 @@ let expected = (stage: stage): float =>
   | MakeTerm
   | Statics
   | Syntax
+  | SelectAll
   | Eval => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
@@ -378,7 +381,22 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       skip_uncounted();
       let (_, reeval) =
         count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
-      [
+      /* Page actions the editor and evaluator stages above don't include.
+         The let chain grows both in depth and in number of lines. */
+      let page =
+        if (family.name == "let chain") {
+          let (_, select_all) =
+            count(() =>
+              Selection.selection_ids(
+                Select.all(model.state.zipper).selection,
+              )
+            );
+          [(SelectAll, select_all)];
+        } else {
+          [];
+        };
+      page
+      @ [
         (Parse, parse),
         (MakeTerm, make_term),
         (Statics, statics),

@@ -109,7 +109,7 @@ let faults = (z: Zipper.t): list(string) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=20,
     ~count=1000,
     "edits keep the caret in a token, and delete what is selected or next",
     QCheck.pair(
@@ -130,6 +130,27 @@ let law =
           fault,
           text(z),
         );
+      /* Select All must reach the same end with the same pieces as a
+         selection extended from the start, including after a partial
+         selection across delimiters. Reassembly can mint fresh grout. */
+      let all = Select.all(z);
+      let walked = z |> Move.to_start |> Select.to_end;
+      let without_content = (z: Zipper.t) => {
+        ...z,
+        selection: {
+          ...z.selection,
+          content: [],
+        },
+      };
+      let same_pieces =
+        Segment.equiv_mod_grout(
+          all.selection.content,
+          walked.selection.content,
+        );
+      if (!same_pieces
+          || !Zipper.equal(without_content(all), without_content(walked))) {
+        fail(actions, "Select All differs from extending from the start");
+      };
       switch (faults(z)) {
       | [fault, ..._] => fail(actions, fault)
       | [] =>
