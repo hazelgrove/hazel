@@ -18,23 +18,20 @@ let scheduled: ref(list(Page.Update.t)) = ref([]);
 /* The page after an action, as Main.apply. */
 let act = (m: History.Model.t, action: Page.Update.t): History.Model.t => {
   let schedule_action = a => scheduled := scheduled^ @ [a];
-  switch (
+  let updated =
     History.Update.update(
       ~import_log=_ => (),
       ~get_log_and=_ => (),
       ~schedule_action,
       action,
       m,
-    )
-  ) {
-  | updated =>
-    History.Update.calculate(
-      ~schedule_action,
-      ~is_edited=updated.is_edit,
-      ~dynamics=true,
-      updated.model,
-    )
-  };
+    );
+  History.Update.calculate(
+    ~schedule_action,
+    ~is_edited=updated.is_edit,
+    ~dynamics=true,
+    updated.model,
+  );
 };
 let rec act_scheduled = (m: History.Model.t): History.Model.t =>
   switch (scheduled^) {
