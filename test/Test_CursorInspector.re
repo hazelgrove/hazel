@@ -1909,6 +1909,30 @@ let tests = (
       },
     ),
     test_case(
+      "a signature's items and a module's name are called what they are",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("type S = { ty¦pe T = Int } in 1", "Type declaration"),
+          (
+            "type S = { mod¦ule M : { let x : Int } } in 1",
+            "Module declaration",
+          ),
+          ("type S = { module M¦ : { let x : Int } } in 1", "Module name"),
+        ],
+        ~f=((code, called)) => {
+          let shown = at_caret(code);
+          check(
+            bool,
+            code ++ " shows: " ++ shown,
+            true,
+            String.is_substring(shown, ~substring=called),
+          );
+        },
+      )
+    ),
+    test_case(
       "a module's name that a signature has already is a duplicate label",
       `Quick,
       () =>
