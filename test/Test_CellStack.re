@@ -1361,6 +1361,26 @@ let edit_outside = () =>
     let moved = step(only_y, edit_rows([a], Move(Before(md.id))));
     assert_ids("the active member stays", [y], ids(moved));
     assert_ids("also on undo", [y], ids(step(moved, Globals(Undo))));
+    let both = step(only_y, act(Open(x)));
+    assert_ids(
+      "all that are open",
+      [x, y],
+      ids(step(both, edit_rows([a], Move(Before(md.id))))),
+    );
+    /* This undo has its caret at the end of the program. */
+    let typed =
+      step(
+        step(m, main(Perform(Move(End)))),
+        main(Perform(Insert("7"))),
+      );
+    let later =
+      step(
+        step(typed, act(Zoom(Option.value_exn(md.body)))),
+        act(Open(y)),
+      );
+    let undone = step(later, Globals(Undo));
+    check(string, "undone", U.text_of(m), U.text_of(undone));
+    assert_ids("undo of an edit before the zoom", [y], ids(undone));
     let cleared = step(only_y, edit_rows([x, y], Delete));
     assert_ids(
       "the same member after emptying",
@@ -1612,7 +1632,9 @@ let mixed = {
                     fail("lost live zoom");
                   }
                 );
-                /* What was open and is still an item of this level. */
+                /* What was open and is still an item of this level is
+                   visible, if perhaps in the cell of an unfinished form
+                   before it. Draw 2 closes a cell itself. */
                 let level =
                   switch (stack(changed).zoom) {
                   | None =>
@@ -1628,14 +1650,25 @@ let mixed = {
                          e.children
                        )
                   };
-                if (Option.equal(
-                      Id.equal,
-                      stack(m).zoom,
-                      stack(changed).zoom,
-                    )) {
+                if (op
+                    mod 16 != 2
+                    && Option.equal(
+                         Id.equal,
+                         stack(m).zoom,
+                         stack(changed).zoom,
+                       )) {
                   List.iter(ids(m), ~f=id =>
                     if (List.exists(level, ~f=e => Id.equal(e.id, id))
-                        && !List.mem(ids(changed), id, ~equal=Id.equal)) {
+                        && !
+                             List.exists(
+                               stack(changed).panes, ~f=((_, local)) =>
+                               Option.is_some(
+                                 Segment.find_ctx(
+                                   local.editor.syntax.segment,
+                                   id,
+                                 ),
+                               )
+                             )) {
                       fail("closed a live cell");
                     }
                   );

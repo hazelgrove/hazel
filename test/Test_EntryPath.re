@@ -1224,13 +1224,15 @@ let row_events = () => {
         );
       Js.Unsafe.set(t, "aria-selected", js(Js.string("true")));
       press(tree, "d");
+      let focused = ref("");
+      Js.Unsafe.set(t, "focus", Js.wrap_callback(() => focused := asked^));
       FakePage.layout();
       check(bool, "cleared after it", false, chosen());
       check(
         option(string),
         "focus on the copy",
         Option.map(focus^, ~f=Web.OutlineFollow.row_id),
-        Some(asked^),
+        Some(focused^),
       );
     },
   );
