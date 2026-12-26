@@ -74,6 +74,68 @@ module Shape = {
     };
   };
 
+  /* `(code)`, a splice's text form, as that splice in its parens: each
+     parenthesized value in a use's model, a field's, a list item's or the
+     model's own. The parens of a tuple are looked into, not spliced. Parens
+     around a splice already are left, so a use made again keeps its
+     splices. [seg] is the use, `^name(model)`. None if no value is new to
+     splice. */
+  let splice_parens = (seg: Base.segment): option(Base.segment) => {
+    let made = ref(false);
+    let is_tuple = (inner: Base.segment) =>
+      !List.is_empty(snd(Segment.split_at_commas(inner)))
+      || Option.is_some(TableCore.split_at_label_sep(inner));
+    let rec value = (v: Base.segment): Base.segment => {
+      let (lead, core, trail) = TableCore.split_outer_secondary(v);
+      let around = (t: Base.tile, inner: Base.segment) =>
+        lead
+        @ [
+          Base.Tile({
+            ...t,
+            children: [inner],
+          }),
+        ]
+        @ trail;
+      switch (core) {
+      | [Base.Tile({ children: [inner], _ } as t)]
+          when Tile.has_label(t, ["(", ")"]) =>
+        switch (TableCore.split_outer_secondary(inner)) {
+        | (_, [], _)
+        | (_, [Base.Splice(_)], _) => v
+        | _ when is_tuple(inner) => around(t, groups(inner))
+        | _ =>
+          made := true;
+          around(t, [Piece.mk_splice(inner)]);
+        }
+      | [Base.Tile({ children: [inner], _ } as t)]
+          when Tile.has_label(t, ["[", "]"]) =>
+        around(t, groups(inner))
+      | _ => v
+      };
+    }
+    and groups = (inner: Base.segment): Base.segment =>
+      TableCore.map_comma_groups(field, inner)
+    and field = (f: Base.segment): Base.segment =>
+      switch (TableCore.split_at_label_sep(f)) {
+      | Some((prefix, v)) => prefix @ value(v)
+      | None => value(f)
+      };
+    /* The application's parens, after the livelit's name. */
+    let seg =
+      List.mapi(seg, ~f=(i, p: Base.piece) =>
+        switch (p) {
+        | Tile({ children: [arg], _ } as t)
+            when i > 0 && Tile.has_label(t, ["(", ")"]) =>
+          Base.Tile({
+            ...t,
+            children: [groups(arg)],
+          })
+        | _ => p
+        }
+      );
+    made^ ? Some(seg) : None;
+  };
+
   let livelit_app = (e: Exp.t): option((string, Exp.t)) =>
     Option.map(split_livelit_app(e), ~f=((llname, model, _)) =>
       (llname, model)
@@ -137,11 +199,13 @@ module M: Projector = {
     | None => None
     };
 
-  let init = (any: Language.Any.t, _: Base.segment) =>
+  /* A use's parenthesized values are its splices (Shape.splice_parens). */
+  let init = (any: Language.Any.t, seg: Base.segment) =>
     switch (any) {
     | Exp(e) =>
       switch (livelit_app(e)) {
-      | Some(_) => Some(((), None))
+      | Some(_) =>
+        Some(((), Option.map(splice_parens(seg), ~f=s => Syntax(s))))
       | None => None
       }
     | Pat(_)
@@ -188,7 +252,10 @@ module M: Projector = {
   let with_splice_values = (info: info, model: Exp.t): Exp.t =>
     SpliceStore.map_refs(
       (id, code) =>
-        Option.value(splice_value(info, id, code), ~default=F.Exp.empty_hole()),
+        switch (splice_value(info, id, code)) {
+        | Some(value) => value
+        | None => F.Exp.empty_hole()
+        },
       model,
     );
 
