@@ -1714,6 +1714,8 @@ let (parse_cases, agreement_cases, read_back_cases) =
         negative_pattern_test("fun -0.:Float -> 1"),
         negative_pattern_test("fun (-0.):(Float) -> 1"),
         negative_pattern_test("fun (-5)(x) -> 1"),
+        negative_pattern_test("fun (-0)(x) -> 1"),
+        negative_pattern_test("fun 0(x) -> 1"),
         negative_pattern_test("let (-5, - 1) = 1 in 2"),
         negative_pattern_test("case [1] | -1 :: x => 1 | [-2, -0] => 2 end"),
         negative_pattern_test("case 1. | -0. => 1 | C(-2.5) => 2 end"),
@@ -1722,6 +1724,9 @@ let (parse_cases, agreement_cases, read_back_cases) =
           List.iter(
             [
               "fun -5(x) -> 1",
+              "fun -0(x) -> 1",
+              "fun -0() -> 1",
+              "fun -0(x,y) -> 1",
               "fun -0.() -> 1",
               "case 1 | x :: -5(y, z) => 1 end",
             ],

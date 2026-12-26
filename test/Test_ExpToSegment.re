@@ -673,6 +673,23 @@ let tests = (
         check_exp(Exp.(ap(Forward, int(-5), var("x"))), "(-5)(x)");
         check_exp(Exp.asc(Exp.int(-5), Typ.int()), "-5:Int");
         check_exp(Exp.(un_op(Int(Minus), int(-5))), "- (-5)");
+        let zero = Exp.int(0);
+        let signed = {
+          ...zero,
+          annotation: {...zero.annotation, lexeme: Some("-0")},
+        };
+        let negated = Exp.un_op(Int(Minus), signed);
+        check_exp(negated, "- (-0)");
+        let settings = {
+          ...exp_to_segment_settings,
+          parenthesization: Structural,
+        };
+        check(
+          string,
+          "the two signs stay separate without inserted parentheses",
+          "- -0",
+          print_seg(ExpToSegment.exp_to_segment(~settings, negated)),
+        );
         check_exp(Exp.(ap(Forward, sint(-5), var("x"))), "(-5)(x)");
         check_exp(Exp.asc(Exp.float(-0.0), Typ.float()), "-0.0:Float");
         check_exp(Exp.(bin_op(Int(Minus), int(1), int(-5))), "1 - -5");
