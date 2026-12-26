@@ -34,29 +34,35 @@ let format =
   };
 };
 
+/* Prettify a segment, check the result is a Format fixpoint, and print it.
+   Pretty output must be a fixpoint of Format: prettify defers linebreak
+   indentation to Indentation.level_map, the editor's single indentation
+   authority */
+let format_pieces =
+    (~width=80, ~settings=PrettySegment.default_settings, segment: Segment.t)
+    : string => {
+  let pretty = PrettySegment.prettify(~width, ~settings, segment);
+  let refixed = {
+    let map = Indentation.level_map(pretty);
+    Indentation.fix_indentation_in_segment(map, pretty);
+  };
+  check(
+    string,
+    "prettify output is Format-fixpoint",
+    Printer.of_segment(~holes="?", pretty),
+    Printer.of_segment(~holes="?", refixed),
+  );
+  Printer.of_segment(~holes="?", pretty)
+  |> Util.StringUtil.trim_trailing_whitespace;
+};
+
 /* Segment-path formatter: preserves comments (like the CLI does).
    Uses Parser.to_segment instead of Parser.to_term. */
 let format_seg =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
     : string => {
   switch (Parser.to_segment(input, ~root=Exp)) {
-  | Some(segment) =>
-    let pretty = PrettySegment.prettify(~width, ~settings, segment);
-    /* Pretty output must be a fixpoint of Format: prettify defers
-       linebreak indentation to Indentation.level_map, the editor's
-       single indentation authority */
-    let refixed = {
-      let map = Indentation.level_map(pretty);
-      Indentation.fix_indentation_in_segment(map, pretty);
-    };
-    check(
-      string,
-      "prettify output is Format-fixpoint",
-      Printer.of_segment(~holes="?", pretty),
-      Printer.of_segment(~holes="?", refixed),
-    );
-    Printer.of_segment(~holes="?", pretty)
-    |> Util.StringUtil.trim_trailing_whitespace;
+  | Some(segment) => format_pieces(~width, ~settings, segment)
   | None => failwith("Failed to parse: " ++ input)
   };
 };
@@ -997,6 +1003,14 @@ let nested_paren_break_tests = [
    non-binding positions too (e.g., `fun x -> ?`). */
 
 let trailing_hole_tests = [
+  /* Derivation forms have no layout of their own: the generic one keeps
+     the header together, though the hole after it takes its own line */
+  test_format_seg(
+    ~name="Derivation form header before a hole",
+    ~input="of_jdmt consistent Int ~ ? end",
+    ~expected="of_jdmt consistent Int ~\n  ?\nend",
+    (),
+  ),
   /* Exact example from the user request */
   test_format(
     ~name="Let chain with arithmetic body",
@@ -1370,6 +1384,314 @@ f(2)",
   ),
 ];
 
+/* === Incomplete multi-shard tiles (#3052) ===
+   A tile with children but missing trailing shards (e.g. `if true then`
+   without `else`) doesn't match its form's specialized layout, so
+   build_tile_doc falls back to the generic interleaved layout, which must
+   keep the space before what follows. Only forms with 3+ shards can get
+   here: an incomplete 2-shard tile has no children (see below). */
+let incomplete_tile_tests = [
+  test_format_seg(
+    ~name="if/then without else",
+    ~input="if true then 2",
+    ~expected="if true then 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="if/then without else, extra spaces",
+    ~input="if   true   then 2",
+    ~expected="if true then 2",
+    (),
+  ),
+  /* The concave grout between `2` and `3` prints as a blank here */
+  test_format_seg(
+    ~name="if/then without else, then juxtaposition",
+    ~input="if true then 2 3",
+    ~expected="if true then 2   3",
+    (),
+  ),
+  test_format_seg(
+    ~name="if/then without else, comma body",
+    ~input="if c then 1, 2",
+    ~expected="if c then 1, 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="let/= without in",
+    ~input="let x = 1",
+    ~expected="let x = 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="let/= without in, then juxtaposition",
+    ~input="let x = 1 2",
+    ~expected="let x = 1   2",
+    (),
+  ),
+  test_format_seg(
+    ~name="type/= without in",
+    ~input="type T = Int",
+    ~expected="type T = Int",
+    (),
+  ),
+  test_format_seg(
+    ~name="type/= without in, then juxtaposition",
+    ~input="type T = Int 1",
+    ~expected="type T = Int   1",
+    (),
+  ),
+  test_format_seg(
+    ~name="theorem/= without in",
+    ~input="theorem t = 1",
+    ~expected="theorem t = 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="theorem/= without in, then juxtaposition",
+    ~input="theorem t = 1 2",
+    ~expected="theorem t = 1   2",
+    (),
+  ),
+  test_format_seg(
+    ~name="module/= without in",
+    ~input="module M = 1",
+    ~expected="module M = 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="module/= without in, then juxtaposition",
+    ~input="module M = 1 2",
+    ~expected="module M = 1   2",
+    (),
+  ),
+  test_format_seg(
+    ~name="hint/test without end",
+    ~input="hint \"m\" test 1",
+    ~expected="hint \"m\" test 1",
+    (),
+  ),
+  /* The parser reads a linebreak after an unfinished header as the place of
+     the missing delimiter, so Pretty Print neither adds nor drops one. The
+     blank line in the output is where the concave grout prints. */
+  test_format_seg(
+    ~name="let/= without in, then a let on the next line",
+    ~input="let x : Int = 1\nlet y = 2 in\ny",
+    ~expected="let x : Int = 1\n\nlet y = 2 in\ny",
+    (),
+  ),
+  test_format_seg(
+    ~name="if/then without else, then a let on the next line",
+    ~input="if c then 1\nlet y = 2 in\ny",
+    ~expected="if c then 1\n\nlet y = 2 in\ny",
+    (),
+  ),
+  test_format_seg(
+    ~name="let/= without in, linebreak after = kept",
+    ~input="let x =\nlet y = 2 in\ny",
+    ~expected="let x =\nlet y = 2 in\ny",
+    (),
+  ),
+  /* Too long for the line, and still not broken: a linebreak inside the
+     header could be read as the place of a missing delimiter */
+  test_format_seg(
+    ~name="if/then without else, long header not broken apart",
+    ~input=
+      "if the_condition_has_a_name_long_enough_to_push_the_closing_then_past_the_width then 1",
+    ~expected=
+      "if the_condition_has_a_name_long_enough_to_push_the_closing_then_past_the_width then 1",
+    (),
+  ),
+  /* A lone trailing hole is deliberately put on its own line by
+     body_doc (as for complete forms), so the space is not kept here. */
+  test_format_seg(
+    ~name="if/then without else, trailing hole",
+    ~input="if c then ?",
+    ~expected={|if c then
+?|},
+    (),
+  ),
+];
+
+/* Deleting the `if` of a conditional in the editor leaves its `then` and
+   `else` shards around `1`, with `2` after them. Returns the text before and
+   after Pretty Print. */
+let pretty_print_deleted_if = (): (string, string) => {
+  let z =
+    Test_Editing.perform(
+      Zipper.init(),
+      [Action.Paste("let a =\nif true\nthen 1\nelse 2\nin\na")],
+    );
+  let z =
+    Test_Editing.perform(
+      z,
+      [
+        Test_Editing.move_point(~row=1, ~col=2, ()),
+        Action.Destruct(Local(Left, ByChar)),
+        Action.Destruct(Local(Left, ByChar)),
+        Action.Format(Indent),
+      ],
+    );
+  let print = z => Printer.of_zipper(~holes="?", z);
+  let before = print(z);
+  check(
+    string,
+    "text after deleting `if`",
+    "let a =\n   true\n  then 1\n  else 2\nin\na",
+    before,
+  );
+  (before, print(Test_Editing.perform(z, [Action.Format(Pretty)])));
+};
+
+let deleted_if_tests = [
+  test_case("if/then/else with the if deleted", `Quick, () => {
+    check(
+      string,
+      "`else 2` stays apart",
+      "let a = true then 1 else 2 in\na",
+      snd(pretty_print_deleted_if()),
+    )
+  }),
+  test_case(
+    "if/then/else with the if deleted, reads back as the same program",
+    `Quick,
+    () => {
+      let (before, after) = pretty_print_deleted_if();
+      let read = text =>
+        MakeTerm.from_zip_for_sem(
+          Option.value_exn(Parser.to_zipper(~root=Exp, text)),
+          ~root=Exp,
+        ).
+          term;
+      check(
+        bool,
+        "same program from: " ++ after,
+        true,
+        Language.Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: false,
+          }).
+            exp
+        )(
+          read(before),
+          read(after),
+        ),
+      );
+    },
+  ),
+];
+
+/* Incomplete 2-shard tiles (`fun x`, `case x`, `(1`, ...) have one shard
+   and no children, so segment_to_doc prints them as plain pieces and never
+   reaches build_tile_doc. These pin that their layout is unaffected. */
+let incomplete_childless_tile_tests = [
+  test_format_seg(
+    ~name="fun without arrow",
+    ~input="fun x",
+    ~expected="fun x",
+    (),
+  ),
+  test_format_seg(
+    ~name="case without end",
+    ~input="case x",
+    ~expected="case x",
+    (),
+  ),
+  test_format_seg(
+    ~name="case without end, complete rule",
+    ~input="case x | 1 => 2",
+    ~expected="case\nx\n| 1 => 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="test without end",
+    ~input="test 1",
+    ~expected="test 1",
+    (),
+  ),
+  test_format_seg(
+    ~name="if without then",
+    ~input="if c",
+    ~expected="if c",
+    (),
+  ),
+  test_format_seg(~name="unclosed paren", ~input="(1", ~expected="( 1", ()),
+  test_format_seg(~name="unclosed bracket", ~input="[1", ~expected="[ 1", ()),
+  test_format_seg(
+    ~name="unclosed paren then juxtaposition",
+    ~input="(1 2",
+    ~expected="( 1   2",
+    (),
+  ),
+  test_format_seg(
+    ~name="unclosed application",
+    ~input="f(1",
+    ~expected="f( 1",
+    (),
+  ),
+];
+
+/* Derivation forms with 3 shards (`[e / x]`, `glb(t, t)`) can't be typed
+   from text (`[` and `glb(` parse as a list and an application), so build
+   the complete tile and drop its last shard to get the incomplete one. */
+let incomplete_drv_tile_test = (~name, ~sort, ~form, ~child, ~rest, ~expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let parse = str =>
+        Option.value_exn(Parser.to_segment(str, ~root=sort));
+      let tile =
+        switch (Piece.mk_tile((Compound(form), sort), [parse(child), []])) {
+        | Tile(t) => {
+            ...t,
+            shards: [0, 1],
+            children: [List.hd_exn(t.children)],
+          }
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => failwith("mk_tile did not build a tile")
+        };
+      let rest = String.is_empty(rest) ? [] : parse(rest);
+      check(string, name, expected, format_pieces([Tile(tile), ...rest]));
+    },
+  );
+
+let incomplete_drv_tile_tests = [
+  incomplete_drv_tile_test(
+    ~name="subst without ]",
+    ~sort=Drv(Exp),
+    ~form=Subst,
+    ~child="1",
+    ~rest="",
+    ~expected="[ 1 /",
+  ),
+  incomplete_drv_tile_test(
+    ~name="subst without ], then juxtaposition",
+    ~sort=Drv(Exp),
+    ~form=Subst,
+    ~child="1",
+    ~rest="x 2",
+    ~expected="[ 1 / x   2",
+  ),
+  incomplete_drv_tile_test(
+    ~name="glb without )",
+    ~sort=Drv(Typ),
+    ~form=Glb,
+    ~child="Int",
+    ~rest="",
+    ~expected="glb( Int ,",
+  ),
+  incomplete_drv_tile_test(
+    ~name="glb without ), then juxtaposition",
+    ~sort=Drv(Typ),
+    ~form=Glb,
+    ~child="Int",
+    ~rest="Bool Int",
+    ~expected="glb( Int , Bool   Int",
+  ),
+];
+
 let tests = [
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
@@ -1389,4 +1711,7 @@ let tests = [
   ("PrettyPrint.LabeledTuple", labeled_tuple_tests),
   ("PrettyPrint.Respace", respace_tests),
   ("PrettyPrint.NestedParenBreak", nested_paren_break_tests),
+  ("PrettyPrint.IncompleteTiles", incomplete_tile_tests @ deleted_if_tests),
+  ("PrettyPrint.IncompleteChildlessTiles", incomplete_childless_tile_tests),
+  ("PrettyPrint.IncompleteDrvTiles", incomplete_drv_tile_tests),
 ];
