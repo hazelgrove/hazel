@@ -20,7 +20,10 @@
   bisect_ppx.runtime
   str
   virtual_dom.vdom_test_helpers)
- (modes js)
+ ; Only JS is in the default alias. Link Wasm explicitly for evaluator parity.
+ (modes js wasm)
+ (wasm_of_ocaml
+  (wasm_files ptime_clock.wat))
  ; No source map: it is nearly half the bundle, every test process reads it,
  ; and node does not use it unless asked. To have it (test/README.md):
  ; HAZEL_TEST_SOURCE_MAP=--source-map

@@ -2288,7 +2288,8 @@ let perturb_spaces = (seed: int, text: string): string => {
   let in_string = ref(false);
   let k = ref(seed land 0xffff);
   let next = () => {
-    k := (k^ * 1103515245 + 12345) land 0x3fffffff;
+    /* Only the low 30 bits of the LCG multiplier 1103515245 matter. */
+    k := (k^ * 0x01c64e6d + 12345) land 0x3fffffff;
     k^ mod 6;
   };
   String.iter(

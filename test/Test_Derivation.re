@@ -687,8 +687,8 @@ let print_drv = (d: Drv.Exp.t): string =>
      )
   |> Printer.of_segment;
 
-/* The browser's machine integers are 32 bits wide, so the first is already
-   too big for one there, and the second is too big for 64 bits. */
+/* The first exceeds either browser engine's SInt range, the second even
+   the range of a 64-bit integer. */
 let test_parse_large_numbers = () =>
   List.iter(
     ~f=
