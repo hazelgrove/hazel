@@ -10,7 +10,7 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
-  /* Undo and redo keep neither chats nor walks for the next edit. */
+  /* Undo and redo keep no rename field, chats or walks for the next edit. */
   let for_history: t => t;
   /* `model`, from the undo history, with the assistant of each slide as it is
      now; `from` is what the page shows. */

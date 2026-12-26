@@ -196,7 +196,11 @@ let test_entries_leave_text = () => {
                 | Action({ enabled: false, _ }) => None
                 | Action({ label, action: Perform(a), _ }) =>
                   Some((label, a))
-                | Action({ label, action: PasteFromClipboard, _ }) =>
+                | Action({
+                    label,
+                    action: RenameSymbol | PasteFromClipboard,
+                    _,
+                  }) =>
                   fail(label ++ " is offered")
                 | Submenu({ label, _ }) => fail(label ++ " is offered")
                 | Divider => None
@@ -1591,6 +1595,7 @@ module Projectors = {
           Reparse,
           Put_down,
           Introduce,
+          Rename(None, "n"),
           ApplyCompletion(All),
           Format(Pretty),
           AdjustIndent(Right, Always),
@@ -1882,9 +1887,235 @@ module Projectors = {
   ];
 };
 
+let checked_cell = (editor, term) => {
+  let cell = CellEditor.Model.mk(editor);
+  let statics =
+    CachedStatics.init_from_term(
+      ~settings=settings.core,
+      ~is_dynamic_term=false,
+      term,
+    );
+  {
+    ...cell,
+    editor: {
+      ...cell.editor,
+      statics,
+    },
+  };
+};
+let submit_rename = (cell: CellEditor.Model.t): CellEditor.Update.t => {
+  let current = cell.editor;
+  let impl = current.editor;
+  let target =
+    Rename.target(current.statics.info_map, impl.state.zipper)
+    |> Result.ok_or_failwith;
+  let draft = RenameField.start(Some(target.site), impl, current.statics);
+  MainEditor(RenameField(Submit(draft, "b")));
+};
+let refused = (historic, cell: CellEditor.Model.t) => {
+  check(bool, "no edit", false, historic);
+  check(
+    bool,
+    "reason in the field",
+    true,
+    Option.exists(cell.editor.rename, ~f=r => Option.is_some(r.error)),
+  );
+};
+let tutorial_rename = () => {
+  let start =
+    TutorialMode.Model.of_spec(
+      ~settings=(),
+      ~instructor_mode=false,
+      Lazy.force(List.hd_exn(TutorialSettings.lessons).spec),
+    );
+  let editors = {
+    ...start.editors,
+    wrapper: false,
+    your_impl: prelude,
+    hidden_tests: {
+      ...start.editors.hidden_tests,
+      tests: editor_at_end("test a == 1 end"),
+    },
+  };
+  let cells =
+    Tutorial.stitch_term(editors)
+    |> Tutorial.map_stitched((_, item: Tutorial.TermItem.t) =>
+         checked_cell(item.editor, item.term)
+       );
+  let result =
+    TutorialMode.Update.update(
+      ~settings,
+      ~schedule_action=(),
+      Editor(YourImpl, submit_rename(cells.user_impl)),
+      {
+        ...start,
+        editors,
+        cells,
+      },
+    );
+  refused(result.historic, result.model.cells.user_impl);
+};
+let theorem_rename = () => {
+  let start =
+    TheoremExerciseMode.Model.of_spec(
+      TheoremExercise.blank_spec(~title="test", ~module_name="test"),
+    );
+  let theorem = editor_at_end("a + 1");
+  let cells: TheoremExerciseMode.Model.cells = {
+    prelude: calculated_cell(editor_at_end("0")),
+    lemmas: prelude_cell,
+    theorem:
+      checked_cell(
+        theorem,
+        EditorUtil.append_exp(
+          prelude_cell.editor.statics.term,
+          calculated_cell(theorem).editor.statics.term,
+        ),
+      ),
+  };
+  let result =
+    TheoremExerciseMode.Update.update(
+      ~settings,
+      Lemmas(submit_rename(cells.lemmas)),
+      {
+        ...start,
+        cells,
+      },
+    );
+  refused(result.historic, result.model.cells.lemmas);
+};
+let derivation_rename = () => {
+  let start =
+    DerivationExerciseMode.Model.of_spec(
+      ~settings=(),
+      ~instructor_mode=true,
+      DerivationExercise.blank_spec(~title="test", ~module_name="test"),
+    );
+  let editors = {
+    ...start.editors,
+    prelude,
+    setup: editor_at_end("a + 1"),
+  };
+  let cells =
+    DerivationExercise.stitch_term(editors)
+    |> DerivationExercise.map_stitched(
+         (_, item: DerivationExercise.TermItem.t) =>
+         checked_cell(item.editor, item.term)
+       );
+  let result =
+    DerivationExerciseMode.Update.update(
+      ~settings={
+        ...settings,
+        instructor_mode: true,
+      },
+      ~scratch_mode=false,
+      ~schedule_action=(),
+      Editor(Prelude, submit_rename(cells.prelude)),
+      {
+        ...start,
+        editors,
+        cells,
+      },
+    );
+  refused(result.historic, result.model.cells.prelude);
+};
+
+/* The implementation's own cell sees the student's tests. A different
+   stitched program sees the hidden ones. Check both directions of capture. */
+let exercise_rename = (hidden, allowed) => {
+  let start = code_exercise();
+  let impl = editor_at_end("let a = 1 in a");
+  let editors = {
+    ...start.editors,
+    your_impl: impl,
+    hidden_tests: {
+      ...start.editors.hidden_tests,
+      tests: editor_at_end(hidden),
+    },
+  };
+  let cells =
+    CodeExercise.stitch_term(editors)
+    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) =>
+         checked_cell(item.editor, item.term)
+       );
+  let model = {
+    ...start,
+    editors,
+    cells,
+  };
+  let result =
+    CodeExerciseMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      Editor(YourImpl, submit_rename(cells.user_impl)),
+      model,
+    );
+  if (allowed) {
+    let edited = result.model.cells.user_impl.editor;
+    check(
+      bool,
+      "the two views share the check",
+      true,
+      phys_equal(
+        edited.statics.info_map,
+        result.model.cells.user_tests.editor.statics.info_map,
+      ),
+    );
+    let page =
+      CodeWithStatics.Update.calculate(
+        ~settings=settings.core,
+        ~is_edited=true,
+        ~statics_mode=Force,
+        ~stitch=_ => fail("checked twice"),
+        ~dynamics=Language.Dynamics.Map.empty,
+        ~run=Unsettled,
+        ~is_dynamic_term=false,
+        edited,
+      );
+    check(
+      bool,
+      "page used the check",
+      true,
+      phys_equal(page.statics.info_map, edited.statics.info_map),
+    );
+  };
+  check(bool, "one edit only on success", allowed, result.historic);
+  check(
+    bool,
+    "refusal stays in the field",
+    !allowed,
+    Option.exists(result.model.cells.user_impl.editor.rename, ~f=r =>
+      Option.is_some(r.error)
+    ),
+  );
+  check(
+    string,
+    "implementation",
+    allowed ? "let b = 1 in b" : "let a = 1 in a",
+    Zipper.zip(result.model.editors.your_impl.state.zipper)
+    |> Printer.of_segment(~holes="?", ~refractors=[]),
+  );
+};
+
 let tests = (
   "ReadOnlyCells",
   [
+    test_case("renaming preserves a tutorial test", `Quick, tutorial_rename),
+    test_case("renaming preserves a theorem", `Quick, theorem_rename),
+    test_case(
+      "renaming preserves a derivation setup",
+      `Quick,
+      derivation_rename,
+    ),
+    test_case(
+      "renaming in an exercise preserves the other cells",
+      `Quick,
+      () => {
+        exercise_rename("0", true);
+        exercise_rename("a", false);
+        exercise_rename("b", false);
+      },
+    ),
     test_case(
       "Worker answers reach read-only and prove-only cells",
       `Quick,

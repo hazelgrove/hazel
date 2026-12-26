@@ -153,7 +153,7 @@ let update_body: API.Json.t =
 let update_pattern_description = {|
 Renames or changes the pattern (left-hand side of `=`) of the binding at the given path.
 Automatically updates all use sites of the variable throughout the program.
-Works at module MEMBER paths ("M/helper") — use sites inside the module are rewritten; a rename that would break references OUTSIDE the module (`M.member`) is rejected instead of applied.
+Works at module MEMBER paths ("M/helper") — resolved paths and matching signature members are renamed too. A separate tuple label is unchanged.
 
 Parameters:
 path: string — slash-delimited path to the binding to rename. Nested defs: use outer/inner. Duplicate sibling names are ambiguous — disambiguate with "name#k" (k-th occurrence in program order, 1-based).
@@ -162,7 +162,10 @@ code: string — the new pattern (may include type annotation)
 For a function-definition binding `let f(x, y) = ...` the path is just "f" but the pattern is the whole head: rename with code "g(x, y)" (or rename a param with "f(x, z)"); call sites and param uses update automatically.
 
 The rename is rejected (with an explanatory error) if:
-- the new name already occurs as a binder or variable reference within this binding's scope (it could capture existing references), or
+- a use of the old name is in the scope of another binding of the new name, or a use of the new name in this binding's scope refers to another binding (either use would then refer to the wrong one), or
+- the binding is a module member and the module has another member of the old or the new name, or
+- a definition is a tuple or module with one label, and its pattern has or would get that name (it then stands for what has the label), or
+- the binding is a module with an annotation whose types are used (`M.T`), or
 - the number of bound names changes (e.g. tuple pattern (x, y) → (a, b, c)), since old→new use-site mapping would be ambiguous, or
 - rewriting the use sites would introduce new static errors.
 

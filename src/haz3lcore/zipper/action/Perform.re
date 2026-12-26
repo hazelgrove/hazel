@@ -378,6 +378,7 @@ let resolve =
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
+      ~check_rename=?,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -387,6 +388,9 @@ let act =
     )
     : Action.Result.t(Zipper.t) => {
   switch (a) {
+  | Rename(id, name) =>
+    Rename.go(~check_rename?, ~settings, ~statics, ~root, ~id?, name, z)
+    |> Result.map_error(~f=msg => Action.Failure.CantRename(msg))
   | Introduce =>
     Select.current_term(
       syntax.term_data,
@@ -898,6 +902,7 @@ let reformat =
   | Introduce
   | Reparse
   | Copy
+  | Rename(_)
   | Format(_)
   | AdjustIndent(_)
   | ApplyCompletion(All | One(_))
@@ -923,7 +928,8 @@ let settle =
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
   /* Settled there already, to compute its statics */
-  | Structural(_) => z
+  | Structural(_)
+  | Rename(_) => z
   | _ when !Action.is_edit(a) => z
   | Paste(_) =>
     /* Paste is a rare bulk edit that can leave incomplete delimiter forms
@@ -966,7 +972,7 @@ let settle =
 };
 
 let go =
-    (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
+    (~check_rename=?, ~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, a, state.zipper);
   let reformat = reformat(~root, ~settings, a, z);
@@ -978,6 +984,7 @@ let go =
     ~f=
       () =>
         act(
+          ~check_rename?,
           ~settings,
           ~statics,
           ~syntax,

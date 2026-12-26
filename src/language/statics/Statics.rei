@@ -64,3 +64,5 @@ let incremental:
     Exp.t
   ) =>
   (Map.t, Exp.t, cache);
+/* Used also for recognizing label operations in renaming. */
+let custom_statics_of_head: (Ctx.t, Exp.t) => option(Ctx.custom_statics);
