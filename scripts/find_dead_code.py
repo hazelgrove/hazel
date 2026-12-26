@@ -46,8 +46,7 @@ WHAT THIS WILL NOT CATCH
     a contract even if there is no direct call.
   - Exports used only within their own file. A reference outside the
     definition keeps the value live even if its interface entry could go.
-  - Dead modules. This works at definition granularity; a module every one of
-    whose members is used only by its siblings is invisible here.
+  - Whole unused modules or functor results. The search checks individual values.
 
 SUPPRESSION
 
