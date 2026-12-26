@@ -968,6 +968,15 @@ let nested_examples = {
     id ++ "let r = (a=1) in id@<[?]>([[r],[true]])",
     id ++ "let r = (a=1) in id@<[?]>([(r,1),(true,2)])",
     id ++ "let r = (a=1) in id@<[(a=Int)]>([r,5])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(a=3,b=4),w])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(w,0),((b=4,a=3),1)])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(3,b=4),w])",
+    id ++ p ++ "let w = (a=p) in id@<[(a=" ++ point ++ ")]>([(3,4),w])",
+    id
+    ++ p
+    ++ "let w = (a=p) in id@<[(a="
+    ++ point
+    ++ ")]>([(if true then p else p),w])",
     id ++ p ++ "id@<[?]>([p,(true,3)])",
     id ++ p ++ "id@<[?]>([p,(1,2,3)])",
     id ++ p ++ "let t = (p,0) in let u = (1,2) in id@<[?]>([(u,1),t])",
