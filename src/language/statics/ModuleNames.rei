@@ -2,9 +2,9 @@
    no new module: a type `B.T` is `A.T`. A binding notes it on the ctx entry of
    each variable it binds (Ctx.var_entry's stands_for), read off the definition:
    a module's name or path, also in parentheses, at the end of a block, and in
-   the parts of a tuple. An annotation makes a module of its own, as does the
-   signature of a module for those of its members it declares, and so does
-   what computes one: a call, an `if`, a `case`, an element of a list. */
+   the parts of a tuple. A signature that hides a type gives a module of its
+   own. A call has a path when both function and argument do. The path
+   of a type application also records the supplied types. */
 
 /* [scope], where [pat] is bound to [def], with what each variable of [pat]
    stands for. Each comes with the infos of its parts, which say which entry of a

@@ -2191,7 +2191,7 @@ let value_root = (ctx, t) =>
     | None => Ctx.lookup_var_named(ctx,x)
     });
 
-let is_value_call = (ctx, ty) =>
+let may_be_value_call = (ctx, ty) =>
   switch(term_of(ty)){
   | TypParamAp(fn,_) => Option.is_some(value_root(ctx,fn))
   | Path(Instantiate(_)) => true
@@ -2301,7 +2301,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           | None => ty
           }
         /* What a path starts at may be a value: `m` in `m.T`. */
-        | ProdProjection(left,label) when is_value_call(ctx,strip_wrappers(left)) =>
+        | ProdProjection(left,label) when may_be_value_call(ctx,strip_wrappers(left)) =>
           ProdProjection(value(left),label) |> rewrap
         | ProdProjection(left, label) =>
           switch (path_root(left)) {
@@ -2716,7 +2716,7 @@ let show_vars_in_applied =
     | Projector(_, ty) => occurrences(~as_root, ctx, ty)
     | ProdProjection(ty, _) => occurrences(~as_root=true, ctx, ty)
     | List(ty) => occurrences(ctx, ty)
-    | TypParamAp(f,x) when is_value_call(ctx,ty) =>
+    | TypParamAp(f,x) when may_be_value_call(ctx,ty) =>
       occurrences(~as_root=true,ctx,f) @ occurrences(~as_root=true,ctx,x)
     | ProdExtension(t1, t2)
     | Arrow(t1, t2)
@@ -4296,8 +4296,8 @@ and projected_from =
     | Some(`TVar(_))
     | None => Projected(left)
     }
-  | TypParamAp(_) | Path(Instantiate(_)) when is_value_call(ctx,left) =>
-    Option.value_map(value_path_type(ctx,left),~default=Nothing,~f=t=>Projected(t))
+  | TypParamAp(_) | Path(Instantiate(_)) when may_be_value_call(ctx,left) =>
+    Option.value_map(value_path_type(ctx,left),~default=Projected(left),~f=t=>Projected(t))
   | ProdProjection(path, { term: Label(label), _ }) =>
     switch (from(path)) {
     | Projected(ty) =>
@@ -5096,6 +5096,17 @@ let head_sig =
   | Sig(s) => Some(s)
   /* No other type is a signature. */
   | _ => None
+  };
+
+/* M.F(A) can apply a type member F even though M is a value. Only
+   a value member can be called. */
+let is_value_call = (ctx,ty) =>
+  may_be_value_call(ctx,ty) && switch(term_of(ty)){
+  | TypParamAp(f,_) => switch(term_of(strip_wrappers(f))){
+    | ProdProjection(_) => Option.is_some(value_path_type(ctx,f))
+    | _ => true
+    }
+  | _ => true
   };
 
 let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>

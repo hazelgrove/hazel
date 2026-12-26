@@ -444,8 +444,9 @@ let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 
-/* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
+/* Does the application in this path call a value? */
 let is_value_call: (Ctx.t,t) => bool;
+/* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
 let long_path_root: t => option(TyVar.t);
 /* A path (`B.I.T`) by the first name of the module it starts at: `A.I.T` where
    `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a

@@ -26,10 +26,9 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
-  /* The module this name is another name for, by its path: `A` after
-     `module B = A`, `P.I` after `let b = P.I`. None for a module of its own,
-     and for a value that is no module. Written by the module's first name
-     (Typ.canonical_path), which is bound where this one is. */
+  /* The path this name stands for (Typ.canonical_path). Also recorded
+     for functions and constants, which can occur in a module path.
+     None for a fresh module or when the definition has no path. */
   stands_for: option(TermBase.typ_t),
   /* The same for paths through this module, by their labels. */
   member_aliases: list((list(string),TermBase.typ_t)),

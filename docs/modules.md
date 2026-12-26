@@ -120,9 +120,52 @@ only where it can be read as the type: beside `type T = Bool`,
 of a block, the parts of a tuple, and the pattern of a `case`. A type that leaves the
 scope of `N` is shown by a name of the module that is still there, `M.T`.
 
-An annotation makes a module of its own, as does a signature around the binding that
-declares it, and so does what computes one: a call, an `if`, a `case`, an element of
-a list.
+A written signature can leave out members and keep the same path. If it hides
+a type with `type T;`, it gives the module a fresh identity. Bind that module
+to a name to use its hidden type.
+
+### Calls in paths
+
+An ordinary function can make a module with a hidden type. You can name that
+type by the call itself. This program returns `"Ada"`.
+
+```
+type Ticket(a) = { type T; let issue : a -> T; let read : T -> a } in
+type Desk = { let id : Int } in
+module Red = { let id = 1 } in
+module Blue = { let id = 1 } in
+let make : poly a -> Desk -> Ticket(a) =
+  typfun a -> fun d -> {
+    type T = (Int, a);
+    let issue = fun x -> (d.id, x);
+    let read = fun (_, x) -> x
+  } in
+let r = make@<String>(Red) in
+let t : make@<String>(Red).T = r.issue("Ada") in
+r.read(t)
+```
+
+Change just the annotation to `make@<String>(Blue).T` and the ticket no
+longer fits. Even with the same members, Blue and Red are different modules.
+A second name for Red, for `make`, or for a constant argument preserves the
+type. So does `(Red : Desk)`. Type arguments compare as types, including
+through aliases. A hole in that position agrees only with another hole.
+
+Checking a path never runs a call. A path can contain names, constants,
+member selections, type arguments and calls on paths. For a computation
+such as `f(1 + 1)`, write `let m = f(1 + 1) in ...` and use `m.T`. A
+polymorphic module can also be used directly, as in `m@<Int>.Inner.T`.
+
+A function type cannot name a value parameter. To return a hidden value,
+give its type a parameter of its own. In the example above replace the last
+line with this code to get another ticket of type `r.T`.
+
+```
+type With(a, t) = { type T = t; let issue : a -> T; let read : T -> a } in
+let issue : poly a, t -> With(a, t) -> a -> t =
+  typfun a, t -> fun m -> fun x -> m.issue(x) in
+issue@<String, r.T>(r)("Grace")
+```
 
 ## Running
 
@@ -186,8 +229,6 @@ change the result.
 
 ## Not yet supported
 
-- **Hidden types.** `type T;` in a signature is an item that is not finished: `T` is
-  unknown, not hidden.
 - `open` and `include` (issues #2260, #2261).
 
 ## For developers

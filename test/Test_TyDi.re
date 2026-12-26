@@ -695,6 +695,21 @@ let type_tests = (
   "TyDi.Types",
   [
     tydi_test(
+      ~name="A hidden type of the result of a call",
+      ~code="let make : Int -> { type Ticket } = ? in let t : make(1).Ti¦",
+      ~expect=Some("cket"),
+    ),
+    tydi_test(
+      ~name="A type in a submodule of an instantiated module",
+      ~code="let m : poly a -> { module Inner : { type Item = a } } = ? in let t : m@<Int>.Inner.It¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="A value of an instantiated module",
+      ~code="let m : poly a -> { let push : a -> a } = ? in m@<Int>.pu¦",
+      ~expect=Some("sh"),
+    ),
+    tydi_test(
       ~name="Type variable completion: Int",
       ~code="let x : In¦",
       ~expect=Some("t"),

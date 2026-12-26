@@ -969,6 +969,7 @@ let call_paths = {
       Alcotest.(check(list(string)))(program,["f @< Int > (C).v: Type f@<Int>(C).T is hidden, and C is not in scope outside; return it in a module together with C"],show(given(program)));
     }),
     check("a call returning a value with no type members","let g = fun (i:Int) -> i in let x : g(1).T = ? in 0",false),
+    check("a function member beside a type function","module M = { type Box(a) = [a]; let make = f } in let x : M.Box(Int) = [] in let y : M.make@<Int>(A).T = f@<Int>(A).v in x",true),
     check("call in a written path","let x : f@<Int>(A).T = f@<Int>(A).v in f@<Int>(A).read(x)",true),
     check("a module and its second name","module C : Arg = A in let g = f in type N = Int in let x : f@<Int>(A).T = g@<N>(C).v in 0",true),
     check("a written narrowing","let x : f@<Int>((A : Arg)).T = f@<Int>(A).v in 0",true),
