@@ -1,0 +1,733 @@
+open Language;
+open Programs;
+
+/* The places that an edit could be of are numbered, and it is of the one with
+   its number, modulo how many there are. */
+
+/* `visit` walks a program and calls its argument at each place where it could
+   make an edit, which says whether to make it there. The program with one edit
+   made, or None if there is no place for it. */
+let at_place = (index: int, visit: (unit => bool) => Exp.t): option(Exp.t) => {
+  let count = ref(0);
+  let edit_at = place => {
+    count := 0;
+    visit(() => {
+      let here = count^ == place;
+      count := count^ + 1;
+      here;
+    });
+  };
+  ignore(edit_at(-1));
+  count^ > 0 ? Some(edit_at(index mod count^)) : None;
+};
+
+/* At a place where `change` applies, which it does where it gives something */
+let change_if =
+    (is_here: unit => bool, change: 'a => option('a), continue, x) =>
+  switch (change(x)) {
+  | Some(changed) when is_here() => changed
+  | Some(_)
+  | None => continue(x)
+  };
+
+let change_exp = (index, change: Exp.t => option(Exp.t), exp: Exp.t) =>
+  at_place(index, is_here =>
+    Exp.map_term(~f_exp=change_if(is_here, change), exp)
+  );
+
+/* An edit of a type: what is written in its place, or a change of its parts,
+   the fields of a tuple or the constructors of a sum */
+type change =
+  | Write(string)
+  | Add_labels
+  | Drop_labels
+  | Rename_labels
+  | Reverse
+  | Repeat
+  | Change_repeated;
+
+let show_change =
+  fun
+  | Write(t) => "replaced by " ++ t
+  | Add_labels => "given labels"
+  | Drop_labels => "without its labels"
+  | Rename_labels => "with other labels"
+  | Reverse => "with its parts reversed"
+  | Repeat => "with its first part twice"
+  | Change_repeated => "with a repeated constructor changed";
+
+let written_changes =
+  List.map(
+    ~f=t => Write(t),
+    [
+      "Int",
+      "String",
+      "Bool",
+      "?",
+      "a",
+      "[Int]",
+      "Int -> Int",
+      "(String, Int)",
+      "(a=Int)",
+      "(b=Int, a=String)",
+    ],
+  );
+
+let part_changes = [
+  Add_labels,
+  Drop_labels,
+  Rename_labels,
+  Reverse,
+  Repeat,
+  Change_repeated,
+];
+
+/* `t` changed, if this is a change of it. What is not written anew keeps its
+   ids. */
+let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
+  let with_term = (term: Typ.term) =>
+    Some({
+      ...t,
+      term,
+    });
+  let labeled = (label, t: Typ.t): TupleEntry.t(Typ.t) =>
+    Labeled(
+      IdTagged.IdTag.fresh(),
+      IdTagged.FreshGrammar.Label.label(label),
+      t,
+    );
+  let is_labeled = (entry: TupleEntry.t(Typ.t)) =>
+    switch (entry) {
+    | Labeled(_) => true
+    | Unlabeled(_) => false
+    };
+  switch (change, t.term) {
+  | (Write(text), _) =>
+    switch (parse("? : " ++ text).term) {
+    | Asc(_, { term, _ }) => with_term(term)
+    /* An ascription was written, so any other form means that the
+       replacement does not parse. */
+    | _ => failwith("not a type: " ++ text)
+    }
+  | (Add_labels, Prod(fields)) when !List.is_empty(fields) =>
+    let names = ["a", "b", "c", "d"];
+    List.exists(fields, ~f=is_labeled)
+    || List.length(fields) > List.length(names)
+      ? None
+      : with_term(
+          Prod(
+            List.map2_exn(
+              List.take(names, List.length(fields)),
+              List.map(fields, ~f=TupleEntry.value),
+              ~f=labeled,
+            ),
+          ),
+        );
+  | (Add_labels, _) => Some(Typ.fresh(Prod([labeled("a", t)])))
+  | (Drop_labels, Prod([Labeled(_, _, only)])) => Some(only)
+  | (Drop_labels, Prod(fields)) when List.exists(fields, ~f=is_labeled) =>
+    let unlabeled = (entry): TupleEntry.t(Typ.t) =>
+      Unlabeled(TupleEntry.value(entry));
+    with_term(Prod(List.map(fields, ~f=unlabeled)));
+  | (Rename_labels, Prod(fields)) when List.exists(fields, ~f=is_labeled) =>
+    let renamed = (entry: TupleEntry.t(Typ.t)): TupleEntry.t(Typ.t) =>
+      switch (entry) {
+      | Labeled(_, label, t) =>
+        labeled(
+          switch (Label.name(label)) {
+          | Some("a")
+          | None => "b"
+          | Some(name) => "a" ++ name
+          },
+          t,
+        )
+      | Unlabeled(_) => entry
+      };
+    with_term(Prod(List.map(fields, ~f=renamed)));
+  | (Reverse, Prod([_, _, ..._] as fields)) =>
+    with_term(Prod(List.rev(fields)))
+  | (Reverse, Sum([_, _, ..._] as variants)) =>
+    with_term(Sum(List.rev(variants)))
+  | (
+      Repeat,
+      Prod([Labeled(_, { term: Label(label), _ }, t), ..._] as fields),
+    ) =>
+    with_term(Prod(fields @ [labeled(label, Exp.replace_all_ids_typ(t))]))
+  | (Repeat, Sum([Variant(name, _, t), ..._] as variants)) =>
+    let ann = ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ());
+    let t = Option.map(t, ~f=Exp.replace_all_ids_typ(_));
+    with_term(Sum(variants @ [Variant(name, ann, t)]));
+  | (Change_repeated, Sum(variants)) =>
+    switch (List.rev(variants)) {
+    | [Variant(name, ann, payload), ...earlier]
+        when
+          List.exists(
+            earlier,
+            ~f=
+              fun
+              | Variant(name', _, _) => Constructor.equal(name, name')
+              | BadEntry(_) => false,
+          ) =>
+      let payload =
+        Option.is_some(payload) ? None : Some(Typ.fresh(Atom(Bool)));
+      with_term(
+        Sum(
+          List.rev([
+            ConstructorMap.Variant(name, ann, payload),
+            ...earlier,
+          ]),
+        ),
+      );
+    | [Variant(_) | BadEntry(_), ..._]
+    | [] => None
+    }
+  /* The other types have no parts to change so. */
+  | (Drop_labels | Rename_labels | Reverse | Repeat | Change_repeated, _) =>
+    None
+  };
+};
+
+/* Which types an edit may be of: any, or the annotations of what the program
+   defines. What reads a definition depends on its annotation, though the
+   definition itself does not show it. */
+type place =
+  | Any_type
+  | Annotation
+  /* of a type application */
+  | Type_argument;
+
+let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
+  at_place(
+    index,
+    is_here => {
+      let f_typ = change_if(is_here, apply_change(change));
+      let rec definitions = (e: Exp.t): Exp.t => {
+        let with_term = (term: Exp.term): Exp.t => {
+          ...e,
+          term,
+        };
+        switch (e.term) {
+        | Let(p, def, body) =>
+          with_term(
+            Let(TermBase.Pat.map_term(~f_typ, p), def, definitions(body)),
+          )
+        | TyAlias(p, t, body) =>
+          with_term(TyAlias(p, t, definitions(body)))
+        | ModuleExp(p, def, body) =>
+          with_term(ModuleExp(p, def, definitions(body)))
+        /* What follows the definitions is an expression, in any form. */
+        | _ => e
+        };
+      };
+      let type_argument = (continue, e: Exp.t): Exp.t => {
+        let e: Exp.t = continue(e);
+        switch (e.term) {
+        | TypAp(f, t) => {
+            ...e,
+            term: TypAp(f, TermBase.Typ.map_term(~f_typ, t)),
+          }
+        /* No other form applies a type function. */
+        | _ => e
+        };
+      };
+      switch (place) {
+      | Any_type => Exp.map_term(~f_typ, exp)
+      | Annotation => definitions(exp)
+      | Type_argument => Exp.map_term(~f_exp=type_argument, exp)
+      };
+    },
+  );
+
+/* One of the types that name a module's, `M.T`, written out. The program stays
+   the same, but the expression no longer names M, which a probe there
+   captures. */
+let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
+  let types = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | ModuleExp({ term: Var(m), _ }, { term: Module(items), _ }, _) =>
+      List.iter(items, ~f=(item: Mod.t) =>
+        switch (item.term) {
+        | ModType({ term: Var(name), _ }, t) =>
+          types := [((m, TyVar.written(name)), t), ...types^]
+        /* Only these give a type a name in a module, as the generator writes
+           them. */
+        | _ => ()
+        }
+      )
+    /* Only a module that is defined has a name to read its types by. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  let meant = (t: Typ.t): option(Typ.t) =>
+    switch (t.term) {
+    | ProdProjection({ term: Var(m), _ }, label) =>
+      List.find_map(types^, ~f=(((m', name), meant)) =>
+        String.equal(TyVar.written(m), m')
+        && Option.equal(String.equal, Label.name(label), Some(name))
+          ? Some({
+              ...t,
+              term: Exp.replace_all_ids_typ(meant).term,
+            })
+          : None
+      )
+    /* Every other type is no such name, though one may be in it. */
+    | _ => None
+    };
+  at_place(index, is_here =>
+    Exp.map_term(~f_typ=change_if(is_here, meant), exp)
+  );
+};
+
+/* A number replaced by 10, only in derivation terms or only outside of them */
+let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
+  let ten = Bigint.of_int(10);
+  at_place(
+    index,
+    is_here => {
+      let in_drv = (e: Drv.Exp.t): option(Drv.Exp.t) =>
+        switch (e.term) {
+        | NumLit(_) when quoted =>
+          Some({
+            ...e,
+            term: NumLit(ten),
+          })
+        /* Only numbers are edited here, whatever forms there are. */
+        | _ => None
+        };
+      let in_exp = (e: Exp.t): option(Exp.t) =>
+        switch (e.term) {
+        | Atom(Int(_)) when !quoted =>
+          Some({
+            ...e,
+            term: Atom(Int(ten)),
+          })
+        /* Only numbers are edited here, whatever forms there are. */
+        | _ => None
+        };
+      let f_exp = (continue, e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | DrvQuote(drv, sort) =>
+          let f_exp = change_if(is_here, in_drv);
+          {
+            ...e,
+            term: DrvQuote(Drv.Any.map_term(~f_exp, drv), sort),
+          };
+        /* Every other form is made of expressions, which are visited. */
+        | _ => change_if(is_here, in_exp, continue, e)
+        };
+      Exp.map_term(~f_exp, exp);
+    },
+  );
+};
+
+/* What a label can be replaced by */
+let written_labels: list(Label.term) = [
+  Label("a"),
+  Label("b"),
+  ExplicitNonlabel,
+  EmptyHole,
+];
+
+/* A label in an expression, a pattern or a type or after a dot replaced, of
+   those that are something else */
+let edit_label = (index, label: Label.term, exp: Exp.t): option(Exp.t) =>
+  at_place(
+    index,
+    is_here => {
+      let change = (l: Label.t) =>
+        Label.equal(l, Label.temp(label))
+          ? None
+          : Some({
+              ...l,
+              term: label,
+            });
+      Exp.map_term(~f_label=change_if(is_here, change), exp);
+    },
+  );
+
+/* The names of the variables that patterns in `exp` bind, each once */
+let bound_names = (exp: Exp.t): list(string) => {
+  let names = ref([]);
+  let f_pat = (continue, p: Pat.t) => {
+    switch (p.term) {
+    | Var(x) when !List.mem(names^, x, ~equal=String.equal) =>
+      names := [x, ...names^]
+    /* Every other form binds through the variables in it, if at all. */
+    | _ => ()
+    };
+    continue(p);
+  };
+  ignore(Exp.map_term(~f_pat, exp));
+  List.rev(names^);
+};
+
+let nth_name = (index, exp: Exp.t): option(string) =>
+  switch (bound_names(exp)) {
+  | [] => None
+  | names => List.nth(names, index mod List.length(names))
+  };
+
+/* A variable renamed to a name that is new, with its uses, in quotations and as
+   a member of a module too, or only where it is bound. If several variables
+   have the name, all are renamed. */
+let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
+  nth_name(index, exp)
+  |> Option.map(~f=from => {
+       let to_ = from ++ "r";
+       let is = String.equal(from);
+       let f_pat = (continue, p: Pat.t): Pat.t =>
+         switch (p.term) {
+         | Var(x) when is(x) => {
+             ...p,
+             term: Var(to_),
+           }
+         /* Only this name changes, whatever forms there are. */
+         | _ => continue(p)
+         };
+       let f_drv = (continue, e: Drv.Exp.t): Drv.Exp.t =>
+         switch (e.term) {
+         | Quote(x) when uses && is(x) => {
+             ...e,
+             term: Quote(to_),
+           }
+         /* Only this name changes, whatever forms there are. */
+         | _ => continue(e)
+         };
+       let f_label = (continue, l: Label.t): Label.t =>
+         switch (l.term) {
+         | Label(x) when uses && is(x) => {
+             ...l,
+             term: Label(to_),
+           }
+         /* Only this name changes, whatever forms there are. */
+         | _ => continue(l)
+         };
+       let f_exp = (continue, e: Exp.t): Exp.t =>
+         switch (e.term) {
+         | Var(x) when uses && is(x) => {
+             ...e,
+             term: Var(to_),
+           }
+         | DrvQuote(drv, sort) => {
+             ...e,
+             term: DrvQuote(Drv.Any.map_term(~f_exp=f_drv, drv), sort),
+           }
+         /* Only this name changes, whatever forms there are. */
+         | _ => continue(e)
+         };
+       Exp.map_term(~f_pat, ~f_exp, ~f_label, exp);
+     });
+
+/* If `e` is a definition or a test with what follows it: how to put something
+   else after it, and what follows */
+let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
+  let followed_by = (term: Exp.t => Exp.term, body) =>
+    Some((
+      body => {
+        ...e,
+        term: term(body),
+      },
+      body,
+    ));
+  switch (e.term) {
+  | Let(p, def, body) => followed_by(body => Let(p, def, body), body)
+  | TyAlias(p, t, body) => followed_by(body => TyAlias(p, t, body), body)
+  | ModuleExp(p, def, body) =>
+    followed_by(body => ModuleExp(p, def, body), body)
+  | Seq(test, body) => followed_by(body => Seq(test, body), body)
+  /* An edit that misses a form of definition only draws less: the program
+     stays as it is there. */
+  | _ => None
+  };
+};
+
+/* A number defined after some definition, under a new name or, with `shadows`,
+   under one that is already bound somewhere, which it then may shadow */
+let add_definition = (index, ~shadows: bool, exp: Exp.t): option(Exp.t) => {
+  let name =
+    (shadows ? nth_name(index, exp) : None)
+    |> Option.value(
+         ~default=
+           "n" ++ Int.to_string(List.length(bound_names(exp))) ++ "new",
+       );
+  let added = body =>
+    Exp.fresh(
+      Let(
+        Pat.fresh(Var(name)),
+        Exp.fresh(Atom(Int(Bigint.of_int(5)))),
+        body,
+      ),
+    );
+  change_exp(
+    index,
+    e =>
+      definition(e)
+      |> Option.map(~f=((followed_by, body)) => followed_by(added(body))),
+    exp,
+  );
+};
+
+let change_items =
+    (e: Exp.t, change: list(Mod.t) => list(Mod.t)): option(Exp.t) =>
+  switch (e.term) {
+  | Module([_, _, ..._] as items) =>
+    Some({
+      ...e,
+      term: Module(change(items)),
+    })
+  /* Only a module has items. */
+  | _ => None
+  };
+
+/* A definition is taken out, or the first of a module, not what uses it. */
+let delete_definition = (index, exp: Exp.t): option(Exp.t) =>
+  change_exp(
+    index,
+    e =>
+      switch (definition(e)) {
+      | Some((_, body)) => Some(body)
+      | None => change_items(e, List.tl_exn)
+      },
+    exp,
+  );
+
+/* Two definitions one after the other change places, or those of a module. */
+let swap_definitions = (index, exp: Exp.t): option(Exp.t) =>
+  change_exp(
+    index,
+    e =>
+      switch (definition(e)) {
+      | None => change_items(e, List.rev)
+      | Some((first, body)) =>
+        definition(body)
+        |> Option.map(~f=((second, rest)) => second(first(rest)))
+      },
+    exp,
+  );
+
+/* A type function that is applied to a type and then to a value is applied to
+   another type and a value of it. */
+let apply_at_another_type = (index, exp: Exp.t): option(Exp.t) => {
+  let (t', arg'): (Typ.term, Exp.term) =
+    switch (index mod 3) {
+    | 0 => (Atom(Int), Atom(Int(Bigint.of_int(10))))
+    | 1 => (Atom(Bool), Atom(Bool(true)))
+    | _ => (Atom(String), Atom(String("s")))
+    };
+  change_exp(
+    index / 3,
+    e =>
+      switch (e.term) {
+      | Ap(dir, { term: TypAp(f, t), _ } as fn, arg) =>
+        let t: Typ.t = {
+          ...t,
+          term: t',
+        };
+        let fn: Exp.t = {
+          ...fn,
+          term: TypAp(f, t),
+        };
+        let arg: Exp.t = {
+          ...arg,
+          term: arg',
+        };
+        Some({
+          ...e,
+          term: Ap(dir, fn, arg),
+        });
+      /* Only such an application is edited, whatever forms there are. */
+      | _ => None
+      },
+    exp,
+  );
+};
+
+type edit =
+  | Type(int, change, place)
+  | Spell_out(int)
+  /* and whether it is one in a derivation term */
+  | Number(int, bool)
+  | Label(int, Label.term)
+  /* and whether its uses are renamed too */
+  | Rename(int, bool)
+  /* and whether it can shadow another */
+  | Add(int, bool)
+  | Delete(int)
+  | Swap(int)
+  | Apply(int);
+
+let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
+  let (edited, otherwise) =
+    switch (edit) {
+    | Type(index, change, place) => (
+        edit_type(index, change, place, exp),
+        switch (change, place) {
+        | (Write(_), Any_type) => None
+        /* Any change can be without a place, but there is a type to replace if
+           there is one at all. */
+        | _ => Some(Type(index, Write("?"), Any_type))
+        },
+      )
+    | Spell_out(index) => (spell_out_type(index, exp), None)
+    | Number(index, quoted) => (
+        edit_number(index, ~quoted, exp),
+        quoted ? Some(Number(index, false)) : None,
+      )
+    | Label(index, label) => (
+        edit_label(index, label, exp),
+        Some(Type(index, Add_labels, Any_type)),
+      )
+    | Rename(index, uses) => (rename_variable(index, ~uses, exp), None)
+    | Add(index, shadows) => (add_definition(index, ~shadows, exp), None)
+    | Delete(index) => (delete_definition(index, exp), None)
+    | Swap(index) => (swap_definitions(index, exp), None)
+    | Apply(index) => (apply_at_another_type(index, exp), None)
+    };
+  switch (edited, otherwise) {
+  | (Some(edited), _) => edited
+  | (None, Some(edit)) => apply(edit, exp)
+  | (None, None) => exp
+  };
+};
+
+let show =
+  fun
+  | Type(index, change, place) =>
+    Printf.sprintf(
+      "%s %d %s",
+      switch (place) {
+      | Any_type => "type"
+      | Annotation => "annotation"
+      | Type_argument => "type argument"
+      },
+      index,
+      show_change(change),
+    )
+  | Spell_out(index) =>
+    Printf.sprintf("name %d of a module's type written out", index)
+  | Number(index, quoted) =>
+    Printf.sprintf(
+      "%s %d replaced by 10",
+      quoted ? "quoted number" : "number",
+      index,
+    )
+  | Label(index, label) =>
+    Printf.sprintf("label %d replaced by %s", index, Label.show_term(label))
+  | Rename(index, uses) =>
+    Printf.sprintf(
+      "variable %d renamed%s",
+      index,
+      uses ? "" : " where it is bound",
+    )
+  | Add(index, shadows) =>
+    Printf.sprintf(
+      "a definition added after %d%s",
+      index,
+      shadows ? ", of a name in use" : "",
+    )
+  | Delete(index) => Printf.sprintf("definition %d deleted", index)
+  | Swap(index) =>
+    Printf.sprintf("definition %d swapped with the next", index)
+  | Apply(index) => Printf.sprintf("application %d at another type", index);
+
+let gen = (st): edit => {
+  let index = QCheck.Gen.int_range(0, 999, st);
+  if (percent(50, st)) {
+    switch (QCheck.Gen.int_range(0, 5, st)) {
+    | 0 => Rename(index, percent(70, st))
+    | 1 => Add(index, percent(60, st))
+    | 2 => Delete(index)
+    | 3 => Swap(index)
+    | 4 => Spell_out(index)
+    | _ => Apply(index)
+    };
+  } else if (percent(35, st)) {
+    Number(index, percent(50, st));
+  } else if (percent(30, st)) {
+    Label(index, pick(written_labels, st));
+  } else {
+    let change = pick(percent(50, st) ? written_changes : part_changes, st);
+    Type(index, change, pick([Any_type, Annotation, Type_argument], st));
+  };
+};
+
+/* Where a probe of its own is: anywhere, or at a module or an ascription of a
+   module's type, if there is one. There it captures more than the expression
+   reads. */
+type probed =
+  | Anywhere
+  | At_module;
+
+/* Which probes a run has: the numbers of the expressions and patterns that
+   have one of their own, modulo how many there are in that place, and whether
+   all have one */
+type probing = {
+  all: bool,
+  own: list((probed, int)),
+};
+
+let gen_probing = (st): probing => {
+  all: percent(30, st),
+  own:
+    List.init(
+      pick([0, 0, 1, 3], st),
+      ~f=_ => {
+        let place = pick([Anywhere, At_module], st);
+        (place, QCheck.Gen.int_range(0, 999, st));
+      },
+    ),
+};
+
+let probes_of =
+    (exp: Exp.t, { all, own }: probing): Test_Evaluator_Prelude.probes => {
+  let ids = ref([]);
+  let at_modules = ref([]);
+  let _ =
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          ids := [Exp.rep_id(e), ...ids^];
+          switch (e.term) {
+          | Module(_)
+          | Asc(_, { term: ProdProjection(_), _ }) =>
+            at_modules := [Exp.rep_id(e), ...at_modules^]
+          /* Any other form is only among all of them. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      ~f_pat=
+        (continue, p) => {
+          ids := [Pat.rep_id(p), ...ids^];
+          continue(p);
+        },
+      exp,
+    );
+  let nth = (ids, n) => List.nth_exn(ids, n mod List.length(ids));
+  {
+    all,
+    own:
+      List.map(own, ~f=((place, n)) =>
+        switch (place, at_modules^) {
+        | (At_module, [_, ..._] as at_modules) => nth(at_modules, n)
+        | (At_module, [])
+        | (Anywhere, _) => nth(ids^, n)
+        }
+      ),
+  };
+};
+
+let show_probing = ({ all, own }: probing): string =>
+  (all ? "all probes and " : "probes ")
+  ++ String.concat(
+       ~sep=", ",
+       List.map(own, ~f=((place, n)) =>
+         switch (place) {
+         | Anywhere => Int.to_string(n)
+         | At_module => "at module " ++ Int.to_string(n)
+         }
+       ),
+     );

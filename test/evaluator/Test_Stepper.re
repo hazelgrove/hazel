@@ -768,5 +768,142 @@ m.two@<Int>(4)|},
         check(dhexp_typ, src, parse_and_evaluate(src), step_to_value(src))
       )
     ),
+    /* The steps of a `case` are not shown, so they are taken without asking. */
+    test_case(
+      "A case is matched only once its scrutinee has a value", `Quick, () =>
+      List.iter(
+        [
+          ("case 1 + 1 | x => fun y -> x end", "fun y -> 2"),
+          (
+            "case [1 + 1] | [x] => fun y -> x | _ => fun y -> 0 end",
+            "fun y -> 2",
+          ),
+          ("case (1 + 1, 2) | (x, z) => fun y -> x end", "fun y -> 2"),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          dhexp_typ,
+          src,
+          parse_exp(expected),
+          step_through(~on_state=(_, _) => (), elaborate(parse_exp(src))),
+        )
+      )
+    ),
+    test_case(
+      "A derivation term reads the variables that it quotes", `Quick, () =>
+      List.iter(
+        [
+          "let $x = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "let $t = of_alfa_typ Num end in of_alfa_exp fun x : $t -> x end",
+          "let $x = of_alfa_exp 2 end in (fun $y -> of_alfa_exp $x + $y end)(of_alfa_exp $x end)",
+          "let $p = of_alfa_pat x end in of_alfa_exp fun $p -> x end",
+          "let $a = of_alfa_tpat a end in of_alfa_typ rec $a -> Num end",
+          /* A term of another sort, a value that is no term, and no value. */
+          "let $t = of_alfa_typ Num end in of_alfa_exp $t + 1 end",
+          "let $x = 3 in of_alfa_exp $x + 1 end",
+          "of_alfa_exp $x + 1 end",
+          /* In a term that is malformed, the parts are read too. */
+          "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+          /* The variable that has no definition is what is not found. */
+          "let $x = $u in of_alfa_exp $x + 1 end",
+        ],
+        ~f=src => {
+          let elaborated = elaborate(parse_exp(src));
+          check(
+            dhexp_typ,
+            src,
+            evaluate(elaborated),
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
+    /* Otherwise the unfinished definition is no derivation term, for good. */
+    test_case(
+      "What is quoted is bound only once it has a value",
+      `Quick,
+      () => {
+        let rec go = (choose, fuel, exp) =>
+          switch (fuel > 0 ? single_step(~choose, exp) : None) {
+          | Some(exp) => go(choose, fuel - 1, exp)
+          | None => exp
+          };
+        List.iter(
+          [
+            (
+              "let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end in of_alfa_exp $x + 1 end",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "(fun $x -> of_alfa_exp $x + 1 end)(if true then of_alfa_exp 2 end else of_alfa_exp 3 end)",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "let f = fun $x -> of_alfa_exp $x + 1 end in f(f(of_alfa_exp 2 end))",
+              "of_alfa_exp 2 + 1 + 1 end",
+            ),
+            (
+              "case (if true then of_alfa_exp 2 end else of_alfa_exp 3 end) | $x => of_alfa_exp $x + 1 end end",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            /* What does not quote it can be bound before. */
+            ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
+          ],
+          ~f=((src, expected)) => {
+            let elaborated = elaborate(parse_exp(src));
+            check(
+              dhexp_typ,
+              src,
+              parse_exp(expected),
+              evaluate(elaborated),
+            );
+            List.iter([List.hd, List.last], ~f=choose =>
+              check(
+                dhexp_typ,
+                src,
+                parse_exp(expected),
+                go(choose, 100, elaborated),
+              )
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "A name annotated with the type of derivation terms can be quoted",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let $x : ALFAExp = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "(fun $x : ALFAExp -> of_alfa_exp $x + 1 end)(of_alfa_exp 2 end)",
+          "type T = ALFAExp in let $x : T = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "let ($x, y) : (ALFAExp, Int) = (of_alfa_exp 2 end, 1) in of_alfa_exp $x + 1 end",
+          "let $x : ? = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+        ],
+        ~f=src => {
+          let (info_map, elaborated) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse_exp(src),
+            );
+          check(
+            int,
+            src ++ ": static errors",
+            0,
+            List.length(Statics.Map.error_ids(info_map)),
+          );
+          let expected = parse_exp("of_alfa_exp 2 + 1 end");
+          check(dhexp_typ, src, expected, evaluate(elaborated));
+          check(
+            dhexp_typ,
+            src,
+            expected,
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
   ],
 );

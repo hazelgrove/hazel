@@ -68,6 +68,12 @@ let tests = (
         check(exp, "x -> x in fn x. x", expected, result);
       },
     ),
+    named_case(
+      "a name quoted in a derivation term is not captured",
+      [("$x", "of_alfa_exp $y end")],
+      "fun $y -> of_alfa_exp $x + $y end",
+      "fun $y' -> of_alfa_exp $y + $y' end",
+    ),
     // Shadowing
     test_case(
       "shadowing",

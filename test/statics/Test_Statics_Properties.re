@@ -55,55 +55,86 @@ let elab_type_of =
   | None => None
   };
 
-/* Property: running statics on the elaborated expression yields the same type
-   as the original expression. */
-let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
+/* Property: running statics on the elaborated expression yields a type
+   consistent with that of the original expression. It is often another, as one
+   of the two says `?` for a part that the other knows:
+   - `module M = { type T = Int } in (1 : M.T)`: `?`, as M is gone, and Int
+   - `{ let f : Int -> [Int] = fun x -> [] }`: `[Int]` and `[?]`
+   - `let f = fun x -> f in f`: `? -> ?` and `?`
+
+   With `exactly` they are to be the same. Gives whether there were two types to
+   compare. */
+let check_elaboration_preserves_type =
+    (~exactly=false, exp: Language.Exp.t): bool =>
   switch (safe_statics(exp)) {
-  | `Skip => ()
+  | `Skip => false
   | `Ok(m_user, elab) =>
     switch (elab_type_of(m_user, exp)) {
-    | None => ()
+    | None => false
     | Some(user_ty) =>
       switch (safe_statics(elab)) {
-      | `Skip => ()
+      | `Skip => false
       | `Ok(m_elab, _) =>
         switch (elab_type_of(m_elab, elab)) {
-        | None => ()
+        | None => false
         | Some(elab_ty) =>
-          Alcotest.check(
-            testable_typ,
-            "the elaborated term synthesizes the user term's type",
-            user_ty,
-            elab_ty,
-          )
+          let holds =
+            exactly
+              ? Alcotest.equal(testable_typ, user_ty, elab_ty)
+              : Typ.is_consistent(Ctx.empty, user_ty, elab_ty);
+          if (!holds) {
+            Alcotest.failf(
+              "the program has the type %s, its elaboration %s",
+              QCheck_Util.show_core_typ(user_ty),
+              QCheck_Util.show_core_typ(elab_ty),
+            );
+          };
+          true;
         }
       }
     }
   };
 
-let qcheck_elaboration_preserves_type =
-  QCheck.Test.make(
-    ~name="Elaboration preserves type",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+let elaboration_law = (~quick, ~count, name, programs) => {
+  let compared = QuickAndSlow.aim("compared");
+  let left_out = QuickAndSlow.aim("compared with a quantifier left out");
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=[compared, left_out],
+    "Elaboration preserves type: " ++ name,
+    programs,
     exp => {
-      check_elaboration_preserves_type(exp);
+      if (check_elaboration_preserves_type(exp)) {
+        QuickAndSlow.reach(compared);
+        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+          QuickAndSlow.reach(left_out);
+        };
+      };
       true;
     },
   );
+};
 
-/* Disabled: a `let`-bound module ascribed by name synthesizes a different type
-   before and after elaboration -- under QCHECK_SEED=1 the user term gives
-   `Unknown(Hole(Invalid "y"))` where its elaboration gives `(x = + B, y = ())`.
-   Seed-dependent, and did not reduce to a short program: most seeds pass. */
-let qcheck_elaboration_preserves_type_disabled =
-  Alcotest.test_case("Elaboration preserves type (disabled)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type));
-    }
-  });
+let elaboration_laws =
+  /* Without what Test_Evaluator_Properties has as a known fault */
+  elaboration_law(
+    ~quick=8,
+    ~count=1000,
+    "programs that run",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      own_label: false,
+    }),
+  )
+  @ elaboration_law(
+      ~quick=50,
+      ~count=1000,
+      "any expressions",
+      QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    );
 
 /* Property: for each user sub-expression, the parent-recorded `elab_syn_ty`
    agrees with the `elab_syn_ty` a fresh statics run produces for that sub's
@@ -414,6 +445,14 @@ let qcheck_undeclared_constructors_are_marked =
     },
   );
 
+/* The elaboration of `exp`, checked again, has just the type recorded. */
+let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
+  Alcotest.(check(bool))(
+    "there are two types to compare",
+    true,
+    check_elaboration_preserves_type(~exactly=true, exp),
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -435,7 +474,7 @@ let tests = (
        `let` elaborates to must carry the function's type there. */
     Alcotest.test_case(
       "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
-      check_elaboration_preserves_type(
+      check_elaboration_has_type(
         parse_exp("let f = fun x -> f(x) in f"),
       )
     ),
@@ -469,7 +508,7 @@ let tests = (
       "Mutually recursive functions' fixpoint re-checks at their types",
       `Quick,
       () =>
-      check_elaboration_preserves_type(
+      check_elaboration_has_type(
         parse_exp(
           {|let (even, odd) = (
   fun n -> if n == 0 then true else odd(n - 1),
@@ -482,10 +521,10 @@ let tests = (
       "A partly annotated recursive let's fixpoint re-checks at its type",
       `Quick,
       () => {
-        check_elaboration_preserves_type(
+        check_elaboration_has_type(
           parse_exp("let f : Int -> ? = fun n -> f(n) + 1 in f"),
         );
-        check_elaboration_preserves_type(
+        check_elaboration_has_type(
           parse_exp(
             {|let (f : Int -> Int, g) = (fun n -> g(n), fun n -> f(n)) in
 (f, g)|},
@@ -497,10 +536,10 @@ let tests = (
       "A polymorphic recursive function's fixpoint re-checks at its type",
       `Quick,
       () => {
-        check_elaboration_preserves_type(
+        check_elaboration_has_type(
           parse_exp("let f = typfun A -> fun x : A -> f@<A>(x) in f"),
         );
-        check_elaboration_preserves_type(
+        check_elaboration_has_type(
           parse_exp(
             {|let f : poly A -> A -> Int =
   typfun A -> fun x -> f@<[A]>([x]) in
@@ -511,8 +550,8 @@ f|},
     ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
-    qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
+    ...elaboration_laws,
   ],
 );

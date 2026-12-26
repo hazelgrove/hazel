@@ -65,7 +65,12 @@
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
      The other entries are judged as they are beside a known label.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
-     says that a is a parameter, and not a label of the value. */
+     says that a is a parameter, and not a label of the value.
+
+   The programs are not drawn from `Programs`, which has no partial
+   applications and no labels in another order than their type, and does not
+   give the second program that a law compares with: the same with a type
+   unknown, a hole filled or a label left out. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;

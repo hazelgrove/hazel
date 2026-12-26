@@ -141,7 +141,12 @@ let eval_info_with_probes =
    has the one of the run before. So has the binding of a pattern that is put
    into one. */
 let check_same_samples =
-    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
+    (
+      msg: string,
+      term: Exp.t,
+      expected: Sample.Map.t,
+      received: Sample.Map.t,
+    )
     : unit => {
   let ids = ref(Id.Set.empty);
   let _ =
@@ -403,12 +408,22 @@ let equal_limited_result =
   | _ => false
   };
 
+/* A program that goes wrong for a reason that is known. It is what a random law
+   leaves out, so when it is repaired the law can have it too. */
+let known_fault = (name: string, is_repaired: unit => bool) =>
+  test_case("Known fault: " ++ name, `Quick, () =>
+    if (is_repaired()) {
+      fail("repaired: test the right result here, and let the laws draw it");
+    }
+  );
+
 let step_limited =
   testable(
     Fmt.using(Evaluator.show_limited_result, Fmt.string),
     equal_limited_result,
   );
-let single_step = (exp: Exp.t) => {
+/* `choose` takes one of the steps that are offered. */
+let single_step = (~choose=List.hd, exp: Exp.t) => {
   let step =
     EvaluatorStep.get_status(
       ~settings=CoreSettings.on,
@@ -417,8 +432,8 @@ let single_step = (exp: Exp.t) => {
     );
   switch (step) {
   | AutoStep(step) => EvaluatorStep.take_step(step)
-  | AvailableSteps([step, ..._]) => EvaluatorStep.take_step(step)
-  | AvailableSteps([]) => None
+  | AvailableSteps(steps) =>
+    Option.bind(choose(steps), ~f=EvaluatorStep.take_step)
   };
 };
 
@@ -461,12 +476,13 @@ let one_step_preserves = (program: string) =>
   };
 
 let full_small_step_reduction =
-    (~step_limit=1000, exp: TermBase.exp_t): Evaluator.limited_result => {
+    (~step_limit=1000, ~choose=?, exp: TermBase.exp_t)
+    : Evaluator.limited_result => {
   let rec go = (~steps_counter=0, exp: TermBase.exp_t): option(Exp.t) =>
     if (steps_counter > step_limit) {
       None;
     } else {
-      switch (single_step(exp)) {
+      switch (single_step(~choose?, exp)) {
       | Some(new_exp) => go(~steps_counter=steps_counter + 1, new_exp)
       | None => Some(exp)
       };

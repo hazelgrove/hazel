@@ -305,6 +305,15 @@ let rec evaluate =
           ]
         | _ => delegations
         };
+      let ascribed =
+        switch (Option.bind(kind, ~f=kind => pushed_ascription(kind, exp))) {
+        | Some(_) as pushed => pushed
+        /* A step that keeps the id, as the one that closes a fixpoint, goes
+           on with the same expression: what was pushed into that still is. */
+        | None =>
+          Option.is_some(ascribed) && Id.equal(DHExp.rep_id(next), expr_id)
+            ? ascribed : None
+        };
       Trampoline.Next(
         () =>
           evaluate(
@@ -312,8 +321,7 @@ let rec evaluate =
             ~in_closure?,
             ~call_stack,
             ~in_place,
-            ~ascribed=
-              Option.bind(kind, ~f=kind => pushed_ascription(kind, exp)),
+            ~ascribed,
             ~delegations,
             ~parent_state=state,
             ~current_top_id,
