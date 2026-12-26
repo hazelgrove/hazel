@@ -147,9 +147,11 @@ let of_text = (~rel: string, text: string): Exercise.t => {
   let require = m => if (!has(m)) {
     fail(location(m), "expected @" ++ name_of(m) ++ " section");
   };
-  if (has(Preamble)) {
-    fail(1, "expected a section marker before exercise content");
-  };
+  List.iteri(lines(Preamble), ~f=(i, line) =>
+    if (!String.is_empty(String.strip(line))) {
+      fail(i + 1, "expected a section marker before exercise content");
+    }
+  );
   let is_theorem = has(Lemmas) || has(Theorem);
   if (is_theorem) {
     List.iter(sections, ~f=s =>
@@ -259,10 +261,7 @@ let one_line = (s: string): string =>
   |> String.concat(~sep=" ");
 
 let title_or_default = (title: string): string =>
-  switch (one_line(title)) {
-  | "" => "Untitled Exercise"
-  | t => t
-  };
+  String.is_empty(String.strip(title)) ? "Untitled Exercise" : title;
 
 let section = (~arg="", m: marker, body) =>
   HztText.section(~arg=one_line(arg), name_of(m), body);

@@ -76,7 +76,7 @@ let grading_tests =
              |> GradeExercise.grade_code;
            let (earned, max) = CodeGrading.GradingReport.overall_score(r);
            check(bool, "has points", true, Float.is_positive(max));
-           check((float(0.)), "full credit", max, earned);
+           check(float(0.), "full credit", max, earned);
            List.iter(r.mutation_testing_report.results, ~f=((status, hint)) =>
              check(string, hint, TestStatus.show(Pass), TestStatus.show(status))
            );
@@ -241,23 +241,31 @@ let blank =
     ~num_wrong_impls=2,
   );
 
-/* Draw editor contents through the typing parser. Reload goes through
+/* Type the programs, including unfinished ones. The editor supplies the
+   holes: inserting marker pairs by hand can describe impossible states
+   (see TextRoundtrip.ConcaveMarker). Reload goes through
    the same fast-first parser as the app. Neither piece IDs nor the caret
    belong to an exercise. */
 let draw_exercise = rs => {
   let pick = xs => QCheck.Gen.oneof_list(xs, rs);
   let many = f => List.init(QCheck.Gen.int_range(0, 5, rs), ~f=_ => f());
   let line = () => pick(["", "@", "@@x", "@test", "@bug x", "@syntax h", " @code", "Try this."]);
+  let title = pick(["@test", "Title", "Title\n\n@notes", "Two words  "]);
   let prompt = String.concat(~sep="\n", many(line));
   let program = () => {
-    let body = pick(["¿", "1 +", "fun x ->", "let x = ¿ in ¿", "[1]\n@ [2]", "1 ⧖ 2", "test true end", "f(¿)", "x"]);
+    let atom = () => pick(["x", "", string_of_int(QCheck.Gen.int_range(0, 1000, rs))]);
+    let body = pick([
+      atom(), atom() ++ " +", "fun x ->", "let x = " ++ atom() ++ " in",
+      "[" ++ atom() ++ "]\n@ [" ++ atom() ++ "]",
+      atom() ++ " " ++ atom(), "test " ++ atom() ++ " ==  end", "f(" ++ atom() ++ ")",
+    ]);
     let src = pick(["", "\n", "  "]) ++ body ++ pick(["", "\n", "\n\n"]);
-    Option.value_exn(MarkerParse.of_text(~root=Exp, src));
+    Option.value_exn(Parser.to_zipper(~root=Exp, src));
   };
   let points = () => QCheck.Gen.int_range(0, 10, rs);
   if (QCheck.Gen.bool(rs)) {
     Exercise.Theorem({
-      ...TheoremExercise.blank_spec(~title="Proof", ~module_name="Ex_Proof"),
+      ...TheoremExercise.blank_spec(~title, ~module_name="Ex_Proof"),
       prompt,
       max_points: points(),
       prelude: program(),
@@ -267,7 +275,9 @@ let draw_exercise = rs => {
   } else {
     Exercise.Code({
       ...blank,
+      title,
       prompt,
+      point_distribution: {test_validation: points(), mutation_testing: points(), impl_grading: points()},
       prelude: program(),
       your_impl: program(),
       correct_impl: program(),
@@ -310,6 +320,7 @@ let rejection_tests = {
     (core ++ "@points\nimpl_grading=1 impl_grading=0", 9, "impl_grading"),
     (core ++ "@points\nmutation_testing=-1", 9, "mutation_testing"),
     ("@theorem\n@points\nmax=-1", 7, "max"),
+    (core ++ "@syntax h\n(IsFast f)", 9, "predicate"),
     (core ++ "@sytnax hint", 8, "@sytnax"),
     (core ++ "@test extra", 8, "@test"),
     ("@code\n@test\n", 7, "@solution"),
