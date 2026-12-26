@@ -65,9 +65,9 @@ let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let ptr_eq: (t, t) => bool;
 /* a tile ending in an item's `in` */
 let is_in_tile: Piece.t => bool;
-/* the segment's items: slices ending at its top-level `in`s and `;`s */
 /* the sort at which a program with that root sort is read */
 let root_sort: Sort.t => Sort.t;
+/* the segment's items: slices ending at its top-level `in`s and `;`s */
 let top_items: t => list(t);
 /* the new segment with the old one's pieces where they are equal */
 let restore_identity: (t, t) => t;
