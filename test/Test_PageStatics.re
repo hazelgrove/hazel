@@ -521,6 +521,108 @@ let pending_inspector = () => {
   check("let x = 1 in x¦", "Variable reference");
   check("123¦", "Number literal");
 };
+/* One evaluation is already in flight when a new edit defers checking.
+   Run the same edit both ways. Deliver the result before or after a move
+   to another word, and sometimes move back. */
+let interleaved = {
+  module Live = Test_Evaluator_ProbeFocus.Live;
+  let act = Live.act(~autoprobe_mode=Off);
+  let finish = Live.finish(~autoprobe_mode=Off);
+  let code = "let length = 1 in\nlet miss = le in\nlet bad : Int = true in\nlet n = 1 in\n(^^probe_drawer(n), ^^table([(x=1,y=2)]), ^^livelit(^slider(50)), length, miss, bad)";
+  let point = (row, col) => Action.Move(Point(Live.point(row, col), None));
+  let started =
+    lazy(
+      Live.load(~autoprobe_mode=Off, code)
+      |> act(point(3, 9))
+      |> act(Insert("2"))
+    );
+  ((digit, moves, deliver_first)) => {
+    let start = Lazy.force(started);
+    let before = {
+      ...start,
+      queued: ref(start.queued^),
+    };
+    let syntax = (t: Live.t) => t.cell.editor.editor.syntax;
+    let same_layout = (a, b) =>
+      Id.Map.equal(Poly.equal, syntax(a).shape_map, syntax(b).shape_map)
+      && Id.Map.equal(
+           Int.equal,
+           syntax(a).refractor_rows,
+           syntax(b).refractor_rows,
+         );
+    let marks = (t: Live.t) =>
+      Q.display_marks(Q.of_cache(t.cell.editor.statics));
+    require("open drawer", !Id.Map.is_empty(syntax(before).refractor_rows));
+    require(
+      "table and livelit",
+      Id.Map.length(syntax(before).shape_map) >= 2,
+    );
+    require("marked definitions", List.length(marks(before).errors) >= 2);
+    require("result in flight", !List.is_empty(before.queued^));
+    let edit = (t: Live.t, mode) =>
+      act(~statics_mode=mode, Insert(Int.to_string(digit)), t);
+    let move = t =>
+      switch (moves) {
+      | 0 => t
+      | 1 => act(point(1, 13), t)
+      | _ => t |> act(point(1, 13)) |> act(point(3, 11))
+      };
+    let immediate =
+      edit(
+        {
+          ...before,
+          queued: ref([]),
+        },
+        Force,
+      )
+      |> move;
+    let stable = (t: Live.t) => {
+      let q = Q.of_cache(t.cell.editor.statics);
+      require("pending", Q.pending(q));
+      require("layout while waiting", same_layout(before, t));
+      require("untouched marks", Poly.equal(marks(before), marks(t)));
+      List.iter(marks(t).errors, ~f=id =>
+        require(
+          "no command evidence",
+          Option.is_none(Q.optional(Q.lookup(id, q)))
+          && Option.is_none(Q.optional(Q.binding(q, id))),
+        )
+      );
+      t;
+    };
+    let waiting = edit(before, Defer) |> stable;
+    /* A run without samples (for example an interrupted run) can also
+       arrive while waiting. Do not collapse the drawer in that frame. */
+    let interrupted =
+      calculate(~is_edited=false, ~statics_mode=Normal, waiting.cell.editor);
+    require(
+      "retain drawer rows without samples",
+      Id.Map.equal(
+        Int.equal,
+        syntax(before).refractor_rows,
+        interrupted.editor.syntax.refractor_rows,
+      ),
+    );
+    let waiting =
+      deliver_first
+        ? waiting |> finish |> stable |> move |> stable
+        : waiting |> move |> stable |> finish |> stable;
+    let arrived =
+      Live.calculate(
+        ~autoprobe_mode=Off,
+        ~is_edited=false,
+        ~statics_mode=Force,
+        waiting,
+      );
+    require("same layout after arrival", same_layout(arrived, immediate));
+    require(
+      "arrival after a move or result",
+      Poly.equal(shown(arrived.cell.editor), shown(immediate.cell.editor)),
+    );
+    true;
+  };
+};
+
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
@@ -553,6 +655,13 @@ let tests = (
               },
             );
       }),
+    )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=36,
+      "edits with moves and arriving results",
+      QCheck.(triple(int_bound(9), int_bound(2), bool)),
+      interleaved,
     )
   @ [
     Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),

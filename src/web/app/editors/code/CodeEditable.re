@@ -1019,6 +1019,10 @@ module View = {
     let visible =
       cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
         ? globals.visible_rows : None;
+    /* While waiting draw the same samples the syntax reserved rows for. */
+    let sources = model.editor.syntax.sources;
+    let dynamics =
+      PageStatics.pending(sources.statics) ? sources.dynamics : dynamics;
     let refractor_data =
       RefractorView.mk_data(
         ~owner=model.view_id,
