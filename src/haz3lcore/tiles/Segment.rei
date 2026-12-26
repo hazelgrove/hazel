@@ -65,6 +65,8 @@ let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let is_in_tile: Piece.t => bool;
 /* the segment's items: slices ending at its top-level `in`s and `;`s */
 let top_items: t => list(t);
+/* the new segment with the old one's pieces where they are equal */
+let restore_identity: (t, t) => t;
 let map_deep: (t => t, Piece.segment) => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;

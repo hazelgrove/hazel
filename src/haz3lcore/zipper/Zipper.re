@@ -62,8 +62,31 @@ let remold = (z: t, ~root): t => {
   };
 };
 
-let remold_regrout = (d: Direction.t, z: t, ~root): t =>
-  z |> remold(~root) |> regrout(d);
+/* Both passes reconstruct pieces even far from the edit. At each
+   level the two sides of the caret still correspond. Keep unchanged
+   pieces shared with the input, including their ids and projector state. */
+let remold_regrout = (d: Direction.t, z: t, ~root): t => {
+  let next = z |> remold(~root) |> regrout(d);
+  let keep = ((l, r), (l', r')) => (
+    Segment.restore_identity(l, l'),
+    Segment.restore_identity(r, r'),
+  );
+  let siblings = keep(z.relatives.siblings, next.relatives.siblings);
+  let ancestors =
+    List.map2_exn(
+      z.relatives.ancestors,
+      next.relatives.ancestors,
+      ~f=((_, before), (a, after)) =>
+      (a, keep(before, after))
+    );
+  {
+    ...next,
+    relatives: {
+      siblings,
+      ancestors,
+    },
+  };
+};
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
  * match a parent ancestor's missing shards, giving them the parent's

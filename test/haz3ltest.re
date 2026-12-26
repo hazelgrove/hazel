@@ -12,6 +12,7 @@ let suites =
     [
       Test_LazyHydration.tests,
       Test_SlideRoundTrip.tests,
+      Test_ItemPersist.tests,
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,

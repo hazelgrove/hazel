@@ -1629,6 +1629,25 @@ let top_items = (seg: t): list(t) => {
   walk(0, 0, []);
 };
 
+/* restore piece identity after a whole-segment rebuild: a rebuilt piece
+   equal to [old]'s same-id piece becomes that old object. remold/regrout
+   re-mint every piece, which would make pointer-keyed incremental layers
+   O(program) */
+let restore_identity = (old: t, neu: t): t =>
+  if (phys_equal(old, neu)) {
+    neu;
+  } else {
+    let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
+    List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
+    List.map(neu, ~f=p =>
+      switch (Hashtbl.find(tbl, Piece.id(p))) {
+      | Some(o) when Poly.equal(o, p) => o
+      | Some(_)
+      | None => p
+      }
+    );
+  };
+
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */
 module SecondaryCollection = {
