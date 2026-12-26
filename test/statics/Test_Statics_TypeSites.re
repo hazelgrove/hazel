@@ -33,13 +33,14 @@ let runs = (name, src, value) =>
     name,
     `Quick,
     () => {
+      let (infos, elab) = statics_and_elab(parse_exp(src));
       check(
         list(testable(Fmt.using(Mark.show, Fmt.string), equal_mark)),
         "no marks in " ++ src,
         [],
-        marks_of(src),
+        errors(infos) |> List.concat_map(~f=snd),
       );
-      check(testable_exp, src, evaluated(value), evaluated(src));
+      check(testable_exp, src, evaluated(value), Test_Evaluator_Prelude.evaluate(elab));
     },
   );
 
@@ -748,7 +749,7 @@ let compares_by_meaning = (~unknown, name) =>
     name,
     QCheck.make(gen_triple(~unknown), ~print=t => t.source),
     ({ meanings, source }) => {
-      let program = parse_exp(source ++ "0");
+      let program = Test_Statics_ParameterizedTypes.parse_menhir_exp(source ++ "0");
       let ctx =
         Info.ctx_of(
           Id.Map.find_exn(statics(program), Exp.rep_id(body(program))),
@@ -814,7 +815,7 @@ type item = {
 };
 
 let item = (~uses, ~defines, src): item => {
-  exp: parse_exp(src ++ " in 0"),
+  exp: Test_Statics_ParameterizedTypes.parse_menhir_exp(src ++ " in 0"),
   src,
   uses,
   defines,

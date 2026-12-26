@@ -42,8 +42,8 @@ let without_tags = (text: string): string =>
     ])
   };
 
-let value_of = (exp: Exp.t): string =>
-  Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
+let value_of = (elab: Exp.t): string =>
+  Test_Evaluator_Prelude.evaluate(elab)
   |> Haz3lcore.ExpToSegment.exp_to_segment(
        ~settings={
          ...
@@ -77,8 +77,9 @@ let split_error = (error: string): (string, string) =>
 let read = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 
 let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
+  let (infos, elab) = Test_Statics_Prelude.statics_and_elab(exp);
   let errors =
-    Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(exp))
+    Haz3lcore.ErrorPrint.all(infos)
     |> List.map(~f=split_error)
     /* The hole itself is said to be no item. */
     |> List.filter(~f=((_, said)) =>
@@ -88,8 +89,8 @@ let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
          )
        );
   switch (errors) {
-  | [] when around_a_hole => Runs_around_a_hole(value_of(exp))
-  | [] => Runs(value_of(exp))
+  | [] when around_a_hole => Runs_around_a_hole(value_of(elab))
+  | [] => Runs(value_of(elab))
   | [_, ..._] =>
     Errors(
       List.map(errors, ~f=((term, said)) =>
@@ -1245,11 +1246,10 @@ let beside_left_out =
       ],
       ~f=program => {
         let value = beside =>
-          value_of(
-            Test_Statics_Prelude.parse_exp(
-              String.substr_replace_all(program, ~pattern="$", ~with_=beside),
-            ),
-          );
+          String.substr_replace_all(program, ~pattern="$", ~with_=beside)
+          |> Test_Statics_Prelude.parse_exp
+          |> Test_Evaluator_Prelude.elaborate
+          |> value_of;
         let without = value("");
         Alcotest.(
           check(bool, "waits: " ++ without, true, String.mem(without, '?'))
@@ -2346,10 +2346,10 @@ let gen_members: QCheck.Gen.t(list(member)) = {
 /* The value of a program, and its errors, each as its term and its kind: a
    message shows a signature by its name where it has one. */
 let value_and_errors = (program: string): list(string) => {
-  let exp = read(program);
+  let (infos, elab) = Test_Statics_Prelude.statics_and_elab(read(program));
   let errors =
     Id.Map.fold(
-      Test_Statics_Prelude.statics(exp),
+      infos,
       ~init=[],
       ~f=(~key as _, ~data as info: Info.t, acc) =>
       List.map(Info.marks_of(info), ~f=mark =>
@@ -2360,7 +2360,7 @@ let value_and_errors = (program: string): list(string) => {
       @ acc
     )
     |> List.dedup_and_sort(~compare=String.compare);
-  [value_of(exp), ...errors];
+  [value_of(elab), ...errors];
 };
 
 let rec declares_types_once = (members: list(member)): bool =>
@@ -2554,16 +2554,16 @@ let named_signature =
 
 /* The value of a program, and the kind of each of its errors. */
 let value_and_kinds = (program: string): list(string) => {
-  let exp = read(program);
+  let (infos, elab) = Test_Statics_Prelude.statics_and_elab(read(program));
   let kinds =
     Id.Map.fold(
-      Test_Statics_Prelude.statics(exp),
+      infos,
       ~init=[],
       ~f=(~key as _, ~data as info: Info.t, acc) =>
       List.map(Info.marks_of(info), ~f=Mark.Variants.to_name) @ acc
     )
     |> List.sort(~compare=String.compare);
-  [value_of(exp), ...kinds];
+  [value_of(elab), ...kinds];
 };
 
 let rec without_faults = (members: list(member)): list(member) =>
