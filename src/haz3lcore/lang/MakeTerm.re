@@ -3354,6 +3354,8 @@ module Incr = {
             )
               when Tile.is_complete(t) =>
             Some((t.id, (p, t, kid)))
+          /* Forms are open data, so they cannot all be listed. None is
+             always right: the enclosing read then reads the tile too. */
           | Tile(_)
           | Secondary(_)
           | Grout(_)

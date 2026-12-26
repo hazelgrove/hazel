@@ -855,6 +855,8 @@ let collection = (lv: level, k: int): option(interior) => {
         path: path @ [(i, t)],
         content,
       })
+    /* Forms are open data, so they cannot all be listed. None is always
+       right: the item is then read and measured without this split. */
     | Tile(_)
     | Secondary(_)
     | Grout(_)
