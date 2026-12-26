@@ -1497,7 +1497,7 @@ let api_error_format_tests = [
     `Quick,
     () => {
       let s =
-        Agent.Update.format_api_error_content(
+        AgentSend.format_api_error_content(
           ~code=429,
           ~message="rate limited",
         );
