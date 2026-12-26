@@ -356,7 +356,12 @@ let typed_regressions = (
     typed_case("unit in list", "[()"),
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
+    /* From fuzz seed 4: it was printed with a second `(` */
+    typed_case("unclosed argument in a sum", "type t = + A(b"),
     typed_case("line-initial prefix minus", "(\n\n-?"),
+    /* From fuzz seeds 108 and 116: a hole's pieces after a `:` */
+    typed_case("stranded paren and operator at typ", ":? ?(>"),
+    typed_case("unit applied at typ", ":1()l"),
     typed_case("typ-side incomplete paren", "?:?("),
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),
