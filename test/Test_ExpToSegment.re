@@ -1074,6 +1074,35 @@ let tests = (
         check(bool, "shown", true, shows_fix(printed(false)));
       },
     ),
+    test_case(
+      "A constructor's cast is hidden only if its own type says it all",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let shows_cast = (own, cast) =>
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...exp_to_segment_settings,
+              show_ascriptions: true,
+            },
+            Exp.asc(Exp.constructor("A", Some(Some(own))), cast),
+          )
+          |> print_seg
+          |> String.is_substring(~substring=":");
+        let to_t = arg => Typ.arrow(arg, Typ.var("T"));
+        let unknown = Typ.unknown(Hole(EmptyHole));
+        let int = Typ.int();
+        check(bool, "same type", false, shows_cast(to_t(int), to_t(int)));
+        check(bool, "less", false, shows_cast(to_t(int), to_t(unknown)));
+        check(bool, "more", true, shows_cast(to_t(unknown), to_t(int)));
+        check(
+          bool,
+          "another",
+          true,
+          shows_cast(to_t(int), to_t(Typ.bool())),
+        );
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
@@ -3514,6 +3543,71 @@ let defensive_paren_tests = (
   ],
 );
 
+let result_text = (~show_ascriptions, ~show_fixpoints, src) => {
+  let (info, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+  let (result, _) =
+    Evaluator.evaluate(
+      ~env=Builtins.env_init,
+      ~eval_info=StandaloneProgram.eval_info(info),
+      elab,
+    );
+  let settings =
+    ExpToSegment.Settings.of_core(
+      ~inline=false,
+      {
+        ...CoreSettings.on,
+        evaluation: {
+          ...CoreSettings.Evaluation.init,
+          show_ascriptions,
+          show_fixpoints,
+          show_fn_bodies: true,
+        },
+      },
+    );
+  ExpToSegment.exp_to_segment(~settings, result)
+  |> PrettySegment.prettify
+  |> print_seg;
+};
+
+let evaluated_binding_tests = (
+  "ExpToSegment: Evaluated bindings",
+  [
+    test_case(
+      "The result hides an elaborated fixpoint with its casts shown",
+      `Quick,
+      () => {
+        let show = show_fixpoints =>
+          result_text(
+            ~show_ascriptions=true,
+            ~show_fixpoints,
+            "1 !!! (let f = fun x -> f(x) in f(1))",
+          )
+          |> String.is_substring(~substring="fix ");
+        check(bool, "shown", true, show(true));
+        check(bool, "hidden", false, show(false));
+      },
+    ),
+    test_case(
+      "A written type on a different fix binder stays visible",
+      `Quick,
+      () => {
+        let text =
+          result_text(
+            ~show_ascriptions=true,
+            ~show_fixpoints=false,
+            "1 !!! (let f = fix f:Int -> 0 in f)",
+          );
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring="fix "),
+        );
+      },
+    ),
+  ],
+);
+
 /* A recursive `let` elaborates to a fixpoint, which printing hides when
    asked, whether or not ascriptions show. */
 let hidden_fixpoint_tests = (
@@ -4144,6 +4238,26 @@ let strip_open_parens = (~depth: int, pieces: Segment.t) => {
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
+    test_case("Negative integer at the head of a stuck call", `Quick, () =>
+      List.iter(
+        [true, false],
+        ~f=show_ascriptions => {
+          let text =
+            result_text(
+              ~show_ascriptions,
+              ~show_fixpoints=false,
+              "let x = -1 in x(3)",
+            );
+          check(string, "grouped", "(-1)(3)", text);
+          Test_Menhir.alco_check(
+            "application of a negative value",
+            AtOnce.exp("(-1)(3)"),
+            AtOnce.exp(text),
+          );
+        },
+      )
+    ),
+    reads_back_test("(a= -5)", "(a= -5)"),
     reads_back_test("debug (x in 1", "debug (x in 1"),
     test_case(
       "A missing type operand prints stably",
@@ -5574,5 +5688,6 @@ let all = [
   roundtrip_projector_tests,
   defensive_paren_tests,
   hidden_fixpoint_tests,
+  evaluated_binding_tests,
   property_tests,
 ];

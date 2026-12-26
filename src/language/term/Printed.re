@@ -2,8 +2,8 @@ open Util;
 
 /* What a correct print keeps of a term: two terms print and read back alike
    when these are the same. What it loses is dropped (parentheses that group, projectors,
-   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type), and what
-   prints alike is written one way. Parentheses that group need no trace of
+   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type, the
+   element type of a list), and what prints alike is written one way. Parentheses that group need no trace of
    their own, as the term's shape has the grouping. The type variables are
    named apart first, as the printer does it, so every name below is the one
    that prints.
@@ -13,7 +13,7 @@ open Util;
 
    Some forms that only elaboration or evaluation makes stay different from
    the form they read back as: the literal `Int(-1)` from the negation of 1,
-   the negation of a float x from `0.0 -. x`, and a constructor held as a
+   the negation of a float x from `-0.0 -. x`, and a constructor held as a
    variable from the constructor. A parser that mixes up two such forms must
    not go unnoticed, so a caller with elaborated or evaluated terms rewrites
    these first. */

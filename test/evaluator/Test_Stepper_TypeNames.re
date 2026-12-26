@@ -37,7 +37,7 @@ type scope = {
   values: list((string, typ)),
 };
 
-let program = (~fuel, random): string => {
+let program = (~fuel, ~recursive_calls, random): string => {
   let below = n => QCheck.Gen.int_bound(n - 1, random);
   let pick = xs => List.nth_exn(xs, below(List.length(xs)));
   let count = ref(0);
@@ -223,7 +223,7 @@ let program = (~fuel, random): string => {
         inside(with_value(scope, x, ty_x), ty),
       );
     | _ =>
-      below(2) == 0
+      !recursive_calls || below(2) == 0
         ? with_poly_argument(~less, ~small, scope, ty)
         : recursive(~less, ~small, scope, ty)
     };
@@ -410,7 +410,7 @@ let program = (~fuel, random): string => {
 
 /* Takes the first step on offer until there is none, checking each term on
    the way as the stepper panel does. */
-let no_step_is_marked = (src: string): bool => {
+let no_step_is_marked = (elab: Exp.t): bool => {
   let settings = CoreSettings.on;
   let env = Builtins.env_init;
   let rec go = (n, exp) =>
@@ -429,29 +429,37 @@ let no_step_is_marked = (src: string): bool => {
         }
       };
     };
-  go(0, Test_Evaluator_Prelude.elaborate(AtOnce.exp(src)));
+  go(0, elab);
 };
 
-let generated = (~fuel, ~count, name) =>
+let generated = (~fuel, ~count, ~recursive_calls=true, name) =>
   QCheck.Test.make(
-    ~name, ~count, QCheck.make(~print=Fn.id, program(~fuel)), src =>
-    switch (Test_Statics_FamilyMeet.errors(src)) {
-    | [] => no_step_is_marked(src)
-    | [error, ..._] =>
-      QCheck.Test.fail_reportf("not a well-typed program: %s", error)
-    }
+    ~name,
+    ~count,
+    QCheck.make(~print=Fn.id, program(~fuel, ~recursive_calls)),
+    src => {
+      let term = AtOnce.exp(src);
+      ProgramEntries.check_in_full_run(term);
+      let (info, elab) = StandaloneProgram.statics_and_elab(term);
+      switch (Haz3lcore.ErrorPrint.all(info)) {
+      | [] => no_step_is_marked(elab)
+      | [error, ..._] =>
+        QCheck.Test.fail_reportf("not a well-typed program: %s", error)
+      };
+    },
   );
 
-/* A recursive call under several type functions takes seconds to step
-   through. Keep the deeper programs in the full run. */
+/* The panel checks the whole term after every step. Leave nested calls
+   and recursion for the full run. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       generated(
-        ~fuel=2,
-        ~count=1,
+        ~fuel=1,
+        ~recursive_calls=false,
+        ~count=4,
         "No step of a well-typed program is marked",
       ),
     ),

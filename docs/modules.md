@@ -356,7 +356,7 @@ SigType => mk_pre_c'(L, ["type", "="], P.let_, Sig, [TPat], Typ) -- out=Sig, bod
 
 ### Sort-Specific Grout Precedence
 
-When a semicolon is deleted between module items, the resulting grout placeholder needs to separate items the same way semicolons do. In expression context, concave grout has tight precedence (34) so it gets absorbed into let/fun bodies. In Mod/Sig context, `Skel.mk` accepts an optional `~sort` parameter — when `Mod` or `Sig`, grout uses the looser `mod_seq` precedence (47) instead.
+When a semicolon is deleted between module items, the resulting grout placeholder needs to separate items the same way semicolons do. In expression context, concave grout has tight precedence (34) so it gets absorbed into let/fun bodies. In Mod/Sig context, `Skel.mk` accepts an optional `~sort` parameter — signatures use `mod_seq` (47), and modules use `mod_gap` (46) so a real semicolon ends even a broken item. In a module, MakeTerm groups adjacent operands of the definition’s sort back into its body. For example, `{let x=1 2}` has a missing operator inside the definition of `x`.
 
 The sort is threaded from `MakeTerm.re` where tile children are processed — the child sort is known from the tile's mold, so module body segments (`{...}`) get `sort=Mod` while expression bodies inside modules still get `sort=Exp`.
 

@@ -1530,6 +1530,25 @@ and parenthesize_mod_item =
         ),
         payload(e),
       )
+    /* With the outer equals missing, `module M:S {let x=1} in e`
+       can have a bare keyword and a labeled expression as one item.
+       Parens around either make the keyword start a new binding. */
+    | ModExp(
+        {
+          term:
+            MultiHole([
+              Exp({ term: Var("let" | "module" | "type"), _ }) as word,
+              Exp(rhs),
+            ]),
+          _,
+        } as e,
+      )
+        when Option.is_none(op_lexeme(e.annotation)) =>
+      ModExp({
+        ...e,
+        term:
+          MultiHole([word, Exp(parenthesize(~already_paren=true, rhs))]),
+      })
     | ModExp(e) => ModExp(payload(e))
     | ModType(tp, t) =>
       ModType(
@@ -2386,6 +2405,12 @@ and parenthesize_label =
               ) => kids
             /* a name: bare, it would be the label */
             | (None, None, _) => [enclose(kid)]
+            /* A prefix such as `use T in` can take the next comma
+               into its body, as in [x.(use T in y), z]. */
+            | (None, Some(p), _)
+                when beside == Precedence.dot && p >= Precedence.if_ => [
+                enclose(kid),
+              ]
             /* Only the side facing the dot or equals sign competes with it.
                In x.a !!! -1 the minus on the far side cannot take the dot. */
             | (left, right, _) =>
@@ -3079,7 +3104,7 @@ and drv_typ_to_pretty = (~settings: Settings.t, syntax: Drv.Typ.t): pretty => {
   let content =
     switch (syntax |> Drv.Typ.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(Exp), e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(Typ), e)
     | Parens(e) =>
       let+ e = go(e);
       [mk_form(Parens, id, [e])];
@@ -3112,7 +3137,7 @@ and drv_tpat_to_pretty = (~settings: Settings.t, syntax: Drv.TPat.t): pretty => 
   let content =
     switch (syntax |> Drv.TPat.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(Exp), e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(TPat), e)
     | Var(s) => text_to_pretty(id, Sort.Drv(TPat), s)
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
@@ -3408,6 +3433,15 @@ let negative_pat =
   };
 };
 
+/* MakeTerm.hosted_exp keeps a misplaced expression whole. Its own
+   tile delimits it already. Only a piece from inside a lost tile needs
+   the printer to supply parentheses around it. */
+let hosted_expression = (id, pieces: list(Any.t)) =>
+  switch (pieces) {
+  | [Exp(e)] => Id.equal(id, Exp.rep_id(e))
+  | _ => false
+  };
+
 /* A hole's printed pieces, whatever its sort: around the operator the hole
    is made of when it has one (MakeTerm.lone_op: a stranded prefix
    operator, or an infix one no form reads there), else side by side. */
@@ -3437,7 +3471,7 @@ let hole_pieces =
   /* A type binder's lone piece with no operator before it was inside a tile
      the term does not keep, `(a !!! b)`: bare, the hole would read back as
      the piece. */
-  | (None, [x]) when sort == TPat => [
+  | (None, [x]) when sort == TPat && !hosted_expression(rep_id, pieces) => [
       mk_form(~secondary, ~sort, Parens, rep_id, [x]),
     ]
   | (None, _)
@@ -3964,13 +3998,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ e = go(operand);
     /* A negated literal is written as a negative literal prints, `-5`:
        the reader takes either text as the negation, so a negative result
-       reads back to something that prints the same. Not before a literal
-       that is itself negative, whose `-` would join this one (`--5` is
-       one unknown operator before a `5`). */
+       reads back to something that prints the same. concat_tight still
+       separates two minus signs, as in `- -5`. */
     let is_literal =
       switch (operand.term) {
       | Atom(Bool(_) | String(_)) => false
-      | Atom(a) => !Atom.is_negative(a)
+      | Atom(Int(_) | Float(_) | SInt(_) | Nat(_)) => true
       /* Only numeric atoms have a signed spelling. Any other expression,
          including a future prefix form, may start with an operator that
          would merge with the minus, so keep the normal separator. */
@@ -4116,7 +4149,10 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   /* A lone expression kid with no operator before it was inside a tile the
      term does not keep (`(M)`). Bare, `M` would read back as a binder; in
      parentheses it reads back as the same term. */
-  | MultiHole([Exp(_) as x]) when Option.is_none(op_lexeme(mp.annotation)) =>
+  | MultiHole([Exp(_) as x])
+      when
+        Option.is_none(op_lexeme(mp.annotation))
+        && !hosted_expression(MPat.rep_id(mp), [x]) =>
     let+ x = any_to_pretty(~settings, x);
     wrap(
       mp,
