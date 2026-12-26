@@ -106,10 +106,9 @@ let hole = (x: Any.t): Any.t =>
   switch (x) {
   | Exp(_) => exp(flat_ellipses)
   | Pat(_) => pat(flat_ellipses)
-  /* A type variable can be the name in a sum. TermBase maps that name
-     as a variable, and replacing it by another form loses its argument. */
-  | Typ({ term: Var(_), _ }) => typ(flat_ellipses)
-  | Typ(_) => Typ(Typ.fresh(Unknown(Internal)))
+  /* A type variable also works in a sum's name position. Keep actual
+     unknown types distinguishable from cuts in the display. */
+  | Typ(_) => typ(flat_ellipses)
   | TPat(_) => TPat(IdTagged.fresh(EmptyHole: TPat.term))
   | Label(_) => label(flat_ellipses)
   /* As the item that stands for the rest of them: see [sequence]. */

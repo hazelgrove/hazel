@@ -493,7 +493,7 @@ let type_argument_tests = {
       () => {
         let rendered = abbreviated(~available=12);
         /* A second `Int` would need `F(Int, Int, …)`, 14 columns. */
-        check(Alcotest.string, "rendered", "F(Int, ?, …)", rendered);
+        check(Alcotest.string, "rendered", "F(Int, …, …)", rendered);
         check(Alcotest.int, "Int arguments kept", 1, ints(rendered));
       },
     ),
