@@ -865,11 +865,31 @@ let through_a_fold =
     )
   );
 
+/* It is unknown what it is, too, but it is no type that may have entries. */
+let through_a_type_function =
+  Alcotest.test_case(
+    "What is taken from a type function that is not applied is an error",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "type M(a) = { type T = a } in (1 : M.T)",
+        "type P(a) = (b=a) in (1 : P.b)",
+      ],
+      ~f=program =>
+      Alcotest.(check(list(string)))(
+        program,
+        ["Type variable: TypKindMismatch"],
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
 let tests = (
   "Statics.Kinds",
   qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
-  @ [through_a_fold],
+  @ [through_a_fold, through_a_type_function],
 );

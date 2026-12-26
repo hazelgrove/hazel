@@ -105,10 +105,6 @@ let select_blank_comment_row = (z: t): t =>
   | _ => z
   };
 
-/* Drop a line selection, caret at its end. The selection may end inside
- * a multiline comment, so its inner caret must be re-anchored there. */
-let unselect_line = (z: t): t => Move.pre_unselect(Line(Right), z);
-
 /* Toggle comment for a single line at the caret position */
 let toggle_single = (z: t, ~root): option(t) => {
   let z = select_line(z) |> select_blank_comment_row;
@@ -119,7 +115,7 @@ let toggle_single = (z: t, ~root): option(t) => {
     | Code => Insert.try_wrap_selection("#", z, ~root)
     | Comment => uncomment(z, ~root)
     | Empty
-    | Mixed => Some(unselect_line(z))
+    | Mixed => Some(Move.unselect_at_focus(z))
     };
   };
 };
@@ -204,7 +200,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
   let content = z.selection.content;
   switch (classify_lines(content)) {
   | Empty
-  | Mixed => Some(unselect_line(z))
+  | Mixed => Some(Move.unselect_at_focus(z))
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
