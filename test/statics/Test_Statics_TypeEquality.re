@@ -115,6 +115,24 @@ let reduce_parts = (f: typ => typ, ty: typ): typ =>
   /* Only entries say something of labels. */
   | _ => map_parts(f, ty)
   };
+/* The same where [f] only writes a type in another way. An entry that is `?`
+   stays as it is, as any other way to write it says that it has no label:
+   `(Int, Id(?))` is another type than `(Int, ?)`. */
+let respell_parts = (f: typ => typ, ty: typ): typ =>
+  switch (ty) {
+  | Tuple(entries) =>
+    Tuple(
+      List.map(
+        entries,
+        ~f=
+          fun
+          | (Unwritten, Hole) as entry => entry
+          | (label, ty) => (label, f(ty)),
+      ),
+    )
+  /* Only entries say something of labels. */
+  | _ => map_parts(f, ty)
+  };
 
 type def = {
   arity: int,
@@ -710,7 +728,7 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
       | ty => ty
       }
     | Use(i, args) => Use(name(i), List.map(args, ~f=go))
-    | _ => map_parts(go, ty)
+    | _ => changes ? map_parts(go, ty) : respell_parts(go, ty)
     };
   switch (ty, below(14, rs)) {
   /* One step written out. */
@@ -807,24 +825,9 @@ let rec with_holes = (ty: typ, rs): typ =>
   below(5, rs) == 0
     ? Hole : less_said(map_parts(with_holes(_, rs), ty), rs);
 
-/* [ty] with some of its parts written as what reduces to them, `?` too, but not
-   where that would say that an entry has no label. */
+/* [ty] with some of its parts written as what reduces to them. */
 let rec written_through = (ty: typ, rs): typ => {
-  let ty =
-    switch (ty) {
-    | Tuple(entries) =>
-      Tuple(
-        List.map(
-          entries,
-          ~f=
-            fun
-            | (Unwritten, Hole) as entry => entry
-            | (label, ty) => (label, written_through(ty, rs)),
-        ),
-      )
-    /* Only entries say something of labels. */
-    | _ => map_parts(written_through(_, rs), ty)
-    };
+  let ty = respell_parts(written_through(_, rs), ty);
   below(4, rs) == 0
     ? Written(pick([Applied, Applied_to_two, Entry]: list(way), rs), ty)
     : ty;
@@ -1124,10 +1127,16 @@ let agrees =
            miss that where the two are so at these arguments only. */
         let precise = (l, r) => {
           let written = Typ.is_more_precise(ctx, l, r);
-          if (Poly.equal(same, Same)
-              && !at_least
-              && (written || exactly)
-              && !Bool.equal(written, is_meet(ctx, l, r, l))) {
+          /* Where the two are one type there is nothing to ask the reference,
+             which stops at large types. */
+          let wrong =
+            exactly
+              ? !written
+              : written
+                && Poly.equal(same, Same)
+                && !at_least
+                && !is_meet(ctx, l, r, l);
+          if (wrong) {
             QCheck.Test.fail_reportf(
               "%s is%s taken to be more precise than %s",
               Typ.pretty_print(l),
@@ -1769,6 +1778,28 @@ let tests = (
           );
         },
       )
+    ),
+    test_case(
+      "an entry that is `?` says less than one written as a type that is `?`",
+      `Quick,
+      () => {
+        let (ctx, bare, named) =
+          pair_of(
+            "type Id(x) = x in let x : ((Int, ?), (Int, Id(?))) = ? in 0",
+          );
+        check(
+          bool,
+          "it may take a label",
+          false,
+          Typ.is_more_precise(ctx, bare, named),
+        );
+        check(
+          bool,
+          "the other has none",
+          true,
+          Typ.is_more_precise(ctx, named, bare),
+        );
+      },
     ),
     /* `b` is only handed on. The two arguments for it are one type too, but one
        whose recursion grows, which is not decided. */
