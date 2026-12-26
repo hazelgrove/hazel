@@ -169,6 +169,22 @@ let remember = (cache: Stdlib.Hashtbl.t(Id.t, 'a), key, data) => {
 let ran: Stdlib.Hashtbl.t(Id.t, (Exp.t, result(Exp.t, string))) =
   Stdlib.Hashtbl.create(8);
 
+/* term with the lets it depends on, from ctx, where it was checked, around
+   it: closed but for the builtins. */
+let closed_term =
+    (~statics_at: Id.t => option(Info.t), ctx: Ctx.t, term: Exp.t)
+    : result(Exp.t, string) =>
+  /* Innermost first, so each let wraps those inside it. */
+  dependencies(~statics_at, ctx, term, [])
+  |> Result.map(~f=deps =>
+       List.sort(deps, ~compare=(a: binding, b: binding) =>
+         Int.compare(b.depth, a.depth)
+       )
+       |> List.fold(~init=term, ~f=(body, d: binding) =>
+            F.Exp.let_(d.pat, d.def, body)
+          )
+     );
+
 /* term run with the lets it depends on, from ctx, where it was checked,
    and the last run kept by key while the closed term reads the same. */
 let run_closed =
@@ -179,17 +195,7 @@ let run_closed =
       term: Exp.t,
     )
     : result(Exp.t, string) => {
-  /* Innermost first, so each let wraps those inside it. */
-  let closed =
-    dependencies(~statics_at, ctx, term, [])
-    |> Result.map(~f=deps =>
-         List.sort(deps, ~compare=(a: binding, b: binding) =>
-           Int.compare(b.depth, a.depth)
-         )
-         |> List.fold(~init=term, ~f=(body, d: binding) =>
-              F.Exp.let_(d.pat, d.def, body)
-            )
-       );
+  let closed = closed_term(~statics_at, ctx, term);
   Result.bind(closed, ~f=closed =>
     switch (Stdlib.Hashtbl.find_opt(ran, key)) {
     | Some((last, result)) when Exp.fast_equal(last, closed) => result
@@ -209,6 +215,17 @@ let definition =
   | Some(InfoPat({ ctx, _ })) =>
     run_closed(~statics_at, ~key=binder, ctx, def)
   /* The binder is the `let ^name` pattern, which statics analyzes. */
+  | Some(_)
+  | None => Error("The livelit's definition has no statics")
+  };
+
+/* The definition with the lets it depends on, unrun, as hazel-jit compiles
+   it. */
+let closed_definition =
+    (~statics_at: Id.t => option(Info.t), ~binder: Id.t, def: Exp.t)
+    : result(Exp.t, string) =>
+  switch (statics_at(binder)) {
+  | Some(InfoPat({ ctx, _ })) => closed_term(~statics_at, ctx, def)
   | Some(_)
   | None => Error("The livelit's definition has no statics")
   };
@@ -477,3 +494,9 @@ let view =
     html;
   };
 };
+
+/* A view's command, as hazel-jit's compiled view answers it, walked to its
+   HTML. */
+let view_of_command =
+    (~handlers: view_handlers=no_splices, cmd: Exp.t): result(Exp.t, string) =>
+  walk(~member="view", ~step=view_step(handlers), cmd) |> Result.map(~f=fst);

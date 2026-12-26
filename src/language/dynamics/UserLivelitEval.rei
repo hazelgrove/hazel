@@ -10,6 +10,12 @@ let definition:
   (~statics_at: Util.Id.t => option(Info.t), ~binder: Util.Id.t, Exp.t) =>
   result(Exp.t, string);
 
+/* The definition with the lets it depends on around it, unrun: closed but
+   for the builtins, as hazel-jit compiles it. */
+let closed_definition:
+  (~statics_at: Util.Id.t => option(Info.t), ~binder: Util.Id.t, Exp.t) =>
+  result(Exp.t, string);
+
 /* A splice's code, as its use's model holds it elaborated, run as a
    definition is: with the lets it depends on, found from the ctx statics
    checked the splice in, by its id. The last run per splice is kept while
@@ -50,3 +56,8 @@ let update_effects:
 let view:
   (~handlers: view_handlers=?, ~use: Util.Id.t, Exp.t, Exp.t) =>
   result(Exp.t, string);
+
+/* A view's command, as hazel-jit's compiled view answers it, walked to its
+   HTML with these handlers. */
+let view_of_command:
+  (~handlers: view_handlers=?, Exp.t) => result(Exp.t, string);
