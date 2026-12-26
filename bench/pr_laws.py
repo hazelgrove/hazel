@@ -218,4 +218,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["prepare"]:
         prepare()
     else:
-        sys.exit(0 if main() else 1)
+        green = main()
+        if "GITHUB_OUTPUT" in os.environ:
+            with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                print("finished=true", file=out)
+        sys.exit(0 if green else 1)

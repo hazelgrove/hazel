@@ -25,7 +25,7 @@ const report = (failures) =>
 
 // Runs the script on `seeds`: by seed, how its suite step ended (null if its job
 // died) and its report, if there is one. `refuse` names the calls GitHub denies.
-async function reportOn(seeds, { open = [], refuse = [] } = {}) {
+async function reportOn(seeds, { open = [], refuse = [], pr = false } = {}) {
   const results = fs.mkdtempSync(path.join(os.tmpdir(), 'report-extended-'));
   for (const [seed, { xml }] of Object.entries(seeds)) {
     if (xml === undefined) continue;
@@ -77,6 +77,11 @@ async function reportOn(seeds, { open = [], refuse = [] } = {}) {
   const context = { repo: { owner: 'o', repo: 'r' }, serverUrl: 'https://github.test', runId: 7 };
   const runs = Object.keys(seeds).map((seed) => ({ seed, repro: `replay ${seed}` }));
   const env = { RUNS: JSON.stringify(runs), FACTOR: '25', GITHUB_RUN_ATTEMPT: '2' };
+  if (pr) {
+    env.PR_SEED = '1';
+    env.DEV_SHA = 'abc123';
+    fs.writeFileSync(path.join(results, 'old-laws.xml'), seeds[1].xml);
+  }
   await run({ github, context, core, env, results });
   return seen;
 }
@@ -184,4 +189,19 @@ test('if GitHub refuses the jobs, the reports still count', async () => {
   assert.match(seen.warnings[0], /Could not list the run's jobs \(403/);
   assert.equal(seen.created.length, 2);
   assert.match(seen.created[1].body, /Seed `2` has no outcome/);
+});
+
+test('a PR opens the nightly issue once and never comments on it', async () => {
+  const seeds = { 1: fail({ p: counterexample('x') }) };
+  const { created, warnings } = await reportOn(seeds, { pr: true, refuse: ['jobs'] });
+  assert.deepEqual(warnings, []);
+  assert.equal(created.length, 1);
+  assert.match(created[0].body, /merge base with dev `abc123`/);
+  assert.match(created[0].body, /QCHECK_SEED=1 HAZEL_TEST_LAWS=all .\/run_tests/);
+  const open = [{ number: 42, ...created[0] }];
+  const next = await reportOn(seeds, { open, pr: true });
+  assert.deepEqual(next.created, []);
+  assert.deepEqual(next.comments, []);
+  const nightly = await reportOn(seeds, { open });
+  assert.equal(nightly.comments[0].issue_number, 42);
 });

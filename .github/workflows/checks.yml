@@ -67,7 +67,9 @@ jobs:
       # Offline and instant: the rules ci.yml's `Plan checks` uses to reuse
       # passes. Here because the toolchain setup provides node.
       - name: Test the CI check planner
-        run: node --test .github/scripts/plan-checks.test.js
+        run: |
+          node --test .github/scripts/plan-checks.test.js
+          python3 -m unittest discover -s bench -p test_pr_laws.py
 
       # Offline and about a second; stubs bisect-ppx-report and needs node.
       - name: Test the coverage report script

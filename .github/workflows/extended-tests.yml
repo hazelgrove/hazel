@@ -42,50 +42,10 @@ concurrency:
 
 jobs:
   Plan:
-    name: Choose the seeds
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    outputs:
-      factor: ${{ steps.plan.outputs.factor }}
-      runs: ${{ steps.plan.outputs.runs }}
-    steps:
-      # Seeds chosen here rather than by qcheck's self_init, so that a failure
-      # is reproducible; derived from the run id, so that each run explores
-      # somewhere new and a re-run of it does not.
-      - name: Choose the seeds and the factor
-        id: plan
-        env:
-          SEED_INPUT: ${{ inputs.seed }}
-          FACTOR_INPUT: ${{ inputs.factor }}
-          SCHEDULE: ${{ github.event.schedule }}
-        run: |
-          seeds="$SEED_INPUT"
-          if [ -z "$seeds" ]; then
-            # % 2^31 only to keep them short enough to retype by hand.
-            for i in 0 1 2 3; do
-              seeds+=" $(( (GITHUB_RUN_ID * 4 + i) % 2147483647 ))"
-            done
-          elif ! { [[ "$seeds" =~ ^-?[0-9]+$ ]] &&
-                   [ "$seeds" -ge -2147483648 ] && [ "$seeds" -le 2147483647 ]; }; then
-            # qcheck would ignore it and pick a random one. The range is that of
-            # an int in js_of_ocaml.
-            echo "::error::The seed must be a 32-bit integer"
-            exit 1
-          fi
-          factor="$FACTOR_INPUT"
-          if [ -z "$factor" ]; then
-            if [ "$SCHEDULE" = "0 6 * * 0" ]; then factor=100; else factor=25; fi
-          fi
-          # The one place the reproduction command is spelled out: the job
-          # summaries and the issues both read it from here.
-          runs=$(jq -cn --arg seeds "$seeds" \
-            --arg env "QCHECK_LONG=1 QCHECK_LONG_FACTOR=$factor" \
-            '[$seeds | split(" ")[] | select(. != "")
-              | {seed: ., repro: "\($env) QCHECK_SEED=\(.) ./run_tests"}]')
-          echo "factor=$factor" >> "$GITHUB_OUTPUT"
-          echo "runs=$runs" >> "$GITHUB_OUTPUT"
-          echo "Factor $factor, seeds $seeds"
+    uses: ./.github/workflows/qcheck-seeds.yml
+    with:
+      seed: ${{ inputs.seed || '' }}
+      factor: ${{ inputs.factor || '' }}
 
   Extended:
     name: Extended property tests, seed ${{ matrix.run.seed }}
@@ -214,6 +174,10 @@ jobs:
   # latter is the string "false", which is truthy, so an unchecked box would
   # file on every manual run.
   Report:
+    # The lookup and creation of an issue are one operation across both workflows.
+    concurrency:
+      group: extended-test-issues
+      queue: max
     name: Report the failures
     needs: [Plan, Extended]
     if: >-

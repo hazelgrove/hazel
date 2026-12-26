@@ -1,16 +1,131 @@
-# Manually dispatched pre-land full test suite (used by Mergemageddon's
-# merge.preLandWorkflows before merging a PR into dev). Runs only `Full tests`
-# (Static checks and Fast checks already ran on the PR push).
+# Manual pre-land runs (Mergemageddon) keep the full, fixed-seed gate.
+# On the PR itself, run just the extra seed. Never give this a Full tests
+# check name: the planner could reuse it instead of a full run in the queue.
 name: Pre-land full tests
 
 on:
   workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 jobs:
   checks:
+    if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/checks.yml
     with:
       run-static: false
       run-fast: false
       run-full: true
       upload-coverage: false
+
+  seed:
+    # Switch false to true once the known failures are fixed.
+    if: >-
+      false && github.event_name == 'pull_request' &&
+      (github.event.action != 'edited' || github.event.changes.base)
+    uses: ./.github/workflows/qcheck-seeds.yml
+
+  laws:
+    needs: seed
+    name: Random laws, seed ${{ needs.seed.outputs.first }}
+    concurrency:
+      group: pr-laws-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      dev: ${{ steps.plan.outputs.dev }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      QCHECK_SEED: ${{ needs.seed.outputs.first }}
+      DUNE_CACHE: enabled
+    steps:
+      # As in perf-report.yml, test the PR head. Supply the tooling from
+      # the workflow revision even if the branch predates the selector.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: _laws/tooling
+          sparse-checkout: |
+            bench
+            test
+          persist-credentials: false
+
+      - name: Pin the merge bases
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "QCHECK_SEED=$QCHECK_SEED"
+          python3 _laws/tooling/bench/pr_laws.py prepare
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - name: Build the test program
+        run: dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
+        timeout-minutes: 15
+
+      - name: Run laws and replay failures
+        id: laws
+        timeout-minutes: 60
+        env:
+          BASE: ${{ steps.plan.outputs.base }}
+          DEV: ${{ steps.plan.outputs.dev }}
+        run: python3 _laws/tooling/bench/pr_laws.py --seed "$QCHECK_SEED" --base "$BASE" --dev "$DEV"
+
+      - name: Explain an interrupted comparison
+        if: ${{ failure() && steps.laws.outputs.finished != 'true' }}
+        run: |
+          if [ "${{ steps.laws.outcome }}" = skipped ]; then
+            echo "Setup or the build failed before seed $QCHECK_SEED ran." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The check for seed $QCHECK_SEED stopped or timed out before finishing the comparison." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep confirmed dev failures, including on forks
+        if: ${{ !cancelled() && hashFiles('old-laws.xml') != '' }}
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: old-laws
+          path: old-laws.xml
+          overwrite: true
+
+  report:
+    name: Report old faults
+    needs: [seed, laws]
+    # A fork has a read-only token. Its summary and artifact have the same
+    # details. File old faults even if another law broke on this PR.
+    if: >-
+      !cancelled() && needs.laws.outputs.artifact != '' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: extended-test-issues
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: old-laws
+          path: results
+      - uses: actions/github-script@v7
+        env:
+          PR_SEED: ${{ needs.seed.outputs.first }}
+          DEV_SHA: ${{ needs.laws.outputs.dev }}
+        with:
+          script: |
+            await require('./.github/scripts/report-extended.js').run({ github, context, core });

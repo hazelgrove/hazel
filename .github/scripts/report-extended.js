@@ -79,8 +79,11 @@ async function run({ github, context, core, env = process.env, results = 'result
   const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
   const read = (path) => (fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : null);
 
-  // How each seed's suite step ended.
-  const jobs = await github.rest.actions
+  // A PR supplies only confirmed failures on dev. It has no long-mode
+  // suite step, and must never comment on an already tracked property.
+  const pr = Boolean(env.PR_SEED);
+  // How each nightly seed's suite step ended.
+  const jobs = pr ? [] : await github.rest.actions
     .listJobsForWorkflowRunAttempt({
       owner,
       repo,
@@ -102,7 +105,9 @@ async function run({ github, context, core, env = process.env, results = 'result
 
   // Each failing test once, with the seeds it failed on and what they
   // found, and the seeds that failed without naming one.
-  const runs = JSON.parse(env.RUNS);
+  const runs = pr
+    ? [{ seed: env.PR_SEED, repro: `QCHECK_SEED=${env.PR_SEED} HAZEL_TEST_LAWS=all ./run_tests` }]
+    : JSON.parse(env.RUNS);
   const red = [];
   const failing = new Map();
   const unnamed = [];
@@ -110,7 +115,8 @@ async function run({ github, context, core, env = process.env, results = 'result
     const outcome = outcomeOf(run.seed);
     if (outcome === 'success') continue;
     red.push(run);
-    const xml = read(`${results}/extended-tests-junit-${run.seed}/junit_tests.xml`);
+    const xml = pr ? read(`${results}/old-laws.xml`)
+      : read(`${results}/extended-tests-junit-${run.seed}/junit_tests.xml`);
     let named = false;
     // The self-closing alternative is not optional tidiness: a passing
     // case may print as <testcase .../>, and a pattern that only knew
@@ -137,6 +143,7 @@ async function run({ github, context, core, env = process.env, results = 'result
       else c.found.push({ kind: kindOf(result[1], detail), detail, runs: [run] });
     }
     if (named) continue;
+    if (pr) throw new Error('No confirmed dev failures in the PR report.');
     const suite = (xml || '').match(/<testsuite\b[^>]*>/);
     // failures + errors together: junit's `errors` holds QCheck
     // counterexamples as well as crashes (see kindOf).
@@ -161,9 +168,10 @@ async function run({ github, context, core, env = process.env, results = 'result
     return;
   }
 
-  const runLine =
-    `**[Run ${context.runId}](${runUrl})** -- ` +
-    `${new Date().toISOString().slice(0, 10)} -- factor \`${env.FACTOR}\``;
+  const runLine = pr
+    ? `[Run ${context.runId}](${runUrl}) on the merge base with dev \`${env.DEV_SHA}\``
+    : `**[Run ${context.runId}](${runUrl})** -- ` +
+      `${new Date().toISOString().slice(0, 10)} -- factor \`${env.FACTOR}\``;
   const seedsOf = (list) =>
     `${list.length === 1 ? 'seed' : 'seeds'} ${list.map((r) => `\`${r.seed}\``).join(', ')}`;
   const reproOf = (list) => ['```sh', ...list.map((r) => r.repro), '```'].join('\n');
@@ -201,6 +209,7 @@ async function run({ github, context, core, env = process.env, results = 'result
 
   // Everything this run means to post, composed before any API call,
   // so that if filing fails the same entries go to the summary.
+  const where = pr ? 'on the merge base with dev' : 'in the nightly Extended Tests';
   const posts = [];
   for (const c of failing.values()) {
     posts.push({
@@ -209,7 +218,7 @@ async function run({ github, context, core, env = process.env, results = 'result
       runs: c.runs,
       title: `Extended Tests: \`${c.name}\` ${kinds[c.found[0].kind].verb}`,
       intro:
-        `\`${c.group} :: ${c.name}\` failed in the nightly Extended Tests; later` +
+        `\`${c.group} :: ${c.name}\` failed ${where}; later nightly` +
         ' failures are added as comments. See "When a property test fails" in' +
         ' CONTRIBUTING.md, and close this once the property is fixed.',
       entry: [
@@ -297,7 +306,8 @@ async function run({ github, context, core, env = process.env, results = 'result
         continue;
       }
       const existing = findOpen(p.marker);
-      if (existing) record(p, await comment(existing, p.entry));
+      if (existing && pr) record(p, existing.number, ' (already tracked)');
+      else if (existing) record(p, await comment(existing, p.entry));
       else if (created < CAP) record(p, await create(p.marker, p.title, p.intro, p.entry));
       else overflow.push(p);
     }
