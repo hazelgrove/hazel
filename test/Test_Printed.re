@@ -216,8 +216,8 @@ module Law = {
 
   /* Around some holes each print adds a pair of parentheses. Doubled ones are
      made one, or the text would grow each time it is read and printed. Keep
-     the outer annotation so postfix hole parens (IdTag.hole_parens_id) do
-     not lose their derived id and turn into concave grout on reprint. */
+     the outer annotation so postfix hole parens keep their opening token
+     and stay attached to their head on reprint. */
   let read_back = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
@@ -1379,7 +1379,7 @@ let tests = (
       },
     ),
     test_case(
-      "Law.read_back keeps postfix hole_parens_id when collapsing doubled parens",
+      "Law.read_back keeps postfix grouping when collapsing doubled parens",
       `Quick,
       () => {
         let e = read("x:a b((c)) + 1");

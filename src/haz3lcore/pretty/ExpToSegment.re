@@ -252,13 +252,22 @@ let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t => {
   };
 };
 
-/* Whether a hole is a postfix `(…)` stranded after its head (`b(c)` in
-   `x:a b(c) + 1`). The derived id is the only evidence that the join itself is
-   one. Every other join is the recorded operator or grout. */
-let is_hole_application = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
-  switch (ann.ids, pieces) {
-  | ([id], [_, parens]) =>
-    Id.equal(Any.rep_id(parens), IdTagged.IdTag.hole_parens_id(id))
+/* A stranded application keeps its argument in parens, or as a unit
+   for an empty argument list (MakeTerm.kids_of_unsorted). */
+let is_postfix_piece = (piece: Any.t) =>
+  switch (piece) {
+  | Exp({ term: Parens(_) | Tuple([]), annotation })
+  | Pat({ term: Parens(_) | Tuple([]), annotation })
+  | Typ({ term: Parens(_) | Prod([]), annotation })
+  | TPat({ term: Parens(_), annotation }) =>
+    IdTagged.IdTag.is_hole_parens(annotation)
+  /* No other piece can stand for postfix parentheses. */
+  | _ => false
+  };
+
+let is_hole_application = pieces =>
+  switch (pieces) {
+  | [_, arg] => is_postfix_piece(arg)
   | _ => false
   };
 
@@ -276,7 +285,7 @@ let reads_as_items = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
   && (
     switch (op_lexeme(ann)) {
     | Some(op) => String.equal(op, ";")
-    | None => !is_hole_application(ann, pieces)
+    | None => !is_hole_application(pieces)
     }
   );
 
@@ -285,8 +294,8 @@ let reads_as_items = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
 let hole_precedence =
     (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)): Precedence.t =>
   switch (op_lexeme(ann), pieces) {
-  | (_, [_, Typ(_)]) when is_hole_application(ann, pieces) => Precedence.type_sum_ap
-  | _ when is_hole_application(ann, pieces) => Precedence.ap
+  | (_, [_, Typ(_)]) when is_hole_application(pieces) => Precedence.type_sum_ap
+  | _ when is_hole_application(pieces) => Precedence.ap
   | (Some(op), [_]) =>
     prefix_operator_precedence(operator_sort(sort, pieces), op)
   | (Some(op), _) => operator_precedence(operator_sort(sort, pieces), op)
@@ -384,6 +393,17 @@ let rec sides = (piece: Any.t): sides => {
       },
   };
   switch (piece) {
+  /* A negative literal groups as a negation in either sort: `(-5)(x)`,
+     `fun (-5)(x) -> 1`. At zero only the retained spelling carries the minus. */
+  | Exp({ term: Atom(a), _ })
+  | Pat({ term: Atom(a), _ }) when Atom.is_negative(a) =>
+    prefix(Precedence.neg)
+  | Exp({ term: Atom(Int(n)), annotation })
+  | Pat({ term: Atom(Int(n)), annotation })
+      when
+        Option.exists(annotation.lexeme, ~f=String.is_prefix(~prefix="-"))
+        && Bigint.(n == zero) =>
+    prefix(Precedence.neg)
   | Exp(e) =>
     switch (e.term) {
     // Forms which we are about to strip, so we just look inside
@@ -426,19 +446,6 @@ let rec sides = (piece: Any.t): sides => {
     | Theorem(_, _, r)
     | ModuleExp(_, _, r) => ending(Exp(r), prefix(Precedence.let_))
 
-    /* A negative literal is written with its minus and read as a negation,
-       so it groups as one: `(-5)(x)`, `-5:Int`, `- (-5)`. */
-    | Atom(a) when Atom.is_negative(a) => prefix(Precedence.neg)
-    /* A retained integer spelling can carry a minus even at zero. */
-    | Atom(Int(n))
-        when
-          Option.exists(
-            e.annotation.lexeme,
-            ~f=String.is_prefix(~prefix="-"),
-          )
-          && Bigint.(n == zero) =>
-      prefix(Precedence.neg)
-
     // Indivisible, or already surrounded
     | Atom(_)
     | Var(_)
@@ -464,8 +471,6 @@ let rec sides = (piece: Any.t): sides => {
     }
   | Pat(p) =>
     switch (p.term) {
-    /* as in an expression: `fun (-5)(x) -> 1` */
-    | Atom(a) when Atom.is_negative(a) => prefix(Precedence.neg)
     | Cons(_, r) => ending(Pat(r), infix(Precedence.cons))
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Tuple([]) => closed
@@ -577,7 +582,7 @@ and hole_sides =
     | (None, [piece], _) => sides(piece).open_at(side)
     | (Some(_), [_], Left) => None
     | (_, [first, ..._], Left) => looser(own, sides(first).open_at(Left))
-    | (_, _, Right) when is_hole_application(ann, pieces) => None
+    | (_, _, Right) when is_hole_application(pieces) => None
     | (_, [_, ..._], Right) =>
       looser(own, Lazy.force(last).open_at(Right))
     };
@@ -3310,29 +3315,25 @@ let join_hole_pieces =
       List.fold_right(
         List.zip_exn(ids, List.zip_exn(pieces, segs)),
         ~init=(List.append, []),
-        ~f=((id, (piece, seg)), (join, suffix)) => {
-          let parens_id = IdTagged.IdTag.hole_parens_id(id);
-          if (Id.equal(Any.rep_id(piece), parens_id)) {
-            let seg =
-              List.map(seg, ~f=(p: Piece.t) =>
-                switch (p) {
-                | Tile(t) when Id.equal(t.id, parens_id) =>
-                  Piece.Tile({
-                    ...postfix_parens(t),
-                    id,
-                  })
-                /* any other piece is not those parens */
-                | _ => p
-                }
-              );
-            (List.append, join(seg, suffix));
-          } else {
-            (
-              spaced,
-              [Grout(Grout.mk(~id, Concave)), ...join(seg, suffix)],
+        ~f=((id, (piece, seg)), (join, suffix)) =>
+        if (is_postfix_piece(piece)) {
+          let parens_id = Any.rep_id(piece);
+          let seg =
+            List.map(seg, ~f=(p: Piece.t) =>
+              switch (p) {
+              | Tile(t) when Id.equal(t.id, parens_id) =>
+                Piece.Tile({
+                  ...postfix_parens(t),
+                  id,
+                })
+              /* any other piece is not those parens */
+              | _ => p
+              }
             );
-          };
-        },
+          (List.append, join(seg, suffix));
+        } else {
+          (spaced, [Grout(Grout.mk(~id, Concave)), ...join(seg, suffix)]);
+        }
       );
     join(first, suffix);
   /* no pieces: there is a segment for each */
