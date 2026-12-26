@@ -97,7 +97,19 @@ let touched = (~root, z, s: CachedStatics.t) => {
       | Some((_, now)) when Segment.same_pieces(seg, now) => ids
       | Some((j, _)) =>
         switch (child(before, i), child(after, j)) {
-        | (Some(old), Some(now)) =>
+        | (
+            Some({ owner: Members(_), _ } as old),
+            Some({ owner: Members(_), _ } as now),
+          ) =>
+          compare_items(
+            add(ids, ItemSpans.without_members(before, i)),
+            old,
+            now,
+          )
+        | (
+            Some({ owner: Chain(_), _ } as old),
+            Some({ owner: Chain(_), _ } as now),
+          ) =>
           compare_items(Id.Map.set(ids, ~key=id, ~data=()), old, now)
         | _ => add(ids, seg)
         }

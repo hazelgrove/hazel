@@ -426,11 +426,9 @@ let theorem_context = () => {
   Alcotest.(check(bool, "after the check", true, has_a(t)));
 };
 
-let calm_marks = () => {
+let awaiting_edit = code => {
   let start =
-    Test_Editing.parse_zipper(
-      "let y : Int = true in let b : Int = false¦ in b + y",
-    )
+    Test_Editing.parse_zipper(code)
     |> Editor.Model.mk(~root=Exp)
     |> Code.Model.mk
     |> calculate(~is_edited=true, ~statics_mode=Force);
@@ -445,7 +443,11 @@ let calm_marks = () => {
     ).
       model
     |> calculate(~is_edited=true, ~statics_mode=Defer);
-  let waiting = edit(edit(start));
+  (start, edit(edit(start)));
+};
+let calm_marks = () => {
+  let (start, waiting) =
+    awaiting_edit("let y : Int = true in let b : Int = false¦ in b + y");
   let source = Q.of_cache(waiting.statics);
   let marks = Q.display_marks(source);
   require(
@@ -462,6 +464,25 @@ let calm_marks = () => {
          marks.errors,
        )
     && List.is_empty(Q.marks(source).errors),
+  );
+};
+/* A module's header and each member have independent decoration. */
+let module_marks = () => {
+  let (start, waiting) =
+    awaiting_edit("module M¦ = { let x : Int = true; let y = 2 } in M.y");
+  let id = Option.value_exn(Indicated.site(start.editor.state.zipper));
+  let source = Q.of_cache(waiting.statics);
+  require(
+    "module originally highlighted",
+    !List.is_empty(Q.display_sites(Q.of_cache(start.statics), id)),
+  );
+  require(
+    "hide changed module name",
+    List.is_empty(Q.display_sites(source, id)),
+  );
+  require(
+    "keep its member's error",
+    List.length(Q.display_marks(source).errors) == 1,
   );
 };
 let moved_offer = () => {
@@ -676,6 +697,7 @@ let tests = (
   @ [
     Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),
     Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
+    Alcotest.test_case("module and member marks", `Quick, module_marks),
     Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
     Alcotest.test_case("no completion on moving away", `Quick, moved_offer),
     Alcotest.test_case("Tab during debounce", `Quick, fast_tab),
