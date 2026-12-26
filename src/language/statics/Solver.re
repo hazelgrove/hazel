@@ -358,34 +358,29 @@ let solve =
     let singleton = ((_, (ctx, ty))) =>
       Option.is_some(LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty));
     let in_type = of_kind(Poly.equal(InType));
-    /* Where a field is expected, even a variable may be its value.
-       The next walk will say whether it is lifted. */
-    if (List.exists(in_type, ~f=singleton)) {
-      in_type;
-    } else if (!List.is_empty(types)) {
-      let single = List.filter(types, ~f=singleton);
-      if (List.is_empty(in_type) && !List.is_empty(single)) {
-        single;
-      } else if (!List.is_empty(joined)
-                 && !
-                      List.exists(givens, ~f=((_, (ctx, ty))) =>
-                        LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
-                      )) {
-        /* No tuple to read again. Keep ordinary conflicts between
-           arguments, as in pair([1], booleans), at the use. */
-        givens;
-      } else {
-        types;
-      };
-    } else if (!List.is_empty(expected)) {
-      expected;
-    } else if (List.exists(joined, ~f=((_, (_, ty))) => Typ.is_unknown(ty))) {
+    let has_no_tuple =
+      !
+        List.exists(givens, ~f=((_, (ctx, ty))) =>
+          LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
+        );
+    /* The first of these that there is. */
+    [
+      /* Where a field is expected, even a variable may be its value.
+         The next walk will say whether it is lifted. */
+      List.exists(in_type, ~f=singleton) ? in_type : [],
+      List.is_empty(in_type) ? List.filter(types, ~f=singleton) : [],
+      /* Without a tuple to read again, a list says no less than a type. Keep
+         ordinary conflicts between arguments, as in pair([1], booleans), at
+         the use. */
+      !List.is_empty(types) && has_no_tuple ? givens : types,
+      expected,
       /* An unsuccessful meet has its own mark on the list or branches. */
-      joined;
-    } else {
-      /* A successful meet of literals is still from literals. */
-      givens;
-    };
+      List.exists(joined, ~f=((_, (_, ty))) => Typ.is_unknown(ty))
+        ? joined : [],
+    ]
+    |> List.find(~f=best => !List.is_empty(best))
+    /* A successful meet of literals is still from literals. */
+    |> Option.value(~default=givens);
   };
   /* A use may be given what another one makes, `pair(id(1), true)`. That one is
      what its own arguments say, and an error if they do not agree with what is
