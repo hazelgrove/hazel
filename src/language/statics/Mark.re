@@ -75,7 +75,6 @@ type hidden_error =
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
   | HiddenType(hidden_error)
-  | ModuleExtraMember(string)
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)
@@ -238,7 +237,6 @@ let syntax_mark: t => option(syntax_mark) =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_)
   | HiddenType(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)

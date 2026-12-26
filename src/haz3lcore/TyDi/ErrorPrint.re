@@ -377,13 +377,10 @@ let hidden_error: Mark.hidden_error => string =
     ++ "."
     ++ name
     ++ " or make the type a parameter of the signature";
-let extra_member = name =>
-  "Module has members its signature does not declare: " ++ name;
 
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
-  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
@@ -412,11 +409,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-    ++ (
-      Option.is_some(Typ.name_of(ana))
-      && fits_at_written_signature(ctx, ~ana, ~syn)
-        ? write_signature : ""
-    )
+    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     let tys = Typ.of_source(tys);
@@ -559,7 +552,6 @@ let exp_mark_to_string =
     )
   | LabelNotFound(name, labels) =>
     string_of_parts(~ctx, label_not_found_parts(name, labels))
-  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | ModuleMissingMembers(names) =>
     string_of_parts(~ctx, module_missing_members_parts(names))
@@ -672,7 +664,6 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
   | TypWantProduct(ty) => string_of_parts(~ctx, want_product_parts(ty))
-  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
@@ -773,7 +764,6 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_)
   | HiddenType(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
@@ -818,7 +808,6 @@ let sig_mark_string: Mark.t => string =
 
 let tpat_mark_string: Mark.t => string =
   fun
-  | ModuleExtraMember(name) => extra_member(name)
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate

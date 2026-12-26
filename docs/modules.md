@@ -107,14 +107,14 @@ A view can also declare `type T = A.T`. Both approaches keep the choice of
 A module may have more members than the signature in two cases. The others are then
 left out, values and types alike:
 
-1. **A module that is written out**, except as a direct function argument.
+1. **A module that is written out**, including a direct function argument.
 2. **Any module at which the signature is written**: `(m : S)`, `let a : S = m`,
    `module M : S = m`, the last two also as items.
 
 ```
 let a : { let x : Int } = { let h = 1; let x = h } in a.x                 -- 1
 let a : { let x : Int } = { let h = 1; let x = h } in a.h                 -- error: no member h
-let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- error at h
+let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- 1
 let m = { let h = 1; let x = 2 } in (m : { let x : Int }).x               -- 2
 let m = { let h = 1; let x = 2 } in
 let f = fun (m : { let x : Int }) -> m.x in f(m)                          -- error at m

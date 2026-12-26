@@ -600,7 +600,6 @@ and uexp_to_info_map =
          may have more members than S (ModuleHelpers.at_written_signature). */
       ~ana_written=false,
       ~result=false,
-      ~argument=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       /* What the let that [uexp] is the definition of quantifies it over, and
@@ -619,7 +618,6 @@ and uexp_to_info_map =
       ~is_in_filter,
       ~ana_written,
       ~result,
-      ~argument,
       ~only_type,
       ~ancestors,
       ~probe_ids,
@@ -689,7 +687,6 @@ and uexp_to_info_map_core =
       ~ana,
       ~ana_written=false,
       ~result=false,
-      ~argument=false,
       ~is_in_filter,
       ~is_ap_head=false,
       ~only_type: bool,
@@ -953,7 +950,6 @@ and uexp_to_info_map_core =
         ~only_type=only_type,
         ~ana_written=false,
         ~result=false,
-        ~argument=false,
         ~ancestors=ancestors_inclusive,
         ~own_tvars=[],
         ~scope=scope,
@@ -972,7 +968,6 @@ and uexp_to_info_map_core =
           ~only_type,
           ~ana_written,
           ~result,
-          ~argument,
           ~ancestors,
           ~probe_ids,
           ~own_tvars,
@@ -2174,7 +2169,7 @@ and uexp_to_info_map_core =
       );
     | Parens(e) =>
       let (e, e_elab, m) =
-        go(~ana, ~ana_written, ~result, ~argument, ~is_ap_head, e, m);
+        go(~ana, ~ana_written, ~result, ~is_ap_head, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -2186,7 +2181,7 @@ and uexp_to_info_map_core =
       );
     | Projector(data, e) =>
       let (e, e_elab, m) =
-        go(~ana, ~ana_written, ~result, ~argument, ~is_ap_head, e, m);
+        go(~ana, ~ana_written, ~result, ~is_ap_head, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -3156,7 +3151,7 @@ and uexp_to_info_map_core =
         | None =>
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
-          let (arg, arg_elab, m) = go(~argument=true, ~ana=ty_in, arg, m);
+          let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
           let (arg_elab, m) =
             cast_in_program(
               ascribe_argument_of(ctx, ~fn=fn_elab, ty_in),
@@ -4711,49 +4706,6 @@ and uexp_to_info_map_core =
         };
       let (c, m) = go_items(~ctx, ~siblings=[], items, m);
       let have_items = ModuleHelpers.exports(c.members);
-      let m =
-        switch (ana_items) {
-        /* A direct argument must supply exactly the declared members. If it
-           already lacks one, report the missing member first. */
-        | Some(expected)
-            when
-              argument
-              && !Sig.has_hole_item(expected)
-              && List.is_empty(
-                   ModuleHelpers.missing_items(
-                     ~ana_items=expected,
-                     have_items,
-                   ),
-                 ) =>
-          let extra =
-            ModuleHelpers.missing_items(~ana_items=have_items, expected);
-          List.fold(extra, ~init=m, ~f=(m, item) =>
-            switch (Sig.declared_value(item), item.term) {
-            | (Some((name, id)), _) =>
-              switch (Map.lookup(id, m)) {
-              | Some(InfoPat(p)) =>
-                append_mark_any(
-                  m,
-                  Pat(p.user_term),
-                  [ModuleExtraMember(name)],
-                )
-              | _ => m
-              }
-            | (None, SigType({ term: Var(x), _ } as tp, _)) =>
-              switch (Map.lookup(TPat.rep_id(tp), m)) {
-              | Some(InfoTPat(p)) =>
-                append_mark_any(
-                  m,
-                  TPat(p.user_term),
-                  [ModuleExtraMember(TyVar.written(x))],
-                )
-              | _ => m
-              }
-            | _ => m
-            }
-          );
-        | _ => m
-        };
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
       /* [kept_items] are the members that the signature leaves the module, and
@@ -7886,12 +7838,7 @@ and label_to_info_map =
 
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let uexp_to_info_map =
-  uexp_to_info_map(
-    ~is_ap_head=false,
-    ~ana_written=false,
-    ~result=true,
-    ~argument=false,
-  );
+  uexp_to_info_map(~is_ap_head=false, ~ana_written=false, ~result=true);
 
 /* Outside of a let's passes, every info is wanted. The other arguments say
    where in a rule a pattern stands: outside, it stands on its own. */

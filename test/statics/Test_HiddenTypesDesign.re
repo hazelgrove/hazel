@@ -262,7 +262,7 @@ let programs: list((string, list(row))) = [
         "an argument with another member",
         "let f = fun (m : { let x : Int }) -> m.x in\nmodule W = { let x = 1; let y = 2 } in\nf(W)",
         Errors([
-          "W: Expecting type { let x:Int } but got inconsistent type { let x:Int; let y:Int }",
+          "W: Expecting type { let x:Int } but got inconsistent type { let x:Int; let y:Int }; to leave out its other members, write the signature at the module, e.g. (m : S)",
         ]),
       ),
       row(
@@ -560,14 +560,35 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~instead=
-          Gives({
-            ty: "Int",
-            value: "1",
-          }),
         "a module written out as an argument, with another member",
         "let f = fun (m : { let x : Int }) -> m.x in\nf({ let x = 1; let y = 2 })",
-        Errors(["y: Module has members its signature does not declare: y"]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "helper beside a hidden type",
+        "let f = fun (m : { type T; let x : T }) -> 1 in f({ type T = Int; let helper = 1; let x = helper })",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "helper beside a nested hidden type",
+        "let f = fun (m : { module I : { type T; let x : T } }) -> 1 in f({ module I = { type T = Int; let helper = 1; let x = helper } })",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "an existing module needs an explicit signature",
+        "let f = fun (m : { type T; let x : T }) -> 1 in module W = { type T = Int; let helper = 1; let x = helper } in f(W)",
+        Errors([
+          "W: Expecting type { type T; let x:T' } but got inconsistent type { type T = Int; let helper:Int; let x:Int }; to leave out its other members, write the signature at the module, e.g. (m : S)",
+        ]),
       ),
       row(
         "a value of unknown type at a hidden type",

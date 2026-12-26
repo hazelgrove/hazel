@@ -127,7 +127,7 @@ let t = Stack.top(Stack.push(1, Stack.empty)) in
 # 28. Error: a member that is left out is not in the module #
 let hidden = Stack.default in
 
-# 29. Error. A direct argument must have exactly the listed members. #
+# 29. So may one that is written out as an argument #
 let greet = fun (m : {let name : String}) -> "hello " ++ m.name in
 let g1 = greet({let first = "Ada"; let name = first ++ "!"}) in
 
