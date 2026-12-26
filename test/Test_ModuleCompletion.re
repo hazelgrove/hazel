@@ -1464,6 +1464,19 @@ let let_in_cases = [
     Exp,
     "module M = {\nlet a = 1;\nlet b = 2 index\n} in\n1",
   ),
+  /* a `let` on a member line, but where the member above wants an expression */
+  (
+    "the definition of the member above",
+    Mod,
+    "let a =\nlet b = 2 in\nb;\nlet d = 3",
+  ),
+  ("a function's body", Mod, "let f = fun x ->\nlet b = x in\nb;\nlet d = 3"),
+  ("an operand", Mod, "let a = 1 +\nlet b = 2 in\nb;\nlet d = 3"),
+  (
+    "a definition in a module in a program",
+    Exp,
+    "module M = {\n  let a =\n  let b = 2 in\n  b\n} in\nM.a",
+  ),
   (
     "what a `case` matches",
     Mod,
