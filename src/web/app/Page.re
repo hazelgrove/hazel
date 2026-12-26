@@ -25,6 +25,20 @@ module Model = {
 
   let equal = phys_equal;
 
+  /* Only offer the command on a slide that has the panel. */
+  let outline_of = (editors: Editors.Model.t) =>
+    switch (editors) {
+    | Scratch(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code({ editor, outline, _ }) => Some((editor, outline))
+      | Drv(_) => None
+      }
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => None
+    };
+
   let tutorial_reference_of =
       (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
     switch (editors) {
@@ -678,6 +692,13 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
+    let outline =
+      switch (Model.outline_of(model.editors)) {
+      | None => []
+      | Some(_) =>
+        let show = inject(Globals(Set(ShowOutline(true))));
+        [of_shortcut(~action=OutlineFollow.enter(~show), FocusOutline)];
+      };
     Editors.Selection.get_cursor_info(
       ~settings=model.globals.settings,
       ~inject=a => inject(Editors(a)),
@@ -773,6 +794,7 @@ module Selection = {
          /* Export / Diagnostics */
          of_shortcut(~action=inject(Globals(ExportForInit)), ExportForInit),
          of_shortcut(~action=inject(Benchmark(Start)), RunBenchmark),
+         ...outline,
        ]);
   };
 };
@@ -874,32 +896,7 @@ module View = {
       );
     };
     [
-      Key.listener(~f=key =>
-        switch (key) {
-        | {
-            key: D("o" | "O" | "ø"),
-            ctrl: Up,
-            alt: Down,
-            shift: Up,
-            meta: Up,
-            _,
-          } =>
-          switch (
-            OutlineFollow.enter(
-              ~show=inject(Globals(Set(ShowOutline(true)))),
-            )
-          ) {
-          | Some(effect) =>
-            Effect.Many([
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              effect,
-            ])
-          | None => handle_key_event(key)
-          }
-        | _ => handle_key_event(key)
-        }
-      ),
+      Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
       Attr.on_blur_js_of_ocaml(_ =>
@@ -1082,23 +1079,16 @@ module View = {
         ),
       );
     let outline =
-      switch (editors) {
-      | Scratch(m)
-      | Documentation(m) =>
-        switch (List.nth_exn(m.scratchpads, m.current).kind) {
-        | Code({ editor, outline, _ }) =>
-          OutlineControl.view(
-            ~globals,
-            ~problems=problem_collection,
-            ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
-            editor,
-            outline,
-          )
-        | Drv(_) => Node.none
-        }
-      | Tutorial(_)
-      | Exercises(_)
-      | Config(_) => Node.none
+      switch (Model.outline_of(editors)) {
+      | None => Node.none
+      | Some((editor, outline)) =>
+        OutlineControl.view(
+          ~globals,
+          ~problems=problem_collection,
+          ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
+          editor,
+          outline,
+        )
       };
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);

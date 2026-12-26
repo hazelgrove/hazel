@@ -229,6 +229,20 @@ let edited =
   (moves @ actions, final);
 };
 
+/* Give an edit a chance both to disturb one check and to leave another
+   untouched. There are results before and after definitions with errors. */
+let programs_with_tests = (~root) => {
+  let sep = Sort.equal(root, Mod) ? "; " : " in ";
+  [|
+    "test true end; test false end; let x = missing" ++ sep ++ "x",
+    "module M = {let a = bad; test true end; let b = missing}"
+    ++ sep
+    ++ "test false end; 0",
+    "let x = 1" ++ sep ++ "test x == 1 end; test x == 2 end; y",
+    "let f(x) = test x > 0 end; x" ++ sep ++ "f(1); f(0); test true end",
+  |];
+};
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
@@ -237,25 +251,28 @@ let item_programs = (~root): array(string) => {
       ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
       : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
   let sep = Sort.equal(root, Mod) ? ";" : " in";
-  [|
-    "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
-    "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
-    "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
-    "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
-    "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
-    "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
-    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
-    outer("  let a = 1;\n  let b = ", "M.a"),
-    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
-    outer("  let a = 1\n  let b = 2", "M.b"),
-    outer(
-      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
-      "M.N.x",
-    ),
-    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
-    "case x\n| 1 => 2\n| y => ",
-    "module M = {\n  let x = 1;\n  let y = (2",
-  |];
+  Array.append(
+    [|
+      "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+      "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
+      "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
+      "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
+      "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
+      "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+      outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+      outer("  let a = 1;\n  let b = ", "M.a"),
+      outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+      outer("  let a = 1\n  let b = 2", "M.b"),
+      outer(
+        "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+        "M.N.x",
+      ),
+      outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+      "case x\n| 1 => 2\n| y => ",
+      "module M = {\n  let x = 1;\n  let y = (2",
+    |],
+    programs_with_tests(~root),
+  );
 };
 
 /* Close a module from the middle of a member, then type on that line.
