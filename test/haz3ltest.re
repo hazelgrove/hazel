@@ -197,6 +197,7 @@ let suites =
     @ [
       Test_CompletionItems.tests,
       Test_CompletionLaw.tests,
+      Test_Program.tests,
       Test_ModuleCompletion.tests,
       Test_ReadOnlyCells.tests,
     ],

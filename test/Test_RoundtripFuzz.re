@@ -233,6 +233,11 @@ let item_programs = (~root): array(string) => {
   let sep = Sort.equal(root, Mod) ? ";" : " in";
   [|
     "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+    "#before#\nlet a = 1"
+    ++ sep
+    ++ "\n\n#between#\nlet b = a"
+    ++ sep
+    ++ "\n\nb\n#after#",
     "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
     "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
     "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
