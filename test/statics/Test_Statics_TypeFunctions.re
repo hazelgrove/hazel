@@ -173,19 +173,37 @@ let y : PResult(String)(Bool) = E("no") in
         },
       )
     ),
-    /* Alexander's B2T2 slides: a polymorphic constructor whose expected
-       type says nothing about its type arguments is used at unknown ones,
-       as before `Option` was parameterized, rather than rejected. */
-    test_case("constructors in synthetic position", `Quick, () =>
-      no_errors(
-        "no errors",
-        {|let a = Some(3) in
+    test_case(
+      "constructors in synthetic position",
+      `Quick,
+      () => {
+        let src = {|let a = Some(3) in
 let b = [Some(1), None] in
 let f = Some in
 type PResult = abs err -> abs ok -> + E(err) + D(ok) in
 let d = D(true) in
-(a, b, f(2), d)|},
-      )
+(a, b, f(2), d)|};
+        switch (static_errors(src)) {
+        | [
+            TypeArgumentsNotFound({
+              arguments:
+                [
+                  [
+                    { name: "err", missing: Some(Unsaid), _ },
+                    { name: "ok", found: Some({ term: Atom(Bool), _ }), _ },
+                  ],
+                ],
+              _,
+            }),
+          ] =>
+          ()
+        | marks =>
+          failf(
+            "expected only the missing err of D(true), got %s",
+            String.concat(List.map(marks, ~f=Mark.show)),
+          )
+        };
+      },
     ),
     test_case("an analyzed constructor is still checked", `Quick, () =>
       check_marks(

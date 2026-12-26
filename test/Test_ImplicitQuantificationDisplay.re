@@ -423,7 +423,7 @@ let tests = (
       },
     ),
     test_case(
-      "a constructor reads as declared where nothing says its type arguments",
+      "the inspector distinguishes bare, partially inferred and specialized constructors",
       `Quick,
       () => {
         let res = "type Res(err, ok) = + Bad(err) + Good(ok) in ";
@@ -442,7 +442,10 @@ let tests = (
         List.iter(
           [
             ("Bad", ": err -> Res ( err , ok )"),
-            ("Good(3)", ": ok -> Res ( err , ok )"),
+            (
+              "Good(3)",
+              "Type argument err is not determined by this use ; apply it to type arguments, e.g. Good@<Int, Int>",
+            ),
             (
               "(Bad : Int -> Res(Int, Bool))",
               ": Int -> Res ( Int , Bool ) equals expected type",

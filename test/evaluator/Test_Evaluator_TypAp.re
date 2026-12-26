@@ -254,25 +254,16 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
       `Quick,
       () => {
         let (ok, _) = evaluated_is_self_typed_ctr({|Some(3)|}, "Some");
-        check(
-          bool,
-          "Some specialized at the type of its payload",
-          true,
-          ok,
-        );
+        check(bool, "Some specialized at the type of its payload", true, ok);
       },
     ),
     test_case(
       "Prelude Either: R(true) with an unknown left type",
       `Quick,
       () => {
-        let (ok, _) = evaluated_is_self_typed_ctr({|R@<?, Bool>(true)|}, "R");
-        check(
-          bool,
-          "R specialized with an unknown left type",
-          true,
-          ok,
-        );
+        let (ok, _) =
+          evaluated_is_self_typed_ctr({|R@<?, Bool>(true)|}, "R");
+        check(bool, "R specialized with an unknown left type", true, ok);
       },
     ),
     test_case(
