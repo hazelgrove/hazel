@@ -42,9 +42,12 @@ type span = {
   /* the item without edge whitespace or its `;` */
   core: (int, int),
   /* its lines [lo, hi), None when it shares one: from its first line's
-     start, with that line's indentation and the comment lines directly above
+     start, with that line's indentation and the comment and blank lines above
      it, through the last linebreak after its end and what shares that line */
   lines: option((int, int)),
+  /* From the first attached comment or blank line to just past the
+     last inline comment, excluding the boundary space and indent. */
+  attached: (int, int),
   /* the indentation of the line its core starts on */
   base_col: int,
   /* a module literal's brace tile, whose child is the member level */
@@ -97,7 +100,10 @@ type site =
   | Run(int, int, int);
 
 /* a module literal's brace, and its index in the segment holding it */
-let brace_of: (array(Piece.t), site) => option((int, Tile.t));
+let brace_of:
+  (~empty: bool=?, array(Piece.t), site) => option((int, Tile.t));
+let brace: (Tile.t, Segment.t) => Piece.t;
+let with_members: (site, (int, Tile.t), Segment.t) => (int, Piece.t);
 /* the span's definition body, if it is a definition */
 let site_of: (level, int) => option(site);
 /* the ids of a member level's separators */
@@ -133,3 +139,6 @@ let module_item:
 let chain_item:
   (~line: option(int)=?, Segment.t) =>
   option((list(Segment.t), Segment.t => Segment.t, option(int)));
+
+/* Scrutinee and each rule with its own expression body. */
+let rule_parts: Segment.t => list(Segment.t);

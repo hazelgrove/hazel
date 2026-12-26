@@ -435,120 +435,8 @@ module Local = {
         (~before=[], seg: Segment.t): Segment.t =>
       normalize_runs(~before, seg);
 
-    /* Module-body hygiene, applied recursively wherever a module literal
-       appears. Two passes over a ModBody child segment:
-       - separators: drop dangling member `;` (leading after `{`, trailing
-         before `}`, or doubled after a member delete);
-       - vertical whitespace: linebreak runs that FOLLOW a member `;`
-         normalize to one blank line (mirroring the top-level policy);
-         every other run to a single linebreak. Runs-only, like the
-         top-level pass: single-line modules are never exploded. */
-    let is_semi = (p: Piece.t): bool =>
-      switch (p) {
-      | Tile(t) => Tile.is_semi(t)
-      | _ => false
-      };
-    let is_space = (p: Piece.t): bool =>
-      switch (p) {
-      | Secondary({ content: Whitespace(w), _ }) => w != Token.linebreak
-      | _ => false
-      };
     let is_mod_body = (t: Tile.t): bool =>
       t.form == Form.Compound(ModBody) && Tile.mold(t).in_ == [Sort.Mod];
-    let clean_member_separators = (~before=[], seg: Segment.t): Segment.t => {
-      let rec next_tok = ps =>
-        switch (ps) {
-        | [] => None
-        | [Piece.Secondary(_), ...rest] => next_tok(rest)
-        | [p, ..._] => Some(p)
-        };
-      /* Cleanup is confined to new joins. Even an incomplete old member or
-         hand-spaced separator elsewhere in this module is outside the edit. */
-      let id = Option.map(~f=Piece.id);
-      let rec boundaries = (prev, ps, acc) =>
-        switch (ps) {
-        | [] => acc
-        | [p, ...rest] =>
-          let acc =
-            Id.Map.set(
-              acc,
-              ~key=Piece.id(p),
-              ~data=(id(prev), id(next_tok(rest))),
-            );
-          let prev =
-            switch (p) {
-            | Piece.Secondary(_) => prev
-            | _ => Some(p)
-            };
-          boundaries(prev, rest, acc);
-        };
-      let old_boundaries = boundaries(None, before, Id.Map.empty);
-      let unchanged = (prev, p, rest) =>
-        Id.Map.find(old_boundaries, Piece.id(p))
-        == Some((id(prev), id(next_tok(rest))));
-      /* Deleting a member leaves a convex grout in its slot (destruct
-         replaces, it does not remove); a hole standing alone between
-         separators/edges is that leftover, and goes together with the
-         separator collapse below. Holes INSIDE a member (e.g. `let x = ?`)
-         have a non-separator neighbor and are kept. */
-      let is_member_boundary = (tok: option(Piece.t)): bool =>
-        Option.for_all(tok, ~f=is_semi);
-      let rec drop_hole_members = (prev_tok: option(Piece.t), ps) =>
-        switch (ps) {
-        | [] => []
-        | [Piece.Grout(_) as g, ...rest] =>
-          !unchanged(prev_tok, g, rest)
-          && is_member_boundary(prev_tok)
-          && is_member_boundary(next_tok(rest))
-            ? drop_hole_members(prev_tok, rest)
-            : [g, ...drop_hole_members(Some(g), rest)]
-        | [Piece.Secondary(_) as p, ...rest] => [
-            p,
-            ...drop_hole_members(prev_tok, rest),
-          ]
-        | [p, ...rest] => [p, ...drop_hole_members(Some(p), rest)]
-        };
-      let rec go = (prev_tok: option(Piece.t), ps: list(Piece.t)) =>
-        switch (ps) {
-        | [] => []
-        | [p, ...rest] when is_semi(p) =>
-          let dangling =
-            switch (prev_tok, next_tok(rest)) {
-            | (None, _) => true /* leading */
-            | (_, None) => true /* trailing */
-            | (_, Some(r)) => is_semi(r) /* doubled */
-            };
-          dangling && !unchanged(prev_tok, p, rest)
-            ? go(prev_tok, rest) : [p, ...go(Some(p), rest)];
-        | [Piece.Secondary(_) as p, ...rest] => [p, ...go(prev_tok, rest)]
-        | [p, ...rest] => [p, ...go(Some(p), rest)]
-        };
-      /* Canonical `x;` — drop space runs that sit directly before a
-         member separator (deletes leave one behind). */
-      let rec trim_space_before_semi = (prev, ps: list(Piece.t)) =>
-        switch (ps) {
-        | [] => []
-        | [p, ...rest] when is_space(p) =>
-          let rec upcoming = qs =>
-            switch (qs) {
-            | [q, ...more] when is_space(q) => upcoming(more)
-            | [q, ..._] when is_semi(q) => true
-            | _ => false
-            };
-          upcoming(rest) && !unchanged(prev, p, rest)
-            ? trim_space_before_semi(prev, rest)
-            : [p, ...trim_space_before_semi(prev, rest)];
-        | [Piece.Secondary(_) as p, ...rest] => [
-            p,
-            ...trim_space_before_semi(prev, rest),
-          ]
-        | [p, ...rest] => [p, ...trim_space_before_semi(Some(p), rest)]
-        };
-      seg
-      |> drop_hole_members(None, _)
-      |> go(None, _)
-      |> trim_space_before_semi(None, _);
-    };
     let normalize_member_whitespace = (~before=[], seg: Segment.t): Segment.t =>
       normalize_runs(~before, ~module_body=true, seg);
 
@@ -578,11 +466,7 @@ module Local = {
                 ~f=(old, child) => {
                   let child = walk(child);
                   is_mod_body(t)
-                    ? normalize_member_whitespace(
-                        ~before=old,
-                        clean_member_separators(~before=old, child),
-                      )
-                    : child;
+                    ? normalize_member_whitespace(~before=old, child) : child;
                 },
               );
             List.for_all2_exn(children, t.children, ~f=Segment.ptr_eq)
@@ -1499,12 +1383,24 @@ module Local = {
       };
     | Delete(BindingClause, path) =>
       let target_id = path_to_id(initial_node_map, path);
-      PerformUtils.destruct(
-        ~defs_exclude_bodies=true,
-        initial_z,
-        target_id,
-        syntax,
-      );
+      switch (
+        EntryEdit.apply(
+          ~root=syntax.root,
+          Zipper.unselect_and_zip(initial_z),
+          [target_id],
+          Delete,
+        )
+      ) {
+      | Ok({ program, _ }) =>
+        Ok({
+          ...Zipper.unzip(program),
+          refractors: initial_z.refractors,
+        })
+      | Error(why) =>
+        Error(
+          Action.Failure.Composition_action_failure(EntryEdit.describe(why)),
+        )
+      };
     | Delete(Body, path)
         when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
       Utils.member_body_error("delete the body")
