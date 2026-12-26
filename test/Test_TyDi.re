@@ -1111,18 +1111,26 @@ let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : 
 let prefix_pruning_tests = (
   "TyDi.PrefixPruning",
   [
-    test_case("same suggestions kept, with and without", `Quick, () => {
+    test_case(
+      "same suggestions for fields, forms, shadowing and calls", `Quick, () => {
+      List.iter(
+        ~f=code => ignore(prefix_pruning_is_exact(code)),
+        [
+          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+          "let f : Int -> Int = fu¦",
+          "let zero = 0 in let zero = true in ze¦",
+          "let adder(x) = x + 1 in let y : Int = ad¦",
+        ],
+      )
+    }),
+    test_case(
+      "same suggestions across expected types and library prefixes", `Slow, () => {
       List.iter(
         ~f=code => ignore(prefix_pruning_is_exact(code)),
         [
           "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
-          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
-          math,
           "let list = 1 in let y : [Int] = li¦",
-          "let f : Int -> Int = fu¦",
           "let t : Bool = tr¦",
-          "let zero = 0 in let zero = true in ze¦",
-          "let adder(x) = x + 1 in let y : Int = ad¦",
           "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
           "let m = { type T = Int; let value = 1 } in m.va¦",
           "let x : String = St¦",

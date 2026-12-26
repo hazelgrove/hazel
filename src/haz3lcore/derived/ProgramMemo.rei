@@ -1,13 +1,13 @@
 /* The function with its last results kept: a few of large programs, many of
-   small ones. [segment] selects the program in the key */
-let by_size: (~segment: 'a => Segment.t, 'a => 'b, 'a) => 'b;
+   small ones. Each key holds the context and the exact program. */
+type key('a) = ('a, Segment.t);
+let by_size: (key('a) => 'b, key('a)) => 'b;
 let is_large: Segment.t => bool;
 
 /* On a miss, give the builder the previous result if it is still here.
    The result for a key must be the same with or without that hint. */
 let incremental:
-  (~segment: 'a => Segment.t, (option('b), 'a) => 'b, ~previous: 'a=?, 'a) =>
-  'b;
+  ((option('b), key('a)) => 'b, ~previous: key('a)=?, key('a)) => 'b;
 let small_bound: int;
 let large_bound: int;
 

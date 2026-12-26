@@ -1397,21 +1397,21 @@ let program_cache_bound = ProgramMemo.small_bound;
 
 let program = {
   let memo =
-    ProgramMemo.incremental(
-      ~segment=((_, (seg, _, _))) => seg,
-      (prior, (root, (seg, shapes, rows))) => {
-        let cache =
-          switch (prior) {
-          | Some((_, cache)) => cache
-          | None => Incr.mk_cache()
-          };
-        (Incr.of_segment(~root, ~cache, seg, shapes, rows), cache);
-      },
-    );
+    ProgramMemo.incremental((prior, ((root, shapes, rows), seg)) => {
+      let cache =
+        switch (prior) {
+        | Some((_, cache)) => cache
+        | None => Incr.mk_cache()
+        };
+      (Incr.of_segment(~root, ~cache, seg, shapes, rows), cache);
+    });
   (~root, ~previous=?, seg, shape_map, refractor_rows) => {
     let root = Segment.root_sort(root);
-    let previous = Option.map(previous, ~f=key => (root, key));
-    fst(memo(~previous?, (root, (seg, shape_map, refractor_rows))));
+    let previous =
+      Option.map(previous, ~f=((seg, shapes, rows)) =>
+        ((root, shapes, rows), seg)
+      );
+    fst(memo(~previous?, ((root, shape_map, refractor_rows), seg)));
   };
 };
 

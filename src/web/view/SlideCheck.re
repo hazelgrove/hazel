@@ -81,7 +81,12 @@ let deliver = (~refresh, request_id, reply) =>
            the very same render. Commands and check-only questions have
            no reason to wait, and slow runs must not hold back marks. */
         if (f.expects_value && Option.is_none(SlideCommands.pending^)) {
-          after_ms^(80, show);
+          /* The timer can fire between the two messages just before
+             a frame. Check again in that frame so a value already
+             delivered by then carries both updates. */
+          after_ms^(80, () =>
+            after_frame^(show)
+          );
         } else {
           after_frame^(show);
         };
