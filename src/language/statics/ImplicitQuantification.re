@@ -78,11 +78,12 @@ type variable = (TyVar.t, Id.t);
 
 /* In order of occurrence, skipping names already in scope. Only look up
    candidates, so that unrelated additions to the context do not matter. */
-let names_for = (ctx: Ctx.t, ids: list(Id.t)): list(variable) => {
+let names_for = (~avoid=[], ctx: Ctx.t, ids: list(Id.t)): list(variable) => {
   let rec next = i => {
     let letter = String.make(1, Char.of_int_exn(97 + i mod 26));
     let name = i < 26 ? letter : letter ++ Int.to_string(i / 26);
-    is_free(ctx, name) ? (i + 1, TyVar.of_written(name)) : next(i + 1);
+    is_free(ctx, name) && !List.mem(avoid, name, ~equal=String.equal)
+      ? (i + 1, TyVar.of_written(name)) : next(i + 1);
   };
   List.fold_map(
     ids,

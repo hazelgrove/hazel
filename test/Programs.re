@@ -480,6 +480,12 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
+/* An unfinished field beside a known one still lets the latter
+   be projected. An identity must preserve this observation too. */
+let via_identity = (~project, fn, value) =>
+  project
+    ? fn ++ "((?=7, known=" ++ value ++ ")).known" : fn ++ "(" ++ value ++ ")";
+
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
   let written = t => written(scope, t, st);
@@ -983,11 +989,15 @@ and gen_quantified_definition = (scope, st) => {
     );
   let src =
     Printf.sprintf(
-      "let %s = (let freshId = %s in let _ = freshId((%s)) in freshId(%s))",
+      "let %s = (let freshId = %s in let _ = freshId((%s)) in %s)",
       x,
       id,
       input.implicit,
-      value,
+      via_identity(
+        ~project=scope.options.unknowns && percent(25, st),
+        "freshId",
+        value,
+      ),
     );
   (bind(scope, x, t), [src]);
 }

@@ -197,6 +197,7 @@ let free_vars:
 
 /* Whether a `?` is in the type. */
 let has_unknown: t => bool;
+let has_label_hole: t => bool;
 
 /* As free_vars, with those in the arguments of names (TypWalk). */
 let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);

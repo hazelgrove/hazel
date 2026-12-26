@@ -52,6 +52,7 @@ type t = {
   walked: ref(Id.Map.t(walked)),
 }
 and solution = {
+  quantified: bool,
   depends_on: list(Typ.t),
   known,
 }
@@ -197,6 +198,7 @@ let rec parameter = (t: t, ctx, p: Pat.t, ana) =>
   | _ => ana
   };
 
+let discarded = (t: t) => !List.is_empty(t.uses);
 let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
@@ -332,6 +334,12 @@ let next = (t: t, ctx, result, map): known => {
   };
   let rec learn = (~settle) => {
     let answers = ask(~settle);
+    /* Syntax with temporary ids can ask for an argument more than
+       once. The solver has one cell per id, so record one answer. */
+    let by_id = entries =>
+      List.fold(entries, ~init=Id.Map.empty, ~f=(map, (id, data)) =>
+        Id.Map.set(map, ~key=id, ~data)
+      );
     let parameter = id => List.mem(t.parameters, id, ~equal=Id.equal);
     let types =
       List.fold(answers, ~init=t.known.types, ~f=(types, (id, answer)) =>
@@ -342,7 +350,13 @@ let next = (t: t, ctx, result, map): known => {
         | Endless
         | OutOfScope(_) when parameter(id) =>
           Id.Map.set(types, ~key=id, ~data=Some(StaticsBase.syn))
-        | Found(ty) => Id.Map.set(types, ~key=id, ~data=Some(ty))
+        | Found(ty) =>
+          /* A cast to a label hole must wait for that hole to be
+             filled. Inferring that cast can block even a projection
+             of a different, known field. Do not guess a label. */
+          let ty =
+            Typ.has_label_hole(ty) ? Typ.temp(Unknown(Internal)) : ty;
+          Id.Map.set(types, ~key=id, ~data=Some(ty));
         | Waits
         | Partial(_)
         | Nothing(_)
@@ -373,7 +387,7 @@ let next = (t: t, ctx, result, map): known => {
           | Nothing(_) => None
           }
         )
-        |> Id.Map.of_alist_exn;
+        |> by_id;
       if (!Id.Map.is_empty(failures)) {
         let refused =
           List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
@@ -413,10 +427,24 @@ let next = (t: t, ctx, result, map): known => {
             | _ => None
             }
           )
-          |> Id.Map.of_alist_exn;
+          |> by_id;
         let free =
           t.generalize ? classes_in(classes, expand(classes, result)) : [];
-        let variables = ImplicitQuantification.names_for(ctx, free);
+        /* Do not capture the implicit annotation of an inner binding. */
+        let avoid =
+          List.is_empty(free)
+            ? []
+            : Id.Map.fold(
+                map, ~init=[], ~f=(~key as _, ~data as info: Info.t, names) =>
+                switch (info) {
+                | InfoTyp({ user_term: { term: Var(v), _ }, _ }) => [
+                    TyVar.written(v),
+                    ...names,
+                  ]
+                | _ => names
+                }
+              );
+        let variables = ImplicitQuantification.names_for(~avoid, ctx, free);
         let types =
           Id.Map.fold(
             classes,
@@ -462,11 +490,12 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
     |> Option.bind(
          ~f=
            List.find(~f=solution =>
-             List.equal(
-               Equality.syntactic.typ,
-               solution.depends_on,
-               Lazy.force(depends_on),
-             )
+             Bool.equal(solution.quantified, generalize)
+             && List.equal(
+                  Equality.syntactic.typ,
+                  solution.depends_on,
+                  Lazy.force(depends_on),
+                )
            ),
        );
   /* A function on its own has no binding to quantify. Its open
@@ -497,6 +526,15 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       walked,
     };
     let (info: Info.exp, _, map) as result = walk(t);
+    /* A subpattern or label can require ? even when its containing
+       expression has no marks. Read the errors already recorded in
+       the walk, including the children of transparent projectors. */
+    if (!discarded(t)
+        && (!List.is_empty(known.variables) || t.inferred_use)
+        && !t.failed
+        && Id.Map.exists(map, ~f=Info.is_error)) {
+      t.failed = true;
+    };
     switch (t.uses) {
     | _ when t.failed && !List.is_empty(known.variables) =>
       /* A use such as x.a can require a dynamic type without giving a
@@ -549,6 +587,7 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
             solved^,
             ~key=root,
             ~data={
+              quantified: generalize,
               depends_on: Lazy.force(depends_on),
               known,
             },

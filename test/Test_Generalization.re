@@ -27,6 +27,7 @@ let check_program = (~poly, src, expected) => {
 };
 
 let functions = [
+  (true, "let id(x) = x in id((?=7, known=3)).known", "3"),
   (
     true,
     "let f(x) = fun (n:Int) -> if n == 0 then x else f(x)(n - 1) in (f(3)(1),f(true)(2))",
@@ -292,20 +293,27 @@ let render = (~annotation="", ~swap=false, { prelude, definition, calls, _ }) =>
   let g = "let number = 731 in ";
   prelude ++ (swap ? g ++ f : f ++ g) ++ calls;
 };
-let example = rs => {
-  let { Programs.types, value, other, _ } =
-    Programs.gen_typed(
-      {
-        ...Programs.running,
-        size: 2,
-      },
-      rs,
-    );
+let example = (~small, rs) => {
+  let (types, value, other) =
+    if (small) {
+      ("", "[1]", "[2]");
+    } else {
+      let { Programs.types, value, other, _ } =
+        Programs.gen_typed(
+          {
+            ...Programs.running,
+            size: 2,
+          },
+          rs,
+        );
+      (types, value, other);
+    };
   let (prelude, definition) =
     Programs.pick(
       [
         ("", "fun x -> x"),
         ("", "fun x -> (let y = x in y)"),
+        ("", "fun x -> let copy(y : a) = y in copy(x)"),
         ("", "if true then fun x -> x else fun y -> y"),
         (compose, "compose(id,id)"),
         ("let same : a -> a = fun x -> x in ", "fun x -> same(x)"),
@@ -313,12 +321,16 @@ let example = rs => {
       rs,
     );
   let arg = Programs.pick([value, other], rs);
-  let calls = "(identity(" ++ arg ++ "), identity(true), identity(number))";
+  /* Even when one label is unfinished, a different known field
+     of a tuple can still be observed. */
+  let project = Programs.percent(25, rs);
+  let first = Programs.via_identity(~project, "identity", arg);
+  let calls = "(" ++ first ++ ", identity(true), identity(number))";
   {
     prelude: types ++ prelude,
     definition,
     calls,
-    change_definition: Programs.percent(50, rs),
+    change_definition: !project && Programs.percent(50, rs),
   };
 };
 let exercise = p => {
@@ -350,35 +362,51 @@ let exercise = p => {
         Programs.show(other),
       );
     };
-  let same = src => {
-    let (_, _, other) = check_one(src);
-    compare(src, other);
-  };
-  let info =
-    List.find_exn(
-      Test_ImplicitQuantificationDisplay.exp_infos_of_map(m), ~f=info =>
+  let definition_of = m => {
+    let info =
+      List.find_exn(
+        Test_ImplicitQuantificationDisplay.exp_infos_of_map(m), ~f=info =>
+        switch (info.user_term.term) {
+        | Let(p, _, _) => Poly.equal(Pat.get_var(p), Some("identity"))
+        | _ => false
+        }
+      );
+    let def =
       switch (info.user_term.term) {
-      | Let(p, _, _) => Poly.equal(Pat.get_var(p), Some("identity"))
-      | _ => false
-      }
-    );
-  let def =
-    switch (info.user_term.term) {
-    | Let(_, def, _) =>
-      Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(def), m))
-    | _ => assert(false)
-    };
-  let text =
+      | Let(_, def, _) =>
+        Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(def), m))
+      | _ => assert(false)
+      };
+    def;
+  };
+  let shown = (def: Info.exp) =>
     Written.text_of(
       ~show_implicit_quantifiers=false,
       def.typ_ctx,
       def.syn_ty,
     );
+  let def = definition_of(m);
+  let text = shown(def);
+  let same = (~same_type=true, src) => {
+    let (_, m, other) = check_one(src);
+    compare(src, other);
+    if (same_type) {
+      let again = shown(definition_of(m));
+      if (!String.equal(text, again)) {
+        QCheck.Test.fail_reportf(
+          "different type for %s\n%s vs %s",
+          src,
+          text,
+          again,
+        );
+      };
+    };
+  };
   if (Option.is_none(ImplicitQuantification.split_implicit_poly(def.syn_ty))) {
     QCheck.Test.fail_reportf("No quantifier for %s", text);
   };
   compare(base, original);
-  same(render(~annotation=" : " ++ text, p));
+  same(~same_type=false, render(~annotation=" : " ++ text, p));
   same(initial);
   same(render(~swap=true, p));
   let (_, _, prev) = Incremental.eval_incr(e);
@@ -416,8 +444,9 @@ let laws =
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
+    ~slow_cases=QCheck.make(~print=p => render(p), example(~small=false)),
     "gradual and written definitions, fresh ids, order and edits",
-    QCheck.make(~print=p => render(p), example),
+    QCheck.make(~print=p => render(p), example(~small=true)),
     exercise,
   );
 

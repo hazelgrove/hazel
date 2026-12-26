@@ -745,15 +745,6 @@ let is_lifted_at = (ty: Typ.t): bool =>
    middle cast to or across such a type changes the result. */
 let may_lift: Typ.t => bool = Typ.somewhere(is_lifted_at);
 
-let has_label_hole: Typ.t => bool =
-  Typ.somewhere(ty =>
-    switch (Typ.term_of(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    /* No other form has labels of its own. */
-    | _ => false
-    }
-  );
-
 let holds_list: Typ.t => bool =
   Typ.somewhere(ty =>
     switch (Typ.term_of(ty)) {
@@ -1020,7 +1011,7 @@ let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
    has to stay. So it has where a cast only waits for a label. */
 let rec has_failed = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Asc(d, ty) => !has_label_hole(ty) && has_failed(d)
+  | Asc(d, ty) => !Typ.has_label_hole(ty) && has_failed(d)
   | Atom(_)
   | LabelLit(_)
   | ListLit(_)
@@ -1031,9 +1022,10 @@ let rec has_failed = (d: DHExp.t): bool =>
   | Closure(_, { term: Fun(_) | TypFun(_), _ }) => true
   | Tuple(entries) => !List.exists(entries, ~f=TupleEntry.label_unknown)
   /* One that takes an argument is a function, on which casts stay. */
-  | Constructor(_, Some(Some(ty))) => is_nullary(d) && !has_label_hole(ty)
+  | Constructor(_, Some(Some(ty))) =>
+    is_nullary(d) && !Typ.has_label_hole(ty)
   | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
-    !has_label_hole(ty)
+    !Typ.has_label_hole(ty)
   /* Not surely one. */
   | _ => false
   };

@@ -3410,19 +3410,19 @@ let test_same_samples_of_functions = () => {
     check(bool, msg, false, same_after_edit(~from=1, src));
   differs(
     "a value that the function reads",
-    "let x = 1 in let g = fun n -> x in let h = ^^probe(g) in 5",
+    "let x = 1 in let g = fun n -> x in let h = ^^probe(g) in (h; 5)",
   );
   differs(
     "a value that a function inside it reads",
-    "let x = 1 in let g = fun m -> fun n -> x in let h = ^^probe(g) in 5",
+    "let x = 1 in let g = fun m -> fun n -> x in let h = ^^probe(g) in (h; 5)",
   );
   differs(
     "a value that a function it calls reads",
-    "let x = 1 in let f = fun n -> x in let g = fun n -> f(n) in let h = ^^probe(g) in 5",
+    "let x = 1 in let f = fun n -> x in let g = fun n -> f(n) in let h = ^^probe(g) in (h; 5)",
   );
   differs(
     "a value that a recursive function reads",
-    "let x = 1 in let g = fun n -> if n == 0 then x else g(n - 1) in let h = ^^probe(g) in 5",
+    "let x = 1 in let g = fun n -> if n == 0 then x else g(n - 1) in let h = ^^probe(g) in (h; 5)",
   );
   check(
     bool,
@@ -3430,7 +3430,7 @@ let test_same_samples_of_functions = () => {
     true,
     same_after_edit(
       ~from=2,
-      "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in 5",
+      "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in (h; 5)",
     ),
   );
 };

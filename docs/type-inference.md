@@ -108,14 +108,18 @@ nested callbacks from repeating the work of all those below it. The
 types and errors in a definition depend on it, on the type expected of it and on
 the types of the variables it uses, and on nothing else.
 
-- **Recursive functions** need nothing of their own. The name has its annotation's
-  `poly` type in the definition, too, so each recursive call is a use as any
-  other, also at another type (`len([[x]])` in `len : [a] -> Int`).
+- **Recursive functions with a written scheme** can call themselves at
+  another type, as in `len([[x]])` in `len : [a] -> Int`. For an inferred
+  scheme the type arguments of a recursive call are fixed by the surrounding
+  abstraction. The binder's site identifies them even under shadowing.
 - **The passes over a recursive `let` without an annotation** ask for types only
   and leave out parts whose type does not matter for that
   (`parts_type_ignores`, as the argument of an application). With an unknown
   around they do matter: the argument is what says it. `Inference.is_needed` has
-  them walked where they can say something, and only there.
+  them walked where they can say something, and only there. This also
+  applies to a walk that has already found an open use and must run again.
+  For example, neither operand of integer addition determines its result
+  type, but an operand can still tell us about an open parameter.
 - **Definitions in definitions.** A walk that is repeated repeats what is in it, so
   that `n` nested definitions would be walked `2^n` times. So all that are in one
   definition share what was found for each of them, with the types that depended

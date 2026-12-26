@@ -218,6 +218,15 @@ let tests = (
             elaborate(parse_exp("(fun x -> x) == (fun x -> x)")),
             Incomparable,
           ),
+          elaborate(parse_exp("let f : ? -> ? = fun x -> x in f == f")),
+        );
+        evaluation_test(
+          "comparing inferred functions leaves the same indeterminate comparison as at written instances",
+          evaluate(
+            elaborate(
+              parse_exp("let f : a -> a = fun x -> x in f@<?> == f@<?>"),
+            ),
+          ),
           elaborate(parse_exp("let f = fun x -> x in f == f")),
         );
         evaluation_test(

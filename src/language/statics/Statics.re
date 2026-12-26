@@ -449,6 +449,19 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
      labels, which are not among these, but not on what the others are. Nor
      does it for those builtins, which read a type only once they have all. */
   | DeferredAp(_, args) => List.map(args, ~f=TupleEntry.value)
+  /* A fixed operator gives its own result type. As for a call, go
+     into an operand if the solver needs its facts. This matters for
+     nested recursive functions whose bodies add their results. */
+  | BinOp(op, x, y) =>
+    switch (
+      Operators.semantics_of_bin_op(
+        Operators.replace_bin_op(op, ctx.use_mode),
+      )
+    ) {
+    | Defined(_) => [x, y]
+    | Undefined(_)
+    | DefinedPoly(_) => []
+    }
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -483,7 +496,6 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
-  | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
   | TupleExtension(_)
@@ -1156,7 +1168,9 @@ and uexp_to_info_map_core =
   // reads it, which is the point, so it is exempt from the unused warning.
   [@warning "-26"]
   let ancestors = ();
-  let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
+  let ignored =
+    only_type || Inference.discarded(definition)
+      ? parts_type_ignores(ctx, uexp) : [];
   let go =
       (
         ~ctx=ctx,
@@ -1297,6 +1311,12 @@ and uexp_to_info_map_core =
       go(
         ~generalize=
           allow_generalization
+          && (
+            switch (Exp.strip_wrappers(def).term) {
+            | TypFun(_) => false
+            | _ => true
+            }
+          )
           && List.is_empty(own_tvars)
           && !is_ascribed
           && Option.is_none(ana_pat)
@@ -1694,9 +1714,25 @@ and uexp_to_info_map_core =
         scope_co_ctx,
         p_ana.typ_co_ctx,
       ]);
+    /* An instance keeps the function name. Record the inner edit too,
+       since evaluation sees the body at its own id. */
+    let (def_elab, m) =
+      switch (b.def_elab.term) {
+      | TypFun(tp, body, n) when inferred_poly(b.def.elab_syn_ty) =>
+        let (body, m) =
+          in_program(Exp.add_name(Pat.get_var(b.p)), body, m);
+        (
+          {
+            ...b.def_elab,
+            term: TypFun(tp, body, n),
+          }: Exp.t,
+          m,
+        );
+      | _ => (b.def_elab, m)
+      };
     let (def_elab, m) =
       if (!requires_fixf) {
-        in_program(Exp.add_name(Pat.get_var(b.p)), b.def_elab, m);
+        in_program(Exp.add_name(Pat.get_var(b.p)), def_elab, m);
       } else {
         let to_fixpoint = def_elab => {
           let def_elab =
@@ -1752,7 +1788,7 @@ and uexp_to_info_map_core =
         in_program(
           ~probe_targets=p_ana.probe_targets,
           to_fixpoint,
-          b.def_elab,
+          def_elab,
           m,
         );
       };
@@ -4402,7 +4438,16 @@ and uexp_to_info_map_core =
               ~settling=settling,
               expectation: option(ModuleHelpers.pat_expectation),
             ) =>
-          let_binding(~ctx, ~ancestors, ~settling, ~expectation, p, def, m);
+          let_binding(
+            ~allow_generalization=!ana_written,
+            ~ctx,
+            ~ancestors,
+            ~settling,
+            ~expectation,
+            p,
+            def,
+            m,
+          );
         let expectation = expectation_of(expected);
         let (b, m) =
           switch (redefined) {

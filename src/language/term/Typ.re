@@ -688,6 +688,15 @@ let has_unknown =
     }
   );
 
+let has_label_hole: t => bool =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+    /* No other form has labels of its own. */
+    | _ => false
+    }
+  );
+
 let has_hole_item =
   somewhere(ty =>
     switch (term_of(ty)) {
@@ -886,6 +895,12 @@ let further_in = (~by: int): (t => t) =>
   });
 
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
+  /* An inferred binder stands for an open entry. If it defaults
+     to ?, its original label slot is open again. A written type
+     variable, including one quantified from an annotation, still
+     closes that slot. */
+  let map_entry =
+    Id.is_implicit(IdTagged.place(x)) ? TupleEntry.map : map_entry;
   /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
      bind many names, as an expanded recursive type does. */
   let free_in_s = lazy(mentioned_vars(s));

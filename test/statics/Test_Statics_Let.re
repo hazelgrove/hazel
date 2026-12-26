@@ -1196,7 +1196,7 @@ let tests = (
     binder_inside(
       "inside its definition, an unannotated function has its synthesized type",
       "let foo = fun x -> 1 + ? in foo(1)",
-      Some("? -> Int"),
+      Some("poly a -> a -> Int"),
     ),
     binder_inside(
       "inside its definition, a function shadowing another has its own type",

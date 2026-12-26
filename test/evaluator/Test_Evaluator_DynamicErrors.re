@@ -81,7 +81,14 @@ let evaluation_tests = [
     "if 7 / 0 < 0 then 1 else 2",
     if_(bin_op(Int(LessThan), div_hole, int(0)), int(1), int(2)),
   ),
-  evaluates_to("let f = fun x -> x in f(7 / 0)", div_hole),
+  evaluates_to("let f = fun x : ? -> x in f(7 / 0)", div_hole),
+  /* The inferred instance has the same parameter cast as the written one.
+     Both leave the original error intact under that cast. */
+  evaluates_to("let f = fun x -> x in f(7 / 0)", asc(div_hole, Typ.int())),
+  evaluates_to(
+    "let f : a -> a = fun x -> x in f(7 / 0)",
+    asc(div_hole, Typ.int()),
+  ),
 ];
 
 /* A final hole is indeterminate: not a value, but nothing left to step. */

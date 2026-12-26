@@ -1121,7 +1121,7 @@ let types_said =
   let text =
     List.fold(
       [
-        "; a function is polymorphic only where",
+        "; a polymorphic function can have",
         "; missing label",
         "; unexpected label",
       ],

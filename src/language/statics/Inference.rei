@@ -49,6 +49,7 @@ let solve:
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);
 
+let discarded: t => bool;
 let is_looking: t => bool;
 let computed: t => bool;
 let variables: t => list(ImplicitQuantification.variable);

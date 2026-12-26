@@ -10,10 +10,12 @@ including every question equal to it. An enclosing function's parameter belongs 
 
 Read the remaining questions from left to right in the type of an unannotated
 definition. Give each a different name, starting at `a` and skipping names in
-scope. Pass those names through the same implicit quantification as in
+scope and those used in annotations inside the definition. Pass those names
+through the same implicit quantification as in
 `let id : a -> a = fun x -> x`. The type gets a hidden `poly` and the definition
 gets a hidden `typfun`. A recursive call uses the enclosing type arguments.
-A module member follows the same rule. A tuple binding still matches its
+A member of an unascribed module follows the same rule. A written signature
+takes precedence. A tuple binding still matches its
 right hand side once. Its names would need separate abstractions and a
 different elaboration for projections, so they keep their previous types.
 
@@ -29,6 +31,9 @@ it by a free name in the inspector, using the same choice of names. A name
 shown here makes no promise about a later edit.
 
 ## Examples and checks
+
+See [the checks and measurements](generalization-checks.md) for the generated
+programs, edits and performance comparison.
 
 Today means before generalization, with unconstrained arguments defaulted
 to `?`. The type is for the binding or

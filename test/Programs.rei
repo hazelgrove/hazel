@@ -107,3 +107,4 @@ let has_test: Exp.t => bool;
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
 let percent: int => QCheck.Gen.t(bool);
+let via_identity: (~project: bool, string, string) => string;

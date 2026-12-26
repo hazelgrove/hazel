@@ -161,8 +161,23 @@ let syn_and_elab_of =
   /* A malformed-label wrapper can share the ids of its contents. Exclude
      the wrapper's recorded type even when reached through a child id. */
   | Some({ user_term, _ }) when skip_subexpression_type(user_term) => None
-  | Some({ elab_syn_ty, ana, ctx, elab_term, _ }) =>
-    Some((elab_syn_ty, ana, ctx, elab_term))
+  | Some({ elab_syn_ty, ana, ctx, elab_term, ancestors, _ }) =>
+    /* An implicit abstraction reports its scheme on the surface term.
+       Recheck the corresponding elaboration, including the abstraction,
+       in the outer context. */
+    switch (
+      Option.bind(List.hd(ancestors), ~f=id =>
+        Statics.Map.lookup_exp(id, info_map)
+      )
+    ) {
+    | Some({ user_term, typ_ctx, elab_term: wrapped, _ })
+        when
+          Option.is_some(
+            ImplicitQuantification.split_implicit_typfun(user_term),
+          ) =>
+      Some((elab_syn_ty, ana, typ_ctx, wrapped))
+    | _ => Some((elab_syn_ty, ana, ctx, elab_term))
+    }
   | None => None
   };
 
