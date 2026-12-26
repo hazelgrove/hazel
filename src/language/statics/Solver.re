@@ -85,6 +85,18 @@ let replace_opens =
               switch (ty.term) {
               | Unknown(Open(id, path)) =>
                 Option.value(f(id, path), ~default=ty)
+              /* An entry of a tuple that is a `?` stands in parentheses, which say
+                 that it has no label (TupleEntry.close_type_if). What is found
+                 for it needs none. */
+              | Parens({ term: Unknown(Open(id, path)), _ }) =>
+                switch (f(id, path)) {
+                | Some(found) when !Typ.is_unknown(found) => found
+                | Some(found) => {
+                    ...ty,
+                    term: Parens(found),
+                  }
+                | None => ty
+                }
               /* Any other form has them in its parts. */
               | _ => continue(Typ.map_names(~f=go, ty))
               },
@@ -142,12 +154,10 @@ let taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) => {
   switch (left(ty)) {
   | [] => Some(ty)
   | _ =>
-    /* A fact can come from inside a type declaration. As at TyAlias,
-       expand just the escaping aliases as well as closing projections.
+    /* Like a module exporting a type, but with no siblings to refer to.
        An abstract variable, even one exposed by expansion, cannot leave. */
     let ty =
-      Typ.normalize(~expand=x => !is_bound(outer, x), inner, ty)
-      |> Typ.leave_scope(~inner, ~outer);
+      ModuleHelpers.exported_type(~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ty);
     List.is_empty(left(ty)) ? Some(ty) : None
   };
 };
@@ -200,13 +210,18 @@ let solve =
       }
     );
   /* What is known of an unknown, or of a part of it. A rule that takes one apart
-     has only the part, and what that is should not wait for another walk. */
-  let known = (id: Id.t, path): option(Typ.t) =>
+     has only the part, and what that is should not wait for another walk. It is
+     read where [outer] is in scope, which a module that it names may not be; what
+     cannot be said there is left as it is, for [met] to say so. */
+  let known = (~outer: Ctx.t, id: Id.t, path): option(Typ.t) =>
     switch (find(id)) {
     | Some((_, { is: Bound(ty), ctx, _ })) =>
       List.fold(path, ~init=Some(ty), ~f=(ty, part) =>
         Option.bind(ty, ~f=part_of(ctx, _, part))
       )
+      |> Option.map(~f=ty =>
+           Option.value(taken_out(~inner=ctx, ~outer, ty), ~default=ty)
+         )
     | Some((_, { is: Free | Failed(_) | SameAs(_), _ }))
     | None => None
     };
@@ -259,8 +274,7 @@ let solve =
   let is_unsought = (ty: Typ.t) => Typ.is_unknown(ty) && !Typ.is_open(ty);
   let parts = (ctx, ty1, ty2) =>
     Typ.is_open(ty1) || Typ.is_open(ty2)
-      ? Option.value_map(Typ.meet_parts(ctx, ty1, ty2), ~default=[], ~f=snd)
-      : [];
+      ? Typ.unknown_parts(ctx, ty1, ty2) : [];
   /* Keep the path where each expression was checked. In particular the
      type of a tuple entry may be given by a different argument. */
   let given_to =
@@ -373,7 +387,7 @@ let solve =
       |> Map.filter_map(~f=offers => {
            let types =
              List.map(at_path(resolve, ctx, offers), ~f=((_, (inner, ty))) =>
-               taken_out(~inner, ~outer=ctx, resolve(ty))
+               taken_out(~inner, ~outer=ctx, resolve(inner, ty))
              );
            Option.all(types)
            |> Option.bind(~f=Typ.meet_all(~empty=unknown_type, ctx))
@@ -457,15 +471,15 @@ let solve =
   let rec give = (id: Id.t): unit =>
     if (Id.Map.mem(cells^, id) && !Id.Map.mem(visited^, id)) {
       visited := Id.Map.set(visited^, ~key=id, ~data=());
-      let resolve = given => {
+      let resolve = (outer, given) => {
         List.iter(opens(given), ~f=((other, _)) => give(other));
-        replace_opens(known, given);
+        replace_opens(known(~outer), given);
       };
       let ctx = Id.Map.find_exn(cells^, id).ctx;
       List.iter(
         at_path(resolve, ctx, Id.Map.find_multi(given_to, id)),
         ~f=((origin, (ctx, given))) => {
-          let given = resolve(given);
+          let given = resolve(ctx, given);
           switch (find(id), given.term) {
           /* The parts of a `?` are `?`. What else is found to be given says what
              its parts are in the next walk. */
@@ -505,7 +519,7 @@ let solve =
     let ty =
       switch (ty.term) {
       | Unknown(Open(other, [_, ..._] as path)) =>
-        Option.value(known(other, path), ~default=ty)
+        Option.value(known(~outer=ctx, other, path), ~default=ty)
       /* Any other type is what it says. */
       | _ => ty
       };
@@ -597,8 +611,8 @@ let solve =
     },
   );
 
-  /* What [ty] is with the unknowns that are found in it. */
-  let rec filled = (~within=[], ty: Typ.t): Typ.t =>
+  /* What [ty], of [ctx], is with the unknowns that are found in it. */
+  let rec filled = (~within=[], ctx: Ctx.t, ty: Typ.t): Typ.t =>
     replace_opens(
       (id, path) =>
         switch (find(id)) {
@@ -606,12 +620,20 @@ let solve =
         | Some((id, _)) =>
           /* What it is of itself is said nowhere else. */
           switch (
-            List.mem(within, id, ~equal=Id.equal) ? None : known(id, path)
+            List.mem(within, id, ~equal=Id.equal)
+              ? None : known(~outer=ctx, id, path)
           ) {
-          | Some(ty) => Some(filled(~within=[id, ...within], ty))
+          | Some(ty) => Some(filled(~within=[id, ...within], ctx, ty))
           | None => settle ? Some(unknown_type) : None
           }
         },
+      ty,
+    );
+  /* [ty] with nothing in it that is looked for here. A name can have an argument
+     that is in no part of the type. */
+  let closed = (ty: Typ.t): Typ.t =>
+    replace_opens(
+      (id, _) => Option.map(find(id), ~f=_ => unknown_type),
       ty,
     );
   let is_waiting = ty =>
@@ -620,26 +642,29 @@ let solve =
     switch (find(id)) {
     | None
     | Some((_, { is: SameAs(_), _ })) => Nothing
-    | Some((_, { is: Failed(answer), _ })) => answer
+    /* An error shows its types. */
+    | Some((_, { is: Failed(answer), ctx, _ })) =>
+      switch (answer) {
+      | Clash(ty1, ty2) =>
+        Clash(closed(filled(ctx, ty1)), closed(filled(ctx, ty2)))
+      | OutOfScope(ty) => OutOfScope(closed(filled(ctx, ty)))
+      | Found(_)
+      | Waits
+      | Nothing
+      | Endless => answer
+      }
     | Some((_, { is: Free, waits, is_told_later, _ })) =>
       (waits || is_told_later) && !settle ? Waits : Nothing
     | Some((id, { is: Bound(ty), ctx: outer, waits, is_told_later })) =>
-      let ty = filled(~within=[id], ty);
+      let ty = filled(~within=[id], outer, ty);
       if (is_waiting(ty)
           || !settle
           && (waits || is_told_later && Typ.has_unknown(ty))) {
         Waits;
       } else {
         switch (taken_out(~inner=outer, ~outer=ctx, ty)) {
-        | Some(ty) =>
-          /* A name can have an argument that is in no part of the type. */
-          Found(
-            replace_opens(
-              (id, _) => Option.map(find(id), ~f=_ => unknown_type),
-              ty,
-            ),
-          )
-        | None => OutOfScope(ty)
+        | Some(ty) => Found(closed(ty))
+        | None => OutOfScope(closed(ty))
         };
       };
     }

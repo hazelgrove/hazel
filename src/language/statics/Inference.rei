@@ -23,10 +23,30 @@ type place =
 let definition: (t, Exp.t) => place;
 let scope: (t, Exp.t) => place;
 
-/* Walks a definition for as long as it takes. */
+/* What a walk over an expression is given, but for the infos so far. */
+type given = {
+  term: Exp.t,
+  ctx: Ctx.t,
+  ana: Typ.t,
+  only_type: bool,
+  is_in_filter: bool,
+  is_ap_head: bool,
+  ana_written: bool,
+  settling: ModuleHelpers.settling,
+  ancestors: Info.ancestors,
+  scope: ImplicitQuantification.scope,
+};
+
+/* Walks a definition for as long as it takes, and adds the infos of the last walk.
+   One in another that was walked with the same is not walked again. */
 let solve:
-  (~around: option(t), ~ctx: Ctx.t, ~ana: Typ.t, Exp.t, t => 'result) =>
-  'result;
+  (
+    ~around: option(t),
+    given,
+    StaticsBase.Map.t,
+    (StaticsBase.Map.t, t) => (Info.exp, Exp.t, StaticsBase.Map.t)
+  ) =>
+  (Info.exp, Exp.t, StaticsBase.Map.t);
 
 /* What to write for an argument that is not found, and why it is not. */
 type instance =

@@ -38,6 +38,10 @@ order, just as with that type written. The result is `[7, 1]`. A variable
 in the list can give the type too. One literal cannot give another its
 labels. Where the labels agree, the entries meet in place.
 
+Where one part of a type does not fit, the others still say what they have
+(`Typ.unknown_parts`): with `f : (a, Int) -> a` and `p : (Int, Bool)`, `f(p)` is
+`f@<Int>(p)`, and the error is at `p`.
+
 Where one use is an argument of another, the inner one is found first, from its own
 arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
 `id@<Int>`, and only `pair` has an error. What the outer one says of the inner one is
@@ -56,7 +60,8 @@ A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expec
 
 Each of these is solved by itself, with nothing left open at its end:
 
-- the definition of a `let` and of a module's item, and the first part of `e1; e2`;
+- the definition of a `let` and of a module's item, the statement of a `theorem`, and
+  the first part of `e1; e2`;
 - the scope of a `let`, `type`, `use` or `theorem`, where that `let` is itself all
   of a definition or of such a scope;
 - the whole program.
@@ -90,15 +95,16 @@ the types of the variables it uses, and on nothing else.
   around they do matter: the argument is what says it. `Inference.is_needed` has
   them walked where they can say something, and only there.
 - **Definitions in definitions.** A walk that is repeated repeats what is in it, so
-  that `n` nested definitions would be walked `2^n` times. The walk around keeps
-  what was found for each definition in it, with the types that depended on, and
-  one that begins with the same types is walked once.
+  that `n` nested definitions would be walked `2^n` times. So all that are in one
+  definition share what was found for each of them, with the types that depended
+  on, and one that begins with the same types is walked once. If it is given the
+  very same as at the last walk, not even that: what came of it is taken again.
 
 ## Cost
 
 A definition in which nothing is left out is walked once, and notes nothing. One
 with uses is walked once more, and again where a use only shows when another is known,
-as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 100 walks the
+as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 50 walks the
 uses that are left are refused with an error that says so.
 
 Statics walks the whole program at each edit, so there is nothing yet that would

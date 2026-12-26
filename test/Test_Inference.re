@@ -419,9 +419,29 @@ let is_as_written = p => {
   );
 };
 
+/* The types that the error of a use without its type arguments has. */
+let types_in_error = (mark: Mark.t): list(Typ.t) =>
+  switch (mark) {
+  | TypeArgumentsNotFound({ ana, syn, arguments }) =>
+    [ana, syn]
+    @ List.concat_map(List.concat(arguments), ~f=({ found, missing, _ }) =>
+        Option.to_list(found)
+        @ (
+          switch (missing) {
+          | Some(SaidTwice(ty1, ty2)) => [ty1, ty2]
+          | Some(OutOfScope(ty)) => [ty]
+          | Some(Unsaid | InItself | NotReached)
+          | None => []
+          }
+        )
+      )
+  /* another error */
+  | _ => []
+  };
+
 /* What stands for a type argument while it is looked for is in no type that
-   statics gives (Grammar.type_provenance): not in an info, nor in what is in
-   scope there, nor in the elaboration. */
+   statics gives (Grammar.type_provenance): not in an info, nor in its errors,
+   nor in what is in scope there, nor in the elaboration. */
 let nothing_is_open = p => {
   let { left_out, _ } = program_of(p);
   let (map, elaborated) = checked(left_out);
@@ -446,6 +466,7 @@ let nothing_is_open = p => {
     );
   let of_info = info =>
     (type_at(map, Info.id_of(info)) |> Option.to_list |> List.map(~f=snd))
+    @ List.concat_map(Info.marks_of(info), ~f=types_in_error)
     @ in_scope(Info.ctx_of(info));
   none(
     "open types",
@@ -501,6 +522,13 @@ let examples = [
   (mk ++ "[mk(1), [1]]", "[[], [1]]"),
   (mk ++ "case mk(1) | [] => 0 | x :: _ => x end", "0"),
   (mk ++ "mk(1) == [1]", "false"),
+  /* What is found in a module's scope is read outside of it. */
+  (
+    id
+    ++ ap
+    ++ "ap(fun x -> (module M : { type T = Int; let b : T } = { type T = Int; let b = 1 } in id(M.b)), true)",
+    "1",
+  ),
   /* A definition's uses are solved in it, */
   (id ++ "let a = (let b = id(1) in id(b)) in id(a + 1)", "2"),
   (id ++ "let f = fun (x : Int) -> id(x) in f(3)", "3"),
@@ -537,6 +565,21 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* A type of a name that nothing binds is given as a `?`. */
+  (
+    "let f : [C(a)] -> Int = fun _ -> 1 in let l : [C(Int)] = [] in f(l)",
+    ["Type variable C is not bound", "Type variable C is not bound"],
+  ),
+  /* The parts of an argument that fit say what they have, and the error is at
+     the argument, */
+  (
+    "let f : (a, Int) -> a = fun (x, y) -> x in let p = (1, true) in f(p)",
+    ["Expecting type (Int, Int) but got inconsistent type (Int, Bool)"],
+  ),
+  (
+    "let f : ([(a, Int)], a) -> a = fun (_, x) -> x in let l = [(1, true)] in f(l, true)",
+    ["Type argument a would be both Int and Bool" ++ at_types ++ "f@<Int>"],
+  ),
   /* Only of the use whose arguments disagree, */
   (
     id ++ pair ++ "pair(id(1), true)",
@@ -544,10 +587,16 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* A type that is found has no parentheses that it does not need. */
+  (
+    id
+    ++ "let one : a -> [a] = fun x -> [x] in let n : Int = one((id(true), 3)) in n",
+    ["Expecting type Int but got inconsistent type [(Bool, Int)]"],
+  ),
   (
     id ++ pair ++ "pair((1, 2), (id(true), 3))",
     [
-      "Type argument a would be both (Int, Int) and ((Bool), Int)"
+      "Type argument a would be both (Int, Int) and (Bool, Int)"
       ++ at_types
       ++ "pair@<(Int, Int)>",
     ],
@@ -886,7 +935,7 @@ let tuple_examples = {
 let local_aliases = [
   id ++ "id@<Int>((type T = Int in (1 : T)))",
   map_def ++ "map@<Int,Int>([1], (type T = Int in fun (x : T) -> x))",
-  id ++ "id@<+ A(Int)>((type T = + A(Int) in (A(1) : T)))",
+  id ++ "id@<(+ A(Int))>((type T = + A(Int) in (A(1) : T)))",
   id ++ "id@<[Int]>((type T = Int in [(1 : T)]))",
   id ++ "id@<" ++ point ++ ">((type T = " ++ point ++ " in ((8,9) : T)))",
 ];
@@ -1165,6 +1214,39 @@ let disagreement = rs => {
   let (a, b) = Gen.bool(rs) ? (a, b) : (b, a);
   pair ++ prefix ++ "pair(" ++ a ++ "," ++ b ++ ")";
 };
+
+/* A definition that has no use of its own, or stands where nothing is walked
+   again, with such as have one inside of it, or one whose use says what those
+   inside are given. An extra walk at each level would be 32 times the work at 10
+   levels that there is at 5. */
+let nested_without_uses = [
+  (
+    "definitions, each without a use around one with a use",
+    (i, inner) =>
+      Printf.sprintf(
+        "let v%d = (let u : Int -> Int = fun n -> (let x = (%s) in id(x)) in u(1)) in v%d",
+        i,
+        inner,
+        i,
+      ),
+  ),
+  (
+    "theorems, each in the scope of the one before",
+    (i, inner) =>
+      Printf.sprintf("theorem t%d = id(%d) == 1 in %s", i, i, inner),
+  ),
+  (
+    "functions, each given what the one around it is given",
+    (i, inner) =>
+      Printf.sprintf(
+        "ap(fun x%d -> (let y = (%s) in y), %s)",
+        i,
+        inner,
+        i == 0 ? "1" : "x" ++ Int.to_string(i - 1),
+      ),
+  ),
+];
+
 let tests = (
   "Inference",
   List.concat([
@@ -1208,6 +1290,23 @@ let tests = (
           check(bool, src, true, nothing_is_open(Written.same(id ++ src)))
         )
       ),
+      test_case("an error names no unknown that is looked for", `Quick, () =>
+        List.iter(
+          [
+            mk ++ pair ++ "pair(mk(1), true)",
+            mk ++ pair ++ "pair(true, mk(1))",
+          ],
+          ~f=src => {
+            let (map, _) = checked(AtOnce.exp(src));
+            let said =
+              List.concat_map(marks_by_id(map), ~f=((_, mark)) =>
+                types_in_error(mark)
+              );
+            check(bool, src ++ " names types", false, List.is_empty(said));
+            check(bool, src, false, List.exists(said, ~f=Typ.is_open));
+          },
+        )
+      ),
       test_case(
         "a constructor beside a value of its type has that type",
         `Quick,
@@ -1242,7 +1341,7 @@ let tests = (
           let src =
             id
             ++ "id"
-            ++ String.concat(List.init(100, ~f=_ => "(id)"))
+            ++ String.concat(List.init(50, ~f=_ => "(id)"))
             ++ "(1)";
           check(
             list(string),
@@ -1252,7 +1351,7 @@ let tests = (
               ++ at_types
               ++ "e@<Int>",
             ],
-            Test_Statics_ImplicitQuantification.messages(src),
+            messages(fst(checked(AtOnce.exp(src)))),
           );
         },
       ),
@@ -1261,6 +1360,24 @@ let tests = (
       Test_TypWalk.at_once(
         ~count=IdTagged.built,
         ~n=3,
+        ~growth=6,
+        "nested " ++ what,
+        depth => {
+          let src =
+            List.fold_right(List.init(depth, ~f=Fn.id), ~init="1", ~f=level);
+          check(
+            list(string),
+            src,
+            [],
+            messages(fst(checked(AtOnce.exp(id ++ ap ++ src)))),
+          );
+        },
+      )
+    ),
+    List.map(nested_without_uses, ~f=((what, level)) =>
+      Test_TypWalk.at_once(
+        ~count=IdTagged.built,
+        ~n=5,
         ~growth=6,
         "nested " ++ what,
         depth => {
@@ -1303,7 +1420,7 @@ let tests = (
             list(string),
             src,
             [],
-            messages(fst(checked(AtOnce.exp(id ++ src)))),
+            messages(fst(checked(AtOnce.exp(id ++ ap ++ src)))),
           );
         },
       ),

@@ -87,6 +87,8 @@ let empty_scope: scope;
    in a part of it: to be asked at every expression, on the way in. */
 let annotate: (Ctx.t, Typ.t, Exp.t) => scope;
 let enter: (scope, Exp.t) => scope;
+/* Whether two are one, as what two walks over one term are given. */
+let is_same_scope: (scope, scope) => bool;
 
 /* What a pattern annotates the definition with, `?` where it does not. */
 let written_type: Pat.t => Typ.t;

@@ -82,37 +82,30 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
   );
 };
 
-/* Quick, as they are light, and the first is the one test that takes every
-   form of term through `form`. */
-let normal_form_tests = [
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the form of a term is a normal form",
-      ~count=300,
-      QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
-      ((e, seed)) =>
-      is_normal_form(Exp(e))
-      && is_normal_form(Exp(with_shadowing(e, seed)))
-    ),
-  ),
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the form of a type with shadowing is a normal form",
+/* The first is the one test meant to take every form of term through `form`.
+   Its 300 deep terms, in the full run, reach nearly all; the 80 shallow ones of
+   the quick run miss some more, mostly arithmetic operators, and which ones
+   depends on the seed. */
+let normal_form_tests =
+  QuickAndSlow.law(
+    ~quick=80,
+    ~count=300,
+    ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    "the form of a term is a normal form",
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ()), QCheck.int),
+    ((e, seed)) =>
+    is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
+  )
+  @ QuickAndSlow.law(
+      ~quick=300,
       ~count=1000,
+      "the form of a type with shadowing is a normal form",
       QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
       ty =>
       is_normal_form(Typ(ty))
-    ),
-  ),
-];
+    );
 
-let read = (text: string): Language.Exp.t =>
-  switch (Haz3lcore.Parser.to_term(text, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("parse failed: " ++ text)
-  };
+let read = AtOnce.exp;
 
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
@@ -211,6 +204,7 @@ module Law = {
   let show = (e: Language.Exp.t): string =>
     e
     |> Haz3lcore.ExpToSegment.exp_to_segment(
+         ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
          ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
          _,
        )
@@ -221,33 +215,85 @@ module Law = {
        );
 
   /* Around some holes each print adds a pair of parentheses. Doubled ones are
-     made one, or the text would grow each time it is read and printed. */
+     made one, or the text would grow each time it is read and printed. Keep
+     the outer annotation so postfix hole parens keep their opening token
+     and stay attached to their head on reprint. */
   let read_back = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
           switch (continue(e)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | e => e
           },
       ~f_pat=
         (continue, p) =>
           switch (continue(p)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | p => p
           },
       ~f_typ=
         (continue, t) =>
           switch (continue(t)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | t => t
           },
       read(show(e)),
     );
 
+  /* Equality takes the entries of a sum for a set, and passes over a second one
+     of the same name. In a print each counts, and where it stands. So here each
+     is named by its place. */
+  let with_entries_in_place = (e: Language.Exp.t): Language.Exp.t =>
+    Language.Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          let t = continue(t);
+          switch (t.term) {
+          | Sum(entries) => {
+              ...t,
+              term:
+                Sum(
+                  List.mapi(entries, ~f=(i, entry) =>
+                    switch (entry) {
+                    | ConstructorMap.Variant(name, ann, payload) =>
+                      ConstructorMap.Variant(
+                        Printf.sprintf("%s in place %d", name, i),
+                        ann,
+                        payload,
+                      )
+                    | BadEntry(t) =>
+                      Variant(
+                        Printf.sprintf("in place %d", i),
+                        ConstructorMap.empty_variant_ann,
+                        Some(t),
+                      )
+                    }
+                  ),
+                ),
+            }
+          /* only a sum has entries that Equality reorders */
+          | _ => t
+          };
+        },
+      e,
+    );
+
   /* Syntactically equal, but for the parentheses, and with the same holes. */
   let same_reading = (a, b) =>
-    overlooking_parens.exp(a, b)
+    overlooking_parens.exp(
+      with_entries_in_place(a),
+      with_entries_in_place(b),
+    )
     && List.equal(
          Option.equal(String.equal),
          hole_tokens(a),
@@ -587,7 +633,7 @@ module Law = {
     );
   };
 
-  let gen =
+  let gen = (~sizes) =>
     map3(
       (tokens, changes, seeds) =>
         {
@@ -595,34 +641,32 @@ module Law = {
           changes,
           seeds,
         },
-      oneof_list([1, 2, 3, 4, 4, 8]) >>= exp,
+      oneof_list(sizes) >>= exp,
       list_size(oneof_list([0, 1, 1, 2]), change),
       pair(int_bound(1000), int_bound(1000)),
     );
 
-  /* Reading a malformed program takes long, so the quick tests have few. */
-  let test = (speed_level, count) =>
-    QCheck_alcotest.to_alcotest(
-      ~speed_level,
-      QCheck.Test.make(
-        ~name=
-          Printf.sprintf(
-            "equal exactly when the prints read back are (%d pairs)",
-            count,
-          ),
-        ~count,
-        QCheck.make(~print, ~shrink, gen),
-        case => {
-          let (a, b) = programs(case);
-          /* A program and its own print read back are such a pair too. */
-          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
-          && Bool.equal(
-               Printed.equal.exp(a, read_back(a)),
-               same_read_back(a, read_back(a)),
-             );
-        },
-      ),
+  /* Reading a malformed program takes long, and the more so the longer it is,
+     so the quick tests have few and short ones. */
+  let tests = {
+    let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=500,
+      ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
+      "equal exactly when the prints read back are",
+      cases([1, 2, 3]),
+      case => {
+        let (a, b) = programs(case);
+        /* A program and its own print read back are such a pair too. */
+        Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+        && Bool.equal(
+             Printed.equal.exp(a, read_back(a)),
+             same_read_back(a, read_back(a)),
+           );
+      },
     );
+  };
 };
 
 /* A module whose single item is `let <p> = 1`. */
@@ -1334,9 +1378,77 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Law.read_back keeps postfix grouping when collapsing doubled parens",
+      `Quick,
+      () => {
+        let e = read("x:a b((c)) + 1");
+        check(
+          string,
+          "reprinted without concave grout before the parentheses",
+          "x:a ⧖b(c) + 1",
+          Law.show(Law.read_back(e)),
+        );
+      },
+    ),
+    test_case(
+      "The law reads each entry of a sum, also a second one of a name",
+      `Quick,
+      () => {
+        let one = read("1 : (A + A(((A) + a)))");
+        let other = read("1 : (A + A((A + a)))");
+        check(bool, "the prints", false, Law.same_read_back(one, other));
+        check(bool, "equal", false, Printed.equal.exp(one, other));
+        check(bool, "itself", true, Law.same_read_back(one, one));
+      },
+    ),
+    test_case(
+      "A hole applied to parentheses is not a piece beside them", `Quick, () =>
+      List.iter(
+        [
+          ("x:a ⧖b(()) + 1", "x:a ⧖b (()) + 1"),
+          ("x:a ⧖b(Int) + 1", "x:a ⧖b (Int) + 1"),
+          ("x:a ⧖b(c) + 1", "x:a ⧖b (c) + 1"),
+        ],
+        ~f=((applied, beside)) => {
+          let applied = read(applied);
+          /* the same pieces, without what tells that the last is a postfix */
+          let beside_it =
+            Language.Exp.map_term(
+              ~f_typ=
+                (continue, t) =>
+                  switch (t.term) {
+                  | Parens(_) => {
+                      ...continue(t),
+                      annotation: IdTagged.IdTag.fresh(),
+                    }
+                  /* only the parentheses are changed */
+                  | _ => continue(t)
+                  },
+              applied,
+            );
+          check(
+            bool,
+            "another print",
+            false,
+            String.equal(Law.show(applied), Law.show(beside_it)),
+          );
+          check(
+            bool,
+            beside,
+            Law.same_read_back(applied, beside_it),
+            Printed.equal.exp(applied, beside_it),
+          );
+          check(
+            bool,
+            "itself",
+            true,
+            Printed.equal.exp(applied, Law.read_back(applied)),
+          );
+        },
+      )
+    ),
     print_reads_back_test,
-    Law.test(`Quick, 40),
-    Law.test(`Slow, 500),
-    ...normal_form_tests,
+    ...Law.tests @ normal_form_tests,
   ],
 );

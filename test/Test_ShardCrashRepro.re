@@ -48,7 +48,11 @@ let display_settings: ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let exp_to_segment = ExpToSegment.exp_to_segment(~settings=display_settings);
+let exp_to_segment =
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=display_settings,
+  );
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
@@ -335,7 +339,11 @@ let projector_display_settings = {
 };
 
 let sample_to_seg = (v: Language.Exp.t): Segment.t =>
-  ExpToSegment.any_to_segment(~settings=projector_display_settings, Exp(v));
+  ExpToSegment.any_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=projector_display_settings,
+    Exp(v),
+  );
 
 let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
   let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
@@ -596,20 +604,17 @@ let check_zipper = (msg: string, z: Zipper.t) => {
   };
 };
 
-/* Parsed once for every case below: the typing parser is slow on task30,
-   and zippers are immutable. */
-let task30_zipper = lazy(Haz3lcore.Parser.to_zipper(~root=Exp, task30));
+/* Loaded as a slide is: typing task30 takes longer than the edits below. */
+let task30_zipper = () =>
+  PersistentZipper.of_slide_text(task30)
+  |> PersistentZipper.unpersist(~root=Exp);
 
 let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
   let settings = {
     ...Language.CoreSettings.on,
     probe_all: true,
   };
-  let z0 =
-    switch (Lazy.force(task30_zipper)) {
-    | Some(z) => z
-    | None => Alcotest.fail("task30 failed to parse")
-    };
+  let z0 = task30_zipper();
   let (bug_row, bug_col) = find_bug_token(task30);
   /* Selection over the `row` token, as every witness had. */
   let setup = [
@@ -663,6 +668,7 @@ let drawer_settings = {
 
 let drawer_seg_of_value = (v: Language.Exp.t): Segment.t =>
   ExpToSegment.any_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings=drawer_settings,
     Exp(v |> Language.DHExp.strip_ascriptions),
   );

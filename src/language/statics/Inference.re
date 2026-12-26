@@ -26,18 +26,50 @@ type t = {
   is_last: bool,
   mutable uses: list(use), /* the latest first */
   mutable facts: list(Solver.fact), /* the latest first */
-  solved,
+  /* The definitions that were solved, by their ids, each with what its solution
+     depends on: the type expected of it, and those of the variables and modules
+     it uses. All that are in one definition share it, however deep they are. Else
+     each would be solved again at each walk over each of those around it. */
+  solved: ref(Id.Map.t(list(solution))),
+  /* The last walk that counted over each, for one that is given the same. */
+  walked: ref(Id.Map.t(walked)),
 }
-/* The definitions inside that were solved, by their ids, each with what its
-   solution depends on: the type expected of it, and those of the variables and
-   modules it uses. Else a definition in others would be solved again at each walk over
-   each of them. */
-and solved = ref(Id.Map.t(list(solution)))
 and solution = {
   depends_on: list(Typ.t),
   known,
-  inside: solved,
+}
+and walked = {
+  given,
+  result: (Info.exp, Exp.t, StaticsBase.Map.t),
+  found_facts: list(Solver.fact),
+}
+and given = {
+  term: Exp.t,
+  ctx: Ctx.t,
+  ana: Typ.t,
+  only_type: bool,
+  is_in_filter: bool,
+  is_ap_head: bool,
+  ana_written: bool,
+  settling: ModuleHelpers.settling,
+  ancestors: Info.ancestors,
+  scope: ImplicitQuantification.scope,
 };
+
+/* What the binding quantifies the term over follows from these, as it is always
+   the same binding. The ctxs are compared as objects: that takes no time, and they
+   are one where nothing around has changed. */
+let is_same = (given1: given, given2: given): bool =>
+  phys_equal(given1.term, given2.term)
+  && phys_equal(given1.ctx, given2.ctx)
+  && Bool.equal(given1.only_type, given2.only_type)
+  && Bool.equal(given1.is_in_filter, given2.is_in_filter)
+  && Bool.equal(given1.is_ap_head, given2.is_ap_head)
+  && Bool.equal(given1.ana_written, given2.ana_written)
+  && ModuleHelpers.is_same_settling(given1.settling, given2.settling)
+  && List.equal(Id.equal, given1.ancestors, given2.ancestors)
+  && ImplicitQuantification.is_same_scope(given1.scope, given2.scope)
+  && Typ.equal_with_annotations(given1.ana, given2.ana);
 
 type place =
   | Within(t)
@@ -161,7 +193,7 @@ let unknown_id = (site: Id.t, i: int): Id.t =>
    are finitely many uses, which statics cannot promise here: a type argument can
    be a `poly`, and so a use again. So the walk after this many refuses every use
    without its arguments. */
-let max_walks = 100;
+let max_walks = 50;
 
 /* What the next walk knows more than [t] did. */
 let next = (t: t): known => {
@@ -244,28 +276,26 @@ let next = (t: t): known => {
   };
 };
 
-let solve = (~around, ~ctx, ~ana, e, walk) => {
-  let root = Exp.rep_id(e);
-  let depends_on = lazy([ana, ...types_used(ctx, e)]);
-  let before =
-    Option.bind(around, ~f=(t: t) =>
-      Id.Map.find(t.solved^, root)
-      |> Option.bind(
-           ~f=
-             List.find(~f=solution =>
-               List.equal(
-                 Equality.syntactic.typ,
-                 solution.depends_on,
-                 Lazy.force(depends_on),
-               )
-             ),
-         )
-    );
-  let (known, solved) =
-    switch (before) {
-    | Some({ known, inside, _ }) => (known, inside)
-    | None => (nothing_known, ref(Id.Map.empty))
+let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
+  let root = Exp.rep_id(term);
+  let depends_on = lazy([ana, ...types_used(ctx, term)]);
+  let (solved, walked) =
+    switch (around) {
+    | Some({ solved, walked, _ }) => (solved, walked)
+    | None => (ref(Id.Map.empty), ref(Id.Map.empty))
     };
+  let before =
+    Id.Map.find(solved^, root)
+    |> Option.bind(
+         ~f=
+           List.find(~f=solution =>
+             List.equal(
+               Equality.syntactic.typ,
+               solution.depends_on,
+               Lazy.force(depends_on),
+             )
+           ),
+       );
   let rec go = (walks, known) => {
     let t = {
       root,
@@ -275,37 +305,71 @@ let solve = (~around, ~ctx, ~ana, e, walk) => {
       uses: [],
       facts: [],
       solved,
+      walked,
     };
     let result = walk(t);
     switch (t.uses) {
     | [] =>
-      Option.iter(
-        around,
-        ~f=(around: t) => {
-          around.facts = t.facts @ around.facts;
-          /* Also where a walk began with what one for the type alone found, which
-             leaves out parts with uses of their own. Before that one in the list,
-             it is what is found next. */
-          if (walks > 1) {
-            around.solved :=
-              Id.Map.add_multi(
-                around.solved^,
-                ~key=root,
-                ~data={
-                  depends_on: Lazy.force(depends_on),
-                  known,
-                  inside: solved,
-                },
-              );
-          };
-        },
-      );
-      result;
+      /* Also where a walk began with what one for the type alone found, which
+         leaves out parts with uses of their own. Before that one in the list,
+         it is what is found next. */
+      if (walks > 1) {
+        solved :=
+          Id.Map.add_multi(
+            solved^,
+            ~key=root,
+            ~data={
+              depends_on: Lazy.force(depends_on),
+              known,
+            },
+          );
+      };
+      (result, t.facts);
     | [_, ..._] => go(walks + 1, next(t))
     };
   };
-  go(1, known);
+  go(
+    1,
+    Option.value_map(before, ~default=nothing_known, ~f=({ known, _ }) =>
+      known
+    ),
+  );
 };
+
+let solve = (~around, given, m, walk) =>
+  switch (around) {
+  | None => fst(solve_anew(~around, given, walk(m)))
+  | Some(t) =>
+    let root = Exp.rep_id(given.term);
+    let ((info, elab, own), found_facts) =
+      switch (Id.Map.find(t.walked^, root)) {
+      | Some({ given: before, result, found_facts })
+          when is_same(before, given) => (
+          result,
+          found_facts,
+        )
+      | Some(_)
+      | None =>
+        /* From an empty map, so that what comes is all its own. */
+        let (result, found_facts) =
+          solve_anew(~around, given, walk(Id.Map.empty));
+        t.walked :=
+          Id.Map.set(
+            t.walked^,
+            ~key=root,
+            ~data={
+              given,
+              result,
+              found_facts,
+            },
+          );
+        (result, found_facts);
+      };
+    t.facts = found_facts @ t.facts;
+    let m =
+      Id.Map.merge_skewed(m, own, ~combine=(~key as _, _, info) => info);
+    (info, elab, m);
+  };
 
 /* The outermost `poly`s of [ty], each instantiated by [args_of], which is given
    its binders and the number of those before. */
@@ -343,11 +407,7 @@ let at = (ctx, ty, groups) => {
 };
 
 let is_poly = (ctx, ty) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Poly(_) => true
-  /* Only a `poly` takes type arguments. */
-  | _ => false
-  };
+  ConstructorStaticsHelpers.is_poly(Typ.weak_head_normalize(ctx, ty));
 
 let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
   if (!is_poly(ctx, syn) || is_poly(ctx, ana)) {

@@ -27,6 +27,7 @@ let syntactic_form: Exp.t = Dot(tup, lab) |> Exp.fresh;
 let dot_exp_segment =
   ExpToSegment.(
     exp_to_segment(
+      ~ctx=in_scope_everywhere,
       ~settings=Settings.of_core(~inline=true, CoreSettings.on),
       syntactic_form,
     )
@@ -57,6 +58,7 @@ let module_dot_form: Exp.t = Dot(module_, member) |> Exp.fresh;
 let module_dot_segment =
   ExpToSegment.(
     exp_to_segment(
+      ~ctx=in_scope_everywhere,
       ~settings=Settings.of_core(~inline=true, CoreSettings.on),
       module_dot_form,
     )
