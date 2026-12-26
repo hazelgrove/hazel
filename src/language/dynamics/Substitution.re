@@ -78,6 +78,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           | None => e
           }
 
+        | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
+
         // Forms with environments: look up in new environment
         | Closure(env, e) => in_exp(env, e)
         | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
@@ -125,7 +127,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | DynamicErrorHole(_)
         | Deferral(_)
         | Atom(_)
-        | DrvQuote(_)
         | ListLit(_)
         | Constructor(_)
         | TypFun(_)
@@ -160,6 +161,32 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
       },
     exp,
   )
+
+/* The derivation terms that `drv` quotes by name, put in place of the names,
+ * for the evaluator (in Transition) and the stepper alike. A name that the
+ * environment does not have stays: for the stepper it can still be bound
+ * further out. So does one that stands for a variable, under the name of that:
+ * a renamed binder, or a variable without a definition, which then is what is
+ * not found. */
+and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
+  let rec unquoted = (d: Exp.t): DrvTermBase.unquoted =>
+    switch (d.term) {
+    | DrvQuote(drv, _) => Term(drv)
+    | Var(y) => Name(y)
+    /* The evaluator has one around a variable without a definition. */
+    | Closure(_, d) => unquoted(d)
+    /* Only what is final comes here, as the stepper does not offer to bind a
+       quoted name before that (EvaluatorStep.binds_quoted). So any other form
+       is no derivation term and does not become one. */
+    | _ => NoTerm(AbbrNotDrvTerm)
+    };
+  Drv.Any.map_quoted(
+    x =>
+      Environment.lookup(env, x)
+      |> Option.value_map(~default=DrvTermBase.Name(x), ~f=unquoted),
+    drv,
+  );
+}
 
 // Updates a pattern to avoid variable capture
 and in_pat =
