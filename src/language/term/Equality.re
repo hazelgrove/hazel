@@ -315,10 +315,11 @@ let equality =
     | (Theorem(_, _, _), _) => false
 
     // Forms with type binders
-    | (TypFun(tp1, e1, _), TypFun(tp2, e2, _)) =>
+    | (TypFun(tp1, e1, f1), TypFun(tp2, e2, f2)) =>
       switch (tpat(~type_alpha, tp1, tp2)) {
       | Some(alphas_typ') =>
         exp(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), e1, e2)
+        && (ignore_function_names || Option.equal(String.equal, f1, f2))
       | None => false
       }
     | (TypFun(_, _, _), _) => false

@@ -244,11 +244,106 @@ module Map = {
     | _ => None
     };
 
+  let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
+    let info =
+      switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
+      | Some({ program, _ }) => {
+          ...info,
+          program,
+        }
+      | None => info
+      };
+    add_info(ids, InfoExp(info), m);
+  };
+
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
 
   let ancestors_of = (id: Id.t, m: t): list(Id.t) =>
     Option.value_map(lookup(id, m), ~default=[], ~f=Info.ancestors_of);
+};
+
+/* Records `info` in place of the Info of the expression with this id. An
+   expression with several ids, as a list has, has its Info at each. They stay
+   alike: what goes through the errors tells one from two by that. */
+let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
+  let ids = Exp.info_ids(info.user_term);
+  let ids = List.mem(ids, id, ~equal=Id.equal) ? ids : [id, ...ids];
+  Map.add_info(ids, InfoExp(info), m);
+};
+
+/* Records the expressions in `path`, outermost first, as what the elaborated
+   program has at their ids. For in_program, and for a rule that cannot use it. */
+let record_program =
+    (~co_ctx=?, ~probe_targets=?, path: list(Exp.t), m: Map.t): Map.t => {
+  let with_more = (program: Info.program): Info.program => {
+    ...program,
+    co_ctx:
+      Option.value_map(co_ctx, ~default=program.co_ctx, ~f=co_ctx =>
+        CoCtx.union([program.co_ctx, co_ctx])
+      ),
+    probe_targets:
+      Option.value_map(probe_targets, ~default=program.probe_targets, ~f=more =>
+        SubexpProbeTargets.union_all([more, program.probe_targets])
+      ),
+  };
+  let adds_nothing = Option.is_none(co_ctx) && Option.is_none(probe_targets);
+  List.fold(
+    path,
+    ~init=([], m),
+    ~f=((around, m), e) => {
+      let id = Exp.rep_id(e);
+      switch (e.term, Map.lookup_exp(id, m)) {
+      | (_, Some({ program, _ } as info)) =>
+        let inserted = List.rev(around);
+        let is_recorded =
+          adds_nothing
+          && phys_equal(program.program_term, e)
+          && List.equal(phys_equal, program.inserted, inserted);
+        let recorded = () =>
+          put_exp(
+            id,
+            {
+              ...info,
+              program:
+                with_more({
+                  ...program,
+                  program_term: e,
+                  inserted,
+                }),
+            },
+            m,
+          );
+        ([], is_recorded ? m : recorded());
+      | (Asc(_) | FixF(_), None) => ([e, ...around], m)
+      /* Statics made this one, and evaluation finds no entry for it. */
+      | (_, None) => ([], m)
+      };
+    },
+  )
+  |> snd;
+};
+
+/* Changes `d`, the elaboration of an expression that has its Info, and records
+   the result in one step.
+
+   Info.program is what the elaborated program has at an id. The incremental
+   cache looks an entry up by the id of what it evaluates, and compares
+   Info.program there: the term, and what the term's names stand for. If the
+   program has something else there, an edit of the difference gives a stale
+   result. So a rule that changes an elaboration it got from a rule below, or
+   puts something around it under the same id, does it through here. Casts that
+   a rule puts around its parts need not: they have ids of their own, and
+   without an entry they are evaluated each time.
+
+   `co_ctx` and `probe_targets` are what these depend on besides what their
+   Infos say. Too much only costs reuse. test/ProgramEntries.re checks all
+   this. */
+let in_program =
+    (~co_ctx=?, ~probe_targets=?, change: Exp.t => Exp.t, d: Exp.t, m: Map.t)
+    : (Exp.t, Map.t) => {
+  let d = change(d);
+  (d, record_program(~co_ctx?, ~probe_targets?, Exp.value_path(d), m));
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
@@ -1127,6 +1222,18 @@ let ascribe_branch =
   List.is_empty(marks)
     ? ascribe(ctx, Some(met)) : cast_unless_equal(ctx, met);
 
+/* `d`, or the outermost of the casts around it, which come first */
+let with_casts = (d: Exp.t, casts: list(Exp.t)): Exp.t =>
+  List.hd(casts) |> Option.value(~default=d);
+
+/* The casts around `d` with one more from `ascribe`, if it finds one needed */
+let add_cast =
+    (ascribe: Exp.t => Exp.t, d: Exp.t, casts: list(Exp.t)): list(Exp.t) => {
+  let before = with_casts(d, casts);
+  let after = ascribe(before);
+  phys_equal(after, before) ? casts : [after, ...casts];
+};
+
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
@@ -1241,6 +1348,7 @@ module type ExpressionStatics = {
     (
       ~user_term: Exp.t=?,
       ~elab_term: Exp.t,
+      ~casts: Exp.t => list(Exp.t)=?,
       ~elab_syn_ty: Typ.t,
       ~syn_ty: Typ.t=?,
       ~marks: list(Mark.t)=?,

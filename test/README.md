@@ -192,6 +192,9 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   quadratic, and often most of a test's time.
 - `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
   all in the slow one, which can also draw cases of its own (`~slow_cases`).
+- A check that a shared helper makes on the programs of many tests adds up over
+  the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
+  `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 
 ## Performance Budgets
