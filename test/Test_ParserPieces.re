@@ -7,12 +7,11 @@ open MenhirParser;
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
-/* [to_zipper]'s segment, finished as [to_segment] finishes its last piece. */
+/* [to_zipper]'s segment, regrouted as [to_segment]'s pieces are together */
 let typed_segment = (text, ~root) =>
   Haz3lcore.Parser.to_zipper(text, ~root)
   |> Option.map(~f=z =>
-       Zipper.remold_regrout(Left, z, ~root)
-       |> Zipper.unselect_and_zip(~erase_buffer=true)
+       Zipper.unselect_and_zip(~erase_buffer=true, z)
        |> Segment.regrout(Nib.Shape.(concave(), concave()))
      );
 
@@ -22,7 +21,8 @@ let reads_as_whole = (~min_segment_size=?, text, ~root) => {
   let whole = typed_segment(text, ~root);
   let show =
     Option.value_map(~default="no parse", ~f=EditingPrelude.print_seg);
-  Option.equal(EditingPrelude.equal_segment, in_pieces, whole)
+  Option.is_some(whole)
+  && Option.equal(EditingPrelude.equal_segment, in_pieces, whole)
   || QCheck.Test.fail_reportf(
        "text:      %S\nin pieces: %S\nwhole:     %S",
        text,
@@ -59,7 +59,7 @@ let print_program = (~inline, e: AST.exp): string =>
 
 /* [size] is the generator's budget of list-like elements. Typing a program
    whole is quadratic, so it is kept small. */
-let arb_program = AST.arb_exp_full(~size=5, ());
+let arb_program = AST.arb_exp_full(~size=5);
 
 /* One program or, more often, two joined by an operator, as few programs on
    their own have a split point. Half the operators are [-], which is also a
@@ -73,7 +73,8 @@ let exp_text = (((first, rest), inline)) =>
     | Some((op, second)) => BinExp(first, op, second)
     },
   );
-let arb_exp_text = {
+let arb_exp_text = (~fuel=?, ()) => {
+  let arb_program = arb_program(~fuel?, ());
   let op =
     QCheck.make(
       QCheck.Gen.(oneof([pure(AST.IntOp(Minus)), AST.gen_bin_op])),
@@ -99,62 +100,59 @@ let body_text = ((members, inline)) =>
   |> String.chop_prefix_exn(~prefix="{")
   |> String.chop_suffix_exn(~suffix="}");
 
-let arb_body_text =
+let arb_body_text = (~fuel=?, ()) =>
   QCheck.(
     pair(
       list_size(
         Gen.int_range(2, 3),
-        triple(int_bound(4), arb_program, AST.arb_typ_full(~size=3, ())),
+        triple(
+          int_bound(4),
+          arb_program(~fuel?, ()),
+          AST.arb_typ_full(~size=3, ()),
+        ),
       ),
       bool,
     )
     |> set_print(body_text)
   );
 
-/* The law over generated texts. It also fails if fewer than [min_cut_percent]
-   of them are cut, as it would then say little about cuts. */
+/* The law over texts that are cut: any other is read in one piece, which says
+   nothing. So each case is drawn again until it is cut, which takes three draws
+   or so, and fails if it never is. Typing a text whole is quadratic, and a few
+   long ones take nearly all of the time: the quick tests try [quick] of
+   [cases], and the full ones [count] of [slow_cases], if these are longer. */
 let law =
     (
       ~name,
+      ~quick,
       ~count,
+      ~slow_cases=?,
       ~min_segment_size=?,
-      ~min_cut_percent,
       ~root,
-      arb,
+      cases,
       to_text,
     ) => {
-  let (total, cut) = (ref(0), ref(0));
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      QCheck.Test.make(
-        ~name,
-        ~count,
-        arb,
-        x => {
-          let text = to_text(x);
-          Int.incr(total);
-          if (is_cut(~min_segment_size?, text, ~root)) {
-            Int.incr(cut);
-          };
-          reads_as_whole(~min_segment_size?, text, ~root);
-        },
-      ),
-    );
-  Alcotest.test_case(
+  let that_are_cut = cases => {
+    let rec draw = (tries, rand) => {
+      let case = QCheck.gen(cases, rand);
+      if (is_cut(~min_segment_size?, to_text(case), ~root)) {
+        case;
+      } else if (tries > 1) {
+        draw(tries - 1, rand);
+      } else {
+        failwith("none of 200 texts was cut");
+      };
+    };
+    QCheck.set_gen(draw(200), cases);
+  };
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~slow_cases=?Option.map(slow_cases, ~f=that_are_cut),
     name,
-    speed,
-    args => {
-      total := 0;
-      cut := 0;
-      run(args);
-      Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
-      Alcotest.(check(bool))(
-        "enough texts were cut",
-        true,
-        cut^ * 100 >= total^ * min_cut_percent,
-      );
-    },
+    that_are_cut(cases),
+    case =>
+    reads_as_whole(~min_segment_size?, to_text(case), ~root)
   );
 };
 
@@ -170,9 +168,9 @@ let lengthen = program => {
    line's end (the reader then closes them behind the caret), comments side by
    side, projectors, probes on unfinished operands, delimiters without the rest
    of their form, and both kinds of line ends. Each token is followed by a gap.
-   The shrinker drops tokens. */
+   The shrinker drops tokens. [often] are more likely than the others. */
 let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
-let arb_tokens = {
+let arb_tokens = (~often=[], ()) => {
   let tokens = [
     "a",
     "1",
@@ -184,6 +182,11 @@ let arb_tokens = {
     ",",
     ":",
     "...",
+    "^w^",
+    "@<",
+    ">",
+    "rec",
+    "of_alfa_exp",
     "?",
     "|",
     "(",
@@ -228,7 +231,7 @@ let arb_tokens = {
   QCheck.(
     list_size(
       Gen.int_range(2, 14),
-      pair(oneof_list(tokens), oneof_list(gaps)),
+      pair(oneof_list(often @ tokens), oneof_list(gaps)),
     )
     |> set_print(tokens_text)
   );
@@ -265,6 +268,16 @@ let tests = (
     same("a label after a comma", ~min_segment_size=1, "a = 1 , b = 2 , c "),
     same("no label after an operator", ~min_segment_size=1, "1 + a = 2 , b "),
     same("no label after a minus sign", ~min_segment_size=1, "- a\n= "),
+    same(
+      "no label after a minus sign before a refractor on =",
+      ~min_segment_size=1,
+      "- a ^^probe( = ) ",
+    ),
+    same(
+      "no label after a minus sign on a refractor before =",
+      ~min_segment_size=1,
+      "- ^^probe( a ) = 1 ",
+    ),
     same("no label after an operand", ~min_segment_size=1, "a b = 1 "),
     same("a label after a dot", ~min_segment_size=1, "a . b = 1 + c . d "),
     Alcotest.test_case("a long sum of names is cut", `Quick, () =>
@@ -274,15 +287,84 @@ let tests = (
         is_cut(~min_segment_size=1, "a + b + c ", ~root=Exp),
       )
     ),
-    law(
+    /* 2888: where a run of another sort goes on, or an unknown operator is in
+       it. */
+    same("rules", ~min_segment_size=1, "| a => 1 + b | c => d + e | f => g "),
+    same(
+      "rules in a case",
+      ~min_segment_size=1,
+      "1 + case a | a => 1 + b | c => d + e end + 2 ",
+    ),
+    same(
+      "an unknown operator in a type",
+      ~min_segment_size=1,
+      "1 + a : ^w^ rec t -> t + 1 !!! 2 ; 3 ",
+    ),
+    same(
+      "types that end at an operator",
+      ~min_segment_size=1,
+      "a : Int - 2 ; b : (A + B) + 1 : Int + 3 ",
+    ),
+    same(
+      "derivations",
+      ~min_segment_size=1,
+      "a ; of_alfa_exp 1 : Int - 2 end + b ; of_alfa_typ 1 -> 1 end ; c ",
+    ),
+    same(
+      "a derivation without its end",
+      ~min_segment_size=1,
+      "a ; of_alfa_exp 1 : Int - 2 ; let x = 1 in x ",
+    ),
+    same(
+      "expressions in a module",
+      ~root=Mod,
+      ~min_segment_size=1,
+      "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) -> x ; type T = A + B ; 2 ",
+    ),
+    same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
+    same(
+      "an unfinished form inside another that has its end",
+      ~min_segment_size=1,
+      "let (x in a + b ) ; c ",
+    ),
+    Alcotest.test_case(
+      "cut after an unfinished form that has its end",
+      `Quick,
+      () => {
+        let rest =
+          String.concat(
+            List.init(3, ~f=i => Printf.sprintf("let x%d = %d in ", i, i)),
+          )
+          ++ "x0";
+        List.iter(
+          ["let x in ", "if a else b ; ", "type T in ", ") ; "],
+          ~f=first => {
+            let text = first ++ rest;
+            Alcotest.(check(bool))(
+              first,
+              true,
+              is_cut(~min_segment_size=1, text, ~root=Exp),
+            );
+            Alcotest.(check(bool))(
+              first,
+              true,
+              reads_as_whole(~min_segment_size=1, text, ~root=Exp),
+            );
+          },
+        );
+      },
+    ),
+  ]
+  @ law(
       ~name="any tokens, cut everywhere",
+      ~quick=4,
       ~count=150,
       ~min_segment_size=1,
-      ~min_cut_percent=20,
       ~root=Exp,
-      arb_tokens,
+      arb_tokens(),
       tokens_text,
-    ),
+    )
+  @ [
     /* A projector is an operand: the parentheses are its argument. */
     same(
       "a projector applied, in a derivation",
@@ -290,50 +372,54 @@ let tests = (
       ~min_segment_size=1,
       "a ^^fold(a) (b) (c) ",
     ),
-    law(
+  ]
+  @ law(
       ~name="any tokens in a derivation, cut everywhere",
+      ~quick=4,
       ~count=100,
       ~min_segment_size=1,
-      ~min_cut_percent=10,
       ~root=Drv(Exp),
-      arb_tokens,
+      arb_tokens(),
       tokens_text,
-    ),
-    law(
+    )
+  @ law(
       ~name="any tokens in a module body, cut everywhere",
+      ~quick=4,
       ~count=100,
       ~min_segment_size=1,
-      ~min_cut_percent=5,
       ~root=Mod,
-      arb_tokens,
+      /* It is cut only after a member, that is at a [;]. */
+      arb_tokens(~often=[";", ";", ";", ";", ";", ";"], ()),
       tokens_text,
-    ),
-    law(
+    )
+  @ law(
       ~name="Exp programs, cut everywhere",
+      ~quick=3,
       ~count=20,
+      ~slow_cases=arb_exp_text(),
       ~min_segment_size=1,
-      ~min_cut_percent=40,
       ~root=Exp,
-      arb_exp_text,
+      arb_exp_text(~fuel=2, ()),
       exp_text,
-    ),
-    law(
+    )
+  @ law(
       ~name="module bodies, cut everywhere",
+      ~quick=1,
       ~count=20,
+      ~slow_cases=arb_body_text(),
       ~min_segment_size=1,
-      ~min_cut_percent=90,
       ~root=Mod,
-      arb_body_text,
+      arb_body_text(~fuel=2, ()),
       body_text,
-    ),
-    law(
+    )
+  @ law(
       ~name="long texts, default pieces",
+      ~quick=1,
       ~count=5,
-      ~min_cut_percent=60,
+      ~slow_cases=arb_exp_text(),
       ~root=Exp,
-      arb_exp_text,
+      arb_exp_text(~fuel=2, ()),
       x =>
       lengthen(exp_text(x))
     ),
-  ],
 );

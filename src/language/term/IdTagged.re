@@ -138,6 +138,18 @@ module IdTag = {
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
 
+  /* The parens a hole keeps for a postfix `(…)` (`a(b)`, `A(Int)` outside a
+     sum) are a node that MakeTerm makes up, so they follow the id rule at
+     `derived`: an id derived from the paren tile's, distinct from the hole's
+     (statics keys its info by id), printed under the paren tile's id. */
+  let hole_parens_id = (paren_tile_id: Id.t): Id.t =>
+    Id.derive(~salt="hole-parens", paren_tile_id);
+
+  let is_postfix_of = (~hole: t, parens: t): bool =>
+    List.exists(hole.ids, ~f=id =>
+      Id.equal(rep_id(parens), hole_parens_id(id))
+    );
+
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
      stuck-application semantics) and shard-provenance masks (typing the

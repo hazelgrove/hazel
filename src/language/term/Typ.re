@@ -7824,52 +7824,28 @@ let all_ids = (ty: t): list(Id.t) => {
       },
       ty: t,
     );
-  let rec collect_ann_ids = (ty: t) => {
-    switch (term_of(ty)) {
-    | Sum(variants) =>
-      List.iter(
-        ~f=
-          fun
-          | ConstructorMap.Variant(_, ann, opt) => {
-              ids := ann.ids @ ids^;
-              Option.iter(~f=collect_ann_ids, opt);
-            }
-          | BadEntry(t) => collect_ann_ids(t),
-        variants,
-      )
-    | Arrow(t1, t2)
-    | ProdExtension(t1, t2)
-    | TypParamAp(t1, t2) =>
-      collect_ann_ids(t1);
-      collect_ann_ids(t2);
-    | ProdProjection(t, _)
-    | List(t)
-    | Parens(t)
-    | Projector(_, t)
-    | Rec(_, t)
-    | Poly(_, t)
-    | TypAbs(_, t) => collect_ann_ids(t)
-    | Prod(ts) =>
-      List.iter(~f=entry => collect_ann_ids(TupleEntry.value(entry)), ts)
-    | TypTuple(ts) => List.iter(~f=collect_ann_ids, ts)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Deferral
-    | Label(_)
-    | Var(_)
-    | TypeMember(_)
-    | ProofOf(_) => ()
-    /* Syntactic, not `Sig.members`: an item whose name is a hole still
-       prints. */
-    | Sig(s) =>
-      List.iter(
-        ~f=item => Option.iter(~f=collect_ann_ids, Sig.typ_of_item(item)),
-        Sig.items(s),
-      )
-    };
-  };
-  collect_ann_ids(ty);
+  /* The annotations of a sum's variants are not terms', wherever the sum is:
+     also inside a malformed label, a hole, a proposition or a signature. */
+  let _: t =
+    map_term(
+      ~f_typ=
+        (continue, t) => {
+          switch (term_of(t)) {
+          | Sum(variants) =>
+            List.iter(
+              ~f=
+                fun
+                | ConstructorMap.Variant(_, ann, _) => ids := ann.ids @ ids^
+                | BadEntry(_) => (),
+              variants,
+            )
+          /* Only a sum has variants. */
+          | _ => ()
+          };
+          continue(t);
+        },
+      ty,
+    );
   ids^;
 };
 

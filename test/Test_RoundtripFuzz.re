@@ -20,28 +20,27 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
-  let go = (a: Action.t, z: Zipper.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let statics =
-      CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-    Perform.go(
-      ~settings,
-      ~statics,
-      ~syntax=CachedSyntax.init(z),
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  };
-  switch (go(a, z, ~root=Sort.Exp)) {
+let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (Test_Editing.perform_one(~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
   };
-};
+
+let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
+  List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>
+    switch (Test_Editing.perform_one(~settings, a, z)) {
+    | Ok(z) => z
+    | Error(err) =>
+      Alcotest.failf(
+        "%s: setup action %d (%s) failed: %s",
+        name,
+        i,
+        Action.show(a),
+        Action.Failure.show(err),
+      )
+    }
+  );
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
@@ -155,16 +154,20 @@ let edited =
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
 
-let print_g =
-  Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+/* The text without the spaces that holes owe (Grout.spaces). Those are what the
+   user typed where a hole stands now, for the editor to give back when the hole
+   goes: no part of the program, so a term has none, nor its print. */
+let print_g = (seg: Segment.t): string =>
+  Segment.without_owed_spaces(seg)
+  |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
 let roundtrips = (seg: Segment.t): bool => {
-  let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
-  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  let (completed, records) = CanonicalCompletion.for_make_term(seg);
+  let masks = CanonicalCompletion.masks_of_records(records);
+  let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
-    Segment.deep_tile_complete(result.completed_seg)
+    Segment.deep_tile_complete(completed)
     && String.equal(print_g(seg), print_g(seg2))
     && Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2);
   if (!ok) {
@@ -174,7 +177,7 @@ let roundtrips = (seg: Segment.t): bool => {
       ++ String.escaped(Printer.of_segment(~holes="?", ~refractors=[], s))
       ++ "\"";
     let why =
-      (Segment.deep_tile_complete(result.completed_seg) ? "" : " INCOMPLETE")
+      (Segment.deep_tile_complete(completed) ? "" : " INCOMPLETE")
       ++ (String.equal(print_g(seg), print_g(seg2)) ? "" : " TEXT")
       ++ (
         Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2) ? "" : " EQUIV"
@@ -281,11 +284,11 @@ let fuzz_roundtrip =
    promoting shrunk fuzz counterexamples to targeted tests). For
    counterexamples that need moves/destructs, fold action_of over the
    shrunk int list instead. */
-let type_string = (s: string): Zipper.t =>
+let type_string = (name: string, s: string): Zipper.t =>
   s
   |> String.to_list
   |> List.map(~f=c => Action.Insert(String.make(1, c)))
-  |> List.fold_left(~f=apply, ~init=Zipper.init());
+  |> apply_all_exn(name);
 
 /* The property runs un-gated; suite runs are seeded (run_node.sh
    defaults QCHECK_SEED) so only explicit seed sweeps hunt new
@@ -298,13 +301,9 @@ let type_string = (s: string): Zipper.t =>
      share a single lexeme slot.
    - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
      piece-level diff needed to attribute.
-   And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
-   are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
-   - 108: `:? ?(>` loses `(`.
-   - 110: `:[|l[` loses `|`.
-   - 116: `:1()l` loses `()`.
-   - 123: `:]` <- `[>` prints the same text with a different structure. */
+   And by QCHECK_SEED:
+   - 25: `(`, and `e le` on the next line: completion closes the `(` at once
+     and reads `e` as an operator (so it did before 2888). */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
@@ -315,7 +314,7 @@ let typed_case = (name, str) =>
     `Quick,
     () => {
       let seg =
-        Zipper.unselect_and_zip(~erase_buffer=true, type_string(str));
+        Zipper.unselect_and_zip(~erase_buffer=true, type_string(name, str));
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
   );
@@ -324,6 +323,7 @@ let typed_regressions = (
   "Round-Trip: Edit-Derived",
   [
     typed_case("adjacent op run after ascription", "?: ?+=>+f"),
+    typed_case("a hole that owes a space", "1 x"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
     typed_case("stranded prefix minus on typ side", ": -"),
@@ -334,7 +334,16 @@ let typed_regressions = (
     typed_case("unit in list", "[()"),
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
+    /* From fuzz seed 4: it was printed with a second `(` */
+    typed_case("unclosed argument in a sum", "type t = + A(b"),
     typed_case("line-initial prefix minus", "(\n\n-?"),
+    /* From fuzz seeds 108, 110 and 116: a hole's pieces after a `:` */
+    typed_case("stranded paren and operator at typ", ":? ?(>"),
+    typed_case("stranded bar in a list at typ", ":[|l["),
+    /* From fuzz seed 331. In an expression the arrow has no form. */
+    typed_case("arrow between types beside an operator", ":(>->"),
+    typed_case("arrow between expressions", "1 -> 2"),
+    typed_case("unit applied at typ", ":1()l"),
     typed_case("typ-side incomplete paren", "?:?("),
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),
@@ -347,6 +356,14 @@ let typed_regressions = (
     typed_case("if at typ", "1 : if a then b else c"),
     typed_case("case at typ", "1 : case x | y => z end"),
     typed_case("if at pat", "fun if a then b else c -> 1"),
+    typed_case(
+      "a list of three type parameters that is a hole",
+      "typfun (B w(x, ?, y)) -> z",
+    ),
+    typed_case(
+      "rules in the pattern of a rule",
+      "case 1 | _ | _ => m => 1 end",
+    ),
   ],
 );
 
@@ -357,7 +374,7 @@ let actions_case = (name, actions: list(Action.t)) =>
     name,
     `Quick,
     () => {
-      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
+      let z = apply_all_exn(name, actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
@@ -367,9 +384,282 @@ let actions_case = (name, actions: list(Action.t)) =>
 let replay_case = (name, ns) =>
   actions_case(name, List.map(~f=action_of, ns));
 
+/* A missing delimiter implies a hole, which is not printed; the whitespace
+   and comments the user typed beside it are. The caret first steps past the
+   empty program's hole, so the text lands between that hole and the closer. */
+let beside_implied_hole = (name, text) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        text
+        |> String.to_list
+        |> List.map(~f=c => Action.Insert(String.make(1, c)))
+        |> List.fold_left(
+             ~f=apply,
+             ~init=apply(Zipper.init(), Move(Local(Right, ByChar))),
+           );
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      Alcotest.(check(bool))(name, true, roundtrips(seg));
+    },
+  );
+
+/* A text whose characters are typed in the order given by their places in it,
+   for what depends on the order. */
+let in_order_case = (name, text, order) =>
+  actions_case(
+    name,
+    List.folding_map(
+      order,
+      ~init=([], 0),
+      ~f=((typed, caret), i) => {
+        let place = List.count(typed, ~f=j => j < i);
+        let d: Util.Direction.t = place < caret ? Left : Right;
+        let moves =
+          List.init(Int.abs(place - caret), ~f=_ =>
+            Action.Move(Local(d, ByChar))
+          );
+        (
+          ([i, ...typed], place + 1),
+          moves @ [Action.Insert(String.make(1, text.[i]))],
+        );
+      },
+    )
+    |> List.concat,
+  );
+
+/* Typing `inserted` in the middle, between `before` and `after`, holds the
+   same segment as reading the text it makes. What follows a delimiter the
+   insertion completes is remolded, also outside the tile the caret is in. */
+let typed_between_case = (before, inserted, after) => {
+  let text = before ++ inserted ++ after;
+  Alcotest.test_case(
+    "typed out of order: " ++ text,
+    `Slow,
+    () => {
+      let z =
+        List.range(0, String.length(after))
+        |> List.fold_left(
+             ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
+             ~init=type_string(text, before ++ after),
+           );
+      let z =
+        String.to_list(inserted)
+        |> List.map(~f=c => Action.Insert(String.make(1, c)))
+        |> List.fold_left(~f=apply, ~init=z);
+      let typed = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      let read = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+      Alcotest.(check(string))("text", text, print_g(typed));
+      Alcotest.(check(EditingPrelude.segment))("segment", read, typed);
+    },
+  );
+};
+
+/* Typing `inserted` before the last character of `before`. An operator typed
+   into a type's or pattern's brackets, which has no form there, used to keep a
+   mold of its own; read from left to right it is an expression's. */
+let typing_order_case = (before, inserted) =>
+  typed_between_case(
+    String.drop_suffix(before, 1),
+    inserted,
+    String.suffix(before, 1),
+  );
+
+/* Deleting any one character of `text` and typing it again, with the caret
+   still there, holds the same segment as before. The caret is inside a token
+   when the character is, as at the `n` of `end`. */
+let retyped_case = text =>
+  Alcotest.test_case(
+    "each character retyped: " ++ text,
+    `Slow,
+    () => {
+      let typed = type_string(text, text);
+      let segment = Zipper.unselect_and_zip(~erase_buffer=true);
+      let read = segment(typed);
+      let _: Zipper.t =
+        List.fold_right(
+          String.to_list(text),
+          ~init=typed,
+          ~f=(c, z) => {
+            let retyped =
+              z
+              |> apply(_, Destruct(Local(Left, ByChar)))
+              |> apply(_, Insert(String.make(1, c)));
+            Alcotest.(check(string))(
+              "text",
+              text,
+              print_g(segment(retyped)),
+            );
+            Alcotest.(check(EditingPrelude.segment))(
+              "segment",
+              read,
+              segment(retyped),
+            );
+            apply(z, Move(Local(Left, ByChar)));
+          },
+        );
+      ();
+    },
+  );
+
+/* Deleting the parens makes both `in`s delimiters at once, with a hole between
+   them, and what follows is typed without raising. */
+let hole_between_delimiters =
+  Alcotest.test_case(
+    "a hole between two operands that become delimiters",
+    `Slow,
+    () => {
+      let type_ = (s, z) =>
+        String.to_list(s)
+        |> List.fold_left(
+             ~f=(z, c) => apply(z, Insert(String.make(1, c))),
+             ~init=z,
+           );
+      let times = (n, a, z) =>
+        List.fold_left(
+          ~f=(z, _) => apply(z, a),
+          ~init=z,
+          List.range(0, n),
+        );
+      let left = n => times(n, Action.Move(Local(Left, ByChar)));
+      let delete = times(1, Action.Destruct(Local(Left, ByChar)));
+      /* The caret also stops at each hole. */
+      let z =
+        type_string("a hole in an operand", "of_alfa_exp  (1 in in 2) end")
+        |> left(String.length("(1 in in 2) end") + 1)
+        |> type_("let x = let y =")
+        |> times(1, Action.Move(End))
+        |> left(String.length(" end"))
+        |> delete
+        |> left(String.length("1 in in 2") + 1)
+        |> delete
+        |> times(1, Action.Move(End))
+        |> type_(" ");
+      Alcotest.(check(string))(
+        "an operand's hole, and the last space typed",
+        "of_alfa_exp  let x = let y =1 in? in 2 end ",
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          ~refractors=[],
+          Zipper.unselect_and_zip(~erase_buffer=true, z),
+        ),
+      );
+    },
+  );
+
+/* Deleting the first of two like letters at the start of a keyword makes the
+   form again, beside the caret. */
+let letter_deleted_case = (before, extra, after) => {
+  let text = before ++ after;
+  Alcotest.test_case(
+    "a letter deleted: " ++ before ++ extra ++ after,
+    `Slow,
+    () => {
+      let z =
+        List.range(0, String.length(after))
+        |> List.fold_left(
+             ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
+             ~init=type_string(text, before ++ extra ++ after),
+           )
+        |> apply(_, Destruct(Local(Left, ByChar)));
+      let edited = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      let read = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+      Alcotest.(check(string))("text", text, print_g(edited));
+      Alcotest.(check(EditingPrelude.segment))("segment", read, edited);
+    },
+  );
+};
+
+/* Once raised in Tile.reassemble: pieces of two forms had one id. */
+let deleted_in_an_unfinished_form =
+  Alcotest.test_case(
+    "a letter deleted in an unfinished form that holds another",
+    `Slow,
+    () => {
+      let text = "hint of_alfa_pat x end test a end";
+      let z =
+        List.range(0, String.length(text) - 9)
+        |> List.fold_left(
+             ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
+             ~init=type_string(text, text),
+           )
+        |> apply(_, Destruct(Local(Left, ByChar)));
+      Alcotest.(check(string))(
+        "text",
+        "hint of_lfa_pat x end test a end",
+        print_g(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+      );
+    },
+  );
+
+/* One edit that turns the shapes on both sides of a hole turns the hole. */
+let hole_turned =
+  Alcotest.test_case(
+    "a hole whose two sides turn",
+    `Quick,
+    () => {
+      let hole = (shape): Segment.t => [
+        Grout(Grout.mk(~id=Id.invalid, shape)),
+      ];
+      let concave = Nib.Shape.concave();
+      Alcotest.(check(EditingPrelude.segment))(
+        "an operator's, between two operators",
+        hole(Convex),
+        Segment.regrout((concave, concave), hole(Concave)),
+      );
+    },
+  );
+
+let retyped_regressions = (
+  "Round-Trip: Characters Retyped",
+  [
+    letter_deleted_case("1 + ", "l", "let x = f(1) in x"),
+    deleted_in_an_unfinished_form,
+  ]
+  @ List.map(
+      ~f=retyped_case,
+      [
+        "let m = {let a = 1; case a | b => c end; let d = 2} in m",
+        "let m = {let f = if a then b else c; type t = Int} in m",
+        "let m = {let f = fun x -> x; test f end; let d = 2} in m",
+        "let m = {let u = typfun t -> fix f -> a; type u = Int} in m",
+        "let m = {module M = {let x = 1}; let f = (a; let x = 1 in x)} in m",
+        "let m : {let (a, c) : t; type t = Int -> t} = c in m",
+        "case x | (a, b) => {let y = a; b} | c => d end",
+        "type t = + A(Int) + B in let (a, b) : (t, t) = c in [a, b]",
+      ],
+    )
+  @ [
+    retyped_case("of_alfa_exp let x = 1 in x end"),
+    retyped_case("of_alfa_exp if a then b else c end"),
+    retyped_case("of_alfa_typ a end"),
+    retyped_case("of_alfa_pat x end"),
+    /* long, and every character is an edit of all of it */
+    retyped_case(
+      "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
+    ),
+  ],
+);
+
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
+    /* From fuzz seeds 1, 19 and 7, and one of CI's: operators beside the holes
+       of a type were lost */
+    typed_case("| between the pieces of a type", "type t = l e?|? in 1"),
+    in_order_case("| after a type's hole", ": |ll=]", [2, 0, 1, 6, 5, 3, 4]),
+    in_order_case(
+      "two operators in a type's parentheses",
+      ":(+*l [",
+      [2, 0, 1, 6, 5, 3, 4],
+    ),
+    in_order_case(
+      ", and + after a : in a type's parentheses",
+      ":(| :+,l",
+      [4, 5, 7, 6, 0, 2, 1, 3],
+    ),
     replay_case("glom () over stray grout", [637940, 260237, 440440, 0]),
     replay_case("nested orphan closers", [637940, 260237, 440490, 242670]),
     replay_case(
@@ -384,6 +674,52 @@ let replay_regressions = (
       "crossed synthesized delimiters",
       [991440, 65530, 6, 750450, 84640],
     ),
+    beside_implied_hole("space before an orphan closer", " )"),
+    beside_implied_hole("line before an orphan closer", "\n]"),
+    beside_implied_hole("comment before an orphan closer", "# c #\n)"),
+    replay_case(
+      "prefix witness right after an orphan closer",
+      [20610, 432277, 412340, 177, 0, 34830, 91097, 15, 245648, 17160],
+    ),
+    /* From fuzz seeds 123 and 208 */
+    replay_case(
+      "> typed into a type's brackets",
+      [655090, 12720, 557837, 107540, 115310],
+    ),
+    replay_case(
+      "* typed into a type's brackets",
+      [128430, 607117, 4040, 0, 0, 0, 14450, 1320],
+    ),
+    typing_order_case("1 : [a]", " > b"),
+    typing_order_case("1 : (a)", " : b"),
+    typing_order_case("fun (a)", " + b"),
+    typed_between_case("", "typfun (a > b) ", "-> 1"),
+    /* Only modules have these two sorts: a binder and a signature. */
+    typed_between_case("", "module M > ", "N = 1 in 2"),
+    typed_between_case("", "1 : { x >", " y }"),
+    typed_between_case("{ ", "let ", "x = 1; x }"),
+    typed_between_case("1 : { ", "type ", "T = Int; type U = Int }"),
+    typed_between_case("case 1 ", "| ", "x => f(x) end"),
+    typed_between_case("", "let ", "x = f(1) in x"),
+    typed_between_case("(1 : a", ")", " -> (b)"),
+    typed_between_case("case (1 : a", ")", " -> (b) end"),
+    /* The run of a derivation's type goes on past an unknown token. */
+    typed_between_case("", "of_alfa_exp", " x : ^w^ -> b end"),
+    /* A form typed where another's delimiter is still missing. */
+    typed_between_case("fun x ", "-> ", "if x > 1 then x - 1 else 2"),
+    typed_between_case("typfun a ", "-> ", "fun x : a -> x"),
+    typed_between_case("let x ", "= 5 in ", "let y = - 2 in y"),
+    typed_between_case("type T ", "= Int in ", "let y : T = 2 in y"),
+    /* The insertion itself completes the tile around the caret. */
+    typed_between_case("let x : ", "[", "Int, a] = 1 in x"),
+    typed_between_case("case 1 | x => ", "f(", "x) end"),
+    typed_between_case("f @< Int >", " (", "1)"),
+    typed_between_case("of_alfa_typ ", "rec ", "a -> a + 1 end"),
+    /* A form typed where a derivation's `end` is still missing. */
+    typed_between_case("of_alfa_typ a ", "end ", "; let y = - 2 in y"),
+    typed_between_case("of_alfa_exp a ", "end ", "; type t = Int in 1"),
+    hole_between_delimiters,
+    hole_turned,
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
@@ -420,12 +756,631 @@ let replay_regressions = (
         Destruct(Local(Left, ByChar)),
       ],
     ),
+    actions_case(
+      "a space that a hole owes, in a completion without the hole",
+      [
+        Insert(":"),
+        Insert("-"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert("*"),
+        Insert(" "),
+      ],
+    ),
   ],
 );
+
+/* A program written with its delimiters complete, where any operator may stand
+   between any two operands and an operand may follow another with nothing
+   between: what the reader makes holes of. */
+module Written = {
+  type node =
+    | Token(string)
+    /* the delimiters, with a run of nodes after each but the last */
+    | Form(list(string), list(list(node)));
+
+  let rec text = (nodes: list(node)): string =>
+    nodes
+    |> List.map(~f=node =>
+         switch (node) {
+         | Token(s) => s
+         | Form(delims, children) =>
+           let rec go = (delims, children) =>
+             switch (delims, children) {
+             | ([d, ...delims], [c, ...children]) => [
+                 d,
+                 text(c),
+                 ...go(delims, children),
+               ]
+             | (delims, []) => delims
+             | ([], [_, ..._]) => []
+             };
+           String.concat(~sep=" ", go(delims, children));
+         }
+       )
+    |> String.concat(~sep=" ");
+
+  /* Left out: `.` and `...`, whose left operand Menhir needs parentheses
+     around, which after a hole read as a call. */
+  let operators = [|
+    "-",
+    "+",
+    "*",
+    "**",
+    "::",
+    "@",
+    "->",
+    "=",
+    ">",
+    "==",
+    "&&",
+    ",",
+    ";",
+    ":",
+    "|>",
+    "|",
+    "!:",
+    "!!!",
+  |];
+
+  let atoms = (sort: Sort.t) =>
+    switch (sort) {
+    | Pat => [|"x", "_", "1", "true", "\"s\"", "()", "[]", "?", "A"|]
+    | Typ => [|
+        "Int",
+        "SInt",
+        "Nat",
+        "Bool",
+        "Float",
+        "String",
+        "Void",
+        "()",
+        "a",
+        "?",
+        "a.b",
+      |]
+    | TPat => [|"t", "u"|]
+    /* the generator asks for these four sorts only */
+    | _ => [|
+        "x",
+        "1",
+        "2.5",
+        "true",
+        "false",
+        "undefined",
+        "\"s\"",
+        "()",
+        "[]",
+        "{}",
+        "^lit",
+        "?",
+        "A",
+        "x.a",
+        "x.`a b`",
+      |]
+    };
+
+  /* Forms that end with a delimiter, and those that go on with an operand. */
+  let closed = (sort: Sort.t): array((list(string), list(Sort.t))) =>
+    switch (sort) {
+    | Pat => [|(["(", ")"], [Pat]), (["A (", ")"], [Pat])|]
+    | Typ => [|
+        (["(", ")"], [Typ]),
+        (["[", "]"], [Typ]),
+        (["A(", ")"], [Typ]),
+        (["( + A(", ") + a )"], [Typ]),
+      |]
+    | TPat => [|(["(", ")"], [TPat])|]
+    /* as above */
+    | _ => [|
+        (["(", ")"], [Exp]),
+        (["[", "]"], [Exp]),
+        (["f (", ")"], [Exp]),
+        (["f @<", ">"], [Typ]),
+        (["test", "end"], [Exp]),
+        (["hint", "test", "end"], [Exp, Exp]),
+        (["case", "|", "=>", "end"], [Exp, Pat, Exp]),
+        /* Two terms side by side are two items here, and print with a `;`. */
+        (
+          [
+            "{ let (",
+            ") = (",
+            ") ; type",
+            "= (",
+            ") ; module M = (",
+            ") ; x }",
+          ],
+          [Pat, Exp, TPat, Typ, Exp],
+        ),
+      |]
+    };
+  /* A tuple or an argument with labels: a name, one in quotes, none, and one
+     still to be written. */
+  let labeled = (sort: Sort.t): array((list(string), list(Sort.t))) => {
+    let after = opened => [|
+      ([opened ++ " a =", ")"], [sort]),
+      ([opened ++ " `a b` =", ", b =", ")"], [sort, sort]),
+      ([opened, ", _ =", ", ? =", ")"], [sort, sort, sort]),
+    |];
+    switch (sort) {
+    | Pat => Array.append(after("("), after("A ("))
+    | Typ =>
+      Array.append(after("("), [|(["( + A( a =", ") + a )"], [Typ])|])
+    /* the others with labels are expressions */
+    | _ =>
+      Array.concat([
+        after("("),
+        after("f ("),
+        [|(["[ a =", ", b =", "]"], [Exp, Exp])|],
+      ])
+    };
+  };
+  let prefix = (sort: Sort.t): array((list(string), list(Sort.t))) =>
+    switch (sort) {
+    /* a rule outside of a `case` */
+    | Pat => [|(["-"], []), (["_ |", "=>"], [Pat])|]
+    | Typ => [|(["poly", "->"], [TPat]), (["rec", "->"], [TPat])|]
+    /* as above */
+    | _ => [|
+        (["-"], []),
+        (["!"], []),
+        (["fun", "->"], [Pat]),
+        (["fix", "->"], [Pat]),
+        (["forall", "->"], [Pat]),
+        (["typfun", "->"], [TPat]),
+        (["let", "=", "in"], [Pat, Exp]),
+        (["theorem", "=", "in"], [Pat, Exp]),
+        (["type", "=", "in"], [TPat, Typ]),
+        (["use", "in"], [Typ]),
+        (["module M =", "in"], [Exp]),
+        (["eval", "in"], [Exp]),
+        (["hide", "in"], [Exp]),
+        (["pause", "in"], [Exp]),
+        (["debug", "in"], [Exp]),
+        (["if", "then", "else"], [Exp, Exp]),
+      |]
+    };
+
+  /* Draw the boundary as well as the operands: arbitrary combinations
+     seldom put a stray piece at the end of a type or module item. */
+  let boundary = {
+    open QCheck.Gen;
+    let* name = oneof_list(["x", "y", "z"]);
+    let* op = oneof_list(["!!!", "!:", "@@@"]);
+    let+ words =
+      oneof_list([
+        ["1", op, "-2"],
+        ["fun", name, ":", "a", "==", "x", "->", name],
+        [name, ":a", "b(c)", op, "1"],
+        ["fun", name, op, "-2", "->", name],
+        ["{", "type", "t", "=", "(a", name ++ ")", "}"],
+        ["{", "let", name, "=", "(x", "y)", ";", "1", "}"],
+        ["1", ":", "(a", ">", name, "->", "c)"],
+        ["type", "t", "=", "?", "**", "Int", "+", "a", "in", name],
+      ]);
+    List.map(words, ~f=t => Token(t));
+  };
+  let gen: QCheck.Gen.t(list(node)) = {
+    open QCheck.Gen;
+    let rec run = (sort: Sort.t, depth) => {
+      let* n = int_range(1, max(1, 5 - 2 * depth));
+      let* first = operand(sort, depth);
+      let+ rest = rest(sort, depth, n - 1);
+      first @ rest;
+    }
+    and rest = (sort, depth, n) =>
+      if (n <= 0) {
+        return([]);
+      } else {
+        let operators =
+          switch (sort) {
+          /* An `=` ends a binder. */
+          | TPat => Array.filter(operators, ~f=op => !String.equal(op, "="))
+          | _ => operators
+          };
+        let* operator =
+          oneof_weighted([
+            (3, map(Option.some, oneof_array(operators))),
+            (2, return(None)),
+          ]);
+        let* next =
+          switch (operator, sort) {
+          | (Some(":"), Exp | Pat) => operand(Typ, depth)
+          /* any other operator, or none, has another operand of the sort */
+          | _ => operand(sort, depth)
+          };
+        let+ rest = rest(sort, depth, n - 1);
+        List.map(Option.to_list(operator), ~f=o => Token(o)) @ next @ rest;
+      }
+    and operand = (sort, depth) => {
+      let atom = map(s => [Token(s)], oneof_array(atoms(sort)));
+      let form = ((delims, sorts)) =>
+        map(
+          children => Form(delims, children),
+          flatten_list(List.map(sorts, ~f=sort => run(sort, depth + 1))),
+        );
+      let closed = map(f => [f], oneof_array(closed(sort)) >>= form);
+      let labeled = map(f => [f], oneof_array(labeled(sort)) >>= form);
+      let prefixed = {
+        let* f = oneof_array(prefix(sort)) >>= form;
+        let+ operand = run(sort, depth + 1);
+        [f, ...operand];
+      };
+      switch (sort) {
+      | _ when depth >= 3 => atom
+      | TPat => oneof_weighted([(3, atom), (1, closed)])
+      /* the others have prefix forms */
+      | _ =>
+        oneof_weighted([
+          (3, atom),
+          (1, closed),
+          (1, labeled),
+          (1, prefixed),
+        ])
+      };
+    };
+    oneof_weighted([(3, run(Exp, 0)), (2, boundary)]);
+  };
+
+  /* Without one node, with a form's children in its place, or with a smaller
+     child. */
+  let rec shrink = (nodes: list(node)): QCheck.Iter.t(list(node)) => {
+    open QCheck.Iter;
+    let at = (i, by) =>
+      List.concat_mapi(nodes, ~f=(j, node) => i == j ? by : [node]);
+    let shrink_node = (i, node) =>
+      switch (node) {
+      | Token(_) => empty
+      | Form(delims, children) =>
+        append(
+          map(at(i), of_list(children)),
+          of_list(List.mapi(children, ~f=(k, child) => (k, child)))
+          >>= (
+            ((k, child)) =>
+              map(
+                child =>
+                  at(
+                    i,
+                    [
+                      Form(
+                        delims,
+                        List.mapi(children, ~f=(l, c) => l == k ? child : c),
+                      ),
+                    ],
+                  ),
+                shrink(child),
+              )
+          ),
+        )
+      };
+    of_list(List.mapi(nodes, ~f=(i, node) => (i, node)))
+    >>= (((i, node)) => append(return(at(i, [])), shrink_node(i, node)));
+  };
+
+  let arb = QCheck.make(~print=text, ~shrink, gen);
+  let small = QCheck.make(~print=text, ~shrink, boundary);
+};
+
+let rec has_implied_operand = (seg: Segment.t): bool =>
+  List.exists(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Grout({ shape: Convex, _ }) => true
+    | Tile(t) => List.exists(t.children, ~f=has_implied_operand)
+    | Grout({ shape: Concave, _ })
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
+/* The same program without the parentheses that only group expressions: not
+   those that apply a hole (IdTag.hole_parens_id), nor those of a label, which
+   is a name without them, nor those around code of another sort, which are what
+   is read at that sort, nor those around a tuple with a `_`, which without them
+   makes a call a partial one (`f((_, 1))`). Other sorts keep theirs: without them some terms have no
+   spelling (`-(1)` in a pattern, `(1  x)` in a type). */
+let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
+  open Language;
+  let grouping = ref(Id.Set.empty);
+  let _: Segment.t =
+    Segment.map_deep(
+      List.map(~f=(p: Piece.t) => {
+        grouping := Id.Set.add(grouping^, Piece.id(p));
+        p;
+      }),
+      seg,
+    );
+  let kept = ref(Id.Set.empty);
+  let keep = id => kept := Id.Set.add(kept^, id);
+  let groups = id => Id.Set.mem(grouping^, id) && !Id.Set.mem(kept^, id);
+  Exp.map_term(
+    /* what stands where a label should be shares its ids */
+    ~f_label=
+      (continue, l) => {
+        keep(Label.rep_id(l));
+        continue(l);
+      },
+    ~f_exp=
+      (continue, e) =>
+        switch (continue(e)) {
+        | { term: Parens({ term: MultiHole([_]), _ }), _ } as e => e
+        | { term: Parens({ term: Tuple(es), _ }), _ } as e
+            when
+              List.exists(es, ~f=entry =>
+                Exp.is_deferral(TupleEntry.value(entry))
+              ) => e
+        | { term: Parens(inner), _ } as e when groups(Exp.rep_id(e)) => inner
+        | e => e
+        },
+    e,
+  );
+};
+
+/* Programs whose term does not say all of their text, or whose print takes
+   parentheses that make it another program:
+   - a signature's items beside other code, `1 : ({ let x = 1; x } && x)`, are a
+     hole that does not print the `{` and the `;`;
+   - the space in a sum's `A (Int)`;
+   - an `=` after an ascription that is not in parentheses takes all before it
+     for a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses,
+     which `==` gives its operand, the ascription ends before the `=`. */
+let rec is_exception = (seg: Segment.t): bool => {
+  let has = (family, sort) =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile({ form: Compound(f), sort: s, _ }) =>
+        Poly.equal(f, family) && Sort.equal(s, sort)
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
+  let rec has_spaced_argument = (seg: Segment.t) =>
+    switch (seg) {
+    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
+      true
+    | [_, ...rest] => has_spaced_argument(rest)
+    | [] => false
+    };
+  has(ModBody, Typ)
+  || has(TypeAsc, Exp)
+  && has(TupleLabeled, Typ)
+  || has_spaced_argument(seg)
+  || List.exists(seg, ~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) => List.exists(t.children, ~f=is_exception)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => false
+       }
+     );
+};
+
+/* Whether a hole has a piece of another sort: a term that has left a type, as
+   in `1 : rec t -> t + Int`, or a type after one that has. */
+let has_stray_piece = (e: Language.Exp.t): bool => {
+  open Language;
+  let found = ref(false);
+  let note = (is_own, pieces) =>
+    if (!List.for_all(pieces, ~f=piece => Option.is_some(is_own(piece)))) {
+      found := true;
+    };
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | MultiHole(pieces) => note(Any.is_exp, pieces)
+          /* only a hole has pieces */
+          | _ => ()
+          };
+          continue(e);
+        },
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | Unknown(Hole(MultiHole(pieces))) => note(Any.is_typ, pieces)
+          /* as in an expression */
+          | _ => ()
+          };
+          continue(t);
+        },
+      e,
+    );
+  found^;
+};
+
+/* Whether one of a hole's pieces opens with a parenthesis, which after a space
+   would read as a call. */
+let rec has_marked_hole = (seg: Segment.t): bool =>
+  switch (seg) {
+  | [Grout({ shape: Concave, _ }), ...rest]
+      when String.is_prefix(Segment.first_string(rest), ~prefix="(") =>
+    true
+  | [Tile(t), ...rest] =>
+    List.exists(t.children, ~f=has_marked_hole) || has_marked_hole(rest)
+  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
+    has_marked_hole(rest)
+  | [] => false
+  };
+
+/* What the printer makes of a program is the same program, for MakeTerm and
+   as a text, and a second print changes nothing. For editing it adds
+   parentheses by what binds tighter, and may add none that make a piece read
+   differently. An exact print is the text itself.
+
+   Parentheses that the print adds in a program with a stray piece can change
+   what sort that is read at: in `A : poly u -> Int : 2.5 ?`, those around
+   `Int : 2.5` make it a type. Allow a hole to regroup its own tokens in this case.
+   Check the surrounding term and require both readings to agree. */
+let printed_programs =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=150,
+    ~slow_cases=Written.arb,
+    "a program reads back as itself",
+    Written.small,
+    program => {
+      let zip = z =>
+        Zipper.unselect_and_zip(~erase_buffer=true, Option.value_exn(z));
+      /* Not Parser.to_segment, which starts anew within a long text, also
+         before a `-`: a subtraction there reads as a negation. */
+      let read = text => zip(Parser.to_zipper(text, ~root=Exp));
+      let term = seg => MakeTerm.go(seg).term;
+      let text = (~concave_holes, seg) =>
+        Printer.of_segment(~holes="?", ~concave_holes, ~refractors=[], seg);
+      let seg = read(Written.text(program));
+      /* A dropped operand leaves a hole that prints as an explicit one. */
+      QCheck.assume(
+        Segment.deep_tile_complete(seg)
+        && !has_implied_operand(seg)
+        && !is_exception(seg),
+      );
+      let e = term(seg);
+      let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
+      let same = Test_Printed.Law.same_reading;
+      let reads_back = (~inline, e) => {
+        let print =
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline),
+          );
+        let printed = print(e);
+        let direct = term(printed);
+        let reads =
+          same(e, direct)
+          || {
+            let parens = seg =>
+              String.count(print_g(seg), ~f=Char.equal('('));
+            has_stray_piece(e)
+            && parens(printed)
+            > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e))
+            && same(
+                 PrintedHoles.holes_as_text(e),
+                 PrintedHoles.holes_as_text(direct),
+               );
+          };
+        let again = () =>
+          term(
+            has_marked_hole(printed)
+              ? zip(
+                  MarkerParse.of_text(
+                    ~root=Exp,
+                    MarkerParse.seg_to_text(printed),
+                  ),
+                )
+              : read(text(~concave_holes=" ", printed)),
+          );
+        reads
+        && {
+          let again = again();
+          same(direct, again)
+          && String.equal(print_g(printed), print_g(print(again)));
+        };
+      };
+      String.equal(print_g(seg), print_g(exact))
+      && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact)
+      && List.for_all([true, false], ~f=inline =>
+           List.for_all(
+             [e, without_parens(seg, e)],
+             ~f=reads_back(~inline),
+           )
+         );
+    },
+  );
+
+/* A missing closer must not borrow a parenthesis added by the printer.
+   Remove grouping from the input term, so printing has to put back the
+   parentheses for the arithmetic even when a later type is unfinished. */
+let unfinished =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=36,
+    "unfinished delimiters preserve grouping",
+    {
+      open QCheck.Gen;
+      let gen = {
+        let* op = oneof_list(["+", "-", "=="]);
+        let* outer = oneof_list(["*", "**", "/"]);
+        let+ tail =
+          oneof_list([
+            "(a > b, c",
+            "[a > b, c",
+            "(a > b -> c",
+            "(a > b !!! c",
+          ]);
+        "(x " ++ op ++ " y) " ++ outer ++ " 1 : " ++ tail;
+      };
+      QCheck.make(~print=Fn.id, gen);
+    },
+    text => {
+      let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+      let e = read(text);
+      let bare =
+        Exp.map_term(
+          ~f_exp=
+            (continue, e) =>
+              switch (continue(e)) {
+              | { term: Parens({ term: BinOp(_), _ } as inner), _ } => inner
+              | e => e
+              },
+          e,
+        );
+      let printed = ReadBack.exp_to_segment(bare);
+      let same = Test_Printed.Law.same_reading(e);
+      same(MakeTerm.from_zip_for_sem(Zipper.unzip(printed), ~root=Exp).term)
+      && same(read(print_g(printed)));
+    },
+  );
+
+/* An operator no form has a place for is printed as the tile the reader makes
+   of it, so what binds tighter is the same for both. */
+let stray_operators =
+  Alcotest.test_case(
+    "a stray operator prints as the tile it was read as",
+    `Quick,
+    () => {
+      let rec find = (op, seg: Segment.t): option(Tile.t) =>
+        List.find_map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile({ children: [], _ } as t)
+              when String.equal(Tile.token(t, 0), op) =>
+            Some(t)
+          | Tile(t) => List.find_map(t.children, ~f=find(op))
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => None
+          }
+        );
+      List.iter(
+        ["+", "*", "**", "::", "@", "->", ">", "&&", "|>", "|", "!!!"], ~f=op =>
+        List.iter(
+          [("(a ", " b)"), ("fun (a ", " b) -> 1"), ("1 : (a ", " b)")],
+          ~f=((before, after)) => {
+            let text = before ++ op ++ after;
+            let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+            let printed = ReadBack.exp_to_segment(MakeTerm.go(seg).term);
+            let nibs = seg =>
+              Option.map(find(op, seg), ~f=t => Tile.mold(t).nibs);
+            Alcotest.(check(bool))(
+              text,
+              true,
+              Option.is_some(nibs(seg))
+              && Option.equal(Poly.equal, nibs(seg), nibs(printed)),
+            );
+          },
+        )
+      );
+    },
+  );
 
 let tests = [
   typed_regressions,
   replay_regressions,
+  retyped_regressions,
+  (
+    "Round-Trip: Printed Programs",
+    [stray_operators, ...unfinished] @ printed_programs,
+  ),
   (
     "Round-Trip: Fuzz",
     [

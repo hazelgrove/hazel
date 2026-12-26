@@ -200,7 +200,7 @@ let programs = [
 ];
 
 /* The members of `Counter`, as a value of it shows. */
-let counter_value = "{ type T = Int; let start = 0; let next = fun n:((Int)):(Int) -> (n + 1):Int; let read = fun n:((Int)):(Int) -> n:Int }";
+let counter_value = "{ type T = Int; let start = 0; let next = fun n:Int:Int -> (n + 1):Int; let read = fun n:Int:Int -> n:Int }";
 /* The same where the signature is a hole at `type T`: the module's own definition
    of T stays, and its other members are cast to the signature's types. */
 let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n }";
@@ -1901,28 +1901,31 @@ let rec ty_text =
   | Named(name) => name
   | Implicit => "a -> a";
 
+/* With a space inside the braces the editor reads a hole. */
+let braced = items =>
+  switch (List.filter_opt(items)) {
+  | [] => "{}"
+  | items => "{ " ++ String.concat(~sep="; ", items) ++ " }"
+  };
+
 let rec signature_text = (members: list(member)): string => {
   let line = ({ keyword, name, typed }, ty) =>
     Some(keyword ++ " " ++ name ++ (typed ? " : " ++ ty : ""));
-  "{ "
-  ++ String.concat(
-       ~sep="; ",
-       List.filter_map(
-         members,
-         ~f=
-           fun
-           | Value(_, _, Too_many)
-           | Module(_, _, Too_many) => None
-           /* A `module` line quantifies nothing. */
-           | Value({ keyword: "module", _ } as l, Implicit, _) =>
-             line(l, "poly a -> " ++ ty_text(Implicit))
-           | Value(l, ty, _) => line(l, ty_text(ty))
-           | Type(name, ty, _) =>
-             Some("type " ++ name ++ " = " ++ ty_text(ty))
-           | Module(l, members, _) => line(l, signature_text(members)),
-       ),
-     )
-  ++ " }";
+  braced(
+    List.map(
+      members,
+      ~f=
+        fun
+        | Value(_, _, Too_many)
+        | Module(_, _, Too_many) => None
+        /* A `module` line quantifies nothing. */
+        | Value({ keyword: "module", _ } as l, Implicit, _) =>
+          line(l, "poly a -> " ++ ty_text(Implicit))
+        | Value(l, ty, _) => line(l, ty_text(ty))
+        | Type(name, ty, _) => Some("type " ++ name ++ " = " ++ ty_text(ty))
+        | Module(l, members, _) => line(l, signature_text(members)),
+    ),
+  );
 };
 
 /* What a type of a signature is where [types] are those declared above it. */
@@ -2018,7 +2021,7 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
       },
     );
   let items = reorder(order, List.zip_exn(members, items));
-  "{ " ++ String.concat(~sep="; ", List.filter_opt(items)) ++ " }";
+  braced(items);
 };
 
 /* The names that a member declares types by for those after it. */

@@ -29,6 +29,7 @@ let is_annoying_delim: string => bool;
 let infix_delimiter_ops_prefixes: list(string);
 let symbolic_delim_prefixes: list(Token.t);
 let is_infix_delimiter_op_prefix: Token.t => bool;
+let is_op_lexeme: Token.t => bool;
 let is_infix_delimiter_prefix_mold: Mold.t => bool;
 let is_ambiguous_polymorph: Token.t => bool;
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t));
@@ -39,6 +40,12 @@ module Expansion: {
   let sorted_expansions: sorted_expansions;
   let try_get: (Sort.t, Token.t) => option((FormLabel.t, Util.Direction.t));
   let get: (Sort.t, Token.t) => (FormLabel.t, Util.Direction.t);
+  type place = {
+    local: Sort.t,
+    parent: Sort.t,
+    in_case: Lazy.t(bool),
+  };
+  let typed: (place, Token.t) => (Sort.t, FormLabel.t, Util.Direction.t);
   let is_leading: Token.t => bool;
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
@@ -46,6 +53,7 @@ let base_candidates: FormLabel.t => list((t, Mold.t));
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
+let is_compound: (FormLabel.t, Sort.t) => bool;
 let classify_label: (Sort.t, FormLabel.t) => (t, Sort.t);
 let parens_form: Sort.t => (t, Sort.t);
 let remold_candidates: (FormLabel.t, Sort.t) => list((t, Sort.t));
