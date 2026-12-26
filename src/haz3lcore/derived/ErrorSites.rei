@@ -18,3 +18,14 @@ let drawn:
     list(Language.Id.t)
   ) =>
   list(Language.Id.t);
+
+/* The marks on `ids` that the projector `id` folds away: shown at it, but
+   on syntax it hides. */
+let folded_into:
+  (
+    ~info_map: Language.Statics.Map.t,
+    ~measured: Measured.t,
+    Language.Id.t,
+    list(Language.Id.t)
+  ) =>
+  list(Language.Id.t);
