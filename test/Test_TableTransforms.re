@@ -482,7 +482,7 @@ let mk_info = (elaborated: option(Exp.t)): ProjectorBase.info => {
   statics: None,
   dynamics: None,
   elaborated,
-  utility: ProjectorInfo.utility,
+  utility: ProjectorInfo.utility_shown,
 };
 
 /* A table lifted into a one-field labeled tuple is still a table. */
