@@ -41,8 +41,9 @@ module IdTag: {
   type annotation_entry = {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
+    leading_plus: bool,
   };
-  let annotation_entry_of: t => annotation_entry;
+  let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
@@ -69,9 +70,14 @@ let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
+
+/* Whether a term has the temporary id, so is nowhere in the program. */
+let is_temp: t('a) => bool;
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
-let annotation_entry_of: t('a) => annotation_entry;
+/* leading_plus: ConstructorMap.has_leading_plus, for a sum type */
+let annotation_entry_of: (~leading_plus: bool, t('a)) => annotation_entry;
+let same_annotation_entry: (t('a), t('a)) => bool;
 let with_annotation_trace:
   (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
   bool;
@@ -388,6 +394,16 @@ module FreshGrammar: {
     let arrow:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
+    let typ_abs:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let deferral: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
+    let typ_param_ap:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let typ_tuple:
+      (~ann: IdTag.t=?, list(Grammar.typ_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
     let sum:
       (~ann: IdTag.t=?, ConstructorMap.t(Grammar.typ_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);
@@ -440,6 +456,18 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
       Grammar.tpat_t(IdTag.t);
     let var: (~ann: IdTag.t=?, string) => Grammar.tpat_t(IdTag.t);
+    let param:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.tpat_t(IdTag.t),
+        list(Grammar.tpat_t(IdTag.t))
+      ) =>
+      Grammar.tpat_t(IdTag.t);
+    let tuple:
+      (~ann: IdTag.t=?, list(Grammar.tpat_t(IdTag.t))) =>
+      Grammar.tpat_t(IdTag.t);
+    let parens:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t)) => Grammar.tpat_t(IdTag.t);
   };
   module Rul: {
     let rul_invalid: (~ann: IdTag.t=?, string) => Grammar.rul_t(IdTag.t);

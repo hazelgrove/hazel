@@ -81,38 +81,12 @@ let deferral_number: t => option(int);
    order they are in, unless they have theirs */
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
-let replace_all_ids:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    t
-  ) =>
-  t;
-let replace_all_ids_typ:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    Typ.t
-  ) =>
-  Typ.t;
+let replace_all_ids: t => t;
+let replace_all_ids_typ: Typ.t => Typ.t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
+let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
-let get_fn_def_id: t => option(Id.t);
 /* A tuple of the entries. A single one without a label is written with `_`,
    the only way to write it: (1) is just 1. */
 let to_tuple: list(TupleEntry.t(t)) => t;

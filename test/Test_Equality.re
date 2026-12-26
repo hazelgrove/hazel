@@ -899,6 +899,56 @@ let tests = (
       },
     ),
     test_case(
+      "TPat.map_term forwards ~f_mod, ~f_sig, ~f_mpat through Param, Tuple, and Parens",
+      `Quick,
+      () => {
+        let mod_node = Mod.empty_hole();
+        let sig_node = Sig.empty_hole();
+        let mpat_node = MPat.empty_hole();
+        let hole_with_all =
+          TPat.multi_hole([Mod(mod_node), Sig(sig_node), MPat(mpat_node)]);
+        let check_callbacks = (label: string, tp: Language.TPat.t) => {
+          let saw_mod = ref(0);
+          let saw_sig = ref(0);
+          let saw_mpat = ref(0);
+          let _ =
+            Language.TPat.map_term(
+              ~f_mod=
+                (cont, m) => {
+                  incr(saw_mod);
+                  cont(m);
+                },
+              ~f_sig=
+                (cont, s) => {
+                  incr(saw_sig);
+                  cont(s);
+                },
+              ~f_mpat=
+                (cont, mp) => {
+                  incr(saw_mpat);
+                  cont(mp);
+                },
+              tp,
+            );
+          check(int, label ++ ": f_mod called", 1, saw_mod^);
+          check(int, label ++ ": f_sig called", 1, saw_sig^);
+          check(int, label ++ ": f_mpat called", 1, saw_mpat^);
+        };
+        check_callbacks(
+          "Param",
+          Language.TPat.fresh(Param(TPat.var("T"), [hole_with_all])),
+        );
+        check_callbacks(
+          "Tuple",
+          Language.TPat.fresh(Tuple([TPat.var("a"), hole_with_all])),
+        );
+        check_callbacks(
+          "Parens",
+          Language.TPat.fresh(Parens(hole_with_all)),
+        );
+      },
+    ),
+    test_case(
       "Semantic equality ignores how an unknown label was written",
       `Quick,
       () => {
@@ -954,6 +1004,206 @@ let tests = (
           "a NaN with another payload is nan",
           true,
           Util.FloatUtil.same(other_nan, Float.nan),
+        );
+      },
+    ),
+    test_case(
+      "Syntactic: a sum's entries compare in order, every one of them",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("A + B", "B + A"),
+          ("A + A", "+ A"),
+          /* Only the first entry of a constructor has a meaning. */
+          ("A + A(Int)", "A + A(String)"),
+          ("A + B + ?", "A + ? + B"),
+        ],
+        ~f=((a, b)) => {
+          let sum = text => parse("1 : (" ++ text ++ ")");
+          let equal = (eq: Equality.equality, a, b) =>
+            eq.exp(sum(a), sum(b));
+          let vs = a ++ " vs " ++ b;
+          check(bool, a, true, equal(Equality.syntactic, a, a));
+          check(bool, vs, false, equal(Equality.syntactic, a, b));
+          check(
+            bool,
+            vs ++ " (semantic)",
+            true,
+            equal(Equality.semantic, a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A malformed type pattern compares its pieces, not only their count",
+      `Quick,
+      () => {
+        let b = "type A B = Int in 1";
+        let c = "type A C = Int in 1";
+        check(
+          bool,
+          "two parses of the same text are equal",
+          true,
+          Equality.syntactic.exp(parse(b), parse(b)),
+        );
+        check(
+          bool,
+          "type A B vs type A C (syntactic)",
+          false,
+          Equality.syntactic.exp(parse(b), parse(c)),
+        );
+        /* Semantic equality matches all holes, so these two as well; the
+           incremental cache compares syntactically. */
+      },
+    ),
+    test_case(
+      "A renamed piece of a malformed type pattern changes the elaboration",
+      `Quick,
+      () => {
+        /* The incremental cache compares elaborations, by the comparison that
+           remembers. A type alias is gone from its elaboration; these forms
+           keep their type pattern. */
+        let elaborated = text =>
+          snd(
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse(text),
+            ),
+          );
+        let same = (a, b) =>
+          Equality.syntactic_with_annotations_remembering().exp(
+            elaborated(a),
+            elaborated(b),
+          );
+        List.iter(
+          ~f=
+            ((b, c)) => {
+              check(bool, b ++ " twice", true, same(b, b));
+              check(bool, b ++ " vs " ++ c, false, same(b, c));
+            },
+          [
+            ("typfun A B -> 1", "typfun A C -> 1"),
+            (
+              "fun x : (rec A B -> Int) -> 1",
+              "fun x : (rec A C -> Int) -> 1",
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "A malformed rule compares its pieces, not only their count",
+      `Quick,
+      () => {
+        /* The parser builds no malformed rule, so make one directly. */
+        let rule = n => Rul.rul_hole([Grammar.Exp(Exp.int(n))]);
+        check(
+          bool,
+          "the same piece",
+          true,
+          Equality.syntactic.rul(rule(1), rule(1)),
+        );
+        check(
+          bool,
+          "another piece",
+          false,
+          Equality.syntactic.rul(rule(1), rule(2)),
+        );
+      },
+    ),
+    /* `type T(a) = t in e`: the parameters scope over `t` alone, and `T` over
+       `t` and `e`. */
+    test_case(
+      "type aliases are equal up to renaming their binders",
+      `Quick,
+      () => {
+        let parse = src =>
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("Failed to parse: " ++ src)
+          };
+        let same = (expected, src1, src2) => {
+          let (e1, e2) = (parse(src1), parse(src2));
+          let name = src1 ++ "  vs  " ++ src2;
+          check(bool, name, expected, Equality.semantic.exp(e1, e2));
+          check(
+            bool,
+            name ++ " (swapped)",
+            expected,
+            Equality.semantic.exp(e2, e1),
+          );
+        };
+        same(true, "type T(a) = a in 0", "type T(b) = b in 0");
+        same(
+          true,
+          "type T(a, b) = (a, b) in 0",
+          "type T(b, a) = (b, a) in 0",
+        );
+        same(
+          false,
+          "type T(a, b) = (a, b) in 0",
+          "type T(a, b) = (b, a) in 0",
+        );
+        same(
+          true,
+          "type T(a) = + N + C(a, T(a)) in 0",
+          "type S(b) = + N + C(b, S(b)) in 0",
+        );
+        same(true, "type T = + A(T) in 0", "type S = + A(S) in 0");
+        /* The parameter against an outer type of the other's name. */
+        same(
+          false,
+          "typfun a -> type T(a) = a in 0",
+          "typfun a -> type T(b) = a in 0",
+        );
+        same(
+          false,
+          "typfun a -> type T(b) = a in 0",
+          "typfun a -> type T(b) = b in 0",
+        );
+        /* A parameter is out of scope after the definition. */
+        same(
+          true,
+          "typfun a -> type T(a) = Int in (? : a)",
+          "typfun b -> type T(a) = Int in (? : b)",
+        );
+      },
+    ),
+    test_case(
+      "a type member's name is its label, and its parameters are binders",
+      `Quick,
+      () => {
+        let parse = src =>
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("Failed to parse: " ++ src)
+          };
+        let same = (expected, src1, src2) =>
+          check(
+            bool,
+            src1 ++ "  vs  " ++ src2,
+            expected,
+            Equality.semantic.exp(parse(src1), parse(src2)),
+          );
+        same(true, "{ type T(a) = a }", "{ type T(b) = b }");
+        same(false, "{ type T = Int }", "{ type S = Int }");
+        same(
+          true,
+          "(? : { type T(a) = a; let x : T(Int) })",
+          "(? : { type T(b) = b; let x : T(Int) })",
+        );
+        /* The member, not the outer alias, is what later items name. */
+        same(
+          true,
+          "type T = Int in { type T = Bool; let x : T = true }",
+          "type S = Int in { type T = Bool; let x : T = true }",
+        );
+        same(
+          true,
+          "type T = Int in (? : { type T = Bool; let x : T })",
+          "type S = Int in (? : { type T = Bool; let x : T })",
         );
       },
     ),
