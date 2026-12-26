@@ -37,6 +37,9 @@ module IdTag: {
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp: t => t;
   let rep_id: t => Util.Id.t;
+  /* A postfix in a hole keeps its opening token when ids are replaced. */
+  let hole_parens: Util.Id.t => t;
+  let is_hole_parens: t => bool;
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),

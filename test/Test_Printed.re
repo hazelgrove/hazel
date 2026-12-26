@@ -214,59 +214,45 @@ module Law = {
        );
 
   /* Around some holes each print adds a pair of parentheses. Doubled ones are
-     made one, or the text would grow each time it is read and printed. */
+     made one, or the text would grow each time it is read and printed. Keep
+     the outer annotation so postfix hole parens keep their opening token
+     and stay attached to their head on reprint. */
   let read_back = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
           switch (continue(e)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | e => e
           },
       ~f_pat=
         (continue, p) =>
           switch (continue(p)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | p => p
           },
       ~f_typ=
         (continue, t) =>
           switch (continue(t)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
+              ...inner,
+              annotation,
+            }
           | t => t
           },
       read(show(e)),
     );
 
-  /* Each sum written as a chain of sums of one entry. `Equality` matches the
-     entries of two sums by constructor, so it overlooks their order and every
-     entry after the first of a constructor, all of which print. */
-  let entries_in_order = (e: Language.Exp.t): Language.Exp.t =>
-    Language.Exp.map_term(
-      ~f_typ=
-        (continue, t) => {
-          let t = continue(t);
-          let typ = (term: Language.Typ.term): Language.Typ.t => {
-            ...t,
-            term,
-          };
-          switch (t.term) {
-          | Sum(entries) =>
-            List.fold_right(entries, ~init=typ(Sum([])), ~f=(entry, rest) =>
-              typ(Arrow(typ(Sum([entry])), rest))
-            )
-          /* Any other form, a new one too, is for `Equality` to compare. If it
-             overlooks something there that prints, `Printed.equal` does not,
-             and the law fails. */
-          | _ => t
-          };
-        },
-      e,
-    );
-
-  /* Syntactically equal, but for the parentheses, and with the same holes. */
+  /* Syntactic equality compares every sum entry in order, even repeated
+     constructors. Only the hole tokens need a separate comparison. */
   let same_reading = (a, b) =>
-    overlooking_parens.exp(entries_in_order(a), entries_in_order(b))
+    overlooking_parens.exp(a, b)
     && List.equal(
          Option.equal(String.equal),
          hole_tokens(a),
@@ -654,7 +640,7 @@ module Law = {
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 
-/* `Equality` alone finds the two types of each pair equal. */
+/* Semantic equality treats the sums in each pair as the same map. */
 let law_tells_sums_apart =
   test_case("the law compares every entry of a sum", `Quick, () =>
     List.iter(
@@ -1399,6 +1385,17 @@ let tests = (
           typed(poly(a, poly(a', Typ.arrow(var(a), entry)))),
           "1 : poly a -> poly a1 -> a -> (+ a1)",
         );
+      },
+    ),
+    test_case(
+      "The law reads each entry of a sum, also a second one of a name",
+      `Quick,
+      () => {
+        let one = read("1 : (A + A(((A) + a)))");
+        let other = read("1 : (A + A((A + a)))");
+        check(bool, "the prints", false, Law.same_read_back(one, other));
+        check(bool, "equal", false, Printed.equal.exp(one, other));
+        check(bool, "itself", true, Law.same_read_back(one, one));
       },
     ),
     print_reads_back_test,
