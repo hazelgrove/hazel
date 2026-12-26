@@ -314,6 +314,12 @@ let bind_binders:
   ) =>
   Ctx.t;
 
+/* The same for the binders of a `poly` that is hidden from who reads its body:
+   each has its site, and its written name goes on meaning what it did, so that
+   show_vars_in tags it where that is something else. Already named apart from ctx
+   (under_binder). */
+let bind_unseen: (Ctx.t, list(TPat.t)) => Ctx.t;
+
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
    tuple) as an abstract type parameter. With [site] it is a binder of
    the program, a `typfun`'s, named by its site as [bind_tvar] names one;
@@ -370,11 +376,6 @@ let bind_path_root:
    bind different numbers of variables; a single hole takes the other form's. */
 let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
 
-/* What the parameters in a type member's name (`Box(a, b)`) bind in its
-   definition: ctx extended with them, and the pattern with the names they are
-   bound as. */
-let bind_member_params: (Ctx.t, TPat.t) => (Ctx.t, TPat.t);
-
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
    name (Ctx.lookup_in_term). A path's root may be a value too, and is the
@@ -400,15 +401,18 @@ type shown_var = {
   /* Set when [written], read where the variable occurs, would mean
      another binding: text to show after it, telling the two apart. For a
      variable with a site, `~` and the start of the site's id, as much of
-     it as tells apart the sites of that name in the types shown together;
-     otherwise primes, one more for each such binding of the name in the
-     type, and as many as make a name that nothing there has. */
+     it as tells apart the sites of that name in the types shown together, and
+     a prime for each variable before it that has the same site (that of an
+     implicit `poly` and that of its definition's `typfun` do); otherwise
+     primes, one more for each such binding of the name in the type, and as
+     many as make a name that nothing there has. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the
-     context, as a type or, for a path's root (`m` in `m.T`), a value. None
-     for a builtin, for an unbound name, and for a binder whose id was lost
-     (see all_ids_temp). */
+     context, as a type or, for a path's root (`m` in `m.T`), a value. For a
+     variable that is quantified implicitly, where it is first written
+     (IdTagged.place). None for a builtin, for an unbound name, and for a binder
+     whose id was lost (see all_ids_temp). */
   site: option(Id.t),
 };
 
@@ -464,11 +468,6 @@ let cut_to_show: (~among: list(t)=?, t) => t;
 
 /* The `…`. What is copied has `?` for it: see CutTypes. */
 let cut_mark: TyVar.t;
-
-/* Two types cut at one level, if either is to be cut, so that what is found to
-   differ between them does, and is not just cut in one of them. A difference
-   below that level is not found. */
-let cut_to_compare: (t, t) => (t, t);
 
 /* For types shown together, [tys], where [ctx] is in scope: how each type
    variable in one of them shows, by the id of each use and each binder. A

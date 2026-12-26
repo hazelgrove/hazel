@@ -307,13 +307,11 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
 };
 
 /* What stands for the info of a part that is left out: nothing reads it but to
-   build other parts of an info that nothing reads. Its type is `?`, not `ana`,
-   which a let would compare its annotation with: a proof type can hold a
-   program, so that is work that grows with the nesting. */
+   build other parts of an info that nothing reads. */
 let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   cls: Cls.Exp(Exp.cls_of_term(e.term)),
-  elab_syn_ty: Unknown(Internal) |> Typ.temp,
-  syn_ty: Unknown(Internal) |> Typ.temp,
+  elab_syn_ty: ana,
+  syn_ty: ana,
   marks: [],
   ana,
   message: Message.Exp(Default),
@@ -3487,8 +3485,7 @@ and uexp_to_info_map_core =
         | None => item
         };
       /* Only an inserted TypFun passes its chain through to the same
-         source expression, and what is read of that. A written TypFun starts
-         with an empty chain. */
+         source expression. A written TypFun starts with an empty chain. */
       let (body, body_elab, m) =
         go(
           ~ctx=ctx_body,
@@ -6857,7 +6854,7 @@ and utpat_to_info_map =
      `duplicate_binders`: names bound more than once by the enclosing
      binder list (`poly a, a`) or alias head (`type E(a, a)`); a `Var`
      among them is marked, as duplicate pattern variables are. */
-  let ids = IdTagged.ids(utpat);
+  let ids = IdTagged.(own_ids(ids(utpat)));
   let term = IdTagged.term_of(utpat);
   let rec status_for_node =
           (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
@@ -7019,7 +7016,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: TPat.rep_id(param),
+                  id: IdTagged.place(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -7064,7 +7061,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: TPat.rep_id(tp),
+                  id: IdTagged.place(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
