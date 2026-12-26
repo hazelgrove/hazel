@@ -69,6 +69,13 @@ module Model = {
   };
   let get_current = (m: t) =>
     Lazy.force(List.nth_exn(m.exercises, m.current).model);
+  let export_lesson = (m: t) => {
+    let current = get_current(m);
+    let zipper = (ed: Haz3lcore.Editor.t) => ed.state.zipper;
+    let spec = Tutorial.map(current.editors, zipper, zipper);
+    let (rel, _) = List.nth_exn(Tutorialslides.Slides.all, m.current);
+    (Filename.basename(rel), TutorialText.to_text(spec));
+  };
   let put_current = (m: t, exercise: TutorialMode.Model.t): t => {
     ...m,
     exercises:
@@ -227,17 +234,11 @@ module Update = {
     | SwitchExercise(int)
     | Tutorial(TutorialMode.Update.t)
     | ExportModule
-    | ExportSubmission
-    | ExportTransitionary;
+    | ExportSubmission;
 
   let export_exercise_module = (exercises: Model.t): unit => {
-    let exercise = Model.get_current(exercises);
-    let module_name = exercise.editors.module_name;
-    let filename = exercise.editors.module_name ++ ".ml";
-    let content_type = "text/plain";
-    let contents =
-      Tutorial.export_module(module_name, { eds: exercise.editors });
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
+    let (filename, contents) = Model.export_lesson(exercises);
+    JsUtil.download_string_file(~filename, ~content_type="text/plain", ~contents);
   };
   let export_submission = (~globals: Globals.t) =>
     globals.get_log_and(log => {
@@ -249,20 +250,6 @@ module Update = {
         );
       JsUtil.download_json(TutorialSettings.filename, data);
     });
-  let export_transitionary = (exercises: Model.t) => {
-    let exercise = Model.get_current(exercises);
-    // .ml files because show uses OCaml syntax (dune handles seamlessly)
-    let module_name = exercise.editors.module_name;
-    let filename = exercise.editors.module_name ++ ".ml";
-    let content_type = "text/plain";
-    let contents =
-      Tutorial.export_transitionary_module(
-        module_name,
-        { eds: exercise.editors },
-      );
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
-  };
-
   let update =
       (~globals: Globals.t, ~schedule_action, action: t, model: Model.t) => {
     switch (action) {
@@ -315,10 +302,6 @@ module Update = {
     | ExportSubmission =>
       Store.save(model);
       export_submission(~globals);
-      model |> return_quiet;
-    | ExportTransitionary =>
-      Store.save(model);
-      export_transitionary(model);
       model |> return_quiet;
     };
   };
@@ -407,13 +390,7 @@ module View = {
       Widgets.button_named(
         Icons.export,
         _ => inject(ExportModule),
-        ~tooltip="Export Exercise Module",
-      );
-    let instructor_transitionary_export =
-      Widgets.button_named(
-        Icons.export,
-        _ => {inject(ExportTransitionary)},
-        ~tooltip="Export Transitionary Exercise Module",
+        ~tooltip="Export Lesson (.hzt)",
       );
     let export_submission =
       Widgets.button_named(
@@ -462,7 +439,7 @@ module View = {
     let dev_group_exercises = () =>
       NutMenu.item_group(
         "Developer Export",
-        [instructor_export, instructor_transitionary_export],
+        [instructor_export],
       );
     if (globals.settings.instructor_mode) {
       [
