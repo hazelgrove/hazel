@@ -297,6 +297,8 @@ let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
             ++ Id.show(List.hd_exn(ids)),
           )
         }
+      /* The type of a list as written, which is no part of the program. */
+      | None when List.mem(ids, Id.invalid, ~equal=Id.equal) => None
       | None =>
         Alcotest.fail(
           "No info found for the id: " ++ Id.show(List.hd_exn(ids)),
@@ -350,7 +352,29 @@ let annotated_tree_test =
         Grammar.map_exp_annotation(_ => (), term),
       );
       term;
-    | None => fresh(syntax)
+    | None =>
+      /* The type of a list is no part of the program: it has no id. */
+      let f_exp = (continue, e: TermBase.exp_t) =>
+        switch (e.term) {
+        | ListLit((es, _)) =>
+          continue({
+            ...e,
+            term: (ListLit((es, Typ.unsettled)): TermBase.exp_term),
+          })
+        | Cons(hd, tl, _) =>
+          continue({
+            ...e,
+            term: (Cons(hd, tl, Typ.unsettled): TermBase.exp_term),
+          })
+        | ListConcat(e1, e2, _) =>
+          continue({
+            ...e,
+            term: (ListConcat(e1, e2, Typ.unsettled): TermBase.exp_term),
+          })
+        /* Any other form makes no list. */
+        | _ => continue(e)
+        };
+      TermBase.Exp.map_term(~f_exp, fresh(syntax));
     };
   let s = statics(term);
   Alcotest.check(
