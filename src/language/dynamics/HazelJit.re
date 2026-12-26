@@ -158,6 +158,25 @@ module Runtime = {
   samples: null,
   param(id, v) { const p = this.params; return p !== null && Object.prototype.hasOwnProperty.call(p, id) ? p[id] : v; },
   sample(id, v) { if (this.samples !== null) this.samples[id] = v; return v; },
+  /* (^ticket(1071)) foreign_query(ref, projection, period) at one call site: the projection of what the ref names
+     (ForeignStore's value, by globalThis.hazelForeignRead, else what the ref carries),
+     as the ref was when this site last looked, kept for the period (seconds; the value is kept, not the answer: a
+     projection written by elaboration closes over the program's variables, which differ from call to call), so two contexts that ask at different periods are answered at different rates
+     though the program is run again for both. An answer given from before its period ended notes when that is
+     (hazelForeignDue), for the editor to run the program again then. */
+  query(site, ref, f, period) {
+    if (ref === null || typeof ref !== "object" || ref.c !== "ForeignRef") return f(ref);
+    const g = globalThis, t = g.hazelForeignQueries || (g.hazelForeignQueries = {});
+    const k = site + ":" + ref.v[0] + ":" + period, now = Date.now(), ms = period * 1000, c = t[k];
+    if (c !== undefined && now - c.at < ms) {
+      const due = c.at + ms;
+      if (!(g.hazelForeignDue <= due)) g.hazelForeignDue = due;
+      return f(c.v);
+    }
+    const read = g.hazelForeignRead, v = typeof read === "function" ? read(ref.v[0], ref.v[1]) : ref.v[1];
+    t[k] = {at: now, v};
+    return f(v);
+  },
   reach(why) { throw new Error("hazel-jit: not compiled, and reached: " + why); },
   missing(why) { const f = () => { throw new Error("hazel-jit: not compiled: " + why); }; f.$missing = why; return f; },
   fn(f, k, e) { f.$k = k; f.$e = e; return f; },
@@ -828,6 +847,19 @@ and exp_inner =
       ++ ")("
       ++ go(arg)
       ++ "))";
+    /* (^ticket(1071)) a call of the builtin foreign_query, by name: the runtime's query, which keeps the answer for
+       the period, this call site its own */
+    | (Var("foreign_query"), Tuple([r, q, period]))
+        when !Stdlib.List.mem_assoc("foreign_query", lex) =>
+      "$R.query("
+      ++ js_string(Id.to_string(Exp.rep_id(e)))
+      ++ ", "
+      ++ go(r)
+      ++ ", "
+      ++ go(q)
+      ++ ", "
+      ++ go(period)
+      ++ ")"
     | _ => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
     }
   | Fun(p, body, _, _) => func(st, lex, ~term=e, p, body)

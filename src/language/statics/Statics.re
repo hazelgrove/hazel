@@ -38,6 +38,56 @@ let pass_counts: ref(option(Stdlib.Hashtbl.t(Id.t, (int, Exp.t)))) =
 let module_livelits: Stdlib.Hashtbl.t(Id.t, list(LivelitCtx.raw_livelit)) =
   Stdlib.Hashtbl.create(8);
 
+/* (^ticket(1071)) A query value is a labeled tuple, by convention:
+     (foreign_ref = ForeignRef, period = Float, project = ? -> T)
+   Foreign data read through T's ordinary syntax: a field read or a case on
+   an expression of such a type elaborates to a call of foreign_query, the
+   read inside the projection. query_answer_typ answers T. */
+let query_labels = ["foreign_ref", "period", "project"];
+let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Prod(ts) when Stdlib.List.length(ts) == 3 =>
+    let labs = Stdlib.List.filter_map(Typ.match_tup_label, ts);
+    Stdlib.List.for_all(l => Stdlib.List.mem_assoc(l, labs), query_labels)
+      ? switch (
+          Typ.weak_head_normalize(ctx, Stdlib.List.assoc("project", labs)).
+            term
+        ) {
+        | Arrow(_, t) => Some(t)
+        | _ => Some(Unknown(Internal) |> Typ.temp)
+        }
+      : None;
+  | _ => None
+  };
+/* foreign_query(q.foreign_ref, fun v -> read(q.project(v)), q.period), the
+   call under the read's own ids (rewrap): the compiled program keeps an
+   answer per call site, by that id, so it must not change from one check
+   of the program to the next. q is written three times, not bound: it is
+   pure, and a binder would take the read's id. */
+let query_read =
+    (~rewrap: Exp.term => Exp.t, q: Exp.t, read: Exp.t => Exp.t): Exp.t => {
+  module F = IdTagged.FreshGrammar;
+  let field = l => F.Exp.dot(q, F.Exp.label(l));
+  let v = "foreign_v__";
+  (
+    Ap(
+      Forward,
+      F.Exp.var("foreign_query"),
+      F.Exp.tuple([
+        field("foreign_ref"),
+        F.Exp.fn(
+          F.Pat.var(v),
+          read(F.Exp.ap(Forward, field("project"), F.Exp.var(v))),
+          None,
+          None,
+        ),
+        field("period"),
+      ]),
+    ): Exp.term
+  )
+  |> rewrap;
+};
+
 /* `Exp`, the builtin type of code, named as statics names a builtin: by
    the builtin site, so no binding in the program captures it. */
 let exp_code_typ: Lazy.t(Typ.t) =
@@ -2599,21 +2649,19 @@ and uexp_to_info_map =
               ~cls=Cls.Exp(TupleProjection),
               ~marks=[],
               ~message=?,
+              ~elab_term=?,
               ~elab_syn_ty,
               child,
             ) =>
-          dot(~cls, ~marks, ~message?, ~elab_syn_ty, labels, child);
-        let (ty, m) =
-          switch (info_e1.elab_syn_ty.term, e2.term) {
-          | (Unknown(_), Label(name)) =>
-            /* The left is a tuple with at least this label. */
-            let ty =
-              Prod([TupLabel(Label(name) |> Typ.temp, unknown) |> Typ.temp])
-              |> Typ.temp;
-            let (_, _, m) = go(~ana=ty, e1, m);
-            (ty, m);
-          | _ => (e1_ty, m)
-          };
+          dot(
+            ~cls,
+            ~marks,
+            ~message?,
+            ~elab_term?,
+            ~elab_syn_ty,
+            labels,
+            child,
+          );
         let element = (ts, name) =>
           LabeledTuple.find_label(Typ.match_tup_label, ts, name)
           |> Option.map(~f=(t: Typ.t) =>
@@ -2641,44 +2689,104 @@ and uexp_to_info_map =
                | TypeMember(_) => t
                }
              );
-        /* The element named: the label at the element's type, the dot at
-           the type [projected] from it. A label the tuple lacks is marked on
-           the label, and the dot carries the same as a message. */
-        let project = (ts, name, ~projected) =>
-          switch (element(ts, name)) {
-          | Some(typ) =>
-            label_child(~elab_syn_ty=typ, m)
-            |> dot(~elab_syn_ty=projected(typ))
-          | None =>
-            label_child(
-              ~marks=[LabelNotFound(name, labels)],
-              ~elab_syn_ty=Label(name) |> Typ.temp,
-              m,
-            )
+        /* (^ticket(1071)) a field of a query's answer: the read goes
+           inside the projection */
+        switch (query_answer_typ(ctx, info_e1.elab_syn_ty), e2.term) {
+        | (Some(answer), Label(name))
+            when !Stdlib.List.mem(name, query_labels) =>
+          let read = elab_e2 =>
+            query_read(~rewrap, e1_elab, answer =>
+              IdTagged.FreshGrammar.Exp.dot(answer, elab_e2)
+            );
+          switch (whnf_dot(answer).term) {
+          | Prod(ts) =>
+            switch (element(ts, name)) {
+            | Some(typ) =>
+              let (info_e2, elab_e2, m) = label_child(~elab_syn_ty=typ, m);
+              dot(
+                ~elab_term=read(elab_e2),
+                ~elab_syn_ty=typ,
+                (info_e2, elab_e2, m),
+              );
+            | None =>
+              let answer_labels =
+                List.filter_map(~f=Typ.match_tup_label, ts)
+                |> List.map(~f=fst);
+              let (info_e2, elab_e2, m) =
+                label_child(
+                  ~marks=[LabelNotFound(name, answer_labels)],
+                  ~elab_syn_ty=Label(name) |> Typ.temp,
+                  m,
+                );
+              dot(
+                ~elab_term=read(elab_e2),
+                ~message=
+                  Message.Exp(TupleLabelNotFound(name, answer_labels)),
+                ~elab_syn_ty=unknown,
+                (info_e2, elab_e2, m),
+              );
+            }
+          | _ =>
+            let (info_e2, elab_e2, m) = label_child(~elab_syn_ty=unknown, m);
+            dot(
+              ~elab_term=read(elab_e2),
+              ~elab_syn_ty=unknown,
+              (info_e2, elab_e2, m),
+            );
+          };
+        | _ =>
+          let (ty, m) =
+            switch (info_e1.elab_syn_ty.term, e2.term) {
+            | (Unknown(_), Label(name)) =>
+              /* The left is a tuple with at least this label. */
+              let ty =
+                Prod([
+                  TupLabel(Label(name) |> Typ.temp, unknown) |> Typ.temp,
+                ])
+                |> Typ.temp;
+              let (_, _, m) = go(~ana=ty, e1, m);
+              (ty, m);
+            | _ => (e1_ty, m)
+            };
+          /* The element named: the label at the element's type, the dot at
+             the type [projected] from it. A label the tuple lacks is marked on
+             the label, and the dot carries the same as a message. */
+          let project = (ts, name, ~projected) =>
+            switch (element(ts, name)) {
+            | Some(typ) =>
+              label_child(~elab_syn_ty=typ, m)
+              |> dot(~elab_syn_ty=projected(typ))
+            | None =>
+              label_child(
+                ~marks=[LabelNotFound(name, labels)],
+                ~elab_syn_ty=Label(name) |> Typ.temp,
+                m,
+              )
+              |> dot(
+                   ~message=Message.Exp(TupleLabelNotFound(name, labels)),
+                   ~elab_syn_ty=unknown,
+                 )
+            };
+          switch (ty.term, e2.term) {
+          | (Prod(ts), Label(name)) => project(ts, name, ~projected=Fun.id)
+          | (List({ term: Prod(ts), _ }), Label(name)) =>
+            project(ts, name, ~projected=typ => List(typ) |> Typ.fresh)
+          | (Prod(_) | List({ term: Prod(_), _ }), EmptyHole) =>
+            label_child(~elab_syn_ty=unknown, m) |> dot(~elab_syn_ty=unknown)
+          | (Prod(_) | List({ term: Prod(_), _ }), _) =>
+            label_child(~elab_syn_ty=unknown, m)
+            |> dot(~marks=[BadLabel(Exp(e2))], ~elab_syn_ty=unknown)
+          | (List({ term: Unknown(_), _ }), _) =>
+            label_child(~elab_syn_ty=unknown, m)
+            |> dot(~elab_syn_ty=List(unknown) |> Typ.temp)
+          | _ =>
+            label_child(~elab_syn_ty=unknown, m)
             |> dot(
-                 ~message=Message.Exp(TupleLabelNotFound(name, labels)),
+                 ~cls=Cls.Exp(Dot),
+                 ~marks=[DotOperatorRequiresTuple],
                  ~elab_syn_ty=unknown,
                )
           };
-        switch (ty.term, e2.term) {
-        | (Prod(ts), Label(name)) => project(ts, name, ~projected=Fun.id)
-        | (List({ term: Prod(ts), _ }), Label(name)) =>
-          project(ts, name, ~projected=typ => List(typ) |> Typ.fresh)
-        | (Prod(_) | List({ term: Prod(_), _ }), EmptyHole) =>
-          label_child(~elab_syn_ty=unknown, m) |> dot(~elab_syn_ty=unknown)
-        | (Prod(_) | List({ term: Prod(_), _ }), _) =>
-          label_child(~elab_syn_ty=unknown, m)
-          |> dot(~marks=[BadLabel(Exp(e2))], ~elab_syn_ty=unknown)
-        | (List({ term: Unknown(_), _ }), _) =>
-          label_child(~elab_syn_ty=unknown, m)
-          |> dot(~elab_syn_ty=List(unknown) |> Typ.temp)
-        | _ =>
-          label_child(~elab_syn_ty=unknown, m)
-          |> dot(
-               ~cls=Cls.Exp(Dot),
-               ~marks=[DotOperatorRequiresTuple],
-               ~elab_syn_ty=unknown,
-             )
         };
       };
     /* `quote e end`: e as code, of type Exp (PLDI 2021 Sec. 3.2.5, Fig. 3
@@ -3770,10 +3878,18 @@ and uexp_to_info_map =
         /* What the command is a command OF. None means it is not a command
            at all; the pattern then analyzes against Unknown and the
            inconsistency is reported where the command is, not here. */
-        let monad =
-          BuiltinsADT.monad_of_typ(
-            Typ.weak_head_normalize(ctx, cmd.elab_syn_ty),
-          );
+        let monad = {
+          let cmd_ty = Typ.weak_head_normalize(ctx, cmd.elab_syn_ty);
+          switch (BuiltinsADT.monad_of_typ(cmd_ty), Typ.term_of(cmd_ty)) {
+          | (Some(_) as known, _) => known
+          /* A command whose type says neither monad, as foreign_get's,
+             which is both an UpdateCmd and a ViewCmd, is a command of the
+             monad its context is in: else the `do` over it would stay a
+             bare node that neither runner runs. */
+          | (None, Unknown(_)) => BuiltinsADT.monad_of_typ(cmd_ana)
+          | (None, _) => None
+          };
+        };
         let payload =
           switch (monad) {
           | Some((_, a)) => a
@@ -4041,6 +4157,10 @@ and uexp_to_info_map =
       );
     | Match(scrut, rules) =>
       let (scrut, scrut_elab, m) = go(~ana=syn, scrut, m);
+      /* (^ticket(1071)) a case on a query: the rules are read against its
+         answer, and go inside the projection */
+      let query_answer = query_answer_typ(ctx, scrut.elab_syn_ty);
+      let scrut_ty = Option.value(query_answer, ~default=scrut.elab_syn_ty);
       let (ps, es) = List.unzip(rules);
       let branch_ids = List.map(~f=Exp.rep_id, es);
       let (ps', _) =
@@ -4050,7 +4170,7 @@ and uexp_to_info_map =
               go_pat(
                 ~is_synswitch=false,
                 ~co_ctx=CoCtx.empty,
-                ~ana=scrut.elab_syn_ty,
+                ~ana=scrut_ty,
                 p,
                 m,
               );
@@ -4087,19 +4207,13 @@ and uexp_to_info_map =
           ~init=m,
           ~f=(m, (p, co_ctx)) => {
             let (info, p_elab, m) =
-              go_pat(
-                ~is_synswitch=false,
-                ~co_ctx,
-                ~ana=scrut.elab_syn_ty,
-                p,
-                m,
-              );
+              go_pat(~is_synswitch=false, ~co_ctx, ~ana=scrut_ty, p, m);
             (m, (Info.pat_constraint(info), p_elab));
           },
         );
       let (constraints, ps_elabs) = List.unzip(constraints_and_elabs);
 
-      let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
+      let normalized_scrut_ty = Typ.normalize(ctx, scrut_ty);
       let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
         Coverage.check(constraints, normalized_scrut_ty);
 
@@ -4150,7 +4264,17 @@ and uexp_to_info_map =
           )
         );
       let elab_term =
-        Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap;
+        switch (query_answer) {
+        | None =>
+          Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap
+        | Some(_) =>
+          query_read(~rewrap, scrut_elab, answer =>
+            IdTagged.FreshGrammar.Exp.match(
+              answer,
+              List.zip_exn(ps_elabs, es_elabs),
+            )
+          )
+        };
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_match,

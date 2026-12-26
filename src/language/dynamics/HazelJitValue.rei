@@ -28,6 +28,12 @@ let has: (Js.Unsafe.any, string) => bool;
 let get: (Js.Unsafe.any, string) => Js.Unsafe.any;
 
 let to_js: Exp.t => Js.Unsafe.any;
+/* ForeignStore's value under an id, as JS (None: nothing stored) */
+let foreign_read: string => option(Js.Unsafe.any);
+/* a compiled update's foreign writes, newest first, waiting for the update to finish compiled (call_update then
+   commits them to ForeignStore); and a lookup of the newest one to an id */
+let foreign_pending: ref(list((string, Js.Unsafe.any)));
+let foreign_pending_read: string => option(Js.Unsafe.any);
 
 type types = {
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
@@ -56,7 +62,14 @@ let call_view_why: (view, Exp.t) => result(Js.Unsafe.any, call_failure);
 let call_view: (view, Exp.t) => result(Js.Unsafe.any, string);
 let answer_of: (view, Js.Unsafe.any) => result(Exp.t, string);
 /* The compiled update on a model and an action, when it answers Pure(new model) */
-let call_update: (view, Exp.t, Exp.t) => result(Exp.t, string);
+let call_update:
+  (
+    ~run_cmd: Js_of_ocaml.Js.Unsafe.any => Js_of_ocaml.Js.Unsafe.any=?,
+    view,
+    Exp.t,
+    Exp.t
+  ) =>
+  result(Exp.t, string);
 let run_view: (view, Exp.t) => result(Exp.t, string);
 
 /* f () under the main thread's budget on the compiled code's runtime */

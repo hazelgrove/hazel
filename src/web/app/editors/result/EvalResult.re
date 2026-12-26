@@ -21,6 +21,9 @@ module Model = {
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
+    /* ForeignStore.version at the last run: a write to foreign data runs
+       the program again, since its queries read the store (^ticket(1071)) */
+    cached_foreign: Calc.saved(int),
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
@@ -44,6 +47,7 @@ module Model = {
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
+    cached_foreign: Calc.Pending,
     result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
     dynamics: Calc.Pending,
     incr_eval: Calc.Pending,
@@ -71,6 +75,7 @@ module Model = {
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
+        cached_foreign: Calc.Pending,
         result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
         dynamics: Calc.Pending,
         incr_eval: Calc.Pending,
@@ -300,6 +305,7 @@ module Update = {
           cached_settings,
           elab,
           cached_targets,
+          cached_foreign,
           result,
           dynamics,
           incr_eval,
@@ -323,6 +329,7 @@ module Update = {
         statics.targets,
         cached_targets,
       );
+    let foreign = Calc.set(Language.ForeignStore.version^, cached_foreign);
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
@@ -349,7 +356,8 @@ module Update = {
         let.calc_t elab = elab
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
-        and.calc _ = targets;
+        and.calc _ = targets
+        and.calc _ = foreign;
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
@@ -361,6 +369,8 @@ module Update = {
             /* The worker keeps its own cache from this key's last run. */
             prev: IncrEval.empty,
             use_held_prev: true,
+            foreign: Language.ForeignStore.snapshot(),
+            foreign_version: Language.ForeignStore.version^,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -369,8 +379,12 @@ module Update = {
             WorkerServer.evaluate_sync({
               expr: elab,
               eval_info_map: Lazy.force(eval_info_map),
-              prev: prev_incr,
+              /* a cache from before a foreign write may hold a query's
+                 old answer */
+              prev: Calc.is_new(foreign) ? IncrEval.empty : prev_incr,
               use_held_prev: false,
+              foreign: Language.ForeignStore.snapshot(),
+              foreign_version: Language.ForeignStore.version^,
             })
           ) {
           | Ok((exp, state)) =>
@@ -594,6 +608,7 @@ module Update = {
         cached_settings: settings |> Calc.save,
         elab: elab |> Calc.save,
         cached_targets: targets |> Calc.save,
+        cached_foreign: foreign |> Calc.save,
         result: result |> Calc.make_old,
         dynamics: dynamics |> Calc.save,
         incr_eval: incr_eval |> Calc.save,

@@ -19,6 +19,7 @@ let builtins =
   @ List.map(~f=fn_builtin, BuiltinsColor.builtins)
   @ [
     fn_builtin(BuiltinsADT.splice_value),
+    fn_builtin(BuiltinsADT.foreign_value),
     fn_builtin(BuiltinsADT.fill_quote),
   ];
 

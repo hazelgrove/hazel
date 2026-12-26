@@ -170,6 +170,8 @@ let request_of = text => {
         ),
       prev: IncrEval.empty,
       use_held_prev: true,
+      foreign: [],
+      foreign_version: 0,
     };
   };
 };
@@ -237,6 +239,74 @@ let test_held_by_key = () =>
             {
               ...v,
               use_held_prev: false,
+            },
+          ).
+            prev,
+          IncrEval.empty,
+        ),
+      );
+    },
+  );
+
+/* (^ticket(1071)) The program's queries read foreign data, and the worker
+   has no store of its own: each request carries the editor's, and a cache
+   kept from before a write to it is not used, since it may hold a query's
+   old answer. */
+let test_held_foreign = () =>
+  test_case(
+    "the worker takes the editor's foreign store, and a write drops its cache",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let v = request_of(program(10));
+      let three = IdTagged.FreshGrammar.Exp.int(3);
+      let entry = ("tape", three);
+      let _ =
+        run(
+          "a",
+          {
+            ...v,
+            foreign: [entry],
+            foreign_version: 1,
+          },
+        );
+      check(
+        bool,
+        "the worker's store holds the editor's entry",
+        true,
+        switch (ForeignStore.find("tape")) {
+        | Some(x) => Exp.fast_equal(x, three)
+        | None => false
+        },
+      );
+      check(
+        bool,
+        "no write since: the cache is used",
+        false,
+        phys_equal(
+          WorkerServer.Held.resolve(
+            "a",
+            {
+              ...v,
+              foreign: [entry],
+              foreign_version: 1,
+            },
+          ).
+            prev,
+          IncrEval.empty,
+        ),
+      );
+      check(
+        bool,
+        "a write since: the cache is not used",
+        true,
+        phys_equal(
+          WorkerServer.Held.resolve(
+            "a",
+            {
+              ...v,
+              foreign: [entry],
+              foreign_version: 2,
             },
           ).
             prev,
@@ -405,6 +475,8 @@ let test_supersede_keeps_other_keys = () =>
         eval_info_map: EvalInfo.empty,
         prev: IncrEval.empty,
         use_held_prev: false,
+        foreign: [],
+        foreign_version: 0,
       };
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
@@ -452,6 +524,8 @@ let supersede_value = (): WorkerServer.Request.value => {
   eval_info_map: EvalInfo.empty,
   prev: IncrEval.empty,
   use_held_prev: false,
+  foreign: [],
+  foreign_version: 0,
 };
 
 let logging_callbacks =
@@ -661,6 +735,8 @@ let request =
         Test_Evaluator_Incremental.eval_info_of_statics(info_map),
       prev,
       use_held_prev: false,
+      foreign: [],
+      foreign_version: 0,
     },
   );
 };
@@ -860,6 +936,7 @@ let tests = [
     [
       test_held_by_key(),
       test_held_same_result(),
+      test_held_foreign(),
       test_held_dropped_on_failure(),
     ],
   ),

@@ -370,6 +370,12 @@ let splice_ref = (v: any): (string, any) =>
   | ("SpliceRef", p) => (str(at(p, 0)), at(p, 1))
   | _ => unsupported("drawing: not a SpliceRef")
   };
+/* a ForeignRef's id, and the value it carries, as JS */
+let foreign_ref = (v: any): (string, any) =>
+  switch (ctor(v)) {
+  | ("ForeignRef", p) => (str(at(p, 0)), at(p, 1))
+  | _ => unsupported("a foreign command: not a ForeignRef")
+  };
 let rec elem = (mvu: HazelDOM.t, types, v: any): Node.t => {
   let (name, body) = ctor(v);
   switch (name) {
@@ -519,8 +525,48 @@ let rec run = (types, cmd: any): any => {
         ),
       ),
     );
+  /* foreign_get(r): ForeignStore's value under the ref's id, else the value the ref carries (ViewCmdRunner's
+     GetForeign) */
+  | "GetForeign" =>
+    let (id, value) = foreign_ref(at(body, 0));
+    run(
+      types,
+      call(at(body, 1), Option.value(~default=value, V.foreign_read(id))),
+    );
   | n => unsupported("drawing: not a view command: " ++ n)
   };
+};
+
+/* ---- an update's command, run down to its model, in JS (as UpdateCmdRunner.run). foreign_get reads this update's
+   own writes first, then ForeignStore (or what the ref carries); foreign_set waits in HazelJitValue.foreign_pending,
+   and HazelJitValue.call_update carries it back into the store once the whole update has run compiled (^ticket(1071):
+   an update that wrote foreign data used to run again on the interpreter, from the start, which cost the speed #3010's
+   branch had). Any other command (new_splice, set_splice) is Unsupported, and the update runs through Hazel. */
+let run_update = (cmd: any): any => {
+  let call = (k, x) => Js.Unsafe.fun_call(fn(k), [|x|]);
+  let rec go = (cmd: any): any => {
+    let (name, body) = ctor(cmd);
+    switch (name) {
+    | "Pure" => body
+    | "Bind" => go(call(at(body, 1), go(at(body, 0))))
+    | "GetForeign" =>
+      let (id, value) = foreign_ref(at(body, 0));
+      let now =
+        switch (V.foreign_pending_read(id)) {
+        | Some(js) => js
+        | None => Option.value(~default=value, V.foreign_read(id))
+        };
+      go(call(at(body, 1), now));
+    | "SetForeign" =>
+      let args = at(body, 0);
+      let (id, _) = foreign_ref(at(args, 0));
+      V.foreign_pending := [(id, at(args, 1)), ...V.foreign_pending^];
+      /* foreign_set answers (), a tuple of nothing: an empty array */
+      go(call(at(body, 1), Js.Unsafe.js_expr("[]")));
+    | n => unsupported("an update's command hazel-jit does not run: " ++ n)
+    };
+  };
+  go(cmd);
 };
 
 /* A view's answer, a command, run and drawn as HazelDOM.go draws the Html it runs to */

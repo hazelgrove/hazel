@@ -8,6 +8,8 @@ module Request: {
     eval_info_map: Language.EvalInfo.t,
     prev: Language.EvaluatorState.incr_eval,
     use_held_prev: bool,
+    foreign: list((string, Language.Exp.t)),
+    foreign_version: int,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));

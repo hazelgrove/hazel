@@ -588,7 +588,10 @@ let mk_view =
   let app_version =
     switch (p.kind) {
     | ProjectorCore.Kind.HTML => AppBridge.version^
-    | ProjectorCore.Kind.Livelit => LivelitProj.optimistic_version^
+    /* (foreign-ref design) and ForeignStore, which a view's foreign_get
+       reads; both only grow, so their sum changes when either does */
+    | ProjectorCore.Kind.Livelit =>
+      LivelitProj.optimistic_version^ + Language.ForeignStore.version^
     | _ => 0
     };
   /* Splice-bearing projectors render live sub-editors whose caret and
