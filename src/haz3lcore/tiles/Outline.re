@@ -175,7 +175,8 @@ let closed = (cache, source) => {
              a.children,
              b.children,
            )
-      | _ => Piece.identical(p, q)
+      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) =>
+        Piece.identical(p, q)
       }
     );
   Swept.next_pass(cache.closed);
@@ -192,7 +193,9 @@ let closed = (cache, source) => {
         true;
       | _ => false
       }
-    | _ => true
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => true
     }
   );
 };
