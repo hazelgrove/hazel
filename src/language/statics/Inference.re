@@ -62,7 +62,7 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
   if (is_looking(t) && (Typ.is_open(expected) || Typ.is_open(given))) {
     let source: Solver.source =
       switch (e.term) {
-      | Tuple(_) => Literal(Exp.rep_id(e))
+      | Tuple(_) => Literal
       | ListLit(([_, ..._], _))
       | Cons(_)
       | ListConcat(_)

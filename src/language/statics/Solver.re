@@ -8,7 +8,7 @@ type unknown = {
 /* The type of a tuple literal may still change when it is checked again.
    A list or a branch gives the meet of its parts, which may include one. */
 type source =
-  | Literal(Id.t)
+  | Literal
   | Together
   | Value;
 
@@ -27,7 +27,7 @@ type origin =
   | PartOfUnknown
   | Expected
   | Joined
-  | FromLiteral(Id.t);
+  | FromLiteral;
 
 type answer =
   | Found(Typ.t)
@@ -289,8 +289,7 @@ let solve =
                    again here would lose which ones were literals. */
                 | Unknown(Open(id, [])) =>
                   switch (source) {
-                  | Literal(_) when !direct => []
-                  | Literal(site) => [offer(id, FromLiteral(site), given)]
+                  | Literal => direct ? [offer(id, FromLiteral, given)] : []
                   | Together => [offer(id, Joined, given)]
                   | Value => [offer(id, direct ? Supplied : InType, given)]
                   }
@@ -519,10 +518,7 @@ let solve =
       List.iter(parts(ctx, ty1, ty2), ~f=((ctx, part1, part2)) =>
         if (!is_unsought(part1) && !is_unsought(part2)) {
           switch (fact, part1.term) {
-          | (
-              Fits({ source: Literal(_) | Together, _ }),
-              Unknown(Open(_, [])),
-            ) =>
+          | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
             ()
           | _ => agree(ctx, part1, part2)
           };
