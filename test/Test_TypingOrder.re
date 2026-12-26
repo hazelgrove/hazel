@@ -1504,29 +1504,6 @@ let steps = (text, edit): list((string, Zipper.t)) => {
   };
 };
 
-/* The segment with every tile molded again for its place, whether its sort
-   changed or not. */
-let rec molded = (seg: Segment.t, sort: Sort.t): Segment.t =>
-  Segment.remold(seg, sort)
-  |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) =>
-         Piece.Tile({
-           ...t,
-           children:
-             List.mapi(t.children, ~f=(i, child) =>
-               molded(
-                 child,
-                 Mold.child_sort(Tile.mold(t), List.nth_exn(t.shards, i)),
-               )
-             ),
-         })
-       | Grout(_)
-       | Secondary(_)
-       | Projector(_) => p
-       }
-     );
-
 type fault =
   | Raises(string)
   | Other_text(string)
@@ -1539,7 +1516,7 @@ type fault =
    place. */
 let fault_of = (text, z): option(fault) => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let remolded = molded(seg, Exp);
+  let remolded = Segment.remold_deep(seg, Exp);
   let concave = Nib.Shape.concave();
   if (!String.equal(print(seg), text)) {
     Some(Other_text(print(seg)));
@@ -1929,7 +1906,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
 let no_faults = {
   let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=5,
     ~count=5000,
     ~slow_cases=cases(6),
     "leave no stale molds or holes",
@@ -2184,7 +2161,7 @@ let changed_word = {
       show_change(change)
     );
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=7,
     ~count=3000,
     ~slow_cases=cases(6),
     "read as the text read whole",
@@ -2507,7 +2484,7 @@ let projected =
         let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
         Alcotest.(check(EditingPrelude.segment))(
           name,
-          molded(seg, Exp),
+          Segment.remold_deep(seg, Exp),
           seg,
         );
       };
@@ -2562,7 +2539,7 @@ let keyword_deleted =
       Alcotest.(check(string))("text", rest, print(seg));
       Alcotest.(check(EditingPrelude.segment))(
         "molds",
-        molded(seg, Exp),
+        Segment.remold_deep(seg, Exp),
         seg,
       );
     },

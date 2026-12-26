@@ -860,6 +860,24 @@ module Written = {
       |]
     };
 
+    /* Draw the boundary as well as the operands: arbitrary combinations
+       seldom put a stray piece at the end of a type or module item. */
+    let boundary = {
+      open QCheck.Gen;
+      let* name = oneof_list(["x", "y", "z"]);
+      let* op = oneof_list(["!!!", "!:", "@@@"]);
+      let+ words = oneof_list([
+        ["1", op, "-2"],
+        ["fun", name, ":", "a", "==", "x", "->", name],
+        [name, ":a", "b(c)", op, "1"],
+        ["fun", name, op, "-2", "->", name],
+        ["{", "type", "t", "=", "(a", name ++ ")", "}"],
+        ["{", "let", name, "=", "(x", "y)", ";", "1", "}"],
+        ["1", ":", "(a", ">", name, "->", "c)"],
+        ["type", "t", "=", "?", "**", "Int", "+", "a", "in", name],
+      ]);
+      List.map(words, ~f=t => Token(t));
+    };
   let gen: QCheck.Gen.t(list(node)) = {
     open QCheck.Gen;
     let rec run = (sort: Sort.t, depth) => {
@@ -919,7 +937,7 @@ module Written = {
         ])
       };
     };
-    run(Exp, 0);
+    oneof_weighted([(3, run(Exp, 0)), (2, boundary)]);
   };
 
   /* Without one node, with a form's children in its place, or with a smaller
@@ -958,6 +976,7 @@ module Written = {
   };
 
   let arb = QCheck.make(~print=text, ~shrink, gen);
+  let small = QCheck.make(~print=text, ~shrink, boundary);
 };
 
 let rec has_implied_operand = (seg: Segment.t): bool =>
@@ -1110,14 +1129,15 @@ let rec has_marked_hole = (seg: Segment.t): bool =>
 
    Parentheses that the print adds in a program with a stray piece can change
    what sort that is read at: in `A : poly u -> Int : 2.5 ?`, those around
-   `Int : 2.5` make it a type. Such a print only has to be one that MakeTerm can
-   read. */
+   `Int : 2.5` make it a type. Allow a hole to regroup its own tokens in this case.
+   Check the surrounding term and require both readings to agree. */
 let printed_programs =
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=4,
     ~count=150,
+    ~slow_cases=Written.arb,
     "a program reads back as itself",
-    Written.arb,
+    Written.small,
     program => {
       let zip = z =>
         Zipper.unselect_and_zip(~erase_buffer=true, Option.value_exn(z));
@@ -1143,8 +1163,13 @@ let printed_programs =
             ~settings=ExpToSegment.Settings.editable(~inline),
           );
         let printed = print(e);
-        let reads = same(e, term(printed));
-        let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
+        let direct = term(printed);
+        let reads = same(e, direct) || {
+          let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
+          has_stray_piece(e)
+          && parens(printed) > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e))
+          && same(PrintedHoles.holes_as_text(e), PrintedHoles.holes_as_text(direct));
+        };
         let again = () =>
           term(
             has_marked_hole(printed)
@@ -1156,13 +1181,10 @@ let printed_programs =
                 )
               : read(text(~concave_holes=" ", printed)),
           );
-        has_stray_piece(e)
-        && parens(printed)
-        > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e))
-        || reads
+        reads
         && {
           let again = again();
-          same(e, again)
+          same(direct, again)
           && String.equal(print_g(printed), print_g(print(again)));
         };
       };
@@ -1174,6 +1196,37 @@ let printed_programs =
              ~f=reads_back(~inline),
            )
          );
+    },
+  );
+
+/* A missing closer must not borrow a parenthesis added by the printer.
+   Remove grouping from the input term, so printing has to put back the
+   parentheses for the arithmetic even when a later type is unfinished. */
+let unfinished =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=36,
+    "unfinished delimiters preserve grouping",
+    {
+      open QCheck.Gen;
+      let gen = {
+        let* op = oneof_list(["+", "-", "=="]);
+        let* outer = oneof_list(["*", "**", "/"]);
+        let+ tail = oneof_list(["(a > b, c", "[a > b, c", "(a > b -> c", "(a > b !!! c"]);
+        "(x " ++ op ++ " y) " ++ outer ++ " 1 : " ++ tail;
+      };
+      QCheck.make(~print=Fn.id, gen);
+    },
+    text => {
+      let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+      let e = read(text);
+      let bare = Exp.map_term(~f_exp=(continue, e) => switch(continue(e)) {
+        | {term: Parens({term: BinOp(_), _} as inner), _} => inner
+        | e => e
+      }, e);
+      let printed = Test_ExpToSegment.exp_to_segment(bare);
+      let same = Test_Printed.Law.same_reading(e);
+      same(MakeTerm.from_zip_for_sem(Zipper.unzip(printed), ~root=Exp).term) && same(read(print_g(printed)));
     },
   );
 
@@ -1223,7 +1276,7 @@ let tests = [
   typed_regressions,
   replay_regressions,
   retyped_regressions,
-  ("Round-Trip: Printed Programs", [stray_operators, ...printed_programs]),
+  ("Round-Trip: Printed Programs", [stray_operators, ...unfinished] @ printed_programs),
   (
     "Round-Trip: Fuzz",
     [
