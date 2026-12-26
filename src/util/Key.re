@@ -63,9 +63,7 @@ let mk = (dir, evt): t => {
   alt: to_held(alt_held(evt)),
 };
 
-/* Keyboard event listener without tabindex.
- * For elements that catch bubbled key events (e.g. a page-level
- * container) but shouldn't themselves become focusable. */
+/* Leave tabindex to the element. A code cell sets its own. */
 let listener = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
   Virtual_dom.Vdom.(
     Attr.many([

@@ -115,6 +115,10 @@ let cursor_clss:
     Language.Sample.t
   ) =>
   list(string);
+module Debug: {
+  let stack: Language.CallStack.t => string;
+  let str: (~ap_id: option(Language.Id.t), Language.Sample.t) => string;
+};
 /* The variable each argument of the indicated call is, if it is one */
 let get_arg_var_info: Language.Statics.Info.t => list(option(string));
 /* The name beside a call argument's row, and the value in it. A labeled

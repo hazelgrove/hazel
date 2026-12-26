@@ -44,13 +44,16 @@ WHAT THIS WILL NOT CATCH
     declaration are checked. Private bindings are left to warning 32.
     A signature include or a group of related signature members can impose
     a contract even if there is no direct call.
-  - Dead modules. This works at definition granularity; a module every one of
-    whose members is used only by its siblings is invisible here.
+  - Exports used only within their own file. A reference outside the
+    definition keeps the value live even if its interface entry could go.
+  - Whole unused modules or functor results. The search checks individual values.
 
 SUPPRESSION
 
 Suppressed candidates are classified, not dropped; pass --show-suppressed to see
-them with their reason. The `ppx-name` rule is blunt and will hide a genuinely
+them with their reason. See KEPT_ON_PURPOSE for the APIs reviewers asked to keep.
+
+The `ppx-name` rule is blunt and will hide a genuinely
 dead `pp_foo`. It is also non-negotiable: the index has no record of
 ppx-generated call sites at all. RichProbeRegistry.yojson_of_packed_action has
 exactly one occurrence in the entire union -- its own definition -- even though
@@ -115,6 +118,23 @@ GENSYM = re.compile(r"__\d+_$")  # ppxlib temporaries: arg0__014_, sexp__010_
 EXERCISE_TEMPLATES = {
     f"src/web/exercises/examples/Blank{kind}Exercise.ml"
     for kind in ("Code", "Derivation", "Theorem")
+}
+
+# Reviewers asked to retain these APIs in 780d9e5b25 and #3619.
+KEPT_ON_PURPOSE = {
+    "src/language/grammar/Token.re": {"empty", "listlit_lbl", "mod_lbl"},  # #2389
+    "src/haz3lcore/tiles/Tile.re": {"sorted_children"},  # #2374
+    "src/language/term/Abbreviate.re": {"abbreviate_pat"},  # #2115
+    # Keep constructors consistent across module patterns, modules and signatures.
+    "src/language/term/MPat.re": {"fresh", "temp"},
+    "src/language/term/Mod.re": {"temp"},
+    "src/language/term/Sig.re": {"temp"},
+    "src/haz3lcore/projectors/implementations/ProbeProj.re": {
+        "Debug.stack", "Debug.str",  # inspect probe samples
+    },
+    "src/web/app/Log.re": {"to_actions"},  # inspect recorded actions
+    "src/util/JsUtil.re": {"print_timestamp"},  # browser-local timestamps
+    "src/util/Aba.re": {"cons"},  # prepend to an alternating sequence
 }
 
 ENTRY_FILES = {"src/CLI/Cli.re", "src/web/Main.re", "src/web/Worker.re"}
@@ -221,7 +241,7 @@ class Occurrence(NamedTuple):
 def load_occurrences(indexes):
     """uid -> set of occurrences, with byte columns on their respective lines."""
     occ = collections.defaultdict(set)
-    exports = set()
+    related = collections.defaultdict(set)
     for idx in indexes:
         try:
             proc = subprocess.run(
@@ -245,17 +265,10 @@ def load_occurrences(indexes):
         for n, ln in enumerate(lines[1:], 2):
             ln = ln.strip()
             if ln.startswith("and related uids:"):
-                # Dune can put the declaration, definition and clients in
-                # different indexes. Only pair uids from the same unit.
-                # Larger groups also relate implementations of a shared
-                # signature, e.g. the comparator passed to MapUtil.Make.
                 for group in re.findall(r"\(([^()]*)\)", " ".join(lines[n - 1:])):
-                    pair = group.split()
-                    if len(pair) != 2:
-                        continue
-                    public, impl = sorted(pair, key=lambda u: not u.startswith("[intf]"))
-                    if public.startswith("[intf]" + impl.split(".")[0] + "."):
-                        exports.add((impl, public))
+                    uids = set(group.split())
+                    for uid in uids:
+                        related[uid].update(uids - {uid})
                 break
             m = UID_RE.search(ln)
             if m and FRAME_RE.fullmatch(ln[:m.start()]):
@@ -270,8 +283,16 @@ def load_occurrences(indexes):
                 ln = ln[lm.end():].lstrip(" ;")
             if ln and not FRAME_RE.fullmatch(ln) and not NO_LOC_RE.fullmatch(ln):
                 die(f"ocaml-index dump format changed: {idx}:{n}: {ln[:100]}")
-    for impl, public in exports:
-        if impl in occ:
+
+    # Only join an isolated implementation/interface pair. A client index
+    # can separately relate either end to a required signature, for example
+    # when the client passes the module to a functor.
+    for impl, partners in related.items():
+        if impl not in occ or impl.startswith("[intf]") or len(partners) != 1:
+            continue
+        (public,) = partners
+        unit = impl.split(".")[0]
+        if public.startswith(f"[intf]{unit}.") and related[public] == {impl}:
             occ[impl].update(occ.get(public, ()))
     return occ
 
@@ -560,11 +581,21 @@ class Analyzer:
 
             defindent = self.indent(lines[d.line - 1])
             scope, mods = self.scope_of(path, d.line, defindent)
+            qual = ".".join(mods + [name])
             sup = []
+            if qual in KEPT_ON_PURPOSE.get(path, ()):
+                sup.append("kept-on-purpose")
             if path in ENTRY_FILES or ENTRY_GLOB.match(path):
                 sup.append("entry-point")
             if path in EXERCISE_TEMPLATES and name == "exercise":
                 sup.append("exercise-template")
+            # export_transitionary_module writes this call into tutorial source.
+            if (
+                path == "src/web/exercises/Tutorial.re"
+                and scope == "toplevel"
+                and name == "transition"
+            ):
+                sup.append("generated-source")
             if interface and not declarations:
                 sup.append("private-or-contract")
             filemod = os.path.basename(path).rsplit(".", 1)[0]
@@ -584,7 +615,7 @@ class Analyzer:
                     file=path,
                     line=d.line,
                     name=name,
-                    qual=".".join(mods + [name]) if mods else name,
+                    qual=qual,
                     kind=kind,
                     area=area,
                     loc=hi - lo + 1,
@@ -680,8 +711,8 @@ def main():
         description="Find definitions nothing references, via ocaml-index.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""An unreferenced name can still be required by a functor, an include,
-a ppx such as [@deriving], or code emitted as text (e.g. Tutorial.transition).
-Use --show-suppressed to inspect exclusions, including private bindings
+a ppx such as [@deriving], or code emitted as text.
+Use --show-suppressed to inspect exclusions, including Tutorial.transition
 and the blank exercise templates. See the module docstring for details.""",
     )
     ap.add_argument(
