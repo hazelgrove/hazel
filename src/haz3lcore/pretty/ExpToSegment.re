@@ -429,6 +429,15 @@ let rec sides = (piece: Any.t): sides => {
     /* A negative literal is written with its minus and read as a negation,
        so it groups as one: `(-5)(x)`, `-5:Int`, `- (-5)`. */
     | Atom(a) when Atom.is_negative(a) => prefix(Precedence.neg)
+    /* A retained integer spelling can carry a minus even at zero. */
+    | Atom(Int(n))
+        when
+          Option.exists(
+            e.annotation.lexeme,
+            ~f=String.is_prefix(~prefix="-"),
+          )
+          && Bigint.(n == zero) =>
+      prefix(Precedence.neg)
 
     // Indivisible, or already surrounded
     | Atom(_)
@@ -1834,13 +1843,12 @@ and parenthesize_typ =
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
-    /* MakeTerm groups extensions to the right and binds arrows tighter.
-       Menhir does the opposite. Projections bind tighter than extensions
-       in both parsers. */
+    /* Both parsers group extensions to the right. An arrow binds more
+       tightly, so A ... B -> C already ends in the arrow. */
     ProdExtension(
       left_operand(t1),
       parenthesize_typ(t2)
-      |> paren_typ_at(~is_last=true, Precedence.type_arrow),
+      |> paren_typ_assoc_at(~is_last=true, Precedence.type_arrow),
     )
     |> rewrap
   | Rec(tp, t) =>
@@ -2092,8 +2100,8 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* Paren the type unless it is one name or has its own delimiters: Menhir
-     reads a labeled type (`a=T`) only in parens. */
+  /* A labeled type needs parentheses here. Closed types such as Int
+     already stand on their own. */
   | Asc(inner, t) =>
     let t =
       parenthesize_typ(
@@ -2109,7 +2117,6 @@ and parenthesize_mpat =
         ~show_ascriptions,
         inner,
       ),
-      /* Closed types, including Void, have maximum precedence. */
       paren_typ_assoc_at(~parenthesization, Precedence.max, t),
     )
     |> rewrap;
@@ -2349,25 +2356,37 @@ and parenthesize_label =
           | (Defensive, [kid]) =>
             let edges = sides(kid);
             let open_at = edges.open_at;
-            switch (looser(open_at(Left), open_at(Right)), kid) {
-            | (Some(loosest), _) =>
-              loosest >= beside
-              || beside == Precedence.lab
-              && edges.last_token() == ClosingAngle
-                ? [enclose(kid)] : kids
-            /* The float `infinity` is spelled as a name. */
-            | (None, Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }))
-                when Token.is_label_name(Atom.to_literal(a)) => [
+            switch (open_at(Left), open_at(Right), kid) {
+            /* A literal spelled as a name would become a label. A negative
+               literal after a dot needs its minus inside the parentheses. */
+            | (
+                None,
+                right,
+                Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }),
+              )
+                when
+                  Token.is_label_name(Atom.to_literal(a))
+                  || beside != Precedence.lab
+                  && Option.is_some(right) => [
                 enclose(kid),
               ]
             | (
+                None,
                 None,
                 Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Typ({ term: Parens(_) | Prod([]), _ }),
               ) => kids
             /* a name: bare, it would be the label */
-            | (None, _) => [enclose(kid)]
+            | (None, None, _) => [enclose(kid)]
+            /* Only the side facing the dot or equals sign competes with it.
+               In x.a !!! -1 the minus on the far side cannot take the dot. */
+            | (left, right, _) =>
+              let facing = beside == Precedence.lab ? right : left;
+              Option.exists(facing, ~f=p => p >= beside)
+              || beside == Precedence.lab
+              && edges.last_token() == ClosingAngle
+                ? [enclose(kid)] : kids;
             };
           | (Defensive | Structural, _) => kids
           },
@@ -3959,7 +3978,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(
       exp,
       is_literal
-        ? list_append([mk_form(UnaryMinus, id, [])], e)
+        ? concat_tight(
+            ~secondary=settings.secondary,
+            [mk_form(UnaryMinus, id, [])],
+            e,
+          )
         : [mk_form(UnaryMinus, id, [])] @ e,
     );
   /* TODO: this isn't actually correct because we could the builtin
