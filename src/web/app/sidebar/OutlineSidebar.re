@@ -27,6 +27,7 @@ type display = {
 let row =
     (
       ~jump: Id.t => Effect.t(unit),
+      ~actions,
       ~toggle,
       { depth, parent, expanded, current, errors, status },
       entry,
@@ -87,7 +88,7 @@ let row =
   div(
     ~key=row_id,
     ~attrs=[
-      Attr.class_("outline-row"),
+      Attr.classes(["outline-row", "history-focus"]),
       Attr.id(row_id),
       Attr.tabindex(current ? 0 : (-1)),
       OutlineFollow.keys(~parent, ~expanded, ~toggle, ~jump),
@@ -103,7 +104,12 @@ let row =
         : Attr.create("style", "--depth: " ++ Int.to_string(depth)),
       current ? Attr.create("aria-current", "location") : Attr.empty,
       current ? OutlineFollow.reveal : Attr.empty,
-      Attr.on_click(_ => jump()),
+      Poly.equal(entry.kind, Module)
+        ? Attr.create("data-module", "true") : Attr.empty,
+      Poly.equal(entry.kind, Result)
+        ? Attr.create("data-result", "true")
+        : Attr.create("draggable", "true"),
+      OutlineEdit.click(actions, id, ~jump),
     ],
     [
       arrow,
@@ -115,6 +121,8 @@ let row =
             ~attrs=[Attr.class_("outline-errors")],
             [text(Int.to_string(errors))],
           ),
+      Poly.equal(entry.kind, Result)
+        ? Node.none : OutlineEdit.button(actions, id),
     ],
   );
 };
@@ -131,6 +139,7 @@ type branch = {
   tree: Node.t,
 };
 type cache = {
+  actions: OutlineEdit.t,
   mutable folded: Id.Map.t(unit),
   nodes: Swept.t(Id.t, branch),
   mutable revision: int,
@@ -138,6 +147,7 @@ type cache = {
   mutable last: option((t, option(Id.t), OutlineTree.t, Node.t)),
 };
 let create = (~folded=[], ()) => {
+  actions: OutlineEdit.create(),
   folded: Id.Map.of_list(List.map(folded, ~f=id => (id, ()))),
   nodes: Swept.mk(),
   last: None,
@@ -179,7 +189,17 @@ let rec same_rows = (xs, ys) =>
      );
 
 let view =
-    (~jump: Id.t => Effect.t(unit), ~toggle, ~path, ~marks, cache, entries) => {
+    (
+      ~context=?,
+      ~edit=(_, _) => Effect.Ignore,
+      ~jump: Id.t => Effect.t(unit),
+      ~toggle,
+      ~path,
+      ~marks,
+      cache,
+      entries,
+    ) => {
+  OutlineEdit.update(cache.actions, context);
   let rec visible = (path: t): option(Id.t) =>
     switch (path) {
     | [] => None
@@ -243,7 +263,13 @@ let view =
                 prev.row
               | _ =>
                 cache.built = cache.built + 1;
-                row(~jump, ~toggle=() => toggle(entry.id), display, entry);
+                row(
+                  ~actions=cache.actions,
+                  ~jump,
+                  ~toggle=() => toggle(entry.id),
+                  display,
+                  entry,
+                );
               };
             let tree =
               switch (display.expanded) {
@@ -287,8 +313,12 @@ let view =
             Attr.class_("outline-body"),
             Attr.create("role", "tree"),
             Attr.create("aria-label", "Outline"),
+            ...OutlineEdit.attrs(cache.actions, ~edit),
           ],
-          rows(None, 0, entries),
+          [
+            OutlineEdit.menu(cache.actions, ~edit),
+            ...rows(None, 0, entries),
+          ],
         )
       };
     cache.last = Some((entries, marked, marks, body));

@@ -868,6 +868,15 @@ let folding = () => {
   };
   let open_ = view(slide, source);
   verify(open_, "a", ["1", "1"]);
+  let handles = node =>
+    H.select(node, ~selector=".outline-row[draggable] .outline-more")
+    |> List.length;
+  check(
+    int,
+    "actions on each definition, except the result",
+    4,
+    handles(open_),
+  );
   H.User_actions.click_on(
     H.select_first_exn(open_, ~selector=".outline-row[aria-current]"),
   );
@@ -891,6 +900,7 @@ let folding = () => {
   fold(open_);
   let closed = view(slide, edited);
   verify(closed, "M", ["2"]);
+  check(int, "hidden members have no handles", 2, handles(closed));
   let saved = Web.OutlineSidebar.folded(slide);
   verify(
     view(Web.OutlineSidebar.create(~folded=saved, ()), edited),
@@ -940,12 +950,383 @@ let large_edit = () => {
   );
 };
 
+module Cmd = Web.OutlineCommand;
+let commands = () => {
+  let seg =
+    CorpusUtil.seg_of(
+      "module M = { let a = 1; let b = 2 } in module A = M in theorem t = true in 0",
+    );
+  let entries = Outline.build(Outline.create(), seg);
+  let paths = EntryPath.update(EntryPath.empty, entries);
+  let at = i => List.nth_exn(flatten(entries), i).id;
+  let block = i => Cmd.block(~entries, ~paths, at(i));
+  let choose = (~range, selected, a, b) =>
+    Cmd.choose(
+      ~range,
+      ~anchor=Some(at(a)),
+      ~selected=List.map(selected, ~f=at),
+      block(b),
+      at(b),
+    )
+    |> List.map(~f=id =>
+         List.findi_exn(flatten(entries), ~f=(_, r) => Id.equal(id, r.id))
+         |> fst
+       );
+  check(
+    list(int),
+    "backward range",
+    [0, 3, 4],
+    choose(~range=true, [4], 4, 0),
+  );
+  check(
+    list(int),
+    "different parent",
+    [2],
+    choose(~range=true, [4], 4, 2),
+  );
+  check(
+    list(int),
+    "toggle one more",
+    [0, 4],
+    choose(~range=false, [0], 0, 4),
+  );
+  check(list(int), "toggle off", [0], choose(~range=false, [0, 4], 4, 4));
+  let key = (i, key) =>
+    Cmd.resolve(block(i), [at(i)], Option.value_exn(Cmd.of_key(key)));
+  let action = (i, k, want) =>
+    check(bool, k, true, Poly.equal(key(i, k), Ok(want)));
+  action(1, "Backspace", Cmd.Edit(Delete));
+  action(1, "Delete", Cmd.Edit(Delete));
+  action(2, "D", Cmd.Edit(Duplicate));
+  action(2, "h", Cmd.Edit(Move(After(at(0)))));
+  action(0, "j", Cmd.Edit(Move(After(at(3)))));
+  action(3, "l", Cmd.Edit(Move(Into(at(0)))));
+  action(1, "x", Cmd.Select);
+  action(0, "M", Cmd.Show);
+  check(bool, "result stays last", true, Result.is_error(key(4, "j")));
+  let drop = (i, j, fraction, want, refusal) => {
+    let row = List.nth_exn(flatten(entries), j);
+    let (mark, place) =
+      Cmd.landing(
+        ~module_=Poly.equal(row.kind, Outline.Module),
+        ~result=Poly.equal(row.kind, Outline.Result),
+        ~fraction,
+        row.id,
+      );
+    check(string, "mark", want, mark);
+    let preview =
+      Cmd.check(~root=Exp, ~program=seg, block(i), [at(i)], Move(place));
+    check(
+      option(string),
+      "drop",
+      Option.map(refusal, ~f=EntryEdit.describe),
+      Result.error(preview),
+    );
+  };
+  drop(1, 0, 0.5, "into", None);
+  drop(2, 0, 0.5, "into", Some(AlreadyThere));
+  drop(4, 0, 0.5, "into", Some(NoMemberForm));
+  drop(1, 3, 0.5, "into", Some(NotModule));
+  drop(1, 2, 0.1, "before", Some(AlreadyThere));
+  drop(2, 1, 0.9, "after", Some(AlreadyThere));
+  drop(0, 3, 0.9, "after", None);
+  drop(0, 5, 0.9, "before", None);
+};
+
+/* Drive the mounted tree handlers, including the menu's own key handler.
+   The page only supplies the DOM facts read by the listeners. */
+let row_events = () => {
+  module Js = Js_of_ocaml.Js;
+  let js = Js.Unsafe.inject;
+  let noop = js(Js.wrap_callback(() => ()));
+  let program = CorpusUtil.seg_of("module M = {} in theorem t = true in 0");
+  let entries = Outline.build(Outline.create(), program);
+  let paths = EntryPath.update(EntryPath.empty, entries);
+  let node =
+    Web.OutlineSidebar.view(
+      ~context={
+        root: Exp,
+        program,
+        entries,
+        paths,
+      },
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~edit=(_, _) => fail("dispatched a refused edit"),
+      ~marks=Tree.empty,
+      ~path=[],
+      Web.OutlineSidebar.create(),
+      entries,
+    )
+    |> H.unsafe_convert_exn;
+  let menu = H.select_first_exn(node, ~selector="#outline-actions");
+  let tree = H.select_first_exn(node, ~selector=".outline-body");
+  let box =
+    js(
+      Js.Unsafe.obj([|
+        ("top", js(0)),
+        ("bottom", js(100)),
+        ("left", js(0)),
+      |]),
+    );
+  let rect = js(Js.wrap_callback(() => box));
+  let element = attributes => {
+    let el =
+      Js.Unsafe.obj([|("getBoundingClientRect", rect), ("focus", noop)|]);
+    let put = (k, v) => Js.Unsafe.set(el, k, v);
+    List.iter(attributes, ~f=((k, v)) => put(k, js(Js.string(v))));
+    put("closest", js(Js.wrap_callback(_ => el)));
+    put(
+      "setAttribute",
+      js(Js.wrap_callback((k, v) => put(Js.to_string(k), v))),
+    );
+    put(
+      "removeAttribute",
+      js(Js.wrap_callback(k => put(Js.to_string(k), js(Js.null)))),
+    );
+    put("getAttribute", js(Js.wrap_callback(k => Js.Unsafe.get(el, k))));
+    el;
+  };
+  let row_id = k => Web.OutlineFollow.row_id(List.nth_exn(entries, k).id);
+  let m = element([("id", row_id(0)), ("data-module", "true")]);
+  let t = element([("id", row_id(1))]);
+  let buttons = List.map(Cmd.commands, ~f=_ => element([]));
+  let select = selector => {
+    let rows =
+      String.equal(Js.to_string(selector), "#outline-actions button")
+        ? buttons : [];
+    Js.Unsafe.obj([|
+      ("length", js(List.length(rows))),
+      ("item", js(Js.wrap_callback(i => List.nth_exn(rows, i)))),
+    |]);
+  };
+  let opened = ref(false);
+  let popover =
+    Js.Unsafe.obj([|
+      ("style", js(Js.Unsafe.obj([||]))),
+      ("offsetWidth", js(100)),
+      ("offsetHeight", js(100)),
+      ("showPopover", js(Js.wrap_callback(() => opened := true))),
+      ("hidePopover", js(Js.wrap_callback(() => opened := false))),
+      ("querySelector", js(Js.wrap_callback(_ => Js.null))),
+    |]);
+  let by_id = id =>
+    String.equal(Js.to_string(id), "outline-actions") ? popover : t;
+  let trigger = (node, event_name, target, fields) =>
+    H.trigger(
+      node,
+      ~event_name,
+      ~extra_fields=[
+        ("target", js(target)),
+        ("preventDefault", noop),
+        ("stopPropagation", noop),
+        ...fields,
+      ],
+    );
+  let press = (node, k) =>
+    trigger(
+      node,
+      "onkeydown",
+      t,
+      [
+        ("key", js(Js.string(k))),
+        ("code", js(Js.string(k))),
+        ("ctrlKey", js(Js._false)),
+        ("altKey", js(Js._false)),
+        ("metaKey", js(Js._false)),
+        ("shiftKey", js(Js._false)),
+      ],
+    );
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("getElementById", js(Js.wrap_callback(by_id))),
+      ("querySelectorAll", js(Js.wrap_callback(select))),
+    ],
+    () => {
+      press(tree, "l");
+      press(tree, "m");
+      check(bool, "M opens", true, opened^);
+      let into = List.nth_exn(buttons, 2);
+      check(
+        string,
+        "why disabled",
+        EntryEdit.describe(NoMemberForm),
+        Js.to_string(Js.Unsafe.get(into, "title")),
+      );
+      press(menu, "x");
+      check(bool, "X closes", false, opened^);
+      check(
+        string,
+        "X selects",
+        "true",
+        Js.to_string(Js.Unsafe.get(t, "aria-selected")),
+      );
+      Js.Unsafe.set(t, "aria-selected", Js.null);
+      trigger(
+        tree,
+        "ondragstart",
+        t,
+        [("dataTransfer", js(Js.Unsafe.obj([|("setData", noop)|])))],
+      );
+      let hover = y =>
+        trigger(tree, "ondragover", m, [("clientY", js(y))]);
+      hover(10);
+      check(
+        string,
+        "top edge",
+        "before",
+        Js.to_string(Js.Unsafe.get(m, "data-drop")),
+      );
+      hover(50);
+      check(
+        bool,
+        "no mark in the middle",
+        false,
+        Js.Opt.test(Js.Unsafe.get(m, "data-drop")),
+      );
+      trigger(tree, "ondrop", m, [("clientY", js(50))]);
+    },
+  );
+};
+
+let move_up =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=150,
+    "K advances the first chosen sibling one place and gathers the rest in order",
+    QCheck.(pair(int_bound(9), int_bound(4095))),
+    ((extra, bits)) => {
+      let count = 3 + extra;
+      let idx = 1 + bits mod (count - 2);
+      let source =
+        List.init(count, ~f=i =>
+          i == idx
+            ? "module M = { let inside = 0 } in "
+            : "let x" ++ Int.to_string(i) ++ " = 0 in "
+        )
+        |> String.concat;
+      let seg = CorpusUtil.seg_of(source ++ "0");
+      let entries = Outline.build(Outline.create(), seg);
+      let paths = EntryPath.update(EntryPath.empty, entries);
+      /* Draw the selection from the mounted rows with a folded module
+         in the middle, independently of how commands find siblings. */
+      let folded = [List.nth_exn(entries, idx).id];
+      let panel =
+        Web.OutlineSidebar.view(
+          ~jump=_ => Ui_effect.Ignore,
+          ~toggle=_ => Ui_effect.Ignore,
+          ~marks=Tree.empty,
+          ~path=[],
+          Web.OutlineSidebar.create(~folded, ()),
+          entries,
+        )
+        |> H.unsafe_convert_exn;
+      let ids =
+        H.select(panel, ~selector=".outline-row")
+        |> List.map(
+             ~f=
+               fun
+               | H.Element({ attributes, _ }) =>
+                 List.Assoc.find_exn(attributes, "id", ~equal=String.equal)
+                 |> Web.OutlineFollow.id_of_row
+                 |> Option.value_exn
+               | Text(_)
+               | Widget => fail("row element"),
+           );
+      let selected =
+        List.filteri(ids, ~f=(i, _) =>
+          i > 0 && i < count && bits land 1 lsl i != 0
+        );
+      let selected =
+        List.is_empty(selected) ? [List.nth_exn(ids, 1)] : selected;
+      let first = List.hd_exn(selected);
+      let block = Cmd.block(~entries, ~paths, first);
+      let cmd = Option.value_exn(Cmd.of_key("k"));
+      switch (Cmd.resolve(block, selected, cmd)) {
+      | Ok(Edit(op)) =>
+        switch (EntryEdit.apply(~root=Exp, seg, selected, op)) {
+        | Error(why) => QCheck.Test.fail_report(EntryEdit.describe(why))
+        | Ok({ program, _ }) =>
+          let out =
+            Outline.build(Outline.create(), program)
+            |> List.map(~f=(r: Outline.entry) => r.id);
+          let position = xs =>
+            List.findi_exn(xs, ~f=(_, x) => Id.equal(x, first)) |> fst;
+          let others = xs =>
+            List.filter(xs, ~f=x => !List.mem(selected, x, ~equal=Id.equal));
+          position(out) == position(ids)
+          - 1
+          && List.equal(
+               Id.equal,
+               List.take(
+                 List.drop(out, position(out)),
+                 List.length(selected),
+               ),
+               selected,
+             )
+          && List.equal(Id.equal, others(ids), others(out));
+        }
+      | Ok(Show | Select)
+      | Error(_) => false
+      };
+    },
+  );
+
+/* History stores the id before the row moves. On the next display the
+   browser may have destroyed the original element altogether. */
+let row_focus = () => {
+  module Js = Js_of_ocaml.Js;
+  let js = Js.Unsafe.inject;
+  let focus = ref(0);
+  let id = Web.OutlineFollow.row_id(Id.mk());
+  let before =
+    Js.Unsafe.obj([|
+      ("id", js(Js.string(id))),
+      (
+        "classList",
+        js(
+          Js.Unsafe.obj([|
+            (
+              "contains",
+              js(
+                Js.wrap_callback(c =>
+                  Js.bool(String.equal(Js.to_string(c), "history-focus"))
+                ),
+              ),
+            ),
+          |]),
+        ),
+      ),
+    |]);
+  let after =
+    Js.Unsafe.obj([|("focus", js(Js.wrap_callback(() => incr(focus))))|]);
+  let lookup = key =>
+    String.equal(id, Js.to_string(key)) ? js(after) : js(Js.null);
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("activeElement", js(before)),
+      ("getElementById", js(Js.wrap_callback(lookup))),
+    ],
+    () => {
+      let snap = FocusEffect.capture();
+      FocusEffect.restore(snap);
+      ignore(FocusEffect.execute(): bool);
+      check(int, "focused the new row", 1, focus^);
+    },
+  );
+};
+
 let tests = (
   "EntryPath",
   [
     test_case("a test after a dot", `Quick, after_dot),
     test_case("repeated names have their own paths", `Quick, repeated),
   ]
+  @ [test_case("mounted row, menu and drop handlers", `Quick, row_events)]
+  @ move_up
+  @ [test_case("selection, keys and drop zones", `Quick, commands)]
   @ locations(~root=Exp)
   @ locations(~root=Mod)
   @ errors(~root=Exp)
@@ -953,6 +1334,7 @@ let tests = (
   @ signs(~root=Exp)
   @ signs(~root=Mod)
   @ [
+    test_case("a remounted row takes focus on undo", `Quick, row_focus),
     test_case("focus and navigate the visible rows", `Quick, keyboard),
     test_case(
       "the cursor inspector names rows for sight and speech",

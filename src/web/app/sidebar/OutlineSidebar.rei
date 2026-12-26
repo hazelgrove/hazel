@@ -6,6 +6,8 @@ let folded: cache => list(Util.Id.t);
 let toggle: (cache, Util.Id.t) => unit;
 let view:
   (
+    ~context: OutlineEdit.context=?,
+    ~edit: (list(Util.Id.t), Haz3lcore.EntryEdit.op) => Ui_effect.t(unit)=?,
     ~jump: Util.Id.t => Ui_effect.t(unit),
     ~toggle: Util.Id.t => Ui_effect.t(unit),
     ~path: list(Haz3lcore.Outline.entry),

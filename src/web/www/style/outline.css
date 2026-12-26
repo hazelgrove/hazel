@@ -181,3 +181,87 @@
   background: var(--surface-error-strong);
   color: var(--text-inverse);
 }
+
+.outline-row[draggable] {
+  cursor: grab;
+  user-select: none;
+}
+
+.outline-row[aria-selected] {
+  background: var(--surface-raised);
+  box-shadow: inset 3px 0 var(--text-strong);
+}
+
+.outline-row[data-drop="before"] {
+  box-shadow: inset 0 3px var(--text-strong);
+}
+
+[role="none"][data-drop="after"] > :last-child,
+.outline-row[data-drop="after"] {
+  box-shadow: inset 0 -3px var(--text-strong);
+}
+
+.outline-row[data-drop="into"] {
+  box-shadow: inset 0 0 0 2px var(--text-strong);
+  background: var(--shard-selected);
+}
+
+.outline-more {
+  display: none;
+  flex: none;
+  border: none;
+  border-radius: 0.25em;
+  margin-left: auto;
+  padding: 0 0.25em;
+  background: transparent;
+  color: var(--text-strong);
+  cursor: pointer;
+  font: bold 1.15em/1.2 var(--ui-font);
+}
+
+.outline-row:is(:hover, :focus-within) .outline-more {
+  display: block;
+}
+
+#outline-actions {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0.3em;
+  max-height: 85vh;
+  width: min(17em, 92vw);
+  background: var(--surface-default);
+  border: 1px solid var(--border-stronger);
+  border-radius: 0.45em;
+  color: var(--text-default);
+  font: 0.85rem var(--ui-font);
+  box-shadow: 0 4px 16px #0003;
+}
+
+#outline-actions button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  padding: 0.4em 0.6em;
+  background: none;
+  border: 0;
+  border-radius: 0.25em;
+  cursor: pointer;
+}
+
+#outline-actions button span {
+  font: 0.82em var(--code-font);
+}
+
+#outline-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#outline-actions button:enabled:is(:hover, :focus-visible),
+.outline-more:hover {
+  background: var(--shard-selected);
+}

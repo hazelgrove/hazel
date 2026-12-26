@@ -8,6 +8,8 @@ open Js_of_ocaml;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type snapshot =
   | EditorFocus
+  /* A stable page element marked history-focus may have been remounted. */
+  | PageFocus(string)
   | TextAreaFocus(string, int, int, string)
   /* the DOM id of a probe, or of the probe around the focused fold */
   | ProbeFocus(string);
@@ -62,6 +64,8 @@ let capture_dom = (): option(snapshot) =>
     | Some(el)
         when Js.to_bool(el##.classList##contains(Js.string("code-editor"))) =>
       Some(EditorFocus)
+    | Some(el) when has_class(el, "history-focus") =>
+      Some(PageFocus(Js.to_string(el##.id)))
     | _ =>
       focused_probe()
       |> Option.map(~f=probe => ProbeFocus(Js.to_string(probe##.id)))
@@ -141,6 +145,8 @@ let schedule_stay = (): unit =>
 let restore = (snapshot: option(snapshot)): unit =>
   switch (snapshot) {
   | Some(EditorFocus) => schedule_editor()
+  | Some(PageFocus(id)) =>
+    schedule_found(() => JsUtil.get_elem_by_id_opt(id))
   | Some(TextAreaFocus(id, start, finish, direction)) =>
     scheduled := Some(TextArea(id, start, finish, direction))
   | Some(ProbeFocus(id)) =>
@@ -291,7 +297,7 @@ let install_press_tracking = (): unit => {
           switch (kept_textarea^) {
           | Some(TextAreaFocus(id, _, _, _)) =>
             textarea_pressed_elsewhere := pressed_outside(id, target)
-          | Some(EditorFocus | ProbeFocus(_))
+          | Some(EditorFocus | PageFocus(_) | ProbeFocus(_))
           | None => ()
           };
         | None => ()
@@ -358,7 +364,7 @@ let keep_textarea_focus = (): unit => {
         Js.Unsafe.set(area, "selectionDirection", Js.string(direction));
       | None => kept_textarea := None
       }
-    | Some(TextAreaFocus(_) | EditorFocus | ProbeFocus(_))
+    | Some(TextAreaFocus(_) | EditorFocus | PageFocus(_) | ProbeFocus(_))
     | None => kept_textarea := None
     };
   };
