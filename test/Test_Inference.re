@@ -659,6 +659,22 @@ let nested = [
   ),
 ];
 
+/* A definition that has no use of its own, or stands where nothing is walked
+   again, with such as have one inside of it. An extra walk at each level would be
+   32 times the work at 10 levels that there is at 5. */
+let nested_without_uses = [
+  (
+    "definitions, each without a use around one with a use",
+    (i, inner) =>
+      Printf.sprintf(
+        "let v%d = (let u : Int -> Int = fun n -> (let x = (%s) in id(x)) in u(1)) in v%d",
+        i,
+        inner,
+        i,
+      ),
+  ),
+];
+
 let tests = (
   "Inference",
   List.concat([
@@ -765,6 +781,24 @@ let tests = (
             src,
             [],
             messages(fst(checked(AtOnce.exp(id ++ ap ++ src)))),
+          );
+        },
+      )
+    ),
+    List.map(nested_without_uses, ~f=((what, level)) =>
+      Test_TypWalk.at_once(
+        ~count=IdTagged.built,
+        ~n=5,
+        ~growth=6,
+        "nested " ++ what,
+        depth => {
+          let src =
+            List.fold_right(List.init(depth, ~f=Fn.id), ~init="1", ~f=level);
+          check(
+            list(string),
+            src,
+            [],
+            messages(fst(checked(AtOnce.exp(id ++ src)))),
           );
         },
       )
