@@ -214,13 +214,11 @@ let parts_type_ignores =
   };
 
 /* What stands for the info of a part that is left out: nothing reads it but to
-   build other parts of an info that nothing reads. Its type is `?`, not `ana`,
-   which a let would compare its annotation with: a proof type can hold a
-   program, so that is work that grows with the nesting. */
+   build other parts of an info that nothing reads. */
 let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   cls: Cls.Exp(Exp.cls_of_term(e.term)),
-  elab_syn_ty: Unknown(Internal) |> Typ.temp,
-  syn_ty: Unknown(Internal) |> Typ.temp,
+  elab_syn_ty: ana,
+  syn_ty: ana,
   marks: [],
   ana,
   message: Message.Exp(Default),
@@ -2671,10 +2669,9 @@ and uexp_to_info_map_core =
         | None => item
         };
       /* Only an inserted TypFun passes its chain through to the same
-         source expression, and what is read of that. A written TypFun starts
-         with an empty chain. */
+         source expression. A written TypFun starts with an empty chain. */
       let (body, body_elab, m) =
-        go(~ctx=ctx_body, ~ana=mode_body, ~chain, ~reads_binders, body, m);
+        go(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,

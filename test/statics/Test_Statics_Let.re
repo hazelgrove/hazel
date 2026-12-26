@@ -1128,6 +1128,20 @@ let tests = (
     )
   @ type_only_law
   @ [
+    /* The argument that is given is looked at twice, once for its type alone. */
+    Test_TypWalk.at_once(
+      ~count=IdTagged.built, ~n=5, "nested calls with a `_`", n =>
+      List.init(n, ~f=Fn.id)
+      |> List.fold(~init="1", ~f=(inner, _) =>
+           Printf.sprintf("f(%s, _)(1)", inner)
+         )
+      |> Printf.sprintf("let f : ((a=Int), Int) -> Int = ? in %s")
+      |> AtOnce.exp
+      |> statics_only
+      |> ignore
+    ),
+  ]
+  @ [
     quote_is_checked(
       "unannotated",
       "let $f = fun x : Int -> (let d = of_alfa_exp $f end in 1) in $f(1)",
