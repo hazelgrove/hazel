@@ -164,7 +164,8 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
           id: Id.invalid,
           typ: ty,
           custom_statics: None,
-          member_aliases: [],sealed_from:None,
+          member_aliases: [],
+          sealed_from: None,
           stands_for: None,
         });
       Some([entry]);

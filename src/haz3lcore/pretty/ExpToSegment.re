@@ -3768,7 +3768,7 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
         @ mpat_to_seg(~settings, mp),
       ),
     )
-  | SigType(tp,None) =>
+  | SigType(tp, None) =>
     let+ tp = tpat_to_pretty(~settings, tp);
     wrap_item(
       item,

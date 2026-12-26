@@ -1736,7 +1736,8 @@ and Sig: {
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | SigLet(p) => SigLet(pat_map_term(p))
-        | SigType(tp, t) => SigType(tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
+        | SigType(tp, t) =>
+          SigType(tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
         | SigModule(mp) => SigModule(mpat_map_term(mp))
         },
     };

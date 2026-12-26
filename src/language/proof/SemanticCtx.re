@@ -36,7 +36,8 @@ let add_entry: (t, Id.t, Var.t, Typ.t, option(Exp.t)) => t =
         id,
         typ,
         custom_statics: None,
-        member_aliases: [],sealed_from:None,
+        member_aliases: [],
+        sealed_from: None,
         stands_for: None,
       }),
     );

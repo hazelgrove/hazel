@@ -1800,7 +1800,10 @@ end|}),
       {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
     ),
     roundtrip_test(
-      {|Sig: abstract type member|}, {|type S = { type T(a); let x : T(Int); type U } in 1|}, ), roundtrip_test(
+      {|Sig: abstract type member|},
+      {|type S = { type T(a); let x : T(Int); type U } in 1|},
+    ),
+    roundtrip_test(
       {|Sig: module member|},
       {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
     ),

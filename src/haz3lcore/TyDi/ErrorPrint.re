@@ -327,13 +327,42 @@ let write_signature = "; to leave out its other members, write the signature at 
 
 let hidden_error: Mark.hidden_error => string =
   fun
-  | Unnamed(name) => "Type " ++ name ++ " is hidden, and its module has no name; name the module with let first"
-  | SignatureOnly(name) => "The signature hides " ++ name ++ ", so only a module has it; name it through a module of that signature, as M." ++ name
-  | Escapes(path,root) => "Type " ++ path ++ " is hidden, and " ++ root ++ " is not in scope outside; return it in a module together with " ++ root
-  | Dependent(path,root) => "Type " ++ path ++ " is hidden, and " ++ root ++ " is not in scope outside"
-  | Compare(path,owner) => "Values of type " ++ path ++ " cannot be compared: " ++ owner ++ " hides what the type is"
-  | SeparateViews(name,owner) => "These signatures hide " ++ name ++ " separately; write type " ++ name ++ " = " ++ owner ++ "." ++ name ++ " or make the type a parameter of the signature";
-let extra_member = name => "Module has members its signature does not declare: " ++ name;
+  | Unnamed(name) =>
+    "Type "
+    ++ name
+    ++ " is hidden, and its module has no name; name the module with let first"
+  | SignatureOnly(name) =>
+    "The signature hides "
+    ++ name
+    ++ ", so only a module has it; name it through a module of that signature, as M."
+    ++ name
+  | Escapes(path, root) =>
+    "Type "
+    ++ path
+    ++ " is hidden, and "
+    ++ root
+    ++ " is not in scope outside; return it in a module together with "
+    ++ root
+  | Dependent(path, root) =>
+    "Type " ++ path ++ " is hidden, and " ++ root ++ " is not in scope outside"
+  | Compare(path, owner) =>
+    "Values of type "
+    ++ path
+    ++ " cannot be compared: "
+    ++ owner
+    ++ " hides what the type is"
+  | SeparateViews(name, owner) =>
+    "These signatures hide "
+    ++ name
+    ++ " separately; write type "
+    ++ name
+    ++ " = "
+    ++ owner
+    ++ "."
+    ++ name
+    ++ " or make the type a parameter of the signature";
+let extra_member = name =>
+  "Module has members its signature does not declare: " ++ name;
 
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
@@ -367,7 +396,11 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-    ++ (Option.is_some(Typ.name_of(ana)) && fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
+    ++ (
+      Option.is_some(Typ.name_of(ana))
+      && fits_at_written_signature(ctx, ~ana, ~syn)
+        ? write_signature : ""
+    )
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     let tys = Typ.of_source(tys);
@@ -724,7 +757,9 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_)
+  | ModuleExtraMember(_)
+  | HiddenType(_)
+  | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | BadOperator(_)
@@ -768,7 +803,7 @@ let sig_mark_string: Mark.t => string =
 let tpat_mark_string: Mark.t => string =
   fun
   | ModuleExtraMember(name) => extra_member(name)
-| TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
+  | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
@@ -786,7 +821,8 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | HiddenType(_) | ModuleMissingMembers(_)
+  | HiddenType(_)
+  | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)

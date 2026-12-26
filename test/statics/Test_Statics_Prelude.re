@@ -104,8 +104,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
     String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
-  | (ModuleExtraMember(a),ModuleExtraMember(b)) => String.equal(a,b)
-  | (HiddenType(a),HiddenType(b)) => Mark.equal_hidden_error(a,b)
+  | (ModuleExtraMember(a), ModuleExtraMember(b)) => String.equal(a, b)
+  | (HiddenType(a), HiddenType(b)) => Mark.equal_hidden_error(a, b)
   | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
     List.equal(String.equal, ns1, ns2)
   | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
@@ -190,7 +190,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_) |
+      ModuleExtraMember(_) |
+      HiddenType(_) |
+      ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
@@ -341,17 +343,25 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
              /* A hidden path may name the module that just went out of
                 scope. Require the exact binding site and the hidden member,
                 even for an erroneous escape and the program result. */
-             && !(switch(TyVar.site(x)){
-             | Some(Binder(id)) =>
-               switch(Id.Map.find(map,id)){
-               | Some(InfoPat(p)) =>
-                 TypWalk.somewhere(t =>
-                   Option.exists(Typ.long_path_root(t),~f=TyVar.equal(x))
-                   && Option.is_some(Typ.hidden_path(p.ctx,t)),ty)
-               | _ => false
-               }
-             | _ => false
-             })
+             && !(
+                  switch (TyVar.site(x)) {
+                  | Some(Binder(id)) =>
+                    switch (Id.Map.find(map, id)) {
+                    | Some(InfoPat(p)) =>
+                      TypWalk.somewhere(
+                        t =>
+                          Option.exists(
+                            Typ.long_path_root(t),
+                            ~f=TyVar.equal(x),
+                          )
+                          && Option.is_some(Typ.hidden_path(p.ctx, t)),
+                        ty,
+                      )
+                    | _ => false
+                    }
+                  | _ => false
+                  }
+                )
            )
            || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
            && !has_unbound(ty);
@@ -814,7 +824,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       check_ctx("module item", ctx);
     | InfoSig({ member, ctx, _ }) =>
       switch (member) {
-      | Some(Type(_,_,None)) => ()
+      | Some(Type(_, _, None)) => ()
       | Some(Val(_, ty) | Type(_, _, Some(ty))) =>
         check("signature member", ty)
       | None => ()

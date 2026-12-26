@@ -1409,7 +1409,9 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
         available := available^ - 4; /* "let " */
         SigLet(abbreviate_pat(p));
       }
-    | SigType(tp,None) => available := available^ - 5; SigType(abbreviate_tpat(tp),None);
+    | SigType(tp, None) =>
+      available := available^ - 5;
+      SigType(abbreviate_tpat(tp), None);
     | SigType(tp, Some(t)) =>
       if (available^ < 10) {
         available := available^ - ellipsis_cost;

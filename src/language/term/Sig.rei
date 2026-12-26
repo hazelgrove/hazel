@@ -81,6 +81,6 @@ let same_kind: (member, member) => bool;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
 
-let hidden_params: (list(member),string) => option(list(TermBase.TPat.t));
+let hidden_params: (list(member), string) => option(list(TermBase.TPat.t));
 let hidden_kind: list(TermBase.TPat.t) => TypKind.t;
-let has_type: (list(member),string) => bool;
+let has_type: (list(member), string) => bool;

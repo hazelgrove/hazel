@@ -1252,7 +1252,8 @@ let bind_tvar_tests = {
                 /* A module's would be in the types' scope. */
                 typ: Typ.fresh(Atom(Int)),
                 custom_statics: None,
-                member_aliases: [],sealed_from:None,
+                member_aliases: [],
+                sealed_from: None,
                 stands_for: None,
               }),
             );
@@ -1524,7 +1525,8 @@ let bind_tvar_tests = {
                 id: m,
                 typ: Unknown(Internal) |> Typ.temp,
                 custom_statics: None,
-                member_aliases: [],sealed_from:None,
+                member_aliases: [],
+                sealed_from: None,
                 stands_for: None,
               }),
             );
@@ -2645,19 +2647,49 @@ let sig_tests = {
   (
     "Typ.Sig",
     [
-      test_case("a hidden member has an owner and no definition", `Quick, () => {
-        let hidden = Sig.fresh(SigType(F.TPat.var("T"),None));
-        let s = close(ctx,sg([hidden,sv("x",F.Typ.var("T"))]));
-        let bind = (ctx,name) => Typ.bind_var(ctx,~name,~id=Typ.rep_id(F.Typ.int()),~typ=s,());
-        let (ctx,a)=bind(ctx,"A");
-        let (ctx,b)=bind(ctx,"B");
-        let path = x => Typ.project(Typ.temp(Var(x)),["T"]);
-        check(bool,"distinct",false,Typ.is_consistent(ctx,path(a),path(b)));
-        check(bool,"opaque",false,Typ.is_consistent(ctx,path(a),ti));
-        check(bool,"itself",true,Typ.is_consistent(ctx,path(a),path(a)));
-        check(bool,"no hole",false,Typ.has_unknown(s));
-        check(bool,"same signature",true,Typ.is_consistent(ctx,s,close(ctx,sg([hidden,sv("x",F.Typ.var("T"))]))));
-      }),
+      test_case(
+        "a hidden member has an owner and no definition",
+        `Quick,
+        () => {
+          let hidden = Sig.fresh(SigType(F.TPat.var("T"), None));
+          let s = close(ctx, sg([hidden, sv("x", F.Typ.var("T"))]));
+          let bind = (ctx, name) =>
+            Typ.bind_var(
+              ctx,
+              ~name,
+              ~id=Typ.rep_id(F.Typ.int()),
+              ~typ=s,
+              (),
+            );
+          let (ctx, a) = bind(ctx, "A");
+          let (ctx, b) = bind(ctx, "B");
+          let path = x => Typ.project(Typ.temp(Var(x)), ["T"]);
+          check(
+            bool,
+            "distinct",
+            false,
+            Typ.is_consistent(ctx, path(a), path(b)),
+          );
+          check(bool, "opaque", false, Typ.is_consistent(ctx, path(a), ti));
+          check(
+            bool,
+            "itself",
+            true,
+            Typ.is_consistent(ctx, path(a), path(a)),
+          );
+          check(bool, "no hole", false, Typ.has_unknown(s));
+          check(
+            bool,
+            "same signature",
+            true,
+            Typ.is_consistent(
+              ctx,
+              s,
+              close(ctx, sg([hidden, sv("x", F.Typ.var("T"))])),
+            ),
+          );
+        },
+      ),
       test_case(
         "the names shown in a signature are its members",
         `Quick,
@@ -4640,7 +4672,7 @@ let binder_property_tests = {
     | Sig(s) =>
       List.filter_map(Sig.items(s), ~f=item =>
         switch (Sig.member_of_item(item)) {
-        | Some(Type(_,_,None)) => None
+        | Some(Type(_, _, None)) => None
         | Some(Val(_, ty) | Type(_, _, Some(ty))) => Some(ty)
         | None => None
         }

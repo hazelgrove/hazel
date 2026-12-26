@@ -597,7 +597,10 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
-        SigType(map_tpat_annotation(f, tp), Option.map(t, ~f=map_typ_annotation(f)))
+        SigType(
+          map_tpat_annotation(f, tp),
+          Option.map(t, ~f=map_typ_annotation(f)),
+        )
       | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,

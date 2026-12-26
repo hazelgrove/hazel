@@ -81,7 +81,8 @@ let ctx_signed_zero = (~from, ~to_) =>
             id,
             typ: proof_of(x),
             custom_statics: None,
-            member_aliases: [],sealed_from:None,
+            member_aliases: [],
+            sealed_from: None,
             stands_for: None,
           }),
         );
