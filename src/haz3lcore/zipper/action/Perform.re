@@ -975,9 +975,18 @@ let run =
 /* With the caret in a splice, an action acts on the splice's content as on a
    program of its own, at the splice's sort and in its own measured frame,
    and what it makes is put back in the splice. */
-let go =
-    (~settings, ~statics, ~syntax: CachedSyntax.t, ~root, a: Action.t, state)
-    : Action.Result.t(Zipper.t) => {
+let rec go_in =
+        (
+          ~exits: bool,
+          ~settings,
+          ~statics,
+          ~syntax: CachedSyntax.t,
+          ~root,
+          a: Action.t,
+          state,
+        )
+        : Action.Result.t(Zipper.t) => {
+  let (syntax_main, root_main) = (syntax, root);
   let (frame, around) = Zipper.split_frame(state.zipper);
   switch (around, a) {
   | ([], _)
@@ -1027,16 +1036,53 @@ let go =
       )
     ) {
     | Ok(z) => Ok(Zipper.rejoin_frame(around, z))
-    | Error(_) as error =>
+    | Error(_) as error when exits =>
       /* At the splice's edge, a move leaves it. */
       let exit = d =>
         Move.exit_current_splice(d, state.zipper) |> return(Cant_move);
+      /* Up and Down drop the selection, which would otherwise be carried
+         out of the splice, and leave from the splice's edge, also when
+         the caret is in brackets or a token there. Then on from the
+         projector's edge in the frame around it, which may be another
+         splice: beside a projector of several rows the caret would
+         otherwise stay on its first row. */
+      let leave = (d: Util.Direction.t) => {
+        let frame = Move.unselect_at_focus(frame);
+        let frame = d == Left ? Move.to_start(frame) : Move.to_end(frame);
+        switch (
+          Move.exit_current_splice(d, Zipper.rejoin_frame(around, frame))
+        ) {
+        | None => Error(Cant_move)
+        | Some(z) =>
+          switch (
+            go_in(
+              ~exits=false,
+              ~settings,
+              ~statics,
+              ~syntax=syntax_main,
+              ~root=root_main,
+              a,
+              {
+                ...state,
+                zipper: z,
+              },
+            )
+          ) {
+          | Ok(z) => Ok(z)
+          | Error(_) => Ok(z)
+          }
+        };
+      };
       switch (a) {
       | Move(Local(d, _)) => exit(d)
-      | Move(Vertical(Up, _)) => exit(Left)
-      | Move(Vertical(Down, _)) => exit(Right)
+      | Move(Vertical(Up, _)) => leave(Left)
+      | Move(Vertical(Down, _)) => leave(Right)
       | _ => error
       };
+    | Error(_) as error => error
     };
   };
 };
+
+let go = (~settings, ~statics, ~syntax, ~root, a, state) =>
+  go_in(~exits=true, ~settings, ~statics, ~syntax, ~root, a, state);
