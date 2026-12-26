@@ -3242,9 +3242,31 @@ let property_tests = (
 
 /* pad_ids: padding/replacement ids must be derived, not minted —
    printing is a pure function of the term */
+/* Constructor arguments can get casts with the same placeholder ids for
+   a hole and for a type beside it. Their spelling must not depend on ids. */
+let shared_type_ids =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=100,
+    "a shared id does not turn a type beside a hole into a hole",
+    QCheck_Util.arb_shared_typ(~steps=6),
+    steps => {
+      let hole = Typ.fresh(Unknown(Hole(EmptyHole)));
+      let t = Typ.fresh(Prod([
+        Unlabeled(Typ.fresh(List(hole))),
+        Unlabeled(QCheck_Util.shared_typ(steps)),
+      ]));
+      let shared = Grammar.map_typ_annotation(
+        (a: IdTagged.IdTag.t) => {...a, ids: [Id.invalid]}, t);
+      let show = t => QCheck_Util.show_core_exp(Exp.fresh(Asc(Exp.fresh(Var("x")), t)));
+      String.equal(show(t), show(shared))
+      || QCheck.Test.fail_reportf("distinct %s, shared %s", show(t), show(shared));
+    },
+  );
+
 let pad_ids_tests = (
   "ExpToSegment.PadIds",
-  [
+  shared_type_ids @ [
     Alcotest.test_case(
       "padding is deterministic",
       `Quick,
