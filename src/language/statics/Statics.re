@@ -4940,6 +4940,12 @@ and uexp_to_info_map_core =
             let m =
               add_item(
                 ~ctx,
+                ~marks=
+                  switch (item.annotation.lexeme) {
+                  | Some("private") => [HiddenType(MisplacedPrivate)]
+                  | Some("readonly") => [HiddenType(MisplacedReadonly)]
+                  | _ => []
+                  },
                 ~ty=None,
                 ~co_ctx=CoCtx.union([co_ctx, c.co_ctx]),
                 ~scope_co_ctx=c.co_ctx,

@@ -37,6 +37,7 @@
  (name files-tests-read)
  (deps
   (source_tree goldens/reference)
+  ../docs/module-item-design.md
   goldens/colors.tsv
   ../src/web/www/index.html
   ../src/web/www/prebundle.js

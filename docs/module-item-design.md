@@ -21,14 +21,14 @@ code unspecified. All other rows expect no errors.
 | `module M : { let p : Bool } = { theorem p = true } in M.p` | incompatible member | — |
 | `module M : {} = { theorem p = true } in M.p` | missing p | — |
 | `{ use Float }` | {} | {} |
-| `{ use Float; let x = 1 + 2 }.x` | Float | 3. |
+| `{ use Float; let x = 1 + 2 }.x` | Float | 3.0 |
 | `{ use Int; let x = 1 + 2 }.x` | Int | 3 |
 | `{ use Nat; let x = 1 + 2 }.x` | Nat | 3 |
 | `{ use SInt; let x = 1 + 2 }.x` | SInt | 3 |
 | `{ use Bool; let x = 1 }.x` | Int, invalid use | 1 |
-| `{ type T = Float; use T; let x = 2 }.x` | Float | 2. |
+| `{ type T = Float; use T; let x = 2 }.x` | Float | 2.0 |
 | `{ use Float; use Int; let x = 2 }.x` | Int | 2 |
-| `({ use Float; let x = 1 }.x, 1)` | (Float, Int) | (1., 1) |
+| `({ use Float; let x = 1 }.x, 1)` | (Float, Int) | (1.0, 1) |
 | `{ hide 1; let x = 1 }.x` | Int | 1 |
 | `{ eval 1 + 2; let x = 1 + 2 }.x` | Int | 3 |
 | `{ pause 1 + 2; let x = 1 + 2 }.x` | Int | 3 |
