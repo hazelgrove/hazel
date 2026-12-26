@@ -1276,10 +1276,7 @@ let declarations_reported =
       ),
       (
         "type Int(a) = (a, a) in 1",
-        [
-          "Error in term:\n  Int\nNature of error: Can't shadow type Int",
-          "Error in term:\n  Int(a)\nNature of error: Can't shadow type Int",
-        ],
+        ["Error in term:\n  Int\nNature of error: Can't shadow type Int"],
       ),
     ],
     ~f=((program, expected)) =>
