@@ -3433,15 +3433,6 @@ let negative_pat =
   };
 };
 
-/* MakeTerm.hosted_exp keeps a misplaced expression whole. Its own
-   tile delimits it already. Only a piece from inside a lost tile needs
-   the printer to supply parentheses around it. */
-let hosted_expression = (id, pieces: list(Any.t)) =>
-  switch (pieces) {
-  | [Exp(e)] => Id.equal(id, Exp.rep_id(e))
-  | _ => false
-  };
-
 /* A hole's printed pieces, whatever its sort: around the operator the hole
    is made of when it has one (MakeTerm.lone_op: a stranded prefix
    operator, or an infix one no form reads there), else side by side. */
@@ -3468,12 +3459,23 @@ let hole_pieces =
         ~f=((id, piece), after) =>
         [op_tile(id, sort, op)] @ piece @ after
       )
-  /* A type binder's lone piece with no operator before it was inside a tile
-     the term does not keep, `(a !!! b)`: bare, the hole would read back as
-     the piece. */
-  | (None, [x]) when sort == TPat && !hosted_expression(rep_id, pieces) => [
-      mk_form(~secondary, ~sort, Parens, rep_id, [x]),
-    ]
+  /* A binder's lone piece may come from inside a lost tile (`(a !!! b)`
+     or `(M)`). Restore those parens unless the reader keeps the expression
+     whole by its own delimiters, as with `proof_object x end`. Evaluation
+     can give the hole and its expression different ids. */
+  | (None, [x]) when sort == TPat || sort == MPat =>
+    let needs_parens =
+      switch (pieces) {
+      | [Exp(_)] => !MakeTerm.hosts_expression(~host=sort, x)
+      /* A module binder only loses a pair of expression parens. */
+      | _ => sort == TPat
+      };
+    if (needs_parens) {
+      let sort = sort == MPat ? Sort.Exp : TPat;
+      [mk_form(~secondary, ~sort, Parens, rep_id, [x])];
+    } else {
+      x;
+    };
   | (None, _)
   | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
@@ -3998,12 +4000,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ e = go(operand);
     /* A negated literal is written as a negative literal prints, `-5`:
        the reader takes either text as the negation, so a negative result
-       reads back to something that prints the same. concat_tight still
-       separates two minus signs, as in `- -5`. */
+       reads back to something that prints the same. Not before a literal
+       that is itself negative, whose `-` would join this one (`--5` is
+       one unknown operator before a `5`). */
     let is_literal =
       switch (operand.term) {
       | Atom(Bool(_) | String(_)) => false
-      | Atom(Int(_) | Float(_) | SInt(_) | Nat(_)) => true
+      | Atom(a) => !Atom.is_negative(a)
       /* Only numeric atoms have a signed spelling. Any other expression,
          including a future prefix form, may start with an operator that
          would merge with the minus, so keep the normal separator. */
@@ -4146,26 +4149,6 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
   | Invalid(tok) =>
     wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
-  /* A lone expression kid with no operator before it was inside a tile the
-     term does not keep (`(M)`). Bare, `M` would read back as a binder; in
-     parentheses it reads back as the same term. */
-  | MultiHole([Exp(_) as x])
-      when
-        Option.is_none(op_lexeme(mp.annotation))
-        && !hosted_expression(MPat.rep_id(mp), [x]) =>
-    let+ x = any_to_pretty(~settings, x);
-    wrap(
-      mp,
-      [
-        mk_form(
-          ~secondary=settings.secondary,
-          ~sort=Sort.Exp,
-          Parens,
-          MPat.rep_id(mp),
-          [x],
-        ),
-      ],
-    );
   | MultiHole(pieces) =>
     let+ segs = pieces |> List.map(~f=any_to_pretty(~settings)) |> all;
     wrap(

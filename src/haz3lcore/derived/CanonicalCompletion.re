@@ -1895,6 +1895,45 @@ let verify_holes =
      );
 };
 
+/* After a missing semicolon, typing can have opened a declaration as
+   an expression awaiting `in`. Its scope can even extend over later
+   semicolons. Give the opener the same form it would have at the start
+   of an item, before completing any missing delimiters. Keep the grout
+   marking the gap, and leave complete expressions and operands alone. */
+let module_items = (seg: Segment.t): Segment.t => {
+  let ((_, changed), items) =
+    List.fold_map(
+      seg, ~init=(false, false), ~f=((at_item, changed), p: Piece.t) =>
+      switch (p) {
+      | Secondary(_) => ((at_item, changed), p)
+      | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
+      | Tile(t) when Tile.is_semi(t) => ((true, changed), p)
+      | Tile(t)
+          when
+            at_item
+            && Tile.is_definition_form(t)
+            && Tile.has_end(Left, t)
+            && !Tile.has_end(Right, t) =>
+        switch (Form.Expansion.try_get(Mod, Tile.token(t, 0))) {
+        | Some((label, _)) =>
+          let (form, sort) = Form.classify_label(Mod, label);
+          (
+            (false, true),
+            Piece.Tile({
+              ...t,
+              form,
+              sort,
+            }),
+          );
+        | None => ((false, changed), p)
+        }
+      | Tile(_)
+      | Projector(_) => ((false, changed), p)
+      }
+    );
+  changed ? Segment.remold(items, Mod) : seg;
+};
+
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
@@ -2367,6 +2406,7 @@ and complete_segment_deep =
     )
     : completion_result => {
   let seg = Segment.take_back(seg);
+  let seg = Sort.equal(sort, Mod) ? module_items(seg) : seg;
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>

@@ -3573,6 +3573,19 @@ let evaluated_binding_tests = (
   "ExpToSegment: Evaluated bindings",
   [
     test_case(
+      "Evaluating a proof in a binder keeps one pair of parentheses",
+      `Quick,
+      () => {
+        let src = "typfun (proof_object x end) -> x";
+        check(
+          string,
+          "binder",
+          src,
+          result_text(~show_ascriptions=false, ~show_fixpoints=false, src),
+        );
+      },
+    ),
+    test_case(
       "The result hides an elaborated fixpoint with its casts shown",
       `Quick,
       () => {
