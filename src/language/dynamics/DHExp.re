@@ -15,39 +15,29 @@ let fast_copy: (Id.t, t) => t = IdTagged.fast_copy;
 
 let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 
-let rec strip_ascriptions =
+let strip_ascriptions = {
+  let rec pat = (continue, p: Pat.t) =>
+    switch (p.term) {
+    | Asc(inner, _) => pat(continue, inner)
+    | _ => continue(p)
+    };
+  let rec exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Asc(inner, _) => exp(continue, inner)
+    | _ => continue(e)
+    };
   map_term(
-    ~f_pat=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(p, _) => strip_ascriptions_pat(p)
-        | _ => continue(t)
+    ~f_pat=pat,
+    ~f_exp=exp,
+    /* A signature declares a value by its type. The colon in a SigLet
+       is part of that declaration, even when casts are hidden. */
+    ~f_sig=
+      (continue, item) =>
+        switch (item.term) {
+        | SigLet(_) => item
+        | _ => continue(item)
         },
-    ~f_exp=
-      (continue, exp) => {
-        switch (term_of(exp)) {
-        /* Remove Asciptions */
-        | Asc(d, _) => strip_ascriptions(d)
-        | _ => continue(exp)
-        }
-      },
     _,
-  )
-and strip_ascriptions_pat = (p: Pat.t): Pat.t => {
-  Pat.map_term(
-    ~f_pat=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(p, _) => strip_ascriptions_pat(p)
-        | _ => continue(t)
-        },
-    ~f_exp=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(e, _) => strip_ascriptions(e)
-        | _ => continue(t)
-        },
-    p,
   );
 };
 
