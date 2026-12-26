@@ -68,7 +68,18 @@ let annotation_trace = (e: t): list(annotation_entry) =>
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
    variant, or lexeme-only and completion-only edits serve stale results
    (cf. IncrEval.reuse_check). */
-let fast_equal_eq_with_annotations = Equality.with_annotations(fast_equal_eq);
+let fast_equal_eq_with_annotations =
+  Equality.(
+    with_annotations(
+      equality({
+        ...syntactic_settings,
+        /* The trace has an entry for each parenthesis, but not where it is: it
+           is another program, with other samples, if one moves. */
+        ignore_parens: false,
+        ignore_projectors: true,
+      }),
+    )
+  );
 let fast_equal_with_annotations = fast_equal_eq_with_annotations.exp;
 let fast_equal_typ_with_annotations = fast_equal_eq_with_annotations.typ;
 
