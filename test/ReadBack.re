@@ -168,7 +168,18 @@ let has_split_piece = (e: Exp.t): bool => {
    would be missing on both sides of that comparison. */
 let typed_text_survives = (~typed: string, printed: string): bool => {
   let skeleton = (text: string): list(char) =>
-    String.to_list(text)
+    /* MarkerParse loads these as missing operands and operators.
+       The display spells them with a question mark or a gap. */
+    text
+    |> String.substr_replace_all(
+         ~pattern=Token.implicit_hole_marker,
+         ~with_="",
+       )
+    |> String.substr_replace_all(
+         ~pattern=Token.concave_hole_marker,
+         ~with_="",
+       )
+    |> String.to_list
     |> List.filter(~f=c =>
          !(
            Char.is_whitespace(c)
@@ -263,4 +274,165 @@ let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
       );
     };
   };
+};
+
+/* Cast visibility also controls a function's input type. The fixpoint
+   of a recursive binding and implicit quantifiers have their own switches. */
+let displayed = (~settings: ExpToSegment.Settings.t, e) => {
+  let e =
+    settings.show_implicit_quantifiers
+      ? e : ImplicitQuantification.strip_exp(e);
+  let e = settings.show_ascriptions ? e : DHExp.strip_ascriptions(e);
+  Exp.map_term(
+    /* Only statics closes a signature. Its sibling references print as
+       paths and the reader leaves the declarations open. */
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Sig(Closed(items)) =>
+          continue({
+            ...t,
+            term: Sig(Open(ClosedSig.items(items))),
+          })
+        | TypeMember(r) => Typ.member_as_written(r)
+        /* All other types retain their written form. */
+        | _ => continue(t)
+        },
+    ~f_exp=
+      (continue, e) => {
+        let replace = term =>
+          continue({
+            ...e,
+            term,
+          });
+        switch (e.term) {
+        | Fun(p, body, Some(_), n) when !settings.show_ascriptions =>
+          replace(Fun(p, body, None, n))
+        | Let(p, { term: FixF(bound, def, _), _ }, body)
+            when
+              settings.hide_fixpoints
+              && Pat.fast_equal(
+                   StaticsBase.without_inserted_casts(p),
+                   StaticsBase.without_inserted_casts(bound),
+                 ) =>
+          replace(Let(p, def, body))
+        | Asc(x, t) when Ascriptions.says_nothing_new(x, t) => continue(x)
+        /* Readers take a unary minus as integer negation until statics.
+           Where the operand does not tell, the print spells it as subtraction
+           from negative zero (including the sign, for 0.0). */
+        | UnOp(Float(Minus), x) =>
+          if (ExpToSegment.is_float_by_form(x)) {
+            replace(UnOp(Int(Minus), x));
+          } else {
+            let zero =
+              IdTagged.FreshGrammar.Exp.(un_op(Int(Minus), float(0.0)));
+            replace(BinOp(Float(Minus), zero, x));
+          }
+        /* A use of a module reads as a constructor until statics. */
+        | Var(name) when Token.is_ctr(name) =>
+          replace(Constructor(name, None))
+        /* Any other form is promised as it stands. One that prints as another
+           fails the law until it has a rule here. */
+        | _ => continue(e)
+        };
+      },
+    e,
+  );
+};
+
+/* Elaboration has made each module definition a let. The reader knows
+   module names as such only at the binder. Use the conversion statics uses
+   there, keeping both the name and any type it has. */
+let module_bindings =
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | ModuleExp(mp, def, body) =>
+          continue({
+            ...e,
+            term: Let(MPat.to_pat(mp), def, body),
+          })
+        /* No other form defines a module for a body. */
+        | _ => continue(e)
+        },
+    ~f_mod=
+      (continue, item) =>
+        switch (item.term) {
+        | ModuleMod(mp, def) =>
+          continue({
+            ...item,
+            term: ModLet(MPat.to_pat(mp), def),
+          })
+        /* Other items keep their form through elaboration. */
+        | _ => continue(item)
+        },
+    _,
+  );
+
+let elaboration_reads_back =
+    (
+      ~show_ascriptions,
+      ~show_fixpoints,
+      ~show_implicit_quantifiers,
+      elab: Exp.t,
+    ) => {
+  /* As in CodeWithStatics and EvalResult, with bodies expanded so the
+     whole program is there to read. */
+  let settings =
+    ExpToSegment.Settings.of_core(
+      ~inline=false,
+      {
+        ...CoreSettings.on,
+        show_implicit_quantifiers,
+        evaluation: {
+          ...CoreSettings.Evaluation.init,
+          show_fn_bodies: true,
+          show_ascriptions,
+          show_fixpoints,
+          show_stepper_filters: true,
+        },
+      },
+    );
+  let print = e =>
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings,
+      e,
+    )
+    |> PrettySegment.prettify
+    |> print_seg;
+  let text = print(elab);
+  let expected = displayed(~settings, elab);
+  let check = (parser, read) => {
+    let again = print(read);
+    let same = Printed.equal.exp(expected, module_bindings(read));
+    if (!(same && String.equal(again, text))) {
+      QCheck.Test.fail_reportf(
+        "%s (same term %b)\n%s\nReprinted as\n%s",
+        parser,
+        same,
+        text,
+        again,
+      );
+    };
+  };
+  let editor =
+    switch (Test_MenhirFuzz.make_term_parse(text)) {
+    | Some(e) => e
+    | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
+    };
+  check("editor", editor);
+  /* Menhir's bare AST forgets spellings such as the leading + of a
+     sum. Check its meaning even when the fast reader gives up. For the
+     second print use that reader, which restores them from the text. */
+  let menhir = Test_MenhirFuzz.menhir_parse(text);
+  Option.iter(menhir, ~f=ast =>
+    if (!Printed.equal.exp(editor, ast)) {
+      QCheck.Test.fail_reportf("Menhir disagrees on %s", text);
+    }
+  );
+  let fast = FastParse.of_text(~root=Exp, text);
+  Option.iter(fast, ~f=seg => check("FastParse", MakeTerm.go(seg).term));
+  (Option.is_some(menhir), Option.is_some(fast));
 };

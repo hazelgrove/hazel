@@ -707,8 +707,8 @@ asked too, as it may not be at the arguments it has.
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
 that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
-One is not seen: `(rec R -> ?)(_)`, a recursion that is a hole with an argument
-deferred, which no program has a reason to write.
+When checking a deferred application, `Kinding.judge` exposes a hole under
+a recursive binder so that `(rec R -> ?)(_)` stays a hole like `?(_)`.
 
 If no recursive call changes an argument that matters, there are finitely many
 pairs, and this ends. Otherwise it may not. So what is below a function that is

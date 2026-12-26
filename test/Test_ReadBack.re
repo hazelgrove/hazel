@@ -8,31 +8,78 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
-/* An unclosed parenthesis before a line break can lose the break
-   separating its implied end from the next operator, as in x (\n+ 1.
-   Look at the raw tokens, even when adjacent operators rule out Menhir. */
-let open_paren_before_newline = text => {
-  open MenhirParser;
-  Lexer.reset();
-  let lexbuf = Lexing.from_string(text);
-  let rec go = opens =>
-    switch (Lexer.raw_token(lexbuf)) {
-    | EOF =>
-      List.exists(opens, ~f=i => Stdlib.String.contains_from(text, i, '\n'))
-    | _ =>
-      switch (Lexing.lexeme(lexbuf), opens) {
-      | ("(", _) => go([Lexing.lexeme_end(lexbuf), ...opens])
-      | (")", [_, ...rest]) => go(rest)
-      | _ => go(opens)
-      }
-    | exception (Failure(_)) => false
-    };
-  go([]);
-};
+/* Observations belong to one run. In particular the quick sample
+   must not contribute to the full law's coverage. */
+let with_report = (~reset, ~report, tests) =>
+  List.map(tests, ~f=((name, speed, run)) =>
+    test_case(
+      name,
+      speed,
+      () => {
+        reset();
+        run();
+        if (Poly.equal(speed, `Slow)) {
+          report();
+        };
+      },
+    )
+  );
+
+/* A newline also ends an invalid string token. A printed gap instead
+   lets the quote consume the next line. This changes tokenization before
+   completion, so re-read with just that newline replaced. */
+let line_ends_string = (text, term, token) =>
+  String.is_prefix(token, ~prefix="\"")
+  && !Token.is_string(token)
+  && {
+    let flat =
+      String.substr_replace_first(
+        text,
+        ~pattern=token ++ "\n",
+        ~with_=token ++ " ",
+      );
+    !String.equal(flat, text)
+    && Option.exists(Typed.read(flat), ~f=e =>
+         !Printed.equal.exp(holes_as_text(term), holes_as_text(e))
+       );
+  };
+
+/* A missing delimiter can end at a line break. A display chooses
+   its own layout. Check for a change in completion by replacing only
+   the editor's line breaks with spaces (keep those inside literals). */
+let depends_on_layout = (text, term) =>
+  String.contains(text, '\n')
+  && Option.exists(
+       PersistentZipper.parse_text(~source="property", ~root=Exp, text),
+       ~f=z => {
+         let ends_string = ref(false);
+         let src =
+           MakeTerm.semantic_source(z)
+           |> List.map(
+                ~f=
+                  Base.map_piece(~f_piece=(go, p) =>
+                    switch (p) {
+                    | Secondary(w) when Haz3lcore.Secondary.is_linebreak(w) =>
+                      Secondary(Haz3lcore.Secondary.mk_space(w.id))
+                    | Tile({ form: Tok(t), _ })
+                        when line_ends_string(text, term, t) =>
+                      ends_string := true;
+                      p;
+                    | _ => go(p)
+                    }
+                  ),
+              );
+         let (completed, records) = CanonicalCompletion.for_make_term(src);
+         let masks = CanonicalCompletion.masks_of_records(records);
+         let flat = MakeTerm.go_impl(~masks, completed).term;
+         !Printed.equal.exp(holes_as_text(term), holes_as_text(flat))
+         || ends_string^;
+       },
+     );
 
 /* Completion uses layout. Print over several lines so that an unfinished
    form has the same extent when the editor reads it again. */
-let unfinished_reads_back = (typed, term) => {
+let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
   let printed =
     ExpToSegment.exp_to_segment(
       ~ctx=ExpToSegment.in_scope_everywhere,
@@ -44,7 +91,13 @@ let unfinished_reads_back = (typed, term) => {
   | None => QCheck.Test.fail_reportf("Unreadable: %s", printed)
   | Some(reread) =>
     Printed.equal.exp(holes_as_text(term), holes_as_text(reread))
-    || open_paren_before_newline(typed)
+    || (
+      depends_on_layout(typed, term) || depends_on_layout(printed, reread)
+    )
+    && {
+      on_layout();
+      true;
+    }
     || QCheck.Test.fail_reportf(
          "Unfinished %S changed when printed as %S",
          typed,
@@ -53,7 +106,9 @@ let unfinished_reads_back = (typed, term) => {
   };
 };
 
-let typed_invalid_forms =
+let typed_invalid_forms = {
+  let layout = ref(0);
+  let total = ref(0);
   QuickAndSlow.law(
     ~quick=3,
     ~slow_cases=
@@ -65,6 +120,7 @@ let typed_invalid_forms =
       QCheck.nat_small,
     ),
     ((exp, seed)) => {
+      incr(total);
       let text = Mistyped.text(seed, exp);
       switch (Typed.read(text)) {
       /* The reader turns an exception into None. */
@@ -75,10 +131,28 @@ let typed_invalid_forms =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
         print_reads_back(~typed=text, term)
-        && (!is_incomplete(term) || unfinished_reads_back(text, term));
+        && (
+          !is_incomplete(term)
+          || unfinished_reads_back(~on_layout=() => incr(layout), text, term)
+        );
       };
     },
-  );
+  )
+  |> with_report(
+       ~reset=
+         () => {
+           total := 0;
+           layout := 0;
+         },
+       ~report=
+         () =>
+           Printf.printf(
+             "Layout changed completion on %d/%d inputs\n%!",
+             layout^,
+             total^,
+           ),
+     );
+};
 
 let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
@@ -621,6 +695,40 @@ let invalid_input_tests = (
         ));
       },
     ),
+    test_case(
+      "A missing semicolon leaves a gap and both values",
+      `Quick,
+      () => {
+        let src = "module M = { let x = 10\nlet y = 3 } in (M.x, M.y)";
+        let z =
+          PersistentZipper.parse_text(~source="test", ~root=Exp, src)
+          |> Option.value_exn;
+        let (parsed, snapshot) =
+          MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+        check(
+          bool,
+          "missing separator",
+          true,
+          switch (Segment.holes(snapshot.completed)) {
+          | [{ shape: Concave, _ }] => true
+          | _ => false
+          },
+        );
+        let (info, elab) = StandaloneProgram.statics_and_elab(parsed.term);
+        let (result, _) =
+          Evaluator.evaluate(
+            ~env=Builtins.env_init,
+            ~eval_info=StandaloneProgram.eval_info(info),
+            elab,
+          );
+        check(
+          string,
+          "both projections",
+          "(10, 3)",
+          defensive_print(result),
+        );
+      },
+    ),
     test_case("An unknown operator in a module stays in its item", `Slow, () =>
       List.iter(
         [
@@ -974,8 +1082,258 @@ let invalid_input_tests = (
         )
       )
     ),
+    test_case(
+      "A proof in the place of a binder keeps its keywords", `Quick, () =>
+      List.iter(
+        [
+          ("typfun (proof_object x end) -> x", "proof_object"),
+          ("typfun (theorem x = 1 in x) -> x", "theorem"),
+          ("module proof_object x end = 1 in 1", "proof_object"),
+        ],
+        ~f=check_kept,
+      )
+    ),
+    test_case("A missing equals before a module body", `Quick, () =>
+      List.iter(
+        [
+          "module x:() {let x=1} in x",
+          "module x:() {module x=?} in x",
+          "module x:() {let `x` !!! = ()} in x",
+        ],
+        ~f=text =>
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        )
+      )
+    ),
     ...typed_invalid_forms,
   ],
 );
 
-let tests = [valid_input_tests, invalid_input_tests];
+let elaborated = {
+  /* The grammar gives breadth, the stepper recursive type functions
+     and constructors, the evaluator casts and quotations. Draw labels
+     from programs where the type supplies them and from partial calls.
+     Only count programs that statics accepts. */
+  let cases = (~quick) => {
+    open QCheck.Gen;
+    let grammar = QCheck_Util.arb_exp_full(~fuel=quick ? 1 : 3, ~size=6, ());
+    let named =
+      map(
+        ((raw, _)) => Test_LabelSoundness.without_unknowns(raw),
+        Test_LabelSoundness.raw_named_by_type,
+      );
+    /* Typing the printed program dominates the cost. Even a single
+       recursive definition can expand to a page with casts. */
+    let small = [
+      (
+        3,
+        Test_Stepper_TypeNames.program(
+          ~fuel=quick ? 0 : 2,
+          ~recursive_calls=true,
+        ),
+      ),
+      (1, Test_LabelSoundness.builtin_partial_application),
+      (4, map(QCheck_Util.show_core_exp, grammar.gen)),
+    ];
+    let programs =
+      quick
+        ? small
+        : [(2, named), ...small]
+          @ [
+            (3, Test_Evaluator_IncrTypes.gen_program),
+            /* Include types shown in a different scope from their original names. */
+            (
+              2,
+              map(
+                Test_Statics_Naming.source_of,
+                Test_Statics_Naming.gen_program,
+              ),
+            ),
+            /* Module items survive elaboration, including nested binders.
+               Draw the same members as the signature laws. */
+            (
+              3,
+              map2(
+                (members, annotated) => {
+                  let body = Test_ModuleDesign.module_text([], members);
+                  annotated
+                    ? Printf.sprintf(
+                        "module M : %s = %s in M",
+                        Test_ModuleDesign.signature_text(members),
+                        body,
+                      )
+                    : body;
+                },
+                Test_ModuleDesign.gen_members,
+                bool,
+              ),
+            ),
+            (2, Test_LabelSoundness.program),
+            (
+              1,
+              map(
+                Test_LabelSoundness.without_unknowns,
+                Test_LabelSoundness.raw_partial_application,
+              ),
+            ),
+            (1, map(snd, Test_LabelSoundness.sums_with_hole)),
+          ];
+    QCheck.tup4(
+      QCheck.make(~print=Fn.id, oneof_weighted(programs)),
+      QCheck.bool,
+      QCheck.bool,
+      QCheck.bool,
+    );
+  };
+  /* The editor must read every print. Menhir has no quotations and
+     FastParse can also decline a text it cannot reproduce exactly.
+     Both normally miss about 5%. Check each rate after the full sample,
+     allowing 15% so a few quotations in a small sample do not decide it. */
+  let count = 200;
+  let reads = ref([]);
+  let report = () => {
+    let total = List.length(reads^);
+    let check_rate = (parser, read) => {
+      let missed = List.count(reads^, ~f=result => !read(result));
+      Printf.printf("%s declined %d/%d prints\n%!", parser, missed, total);
+      if (total < count || 100 * missed > 15 * total) {
+        failf(
+          "%s declined %d of %d prints (at least %d prints, at most 15%% declined)",
+          parser,
+          missed,
+          total,
+          count,
+        );
+      };
+    };
+    check_rate("Menhir", fst);
+    check_rate("FastParse", snd);
+  };
+  QuickAndSlow.law(
+    ~quick=16,
+    ~count,
+    ~slow_cases=cases(~quick=false),
+    "a displayed elaboration reads back",
+    cases(~quick=true),
+    ((src, show_ascriptions, show_fixpoints, show_implicit_quantifiers)) => {
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+      QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info)));
+      let result =
+        elaboration_reads_back(
+          ~show_ascriptions,
+          ~show_fixpoints,
+          ~show_implicit_quantifiers,
+          elab,
+        );
+      reads := [result, ...reads^];
+      true;
+    },
+  )
+  |> with_report(~reset=() => reads := [], ~report);
+};
+let module_elaboration = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+      check(
+        int,
+        "errors",
+        0,
+        List.length(Test_Statics_Prelude.errors(info)),
+      );
+      elaboration_reads_back(
+        ~show_ascriptions=true,
+        ~show_fixpoints=false,
+        ~show_implicit_quantifiers=false,
+        elab,
+      )
+      |> ignore;
+    },
+  );
+
+/* Delete one separator, leaving the text of every definition untouched.
+   Compare the whole items, including type aliases and nested modules whose
+   contents a projection from the outer module would not observe. */
+let missing_semicolon = {
+  let cases = {
+    open QCheck.Gen;
+    let* n = int_range(2, 5);
+    let* cut = int_range(1, n - 1);
+    let* items = list_size(return(n), pair(int_bound(3), int_bound(99)));
+    let+ gap = oneof_list([" ", "\n  "]);
+    let items =
+      List.mapi(
+        items,
+        ~f=(i, (kind, value)) => {
+          let name = Int.to_string(i);
+          let rhs = Int.to_string(value);
+          switch (kind) {
+          | 0 => "type t" ++ name ++ " = Int"
+          | 1 => "module N" ++ name ++ " = { let x = " ++ rhs ++ " }"
+          | 2 => "let x" ++ name ++ " = " ++ rhs ++ " + 1"
+          | _ => "let x" ++ name ++ " = " ++ rhs
+          };
+        },
+      );
+    let (left, right) = List.split_n(items, cut);
+    let body = separator =>
+      "{ "
+      ++ String.concat(~sep="; ", left)
+      ++ separator
+      ++ gap
+      ++ String.concat(~sep="; ", right)
+      ++ " }";
+    (body(";"), body(""));
+  };
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=150,
+    "deleting a semicolon preserves every module definition",
+    QCheck.make(~print=snd, cases),
+    ((whole, edited)) => {
+      let read = text => Option.value_exn(Typed.read(text));
+      let expected = read(whole);
+      let actual = read(edited);
+      if (!Printed.equal.exp(expected, actual)) {
+        QCheck.Test.fail_reportf(
+          "Expected %s, got %s",
+          defensive_print(expected),
+          defensive_print(actual),
+        );
+      };
+      true;
+    },
+  );
+};
+
+let tests = [
+  ("ReadBack: module definitions", missing_semicolon),
+  (
+    "ReadBack: module elaboration",
+    [
+      module_elaboration(
+        "Module binders inside a module",
+        "{ let x0 = { module y0 = 1 }; let x1 = { type U = Bool }; module X2 = { module Y0 = true } }",
+      ),
+      module_elaboration(
+        "A module with only a type",
+        "module M : { type U = Int } = { type U = Int } in M",
+      ),
+      module_elaboration(
+        "A signature referring to a sibling",
+        "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M",
+      ),
+    ],
+  ),
+  valid_input_tests,
+  invalid_input_tests,
+  ("ReadBack: elaborated", elaborated),
+];
