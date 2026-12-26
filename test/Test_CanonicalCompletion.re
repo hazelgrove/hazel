@@ -2038,8 +2038,10 @@ let clippable_guard_tests = {
            clippable_sort stands.
            88 -> 89 families, Typ 15 -> 16, TPat 4 -> 5: #2254 split the
            value-level `typfun` (Exp) from the type-level `abs` (now Typ),
-           and gave tpats comma and application molds (`T(a, b)`). */
-        "Exp 67/89 | Pat 9/89 | Typ 16/89 | TPat 5/89 | Rul 1/89",
+           and gave tpats comma and application molds (`T(a, b)`).
+           89 -> 90 labels, one more at each sort but Rul: a signature's
+           `module M`, whose bare `module` is an identifier's token too. */
+        "Exp 68/90 | Pat 10/90 | Typ 17/90 | TPat 6/90 | Rul 1/90",
         table,
       )
     ),

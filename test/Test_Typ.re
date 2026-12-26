@@ -1488,10 +1488,10 @@ let bind_tvar_tests = {
                   ),
                 ),
                 Sig.fresh(
-                  SigLet(
-                    Pat.fresh(
+                  SigModule(
+                    MPat.fresh(
                       Asc(
-                        Pat.fresh(Var("y")),
+                        MPat.fresh(Var("M")),
                         var_at(use_other, renamed("T", 1)),
                       ),
                     ),

@@ -1747,6 +1747,8 @@ and resolve_vars_in_sig =
             (SigLet(on_line(ctx, p)): TermBase.Sig.term) |> rewrap,
           ),
         )
+      /* A `module` quantifies nothing. */
+      | SigModule(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
@@ -1906,6 +1908,7 @@ let show_vars_in_displayed =
         switch (item.term) {
         | SigType(tp, def) => in_decl(ctx, tp, def)
         | SigLet(_)
+        | SigModule(_)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_) => (
@@ -2297,7 +2300,8 @@ let written_apart_by =
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | SigLet(_) => []
+        | SigLet(_)
+        | SigModule(_) => []
         }
       )
     | Var(_)
@@ -3103,6 +3107,10 @@ and sig_fields =
     switch (item.term) {
     | SigLet(pat) =>
       field(sig_let_field(pat)) @ sig_fields(visits, ctx, members, items)
+    | SigModule(mp) =>
+      let { name, typ, _ }: MPat.parts = MPat.parts(mp);
+      field(Option.map(name, ~f=name => (name, typ)))
+      @ sig_fields(visits, ctx, members, items);
     | SigType(tp, def) =>
       switch (TPat.head_of(tp)) {
       | Some((name, binder, params)) =>
@@ -6447,6 +6455,7 @@ let rec print_written = (ty: t): string =>
         )
       | SigType(tp, t) =>
         "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)
+      | SigModule(mp) => "module " ++ mpat_pretty_print(mp)
       | EmptyHole => "?"
       | Invalid(s) => s
       | MultiHole(_) => "?"
@@ -6454,6 +6463,14 @@ let rec print_written = (ty: t): string =>
     "{ "
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, items))
     ++ " }";
+  }
+and mpat_pretty_print = (mp: TermBase.MPat.t) =>
+  switch (IdTagged.term_of(mp)) {
+  | Var(x) => x
+  | Asc(mp, t) => mpat_pretty_print(mp) ++ " : " ++ print_written(t)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => "?"
   }
 and ctr_pretty_print =
   fun
