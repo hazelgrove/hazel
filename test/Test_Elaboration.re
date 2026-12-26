@@ -1949,6 +1949,62 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* No parser marks an argument so, and a function applied to it asks for
+     nothing: checked again, the hole it becomes asks for nothing either. */
+  let stray_deferral_as_argument =
+    test_case(
+      "A stray deferral among the arguments leaves no slot open",
+      `Quick,
+      () => {
+        module P = IdTagged.FreshGrammar.Pat;
+        let int_ty = IdTagged.FreshGrammar.Typ.int();
+        let stray = E.deferral(OutsideAp);
+        let ap =
+          E.(
+            deferred_ap(
+              fn(
+                P.tuple([
+                  P.asc(P.var("x"), int_ty),
+                  P.asc(P.var("y"), int_ty),
+                ]),
+                var("x"),
+                None,
+                None,
+              ),
+              [stray, deferral(InAp)],
+            )
+          );
+        let type_in = (info_map, e) =>
+          Typ.show(elaborated_type(info_map, e));
+        let (info_map, elab) = statics_of(ap);
+        let (again, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+        check_marks([IsDeferral(OutsideAp)], stray, info_map);
+        switch (DHExp.strip_ascriptions(elab).term) {
+        | DeferredAp(_, [first, _]) =>
+          check(
+            dhexp_typ,
+            "stray argument",
+            E.empty_hole(),
+            TupleEntry.value(first),
+          )
+        | _ => fail("expected a deferred application of two arguments")
+        };
+        let expected =
+          Typ.show(
+            IdTagged.FreshGrammar.Typ.arrow(int_ty, int_ty)
+            |> Typ.all_ids_temp,
+          );
+        check(string, "type", expected, type_in(info_map, ap));
+        check(
+          string,
+          "type when checked again",
+          expected,
+          type_in(again, elab),
+        );
+      },
+    );
+
   /* A step can leave a constructor pattern under a scrutinee of another type
      than it was elaborated with. The type it was given then still stands. */
   let constructor_pattern_keeps_its_type =
@@ -1987,6 +2043,7 @@ module RuntimeSafeElaboration = {
   let tests =
     [
       passed_on,
+      stray_deferral_as_argument,
       implemented_builtin,
       unimplemented_builtin(~kind="an unknown name", "x"),
       unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
