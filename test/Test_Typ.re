@@ -648,6 +648,38 @@ let up_to_aliases_tests = {
   (
     "Typ.up_to_aliases",
     [
+      test_case(
+        "type abstractions inspect their body under the binder",
+        `Quick,
+        () => {
+          let binder = F.TPat.var("F");
+          let identity = F.Typ.typ_abs(binder, F.Typ.var("F"));
+          let constant = F.Typ.typ_abs(binder, int_to_int);
+          check(bool, "bound variable", false, Typ.has_fun(identity));
+          check(
+            bool,
+            "shadowed alias",
+            false,
+            Typ.has_fun_up_to_aliases(ctx, identity),
+          );
+          check(bool, "arrow body", true, Typ.has_fun(constant));
+          check(
+            bool,
+            "alias in body",
+            true,
+            Typ.has_fun_up_to_aliases(
+              ctx,
+              F.Typ.typ_abs(binder, F.Typ.var("G")),
+            ),
+          );
+          check(
+            bool,
+            "runtime polymorphism",
+            true,
+            Typ.has_fun(F.Typ.poly(binder, F.Typ.int())),
+          );
+        },
+      ),
       has_fun("has_fun: a function type", int_to_int, true),
       has_fun("has_fun: an alias of a function type", F.Typ.var("G"), true),
       has_fun("has_fun: an alias of Int", F.Typ.var("I"), false),
@@ -779,10 +811,15 @@ let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
 let unshadow_tests = {
   let written = TyVar.of_written;
-  let abstract = (~id=Id.mk(), name): Ctx.tvar_entry => {
+  /* [in_term]: the binder's name in the term, by default as written. */
+  let abstract =
+      (~id=Id.mk(), ~in_term: option(TyVar.t)=?, name): Ctx.tvar_entry => {
     name,
+    in_term:
+      Option.value(in_term, ~default=TyVar.of_written(TyVar.written(name))),
     id,
     kind: Abstract,
+    typ_kind: TypKind.Type,
   };
   let in_scope = names =>
     List.fold(names, ~init=Ctx.empty, ~f=(ctx, name) =>
@@ -882,6 +919,54 @@ let unshadow_tests = {
           ),
         )
       ),
+      /* 2254/F205 */
+      test_case(
+        "Typ.subst renames a binder apart from those beside it",
+        `Quick,
+        () => {
+          let two = (b1, b2, body) =>
+            Poly(
+              (
+                Tuple([Var(b1) |> TPat.temp, Var(b2) |> TPat.temp]): TPat.term
+              )
+              |> TPat.temp,
+              body,
+            )
+            |> Typ.temp;
+          let (u, v, w) = (written("U"), written("V"), written("W"));
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          check(
+            typ,
+            "the other binder is not in the body",
+            two(u, v, arrow(var(t), var(v))),
+            Typ.subst(
+              var(t),
+              Var(w) |> TPat.temp,
+              two(t1, t, arrow(var(w), var(t))),
+            ),
+          );
+          check(
+            typ,
+            "both are renamed, and the first is not in the body",
+            two(u, v, arrow(arrow(var(t), var(t1)), var(v))),
+            Typ.subst(
+              arrow(var(t), var(t1)),
+              Var(w) |> TPat.temp,
+              two(t, t1, arrow(var(w), var(t1))),
+            ),
+          );
+          check(
+            typ,
+            "the one still to come is not in the body",
+            two(u, v, arrow(var(t), var(u))),
+            Typ.subst(
+              var(t),
+              Var(w) |> TPat.temp,
+              two(t, t2, arrow(var(w), var(t))),
+            ),
+          );
+        },
+      ),
       test_case(
         "Typ.unbound_to_unknown makes only the names ctx does not bind unknown",
         `Quick,
@@ -943,6 +1028,67 @@ let unshadow_tests = {
             arrow(var(t), poly(t, t => t)),
           ),
         )
+      ),
+      test_case(
+        "Typ.resolve_vars finds a name by what its binder is called in the term",
+        `Quick,
+        () => {
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          let ctx = entries =>
+            List.fold(entries, ~init=Ctx.empty, ~f=(ctx, (in_term, name)) =>
+              Ctx.extend_tvar(ctx, abstract(~in_term, name))
+            );
+          let both = arrow(var(t), var(t1));
+          check(
+            typ,
+            "under T, then T/1, as in an elaborated term: T is the outer one",
+            both,
+            Typ.resolve_vars(ctx([(t, t), (t1, t1)]), both),
+          );
+          check(
+            typ,
+            "under T, then T/1 twice: T/1 is the innermost",
+            arrow(var(t), var(t2)),
+            Typ.resolve_vars(ctx([(t, t), (t1, t1), (t1, t2)]), both),
+          );
+        },
+      ),
+      /* A type that elaboration put in a term, read again where a step has
+         moved it. */
+      test_case(
+        "Typ.resolve_vars keeps each use of a renamed binder with it",
+        `Quick,
+        () => {
+          let (t1, t2, t3) = (
+            renamed("T", 1),
+            renamed("T", 2),
+            renamed("T", 3),
+          );
+          check(
+            typ,
+            "under T and T/1: poly T/2 -> T/2",
+            poly(t2, u => u),
+            Typ.resolve_vars(in_scope([t, t1]), poly(t1, u => u)),
+          );
+          check(
+            typ,
+            "under T: poly T/1 -> poly T/2 -> T/1 -> T/2",
+            poly(t1, u => poly(t2, v => arrow(u, v))),
+            Typ.resolve_vars(
+              in_scope([t]),
+              poly(t, u => poly(t1, v => arrow(u, v))),
+            ),
+          );
+          check(
+            typ,
+            "under T and T/1: poly T/2 -> poly T/3 -> T/2 -> T/3",
+            poly(t2, u => poly(t3, v => arrow(u, v))),
+            Typ.resolve_vars(
+              in_scope([t, t1]),
+              poly(t1, u => poly(t2, v => arrow(u, v))),
+            ),
+          );
+        },
       ),
       test_case(
         "a renamed name is shown as written",
@@ -1206,6 +1352,7 @@ let unshadow_tests = {
           | DrvQuoteTy(_)
           | Label(_)
           | ProofOf(_)
+          | Deferral
           | Var(_)
           | Rec(_)
           | Parens(_)
@@ -1216,6 +1363,9 @@ let unshadow_tests = {
           | Arrow(_)
           | Sum(_)
           | Prod(_)
+          | TypAbs(_)
+          | TypParamAp(_)
+          | TypTuple(_)
           | Sig(_) => fail("expected a poly type")
           };
         },
@@ -1396,6 +1546,7 @@ let references = (ty: Typ.t): list(reference) => {
       )
     | Atom(_)
     | DrvQuoteTy(_)
+    | Deferral
     | Label(_)
     | ProofOf(_)
     | Parens(_)
@@ -1405,6 +1556,9 @@ let references = (ty: Typ.t): list(reference) => {
     | ProdExtension(_)
     | Sum(_)
     | Prod(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | Sig(_) => fail("not generated: " ++ Typ.show(ty))
     };
   };
@@ -1457,8 +1611,10 @@ let show_vars_in_tests = {
         ctx,
         {
           name,
+          in_term: name,
           id: Id.mk(),
           kind: Abstract,
+          typ_kind: TypKind.Type,
         },
       )
     );
@@ -1832,7 +1988,6 @@ let diff_tests = (
         let tpat_y = TPat.fresh(Var(TyVar.of_written("y")));
         let var_y = Typ.fresh(Var(TyVar.of_written("y")));
         let rec2 = Typ.fresh(Rec(tpat_y, var_y));
-
         let expected = [
           TPat.rep_id(tpat_y),
           Typ.rep_id(var_y),
@@ -1855,8 +2010,10 @@ let diff_tests = (
             Ctx.empty,
             {
               name: TyVar.of_written("MyList"),
+              in_term: TyVar.of_written("MyList"),
               id: Id.mk(),
               kind: Singleton(Typ.fresh(List(Typ.fresh(Atom(Atom.Int))))),
+              typ_kind: TypKind.Type,
             },
           );
         let static_typ = Typ.fresh(List(Typ.fresh(Atom(Atom.Int))));
@@ -1878,7 +2035,9 @@ let diff_tests = (
             Ctx.empty,
             {
               name: TyVar.of_written("Pair"),
+              in_term: TyVar.of_written("Pair"),
               id: Id.mk(),
+              typ_kind: TypKind.Type,
               kind:
                 Singleton(
                   Typ.fresh(
@@ -1943,7 +2102,9 @@ let diff_tests = (
             ctx,
             {
               name: TyVar.of_written(name),
+              in_term: TyVar.of_written(name),
               id: Id.mk(),
+              typ_kind: TypKind.Type,
               kind,
             },
           );
@@ -1978,7 +2139,9 @@ let diff_tests = (
             ctx,
             {
               name: TyVar.of_written(name),
+              in_term: TyVar.of_written(name),
               id: Id.mk(),
+              typ_kind: TypKind.Type,
               kind,
             },
           );
@@ -2293,7 +2456,7 @@ let recursive_def_tests = {
           let alias = F.TPat.var("T");
           let loop =
             switch (Typ.recursive_def(alias, F.Typ.var("T"))) {
-            | Recursive(ty) => Typ.non_contractive(ty)
+            | Recursive(ty) => Typ.non_contractive(Ctx.empty, ty)
             | Plain => None
             };
           check(
@@ -2315,10 +2478,15 @@ let unroll_tests = {
   let int_list = F.Typ.rec_(x, F.Typ.prod([F.Typ.int(), F.Typ.var("x")]));
   let case = (name, expected, ty) =>
     test_case(name, `Quick, () =>
-      check(option(typ), name, expected, Typ.unroll(ty))
+      check(
+        option(typ),
+        name,
+        expected,
+        Typ.unfold_recursive(Ctx.empty, ty),
+      )
     );
   (
-    "Typ.unroll",
+    "Typ.unfold_recursive",
     [
       case(
         "a productive type unrolls one level",
@@ -2362,7 +2530,7 @@ let unroll_tests = {
       {
         let inner =
           F.Typ.rec_(y, F.Typ.prod([F.Typ.var("x"), F.Typ.var("y")]));
-        let outer = F.Typ.rec_(x, F.Typ.prod([F.Typ.var("x"), inner]));
+        let outer = F.Typ.rec_(x, inner);
         case(
           "nested binders unroll to the first non-Rec head",
           Some(
@@ -2371,20 +2539,24 @@ let unroll_tests = {
               F.Typ.rec_(y, F.Typ.prod([outer, F.Typ.var("y")])),
             ]),
           ),
-          F.Typ.rec_(x, inner),
+          outer,
         );
       },
-      case(
-        "a binder with a hole unrolls to its body",
-        Some(F.Typ.prod([F.Typ.int(), int_list])),
-        F.Typ.rec_(
-          x,
+      {
+        let ty =
           F.Typ.rec_(
-            F.TPat.empty_hole(),
-            F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
-          ),
-        ),
-      ),
+            x,
+            F.Typ.rec_(
+              F.TPat.empty_hole(),
+              F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
+            ),
+          );
+        case(
+          "a binder with a hole unrolls to its body",
+          Some(F.Typ.prod([F.Typ.int(), ty])),
+          ty,
+        );
+      },
       case(
         "a non-recursive type is unchanged",
         Some(F.Typ.int()),
@@ -2491,6 +2663,449 @@ let meet_out_of_phase_tests = {
         two_step,
         F.Typ.arrow(F.Typ.bool(), two_step),
         false,
+      ),
+    ],
+  );
+};
+
+let normalize_tests = (
+  "Typ.normalize",
+  IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "Type-level beta reduction",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(None);
+        let ty =
+          typ_param_ap(
+            typ_abs(
+              Var(TyVar.of_written("a")) |> TPat.temp,
+              list(var("a")),
+            ),
+            int(),
+          );
+        check(
+          typ,
+          "beta-normalized type application",
+          list(int()),
+          Typ.normalize(ctx, ty),
+        );
+      },
+    ),
+    test_case(
+      "Parameterized alias application normalizes",
+      `Quick,
+      () => {
+        let option_ty =
+          typ_abs(
+            Var(TyVar.of_written("a")) |> TPat.temp,
+            sum([
+              ConstructorMap.Variant(
+                "None",
+                ConstructorMap.empty_variant_ann,
+                None,
+              ),
+              Variant(
+                "Some",
+                ConstructorMap.empty_variant_ann,
+                Some(var("a")),
+              ),
+            ]),
+          );
+        let ctx =
+          Ctx.extend_alias(
+            Builtins.ctx_init(None),
+            TyVar.of_written("Option"),
+            Id.invalid,
+            ~typ_kind=TypKind.of_param_count(1),
+            option_ty,
+          );
+        let normalized =
+          Typ.normalize(ctx, typ_param_ap(var("Option"), int()));
+        check(
+          typ,
+          "instantiated option",
+          sum([
+            ConstructorMap.Variant(
+              "None",
+              ConstructorMap.empty_variant_ann,
+              None,
+            ),
+            Variant("Some", ConstructorMap.empty_variant_ann, Some(int())),
+          ]),
+          normalized,
+        );
+      },
+    ),
+    test_case(
+      "Recursive parameterized alias exposes sum constructors",
+      `Quick,
+      () => {
+        let list_name = "List";
+        let param = Var(TyVar.of_written("a")) |> TPat.temp;
+        let recursive_list_a = typ_param_ap(var(list_name), var("a"));
+        let list_body =
+          typ_abs(
+            param,
+            sum([
+              ConstructorMap.Variant(
+                "Nil",
+                ConstructorMap.empty_variant_ann,
+                None,
+              ),
+              Variant(
+                "Cons",
+                ConstructorMap.empty_variant_ann,
+                Some(prod([var("a"), recursive_list_a])),
+              ),
+            ]),
+          );
+        let list_ty =
+          Rec(Var(TyVar.of_written(list_name)) |> TPat.temp, list_body)
+          |> Typ.temp;
+        let ctx =
+          Ctx.extend_alias(
+            Builtins.ctx_init(None),
+            TyVar.of_written(list_name),
+            Id.invalid,
+            ~typ_kind=TypKind.of_param_count(1),
+            list_ty,
+          );
+        let constructors =
+          Typ.get_sum_constructors(
+            ctx,
+            typ_param_ap(var(list_name), int()),
+          );
+        check(
+          Alcotest.bool,
+          "recursive list constructors found",
+          true,
+          Option.is_some(constructors),
+        );
+      },
+    ),
+  ],
+);
+
+/* Type functions, recursive families and multi-binder quantifiers. */
+let type_function_tests = {
+  let parse = (src: string): Typ.t =>
+    switch (
+      Haz3lcore.Parser.to_segment(src, ~root=Typ)
+      |> Option.map(~f=Haz3lcore.MakeTerm.for_projection)
+    ) {
+    | Some(Some(Typ(t))) => t
+    /* Only a parsed type is usable; any other result means the test's source is
+       wrong. */
+    | _ => Alcotest.failf("could not parse the type `%s`", src)
+    };
+  let ctx = Builtins.ctx_init(Some(Int));
+  let consistent = (a, b) => Typ.is_consistent(ctx, parse(a), parse(b));
+  /* `type NU(a) = + Nil + Cons(a, NU((Int, a)))`, as statics stores it */
+  let nu = {
+    let body = parse("+ Nil + Cons(a, NU((Int, a)))");
+    Typ.fresh(
+      Rec(
+        TPat.fresh(Var(TyVar.of_written("NU"))),
+        Typ.fresh(TypAbs(TPat.fresh(Var(TyVar.of_written("a"))), body)),
+      ),
+    );
+  };
+  let nu_at = arg => Typ.fresh(TypParamAp(nu, parse(arg)));
+  (
+    "Typ.type_functions",
+    [
+      test_case("multi-binder poly meets up to renaming", `Quick, () =>
+        check(
+          bool,
+          "consistent",
+          true,
+          consistent("poly a, b -> (a, b)", "poly c, d -> (c, d)"),
+        )
+      ),
+      test_case("multi-binder poly binder order matters", `Quick, () =>
+        check(
+          bool,
+          "inconsistent",
+          false,
+          consistent("poly a, b -> (a, b)", "poly c, d -> (d, c)"),
+        )
+      ),
+      test_case("poly binder counts must agree", `Quick, () =>
+        check(
+          bool,
+          "inconsistent",
+          false,
+          consistent("poly a, b -> a", "poly a -> a"),
+        )
+      ),
+      test_case("multi-binder abs meets up to renaming", `Quick, () =>
+        check(
+          bool,
+          "consistent",
+          true,
+          consistent("abs a, b -> (a, b)", "abs x, y -> (x, y)"),
+        )
+      ),
+      test_case("beta takes a TypTuple for a multi-binder abs", `Quick, () =>
+        check(
+          typ,
+          "reduced",
+          parse("(Int, Bool)"),
+          Typ.normalize(ctx, parse("(abs a, b -> (a, b))(Int, Bool)")),
+        )
+      ),
+      test_case(
+        "an application that is kept reduces within its callee and arguments",
+        `Quick,
+        () =>
+        check(
+          typ,
+          "only the outermost is left",
+          parse("[(abs a, b -> a)(Int, Bool)]"),
+          Typ.normalize(
+            ~apply=false,
+            ctx,
+            parse(
+              "[(abs a, b -> (abs c -> c)(a))((abs c -> c)(Int), (abs c, d -> d)(Int, Bool))]",
+            ),
+          ),
+        )
+      ),
+      test_case("a single tuple argument is not two arguments", `Quick, () =>
+        check(
+          bool,
+          "stuck",
+          true,
+          switch (
+            Typ.weak_head_normalize(
+              ctx,
+              parse("(abs a, b -> (a, b))((Int, Bool))"),
+            ).
+              term
+          ) {
+          | TypParamAp(_) => true
+          /* Stuck means still an application, so any other form means it
+             reduced. */
+          | _ => false
+          },
+        )
+      ),
+      test_case("multi-binder substitution is simultaneous", `Quick, () =>
+        check(
+          typ,
+          "(b, Int), not (Int, Int)",
+          parse("(b, Int)"),
+          Typ.subst_many(
+            [parse("b"), parse("Int")],
+            [
+              TPat.fresh(Var(TyVar.of_written("a"))),
+              TPat.fresh(Var(TyVar.of_written("b"))),
+            ],
+            parse("(a, b)"),
+          ),
+        )
+      ),
+      /* `parse` keeps the parentheses as nodes, which `pretty_print` drops:
+         it prints the ones the type needs. */
+      test_case("a printed type reads back as itself", `Quick, () =>
+        List.iter(
+          ~f=src => check(string, src, src, Typ.pretty_print(parse(src))),
+          [
+            "(abs a -> a)(Int)",
+            "(abs a -> abs b -> a)(Int)(Bool)",
+            "(poly a -> a)(Int)",
+            "(rec t -> t)(Int)",
+            "(Int -> Int)(Int)",
+            "(abs a -> a).l",
+            "F(Int)",
+            "F(Int)(Bool)",
+            "F(Int, Bool)",
+            "F((Int, Bool))",
+            "M.T(Int)",
+            "M.N.T",
+            "F(Int).l",
+            "(l=Int, m=Bool).l",
+            "((?), ?, _=?, l=?)",
+          ],
+        )
+      ),
+      test_case(
+        "a normalized type application to a tuple keeps one pair of tuple parens",
+        `Quick,
+        () => {
+          let ctx =
+            Ctx.extend_tvar(
+              Ctx.empty,
+              {
+                name: TyVar.of_written("F"),
+                in_term: TyVar.of_written("F"),
+                id: Id.invalid,
+                kind: Abstract,
+                typ_kind: TypKind.Type,
+              },
+            );
+          List.iter(
+            ~f=
+              src =>
+                check(
+                  string,
+                  src,
+                  src,
+                  Typ.pretty_print(Typ.normalize(ctx, parse(src))),
+                ),
+            [
+              "F((Int, Bool))",
+              "F((a=Int, b=Bool))",
+              "F((a=Int))",
+              "F((_=Int))",
+              "F(Int, Bool)",
+            ],
+          );
+        },
+      ),
+      test_case("a written type function is applied for display", `Quick, () =>
+        List.iter(
+          ~f=
+            ((src, shown)) =>
+              check(
+                string,
+                src,
+                shown,
+                Typ.pretty_print(Typ.apply_written_abs(parse(src))),
+              ),
+          [
+            ("(abs a -> a)(Int)", "Int"),
+            ("(abs a -> abs b -> (a, b))(Int)(Bool)", "(Int, Bool)"),
+            ("(abs a, b -> (a, b))(Int, Bool)", "(Int, Bool)"),
+            ("[(abs a -> a)((abs b -> [b])(Int))]", "[[Int]]"),
+            ("(abs a, b -> (a, b))(Int, _)", "abs d -> (Int, d)"),
+            ("(abs a, b -> (a, b))(Int, _)(Bool)", "(Int, Bool)"),
+            ("(abs a -> M.T(a))(Int)", "M.T(Int)"),
+            (
+              "(abs a -> (l=a, a))((m=Int, Bool))",
+              "(l=(m=Int, Bool), (m=Int, Bool))",
+            ),
+            /* An entry that is a parameter takes no label, whatever it is. */
+            ("(abs a -> (a, ?, _=a, l=a))(?)", "((?), ?, _=?, l=?)"),
+            ("(abs a -> F)(Int)(_)", "abs d -> F(d)"),
+            /* No name is expanded, and no other application changes. */
+            ("F(Int)", "F(Int)"),
+            ("F(Int, _)", "F(Int, _)"),
+            ("M.T", "M.T"),
+            ("?(Int)", "?(Int)"),
+            (
+              "(rec t -> abs a -> [t(a)])(Int)",
+              "(rec t -> abs a -> [t(a)])(Int)",
+            ),
+            /* Ill-kinded: not applied, or applied without end. */
+            ("(abs a, b -> a)(Int)", "(abs a, b -> a)(Int)"),
+            (
+              "(abs x -> x(x))(abs x -> x(x))",
+              "(abs x -> x(x))(abs x -> x(x))",
+            ),
+          ],
+        )
+      ),
+      test_case(
+        "applying a written type function for display captures nothing",
+        `Quick,
+        () =>
+        check(
+          typ,
+          "the argument b is not the poly's",
+          parse("poly c -> (b, c)"),
+          Typ.apply_written_abs(parse("(abs a -> poly b -> (a, b))(b)")),
+        )
+      ),
+      test_case("normalize expands an applied alias", `Quick, () =>
+        check(
+          bool,
+          "a sum",
+          true,
+          switch (Typ.normalize(ctx, parse("Option(Int)")).term) {
+          | Sum(_) => true
+          /* The alias must expand to a sum, so any other form is a failure. */
+          | _ => false
+          },
+        )
+      ),
+      test_case("a recursive family at an argument unfolds once", `Quick, () =>
+        check(
+          bool,
+          "Cons payload refers to the family at (Int, Bool)",
+          true,
+          switch (Typ.get_sum_constructors(ctx, nu_at("Bool"))) {
+          | Some(sm) =>
+            switch (ConstructorMap.get_entry("Cons", sm)) {
+            | Some(Some({ term: Prod([_, Unlabeled(tail)]), _ })) =>
+              Typ.fast_equal(tail, nu_at("(Int, Bool)"))
+            /* `Cons` must carry a pair ending in the family, so any other
+               payload is a failure. */
+            | _ => false
+            }
+          | None => false
+          },
+        )
+      ),
+      test_case("a non-uniform family meets itself", `Quick, () =>
+        check(
+          bool,
+          "consistent",
+          true,
+          Typ.is_consistent(ctx, nu_at("Bool"), nu_at("Bool")),
+        )
+      ),
+      test_case(
+        "a non-uniform family at different arguments: no meet, terminates",
+        `Quick,
+        () =>
+        check(
+          bool,
+          "inconsistent",
+          false,
+          Typ.is_consistent(ctx, nu_at("Bool"), nu_at("Int")),
+        )
+      ),
+      test_case("a family meets its own unfolding", `Quick, () =>
+        check(
+          bool,
+          "consistent",
+          true,
+          switch (Typ.unfold_once(ctx, nu_at("Bool"))) {
+          | Some(unfolded) =>
+            Typ.is_consistent(ctx, nu_at("Bool"), unfolded)
+          | None => false
+          },
+        )
+      ),
+      test_case("a non-contractive family does not unfold", `Quick, () =>
+        check(
+          bool,
+          "no unfolding",
+          true,
+          Option.is_none(
+            Typ.unfold_once(
+              ctx,
+              Typ.fresh(
+                TypParamAp(
+                  Typ.fresh(
+                    Rec(
+                      TPat.fresh(Var(TyVar.of_written("L"))),
+                      Typ.fresh(
+                        TypAbs(
+                          TPat.fresh(Var(TyVar.of_written("a"))),
+                          parse("L((a, a))"),
+                        ),
+                      ),
+                    ),
+                  ),
+                  parse("Int"),
+                ),
+              ),
+            ),
+          ),
+        )
       ),
     ],
   );
@@ -2730,6 +3345,8 @@ let tests = [
   explicit_unlabel_tests,
   id_refresh_tests,
   meet_tests,
+  type_function_tests,
+  normalize_tests,
   normalize_binder_tests,
   closed_entry_tests,
   up_to_aliases_tests,

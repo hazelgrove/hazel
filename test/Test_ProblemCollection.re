@@ -1009,7 +1009,151 @@ let make_cases = [
   ),
 ];
 
+/* Where the caret stops, marked with |, when going from problem to problem as
+   many times as there are marks in [expected]. The first stop is written
+   first. */
+let stops = (name, program, ~d, expected: list(string)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let start =
+        Test_Editing.perform(
+          editor_of_src(program).state.zipper,
+          [
+            Haz3lcore.Action.Move(
+              switch (d) {
+              | Util.Direction.Left => End
+              | Right => Start
+              },
+            ),
+          ],
+        );
+      let (_, shown) =
+        List.fold_map(
+          expected,
+          ~init=start,
+          ~f=(z, _) => {
+            let z =
+              Test_Editing.perform(
+                z,
+                [Haz3lcore.Action.Move(Goal(NextProblem(d)))],
+              );
+            (z, Haz3lcore.Printer.of_zipper(~caret="|", z));
+          },
+        );
+      check(list(string), program, expected, shown);
+    },
+  );
+
+/* No position indicates a + without spaces, so the caret goes beside it. After
+   the last problem comes the first again. */
+let stops_cases = [
+  stops(
+    "tight operators, to the right",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Right,
+    [
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+    ],
+  ),
+  stops(
+    "tight operators, to the left",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Left,
+    [
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+    ],
+  ),
+  /* The call's error is at its closing parenthesis, after its argument's */
+  stops(
+    "a call and its argument, to the right",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Right,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+  stops(
+    "a call and its argument, to the left",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Left,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+];
+
+/* The sidebar marks the problem that the inspector shows at the caret */
+let test_active_row = () =>
+  List.iter(
+    [
+      ("let p = (a=1, b=2) in p.z|", 1),
+      ("let p = (a=1, b=2) in p|.z", 0),
+      ("1 + true|", 1),
+    ],
+    ~f=((marked, expected)) => {
+      let col = String.index_exn(marked, '|');
+      let z =
+        Test_Editing.perform(
+          editor_of_src(String.filter(marked, ~f=c => !Char.equal(c, '|'))).
+            state.
+            zipper,
+          [Haz3lcore.Action.Move(Start)]
+          @ List.init(col, ~f=_ =>
+              Haz3lcore.Action.Move(Local(Right, ByChar))
+            ),
+        );
+      let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+      let statics = statics_of_editor(editor);
+      let collection =
+        ProblemCollection.make(
+          ~display_warnings=false,
+          [
+            {
+              label: None,
+              sources: [
+                {
+                  statics,
+                  syntax: editor.syntax,
+                },
+              ],
+            },
+          ],
+        );
+      let active =
+        Web.ProblemSidebar.view(
+          ~globals=
+            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+          ~cursor={
+            ...Web.Cursor.empty,
+            info: Haz3lcore.Indicated.ci_of(z, statics.info_map),
+            inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
+          },
+          ~collection,
+        )
+        |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+        |> Virtual_dom_test_helpers.Node_helpers.select(
+             ~selector=".problem-row.active",
+           );
+      check(int, marked, expected, List.length(active));
+    },
+  );
+
 let tests = [
+  (
+    "ProblemCollection.ActiveRow",
+    [test_case("the inspected problem", `Quick, test_active_row)],
+  ),
+  ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),
   ("ProblemCollection.NearestMeasuredId", nearest_measured_id_cases),
   ("ProblemCollection.Make", make_cases),

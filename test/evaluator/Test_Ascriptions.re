@@ -130,7 +130,7 @@ let label_tests = [
   cast_case(
     "a type's unknown label against a label stays stuck",
     ~expect="(a=1):(?=Int)",
-    "let f = fun (x : (?=Int)) -> x in f((a=1) : ?)",
+    "let x : (?=Int) = ((a=1) : ?) in x",
   ),
   cast_case(
     "an unknown label stays stuck beside agreeing labels",
@@ -140,7 +140,7 @@ let label_tests = [
   cast_case(
     "an unknown label against an unknown label stays stuck",
     ~expect="(?=1):(?=Int)",
-    "let f = fun (x : (?=Int)) -> x in f((?=1) : ?)",
+    "let x : (?=Int) = ((?=1) : ?) in x",
   ),
   cast_case(
     "an unknown label against a typed position without one stays stuck",
@@ -165,7 +165,7 @@ let label_tests = [
   cast_case(
     "an unlabeled value against an unknown label stays stuck",
     ~expect="(1, 2):(Int, ?=Int)",
-    "let f = fun (x : (Int, ?=Int)) -> x in f((1, 2) : ?)",
+    "let x : (Int, ?=Int) = ((1, 2) : ?) in x",
   ),
   cast_case(
     "an unlabeled value to a labeled tuple type stays stuck",
@@ -182,10 +182,11 @@ let label_tests = [
     ~expect="(1, a=2):(a=Int, Int)",
     "let f = fun (x : (a=Int, Int)) -> x in f((1, a=2) : ?)",
   ),
-  /* An explicit _ is no missing label (2782/F76) */
+  /* An explicit _ is no missing label (2782/F76); the finished value drops _=
+     and stays unlabeled, so the cast still sticks. */
   cast_case(
     "a value's explicit _ against a label stays stuck",
-    ~expect="(_=1, b=2):(a=Int, b=Int)",
+    ~expect="(1, b=2):(a=Int, b=Int)",
     "let f = fun (x : (a=Int, b=Int)) -> x in f((_=1, b=2) : ?)",
   ),
   cast_case(

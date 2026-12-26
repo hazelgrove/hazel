@@ -37,6 +37,10 @@ type settings = {
   ignore_constructor_types: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
+  /* Compare a type application with deferred slots (`T(String, _)`) as
+     the type function it is (`abs d -> T(String, d)`). Only meaningful
+     with [type_alpha]. */
+  expand_deferred_type_args: bool,
   closures_by_id: bool,
   ignore_filters: bool,
   ignore_unknown_provenance: bool,
