@@ -113,7 +113,10 @@ let known: list(exception_) = {
        (Mod.add_modval, Ascriptions.seal, Mod.member). */
     hold(2., Eval, ["module members"]),
     /* A member is looked for among all of its signature's, for each item and
-       at each use (Sig.find_value). */
+       at each use (Sig.find_value). A use `M.x` also reads the whole signature
+       through the path `M`, though it takes one member from it
+       (Typ.sig_members), and each name of a member's type is looked for among
+       the members before it (Typ.resolved_items). */
     hold(2., Statics, ["module members"]),
     hold(2., Edit, ["module members"]),
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
@@ -200,8 +203,13 @@ let known: list(exception_) = {
 /* Families of which only the statics is measured. The fast parser reads no
    type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+   goes into a type hole. The last is there for statics; nesting is measured at
+   the other stages by the other nested families. */
+let statics_only = [
+  "nested type holes",
+  "nested proof types with types",
+  "nested mismatched members",
+];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */

@@ -876,6 +876,21 @@ let type_members_that_differ = {
       Errors([differs("Int")]),
     ),
     (
+      "values of neither, in a module that differs too",
+      m(
+        ~signature=
+          "let y : T; module N : { type U = Int; let z : U; let w : T }",
+        "let y = \"s\"; module N = { type U = String; let z = 1.; let w = 2. }",
+      ),
+      Errors([
+        "\"s\": Expecting type Int but got inconsistent type String",
+        "1.0: Expecting type Int but got inconsistent type Float",
+        "2.0: Expecting type Int but got inconsistent type Float",
+        differs("Int"),
+        differs(~at="String", ~name="U", "Int"),
+      ]),
+    ),
+    (
       "another type by its name",
       m(~signature="type U = [T]; let y : U", "type U = [T]; let y = [true]"),
       Errors([differs("Int")]),

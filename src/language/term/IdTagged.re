@@ -141,14 +141,16 @@ module IdTag = {
   /* The parens a hole keeps for a postfix `(…)` (`a(b)`, `A(Int)` outside a
      sum) are a node that MakeTerm makes up, so they follow the id rule at
      `derived`: an id derived from the paren tile's, distinct from the hole's
-     (statics keys its info by id), printed under the paren tile's id. */
-  let hole_parens_id = (paren_tile_id: Id.t): Id.t =>
-    Id.derive(~salt="hole-parens", paren_tile_id);
+     (statics keys its info by id), printed under the paren tile's id.
+     Copies replace the two ids independently. Keep the opening token on
+     this synthetic node so postfix parens still differ from grouping. */
+  let hole_parens = (id: Id.t): t => {
+    ...mk_internal([Id.derive(~salt="hole-parens", id)]),
+    lexeme: Some("("),
+  };
 
-  let is_postfix_of = (~hole: t, parens: t): bool =>
-    List.exists(hole.ids, ~f=id =>
-      Id.equal(rep_id(parens), hole_parens_id(id))
-    );
+  let is_hole_parens = (ann: t) =>
+    Option.equal(String.equal, ann.lexeme, Some("("));
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
