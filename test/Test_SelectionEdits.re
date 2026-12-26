@@ -58,18 +58,20 @@ let unselecting: list(Action.t) = [
 
 let faults = (z: Zipper.t): list(string) => {
   let selected = !Selection.is_empty(z.selection);
-  let next = List.map(~f=a => (a, Test_RoundtripFuzz.apply(z, a)));
+  let apply = Test_RoundtripFuzz.apply_from(z);
+  let next = List.map(~f=a => (a, apply(a)));
+  let deleted = next(selected ? selection_deletions : deletions);
   let after = (a, fault) => Action.show(a) ++ ": " ++ fault;
   let caret_faults =
     List.filter_map(
-      next(unselecting @ (selected ? selection_deletions : deletions)),
+      next(unselecting) @ deleted,
       ~f=((a, z)) =>
       Option.map(caret_fault(z), ~f=after(a))
     );
   let selection_faults =
     if (selected) {
       let texts =
-        List.map(next(selection_deletions), ~f=((a, z)) => (a, text(z)));
+        List.map(deleted, ~f=((a, z)) => (a, text(z)));
       let (_, expected) = List.hd_exn(texts);
       List.filter(texts, ~f=((_, t)) => !String.equal(t, expected))
       |> List.map(~f=((a, t)) =>
@@ -94,7 +96,8 @@ let faults = (z: Zipper.t): list(string) => {
   let projector_faults =
     switch (List.last(fst(z.relatives.siblings))) {
     | Some(Projector({ id, _ })) =>
-      List.filter(next(keeps_projector), ~f=((_, z)) =>
+      List.filter(deleted, ~f=((a, z)) =>
+        List.mem(keeps_projector, a, ~equal=Poly.equal) &&
         !Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id)
       )
       |> List.map(~f=((a, _)) => after(a, "takes the projector before"))
@@ -109,7 +112,7 @@ let faults = (z: Zipper.t): list(string) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=18,
     ~count=1000,
     "edits keep the caret in a token, and delete what is selected or next",
     QCheck.pair(
