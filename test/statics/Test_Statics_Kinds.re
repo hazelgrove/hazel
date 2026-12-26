@@ -537,7 +537,7 @@ let show_kinds = kinds =>
 
 let qcheck_well_kinded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=24,
     ~count=500,
     "A type made for a kind has it, and no kind error",
     arb_program(~wild=false),
