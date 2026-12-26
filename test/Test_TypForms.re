@@ -4,6 +4,7 @@
 
 open Alcotest;
 open Language;
+module Abbreviate = Haz3lcore.Abbreviate;
 
 let t = (term: Typ.term): Typ.t => Typ.fresh(term);
 let tp = (term: TPat.term): TPat.t => TPat.fresh(term);

@@ -406,7 +406,7 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `src/language/statics/Info.re`          | `sort_of` returns Mod for InfoExp with Mod cls                     |
 | `src/language/term/Typ.re`              | `desugar_sig` function                                             |
 | `src/haz3lcore/pretty/ExpToSegment.re`  | Module and Sig pretty-printing to segments                         |
-| `src/language/term/Abbreviate.re`       | Module abbreviation for probe display                              |
+| `src/haz3lcore/pretty/Abbreviate.re`       | Module abbreviation for probe display                              |
 | `src/web/app/editors/decoration/Arms.re` | Module semicolon decoration                                       |
 
 ### CSS

@@ -1,3 +1,4 @@
+open Language;
 /* Shortens a term, typically a value, to fit a width budget for display,
    eliding what doesn't fit with an ellipsis. */
 

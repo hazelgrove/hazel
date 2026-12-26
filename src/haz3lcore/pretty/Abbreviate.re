@@ -1,3 +1,4 @@
+open Language;
 /* Abbreviate a term for display, specifically for the live
  * value probe projector. This is currently specialized for
  * expressions which are (at least partially) values.
