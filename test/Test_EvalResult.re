@@ -135,7 +135,7 @@ let test_superseded_evaluation = () => {
     Evaluator.start_yielding_evaluation(
       ~prev,
       ~eval_info=eval_info_map,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       expr,
     );
   };
@@ -197,11 +197,87 @@ let test_superseded_evaluation = () => {
 
   let model = update(model, edited(101), finish(evaluation));
   check(bool, "all marks at the end", true, reused(model) >= 2);
+  let before = List.length(requests^);
+  let old_max = SInt.max_value();
+  Exn.protect(
+    ~finally=() => SInt.set_max_value(old_max),
+    ~f=
+      () => {
+        SInt.set_max_value(old_max lsr 1);
+        let pending = calculate(model, edited(101));
+        check(
+          int,
+          "re-evaluate unchanged code on another engine",
+          before + 1,
+          List.length(requests^),
+        );
+        check(
+          bool,
+          "no cache across engines",
+          true,
+          IncrEval.is_empty(last_request().prev),
+        );
+        ignore(calculate(pending, edited(102)));
+        check(
+          bool,
+          "no old cache while pending either",
+          true,
+          IncrEval.is_empty(last_request().prev),
+        );
+      },
+  );
+};
+
+/* This branch always reads saved cells in JS, even for a Wasm worker.
+   A saved location can exceed the new range. It is matched against the
+   fresh term by refresh_step, never sent to the worker for evaluation. */
+let saved_step = () => {
+  open Web;
+  open Language;
+  let source = "use SInt in max_sint + 1";
+  let zipper =
+    Haz3lcore.Parser.to_zipper(source, ~root=Exp) |> Option.value_exn;
+  let cell =
+    CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(zipper, ~root=Exp));
+  let saved = CellEditor.Model.persist(cell);
+  let sum =
+    IdTagged.FreshGrammar.Exp.(
+      bin_op(SInt(Plus), sint(Int.max_value), sint(1))
+    );
+  let step_kind = Test_StepperBase.StepKindHelpers.mk_auto_single_step(sum);
+  let root: StepperBase.persistent_step = {
+    step_kind: StepperBase.StepKind.persist(step_kind),
+    next_step: None,
+  };
+  let sexp =
+    CellEditor.Model.sexp_of_persistent({
+      ...saved,
+      result: {
+        ...saved.result,
+        stepper: Some({ root: root }),
+      },
+    });
+  Test_Operators.with_max(
+    Int.max_value lsr 1,
+    () => {
+      let restored =
+        sexp
+        |> CellEditor.Model.persistent_of_sexp
+        |> CellEditor.Model.unpersist;
+      check(
+        string,
+        "editor survives a narrower worker",
+        source,
+        CellEditor.Model.to_string(restored),
+      );
+    },
+  );
 };
 
 let tests = (
   "EvalResult",
   [
+    test_case("Restoring a saved step with a wider SInt", `Quick, saved_step),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(

@@ -18,6 +18,7 @@ module Model = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
+    cached_max_sint: int,
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
@@ -43,6 +44,7 @@ module Model = {
   };
 
   let init = {
+    cached_max_sint: SInt.max_value(),
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
@@ -71,6 +73,7 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
+        cached_max_sint: SInt.max_value(),
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
@@ -283,6 +286,7 @@ module Update = {
         ~pinned: option(list(Id.t)),
         statics: Haz3lcore.CachedStatics.t,
         {
+          cached_max_sint,
           cached_settings,
           elab,
           cached_targets,
@@ -298,13 +302,19 @@ module Update = {
           theorems,
         } as model: Model.t,
       ) => {
+    /* Even unchanged syntax (max_sint, for instance) can have a different
+       value after a fallback. This also catches a model restored by undo. */
+    let engine_changed = cached_max_sint != SInt.max_value();
+    let incr_eval = engine_changed ? Calc.Pending : incr_eval;
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
+      |> (
+        engine_changed || Model.must_ask_again(model) ? Calc.make_new : Fn.id
+      );
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -539,7 +549,7 @@ module Update = {
               OldValue(
                 SemanticCtx.of_ctx_and_env(
                   Builtins.ctx_init(None),
-                  Builtins.env_init,
+                  Builtins.env_for_evaluator(),
                 ),
               ),
             elab,
@@ -563,6 +573,7 @@ module Update = {
 
     (
       {
+        cached_max_sint: SInt.max_value(),
         cached_settings: settings |> Calc.save,
         elab: elab |> Calc.save,
         cached_targets: targets |> Calc.save,

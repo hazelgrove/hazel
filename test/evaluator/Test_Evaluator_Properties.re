@@ -19,7 +19,7 @@ let qcheck_evaluator_does_not_crash_test =
     | exp =>
       switch (
         Evaluator.evaluate_and_limit(
-          ~env=Builtins.env_init,
+          ~env=Builtins.env_for_evaluator(),
           ~step_limit=10000,
           exp,
         )
@@ -76,7 +76,7 @@ let check_evaluator_stepper_consistent =
   | elaborated_exp =>
     switch (
       Evaluator.evaluate_and_limit(
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         ~step_limit,
         elaborated_exp,
       ),
@@ -301,7 +301,11 @@ let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence =
   let step_limit = 10000;
   let let_overhead_steps = 100;
   let evaluate = (~step_limit, elab) =>
-    Evaluator.evaluate_and_limit(~env=Builtins.env_init, ~step_limit, elab);
+    Evaluator.evaluate_and_limit(
+      ~env=Builtins.env_for_evaluator(),
+      ~step_limit,
+      elab,
+    );
   let elaborated_ascription = elaborate(ascription);
   let let_result =
     evaluate(
@@ -878,7 +882,7 @@ let eval_limited =
     ~step_limit,
     ~prev,
     ~eval_info,
-    ~env=Builtins.env_init,
+    ~env=Builtins.env_for_evaluator(),
     elab,
   );
 
@@ -1217,9 +1221,13 @@ let yielding_evaluation_test =
           Builtins.ctx_init(Some(Int)),
           parse_exp("let x = 1 in let y = 2 in x + y"),
         );
-      let (sync_exp, _) = Evaluator.evaluate(~env=Builtins.env_init, exp);
+      let (sync_exp, _) =
+        Evaluator.evaluate(~env=Builtins.env_for_evaluator(), exp);
       let evaluation =
-        Evaluator.start_yielding_evaluation(~env=Builtins.env_init, exp);
+        Evaluator.start_yielding_evaluation(
+          ~env=Builtins.env_for_evaluator(),
+          exp,
+        );
       let evaluation =
         switch (Evaluator.run_yielding_slice(~step_budget=1, evaluation)) {
         | EvaluationYielded(evaluation) => evaluation
@@ -1253,7 +1261,7 @@ let yielding_streaming_outbox_test =
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
-          ~env=Builtins.env_init,
+          ~env=Builtins.env_for_evaluator(),
           exp,
         );
       let ((_, final_state), stream) =
@@ -1317,7 +1325,7 @@ let yielding_streaming_current_state_test =
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
-          ~env=Builtins.env_init,
+          ~env=Builtins.env_for_evaluator(),
           exp,
         );
       let outbox = yield_until_current(~remaining_slices=1000, evaluation);
@@ -1433,7 +1441,7 @@ let yielding_streaming_current_id_invalid_race_test =
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
-          ~env=Builtins.env_init,
+          ~env=Builtins.env_for_evaluator(),
           exp,
         );
       let final_count =

@@ -1142,7 +1142,7 @@ let gen_number: QCheck.Gen.t(Atom.t) = {
     map(n => Atom.Int(n), natural),
     map(n => Atom.Int(Util.Bigint.neg(n)), natural),
     map(n => Atom.SInt(n), small_int),
-    map(f => Atom.Float(f), decimal),
+    map(f => Atom.Float({ f: f }), decimal),
   ]);
 };
 
@@ -1275,7 +1275,8 @@ let number_tests = [
         /* the same digits, so that only the size can tell them apart */
         let larger =
           switch (number) {
-          | Float(f) => Atom.Float(f *. 10.0 ** Float.of_int(zeros))
+          | Float({ f }) =>
+            Atom.Float({ f: f *. 10.0 ** Float.of_int(zeros) })
           | Int(_)
           | Nat(_)
           | SInt(_)
@@ -1312,15 +1313,15 @@ let number_tests = [
           (int("1000000"), 6, "1e6"),
           (Nat(Util.Bigint.of_string("999999999")), 8, "9.999…e8"),
           (SInt(-1234567), 7, "-1.2…e6"),
-          (Float(0.00000000000172), 12, "1.72e-12"),
-          (Float(0.00000000000172), 7, "1…e-12"),
+          (Float({ f: 0.00000000000172 }), 12, "1.72e-12"),
+          (Float({ f: 0.00000000000172 }), 7, "1…e-12"),
           /* the point, or a digit that is not zero, only just cut off */
-          (Float(12345.678), 7, "12345.…"),
-          (Float(12345.678), 6, "1.2…e4"),
-          (Float(0.0012345), 6, "0.001…"),
-          (Float(0.0012345), 5, "1…e-3"),
-          (Float(0.1 +. 0.2), 13, "0.3000000000…"),
-          (Float(-0.0), 3, "…"),
+          (Float({ f: 12345.678 }), 7, "12345.…"),
+          (Float({ f: 12345.678 }), 6, "1.2…e4"),
+          (Float({ f: 0.0012345 }), 6, "0.001…"),
+          (Float({ f: 0.0012345 }), 5, "1…e-3"),
+          (Float({ f: 0.1 +. 0.2 }), 13, "0.3000000000…"),
+          (Float({ f: (-0.0) }), 3, "…"),
         ],
         ~f=((number, width, expected)) =>
         check(
@@ -1348,7 +1349,7 @@ let number_tests = [
     "dragging a number shows its short form, then all",
     `Quick,
     () => {
-      let number = Atom.Float(12345678901234567890.0);
+      let number = Atom.Float({ f: 12345678901234567890.0 });
       let exp = IdTagged.fresh(Atom(number): Exp.term);
       List.iter(
         [
@@ -1558,10 +1559,9 @@ let colour_tests = [
       let long_name = "averylongname";
       List.iter(
         Exp.[
-          /* written so that js_of_ocaml's 32-bit `int` holds them */
           ("Int", big_int(Util.Bigint.of_string("-1234567890123456"))),
-          ("SInt", sint(1000000000)),
-          ("Nat", nat(Util.Bigint.of_int(1234567890))),
+          ("SInt", sint(Int.max_value)),
+          ("Nat", nat(Util.Bigint.of_string("1234567890"))),
           ("Float", float(1.0 /. 3.0)),
           ("infinity", float(Float.infinity)),
           ("negative infinity", float(Float.neg_infinity)),

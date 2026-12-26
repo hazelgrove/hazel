@@ -50,7 +50,12 @@ let sent = (request: 'a): 'a =>
 let evaluate = (~prev=IncrEval.empty, (program, eval_info)) => {
   let (prev, program, eval_info) = sent((prev, program, eval_info));
   let (_, state) =
-    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, program);
+    Evaluator.evaluate(
+      ~prev,
+      ~eval_info,
+      ~env=Builtins.env_for_evaluator(),
+      program,
+    );
   state.incr_eval;
 };
 

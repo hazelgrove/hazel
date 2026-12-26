@@ -234,7 +234,7 @@ let eval_incr_with =
     Language.Evaluator.evaluate(
       ~prev,
       ~eval_info,
-      ~env=Language.Builtins.env_init,
+      ~env=Language.Builtins.env_for_evaluator(),
       elab,
     );
   (result, Language.EvaluatorState.get_incr_eval(state));
@@ -414,7 +414,7 @@ let eval_incr_probes =
     Language.Evaluator.evaluate(
       ~prev,
       ~eval_info,
-      ~env=Language.Builtins.env_init,
+      ~env=Language.Builtins.env_for_evaluator(),
       elab,
     );
   (

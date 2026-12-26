@@ -167,9 +167,15 @@ let eval_benchmark = (path: string): bench => {
   {
     name: "eval-bench",
     run: () =>
-      timed("plain", () => Evaluator.evaluate(~env=Builtins.env_init, elab))
+      timed("plain", () =>
+        Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab)
+      )
       @ timed("incr", () =>
-          Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab)
+          Evaluator.evaluate(
+            ~eval_info,
+            ~env=Builtins.env_for_evaluator(),
+            elab,
+          )
         ),
   };
 };

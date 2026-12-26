@@ -151,7 +151,7 @@ let suites =
     @ [Test_GradingReport.tests]
     @ Test_SlidePath.tests
     @ Test_HazelDB.tests
-    @ [Test_WorkerClient.tests]
+    @ [Test_WorkerClient.tests, Test_WorkerClient.engine]
     @ Test_Tutorial.tests
     @ Test_TutorialText.tests
     @ [Test_TutorialProbeSettings.tests]
@@ -166,7 +166,7 @@ let suites =
       Test_ContextInspector.tests,
       Test_IncrEvalOverlay.tests,
     ]
-    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [Test_CheckboxProj.tests, Test_EvalResult.tests, Test_WasmWorker.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests

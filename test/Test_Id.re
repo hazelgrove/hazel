@@ -52,7 +52,7 @@ let old_layout = (~l: int, ~h: int, ~tail: string): Id.t => {
   Uuidm.v4(scratch);
 };
 
-let lo_limit = 1 lsl 30;
+let lo_max = 0x3fffffff;
 
 let id_t = testable(Id.pp, Id.equal);
 
@@ -65,7 +65,7 @@ let check_run = (~l: int, ~h: int, ~n: int, next: unit => Id.t) => {
   let tail = tail_of(first);
   let seen = Hash_set.create((module String));
   let rec go = (k, l, h, id) => {
-    let (l, h) = l + 1 >= lo_limit ? (0, h + 1) : (l + 1, h);
+    let (l, h) = l == lo_max ? (0, h + 1) : (l + 1, h);
     let s = Id.to_string(id);
     check(int, "version of " ++ s, 4, version(id));
     check(int, "variant of " ++ s, 0b10, variant(id));
@@ -104,7 +104,7 @@ let tests = (
       "the counter's low word wraps into its high word",
       `Quick,
       () => {
-        let l = lo_limit - 300;
+        let l = lo_max - 299;
         /* hi bits in byte 6's low nibble and byte 7 */
         List.iter([0, 0x123456, 0x0fffff, 0xffffffe], ~f=h =>
           check_run(~l, ~h, ~n=600, Id.minter(~lo=l, ~hi=h, ()))
@@ -135,7 +135,7 @@ let tests = (
           );
         rejects("~lo must be in [0, 2^30)", () => Id.minter(~lo=-1, ()));
         rejects("~lo must be in [0, 2^30)", () =>
-          Id.minter(~lo=lo_limit, ())
+          Id.minter(~lo=lo_max + 1, ())
         );
         rejects("~hi must be in [0, 2^28)", () => Id.minter(~hi=-1, ()));
         rejects("~hi must be in [0, 2^28)", () =>

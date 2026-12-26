@@ -172,6 +172,24 @@ let gen_string_literal: QCheck.Gen.t(string) =
     ascii ++ extra
   );
 
+/* Include numbers either side of the host limit and of a worker one bit
+   narrower. Keep these positive, like the digits read by the parser. */
+let gen_integer_boundary: QCheck.Gen.t(Bigint.t) = {
+  let edge = max => {
+    let n = Bigint.of_int(max);
+    [Bigint.(n - one), n, Bigint.(n + one)];
+  };
+  QCheck.Gen.oneof_list(edge(Int.max_value) @ edge(Int.max_value lsr 1));
+};
+
+let gen_integer_literal =
+  QCheck.Gen.(
+    oneof_weighted([
+      (15, map(Bigint.of_int, nat_small)),
+      (1, gen_integer_boundary),
+    ])
+  );
+
 /* A float a literal can write. `float_pos` draws raw bits, so one in some 2000
  * is nan or infinite, which have no literal: `nan` is a builtin variable. */
 let gen_float_literal: QCheck.Gen.t(float) =
@@ -225,10 +243,10 @@ let gen_ppx_livelit_ident: QCheck.Gen.t(string) =
 let gen_ppx_atom: QCheck.Gen.t(Language.Atom.t) =
   QCheck.Gen.(
     oneof([
-      map(x => Language.Atom.Int(Bigint.of_int(x)), nat_small),
+      map(x => Language.Atom.Int(x), gen_integer_literal),
       map(x => Language.Atom.SInt(x), nat_small),
-      map(x => Language.Atom.Nat(Bigint.of_int(x)), nat_small),
-      map(x => Language.Atom.Float(x), gen_float_literal),
+      map(x => Language.Atom.Nat(x), gen_integer_literal),
+      map(x => Language.Atom.Float({ f: x }), gen_float_literal),
       map(x => Language.Atom.Bool(x), bool),
       map(x => Language.Atom.String(x), gen_string_literal),
     ])
@@ -869,9 +887,9 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   let gen_tpat_alias = gen_tpat_alias(~minimal_idents);
   let leaf =
     oneof([
-      map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
+      map(x => Atom(Int(x)), gen_integer_literal),
       map(x => Atom(String(x)), gen_string_literal),
-      map(x => Atom(Float(x)), gen_float_literal), // Floats are positive because we use UnOp minus
+      map(x => Atom(Float({ f: x })), gen_float_literal), // Floats are positive because we use UnOp minus
       map(x => Var(x), gen_ident),
       map(x => Atom(Bool(x)), bool),
       pure(EmptyHole),
@@ -992,8 +1010,21 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             Filter(fa, e1, e2);
           },
           {
-            let* e1 = self((n - 1) / 2);
-            let+ e2 = self((n - 1) / 2);
+            /* Two distinct print sites can be reused independently after
+               a literal edit. Random identifiers rarely call print at all. */
+            let part = self((n - 1) / 2);
+            let print =
+              map(
+                i => ApExp(Var("print"), Atom(Int(i))),
+                gen_integer_literal,
+              );
+            let+ (e1, e2) =
+              n < 7
+                ? pair(part, part)
+                : oneof_weighted([
+                    (3, pair(part, part)),
+                    (1, pair(print, print)),
+                  ]);
             Seq(e1, e2);
           },
           {
@@ -1272,8 +1303,8 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
           oneof([
             return(WildPat),
             return(EmptyHolePat),
-            map(x => AtomPat(Int(x |> Bigint.of_int)), nat_small),
-            map(x => AtomPat(Float(x)), gen_float_literal),
+            map(x => AtomPat(Int(x)), gen_integer_literal),
+            map(x => AtomPat(Float({ f: x })), gen_float_literal),
             map(x => VarPat(x), gen_ident),
             map(x => AtomPat(String(x)), gen_string_literal),
             map(x => AtomPat(Bool(x)), bool),

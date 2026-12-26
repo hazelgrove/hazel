@@ -56,6 +56,30 @@ when you need to filter tests by group or number:
 
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).
 
+#### Comparing the evaluator on JavaScript and Wasm
+
+With the [optional Wasm tools](../INSTALL.md), build the same runner twice.
+Use the same seed and filter for both runs. For example,
+
+```sh
+dune build test/haz3ltest.bc.js test/haz3ltest.bc.wasm.js test/idb_stub.js
+filter='^(ProbeNav[.]|Evaluator[.](Atom|Probe|Module|Incremental|IncrCorpus|IncrTypes|Properties))'
+QCHECK_SEED=42 bash test/run_node.sh test "$filter"
+QCHECK_SEED=42 TEST_JS="$PWD/_build/default/test/haz3ltest.bc.wasm.js" \
+  bash test/run_node.sh test "$filter"
+```
+
+Each of these runs agrees only with itself. `Test_WasmWorker.re` sends the
+same programs to the page's evaluator and to the real worker, and compares
+values, tests, samples and steps. It is skipped unless it is told where the
+worker is:
+
+```sh
+dune build test/haz3ltest.bc.js test/idb_stub.js @src/web/www/wasm-worker
+HAZEL_WASM_WORKER="$PWD/_build/default/src/web/www/worker.bc.wasm.js" \
+  bash test/run_node.sh test '^WasmWorker$'
+```
+
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running

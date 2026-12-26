@@ -2484,7 +2484,8 @@ let perturb_spaces = (seed: int, text: string): string => {
   let in_string = ref(false);
   let k = ref(seed land 0xffff);
   let next = () => {
-    k := (k^ * 1103515245 + 12345) land 0x3fffffff;
+    /* Only the low 30 bits of the LCG multiplier 1103515245 matter. */
+    k := (k^ * 0x01c64e6d + 12345) land 0x3fffffff;
     k^ mod 6;
   };
   String.iter(
@@ -3267,7 +3268,7 @@ let operator_hole_operand_tests = {
 let value_of = (term: Exp.t): Exp.t => {
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elab))
+  fst(Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab))
   |> DHExp.strip_ascriptions;
 };
 
@@ -3546,7 +3547,7 @@ let float_text_tests = (
         let printed = (f: float, lexeme: string) =>
           print_seg(
             exp_to_segment({
-              term: Atom(Float(f)),
+              term: Atom(Float({ f: f })),
               annotation: {
                 ...IdTagged.IdTag.fresh(),
                 lexeme: Some(lexeme),

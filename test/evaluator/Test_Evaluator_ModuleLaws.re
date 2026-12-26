@@ -403,7 +403,7 @@ let next_step = exp =>
     EvaluatorStep.get_status(
       ~settings=CoreSettings.on,
       exp,
-      Builtins.env_init,
+      Builtins.env_for_evaluator(),
     )
   ) {
   | AutoStep(step)
@@ -1485,6 +1485,14 @@ let test_running_is_linear =
     "Running a module looks at each item as often in a longer one",
     `Quick,
     () => {
+      /* Only JS records expose fields to Object.defineProperty. Wasm GC
+         objects are opaque. The module semantics laws below run on both. */
+      if (Poly.equal(
+            Stdlib.Sys.backend_type,
+            Stdlib.Sys.Other("wasm_of_ocaml"),
+          )) {
+        Alcotest.skip();
+      };
       let (once, twice) = (looks_running(100), looks_running(200));
       check(
         bool,

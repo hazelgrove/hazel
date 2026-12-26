@@ -24,7 +24,7 @@ let rec print_exp_for_algebrite = (~name_other, exp: Exp.t): string =>
   switch (exp.term) {
   | Atom(Int(value)) => Bigint.to_string(value)
   | Atom(Nat(value)) => Bigint.to_string(value)
-  | Atom(Float(value)) => string_of_float(value)
+  | Atom(Float({ f })) => string_of_float(f)
   | Atom(Bool(value)) => string_of_bool(value)
   // We have to manually map ** (power) to ^ in Algebrite.
   | BinOp(Int(Power), exp_left, exp_right) =>

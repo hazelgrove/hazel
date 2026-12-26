@@ -258,6 +258,8 @@ let start = default_model => {
 
   // Other Initialization
   let on_startup = (schedule_action, ()): unit => {
+    WorkerClient.on_engine_change :=
+      (() => schedule_action(Page.Update.Start));
     /* Identify non-dev builds in the page title */
     if (!BuildMeta.is_clean_dev) {
       Dom_html.document##.title := Js.string("hazel · " ++ BuildMeta.label);
@@ -436,7 +438,7 @@ let boot = (): unit =>
     /* Load all IndexedDB data, then construct model and start Bonsai.
        The hazelnut loading spinner (in index.html) stays visible until
        Bonsai renders its first frame. */
-    HazelDB.kv_load_all(_pairs => {
+    let start_page = () => {
       /* The user's theme, before the first frame and whatever mode they are
          in. The inline script in index.html has already themed the loading
          screen from the same cache; this validates it and fills a miss. */
@@ -454,7 +456,8 @@ let boot = (): unit =>
         start(default_model),
         ~bind_to_element_with_id="container",
       );
-    });
+    };
+    HazelDB.kv_load_all(_pairs => WorkerClient.when_ready(start_page));
   };
 
 JsUtil.when_browser_ready(boot);

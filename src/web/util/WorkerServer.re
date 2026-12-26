@@ -75,7 +75,9 @@ module ServerMessage = {
     | Result(result)
     /* The worker's coverage counters so far, after each Result; see
      * CoverageHook. */
-    | Coverage(string);
+    | Coverage(string)
+    /* The handler is installed. The page can now elaborate for this worker. */
+    | Ready(int);
 };
 
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
@@ -155,23 +157,67 @@ module DirectEncoding: ENCODING = {
   let size_response = (r: response) => size(r);
 };
 
-/* jsoo Marshal (iterative → depth-safe) to a flat string clone copies without
- * recursing. The active encoding and the #2368 fix. */
+/* Marshal is iterative, so a deep term survives structured clone (#2368).
+ * Its bytes cross postMessage in a JS string in both directions. A Wasm
+ * OCaml string is a GC array, which structured clone cannot copy. */
 module MarshalEncoding: ENCODING = {
-  type request = string;
-  type response = string;
-  let encode_request = (req: ClientMessage.t): request =>
-    Marshal.to_string(req, []);
+  type request = Js.t(Js.js_string);
+  type response = Js.t(Js.js_string);
+  /* JS Zarith represents small Int/Nat values as OCaml ints. A number
+     between the two engines' limits would be marshalled as an immediate
+     and truncated on input. Give only those numbers Zarith's BigInt
+     representation (_z). All other ints on this wire fit the evaluator,
+     and double arrays (including FloatUtil.t) are already portable.
+
+     Only a JS page with a narrower worker needs this. Set.forEach visits
+     newly added blocks without recursion. Usually nothing needs replacing.
+     Otherwise copy the graph for Marshal, preserving sharing and cycles
+     including the previous cache. */
+  let for_narrow_worker =
+    Js.Unsafe.pure_js_expr(
+      {|(function (root, max) {
+          var blocks = new Set([root]), replacements = new Map();
+          blocks.forEach(function (src) {
+            for (var i = 1; i < src.length; i++) {
+              var v = src[i];
+              if (Array.isArray(v) && v[0] !== 254) blocks.add(v);
+              if (typeof v === 'number' && (v > max || v < -max - 1))
+                replacements.set(v, BigInt(v));
+            }
+          });
+          if (!replacements.size) return root;
+          blocks.forEach(function (src) { replacements.set(src, src.slice()); });
+          blocks.forEach(function (src) {
+            var dst = replacements.get(src);
+            for (var i = 1; i < src.length; i++) {
+              var v = src[i];
+              if (replacements.has(v)) dst[i] = replacements.get(v);
+            }
+          });
+          return replacements.get(root);
+        })|},
+    );
+  let encode_request = (req: ClientMessage.t): request => {
+    let max = Language.SInt.max_value();
+    let req =
+      max == Int.max_value
+        ? req
+        : Js.Unsafe.fun_call(
+            for_narrow_worker,
+            [|Js.Unsafe.inject(req), Js.Unsafe.inject(max)|],
+          );
+    Js.bytestring(Marshal.to_string(req, []));
+  };
   let decode_request = (w: request): ClientMessage.t =>
-    Marshal.from_string(w, 0);
+    Marshal.from_string(Js.to_bytestring(w), 0);
   let encode_response = (resp: ServerMessage.t): response =>
-    Marshal.to_string(resp, []);
+    Js.bytestring(Marshal.to_string(resp, []));
   let decode_response = (w: response): ServerMessage.t =>
-    Marshal.from_string(w, 0);
+    Marshal.from_string(Js.to_bytestring(w), 0);
   let size_request = (w: request) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
+    Core.Byte_units.of_bytes_int(w##.length);
   let size_response = (w: response) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
+    Core.Byte_units.of_bytes_int(w##.length);
 };
 
 /* Serialize via the derived sexp converters; recurses per AST level, so deep
@@ -207,6 +253,8 @@ module Active = MarshalEncoding;
 
 let error_response = exn =>
   switch (exn) {
+  | Language.EvaluatorState.StepCountOverflow =>
+    Error(Language.ProgramResult.Timeout)
   | Language.EvaluatorError.Exception(reason) =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));
@@ -215,13 +263,48 @@ let error_response = exn =>
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
+/* Code compiled to Wasm cannot catch its own stack overflow: the engine lets no
+ * Wasm handler see it, and it would end the worker, and the page's use of Wasm
+ * with it (WorkerClient.fallback). A frame of JS can. js_of_ocaml makes the
+ * same exception of it by itself. */
+let on_wasm =
+  switch (Stdlib.Sys.backend_type) {
+  | Other("wasm_of_ocaml") => true
+  | Native
+  | Bytecode
+  | Other(_) => false
+  };
+let overflows =
+  Js.Unsafe.pure_js_expr(
+    {|(function (f) {
+        try { f(); return false; } catch (e) {
+          if (e && /maximum call stack|too much recursion/i.test(e.message))
+            return true;
+          throw e;
+        }
+      })|},
+  );
+let catching_overflow: 'a. (unit => 'a) => 'a = f =>
+  if (on_wasm) {
+    let result = ref(None);
+    let run = Js.wrap_callback(() => result := Some(f()));
+    if (Js.to_bool(
+          Js.Unsafe.fun_call(overflows, [|Js.Unsafe.inject(run)|]),
+        )) {
+      raise(Stdlib.Stack_overflow);
+    };
+    Option.value_exn(result^);
+  } else {
+    f();
+  };
+
 let evaluate_sync = (req_value: Request.value): Response.value => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     Language.Evaluator.evaluate(
       ~prev,
       ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_init,
+      ~env=Language.Builtins.env_for_evaluator(),
       expr,
     )
   ) {
@@ -328,11 +411,13 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
 let start_evaluation = (req_value: Request.value): evaluation_start => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
-    Language.Evaluator.start_yielding_evaluation(
-      ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
-      ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_init,
-      expr,
+    catching_overflow(() =>
+      Language.Evaluator.start_yielding_evaluation(
+        ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
+        ~eval_info=eval_info_map,
+        ~env=Language.Builtins.env_for_evaluator(),
+        expr,
+      )
     )
   ) {
   | exception exn => CompletedImmediately(error_response(exn))
@@ -512,9 +597,11 @@ and run_scheduled_slice = model => {
   | Running(running) =>
     switch (
       timed_eval(() =>
-        Language.Evaluator.run_yielding_slice(
-          ~step_budget=slice_step_budget,
-          running.evaluation,
+        catching_overflow(() =>
+          Language.Evaluator.run_yielding_slice(
+            ~step_budget=slice_step_budget,
+            running.evaluation,
+          )
         )
       )
     ) {
@@ -615,4 +702,5 @@ let install_message_handler = () => {
   };
 
   Js_of_ocaml.Worker.set_onmessage(on_request);
+  post_message(Ready(Language.SInt.max_value()));
 };

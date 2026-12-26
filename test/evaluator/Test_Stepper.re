@@ -7,7 +7,7 @@ open Test_Evaluator_Prelude;
    be found again from those, before the first one is taken. */
 let step_to_value = (~step_limit=1000, src: string): Exp.t => {
   let settings = CoreSettings.on;
-  let env = Builtins.env_init;
+  let env = Builtins.env_for_evaluator();
   let reload = (exp, step: EvaluatorStep.step): EvaluatorStep.step => {
     let id = EvaluatorStep.get_step_id(step);
     switch (EvaluatorStep.(refresh_step(~settings, exp, env, persist(step)))) {
@@ -581,7 +581,7 @@ let tests = (
         let elaborated = elaborate(parse_exp(prog));
         let bigstep =
           Evaluator.evaluate_and_limit(
-            ~env=Builtins.env_init,
+            ~env=Builtins.env_for_evaluator(),
             ~step_limit=1000,
             elaborated,
           );
@@ -684,7 +684,7 @@ let tests = (
         let elaborated = elaborate(parse_exp(prog));
         let bigstep =
           Evaluator.evaluate_and_limit(
-            ~env=Builtins.env_init,
+            ~env=Builtins.env_for_evaluator(),
             ~step_limit=1000,
             elaborated,
           );
@@ -1024,7 +1024,7 @@ m.two@<Int>(4)|},
         },
       )
     ),
-    /* The stepper runs the builtins by substituting env_init into the
+    /* The stepper runs the builtins by substituting the builtin environment into the
        program (StepperView.calculate). A builtin's own calls to other
        builtins must go in with it, out of reach of the user's bindings
        (issue 2685). */
@@ -1038,7 +1038,7 @@ m.two@<Int>(4)|},
               {|let drop = fun (xs, n) -> xs in slice(1, 2, [10, 20])|},
             ),
           )
-          |> Substitution.in_exp(Builtins.env_init)
+          |> Substitution.in_exp(Builtins.env_for_evaluator())
           |> Exp.replace_all_ids;
         check(
           testable_exp(),

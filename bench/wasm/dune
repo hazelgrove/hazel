@@ -1,0 +1,34 @@
+; Keep bench/dune usable on older merge bases (bench/perf-compare.sh).
+; As for src/web, link the Wasm binary only when asked.
+
+(rule
+ (alias default)
+ (action (progn)))
+
+(copy_files# ../hazel_bench.re)
+
+(executable
+ (name hazel_bench)
+ (modules hazel_bench)
+ (libraries editorWork haz3lcore yojson js_of_ocaml)
+ (modes wasm)
+ (preprocess
+  (pps js_of_ocaml-ppx)))
+
+; A JS page talking to the Wasm worker over the real wire format.
+
+(executable
+ (name smoke)
+ (modules smoke)
+ (libraries haz3lcore workerServer js_of_ocaml)
+ (modes js)
+ (preprocess
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
+
+(executable
+ (name browser)
+ (modules browser)
+ (libraries haz3lcore workerServer js_of_ocaml)
+ (modes js)
+ (preprocess
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))

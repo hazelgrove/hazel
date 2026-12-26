@@ -24,7 +24,8 @@ let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => 
   let (_info_map, elab) =
     Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
   let evaluated =
-    Evaluator.evaluate(~env=Language.Builtins.env_init, elab) |> fst;
+    Evaluator.evaluate(~env=Language.Builtins.env_for_evaluator(), elab)
+    |> fst;
   /* The result must hold a ctr of the expected name, and every one it holds
      must be fully specialized. A stuck `TypAp` leaves its ctr at a `Poly`. */
   let found = ref(false);
@@ -73,7 +74,8 @@ let slide_test_results = (name: string): TestResults.t => {
       Builtins.ctx_init(Some(Operators.default_mode)),
       exp,
     );
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let (_, state) =
+    Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab);
   TestResults.mk_results(EvaluatorState.get_tests(state));
 };
 
@@ -486,7 +488,8 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
             exp,
           );
         let evaluated =
-          Evaluator.evaluate(~env=Language.Builtins.env_init, elab) |> fst;
+          Evaluator.evaluate(~env=Language.Builtins.env_for_evaluator(), elab)
+          |> fst;
         /* No stuck TypAps in the evaluated result: every TypAp wrapping
            a Constructor should have been reduced. */
         let stuck_typ_aps = ref(0);
@@ -533,7 +536,8 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
             exp,
           );
         let evaluated =
-          Evaluator.evaluate(~env=Language.Builtins.env_init, elab) |> fst;
+          Evaluator.evaluate(~env=Language.Builtins.env_for_evaluator(), elab)
+          |> fst;
         let (restatics_map, _) =
           Statics.mk(
             CoreSettings.on,

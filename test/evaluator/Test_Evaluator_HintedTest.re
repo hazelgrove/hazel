@@ -16,7 +16,7 @@ let elaborate = (code: string): Exp.t =>
 /* Elaborated by statics first, as a program is before it runs. */
 let hints = (code: string): list(option(string)) => {
   let (_, state) =
-    Evaluator.evaluate(~env=Builtins.env_init, elaborate(code));
+    Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elaborate(code));
   TestMap.hints(TestMap.to_list(EvaluatorState.get_tests(state)));
 };
 
