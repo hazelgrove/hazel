@@ -717,8 +717,10 @@ let solve =
         switch (fact, part1.term) {
         | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
           ()
-        /* All other comparisons still tell unknowns what is expected. */
-        | _ => agree(ctx, part1, part2)
+        /* Only a literal's whole type is provisional here. Its parts,
+           fixed values and equality facts still constrain unknowns. */
+        | (Fits({ source: Literal | Together | Value, _ }), _)
+        | (Alike(_), _) => agree(ctx, part1, part2)
         };
       }
     )
