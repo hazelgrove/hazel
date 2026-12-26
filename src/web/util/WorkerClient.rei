@@ -49,6 +49,10 @@ let worker_ref:
       ),
     ),
   );
+/* Whether the address asks for Wasm, and whether this page has given it up
+   since. Refs only for the tests, which open several pages. */
+let wasm_requested: ref(Lazy.t(bool));
+let fell_back: ref(bool);
 /* Wait for the evaluating engine's range before the first calculation.
    Later engine changes trigger a fresh calculation via on_engine_change. */
 let when_ready: (unit => unit) => unit;

@@ -2,7 +2,7 @@ open Js_of_ocaml;
 open WorkerServer;
 
 /* Decide once, before sharing or editing changes the query string. */
-let wasm_requested = lazy(Util.JsUtil.QueryParams.has_param("wasm"));
+let wasm_requested = ref(lazy(Util.JsUtil.QueryParams.has_param("wasm")));
 let fell_back = ref(false);
 
 /* A module defining one empty struct requires Wasm GC. */
@@ -270,7 +270,7 @@ let fallback = why => {
 let get_worker = () =>
   switch (worker_ref^) {
   | Some(w) => w
-  | None when fell_back^ || !Lazy.force(wasm_requested) =>
+  | None when fell_back^ || !Lazy.force(wasm_requested^) =>
     create("worker.js")
   | None when !has_wasm_gc() => fallback("WebAssembly GC is unavailable")
   | None =>

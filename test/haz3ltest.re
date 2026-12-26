@@ -151,7 +151,7 @@ let suites =
     @ [Test_GradingReport.tests]
     @ Test_SlidePath.tests
     @ Test_HazelDB.tests
-    @ [Test_WorkerClient.tests]
+    @ [Test_WorkerClient.tests, Test_WorkerClient.engine]
     @ Test_Tutorial.tests
     @ Test_TutorialText.tests
     @ [Test_TutorialProbeSettings.tests]
