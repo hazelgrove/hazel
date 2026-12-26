@@ -82,6 +82,12 @@ let convert = (~sort, kind: S.kind, body: Segment.t) =>
     | (true, [pat, def], []) =>
       let def =
         List.rev(def) |> List.drop_while(~f=Piece.is_whitespace) |> List.rev;
+      /* At member level an exposed expression separator would become
+         a member separator when the program is loaded. */
+      let def = if (List.exists(def,~f=Piece.is_semi)) {
+        let (gap, body) = Segment.split_space_run(def);
+        gap @ [Segment.parenthesize(~sort=Exp,body)];
+      } else {def;};
       [reform(t, mem, Mod, [pat]), ...def];
     | (false, [pat], _) => [
         reform(t, exp, Exp, [pat, after @ [space()]]),
@@ -196,33 +202,6 @@ let block = (lv: S.level, finish) => {
   };
 };
 
-/* An unfinished binding holds all that follows it. To be an item of its
-   own it needs its closing delimiter. Ask completion for just that tile,
-   and refuse when the binding also holds later items. */
-let close = (i: item) =>
-  if (Sort.equal(i.sort, Exp)
-      && Poly.equal(i.kind, Def)
-      && !Option.exists(List.hd(i.body), ~f=Segment.is_in_tile)) {
-    let ps =
-      need(
-        Incomplete,
-        CanonicalCompletion.materialize_one(~sort=Exp, i.body, i.id),
-      );
-    switch (ps) {
-    | [p, ...tail]
-        when
-          Segment.is_in_tile(p)
-          && Id.equal(Piece.id(p), i.id)
-          && List.for_all(tail, ~f=Piece.is_grout) => {
-        ...i,
-        body: [SpaceNormalize.normalize_piece(p)],
-      }
-    | _ => refuse(Incomplete) /* other text would be swallowed */
-    };
-  } else {
-    i;
-  };
-
 /* Moving or deleting an open last binding can leave the head before it
    without its operand. Give it the hole the editor would. */
 let fill_end = (ps: Segment.t): Segment.t =>
@@ -242,11 +221,6 @@ let comments = (ps: Segment.t): Segment.t =>
     ? List.filter(ps, ~f=Piece.is_secondary) : [];
 
 let render = (~permutation=false, b, items) => {
-  /* An open last binding would take in what now follows it. */
-  let items =
-    List.mapi(items, ~f=(k, i) =>
-      k + 1 < List.length(items) ? close(i) : i
-    );
   /* For a permutation keep every boundary in place, including a
      missing member separator. No detour through an empty block. */
   let slots = Array.of_list(b.items);
@@ -490,9 +464,33 @@ let into = (b, k, i: item, taken) => {
   );
 };
 
+/* Completion can also have supplied ends to unrelated items. Keep the
+   written slices where the edit left the entire completed slice alone.
+   A written item may have become several rows, e.g. after a missing in. */
+let keep_written = (~source, ~completed, ~touched, result) => {
+  if (phys_equal(source,completed)) {result;} else {
+    let key = ps => Piece.id(List.hd_exn(ps));
+    let cuts = ps => Id.Set.of_list(List.map(Segment.top_items(ps), ~f=key));
+    let starts = Id.Set.inter(cuts(source),cuts(completed));
+    let groups = ps => List.group(ps,~break=(_,p)=>Id.Set.mem(starts,Piece.id(p)));
+    let index = ps => Id.Map.of_list(List.map(groups(ps),~f=xs=>(key(xs),xs)));
+    let written = index(source);
+    let was = index(completed);
+    List.concat_map(groups(result),~f=ps=>switch(Id.Map.find(written,key(ps)), Id.Map.find(was,key(ps))) {
+    | (Some(raw),Some(old)) when Segment.ptr_eq(old,ps) && !List.exists(Segment.IDs.all(raw), ~f=Id.Set.mem(touched)) => raw
+    | _ => ps /* moved boundary or edited content */
+    });
+  };
+};
 let apply = (~root, program, ids, op) =>
   try({
     let id = need(Missing, List.hd(ids));
+    let source = program;
+    /* The same per-item completion as MakeTerm.semantic_segment and Outline. */
+    let completed = CanonicalCompletion.for_editor(~root, source).completed_seg;
+    let program = if (Segment.ptr_eq(source,completed)) {source;} else {
+      fst(Segment.restore_identity_dirty(source,SpaceNormalize.go(completed)));
+    };
     let b = locate(~root, program, id);
     let selected = Id.Set.of_list(ids);
     let chose = (i: item) => Id.Set.mem(selected, i.id);
@@ -505,7 +503,7 @@ let apply = (~root, program, ids, op) =>
         refuse(Result);
       }
     );
-    let taken = List.map(taken, ~f=close);
+
     let first = need(Missing, List.hd(taken));
     let before = program;
     let (program, focus) =
@@ -568,7 +566,11 @@ let apply = (~root, program, ids, op) =>
       };
     /* An expression block has its hole from [render]; a program that is a
        member list gets it here. */
-    let program = fill_end(program);
+    let touched = switch(op) {
+    | Move(Before(d) | After(d) | Into(d)) => Id.Set.of_list([d,...ids])
+    | Delete | Duplicate => selected
+    };
+    let program = keep_written(~source,~completed=before,~touched, fill_end(program));
     Ok({
       program:
         switch (op) {

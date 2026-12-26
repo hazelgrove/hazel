@@ -166,21 +166,29 @@ let nested_end = () =>
       );
     },
   );
-/* An unfinished binding takes the rest of the program into itself, so
-   it cannot be edited as if that rest belonged to it. */
 let open_middle = () => {
-  let seg =
-    Option.value_exn(
-      CorpusUtil.typed_seg("let c = 3 in\nlet a = 1\nlet b = 2 in\nb + c"),
-    );
+  let seg = Test_CompletionLaw.typed(~root=Exp,"let c = 3 in\nlet a = 1\nlet b = 2 in\nb + c");
   let at = id(seg);
-  List.iter([E.Delete, Duplicate, Move(Before(at(0)))], ~f=op =>
-    switch (E.apply(~root=Exp, seg, [at(1)], op)) {
-    | Ok({ program, _ }) => fail("took the rest along: " ++ text(program))
-    | Error(why) =>
-      check(string, "refusal", E.describe(Incomplete), E.describe(why))
-    }
-  );
+  let verify = (k, op, want) => {
+    let out = edit(seg,[at(k)],op).program;
+    check(string,text(out),want,show(rows(out)));
+    check(string,"reload",want,show(rows(read(text(out)))));
+  };
+  verify(1, Delete,"let c, let b, result");
+  verify(2, Delete,"let c, let a, result");
+  verify(1, Duplicate,"let c, let a, let a, let b, result");
+  verify(2,Move(Before(at(1))),"let c, let b, let a, result");
+  verify(0,Move(Before(at(3))),"let a, let b, let c, result");
+  let seg = Test_CompletionLaw.typed(~root=Exp,"module M = {\n  let a = (1\n  let b = 2;\n  let c = 3\n} in 0");
+  let at = id(seg);
+  List.iter([E.Delete, Move(After(at(3))),Move(After(at(0)))], ~f=op=>{
+    let out = edit(seg,[at(1)],op).program;
+    check(string,text(out),show(rows(out)),show(rows(read(text(out)))));
+  });
+  let seg = read("module M = { let y = 2 } in let x = print(\"a\"); 2 in x");
+  let out = edit(seg,[id(seg,2)],Move(Into(id(seg,0)))).program;
+  check(string,"group sequence","module M = { let y = 2; let x = (print(\"a\"); 2) } in x", text(out));
+  check(string,text(out),show(rows(out)),show(rows(read(text(out)))));
 };
 let refusals = () => {
   let seg = read("module M = {let x = 1} in theorem t = true in 0");
@@ -258,7 +266,7 @@ let laws = (root: Sort.t) => {
         [(s.id, Secondary.get_string(s.content))]
       | Secondary(_) => []
       | Projector(_) => [(Piece.id(p), "projector")]
-      | Tile(t) when Piece.is_semi(p) && Sort.equal(t.sort, Mod) => []
+      | Tile(_) when Piece.is_semi(p) => []
       | Tile(t) =>
         let name = List.hd_exn(Tile.label(t));
         [(t.id, name), ...List.concat_map(t.children, ~f=content)];
@@ -281,7 +289,8 @@ let laws = (root: Sort.t) => {
           let old = Id.Set.of_list(List.map(before, ~f=fst));
           let got = content(out);
           let original = List.filter(got, ~f=((i, _)) => Id.Set.mem(old,i));
-          require("lost, repeated or reordered content in " ++ src, out,
+          let describe = ps => String.concat(~sep=" ",List.map(ps,~f=((i,t))=>String.prefix(Id.to_string(i),5) ++ t));
+          require("lost, repeated or reordered content in " ++ src ++ "\nwant " ++ describe(spelling) ++ "\ngot " ++ describe(got), out,
             List.equal((a,b) => Id.equal(fst(a),fst(b)),expected,original)
             && List.equal(String.equal, List.map(spelling,~f=snd), List.map(got,~f=snd))
             && !List.contains_dup(List.map(got,~f=fst), ~compare=Id.compare));
