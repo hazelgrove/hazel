@@ -28,7 +28,11 @@ type entry('state) = {
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
+  /* Share the persistent map and the co-context until a reuse check needs
+     their projection. A module expands into nested lets, each depending on
+     all the members in scope. Copying each projection costs quadratic work. */
   prev_reuse_map: reuse_map,
+  prev_co_ctx: CoCtx.t,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,

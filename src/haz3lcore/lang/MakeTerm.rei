@@ -4,6 +4,7 @@ type head =
   | ProjWrap
   | Sec;
 let head: Piece.t => head;
+let hosts_expression: (~host: Language.Sort.t, Segment.t) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tile = (Language.Id.t, (head, list(Language.Any.t)));
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -22,7 +23,10 @@ type t = {
   projector_list: list(Language.Id.t),
 };
 let ids: unsorted => list(Language.Id.t);
-let map: ref(TermMap.t);
+/* Segment.skel(~sort) of a level's segment, reusing the level's own skeleton
+   where that is the same. For tests. */
+let skel_of:
+  (~sort: Language.Sort.t, Segment.SecondaryCollection.level) => Skel.t;
 let return:
   (
     Language.IdTagged.t('a) => Language.Any.t,

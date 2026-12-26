@@ -225,6 +225,8 @@ let reads_what_is_written =
 let tests = (
   "FastParse",
   [
+    semantic("capitalized label", "x.A"),
+    semantic("ascribed module item", "{ x : Int }"),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",

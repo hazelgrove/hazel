@@ -76,6 +76,8 @@ let chars = [|
   "\"",
   ":",
   "?",
+  "{",
+  "}",
 |];
 
 let action_of = (n: int): Action.t => {
@@ -161,9 +163,18 @@ let print_g = (seg: Segment.t): string =>
   Segment.without_owed_spaces(seg)
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
+/* An edit state as the semantic parse reads it: completed, and which of its
+   tiles were unfinished */
+let complete = (seg: Segment.t) => {
+  let result = CanonicalCompletion.for_make_term(seg);
+  (
+    CanonicalCompletion.masks_of_records(result.shard_records),
+    result.completed_seg,
+  );
+};
+
 let roundtrips = (seg: Segment.t): bool => {
-  let (completed, records) = CanonicalCompletion.for_make_term(seg);
-  let masks = CanonicalCompletion.masks_of_records(records);
+  let (masks, completed) = complete(seg);
   let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
@@ -189,8 +200,7 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
-/* Edits around labels, from programs that have some: what comes before and
-   after a label is typed and deleted, and parts are selected and wrapped. */
+/* Programs with labels */
 let label_programs = [|
   "(a=1, b=2)",
   "e.a",
@@ -209,6 +219,8 @@ let label_chars =
     List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
     @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
   );
+/* Edits for [edited]: text is typed and deleted around the caret, and parts are
+   selected and wrapped. */
 let label_edit = (n: int): list(Action.t) => {
   let k = n / 14;
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
@@ -231,6 +243,10 @@ let label_edit = (n: int): list(Action.t) => {
   | _ => [Destruct(Local(d, ByChar))]
   };
 };
+
+let show_actions = actions =>
+  String.concat(~sep=", ", List.map(actions, ~f=Action.show));
+
 let fuzz_labels =
   QCheck.Test.make(
     ~name="editor-action fuzz: a tile molded as a label is read as one",
@@ -255,7 +271,7 @@ let fuzz_labels =
         QCheck.Test.fail_reportf(
           "%s, after %s: `%s` has %s",
           label_programs[start],
-          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          show_actions(actions),
           EditingPrelude.print_seg(Zipper.zip(final)),
           String.concat(~sep="; ", tiles),
         )
@@ -324,6 +340,15 @@ let typed_regressions = (
   [
     typed_case("adjacent op run after ascription", "?: ?+=>+f"),
     typed_case("a hole that owes a space", "1 x"),
+    typed_case("A missing operator in a module definition", "{let x=1 2}"),
+    typed_case("A gap in a module type definition", "{type t=Int Bool}"),
+    typed_case("A gap in a nested module definition", "{module M=1 2}"),
+    typed_case("Two gaps before a semicolon", "{let x=1 2 3; x}"),
+    typed_case("A missing operator before a stray closer", "{let=1 2)"),
+    typed_case("Expressions in a signature before an unclosed list", ":{f["),
+    typed_case("Expressions in a signature with an orphan closer", ":)?}l)"),
+    typed_case("A gap after a signature item", ":{x; y z}"),
+    typed_case("An item inside an implied opener", "{let=1)"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
     typed_case("stranded prefix minus on typ side", ": -"),
@@ -660,35 +685,23 @@ let replay_regressions = (
       ":(| :+,l",
       [4, 5, 7, 6, 0, 2, 1, 3],
     ),
-    replay_case("glom () over stray grout", [637940, 260237, 440440, 0]),
-    replay_case("nested orphan closers", [637940, 260237, 440490, 242670]),
-    replay_case(
-      "parens-vs-ap mold drift",
-      [661140, 29276, 402716, 596180, 0],
-    ),
-    replay_case(
-      "orphan ] between : and *",
-      [65520, 12340, 726577, 750450, 84640],
-    ),
-    replay_case(
-      "crossed synthesized delimiters",
-      [991440, 65530, 6, 750450, 84640],
-    ),
+    replay_case("glom () over stray grout", [230, 107, 220, 0]),
+    replay_case("nested orphan closers", [230, 107, 270, 230]),
+    replay_case("parens-vs-ap mold drift", [230, 276, 196, 230, 0]),
+    replay_case("orphan ] between : and *", [270, 160, 127, 220, 250]),
+    replay_case("crossed synthesized delimiters", [220, 280, 6, 220, 250]),
     beside_implied_hole("space before an orphan closer", " )"),
     beside_implied_hole("line before an orphan closer", "\n]"),
     beside_implied_hole("comment before an orphan closer", "# c #\n)"),
     replay_case(
       "prefix witness right after an orphan closer",
-      [20610, 432277, 412340, 177, 0, 34830, 91097, 15, 245648, 17160],
+      [20, 177, 250, 177, 0, 30, 37, 15, 18, 50],
     ),
     /* From fuzz seeds 123 and 208 */
-    replay_case(
-      "> typed into a type's brackets",
-      [655090, 12720, 557837, 107540, 115310],
-    ),
+    replay_case("> typed into a type's brackets", [270, 250, 167, 240, 180]),
     replay_case(
       "* typed into a type's brackets",
-      [128430, 607117, 4040, 0, 0, 0, 14450, 1320],
+      [250, 147, 270, 0, 0, 0, 240, 160],
     ),
     typing_order_case("1 : [a]", " > b"),
     typing_order_case("1 : (a)", " : b"),
@@ -720,10 +733,7 @@ let replay_regressions = (
     typed_between_case("of_alfa_exp a ", "end ", "; type t = Int in 1"),
     hole_between_delimiters,
     hole_turned,
-    replay_case(
-      "complete non-ctor post-parens at typ",
-      [850550, 320, 390390],
-    ),
+    replay_case("complete non-ctor post-parens at typ", [270, 30, 50]),
     /* #3354, shrunk to [520530, 55585, 710760, 0, 0, 1896, 0, 618769]. The
        newline turns the string into a text projector, leaving
        `?: ^^text("ll\n")`: a string where the type belongs. */

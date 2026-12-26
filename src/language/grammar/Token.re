@@ -64,21 +64,20 @@ let is_string = t =>
 let string_delim = "\"";
 let empty_string = append(string_delim, string_delim);
 let is_string_delim = y => String.equal(string_delim, y);
-/* Byte-based, which is exactly right here: every delimiter we quote with is
-   a one-byte ASCII character, so the bytes stripped are the delimiters
-   whatever the quoted content is. */
+/* The first and last delimiter of a non-empty quoted token or comment. Each is
+   one ASCII byte, so cut by bytes: a combining mark that follows one shares its
+   grapheme, but is part of the content. */
+let delims = (s: t): (t, t) => (
+  String.sub(s, ~pos=0, ~len=1),
+  String.sub(s, ~pos=String.length(s) - 1, ~len=1),
+);
 let strip_quotes = (~quote="\"", s) =>
   if (String.length(s) < 2) {
     s;
-  } else if (!String.equal(String.sub(s, ~pos=0, ~len=1), quote)
-             || !
-                  String.equal(
-                    String.sub(s, ~pos=String.length(s) - 1, ~len=1),
-                    quote,
-                  )) {
-    s;
   } else {
-    String.sub(s, ~pos=1, ~len=String.length(s) - 2);
+    let (opening, closing) = delims(s);
+    String.equal(opening, quote) && String.equal(closing, quote)
+      ? String.sub(s, ~pos=1, ~len=String.length(s) - 2) : s;
   };
 
 let string_quote = s => "\"" ++ s ++ "\"";

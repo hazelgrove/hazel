@@ -41,6 +41,35 @@ module Update = {
   [@deriving (sexp, yojson)]
   type t = Logged.Update.t;
 
+  let map_page =
+      (f: Page.Model.t => Page.Model.t, state: Model.state): Model.state => {
+    ...state,
+    current: {
+      ...state.current,
+      current: f(state.current.current),
+    },
+  };
+
+  let keep_environment =
+      (~live_rows=?, ~from: Model.state, state: Model.state): Model.state =>
+    map_page(
+      Page.Model.keep_environment(~live_rows?, ~from=from.current.current),
+      state,
+    );
+
+  /* The crash screen hears no key releases, and drops the SetMetaDown that a
+     window blur sends, so nothing counts as held on leaving it. */
+  let release_modifier: Model.state => Model.state =
+    map_page(page =>
+      Page.Model.with_live(
+        {
+          ...page.globals.live,
+          meta_down: false,
+        },
+        page,
+      )
+    );
+
   let update =
       (
         ~import_log,
@@ -54,7 +83,7 @@ module Update = {
     | Globals(ClearException) =>
       clear_last_exception();
       clear_current_exception();
-      model |> Updated.return_quiet;
+      Model.{ model: release_modifier(model.model) } |> Updated.return_quiet;
     | Globals(RethrowException) =>
       switch (last_exception^) {
       | None => model |> Updated.return_quiet
@@ -65,7 +94,15 @@ module Update = {
       | Some(good_model) =>
         clear_last_exception();
         clear_current_exception();
-        Model.{ model: good_model } |> Updated.return_quiet;
+        /* Not the live culling range: scrolling to a probe whose view
+           crashes would bring it straight back. The snapshot's range is the
+           one that drew. */
+        Model.{
+          model:
+            keep_environment(~live_rows=false, ~from=model.model, good_model)
+            |> release_modifier,
+        }
+        |> Updated.return_quiet;
       | None =>
         /* No known-good state (e.g. first render crashed).
            Redirect to #debug so the user can reset. */
@@ -130,7 +167,7 @@ module Update = {
       let msg = Exn.to_string(exn);
       print_endline("CrashHandling: Caught exception in calculate: " ++ msg);
       set_current_exception(Calculate(msg));
-      previous_model;
+      { model: keep_environment(~from=model.model, previous_model.model) };
     };
 };
 

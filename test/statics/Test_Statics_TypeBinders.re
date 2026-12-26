@@ -145,6 +145,14 @@ let names_in = (exp: Exp.t): list((Id.t, TyVar.t)) => {
   );
 };
 
+/* [ty] without the parentheses a parsed proposition has around it. */
+let rec unparenthesized = (ty: Typ.t): Typ.t =>
+  switch (ty.term) {
+  | Parens(ty) => unparenthesized(ty)
+  /* Any other type is as it is. */
+  | _ => ty
+  };
+
 /* A proposition in a type is resolved without statics, which goes through it
    too and finds what each name in it means. A name must stand for the binding
    that it has there, or be left as written if the proposition binds it. */
@@ -152,33 +160,38 @@ let misread_in_propositions = (map: Statics.Map.t): list(string) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoPat({
-        user_term: { term: Asc(_, { term: ProofOf(written), _ }), _ },
-        ty: { term: ProofOf(resolved), _ },
+        user_term: { term: Asc(_, annotation), _ },
+        ty,
         ctx: outside,
         _,
       }) =>
-      let resolved = names_in(resolved);
-      List.filter_map(
-        names_in(written),
-        ~f=((id, x)) => {
-          let x = TyVar.of_written(TyVar.written(x));
-          let expected =
-            switch (Id.Map.find(map, id)) {
-            | Some(InfoTyp({ ctx, _ })) =>
-              Ctx.lookup_in_term(ctx, x)
-              |> Option.filter(~f=y =>
-                   Option.is_some(Ctx.lookup_tvar(outside, y))
-                 )
-              |> Option.value(~default=x)
-            /* Statics has an info for every type. */
-            | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
-            };
-          let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
-          TyVar.equal(is, expected)
-            ? None : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
-        },
-      )
-      @ acc;
+      switch (unparenthesized(annotation).term, unparenthesized(ty).term) {
+      | (ProofOf(written), ProofOf(resolved)) =>
+        let resolved = names_in(resolved);
+        List.filter_map(
+          names_in(written),
+          ~f=((id, x)) => {
+            let x = TyVar.of_written(TyVar.written(x));
+            let expected =
+              switch (Id.Map.find(map, id)) {
+              | Some(InfoTyp({ ctx, _ })) =>
+                Ctx.lookup_in_term(ctx, x)
+                |> Option.filter(~f=y =>
+                     Option.is_some(Ctx.lookup_tvar(outside, y))
+                   )
+                |> Option.value(~default=x)
+              /* Statics has an info for every type. */
+              | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
+              };
+            let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
+            TyVar.equal(is, expected)
+              ? None
+              : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
+          },
+        )
+        @ acc;
+      | _ => acc
+      }
     /* Every proposition that is drawn is in the annotation of a `let`. */
     | _ => acc
     }
@@ -257,9 +270,39 @@ let laws =
     ),
   ]);
 
+/* Propositions whose definitions give no type, or do, by what the proposition
+   itself declares. */
+let declared_in_propositions = {
+  let annotated = (declarations, annotation) =>
+    "type M = Bool in let p : (proof_of "
+    ++ declarations
+    ++ " in module M : "
+    ++ annotation
+    ++ " = { type T = Int; let x = fun y -> y } in ?:M end) = ? in ?";
+  [
+    annotated("type a = poly q -> q -> q", "a"),
+    annotated("type a = poly q -> q -> q in type b = a", "b"),
+    "type N = Bool in module M = { type T = Int } in "
+    ++ "let p : (proof_of type M = Int in module N = M in ?:N end) = ? in ?",
+  ];
+};
+
 let tests = (
   "Statics.TypeBinders",
   [
+    test_case(
+      "a proposition's own `type` says what an annotation and a module's name give",
+      `Quick,
+      () =>
+      List.iter(declared_in_propositions, ~f=code =>
+        check(
+          list(string),
+          code,
+          [],
+          misread_in_propositions(statics(parse_exp(code))),
+        )
+      )
+    ),
     test_case(
       "an alias is in scope in its definition where its recursion is not seen",
       `Quick,

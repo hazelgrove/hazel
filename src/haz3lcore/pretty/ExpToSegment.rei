@@ -44,6 +44,8 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+/* Whether a float negation can be written with a unary minus. */
+let is_float_by_form: Language.Exp.t => bool;
 let parenthesize:
   (
     ~parenthesization: Settings.parenthesization,

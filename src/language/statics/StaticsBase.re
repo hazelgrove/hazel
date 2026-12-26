@@ -244,17 +244,20 @@ module Map = {
     | _ => None
     };
 
-  let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
-    let info =
-      switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
-      | Some({ program, _ }) => {
-          ...info,
-          program,
-        }
-      | None => info
-      };
-    add_info(ids, InfoExp(info), m);
-  };
+  let update_exp = (~default: option(Info.exp)=?, id: Id.t, change, m: t): t =>
+    switch (Option.first_some(lookup_exp(id, m), default)) {
+    | Some(info) =>
+      add_info(Exp.info_ids(info.user_term), InfoExp(change(info)), m)
+    | None => m
+    };
+
+  let replace_exp = (id: Id.t, info: Info.exp): (t => t) =>
+    update_exp(~default=info, id, ({ program, _ }) =>
+      {
+        ...info,
+        program,
+      }
+    );
 
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
@@ -347,32 +350,26 @@ let in_program =
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      Exp.info_ids(info.user_term),
-      InfoExp({
+  Map.update_exp(
+    Exp.rep_id(e),
+    info =>
+      {
         ...info,
         marks,
-      }),
-      m,
-    )
-  | _ => m
-  };
+      },
+    m,
+  );
 
 let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      Exp.info_ids(info.user_term),
-      InfoExp({
+  Map.update_exp(
+    Exp.rep_id(e),
+    info =>
+      {
         ...info,
         marks: info.marks @ extra,
-      }),
-      m,
-    )
-  | _ => m
-  };
+      },
+    m,
+  );
 
 let set_marks_label = (m: Map.t, l: Label.t, marks: list(Mark.t)): Map.t =>
   switch (Map.lookup(Label.rep_id(l), m)) {
@@ -1184,8 +1181,6 @@ let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
   };
 };
 
-let elab_ascription_salt = "elab-ascription";
-
 /* Whether a value of the one type needs no cast to the other. Settles the common
    case before resolving anything: comparing normalized forms expands every alias
    on both sides first. */
@@ -1205,11 +1200,7 @@ let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
     if (is_same_typ(ctx, ty, t)) {
       d;
     } else {
-      IdTagged.derived(
-        ~salt=elab_ascription_salt,
-        Exp.rep_id(d),
-        Asc(d, Lazy.force(expanded)): Exp.term,
-      );
+      IdTagged.elab_ascription(d, Asc(d, Lazy.force(expanded)): Exp.term);
     };
 };
 
@@ -1330,9 +1321,8 @@ let ascribe_constructor = (d: Exp.t): Exp.t =>
 
 /* A pattern `p` whose value is first cast to [ty]. */
 let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
-  IdTagged.derived(
-    ~salt=elab_ascription_salt,
-    Pat.rep_id(p),
+  IdTagged.elab_ascription(
+    p,
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
   );
 
@@ -1400,16 +1390,10 @@ let add_cast =
   phys_equal(after, before) ? casts : [after, ...casts];
 };
 
-/* Whether an ascription with id `id`, of a term with id `inner`, was inserted
-   by elaboration. */
-let is_inserted = (id: Id.t, ~inner: Id.t): bool =>
-  Id.equal(id, Id.derive(~salt=elab_ascription_salt, inner));
-
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
-  | Asc(inner, _) when is_inserted(Exp.rep_id(d), ~inner=Exp.rep_id(inner)) =>
-    Some(inner)
+  | Asc(inner, _) when IdTagged.is_elab_ascription(d, inner) => Some(inner)
   | _ => None
   };
 
@@ -1417,8 +1401,7 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
 let without_inserted_casts: Pat.t => Pat.t =
   Pat.map_term(~f_pat=(continue, p) =>
     switch (p.term) {
-    | Asc(inner, _)
-        when is_inserted(Pat.rep_id(p), ~inner=Pat.rep_id(inner)) =>
+    | Asc(inner, _) when IdTagged.is_elab_ascription(p, inner) =>
       continue(inner)
     /* Any other pattern is not such an ascription. */
     | _ => continue(p)
