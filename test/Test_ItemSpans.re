@@ -542,8 +542,12 @@ let replacement = () => {
           ...rest,
         ];
         let kept = S.top(~ends=Read, ~root=Exp, seg);
-        let cold = S.build_top(~ends=Read, ~root=Exp, seg);
-        check(bool, src, true, Poly.equal(kept, cold));
+        check(
+          bool,
+          src,
+          true,
+          Poly.equal(kept.seg, seg) && Poly.equal(kept, S.rebuild(kept)),
+        );
       },
     )
   | _ => fail("missing let")

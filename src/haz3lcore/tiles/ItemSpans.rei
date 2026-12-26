@@ -94,9 +94,13 @@ type level = {
 let separators: Segment.t => list(Util.Id.t);
 /* levels built, cumulative: observability for tests */
 let built: ref(int);
-/* The same top level as [top], built from scratch without using or
-   updating cached spans. */
-let build_top: (~ends: ends, ~root: Sort.t, Segment.t) => level;
+/* Recompute the spans of a level from its pieces and surrounding
+   indentation without reading or updating the cache. */
+let rebuild: level => level;
+/* True only if the tiles, down to their children, differ at most in
+   ordinary token spellings with the same mold. With every shard
+   present they have the same open ends for completion. */
+let same_structure: (Tile.t, Tile.t) => bool;
 /* the top level of a program rooted at [root] (Mod, else Exp); its member
    levels end their items as it does */
 let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;
@@ -111,6 +115,8 @@ let chain: (level, int) => option(level);
 let children: (level, int) => option(level);
 /* The item without edge whitespace or its separator. */
 let core: (level, int) => Segment.t;
+/* The same pieces as [core], by identity, without making the slice. */
+let same_core: (level, int, Segment.t) => bool;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
 /* a lone module literal item: its member slices, the item with a new

@@ -60,6 +60,11 @@ let locality = () => {
       "module M = { let a = 1; let b = 2; test a == 1 end } in let y = M.b in y",
     );
   let before = build(cache, source);
+  let members = seg =>
+    Option.value_exn(
+      ItemSpans.members(ItemSpans.top(~ends=Read, ~root=Exp, seg), 0),
+    );
+  let original = members(source);
   let count = built(cache);
   let (edited, found) =
     CorpusUtil.edit_token(
@@ -71,6 +76,12 @@ let locality = () => {
     );
   check(bool, "edit one member", true, found);
   let after = build(cache, edited);
+  check(
+    bool,
+    "changing a digit leaves the member boundaries alone",
+    true,
+    phys_equal(original.spans, members(edited).spans),
+  );
   check(int, "only the member and its module", 2, built(cache) - count);
   check(
     bool,
@@ -157,6 +168,18 @@ let edits = [|
   "hint \"a\" test 1 == 2 end; test true end; 0",
 |];
 
+let rec check_spans = (lv: ItemSpans.level) => {
+  if (!Poly.equal(lv, ItemSpans.rebuild(lv))) {
+    QCheck.Test.fail_reportf(
+      "retained boundaries in %s",
+      CorpusUtil.text_of(lv.seg),
+    );
+  };
+  Array.iteri(lv.spans, ~f=(i, _) =>
+    Option.iter(ItemSpans.children(lv, i), ~f=check_spans)
+  );
+};
+
 let kept =
   QuickAndSlow.law(
     ~quick=4,
@@ -187,15 +210,7 @@ let kept =
           let terms =
             List.is_empty(Segment.global_missing_shards(seg))
               ? Some(MakeTerm.go(seg).terms) : None;
-          let level = ItemSpans.top(~ends=Read, ~root=Exp, seg);
-          let rebuilt = ItemSpans.build_top(~ends=Read, ~root=Exp, seg);
-          if (!Poly.equal(level, rebuilt)) {
-            QCheck.Test.fail_reportf(
-              "item boundaries after %s in %s",
-              Action.show(action),
-              CorpusUtil.text_of(seg),
-            );
-          };
+          check_spans(ItemSpans.top(~ends=Read, ~root=Exp, seg));
           let kept = build(~terms?, cache, seg);
           let cold = build(create(), seg);
           let paths = EntryPath.update(paths, kept);
@@ -238,7 +253,8 @@ let unfinished = () => {
   let source =
     CorpusUtil.seg_of("module M = {\n  let a = 1;\n  let c = 3\n} in M.c");
   let cache = create();
-  let a = List.nth_exn(flatten(build(cache, source)), 1);
+  let before = build(~terms=MakeTerm.go(source).terms, cache, source);
+  let a = List.nth_exn(flatten(before), 1);
   let z = Option.value_exn(Move.jump_to_tile(Zipper.unzip(source), a.id));
   let z =
     List.fold(

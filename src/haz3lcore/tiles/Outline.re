@@ -167,10 +167,14 @@ let no_open_ends = (cache, source) => {
       | Piece.Tile(tile) as p =>
         switch (Swept.find_opt(cache.closed, tile.id)) {
         | Some(old) when phys_equal(old, tile) => true
-        | _ when CanonicalCompletion.has_open_end(~sort=Exp, [p]) => false
-        | _ =>
-          Swept.replace(cache.closed, tile.id, tile);
-          true;
+        | old =>
+          let closed =
+            Option.exists(old, ~f=S.same_structure(tile))
+            || !CanonicalCompletion.has_open_end(~sort=Exp, [p]);
+          if (closed) {
+            Swept.replace(cache.closed, tile.id, tile);
+          };
+          closed;
         }
       | _ => true,
   );
@@ -255,7 +259,6 @@ let build = (~terms=?, cache, source: Segment.t): t =>
               add(scan(None, before));
             };
             let show_result = result && Poly.equal(sp.kind, Tail);
-            let pieces = S.core(lv, k);
             let previous =
               Option.filter(Swept.find_opt(cache.items, sp.anchor), ~f=old =>
                 Sort.equal(old.sort, lv.sort)
@@ -264,8 +267,9 @@ let build = (~terms=?, cache, source: Segment.t): t =>
               );
             let block =
               switch (previous) {
-              | Some(old) when Segment.ptr_eq(old.pieces, pieces) => old.block
+              | Some(old) when S.same_core(lv, k, old.pieces) => old.block
               | _ =>
+                let pieces = S.core(lv, k);
                 /* An editor restored from history can have fresh records
                    for unchanged pieces. Check all fields including ids
                    once, then remember the current pointers. */

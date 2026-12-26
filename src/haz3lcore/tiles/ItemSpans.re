@@ -744,34 +744,56 @@ let build =
   };
 };
 
-/* At an expression level the cuts only see the outside of each
-   tile. An ordinary token can also change spelling at the same mold.
-   The two things [build] reads inside a tile are its last line's
-   indentation and the brace id of a module literal. A change to either
-   needs a new level. MemberLines looks deeper, so this reuse is only
-   for expressions. Test_OutlinePaths compares against [build_top]
-   after every generated edit. */
+/* An ordinary token can change spelling at the same mold. Keep the
+   distinction between an `in` and any other token even mid-edit. */
+let same_head = (a: Tile.t, b: Tile.t) =>
+  Id.equal(a.id, b.id)
+  && Sort.equal(a.sort, b.sort)
+  && List.equal(Int.equal, a.shards, b.shards)
+  && (
+    Poly.equal(a.form, b.form)
+    || (
+      switch (a.form, b.form) {
+      | (Tok(_), Tok(_)) =>
+        !Tile.ends_with_in(a)
+        && !Tile.ends_with_in(b)
+        && Mold.equal(Tile.mold(a), Tile.mold(b))
+      | _ => false
+      }
+    )
+  );
+
+/* Completion's open ends depend on the shapes at every level,
+   including a whole member list inside a single brace. */
+let rec same_structure = (a: Tile.t, b: Tile.t) =>
+  phys_equal(a, b)
+  || same_head(a, b)
+  && List.equal(
+       (xs, ys) => phys_equal(xs, ys) || List.equal(same_piece, xs, ys),
+       a.children,
+       b.children,
+     )
+and same_piece = (p, q) =>
+  Piece.ptr_eq(p, q)
+  || (
+    switch (p, q) {
+    | (Tile(a), Tile(b)) => same_structure(a, b)
+    | _ => false
+    }
+  );
+
+/* Cuts at this level only need the outside of a tile, its last line's
+   indentation and the brace id of a module literal. MemberLines can
+   also read token prefixes where a member is unfinished, so in that
+   case always go back through [build]. Test_OutlinePaths compares
+   against [rebuild] at every level after each generated edit. */
 let same_for_spans = (p: Piece.t, q: Piece.t) => {
   let brace = t => Option.map(child_brace(t), ~f=((_, b: Tile.t)) => b.id);
   Piece.ptr_eq(p, q)
   || (
     switch (p, q) {
     | (Tile(a), Tile(b)) =>
-      Id.equal(a.id, b.id)
-      && Sort.equal(a.sort, b.sort)
-      && List.equal(Int.equal, a.shards, b.shards)
-      && (
-        Poly.equal(a.form, b.form)
-        || (
-          switch (a.form, b.form) {
-          | (Tok(_), Tok(_)) =>
-            !Tile.ends_with_in(a)
-            && !Tile.ends_with_in(b)
-            && Mold.equal(Tile.mold(a), Tile.mold(b))
-          | _ => false
-          }
-        )
-      )
+      same_head(a, b)
       && Option.equal(Int.equal, last_line_tile(a), last_line_tile(b))
       && Option.equal(Id.equal, brace(a), brace(b))
     | _ => false
@@ -800,17 +822,21 @@ let memo =
       seg: Segment.t,
       mk: unit => level,
     )
-    : level =>
-  switch (Swept.find_opt(cache, key)) {
-  | Some(lv)
-      when
-        Segment.ptr_eq(lv.seg, seg)
-        && Option.for_all(indent, ~f=n => lv.indent == n)
-        && Option.equal(Int.equal, lv.line, line)
-        && Bool.equal(lv.bol, bol)
-        && Bool.equal(lv.eol, eol) => lv
-  | Some({ owner: Top, sort: Exp, _ } as lv)
-      when List.equal(same_for_spans, lv.seg, seg) =>
+    : level => {
+  let same_context = lv =>
+    Option.for_all(indent, ~f=n => lv.indent == n)
+    && Option.equal(Int.equal, lv.line, line)
+    && Bool.equal(lv.bol, bol)
+    && Bool.equal(lv.eol, eol);
+  let can_reuse = lv =>
+    switch (lv.sort, lv.ends) {
+    | (Exp, _) => true
+    | (Mod, Read) => List.for_all(seg, ~f=Piece.is_complete)
+    | _ => false
+    };
+  switch (Option.filter(Swept.find_opt(cache, key), ~f=same_context)) {
+  | Some(lv) when Segment.ptr_eq(lv.seg, seg) => lv
+  | Some(lv) when can_reuse(lv) && List.equal(same_for_spans, lv.seg, seg) =>
     let current = {
       ...lv,
       seg,
@@ -824,17 +850,7 @@ let memo =
     Swept.replace(cache, key, lv);
     lv;
   };
-
-let build_top = (~ends, ~root, seg) =>
-  build(
-    ~ends,
-    ~sort=Segment.root_sort(root),
-    ~owner=Top,
-    ~bol=true,
-    ~eol=true,
-    ~indent=None,
-    seg,
-  );
+};
 
 /* the top level of a program rooted at [root] (Mod, else Exp); its
    member levels end their items as it does */
@@ -854,7 +870,7 @@ let top = (~ends=Written, ~root: Sort.t, seg: Segment.t): level => {
     ~eol=true,
     seg,
     () =>
-    build_top(~ends, ~root, seg)
+    build(~ends, ~sort, ~owner=Top, ~bol=true, ~eol=true, ~indent=None, seg)
   );
 };
 
@@ -865,6 +881,18 @@ let outer = (lv: level): option(int) =>
   | Members(_)
   | Chain(_) => Some(lv.indent)
   };
+
+let rebuild = (lv: level) =>
+  build(
+    ~ends=lv.ends,
+    ~sort=lv.sort,
+    ~owner=lv.owner,
+    ~bol=lv.bol,
+    ~eol=lv.eol,
+    ~line=lv.line,
+    ~indent=outer(lv),
+    lv.seg,
+  );
 
 /* span [k]'s head tile and its index, when it is a definition or a
    directive */
@@ -965,6 +993,18 @@ let core = (lv: level, k: int): Segment.t => {
   hi == lo + 1
     ? [lv.pieces[lo]]
     : Array.to_list(Array.sub(lv.pieces, ~pos=lo, ~len=hi - lo));
+};
+
+/* Like Segment.ptr_eq on [core], without copying every other
+   member's pieces on a key in a long module. */
+let same_core = (lv: level, k, seg) => {
+  let (lo, hi) = lv.spans[k].core;
+  let rec go = (i, rest) =>
+    switch (rest) {
+    | [] => i == hi
+    | [p, ...ps] => i < hi && Piece.ptr_eq(lv.pieces[i], p) && go(i + 1, ps)
+    };
+  go(lo, seg);
 };
 
 /* span [k]'s let chain, if it is a module member that is one (its core
