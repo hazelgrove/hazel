@@ -763,7 +763,38 @@ let probe_all_tests = [
   ),
 ];
 
+/* modules are walked into: a member's definition is picked as a
+   top-level one is */
+let module_tests = [
+  auto(
+    ~name="a nested member",
+    ~input="module M = { module N = { let x = ¦1 + 2 } } in M.N.x",
+    ~probed="1 + 2",
+  ),
+  auto(
+    ~name="cursor in a member's def probes that def",
+    ~input="module M = {\nlet a = 1;\nlet b = ¦a + 1\n} in\nM.b",
+    ~probed="a + 1",
+  ),
+  auto(
+    ~name="cursor in an annotated member's def probes that def",
+    ~input="module M = {\ntype T = Int;\nlet c : T = ¦1\n} in\nM.c",
+    ~probed="1",
+  ),
+  auto(
+    ~name="cursor in a let-bound module literal's member probes its def",
+    ~input="let m = {\nlet a = 1;\nlet b = ¦2\n} in\nm.b",
+    ~probed="2",
+  ),
+  auto(
+    ~name="cursor in the body after a module probes the body",
+    ~input="module M = {\nlet a = 1\n} in\n¦M.a",
+    ~probed="M.a",
+  ),
+];
+
 let tests = [
+  ("Autoprobe.Module", module_tests),
   ("Autoprobe.All", all_mode_tests),
   ("Autoprobe.ProbeAll", probe_all_tests),
   ("Autoprobe.Pause", pause_tests),
