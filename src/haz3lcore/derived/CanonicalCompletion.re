@@ -2415,6 +2415,7 @@ let rec complete_segment =
           ~use_indent_heuristic,
           ~follows,
           ~line,
+          ~cut,
           ~sort,
           completed_seg,
         );
