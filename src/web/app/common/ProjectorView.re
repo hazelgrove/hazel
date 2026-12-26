@@ -784,31 +784,6 @@ let all =
   ];
 };
 
-let move_dir = (key: Key.t): option(Direction.t) =>
-  switch (key) {
-  | {
-      key: D("ArrowLeft"),
-      sys: _,
-      shift: Up,
-      meta: Up,
-      ctrl: Up,
-      alt: Up,
-      _,
-    } =>
-    Some(Left)
-  | {
-      key: D("ArrowRight"),
-      sys: _,
-      shift: Up,
-      meta: Up,
-      ctrl: Up,
-      alt: Up,
-      _,
-    } =>
-    Some(Right)
-  | _ => None
-  };
-
 /* When a bare caret (the caller checks that nothing is selected) is
  * directly adjacent to a projector, keyboard commands can be overridden
  * here. Right now, trying to move into the projector, that is, pressing
@@ -818,7 +793,7 @@ let move_dir = (key: Key.t): option(Direction.t) =>
  * overloads; you need to consider how they interact with all the editor
  * keyboard commands. */
 let key_handoff =
-    (editor: Editor.t, key: Key.t, projector_list: list(Id.t))
+    (editor: Editor.t, dir: Direction.t, projector_list: list(Id.t))
     : option(Action.project) => {
   let z = editor.state.zipper;
   let focus_projector =
@@ -835,15 +810,14 @@ let key_handoff =
     None;
   } else {
     let (l, r) = Siblings.neighbors(z.relatives.siblings);
-    switch (move_dir(key)) {
-    | None => None
-    | Some(Left) =>
+    switch (dir) {
+    | Left =>
       switch (l) {
       | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Right)
       | Some(Tile(_) | Grout(_) | Secondary(_))
       | None => None
       }
-    | Some(Right) =>
+    | Right =>
       switch (r) {
       | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Left)
       | Some(Tile(_) | Grout(_) | Secondary(_))

@@ -66,7 +66,7 @@ let assert_ids = (label, expected, actual) =>
   );
 
 /* What a key does in the current editor, as its key listener dispatches it. */
-let dispatch = (local, name) => {
+let dispatch = (~handoff=true, local, name) => {
   let key: Util.Key.t = {
     key: D(name),
     code: name,
@@ -76,12 +76,12 @@ let dispatch = (local, name) => {
     ctrl: Up,
     alt: Up,
   };
-  CodeEditable.View.dispatch_key(~takes=_ => true, local, key);
+  CodeEditable.View.dispatch_key(~takes=_ => true, ~handoff, local, key);
 };
 let press = (step, m, name) => {
   let id = List.hd_exn(stack(m).ids);
   let local = List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal);
-  switch (dispatch(local, name)) {
+  switch (dispatch(~handoff=false, local, name)) {
   | Escape(d) => step(m, act(Leave(id, d)))
   | Action(a) => step(m, act(In(id, a)))
   | Copy
@@ -175,7 +175,11 @@ let swallowed = () =>
     let edit = (m, a) => step(m, act(In(x, Perform(a))));
     let cut = edit(at_end, Destruct(Local(Left, ByChar)));
     assert_ids("y is in x without its in", [x], ids(cut));
-    assert_ids("both again", [x, y], ids(edit(cut, Insert("n"))));
+    assert_ids(
+      "all three were visible in the unfinished cell",
+      [x, y, List.last_exn(rows).id],
+      ids(edit(cut, Insert("n"))),
+    );
     let closed = step(cut, act(Close(x)));
     assert_ids("the last one shown closes", [], ids(closed));
   });
@@ -387,9 +391,14 @@ let reversal =
             );
           let restored = press(step, press(step, start, "Backspace"), "n");
           if (!String.equal(U.text_of(start), U.text_of(restored))
-              || !List.equal(Id.equal, ids(start), ids(restored))) {
+              || !
+                   List.equal(
+                     Id.equal,
+                     [x, y, List.last_exn(rows).id],
+                     ids(restored),
+                   )) {
             QCheck.Test.fail_report(
-              "the open editors or text changed after retyping n",
+              "retyping n lost text or a visible editor",
             );
           };
           if (!
@@ -1214,8 +1223,7 @@ let first_key = () =>
     );
   });
 
-/* Keys before the next frame do what they do one frame at a time. Not
-   arrows: whether one leaves the cell is decided from the drawn caret. */
+/* Keys before the next frame do what they do one frame at a time. */
 let one_frame =
   QuickAndSlow.law(
     ~quick=2,
@@ -1225,7 +1233,7 @@ let one_frame =
       triple(
         int_bound(2),
         int_bound(14),
-        list_size(Gen.int_range(2, 5), int_bound(4)),
+        list_size(Gen.int_range(2, 5), int_bound(10)),
       )
     ),
     ((cell, col, keys)) => {
@@ -1240,11 +1248,25 @@ let one_frame =
         let m = step(m, act(In(List.nth_exn(all, cell), point(0, col))));
         /* Replacing a whole cell gives it another id. */
         let m = col mod 4 == 3 ? m : selected(step, m, Select(All));
+        /* Reach or leave an edge before another arrow, even on short runs. */
+        let keys =
+          switch (col mod 5) {
+          | 0 => [9, 5, ...keys]
+          | 1 => [10, 6, ...keys]
+          | 2 => [8, 7, ...keys]
+          | _ => keys
+          };
         let tap = (press, m, k) =>
           switch (k) {
           | 0 => press(true, m, "a")
           | 1 => press(false, m, "Backspace")
           | 2 => press(false, m, " ")
+          | 5 => press(false, m, "ArrowLeft")
+          | 6 => press(false, m, "ArrowRight")
+          | 7 => press(false, m, "ArrowUp")
+          | 8 => press(false, m, "ArrowDown")
+          | 9 => press(false, m, "Home")
+          | 10 => press(false, m, "End")
           | k => press(false, m, Int.to_string(k))
           };
         let frame = m => {
@@ -1255,11 +1277,26 @@ let one_frame =
         let at_once = List.fold(keys, ~init=m, ~f=tap(drawn));
         let by_one =
           List.fold(keys, ~init=m, ~f=(m, k) => tap(frame(m), m, k));
-        if (!Poly.equal(site(at_once), site(by_one))) {
+        let position = m => (
+          site(m),
+          List.findi(ids(m), ~f=(_, id) => CellStack.active(stack(m), id))
+          |> Option.map(~f=fst),
+        );
+        if (!Poly.equal(position(at_once), position(by_one))) {
+          let describe = m => {
+            let ((text, p, _), cell) = position(m);
+            Printf.sprintf(
+              "%S cell %d at (%d,%d)",
+              text,
+              Option.value(cell, ~default=-1),
+              p.row,
+              p.col,
+            );
+          };
           QCheck.Test.fail_reportf(
-            "%S in one frame, %S one by one",
-            U.text_of(at_once),
-            U.text_of(by_one),
+            "%s in one frame, %s one by one",
+            describe(at_once),
+            describe(by_one),
           );
         };
       });

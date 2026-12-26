@@ -463,82 +463,100 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
             );
           },
         );
-      switch (a) {
-      | Perform(Destruct(Local(d, _))) when at_brace(d) => stay()
-      /* Cut with an empty selection is also Backspace. */
-      | Perform(Cut) when at_brace(Left) => stay()
-
-      | Perform(Move(Vertical(v, ByChar)))
-          when Selection.is_empty(local.editor.state.zipper.selection) =>
-        let measured = local.editor.syntax.measured;
-        let { row, col }: Point.t =
-          Zipper.Caret.point(measured, local.editor.state.zipper);
-        let col = Option.value(local.editor.state.col_target, ~default=col);
-        switch (v) {
-        | Up when row == 0 => leave(id, Left, Some(col), navigate)
-        | Down when row == measured.total_rows - 1 =>
-          leave(id, Right, Some(col), navigate)
-        | Up
-        | Down => navigate()
+      /* Here has resolved the active pane, including any previous keys
+         since the last draw. */
+      let handoff =
+        switch (a) {
+        | Perform(Move(move)) =>
+          CodeEditable.View.move_handoff(
+            ~takes=CellEditor.Update.takes(Editable),
+            local,
+            move,
+          )
+        | _ => None
         };
-      /* The end hole is not drawn, and is taken off again after the move:
-         stepping over it would leave the caret where it is. */
-      | Perform(Move(Local(Right, ByChar)))
-          when
-            Selection.is_empty(local.editor.state.zipper.selection)
-            && Program.before_padding(id, local.editor.state.zipper) =>
-        leave(id, Right, None, stay)
-      | Perform(
-          Move(Start | End | Line(_) | Vertical(_) | Local(_) | Point(_)) |
-          Select(_) |
-          Unselect |
-          Project(
-            SetModel(_) | ResetModel(_) | SetSyntax(_) | Escape(_) |
-            EscapeToLineEnd(_) |
-            Focus(_) |
-            JoinTextLines(_),
-          ),
-        )
-      | CopySelection(_)
-      | ContextMenu(_) => navigate()
-      /* Edits, probes and non-local navigation see the whole document. */
-      | Perform(
-          Move(Goal(_)) | Reparse | Buffer(_) | Paste(_) | Copy | Cut |
-          Destruct(_) |
-          Insert(_) |
-          Put_down |
-          ApplyCompletion(_) |
-          Introduce |
-          Probe(_) |
-          Format(_) |
-          AdjustIndent(_) |
-          ToggleLineComment |
-          EditEntries(_) |
-          Rename(_) |
-          Structural(_) |
-          Project(
-            SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
-            NewlineInString,
-          ),
-        )
-      | RenameField(_)
-      | TAB
-      | DebugConsole(_) =>
-        let* whole =
-          CellEditor.Update.update(
-            ~settings,
-            ~mode=Editable,
-            MainEditor(a),
-            was_active ? whole : put(id, local),
+      switch (handoff) {
+      | Some(`Escape(d)) => leave(id, d, None, stay)
+      | Some(`Action(action)) =>
+        dispatch(~settings, In(id, action), s, whole)
+      | None =>
+        switch (a) {
+        | Perform(Destruct(Local(d, _))) when at_brace(d) => stay()
+        /* Cut with an empty selection is also Backspace. */
+        | Perform(Cut) when at_brace(Left) => stay()
+
+        | Perform(Move(Vertical(v, ByChar)))
+            when Selection.is_empty(local.editor.state.zipper.selection) =>
+          let measured = local.editor.syntax.measured;
+          let { row, col }: Point.t =
+            Zipper.Caret.point(measured, local.editor.state.zipper);
+          let col = Option.value(local.editor.state.col_target, ~default=col);
+          switch (v) {
+          | Up when row == 0 => leave(id, Left, Some(col), navigate)
+          | Down when row == measured.total_rows - 1 =>
+            leave(id, Right, Some(col), navigate)
+          | Up
+          | Down => navigate()
+          };
+        /* The end hole is not drawn, and is taken off again after the move:
+           stepping over it would leave the caret where it is. */
+        | Perform(Move(Local(Right, ByChar)))
+            when
+              Selection.is_empty(local.editor.state.zipper.selection)
+              && Program.before_padding(id, local.editor.state.zipper) =>
+          leave(id, Right, None, stay)
+        | Perform(
+            Move(Start | End | Line(_) | Vertical(_) | Local(_) | Point(_)) |
+            Select(_) |
+            Unselect |
+            Project(
+              SetModel(_) | ResetModel(_) | SetSyntax(_) | Escape(_) |
+              EscapeToLineEnd(_) |
+              Focus(_) |
+              JoinTextLines(_),
+            ),
+          )
+        | CopySelection(_)
+        | ContextMenu(_) => navigate()
+        /* Edits, probes and non-local navigation see the whole document. */
+        | Perform(
+            Move(Goal(_)) | Reparse | Buffer(_) | Paste(_) | Copy | Cut |
+            Destruct(_) |
+            Insert(_) |
+            Put_down |
+            ApplyCompletion(_) |
+            Introduce |
+            Probe(_) |
+            Format(_) |
+            AdjustIndent(_) |
+            ToggleLineComment |
+            EditEntries(_) |
+            Rename(_) |
+            Structural(_) |
+            Project(
+              SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
+              NewlineInString,
+            ),
+          )
+        | RenameField(_)
+        | TAB
+        | DebugConsole(_) =>
+          let* whole =
+            CellEditor.Update.update(
+              ~settings,
+              ~mode=Editable,
+              MainEditor(a),
+              was_active ? whole : put(id, local),
+            );
+          /* The action closes a menu, and the menu is the copy's. */
+          (
+            with_pane({
+              ...local,
+              context_menu: None,
+            }),
+            whole,
           );
-        /* The action closes a menu, and the menu is the copy's. */
-        (
-          with_pane({
-            ...local,
-            context_menu: None,
-          }),
-          whole,
-        );
+        }
       };
     }
   };

@@ -172,6 +172,14 @@ module View: {
     | Paste
     | Action(Update.t)
     | Ignore;
+  let move_handoff:
+    (~takes: ContextMenu.command => bool, Model.t, Haz3lcore.Action.move) =>
+    option(
+      [
+        | `Escape(Util.Direction.t)
+        | `Action(Update.t)
+      ],
+    );
   let dispatch_key:
     (
       ~takes: ContextMenu.command => bool,

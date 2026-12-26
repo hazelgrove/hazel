@@ -743,65 +743,40 @@ module View = {
     && Option.is_none(neighbor);
   };
 
-  /* Navigation keys that hand focus out of the editor (escaping to a
-   * neighboring cell, bouncing from end-of-line into a probe on the row,
-   * or entering an adjacent keyboard-focusable projector) apply only from
-   * a bare caret. While anything is selected, they fall through to normal
-   * editor handling so they collapse (or resize) the selection instead. */
-  let bare_caret_handoff =
-      (~takes: ContextMenu.command => bool, model: Model.t, key: Key.t)
-      : option(key_dispatch) => {
+  /* Keyboard has decoded the move. Decide handoffs where the live caret
+     is known: in the listener for a single editor, in Here for a stack. */
+  let move_handoff =
+      (~takes: ContextMenu.command => bool, model: Model.t, move: Action.move) => {
     let z = model.editor.state.zipper;
     if (!Haz3lcore.Selection.is_empty(z.selection)) {
       None;
     } else {
-      switch (key) {
-      | {
-          key: D("ArrowLeft" | "ArrowUp"),
-          shift: Up,
-          meta: Up,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-          when at_edge(Left, z) =>
-        Some(Escape(Left))
-      | {
-          key: D("ArrowRight" | "ArrowDown"),
-          shift: Up,
-          meta: Up,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-          when at_edge(Right, z) =>
-        Some(Escape(Right))
-      /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
-      | {
-          key: D("ArrowRight"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
+      switch (move) {
+      | Local(d, ByChar) when at_edge(d, z) => Some(`Escape(d))
+      | Vertical(Up, ByChar) when at_edge(Left, z) => Some(`Escape(Left))
+      | Vertical(Down, ByChar) when at_edge(Right, z) =>
+        Some(`Escape(Right))
+      | Line(Right)
           when Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z)) =>
         Selection.focus_probe_on_row(~takes, model)
-        |> Option.map(~f=action => Action(action))
-      /* Key.t carries open DOM key name strings, not a closed variant; any
-       * other key checks adjacent-projector handoff, then falls through. */
-      | _ =>
+        |> Option.map(~f=a => `Action(a))
+      | Local(d, ByChar) =>
         ProjectorView.key_handoff(
           model.editor,
-          key,
+          d,
           model.editor.syntax.projector_list,
         )
         |> Option.filter(~f=action =>
              takes(ContextMenu.Perform(Project(action)))
            )
-        |> Option.map(~f=action => Action(Update.Perform(Project(action))))
+        |> Option.map(~f=action => `Action(Update.Perform(Project(action))))
+      | Local(_)
+      | Vertical(_)
+      | Line(_)
+      | Point(_)
+      | Goal(_)
+      | Start
+      | End => None
       };
     };
   };
@@ -818,81 +793,74 @@ module View = {
         key: Key.t,
       )
       : key_dispatch =>
-    /* 1. Check bare-caret navigation handoffs FIRST.
-     *    Keyboard.handle_key_event always returns Some for arrows and End,
-     *    so handoffs must be checked before delegation. */
-    switch (handoff ? bare_caret_handoff(~takes, model, key) : None) {
-    | Some(result) => result
-    | None =>
-      /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
-      switch (key) {
-      | {
-          key: D("c" | "C"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
+    switch (key) {
+    | {
+        key: D("c" | "C"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("c" | "C"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Copy
+    | {
+        key: D("x" | "X"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("x" | "X"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Cut
+    | {
+        key: D("v" | "V"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("v" | "V"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Paste
+    | _ =>
+      switch (Selection.handle_key_event(~selection=(), ~takes, model, key)) {
+      | Some(Perform(Move(move)) as action) when handoff && key.ctrl == Up =>
+        switch (move_handoff(~takes, model, move)) {
+        | Some(`Escape(d)) => Escape(d)
+        | Some(`Action(a)) => Action(a)
+        | None => Action(action)
         }
-      | {
-          key: D("c" | "C"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Copy
-      | {
-          key: D("x" | "X"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("x" | "X"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Cut
-      | {
-          key: D("v" | "V"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("v" | "V"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Paste
-      /* Key.t carries open DOM key name strings, not a closed variant; any
-       * key other than bare-caret handoffs and clipboard shortcuts goes to
-       * normal editor handling. */
-      | _ =>
-        /* 3. Normal editor key handling:
-         *    context menu (capture listener) → Selection → Keyboard */
-        switch (Selection.handle_key_event(~selection=(), ~takes, model, key)) {
-        | Some(action) => Action(action)
-        | None => Ignore
-        }
+      | Some(action) => Action(action)
+      | None => Ignore
       }
     };
 
@@ -1361,7 +1329,14 @@ module View = {
           | _ =>
             /* Before the selection arrives, this model's caret is still where
                it was before the click, so it cannot decide a handoff. */
-            switch (dispatch_key(~takes, ~handoff=selected, model, key)) {
+            switch (
+              dispatch_key(
+                ~takes,
+                ~handoff=selected && !keys_on_focus,
+                model,
+                key,
+              )
+            ) {
             | Escape(dir) =>
               Effect.Many([Effect.Prevent_default, escape(dir)])
             | Copy =>
