@@ -422,7 +422,31 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
-let all: list(t) = [
+/* Count the typing reader directly even if Menhir learns to read =-. */
+let by_typing: list(t) = [
+  {
+    name: "typed let chain",
+    text: n => "let change=-5 in\n" ++ EditorWork.let_chain(n),
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "typed module",
+    text: n =>
+      "let change=-5 in\nmodule M = {\n"
+      ++ String.concat(
+           ";\n",
+           List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
+         )
+      ++ "\n} in M.x0",
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+];
+
+let other: list(t) = [
   {
     name: "nested derivations",
     text: nested_derivations,
@@ -680,3 +704,5 @@ let all: list(t) = [
     probed: false,
   },
 ];
+
+let all = by_typing @ other;

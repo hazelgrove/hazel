@@ -191,6 +191,9 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
+    /* CoCtx.union looks up each name in the growing association list
+       of a module's members (VarMap.contains). */
+    hold(2., Statics, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
@@ -337,10 +340,17 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       ),
     );
   let text = family.text(n);
+  let by_typing =
+    List.exists(
+      (f: Families.t) => f.name == family.name,
+      Families.by_typing,
+    );
   skip_uncounted();
   let (zipper, parse) =
     count(() =>
-      PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
+      by_typing
+        ? Parser.to_zipper(~root=Exp, text)
+        : PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );
   let zipper = Option.get(zipper);
   let (_, make_term) =

@@ -3,9 +3,10 @@ open Poly;
 
 /* Linear-time text→segment for agent chunk inserts.
 
-   The simulated-typing parser (Parser.to_segment) is quadratic in chunk
-   size — each char pays a remold/regrout over the chunk-so-far — which
-   reads as a hung editor on multi-KB chunks. This fast path:
+   The simulated-typing parser (Parser.to_segment) settles the code after
+   each char. It sets finished pieces aside, but is still far slower, and
+   quadratic where there is no place to cut, as in one long expression
+   without blanks. This fast path:
 
      1. lexes the source once, keeping every token's text and the gap
         (whitespace/comments) before it;

@@ -5204,6 +5204,12 @@ let whitespace_normalization_tests = (
    AGGREGATE ALL TESTS
    ============================================================ */
 
+/* The same oversized literal, alone and in a tuple Menhir refuses. */
+let oversized_literal = () =>
+  "\""
+  ++ String.make(CompositionGo.Local.PerformUtils.max_chunk_chars, 'x')
+  ++ "\"";
+
 /* Module MEMBER operations: paths descend into module literals
    ("m/x"). The node map chains through the statics expansion
    (wrapper Let/TyAlias keyed by Mod item ids), so the same eight tools
@@ -5505,36 +5511,28 @@ let module_member_tests = (
         Alcotest.fail("unexpected failure kind: " ++ Action.Failure.show(e))
       }
     }),
-    test_case(
-      "oversized chunk on the fast path succeeds",
-      `Slow,
-      () => {
-        /* The size cap guards only the quadratic fallback; Menhir-
-           parseable chunks of any size take the linear fast path. Slow:
-           re-selecting the new 400-term definition to revalidate its
-           projectors (Select.term) walks it token by token. */
-        let big =
-          String.concat(~sep=" + ", List.init(400, ~f=string_of_int));
-        switch (
-          run_agent_action("let a = 1 in ?", Update(Definition, "a", big))
-        ) {
-        | Ok(_) => ()
-        | Error(e) =>
-          Alcotest.fail(
-            "fast path should take oversized parseable chunks: "
-            ++ Action.Failure.show(e),
-          )
-        };
-      },
-    ),
+    test_case("oversized chunk on the fast path succeeds", `Slow, () => {
+      switch (
+        CompositionGo.Local.PerformUtils.introduce(
+          ~fast=true,
+          Zipper.init(),
+          oversized_literal(),
+        )
+      ) {
+      | Ok(_) => ()
+      | Error(e) =>
+        Alcotest.fail(
+          "fast path should take oversized parseable chunks: "
+          ++ Action.Failure.show(e),
+        )
+      }
+    }),
     test_case(
       "oversized fallback chunk is rejected with guidance",
       `Quick,
       () => {
-        /* Bare comma tuple: editor-parseable, Menhir-rejected even with
-           hole completion, so this reliably exercises the capped
-           fallback. */
-        let big = String.concat(~sep=", ", List.init(900, ~f=string_of_int));
+        /* The bare comma makes Menhir refuse the same large literal. */
+        let big = "1, " ++ oversized_literal();
         switch (
           run_agent_action("let a = 1 in ?", Update(Definition, "a", big))
         ) {
@@ -5550,6 +5548,25 @@ let module_member_tests = (
           Alcotest.fail(
             "unexpected failure kind: " ++ Action.Failure.show(e),
           )
+        };
+      },
+    ),
+    test_case(
+      "the recovering reader accepts a tuple past the old cap",
+      `Slow,
+      () => {
+        /* Exercise recovery directly. Re-selecting the 900 entries
+           after an update would dominate the cost of the test. */
+        let big = String.concat(~sep=", ", List.init(900, ~f=string_of_int));
+        switch (
+          CompositionGo.Local.PerformUtils.introduce_slow(
+            ~root=Exp,
+            Zipper.init(),
+            big,
+          )
+        ) {
+        | Ok(_) => ()
+        | Error(e) => Alcotest.fail(Action.Failure.show(e))
         };
       },
     ),
