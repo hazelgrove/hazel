@@ -9,31 +9,24 @@ let find_exp_id = Exp.find_by_id;
    one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
    are a `pause` filter directly around a redex and the redex (#2331), or the
    `e : t` that substitution into a mismatched annotation leaves around a copy
-   of `e` (#2790). */
+   of `e` (#2790).
+
+   The first of them that [f] holds of, given its number too, with that number;
+   if there is none, how many there are. */
 let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
-  /* Stop at the requested occurrence, as Exp.find_by_id does. On a miss
-     keep the number seen for exp_idx's diagnostic. */
-  module M = {
-    exception Found(int, Exp.t);
-  };
   let index = ref(0);
-  switch (
-    Exp.map_term(
-      ~f_exp=
-        (cont, exp) => {
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            if (f(index^, exp)) {
-              raise(M.Found(index^, exp));
-            };
-            incr(index);
-          };
-          cont(exp);
-        },
-      e2,
-    )
-  ) {
-  | exception (M.Found(i, exp)) => Ok((i, exp))
-  | _ => Error(index^)
+  let is_meant = exp =>
+    Equality.ignoring_ascriptions.exp(exp, e1)
+    && (
+      f(index^, exp)
+      || {
+        incr(index);
+        false;
+      }
+    );
+  switch (Exp.find_subterm(~f=is_meant, e2)) {
+  | Some(exp) => Ok((index^, exp))
+  | None => Error(index^)
   };
 };
 
