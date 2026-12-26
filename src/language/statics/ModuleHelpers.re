@@ -561,32 +561,7 @@ let lower =
   };
 };
 
-/* Recursively strip ascription annotations from module patterns
-   in let/tyalias expressions. */
-let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let({ term: Asc(p, _), _ }, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | Let(p, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, strip_module_sig_pats(body)) |> rewrap
-  | Parens(inner) => Parens(strip_module_sig_pats(inner)) |> rewrap
-  | _ => exp
-  };
-}
-and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
+let rec strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
   let (term, rewrap) = Pat.unwrap(pat);
   switch (term) {
   | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
@@ -595,22 +570,8 @@ and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
   };
 };
 
-/* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
-let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let(p, def, body) =>
-    Let(p, def, restore_module_body_id(~id, body)) |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, restore_module_body_id(~id, body)) |> rewrap
-  | Parens(inner) => Parens(restore_module_body_id(~id, inner)) |> rewrap
-  | Tuple(_) => IdTagged.fast_copy(id, exp)
-  | _ => exp
-  };
-};
-
-/* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels. */
+/* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels.
+   An item that is a syntax error keeps the label that says which. */
 let reclassify_expanded_module_items =
     (items: list(Mod.t), m: StaticsBase.Map.t) =>
   List.fold_left(
@@ -619,7 +580,7 @@ let reclassify_expanded_module_items =
         let ids = IdTagged.ids(item);
         let mod_cls = Cls.Mod(Mod.cls_of_term(item.term));
         switch (StaticsBase.Map.lookup_exp(IdTagged.rep_id(item), m)) {
-        | Some(info) =>
+        | Some(info) when !Info.is_syntax_error(InfoExp(info)) =>
           StaticsBase.Map.add_info(
             ids,
             Info.InfoExp({
@@ -628,6 +589,7 @@ let reclassify_expanded_module_items =
             }),
             m,
           )
+        | Some(_)
         | None => m
         };
       },
@@ -670,11 +632,32 @@ let module_actual_type =
   Prod(fields) |> Typ.temp;
 };
 
-/* Post-process expanded module elaboration to hide expansion-only wrappers. */
-let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
-  expanded_elab
-  |> strip_module_sig_pats
-  |> restore_module_body_id(~id=module_exp_id);
+/* The elaboration of a module, made from that of its expansion. The patterns
+   of the items lose their ascriptions, while the definitions keep theirs:
+   those are the user's. And the tuple that closes the module gets the
+   module's id, which elaborating the tuple has lost. Also the path to that
+   tuple: the items, each inside the one before, and the tuple. */
+let rec module_elab =
+        (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
+  let (term, rewrap) = Exp.unwrap(expanded_elab);
+  let around = (body, item_of) => {
+    let (body, path) = module_elab(~module_exp_id, body);
+    let item = item_of(body) |> rewrap;
+    (item, [item, ...path]);
+  };
+  switch (term) {
+  | Let(p, def, body) =>
+    around(body, body => Let(strip_module_sig_pats_in_pat(p), def, body))
+  | TyAlias(tpat, typ, body) =>
+    around(body, body => TyAlias(tpat, typ, body))
+  | Parens(body) => around(body, body => Parens(body))
+  | Tuple(_) =>
+    let tuple = IdTagged.fast_copy(module_exp_id, expanded_elab);
+    (tuple, [tuple]);
+  /* Not made by an item (lower): no more items are inside it. */
+  | _ => (expanded_elab, [expanded_elab])
+  };
+};
 
 /* Strip the module pattern's signature, keeping the definition checked
    by Let. Its expected type may include an implicit quantifier.

@@ -3,14 +3,15 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-let checks_in_seconds = (~well_typed=true, name, program: unit => Exp.t) =>
+let checks_in_seconds =
+    (~well_typed=true, ~speed=`Quick, name, program: unit => Exp.t) =>
   Alcotest.test_case(
     name,
-    `Quick,
+    speed,
     () => {
       let exp = program();
       let t0 = Stdlib.Sys.time();
-      let s = statics(exp);
+      let s = statics_only(exp);
       let dt = Stdlib.Sys.time() -. t0;
       Alcotest.check(
         Alcotest.bool,
@@ -78,10 +79,12 @@ let nested = (~depth, level): Exp.t => {
 };
 
 /* The same for functions that call themselves, which took 3^n passes: over
-   a minute. */
-let nested_recursive_lets_are_fast = (~well_typed=?, ~depth=12, what, level) =>
+   a minute. The most expensive ones are left to the full run. */
+let nested_recursive_lets_are_fast =
+    (~well_typed=?, ~speed=?, ~depth=12, what, level) =>
   checks_in_seconds(
     ~well_typed?,
+    ~speed?,
     Printf.sprintf("%d nested %s check in a few seconds", depth, what),
     () =>
     nested(~depth, level)
@@ -151,10 +154,11 @@ let rec gen_recursive_lets = (~fns, ~vars, size): QCheck.Gen.t(string) => {
 /* A let's early passes see its binders at other types than its final one (?
    when unannotated), and may skip what is inside a definition, so an info
    kept from one of them, or missing, shows here. */
-let qcheck_uses_see_binder_types =
-  QCheck.Test.make(
-    ~name="every use of a variable has the type its binder records",
+let uses_see_binder_types =
+  QuickAndSlow.law(
+    ~quick=25,
     ~count=100,
+    "every use of a variable has the type its binder records",
     QCheck.make(
       ~print=Fn.id,
       QCheck.Gen.(
@@ -545,7 +549,9 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
-      "recursive functions in a label builtin's tuple", (i, inner) =>
+      ~speed=`Slow,
+      "recursive functions in a label builtin's tuple",
+      (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> let (y, _) = project_labels((a=(%s), b=2), `a`, `b`) in y + f%d(x - 1) in f%d(1) + 1",
         i,
@@ -556,6 +562,7 @@ let tests = (
     ),
     nested_recursive_lets_are_fast(
       ~well_typed=false,
+      ~speed=`Slow,
       "recursive functions in the type of a list pattern's element",
       (i, inner) =>
       Printf.sprintf(
@@ -615,18 +622,25 @@ let tests = (
   ]
   @ List.map(
       [
-        ("an ascription's proof type", "(? : proof_of (", ") == 1 end)", true),
+        (
+          "an ascription's proof type",
+          "(? : proof_of (",
+          ") == 1 end)",
+          true,
+          `Quick,
+        ),
         (
           "a type argument",
           "(typfun a -> 1)@<proof_of (",
           ") == 1 end>",
           true,
+          `Slow,
         ),
-        ("a hole in a type", "(? : Int (", "))", false),
+        ("a hole in a type", "(? : Int (", "))", false, `Quick),
       ],
-      ~f=((what, before, after, well_typed)) =>
+      ~f=((what, before, after, well_typed, speed)) =>
       nested_recursive_lets_are_fast(
-        ~well_typed, "recursive functions in " ++ what, (i, inner) =>
+        ~well_typed, ~speed, "recursive functions in " ++ what, (i, inner) =>
         Printf.sprintf(
           "let f%d = fun x : Int -> let _ = %s%s%s in f%d(x - 1) in f%d(1) + 1",
           i,
@@ -651,6 +665,7 @@ let tests = (
     ),
     nested_recursive_lets_are_fast(
       ~depth=16,
+      ~speed=`Slow,
       "recursive functions in a proof type under unary negation",
       (i, inner) =>
       Printf.sprintf(
@@ -729,16 +744,15 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
-      ~depth=20, "functions with a derivation", (_, inner) =>
+      ~depth=20, ~speed=`Slow, "functions with a derivation", (_, inner) =>
       Printf.sprintf(
         "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
         inner,
       )
     ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_uses_see_binder_types,
-    ),
+  ]
+  @ uses_see_binder_types
+  @ [
     quote_is_checked(
       "unannotated",
       "let $f = fun x : Int -> (let d = of_alfa_exp $f end in 1) in $f(1)",

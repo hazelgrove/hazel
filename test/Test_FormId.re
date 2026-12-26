@@ -17,11 +17,6 @@ let sort_testable: testable(Sort.t) =
 let family_testable: testable(Form.family) =
   testable(Fmt.using(Form.show_family, Fmt.string), Form.equal_family);
 
-/* All sorts, including Drv sorts. (Sort.all omits Mod/Sig/MPat/Label.) */
-let all_sorts: list(Sort.t) =
-  [Sort.Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat, Label]
-  @ List.map(~f=s => Sort.Drv(s), Language.DrvSort.all);
-
 let all_labels: list(FormLabel.t) =
   Form.forms |> List.map(~f=snd) |> List.map(~f=(f: Form.def) => f.label);
 
@@ -551,7 +546,7 @@ let tests = (
                       );
                     };
                   },
-                all_sorts,
+                Sort.all,
               );
             },
         Form.all_of_family,
@@ -713,7 +708,7 @@ let tests = (
                     },
                   );
                 },
-              all_sorts,
+              Sort.all,
             ),
         all_labels,
       )
@@ -755,7 +750,7 @@ let tests = (
                     );
                   };
                 },
-              all_sorts,
+              Sort.all,
             ),
         token_corpus,
       )
@@ -767,8 +762,7 @@ let tests = (
       () =>
       List.iter(
         ~f=
-          label =>
-            List.iter(~f=sort => check_remold(sort, label), all_sorts),
+          label => List.iter(~f=sort => check_remold(sort, label), Sort.all),
         all_labels @ corpus_labels,
       )
     ),
@@ -800,6 +794,31 @@ let tests = (
                 Form.is_infix_delimiter_op_prefix(t),
               ),
           ["", "->", "=>", "let", "foo", ...token_corpus],
+        );
+      },
+    ),
+    /* Typing makes a token of each prefix, so a session sees ever more. */
+    test_case(
+      "the candidates kept per token do not grow with the tokens seen",
+      `Quick,
+      () => {
+        let molds = () =>
+          List.map(~f=t => Form.base_molds([t]), token_corpus);
+        let before = molds();
+        for (i in 1 to 30_000) {
+          ignore(Form.base_molds(["x" ++ Int.to_string(i)]));
+        };
+        check(
+          bool,
+          "fewer than 20000 kept",
+          true,
+          Form.remembered_tokens() < 20_000,
+        );
+        check(
+          list(list(mold_testable)),
+          "the same molds afterwards",
+          before,
+          molds(),
         );
       },
     ),

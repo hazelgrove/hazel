@@ -464,14 +464,14 @@ let incr_eval_overlay = (content: option(Node.t)): list(Node.t) => [
   ),
 ];
 
-/* Decides whether the overlay has content (a prediction exists and the
+/* Decides whether the overlay has content (there is a cache and the
    deco is shown or evaluation is pending); the slot is kept either way. */
 let incr_eval_overlay_for =
-    (~predicted_reuse: option('a), ~show: bool, content: 'a => Node.t)
+    (~incr_eval: option('a), ~show: bool, content: 'a => Node.t)
     : list(Node.t) =>
   incr_eval_overlay(
-    switch (predicted_reuse, show) {
-    | (Some(predicted_reuse), true) => Some(content(predicted_reuse))
+    switch (incr_eval, show) {
+    | (Some(incr_eval), true) => Some(content(incr_eval))
     | (Some(_), false)
     | (None, true)
     | (None, false) => None
@@ -790,16 +790,17 @@ module View = {
         ~signal: event => Ui_effect.t(unit),
         ~edit_mode: EditMode.t(Update.t, unit),
         ~overlays: list(Node.t)=[],
-        ~lines: bool=false,
+        ~lines: bool,
         ~cull: bool=false,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
-        ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
+        ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
         ~show_active_eval: bool=false,
         ~expand_selection=?,
+        ~shown,
         model: Model.t,
       ) => {
     let selected = EditMode.is_active(edit_mode);
@@ -835,22 +836,18 @@ module View = {
       };
     let copy_selection = () => {
       let z = model.editor.state.zipper;
-      let segment = Printer.copied_segment(z);
-      let full =
-        Printer.of_segment(~refractors=z.refractors.manuals, segment);
-      let str = Zipper.trim_selected_text(~printed=segment, z, full);
+      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
       /* Cache for paste reuse only when nothing was trimmed: a trimmed
          sub-token string must re-parse on paste, not round-trip to the
          full segment. */
       let cache_for_paste =
-        String.equal(str, full)
-        && !selection_has_refractors(z.refractors, segment)
+        is_whole && !selection_has_refractors(z.refractors, segment)
           ? Effect.of_sync_fun(
-              () => Haz3lcore.Parser.set_segment_cache(Some(segment), str),
+              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
               (),
             )
           : Effect.Ignore;
-      Effect.Many([cache_for_paste, JsUtil.write_clipboard(str)]);
+      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
     };
     let paste_from_clipboard = () =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
@@ -1014,21 +1011,21 @@ module View = {
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
-    /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
+    /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
     let incr_eval_deco =
       incr_eval_overlay_for(
-        ~predicted_reuse,
+        ~incr_eval,
         ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
-        predicted_reuse =>
+        incr_eval =>
         Highlight.incr_eval(
           ~font_metrics=globals.font_metrics,
           ~syntax=model.editor.syntax,
           ~pending_eval_ids,
           ~show_active_eval,
           ~show_frozen=globals.settings.show_incremental_deco,
-          predicted_reuse,
+          incr_eval,
         )
       );
     let overlays =

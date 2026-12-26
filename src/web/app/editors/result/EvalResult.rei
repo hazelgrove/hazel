@@ -14,7 +14,6 @@ module Model: {
       Util.Calc.t(Language.ProgramResult.t(Language.ProgramResult.inner)),
     dynamics: Util.Calc.saved(option(Language.Dynamics.t)),
     incr_eval: Util.Calc.saved(Language.EvaluatorState.incr_eval),
-    predicted_reuse: Language.EvaluatorState.incr_eval,
     streaming_outbox:
       Util.Calc.saved(
         option(Language.IncrEval.outbox(Language.EvaluatorState.t)),
@@ -35,7 +34,17 @@ module Model: {
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
   let dynamics: t => Language.Dynamics.Map.t;
-  let predicted_reuse: t => Language.EvaluatorState.incr_eval;
+  type shown =
+    | Nothing
+    | Message(Language.ProgramResult.error)
+    | Editor(option(Language.ProgramResult.pending_phase));
+  let shown:
+    (
+      ~dynamics: bool,
+      Language.ProgramResult.t(Language.ProgramResult.inner)
+    ) =>
+    shown;
+  let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
   let pending_eval_ids: t => list(Language.Id.t);
   let get_elaboration: t => option(Language.Exp.t);
@@ -48,9 +57,7 @@ module Update: {
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
-    | UpdateStreamingEval(
-        Language.IncrEval.outbox(Language.EvaluatorState.t),
-      )
+    | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;

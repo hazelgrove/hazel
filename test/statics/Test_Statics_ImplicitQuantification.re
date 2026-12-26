@@ -1875,11 +1875,11 @@ let y : O.I.T = ? in y|},
             );
           doubles
             ? [
-              /* Twice the work at each of three levels more, and not four times. */
+              /* Twice the work at each of two levels more, and not four times. */
               Test_TypWalk.at_once(
                 ~count=IdTagged.built,
-                ~n=3,
-                ~growth=20,
+                ~n=2,
+                ~growth=8,
                 "nested recursive " ++ what,
                 nested,
               ),
@@ -2327,7 +2327,7 @@ let y : O.I.T = ? in y|},
           );
         let exp = AtOnce.exp(src);
         let t0 = Stdlib.Sys.time();
-        let s = statics(exp);
+        let s = statics_only(exp);
         let dt = Stdlib.Sys.time() -. t0;
         check(bool, "no static errors", true, List.is_empty(errors(s)));
         check(

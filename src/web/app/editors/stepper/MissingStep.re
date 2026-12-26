@@ -604,6 +604,7 @@ module View = {
                           [
                             CodeEditable.View.view(
                               ~globals,
+                              ~shown=false,
                               ~signal=
                                 fun
                                 | MakeActive =>
@@ -620,6 +621,7 @@ module View = {
                                     | _ => None
                                     },
                                 }),
+                              ~lines=false,
                               ~dynamics=Dynamics.Map.empty,
                               editor,
                             ),
