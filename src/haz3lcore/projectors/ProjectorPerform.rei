@@ -1,6 +1,6 @@
 let init:
   (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) =>
-  option(ProjectorBase.syntax);
+  option(Base.piece);
 let can_newline_in_string: ZipperBase.t => bool;
 let insert_text_in_string:
   (ZipperBase.t, string, ~elaborated: Language.TermBase.exp_t) =>

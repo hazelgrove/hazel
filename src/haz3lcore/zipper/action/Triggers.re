@@ -215,8 +215,11 @@ let refractor_to_invoke_text =
   | Color => refractor_to_invoke(kind, seg)
   };
 
+/* No unparenthesize here: projecting no longer wraps the syntax in
+   parens, so stripping a paren layer on the way back out would eat the
+   author's own parens instead of one we added. */
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
-  refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
+  refractor_to_invoke(pr.kind, pr.syntax);
 
 let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
@@ -296,11 +299,23 @@ let destruct = (z: t): option(t) =>
     let (l, _) = ListUtil.split_last(fst(z.relatives.siblings));
     let last =
       switch (kind, syntax) {
-      | (Livelit, Tile({ children: [[name, ..._]], _ })) => [name]
+      /* A livelit use, `^name(model)`, leaves its name: written bare, or
+         in the parens of a syntax saved before projectors took segments. */
+      | (
+          Livelit,
+          [
+            Tile({
+              form: Form.Compound(Parens),
+              children: [[name, ..._]],
+              _,
+            }),
+          ],
+        )
+      | (Livelit, [name, Tile(_)]) => [name]
       /* Wildcard is intentional: every projector kind is matched
-         explicitly in the arms below, and every non-livelit-tile syntax
-         shape delegates restoration to Piece.unparenthesize. */
-      | (Livelit, _) => Piece.unparenthesize(syntax)
+         explicitly in the arms below, and every other syntax shape is
+         restored as it is. */
+      | (Livelit, _) => syntax
       | (Fold, _)
       | (Probe, _)
       | (Statics, _)
@@ -313,7 +328,7 @@ let destruct = (z: t): option(t) =>
       | (Csv, _)
       | (HTML, _)
       | (Keybinding, _)
-      | (Color, _) => Piece.unparenthesize(syntax)
+      | (Color, _) => syntax
       };
     Some(Zipper.update_siblings(((_, r)) => (l @ last, r), z));
   | _ => None

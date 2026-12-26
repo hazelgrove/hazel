@@ -247,13 +247,12 @@ module Projectors = {
     | [] =>
       switch (Indicated.for_index(z)) {
       | Some({ piece: Projector({ syntax, _ }), _ }) =>
-        MakeTerm.for_projection(Piece.unparenthesize(syntax))
+        MakeTerm.for_projection(syntax)
       | _ =>
         let* info = Indicated.ci_of(z, info_map);
         Language.Info.any_of(info);
       }
-    | [Projector({ syntax, _ })] =>
-      MakeTerm.for_projection(Piece.unparenthesize(syntax))
+    | [Projector({ syntax, _ })] => MakeTerm.for_projection(syntax)
     | seg => MakeTerm.for_projection(seg)
     };
 

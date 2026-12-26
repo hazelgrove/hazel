@@ -2030,9 +2030,9 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     | Grout(_) => []
     | Projector({ id, kind, model, syntax, _ } as pr) =>
       let _ = log_projector(pr);
-      let sort = Piece.sort(syntax) |> fst;
-      let seg = Piece.unparenthesize(syntax);
-      let inner = go_s(sort, Segment.skel(seg), level_of(seg));
+      let skel = Segment.skel(syntax);
+      let level = level_of(syntax);
+      let inner = go_s(sort_of(skel, level), skel, level);
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {

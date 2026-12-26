@@ -32,7 +32,7 @@ let rec ids = (seg: Segment.t): list(Id.t) =>
           Piece.id(p),
           ...switch (p) {
              | Tile(t) => List.concat_map(t.children, ~f=ids)
-             | Projector(pr) => ids([pr.syntax])
+             | Projector(pr) => ids(pr.syntax)
              | Grout(_)
              | Secondary(_) => []
              },

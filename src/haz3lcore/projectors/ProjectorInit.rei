@@ -1,7 +1,7 @@
 let to_module: ProjectorCore.Kind.t => (module ProjectorBase.Cooked);
 let init:
   (ProjectorCore.Kind.t, ProjectorBase.syntax, Language.Any.t) =>
-  option(ProjectorBase.syntax);
+  option(Base.piece);
 let init_or_noop:
   (ProjectorCore.Kind.t, ProjectorBase.syntax, Language.Any.t) =>
   ProjectorBase.syntax;

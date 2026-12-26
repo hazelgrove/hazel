@@ -20,7 +20,7 @@ and tile = {
   shards: list(int),
   children: list(segment),
 }
-and projector = ProjectorCore.t(piece);
+and projector = ProjectorCore.t(segment);
 
 let map_piece: (~f_piece: (piece => piece, piece) => piece, piece) => piece;
 

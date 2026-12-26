@@ -628,7 +628,12 @@ module Indicated = {
               tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
             },
             [
-              p.syntax |> Piece.sort |> fst |> Sort.to_string,
+              (
+                try(Segment.sort_of(Segment.skel(p.syntax), p.syntax)) {
+                | _ => Sort.Any
+                }
+              )
+              |> Sort.to_string,
               "caret",
               "indicated",
             ],

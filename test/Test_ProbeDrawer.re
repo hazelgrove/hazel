@@ -970,10 +970,12 @@ let tests = (
                   ProjectorCore.mk(
                     ~id=info.id,
                     Probe,
-                    Piece.Secondary({
-                      id: Id.mk(),
-                      content: Whitespace(" "),
-                    }),
+                    [
+                      Piece.Secondary({
+                        id: Id.mk(),
+                        content: Whitespace(" "),
+                      }),
+                    ],
                     Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
                   ),
                 info,

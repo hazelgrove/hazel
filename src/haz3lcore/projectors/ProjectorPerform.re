@@ -1,4 +1,3 @@
-open ProjectorBase;
 open Util;
 open OptUtil.Syntax;
 
@@ -39,20 +38,19 @@ let init =
       seg: Base.segment,
       ~elaborated: Language.Exp.t,
     )
-    : option(syntax) => {
+    : option(Base.piece) => {
   let (module P) = ProjectorInit.to_module(kind);
-  let orig_piece = Segment.parenthesize(seg);
   let any = MakeTerm.for_projection(seg);
 
   /* Try raw syntax first; for elaborate_syntax projectors, fall back to the
      elaborated form keyed by the term's id. */
-  switch (Option.bind(any, ~f=ProjectorInit.init(kind, orig_piece, _)), any) {
+  switch (Option.bind(any, ~f=ProjectorInit.init(kind, seg, _)), any) {
   | (Some(_) as result, _) => result
   | (None, Some(Exp(exp))) when P.elaborate_syntax =>
     let* elab_exp =
       Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
     let+ model_str = P.init(Exp(elab_exp));
-    Base.Projector(ProjectorCore.mk(kind, orig_piece, model_str));
+    Base.Projector(ProjectorCore.mk(kind, seg, model_str));
   | (None, _) => None
   };
 };
@@ -76,14 +74,12 @@ let replace_selection_and_unselect =
   |> Zipper.replace_selection(focus, [piece])
   |> Zipper.directional_unselect(focus);
 
-let remove = (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t => {
-  let seg = Piece.unparenthesize(piece);
+let remove = (seg: Base.segment, focus: Direction.t, z: Zipper.t): Zipper.t =>
   /* If it's a convex tile, unselect; otherwise, leave selection to guarantee you can toggle */
   switch (seg) {
   | [piece] => replace_selection_and_unselect(piece, Right, z)
   | _ => Zipper.replace_selection(focus, seg, z)
   };
-};
 
 let update_piece =
     (f: Base.projector => Base.projector, id: Id.t, piece: Base.piece)
@@ -198,7 +194,7 @@ let join_text_lines = (z: Zipper.t, id: Id.t, start, finish, d) => {
   switch (Zipper.generalized_neighbor(Right, z)) {
   | Some(Projector(pr))
       when Id.equal(pr.id, id) && ProjectorCore.Kind.equal(pr.kind, TextArea) =>
-    let seg = Piece.unparenthesize(pr.syntax);
+    let seg = Segment.unparenthesize(pr.syntax);
     let* any = MakeTerm.for_projection(seg);
     let* text = TextAreaProj.string_of(any);
     let* (joined, caret) =
@@ -295,17 +291,15 @@ let go =
     switch (z.selection.content) {
     | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
       /* Remove projector: restore original syntax */
-      let restore_syntax = pr.syntax;
-      let underlying_seg = Piece.unparenthesize(restore_syntax);
       let z =
-        switch (seg_root_id(underlying_seg)) {
+        switch (seg_root_id(pr.syntax)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(restore_syntax, focus, z));
+      Some(remove(pr.syntax, focus, z));
     | [Projector(pr)] =>
       /* Switch projector kind: migrate refractor to new projector */
-      let+ piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
+      let+ piece = init(kind, pr.syntax, ~elaborated);
       let z =
         switch (piece) {
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
@@ -332,14 +326,13 @@ let go =
     let* (focus, z) = setup_selection(z);
     switch (z.selection.content) {
     | [Projector(pr)] =>
-      let restore_syntax = pr.syntax;
-      let underlying_seg = Piece.unparenthesize(restore_syntax);
+      /* Migrate refractor back to underlying term */
       let z =
-        switch (seg_root_id(underlying_seg)) {
+        switch (seg_root_id(pr.syntax)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(restore_syntax, focus, z));
+      Some(remove(pr.syntax, focus, z));
     | _ => None
     };
   };
@@ -389,11 +382,10 @@ let go =
     | Some(id) =>
       Util.AgentPulse.projector_commit := true;
       /* Trim padding added by lift_syntax(~inline=false), then wrap.
-       * Only refractors (which sit on ordinary source syntax, with no
-       * storage wrapper) drop an existing paren layer first. A syntax
-       * projector's stored syntax gets an extra wrapper that mk_info
-       * removes, so its value keeps its own parens: stripping a card
-       * tuple's here would leave its next view a bare comma sequence. */
+       * Only refractors (which sit on ordinary source syntax) drop an
+       * existing paren layer first. A syntax projector's value keeps its
+       * own parens: stripping a card tuple's here would leave its next
+       * view a bare comma sequence. */
       let is_refractor = ProjectorCore.Kind.is_refractor(kind);
       let trimmed_seg =
         seg |> Segment.trim_secondary(Right) |> Segment.trim_secondary(Left);
@@ -440,17 +432,22 @@ let go =
           };
         };
       } else {
-        Ok(
-          update(
-            p =>
-              {
-                ...p,
-                syntax: parenthesized_piece,
-              },
-            id,
-            z,
-          ),
-        );
+        /* A projector keeps its own paren layer, or its absence: syntax
+           that stood bare in its place may stand bare again, and syntax
+           that came in parens keeps them. */
+        let f = (p: Base.projector) => {
+          let bare =
+            switch (p.syntax) {
+            | [Tile({ form: Form.Compound(Parens), children: [_], _ })] =>
+              false
+            | _ => true
+            };
+          {
+            ...p,
+            syntax: bare ? trimmed_seg : [parenthesized_piece],
+          };
+        };
+        Ok(update(f, id, z));
       };
     }
   | SetModel(idx, kind, new_model) =>
@@ -587,7 +584,7 @@ let try_place_syntax_projector =
     | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
       Some(z)
     | [Projector(pr)] =>
-      let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
+      let* piece = init(kind, pr.syntax, ~elaborated);
       let z =
         switch (piece) {
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
@@ -620,15 +617,14 @@ let try_toggle_syntax_projector =
   with_selection_after_term(~term_data, id, z, (focus, z) =>
     switch (z.selection.content) {
     | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
-      let underlying_seg = Piece.unparenthesize(pr.syntax);
       let z =
-        switch (seg_root_id(underlying_seg)) {
+        switch (seg_root_id(pr.syntax)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
       Some(remove(pr.syntax, focus, z));
     | [Projector(pr)] =>
-      let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
+      let* piece = init(kind, pr.syntax, ~elaborated);
       let z =
         switch (piece) {
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
@@ -654,9 +650,8 @@ let try_remove_syntax_projector =
   with_selection_after_term(~term_data, id, z, (focus, z) =>
     switch (z.selection.content) {
     | [Projector(pr)] =>
-      let underlying_seg = Piece.unparenthesize(pr.syntax);
       let z =
-        switch (seg_root_id(underlying_seg)) {
+        switch (seg_root_id(pr.syntax)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
@@ -712,8 +707,7 @@ let revalidate_projectors_in_segment =
     | Grout(_)
     | Secondary(_) => (z, [piece], false)
     | Projector(pr) =>
-      let inner0 = Piece.unparenthesize(pr.syntax);
-      let (z1, inner_seg, inner_ch) = go_seg(z, inner0);
+      let (z1, inner_seg, inner_ch) = go_seg(z, pr.syntax);
       switch (MakeTerm.for_projection(inner_seg)) {
       | None =>
         let z2 =
@@ -723,9 +717,7 @@ let revalidate_projectors_in_segment =
           };
         (z2, inner_seg, true);
       | Some(any) =>
-        switch (
-          ProjectorInit.init(pr.kind, Segment.parenthesize(inner_seg), any)
-        ) {
+        switch (ProjectorInit.init(pr.kind, inner_seg, any)) {
         | None =>
           let z2 =
             switch (seg_root_id(inner_seg)) {

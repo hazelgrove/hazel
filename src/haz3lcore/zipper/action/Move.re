@@ -140,7 +140,7 @@ let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
         || (
           switch (p) {
           | Tile(t) => List.exists(t.children, ~f=has_id_deep(id))
-          | Projector(pr) => has_id_deep(id, [pr.syntax])
+          | Projector(pr) => has_id_deep(id, pr.syntax)
           | Grout(_)
           | Secondary(_) => false
           }

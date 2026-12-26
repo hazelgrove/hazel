@@ -4692,7 +4692,7 @@ and tile_sorts_of_piece = (p: Piece.t): list((string, Sort.t)) =>
       List.map(~f=tok => (tok, Tile.mold(t).out), Tile.label(t));
     let child_sorts = List.concat_map(~f=tile_sorts_of_seg, t.children);
     label_sorts @ child_sorts;
-  | Projector({ syntax, _ }) => tile_sorts_of_piece(syntax)
+  | Projector({ syntax, _ }) => tile_sorts_of_seg(syntax)
   | Grout(_)
   | Secondary(_) => []
   };

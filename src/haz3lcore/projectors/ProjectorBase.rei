@@ -1,5 +1,5 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type syntax = Base.piece;
+type syntax = Base.segment;
 type external_action =
   | SampleFocus(Action.sample_focus)
   | Probe(Action.probe)
@@ -80,7 +80,7 @@ module View: {
          pieces of code */
       ~bare: bool=?,
       Language.Sort.t,
-      list(syntax)
+      Base.segment
     ) =>
     Virtual_dom.Vdom.Node.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]

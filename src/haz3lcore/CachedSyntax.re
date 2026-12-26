@@ -48,7 +48,7 @@ let t_of_sexp = _ => failwith("Editor.Meta.t_of_sexp");
 let yojson_of_t = _ => failwith("Editor.Meta.yojson_of_t");
 let t_of_yojson = _ => failwith("Editor.Meta.t_of_yojson");
 
-/* The refractor's syntax in the storage wrapper that ProjectorInfo.mk_info
+/* The refractor's syntax in the storage wrapper that Refractors.to_projector
  * removes. The term keeps its own parens: unwrapping them as well would
  * leave a tuple (e.g. a card) as a bare comma sequence, which no renderer
  * can read back. The fallback Secondary covers ids with no resolvable

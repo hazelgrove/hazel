@@ -22,20 +22,24 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
   | HTML => (module Cook(HTMLProj.M))
   };
 
+/* A Projector piece over the given syntax segment, or None when the
+ * projector declines the term. */
 let init =
     (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
-    : option(syntax) => {
+    : option(Base.piece) => {
   let (module P) = to_module(kind);
   P.init(any)
-  |> Option.map(~f=(model): syntax =>
+  |> Option.map(~f=(model): Base.piece =>
        Projector(ProjectorCore.mk(kind, syntax, model))
      );
 };
 
+/* Like [init], but the syntax as it was when the projector declines. */
 let init_or_noop =
-    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t): syntax =>
+    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
+    : Base.segment =>
   switch (init(kind, syntax, any)) {
-  | Some(pr) => pr
+  | Some(pr) => [pr]
   | None => syntax
   };
 
@@ -46,10 +50,10 @@ let init_or_noop_from_str =
       any: Language.Any.t,
       model_str: string,
     )
-    : syntax => {
+    : Base.segment => {
   let (module P) = to_module(kind);
   switch (P.init(any)) {
   | None => syntax
-  | Some(_) => Projector(ProjectorCore.mk(kind, syntax, model_str))
+  | Some(_) => [Projector(ProjectorCore.mk(kind, syntax, model_str))]
   };
 };

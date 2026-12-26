@@ -841,7 +841,7 @@ x",
                     t,
                     ...List.concat_map(t.children, ~f=collect_tiles),
                   ]
-                | Haz3lcore.Piece.Projector(p) => collect_tiles([p.syntax])
+                | Haz3lcore.Piece.Projector(p) => collect_tiles(p.syntax)
                 | Haz3lcore.Piece.Grout(_)
                 | Haz3lcore.Piece.Secondary(_) => [],
             );

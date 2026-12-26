@@ -11,10 +11,10 @@ open Language;
  * See zipper/projectors/ for examples
  * of currently available projectors */
 
-/* The type of syntax which a projector can replace.
- * Right now projectors can replace a single piece */
+/* The type of syntax which a projector can replace: a segment, the
+ * pieces of the term the projector stands for. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type syntax = Base.piece;
+type syntax = Base.segment;
 
 /* Global actions available to handlers in all projectors */
 type external_action =
@@ -162,7 +162,7 @@ module View = {
          pieces of code */
       ~bare: bool=?,
       Sort.t,
-      list(syntax)
+      Base.segment
     ) =>
     Node.t;
 

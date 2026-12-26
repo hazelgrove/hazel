@@ -85,7 +85,7 @@ let mk_info =
     )
     : ProjectorBase.info => {
   id: p.id,
-  syntax: Piece.unparenthesize(p.syntax),
+  syntax: p.syntax,
   statics: Statics.Map.lookup(p.id, statics),
   statics_at: id => Statics.Map.lookup(id, statics),
   dynamics:
@@ -101,7 +101,7 @@ let mk_info =
   elaborated: {
     let (module P) = ProjectorInit.to_module(p.kind);
     if (P.elaborate_syntax) {
-      let seg = Piece.unparenthesize(p.syntax);
+      let seg = Segment.unparenthesize(p.syntax);
       let inner_id =
         try(Some(Segment.root_id(Segment.skel(seg), seg))) {
         | _ => None

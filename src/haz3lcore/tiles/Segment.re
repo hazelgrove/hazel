@@ -1636,14 +1636,11 @@ module IDs = {
         id,
       })
     | Projector(p) =>
-      /* Need to keep projector and contained piece id in-sync */
-      let id = Id.mk();
-      let syntax = replace_piece(~id, p.syntax);
       Projector({
         ...p,
-        syntax,
+        syntax: replace(p.syntax),
         id,
-      });
+      })
     };
   };
 
@@ -1655,7 +1652,7 @@ module IDs = {
     | Tile(t) => [id, ...List.concat_map(~f=all, t.children)]
     | Grout(_)
     | Secondary(_) => [id]
-    | Projector(p) => [id, ...all_piece(p.syntax)]
+    | Projector(p) => [id, ...all(p.syntax)]
     };
   };
 };
@@ -1770,10 +1767,8 @@ module SecondaryCollection = {
                 children,
               )
             | Projector({ syntax, _ }) =>
-              /* Projectors wrap their content in parentheses. Extract the inner
-                 segment and recursively collect secondary from it. */
-              let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(inner_seg, acc);
+              /* Recursively collect secondary from the projector's syntax. */
+              collect_from_seg(syntax, acc)
             | Grout(_)
             | Secondary(_) => acc
             },

@@ -1759,7 +1759,7 @@ let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
 
 let fold_if = (condition, pieces) =>
   if (condition) {
-    let syntax =
+    let wrapped =
       mk_form(
         ~secondary=AutoFormat,
         ~sort=Sort.Exp,
@@ -1767,9 +1767,9 @@ let fold_if = (condition, pieces) =>
         Id.mk(),
         [pieces],
       );
-    switch (MakeTerm.for_projection([syntax])) {
+    switch (MakeTerm.for_projection([wrapped])) {
     | None => failwith("ExpToSegment.fold_if")
-    | Some(any) => [ProjectorInit.init_or_noop(Fold, syntax, any)]
+    | Some(any) => ProjectorInit.init_or_noop(Fold, pieces, any)
     };
   } else {
     pieces;
@@ -1778,14 +1778,6 @@ let fold_if = (condition, pieces) =>
 let fold_fun_if = (condition, f_name: string, pieces, exp) =>
   switch (condition) {
   | `Fold =>
-    let syntax =
-      mk_form(
-        ~secondary=AutoFormat,
-        ~sort=Sort.Exp,
-        Parens,
-        Id.mk(),
-        [pieces],
-      );
     let str =
       FoldProj.sexp_of_t({
         text: f_name,
@@ -1793,7 +1785,7 @@ let fold_fun_if = (condition, f_name: string, pieces, exp) =>
         always_render: true,
       })
       |> Sexplib.Sexp.to_string;
-    [ProjectorInit.init_or_noop_from_str(Fold, syntax, Exp(exp), str)];
+    ProjectorInit.init_or_noop_from_str(Fold, pieces, Exp(exp), str);
   | `Text =>
     let name =
       if (String.length(f_name) >= 2) {
@@ -1816,7 +1808,7 @@ let project_table_if = (should_project, pieces) =>
   if (should_project) {
     switch (MakeTerm.for_projection([pieces])) {
     | None => [pieces]
-    | Some(any) => [ProjectorInit.init_or_noop(Table, pieces, any)]
+    | Some(any) => ProjectorInit.init_or_noop(Table, [pieces], any)
     };
   } else {
     [pieces];
@@ -2794,7 +2786,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Projector({ kind, model }, e) =>
     let id = exp |> Exp.rep_id;
     let+ inner_seg = go(e);
-    let syntax = Segment.parenthesize(inner_seg);
+    let syntax = inner_seg;
     wrap(
       exp,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
@@ -3186,7 +3178,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | Projector({ kind, model }, p) =>
     let id = pat |> Pat.rep_id;
     let+ inner_seg = go(p);
-    let syntax = Segment.parenthesize(inner_seg);
+    let syntax = inner_seg;
     wrap(
       pat,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
@@ -3427,7 +3419,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Projector({ kind, model }, t) =>
     let id = typ |> Typ.rep_id;
     let+ inner_seg = go(t);
-    let syntax = Segment.parenthesize(inner_seg);
+    let syntax = inner_seg;
     wrap(
       typ,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
@@ -4163,7 +4155,7 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
     | Projector(pr) =>
       Projector({
         ...pr,
-        syntax: go_piece(pr.syntax),
+        syntax: go_seg(pr.syntax),
       })
     | Grout(_)
     | Secondary(_) => p
