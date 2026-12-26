@@ -45,6 +45,36 @@ let eval_incr =
   (result, state, state.incr_eval);
 };
 
+/* The batches of results that the page gets when the worker evaluates `exp` in
+ * slices of `step_budget`, including reuse as it happens;
+ * and the info map, and all that is finished at the end. */
+let eval_in_batches =
+    (~step_budget: int, ~prev: EvaluatorState.incr_eval, exp: Exp.t)
+    : (
+        StaticsBase.Map.t,
+        list(IncrEval.outbox(EvaluatorState.t)),
+        EvaluatorState.incr_eval,
+      ) => {
+  let (info_map, elab) = statics_and_elab(exp);
+  let eval_info = StandaloneProgram.eval_info(info_map);
+  let env = Builtins.env_init;
+  let rec go = (batches, evaluation) => {
+    let slice = Evaluator.run_yielding_slice(~step_budget, evaluation);
+    let batch = Evaluator.drain_streaming_outbox(evaluation);
+    let batches = [batch, ...batches];
+    switch (slice) {
+    | EvaluationYielded(evaluation) => go(batches, evaluation)
+    | EvaluationCompleted((_, state)) => (
+        info_map,
+        List.rev(batches),
+        state.incr_eval,
+      )
+    };
+  };
+  Evaluator.start_yielding_evaluation(~prev, ~eval_info, ~env, elab)
+  |> go([]);
+};
+
 /* Replace Atom(Int(from)) with Atom(Int(to_)) everywhere in `exp`,
  * preserving the IdTagged annotation on every node (including on the
  * edited leaf itself — only the payload integer changes, the id stays).
@@ -880,6 +910,17 @@ let test_match_untaken_arm_edit_reuses = () => {
     true,
     has_reuse(incr2),
   );
+};
+
+let test_value_after_empty_case = () => {
+  let before =
+    parse_exp("let absurd : Void -> Int = fun v -> case v end in 1");
+  let (info, _) = statics_and_elab(before);
+  check(bool, "no rule tile", false, Id.Map.mem(info, Id.invalid));
+  let (_, _, prev) = eval_incr(before);
+  let (value, _, _) =
+    eval_incr(~prev, replace_int_lit(~from=1, ~to_=2, before));
+  check(dhexp_typ, "the edited body", parse_exp("2"), value);
 };
 
 /* Match: editing the TAKEN arm produces the new value. */
@@ -2304,7 +2345,9 @@ let lexeme_edit_test =
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
       let has_lex = (l, e: Exp.t) =>
         List.mem(
-          List.map(Exp.annotation_trace(e), ~f=(x: Exp.annotation_entry) =>
+          List.map(
+            Exp.annotation_trace(e).annotated,
+            ~f=((_, x: IdTagged.IdTag.annotation_entry)) =>
             x.lexeme
           ),
           Some(l),
@@ -3118,7 +3161,10 @@ let nan_edit_test =
           Exp.tuple([
             Exp.bool(eq),
             Exp.bool(true),
-            Exp.list_lit([Exp.float(head), Exp.float(Float.nan)]),
+            Exp.list_lit(
+              ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+              [Exp.float(head), Exp.float(Float.nan)],
+            ),
           ])
         );
       let (r1, _, incr1) = eval_incr(exp1);
@@ -3795,6 +3841,41 @@ let check_added_probe = (src, ()) => {
   );
 };
 
+/* Changes the `Int`s in a program's types to `String`, keeping every id: an
+   edit to an annotation alone. */
+let retype_int_to_string = (exp: Exp.t): Exp.t =>
+  TermBase.Exp.map_term(
+    ~f_typ=
+      (continue, t: Typ.t) =>
+        switch (t.term) {
+        | Atom(Int) => {
+            ...t,
+            term: Atom(String),
+          }
+        /* Intentionally a wildcard: only `Int` changes, and every other
+           type, leaf or not, goes to `continue`, the standard traversal,
+           which looks for `Int`s in its children. */
+        | _ => continue(t)
+        },
+    exp,
+  );
+
+/* Only the annotation changes, so the `[]` keeps its id while its
+   elaboration carries a new element type. */
+let test_list_annotation_edit = () => {
+  let exp = parse_exp("let xs : [Int] = [] in xs");
+  let (_, _, incr) = eval_incr(exp);
+  let (result, _, _) = eval_incr(~prev=incr, retype_int_to_string(exp));
+  let (statics, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), result);
+  check(
+    option(testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal)),
+    "the result's type",
+    Some(List(Atom(String) |> Typ.fresh) |> Typ.fresh),
+    Statics.Map.ty_of(Exp.rep_id(result), statics),
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -3938,6 +4019,11 @@ let tests = (
       test_type_application_reuses_after_unrelated_edit,
     ),
     test_case(
+      "Editing a list's annotation re-evaluates the list it types",
+      `Quick,
+      test_list_annotation_edit,
+    ),
+    test_case(
       "Top-level cast call: incremental reuse preserves result",
       `Quick,
       test_toplevel_cast_reuse,
@@ -4076,6 +4162,11 @@ let tests = (
       "Match: untaken-arm edit preserves result and reuses",
       `Quick,
       test_match_untaken_arm_edit_reuses,
+    ),
+    test_case(
+      "Editing the value after an empty case",
+      `Quick,
+      test_value_after_empty_case,
     ),
     test_case(
       "Match: taken-arm edit produces new value",

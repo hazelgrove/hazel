@@ -800,14 +800,29 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
+/* Both runs evaluate the same edited term, so a test has the same site id. */
+let run_of = ((result, state: EvaluatorState.t)): SameResults.run => {
+  result,
+  tests:
+    List.map(TestMap.to_list(state.tests), ~f=((id, reports)) =>
+      (
+        {
+          SameResults.key: Id.show(id),
+          name: () => "the test " ++ Id.show(id),
+        },
+        reports,
+      )
+    ),
+};
+
 /* Runs the programs in turn, each with the cache of the run before it, and
-   checks that each after the first gives what it gives from scratch, its probes'
-   samples included. Skips and `require_comparison` as above. */
+   checks that each after the first gives what it gives from scratch, its test
+   reports and probe samples included. Skips and `require_comparison` as above. */
 let check_incremental_runs =
     (
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
-      ~testable: testable(Exp.t),
+      ~same: option((Exp.t, Exp.t) => bool)=?,
       ~msg: string,
       ~require_comparison: bool,
       /* The programs are random. If the first takes more steps than the limit,
@@ -858,11 +873,20 @@ let check_incremental_runs =
       | (Some((eval_info, elab)), Some(prev)) =>
         switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
         | (
-            Some(LimitedCompleted((e_fresh, state_fresh))),
-            Some(LimitedCompleted((e_incr, state_incr))),
+            Some(LimitedCompleted((_, state_fresh) as fresh)),
+            Some(LimitedCompleted((_, state_incr) as incremental)),
           ) =>
           Option.iter(compared, ~f=incr);
-          check(testable, msg, e_fresh, e_incr);
+          switch (
+            SameResults.difference(
+              ~same?,
+              ~scratch=run_of(fresh),
+              run_of(incremental),
+            )
+          ) {
+          | None => ()
+          | Some({ what, detail }) => failf("%s: %s: %s", msg, what, detail)
+          };
           check_same_samples(
             msg,
             exp,
@@ -889,7 +913,7 @@ let check_incremental_against_fresh =
     (
       ~step_limit=?,
       ~compared=?,
-      ~testable,
+      ~same=?,
       ~msg,
       ~require_comparison,
       ~probes_before=no_probes,
@@ -901,7 +925,7 @@ let check_incremental_against_fresh =
   check_incremental_runs(
     ~step_limit?,
     ~compared?,
-    ~testable,
+    ~same?,
     ~msg,
     ~require_comparison,
     [(probes_before, exp), (probes_after, edited)],
@@ -914,7 +938,6 @@ let check_incremental_against_fresh_after_edit =
       ~step_limit: option(int)=?,
       ~compared: option(ref(int))=?,
       ~literal_index: int,
-      ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
       exp: Exp.t,
@@ -935,7 +958,6 @@ let check_incremental_against_fresh_after_edit =
     check_incremental_against_fresh(
       ~step_limit?,
       ~compared?,
-      ~testable,
       ~msg,
       ~require_comparison,
       exp,
@@ -947,9 +969,10 @@ let check_incremental_against_fresh_after_edit =
    values, for #2457): a stuck result keeps its residual environment, which
    incremental reuse must reproduce. */
 let qcheck_incremental_matches_fresh_after_edit =
-  QCheck.Test.make(
-    ~name="Incremental eval agrees with fresh eval after a literal edit",
+  QuickAndSlow.law(
+    ~quick=10,
     ~count=2000,
+    "Incremental eval agrees with fresh eval after a literal edit",
     QCheck.pair(
       QCheck.nat_small,
       QCheck_Util.arb_exp(~minimal_idents=true, 30),
@@ -957,7 +980,6 @@ let qcheck_incremental_matches_fresh_after_edit =
     ((seed, exp)) => {
       check_incremental_against_fresh_after_edit(
         ~literal_index=seed,
-        ~testable=testable_core_exp,
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison=false,
         exp,
@@ -1027,7 +1049,6 @@ let incremental_recursive_lets_tests =
             | Some((literal_index, _)) =>
               check_incremental_against_fresh_after_edit(
                 ~literal_index,
-                ~testable=testable_core_exp,
                 ~msg=
                   Printf.sprintf(
                     "%s, editing %d: incremental and fresh agree",
@@ -1055,7 +1076,6 @@ let incremental_literal_edit_stuck_result_test =
     () =>
     check_incremental_against_fresh_after_edit(
       ~literal_index=0,
-      ~testable=testable_core_exp,
       ~msg="Incremental eval and fresh eval agree",
       ~require_comparison=true,
       parse_exp("{ let x = (); let _ = 4; let true = A }"),
@@ -1071,7 +1091,6 @@ let incremental_literal_edit_nan_test =
     () =>
     check_incremental_against_fresh_after_edit(
       ~literal_index=0,
-      ~testable=testable_core_exp,
       ~msg="Incremental eval and fresh eval agree",
       ~require_comparison=true,
       parse_exp("(0, nan)"),
@@ -1380,7 +1399,6 @@ let tests = (
     pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
-    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
     incremental_literal_edit_nan_test,
     /* Preservation does not currently hold: stepping can produce a type that
@@ -1393,5 +1411,6 @@ let tests = (
       }
     }),
   ]
+  @ qcheck_incremental_matches_fresh_after_edit
   @ incremental_recursive_lets_tests,
 );

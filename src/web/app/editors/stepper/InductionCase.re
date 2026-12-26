@@ -123,7 +123,9 @@ module F = (Stepper: STEPPER) => {
       Calc.set(
         ~eq=Pat.fast_equal_with_annotations,
         CodeEditable.Model.get_statics(pattern).elaborated
-        |> ProofHacks.remove_wrapping_function,
+        |> ProofHacks.remove_wrapping_function
+        /* The proof reads it as the user wrote it. */
+        |> StaticsBase.without_inserted_casts,
         model.elab_pattern,
       );
 
@@ -323,6 +325,7 @@ module F = (Stepper: STEPPER) => {
               | _ => None
               },
           }),
+        ~lines=false,
         ~dynamics=Dynamics.Map.empty,
         model.pattern,
       );

@@ -12,11 +12,17 @@ module Model: {
   /* The current lesson's reference panel, if in Tutorial and it has one. */
   let tutorial_reference_of:
     Editors.Model.t => option(TutorialReferencePanel.context);
-  let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
+  let with_live: (Globals.Live.t, t) => t;
+  let keep_environment: (~live_rows: bool=?, ~from: t, t) => t;
+  let reset: unit => t;
 };
 module Store: {
   let load: unit => Model.t;
-  let save: Model.t => unit;
+  let save: (~autosave: bool=?, Model.t) => unit;
+  /* Saves the page, then downloads all that is saved. */
+  let export_submission:
+    (~get_log_and: (string => unit) => unit, Model.t, ~filename: string) =>
+    unit;
 };
 module Update: {
   let get_editor: Model.t => CodeEditable.Model.t;
@@ -98,6 +104,9 @@ module View: {
       ~editors: Editors.Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;
+  /* The action that brings the visible rows up to date, if they are tracked
+     and other ones are on the screen */
+  let follow_rows: Model.t => option(Update.t);
   let main_view:
     (
       ~get_log_and: (string => unit) => unit,

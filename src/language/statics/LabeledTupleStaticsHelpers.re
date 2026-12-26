@@ -243,22 +243,49 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
+/* How often one recursive type is unrolled on the way through the labels around
+   a value, before they are taken to have no end */
+let max_unrollings = 16;
+
 /* The field of a tuple type with one labeled field, and its label and type.
-   None for a recursive type, and for a recursive family at its arguments, also
-   where it unrolls to such a tuple: `type R = (x=R)` would take a label more
-   without end, and a value of unknown type is not known to be in as many of
-   them as the type it is cast to. */
-let sole_labeled_field =
-    (ctx: Ctx.t, ana: Typ.t)
-    : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
-  switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, ana))) {
-  | Entries([entry]) =>
-    Typ.match_tup_label(entry)
-    |> Option.map(~f=((label, ty)) => (entry, label, ty))
-  | Entries([] | [_, _, ..._])
-  | MayBeTuple
-  | NoTuple => None
-  };
+   A recursive type is what it unrolls to here too. None for one that is
+   nothing but labels, as `type R = (x=R)` and its unrolling are: a value would
+   take a label more without end. */
+let sole_labeled_field = {
+  let field = (ctx, ty) =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    | Entries([entry]) =>
+      Typ.match_tup_label(entry)
+      |> Option.map(~f=((label, ty)) => (entry, label, ty))
+    | Entries([] | [_, _, ..._])
+    | MayBeTuple
+    | NoTuple => None
+    };
+  /* Whether the labels around a value of [ty] end. Other recursive types within
+     one another do, however many, as there are only so many in a type. Without
+     end, one of them comes again and again, perhaps at other arguments, which
+     may grow, so that only the type without them is the same. [unrolled] are
+     these, one for each time. */
+  let rec ends = (~unrolled, ctx, ty) =>
+    switch (field(ctx, ty)) {
+    | None => true
+    | Some((_, _, inner)) =>
+      switch (Typ.recursive_head(Typ.weak_head_normalize(ctx, ty))) {
+      | None => ends(~unrolled, ctx, inner)
+      | Some(head) =>
+        List.count(unrolled, ~f=Typ.fast_equal(head)) < max_unrollings
+        && ends(~unrolled=[head, ...unrolled], ctx, inner)
+      }
+    };
+  (ctx: Ctx.t, ana: Typ.t) => (
+    switch (field(ctx, ana)) {
+    | Some((_, _, inner)) as found when ends(~unrolled=[], ctx, inner) => found
+    | Some(_)
+    | None => None
+    }:
+      option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t))
+  );
+};
 
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, as (a=1) has for (b=Int).
@@ -467,8 +494,9 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | Module(_)
     | ModuleExp(_) => None
     };
-  switch (name) {
-  | Some(name) => Option.is_none(Ctx.shadowing_var(ctx, name))
+  switch (Option.map(name, ~f=Ctx.lookup_value(ctx))) {
+  | Some(Some(Constructor(_)) | None) => true
+  | Some(Some(Variable(_)))
   | None => false
   };
 };

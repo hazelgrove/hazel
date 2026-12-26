@@ -398,10 +398,14 @@ and definition_type_exports =
   | Module(items) =>
     collect_type_exports(ctx, ~ana, items) |> type_exports_alias_type
   | Var(name) => exports_of(name)
-  /* A capitalized name is a module only where a variable has it; a
+  /* A capitalized name is a module only where it stands for a variable; a
      constructor may share its name with a type. */
-  | Constructor(name, _) when Option.is_some(Ctx.lookup_var(ctx, name)) =>
-    exports_of(name)
+  | Constructor(name, _) =>
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable(_)) => exports_of(name)
+    | Some(Constructor(_))
+    | None => None
+    }
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -411,7 +415,6 @@ and definition_type_exports =
   | Atom(_)
   | DrvQuote(_)
   | ListLit(_)
-  | Constructor(_)
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
@@ -570,7 +573,8 @@ let rec strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
   };
 };
 
-/* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels. */
+/* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels.
+   An item that is a syntax error keeps the label that says which. */
 let reclassify_expanded_module_items =
     (items: list(Mod.t), m: StaticsBase.Map.t) =>
   List.fold_left(
@@ -579,7 +583,7 @@ let reclassify_expanded_module_items =
         let ids = IdTagged.ids(item);
         let mod_cls = Cls.Mod(Mod.cls_of_term(item.term));
         switch (StaticsBase.Map.lookup_exp(IdTagged.rep_id(item), m)) {
-        | Some(info) =>
+        | Some(info) when !Info.is_syntax_error(InfoExp(info)) =>
           StaticsBase.Map.add_info(
             ids,
             Info.InfoExp({
@@ -588,6 +592,7 @@ let reclassify_expanded_module_items =
             }),
             m,
           )
+        | Some(_)
         | None => m
         };
       },

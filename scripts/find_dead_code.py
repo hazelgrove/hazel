@@ -4,22 +4,22 @@
 OCaml's warning 32 ("unused value declaration") is per-compilation-unit. A
 top-level `let` in a .re file with no accompanying .rei is part of that module's
 public interface, so the compiler cannot conclude it is unused -- another module
-might call it. Hazel has ~9 .rei files against ~485 .re, so essentially every
-top-level binding is exported and invisible to warning 32. No dune warning
-setting changes this, including the strict release profile CI gates on.
+might call it. Most of src/ now has interfaces, but the same gap applies to
+values exported there and to helpers in test/.
 
-This script closes that gap using ocaml-index, which dune already builds (the
-`@ocaml-index` alias is wired into the dev-helper, watch, test, test-quick and
-watch-test Makefile targets). Each library's index records occurrences located
-in its own files but keyed by the *defining* uid, which may belong to another
-library, so the union of all indexes is complete cross-library reference data.
+This script uses ocaml-index, which dune already builds. Each library's index
+records occurrences in its own files keyed by the defining uid. Reading them
+together lets a call in one library keep a definition in another alive.
 
     make dead-code
 
 THE PREDICATE
 
-    A uid is dead iff every recorded occurrence lies within the source span of
-    its own definition.
+    Join a binding's implementation and public uids across all indexes.
+    Ignore the declaration in its own interface. A binding is dead if all
+    remaining real occurrences lie entirely within its definition.
+    For a wrapped qualified name the dump omits whitespace around dots.
+    Check the source across both endpoints, ignoring just that whitespace.
 
 The definition site and all self-recursive calls fall inside the span by
 construction, so a function whose only callers are itself is correctly reported.
@@ -40,11 +40,12 @@ WHAT THIS WILL NOT CATCH
   - Anything suppressed below, notably values reached through a
     signature-ascribed module (`module M: Sig = {...}` -- every *Proj.re looks
     like this) or passed to a functor.
-  - Modules that have a .rei. Those are deferred to the compiler, which reports
-    them correctly via warning 32 (a hard error in the release profile). Note
-    the converse when deleting by hand: a .rei declaration does NOT keep an
-    implementation alive as far as this tool is concerned, so removing a
-    reported definition from such a module means removing its declaration too.
+  - In files with a .rei or .mli, only explicit exports with a matching
+    declaration are checked. Private bindings are left to warning 32.
+    A signature include or a group of related signature members can impose
+    a contract even if there is no direct call.
+  - Exports used only within their own file. A reference outside the
+    definition keeps the value live even if its interface entry could go.
   - Dead modules. This works at definition granularity; a module every one of
     whose members is used only by its siblings is invisible here.
 
@@ -74,18 +75,22 @@ import os
 import re
 import subprocess
 import sys
+from typing import NamedTuple
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(REPO, "_build")
 DEFAULT = os.path.join(BUILD, "default")
 
-# ocaml-index dump grammar. Kept as a pair of searches rather than a line
-# grammar because a uid and its first location can share a line.
+# A uid and its first location can share a line. Location.none (generated
+# arguments) has no columns. The related-uids table contains no locations.
 UID_RE = re.compile(r"uid: ([^;]+); locs:")
 LOC_RE = re.compile(
-    r'"((?:[^"\\]|\\.)*)": File "((?:[^"\\]|\\.)*)", line (\d+), characters (\d+)-(\d+)'
+    r'"((?:[^"\\]|\\.)*)": File "((?:[^"\\]|\\.)*)", '
+    r'(?:line (\d+)|lines (\d+)-(\d+)), characters (\d+)-(\d+)'
 )
 HEADER_RE = re.compile(r"^\d+ uids:$")
+NO_LOC_RE = re.compile(r'"[^"]+": File "_none_", line 1;?')
+FRAME_RE = re.compile(r"[{}, ]*(?:\d+ approx shapes: [ {},]*)?(?:and shapes for CUS .*)?")
 
 # The identifier must be the first token after a line-initial let / let rec / and.
 BINDER = re.compile(r"^\s*(let|and)\s+(rec\s+)?$")
@@ -107,6 +112,12 @@ PPX_NAME = re.compile(
     r"|^(t_of_sexp|t_of_yojson|of_yojson|to_yojson|all)$"
 )
 GENSYM = re.compile(r"__\d+_$")  # ppxlib temporaries: arg0__014_, sexp__010_
+
+# INSTRUCTORS.md tells instructors to copy these before registering the copy.
+EXERCISE_TEMPLATES = {
+    f"src/web/exercises/examples/Blank{kind}Exercise.ml"
+    for kind in ("Code", "Derivation", "Theorem")
+}
 
 ENTRY_FILES = {"src/CLI/Cli.re", "src/web/Main.re", "src/web/Worker.re"}
 # Copied into place by Makefile:29-35; they look orphaned but are not.
@@ -133,7 +144,10 @@ INDEX_OWNERS = [
     ("src/menhirParser/", "src/menhirParser/.menhirParser.objs/cctx.ocaml-index"),
     ("src/CLI/", "src/CLI/.cli.eobjs/cctx.ocaml-index"),
     ("src/web/", "src/web/.web.objs/cctx.ocaml-index"),
-    ("test/", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/haz3ltest.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/perf_budgets.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/runner_standin.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/", "test/.hazelTests.objs/cctx.ocaml-index"),
 ]
 
 
@@ -197,11 +211,19 @@ def check_freshness():
             print(f"  ... and {len(stale) - 10} more", file=sys.stderr)
 
 
+class Occurrence(NamedTuple):
+    path: str
+    line: int
+    start: int
+    end_line: int
+    end: int
+    name: str
+
+
 def load_occurrences(indexes):
-    """uid -> set of (path, line, col_start, col_end, name)."""
+    """uid -> set of occurrences, with byte columns on their respective lines."""
     occ = collections.defaultdict(set)
-    total_lines = 0
-    bad_lines = 0
+    related = collections.defaultdict(set)
     for idx in indexes:
         try:
             proc = subprocess.run(
@@ -222,33 +244,38 @@ def load_occurrences(indexes):
                 f"'N uids:' (got {lines[0][:60]!r})"
             )
         cur = None
-        for ln in lines:
-            if not ln.strip():
-                continue
-            total_lines += 1
-            matched = False
+        for n, ln in enumerate(lines[1:], 2):
+            ln = ln.strip()
+            if ln.startswith("and related uids:"):
+                for group in re.findall(r"\(([^()]*)\)", " ".join(lines[n - 1:])):
+                    uids = set(group.split())
+                    for uid in uids:
+                        related[uid].update(uids - {uid})
+                break
             m = UID_RE.search(ln)
-            if m:
+            if m and FRAME_RE.fullmatch(ln[:m.start()]):
                 cur = m.group(1).strip()
-                matched = True
-            for lm in LOC_RE.finditer(ln):
-                matched = True
-                if cur is None:
-                    continue
-                name, path, line, a, b = lm.groups()
-                occ[cur].add((path, int(line), int(a), int(b), name))
-            if not matched:
-                bad_lines += 1
+                ln = ln[m.end():].lstrip()
+            # A valid uid must not mask an unrecognised location on its line.
+            while cur is not None and (lm := LOC_RE.match(ln)):
+                name, path, line, first, last, a, b = lm.groups()
+                occ[cur].add(
+                    Occurrence(path, int(line or first), int(a), int(line or last), int(b), name)
+                )
+                ln = ln[lm.end():].lstrip(" ;")
+            if ln and not FRAME_RE.fullmatch(ln) and not NO_LOC_RE.fullmatch(ln):
+                die(f"ocaml-index dump format changed: {idx}:{n}: {ln[:100]}")
 
-    # Three lines per file are legitimately non-conforming (the header, the
-    # `{uid:` opener, and the trailer). Anything beyond a rounding error means
-    # the grammar moved under us.
-    if total_lines and bad_lines / total_lines > 0.001:
-        die(
-            f"ocaml-index dump format changed: {bad_lines}/{total_lines} lines "
-            f"({100 * bad_lines / total_lines:.2f}%) matched neither the uid nor "
-            f"the location pattern"
-        )
+    # Only join an isolated implementation/interface pair. A client index
+    # can separately relate either end to a required signature, for example
+    # when the client passes the module to a functor.
+    for impl, partners in related.items():
+        if impl not in occ or impl.startswith("[intf]") or len(partners) != 1:
+            continue
+        (public,) = partners
+        unit = impl.split(".")[0]
+        if public.startswith(f"[intf]{unit}.") and related[public] == {impl}:
+            occ[impl].update(occ.get(public, ()))
     return occ
 
 
@@ -352,21 +379,12 @@ class Analyzer:
             self._literals[path] = inside
         return self._literals[path]
 
-    def has_interface(self, path):
-        """Does this module have a sibling .rei/.mli?
-
-        If so, defer to the compiler: warning 32 already reports unused values
-        in an interfaced module, and it is right where this tool is not. A
-        declaration in the interface is a use the index does not connect to the
-        implementation, and the interface may require values indirectly via
-        `include SOME_MODULE_TYPE` -- TableRenderer.rei does exactly that, which
-        made its 164-line `render` look like the single biggest finding in the
-        repo when it is required by RichProbe.RichProbe.
-        """
+    def interface(self, path):
         stem = path.rsplit(".", 1)[0]
-        return any(
-            os.path.isfile(os.path.join(REPO, stem + ext)) for ext in (".rei", ".mli")
-        )
+        for ext in (".rei", ".mli"):
+            if self.src(stem + ext) is not None:
+                return stem + ext
+        return None
 
     def deffile(self, uid):
         parts = uid.split(".")[0].split("__")
@@ -391,13 +409,23 @@ class Analyzer:
         [@deriving] type declaration, whose span is far longer than the name.
         Unreadable files fail safe -- an occurrence we cannot check counts as a
         use."""
-        path, line, a, b, name = o
-        lines = self.src(path)
+        lines = self.src(o.path)
         if lines is None:
             return True
-        if (b - a) != len(name) or line > len(lines) or b > len(lines[line - 1]):
+        if not 1 <= o.line <= o.end_line <= len(lines):
             return False
-        return lines[line - 1][a:b] == name.encode("utf-8").decode("latin-1")
+        if o.start > len(lines[o.line - 1]) or o.end > len(lines[o.end_line - 1]):
+            return False
+        if o.line == o.end_line:
+            text = lines[o.line - 1][o.start:o.end]
+        else:
+            # ocaml-index prints a wrapped qualified name as "Module.member".
+            # A wider span (typically generated by a ppx) still has to match.
+            parts = lines[o.line - 1:o.end_line]
+            parts[0] = parts[0][o.start:]
+            parts[-1] = parts[-1][:o.end]
+            text = re.sub(r"\s*\.\s*", ".", "\n".join(parts))
+        return text == o.name.encode("utf-8").decode("latin-1")
 
     @staticmethod
     def indent(s):
@@ -492,46 +520,63 @@ class Analyzer:
 
             cands = []
             for o in occs:
-                if o[0] != path or not self.is_real(o) or o[1] > len(lines):
+                if o.path != path or o.line != o.end_line or not self.is_real(o):
                     continue
-                line = lines[o[1] - 1]
-                m = BINDER.match(line[: o[2]])
+                line = lines[o.line - 1]
+                m = BINDER.match(line[:o.start])
                 if not m:
                     continue
-                if not BINDS.search(line[o[3]:]):
+                if not BINDS.search(line[o.end:]):
                     continue
-                if o[4][:1].isupper():  # `and Exp: {...}` in a module rec chain
+                if o.name[:1].isupper():  # `and Exp: {...}` in a module rec chain
                     continue
-                if m.group(1) == "and" and self.chain_head(path, o[1]) != "let":
+                if m.group(1) == "and" and self.chain_head(path, o.line) != "let":
                     continue
                 cands.append(o)
             if not cands:
                 skipped["not-a-let-binding"] += 1
                 continue
 
-            d = min(cands, key=lambda o: (o[1], o[2]))
-            name = d[4]
-            lo, hi = self.span(path, d[1])
+            d = min(cands, key=lambda o: (o.line, o.start))
+            name = d.name
+            lo, hi = self.span(path, d.line)
+            interface = self.interface(path)
+            declarations = {
+                o for o in occs
+                if o.path == interface and o.name == name and self.is_real(o)
+                and re.fullmatch(r"\s*(let|val)\s+", self.src(interface)[o.line - 1][:o.start])
+            }
             uses = [
                 o
                 for o in occs
-                if self.is_real(o) and not (o[0] == path and lo <= o[1] <= hi)
+                if o not in declarations
+                and not (o.path == path and lo <= o.line <= o.end_line <= hi)
+                and self.is_real(o)
             ]
-            in_test = [o for o in uses if o[0].startswith("test/")]
-            if [o for o in uses if not o[0].startswith("test/")]:
+            in_test = [o for o in uses if o.path.startswith("test/")]
+            if len(in_test) != len(uses):
                 continue
             area = "test" if path.startswith("test/") else "src"
             if area == "test" and uses:
                 continue
             kind = "DEAD" if not uses else "TEST-ONLY"
 
-            defindent = self.indent(lines[d[1] - 1])
-            scope, mods = self.scope_of(path, d[1], defindent)
+            defindent = self.indent(lines[d.line - 1])
+            scope, mods = self.scope_of(path, d.line, defindent)
             sup = []
             if path in ENTRY_FILES or ENTRY_GLOB.match(path):
                 sup.append("entry-point")
-            if self.has_interface(path):
-                sup.append("has-interface")
+            if path in EXERCISE_TEMPLATES and name == "exercise":
+                sup.append("exercise-template")
+            # export_transitionary_module writes this call into tutorial source.
+            if (
+                path == "src/web/exercises/Tutorial.re"
+                and scope == "toplevel"
+                and name == "transition"
+            ):
+                sup.append("generated-source")
+            if interface and not declarations:
+                sup.append("private-or-contract")
             filemod = os.path.basename(path).rsplit(".", 1)[0]
             filemod = filemod[0].upper() + filemod[1:]
             if self.contracted_modules() & set(mods + [filemod]):
@@ -547,7 +592,7 @@ class Analyzer:
                 dict(
                     uid=uid,
                     file=path,
-                    line=d[1],
+                    line=d.line,
                     name=name,
                     qual=".".join(mods + [name]) if mods else name,
                     kind=kind,
@@ -556,7 +601,7 @@ class Analyzer:
                     span=[lo, hi],
                     scope=scope,
                     sup=sup,
-                    n_occurrences=len(occs),
+                    n_occurrences=len(occs - declarations),
                     n_test_uses=len(in_test),
                 )
             )
@@ -644,7 +689,10 @@ def main():
     ap = argparse.ArgumentParser(
         description="Find definitions nothing references, via ocaml-index.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="See the module docstring for the predicate and its limitations.",
+        epilog="""An unreferenced name can still be required by a functor, an include,
+a ppx such as [@deriving], or code emitted as text.
+Use --show-suppressed to inspect exclusions, including Tutorial.transition
+and the blank exercise templates. See the module docstring for details.""",
     )
     ap.add_argument(
         "--no-build",
