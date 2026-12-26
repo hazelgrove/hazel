@@ -794,9 +794,7 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
     CorpusUtil.seg_of(
       ~root,
       Sort.equal(root, Mod)
-        ? EditorWork.definition(Bindings, n)
-          |> String.chop_suffix_exn(~suffix=" in 0")
-        : EditorWork.definition(shape, n),
+        ? EditorWork.member_function(n) : EditorWork.definition(shape, n),
     );
   let (before, edited) = change_number(~root, name, n, seg);
   let added = MakeTerm.Incr.terms_added^;

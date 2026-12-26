@@ -74,6 +74,13 @@ let name =
   | MemberBindings => "member-chain"
   | BindingsToRules => "chain-case";
 let literal = i => string_of_int(10000 + i);
+let local_body = n =>
+  String.concat(
+    "\n  ",
+    List.init(n, i => Printf.sprintf("let x%d = %s in", i, literal(i))),
+  )
+  ++ "\n  x";
+let member_function = n => "let f = fun x ->\n  " ++ local_body(n);
 let definition = (shape, n) => {
   let lines = (sep, f) =>
     String.concat(sep, List.init(n, i => f(i, literal(i))));
@@ -92,14 +99,9 @@ let definition = (shape, n) => {
     "let f = fun x -> case x\n"
     ++ lines("\n", Printf.sprintf("| %d => %s"))
     ++ "\n| _ => 0\nend in 0"
-  | Bindings
+  | Bindings => member_function(n) ++ " in 0"
   | MemberBindings =>
-    let member = shape == MemberBindings;
-    (member ? "module M = {\n" : "")
-    ++ "let f = fun x ->\n"
-    ++ lines("\n", Printf.sprintf("  let x%d = %s in"))
-    ++ "\n  x"
-    ++ (member ? ";\nlet g = 1\n} in 0" : " in 0");
+    "module M = {\n" ++ member_function(n) ++ ";\nlet g = 1\n} in 0"
   | BindingsToRules =>
     "let f = fun x ->\n"
     ++ lines("\n", Printf.sprintf("  let x%d = %s in"))

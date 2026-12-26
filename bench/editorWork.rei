@@ -25,4 +25,6 @@ type definition =
 let definitions: list(definition);
 let name: definition => string;
 let literal: int => string;
+let local_body: int => string;
+let member_function: int => string;
 let definition: (definition, int) => string;

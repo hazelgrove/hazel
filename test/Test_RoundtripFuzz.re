@@ -212,6 +212,11 @@ let item_programs = (~root): array(string) => {
     "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
     outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
     outer("  let a = 1;\n  let b = ", "M.a"),
+    outer(
+      "module N = {\nlet f = fun x ->\nlet a = ^^slider(4) in\nlet b = in\nlet c = 3 in\n(a, b, c)\n}",
+      "M.N.f",
+    ),
+    "let f = fun x ->\nlet y = 1 in\nlet z = 2 in\nx" ++ sep ++ "\nlet g = 2",
     outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
     outer("  let a = 1\n  let b = 2", "M.b"),
     outer(
