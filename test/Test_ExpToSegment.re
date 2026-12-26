@@ -3623,7 +3623,81 @@ let float_text_tests = (
   ],
 );
 
+/* Supply each form with atomic operands at the sorts its mold asks
+   for. Compare the precedence the printer actually uses on the resulting
+   term with the precedence the editor gives its tile. */
+let precedence_tests = {
+  let sample = (sort: Sort.t) =>
+    switch (sort) {
+    | MPat => "M"
+    | Rul => "x | _ => y"
+    | Sig => "let x"
+    | Typ => "A"
+    | _ => "x"
+    };
+  let operand = (n: Nib.t) =>
+    switch (n.shape) {
+    | Convex => []
+    | Concave(_) => [sample(n.sort)]
+    };
+  let test = ((family: Form.family, {label, mold, _}: Form.def)) => {
+    let (l, r) = mold.nibs;
+    let p = switch (l.shape, r.shape) {
+      | (Concave(p), _) | (_, Concave(p)) => p
+      | _ => Precedence.max
+    };
+    let source = switch (family, mold.out) {
+      | (UnaryMinus, Pat) => "-1"
+      | (Ap, Pat) => "C(x)"
+      | (ApEmpty, Pat) => "C()"
+      | _ =>
+        let body = Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
+          |> Util.Aba.join(Fn.id, Fn.id);
+        String.concat(~sep=" ", operand(l) @ body @ operand(r))
+    };
+    let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+    let actual = switch (mold.out) {
+      | Exp => ExpToSegment.external_precedence(parse(source))
+      | Pat =>
+        let body = Form.equal_family(family, TupleLabeled) ? "(" ++ source ++ ")" : source;
+        switch (parse("let " ++ body ++ " = x in x").term) {
+        | Let({term: Parens(p), _}, _, _) when Form.equal_family(family, TupleLabeled) =>
+          ExpToSegment.external_precedence_pat(p)
+        | Let(p, _, _) => ExpToSegment.external_precedence_pat(p)
+        | _ => fail(source)
+        }
+      | Typ =>
+        switch (parse("type t = " ++ source ++ " in x").term) {
+        | TyAlias(_, t, _) => ExpToSegment.external_precedence_typ(t)
+        | _ => fail(source)
+        }
+      | _ => assert(false)
+    };
+    /* Sums and binders are grouped more defensively for Menhir.
+       Negative patterns are literals and a labeled entry is a tuple. */
+    let expected = switch (family, mold.out) {
+      /* The legacy disjunction is an expression hole. */
+      | (LogicalOrLegacy, Exp) => Precedence.min
+      | (Plus | SumSingle | ModBody, Typ) => Precedence.min
+      | (Rec | Poly | TypAbs, Typ) => Precedence.let_
+      | (UnaryMinus, Pat) => Precedence.max
+      | (TupleLabeled, _) => Precedence.comma
+      | _ => p
+    };
+    check(int, source, expected, actual);
+  };
+  ("ExpToSegment.Precedence", List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
+    switch (def.mold.out) {
+    | Exp | Pat | Typ =>
+      Some(test_case(Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
+        `Quick, () => test((family, def))))
+    | _ => None
+    }
+  ));
+};
+
 let all = [
+  precedence_tests,
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
