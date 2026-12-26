@@ -113,21 +113,34 @@ class PerfIncr(unittest.TestCase):
     def test_compare_fails_for_what_it_could_not_compare(self):
         run = self.compare("--step-limit", "1", sums="1 + 2 + 3 + 4")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("sums.hz: not compared: over-limit", run.stdout)
+        self.assertIn("sums.hz: not compared: before any edit, it goes over the step limit",
+                      run.stdout)
+
+    def test_compare_says_that_only_the_edited_program_did_not_end(self):
+        run = self.compare("--step-limit", "5000",
+                           loop="let f = fun n -> if n == 2 then f(n) else 7 in f(1 + 0)")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("loop.hz, after the edit 0 -> 1 of its last number or string literal: "
+                      "not compared: from scratch, it goes over the step limit", run.stdout)
 
     def test_says_what_differs(self):
         for a, b, said in (
             ("(1, 2)", "(1, 3)", "final result: `(1, 2)` from scratch, `(1, 3)` with the cache"),
             ("test 1 == 1 end; 0", "test 1 == 2 end; 0",
-             "test results: test 1, run 1 is Pass from scratch, Fail with the cache"),
+             "test results: test 1 in the text, `test 1 == 1 end`: run 1 is Pass from scratch, Fail with the cache"),
             ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
              "let f = fun x -> test x > 0 end in f(1); f(0); 3",
-             "test results: test 1, run 2 is Pass from scratch, Fail with the cache"),
+             "test results: test 1 in the text, `test x > 0 end`: run 2 is Pass from scratch, Fail with the cache"),
             ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
              "let f = fun x -> test x > 0 end in f(1); 2; 3",
-             "test results: test 1, runs: 2 from scratch, 1 with the cache"),
+             "test results: test 1 in the text, `test x > 0 end`: runs: 2 from scratch, 1 with the cache"),
             ("test true end; 3", "3",
-             "test results: tests that ran: 1 from scratch, 0 with the cache"),
+             "test results: test 1 in the text, `test true end`: evaluated only from scratch"),
+            # Numbered as in the text, not as they ran
+            ("let f = fun x -> test x > 0 end in test 1 == 1 end; f(1); 3",
+             "let f = fun x -> test x > 0 end in test 1 == 1 end; f(0); 3",
+             "test results: test 1 in the text, `test x > 0 end`: run 1 is Pass"),
+            ("(1, ?)", "(1, 2)", "final result: unfinished from scratch, finished with the cache"),
             # Far into a long text, and between characters of several bytes
             (f'"{"é" * 300}a{"é" * 300}"', f'"{"é" * 300}b{"é" * 300}"', "éa"),
         ):
@@ -153,7 +166,7 @@ class PerfIncr(unittest.TestCase):
         self.assertEqual(run.returncode, verdict[lines[-1]], run.stderr)
         return run.stdout, lines[-1] == "same"
 
-    def test_nan_agrees_only_with_nan(self):
+    def test_which_results_are_the_same(self):
         nan = "let n = 0.0 /. 0.0 in "
         for a, b, same in (
             (nan + "n", nan + "n", True),
@@ -162,6 +175,10 @@ class PerfIncr(unittest.TestCase):
             (nan + "n", "?", False),
             # Both indeterminate, so only the comparison tells them apart.
             (nan + "(n, ?)", "(?, ?)", False),
+            # What is inside a hole counts, and which hole it is.
+            ("(5, 1 => 2)", "(5, 1 => 2)", True),
+            ("(5, 1 => 2)", "(5, 1 => 3)", False),
+            ("(1, ?)", "(1, $)", False),
             # Both functions, so values alike.
             (nan + "fun x -> n", "fun x -> ?", False),
             (nan + "(n, ?)", nan + "(?, n)", False),

@@ -796,8 +796,8 @@ def render_stale(stale, lines):
         lines.append("")
 
 
-def n_programs(n):
-    return f"{n} program{'s' if n != 1 else ''}"
+def n_programs(n, kind=""):
+    return f"{n} {kind}program{'s' if n != 1 else ''}"
 
 
 def render_incr(incr, lines, full, harness):
@@ -1025,10 +1025,13 @@ def summary(report):
             n = sum(1 for r in m["benchmarks"] if r["significant"])
             sig.append(f"{NAME[key]} ({n} benchmark{'s' if n != 1 else ''})")
         else:
-            n = sum(1 for r in m["programs"] if r["significant"])
-            wrong = len(m.get("stale", {}).get("head", []))
-            parts = ([f"❌ wrong results in {n_programs(wrong)}"] if wrong else []) + (
-                [n_programs(n)] if n else []) + (
+            # A wrong result also leaves the program without a measurement on
+            # the head, which is significant by itself: count it once.
+            wrong = {s["program"] for s in m.get("stale", {}).get("head", [])}
+            n = sum(1 for r in m["programs"]
+                    if r["significant"] and r["program"] not in wrong)
+            parts = ([f"❌ wrong results in {n_programs(len(wrong))}"] if wrong else []) + (
+                [n_programs(n, "other " if wrong else "")] if n else []) + (
                 ["the median time ratio"] if m.get("ratio_significant") else [])
             sig.append(f"{NAME[key]} ({', '.join(parts)})")
     return sig

@@ -50,12 +50,13 @@ that its base has does not stop a pull request that repairs it.
 
 It is the comparison that the performance report makes before it times a
 program ([below](#the-performance-report)), in the same function. A program that
-ends unfinished (`indet`) or with a failing test (`failed-test`) is compared and
-passes. One that crashes, does not parse or goes over the step limit fails, as
-nothing was compared.
+ends unfinished (`indet`) or with a failing test (`failed-test`) is compared,
+with what is inside its holes, and passes. One that does not parse, crashes or
+goes over the step limit fails, as nothing was compared. If only the run with the
+cache crashes or does not end, that is a wrong result like any other.
 
-A failure names the program, the edit and what differs, for example `test 8, run
-1 is Fail from scratch, Pass with the cache`. The cache then replayed an entry
+A failure names the program, the edit and what differs, for example ``test 3 in
+the text, `test a == b end`: run 1 is Fail from scratch, Pass with the cache``. The cache then replayed an entry
 that the edit should have invalidated: look at what `EvalInfo` records for the
 expressions around the edited literal, and at `IncrEval`. To run it alone:
 
@@ -64,7 +65,15 @@ dune build ./bench/perf_incr.bc.js
 node --stack-size=8192 _build/default/bench/perf_incr.bc.js --compare FILE_OR_DIR...
 ```
 
-The incremental laws in `test/evaluator/` check the same on generated programs.
+`bench/sameResults.re` decides whether two results are the same, also for the
+incremental laws in `test/evaluator/`. Those take generated programs, and in the
+full tests up to three other edits of each program in `hazel-programs`
+(`Evaluator.IncrCorpus`), so a fault that only another edit shows is found there.
+
+`make test-perf` also checks the check: with `--stale`, the run with the cache
+gives what the programs in `bench/stale/` gave before the edit, and the output
+must be `bench/stale.expected`. If you change a message, run
+`dune promote bench/stale.expected`.
 
 ## The performance report
 
@@ -191,9 +200,10 @@ with the same streaming bookkeeping as the eval worker.
 The benchmark exercises both paths regardless of the worker's size threshold
 (`WorkerServer.wants_incremental`).
 
-After both timers stop, the harness compares the final expressions with
-`Equality.semantic.exp` (counting a `nan` on both sides at the same place
-as equal) and checks the results of every test instance. A final result
+After both timers stop, the harness compares the final expressions and the
+results of every test instance (`bench/sameResults.re`: as `Equality.semantic`
+does, but a `nan` on both sides at the same place is equal, and two holes only
+if what is in them is). A final result
 counts as finished when it is a value in substitution mode, the form the
 evaluator returns it in.
 Disagreement produces a `mismatch` status naming the differing result. On
@@ -293,7 +303,7 @@ build is not an option, as the core libraries call JavaScript (for instance
 
 The measurement code is the PR's whenever it can be. `bench/perf-compare.sh`
 copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
-`bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
+`bench/sameResults.re`, `bench/sameResults.rei`, `bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
 and in the head; both sides run on the head's programs.
 
 If the head's harness does not compile against the base, typically because

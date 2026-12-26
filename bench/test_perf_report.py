@@ -584,12 +584,21 @@ class CompareIncr(unittest.TestCase):
                 self.assertTrue(i["significant"])
                 rep = report(incr=i)
                 self.assertEqual(pr.verdict(rep), "true")
-                self.assertIn("❌ wrong results in 1 program", opening(rep))
+                # Once, though it is also missing from the head's measurements
+                self.assertEqual(pr.summary(rep), [
+                    "incremental re-evaluation (❌ wrong results in 1 program)"])
                 text = pr.render(rep, full=False)
                 self.assertIn("**❌ Wrong results on the head: after an edit, 1 program ", text)
                 self.assertIn("- `a.hz`, after the edit `1 -> 2`, in the test results: "
                               "`` test 8, run 1 is Fail from scratch", text)
                 self.assertEqual("(on the base too)" in text, too)
+
+    def test_wrong_result_beside_another_change(self):
+        a, b = (incr_program(f"{n}.hz", [10.0], [5.0], incr_steps=100) for n in "ab")
+        i = pr.compare_incr(incr_side([a, b]),
+                            incr_side([self.stale(), dict(b, incr_steps=900)]))
+        self.assertEqual(pr.summary(report(incr=i)), [
+            "incremental re-evaluation (❌ wrong results in 1 program, 1 other program)"])
 
     def test_wrong_result_only_on_the_base(self):
         good = incr_program("a.hz", [10.0], [5.0])

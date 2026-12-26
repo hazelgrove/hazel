@@ -17,6 +17,13 @@
  (modules editorWork)
  (libraries haz3lcore))
 
+; Also what the incremental laws in test/evaluator compare with
+
+(library
+ (name sameResults)
+ (modules sameResults)
+ (libraries haz3lcore))
+
 (executable
  (name perf_work)
  (modules perf_work)
@@ -26,7 +33,7 @@
 (executable
  (name perf_incr)
  (modules perf_incr)
- (libraries haz3lcore yojson js_of_ocaml)
+ (libraries sameResults haz3lcore yojson js_of_ocaml)
  (modes js)
  ; As in scaling/dune: the source map is half the bundle, which node reads.
  (js_of_ocaml
@@ -39,7 +46,9 @@
 ; another result than from scratch (docs/performance.md, "Stale results"). Here,
 ; as the comparison is the report's own. One process: it runs beside the scaling
 ; check, which leaves a core free. From the root, so that it names the programs
-; by their paths in the repository.
+; by their paths in the repository. A program that hangs outside evaluation is
+; stopped by the limit on processor time, in seconds (the run takes about 40):
+; the last program named is then the one.
 
 (rule
  (alias test-perf)
@@ -50,12 +59,33 @@
  (action
   (chdir
    %{workspace_root}
-   (run
-    node
-    --stack-size=8192
-    %{dep:perf_incr.bc.js}
-    --compare
-    hazel-programs))))
+   (system
+    "ulimit -t 300; exec node --stack-size=8192 %{dep:perf_incr.bc.js} --compare hazel-programs"))))
+
+; That the check notices: with --stale the cached run gives what the program
+; gave before the edit, and the check must fail, with these messages.
+
+(rule
+ (deps
+  (source_tree stale)
+  (env_var NODE_OPTIONS))
+ (action
+  (with-stdout-to
+   stale.out
+   (with-accepted-exit-codes
+    1
+    (run
+     node
+     --stack-size=8192
+     %{dep:perf_incr.bc.js}
+     --compare
+     --stale
+     stale)))))
+
+(rule
+ (alias test-perf)
+ (action
+  (diff stale.expected stale.out)))
 
 (executable
  (name hazel_bench)
