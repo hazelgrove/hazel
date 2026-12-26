@@ -39,15 +39,8 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
       |> String.strip
     };
   let first = () => written(List.hd(tile.children));
-  let names = (pat, kind) => {
-    let names = Pat.bound_vars(pat);
-    let label =
-      switch (names) {
-      | [] => first()
-      | _ => String.concat(~sep=", ", names)
-      };
-    Some((kind, label));
-  };
+  let names = (pat, kind) =>
+    Some((kind, Option.value_or_thunk(BinderName.pat(pat), ~default=first)));
   let binding = (pat, def) => {
     switch (SugaredLet.detect(pat)) {
     | Some((binder, _, _)) => names(binder, Function)
@@ -57,16 +50,9 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     };
   };
   let module_name = mp =>
-    Some((Module, Option.value(MPat.name(mp), ~default="?")));
+    Some((Module, Option.value(BinderName.mpat(mp), ~default="?")));
   let alias = tp =>
-    Some((
-      Type,
-      Option.value_map(
-        TPat.head_name_of(tp),
-        ~default="?",
-        ~f=TyVar.written,
-      ),
-    ));
+    Some((Type, Option.value(BinderName.tpat(tp), ~default="?")));
   let exp = (e: Exp.t) =>
     switch (e.term) {
     | Let(p, d, _) => binding(p, d)

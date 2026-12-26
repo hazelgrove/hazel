@@ -23,11 +23,11 @@ let examples = () => {
   );
   expect(
     "let m = { let (a, b) = (0, 1); let f(x : Int) : Int = x } in use Nat in m.a; hint \"equal\" test m.a == 0 end; m.b",
-    "module m [let a, b, fn f], use Nat, statement, test equal, result",
+    "module m [let (a, b), fn f], use Nat, statement, test equal, result",
   );
   expect(
     "let Some(x) = Some(1) in let (label = a, b) = (label = 2, 3) in let _ = x in b",
-    "let x, let a, b, let _, result",
+    "let x, let (a, b), let _, result",
   );
   expect(
     "let ^pct = { type T = Int; let init = 50 } in ^pct(0)",

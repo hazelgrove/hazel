@@ -167,77 +167,47 @@ module Utils = {
 };
 
 module Namer = {
-  /*
-   Convert patterns to purely string names.
-   */
-
-  let rec mk_name_from_pat = (pat: TermBase.pat_t) => {
-    switch (pat.term) {
+  /* Unnamed patterns still need an address for an edit, e.g. naming
+     a hole. The outline can show the source in that case. */
+  let rec unnamed = (p: Pat.t) =>
+    switch (p.term) {
     | Var(name)
     | Constructor(name, _)
     | LabelLit(name) => name
-    | Parens(pat)
-    | Asc(pat, _) => mk_name_from_pat(pat)
-    | Cons(pat1, pat2) =>
-      mk_name_from_pat(pat1) ++ "::" ++ mk_name_from_pat(pat2)
-    | Tuple(pats) =>
-      "("
-      ++ String.concat(
-           ~sep=", ",
-           List.map(
-             ~f=
-               fun
-               | Grammar.Labeled(_, l, pat) =>
-                 "("
-                 ++ Option.value(Label.name(l), ~default="{label}")
-                 ++ " : "
-                 ++ mk_name_from_pat(pat)
-                 ++ ")"
-               | Unlabeled(pat) => mk_name_from_pat(pat),
-             pats,
-           ),
-         )
-      ++ ")"
-    | ListLit(pats) =>
-      "["
-      ++ String.concat(~sep=", ", List.map(~f=mk_name_from_pat, pats))
-      ++ "]"
+    | Parens(inner)
+    | Asc(inner, _)
+    | Ap(inner, _) => unnamed(inner)
+    | Cons(h, t) => unnamed(h) ++ "::" ++ unnamed(t)
+    | ListLit(ps) =>
+      "[" ++ String.concat(~sep=", ", List.map(ps, ~f=unnamed)) ++ "]"
+    | Tuple(ps) =>
+      let part = entry =>
+        switch (entry) {
+        | Grammar.Unlabeled(p) => unnamed(p)
+        | Grammar.Labeled(_, l, p) =>
+          "(" ++ Option.value(Label.name(l), ~default="{label}") ++ " : "
+          ++ unnamed(p) ++ ")"
+        };
+      "(" ++ String.concat(~sep=", ", List.map(ps, ~f=part)) ++ ")";
     | Wild => "{wild}"
     | EmptyHole => "{empty pattern hole}"
     | MultiHole(_) => "{multi hole}"
-    /* Fn-definition sugar `let f(x, y) = ...`: the binding is addressed by
-       the bare head name; collisions fall to the #k ambiguity machinery. */
-    | Ap(pat1, _) => mk_name_from_pat(pat1)
     | Atom(_) => "{atom}"
     | Invalid(_) => "{invalid}"
-    | Projector(_, _) => "{projector}"
+    | Projector(_) => "{projector}"
     };
-  };
 
-  let rec mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
-    switch (tpat.term) {
-    | Var(name) => TyVar.written(name)
-    | Invalid(name) => name
-    | Param(head, _) => mk_name_from_tpat(head)
-    | Tuple(tps) =>
-      "("
-      ++ String.concat(~sep=", ", List.map(~f=mk_name_from_tpat, tps))
-      ++ ")"
-    | Parens(inner) => mk_name_from_tpat(inner)
-    | EmptyHole => "{empty type pattern hole}"
-    | MultiHole(_) => "{multi type pattern hole}"
-    };
-  };
+  let mk_name_from_pat = pat =>
+    Option.value_or_thunk(
+      BinderName.pat(SugaredLet.binder(pat)),
+      ~default=() => unnamed(pat),
+    );
 
-  let rec mk_name_from_mpat = (mp: MPat.t) => {
-    switch (mp.term) {
-    | Var(name) => name
-    | Asc(mp_inner, _) => mk_name_from_mpat(mp_inner)
-    | Invalid(name) => name
-    | EmptyHole => "{empty module pattern hole}"
-    | MultiHole(_) => "{multi module pattern hole}"
-    };
-  };
+  let mk_name_from_tpat = tp =>
+    Option.value(BinderName.tpat(tp), ~default="{empty type pattern hole}");
+
+  let mk_name_from_mpat = mp =>
+    Option.value(BinderName.mpat(mp), ~default="{empty module pattern hole}");
 
   let mk_name = (info: Info.t): string => {
     switch (info) {

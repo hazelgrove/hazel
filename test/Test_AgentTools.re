@@ -1508,6 +1508,42 @@ let high_level_node_map_tests = (
   "HighLevelNodeMap",
   [
     test_case(
+      "the outline names bindings by their paths",
+      `Quick,
+      () => {
+        let z =
+          mk_zipper(
+            "let (a, b) = (1, 2) in module M = { type T = Int; let f(x : T) = x; let (label = u, v) = (label = 1, 2) } in M.f(a)",
+          );
+        let nodes = HighLevelNodeMap.build(z, mk_statics(z)) |> Option.value_exn;
+        let rows =
+          Outline.build(Outline.create(), MakeTerm.semantic_source(z));
+        let rec visit = (parent, rows) =>
+          List.iter(rows, ~f=(row: Outline.entry) =>
+            switch (row.kind) {
+            | Value
+            | Function
+            | Module
+            | Type =>
+              let path = parent ++ row.label;
+              check(
+                bool,
+                path,
+                true,
+                Option.exists(HighLevelNodeMap.path_to_id_opt(nodes, path), ~f=Id.equal(row.id)),
+              );
+              visit(path ++ "/", row.children);
+            | Theorem
+            | Test
+            | Use
+            | Statement
+            | Result => ()
+            }
+          );
+        visit("", rows);
+      },
+    ),
+    test_case(
       "top-level nodes from let chain",
       `Quick,
       () => {
