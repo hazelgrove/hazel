@@ -2051,6 +2051,32 @@ let tests = (
       },
     ),
     test_case(
+      "undoing a reset brings back the outline with its folds",
+      `Quick,
+      () => {
+        let outline = (m: History.Model.t) =>
+          switch (m.current.editors) {
+          | Scratch({ scratchpads, current }) =>
+            switch (List.nth_exn(scratchpads, current).kind) {
+            | Code({ outline, _ }) => outline
+            | Drv(_) => fail("expected a code slide")
+            }
+          | Documentation(_)
+          | Exercises(_)
+          | Tutorial(_)
+          | Config(_) => fail("expected scratch mode")
+          };
+        let initial = apply(mk_model(), insert("1"));
+        let reset = apply(initial, Editors(Scratch(ResetCurrent)));
+        check(
+          bool,
+          "the same outline",
+          true,
+          phys_equal(outline(initial), outline(apply(reset, undo))),
+        );
+      },
+    ),
+    test_case(
       "undo keeps the visible rows within the same editor",
       `Quick,
       () => {

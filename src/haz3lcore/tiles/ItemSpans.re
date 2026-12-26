@@ -759,7 +759,8 @@ let same_for_spans = (p: Piece.t, q: Piece.t) => {
       && Bool.equal(Tile.ends_with_in(a), Tile.ends_with_in(b))
       && Option.equal(Int.equal, last_line_tile(a), last_line_tile(b))
       && Option.equal(Id.equal, brace(a), brace(b))
-    | _ => Piece.identical(p, q)
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) =>
+      Piece.identical(p, q)
     }
   );
 };
@@ -795,7 +796,8 @@ let memo =
     switch (lv.sort, lv.ends) {
     | (Exp, _) => true
     | (Mod, Read) => List.for_all(seg, ~f=Piece.is_complete)
-    | _ => false
+    | (Mod, Written)
+    | (Drv(_) | Any | Pat | Typ | TPat | Rul | Sig | MPat | Label, _) => false
     };
   switch (Option.filter(Swept.find_opt(cache, key), ~f=same_context)) {
   | Some(lv) when Segment.ptr_eq(lv.seg, seg) => lv
