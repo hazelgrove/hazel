@@ -93,6 +93,8 @@ module Update = {
     | Put_down
     | ApplyCompletion(_)
     | Introduce
+    | Rename(_)
+    | RenameAt(_)
     | Probe(_)
     | Format(_)
     | AdjustIndent(_)
@@ -154,6 +156,8 @@ module Update = {
            ~scroll={
              switch (action) {
              | Move(Point(_)) => Updated.Never
+             | Rename(_)
+             | RenameAt(_) => Never
              | Select(All) => Never
              | Select(Resize(Point(_))) => Never
              | Move(_)

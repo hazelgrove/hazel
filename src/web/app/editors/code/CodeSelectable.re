@@ -47,6 +47,8 @@ module Update = {
         AdjustIndent(_, _) |
         ApplyCompletion(_) |
         Introduce |
+        Rename(_) |
+        RenameAt(_) |
         ToggleLineComment,
       )
     | DebugConsole(_)

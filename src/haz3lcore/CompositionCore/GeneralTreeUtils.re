@@ -148,6 +148,28 @@ let binders_of = (~params: bool, pat: Info.t): Binding.s =>
 /* A binder before an edit of its pattern, if there was one, and after. */
 type renaming = (option(Binding.t), Binding.t);
 
+/* A projector owns its syntax. Keep it and every unrelated subtree by
+   identity. MapPiece descends through the tile children and the zipper. */
+let map_tiles = (f, z) => {
+  let rec rename = (p: Piece.t): Piece.t =>
+    switch (p) {
+    | Tile(t) => Option.value_map(f(t), ~default=p, ~f=t => Piece.Tile(t))
+    | Projector(pr) =>
+      let syntax =
+        List.hd_exn(Zipper.MapPiece.of_segment(updater, [pr.syntax]));
+      phys_equal(syntax, pr.syntax)
+        ? p
+        : Projector({
+            ...pr,
+            syntax,
+          });
+    | Grout(_)
+    | Secondary(_) => p
+    }
+  and updater = p => [rename(p)];
+  Zipper.MapPiece.go(updater, z);
+};
+
 /* Writes the new names at the uses that BEFORE, the statics of the program
    before the edit, records for the old binders. The uses keep their ids. */
 let rename_uses =
@@ -166,30 +188,19 @@ let rename_uses =
       | None => names
       }
     );
-  let rec rename = (p: Piece.t): Piece.t =>
-    switch (p) {
-    | Tile(t) =>
-      Id.Map.find(names, t.id)
-      |> Option.value_map(~default=p, ~f=name =>
-           Piece.Tile({
-             ...t,
-             form: Tok(name),
-           })
-         )
-    | Projector(pr) =>
-      let syntax =
-        List.hd_exn(Zipper.MapPiece.of_segment(updater, [pr.syntax]));
-      phys_equal(syntax, pr.syntax)
-        ? p
-        : Projector({
-            ...pr,
-            syntax,
-          });
-    | Grout(_)
-    | Secondary(_) => p
-    }
-  and updater = p => [rename(p)];
-  Id.Map.is_empty(names) ? z : Zipper.MapPiece.go(updater, z);
+  Id.Map.is_empty(names)
+    ? z
+    : map_tiles(
+        t =>
+          Id.Map.find(names, t.id)
+          |> Option.map(~f=name =>
+               {
+                 ...t,
+                 form: Tok(name),
+               }
+             ),
+        z,
+      );
 };
 
 let refusal = ((old, by): renaming, reason: string): string => {
@@ -200,93 +211,49 @@ let refusal = ((old, by): renaming, reason: string): string => {
   "Not renaming " ++ old ++ " to \"" ++ by.name ++ "\": " ++ reason;
 };
 
-/* The labels that INFO's term writes. A module is a labeled tuple of its
-   members, so each may be the name of one. */
-let labels_of = (info: Info.t): list(string) =>
-  switch (info) {
-  /* After a dot, and in a tuple, its pattern and its type */
-  | InfoLabel({ user_term: { term: Label(l), _ }, _ })
-  /* As a value, in backticks */
-  | InfoExp({ user_term: { term: LabelLit(l), _ }, _ })
-  | InfoPat({ user_term: { term: LabelLit(l), _ }, _ }) => [l]
-  | InfoSig({ user_term: { term: SigLet(p), _ }, _ }) =>
-    Binding.variable_names(Pat.bindings(p))
-  | InfoSig({
-      user_term: { term: SigType({ term: Var(name), _ }, _), _ },
-      _,
-    }) => [
-      TyVar.written(name),
-    ]
-  | InfoLabel(_)
-  | InfoSig(_)
-  /* A label inside another form is a term of the sort Label, with the info
-     above, so these write none themselves. */
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
-  | InfoTPat(_)
-  | InfoMod(_)
-  | InfoMPat(_)
-  | InfoDrv(_)
-  | Secondary(_) => []
-  };
-
-/* Why a member of a module may not be renamed. EXPORTED are its binders after
-   the edit, without parameters, and OTHERS the names of the other members. */
-let member_refusal =
-    (
-      ~before: Statics.Map.t,
-      ~after: Statics.Map.t,
-      ~others: list(string),
-      ~exported: Binding.s,
-      (old, by) as renaming: renaming,
-    )
-    : option(string) => {
-  let old_name = Option.map(old, ~f=(old: Binding.t) => old.name);
-  let is_exported =
-    List.exists(exported, ~f=({ id, _ }) => Id.equal(id, by.id))
-    && !Option.equal(String.equal, old_name, Some(by.name));
-  let twice =
-    List.find(
-      Option.to_list(old_name) @ [by.name],
-      ~f=List.mem(others, ~equal=String.equal),
-    );
-  /* A label has no binding site, so any may be this member's. Those that only
-     one of the programs has are not written in it: statics makes them up for a
-     module's members. */
-  let labels = () =>
-    Id.Map.fold(before, ~init=[], ~f=(~key as id, ~data as info, labels) =>
-      Id.Map.mem(after, id) ? labels_of(info) @ labels : labels
-    );
-  switch (old_name, twice) {
-  | _ when !is_exported => None
-  | (_, Some(name)) =>
-    /* The last member of a name is the one that is seen outside, so renaming
-       one of two adds a member or takes one away. */
-    Some(
-      refusal(
-        renaming,
-        "the module has another member \""
-        ++ name
-        ++ "\", and only the last one of a name can be used outside.",
-      ),
-    )
-  | (Some(name), None) =>
-    let labels = labels();
-    /* A label with the new name may be read as this member afterwards. */
-    List.find([name, by.name], ~f=List.mem(labels, ~equal=String.equal))
-    |> Option.map(~f=label =>
-         refusal(
-           renaming,
-           "the program uses the label \""
-           ++ label
-           ++ "\", as in `."
-           ++ label
-           ++ "`, which may be this member and is not renamed.",
-         )
+/* A module exports the last item of a name in each namespace.
+   Even without a path referring to it, a rename must not reveal an
+   earlier item or hide a different one. Only count the item's own
+   binders (a parameter or a local definition is not a member). */
+let member_collision = (m: Statics.Map.t, b: Binding.t, other) => {
+  open Info;
+  let members = (item: Mod.t) =>
+    Mod.pat(item)
+    |> Option.bind(~f=p => Statics.Map.lookup(Any.rep_id(p), m))
+    |> Option.value_map(~default=[], ~f=info =>
+         switch (info) {
+         | InfoTPat(_)
+         | InfoPat(_) =>
+           let is_type =
+             switch (info) {
+             | InfoTPat(_) => true
+             /* Value and module names share one namespace. */
+             | _ => false
+             };
+           List.map(binders_of(~params=false, info), ~f=x => (is_type, x));
+         /* An unfinished item need not have a binding. */
+         | _ => []
+         }
        );
-  | (None, None) => None
-  };
+  Statics.Map.ancestors_of(b.id, m)
+  |> List.find_map(~f=id =>
+       switch (Statics.Map.lookup(id, m)) {
+       | Some(InfoExp({ user_term: { term: Module(items), _ }, _ })) =>
+         let all = List.concat_map(items, ~f=members);
+         switch (List.find(all, ~f=((_, x)) => Id.equal(x.id, b.id))) {
+         | None => None
+         | Some((kind, _)) =>
+           List.find_map(all, ~f=((k, x)) =>
+             Bool.equal(k, kind)
+             && !Id.equal(x.id, b.id)
+             && (String.equal(x.name, b.name) || String.equal(x.name, other))
+               ? Some(x.name) : None
+           )
+         };
+       /* Only an enclosing module has sibling items. */
+       | _ => None
+       }
+     );
 };
 
 /* Whether statics reads the pattern `x` as `x=x`, as it does where the
@@ -321,22 +288,11 @@ let capture =
       (old, by) as renaming: renaming,
     )
     : option(string) => {
-  /* Statics binds a module's types at the whole pattern, so with an annotation
-     on the module the uses `M.T` are not among those of its name. */
-  let uses = (m, pat, binder: Binding.t) =>
-    Statics.Map.ids_referencing_binding(m, pat)
-    |> Id.Set.to_list
-    |> List.fold(
-         ~init=Statics.Map.ids_referencing_binding(m, binder.id),
-         ~f=Id.Set.add,
-       );
+  let uses = (m, binder: Binding.t) =>
+    Statics.Map.ids_referencing_binding(m, binder.id);
   let uses_before =
-    Option.value_map(
-      old,
-      ~default=Id.Set.empty,
-      ~f=uses(before, pat_before),
-    );
-  let uses_after = uses(after, pat_after, by);
+    Option.value_map(old, ~default=Id.Set.empty, ~f=uses(before));
+  let uses_after = uses(after, by);
   /* Of the uses that both programs have: not the binder itself, nor what
      statics makes up, as the uses that export a module's members. */
   let not_among = (uses', uses) =>
@@ -348,14 +304,8 @@ let capture =
        );
   let refers = id =>
     Id.Map.find(after, id)
-    |> Option.bind(~f=Info.get_binding_site)
+    |> Option.bind(~f=Statics.Map.binding_site_of(after))
     |> Option.is_some;
-  let of_types = id =>
-    Id.Map.find(before, id)
-    |> Option.bind(~f=Info.get_binding_site)
-    |> Option.exists(~f=Id.equal(pat_before));
-  let is_annotated =
-    Option.exists(old, ~f=(old: Binding.t) => !Id.equal(old.id, pat_before));
   let lost = not_among(uses_after, uses_before);
   let changes_label =
     switch (old) {
@@ -373,20 +323,22 @@ let capture =
     | Some(_)
     | None => false
     };
-  if (changes_label) {
+  let collision =
+    Option.bind(old, ~f=(old: Binding.t) =>
+      String.equal(old.name, by.name)
+        ? None : member_collision(before, old, by.name)
+    );
+  if (Option.is_some(collision)) {
     Some(
       refusal(
         renaming,
-        "a pattern with the name of the only label in its definition stands for what has that label, and this would change for one.",
+        "the module has another member \""
+        ++ Option.value_exn(collision)
+        ++ "\".",
       ),
     );
-  } else if (is_annotated && List.exists(lost, ~f=of_types)) {
-    Some(
-      refusal(
-        renaming,
-        "types of this module are used, and with its annotation those uses are not renamed.",
-      ),
-    );
+  } else if (changes_label) {
+    Some(refusal(renaming, "a parameter would match a different label."));
   } else if (!List.is_empty(lost)) {
     Some(
       refusal(
@@ -405,6 +357,26 @@ let capture =
         "a use of \""
         ++ by.name
         ++ "\" in its scope does not refer to this binding, and then would.",
+      ),
+    );
+  } else if (Id.Map.existsi(before, ~f=(~key, ~data as prev) =>
+               switch (Id.Map.find(after, key)) {
+               | None => false
+               | Some(next) =>
+                 let from = Statics.Map.binding_site_of(before, prev);
+                 let to_ = Statics.Map.binding_site_of(after, next);
+                 /* Pattern replacement in the assistant can give several binders
+                    fresh ids. Their old/new sets of uses are checked above for
+                    each pair. All surviving declarations must agree exactly. */
+                 !Option.equal(Id.equal, from, to_)
+                 && !Option.exists(from, ~f=id => !Id.Map.mem(after, id))
+                 && !Option.exists(to_, ~f=id => !Id.Map.mem(before, id));
+               }
+             )) {
+    Some(
+      refusal(
+        renaming,
+        "another name would refer to a different definition.",
       ),
     );
   } else {

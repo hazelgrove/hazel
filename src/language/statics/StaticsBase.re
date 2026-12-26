@@ -187,6 +187,7 @@ module Map = {
      of its label: at the label, the caret indicates the projection. */
   let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (info) {
+    | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
     | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
       Option.bind(
         lookup(Label.rep_id(label), m),
@@ -204,52 +205,121 @@ module Map = {
     | Secondary(_) => own_binding_site_of(m, info)
     };
 
-  /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
-     itself. Of a projected type only the label is one, not the projection.
-     Deduplication is handled by accumulating into an `Id.Set`. */
-  let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t =>
-    Id.Map.fold(
-      m,
-      ~init=Id.Set.singleton(binding_id),
-      ~f=(~key as id, ~data as info, acc) =>
-      switch (own_binding_site_of(m, info)) {
-      | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
-      | _ => acc
+  /* A module expression checked against a signature has two declarations
+     for a member. Its elaborated type keeps the implementation's ids and
+     its expectation keeps the signature's. Match only members statics kept,
+     in the right namespace. A shared signature can link several bodies. */
+  let member_sites = (item: Sig.t) =>
+    switch (item.term) {
+    | SigType(tp, _) =>
+      let* (name, head, _) = TPat.alias_head(tp);
+      Some(((true, TyVar.written(name)), TPat.rep_id(head)));
+    /* Sig.declared_value handles incomplete and non-name patterns. */
+    | _ =>
+      Option.map(Sig.declared_value(item), ~f=((name, id)) =>
+        ((false, name), id)
+      )
+    };
+
+  let member_links = (m: t) => {
+    let connect = (edges, a, b) =>
+      Id.Map.set(
+        edges,
+        ~key=a,
+        ~data=[b, ...Option.value(lookup(a, edges), ~default=[])],
+      );
+    let pair = (edges, actual, expected) => {
+      let names = List.filter_map(Sig.items(expected), ~f=member_sites);
+      List.fold(Sig.items(actual), ~init=edges, ~f=(edges, item) =>
+        switch (member_sites(item)) {
+        | None => edges
+        | Some((key, id)) =>
+          switch (List.Assoc.find(names, key, ~equal=Poly.equal)) {
+          | Some(other)
+              when
+                !Id.equal(id, other)
+                && Id.Map.mem(m, id)
+                && Id.Map.mem(m, other) =>
+            connect(connect(edges, id, other), other, id)
+          | None
+          | Some(_) => edges
+          }
+        }
+      );
+    };
+    Id.Map.fold(m, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, edges) =>
+      switch (info) {
+      | InfoExp({ typ_ctx, ana, elab_syn_ty, user_term, _ })
+          when Id.equal(id, Exp.rep_id(user_term)) =>
+        switch (ana.term) {
+        | Unknown(_) => edges
+        /* A written expectation can itself be an alias or a path. */
+        | _ =>
+          switch (
+            Typ.head_sig(typ_ctx, ana),
+            Typ.head_sig(typ_ctx, elab_syn_ty),
+          ) {
+          | (Some(expected), Some(actual)) => pair(edges, actual, expected)
+          | (None, _)
+          | (_, None) => edges
+          }
+        }
+      /* Only the representative of a checked expression can connect members. */
+      | _ => edges
       }
     );
+  };
 
-  /* IDs to highlight for a variable/type/constructor reference:
-   * all infos that resolve to the same binding site id, plus the binding id. */
+  let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t => {
+    let edges = member_links(m);
+    let rec collect = (seen, id) =>
+      Id.Set.mem(seen, id)
+        ? seen
+        : List.fold(
+            Option.value(lookup(id, edges), ~default=[]),
+            ~init=Id.Set.add(seen, id),
+            ~f=collect,
+          );
+    let sites = collect(Id.Set.empty, binding_id);
+    Id.Map.fold(m, ~init=sites, ~f=(~key as id, ~data as info, acc) =>
+      switch (own_binding_site_of(m, info)) {
+      | Some(id') when Id.Set.mem(sites, id') => Id.Set.add(acc, id)
+      | Some(_)
+      | None => acc
+      }
+    );
+  };
+
+  let symbol_id = (m: t, ci: Info.t) =>
+    switch (binding_site_of(m, ci)) {
+    | Some(_) as b => b
+    | None =>
+      switch (ci) {
+      | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
+      | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
+      | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
+      | Info.InfoTyp({
+          user_term: { term: Var(_), _ },
+          expects:
+            TypExpectation.ConstructorExpected(_, _) |
+            TypExpectation.VariantExpected(_),
+          _,
+        }) =>
+        Some(Info.id_of(ci))
+      | InfoDrv(_)
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => None
+      }
+    };
   let var_highlight_ids = (m: t, ci: Info.t): list(Id.t) => {
-    let binding_id =
-      switch (binding_site_of(m, ci)) {
-      | Some(_) as b => b
-      | None =>
-        switch (ci) {
-        | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoTyp({
-            user_term: { term: Var(_), _ },
-            expects:
-              TypExpectation.ConstructorExpected(_, _) |
-              TypExpectation.VariantExpected(_),
-            _,
-          }) =>
-          Some(Info.id_of(ci))
-        | InfoDrv(_)
-        | InfoExp(_)
-        | InfoPat(_)
-        | InfoTyp(_)
-        | InfoTPat(_)
-        | InfoMod(_)
-        | InfoSig(_)
-        | InfoMPat(_)
-        | InfoLabel(_)
-        | Secondary(_) => None
-        }
-      };
-    Option.value_map(binding_id, ~default=[], ~f=binding_id =>
+    Option.value_map(symbol_id(m, ci), ~default=[], ~f=binding_id =>
       Id.Set.to_list(ids_referencing_binding(m, binding_id))
     );
   };

@@ -1323,20 +1323,6 @@ module Local = {
                 ),
               );
             | Some(renamings) =>
-              let exported_by = GeneralTreeUtils.binders_of(~params=false);
-              let other_members = () =>
-                HighLevelNodeMap.siblings_of(initial_node_map, initial_node)
-                |> List.filter(~f=node =>
-                     !Id.equal(id_of(node), id_of(initial_node))
-                   )
-                |> List.filter_map(~f=node =>
-                     StaticsBase.Map.lookup(
-                       Utils.get_inner_term_id(Pat, node),
-                       initial_info_map,
-                     )
-                   )
-                |> List.concat_map(~f=exported_by)
-                |> Binding.variable_names;
               let before = initial_info_map;
               let final_z =
                 GeneralTreeUtils.rename_uses(~before, renamings, new_z);
@@ -1347,25 +1333,13 @@ module Local = {
               let refusal =
                 switch (
                   List.find_map(renamings, ~f=renaming =>
-                    switch (
-                      GeneralTreeUtils.capture(
-                        ~before,
-                        ~after,
-                        ~pat_before=target_id,
-                        ~pat_after=new_target_id,
-                        renaming,
-                      )
-                    ) {
-                    | None when Utils.is_module_member(initial_node) =>
-                      GeneralTreeUtils.member_refusal(
-                        ~before,
-                        ~after,
-                        ~others=other_members(),
-                        ~exported=exported_by(new_pat),
-                        renaming,
-                      )
-                    | refused => refused
-                    }
+                    GeneralTreeUtils.capture(
+                      ~before,
+                      ~after,
+                      ~pat_before=target_id,
+                      ~pat_after=new_target_id,
+                      renaming,
+                    )
                   )
                 ) {
                 | Some(_) as refused => refused
@@ -1583,7 +1557,7 @@ module Local = {
           Ok(
             PerformUtils.normalize_top_level(
               ~before=z,
-              Materialize.all(new_z, ~root=Exp),
+              Materialize.all(new_z, ~root=syntax.root),
             ),
           )
         | Error(e) => Error(e)
@@ -1607,26 +1581,44 @@ module Local = {
 };
 
 module Public = {
-  let mk_statics_with = (settings: Language.CoreSettings.t, z: Zipper.t) =>
+  let mk_statics_with =
+      (~root=Sort.Exp, settings: Language.CoreSettings.t, z: Zipper.t) =>
     Language.(
       fst(
         Statics.mk(
           settings,
           Builtins.ctx_init(Some(Operators.default_mode)),
-          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          MakeTerm.from_zip_for_sem(z, ~root).term,
         ),
       )
     );
   let mk_statics = (z: Zipper.t): Language.StaticsBase.Map.t =>
     mk_statics_with(Language.CoreSettings.on, z);
-  let go = Local.go(~mk_statics, ~initial_info_map=None);
+  let go = (~syntax: CachedSyntax.t, ~z, ~a) =>
+    Local.go(
+      ~syntax,
+      ~z,
+      ~a,
+      ~mk_statics=
+        mk_statics_with(~root=syntax.root, Language.CoreSettings.on),
+      ~initial_info_map=None,
+    );
   /* With the editor's statics for this zipper in hand (CachedStatics.
      for_zipper), both maps of the error check are computed the editor's
      way — same settings — so the comparison stays fair while the initial
      pass is skipped. */
   let go_with_editor_statics =
-      (~settings: Language.CoreSettings.t, ~initial: CachedStatics.t) =>
+      (
+        ~settings: Language.CoreSettings.t,
+        ~initial: CachedStatics.t,
+        ~syntax: CachedSyntax.t,
+        ~z,
+        ~a,
+      ) =>
     Local.go(
+      ~syntax,
+      ~z,
+      ~a,
       ~mk_statics=
         z => {
           /* The full record, computed with the editor's settings and
@@ -1637,7 +1629,7 @@ module Public = {
               ~settings,
               ~is_dynamic_term=false,
               ~stitch=x => x,
-              ~root=Sort.Exp,
+              ~root=syntax.root,
               z,
             );
           CachedStatics.offer(~settings, z, full);

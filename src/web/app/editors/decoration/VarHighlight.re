@@ -13,6 +13,7 @@ let ids_from_info =
     (~info_map: Language.Statics.Map.t, ci: Language.Info.t): list(Id.t) => {
   let current_id =
     switch (ci) {
+    | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
     | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
       Language.Label.rep_id(label)
     | InfoTyp(_)

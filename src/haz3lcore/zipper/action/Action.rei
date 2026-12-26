@@ -140,6 +140,8 @@ type t =
   | Put_down
   | ApplyCompletion(apply_target)
   | Introduce
+  | RenameAt(Util.Id.t, string)
+  | Rename(string)
   | Probe(probe)
   | Format(format)
   | AdjustIndent(Util.Direction.t, indent_gate)
@@ -158,6 +160,7 @@ module Failure: {
     | CantReparse
     | CantAccept
     | CantIntroduce
+    | CantRename(string)
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
   exception Exception(t);
