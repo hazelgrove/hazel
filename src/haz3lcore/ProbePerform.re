@@ -726,7 +726,8 @@ let go =
         )
       ) {
       | Some(id) =>
-        let z = Zipper.unselect(z);
+        /* at the selection's end, which may be inside a token */
+        let z = Move.pre_unselect(Line(Right), z);
         toggle_probe(~syntax, id, ~info_map, z);
       | None => z
       }

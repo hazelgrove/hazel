@@ -2,6 +2,7 @@ include (module type of {
   include ZipperBase;
 });
 let init: unit => t;
+let in_splice: (t => t, t) => t;
 let splice_context: t => option(Util.Id.t);
 let delete_parent: t => t;
 let zip: t => Segment.t;

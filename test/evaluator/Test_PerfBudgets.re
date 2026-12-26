@@ -221,11 +221,14 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
-     cold run). 21,163 on 2026-12-18, with the nodes built through
+  /* 16,165 nodes on 2026-12-25, on the livelits branch: a value known
+     to have a type is not walked again for it (e6d1cc500f), so each
+     call's tail of the rows crosses by a lookup. 21,164 nodes on
+     2026-12-20, after merging dev (#3011, as in the cold run). 21,163
+     on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_800, nodes);
 };
 
 /* The performance report's work counter (bench/perf_work.re) counts under

@@ -484,8 +484,19 @@ let all_targets: list(string) =
    the contract goes red in the buffer. */
 let expected_type = CS.typ_with_reveal;
 
-let entries_of = (v: Exp.t): list(Exp.t) =>
+/* A part of the value under the ascription the analysis gave it, of a
+   type it does not have: evaluation leaves that ascription stuck. So it
+   is for a slide saved before a field existed, whose scheme lacks the
+   toggle, or with the toggle as a string. The value under it is still
+   the slide's, and is read as it is. */
+let rec unascribed = (v: Exp.t): Exp.t =>
   switch (v.term) {
+  | Asc(e, _) => unascribed(e)
+  | _ => v
+  };
+
+let entries_of = (v: Exp.t): list(Exp.t) =>
+  switch (unascribed(v).term) {
   | Tuple(es) => es
   | _ => []
   };
@@ -517,7 +528,7 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
   List.concat_map(
     ~f=
       (section: Exp.t) =>
-        switch (section.term) {
+        switch (unascribed(section).term) {
         | TupLabel(l, body) =>
           switch (l.term) {
           | Label("palette") => colors_of_group("palette", body)
@@ -532,12 +543,12 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
             | _ => []
             }
           | Label(l) when String.equal(l, CS.reveal_field) =>
-            switch (body.term) {
+            switch (unascribed(body).term) {
             /* + Eye + Triangle (CS.reveal_type) */
             | Constructor(c, _) => reveal_vars(String.lowercase(c))
             | _ =>
               /* a slide saved while the choice was a string, "triangle" */
-              switch (Unboxing.unbox(Atom(String), body)) {
+              switch (Unboxing.unbox(Atom(String), unascribed(body))) {
               | Matches(style) => reveal_vars(style)
               | _ => []
               }
