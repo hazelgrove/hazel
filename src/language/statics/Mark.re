@@ -193,6 +193,7 @@ type t =
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
@@ -284,6 +285,7 @@ let syntax_mark: t => option(syntax_mark) =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;

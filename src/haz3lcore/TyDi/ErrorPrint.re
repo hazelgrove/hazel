@@ -503,6 +503,7 @@ let core_mark_string =
   | IsDeferral(_)
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | ExpectedStringLiteral => "(static error)"
   };
 };
@@ -624,6 +625,7 @@ let exp_mark_to_string =
   | SigLetNotAName => "(internal)"
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | CtrPatMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
@@ -650,6 +652,7 @@ let exp_mark_to_string =
   };
 };
 
+let misplaced_parameters = "Parameters belong on the name of a function or module definition";
 let pat_marks_to_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
   switch (marks) {
@@ -659,6 +662,7 @@ let pat_marks_to_string =
     | Some(m) =>
       core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
     }
+  | [MisplacedParameters, ..._] => misplaced_parameters
   | [ExpectedConstructor, ..._] => "Expected a constructor"
   /* As in the cursor inspector: any other mark is said by itself, the
      highest one first. */
@@ -759,6 +763,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | ExpectedStringLiteral
   | IsMulti
   | SigLetNotAName
@@ -833,6 +838,7 @@ let sig_mark_string: Mark.t => string =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | DuplicateLabel(_)
   | DuplicateVar(_) => "(static error)";
 
@@ -894,6 +900,7 @@ let tpat_mark_string: Mark.t => string =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(_) => "(static error)";

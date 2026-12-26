@@ -203,6 +203,7 @@ let gen_definition = {
   let+ keyword = oneof_list(["let f", "module F"])
   and+ item = bool
   and+ before = bool
+  and+ empty = bool
   and+ binders = oneof_list(["a", "a, b", "b, a", "a, a"])
   and+ after = bool
   and+ result = oneof_list(["", "a", "Int"])
@@ -213,13 +214,13 @@ let gen_definition = {
     ++ "@<"
     ++ binders
     ++ ">"
-    ++ (after ? "(x : a)" : "");
+    ++ (empty ? "()" : after ? "(x : a)" : "");
   let funs =
     (before ? "fun (x : Int) -> " : "")
     ++ "typfun "
     ++ binders
     ++ " -> "
-    ++ (after ? "fun (x : a) -> " : "");
+    ++ (empty ? "fun () -> " : after ? "fun (x : a) -> " : "");
   let call =
     name
     ++ (before ? "(2)" : "")
@@ -230,7 +231,7 @@ let gen_definition = {
       | _ => "@<Int, Bool>"
       }
     )
-    ++ (after ? "(3)" : "");
+    ++ (empty ? "()" : after ? "(3)" : "");
   let program = binding =>
     item
       ? "let r = { "
@@ -285,10 +286,13 @@ let roundtrip =
     "printed parameter lists read back in both parsers",
     definitions,
     ((s, l)) => {
-      List.iter([s, l], ~f=src =>
-        Test_Menhir.check_printed_term(
-          Test_Statics_ParameterizedTypes.parse_menhir_exp(src),
-        )
+      List.iter(
+        [s, l],
+        ~f=src => {
+          let parsed = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          Test_Menhir.alco_check(src, parsed, AtOnce.exp(src));
+          Test_Menhir.check_printed_term(parsed);
+        },
       );
       true;
     },
@@ -412,6 +416,23 @@ let binding_tests =
 let tests = (
   "Statics.FunctionSugar",
   [
+    test_case(
+      "parameters outside a definition have one explanation",
+      `Quick,
+      () => {
+        let check = (source, mark) => {
+          let (_, marks, _) = meaning(source);
+          Alcotest.check(
+            testable_issue,
+            source,
+            Marks([mark]),
+            Marks(marks),
+          );
+        };
+        check("type S = { let f@<a>(x : a) : a } in 1", SigLetNotAName);
+        check("let (f@<a>(x : a), y) = (1, 2) in y", MisplacedParameters);
+      },
+    ),
     fully_consistent_typecheck(
       "a type parameter in a module parameter and a result signature",
       "type Ord(a) = { let x : a } in type Set(a) = { let v : a } in module IntOrd = { let x = 1 } in module MakeSet@<a>(X : Ord(a)) : Set(a) = { let v = X.x } in MakeSet@<Int>(IntOrd).v",

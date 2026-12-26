@@ -2349,6 +2349,19 @@ let kind_as_root = (ctx_def: Ctx.t, ~params: list(TPat.t), def: t): Ctx.kind =>
     Abstract;
   };
 
+/* Whether a projection (`m.T`) occurs in [ty], or in the argument of a name
+   that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`. leave_scope runs at the end of
+   every scope: for a type that has none, as most do, this saves comparing the
+   contexts, which showed in the scaling check. */
+let has_projection: t => bool =
+  somewhere(~in_names=true, ty =>
+    switch (term_of(ty)) {
+    | ProdProjection(_) => true
+    /* No other form is one. */
+    | _ => false
+    }
+  );
+
 /* Expressions in types as resolve_vars left them, each with the type names that
    were in scope. VALID in that scope (Ctx.type_scope), which is all that
    resolving asks of a ctx, and so only the newest is kept. */
@@ -2415,7 +2428,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
         | Rec(tp, body) =>
           /* The recursive name can root a projection. A later value
              of the same spelling must not capture it on recheck. */
-          let (tp, body) = under(~site=true, tp, body);
+          let (tp, body) = under(~site=has_projection(body), tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(Open(items)) =>
           Sig(Open(resolve_vars_in_items(~on_line, ctx, items))) |> rewrap
@@ -5345,19 +5358,6 @@ let same_hidden = (~same_type, ctx, a, b) => {
 let path_definition = (ctx: Ctx.t, ty: t): t =>
   Option.value_or_thunk(member_definition(ctx, ty), ~default=() =>
     weak_head_normalize(ctx, ty)
-  );
-
-/* Whether a projection (`m.T`) occurs in [ty], or in the argument of a name
-   that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`. leave_scope runs at the end of
-   every scope: for a type that has none, as most do, this saves comparing the
-   contexts, which showed in the scaling check. */
-let has_projection: t => bool =
-  somewhere(~in_names=true, ty =>
-    switch (term_of(ty)) {
-    | ProdProjection(_) => true
-    /* No other form is one. */
-    | _ => false
-    }
   );
 
 let leave_scope =

@@ -5163,6 +5163,7 @@ and upat_to_info_map =
       ~is_param: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
+      ~signature_item=false,
       /* Whether a list's elements are analyzed again at what they all say of
          their type. False for an elaborated pattern (constraint_of_elab), which
          has the labels that gave: at each depth it would double the work. */
@@ -5479,6 +5480,33 @@ and upat_to_info_map =
 
   let default_case = () =>
     switch (term) {
+    /* A header inside a pattern has no definition. Check its parameters
+       with the ordinary expansion so their annotations see the binders.
+       A signature has already marked the whole item as not a name. */
+    | Asc(_)
+    | Ap(_)
+    | TypeParams(_) when FunctionSugar.has_type_parameters(upat) =>
+      let (name, body) = FunctionSugar.desugar(upat, Exp.fresh(EmptyHole));
+      let (_, _, m) = go(~ana=unknown, name, m);
+      let (body, _, m) =
+        uexp_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~probe_ids,
+          body,
+          m,
+        );
+      let m = FunctionSugar.add_binder_infos(m, ~user_pat=upat);
+      add(
+        ~typ_co_ctx=body.co_ctx,
+        ~elab_term=EmptyHole |> rewrap,
+        ~rule_ty=unknown,
+        ~marks=signature_item ? [] : [MisplacedParameters],
+        ~ctx,
+        ~constraint_=Coverage.Constraint.Hole(None),
+        m,
+      );
     /* A parameter list outside a definition stays a broken pattern. */
     | TypeParams(p, tp) => multi_pattern([Pat(p), TPat(tp)])
     | MultiHole(tms) => multi_pattern(tms)
@@ -7981,6 +8009,7 @@ and sig_to_info_map =
         ~only_type,
         ~is_synswitch=false,
         ~co_ctx=hole_co_ctx,
+        ~signature_item=true,
         ~ancestors,
         ~ctx,
         ~probe_ids,
@@ -8175,6 +8204,7 @@ let upat_to_info_map =
     ~is_param=false,
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
+    ~signature_item=false,
     ~refine_lists=true,
   );
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);

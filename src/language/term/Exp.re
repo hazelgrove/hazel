@@ -1039,7 +1039,13 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
                 ...item,
                 term: ModuleMod(q, mp, def),
               };
-            | _ => item
+            | ModRenamed(_)
+            | ModType(_)
+            | ModExp(_)
+            | ModVal(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => item
             };
           ignore(TermBase.Mod.map_term(~f_exp=f_exp(bound), item));
           switch (item.term) {

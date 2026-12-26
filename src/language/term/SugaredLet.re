@@ -127,6 +127,17 @@ let binder = (pat: TermBase.Pat.t): TermBase.Pat.t =>
   | None => pat
   };
 
+let has_type_parameters = p =>
+  Option.exists(detect(p), ~f=((_, args, _)) =>
+    List.exists(
+      args,
+      ~f=
+        fun
+        | Types(_) => true
+        | Values(_) => false,
+    )
+  );
+
 /* The binder and definition of `let pat = def in ...` as written without the
    sugar. The `Fun` and (optional) `Asc` get fresh deterministic ids derived
    from adjacent surface ids, keeping the result stable across runs. */

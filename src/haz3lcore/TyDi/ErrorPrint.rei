@@ -28,6 +28,7 @@ let dot_requires_module_or_tuple_parts: list(part);
 let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */
 let free_type_parts: (~ctx: Language.Ctx.t, string) => option(list(part));
+let misplaced_parameters: string;
 let sig_let_not_a_name: string;
 let sig_not_an_item: string;
 let want_module_parts: (string, Language.Typ.t) => list(part);

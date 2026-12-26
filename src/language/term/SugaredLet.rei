@@ -9,3 +9,5 @@ let binder: TermBase.Pat.t => TermBase.Pat.t;
    sugar, and as they are where they do not. */
 let desugar:
   (TermBase.Pat.t, TermBase.Exp.t) => (TermBase.Pat.t, TermBase.Exp.t);
+
+let has_type_parameters: TermBase.Pat.t => bool;

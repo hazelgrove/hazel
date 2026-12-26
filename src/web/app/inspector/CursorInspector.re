@@ -425,6 +425,7 @@ let core_mark_err_view =
     | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
+    | MisplacedParameters
     | ExpectedStringLiteral
     | TypFreeTypeVariable(_)
     | TypVariableCalled(_)
@@ -913,6 +914,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | ExpectedStringLiteral
   | IsMulti
   | SigLetNotAName
@@ -1061,6 +1063,7 @@ let exp_mark_err_view =
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
+          MisplacedParameters |
           ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
@@ -1248,6 +1251,7 @@ let exp_mark_err_view =
     ])
   | Redundant
   | ExpectedConstructor
+  | MisplacedParameters
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1439,6 +1443,8 @@ let pat_marks_err_view =
         text("; pattern is redundant"),
       ])
     };
+  | [MisplacedParameters, ..._] =>
+    div_err([text(Haz3lcore.ErrorPrint.misplaced_parameters)])
   | [ExpectedConstructor, ..._] => div_err([text("Expected a constructor")])
   /* Any other mark is said by itself, the highest one first (Mark.highest);
      the two above are about the pattern as a whole. */
@@ -1612,6 +1618,7 @@ let mod_view =
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      MisplacedParameters |
       IsMulti |
       DuplicateLabel(_) |
       DuplicateVar(_),
@@ -1777,6 +1784,7 @@ let tpat_view =
       | NoMeet(_)
       | Redundant
       | ExpectedConstructor
+      | MisplacedParameters
       | ExpectedStringLiteral
       | IsMulti
       | ModuleMissingMembers(_)
@@ -1919,6 +1927,7 @@ let label_info_view =
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      MisplacedParameters |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>
@@ -2021,6 +2030,7 @@ let sig_view =
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      MisplacedParameters |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>
@@ -2088,6 +2098,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      MisplacedParameters |
       ExpectedStringLiteral |
       DuplicateLabel(_) |
       DuplicateVar(_),
