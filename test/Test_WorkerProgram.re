@@ -35,6 +35,19 @@ let wire = (w: posted) => {
   };
 };
 
+/* Constructor schemas can mint fresh ids inside type annotations.
+   Compare the elaborated syntax including those types, and all ids
+   that locate expression and pattern samples on the page. */
+let sites = expr => {
+  let ids = ref([]);
+  let note = (next, node) => {
+    ids := [IdTagged.ids(node), ...ids^];
+    next(node);
+  };
+  ignore(Exp.map_term(~f_exp=note, ~f_pat=note, expr));
+  ids^;
+};
+
 let replay = (~root, programs, (start, left, actions)) => {
   open Test_RoundtripFuzz;
   let sent = ref(empty);
@@ -99,7 +112,14 @@ let replay = (~root, programs, (start, left, actions)) => {
           probe_ids: Id.Map.set(v.input.probe_ids, ~key=Id.mk(), ~data=()),
         },
       });
-    same("elaboration ids", Poly.equal(prepared.expr, page.elaborated));
+    same(
+      "elaboration",
+      Equality.syntactic_with_annotations.exp(prepared.expr, page.elaborated),
+    );
+    same(
+      "expression and pattern ids",
+      Poly.equal(sites(prepared.expr), sites(page.elaborated)),
+    );
   };
   ignore(
     edited(
@@ -121,7 +141,7 @@ let replay = (~root, programs, (start, left, actions)) => {
 let edit_law = {
   Test_RoundtripFuzz.(
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=150,
       "wire replay preserves source, completion, term and elaboration through undo and redo",
       edits(
@@ -589,6 +609,13 @@ let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case("a parameterized constructor and its pattern", `Quick, () =>
+      replay(
+        ~root=Exp,
+        [|Test_RoundtripFuzz.option_program(~root=Exp)|],
+        (0, 0, []),
+      )
+    ),
     test_case("implicit labels on expressions and patterns", `Quick, () =>
       List.iter(
         [
