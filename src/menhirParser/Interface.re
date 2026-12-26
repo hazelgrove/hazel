@@ -9,10 +9,8 @@ let string_of_pos = (pos: position) => {
   "line " ++ l ++ ", column " ++ c;
 };
 
-let parse = (f, s) => {
-  Lexer.reset();
-  let lexbuf = Lexing.from_string(s);
-  try(f(Lexer.token, lexbuf)) {
+let parse = (f, token, lexbuf) =>
+  try(f(token, lexbuf)) {
   | Parser.Error
   | Stdlib.Parsing.Parse_error =>
     raise(
@@ -24,6 +22,22 @@ let parse = (f, s) => {
       ),
     )
   };
+
+let parse_program = s => {
+  Lexer.reset();
+  parse(Parser.program, Lexer.token, Lexing.from_string(s));
 };
 
-let parse_program = s => parse(Parser.program, s);
+let parse_lexed_program = tokens => {
+  let rest = ref(tokens);
+  /* The parser reads the buffer only for the place of an error. */
+  let token = lexbuf =>
+    switch (rest^) {
+    | [] => Parser.EOF
+    | [(token, stop), ...tl] =>
+      rest := tl;
+      lexbuf.lex_curr_p = stop;
+      token;
+    };
+  parse(Parser.program, token, Lexing.from_string(""));
+};
