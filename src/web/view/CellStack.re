@@ -578,8 +578,14 @@ module View = {
                    draw(
                      ~inject=
                        fun
-                       | CellEditor.Update.MainEditor(a) =>
-                         stack_action(In(id, a))
+                       /* Replacing the first token can give a cell a new id
+                          before its listener is redrawn. Type at the live
+                          program caret. A just-clicked sibling still needs
+                          its own id until it becomes active. */
+                       | CellEditor.Update.MainEditor(Perform(Insert(_))) as a
+                           when active =>
+                         inject(a)
+                       | MainEditor(a) => stack_action(In(id, a))
                        | (ResultAction(_) | DrawerRows(_)) as a => inject(a),
                      ~escape=Some(d => stack_action(Leave(id, d))),
                      ~selected=active ? selected : None,

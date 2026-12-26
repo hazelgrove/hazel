@@ -1119,12 +1119,13 @@ let within_law =
 /* The node receiving a key immediately after a click still has its
    pre-click listeners. Trigger that node without a second render. */
 let first_key = () =>
-  with_slide("let x = 1 in\nlet y = x in\ny", (step, m, rows) => {
+  with_slide("let x = 1 in\n0", (step, m, rows) => {
     module H = Virtual_dom_test_helpers.Node_helpers;
     open Js_of_ocaml;
     let x = List.hd_exn(rows).id;
-    let y = List.nth_exn(rows, 1).id;
-    let m = step(step(m, act(Open(x))), act(Open(y)));
+    let result = List.last_exn(rows).id;
+    let m = step(step(m, act(Open(x))), act(Open(result)));
+    let m = selected(step, m, Select(All));
     let scratch =
       switch (m.current.editors) {
       | Scratch(s) => s
@@ -1132,7 +1133,7 @@ let first_key = () =>
       | _ => fail("no scratchpad")
       };
     let sent = ref([]);
-    let node =
+    let tree =
       ScratchMode.View.view(
         ~globals=m.current.globals,
         ~signal=_ => Ui_effect.Ignore,
@@ -1146,25 +1147,29 @@ let first_key = () =>
         scratch,
       )
       |> Virtual_dom.Vdom.Node.div
-      |> H.unsafe_convert_exn
-      |> H.select_first_exn(
-           ~selector=".program-cell:not(.current) .code-editor",
-         );
+      |> H.unsafe_convert_exn;
     let js = Js.Unsafe.inject;
     let ignore = js(Js.wrap_callback(() => ()));
-    H.trigger(
-      node,
-      ~event_name="onkeydown",
-      ~extra_fields=[
-        ("key", js(Js.string("7"))),
-        ("code", js(Js.string("Digit7"))),
-        ("shiftKey", js(Js._false)),
-        ("ctrlKey", js(Js._false)),
-        ("altKey", js(Js._false)),
-        ("metaKey", js(Js._false)),
-        ("preventDefault", ignore),
-        ("stopPropagation", ignore),
-      ],
+    let press = node =>
+      H.trigger(
+        node,
+        ~event_name="onkeydown",
+        ~extra_fields=[
+          ("key", js(Js.string("7"))),
+          ("code", js(Js.string("Digit7"))),
+          ("shiftKey", js(Js._false)),
+          ("ctrlKey", js(Js._false)),
+          ("altKey", js(Js._false)),
+          ("metaKey", js(Js._false)),
+          ("preventDefault", ignore),
+          ("stopPropagation", ignore),
+        ],
+      );
+    press(
+      H.select_first_exn(
+        tree,
+        ~selector=".program-cell:not(.current) .code-editor",
+      ),
     );
     check(
       bool,
@@ -1179,6 +1184,22 @@ let first_key = () =>
           /* Other page actions do not insert this key. */
           | _ => false,
       ),
+    );
+    /* The first key replaces the result and its id. The second key
+       still comes from the original listener until the next frame. */
+    sent := [];
+    let result = H.select_first_exn(tree, ~selector=".current .code-editor");
+    press(result);
+    press(result);
+    let after =
+      List.fold(List.rev(sent^), ~init=m, ~f=(m, a) =>
+        step(m, Editors(Scratch(a)))
+      );
+    check(
+      string,
+      "two keys in one frame",
+      "let x = 1 in\n77",
+      U.text_of(after),
     );
   });
 
