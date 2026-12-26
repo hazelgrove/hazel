@@ -10,10 +10,12 @@ type t =
   | Copy
   | Remove
   | Choose
+  | Rename
+  | Cell
+  | Zoom
   | Menu;
-let commands = [Up, Down, In, Out, Copy, Remove, Choose];
-let label =
-  fun
+let commands = [Up, Down, In, Out, Copy, Remove, Choose, Rename, Cell, Zoom];
+let label = (~overrides=[], cmd) => switch(cmd) {
   | Up => ("k", "Move up")
   | Down => ("j", "Move down")
   | In => ("l", "Into module above")
@@ -21,9 +23,16 @@ let label =
   | Copy => ("d", "Duplicate")
   | Remove => ("Delete", "Delete")
   | Choose => ("x", "Toggle selection")
-  | Menu => ("m", "Row actions");
+  | Menu => ("m", "Row actions")
+  | Cell => ("","Open as cell")
+  | Zoom => ("","Zoom into module")
+  | Rename => (
+      Option.value(ShortcutAction.hotkey(~overrides, RenameSymbol),~default=""),
+      ShortcutAction.label(RenameSymbol),
+    )
+  };
 
-let of_key = key => {
+let of_key = (~overrides=[], key) => {
   /* A Mac's delete key reports Backspace, and Caps Lock gives capitals. */
   let key =
     switch (key) {
@@ -31,7 +40,7 @@ let of_key = key => {
     | _ when String.length(key) == 1 => String.lowercase(key)
     | _ => key /* named browser keys */
     };
-  List.find([Menu, ...commands], ~f=c => String.equal(fst(label(c)), key));
+  List.find([Menu, ...commands], ~f=c => !String.is_empty(key) && String.Caseless.equal(fst(label(~overrides,c)), key));
 };
 
 type block = {
@@ -77,6 +86,9 @@ let choose = (~range, ~anchor, ~selected, { siblings, _ }, id) => {
 type action =
   | Select
   | Show
+  | RenameAt(Id.t)
+  | OpenCell(Id.t)
+  | ZoomInto(Id.t)
   | Edit(E.op);
 let resolve = ({ siblings, parent }, ids, cmd) => {
   /* Scan from the outer edge, even for choices with gaps. Children
@@ -119,6 +131,17 @@ let resolve = ({ siblings, parent }, ids, cmd) => {
   | Remove => Ok(Edit(Delete))
   | Choose => Ok(Select)
   | Menu => Ok(Show)
+  | Rename | Cell | Zoom =>
+    switch (ids) {
+    | [id] when Poly.equal(cmd, Rename) => Ok(RenameAt(id))
+    | [id] when Poly.equal(cmd, Cell) => Ok(OpenCell(id))
+    | [id] =>
+      switch (List.find(siblings,~f=r => Id.equal(id,r.id))) {
+      | Some({body:Some(body),_}) => Ok(ZoomInto(body))
+      | _ => Error("Choose a module with a body")
+      }
+    | [] | [_,_,..._] => Error("Choose a single row")
+    }
   };
 };
 

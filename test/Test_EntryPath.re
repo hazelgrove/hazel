@@ -1002,6 +1002,10 @@ let commands = () => {
   action(0, "j", Cmd.Edit(Move(After(at(3)))));
   action(3, "l", Cmd.Edit(Move(Into(at(0)))));
   action(1, "x", Cmd.Select);
+  action(1,"F2",Cmd.RenameAt(at(1)));
+  let overrides = [(Web.ShortcutAction.label(RenameSymbol), Some("F8"))];
+  check(bool,"reassigned F2",true,Option.is_none(Cmd.of_key(~overrides,"F2")));
+  check(bool,"reassigned rename",true,Poly.equal(Some(Cmd.Rename),Cmd.of_key(~overrides,"F8")));
   action(0, "M", Cmd.Show);
   check(bool, "result stays last", true, Result.is_error(key(4, "j")));
   let drop = (i, j, fraction, want, refusal) => {
@@ -1267,7 +1271,7 @@ let move_up =
              )
           && List.equal(Id.equal, others(ids), others(out));
         }
-      | Ok(Show | Select)
+      | Ok(Show | Select | RenameAt(_) | OpenCell(_) | ZoomInto(_))
       | Error(_) => false
       };
     },

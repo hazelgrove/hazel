@@ -1096,7 +1096,7 @@ module View = {
                 inject(MakeActive(Scratch(Cell(MainEditor)))),
                 inject(
                   Editors(
-                    Scratch(CellAction(MainEditor(Perform(action)))),
+                    Scratch(CellAction(MainEditor(action))),
                   ),
                 ),
               ]),

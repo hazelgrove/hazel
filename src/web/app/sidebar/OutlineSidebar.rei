@@ -8,6 +8,8 @@ let view:
   (
     ~zoom: Util.Id.t => Ui_effect.t(unit)=?,
     ~open_cell: Util.Id.t => Ui_effect.t(unit)=?,
+    ~rename: Util.Id.t => Ui_effect.t(unit)=?,
+    ~overrides: list((string,option(string)))=?,
     ~context: OutlineEdit.context=?,
     ~edit: (list(Util.Id.t), Haz3lcore.EntryEdit.op) => Ui_effect.t(unit)=?,
     ~jump: Util.Id.t => Ui_effect.t(unit),

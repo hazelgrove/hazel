@@ -36,6 +36,7 @@ let body =
       ~zoom,
       ~open_cell,
       ~edit,
+      ~overrides,
       ~inject,
       ~toggle,
       ~problems,
@@ -72,6 +73,8 @@ let body =
   OutlineSidebar.view(
     ~zoom,
     ~open_cell,
+    ~overrides,
+    ~rename=id => edit(CodeEditable.Update.RenameField(Open(Some(id)))),
     ~context={
       root: syntax.root,
       program: syntax.segment,
@@ -87,7 +90,7 @@ let body =
           | Duplicate => None
           }
         );
-        edit(Haz3lcore.Action.EditEntries(ids, op));
+        edit(Perform(EditEntries(ids, op)));
       },
     ~jump=
       id => {
@@ -183,6 +186,7 @@ let view =
           ~edit,
           ~zoom,
           ~open_cell,
+          ~overrides=globals.settings.shortcut_overrides,
           ~inject,
           ~toggle,
           ~problems,

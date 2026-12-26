@@ -11,6 +11,13 @@ type context = {
   paths: Haz3lcore.EntryPath.t,
   entries: Haz3lcore.Outline.t,
 };
+type handlers = {
+  rename: Util.Id.t => Effect.t(unit),
+  open_cell: Util.Id.t => Effect.t(unit),
+  zoom: Util.Id.t => Effect.t(unit),
+  edit: (list(Util.Id.t), Haz3lcore.EntryEdit.op) => Effect.t(unit),
+  overrides: list((string,option(string))),
+};
 type t = {
   mutable context: option(context),
   mutable drag: list(Id.t),
@@ -117,14 +124,14 @@ let prepare = (t, ids, cmd) =>
   | (Some(ctx), [i, ..._]) =>
     switch (Cmd.resolve(block(ctx, i), ids, cmd)) {
     | Ok(Edit(op)) => check(t, ids, op)
-    | (Ok(Select | Show) | Error(_)) as action => action
+    | (Ok(Select | Show | RenameAt(_) | OpenCell(_) | ZoomInto(_)) | Error(_)) as action => action
     }
   | (None, _)
   | (_, []) => Error(describe(Missing))
   };
-let key = evt =>
+let key = (h,evt) =>
   switch (Key.mk(KeyDown, evt)) {
-  | { key: D(k), shift: Up, alt: Up, ctrl: Up, meta: Up, _ } => Cmd.of_key(k)
+  | { key: D(k), shift: Up, alt: Up, ctrl: Up, meta: Up, _ } => Cmd.of_key(~overrides=h.overrides,k)
   | _ => None /* preserve modified shortcuts */
   };
 
@@ -168,12 +175,13 @@ let show = (t, el: element) => {
   );
   Effect.Ignore;
 };
-let button = (t, i) =>
+let button = (t, i) => {
+  let (key,title) = Cmd.label(Menu);
   Node.button(
     ~attrs=[
       Attr.tabindex(-1),
-      Attr.title("Row actions (M)"),
-      Attr.create("aria-label", "Row actions"),
+      Attr.title(title ++ " (" ++ String.uppercase(key) ++ ")"),
+      Attr.create("aria-label", snd(Cmd.label(Menu))),
       Attr.class_("outline-more"),
       Attr.on_click_js_of_ocaml(evt => {
         Dom_html.stopPropagation(evt);
@@ -182,19 +190,23 @@ let button = (t, i) =>
     ],
     [Node.text({js|⋯|js})],
   );
+};
 
-let command = (t, ~edit, el, cmd) => {
+let command = (t, h, el, cmd) => {
   let ids = selection(el);
   switch (prepare(t, ids, cmd)) {
   | Ok(Show) => show(t, el)
   | Ok(Select) =>
     select(t, ~range=false, el);
     Effect.Ignore;
-  | Ok(Edit(op)) => send(t, ~edit, ids, op)
+  | Ok(RenameAt(i)) => h.rename(i)
+  | Ok(OpenCell(i)) => h.open_cell(i)
+  | Ok(ZoomInto(i)) => h.zoom(i)
+  | Ok(Edit(op)) => send(t, ~edit=h.edit, ids, op)
   | Error(_) => Effect.Ignore /* Leave the focus and selection alone. */
   };
 };
-let menu = (t, ~edit) => {
+let menu = (t, h) => {
   let run = cmd => {
     popover(JsUtil.get_elem_by_id(menu_id), "hidePopover");
     Option.value_map(
@@ -204,7 +216,7 @@ let menu = (t, ~edit) => {
       ~default=Effect.Ignore,
       ~f=el => {
         Haz3lcore.FocusEffect.focus_no_scroll(el);
-        command(t, ~edit, el, cmd);
+        command(t, h, el, cmd);
       },
     );
   };
@@ -213,10 +225,10 @@ let menu = (t, ~edit) => {
       Attr.id(menu_id),
       Attr.create("popover", "auto"),
       Attr.create("role", "group"),
-      Attr.create("aria-label", "Row actions"),
+      Attr.create("aria-label", snd(Cmd.label(Menu))),
       Attr.on_keydown_js_of_ocaml(evt => {
         Dom_html.stopPropagation(evt);
-        switch (key(evt)) {
+        switch (key(h,evt)) {
         | Some(cmd) =>
           Dom.preventDefault(evt);
           run(cmd);
@@ -227,7 +239,7 @@ let menu = (t, ~edit) => {
     List.map(
       Cmd.commands,
       ~f=cmd => {
-        let (key, title) = Cmd.label(cmd);
+        let (key, title) = Cmd.label(~overrides=h.overrides,cmd);
         Node.button(
           ~attrs=[Attr.on_click(_ => run(cmd))],
           [
@@ -294,14 +306,14 @@ let landing = (t, target, y) => {
   | _ => None /* external drag or outside the tree */
   };
 };
-let attrs = (t, ~edit) => [
+let attrs = (t, h) => [
   Attr.create("aria-multiselectable", "true"),
   Attr.on_keydown_js_of_ocaml(evt => {
-    switch (key(evt), row(evt##.target)) {
+    switch (key(h,evt), row(evt##.target)) {
     | (Some(cmd), Some(el)) when !has(el, "data-result") =>
       Dom.preventDefault(evt);
       Dom_html.stopPropagation(evt);
-      command(t, ~edit, el, cmd);
+      command(t, h, el, cmd);
     | _ => Effect.Ignore /* preserve navigation and page shortcuts */
     }
   }),
@@ -350,7 +362,7 @@ let attrs = (t, ~edit) => [
       ~f=((from, place)) => {
         Dom.preventDefault(evt);
         Dom_html.stopPropagation(evt);
-        send(t, ~edit, from, Move(place));
+        send(t, ~edit=h.edit, from, Move(place));
       },
     );
   }),
