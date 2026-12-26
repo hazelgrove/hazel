@@ -1308,6 +1308,22 @@ let same_result = Alcotest.equal(Test_Evaluator_Prelude.testable_exp());
 
 let marks = Test_Statics_AlphaRenaming.errors_in;
 
+/* Whether taking the first step each time ends where the evaluator does. None
+   where it takes too many steps to say. */
+let steps_to_result = (elaborated: Exp.t): option(bool) =>
+  switch (
+    Test_Evaluator_Prelude.full_small_step_reduction(
+      ~step_limit=1500,
+      elaborated,
+    )
+  ) {
+  | LimitedCompleted((stepped, _)) =>
+    Some(Equality.ignoring_ascriptions.exp(stepped, result(elaborated)))
+  | StepLimitExceeded => None
+  };
+let compared = ref(0);
+let undecided = ref(0);
+
 /* Whether statics inserted a `typfun` in what it elaborated. */
 let inserts = (elaborated: Exp.t): bool => {
   let found = ref(false);
@@ -1495,6 +1511,49 @@ let tests = (
         let (written, e') = checked(p.explicit);
         same_lines(marks(left_out), marks(written))
         && same_result(result(e), result(e'));
+      },
+    ),
+    law(
+      ~quick=5,
+      "the stepper ends where the evaluator does, quantifiers left out",
+      ~ill=false,
+      p => {
+        let (_, e) = checked(p.implicit);
+        let (_, e') = checked(p.explicit);
+        switch (steps_to_result(e)) {
+        | None =>
+          incr(undecided);
+          true;
+        | Some(true) =>
+          incr(compared);
+          if (compared^ mod 100 == 0) {
+            Printf.printf(
+              "STEPPER compared %d, too long %d\n%!",
+              compared^,
+              undecided^,
+            );
+          };
+          true;
+        | Some(false) =>
+          QCheck.Test.fail_reportf(
+            "with the quantifiers written: %s\nstepped: %s\nevaluated: %s",
+            switch (steps_to_result(e')) {
+            | None => "too long"
+            | Some(true) => "the same result"
+            | Some(false) => "another result too"
+            },
+            switch (
+              Test_Evaluator_Prelude.full_small_step_reduction(
+                ~step_limit=1500,
+                e,
+              )
+            ) {
+            | LimitedCompleted((d, _)) => QCheck_Util.show_core_exp(d)
+            | StepLimitExceeded => "too long"
+            },
+            QCheck_Util.show_core_exp(result(e)),
+          )
+        };
       },
     ),
     law(
