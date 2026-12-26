@@ -754,9 +754,7 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
 
 /* Checks that two runs of `term` have the same reports of tests: at each test,
    in the order of the tests, the same from every execution, in the same order.
-   The tests whose id `term` does not have (see `written_ids`) are compared as
-   one, in any order: of a test that ran twice, the first report may be a reused
-   one, at another id than the second. */
+   Not the id of a test that `term` does not have, see `written_ids`. */
 let check_same_tests =
     (
       ~testable: testable(Exp.t),
@@ -767,31 +765,21 @@ let check_same_tests =
     )
     : unit => {
   let ids = written_ids(term);
+  let id =
+    Alcotest.testable(Id.pp, (id1, id2) =>
+      Id.equal(id1, id2) || !Id.Set.mem(ids, id1) && !Id.Set.mem(ids, id2)
+    );
   let instance =
     Alcotest.testable(TestMap.pp_instance_report, (a, b) =>
       a.status == b.status
       && a.hint == b.hint
       && Alcotest.equal(testable, a.exp, b.exp)
     );
-  let split = (tests: TestMap.t) => {
-    let (written, others) =
-      List.partition_tf(tests, ~f=((id, _)) => Id.Set.mem(ids, id));
-    let others =
-      List.concat_map(others, ~f=snd)
-      |> List.sort(
-           ~compare=
-             Comparable.lift(String.compare, ~f=TestMap.show_instance_report),
-         );
-    (written, others);
-  };
   check(
-    pair(
-      list(pair(Alcotest.testable(Id.pp, Id.equal), list(instance))),
-      list(instance),
-    ),
+    list(pair(id, list(instance))),
     msg ++ " (test reports)",
-    split(expected),
-    split(received),
+    expected,
+    received,
   );
 };
 

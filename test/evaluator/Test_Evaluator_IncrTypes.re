@@ -430,8 +430,8 @@ let test_ascribed_fixpoint = () => {
 };
 
 /* A test that a type gives a label, with no parentheses around it, is put into the
-   tuple, which takes its id: its report is at another one, new at each elaboration. After an edit, a test that
-   runs twice in one function can so be shown as two. */
+   tuple, which takes its id: its report is at another one, new at each
+   elaboration, where nothing that looks for the test finds it. */
 let labeled_test_has_its_id = () => {
   let exp = Test_Evaluator_Prelude.parse_exp("test true end : (a=())");
   let (_, elab) = StandaloneProgram.statics_and_elab(exp);
@@ -442,8 +442,8 @@ let labeled_test_has_its_id = () => {
   );
 };
 
-/* The last run takes the report of one test from the run before, at the id that
-   the test had there. */
+/* The second run takes the report of the first call from the run before, at the id
+   that the test had there. */
 let test_labeled_test = () => {
   let exp =
     Test_Evaluator_Prelude.parse_exp(
