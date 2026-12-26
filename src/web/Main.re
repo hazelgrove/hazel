@@ -341,15 +341,6 @@ let boot = (): unit =>
   | Some("debug") => DebugMode.go()
   | None
   | Some(_) =>
-    /* Start the eval worker now, while the page is idle waiting on
-       IndexedDB, not on first use. First use comes in the middle of a
-       calculation, and a worker created while the main thread is busy does
-       not start running until that task ends, in Chrome as in Firefox
-       (Firefox even loads the worker's script through the main thread). On
-       the Livelit Playground's largest slides, statics held Firefox's main
-       thread for 20+ s, so the worker never acknowledged, the page reported
-       "Evaluation timed out", and the slide never drew. Created here, it is
-       loaded and listening before the first request. */
     SlideCheck.after_ms :=
       (
         (ms, f) =>
@@ -369,6 +360,15 @@ let boot = (): unit =>
             ),
           )
       );
+    /* Start the eval worker now, while the page is idle waiting on
+       IndexedDB, not on first use. First use comes in the middle of a
+       calculation, and a worker created while the main thread is busy does
+       not start running until that task ends, in Chrome as in Firefox
+       (Firefox even loads the worker's script through the main thread). On
+       the Livelit Playground's largest slides, statics held Firefox's main
+       thread for 20+ s, so the worker never acknowledged, the page reported
+       "Evaluation timed out", and the slide never drew. Created here, it is
+       loaded and listening before the first request. */
     WorkerClient.slides :=
       (
         try(
