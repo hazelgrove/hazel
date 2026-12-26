@@ -172,8 +172,8 @@ let check_typ_position = () => {
 };
 
 /* A documented program must parse, roundtrip, and be statics-clean. */
-let assert_clean = (prog: string): unit =>
-  switch (parse(prog)) {
+let assert_clean = (~read=parse, prog: string): unit =>
+  switch (read(prog)) {
   | None => failf("failed to parse: %s", prog)
   | Some(z) =>
     let printed = Printer.of_zipper(~holes="?", z);
@@ -192,7 +192,7 @@ let assert_clean = (prog: string): unit =>
    without annotations, recursive or not. */
 let fn_sugar_clean = () =>
   List.iter(
-    ~f=assert_clean,
+    ~f=prog => assert_clean(prog),
     [
       "let add(x, y) = x + y in add(1, 2)",
       "let add(x: Int, y: Int): Int = x + y in add(1, 2)",
@@ -237,9 +237,9 @@ let assert_parses_clean = (prog: string): unit => {
 };
 
 /* Language snippets documented across the prompt files. */
-let doc_examples_clean = () =>
+let doc_examples_clean = read => () =>
   List.iter(
-    ~f=assert_clean,
+    ~f=prog => assert_clean(~read, prog),
     [
       /* HazelSyntaxNotes: mod builtin, float ops, pipeline */
       "int_mod(7, 2)",
@@ -360,7 +360,13 @@ let tests = [
       test_case(
         "documented examples are statics-clean",
         `Quick,
-        doc_examples_clean,
+        doc_examples_clean(text => Some(AtOnce.zipper(text))),
+      ),
+      /* Also exercise typing the examples, one character at a time. */
+      test_case(
+        "documented examples are statics-clean when typed",
+        `Slow,
+        doc_examples_clean(parse),
       ),
       test_case(
         "read_docs pack programs are statics-clean",
