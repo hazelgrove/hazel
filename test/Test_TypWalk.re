@@ -450,7 +450,7 @@ let resolved =
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
       ignore(
         Typ.to_member_refs(
-          ~siblings=[(x, TypeRoot("T"))],
+          ~siblings=Ctx.TyVarMap.(set(empty, ~key=x, ~data=Grammar.TypeRoot("T"))),
           doubled(n, var()),
         ),
       )
