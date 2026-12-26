@@ -52,46 +52,10 @@ module Mount =
       let combine = (_, b) => b;
     };
     let init = (_, _) => ();
-    let position = (row, box: Js.t(Dom_html.element)) => {
-      let anchor =
-        Option.bind(row, ~f=id =>
-          JsUtil.get_elem_by_id_opt(OutlineFollow.row_id(id))
-          |> Option.bind(~f=el =>
-               Js.Opt.to_option(
-                 el##querySelector(Js.string(".outline-name")),
-               )
-             )
-        )
-        |> Option.value(
-             ~default=
-               Js.Unsafe.coerce(
-                 Option.value_exn(Js.Opt.to_option(box##.parentNode)),
-               ),
-           );
-      let rect = anchor##getBoundingClientRect;
-      let clamp = (x, limit, size) => max(4, min(x, limit - size - 4));
-      let px = n => Js.string(Int.to_string(n) ++ "px");
-      box##.style##.left :=
-        px(
-          clamp(
-            int_of_float(Js.to_float(rect##.left)) - 3,
-            Dom_html.window##.innerWidth,
-            box##.offsetWidth,
-          ),
-        );
-      box##.style##.top :=
-        px(
-          clamp(
-            int_of_float(Js.to_float(rect##.top)) - 3,
-            Dom_html.window##.innerHeight,
-            box##.offsetHeight,
-          ),
-        );
-    };
     let on_mount =
       `Schedule_immediately_after_this_dom_patch_completes(
-        (row, (), box) => {
-          position(row, box);
+        (_, (), box) => {
+          FloatingElement.update_all();
           Js.Opt.iter(
             box##querySelector(Js.string("input")),
             el => {
@@ -102,8 +66,7 @@ module Mount =
           );
         },
       );
-    let update = (~old_input as _, ~new_input, (), box) =>
-      position(new_input, box);
+    let update = (~old_input as _, ~new_input as _, (), _) => FloatingElement.update_all();
     let destroy = (row, (), _) =>
       switch (
         Option.bind(row, ~f=id =>
@@ -147,14 +110,21 @@ let view = (~inject, ~font_metrics, editor: Editor.t, field) => {
   };
   Node.div(
     ~key="rename-anchor",
-    ~attrs=[DecUtil.abs_style(~font_metrics, location)],
+    ~attrs=[Attr.class_("rename-anchor"), DecUtil.abs_style(~font_metrics, location)],
     [
       Node.div(
         ~attrs=[
           Attr.classes([
             "rename-field",
+            "floating-fixed",
             Option.is_some(field.row) ? "in-outline" : "in-code",
           ]),
+          Attr.create("data-float-anchor-class", Option.is_some(field.row) ? "outline-name" : "rename-anchor"),
+          Option.value_map(field.row,~default=Attr.empty,~f=id=>Attr.create("data-float-anchor-id",OutlineFollow.row_id(id))),
+          Attr.create("data-float-anchor-edge", "top"),
+          Attr.create("data-float-local-top", "-3"),
+          Attr.create("data-float-local-left", "-3"),
+          Attr.create("data-float-flip", "true"),
           Attr.create_hook("rename-position", Mount.create(field.row)),
           Attr.on_pointerdown_js_of_ocaml(evt => {
             Dom_html.stopPropagation(evt);
@@ -168,10 +138,10 @@ let view = (~inject, ~font_metrics, editor: Editor.t, field) => {
         [
           Node.input(
             ~attrs=[
-              Attr.create("aria-label", "Rename Symbol"),
+              Attr.create("aria-label", "Rename definition"),
               Attr.create("spellcheck", "false"),
               Attr.create("autocomplete", "off"),
-              Attr.placeholder("Rename Symbol"),
+              Attr.placeholder("Rename definition"),
               Attr.create("value", field.name),
               Attr.create("aria-describedby", "rename-reason"),
               Option.is_none(field.site)

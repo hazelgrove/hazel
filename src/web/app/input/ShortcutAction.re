@@ -252,7 +252,7 @@ let meta = (a: t): action_meta =>
       default_binding: Bound([Meta], "i"),
     }
   | RenameSymbol => {
-      label: "Rename Symbol",
+      label: "Rename definition",
       section: Refactoring,
       mdIcon: "drive_file_rename_outline",
       default_binding: Bound([], "F2"),

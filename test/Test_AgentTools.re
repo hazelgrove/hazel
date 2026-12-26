@@ -6093,7 +6093,7 @@ let rename_keeps_meaning = command =>
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
-    (command ? "Rename Symbol" : "update_pattern")
+    (command ? "Rename definition" : "update_pattern")
     ++ " preserves value, type and errors",
     arb_rename,
     ((code, (binder, name))) => {

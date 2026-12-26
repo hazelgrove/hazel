@@ -164,8 +164,15 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
   switch (get_data_string(el, "anchor-class")) {
   | None => None
   | Some(anchor_class) =>
-    switch (JsUtil.find_ancestor_with_class(el, anchor_class)) {
-    | None => None
+    /* A control rendered by the editor may be attached to an outline
+       row outside the editor. Find it again after a row is replaced. */
+    let anchor = switch(get_data_string(el,"anchor-id")){
+    | None => JsUtil.find_ancestor_with_class(el, anchor_class)
+    | Some(id) => JsUtil.get_elem_by_id_opt(id)
+      |> Option.bind(~f=root=>Js.Opt.to_option(root##querySelector(Js.string("." ++ anchor_class))))
+    };
+    switch (anchor) {
+    | None => Some(()=>el##.style##.visibility := Js.string("hidden"))
     | Some(anchor) =>
       let rect = anchor##getBoundingClientRect;
       let spans = (
@@ -309,25 +316,14 @@ let update_all = (): unit =>
     position();
   };
 
-/* Setup scroll listener on #main to update floating elements.
-   This ensures floating elements stay positioned correctly during scroll.
-   Scroll events don't bubble, so the listener captures, to also hear the
-   scrollers inside #main (a cell's code scrolls sideways in its own box). */
+/* The outline and code scroll independently. Scroll events do not bubble. */
 let scroll_listener_attached = ref(false);
 
 let setup_scroll_listener = (): unit =>
   if (! scroll_listener_attached^) {
-    switch (JsUtil.get_elem_by_id_opt("main")) {
-    | None => ()
-    | Some(main) =>
-      scroll_listener_attached := true;
-      let main_coerced = Js.Unsafe.coerce(main);
-      let handler =
-        Js.wrap_callback(_ => {
-          update_all();
-          ();
-        });
-      let _ = main_coerced##addEventListener("scroll", handler, Js._true);
-      ();
-    };
+    scroll_listener_attached := true;
+    let doc = Js.Unsafe.coerce(Dom_html.document);
+    let handler = Js.wrap_callback(_ => update_all());
+    let _ = doc##addEventListener("scroll", handler, Js._true);
+    ();
   };
