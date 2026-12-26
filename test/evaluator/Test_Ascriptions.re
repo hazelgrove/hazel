@@ -731,6 +731,24 @@ let tests = (
       },
     ),
     test_case(
+      "a closure whose function is cast to the type already is given back too",
+      `Quick,
+      () => {
+        let closure =
+          Closure(Environment.empty, parse_exp("fun x -> x + 1"))
+          |> DHExp.fresh;
+        let t = typ("Int -> Int");
+        let once = push(closure, t);
+        check(bool, "a new value", false, phys_equal(once, closure));
+        check(
+          bool,
+          "the same object",
+          true,
+          phys_equal(push(once, t), once),
+        );
+      },
+    ),
+    test_case(
       "a value with a function in it is still wrapped",
       `Quick,
       () => {

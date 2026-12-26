@@ -185,3 +185,23 @@ test('if GitHub refuses the jobs, the reports still count', async () => {
   assert.equal(seen.created.length, 2);
   assert.match(seen.created[1].body, /Seed `2` has no outcome/);
 });
+
+test('two entries for the same test in one seed keep both details and list the seed once', async () => {
+  const entry = (detail) =>
+    '<testcase name="every shard leaves a complete report" classname="run_node.sh">' +
+    `<failure message="missing">${escape(detail)}</failure></testcase>`;
+  const xml =
+    '<testsuites><testsuite errors="0" failures="3">' +
+    entry('shard 0/2 left no complete report (exit code 1)') +
+    entry('shard 1/2 left no complete report (exit code 137)') +
+    entry('shard 0/2 left no complete report (exit code 1)') +
+    '</testsuite></testsuites>';
+  const seen = await reportOn({ 1: { outcome: 'failure', xml } });
+  assert.equal(seen.created.length, 1);
+  const { body } = seen.created[0];
+  assert.match(body, /failed with seed `1`\n/);
+  assert.equal(count(body, 'replay 1'), 1);
+  assert.equal(count(body, 'shard 0/2 left no complete report'), 1);
+  assert.equal(count(body, 'shard 1/2 left no complete report'), 1);
+  assert.doesNotMatch(body, /seeds `1`, `1`/);
+});
