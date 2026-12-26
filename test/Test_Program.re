@@ -45,6 +45,51 @@ let partition =
     "a cut owns each piece once, even with missing delimiters",
   );
 
+/* The outside text is fixed before applying the key. Recutting afterwards
+   can give the edited definition a different set of neighbours. A deletion
+   past the edge and edits of an indicated term (projection, completion)
+   can intentionally reach outside this selection. */
+let outside = (p, cell: Program.cell, a: Action.t, result) => {
+  let can_delete = d =>
+    !Selection.is_empty(cell.zipper.selection)
+    || Option.is_some(Move.by_char(d, cell.zipper));
+  let local =
+    switch (a) {
+    | Insert(_)
+    | Paste(_) => true
+    /* Perform treats Cut without a selection as Backspace. */
+    | Cut => can_delete(Left)
+    | Destruct(Local(d, ByChar)) => can_delete(d)
+    /* Only direct text edits with a local range have this property. */
+    | _ => false
+    };
+  if (local) {
+    let (before, rest) =
+      List.split_while(Program.cells(p), ~f=c => !Id.equal(c.id, cell.id));
+    let text = Printer.of_segment(~holes="", ~concave_holes="");
+    let print = cs =>
+      text(
+        List.concat_map(cs, ~f=(c: Program.cell) => Zipper.zip(c.zipper)),
+      );
+    let prefix = print(before);
+    let suffix = print(List.tl_exn(rest));
+    let edited = text(Zipper.zip(Program.join(result)));
+    if (String.length(edited) < String.length(prefix)
+        + String.length(suffix)
+        || !String.is_prefix(edited, ~prefix)
+        || !String.is_suffix(edited, ~suffix)) {
+      QCheck.Test.fail_reportf(
+        "%s changed outside [%s] [%s] [%s] to [%s]",
+        Action.show(a),
+        prefix,
+        text(Zipper.zip(cell.zipper)),
+        suffix,
+        edited,
+      );
+    };
+  };
+};
+
 let editing =
   QuickAndSlow.law(
     ~quick=1,
@@ -82,6 +127,7 @@ let editing =
               },
               p,
             );
+          outside(p, cell, a, next);
           steps(Option.value_exn(expected^), next, rest);
         };
       };
