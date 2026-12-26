@@ -45,6 +45,36 @@ let eval_incr =
   (result, state, state.incr_eval);
 };
 
+/* The batches of results that the page gets when the worker evaluates `exp` in
+ * slices of `step_budget`, including reuse as it happens;
+ * and the info map, and all that is finished at the end. */
+let eval_in_batches =
+    (~step_budget: int, ~prev: EvaluatorState.incr_eval, exp: Exp.t)
+    : (
+        StaticsBase.Map.t,
+        list(IncrEval.outbox(EvaluatorState.t)),
+        EvaluatorState.incr_eval,
+      ) => {
+  let (info_map, elab) = statics_and_elab(exp);
+  let eval_info = StandaloneProgram.eval_info(info_map);
+  let env = Builtins.env_init;
+  let rec go = (batches, evaluation) => {
+    let slice = Evaluator.run_yielding_slice(~step_budget, evaluation);
+    let batch = Evaluator.drain_streaming_outbox(evaluation);
+    let batches = [batch, ...batches];
+    switch (slice) {
+    | EvaluationYielded(evaluation) => go(batches, evaluation)
+    | EvaluationCompleted((_, state)) => (
+        info_map,
+        List.rev(batches),
+        state.incr_eval,
+      )
+    };
+  };
+  Evaluator.start_yielding_evaluation(~prev, ~eval_info, ~env, elab)
+  |> go([]);
+};
+
 /* Replace Atom(Int(from)) with Atom(Int(to_)) everywhere in `exp`,
  * preserving the IdTagged annotation on every node (including on the
  * edited leaf itself — only the payload integer changes, the id stays).
