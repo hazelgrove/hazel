@@ -355,6 +355,28 @@ let fast_tab = () => {
   Alcotest.(check(string, "Tab during debounce", immediate, commit(Defer)));
 };
 
+/* The check comes without a key: the suggestion that it allows has to come
+   with it. */
+let late_offer = () => {
+  let offered = (model: Code.Model.t) =>
+    TyDi.get_unparsed_buffer(model.editor.state.zipper);
+  let waiting =
+    Test_Editing.parse_zipper("let m = (length=1,x=2) in m.le¦")
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk(
+         ~statics={
+           ...CachedStatics.empty,
+           requested: CachedStatics.fresh_revision(),
+         },
+       )
+    |> calculate(~is_edited=true, ~statics_mode=Defer);
+  Alcotest.(check(option(string), "while waiting", None, offered(waiting)));
+  let arrived = calculate(~is_edited=false, ~statics_mode=Force, waiting);
+  Alcotest.(
+    check(option(string), "with the check", Some("ngth"), offered(arrived))
+  );
+};
+
 /* The result of a run can arrive when an edit is waiting for its check. If
    the edit means nothing, as a space does, no other run follows: what the
    result brings must be complete. */
@@ -420,6 +442,11 @@ let tests = (
   @ [
     Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
     Alcotest.test_case("Tab during debounce", `Quick, fast_tab),
+    Alcotest.test_case(
+      "the suggestion comes with the check",
+      `Quick,
+      late_offer,
+    ),
     Alcotest.test_case(
       "a result during debounce keeps the theorem's context",
       `Quick,
