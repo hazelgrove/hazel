@@ -167,6 +167,26 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
+        "a second name for a sealed sibling",
+        a
+        ++ "module P = { module I : Counter = A; module J = I } in P.I.read(P.J.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "two exports of one local module",
+        counter
+        ++ "module P = ("
+        ++ local
+        ++ "{ module I = M; module J = M }) in P.I.read(P.J.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
         "in a module",
         a ++ "module P = { module Inner = A } in\nA.read(P.Inner.start)",
         Gives({
@@ -735,7 +755,6 @@ let program =
       ~misuse=false,
       (names: second_names, seed, count, boxed),
     ) => {
-  let (second, _) = names.binders;
   let base = other ? "Bool" : "Int";
   let typ = boxed ? "[" ++ base ++ "]" : base;
   let initial = other ? "true" : Int.to_string(seed);
@@ -756,34 +775,32 @@ let program =
         : other ? "if t then 1 else 0" : "t"
     )
     ++ " }";
-  names.bind(signature, body, name =>
-    with_alias(
-      ~nested=names.nested,
-      second,
-      name,
-      b => {
-        let path = alias ? b : name;
-        let rec apply = (i, x) =>
-          i == 0 ? x : name ++ ".next(" ++ apply(i - 1, x) ++ ")";
-        let value = path ++ ".x";
-        misuse
-          ? value ++ " + 1"
-          /* The last place in used_at takes a fresh module parameter. Its
-             private type is different. Use the original module directly here. */
-          : {
-            let typed =
-              names.place == 4
-                ? value
-                : List.nth_exn(
-                    used_at(~signature, ~ty="T", ~x="x"),
-                    names.place,
-                    ~at=name,
-                    ~value=path,
-                  );
-            name ++ ".read(" ++ apply(count, typed) ++ ")";
-          };
-      },
-    )
+  with_names(
+    names,
+    signature,
+    body,
+    (name, b) => {
+      let path = alias ? b : name;
+      let rec apply = (i, x) =>
+        i == 0 ? x : name ++ ".next(" ++ apply(i - 1, x) ++ ")";
+      let value = path ++ ".x";
+      misuse
+        ? value ++ " + 1"
+        /* The last place in used_at takes a fresh module parameter. Its
+           private type is different. Use the original module directly here. */
+        : {
+          let typed =
+            names.place == 4
+              ? value
+              : List.nth_exn(
+                  used_at(~signature, ~ty="T", ~x="x"),
+                  names.place,
+                  ~at=name,
+                  ~value=path,
+                );
+          name ++ ".read(" ++ apply(count, typed) ++ ")";
+        };
+    },
   );
 };
 

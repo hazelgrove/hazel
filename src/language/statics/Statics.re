@@ -4128,9 +4128,17 @@ and uexp_to_info_map_core =
           |> (items => Typ.sig_members(Closed(items)))
         );
       let expected_as_declared = expected_of([]);
-      let expected_with = redefined =>
-        List.is_empty(redefined)
-          ? expected_as_declared : expected_of(redefined);
+      let hides_types =
+        List.exists(
+          expected_as_declared,
+          ~f=
+            fun
+            | Sig.Type(_, _, None) => true
+            | _ => false,
+        );
+      let expected_with = (~by=?, redefined) =>
+        List.is_empty(redefined) && !(hides_types && Option.is_some(by))
+          ? expected_as_declared : expected_of(~by?, redefined);
       /* What each item exports: the names it binds, values and a type, that no
          later item rebinds. */
       let exports = ModuleHelpers.exported_names(items);
@@ -4153,7 +4161,16 @@ and uexp_to_info_map_core =
         ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
       };
       let add_item =
-          (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
+          (
+            ~ctx,
+            ~marks=[],
+            ~exported_modules=[],
+            ~ty,
+            ~co_ctx,
+            ~scope_co_ctx,
+            item: Mod.t,
+            m,
+          ) =>
         add_info(
           IdTagged.ids(item),
           InfoMod({
@@ -4165,6 +4182,7 @@ and uexp_to_info_map_core =
             ancestors: ancestors_inclusive,
             marks,
             ty,
+            exported_modules,
             co_ctx,
             scope_co_ctx,
           }),
@@ -4215,14 +4233,16 @@ and uexp_to_info_map_core =
                 switch (m) {
                 /* A later type definition is unavailable here. Check the
                    member against it when the whole module is sealed. */
-                | Val(_, ty) when Option.is_some(unowned_member(ty)) => []
+                | Val(_, ty)
+                    when hides_types && Option.is_some(unowned_member(ty)) =>
+                  []
                 | Val(l, ty) =>
                   List.filter_map(exported, ~f=((x, label)) =>
                     String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
                   )
                 | Type(_) => [m]
                 },
-            expected_of(
+            expected_with(
               ~by=
                 (label, _) =>
                   List.find_map(siblings, ~f=((name, root)) =>
@@ -4245,12 +4265,14 @@ and uexp_to_info_map_core =
                ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
                List.map(~f=Mod.label(item), e.names)
              );
-        let new_siblings =
+        let entries =
           List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.map(~f=(entry: Ctx.var_entry) =>
-                 (entry.name, Grammar.ValueRoot(label))
-               )
+            |> Option.map(~f=entry => (label, entry))
+          );
+        let new_siblings =
+          List.map(entries, ~f=((label, entry: Ctx.var_entry)) =>
+            (entry.name, Grammar.ValueRoot(label))
           );
         let (c, m) =
           go_rest(~ctx=b.ctx_scope, ~siblings=new_siblings @ siblings, m);
@@ -4287,6 +4309,7 @@ and uexp_to_info_map_core =
             ~ctx,
             ~marks=f.marks,
             ~ty=Some(f.p_ana.ty),
+            ~exported_modules=ModuleNames.exported(b.ctx_scope, entries),
             ~co_ctx=f.co_ctx,
             ~scope_co_ctx=c.co_ctx,
             item,
@@ -4740,7 +4763,7 @@ and uexp_to_info_map_core =
             ModuleHelpers.sealed(
               ~ctx,
               ~expected=
-                expected_of(
+                expected_with(
                   ~by=
                     (name, _) =>
                       Sig.find_type_def(Sig.members(assumed_items), name),
@@ -7475,6 +7498,7 @@ and mod_to_info_map =
         marks: [],
         ty: None,
         co_ctx: CoCtx.empty,
+        exported_modules: [],
         scope_co_ctx: CoCtx.empty,
       }),
       m,

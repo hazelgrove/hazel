@@ -96,6 +96,8 @@ type mod_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  /* Names of the modules this item exports, at their scope in the body. */
+  exported_modules: list((list(string), Typ.t)),
   ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
   co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
   scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */

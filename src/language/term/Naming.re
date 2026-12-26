@@ -521,17 +521,17 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(_, None) => (ctx, item)
       | SigType(tp, Some(def)) =>
         let (head, params) = Typ.head_and_params(tp);
         let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
         (ctx, Sig.map_typ(shown(inside), item));
+      | SigType(_, None)
       | SigLet(_)
       | SigModule(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
-          Typ.bind_sig_value(ctx, item),
+          Typ.bind_sig_item(ctx, item),
           Sig.map_typ(shown(ctx), item),
         )
       };

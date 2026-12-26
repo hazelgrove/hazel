@@ -361,9 +361,9 @@ let bind_value:
   ) =>
   (Ctx.t, TyVar.t);
 
-/* Bind the value that an item of a signature declares, if it does, at the pattern
-   that names it: what the items after it are read under. */
-let bind_sig_value: (Ctx.t, Sig.t) => Ctx.t;
+/* Bind a signature's value or abstract type for the items after it.
+   An item that defines a type uses the usual type alias binding. */
+let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;
 
 /* Bind [name] only as what a type's path starts at: an expression does not find
    it. */
