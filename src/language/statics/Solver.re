@@ -117,19 +117,13 @@ let part_of = (ctx: Ctx.t, ty: Typ.t, part: Grammar.type_part): option(Typ.t) =>
     | Param => Some(fst(MatchedTyp.arrow_tolerant(ctx, ty)))
     | Result => Some(snd(MatchedTyp.arrow_tolerant(ctx, ty)))
     | Element => Some(MatchedTyp.list_tolerant(ctx, ty))
-    | Entry(i, n) =>
+    | Entry(_) =>
       switch (MatchedTyp.head(ctx, ty).term) {
-      | Prod(entries) when List.length(entries) == n =>
-        List.map(
-          entries,
-          ~f=
-            fun
-            | Unlabeled(ty) => Some(ty)
-            | Labeled(_) => None,
-        )
-        |> Option.all
-        |> Option.bind(~f=List.nth(_, i))
-      /* It has not these entries. */
+      | Prod(entries) =>
+        List.zip_exn(TupleEntry.paths(entries), entries)
+        |> List.Assoc.find(_, part, ~equal=Poly.equal)
+        |> Option.map(~f=TupleEntry.value)
+      /* Only products have positional entries. */
       | _ => None
       }
     | Field(name) =>
@@ -155,7 +149,7 @@ let taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) => {
     List.filter(Typ.free_vars(ty), ~f=x => !is_bound(outer, x));
   switch (left(ty)) {
   | [] => Some(ty)
-  | _ =>
+  | [_, ..._] =>
     /* Like a module exporting a type, but with no siblings to refer to.
        An abstract variable, even one exposed by expansion, cannot leave. */
     let ty =
@@ -354,7 +348,7 @@ let solve =
                       List.is_empty(path)
                         ? Some(offer(id, path, PartOfUnknown, given)) : None
                     )
-                  /* Neither side here is an unknown. */
+                  /* Only unknowns can receive an offer here. */
                   | _ => []
                   }
                 };
@@ -405,10 +399,8 @@ let solve =
     )
     |> Option.value(~default=[]);
   };
-  /* Start with what statics found for the literal. At each part use what
-     the expressions checked there say together, if they agree. If they
-     don't, the list or branch keeps its original meet (possibly ?). */
-  let rec at_path = (resolve, ctx, offers) => {
+  /* The facts about a part and the facts about each of its children. */
+  let level = offers => {
     let (here, below) =
       List.partition_map(
         offers,
@@ -417,10 +409,104 @@ let solve =
           | ([], given) => First(given)
           | ([part, ...rest], given) => Second((part, (rest, given))),
       );
+    (here, Map.Poly.of_alist_multi(below));
+  };
+  /* Follow the original entry through the same arrangement as statics.
+     For [(u,1),t] with t = (x=p,y=0), the facts at Entry(0,2) say that
+     u is a value. It cannot take labels inside it, even though a tuple
+     literal with the same type could. */
+  let rec fits_all = (resolve, ctx, offers, ty) => {
+    let (here, below) = level(offers);
+    /* All literals at this path share the facts about their children.
+       Check each child just once against a given field type. */
+    let checked = ref(Map.Poly.empty);
+    let child = (part, expected, given) =>
+      switch (Map.find(below, part)) {
+      | None => Typ.is_consistent(ctx, expected, given)
+      | Some(offers) =>
+        let seen = Map.find_multi(checked^, part);
+        List.mem(seen, expected, ~equal=Typ.equal)
+        || {
+          checked := Map.add_multi(checked^, ~key=part, ~data=expected);
+          fits_all(resolve, ctx, offers, expected);
+        };
+      };
+    let rec fits = (~origin, expected, given) => {
+      let literal =
+        switch (origin) {
+        | Joined
+        | FromLiteral => true
+        | InType
+        | Supplied
+        | PartOfUnknown
+        | Expected => false
+        };
+      /* A list can already have type [?] because its elements disagree.
+         Check the elements before accepting a more specific type. */
+      Typ.is_unknown(expected)
+      || (
+        switch (Typ.strip_wrappers(given).term) {
+        | Prod(entries) when literal =>
+          let entries =
+            List.map2_exn(
+              TupleEntry.paths(entries), entries, ~f=(part, entry) =>
+              TupleEntry.map(ty => (part, ty), entry)
+            );
+          LabeledTupleStaticsHelpers.match_literal(
+            ctx,
+            ~joined=Poly.equal(origin, Joined),
+            expected,
+            entries,
+          )
+          |> Option.exists(~f=((entries, fields)) =>
+               List.for_all2_exn(
+                 entries,
+                 fields,
+                 ~f=(entry, field) => {
+                   let (part, given) = TupleEntry.value(entry);
+                   child(part, TupleEntry.value(field), given);
+                 },
+               )
+             );
+        /* Only tuple literals have entries to arrange. A value of any
+           shape can be the contents of one labeled field. */
+        | term =>
+          switch (
+            LabeledTupleStaticsHelpers.sole_labeled_field(ctx, expected)
+          ) {
+          | Some((_, _, inner)) =>
+            Typ.is_consistent(ctx, expected, given)
+            || fits(~origin, inner, given)
+          | None =>
+            switch (term) {
+            | List(elem) when literal =>
+              Option.exists(MatchedTyp.list_strict(ctx, expected), ~f=ty =>
+                child(Grammar.Element, ty, elem)
+              )
+            /* Only a list literal has elements still to check. Other
+               values must fit with the labels they already have. */
+            | _ => Typ.is_consistent(ctx, expected, given)
+            }
+          }
+        }
+      );
+    };
+    List.for_all(here, ~f=((origin, (inner, other))) =>
+      Option.exists(
+        taken_out(~inner, ~outer=ctx, resolve(inner, other)),
+        ~f=fits(~origin, ty),
+      )
+    );
+  };
+  /* Start with what statics found for the literal. At each part use what
+     the expressions checked there say together, if they agree. If they
+     don't, the list or branch keeps its original meet (possibly ?). */
+  let rec at_path = (resolve, ctx, offers) => {
+    let (here, below) = level(offers);
     /* Meet a part once, in the scope of the use. On disagreement
        (e.g. [p,true]) leave the enclosing meet as statics found it. */
     let children =
-      Map.Poly.of_alist_multi(below)
+      below
       |> Map.filter_map(~f=offers => {
            let types =
              List.map(at_path(resolve, ctx, offers), ~f=((_, (inner, ty))) =>
@@ -428,8 +514,9 @@ let solve =
              );
            Option.all(types)
            |> Option.bind(~f=Typ.meet_all(~empty=unknown_type, ctx))
-           |> Option.filter(
-                ~f=LabeledTupleStaticsHelpers.asks_for_labels(ctx),
+           |> Option.filter(~f=ty =>
+                LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
+                && fits_all(resolve, ctx, offers, ty)
               );
          });
     let child = (part, original) =>
@@ -446,22 +533,14 @@ let solve =
           switch (Typ.strip_wrappers(ty).term) {
           | List(elem) => Typ.temp(List(child(Grammar.Element, elem)))
           | Prod(fields) =>
-            let n = List.length(fields);
             Typ.temp(
               Prod(
-                List.mapi(
-                  fields,
-                  ~f=(i, field) => {
-                    let part: Grammar.type_part =
-                      switch (TupleEntry.known_label_name(field)) {
-                      | Some(name) => Field(name)
-                      | None => Entry(i, n)
-                      };
-                    Typ.map_entry(child(part), field);
-                  },
+                List.map2_exn(
+                  TupleEntry.paths(fields), fields, ~f=(part, field) =>
+                  Typ.map_entry(child(part), field)
                 ),
               ),
-            );
+            )
           /* Only list and tuple literals take their types from parts. */
           | _ => ty
           };
@@ -537,11 +616,14 @@ let solve =
             if (!is_untold) {
               set_waits(id, cell);
             };
+          /* Every other type contributes to the meet of a live cell. */
           | (Some((id, { is: Free | Bound(_), _ } as cell)), _) =>
             switch (met(ctx, id, cell, given)) {
             | Ok((ty, _)) => set_state(id, cell, Bound(ty))
             | Error(answer) => set_state(id, cell, Failed(answer))
             }
+          /* A failed or absent cell cannot take further evidence.
+             find follows SameAs links before returning a cell. */
           | (Some((_, { is: Failed(_) | SameAs(_), _ })) | None, _) => ()
           };
         },
@@ -633,8 +715,10 @@ let solve =
         switch (fact, part1.term) {
         | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
           ()
-        /* All other comparisons still tell unknowns what is expected. */
-        | _ => agree(ctx, part1, part2)
+        /* Only a literal's whole type is provisional here. Its parts,
+           fixed values and equality facts still constrain unknowns. */
+        | (Fits({ source: Literal | Together | Value, _ }), _)
+        | (Alike(_), _) => agree(ctx, part1, part2)
         };
       }
     )
