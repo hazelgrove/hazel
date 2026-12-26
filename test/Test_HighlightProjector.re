@@ -188,8 +188,14 @@ let fixed = [
 
 /* === Every kind on every sort of term that can have it === */
 
-let (refractors, covering) =
-  List.partition_tf(ProjectorKind.all, ~f=ProjectorKind.is_refractor);
+let covering =
+  List.filter(ProjectorKind.all, ~f=k => !ProjectorKind.is_refractor(k));
+
+/* The refractors, and what puts them on a term */
+let toggles: list((ProjectorKind.t, Action.probe)) = [
+  (Probe, ToggleManual),
+  (Statics, ToggleStatics),
+];
 
 /* A kind, the sort of a term that can have it, a program with one, and the
    first token of a tile of it */
@@ -271,10 +277,12 @@ let every_kind =
     () => {
       check(
         list(string),
-        "each kind that covers its code has a place",
-        List.map(covering, ~f=ProjectorKind.show)
+        "each kind has a place or a toggle",
+        List.map(ProjectorKind.all, ~f=ProjectorKind.show)
         |> List.sort(~compare=String.compare),
-        List.map(places, ~f=((kind, _, _, _)) => ProjectorKind.show(kind))
+        List.map(places, ~f=((kind, _, _, _)) => kind)
+        @ List.map(toggles, ~f=fst)
+        |> List.map(~f=ProjectorKind.show)
         |> List.dedup_and_sort(~compare=String.compare),
       );
       List.iter(
@@ -335,7 +343,7 @@ let said = (decision: Web.ExplainThis.decision): (string, list(Id.t)) => (
 );
 
 /* The code under a refractor stays on screen: it is explained as without it */
-let every_refractor = kind =>
+let every_refractor = ((kind, toggle)) =>
   test_case("caret on every " ++ ProjectorKind.name(kind), `Quick, () =>
     List.iter(
       ["fun (a, b) -> a", "[1 + 2, 3]"],
@@ -345,11 +353,6 @@ let every_refractor = kind =>
         shown(before.syntax.segment)
         |> List.iter(~f=p => {
              let z = caret_at(Left, z, p);
-             let toggle: Action.probe =
-               switch (kind) {
-               | ProjectorKind.Statics => ToggleStatics
-               | _ => ToggleManual
-               };
              let after = Fuzz.apply(z, Probe(toggle));
              check(
                bool,
@@ -428,20 +431,28 @@ let faults = (e: editor): option((Piece.t, string)) => {
     let z = caret_at(Left, e.z, p);
     let decision = decide(e, z);
     let on = Indicated.for_decoration(z);
-    switch (decision, on) {
-    | _ when List.exists(asked(decision), ~f=is_wrong) =>
-      Some("a hidden term is to be colored")
-    /* The tokens of an unfinished form can have no info, whatever is around */
-    | (NoDoc, _) =>
-      Option.is_some(Indicated.ci_of(z, e.info_map))
-        ? Some("no explanation") : None
-    | (Projected(kind, _), Some({ piece: Projector(pr), _ })) =>
-      ProjectorKind.equal(kind, pr.kind)
-        ? None : Some("another projector's text")
-    | (_, Some({ piece: Projector(_), _ })) =>
-      Some("not the projector's text")
-    | _ => None
-    };
+    let explained =
+      switch (decision, on) {
+      | (Projected(kind, _), Some({ piece: Projector(pr), _ })) =>
+        ProjectorKind.equal(kind, pr.kind)
+          ? None : Some("another projector's text")
+      | (
+          NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_),
+          Some({ piece: Projector(_), _ }),
+        ) =>
+        Some("not the projector's text")
+      /* The tokens of an unfinished form can have no info */
+      | (NoDoc, Some({ piece: Tile(_) | Grout(_) | Secondary(_), _ }) | None) =>
+        Option.is_some(Indicated.ci_of(z, e.info_map))
+          ? Some("no explanation") : None
+      | (
+          Projected(_) | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_),
+          Some({ piece: Tile(_) | Grout(_) | Secondary(_), _ }) | None,
+        ) =>
+        None
+      };
+    List.exists(asked(decision), ~f=is_wrong)
+      ? Some("a hidden term is to be colored") : explained;
   };
   List.find_map(pieces, ~f=p => Option.map(fault(p), ~f=what => (p, what)));
 };
@@ -474,6 +485,6 @@ let tests = (
   "HighlightProjector",
   fixed
   @ [every_kind, everywhere]
-  @ List.map(refractors, ~f=every_refractor)
+  @ List.map(toggles, ~f=every_refractor)
   @ random,
 );

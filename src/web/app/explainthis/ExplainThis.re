@@ -512,7 +512,19 @@ let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
   | Asc(p, _) => bypass_parens_and_annot_pat(p)
   | Projector({ kind, _ }, p) when ProjectorKind.is_refractor(kind) =>
     bypass_parens_and_annot_pat(p)
-  | _ => pat
+  | Projector(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Ap(_) => pat
   };
 };
 
@@ -521,7 +533,20 @@ let rec bypass_parens_pat = (pat: Pat.t) => {
   | Parens(p) => bypass_parens_pat(p)
   | Projector({ kind, _ }, p) when ProjectorKind.is_refractor(kind) =>
     bypass_parens_pat(p)
-  | _ => pat
+  | Projector(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Ap(_)
+  | Asc(_) => pat
   };
 };
 
@@ -546,7 +571,26 @@ let rec bypass_parens_typ = (typ: Typ.t) => {
   | Parens(t) => bypass_parens_typ(t)
   | Projector({ kind, _ }, t) when ProjectorKind.is_refractor(kind) =>
     bypass_parens_typ(t)
-  | _ => typ
+  | Projector(_)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => typ
   };
 };
 
@@ -2137,8 +2181,12 @@ let view =
         ~title=
           switch (decision, info_cursor) {
           | (Projected(kind, _), _) => ProjectorKind.label(kind)
-          | (_, None) => "Whitespace or Comment"
-          | (_, Some(info)) => Info.cls_label(info)
+          | (
+              NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_),
+              Some(info),
+            ) =>
+            Info.cls_label(info)
+          | (NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_), None) => "Whitespace or Comment"
           },
         syn_form @ explanation,
       ),
