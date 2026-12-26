@@ -3598,7 +3598,7 @@ let complete_items = (~sort, seg: Segment.t): completion_result => {
 let for_editor: (~root: Sort.t, Segment.t) => completion_result = {
   let completed =
     ProgramMemo.by_size(
-      ~is_large=((_, seg), _) => ProgramMemo.is_large(seg),
+      ~segment=((_, seg)) => seg,
       ((root, seg)) => complete_items(~sort=root, seg),
     );
   (~root, seg) => completed((Segment.root_sort(root), seg));

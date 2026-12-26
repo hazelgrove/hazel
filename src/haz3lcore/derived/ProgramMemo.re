@@ -34,20 +34,40 @@ let memo = (~is_large, f) => {
     };
 };
 
-let incremental = (~is_large, f) => {
+let is_large = Segment.has_more_pieces(~than=1000);
+
+/* A bounded polymorphic hash sees only the start of the program. A
+   change near the end then compares the whole program with each old
+   one, on lookup and again on insertion. Mix in the top-level tokens.
+   The complete original key still decides equality, including nested
+   pieces, whitespace, masks and IDs. */
+let incremental = (~segment, f) => {
+  let index = key => {
+    let stamp =
+      List.fold(segment(key), ~init=0, ~f=(h, p) =>
+        switch ((p: Piece.t)) {
+        | Tile(t) =>
+          switch (Tile.single_token(t)) {
+          | Some(token) => h * 31 + String.hash(token)
+          | None => h
+          }
+        | _ => h
+        }
+      );
+    (stamp, key);
+  };
+  let is_large = ((_, key), _) => is_large(segment(key));
   let get =
-    memo(~is_large, (find, prev, key) =>
-      f(Option.bind(prev, ~f=find), key)
+    memo(~is_large, (find, prev, (_, key)) =>
+      f(Option.bind(prev, ~f=k => find(index(k))), key)
     );
-  (~previous=?, key) => get(previous, key);
+  (~previous=?, key) => get(previous, index(key));
 };
 
 let hinted = (~is_large, f) =>
   memo(~is_large, (_, hint, key) => f(hint, key));
 
-let by_size = (~is_large, f: 'a => 'b): ('a => 'b) => {
-  let memo = incremental(~is_large, (_, key) => f(key));
+let by_size = (~segment, f: 'a => 'b): ('a => 'b) => {
+  let memo = incremental(~segment, (_, key) => f(key));
   key => memo(key);
 };
-
-let is_large = Segment.has_more_pieces(~than=1000);

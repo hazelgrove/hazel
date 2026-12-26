@@ -19,7 +19,14 @@ let queue = (t, key, value) => {
   request_id;
 };
 
-let send = (~checked=(_, _) => (), t, ~pos_of_key, ~dispatch) =>
+let send =
+    (
+      ~schedule=(_, f) => f(),
+      ~checked=(_, _) => (),
+      t,
+      ~pos_of_key,
+      ~dispatch,
+    ) =>
   switch (t.request_id) {
   | None => ()
   | Some(request_id) =>
@@ -28,45 +35,47 @@ let send = (~checked=(_, _) => (), t, ~pos_of_key, ~dispatch) =>
         pos_of_key(key),
         EvalResult.Update.Answer(request_id, action),
       );
-    WorkerClient.request(
-      ~request_id,
-      ~on_checked=(_, reply) => checked(request_id, reply),
-      t.batch,
-      ~on_result=
-        (~value_answer, results) =>
-          List.iter(results, ~f=((key, result)) =>
-            answer(
-              key,
-              switch (result, value_answer) {
-              | (Ok((result, state)), Some(reply)) =>
-                SlideValue(
-                  {
-                    result,
-                    state,
-                  },
-                  reply,
-                )
-              | (Ok((result, state)), None) =>
-                UpdateResult(
-                  ResultOk({
-                    result,
-                    state,
-                  }),
-                )
-              | (Error(e), _) => UpdateResult(ResultFail(e))
-              },
-            )
+    schedule(request_id, () =>
+      WorkerClient.request(
+        ~request_id,
+        ~on_checked=(_, reply) => checked(request_id, reply),
+        t.batch,
+        ~on_result=
+          (~value_answer, results) =>
+            List.iter(results, ~f=((key, result)) =>
+              answer(
+                key,
+                switch (result, value_answer) {
+                | (Ok((result, state)), Some(reply)) =>
+                  SlideValue(
+                    {
+                      result,
+                      state,
+                    },
+                    reply,
+                  )
+                | (Ok((result, state)), None) =>
+                  UpdateResult(
+                    ResultOk({
+                      result,
+                      state,
+                    }),
+                  )
+                | (Error(e), _) => UpdateResult(ResultFail(e))
+                },
+              )
+            ),
+        ~on_timeout=
+          List.iter(~f=((key, _)) =>
+            answer(key, UpdateResult(ResultFail(Timeout)))
           ),
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          answer(key, UpdateResult(ResultFail(Timeout)))
-        ),
-      ~on_ack=
-        List.iter(~f=((key, value: WorkerProgram.value)) =>
-          if (Option.is_none(value.input.question)) {
-            answer(key, StartStreamingEval);
-          }
-        ),
-      ~on_stream=(key, stream) => answer(key, MergeStreamingEval(stream)),
+        ~on_ack=
+          List.iter(~f=((key, value: WorkerProgram.value)) =>
+            if (Option.is_none(value.input.question)) {
+              answer(key, StartStreamingEval);
+            }
+          ),
+        ~on_stream=(key, stream) => answer(key, MergeStreamingEval(stream)),
+      )
     );
   };

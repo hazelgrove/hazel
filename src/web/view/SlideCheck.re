@@ -10,6 +10,7 @@ type flight = {
   mutable base: option((int, PageReply.t)),
   mutable reply: option(PageReply.t),
   mutable needs_refresh: bool,
+  expects_value: bool,
 };
 let current: ref(option(flight)) = ref(None);
 
@@ -18,9 +19,19 @@ let current: ref(option(flight)) = ref(None);
    meantime, it already schedules that render. Outside a browser the
    caller drives its own message loop. */
 let after_frame: ref((unit => unit) => unit) = ref(f => f());
+let after_ms: ref((int, unit => unit) => unit) = ref((_, f) => f());
 let live = f =>
   Option.exists(current^, ~f=phys_equal(f))
   && !WorkerClient.is_abandoned(f.request_id);
+/* Do not even serialize a question overtaken before paint. This also
+   covers an animation frame suspended while the tab is hidden. */
+let post = (request_id, send) =>
+  after_frame^(() =>
+    switch (current^) {
+    | Some(f) when f.request_id == request_id && live(f) => send()
+    | _ => ()
+    }
+  );
 let result = (request_id, dispatch) =>
   switch (current^) {
   | Some(f) when f.request_id == request_id =>
@@ -46,11 +57,19 @@ let deliver = (~refresh, request_id, reply) =>
         f.base = None;
         f.reply = Some(full);
         f.needs_refresh = true;
-        after_frame^(() =>
+        let show = () =>
           if (live(f) && f.needs_refresh) {
+            f.needs_refresh = false;
             refresh();
-          }
-        );
+          };
+        /* Give an ordinary evaluation a chance to carry the check into
+           the very same render. Commands and check-only questions have
+           no reason to wait, and slow runs must not hold back marks. */
+        if (f.expects_value && Option.is_none(SlideCommands.pending^)) {
+          after_ms^(80, show);
+        } else {
+          after_frame^(show);
+        };
       },
     )
   | _ => ()
@@ -163,21 +182,22 @@ let prepare =
           }
         | _ => None
         };
+      let outgoing = {
+        ...input,
+        question:
+          Some({
+            ...question,
+            check_only,
+            previous: Option.map(base, ~f=fst),
+          }),
+      };
       let request_id =
         EvalRequest.queue(
           requests,
           "",
           {
             previous: None,
-            input: {
-              ...input,
-              question:
-                Some({
-                  ...question,
-                  check_only,
-                  previous: Option.map(base, ~f=fst),
-                }),
-            },
+            input: outgoing,
             prev:
               Util.Calc.get_saved(Language.IncrEval.empty, result.incr_eval),
           },
@@ -208,6 +228,7 @@ let prepare =
           base,
           reply: None,
           needs_refresh: false,
+          expects_value: !WorkerProgram.checks_only(outgoing),
         });
       let waiting =
         PageReply.waiting(~previous?, ~request_id, ~root, ~source, statics);
