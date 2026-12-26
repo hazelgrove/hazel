@@ -22,8 +22,7 @@
    - A step: what it gives is of the program's type and has no static error.
      Looked at are the first ones and then some of them.
    - A builtin such as `option_bind` has a `?` in its own type. That is not the
-     program's and excuses nothing, but the type that the elaboration says may
-     have it, and need only agree with the program's.
+     program's and excuses nothing.
    - A program that has not ended after [evaluator_limit] steps says nothing. All
      of Programs do end, but an edit can make a recursive call go on. The stepper
      takes the first steps only.
@@ -189,13 +188,52 @@ type judged =
 let errors = (info_map: Statics.Map.t): int =>
   List.length(Statics.Map.error_ids(info_map));
 
-/* Whether a definition's name takes the value out of a tuple of one label, that
-   name. So does that of a member of a module, which is then of another type than
-   its module says: see "a member with the name of its value's only field" in
-   Test_Evaluator_Properties, which the new modules repair. */
-let takes_out_of_label = (elab: Exp.t): bool => {
+/* What Known fault tests pin, here or in Test_Evaluator_Properties, and the new
+   modules repair */
+let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool => {
   let found = ref(false);
-  let f_exp = (continue, e: Exp.t) => {
+  let info = e => Statics.Map.lookup_exp(Exp.rep_id(e), info_map);
+  /* The end of the program, whose type nothing takes anything for */
+  let rec is_end = (e: Exp.t, of_: Exp.t) =>
+    phys_equal(e, of_)
+    || (
+      switch (of_.term) {
+      | Let(_, _, body)
+      | ModuleExp(_, _, body)
+      | TyAlias(_, _, body)
+      | Use(_, body)
+      | Seq(_, body)
+      | Parens(body) => is_end(e, body)
+      /* No other form ends in an expression that is all of its value. */
+      | _ => false
+      }
+    );
+  /* A type of a module, `M.T`, says nothing where the module's scope ends, but
+     is still the definition's. */
+  let leaves_scope = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Let(_, _, body)
+    | ModuleExp(_, _, body) when !is_end(e, exp) =>
+      switch (info(e), info(body)) {
+      | (Some({ elab_syn_ty: ty, ctx: outer, _ }), Some({ ctx: inner, _ })) =>
+        if (!
+              Typ.fast_equal(
+                Typ.normalize(outer, ty),
+                Typ.normalize(inner, ty),
+              )) {
+          found := true;
+        }
+      | (None, _)
+      | (_, None) => ()
+      }
+    /* No other form defines a module. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  /* A member with the name of its value's only field is taken out of the
+     tuple. */
+  let takes_out_of_label = (continue, e: Exp.t) => {
     switch (e.term) {
     | Let(
         { term: Tuple([Labeled(_, { term: Label(l), _ }, p)]), _ },
@@ -212,7 +250,25 @@ let takes_out_of_label = (elab: Exp.t): bool => {
     };
     continue(e);
   };
-  ignore(Exp.map_term(~f_exp, elab));
+  /* A member's annotation is left out when the program runs. */
+  let loses_annotation = (continue, item: Mod.t) => {
+    switch (item.term) {
+    | ModLet(_, def)
+    | ModuleMod(_, def) =>
+      switch (info(def)) {
+      | Some({ elab_syn_ty, ana, _ })
+          when Typ.has_unknown(elab_syn_ty) && !Typ.has_unknown(ana) =>
+        found := true
+      | Some(_)
+      | None => ()
+      }
+    /* No other item gives a member a value. */
+    | _ => ()
+    };
+    continue(item);
+  };
+  ignore(Exp.map_term(~f_exp=leaves_scope, ~f_mod=loses_annotation, exp));
+  ignore(Exp.map_term(~f_exp=takes_out_of_label, elab));
   found^;
 };
 
@@ -242,7 +298,7 @@ let judge = (~max_steps: int, exp: Exp.t): judged => {
     With_hole;
   } else if (Lazy.force(unknown).typ) {
     With_unknown_type;
-  } else if (takes_out_of_label(elab)) {
+  } else if (has_known_fault(info_map, exp, elab)) {
     Known_fault;
   } else {
     let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
@@ -270,16 +326,7 @@ let judge = (~max_steps: int, exp: Exp.t): judged => {
           };
         };
       };
-    /* A builtin such as `option_bind` has a `?` in its type, which can only be
-       the elaboration's. The result has the type itself. */
-    let agrees =
-      switch (read(elab)) {
-      | { misfit: None, typ: Some(t) } =>
-        Typ.has_unknown(t) && Typ.is_consistent(Ctx.empty, t, typ)
-      | { misfit: Some(_), _ }
-      | { typ: None, _ } => false
-      };
-    switch (agrees ? None : not_of_type(elab, typ)) {
+    switch (not_of_type(elab, typ)) {
     | Some(why) => breaks("elaborated", elab, why)
     | None =>
       switch (
@@ -388,7 +435,7 @@ let law = {
   let left_out = aim("with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
-  let left = aim("the law says nothing of");
+  let left = aim("with an unknown type, a hole or a known fault");
   let too_long = aim("too long");
   let edited = aim("edits without an error compared");
   let marked = aim("edits with an error");
@@ -502,6 +549,18 @@ let tests = (
       | Known_fault
       | Too_long => Alcotest.fail("the law says nothing of it")
       }
+    ),
+    /* It takes any argument then. Repaired by the new modules. */
+    Test_Evaluator_Prelude.known_fault(
+      "a parameter's type is unknown outside of the module that has it",
+      () => {
+        let (info_map, _) =
+          Test_Evaluator_Prelude.parse_exp(
+            "(module M = { type T = Int } in fun x : M.T -> x + 1)(true)",
+          )
+          |> StandaloneProgram.statics_and_elab;
+        errors(info_map) > 0;
+      },
     ),
     /* The annotation is left out when the program runs, so nothing stops a value
        that is not of its type. Repaired by the new modules. */
