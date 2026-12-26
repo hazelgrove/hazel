@@ -317,7 +317,7 @@ let last_row = () => {
    An unparsed buffer is drawn but not submitted to semantics. */
 let source = () => {
   let z = CorpusUtil.typed_zipper("1");
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   let other = CorpusUtil.typed_zipper("2");
   let hint = [Piece.Secondary(Secondary.mk(Id.mk(), "#x#"))];
   let with_buffer = {
@@ -332,7 +332,7 @@ let source = () => {
     require("source", same(MakeTerm.semantic_source(z), actual));
   };
   check_source(other, syntax);
-  check_source(with_buffer, CachedSyntax.init(with_buffer));
+  check_source(with_buffer, CachedSyntax.init(~root=Exp, with_buffer));
   check_source(
     {
       ...z,

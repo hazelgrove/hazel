@@ -1242,7 +1242,7 @@ module Incr = {
 
   let of_segment =
       (
-        ~root: Sort.t=Exp,
+        ~root: Sort.t,
         ~cache: cache,
         seg: Segment.t,
         shape_map: Id.Map.t(ProjectorCore.Shape.t),
@@ -1414,5 +1414,5 @@ let program = {
   };
 };
 
-let of_program_segment = (seg, shapes, rows) =>
-  program(~root=Exp, seg, shapes, rows);
+let of_program_segment = (~root, seg, shapes, rows) =>
+  program(~root, seg, shapes, rows);

@@ -195,14 +195,7 @@ let build =
 };
 
 let mk =
-    (
-      ~root=Sort.Exp,
-      ~show_implicit_quantifiers,
-      ~info_map,
-      ~dyn_map,
-      ~elaborated=?,
-      z,
-    ) =>
+    (~root, ~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=?, z) =>
   build(
     ~root,
     ~show_implicit_quantifiers,
@@ -213,7 +206,7 @@ let mk =
   );
 
 /* No dynamics, so there are no probe values to show. */
-let init = (~root=Sort.Exp, z: Zipper.t) =>
+let init = (~root, z: Zipper.t) =>
   mk(
     ~root,
     z,
@@ -313,7 +306,7 @@ let elaborated_phys_eq =
 
 let calculate =
     (
-      ~root=Sort.Exp,
+      ~root,
       ~segment=?,
       ~show_implicit_quantifiers,
       z: Zipper.t,

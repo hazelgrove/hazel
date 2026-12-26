@@ -74,6 +74,7 @@ let statics =
 
 let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
   CachedSyntax.mk(
+    ~root=Exp,
     ~show_implicit_quantifiers=false,
     ~info_map=st.info_map,
     ~dyn_map=Id.Map.empty,
@@ -90,7 +91,7 @@ let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
         Perform.go(
           ~settings,
           ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
+          ~syntax=CachedSyntax.init(~root=Exp, z),
           ~root=Exp,
           a,
           {

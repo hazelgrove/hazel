@@ -102,7 +102,7 @@ module Incr: {
   let built: ref(int);
   let of_segment:
     (
-      ~root: Sort.t=?,
+      ~root: Sort.t,
       ~cache: cache,
       Segment.t,
       Util.Id.Map.t(ProjectorCore.Shape.t),
@@ -124,4 +124,10 @@ let program:
   ) =>
   t;
 let of_program_segment:
-  (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
+  (
+    ~root: Sort.t,
+    Segment.t,
+    Util.Id.Map.t(ProjectorCore.Shape.t),
+    Util.Id.Map.t(int)
+  ) =>
+  t;

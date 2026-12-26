@@ -115,7 +115,14 @@ let above_locus_delta_rows =
     let locus_row = (measured: Measured.t): int =>
       Zipper.Caret.point(measured, z).row;
     locus_row(measured)
-    - locus_row(Measured.of_program_segment(segment, shape_map, prev_rows));
+    - locus_row(
+        Measured.of_program_segment(
+          ~root=syntax.root,
+          segment,
+          shape_map,
+          prev_rows,
+        ),
+      );
   };
 };
 
