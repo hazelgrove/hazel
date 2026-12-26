@@ -119,6 +119,54 @@ let update =
     : ZipperBase.t =>
   ZipperBase.MapPiece.fast_local_seg(update_piece(f, id), id, z);
 
+/* Whether the caret is in one of projector [id]'s splices, where the
+   projector is a frame around it and no piece beside it. */
+let inside_projector = (id: Id.t, z: Zipper.t): bool =>
+  List.exists(z.relatives.ancestors, ~f=((a, _)) =>
+    switch (a) {
+    | Ancestor.Projector(pa) => Id.equal(pa.id, id)
+    | Tile(_)
+    | Splice(_) => false
+    }
+  );
+
+/* [update] on the whole program, for a projector the caret is inside: its
+   new syntax may not hold the caret's splice, so the caret starts over. */
+let update_from_root =
+    (f: Base.projector => Base.projector, id: Id.t, z: Zipper.t): Zipper.t => {
+  let segment =
+    Zipper.unselect_and_zip(z)
+    |> ZipperBase.MapPiece.of_segment(update_piece(f, id));
+  {
+    ...Zipper.unzip(segment),
+    refractors: z.refractors,
+  };
+};
+
+/* A new model for projector [id], the frame of the splice the caret is in:
+   the caret stays where it is. */
+let set_frame_model = (id: Id.t, model: string, z: Zipper.t): Zipper.t => {
+  ...z,
+  relatives: {
+    ...z.relatives,
+    ancestors:
+      List.map(z.relatives.ancestors, ~f=((a, sibs)) =>
+        switch (a) {
+        | Ancestor.Projector(pa) when Id.equal(pa.id, id) => (
+            Ancestor.Projector({
+              ...pa,
+              model,
+            }),
+            sibs,
+          )
+        | Projector(_)
+        | Tile(_)
+        | Splice(_) => (a, sibs)
+        }
+      ),
+  },
+};
+
 /* Contextual text edits are separate from parsing literal source. Inner
  * offsets count graphemes after the quote; native selections count UTF-16. */
 let string_range = (z: Zipper.t) => {
@@ -471,7 +519,16 @@ let go =
             syntax: bare ? trimmed_seg : [parenthesized_piece],
           };
         };
-        Ok(update(f, id, z));
+        if (inside_projector(id, z)) {
+          /* Sent from inside one of its splices, as a context menu's action
+             may be: the caret goes beside the projector. */
+          let z = update_from_root(f, id, z);
+          Ok(
+            Option.value(~default=z, Move.jump_to_side_of_id(Right, z, id)),
+          );
+        } else {
+          Ok(update(f, id, z));
+        };
       };
     }
   | SetModel(idx, kind, new_model) =>
@@ -494,6 +551,8 @@ let go =
             | None => None,
             z,
           );
+        } else if (inside_projector(id, z)) {
+          set_frame_model(id, new_model, z);
         } else {
           update(
             pr =>
