@@ -122,6 +122,11 @@ let tests = (
       ),
     ),
     test_case(
+      "a theorem in a function called twice",
+      `Quick,
+      placed("let f = fun x -> theorem a = 1 == 1 in x in\nf(1) + f(2)", 1),
+    ),
+    test_case(
       "proofs sharing a line reserve their combined height",
       `Quick,
       () => {
