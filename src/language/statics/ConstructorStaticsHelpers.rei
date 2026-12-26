@@ -15,7 +15,8 @@ let is_poly: Typ.t => bool;
    any aliases; of a function of so many [arrows], those of its result. */
 let args_of_owner:
   (~arrows: int=?, Ctx.t, ~owner: TyVar.t, Typ.t) => option(list(Typ.t));
-/* Schema, arguments and instance when the expected result names the owner. */
+/* A polymorphic declaration, the arguments the expected result gives
+   it, and the resulting type. Without arguments this is the declaration. */
 let expected_instance:
   (Ctx.t, Constructor.t, Typ.t) => option((Typ.t, list(Typ.t), Typ.t));
 /* The declared type for a pattern on an unknown scrutinee. */

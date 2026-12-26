@@ -516,12 +516,13 @@ let common_ok_view =
          [text("; "), view_type(x), text("and"), view_type(y)]
          @ [text("are two names for this type")]
        );
-  /* A constructor whose type arguments nothing says reads as declared, and
-     not at the unknown ones it is used at. */
+  /* Patterns on an unknown scrutinee show the declaration. Expressions
+     already have their inferred type or the declaration itself. */
   let view_syn = syn =>
     switch (unsaid) {
     | Some(declared) => view_type(~of_constructor=true, declared)
-    | None => view_type(~of_constructor=Poly.equal(cls,Cls.Exp(Constructor)),syn)
+    | None =>
+      view_type(~of_constructor=Poly.equal(cls, Cls.Exp(Constructor)), syn)
     };
   (
     switch (cls, ok) {
@@ -1463,8 +1464,7 @@ let pat_view =
     switch (cls, info.user_term.term) {
     | (Pat(Constructor), Constructor(name, _)) =>
       ConstructorStaticsHelpers.pattern_schema(info.ctx, name, info.ana)
-    /* Only a constructor is used at type arguments without being applied to
-       them. A name written like one can be a module's: its class says so. */
+    /* Other patterns show the type that statics recorded. */
     | _ => None
     };
   let introduced_labels =

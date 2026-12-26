@@ -297,8 +297,14 @@ let solve = (~around, ~ctx, ~ana, e, walk) => {
     switch (t.uses) {
     /* The failed meet gave a provisional ? to the surrounding
        expression. Discard it before solving, e.g. id([None,Some(1)]). */
-    | _ when !phys_equal(known.joined,t.joined) =>
-      go(walks+1, {...known,joined:t.joined})
+    | _ when !phys_equal(known.joined, t.joined) =>
+      go(
+        walks + 1,
+        {
+          ...known,
+          joined: t.joined,
+        },
+      )
     | [] =>
       Option.iter(
         around,
@@ -461,20 +467,25 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
 let rec at_join = (t, ctx, m, sites, tys) => {
   let poly = is_poly(ctx);
   if (List.exists(tys, ~f=poly)) {
-    let neighbors = List.filter(tys,~f=ty => !poly(ty) && !Typ.is_unknown(ty));
-    switch (Typ.meet_all(~empty=Typ.unsettled,ctx,neighbors)) {
+    let neighbors =
+      List.filter(tys, ~f=ty => !poly(ty) && !Typ.is_unknown(ty));
+    switch (Typ.meet_all(~empty=Typ.unsettled, ctx, neighbors)) {
     | Some(ana) when !Typ.is_unknown(ana) =>
-      List.iter2_exn(sites, tys, ~f=(e:Info.exp,syn) => {
-        let id = Exp.rep_id(e.user_term);
-        if (!Id.Map.mem(t.joined,id)) {
-          switch (instantiate(t,e.typ_ctx,e.user_term,~ana,~syn)) {
-          | Some((At(_),_)) =>
-            let expected = Typ.is_open(ana) ? None : Some(ana);
-            t.joined = Id.Map.set(t.joined,~key=id,~data=expected);
-          | _ => ()
+      List.iter2_exn(
+        sites,
+        tys,
+        ~f=(e: Info.exp, syn) => {
+          let id = Exp.rep_id(e.user_term);
+          if (!Id.Map.mem(t.joined, id)) {
+            switch (instantiate(t, e.typ_ctx, e.user_term, ~ana, ~syn)) {
+            | Some((At(_), _)) =>
+              let expected = Typ.is_open(ana) ? None : Some(ana);
+              t.joined = Id.Map.set(t.joined, ~key=id, ~data=expected);
+            | _ => ()
+            };
           };
-        };
-      })
+        },
+      )
     | _ => ()
     };
   } else {
@@ -525,8 +536,9 @@ let meet_all = (t, ctx, m, ~empty, sites, tys) => {
   met;
 };
 
-let requested = (t:t, e) =>
-  Id.Map.is_empty(t.known.joined) ? None : Id.Map.find(t.known.joined,Exp.rep_id(e));
+let requested = (t: t, e) =>
+  Id.Map.is_empty(t.known.joined)
+    ? None : Id.Map.find(t.known.joined, Exp.rep_id(e));
 
 /* The outermost application has the id of the expression, so that a probe there
    sees the instance. What is inserted has an implicit id at its type arguments,

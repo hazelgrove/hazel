@@ -74,6 +74,9 @@ let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias:
   (t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
+/* The name applied to the given groups of parameters. */
+let result_type_for_params:
+  (TyVar.t, list(list(TermBase.TPat.t))) => TermBase.Typ.t;
 /* ctx extended with the constructors of alias NAME, whose parameters (one
    list per curried group) quantify each constructor's schema. */
 let add_ctrs_with_params:

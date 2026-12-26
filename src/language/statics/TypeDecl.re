@@ -288,31 +288,37 @@ let read = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
    so a definition that leads back to itself ends at a variable. */
 let constructors =
     (ctx: Ctx.t, decl: t): option((list(list(TPat.t)), Typ.sum_map)) => {
-  let rec go = (ctx: Ctx.t, ty: Typ.t) => {
+  let rec go = (~above=[], ctx: Ctx.t, ty: Typ.t) => {
     let ty = Typ.weak_head_normalize(~apply=false, ctx, ty);
     switch (Typ.term_of(ty)) {
-    | Sum(ctrs) => Some(([], ctrs))
+    | Sum(ctrs) => Some((List.rev(above), ctrs))
     | TypAbs(params, body) =>
       let (ctx, params, body) = Typ.under_binder(ctx, params, body);
-      go(ctx, body)
-      |> Option.map(~f=((groups, ctrs)) =>
-           ([TPat.binders_of(params), ...groups], ctrs)
-         );
+      let group = TPat.binders_of(params);
+      go(~above=[group, ...above], ctx, body);
     | Rec(binder, body) =>
       let (ctx, binder, body) = Typ.under_binder(ctx, binder, body);
-      go(ctx, body)
+      go(~above, ctx, body)
       |> Option.map(~f=((groups, ctrs)) => {
            /* A family's own constructors refer to it by its name, which is
               in scope wherever they are. */
            let by_name =
              !List.is_empty(groups)
              && Id.equal(TPat.rep_id(binder), TPat.rep_id(decl.binder));
-           (
-             groups,
-             by_name
-               ? ctrs
-               : ConstructorMap.map_preserving(Typ.subst(ty, binder), ctrs),
-           );
+           let ctrs =
+             if (by_name) {
+               ctrs;
+             } else {
+               /* In T = rec R -> abs a -> rec S -> ... , R stands
+                  for T and S for T(a). Preserve the arguments in the
+                  schema, even when they occur only in recursive calls. */
+               let self =
+                 List.is_empty(groups)
+                   ? ty
+                   : Ctx.result_type_for_params(decl.name, List.rev(above));
+               ConstructorMap.map_preserving(Typ.subst(self, binder), ctrs);
+             };
+           (groups, ctrs);
          });
     | Unknown(_)
     | Atom(_)

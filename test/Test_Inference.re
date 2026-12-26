@@ -1,6 +1,6 @@
 /* Laws of the type arguments that a program leaves out (docs/type-inference.md),
    on the programs of Test_ImplicitQuantificationLaws, which writes them out:
-   here they are left out of every function that is applied. The two programs
+   here they are left out of applied functions and constructors. The two programs
    have the same ids, so that they are compared term by term. */
 open Alcotest;
 open Language;
@@ -41,7 +41,7 @@ let leave_out =
               ...e,
               term: Ap(direction, f, arg),
             });
-          /* only what is applied says what its type arguments are */
+          /* Keep other explicit instances used as values. */
           | _ => continue(e)
           },
       e,
@@ -687,7 +687,10 @@ let tuple_examples = {
   let keep = "let keep : [a] -> [a] = fun xs -> xs in ";
   let mixed = "id@<[?]>";
   [
-    (id ++ "id@<[Option(Int)]>([None@<Int>,Some@<Int>(1)])", Ok("[None@<Int>,Some@<Int>(1)]")),
+    (
+      id ++ "id@<[Option(Int)]>([None@<Int>,Some@<Int>(1)])",
+      Ok("[None@<Int>,Some@<Int>(1)]"),
+    ),
     (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
     (map_def ++ sub ++ over_points ++ "([(10,3)],sub)", Ok("[7]")),
     (
@@ -1045,8 +1048,27 @@ let constructors = {
     (shared ++ "let x : First(Int) = Shared@<Int>(1) in x", Shadowed),
     ("Some@<?>(?)", Same),
     ("[None@<Int>,?,Some@<Int>(3)]", Same),
-    (point ++ "[Some@<(a=Int,b=Int)>(1,2),Some@<(a=Int,b=Int)>(1,2),p]",Same),
-    ("type A(k) = + X(A(k)) + E in let a : A(Int) = E@<Int> in if true then a else E@<Int>",Same),
+    (
+      point ++ "[Some@<(a=Int,b=Int)>(1,2),Some@<(a=Int,b=Int)>(1,2),p]",
+      Same,
+    ),
+    (
+      "type T = rec R -> rec S -> abs a -> + Leaf + Two(S(a)) in let x : T(Int) = Two@<Int>(Leaf@<Int>) in x",
+      Same,
+    ),
+    (
+      "type T = rec R -> abs a -> rec S -> + Leaf + One(R(a)) + Two(S) in let x : T(Int) = Two@<Int>(Leaf@<Int>) in x",
+      Same,
+    ),
+    (
+      "type P(a) = + E(Int) + F(P((a,a))) in let w : P(Int) = E(1) in [E@<Int>(1),w]",
+      Same,
+    ),
+    ("type P(a) = + E(Int) in let w : P(Int) = E(1) in [w,E@<Int>(1)]", Same),
+    (
+      "type A(k) = + X(A(k)) + E in let a : A(Int) = E@<Int> in if true then a else E@<Int>",
+      Same,
+    ),
     ("let p : Option((x=Int)) = Some(x=1) in Some@<(x=Int)>(1) == p", Same),
     (
       "[(x=Some@<Int>(1),y=None@<Bool>),(x=None@<Int>,y=Some@<Bool>(true))]",
@@ -1167,7 +1189,11 @@ let list_order = p => {
          Statics.Map.lookup_exp(id, m')
          |> Option.exists(~f=other =>
               Poly.equal(labels(info), labels(other))
-              && Typ.equal_up_to_aliases(info.typ_ctx, info.syn_ty, other.syn_ty)
+              && Typ.equal_up_to_aliases(
+                   info.typ_ctx,
+                   info.syn_ty,
+                   other.syn_ty,
+                 )
             )
        | _ => true
        }
@@ -1180,7 +1206,10 @@ let tuple_law = (~quick, name, holds) =>
     ~count=300,
     name,
     QCheck.make(
-      rs => Written.gen_tuples(~ill=QCheck.Gen.bool(rs), rs),
+      rs =>
+        QCheck.Gen.int_bound(4, rs) == 0
+          ? Written.gen_constructors(rs)
+          : Written.gen_tuples(~ill=QCheck.Gen.bool(rs), rs),
       ~print=(p: Written.src) => p.implicit,
     ),
     holds,

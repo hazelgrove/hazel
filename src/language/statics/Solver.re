@@ -256,9 +256,20 @@ let solve =
     Typ.is_open(ty1) || Typ.is_open(ty2)
       ? Option.value_map(Typ.meet_parts(ctx, ty1, ty2), ~default=[], ~f=snd)
       : [];
-  /* Keep a literal's own type until all the facts are in. Its labels
-     cannot settle another literal. Where the literals are elements or
-     branches, statics has already found what they say together. */
+  /* The two passes below ask for the same parts. Compare the types
+     once, preserving the order of facts for both passes. */
+  let facts =
+    List.map(
+      facts,
+      ~f=fact => {
+        let compared =
+          switch (fact) {
+          | Fits({ ctx, expected, given, _ }) => parts(ctx, expected, given)
+          | Alike(ctx, a, b) => parts(ctx, a, b)
+          };
+        (fact, compared);
+      },
+    );
   /* A concrete type on either side of a join can give a literal
      its labels, just like a type expected of the literal. */
   let labels = (ctx, expected: Typ.t, given: Typ.t) =>
@@ -271,19 +282,21 @@ let solve =
       ]
     | _ => []
     };
+  /* Keep each literal's own type until all the facts are in. Its
+     labels cannot settle another literal. */
   let given_to =
     List.concat_map(
       facts,
       ~f=
         fun
-        | Alike(ctx, a, b) =>
-          List.concat_map(parts(ctx, a, b), ~f=((ctx, a, b)) =>
+        | (Alike(_), compared) =>
+          List.concat_map(compared, ~f=((ctx, a, b)) =>
             labels(ctx, a, b) @ labels(ctx, b, a)
           )
-        | Fits({ ctx, expected, given, source }) => {
+        | (Fits({ ctx, expected, source, _ }), compared) => {
             let direct = Typ.is_unknown(MatchedTyp.head(ctx, expected));
             List.concat_map(
-              parts(ctx, expected, given),
+              compared,
               ~f=((ctx, expected: Typ.t, given: Typ.t)) => {
                 let offer = (id, origin, ty) => (id, (origin, (ctx, ty)));
                 switch (expected.term) {
@@ -504,29 +517,58 @@ let solve =
     /* Neither is an unknown of this definition. */
     | _ => ()
     };
+  List.iter(facts, ~f=((fact, compared)) => {
+    List.iter(compared, ~f=((ctx, part1, part2)) =>
+      if (!is_unsought(part1) && !is_unsought(part2)) {
+        switch (fact, part1.term) {
+        | (
+            Fits({ source: Literal(_) | Together, _ }),
+            Unknown(Open(_, [])),
+          ) =>
+          ()
+        | _ => agree(ctx, part1, part2)
+        };
+      }
+    )
+  });
+
+  /* A parameter unused in the body of a type function is invisible
+     to structural comparison. A name beside it may still supply the
+     argument. Only ask about parameters left free by the comparison. */
+  let named = (ctx, ty, other) =>
+    if (Typ.is_open(ty) && !Typ.is_open(other)) {
+      let (head, args) = Typ.head_and_args(ty);
+      Option.iter(
+        Typ.var_of(head),
+        ~f=owner => {
+          let args = List.concat_map(args, ~f=TypDeferral.slots);
+          List.iteri(args, ~f=(i, arg) =>
+            switch (arg.term) {
+            | Unknown(Open(id, [])) =>
+              switch (find(id)) {
+              | Some((_, { is: Free, _ })) =>
+                Option.iter(
+                  part_of(ctx, other, Argument(owner, i)),
+                  ~f=tell(ctx, id),
+                )
+              | _ => ()
+              }
+            | _ => ()
+            }
+          );
+        },
+      );
+    };
   List.iter(
     facts,
-    ~f=fact => {
-      let (ctx, ty1, ty2) =
-        switch (fact) {
-        | Fits({ ctx, expected, given, _ }) => (ctx, expected, given)
-        | Alike(ctx, ty1, ty2) => (ctx, ty1, ty2)
-        };
-      List.iter(parts(ctx, ty1, ty2), ~f=((ctx, part1, part2)) =>
-        if (!is_unsought(part1) && !is_unsought(part2)) {
-          switch (fact, part1.term) {
-          | (
-              Fits({ source: Literal(_) | Together, _ }),
-              Unknown(Open(_, [])),
-            ) =>
-            ()
-          | _ => agree(ctx, part1, part2)
-          };
+    ~f=
+      fun
+      | (Alike(ctx, a, b), _) => {
+          named(ctx, a, b);
+          named(ctx, b, a);
         }
-      );
-    },
+      | _ => (),
   );
-
   /* What [ty] is with the unknowns that are found in it. */
   let rec filled = (~within=[], ty: Typ.t): Typ.t =>
     replace_opens(

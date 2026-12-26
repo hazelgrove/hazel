@@ -1587,12 +1587,15 @@ let gen_constructor_tuple = (~ill, rs) => {
   let pair = (a, b) => Gen.bool(rs) ? (a, b) : (b, a);
   let some = "Some@<" ++ typ ++ ">(" ++ bare ++ ")";
   let (x, y) = pair("p", some);
-  let term = if (Gen.bool(rs)) {
-    x ++ " == " ++ y;
-  } else {
-    let zs = Gen.oneof_list([[],[some],["None@<" ++ typ ++ ">"]],rs);
-    "[" ++ String.concat(~sep=",", Gen.shuffle_list([x,y,...zs],rs)) ++ "]";
-  };
+  let term =
+    if (Gen.bool(rs)) {
+      x ++ " == " ++ y;
+    } else {
+      let zs = Gen.oneof_list([[], [some], ["None@<" ++ typ ++ ">"]], rs);
+      "["
+      ++ String.concat(~sep=",", Gen.shuffle_list([x, y, ...zs], rs))
+      ++ "]";
+    };
   with_constructors(
     option_decl
     ++ "let p : Option("
@@ -1635,6 +1638,24 @@ let gen_constructors = rs => {
           "Chain(Int)",
           "Cons@<Int>(" ++ n ++ ",Nil@<Int>)",
           "Nil@<Int>",
+        ),
+        (
+          "type P(a) = + E(Int) + F(P((a,a))) in let w : P(Int) = E@<Int>(1) in ",
+          "P(Int)",
+          "E@<Int>(" ++ n ++ ")",
+          "w",
+        ),
+        (
+          "type T = rec R -> "
+          ++ (
+            Gen.bool(rs)
+              ? "abs a -> rec S -> + Leaf + One(R(a)) + Two(S)"
+              : "rec S -> abs a -> + Leaf + One(R(a)) + Two(S(a))"
+          )
+          ++ " in let w : T(Int) = Two@<Int>(Leaf@<Int>) in ",
+          "T(Int)",
+          "Leaf@<Int>",
+          "w",
         ),
       ],
       rs,

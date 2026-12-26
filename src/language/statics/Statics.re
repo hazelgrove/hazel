@@ -673,10 +673,11 @@ and uexp_to_info_map =
     : (Info.exp, Exp.t, Map.t) => {
   let scope = ImplicitQuantification.enter(scope, uexp);
   let walk = definition => {
-    let ana = switch (Inference.requested(definition,uexp)) {
+    let ana =
+      switch (Inference.requested(definition, uexp)) {
       | Some(Some(ty)) when Typ.is_unknown(ana) => ty
       | _ => ana
-    };
+      };
     let go =
       uexp_to_info_map_core(
         ~definition,
@@ -809,7 +810,7 @@ and uexp_to_info_map_core =
       mark_mismatch
       && (
         Option.is_none(met)
-        || Option.is_some(Inference.requested(definition,user_term))
+        || Option.is_some(Inference.requested(definition, user_term))
       )
         ? Inference.instantiate(
             definition,
@@ -3087,7 +3088,10 @@ and uexp_to_info_map_core =
           ~elab_term,
           ~casts=d => is_ap_head ? [] : add_cast(ascribe_constructor, d, []),
           ~elab_syn_ty=syn_ty,
-          ~refined_by_ana=true,
+          /* At an application the expected arrow came from unrolling
+             this very sum. Once it has given its arguments, keep the
+             schema's named payload for the next constructor. */
+          ~refined_by_ana=(!is_ap_head || List.is_empty(instance_args)),
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
           m,
