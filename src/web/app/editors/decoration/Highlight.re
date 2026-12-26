@@ -1052,8 +1052,7 @@ let incr_eval =
       ~init=[],
       ranged_ids,
     );
-  let frozen_ids =
-    show_frozen ? Language.IncrEval.frozen_ids(incr_eval) : [];
+  let frozen_ids = show_frozen ? Language.IncrEval.frozen_ids(incr_eval) : [];
   let frozen_outermost =
     frozen_ids
     |> List.dedup_and_sort(~compare=Id.compare)
