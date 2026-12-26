@@ -251,19 +251,16 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
     | Some(local) =>
       let was_active = active(s, id);
       let s = select(s, id);
-      let navigate = () => {
-        let* local = CodeEditable.Update.update(~settings, a, local);
-        let panes =
+      let with_pane = local => {
+        ...s,
+        panes:
           List.map(s.panes, ~f=((i, m)) =>
             (i, Id.equal(i, id) ? local : m)
-          );
-        (
-          {
-            ...s,
-            panes,
-          },
-          Option.value(put(id, local), ~default=whole),
-        );
+          ),
+      };
+      let navigate = () => {
+        let* local = CodeEditable.Update.update(~settings, a, local);
+        (with_pane(local), Option.value(put(id, local), ~default=whole));
       };
       switch (a) {
       | Perform(Move(Vertical(v, ByChar)))
@@ -310,7 +307,14 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
             was_active
               ? whole : Option.value(put(id, local), ~default=whole),
           );
-        (s, whole);
+        /* The action closes a menu, and the menu is the copy's. */
+        (
+          with_pane({
+            ...local,
+            context_menu: None,
+          }),
+          whole,
+        );
       };
     }
   };

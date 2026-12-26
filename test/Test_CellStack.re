@@ -135,6 +135,21 @@ let column = () =>
     check_point("the column again in the next editor", (1, 12), m, y);
   });
 
+let menu = () =>
+  with_slide("let x = 1 in\nx", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let is_open = m =>
+      List.Assoc.find_exn(stack(m).panes, x, ~equal=Id.equal)
+      |> CodeEditable.Model.context_menu_is_open;
+    let m = step(step(m, act(Open(x))), act(In(x, point(0, 9))));
+    let m = step(m, act(In(x, ContextMenu(Open))));
+    check(bool, "open", true, is_open(m));
+    let chosen = step(m, act(In(x, Perform(Probe(ToggleManual)))));
+    check(bool, "closed by a choice", false, is_open(chosen));
+    let typed = step(m, act(In(x, Perform(Insert("2")))));
+    check(bool, "closed by typing", false, is_open(typed));
+  });
+
 let page = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -267,6 +282,7 @@ let tests = (
     test_case("edits, arrows, undo and reload", `Quick, page),
     test_case("arrow keys at the edges of an editor", `Quick, arrows),
     test_case("up and down keep to a column", `Quick, column),
+    test_case("an action closes the context menu", `Quick, menu),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
   ],
