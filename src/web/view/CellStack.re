@@ -2,7 +2,8 @@ open Haz3lcore;
 open Util;
 
 /* Only open items have editors. The first saved id breaks ties when a
-   caret is exactly between two items. */
+   caret is exactly between two items. An open item that is not an item
+   of the program right now has an id here, and no pane. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   ids: list(Id.t),
@@ -110,13 +111,13 @@ let refresh = (s, whole: CellEditor.Model.t) =>
             ));
           }
         );
-      select(
-        {
-          ids: List.map(panes, ~f=fst),
-          panes,
-        },
-        current.id,
-      );
+      {
+        /* An item without a pane stays open: an unfinished delimiter or a
+           selection can put it inside another item for a while. */
+
+        ...wanted,
+        panes,
+      };
     };
   };
 
@@ -220,29 +221,26 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   | Join => focus(empty, whole)
   | Open(id) => move(id)
   | Close(id) =>
-    let ids = List.filter(s.ids, ~f=i => !Id.equal(i, id));
-    switch (ids) {
-    | [] => focus(empty, whole)
-    | [next, ..._] when active(s, id) =>
-      switch (pane(s, next)) {
-      | Some(local) =>
+    let rest = {
+      ...s,
+      ids: List.filter(s.ids, ~f=i => !Id.equal(i, id)),
+    };
+    if (!active(s, id)) {
+      focus(rest, whole);
+    } else {
+      switch (
+        List.find_map(rest.ids, ~f=i =>
+          Option.map(pane(s, i), ~f=local => (i, local))
+        )
+      ) {
+      | Some((next, local)) =>
         focus(
-          {
-            ...s,
-            ids,
-          },
+          select(rest, next),
           Option.value(put(next, local), ~default=whole),
         )
-      | None => stay()
-      }
-    | [_, ..._] =>
-      focus(
-        {
-          ...s,
-          ids,
-        },
-        whole,
-      )
+      /* None that is shown is left. */
+      | None => focus(empty, whole)
+      };
     };
   | Leave(id, d) => leave(id, d, None, stay)
   | In(id, a) =>

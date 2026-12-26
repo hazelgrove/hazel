@@ -150,6 +150,20 @@ let menu = () =>
     check(bool, "closed by typing", false, is_open(typed));
   });
 
+let swallowed = () =>
+  with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let both = step(step(m, act(Open(y))), act(Open(x)));
+    let at_end = step(both, act(In(x, point(0, 12))));
+    let edit = (m, a) => step(m, act(In(x, Perform(a))));
+    let cut = edit(at_end, Destruct(Local(Left, ByChar)));
+    assert_ids("y is in x without its in", [x], ids(cut));
+    assert_ids("both again", [x, y], ids(edit(cut, Insert("n"))));
+    let closed = step(cut, act(Close(x)));
+    assert_ids("the last one shown closes", [], ids(closed));
+  });
+
 let page = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -283,6 +297,7 @@ let tests = (
     test_case("arrow keys at the edges of an editor", `Quick, arrows),
     test_case("up and down keep to a column", `Quick, column),
     test_case("an action closes the context menu", `Quick, menu),
+    test_case("an unfinished in closes no editor", `Quick, swallowed),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
   ],
