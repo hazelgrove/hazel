@@ -198,10 +198,9 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
 
 /* Draw a definition with the calls that consume its parameters. Keep
    choosing from a small vocabulary so names can repeat and shadow. */
-let gen_definition = (~modules=true, ()) => {
+let gen_definition = {
   open QCheck.Gen;
-  let+ keyword =
-    modules ? oneof_list(["let f", "module F"]) : return("let f")
+  let+ keyword = oneof_list(["let f", "module F"])
   and+ item = bool
   and+ before = bool
   and+ binders = oneof_list(["a", "a, b", "b, a", "a, a"])
@@ -252,18 +251,15 @@ let gen_definition = (~modules=true, ()) => {
   );
 };
 
-let definitions = (~modules=true, ()) =>
-  QCheck.make(
-    ~print=((s, l)) => s ++ "\n" ++ l,
-    gen_definition(~modules, ()),
-  );
+let definitions =
+  QCheck.make(~print=((s, l)) => s ++ "\n" ++ l, gen_definition);
 
 let roundtrip =
   QuickAndSlow.law(
     ~quick=6,
     ~count=60,
     "printed parameter lists read back in both parsers",
-    definitions(),
+    definitions,
     ((s, l)) => {
       let check = src => {
         let exp = Test_Menhir.menhir_parse(src);
@@ -285,7 +281,9 @@ let sugar_binds_as_fun =
     "function sugar binds as the fun it stands for",
     QCheck.make(
       ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
-      QCheck.Gen.(int_range(1, 3) >>= gen_sugar_and_fun),
+      QCheck.Gen.(
+        oneof([int_range(1, 3) >>= gen_sugar_and_fun, gen_definition])
+      ),
     ),
     ((sugar, fn)) => {
       let (sugar, fn) = (AtOnce.exp(sugar), AtOnce.exp(fn));
@@ -350,7 +348,7 @@ let parity =
     ~quick=14,
     ~count=100,
     "short definitions have the type, errors and value of nested functions",
-    definitions(~modules=false, ()),
+    definitions,
     ((s, l)) => {
       let (t, ms, e) = meaning(s);
       let (u, ns, d) = meaning(l);
@@ -392,6 +390,20 @@ let binding_tests =
 let tests = (
   "Statics.FunctionSugar",
   [
+    fully_consistent_typecheck(
+      "a type parameter in a module parameter and a result signature",
+      "type Ord(a) = { let x : a } in type Set(a) = { let v : a } in module IntOrd = { let x = 1 } in module MakeSet@<a>(X : Ord(a)) : Set(a) = { let v = X.x } in MakeSet@<Int>(IntOrd).v",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "a module item exports the function alone",
+      "module A = { module Make@<a>(x : a) = { let v = x } } in A.Make@<Int>(4).v",
+      Some(int()),
+    ),
+    inconsistent_typecheck(
+      "a module parameter type is not implicitly quantified",
+      "module M(x : a) = x in M",
+    ),
     fully_consistent_typecheck(
       "explicit type arguments keep their order",
       "let first@<b, a>(x : a)(y : b) : a = x in first@<Bool, Int>(1)(true)",

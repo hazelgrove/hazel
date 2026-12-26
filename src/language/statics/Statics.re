@@ -4047,6 +4047,8 @@ and uexp_to_info_map_core =
             m,
           )
           : (let_finished, checked_items, Map.t) => {
+        let user_pat = p;
+        let (p, def) = SugaredLet.desugar(p, def);
         /* The names it binds, each with the label of its member, of the
            members it exports. */
         /* A pattern that binds a name twice has its error there. */
@@ -4107,6 +4109,7 @@ and uexp_to_info_map_core =
             ~scope_co_ctx=CoCtx.union([c.co_ctx, ...export_uses]),
             m,
           );
+        let m = FunctionSugar.add_binder_infos(m, ~user_pat);
         let members =
           List.filter_map(labels, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
@@ -4175,7 +4178,6 @@ and uexp_to_info_map_core =
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           switch (item.term) {
           | ModLet(p, def) =>
-            let (binder, def) = SugaredLet.desugar(p, def);
             let (f, c, m) =
               binding_item(
                 ~ctx,
@@ -4186,11 +4188,10 @@ and uexp_to_info_map_core =
                     Sig.val_item(~id=entry.id, label, ty),
                 ~go_rest=go_rest(~redefined),
                 item,
-                binder,
+                p,
                 def,
                 m,
               );
-            let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
             (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
           | ModRenamed(labels, p, def) =>
             let (f, c, m) =

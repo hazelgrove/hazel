@@ -538,19 +538,8 @@ and names_from_let = (p, def, after) => {
   let (p, def) = SugaredLet.desugar(p, def);
   names_from_def(Pat(p), Pat.bound_vars(p), written_type(p), def, after);
 }
-and names_from_module = (mp: MPat.t, def, after) => {
-  let ty =
-    switch (mp.term) {
-    | Asc(_, t) => t
-    | Arguments(_)
-    | TypeParams(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Var(_) => Unknown(Internal) |> Typ.temp
-    };
-  names_from_def(MPat(mp), Option.to_list(MPat.name(mp)), ty, def, after);
-}
+and names_from_module = (mp, def, after) =>
+  names_from_let(MPat.to_pat(mp), def, after)
 /* The type names in [part] that nothing in it binds, by rule 3. */
 and names_in = (part: Any.t): Names.t =>
   switch (part) {

@@ -2130,12 +2130,20 @@ let map_types_in_exp =
   and module_binding =
       (ctx, mp: TermBase.MPat.t, def)
       : (Ctx.t, TermBase.MPat.t, TermBase.Exp.t) => {
-    let below = keep_values_written(ctx, Option.to_list(MPat.name(mp)));
-    (
-      below,
-      TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
-      go(may_be_recursive(def) ? below : ctx, def),
-    );
+    /* This walk also runs before printing. Map a parameterized header
+       under exactly the scopes of a let, then put its module syntax back. */
+    let p = MPat.to_pat(mp);
+    if (Option.is_some(SugaredLet.detect(p))) {
+      let (below, p, def) = binding(ctx, p, def);
+      (below, Option.value_exn(MPat.of_pat(p)), def);
+    } else {
+      let below = keep_values_written(ctx, Option.to_list(MPat.name(mp)));
+      (
+        below,
+        TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
+        go(may_be_recursive(def) ? below : ctx, def),
+      );
+    };
   };
   go(ctx, exp);
 };
