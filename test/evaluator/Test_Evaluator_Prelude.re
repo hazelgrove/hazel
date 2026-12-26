@@ -78,6 +78,253 @@ let targets_of_zipper =
   );
 };
 
+/* What is probed in a run: every expression and pattern, or none but those
+   with a probe of their own */
+type probes = {
+  all: bool,
+  own: list(Id.t),
+};
+let no_probes = {
+  all: false,
+  own: [],
+};
+
+let probe_ids = (probes: probes): Id.Map.t(unit) =>
+  Id.Map.of_list(List.map(probes.own, ~f=id => (id, ())));
+
+/* Statics and elaboration of a term with these probes */
+let statics_with_probes =
+    (~check_entries=true, probes: probes, term: Exp.t)
+    : (Statics.Map.t, Exp.t) => {
+  if (check_entries) {
+    ProgramEntries.check_in_full_run(term);
+  };
+  Statics.mk(
+    ~probe_ids=probe_ids(probes),
+    CoreSettings.on,
+    Builtins.ctx_init(Some(Int)),
+    term,
+  );
+};
+
+/* The eval info of `term` with these probes, as the editor makes it, from
+   statics_with_probes */
+let eval_info_with_probes =
+    (probes: probes, term: Exp.t, info_map: Statics.Map.t): EvalInfo.t => {
+  let targets =
+    Haz3lcore.CachedStatics.compute_targets(
+      ~settings={
+        ...CoreSettings.on,
+        probe_all: probes.all,
+      },
+      ~term,
+      ~info_map,
+      ~probe_ids=probe_ids(probes),
+    );
+  EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
+};
+
+/* Checks that two runs of `term` have the same samples: at each probe, the
+   same values from the same calls with the same bindings, in the same order.
+   Not the times and the numbers of steps, which tell runs apart. Nor the id
+   of a call that `term` does not have: a call that is put into the tuple of
+   one labeled entry gets a new id at each elaboration, and a reused sample
+   has the one of the run before. So has the binding of a pattern that is put
+   into one. */
+let check_same_samples =
+    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
+    : unit => {
+  let ids = ref(Id.Set.empty);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
+          continue(e);
+        },
+      ~f_pat=
+        (continue, p) => {
+          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
+          continue(p);
+        },
+      ~f_mpat=
+        (continue, p) => {
+          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
+          continue(p);
+        },
+      term,
+    );
+  let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
+    CallStack.equal_frame(c1, c2)
+    || !Id.Set.mem(ids^, c1.id)
+    && !Id.Set.mem(ids^, c2.id);
+  /* The bodies of the closures and fixpoints in `e`, without the environments */
+  let rec shown = (e: Exp.t): Exp.t =>
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Closure(_, body) => shown(body)
+          | FixF(p, body, Some(_)) =>
+            continue({
+              ...e,
+              term: FixF(p, body, None),
+            })
+          /* Whatever other forms there are, only these two
+             carry an environment. */
+          | _ => continue(e)
+          },
+      e,
+    );
+  /* The environments of the closures and fixpoints in `e`, each with the names
+     that the body reads from it. Those inside a body come before its own. */
+  let environments = (e: Exp.t): list((Environment.t(Exp.t), list(Var.t))) => {
+    let found = ref([]);
+    let rec without_closures = (e: Exp.t): Exp.t =>
+      Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) => {
+            let closure = (env, body: Exp.t): Exp.t => {
+              switch (Exp.free_vars(without_closures(body))) {
+              | [] => ()
+              | names => found := [(env, names), ...found^]
+              };
+              {
+                ...e,
+                term: EmptyHole,
+              };
+            };
+            switch (e.term) {
+            | Closure(env, body) => closure(env, body)
+            | FixF(p, body, Some(env)) =>
+              closure(
+                env,
+                {
+                  ...e,
+                  term: FixF(p, body, None),
+                },
+              )
+            /* As in `shown` */
+            | _ => continue(e)
+            };
+          },
+        e,
+      );
+    ignore(without_closures(e));
+    List.rev(found^);
+  };
+  /* Functions are the same if their bodies are and hold the same values. An
+     environment has all that is in scope, and closures in it have their own:
+     only what a body reads is compared, and a name in two environments once.
+     Without that the time would be exponential in the depth of closures in
+     closures. */
+  let compared = Stdlib.Hashtbl.create(256);
+  /* The names with different values in functions, which `shown` leaves out */
+  let held = ref(String.Set.empty);
+  let rec equal_exp = (e1: Exp.t, e2: Exp.t): bool =>
+    phys_equal(e1, e2)
+    || Equality.semantic.exp(shown(e1), shown(e2))
+    && {
+      let same = ((env1, names1), (env2, names2)) =>
+        List.equal(String.equal, names1, names2)
+        && List.for_all(names1, ~f=equal_in(env1, env2));
+      /* Directly under a closure the evaluator leaves out that of a function,
+         and a value that is reused there has it (`omitted_closure`). So one
+         side may have closures that the other has not. */
+      let rec within = (fewer, more) =>
+        switch (fewer, more) {
+        | ([], _) => true
+        | ([_, ..._], []) => false
+        | ([a, ...fewer'], [b, ...more']) =>
+          same(a, b) ? within(fewer', more') : within(fewer, more')
+        };
+      let (envs1, envs2) = (environments(e1), environments(e2));
+      List.length(envs1) <= List.length(envs2)
+        ? within(envs1, envs2) : within(envs2, envs1);
+    }
+  and equal_in = (env1, env2, name) => {
+    let id =
+      fun
+      | Environment.Empty => None
+      | E({ id, _ }) => Some(id);
+    let key = (id(env1), id(env2), name);
+    switch (Stdlib.Hashtbl.find_opt(compared, key)) {
+    | Some(same) => same
+    | None =>
+      let same =
+        Option.equal(
+          equal_exp,
+          Environment.lookup(env1, name),
+          Environment.lookup(env2, name),
+        );
+      Stdlib.Hashtbl.replace(compared, key, same);
+      if (!same) {
+        held := Set.add(held^, name);
+      };
+      same;
+    };
+  };
+  let equal_value = (v1: CallStack.elided_value, v2: CallStack.elided_value) =>
+    switch (v1, v2) {
+    | (Opaque, Opaque) => true
+    | (Val(e1), Val(e2)) => equal_exp(e1, e2)
+    | (Opaque, Val(_))
+    | (Val(_), Opaque) => false
+    };
+  let equal_binding = (b1: Binding.t, b2: Binding.t) =>
+    Binding.equal(b1, b2)
+    || String.equal(b1.name, b2.name)
+    && !Id.Set.mem(ids^, b1.id)
+    && !Id.Set.mem(ids^, b2.id);
+  let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
+    equal_binding(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
+  /* What of two samples is not the same */
+  let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
+    List.filter_map(
+      [
+        ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
+        ("value", equal_exp(s1.value, s2.value)),
+        ("argument", Option.equal(equal_value, s1.args, s2.args)),
+        ("bindings", List.equal(equal_entry, s1.env, s2.env)),
+      ],
+      ~f=((part, same)) =>
+      same ? None : Some(part)
+    );
+  let show = samples =>
+    List.map(samples, ~f=(s: Sample.t) =>
+      QCheck_Util.show_core_exp(shown(s.value))
+    )
+    |> String.concat(~sep="; ");
+  let samples_at = (map: Sample.Map.t, id) =>
+    Option.value(Id.Map.find(map, id), ~default=[]);
+  List.iter(
+    Id.Map.keys(
+      Id.Map.merge_skewed(expected, received, ~combine=(~key as _, a, _) =>
+        a
+      ),
+    ),
+    ~f=id => {
+      let expected = samples_at(expected, id);
+      let received = samples_at(received, id);
+      let different =
+        switch (List.map2(expected, received, ~f=differences)) {
+        | Ok(differences) => List.concat(differences)
+        | Unequal_lengths => ["number of samples"]
+        };
+      if (!List.is_empty(different)) {
+        Alcotest.failf(
+          "%s: at a probe the %s is not the same\nexpected: %s\nreceived: %s\ndifferent in functions: %s",
+          msg,
+          String.concat(~sep=", ", different),
+          show(expected),
+          show(received),
+          String.concat(~sep=", ", Set.to_list(held^)),
+        );
+      };
+    },
+  );
+};
+
 /* Parse code with probes (^^probe syntax), elaborate it, and build targets */
 let parse_with_probes =
     (s: string): (Exp.t, Exp.t, Statics.Map.t, Sample.targets) => {
@@ -95,6 +342,7 @@ let parse_with_probes =
 };
 
 let elaborate = u => {
+  ProgramEntries.check_in_full_run(u);
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   elab;

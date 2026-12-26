@@ -235,7 +235,7 @@ let fire_all = (callbacks: Web.WorkerClient.callbacks, keys) => {
   let ok = Ok((parse("1"), EvaluatorState.empty));
   callbacks.on_result(List.map(keys, ~f=key => (key, ok)));
   callbacks.on_timeout(List.map(keys, ~f=key => (key, supersede_value())));
-  callbacks.on_ack(List.map(keys, ~f=key => (key, IncrEval.empty)));
+  callbacks.on_ack(List.map(keys, ~f=key => (key, supersede_value())));
   List.iter(keys, ~f=key => callbacks.on_stream(key, IncrEval.empty_outbox));
 };
 
@@ -411,13 +411,18 @@ let request =
   );
 };
 
-/* The worker's reuse plan for a request, and the cache its evaluation leaves. */
+/* The cache that the worker's evaluation of a request leaves. */
 let run = (~prev=?, exp: Exp.t) => {
-  let item = request(~prev?, exp);
-  let (_, plan) = WorkerServer.predict_reuse_for_request(item);
-  switch (WorkerServer.evaluate_sync(snd(item))) {
-  | Ok((_, state)) => (plan, state.incr_eval)
-  | Error(_) => fail("evaluation failed")
+  let (_, value) = request(~prev?, exp);
+  switch (WorkerServer.start_evaluation(value)) {
+  | CompletedImmediately(_) => fail("evaluation failed")
+  | Yielding(evaluation) =>
+    switch (
+      Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
+    ) {
+    | EvaluationCompleted((_, state)) => state.incr_eval
+    | EvaluationYielded(_) => fail("evaluation yielded")
+    }
   };
 };
 
@@ -493,12 +498,12 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         Id.Map.length(req1.eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
-      let (plan1, incr1) = run(exp1);
+      let incr1 = run(exp1);
       check(
         bool,
         "cold run has nothing to reuse",
         true,
-        IncrEval.is_empty(plan1),
+        Id.Map.is_empty(incr1.reused),
       );
       /* the cold run went from scratch (no prev) and still recorded entries */
       let cold_steps = incr1.steps;
@@ -515,28 +520,28 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
       let fib_id = fib_17_id(req2.expr);
-      let (plan2, incr2) = run(~prev=incr1, exp2);
+      let incr2 = run(~prev=incr1, exp2);
       check(
         bool,
-        "the reuse plan includes fib(17)",
+        "the edit reuses fib(17)",
         true,
-        Id.Map.mem(plan2.entries, fib_id),
+        Id.Map.mem(incr2.reused, fib_id),
       );
       /* replayed entries carry their steps, so the gate stays on */
       check(int, "cost survives reuse", cold_steps, incr2.steps);
 
       let exp3 = set_addend(3, exp2);
-      let (plan3, _) = run(~prev=incr2, exp3);
+      let incr3 = run(~prev=incr2, exp3);
       check(
         bool,
         "and the next edit reuses fib(17) again",
         true,
-        Id.Map.mem(plan3.entries, fib_id),
+        Id.Map.mem(incr3.reused, fib_id),
       );
     },
   );
 
-let test_cheap_small_program_skips_prepass = (): test_case(_) =>
+let test_cheap_small_program_skips_reuse = (): test_case(_) =>
   test_case(
     "a cheap small program still evaluates from scratch",
     `Quick,
@@ -545,7 +550,7 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
         Test_Evaluator_Prelude.parse_exp(
           "let x = 1 + 2 in let y = x + 10 in y + 7",
         );
-      let (_, incr1) = run(exp1);
+      let incr1 = run(exp1);
       check(
         bool,
         "the cold run left a cache",
@@ -558,15 +563,15 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
         "the cache has something reusable for the edit",
         true,
         Test_Evaluator_Incremental.has_reuse(
-          Test_Evaluator_Incremental.reuse_plan(~prev=incr1, exp2),
+          Test_Evaluator_Incremental.rerun(~prev=incr1, exp2),
         ),
       );
-      let (plan2, _) = run(~prev=incr1, exp2);
+      let incr2 = run(~prev=incr1, exp2);
       check(
         bool,
-        "the worker skips the pre-pass anyway",
+        "the worker evaluates it all anyway",
         true,
-        IncrEval.is_empty(plan2),
+        Id.Map.is_empty(incr2.reused),
       );
     },
   );
@@ -586,7 +591,7 @@ let tests = [
     "WorkerServer cost gate",
     [
       test_expensive_small_program_reuses(),
-      test_cheap_small_program_skips_prepass(),
+      test_cheap_small_program_skips_reuse(),
     ],
   ),
   (

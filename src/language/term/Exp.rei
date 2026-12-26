@@ -52,6 +52,11 @@ let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 type annotation_entry = IdTagged.annotation_entry;
 let annotation_trace: t => list(annotation_entry);
 let fast_equal_with_annotations: (t, t) => bool;
+/* Types compared as fast_equal_with_annotations compares those inside an
+   expression. Typ.fast_equal_with_annotations asks only whether they mean the
+   same: it takes (_=Int, Int) for (Int, _=Int), one label hole or malformed
+   label for another, and `poly a -> a` for `poly b -> b`. */
+let fast_equal_typ_with_annotations: (TermBase.Typ.t, TermBase.Typ.t) => bool;
 let temp: term => t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => term;
@@ -84,6 +89,7 @@ let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
+let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
 /* A tuple of the entries. A single one without a label is written with `_`,
