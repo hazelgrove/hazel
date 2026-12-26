@@ -614,6 +614,18 @@ let member_head = (p: Piece.t): bool =>
   | Projector(_) => false
   };
 
+/* a finished `let ... in` or the like: at the start of a line it is a statement,
+   which an opener below it is not put above */
+let opens_statement = (t: Tile.t): bool =>
+  Tile.arity(t) > 1
+  && Tile.is_complete(t)
+  && (
+    switch (Tile.shapes(t)) {
+    | (Convex, Concave(_)) => true
+    | (Convex | Concave(_), _) => false
+    }
+  );
+
 /* How a scheduled opener lands at its position */
 type opener_action =
   | Splice /* insert before the piece at the position (default) */
@@ -711,17 +723,7 @@ let opener_schedule =
           | Grout(_)
           | Projector(_) => go(i + 1, rest, after_lb, acc)
           | Tile(t) =>
-            let wall =
-              after_lb
-              && Tile.arity(t) > 1
-              && Tile.is_complete(t)
-              && (
-                switch (Tile.nibs(t)) {
-                | ({ shape: Nib.Shape.Convex, _ }, { shape: Concave(_), _ }) =>
-                  true
-                | _ => false
-                }
-              );
+            let wall = after_lb && opens_statement(t);
             go(i + 1, rest, member_head(p), wall ? [i, ...acc] : acc);
           }
         };
@@ -3075,15 +3077,6 @@ let opener_reach = (~sort, above: list(unit_), seg: Segment.t): int => {
     | ([Grout(_) | Projector(_), ...rev], _) => starts_line(rev, above)
     | ([Tile(_) as p, ..._], _) => member_head(p)
     };
-  let opens_statement = (t: Tile.t) =>
-    Tile.arity(t) > 1
-    && Tile.is_complete(t)
-    && (
-      switch (Tile.shapes(t)) {
-      | (Convex, Concave(_)) => true
-      | (Convex | Concave(_), _) => false
-      }
-    );
   /* backward from the closer: [n] units up. [below]: a linebreak lies
      between; [semi]: a `;` does; [gap]: one lies before the next content.
      [cut]: [rev] ends its unit, and the next starts on a new line: one
