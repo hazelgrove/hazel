@@ -1395,7 +1395,7 @@ let tests = (
       /* Each use is known by the one before, as that gives a `poly`. */
       test_case(
         "a use that waits for too many others",
-        `Slow,
+        `Quick,
         () => {
           let src =
             id
@@ -1604,35 +1604,35 @@ let tests = (
       )
     ),
     Written.law(
-      ~quick=2,
+      ~quick=7,
       "a program means what it does with its type arguments written out",
       ~ill=false,
       means_what_is_written,
     ),
     Written.law(
-      ~quick=1,
+      ~quick=7,
       ~is_said=true,
       "a program that says all other types is the one with its type arguments",
       ~ill=false,
       is_as_written,
     ),
     Written.law(
-      ~quick=2,
+      ~quick=6,
       "no type has an unknown that is looked for",
       ~ill=true,
       nothing_is_open,
     ),
     Written.law(
-      ~quick=2,
+      ~quick=6,
       "the type arguments that are found can be written",
       ~ill=true,
       found_can_be_written,
     ),
-    Written.law(~quick=3, "no type argument depends on an id", ~ill=true, p =>
+    Written.law(~quick=5, "no type argument depends on an id", ~ill=true, p =>
       fresh_ids_change_nothing(p)
     ),
     Written.law(
-      ~quick=2,
+      ~quick=3,
       /* A program is checked once for each of its definitions. */
       ~count=300,
       "code after a definition changes nothing in it",
@@ -1640,7 +1640,7 @@ let tests = (
       code_after_changes_nothing,
     ),
     Written.law(
-      ~quick=2,
+      ~quick=6,
       "an elaborated program is checked as the program was",
       ~ill=false,
       elaborated_is_as_written,
