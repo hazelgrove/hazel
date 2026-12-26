@@ -1073,8 +1073,25 @@ let rec go_in =
           }
         };
       };
+      /* What is bound outside a splice is found there. */
+      let jump = id =>
+        Move.jump_to_id_anywhere(
+          ~projectors=syntax_main.projectors,
+          state.zipper,
+          id,
+        )
+        |> return(Cant_move);
       switch (a) {
       | Move(Local(d, _)) => exit(d)
+      | Move(Goal(TileId(id))) => jump(id)
+      | Move(Goal(BindingSiteOfIndicatedVar)) =>
+        switch (
+          Indicated.ci_of(frame, statics.info_map)
+          |> Option.bind(~f=Language.Info.get_binding_site)
+        ) {
+        | Some(id) => jump(id)
+        | None => error
+        }
       | Move(Vertical(Up, _)) => leave(Left)
       | Move(Vertical(Down, _)) => leave(Right)
       | _ => error

@@ -48,6 +48,9 @@ let enter_neighbor_projector:
 /* The caret at the far left of the whole program, out of any splice. */
 let to_top: Zipper.t => Zipper.t;
 /* The caret at a point in a splice's own frame, entering it if need be. */
+let jump_to_id_anywhere:
+  (~projectors: Util.Id.Map.t(Base.projector), Zipper.t, Util.Id.t) =>
+  option(Zipper.t);
 let to_splice_point:
   (
     ~measured: Measured.t,
