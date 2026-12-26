@@ -7268,7 +7268,7 @@ let is_open =
     | _ => false
     }
   );
-let part_of_unknown = (part: string, ty: t): t =>
+let part_of_unknown = (part: Grammar.type_part, ty: t): t =>
   switch (term_of(ty)) {
   | Unknown(Open(id, path)) => Unknown(Open(id, path @ [part])) |> temp
   /* Whatever else it is, its parts are not looked for. */

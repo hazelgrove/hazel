@@ -29,8 +29,8 @@ type t = {
   solved,
 }
 /* The definitions inside that were solved, by their ids, each with what its
-   solution depends on: the type expected of it, and those of the variables it
-   uses. Else a definition in others would be solved again at each walk over
+   solution depends on: the type expected of it, and those of the variables and
+   modules it uses. Else a definition in others would be solved again at each walk over
    each of them. */
 and solved = ref(Id.Map.t(list(solution)))
 and solution = {
@@ -88,9 +88,9 @@ let alike = (t, ctx, tys) =>
     };
   };
 
-/* The types of the variables that [e] uses. */
+/* The types of the variables and modules that [e] uses. */
 let types_used = (ctx: Ctx.t, e: Exp.t): list(Typ.t) =>
-  List.filter_map(Exp.free_vars(e), ~f=x =>
+  List.filter_map(Exp.free_names(e), ~f=x =>
     Ctx.lookup_var(ctx, x)
     |> Option.map(~f=({ typ, _ }: Ctx.var_entry) => typ)
   );
@@ -362,7 +362,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
           if (List.is_empty(looked_for)) {
             Some((At(groups), ty));
           } else if (t.is_last) {
-            not_found(List.map(looked_for, ~f=id => (id, Mark.Unsaid)));
+            not_found(List.map(looked_for, ~f=id => (id, Mark.NotReached)));
           } else {
             t.uses = [
               {
@@ -382,7 +382,8 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
 /* The outermost application has the id of the expression, so that a probe there
    sees the instance. What is inserted has an implicit id at its type arguments,
    which substitution goes under and does not replace, as it does a variable
-   that they are applied to (ImplicitQuantification.is_implicit_typap). */
+   that they are applied to (ImplicitQuantification.is_implicit_typap). A
+   constructor is given its own by this, too. */
 let apply = (~user_term: Exp.t, e: Exp.t, groups) => {
   let site = Exp.rep_id(user_term);
   let count = List.length(groups);

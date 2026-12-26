@@ -145,7 +145,7 @@ let is_undetermined = (map: Statics.Map.t, (id, mark: Mark.t)): bool =>
       switch (missing) {
       | None => true
       | Some(Unsaid) => !List.mem(told, name, ~equal=String.equal)
-      | Some(SaidTwice(_) | InItself | OutOfScope(_)) => false
+      | Some(SaidTwice(_) | InItself | OutOfScope(_) | NotReached) => false
       }
     );
   /* an error that leaving them out brought */
@@ -260,7 +260,8 @@ let found_can_be_written = p => {
 
 let fresh_ids_change_nothing = p => {
   let { left_out, _ } = program_of(p);
-  let (map, _) = checked(left_out);
+  /* Both anew, as a term of several ids gets one, and an error is found by each. */
+  let (map, _) = checked(Exp.replace_all_ids(left_out));
   let (map', _) = checked(Exp.replace_all_ids(left_out));
   same_marks(map, map')
   && Written.same_lines(
@@ -382,6 +383,79 @@ let means_what_is_written = p => {
   );
 };
 
+/* The same terms are in error, each with the same kinds of mark. */
+let same_errors = (~instances, left_out, written): bool => {
+  let kinds = (~of_=Fn.id, map) =>
+    List.map(marks_by_id(map), ~f=((id, mark)) =>
+      Id.to_string(of_(id))
+      ++ " "
+      ++ List.hd_exn(String.split(Mark.show(mark), ~on='('))
+    )
+    |> List.sort(~compare=String.compare);
+  let instance_of = id =>
+    Id.Map.find(instances, id) |> Option.value(~default=id);
+  Written.same_lines(kinds(~of_=instance_of, left_out), kinds(written));
+};
+
+/* The program says every type but the type arguments (Written.env), so that
+   there is one way to leave out no more than those. */
+let is_as_written = p => {
+  let { written, left_out, instances } = program_of(p);
+  let (map, elaborated) = checked(left_out);
+  let (map', elaborated') = checked(written);
+  same_errors(~instances, map, map')
+  && none(
+       "types that differ",
+       types_that_differ(
+         ~instances,
+         ~holds=Typ.equal_up_to_aliases,
+         map,
+         map',
+       ),
+     )
+  && (
+    !List.is_empty(marks_by_id(map))
+    || same_result(Written.result(elaborated), Written.result(elaborated'))
+  );
+};
+
+/* What stands for a type argument while it is looked for is in no type that
+   statics gives (Grammar.type_provenance): not in an info, nor in what is in
+   scope there, nor in the elaboration. */
+let nothing_is_open = p => {
+  let { left_out, _ } = program_of(p);
+  let (map, elaborated) = checked(left_out);
+  let types = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_typ=
+        (_, ty) => {
+          types := [ty, ...types^];
+          ty;
+        },
+      elaborated,
+    );
+  let in_scope = (ctx: Ctx.t) =>
+    List.filter_map(List.take(ctx.entries, 5), ~f=(entry: Ctx.entry) =>
+      switch (entry) {
+      | VarEntry({ typ, _ })
+      | ConstructorEntry({ typ, _ }) => Some(typ)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None
+      }
+    );
+  let of_info = info =>
+    (type_at(map, Info.id_of(info)) |> Option.to_list |> List.map(~f=snd))
+    @ in_scope(Info.ctx_of(info));
+  none(
+    "open types",
+    types^
+    @ List.concat_map(Id.Map.data(map), ~f=of_info)
+    |> List.filter(~f=Typ.is_open)
+    |> List.map(~f=Typ.pretty_print),
+  );
+};
+
 let id = "let id : a -> a = fun x -> x in ";
 let ap = "let ap : (a -> b, a) -> b = fun (f, x) -> f(x) in ";
 let mk = "let mk : a -> [b] = fun _ -> [] in ";
@@ -500,6 +574,47 @@ let errors = [
     ++ "let g = fun n -> if n < 1 then id(1) else g(n - 1) in let b : Bool = g(1) in b",
     ["Expecting type Bool but got inconsistent type Int"],
   ),
+  /* What is taken from what another use makes is known with that, by a pattern */
+  (
+    id ++ {|case id([1]) | x :: _ => id(x) ++ "a" | [] => "" end|},
+    ["Expecting type String but got inconsistent type Int"],
+  ),
+  (
+    id
+    ++ "let f = fun (o : Option(Int)) -> (case id(o) | Some(x) => [id(x)] | None => [] end) in let s : [String] = f(None) in s",
+    ["Expecting type [String] but got inconsistent type [Int]"],
+  ),
+  (
+    id
+    ++ pair
+    ++ "let o : Option(Int) = Some(1) in case id(o) | Some(h) => pair(h, true) | None => [] end",
+    [
+      "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
+    ],
+  ),
+  /* and in a module, whose type then changes from walk to walk. */
+  (
+    id
+    ++ ap
+    ++ {|ap(fun x -> (module M = { let v = x } in let y = id(M.v) in y ++ "a"), 3)|},
+    ["Expecting type String but got inconsistent type Int"],
+  ),
+  /* More uses than there are walks, each known by the one before. */
+  (
+    id ++ "id" ++ String.concat(List.init(120, ~f=_ => "(id)")) ++ "(1)",
+    [
+      "Type argument a was not looked for, as this use depends on too many others"
+      ++ at_types
+      ++ "e@<Int>",
+    ],
+  ),
+  /* The function is written without a type. */
+  (
+    "let f = fun x -> x in f@<Int>(1)",
+    [
+      "Expecting type poly ? -> ? but got inconsistent type ? -> ?; a function is polymorphic only where its type is written, e.g. f : a -> a",
+    ],
+  ),
   /* As with `@<Int>`: what is given counts, and not what is expected. */
   (
     id ++ "let b : Bool = id(1) in b",
@@ -601,6 +716,19 @@ let tests = (
       "a program means what it does with its type arguments written out",
       ~ill=false,
       means_what_is_written,
+    ),
+    Written.law(
+      ~quick=10,
+      ~is_said=true,
+      "a program that says all other types is the one with its type arguments",
+      ~ill=false,
+      is_as_written,
+    ),
+    Written.law(
+      ~quick=10,
+      "no type has an unknown that is looked for",
+      ~ill=true,
+      nothing_is_open,
     ),
     Written.law(
       ~quick=10,

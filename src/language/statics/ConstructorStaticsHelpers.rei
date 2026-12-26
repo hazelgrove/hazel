@@ -10,13 +10,13 @@ let syn_marks_ctr:
    in ctx), or the innermost when [ana] does not declare [name]. */
 let lookup_ctr_for_ana:
   (Ctx.t, Constructor.t, Typ.t) => option(Ctx.var_entry);
-/* [ctor] applied to [args] as one type application (`C@<A>` or
-   `C@<A, B>`); [rewrap] builds the outer node. */
-let wrap_typ_param_aps:
-  (~rewrap: Exp.term => Exp.t=?, Exp.t, list(Typ.t)) => Exp.t;
 /* Whether a type is a `poly` as it stands, not under parentheses or by an
    alias. */
 let is_poly: Typ.t => bool;
+/* The arguments that a type has if it is this type constructor applied, through
+   any aliases; of a function of so many [arrows], those of its result. */
+let args_of_owner:
+  (~arrows: int=?, Ctx.t, ~owner: TyVar.t, Typ.t) => option(list(Typ.t));
 /* The implicit type arguments of a polymorphic constructor at [ana]:
    the owning alias's arguments when [ana] is that alias applied, else
    unknowns; [] for a monomorphic constructor. When [ana] is itself

@@ -1061,7 +1061,7 @@ let equality_with =
     | (Unknown(Internal), Unknown(Internal)) => true
     | (Unknown(Internal), _) => false
     | (Unknown(Open(id1, part1)), Unknown(Open(id2, part2))) =>
-      Id.equal(id1, id2) && List.equal(String.equal, part1, part2)
+      Id.equal(id1, id2) && List.equal(Grammar.equal_type_part, part1, part2)
     | (Unknown(Open(_)), _) => false
 
     // Other forms: compare.

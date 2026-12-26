@@ -990,7 +990,8 @@ let tpat_binder = (exp: t): option(TPat.t) =>
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. An item of a module binds over the items after it, but
  * for an evaluated one, whose value is already put into them. */
-let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
+let free_vars_with =
+    (~include_builtins=false, ~include_constructors=false, e: t): list(Var.t) => {
   let found = ref([]);
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
@@ -1003,6 +1004,11 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
       if (include_builtins && !List.mem(bound, x, ~equal=String.equal)) {
         found := [x, ...found^];
       }
+    | Constructor(x, _) =>
+      if (include_constructors && !List.mem(bound, x, ~equal=String.equal)) {
+        found := [x, ...found^];
+      };
+      ignore(cont(e));
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1062,7 +1068,6 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
     | Undefined
     | Atom(_)
     | DrvQuote(_)
-    | Constructor(_)
     | ListLit(_)
     | TypFun(_)
     | Tuple(_)
@@ -1099,7 +1104,8 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 
-let free_vars = free_vars_with(~include_builtins=false);
+let free_vars = e => free_vars_with(e);
+let free_names = e => free_vars_with(~include_constructors=true, e);
 
 /* The items of a module as `let`, `module` and `type` items that read as they
    mean: a renamed binder shows its label, and so does an evaluated binding

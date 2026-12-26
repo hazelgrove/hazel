@@ -861,7 +861,7 @@ let meet_parts: (Ctx.t, t, t) => option((t, list((Ctx.t, t, t))));
 let is_open: t => bool;
 /* What stands for this part of a type that is `?`: of one that is looked for,
    the part of that. */
-let part_of_unknown: (string, t) => t;
+let part_of_unknown: (Grammar.type_part, t) => t;
 
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;

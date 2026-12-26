@@ -96,16 +96,6 @@ type extras = {
 
 let no_extras = (_: Id.t): option(extras) => None;
 
-let is_implicit_ctor_tile = (t: Tile.t): bool =>
-  Id.is_implicit(t.id)
-  && (
-    switch (t.form) {
-    | Form.Tok(tok) => Token.is_ctr(tok)
-    | Form.Compound(_)
-    | Form.TokInfix(_) => false
-    }
-  );
-
 /* Whether type arguments were inserted: see their TypTuple in ExpToSegment. */
 let has_implicit_args = (t: Tile.t): bool =>
   List.exists(List.concat(t.children), ~f=(piece: Piece.t) =>
@@ -117,12 +107,11 @@ let has_implicit_args = (t: Tile.t): bool =>
     }
   );
 
-let is_implicit_quantifier_tile =
-    (~show_implicit_poly: bool, ~after_implicit_ctor: bool, t: Tile.t): bool =>
+let is_implicit_quantifier_tile = (~show_implicit_poly: bool, t: Tile.t): bool =>
   /* Its own id is that of the value (ImplicitQuantification.is_implicit_typap),
      so that a step on it is found. */
   t.form == Form.Compound(ApExpTyp)
-  && (after_implicit_ctor || has_implicit_args(t))
+  && has_implicit_args(t)
   || Id.is_implicit(t.id)
   && (
     t.form == Form.Compound(TypFun)
@@ -256,14 +245,12 @@ let view =
 
   let rec of_segment = (~in_implicit=false, seg: Segment.t): list(Node.t) => {
     /* fold_left processes pieces in document order so DeferredLinebreaks
-       side effects match Measured.of_segment, while tracking whether the
-       immediately preceding non-secondary piece was an implicit constructor
-       tile (for dimming its inserted `@<...>` without mutating `Tile.id`). */
-    let (_, rev_chunks) =
+       side effects match Measured.of_segment. */
+    let rev_chunks =
       List.fold_left(
-        ~init=(false, []),
+        ~init=[],
         ~f=
-          ((after_implicit_ctor, acc), piece) =>
+          (acc, piece) =>
             switch (piece) {
             | Piece.Tile(t) =>
               let is_implicit =
@@ -271,7 +258,6 @@ let view =
                 && is_implicit_quantifier_tile(
                      ~show_implicit_poly=
                        settings.core.show_implicit_quantifiers,
-                     ~after_implicit_ctor,
                      t,
                    );
               /* fold_left (not Aba.join, which folds right-to-left) so DeferredLinebreaks
@@ -310,13 +296,10 @@ let view =
                     ),
                   ]
                 };
-              (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
-            | Grout(g) => (false, [[of_grout(g)], ...acc])
-            | Secondary(s) => (
-                after_implicit_ctor,
-                [[of_secondary(s)], ...acc],
-              )
-            | Projector(pr) => (false, [[of_projector(pr)], ...acc])
+              [piece_nodes, ...acc];
+            | Grout(g) => [[of_grout(g)], ...acc]
+            | Secondary(s) => [[of_secondary(s)], ...acc]
+            | Projector(pr) => [[of_projector(pr)], ...acc]
             },
         seg,
       );

@@ -22,105 +22,13 @@ let is_implicit_tpat = (tp: TPat.t): bool =>
     has_implicit_id(b.annotation.ids)
   );
 
-/* An inserted instantiation of a polymorphic constructor keeps the source
-   constructor's id on the `TypAp`, so that probes observe the specialized
-   value, and has an implicit id on the `Constructor` inside it. That of any
-   other value has one on its type arguments (Inference.apply). */
+/* Statics inserts a type application with an implicit id on its type arguments
+   (Inference.apply); its own is that of the value. */
 let is_implicit_typap = (e: Exp.t): bool =>
   switch (e.term) {
-  | TypAp(_, args) when has_implicit_id(args.annotation.ids) => true
-  | TypAp(fn, _) =>
-    switch (fn.term) {
-    | Constructor(_, _) => has_implicit_id(fn.annotation.ids)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Parens(_)
-    | Projector(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Parens(_)
-  | Projector(_)
-  | Module(_)
-  | ModuleExp(_) => false
+  | TypAp(_, args) => has_implicit_id(args.annotation.ids)
+  /* no type application */
+  | _ => false
   };
 
 /* The annotations of a pattern, left to right. */
@@ -861,7 +769,7 @@ let written_instance =
     switch (found, missing) {
     | (Some(ty), _)
     | (None, Some(SaidTwice(ty, _))) => show(ty)
-    | (None, Some(Unsaid | InItself | OutOfScope(_)) | None) =>
+    | (None, Some(Unsaid | InItself | OutOfScope(_) | NotReached) | None) =>
       example_for(name)
     };
   let rec path = (e: Exp.t): option(string) =>

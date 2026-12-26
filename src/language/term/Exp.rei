@@ -104,6 +104,8 @@ let tpat_binder: t => option(TPat.t);
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
+/* With those that are written as a constructor is, which may be a module. */
+let free_names: t => list(Var.t);
 /* The items of a module as items a program can have: a binder renamed in the
    running program shows the label it keeps, `let (y=y') = e`, and so does an
    evaluated binding whose name a later item uses for something else. */

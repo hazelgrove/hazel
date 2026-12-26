@@ -35,7 +35,7 @@ let rec arrow = (ctx, ty) =>
 let arrow_tolerant = (ctx, ty) =>
   arrow(ctx, ty)
   |> Option.value_or_thunk(~default=() =>
-       (part_of_unknown("in", ty), part_of_unknown("out", ty))
+       (part_of_unknown(Param, ty), part_of_unknown(Result, ty))
      );
 
 let rec poly_pair = (ctx, ty) =>
@@ -49,9 +49,7 @@ let rec poly_pair = (ctx, ty) =>
 
 let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
-  |> Option.value_or_thunk(~default=() =>
-       (None, part_of_unknown("body", ty))
-     );
+  |> Option.value_or_thunk(~default=() => (None, part_of_unknown(Other, ty)));
 
 /* The elements arranged as the product's fields are, by what each says about
    its label (TupleEntry.arrange), and the fields */
@@ -91,7 +89,9 @@ let prod = (ctx, es, claim, ty) => {
     tys_opt
     |> Option.value_or_thunk(~default=() =>
          List.init(List.length(es), ~f=i =>
-           Grammar.Unlabeled(part_of_unknown(Int.to_string(i), ty))
+           Grammar.Unlabeled(
+             part_of_unknown(Entry(i, List.length(es)), ty),
+           )
          )
        ),
   );
@@ -108,7 +108,7 @@ let rec list_strict = (ctx, ty) =>
 
 let list_tolerant = (ctx, ty) =>
   list_strict(ctx, ty)
-  |> Option.value_or_thunk(~default=() => part_of_unknown("element", ty));
+  |> Option.value_or_thunk(~default=() => part_of_unknown(Element, ty));
 
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
@@ -121,7 +121,7 @@ let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
   | Unknown(_) =>
     Ok(
       List.init(arity, ~f=i =>
-        Grammar.Unlabeled(part_of_unknown(Int.to_string(i), ty))
+        Grammar.Unlabeled(part_of_unknown(Entry(i, arity), ty))
       ),
     )
   /* Any type but a tuple type is one argument. */

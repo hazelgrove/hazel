@@ -40,14 +40,15 @@ type compare_fun = {
 };
 
 /* Why a type argument that is left out is not found: nothing says it, two
-   arguments say otherwise, it would have itself in it, or it has a type variable
-   in it that is not in scope where it is used. */
+   arguments say otherwise, it would have itself in it, it has a type variable in
+   it that is not in scope where it is used, or it waits for too many others. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type missing =
   | Unsaid
   | SaidTwice(Typ.t, Typ.t)
   | InItself
-  | OutOfScope(Typ.t);
+  | OutOfScope(Typ.t)
+  | NotReached;
 
 /* A type argument of a use that leaves them out, by the name of the variable. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

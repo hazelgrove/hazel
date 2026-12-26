@@ -26,8 +26,11 @@ type answer =
 type cell = {
   ctx: Ctx.t,
   is: state,
-  /* It is also compared with a part of an unknown. */
+  /* It is also given what is not known yet, */
   waits: bool,
+  /* or that is expected of it, which matters where what it is given is not
+     all. */
+  is_told_later: bool,
 }
 and state =
   | Free
@@ -36,7 +39,7 @@ and state =
   | SameAs(Id.t);
 
 /* The unknowns, or parts of them, that are in [ty]. */
-let opens = (ty: Typ.t): list((Id.t, list(string))) =>
+let opens = (ty: Typ.t): list((Id.t, list(Grammar.type_part))) =>
   if (!Typ.is_open(ty)) {
     [];
   } else {
@@ -54,7 +57,7 @@ let opens = (ty: Typ.t): list((Id.t, list(string))) =>
   };
 
 let replace_opens =
-    (f: (Id.t, list(string)) => option(Typ.t), ty: Typ.t): Typ.t =>
+    (f: (Id.t, list(Grammar.type_part)) => option(Typ.t), ty: Typ.t): Typ.t =>
   !Typ.is_open(ty)
     ? ty
     : Typ.map_term(
@@ -68,6 +71,44 @@ let replace_opens =
             },
         ty,
       );
+
+/* The part of [ty] that a rule takes when it comes to it, or None if that depends
+   on more than [ty], as with the labels that a tuple is written with. */
+let part_of = (ctx: Ctx.t, ty: Typ.t, part: Grammar.type_part): option(Typ.t) =>
+  if (Typ.is_unknown(ty)) {
+    Some(Typ.part_of_unknown(part, ty));
+  } else {
+    switch (part) {
+    | Param => Some(fst(MatchedTyp.arrow_tolerant(ctx, ty)))
+    | Result => Some(snd(MatchedTyp.arrow_tolerant(ctx, ty)))
+    | Element => Some(MatchedTyp.list_tolerant(ctx, ty))
+    | Entry(i, n) =>
+      switch (MatchedTyp.head(ctx, ty).term) {
+      | Prod(entries) when List.length(entries) == n =>
+        List.map(
+          entries,
+          ~f=
+            fun
+            | Unlabeled(ty) => Some(ty)
+            | Labeled(_) => None,
+        )
+        |> Option.all
+        |> Option.bind(~f=List.nth(_, i))
+      /* It has not these entries. */
+      | _ => None
+      }
+    | Field(name) =>
+      switch (MatchedTyp.head(ctx, ty).term) {
+      | Prod(entries) => Typ.project_type(entries, name)
+      /* A module's member or a column can mean the type around it. */
+      | _ => None
+      }
+    | Argument(owner, i) =>
+      ConstructorStaticsHelpers.args_of_owner(ctx, ~owner, ty)
+      |> Option.bind(~f=List.nth(_, i))
+    | Other => None
+    };
+  };
 
 let is_bound = (ctx: Ctx.t, x: TyVar.t): bool =>
   Option.is_some(Ctx.newest_tvar_or_var(ctx, x));
@@ -99,6 +140,7 @@ let solve =
             ctx,
             is: Free,
             waits: false,
+            is_told_later: false,
           },
         )
       ),
@@ -131,6 +173,17 @@ let solve =
         )
       }
     );
+  /* What is known of an unknown, or of a part of it. A rule that takes one apart
+     has only the part, and what that is should not wait for another walk. */
+  let known = (id: Id.t, path): option(Typ.t) =>
+    switch (find(id)) {
+    | Some((_, { is: Bound(ty), ctx, _ })) =>
+      List.fold(path, ~init=Some(ty), ~f=(ty, part) =>
+        Option.bind(ty, ~f=part_of(ctx, _, part))
+      )
+    | Some((_, { is: Free | Failed(_) | SameAs(_), _ }))
+    | None => None
+    };
   let set_state = (id, cell, is) =>
     set(
       id,
@@ -145,6 +198,14 @@ let solve =
       {
         ...cell,
         waits: true,
+      },
+    );
+  let set_told_later = (id, cell) =>
+    set(
+      id,
+      {
+        ...cell,
+        is_told_later: true,
       },
     );
   /* An unknown is [ty], of [ctx]: what it already is met with that, or the
@@ -206,23 +267,15 @@ let solve =
         Id.Map.find_multi(given_to, id),
         ~f=((ctx, given)) => {
           List.iter(opens(given), ~f=((other, _)) => give(other));
-          let given =
-            replace_opens(
-              (other, path) =>
-                switch (List.is_empty(path) ? find(other) : None) {
-                | Some((_, { is: Bound(ty), _ })) => Some(ty)
-                | Some((_, { is: Free | Failed(_) | SameAs(_), _ }))
-                | None => None
-                },
-              given,
-            );
+          let given = replace_opens(known, given);
           switch (find(id), given.term) {
           | (Some((id, cell)), Unknown(Open(other, path)))
               when Option.is_some(find(other)) =>
             /* One that is not given anything is told below. */
             let is_untold =
               switch (find(other)) {
-              | Some((_, { is: Free, _ })) => List.is_empty(path)
+              | Some((_, { is: Free, waits, _ })) =>
+                List.is_empty(path) && !waits
               | Some((_, { is: Bound(_) | Failed(_) | SameAs(_), _ }))
               | None => false
               };
@@ -244,7 +297,14 @@ let solve =
   /* Then what is expected, and what a type that is given has a part of from
      what is given beside it. It is left aside where it does not agree with what
      is known. */
-  let rec tell = (ctx: Ctx.t, id: Id.t, ty: Typ.t): unit =>
+  let rec tell = (ctx: Ctx.t, id: Id.t, ty: Typ.t): unit => {
+    let ty =
+      switch (ty.term) {
+      | Unknown(Open(other, [_, ..._] as path)) =>
+        Option.value(known(other, path), ~default=ty)
+      /* Any other type is what it says. */
+      | _ => ty
+      };
     switch (find(id)) {
     | None
     | Some((_, { is: Failed(_) | SameAs(_), _ })) => ()
@@ -253,7 +313,7 @@ let solve =
       | Unknown(Open(other, [])) when Option.is_some(find(other)) =>
         unify(id, other)
       | Unknown(Open(other, _)) when Option.is_some(find(other)) =>
-        set_waits(id, cell)
+        set_told_later(id, cell)
       /* Any other type is what it says. */
       | _ =>
         switch (met(ctx, id, cell, ty)) {
@@ -265,7 +325,8 @@ let solve =
           );
         }
       }
-    }
+    };
+  }
   and unify = (id1, id2) =>
     switch (find(id1), find(id2)) {
     | (Some((id1, cell1)), Some((id2, cell2))) when !Id.equal(id1, id2) =>
@@ -280,6 +341,7 @@ let solve =
           {
             ...cell,
             waits: cell.waits || cell_other.waits,
+            is_told_later: cell.is_told_later || cell_other.is_told_later,
           },
         );
       };
@@ -327,14 +389,19 @@ let solve =
   );
 
   /* What [ty] is with the unknowns that are found in it. */
-  let rec filled = (ty: Typ.t): Typ.t =>
+  let rec filled = (~within=[], ty: Typ.t): Typ.t =>
     replace_opens(
       (id, path) =>
         switch (find(id)) {
         | None => None
-        | Some((_, { is: Bound(ty), _ })) when List.is_empty(path) =>
-          Some(filled(ty))
-        | Some(_) => settle ? Some(unknown_type) : None
+        | Some((id, _)) =>
+          /* What it is of itself is said nowhere else. */
+          switch (
+            List.mem(within, id, ~equal=Id.equal) ? None : known(id, path)
+          ) {
+          | Some(ty) => Some(filled(~within=[id, ...within], ty))
+          | None => settle ? Some(unknown_type) : None
+          }
         },
       ty,
     );
@@ -345,10 +412,13 @@ let solve =
     | None
     | Some((_, { is: SameAs(_), _ })) => Nothing
     | Some((_, { is: Failed(answer), _ })) => answer
-    | Some((_, { is: Free, waits, _ })) => waits && !settle ? Waits : Nothing
-    | Some((_, { is: Bound(ty), ctx: outer, waits })) =>
-      let ty = filled(ty);
-      if (is_waiting(ty) || waits && !settle && Typ.has_unknown(ty)) {
+    | Some((_, { is: Free, waits, is_told_later, _ })) =>
+      (waits || is_told_later) && !settle ? Waits : Nothing
+    | Some((id, { is: Bound(ty), ctx: outer, waits, is_told_later })) =>
+      let ty = filled(~within=[id], ty);
+      if (is_waiting(ty)
+          || !settle
+          && (waits || is_told_later && Typ.has_unknown(ty))) {
         Waits;
       } else {
         switch (taken_out(~inner=outer, ~outer=ctx, ty)) {

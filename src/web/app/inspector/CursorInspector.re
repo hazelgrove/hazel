@@ -374,8 +374,10 @@ let core_mark_err_view =
     | ExpectationMismatch({ ana, syn, written_size }) =>
       expectation_view(~written_size, ~ana, ~syn)
       @ (
-        Haz3lcore.ErrorPrint.fits_at_written_signature(ctx, ~ana, ~syn)
-          ? [text(Haz3lcore.ErrorPrint.write_signature)] : []
+        switch (Haz3lcore.ErrorPrint.what_helps(ctx, ~ana, ~syn)) {
+        | "" => []
+        | hint => [text(hint)]
+        }
       )
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>

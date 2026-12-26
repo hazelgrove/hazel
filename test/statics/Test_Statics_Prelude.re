@@ -63,11 +63,13 @@ let equal_type_argument = (a: Mark.type_argument, b: Mark.type_argument) =>
        (a: Mark.missing, b: Mark.missing) =>
          switch (a, b) {
          | (Unsaid, Unsaid)
-         | (InItself, InItself) => true
+         | (InItself, InItself)
+         | (NotReached, NotReached) => true
          | (SaidTwice(a1, a2), SaidTwice(b1, b2)) =>
            typ_equal(a1, b1) && typ_equal(a2, b2)
          | (OutOfScope(a), OutOfScope(b)) => typ_equal(a, b)
-         | (Unsaid | InItself | SaidTwice(_) | OutOfScope(_), _) => false
+         | (Unsaid | InItself | SaidTwice(_) | OutOfScope(_) | NotReached, _) =>
+           false
          },
        a.missing,
        b.missing,

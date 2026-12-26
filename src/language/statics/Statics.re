@@ -2744,7 +2744,16 @@ and uexp_to_info_map_core =
             ~cls=TupleProjection,
             ~label_marks=[],
             ~labels=[],
-            Typ.part_of_unknown("dot", info_e1.elab_syn_ty),
+            Typ.part_of_unknown(
+              switch (l.term) {
+              | Label(name) => Field(name)
+              | Invalid(_)
+              | EmptyHole
+              | MultiHole(_)
+              | ExplicitNonlabel => Other
+              },
+              info_e1.elab_syn_ty,
+            ),
           )
         | Parens(_)
         | Projector(_)
@@ -2971,13 +2980,10 @@ and uexp_to_info_map_core =
                 |> embedded_typ(ctx)
                 |> Typ.all_ids_temp
               );
-            ConstructorStaticsHelpers.wrap_typ_param_aps(
-              ~rewrap,
-              IdTagged.mk_internal(
-                [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
-                Constructor(ctr, Some(Some(schema))): Exp.term,
-              ),
-              elab_type_args,
+            Inference.apply(
+              ~user_term=uexp,
+              Constructor(ctr, Some(Some(schema))) |> rewrap,
+              [elab_type_args],
             );
           };
         /* The type the annotation gives it, at the type arguments. add refines it
@@ -5679,6 +5685,9 @@ and upat_to_info_map =
             |> Option.bind(~f=MatchedTyp.arrow(ctx))
           ) {
           | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
+          /* The constructor holds a part of what is looked for. */
+          | None when Typ.is_unknown(ana) && Typ.is_open(ana) =>
+            Arrow(syn, ana) |> Typ.temp
           | None => Arrow(syn, syn) |> Typ.temp
           }
         | None => Arrow(syn, ana) |> Typ.temp
