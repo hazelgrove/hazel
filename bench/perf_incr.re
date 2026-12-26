@@ -290,7 +290,7 @@ let count_work = (~step_limit, ~prev=?, (elab, eval_info)) =>
     )
   ) {
   | None => raise(Over_step_limit)
-  | Some(((_, state), steps)) => (state.incr_eval, steps)
+  | Some(((_, state), steps)) => (state, steps)
   };
 
 /* As in WorkerServer.start_evaluation, the scratch run has an empty cache. */
@@ -354,9 +354,16 @@ let run_of = (ids, exp: Exp.t, (result, tests)): SameResults.run => {
   };
 };
 
-/* What the report cannot time, though both runs agree on it */
-let check_finished = ({ result, tests }: SameResults.run) => {
-  let has_status = status =>
+/* What the report cannot time, though both runs agree on it. A test that
+   fails is judged on the program as written (original_tests): the edit may
+   well be to what a test expects, and a test the edit breaks says nothing
+   against the measurement, as long as both runs agree. */
+let check_finished =
+    (
+      ~original_tests: list(TestMap.report),
+      { result, tests }: SameResults.run,
+    ) => {
+  let has_status = (status, tests) =>
     List.exists(
       ((_, reports)) =>
         List.exists(
@@ -365,10 +372,10 @@ let check_finished = ({ result, tests }: SameResults.run) => {
         ),
       tests,
     );
-  if (!SameResults.is_value(result) || has_status(Indet)) {
+  if (!SameResults.is_value(result) || has_status(Indet, tests)) {
     raise(Unmeasured(Indeterminate));
   };
-  if (has_status(Fail)) {
+  if (has_status(Fail, original_tests)) {
     raise(Unmeasured(FailedTest));
   };
 };
@@ -385,10 +392,11 @@ type input = {
    of it. */
 let compare_runs =
     (~step_limit, ~stale=false, ~fresh: unit => input, input: input) => {
-  let (prev, _) =
+  let (seed, _) =
     during(Original, () =>
       count_work(~step_limit, StandaloneProgram.prepare(input.original))
     );
+  let prev = seed.incr_eval;
   let other = fresh();
   let edited = stale ? input.original : input.edited;
   let scratch =
@@ -408,7 +416,8 @@ let compare_runs =
     )
   ) {
   | Some(difference) => raise(Differs(difference))
-  | None => check_finished(scratch_run)
+  | None =>
+    check_finished(~original_tests=TestMap.to_list(seed.tests), scratch_run)
   };
   (prev, (scratch, scratch_ms), (incr, incr_ms, cache));
 };
@@ -473,8 +482,9 @@ let describe_stop = stop =>
   | Raised(e) => "raises " ++ e
   };
 
-/* What `run` finds for a program and its edit */
-let with_edit = (~run, scenario, path: string): outcome => {
+/* What `run` finds for a program and its edit, and how many static errors the
+   program as written has */
+let with_edit = (~run, scenario, path: string): (outcome, option(int)) => {
   let load = () => scenario == Last ? parse(path) : parse_text(fixture);
   let edited = ((parsed: MakeTerm.t, ids) as program) =>
     Option.map(
@@ -499,44 +509,58 @@ let with_edit = (~run, scenario, path: string): outcome => {
       }
     | None => failwith("perf_incr: a second parse failed")
     };
-  try(
-    switch (load()) {
-    | None => Unparsed
-    | Some(program) =>
-      switch (edited(program)) {
-      | None => NoLiteral
-      | Some((literal, input)) =>
-        try(run(~literal, ~fresh, input)) {
-        | Differs(difference) =>
-          Mismatch({
-            edit: literal,
-            difference,
-          })
-        /* The run from scratch came to its end: the cache is at fault. */
-        | Stopped_in(Cached, stop) =>
-          Mismatch({
-            edit: literal,
-            difference: {
-              what: "run with the cache",
-              detail:
-                "it "
-                ++ describe_stop(stop)
-                ++ ", unlike the run from scratch",
-            },
-          })
-        | Stopped_in(which, stop) =>
-          Stopped({
-            edit: literal,
-            which,
-            stop,
-          })
-        }
+  let errors = ref(None);
+  let outcome =
+    try(
+      switch (load()) {
+      | None => Unparsed
+      | Some((parsed, _) as program) =>
+        /* How many static errors the program as written has, syntax this
+           build does not know among them. The report runs the base on the
+           head's programs, and a base with more errors than the head is not
+           evaluating the same program. */
+        errors :=
+          Some(
+            StandaloneProgram.statics_and_elab(parsed.term)
+            |> fst
+            |> Statics.Map.error_ids
+            |> List.length,
+          );
+        switch (edited(program)) {
+        | None => NoLiteral
+        | Some((literal, input)) =>
+          try(run(~literal, ~fresh, input)) {
+          | Differs(difference) =>
+            Mismatch({
+              edit: literal,
+              difference,
+            })
+          /* The run from scratch came to its end: the cache is at fault. */
+          | Stopped_in(Cached, stop) =>
+            Mismatch({
+              edit: literal,
+              difference: {
+                what: "run with the cache",
+                detail:
+                  "it "
+                  ++ describe_stop(stop)
+                  ++ ", unlike the run from scratch",
+              },
+            })
+          | Stopped_in(which, stop) =>
+            Stopped({
+              edit: literal,
+              which,
+              stop,
+            })
+          }
+        };
       }
-    }
-  ) {
-  | Unmeasured(outcome) => outcome
-  | e => Failed(Printexc.to_string(e))
-  };
+    ) {
+    | Unmeasured(outcome) => outcome
+    | e => Failed(Printexc.to_string(e))
+    };
+  (outcome, errors^);
 };
 
 let status = outcome =>
@@ -554,11 +578,18 @@ let status = outcome =>
   | Failed(msg) => "error: " ++ msg
   };
 
-let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
+let json_of_outcome =
+    (path: string, errors: option(int), outcome: outcome): Yojson.Safe.t => {
   let floats = (f: rep => float, reps) =>
     `List(List.map(r => `Float(f(r)), reps));
   `Assoc(
     [("program", `String(path)), ("status", `String(status(outcome)))]
+    @ (
+      switch (errors) {
+      | Some(n) => [("static_errors", `Int(n))]
+      | None => []
+      }
+    )
     @ (
       switch (outcome) {
       | Measured({ literal, reps, counts: r }) => [
@@ -625,7 +656,7 @@ let same_result_of_files = (a: string, b: string) => {
    not be compared, which must not pass for agreement. The results of a program
    that ends unfinished or with a failing test are compared like any other. */
 let conclude = outcomes => {
-  let problem = ((scenario, path, outcome)) => {
+  let problem = ((scenario, path, outcome, _)) => {
     let after = edit =>
       Printf.sprintf(
         "%s, after the edit %s of its %s number or string literal",
@@ -666,7 +697,7 @@ let conclude = outcomes => {
   };
   let problems = List.filter_map(problem, outcomes);
   let compared =
-    List.length(List.filter(((_, _, o)) => o != NoLiteral, outcomes));
+    List.length(List.filter(((_, _, o, _)) => o != NoLiteral, outcomes));
   if (problems == []) {
     Printf.printf(
       "Incremental evaluation: %d programs give the same after an edit as from scratch.\n",
@@ -752,7 +783,7 @@ let () = {
     |> List.map(((scenario, path)) => {
          /* the path first, so a hang or crash names the program */
          Printf.eprintf("%s: %!", path);
-         let outcome =
+         let (outcome, errors) =
            with_edit(
              ~run=
                comparing^
@@ -788,7 +819,7 @@ let () = {
            | Failed(_) => status(outcome)
            },
          );
-         (scenario, path, outcome);
+         (scenario, path, outcome, errors);
        });
   if (comparing^) {
     conclude(outcomes);
@@ -802,7 +833,8 @@ let () = {
         "programs",
         `List(
           List.map(
-            ((_, path, outcome)) => json_of_outcome(path, outcome),
+            ((_, path, outcome, errors)) =>
+              json_of_outcome(path, errors, outcome),
             outcomes,
           ),
         ),
