@@ -52,13 +52,14 @@ let delayed = (body: Exp.t, map: t): t => {
   let found = ref(map);
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | Test(_) | HintedTest(_) =>
+    | Test(_)
+    | HintedTest(_) =>
       found := Fdeque.enqueue_back(found^, (Exp.rep_id(e), None))
     | _ => ()
     };
     continue(e);
   };
-  ignore(Exp.map_term(~f_exp, ~f_typ=(_,ty)=>ty, body));
+  ignore(Exp.map_term(~f_exp, ~f_typ=(_, ty) => ty, body));
   found^;
 };
 
@@ -90,8 +91,8 @@ let to_list = (map: t): list(report) => {
 
 let of_list = (reports: list(report)): t =>
   List.concat_map(reports, ~f=((id, instances)) =>
-    switch(instances) {
-    | [] => [(id,None)]
+    switch (instances) {
+    | [] => [(id, None)]
     | _ => List.map(instances, ~f=report => (id, Some(report)))
     }
   )

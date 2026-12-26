@@ -2,17 +2,17 @@
 
 Solve each definition before looking at its users. A missing parameter type
 starts as a question with an identity, like a missing type argument. The same
-parameter has the same identity everywhere in its body. Only generalize a parameter if its uses leave
-its type open. If they constrain it, disagree, need a dynamic operation
+parameter has the same identity everywhere in its body. Only generalize a
+parameter if its uses leave its type open. If they constrain it, disagree, need a dynamic operation
 (such as reading a field), or would give it a type containing itself, check
-it again with the original gradual rule. A written `?` also settles a question, including every question equal to
-it. An enclosing function's parameter belongs to that function.
+it again with the original gradual rule. A written `?` also settles a question,
+including every question equal to it. An enclosing function's parameter belongs to that function.
 
 Read the remaining questions from left to right in the type of an unannotated
 definition. Give each a different name, starting at `a` and skipping names in
 scope. Pass those names through the same implicit quantification as in
 `let id : a -> a = fun x -> x`. The type gets a hidden `poly` and the definition
-gets a hidden `typfun`. A recursive call sees the function before that step.
+gets a hidden `typfun`. A recursive call uses the enclosing type arguments.
 A module member follows the same rule. A tuple binding still matches its
 right hand side once. Its names would need separate abstractions and a
 different elaboration for projections, so they keep their previous types.
@@ -30,8 +30,8 @@ shown here makes no promise about a later edit.
 
 ## Examples and checks
 
-Today means before generalization, with
-unconstrained arguments defaulted to `?`. The type is for the binding or
+Today means before generalization, with unconstrained arguments defaulted
+to `?`. The type is for the binding or
 the expression of interest. Free letters in binding types mean implicit
 quantification. An equals sign repeats the previous column of that kind.
 Use the usual polymorphic identity, composition, pair, list functions and
@@ -83,8 +83,16 @@ Option. Until the library supplies them, write them in the program.
 
 The compatibility check matters even when a type looks better. For example
 `let f(x) = x + 1 in if true then 0 else f(false)` returns 0 today.
-Checking every caller against a stricter domain would reject it. Keep gradual
-checking wherever sharpening an inferred type would change existing behavior.
+Checking every caller against a stricter domain would reject it. Even a
+successful call can sharpen a result too far. In `if true then 0 else id(false)`
+the branches would disagree. If a walk with inferred instances introduces
+a mark, retry that definition with their arguments set to `?`.
+
+In example 19, `id@<?>` supplies a dynamic domain and range. Composition
+makes the other identity's domain equal to that range, and its result is
+the same type again. All three arguments are settled, so there is only one
+computation. In example 34 the unused body has no result yet. Its site is
+counted once as unfinished, as for a written type function.
 
 ## Repeated computation
 
@@ -101,14 +109,16 @@ let a4 = pair(a3,a3) in a4(1)
 ```
 
 Replacing each line by `let a2(x) = a1(a1(x)) in` and so on measures
-nested functions. The evaluator work counter gives these steps.
+nested functions. For a growing pair, use
+`let pair : (a,a) -> (a,a) = fun (x,y) -> (x,y) in` and end with
+`let _ = a4 in 1`. The evaluator work counter gives these steps.
 
-| Depth | Pair | Nested | Replay of either unchanged root |
-|---|---:|---:|---:|
-|1|296|260|0|
-|4|2,223|1,837|0|
-|8|33,787|27,401|0|
-|10|134,457|108,871|0|
+| Depth | Growing pair | Fixed result | Nested | Replay of unchanged root |
+|---|---:|---:|---:|---:|
+|1|316|296|260|0|
+|4|2,719|2,223|1,837|0|
+|8|42,443|33,787|27,401|0|
+|10|unmeasured|134,457|108,871|0|
 
 The incremental cache reads the previous run. It cannot share the two calls
 in this run. At depth 20 the tree has 1,048,576 leaves. Erasing type

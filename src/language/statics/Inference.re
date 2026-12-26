@@ -3,11 +3,11 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
-  gradual:bool,
-  computed:bool,
+  gradual: bool,
+  computed: bool,
   /* Only when arguments default, the previous walk can still say which
      parts of a type came from the same question. */
-  display: option((StaticsBase.Map.t,Id.Map.t(Id.t))),
+  display: option((StaticsBase.Map.t, Id.Map.t(Typ.t))),
   variables: list(ImplicitQuantification.variable),
   /* A solved argument with no evidence (None) stays distinct from
      one given a ? (Some(?)), also across walks. Both run at ?. */
@@ -15,9 +15,9 @@ type known = {
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
-  gradual:false,
-  computed:false,
-  display:None,
+  gradual: false,
+  computed: false,
+  display: None,
   variables: [],
   types: Id.Map.empty,
   refused: Id.Map.empty,
@@ -106,33 +106,57 @@ let definition = (t, e) => Alone(around(t, e));
 let scope = (t, e) =>
   Id.equal(t.root, Exp.rep_id(e)) ? Alone(t.around) : Within(t);
 
+/* At settlement an unknown can stand for a whole type, e.g. the
+   argument of pair(f,f) is an arrow with a free domain. The solver
+   has already expanded it and chosen representatives for its leaves. */
+let expand = (classes, ty) =>
+  Solver.replace_opens(
+    (id, path) => List.is_empty(path) ? Id.Map.find(classes, id) : None,
+    ty,
+  );
+
 let classes_in = (classes, ty) =>
   Solver.opens(ty)
-  |> List.filter_map(~f=((id,path)) =>
-       List.is_empty(path) ? Id.Map.find(classes,id) : None)
+  |> List.filter_map(~f=((id, path)) =>
+       List.is_empty(path) && Id.Map.mem(classes, id) ? Some(id) : None
+     )
   |> ListUtil.dedup_f(Id.equal);
+
+let name_opens = (classes, variables, ty) =>
+  Solver.replace_opens(
+    (id, path) =>
+      if (!Id.Map.mem(classes, id)) {
+        None;
+      } else {
+        Some(
+          switch (
+            List.find(variables, ~f=((_, place)) =>
+              List.is_empty(path) && Id.equal(id, place)
+            )
+          ) {
+          | Some((name, _)) => Typ.temp(Var(name))
+          | None => Typ.temp(Unknown(Internal))
+          },
+        );
+      },
+    ty,
+  );
 
 let displayed = (t: t, ctx, site) => {
   open OptUtil.Syntax;
-  let* (before,classes) = t.known.display;
-  let* info = StaticsBase.Map.lookup_exp(site,before);
-  let ty = info.syn_ty;
-  switch(classes_in(classes,ty)) {
+  let* (before, classes) = t.known.display;
+  let* info = StaticsBase.Map.lookup_exp(site, before);
+  let ty = expand(classes, info.syn_ty);
+  switch (classes_in(classes, ty)) {
   | [] => None
   | ids =>
-    let variables = ImplicitQuantification.names_for(ctx,ids);
-    Some(Solver.replace_opens((id,path) => {
-      let named = List.is_empty(path) ? Option.bind(Id.Map.find(classes,id),~f=root =>
-        List.find(variables,~f=((_,place)) => Id.equal(root,place))) : None;
-      Some(switch(named) {
-        | Some((name,_)) => Typ.temp(Var(name))
-        | None => Typ.temp(Unknown(Internal))
-      });
-    },ty));
+    Some(
+      name_opens(classes, ImplicitQuantification.names_for(ctx, ids), ty),
+    )
   };
 };
 
-let computed = (t:t) => t.known.computed;
+let computed = (t: t) => t.known.computed;
 let variables = (t: t) => t.known.variables;
 let note_error = (t: t) => t.failed = true;
 
@@ -141,22 +165,35 @@ let note_error = (t: t) => t.failed = true;
    that constraint a requirement on callers would reject old programs. */
 let rec parameter = (t: t, ctx, p: Pat.t, ana) =>
   switch (Pat.strip_wrappers(p).term) {
-  | Tuple(entries) when t.infer_parameters && Typ.is_syn_switch(ana)
-      && List.for_all(entries,~f=entry => Option.is_some(Pat.get_var(TupleEntry.value(entry)))) =>
-    let tys = List.map(entries,~f=TupleEntry.map(p => parameter(t,ctx,p,ana)));
-    List.for_all(tys,~f=entry => Typ.is_syn_switch(TupleEntry.value(entry))) ?
-      ana : Typ.temp(Prod(tys));
+  | Tuple(entries)
+      when
+        t.infer_parameters
+        && Typ.is_syn_switch(ana)
+        && List.for_all(entries, ~f=entry =>
+             Option.is_some(Pat.get_var(TupleEntry.value(entry)))
+           ) =>
+    let tys =
+      List.map(entries, ~f=TupleEntry.map(p => parameter(t, ctx, p, ana)));
+    List.for_all(tys, ~f=entry => Typ.is_syn_switch(TupleEntry.value(entry)))
+      ? ana : Typ.temp(Prod(tys));
   | Var(_) when t.infer_parameters && Typ.is_syn_switch(ana) =>
     let id = Pat.rep_id(p);
     switch (Id.Map.find(t.known.types, id)) {
-    | Some(Some(ty)) => Typ.resolve_vars(ctx,ty)
+    | Some(Some(ty)) => Typ.resolve_vars(ctx, ty)
     | Some(None) => ana
     | None when !t.is_last =>
-      t.parameters = [id,...t.parameters];
-      t.uses = [{site:id, ctx, unknowns:[id]}, ...t.uses];
-      Typ.temp(Unknown(Open(id,[])));
+      t.parameters = [id, ...t.parameters];
+      t.uses = [
+        {
+          site: id,
+          ctx,
+          unknowns: [id],
+        },
+        ...t.uses,
+      ];
+      Typ.temp(Unknown(Open(id, [])));
     | None => ana
-    }
+    };
   | _ => ana
   };
 
@@ -165,7 +202,9 @@ let rec is_looking = (t: t): bool =>
 
 let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
   /* A deferred argument supplies no value, including no dynamic value. */
-  if (is_looking(t) && Option.is_none(Exp.deferral_number(e)) && (Typ.is_open(expected) || Typ.is_open(given))) {
+  if (is_looking(t)
+      && Option.is_none(Exp.deferral_number(e))
+      && (Typ.is_open(expected) || Typ.is_open(given))) {
     let source: Solver.source =
       switch (e.term) {
       | Tuple(_) => Literal
@@ -293,14 +332,19 @@ let next = (t: t, ctx, result, map): known => {
   };
   let rec learn = (~settle) => {
     let answers = ask(~settle);
-    let parameter = id => List.mem(t.parameters,id,~equal=Id.equal);
+    let parameter = id => List.mem(t.parameters, id, ~equal=Id.equal);
     let types =
       List.fold(answers, ~init=t.known.types, ~f=(types, (id, answer)) =>
         switch (answer) {
-        | Found(_) | Clash(_) | Endless | OutOfScope(_) when parameter(id) =>
+        | Found(_)
+        | Partial(_)
+        | Clash(_)
+        | Endless
+        | OutOfScope(_) when parameter(id) =>
           Id.Map.set(types, ~key=id, ~data=Some(StaticsBase.syn))
         | Found(ty) => Id.Map.set(types, ~key=id, ~data=Some(ty))
         | Waits
+        | Partial(_)
         | Nothing(_)
         | Clash(_)
         | Endless
@@ -325,6 +369,7 @@ let next = (t: t, ctx, result, map): known => {
           | OutOfScope(ty) => Some((id, Mark.OutOfScope(ty)))
           | Found(_)
           | Waits
+          | Partial(_)
           | Nothing(_) => None
           }
         )
@@ -342,7 +387,8 @@ let next = (t: t, ctx, result, map): known => {
             }
           );
         {
-          ...t.known, types,
+          ...t.known,
+          types,
           refused,
         };
       } else if (!settle
@@ -358,27 +404,45 @@ let next = (t: t, ctx, result, map): known => {
           );
         /* Only classes visible in the result of this binding escape.
            Equality comes from the solver, order from the result type. */
-        let classes = List.filter_map(answers,~f=((id,answer)) =>
-          switch(answer) {
-          | Nothing(root) => Some((id,root))
-          | _ => None
-          }) |> Id.Map.of_alist_exn;
-        let free = t.generalize ? classes_in(classes,result) : [];
-        let variables = ImplicitQuantification.names_for(ctx,free);
-        let types = Id.Map.fold(classes, ~init=types,
-          ~f=(~key as id, ~data as root, types) =>
-            switch(List.find(variables,~f=((_,place)) => Id.equal(root,place))) {
-            | Some((name,_)) => Id.Map.set(types,~key=id,~data=Some(Typ.temp(Var(name))))
-            | None => types
-            });
+        let classes =
+          List.filter_map(answers, ~f=((id, answer)) =>
+            switch (answer) {
+            | Nothing(root) =>
+              Some((id, Typ.temp(Unknown(Open(root, [])))))
+            | Partial(ty) => Some((id, ty))
+            | _ => None
+            }
+          )
+          |> Id.Map.of_alist_exn;
+        let free =
+          t.generalize ? classes_in(classes, expand(classes, result)) : [];
+        let variables = ImplicitQuantification.names_for(ctx, free);
+        let types =
+          Id.Map.fold(
+            classes,
+            ~init=types,
+            ~f=(~key as id, ~data as ty, types) => {
+              let answer = name_opens(classes, variables, ty);
+              Typ.is_unknown(answer) && !Typ.is_open(answer)
+                ? types : Id.Map.set(types, ~key=id, ~data=Some(answer));
+            },
+          );
         /* Unlike an annotation's name, an inferred one has no written
            place. A bare reference to such a binding still denotes an
            ordinary value, even in a synthesizing position. */
-        let variables = List.map(variables,~f=((name,id)) =>
-          (name,Id.derive_implicit(~salt="inferred-place",id)));
-        let display = List.is_empty(variables) && !Id.Map.is_empty(classes)
-          ? Some((map,classes)) : None;
-        {...t.known,types,variables,display};
+        let variables =
+          List.map(variables, ~f=((name, id)) =>
+            (name, Id.derive_implicit(~salt="inferred-place", id))
+          );
+        let display =
+          List.is_empty(variables) && !Id.Map.is_empty(classes)
+            ? Some((map, classes)) : None;
+        {
+          ...t.known,
+          types,
+          variables,
+          display,
+        };
       };
     };
   };
@@ -407,11 +471,22 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
        );
   /* A function on its own has no binding to quantify. Its open
      parameter can still be shown by the cursor like any open argument. */
-  let standalone = !generalize && Typ.is_syn_switch(ana)
-    && switch(Exp.strip_wrappers(term).term){ | Fun(_) => true | _ => false };
+  let standalone =
+    !generalize
+    && Typ.is_syn_switch(ana)
+    && (
+      switch (Exp.strip_wrappers(term).term) {
+      | Fun(_) => true
+      | _ => false
+      }
+    );
   let rec go = (generalize, walks, known) => {
     let t = {
-      generalize, infer_parameters: generalize || standalone, failed:false, inferred_use:false, parameters:[],
+      generalize,
+      infer_parameters: generalize || standalone,
+      failed: false,
+      inferred_use: false,
+      parameters: [],
       root,
       around,
       known,
@@ -421,27 +496,49 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       solved,
       walked,
     };
-    let ((info: Info.exp),_,map) as result = walk(t);
+    let (info: Info.exp, _, map) as result = walk(t);
     switch (t.uses) {
     | _ when t.failed && !List.is_empty(known.variables) =>
       /* A use such as x.a can require a dynamic type without giving a
          type to x. Check it as before instead of introducing a mark. */
-      go(false,1,nothing_known)
+      go(false, 1, nothing_known)
     | [] when t.failed && t.inferred_use && !known.gradual =>
       /* Even one successful inference can introduce an error at a
          join. In "if true then 0 else id(false)" the old id returned
          ?. Use that instance when the sharper one fails. */
-      go(generalize,1,{...nothing_known,computed:known.computed, gradual:true})
-    | [] when !known.computed && !List.is_empty(info.marks)
-      && ConstructorStaticsHelpers.is_poly(Typ.weak_head_normalize(ctx,ana))
-      && !Typ.is_consistent(ctx,ana,info.syn_ty)
-      && (switch (Exp.strip_wrappers(term).term) {
-          | Ap(_) => true
-          | _ => false
-        }) =>
+      go(
+        generalize,
+        1,
+        {
+          ...nothing_known,
+          computed: known.computed,
+          gradual: true,
+        },
+      )
+    | []
+        when
+          !known.computed
+          && !List.is_empty(info.marks)
+          && ConstructorStaticsHelpers.is_poly(
+               Typ.weak_head_normalize(ctx, ana),
+             )
+          && !Typ.is_consistent(ctx, ana, info.syn_ty)
+          && (
+            switch (Exp.strip_wrappers(term).term) {
+            | Ap(_) => true
+            | _ => false
+            }
+          ) =>
       /* An application can itself produce a poly. Only when it didn't
          can we read a written scheme as abstracting the computation. */
-      go(false,1,{...nothing_known,computed:true})
+      go(
+        false,
+        1,
+        {
+          ...nothing_known,
+          computed: true,
+        },
+      )
     | [] =>
       /* Also where a walk began with what one for the type alone found, which
          leaves out parts with uses of their own. Before that one in the list,
@@ -458,11 +555,13 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
           );
       };
       (result, t.facts);
-    | [_, ..._] => go(generalize, walks + 1, next(t, ctx,info.elab_syn_ty,map))
+    | [_, ..._] =>
+      go(generalize, walks + 1, next(t, ctx, info.elab_syn_ty, map))
     };
   };
   go(
-    generalize, 1,
+    generalize,
+    1,
     Option.value_map(before, ~default=nothing_known, ~f=({ known, _ }) =>
       known
     ),
@@ -558,19 +657,28 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
                bound by its enclosing type abstraction. The name includes
                the binding site, so an unrelated "a" cannot match. */
             let inferred = Id.is_implicit(IdTagged.place(binder));
-            if (inferred) {t.inferred_use = true;};
+            if (inferred) {
+              t.inferred_use = true;
+            };
             let found =
-              switch(TPat.tyvars_of(binder)) {
-              | [name] when inferred
-                   && Option.is_some(Ctx.lookup_tvar(ctx,name)) =>
+              switch (TPat.tyvars_of(binder)) {
+              | [name]
+                  when inferred && Option.is_some(Ctx.lookup_tvar(ctx, name)) =>
                 Some(Typ.temp(Var(name)))
-              | _ when inferred && t.known.gradual => Some(Typ.temp(Unknown(Internal)))
-              | _ => Id.Map.find(t.known.types, id)
-              |> Option.map(~f=ty =>
-                   Option.value_or_thunk(ty, ~default=() =>
-                     Typ.temp(Unknown(Internal))
-                   ) |> (ty => List.is_empty(t.known.variables) ? ty : Typ.resolve_vars(ctx,ty))
-                 )
+              | _ when inferred && t.known.gradual =>
+                Some(Typ.temp(Unknown(Internal)))
+              | _ =>
+                Id.Map.find(t.known.types, id)
+                |> Option.map(~f=ty =>
+                     Option.value_or_thunk(ty, ~default=() =>
+                       Typ.temp(Unknown(Internal))
+                     )
+                     |> (
+                       ty =>
+                         List.is_empty(t.known.variables)
+                           ? ty : Typ.resolve_vars(ctx, ty)
+                     )
+                   )
               };
             unknowns := [(id, binder, found), ...unknowns^];
             Option.value_or_thunk(found, ~default=() =>

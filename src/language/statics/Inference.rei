@@ -54,7 +54,7 @@ let computed: t => bool;
 let variables: t => list(ImplicitQuantification.variable);
 let parameter: (t, Ctx.t, Pat.t, Typ.t) => Typ.t;
 /* For the cursor only. The last walk ran at ? for these arguments. */
-let displayed: (t,Ctx.t,Id.t) => option(Typ.t);
+let displayed: (t, Ctx.t, Id.t) => option(Typ.t);
 let note_error: t => unit;
 
 /* What to write for an argument that is not found, and why it is not. */

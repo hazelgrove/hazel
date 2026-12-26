@@ -963,13 +963,33 @@ and gen_twice_labeled = (scope, st) => {
 and gen_quantified_definition = (scope, st) => {
   /* An independent input and a second instance of the same definition.
      The written schemes still come from the implicit quantification laws. */
-  let t = gen_ty(scope,1,st);
-  let x = name(scope,t,st);
-  let value = gen_exp(scope,t,0,st);
-  let id = pick(["fun z -> z","if true then fun z -> z else fun z -> z","fun z -> (let local = z in local)"],st);
-  let input = Test_ImplicitQuantificationLaws.gen_program(~ill=false,~is_said=false,st);
-  let src = Printf.sprintf("let %s = (let freshId = %s in let _ = freshId((%s)) in freshId(%s))",x,id,input.implicit,value);
-  (bind(scope,x,t),[src]);
+  let t = gen_ty(scope, 1, st);
+  let x = name(scope, t, st);
+  let value = gen_exp(scope, t, 0, st);
+  let id =
+    pick(
+      [
+        "fun z -> z",
+        "if true then fun z -> z else fun z -> z",
+        "fun z -> (let local = z in local)",
+      ],
+      st,
+    );
+  let input =
+    Test_ImplicitQuantificationLaws.gen_program(
+      ~ill=false,
+      ~is_said=false,
+      st,
+    );
+  let src =
+    Printf.sprintf(
+      "let %s = (let freshId = %s in let _ = freshId((%s)) in freshId(%s))",
+      x,
+      id,
+      input.implicit,
+      value,
+    );
+  (bind(scope, x, t), [src]);
 }
 /* A function with its parameter on the left */
 and gen_function_definition = (scope, fuel, st) => {

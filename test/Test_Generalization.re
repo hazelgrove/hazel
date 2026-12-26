@@ -15,24 +15,30 @@ let check_value = (src, expected) => {
   );
   elaborated;
 };
-let check_program = (~poly,src,expected) => {
-  let elaborated = check_value(src,expected);
-  let rec last = (e:Exp.t) => switch(e.term){
-    | Let(_,_,{term:Let(_),_} as body) => last(body)
-    | Let(_,def,_) => Written.inserts(def)
+let check_program = (~poly, src, expected) => {
+  let elaborated = check_value(src, expected);
+  let rec last = (e: Exp.t) =>
+    switch (e.term) {
+    | Let(_, _, { term: Let(_), _ } as body) => last(body)
+    | Let(_, def, _) => Written.inserts(def)
     | _ => false
-  };
+    };
   check(bool, src, poly, last(elaborated));
 };
 
 let functions = [
-  (true, "let f(x) = fun (n:Int) -> if n == 0 then x else f(x)(n - 1) in (f(3)(1),f(true)(2))","(3,true)"),
-  (true, "let first(x,y) = x in first@<Int,Bool>(1,true)","1"),
+  (
+    true,
+    "let f(x) = fun (n:Int) -> if n == 0 then x else f(x)(n - 1) in (f(3)(1),f(true)(2))",
+    "(3,true)",
+  ),
+  (true, "let first(x,y) = x in first@<Int,Bool>(1,true)", "1"),
   (true, "let id(x) = x in if true then 0 else id(false)", "0"),
   (true, "let f(x) = if true then x else f(x) in f(2)", "2"),
   (true, "let id = fun x -> x in (id(1),id(true))", "(1,true)"),
   (true, "let id(x) = x in (id(1),id(true))", "(1,true)"),
   (true, "let id(x) = x in id@<Int>(2)", "2"),
+  (true, "let id(x) = x in let copy = id in copy@<Int>(3)", "3"),
   (true, "let f(x) = (x,x) in f(1)", "(1,1)"),
   (true, "let f(x) = fun y -> x in f(1)(true)", "1"),
   (true, "let f(x) = let y = x in y in f(1)", "1"),
@@ -46,217 +52,525 @@ let functions = [
 let compose = "let compose : (b -> c, a -> b) -> a -> c = fun (g,f) -> fun x -> g(f(x)) in let id : a -> a = fun x -> x in ";
 let take = "let take : ([a],Int) -> [a] = fun (xs,n) -> if n == 0 then [] else case xs | [] => [] | x :: ys => x :: take(ys,n - 1) end in ";
 let computed = [
- (true,compose ++ "let both : a -> a = compose(id,id) in (both(1),both(true))","(1,true)"),
- (true,compose ++ "let both = compose(id,id) in (both(1),both(true))","(1,true)"),
- (true,compose ++ "let both = compose(id,id) in both@<Bool>(true)","true"),
- (false,compose ++ "let both = compose@<?, ?, ?>(id,id) in (both(1),both(true))","(1,true)"),
- (false,compose ++ "let both : ? -> ? = compose(id,id) in (both(1),both(true))","(1,true)"),
- (false,compose ++ "let both = compose(id@<?>,id@<?>) in (both(1),both(true))","(1,true)"),
- (false,compose ++ "let both = compose(id@<?>,id) in (both(1),both(true))","(1,true)"),
- (true,take ++ "let first3 = take(_, 3) in first3([1, 2, 3, 4])","[1,2,3]"),
- (true,take ++ "let first3 = take(_, 3) in (first3([1, 2, 3, 4]), first3([\"a\"]))","([1,2,3],[\"a\"])"),
- (true,"let keep : ([a],Int) -> [a] = fun (l,n) -> l in let f = keep(_,3) in (f([1]),f([\"a\"]))","([1],[\"a\"])"),
- (true,"let f = if true then fun x -> x else fun x -> x in (f(1),f(true))","(1,true)"),
- (false,"let id : a -> a = fun x -> x in let x = id(3) in x+x","6"),
+  (
+    true,
+    "let pair : (a,a) -> (a,a) = fun (x,y) -> (x,y) in let f(x) = x in let a1 = pair(f,f) in (fun (left,right) -> left(1))(a1@<Int>)",
+    "1",
+  ),
+  (
+    true,
+    compose ++ "let both : a -> a = compose(id,id) in (both(1),both(true))",
+    "(1,true)",
+  ),
+  (
+    true,
+    compose ++ "let both = compose(id,id) in (both(1),both(true))",
+    "(1,true)",
+  ),
+  (true, compose ++ "let both = compose(id,id) in both@<Bool>(true)", "true"),
+  (
+    false,
+    compose ++ "let both = compose@<?, ?, ?>(id,id) in (both(1),both(true))",
+    "(1,true)",
+  ),
+  (
+    false,
+    compose ++ "let both : ? -> ? = compose(id,id) in (both(1),both(true))",
+    "(1,true)",
+  ),
+  (
+    false,
+    compose ++ "let both = compose(id@<?>,id@<?>) in (both(1),both(true))",
+    "(1,true)",
+  ),
+  (
+    false,
+    compose ++ "let both = compose(id@<?>,id) in (both(1),both(true))",
+    "(1,true)",
+  ),
+  (
+    true,
+    take ++ "let first3 = take(_, 3) in first3([1, 2, 3, 4])",
+    "[1,2,3]",
+  ),
+  (
+    true,
+    take
+    ++ "let first3 = take(_, 3) in (first3([1, 2, 3, 4]), first3([\"a\"]))",
+    "([1,2,3],[\"a\"])",
+  ),
+  (
+    true,
+    "let keep : ([a],Int) -> [a] = fun (l,n) -> l in let f = keep(_,3) in (f([1]),f([\"a\"]))",
+    "([1],[\"a\"])",
+  ),
+  (
+    true,
+    "let f = if true then fun x -> x else fun x -> x in (f(1),f(true))",
+    "(1,true)",
+  ),
+  (false, "let id : a -> a = fun x -> x in let x = id(3) in x+x", "6"),
 ];
 
 let observed = [
- Test_Evaluator_Probes.probe_line_test(
-  "computation repeated, both samples kept",
-  "let f = (^^probe(3); fun x -> x) in (f(1), f(true))", [(0,["3","3"])]),
- Test_Evaluator_Probes.probe_line_test(
-  "ordinary computation keeps its single sample",
-  "let f = (^^probe(3); fun (x : ?) -> x) in (f(1), f(true))", [(0,["3"])]),
+  Test_Evaluator_Probes.probe_line_test(
+    "computation repeated, both samples kept",
+    "let f = (^^probe(3); fun x -> x) in (f(1), f(true))",
+    [(0, ["3", "3"])],
+  ),
+  Test_Evaluator_Probes.probe_line_test(
+    "ordinary computation keeps its single sample",
+    "let f = (^^probe(3); fun (x : ?) -> x) in (f(1), f(true))",
+    [(0, ["3"])],
+  ),
 ];
 let counts = (~uses, ~failures, ~unfinished, src) =>
- test_case("tests in " ++ src,`Quick, () => {
-   let (m,e) = Test_Inference.checked(AtOnce.exp(src));
-   check(list(string), src, [], messages(m));
-   let (_,state) = Evaluator.evaluate(~env=Builtins.env_init,e);
-   let results = TestResults.mk_results(EvaluatorState.get_tests(state));
-   check(int,"one site",1,results.total);
-   check(int,"failed",failures,results.failing);
-   check(int,"unfinished",unfinished,results.unfinished);
-   check(int,"reports",uses,List.length(snd(List.hd_exn(results.test_map))));
- });
+  test_case(
+    "tests in " ++ src,
+    `Quick,
+    () => {
+      let (m, e) = Test_Inference.checked(AtOnce.exp(src));
+      check(list(string), src, [], messages(m));
+      let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, e);
+      let results = TestResults.mk_results(EvaluatorState.get_tests(state));
+      check(int, "one site", 1, results.total);
+      check(int, "failed", failures, results.failing);
+      check(int, "unfinished", unfinished, results.unfinished);
+      check(
+        int,
+        "reports",
+        uses,
+        List.length(snd(List.hd_exn(results.test_map))),
+      );
+    },
+  );
 let reports = [
- counts(~uses=2,~failures=1,~unfinished=0,"let f = fun x -> fun (n : Int) -> (test n == 0 end; x) in (f(1)(0),f(true)(1))"),
- counts(~uses=2,~failures=0,~unfinished=0,"let f = (test true end; fun x -> x) in (f(1),f(true))"),
- counts(~uses=2,~failures=1,~unfinished=0,"let f = (test false end; fun x -> x) in (f(1),f(true))"),
- counts(~uses=0,~failures=0,~unfinished=1,"let f = (test false end; fun x -> x) in 0"),
- counts(~uses=0,~failures=0,~unfinished=1,"let f = typfun a -> (test false end; fun (x : a) -> x) in 0"),
+  counts(
+    ~uses=2,
+    ~failures=1,
+    ~unfinished=0,
+    "let f = fun x -> fun (n : Int) -> (test n == 0 end; x) in (f(1)(0),f(true)(1))",
+  ),
+  counts(
+    ~uses=2,
+    ~failures=0,
+    ~unfinished=0,
+    "let f = (test true end; fun x -> x) in (f(1),f(true))",
+  ),
+  counts(
+    ~uses=2,
+    ~failures=1,
+    ~unfinished=0,
+    "let f = (test false end; fun x -> x) in (f(1),f(true))",
+  ),
+  counts(
+    ~uses=0,
+    ~failures=0,
+    ~unfinished=1,
+    "let f = (test false end; fun x -> x) in 0",
+  ),
+  counts(
+    ~uses=0,
+    ~failures=0,
+    ~unfinished=1,
+    "let f = typfun a -> (test false end; fun (x : a) -> x) in 0",
+  ),
 ];
 
-let modules = [
- ("module M = { let id(x) = x } in (M.id@<Int>(1), M.id(true))","(1,true)"),
- ("module M = { let id = fun x -> x; let f = id(1) } in (M.f, M.id(true))","(1,true)"),
- (compose ++ "module M = { let both = compose(id,id) } in (M.both@<Int>(1), M.both(true))","(1,true)"),
- ("module M : { let id : ? -> ? } = { let id(x) = x } in (M.id(1), M.id(true))","(1,true)"),
-] |> List.map(~f=((src,expected)) =>
- test_case(src,`Quick, () => ignore(check_value(src,expected))));
+let modules =
+  [
+    (
+      "module M = { let id(x) = x } in (M.id@<Int>(1), M.id(true))",
+      "(1,true)",
+    ),
+    (
+      "module M = { let id = fun x -> x; let f = id(1) } in (M.f, M.id(true))",
+      "(1,true)",
+    ),
+    (
+      compose
+      ++ "module M = { let both = compose(id,id) } in (M.both@<Int>(1), M.both(true))",
+      "(1,true)",
+    ),
+    (
+      "module M : { let id : ? -> ? } = { let id(x) = x } in (M.id(1), M.id(true))",
+      "(1,true)",
+    ),
+  ]
+  |> List.map(~f=((src, expected)) =>
+       test_case(src, `Quick, () => ignore(check_value(src, expected)))
+     );
 
 let options = "let none : () -> Option(a) = fun () -> None in let length : [a] -> Int = fun xs -> 2 in ";
-let shown = (prefix, name) => test_case("list inspected as Option(" ++ name ++ ")",`Quick, () => {
-  let src = options ++ prefix ++ "length([none(), none()])";
-  let (map,elab) = Test_Inference.checked(AtOnce.exp(src));
-  check(list(string),src,[],messages(map));
-  let info = List.find_exn(Test_ImplicitQuantificationDisplay.exp_infos_of_map(map),~f=info =>
-    switch(info.user_term.term) {
-    | ListLit(_) => true
-    | _ => false
-    });
-  let text = Test_ImplicitQuantificationDisplay.(words(inspect_exp(~show_implicit_quantifiers=false,info)));
-  check(bool,text,true,String.is_substring(String.filter(text,~f=c => !Char.is_whitespace(c)),~substring="[Option(" ++ name ++ ")]"));
-  check(bool,"no runtime variable",false,Typ.is_open(info.elab_syn_ty));
-  if (String.is_empty(prefix)) {
-    check(Test_Evaluator_Prelude.testable_exp(),src,AtOnce.exp("2"),Written.result(elab));
-  };
-});
-let inspector = [shown("","a"),shown("typfun a -> ","b"),
- test_case("standalone identity",`Quick,() => {
-  let term = AtOnce.exp("fun x -> x");
-  let (m,e) = Test_Inference.checked(term);
-  let info = Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(term),m));
-  let text = Test_ImplicitQuantificationDisplay.(words(inspect_exp(~show_implicit_quantifiers=false,info)));
-  check(string,"cursor",": a -> a",text);
-  check(bool,"no runtime type function",false,Written.inserts(e));
- })];
+let shown = (prefix, name) =>
+  test_case(
+    "list inspected as Option(" ++ name ++ ")",
+    `Quick,
+    () => {
+      let src = options ++ prefix ++ "length([none(), none()])";
+      let (map, elab) = Test_Inference.checked(AtOnce.exp(src));
+      check(list(string), src, [], messages(map));
+      let info =
+        List.find_exn(
+          Test_ImplicitQuantificationDisplay.exp_infos_of_map(map), ~f=info =>
+          switch (info.user_term.term) {
+          | ListLit(_) => true
+          | _ => false
+          }
+        );
+      let text =
+        Test_ImplicitQuantificationDisplay.(
+          words(inspect_exp(~show_implicit_quantifiers=false, info))
+        );
+      check(
+        bool,
+        text,
+        true,
+        String.is_substring(
+          String.filter(text, ~f=c => !Char.is_whitespace(c)),
+          ~substring="[Option(" ++ name ++ ")]",
+        ),
+      );
+      check(
+        bool,
+        "no runtime variable",
+        false,
+        Typ.is_open(info.elab_syn_ty),
+      );
+      if (String.is_empty(prefix)) {
+        check(
+          Test_Evaluator_Prelude.testable_exp(),
+          src,
+          AtOnce.exp("2"),
+          Written.result(elab),
+        );
+      };
+    },
+  );
+let inspector = [
+  test_case("the open element type escapes from a definition", `Quick, () =>
+    ignore(
+      check_value(
+        options
+        ++ "let ns = [none(),none()] in (length(ns@<Int>),length(ns@<Bool>))",
+        "(2,2)",
+      ),
+    )
+  ),
+  shown("", "a"),
+  shown("typfun a -> ", "b"),
+  test_case(
+    "standalone identity",
+    `Quick,
+    () => {
+      let term = AtOnce.exp("fun x -> x");
+      let (m, e) = Test_Inference.checked(term);
+      let info =
+        Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(term), m));
+      let text =
+        Test_ImplicitQuantificationDisplay.(
+          words(inspect_exp(~show_implicit_quantifiers=false, info))
+        );
+      check(string, "cursor", ": a -> a", text);
+      check(bool, "no runtime type function", false, Written.inserts(e));
+    },
+  ),
+];
 
 /* Inputs are the generated closed data of Programs. Exercise the same
    uses through an unannotated, explicitly gradual or quantified binding.
    For each shape there are two independent definitions to exchange. */
 module Incremental = Test_Evaluator_Incremental;
-type example = { prelude:string, definition:string, calls:string };
-let render = (~annotation="", ~swap=false, {prelude,definition,calls}) => {
- let f = "let identity" ++ annotation ++ " = " ++ definition ++ " in ";
- let g = "let number = 731 in ";
- prelude ++ (swap ? g ++ f : f ++ g) ++ calls;
+type example = {
+  prelude: string,
+  definition: string,
+  calls: string,
+  change_definition: bool,
+};
+let render = (~annotation="", ~swap=false, { prelude, definition, calls, _ }) => {
+  let f = "let identity" ++ annotation ++ " = " ++ definition ++ " in ";
+  let g = "let number = 731 in ";
+  prelude ++ (swap ? g ++ f : f ++ g) ++ calls;
 };
 let example = rs => {
- let {Programs.types,value,other,_} = Programs.gen_typed({...Programs.running,size:2},rs);
- let (prelude,definition) = Programs.pick([
-   ("","fun x -> x"),
-   ("","fun x -> (let y = x in y)"),
-   ("","if true then fun x -> x else fun y -> y"),
-   (compose,"compose(id,id)"),
-   ("let same : a -> a = fun x -> x in ","fun x -> same(x)"),
- ],rs);
- let arg = Programs.pick([value,other],rs);
- let calls = "(identity(" ++ arg ++ "), identity(true), identity(number))";
- {prelude:types ++ prelude,definition,calls};
+  let { Programs.types, value, other, _ } =
+    Programs.gen_typed(
+      {
+        ...Programs.running,
+        size: 2,
+      },
+      rs,
+    );
+  let (prelude, definition) =
+    Programs.pick(
+      [
+        ("", "fun x -> x"),
+        ("", "fun x -> (let y = x in y)"),
+        ("", "if true then fun x -> x else fun y -> y"),
+        (compose, "compose(id,id)"),
+        ("let same : a -> a = fun x -> x in ", "fun x -> same(x)"),
+      ],
+      rs,
+    );
+  let arg = Programs.pick([value, other], rs);
+  let calls = "(identity(" ++ arg ++ "), identity(true), identity(number))";
+  {
+    prelude: types ++ prelude,
+    definition,
+    calls,
+    change_definition: Programs.percent(50, rs),
+  };
 };
 let exercise = p => {
- let initial = render(p);
- let base = render(~annotation=" : ? -> ?",p);
- let check_one = src => {
-  let e = Programs.parse(src);
-  let (m,elab) = Test_Inference.checked(e);
-  if(String.equal(src,base)) { QCheck.assume(List.is_empty(messages(m))); };
-  if (!List.is_empty(messages(m))) {
-    QCheck.Test.fail_reportf("%s\n%s",src,String.concat(messages(m),~sep="\n"));
+  let initial = render(p);
+  let base = render(~annotation=" : ? -> ?", p);
+  let check_one = src => {
+    let e = Programs.parse(src);
+    let (m, elab) = Test_Inference.checked(e);
+    if (String.equal(src, base)) {
+      QCheck.assume(List.is_empty(messages(m)));
+    };
+    if (!List.is_empty(messages(m))) {
+      QCheck.Test.fail_reportf(
+        "%s\n%s",
+        src,
+        String.concat(messages(m), ~sep="\n"),
+      );
+    };
+    (e, m, Written.result(elab));
   };
-  (e,m,Written.result(elab));
- };
- let (_,_,original) = check_one(base);
- let (e,m,value) = check_one(initial);
- let compare = (src,other) =>
-   if (!Test_Inference.same_result(value,other)) {
-     QCheck.Test.fail_reportf("different value for %s\n%s vs %s",src,Programs.show(value),Programs.show(other))
-   };
- let same = src => {let (_,_,other) = check_one(src); compare(src,other);};
- let info = List.find_exn(Test_ImplicitQuantificationDisplay.exp_infos_of_map(m),~f=info =>
-   switch(info.user_term.term) {
-   | Let(p,_,_) => Poly.equal(Pat.get_var(p),Some("identity"))
-   | _ => false
-   });
- let def = switch(info.user_term.term) {
- | Let(_,def,_) => Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(def),m))
- | _ => assert(false)
- };
- let text = Written.text_of(~show_implicit_quantifiers=false,def.typ_ctx,def.syn_ty);
- if (Option.is_none(ImplicitQuantification.split_implicit_poly(def.syn_ty))) {
-   QCheck.Test.fail_reportf("No quantifier for %s",text);
- };
- compare(base,original);
- same(render(~annotation=" : " ++ text,p));
- same(initial);
- same(render(~swap=true,p));
- let (_,_,prev) = Incremental.eval_incr(e);
- let edited = Incremental.replace_int_lit(~from=731,~to_=732,e);
- let (incremental,_,_) = Incremental.eval_incr(~prev,edited);
- let (fresh,_,_) = Incremental.eval_incr(Exp.replace_all_ids(edited));
- Test_Inference.same_result(incremental,fresh) || QCheck.Test.fail_report("stale result after an edit");
+  let (_, _, original) = check_one(base);
+  let (e, m, value) = check_one(initial);
+  let compare = (src, other) =>
+    if (!Test_Inference.same_result(value, other)) {
+      QCheck.Test.fail_reportf(
+        "different value for %s\n%s vs %s",
+        src,
+        Programs.show(value),
+        Programs.show(other),
+      );
+    };
+  let same = src => {
+    let (_, _, other) = check_one(src);
+    compare(src, other);
+  };
+  let info =
+    List.find_exn(
+      Test_ImplicitQuantificationDisplay.exp_infos_of_map(m), ~f=info =>
+      switch (info.user_term.term) {
+      | Let(p, _, _) => Poly.equal(Pat.get_var(p), Some("identity"))
+      | _ => false
+      }
+    );
+  let def =
+    switch (info.user_term.term) {
+    | Let(_, def, _) =>
+      Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(def), m))
+    | _ => assert(false)
+    };
+  let text =
+    Written.text_of(
+      ~show_implicit_quantifiers=false,
+      def.typ_ctx,
+      def.syn_ty,
+    );
+  if (Option.is_none(ImplicitQuantification.split_implicit_poly(def.syn_ty))) {
+    QCheck.Test.fail_reportf("No quantifier for %s", text);
+  };
+  compare(base, original);
+  same(render(~annotation=" : " ++ text, p));
+  same(initial);
+  same(render(~swap=true, p));
+  let (_, _, prev) = Incremental.eval_incr(e);
+  /* Edit a use or replace the definition at the same site. In the
+     second case the return type changes for two of the three calls. */
+  let edited =
+    p.change_definition
+      ? Exp.map_term(
+          ~f_exp=
+            (continue, node) =>
+              Id.equal(Exp.rep_id(node), Exp.rep_id(def.user_term))
+                ? {
+                  ...node,
+                  term: AtOnce.exp("fun x -> 732").term,
+                }
+                : continue(node),
+          e,
+        )
+      : Incremental.replace_int_lit(~from=731, ~to_=732, e);
+  let (incremental, _, _) = Incremental.eval_incr(~prev, edited);
+  let (fresh, _, _) = Incremental.eval_incr(Exp.replace_all_ids(edited));
+  Test_Inference.same_result(incremental, fresh)
+  || {
+    let (cold, _, _) = Incremental.eval_incr(edited);
+    QCheck.Test.fail_reportf(
+      "changed definition %b, incremental %s vs cold %s vs new ids %s",
+      p.change_definition,
+      Programs.show(incremental),
+      Programs.show(cold),
+      Programs.show(fresh),
+    );
+  };
 };
-let laws = QuickAndSlow.law(~quick=1,~count=100,"gradual and written definitions, fresh ids, order and edits",
-  QCheck.make(~print=p => render(p),example),exercise);
+let laws =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    "gradual and written definitions, fresh ids, order and edits",
+    QCheck.make(~print=p => render(p), example),
+    exercise,
+  );
 
 /* Two calls of the preceding function at one type. Use the evaluator's
    work counter so that the measurement is reproducible on another host.
    The pair builder returns one component to keep the result size constant. */
 let cost = () => {
- let measure = (shape,n) => {
-   let prefix = "let pair : (a -> a, a -> a) -> a -> a = fun (x,y) -> x in let f(x) = x in ";
-   let previous = i => i == 0 ? "f" : "a" ++ Int.to_string(i);
-   let body = List.init(n,~f=i => {
-     let before = previous(i);
-     let after = previous(i+1);
-     String.equal(shape,"pair") ? Printf.sprintf("let %s = pair(%s,%s) in ",after,before,before)
-       : Printf.sprintf("let %s(x) = %s(%s(x)) in ",after,before,before);
-   }) |> String.concat;
-   let text = prefix ++ body ++ previous(n) ++ "(1)";
-   let exp = AtOnce.exp(text);
-   let (m,e) = Test_Inference.checked(exp);
-   check(list(string),text,[],messages(m));
-   let eval_info = StandaloneProgram.eval_info(m);
-   let run = prev => {
-     switch(Evaluator.evaluate_counting_work_limited(~step_limit=3000000, ~prev, ~eval_info, ~env=Builtins.env_init,e)) {
-     | None => failf("exceeded budget at %s %d",shape,n)
-     | Some(((v,state),work)) =>
-       check(Test_Evaluator_Prelude.testable_exp(),shape,AtOnce.exp("1"),v);
-       (state.incr_eval,work)
-     };
-   };
-   let (prev,cold) = run(IncrEval.empty);
-   let (_,warm) = run(prev);
-   Stdio.printf("%s depth %d cold %d warm %d\n%!",shape,n,cold,warm);
- };
- List.iter(["pair","nested"],~f=shape => List.iter([1,4,8,10],~f=measure(shape)));
+  let measure = (shape, n) => {
+    let tree = String.equal(shape, "tree");
+    let prefix =
+      tree
+        ? "let pair : (a,a) -> (a,a) = fun (x,y) -> (x,y) in let f(x) = x in "
+        : "let pair : (a -> a, a -> a) -> a -> a = fun (x,y) -> x in let f(x) = x in ";
+    let previous = i => i == 0 ? "f" : "a" ++ Int.to_string(i);
+    let body =
+      List.init(
+        n,
+        ~f=i => {
+          let before = previous(i);
+          let after = previous(i + 1);
+          tree || String.equal(shape, "pair")
+            ? Printf.sprintf(
+                "let %s = pair(%s,%s) in ",
+                after,
+                before,
+                before,
+              )
+            : Printf.sprintf(
+                "let %s(x) = %s(%s(x)) in ",
+                after,
+                before,
+                before,
+              );
+        },
+      )
+      |> String.concat;
+    let force =
+      tree ? "let _ = " ++ previous(n) ++ " in 1" : previous(n) ++ "(1)";
+    let text = prefix ++ body ++ force;
+    let exp = AtOnce.exp(text);
+    let (m, e) = Test_Inference.checked(exp);
+    check(list(string), text, [], messages(m));
+    let eval_info = StandaloneProgram.eval_info(m);
+    let run = prev => {
+      switch (
+        Evaluator.evaluate_counting_work_limited(
+          ~step_limit=3000000,
+          ~prev,
+          ~eval_info,
+          ~env=Builtins.env_init,
+          e,
+        )
+      ) {
+      | None => failf("exceeded budget at %s %d", shape, n)
+      | Some(((v, state), work)) =>
+        check(
+          Test_Evaluator_Prelude.testable_exp(),
+          shape,
+          AtOnce.exp("1"),
+          v,
+        );
+        (state.incr_eval, work);
+      };
+    };
+    let (prev, cold) = run(IncrEval.empty);
+    let (_, warm) = run(prev);
+    Stdio.printf("%s depth %d cold %d warm %d\n%!", shape, n, cold, warm);
+  };
+  List.iter([1, 4, 8], ~f=measure("tree"));
+  List.iter(["pair", "nested"], ~f=shape =>
+    List.iter([1, 4, 8, 10], ~f=measure(shape))
+  );
 };
 
-let reused = (n:int) => {
+let reused = (n: int) => {
   /* The solver sees one program. Build the list out of short chains
      to avoid depending on the editor's parse of a 25 kB paste. */
-  let width = Int.min(50,n);
+  let width = Int.min(50, n);
   let group = start => {
-    let text = List.init(width,~f=i =>
-      Printf.sprintf("let f%d = fun x -> (x,%d) in\n",i,start*width+i+1000))
+    let text =
+      List.init(width, ~f=i =>
+        Printf.sprintf(
+          "let f%d = fun x -> (x,%d) in\n",
+          i,
+          start * width + i + 1000,
+        )
+      )
       |> String.concat;
     AtOnce.exp(text ++ "0");
   };
-  let groups = List.init(n/width,~f=group);
-  let program = Exp.fresh(ListLit((groups, Typ.fresh(Unknown(SynSwitch)))));
-  let changed = Incremental.replace_int_lit(~from=1000+n/2,~to_=9999,program);
-  let (old,_) = Test_Inference.checked(program);
-  let (edited,_) = Test_Inference.checked(changed);
-  check(list(string),"edited",[],messages(edited));
+  let groups = List.init(n / width, ~f=group);
+  let program =
+    Exp.fresh(ListLit((groups, Typ.fresh(Unknown(SynSwitch)))));
+  let changed =
+    Incremental.replace_int_lit(~from=1000 + n / 2, ~to_=9999, program);
+  let (old, _) = Test_Inference.checked(program);
+  let (edited, _) = Test_Inference.checked(changed);
+  check(list(string), "edited", [], messages(edited));
   /* A fresh pass over the tuple allocates a fresh elaboration. The
      surrounding function is named again at the let, so inspect its body. */
-  let count = Id.Map.fold(old,~init=0,~f=(~key as id,~data as info,total) =>
-    switch(info,Statics.Map.lookup_exp(id,edited)){
-    | (InfoExp({user_term:{term:Tuple(_),_},elab_term,_}), Some(new_))
-        when Id.equal(id,Info.id_of(info)) && phys_equal(elab_term,new_.elab_term) => total+1
-    | _ => total
-    });
-  check(int,"unchanged bodies retained",n-1,count);
+  let count =
+    Id.Map.fold(old, ~init=0, ~f=(~key as id, ~data as info, total) =>
+      switch (info, Statics.Map.lookup_exp(id, edited)) {
+      | (
+          InfoExp({ user_term: { term: Tuple(_), _ }, elab_term, _ }),
+          Some(new_),
+        )
+          when
+            Id.equal(id, Info.id_of(info))
+            && phys_equal(elab_term, new_.elab_term) =>
+        total + 1
+      | _ => total
+      }
+    );
+  check(int, "unchanged bodies retained", n - 1, count);
 };
 let reuse = [
- test_case("reuse across a literal edit",`Quick,()=>reused(4)),
- test_case("1,000 definitions and one edit",`Slow,()=>reused(1000))
+  test_case("reuse across a literal edit", `Quick, () => reused(4)),
+  test_case("1,000 definitions and one edit", `Slow, () => reused(1000)),
 ];
 
 let tests = (
   "Generalization",
-  reuse @ [test_case("cost of repeated uses",`Slow,cost)] @ laws @ inspector @ observed @ reports @ modules @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
-    test_case(src, `Quick, () => check_program(~poly, src, expected))
-  ),
+  reuse
+  @ [test_case("cost of repeated uses", `Slow, cost)]
+  @ laws
+  @ [
+    test_case(
+      "a definition edited beside an empty case",
+      `Quick,
+      () => {
+        let e =
+          AtOnce.exp(
+            "let id(x) = 1 in (id(false),fun x : Void -> case x end)",
+          );
+        let (_, _, prev) = Incremental.eval_incr(e);
+        let edited = Incremental.replace_int_lit(~from=1, ~to_=2, e);
+        let (cached, _, _) = Incremental.eval_incr(~prev, edited);
+        let (cold, _, _) = Incremental.eval_incr(edited);
+        check(
+          Test_Evaluator_Prelude.testable_exp(),
+          "after edit",
+          cold,
+          cached,
+        );
+      },
+    ),
+  ]
+  @ inspector
+  @ observed
+  @ reports
+  @ modules
+  @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
+      test_case(src, `Quick, () => check_program(~poly, src, expected))
+    ),
 );

@@ -118,7 +118,7 @@ let wrap_exp:
   (
     ~ctx: Ctx.t,
     ~ana: Typ.t,
-    ~computed:bool,
+    ~computed: bool,
     ~own: list(variable),
     ~scope: scope,
     ~chain: chain,

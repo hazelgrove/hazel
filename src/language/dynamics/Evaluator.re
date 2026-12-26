@@ -350,7 +350,11 @@ let rec evaluate =
       let current: EvaluatorState.t = state^;
       let tests = TestMap.delayed(body, current.tests);
       if (!phys_equal(tests, current.tests)) {
-        state := {...current, tests};
+        state :=
+          {
+            ...current,
+            tests,
+          };
       };
     | _ => ()
     };

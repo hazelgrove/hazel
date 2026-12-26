@@ -221,7 +221,15 @@ let exp_forms: list((string, bool, Exp.term)) = {
 
 let wrapped = (~ctx=Builtins.ctx_init(Some(Int)), ~ana, e): option(Exp.t) =>
   ImplicitQuantification.(
-    wrap_exp(~computed=false,~ctx, ~ana, ~own=[], ~scope=empty_scope, ~chain=empty_chain, e)
+    wrap_exp(
+      ~computed=false,
+      ~ctx,
+      ~ana,
+      ~own=[],
+      ~scope=empty_scope,
+      ~chain=empty_chain,
+      e,
+    )
   )
   |> Option.map(~f=fst);
 
@@ -1588,7 +1596,8 @@ y@<Int>|},
             switch (p.term) {
             | Asc(_, ana) =>
               ImplicitQuantification.(
-                wrap_exp(~computed=false,
+                wrap_exp(
+                  ~computed=false,
                   ~ctx,
                   ~ana,
                   ~own=[],

@@ -33,6 +33,8 @@ type answer =
   | Found(Typ.t)
   | Waits
   | Nothing(Id.t)
+  /* At settlement the shape is known but contains free classes. */
+  | Partial(Typ.t)
   | Clash(Typ.t, Typ.t)
   | Endless
   | OutOfScope(Typ.t);
@@ -625,6 +627,8 @@ let solve =
       (id, path) =>
         switch (find(id)) {
         | None => None
+        | Some((id, { is: Free, _ })) when settle && List.is_empty(path) =>
+          Some(Typ.temp(Unknown(Open(id, []))))
         | Some((id, _)) =>
           /* What it is of itself is said nowhere else. */
           switch (
@@ -659,18 +663,21 @@ let solve =
       | Found(_)
       | Waits
       | Nothing(_)
+      | Partial(_)
       | Endless => answer
       }
     | Some((representative, { is: Free, waits, is_told_later, _ })) =>
       (waits || is_told_later) && !settle ? Waits : Nothing(representative)
     | Some((id, { is: Bound(ty), ctx: outer, waits, is_told_later })) =>
       let ty = filled(~within=[id], outer, ty);
-      if (is_waiting(ty)
-          || !settle
-          && (waits || is_told_later && Typ.has_unknown(ty))) {
+      if (!settle
+          && (
+            is_waiting(ty) || waits || is_told_later && Typ.has_unknown(ty)
+          )) {
         Waits;
       } else {
         switch (taken_out(~inner=outer, ~outer=ctx, ty)) {
+        | Some(ty) when settle && is_waiting(ty) => Partial(ty)
         | Some(ty) => Found(closed(ty))
         | None => OutOfScope(closed(ty))
         };

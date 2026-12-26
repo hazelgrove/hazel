@@ -20,7 +20,7 @@ let count_status: (TestStatus.t, list(report)) => int;
 type t;
 
 let empty: t;
-let delayed: (Exp.t,t) => t;
+let delayed: (Exp.t, t) => t;
 
 /* Adds what a test gave, which moves the test to the end of `to_list`. */
 let extend: ((Util.Id.t, instance_report), t) => t;

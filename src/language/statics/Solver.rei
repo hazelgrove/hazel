@@ -39,6 +39,8 @@ type answer =
   | Waits
   /* No evidence. A supplied ? is Found(?), even at settlement. */
   | Nothing(Id.t)
+  /* At settlement the shape is known but contains free classes. */
+  | Partial(Typ.t)
   /* Two arguments say otherwise. */
   | Clash(Typ.t, Typ.t)
   /* It would have itself in it. */
@@ -48,8 +50,9 @@ type answer =
 
 /* In textual order, including repeats. Nothing carries the representative
    of the class, so equal arguments can be given a single binder. */
-let replace_opens: ((Id.t,list(Grammar.type_part)) => option(Typ.t), Typ.t) => Typ.t;
-let opens: Typ.t => list((Id.t,list(Grammar.type_part)));
+let replace_opens:
+  ((Id.t, list(Grammar.type_part)) => option(Typ.t), Typ.t) => Typ.t;
+let opens: Typ.t => list((Id.t, list(Grammar.type_part)));
 
 /* What each unknown is, by the facts. The answers are in the order of the
    unknowns, and never depend on an id. On that order and on that of the facts

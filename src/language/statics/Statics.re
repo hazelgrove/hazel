@@ -94,32 +94,47 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
-let inferred_poly = (ty: Typ.t) => switch(ty.term) {
-| Poly(tp,_) => List.exists(TPat.binders_of(tp),~f=b => Id.is_implicit(IdTagged.place(b)))
-| _ => false
-};
+let inferred_poly = (ty: Typ.t) =>
+  switch (ty.term) {
+  | Poly(tp, _) =>
+    List.exists(TPat.binders_of(tp), ~f=b =>
+      Id.is_implicit(IdTagged.place(b))
+    )
+  | _ => false
+  };
 
 /* An edited scope can have a long prefix in common with the last one.
    Compare each shared tail just once. Use weak keys on both sides so
    neither version keeps the other alive. */
 let same_spine = equal => {
   let memo = PhysMemo.create();
-  let rec same = (a,b) =>
-    phys_equal(a,b) || switch (a,b) {
-    | ([x,...xs], [y,...ys]) =>
-      let previous = PhysMemo.find_or_add(memo,a,~compute=PhysMemo.create);
-      PhysMemo.find_or_add(previous,b,~compute=() => equal(x,y) && same(xs,ys))
-    | _ => false
-    };
+  let rec same = (a, b) =>
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | ([x, ...xs], [y, ...ys]) =>
+        let previous =
+          PhysMemo.find_or_add(memo, a, ~compute=PhysMemo.create);
+        PhysMemo.find_or_add(previous, b, ~compute=() =>
+          equal(x, y) && same(xs, ys)
+        );
+      | _ => false
+      }
+    );
   same;
 };
 let same_ancestors = same_spine(Id.equal);
-let same_entries = same_spine((x:Ctx.entry,y:Ctx.entry) =>
-  phys_equal(x,y) || switch(x,y){
-  | (VarEntry(v),VarEntry(w)) =>
-     Poly.equal(v,w) && Typ.equal_with_annotations(v.typ,w.typ)
-  | _ => false
-  });
+let same_entries =
+  same_spine((x: Ctx.entry, y: Ctx.entry) =>
+    phys_equal(x, y)
+    || (
+      switch (x, y) {
+      | (VarEntry(v), VarEntry(w)) =>
+        Poly.equal(v, w) && Typ.equal_with_annotations(v.typ, w.typ)
+      | _ => false
+      }
+    )
+  );
 
 /* Both a recursive probe and a previous edit have infos rooted in a
    particular context. Move those infos together or recompute them all. */
@@ -146,28 +161,45 @@ let reuse_definition = (~from, ~onto, m, (def_info, def_elab, m_def)) => {
    context (including one changed by an export) is a miss. */
 type previous_definition = {
   given: Inference.given,
-  result: (Info.exp,Exp.t,Map.t),
+  result: (Info.exp, Exp.t, Map.t),
 };
 let previous_definition: Id.t => ref(option(previous_definition)) =
-  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly,~cache_size_bound=2048,_ => ref(None));
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=2048, _ =>
+    ref(None)
+  );
 
 let solve_binding = (~given: Inference.given, m, solve) => {
   let cell = previous_definition(Exp.rep_id(given.term));
-  let hit = Option.bind(cell^,~f=({given:before,result}) =>
-    Bool.equal(before.is_in_filter,given.is_in_filter)
-    && ModuleHelpers.is_same_settling(before.settling,given.settling)
-    && Poly.equal(before.ctx.use_mode,given.ctx.use_mode)
-    && (phys_equal(before.term,given.term)
-      || Poly.equal(before.term,given.term) && Equality.syntactic_with_annotations.exp(before.term,given.term))
-    && same_ancestors(before.ancestors,given.ancestors)
-    && same_entries(before.ctx.entries,given.ctx.entries)
-      ? reuse_definition(~from=before.ctx,~onto=given.ctx,m,result) : None);
-  switch(hit) {
+  let hit =
+    Option.bind(cell^, ~f=({ given: before, result }) =>
+      Bool.equal(before.is_in_filter, given.is_in_filter)
+      && ModuleHelpers.is_same_settling(before.settling, given.settling)
+      && Poly.equal(before.ctx.use_mode, given.ctx.use_mode)
+      && (
+        phys_equal(before.term, given.term)
+        || Poly.equal(before.term, given.term)
+        && Equality.syntactic_with_annotations.exp(before.term, given.term)
+      )
+      && same_ancestors(before.ancestors, given.ancestors)
+      && same_entries(before.ctx.entries, given.ctx.entries)
+        ? reuse_definition(~from=before.ctx, ~onto=given.ctx, m, result)
+        : None
+    );
+  switch (hit) {
   | Some(result) => result
   | None =>
-    let (info,elab,own) as result = solve(Map.empty);
-    cell := Some({given,result});
-    (info,elab,Id.Map.merge_skewed(m,own,~combine=(~key as _,_,info) => info));
+    let (info, elab, own) as result = solve(Map.empty);
+    cell :=
+      Some({
+        given,
+        result,
+      });
+    (
+      info,
+      elab,
+      Id.Map.merge_skewed(m, own, ~combine=(~key as _, _, info) => info),
+    );
   };
 };
 
@@ -765,7 +797,14 @@ and uexp_to_info_map =
       ImplicitQuantification.wrap_exp(
         ~ctx,
         ~ana,
-        ~computed=Inference.computed(definition) && (switch(place){ | Alone(_) => true | _ => false }),
+        ~computed=
+          Inference.computed(definition)
+          && (
+            switch (place) {
+            | Alone(_) => true
+            | _ => false
+            }
+          ),
         ~own=generalize ? Inference.variables(definition) : own_tvars,
         ~scope,
         ~chain,
@@ -830,20 +869,34 @@ and uexp_to_info_map =
     walk(~only_type=true, m, definition)
   | Alone(around) =>
     let given: Inference.given = {
-      generalize, term: uexp, ctx, ana, only_type, is_in_filter, is_ap_head,
-      ana_written, settling, ancestors, scope,
+      generalize,
+      term: uexp,
+      ctx,
+      ana,
+      only_type,
+      is_in_filter,
+      is_ap_head,
+      ana_written,
+      settling,
+      ancestors,
+      scope,
     };
-    let solve = m => Inference.solve(~around,given,m,walk(~only_type));
+    let solve = m => Inference.solve(~around, given, m, walk(~only_type));
     /* Only an unannotated binding. Its own
        quantifiers depend only on the term and the incoming context.
        When the surrounding solver is looking for answers it also
        needs facts from this walk, so use its own cache. */
-    if (generalize && !Option.exists(around,~f=Inference.is_looking) && !only_type && !is_ap_head
-        && !ana_written && Typ.is_syn_switch(ana) && Id.Map.is_empty(probe_ids)) {
-      solve_binding(~given,m,solve);
+    if (generalize
+        && !Option.exists(around, ~f=Inference.is_looking)
+        && !only_type
+        && !is_ap_head
+        && !ana_written
+        && Typ.is_syn_switch(ana)
+        && Id.Map.is_empty(probe_ids)) {
+      solve_binding(~given, m, solve);
     } else {
       solve(m);
-    }
+    };
   };
 }
 and uexp_to_info_map_core =
@@ -912,11 +965,17 @@ and uexp_to_info_map_core =
     /* A polymorphic value where another type is expected goes on as the
        instance that its use asks for. */
     let instance =
-      mark_mismatch && (Option.is_none(met) ||
-        switch(user_term.term) {
-        | Var(_) | Dot(_) => inferred_poly(elab_syn_ty)
-        | _ => false
-        })
+      mark_mismatch
+      && (
+        Option.is_none(met)
+        || (
+          switch (user_term.term) {
+          | Var(_)
+          | Dot(_) => inferred_poly(elab_syn_ty)
+          | _ => false
+          }
+        )
+      )
         ? Inference.instantiate(
             definition,
             ctx,
@@ -1000,16 +1059,17 @@ and uexp_to_info_map_core =
       };
     let message =
       Option.value_or_thunk(message, ~default=() =>
-        switch (Inference.displayed(definition,ctx,Exp.rep_id(user_term))) {
+        switch (Inference.displayed(definition, ctx, Exp.rep_id(user_term))) {
         | Some(ty) => Message.Exp(Common(Syn(ty)))
-        | None => Typ.is_syn_switch(ana)
-          ? Message.Exp(Default)
-          : {
-            let met =
-              phys_equal(syn_ty, elab_syn_ty)
-                ? met : Typ.meet(ctx, ana, syn_ty);
-            Message.Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
-          }
+        | None =>
+          Typ.is_syn_switch(ana)
+            ? Message.Exp(Default)
+            : {
+              let met =
+                phys_equal(syn_ty, elab_syn_ty)
+                  ? met : Typ.meet(ctx, ana, syn_ty);
+              Message.Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
+            }
         }
       );
     /* INVARIANT: the type recorded is the one the elaboration has. A rule gives
@@ -1082,7 +1142,9 @@ and uexp_to_info_map_core =
       label_inference,
       inferred_label,
     };
-    if (!List.is_empty(marks)) {Inference.note_error(definition);};
+    if (!List.is_empty(marks)) {
+      Inference.note_error(definition);
+    };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
   /* Whether [add] finds that an expression of type [ty] fits ana. */
@@ -1106,7 +1168,7 @@ and uexp_to_info_map_core =
         ~settling=settling,
         ~ancestors=ancestors_inclusive,
         ~generalize=false,
-      ~own_tvars=[],
+        ~own_tvars=[],
         ~scope=scope,
         ~chain=ImplicitQuantification.empty_chain,
         ~place=Inference.Within(definition),
@@ -1127,7 +1189,8 @@ and uexp_to_info_map_core =
           ~settling,
           ~ancestors,
           ~probe_ids,
-          ~generalize, ~own_tvars,
+          ~generalize,
+          ~own_tvars,
           ~scope,
           ~chain,
           ~place,
@@ -1194,17 +1257,17 @@ and uexp_to_info_map_core =
      binding when it is a module item. [ctx_scope] binds the pattern
      at [ty_p], the definition's type met with that expectation. */
   let rec let_binding =
-      (
-        ~allow_generalization=true,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~expectation: option(ModuleHelpers.pat_expectation)=None,
-        ~settling=settling,
-        p: Pat.t,
-        def: Exp.t,
-        m,
-      )
-      : (let_binding, Map.t) => {
+          (
+            ~allow_generalization=true,
+            ~ctx,
+            ~ancestors=ancestors_inclusive,
+            ~expectation: option(ModuleHelpers.pat_expectation)=None,
+            ~settling=settling,
+            p: Pat.t,
+            def: Exp.t,
+            m,
+          )
+          : (let_binding, Map.t) => {
     let written_def = def;
     let incoming = m;
     let written_pat = p;
@@ -1232,7 +1295,12 @@ and uexp_to_info_map_core =
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
       go(
-        ~generalize=allow_generalization && List.is_empty(own_tvars) && !is_ascribed && Option.is_none(ana_pat) && Option.is_some(Pat.get_var(p)),
+        ~generalize=
+          allow_generalization
+          && List.is_empty(own_tvars)
+          && !is_ascribed
+          && Option.is_none(ana_pat)
+          && Option.is_some(Pat.get_var(p)),
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
         ~place=Inference.definition(definition, uexp),
@@ -1448,7 +1516,12 @@ and uexp_to_info_map_core =
         CoCtx.has_any(def_info.co_ctx, Pat.bound_vars(p))
         || Lazy.force(names_binders);
       let* () = !mentions_binders || Lazy.force(same_binders) ? Some() : None;
-      reuse_definition(~from=p_syn.ctx,~onto,m,(def_info,def_elab,m_def));
+      reuse_definition(
+        ~from=p_syn.ctx,
+        ~onto,
+        m,
+        (def_info, def_elab, m_def),
+      );
     };
     let (def, def_elab, def_ty, m) =
       if (!is_rec) {
@@ -1524,41 +1597,51 @@ and uexp_to_info_map_core =
        The complete walk can still find a dynamic use, for instance
        a case on a parameter. Never cast a plain function to a scheme
        the probe guessed. Redo the binding with a gradual self type. */
-    if (allow_generalization && is_rec && inferred_poly(def_ty)
-        && !Typ.equal(def_ty,def.elab_syn_ty)) {
-      let_binding(~allow_generalization=false,~ctx,~ancestors,~expectation,
-        ~settling,written_pat,written_def,incoming);
-    } else {
-    let ty_p =
-      switch (ana_pat) {
-      | None => def_ty
-      | Some(expected) =>
-        Typ.meet(ctx, expected, def_ty) |> Option.value(~default=expected)
-      };
-    let ctx_scope_at = ty => {
-      let (p_scope, m_scope) = binder_infos(~ctx, ~ancestors, ~ana=ty, p);
-      ModuleNames.note(
+    if (allow_generalization
+        && is_rec
+        && inferred_poly(def_ty)
+        && !Typ.equal(def_ty, def.elab_syn_ty)) {
+      let_binding(
+        ~allow_generalization=false,
         ~ctx,
-        ~scope=p_scope.ctx,
-        ~declared,
-        (p, m_scope),
-        (written_def, m),
+        ~ancestors,
+        ~expectation,
+        ~settling,
+        written_pat,
+        written_def,
+        incoming,
       );
-    };
-    (
-      {
-        p,
-        def,
-        def_elab,
-        ty_p,
-        ctx_scope: ctx_scope_at(ty_p),
-        ctx_scope_at,
-        is_rec,
-        is_checked: Option.is_some(ana_pat),
-        own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
-      },
-      m,
-    );
+    } else {
+      let ty_p =
+        switch (ana_pat) {
+        | None => def_ty
+        | Some(expected) =>
+          Typ.meet(ctx, expected, def_ty) |> Option.value(~default=expected)
+        };
+      let ctx_scope_at = ty => {
+        let (p_scope, m_scope) = binder_infos(~ctx, ~ancestors, ~ana=ty, p);
+        ModuleNames.note(
+          ~ctx,
+          ~scope=p_scope.ctx,
+          ~declared,
+          (p, m_scope),
+          (written_def, m),
+        );
+      };
+      (
+        {
+          p,
+          def,
+          def_elab,
+          ty_p,
+          ctx_scope: ctx_scope_at(ty_p),
+          ctx_scope_at,
+          is_rec,
+          is_checked: Option.is_some(ana_pat),
+          own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
+        },
+        m,
+      );
     };
   };
   /* The binding completed once its scope, of co-context [scope_co_ctx], is
@@ -3635,7 +3718,7 @@ and uexp_to_info_map_core =
          now stands: a step can put it under a binder of the same name. */
       let mode_pat =
         Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
-      let mode_pat = Inference.parameter(definition,ctx,p,mode_pat);
+      let mode_pat = Inference.parameter(definition, ctx, p, mode_pat);
       let p' = binder_info(~is_param=true, ~ana=mode_pat, p);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
       let mode_pat = joined_parameter(ctx, m, e.co_ctx, p, mode_pat);
