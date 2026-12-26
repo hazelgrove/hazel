@@ -201,6 +201,11 @@
   padding: 0 0.25em;
 }
 
+/* Only the first of these takes the free space, so they stay together. */
+:is(.outline-errors, .open-cell) ~ .open-cell {
+  margin-left: 0;
+}
+
 .cell-toolbar button,
 .program-cell > button {
   font-family: var(--ui-font);
