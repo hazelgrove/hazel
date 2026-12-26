@@ -312,6 +312,27 @@ let destroy_selection: t => t = z =>
     selection: Selection.empty,
   });
 
+/* A copy of z with a fresh id for every piece, for content that will live
+   alongside the original (ids must be unique across a slide's editors).
+   The caret moves to the start; manual probes follow their pieces' new ids,
+   and the derived refractor state is reset to be recomputed. A selection
+   buffer is copied as content: see Editor.Model.refresh_ids. */
+let refresh_ids = (z: t): t => {
+  let (seg, fresh) = Segment.IDs.replace(zip(z));
+  let manuals =
+    List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+      Id.Map.find(fresh, id) |> Option.map(~f=id => (id, entry))
+    );
+  {
+    ...unzip(~direction=Left, seg),
+    refractors:
+      Refractor.for_serialization({
+        ...z.refractors,
+        manuals,
+      }),
+  };
+};
+
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
  * boundary. smart_rounded reads as Outer: the anchor is displayed at its
