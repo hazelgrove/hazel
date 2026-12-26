@@ -791,6 +791,21 @@ let module_tests = [
     ~input="module M = {\nlet a = 1\n} in\n¦M.a",
     ~probed="M.a",
   ),
+  auto(
+    ~name="cursor in a module's def that is no literal probes that def",
+    ~input="module M = {\nlet a = 1\n} in\nmodule N = ¦M in\nN.a",
+    ~probed="M",
+  ),
+  auto(
+    ~name="cursor on a module's name probes its def",
+    ~input="module M = {\nlet a = 1\n} in\nmodule ¦N = M in\nN.a",
+    ~probed="M",
+  ),
+  auto(
+    ~name="cursor on a module's keyword probes its def",
+    ~input="module M = {\nlet a = 1\n} in\n¦module N = M in\nN.a",
+    ~probed="M",
+  ),
 ];
 
 let tests = [

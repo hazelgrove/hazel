@@ -27,7 +27,12 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
-    | Some(InfoExp({ user_term: { term: Let(_, def, _), _ }, _ })) =>
+    | Some(
+        InfoExp({
+          user_term: { term: Let(_, def, _) | ModuleExp(_, def, _), _ },
+          _,
+        }),
+      ) =>
       Some(IdTagged.rep_id(def))
     | Some(InfoExp({ user_term: { term: Seq(e1, _), _ }, _ })) =>
       Some(IdTagged.rep_id(e1))
@@ -69,13 +74,14 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
           || Id.equal(child_id, IdTagged.rep_id(def))
           && holds_items(def);
         switch (Statics.Map.lookup(anc_id, statics)) {
-        | Some(InfoExp({ user_term: { term: Let(_, def, body), _ }, _ })) =>
-          into(def, body) ? walk(idx - 1) : Some(IdTagged.rep_id(def))
         | Some(
-            InfoExp({ user_term: { term: ModuleExp(_, def, body), _ }, _ }),
-          )
-            when into(def, body) =>
-          walk(idx - 1)
+            InfoExp({
+              user_term:
+                { term: Let(_, def, body) | ModuleExp(_, def, body), _ },
+              _,
+            }),
+          ) =>
+          into(def, body) ? walk(idx - 1) : Some(IdTagged.rep_id(def))
         | Some(InfoExp({ user_term: { term: Module(_), _ }, _ })) =>
           walk(idx - 1)
         | Some(
