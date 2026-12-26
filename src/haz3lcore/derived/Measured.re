@@ -996,7 +996,9 @@ module Partition = {
   }
   and child = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) when Segment.is_in_tile(p) && Tile.is_complete(t) =>
+    /* A bare in can end an operand without having a body to open. */
+    | Tile({ children: [_, ..._], _ } as t)
+        when Segment.is_in_tile(p) && Tile.is_complete(t) =>
       Option.map(lines(List.last_exn(t.children)), ~f=l => (t, l))
     | Tile(_)
     | Secondary(_)
