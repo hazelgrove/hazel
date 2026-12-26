@@ -841,9 +841,9 @@ let reached_groups = () =>
 /* Recorded from the corpus above. Add to this when a new corpus entry reaches a
    new doc; a drop means a doc silently stopped being exercised.
 
-   Note what is absent. `FunctionExp(Base)` and `LetExp(Base)` never appear as a
-   *group*: they name the shared least-specific form, and `decide` always
-   dispatches to a more specific group that contains it. `FunctionExp(Tuple)` and
+   Note what is absent. `FunctionExp(Base)` and `LetExp(Base)` name the shared
+   least-specific form, and are a *group* only for a pattern of which no more is
+   to be said, a folded or an invalid one, which the corpus has none of. `FunctionExp(Tuple)` and
    `LetExp(Tuple)` are only dispatched for tuples of size other than 2 or 3. */
 let expected_groups = [
   "(BinOpExp (Int Plus))",
