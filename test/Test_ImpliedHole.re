@@ -224,7 +224,7 @@ let tests = [
             string,
             "bottom inspector",
             "Int",
-            CursorInspector.info_for_view(~quiver=true, cursor)
+            CursorInspector.implied_hole(~quiver=true, cursor)
             |> expected_type,
           );
           check(
@@ -237,24 +237,22 @@ let tests = [
             bool,
             "quiver off",
             true,
-            phys_equal(
-              CursorInspector.info_for_view(~quiver=false, cursor),
-              normal,
+            Option.is_none(
+              CursorInspector.implied_hole(~quiver=false, cursor),
             ),
           );
           check(
             bool,
             "read-only editor",
             true,
-            phys_equal(
-              CursorInspector.info_for_view(
+            Option.is_none(
+              CursorInspector.implied_hole(
                 ~quiver=true,
                 {
                   ...cursor,
                   editor_read_only: true,
                 },
               ),
-              normal,
             ),
           );
         },

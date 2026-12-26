@@ -170,16 +170,9 @@ let collect_category =
       Segment.incomplete_tiles_deep(ctx.segment)
       |> Sequence.of_list
       |> Sequence.map(~f=(t: Tile.t) => {
-           let all_indices = List.init(Tile.arity(t), ~f=Fn.id);
-           let missing_labels =
-             List.filter(
-               ~f=i => !List.mem(t.shards, i, ~equal=Int.equal),
-               all_indices,
-             )
-             |> List.map(~f=i => Tile.token(t, i));
            let description =
              "Incomplete: missing "
-             ++ String.concat(~sep=", ", missing_labels);
+             ++ String.concat(~sep=", ", Tile.missing_tokens(t));
            {
              id: t.id,
              category: Syntax,

@@ -41,6 +41,7 @@ let left_missing_shards: t => list(t);
 let right_missing_shards: t => list(t);
 let missing_shard_indices: t => list(int);
 let missing_shards: t => list(t);
+let missing_tokens: t => list(Token.t);
 let child_index_before: (t, int) => int;
 let effective_label: t => list(string);
 let disassemble: t => segment;

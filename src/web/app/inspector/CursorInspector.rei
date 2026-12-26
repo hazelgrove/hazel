@@ -42,7 +42,8 @@ let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
   Virtual_dom.Vdom.Node.t;
 
-/** The info the bar describes: the implied hole's when quiver is on, else
-    the cursor's. Exported for Test_ImpliedHole. */
-let info_for_view:
+/** The hole the caret implies, which the bar describes instead of the
+    indicated piece when quiver is on and the editor is editable. Exported
+    for Test_ImpliedHole. */
+let implied_hole:
   (~quiver: bool, Cursor.cursor('action)) => option(Language.Info.t);

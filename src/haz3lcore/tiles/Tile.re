@@ -188,6 +188,11 @@ let missing_shard_indices = (t: t): list(int) =>
 let missing_shards = (t: t): list(t) =>
   missing_shard_indices(t) |> split_shards(t.id, t.form, t.sort);
 
+/* The delimiters this tile's form has but it lacks, in label order:
+   `in` for `let x = 1`, `(` for an unmatched `)`. Empty iff complete. */
+let missing_tokens = (t: t): list(Token.t) =>
+  missing_shard_indices(t) |> List.map(~f=token(t));
+
 /* Index into t.children of the child preceding missing shard m
    (count of present shards < m, minus 1) */
 let child_index_before = (t: t, m: int): int =>
