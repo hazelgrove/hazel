@@ -64,7 +64,11 @@ let tests = (
         let sum =
           Language.Typ.fresh(
             Sum([
-              Variant("C", ConstructorMap.empty_variant_ann, Some(mentions_x)),
+              Variant(
+                "C",
+                ConstructorMap.empty_variant_ann,
+                Some(mentions_x),
+              ),
             ]),
           );
         let under = x =>
