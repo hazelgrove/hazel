@@ -173,7 +173,7 @@ module M: Projector = {
           ~f=(widths, row) =>
           List.mapi(widths, ~f=(i, width) =>
             switch (List.nth(row, i)) {
-            | Some((size: Util.Size.t)) => max(width, size.width)
+            | Some(size: Util.Size.t) => max(width, size.width)
             | None => width
             }
           )

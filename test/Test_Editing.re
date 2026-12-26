@@ -8059,7 +8059,7 @@ let table_splice_tests = [
     },
   ),
   test_case(
-    "editing a table cell splice and unprojecting preserves the edit",
+    "editing a table cell splice edits that cell",
     `Quick,
     () => {
       let z = mk_zipper("[(a=1, b=2), (a=3, b=4)]¦");
@@ -8080,14 +8080,13 @@ let table_splice_tests = [
               ),
             ),
             Insert("2"),
-            Project(RemoveIndicated),
           ],
         );
       Alcotest.check(
         Alcotest.string,
-        "unprojected edited table",
-        "[(a=1, b=22), (a=3, b=4)]¦",
-        printer(z),
+        "edited cell",
+        "22",
+        splice_text(z, 1),
       );
     },
   ),

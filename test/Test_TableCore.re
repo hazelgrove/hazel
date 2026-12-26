@@ -328,7 +328,8 @@ let splice_tests = [
       | _ => Alcotest.fail("parse_table failed on spliced elaboration")
       };
     },
-  ),  test_case(
+  ),
+  test_case(
     "cells survive a trip through text unchanged",
     `Quick,
     () => {
