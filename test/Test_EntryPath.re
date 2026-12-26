@@ -62,14 +62,15 @@ let leading_hole = () => {
   );
 };
 
-let locations =
+let locations = (~root) =>
   QuickAndSlow.law(
     ~quick=12,
     ~count=500,
-    "one row per parsed definition, member, use and test, in order, with a working jump",
-    QCheck_Util.arb_program(),
+    "one row per parsed definition, member, use and test, in order, with a working jump at "
+    ++ Sort.show(root),
+    QCheck_Util.arb_program(~root, ()),
     e =>
-    check_locations(of_exp(e))
+    check_locations(~root, of_exp(~root, e))
   );
 
 let repeated = () => {
@@ -95,10 +96,10 @@ let repeated = () => {
 module Tree = Web.OutlineTree;
 module Eval = Web.EvalResult;
 
-let statics = source =>
+let statics = (~root=Sort.Exp, source) =>
   CachedStatics.init(
     ~settings=CoreSettings.on,
-    ~root=Exp,
+    ~root,
     ~is_dynamic_term=false,
     ~stitch=Fn.id,
     Zipper.unzip(source),
@@ -193,17 +194,21 @@ let extent = ((e, continuation)) => {
   );
   ids^;
 };
-let check_errors = e => {
+let check_errors = (~root, e) => {
   /* All source errors in this program are inside a definition, including
      any in an otherwise unlabelled expression. Include one foreign id. */
+  let p = Pat.fresh(Var("root"));
   let source =
     of_exp(
-      Exp.fresh(Let(Pat.fresh(Var("root")), e, Exp.fresh(Var("root")))),
+      ~root,
+      Sort.equal(root, Mod)
+        ? Exp.fresh(Module([Mod.fresh(ModLet(p, e))]))
+        : Exp.fresh(Let(p, e, Exp.fresh(Var("root")))),
     );
-  let rows = Outline.build(Outline.create(), source);
+  let rows = Outline.build(~root, Outline.create(), source);
   let paths = EntryPath.update(EntryPath.empty, rows);
-  let checked = statics(source);
-  let syntax = CachedSyntax.init(~root=Exp, Zipper.unzip(source));
+  let checked = statics(~root, source);
+  let syntax = CachedSyntax.init(~root, Zipper.unzip(source));
   let regions = Id.Map.map(parsed_items(checked.term), ~f=extent);
   let verify = (expected, ids) => {
     let marks =
@@ -256,15 +261,19 @@ let check_errors = e => {
   verify(0, [Id.mk()]);
   List.iter(checked.error_ids, ~f=id => verify(1, [id]));
   verify(List.length(checked.error_ids), checked.error_ids);
-  /* Stop just before the outer `in`. The generated expression is
-     still complete. While waiting for a first check there should be
-     exactly one syntax error, on the unfinished definition. */
-  let (prefix, _) = Piece.pop_r(List.hd_exn(source));
+  /* Remove the outer in or closing brace. Before the first check the
+     unfinished definition should have exactly one syntax error. */
+  let prefix =
+    if (Sort.equal(root, Mod)) {
+      List.drop_last_exn(source) @ fst(Piece.pop_r(List.last_exn(source)));
+    } else {
+      fst(Piece.pop_r(List.hd_exn(source)));
+    };
   let unfinished = Segment.reassemble(prefix);
-  let rows = Outline.build(Outline.create(), unfinished);
+  let rows = Outline.build(~root, Outline.create(), unfinished);
   let pending =
     request(
-      ~syntax=CachedSyntax.init(~root=Exp, Zipper.unzip(unfinished)),
+      ~syntax=CachedSyntax.init(~root, Zipper.unzip(unfinished)),
       ~paths=EntryPath.update(EntryPath.empty, rows),
       ~statics=CachedStatics.empty,
       ~evaluation=Eval.Model.init,
@@ -274,18 +283,19 @@ let check_errors = e => {
   Tree.errors(pending, ~folded=false, first) == 1
   && Tree.errors(pending, ~folded=true, first) == 1
   || QCheck.Test.fail_reportf(
-       "missing in after %s in %s",
+       "missing closer after %s in %s",
        CorpusUtil.text_of(unfinished),
        show(rows),
      );
 };
-let errors =
+let errors = (~root) =>
   QuickAndSlow.law(
     ~quick=7,
     ~count=240,
-    "one count per error at the deepest visible definition",
-    QCheck_Util.arb_program(),
-    check_errors,
+    "one count per error at the deepest visible definition at "
+    ++ Sort.show(root),
+    QCheck_Util.arb_program(~root, ()),
+    check_errors(~root),
   );
 
 /* Keep ids deliberately. A worker can answer a previous edition long
@@ -602,8 +612,10 @@ let tests = (
     test_case("a test after a dot", `Quick, after_dot),
     test_case("repeated names have their own paths", `Quick, repeated),
   ]
-  @ locations
-  @ errors
+  @ locations(~root=Exp)
+  @ locations(~root=Mod)
+  @ errors(~root=Exp)
+  @ errors(~root=Mod)
   @ [
     test_case("an old answer only annotates unchanged rows", `Quick, late),
     test_case(

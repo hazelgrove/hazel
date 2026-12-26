@@ -31,12 +31,26 @@ let rec show = (rows: t): string =>
   )
   |> String.concat(~sep=", ");
 
-let of_text = src => build(create(), CorpusUtil.seg_of(src));
-let of_exp = e =>
-  ExpToSegment.exp_to_segment(
-    ~settings=ExpToSegment.Settings.editable(~inline=true),
-    e,
-  );
+let of_text = (~root=Sort.Exp, src) =>
+  build(~root, create(), CorpusUtil.seg_of(~root, src));
+let of_exp = (~root=Sort.Exp, e) => {
+  let seg =
+    ExpToSegment.exp_to_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline=true),
+      e,
+    );
+  /* The generator represents a Mod program as a module literal, as
+     the parser does. Feed only its members to the editor. */
+  if (Sort.equal(root, Mod)) {
+    switch (seg) {
+    | [Tile({ children: [members], _ })] =>
+      Segment.trim_secondary(Left, members) |> Segment.trim_secondary(Right)
+    | _ => Alcotest.fail("expected a module literal")
+    };
+  } else {
+    seg;
+  };
+};
 
 /* Read definitions from the parser's term, independently of item spans
    and the outline's lookup of a head in the tile map. The order of
@@ -132,11 +146,11 @@ let parsed_items = (~term_data=?, term) => {
   items^;
 };
 
-let check_locations = seg => {
-  let rows = Outline.build(Outline.create(), seg);
+let check_locations = (~root=Sort.Exp, seg) => {
+  let rows = Outline.build(~root, Outline.create(), seg);
   let entries = flatten(rows);
   let paths = EntryPath.update(EntryPath.empty, rows);
-  let (parsed, completed) = MakeTerm.from_segment_for_sem(seg, ~root=Exp);
+  let (parsed, completed) = MakeTerm.from_segment_for_sem(seg, ~root);
   let ids = Segment.ids(completed.completed);
   let items = parsed_items(~term_data=parsed.term_data, parsed.term);
   let expected = List.filter(ids, ~f=Id.Map.mem(items));
@@ -146,9 +160,15 @@ let check_locations = seg => {
       /* A statement can start with a stray label (as in {l=ast}).
          The statement owns the parsed expression after it. Only one
          member may use this row. */
-      | Statement => List.find(r.owned, ~f=Id.Map.mem(items))
-      | Result => None
-      | _ => Some(r.id)
+      | Statement
+      | Result => List.find(r.owned, ~f=Id.Map.mem(items))
+      | Module
+      | Value
+      | Function
+      | Type
+      | Test
+      | Use
+      | Theorem => Some(r.id)
       }
     );
   let z = Zipper.unzip(seg);

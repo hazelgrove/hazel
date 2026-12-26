@@ -337,7 +337,7 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
    before and after a local binding. Put its expressions in those positions
    too, including statements in member position. Keep the unwrapped cases,
    and some behind a fold, where the enclosing item owns their errors. */
-let arb_program = () => {
+let arb_program = (~root=Sort.Exp, ()) => {
   let fold = e => {
     let model =
       FoldProj.M.init(Exp(e))
@@ -373,36 +373,41 @@ let arb_program = () => {
               Mod.fresh(ModExp(Exp.fresh(Test(Exp.fresh(Var("x")))))),
             ]),
           );
-    switch (shape) {
-    | `Plain => e
-    | `Fold => fold(module_(1, e))
-    | `Statements =>
+    let after =
       Exp.fresh(
-        Module([
-          Mod.fresh(ModExp(e)),
-          Mod.fresh(ModExp(Exp.fresh(Var("last")))),
-        ]),
-      )
-    | `Members(depth) =>
-      Exp.fresh(
-        ModuleExp(
-          MPat.fresh(Var("M")),
-          module_(depth, e),
+        Theorem(
+          Pat.fresh(Var("a")),
+          Exp.fresh(Atom(Bool(true))),
           Exp.fresh(
-            Theorem(
-              Pat.fresh(Var("a")),
-              Exp.fresh(Atom(Bool(true))),
-              Exp.fresh(
-                Let(
-                  Pat.fresh(Var("y")),
-                  Exp.fresh(Var("x")),
-                  Exp.fresh(Var("y")),
-                ),
-              ),
+            Let(
+              Pat.fresh(Var("y")),
+              Exp.fresh(Var("x")),
+              Exp.fresh(Var("y")),
             ),
           ),
         ),
-      )
+      );
+    /* At Mod draw a real list of members, including chains read
+       as a single member. A program can finish on a declaration. */
+    let members = items => Exp.fresh(Module(items));
+    let statement = e =>
+      Sort.equal(root, Mod) ? members([Mod.of_exp(e)]) : e;
+    switch (shape) {
+    | `Plain => statement(e)
+    | `Fold => statement(fold(module_(1, e)))
+    | `Statements =>
+      members([Mod.of_exp(e), Mod.of_exp(Exp.fresh(Var("last")))])
+    | `Members(depth) when Sort.equal(root, Mod) =>
+      let name = MPat.fresh(Var("M"));
+      let mod_ = Mod.fresh(ModuleMod(name, module_(depth, e)));
+      switch (depth) {
+      | 1 => module_(depth, e)
+      | 2 => members([mod_, Mod.of_exp(after)])
+      | _ =>
+        members([mod_, Mod.fresh(ModLet(Pat.fresh(Var("last")), after))])
+      };
+    | `Members(depth) =>
+      Exp.fresh(ModuleExp(MPat.fresh(Var("M")), module_(depth, e), after))
     };
   };
   let shapes =

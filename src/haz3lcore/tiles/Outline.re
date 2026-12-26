@@ -40,7 +40,10 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     };
   let first = () => written(List.hd(tile.children));
   let names = (pat, kind) =>
-    Some((kind, Option.value_or_thunk(BinderName.pat(pat), ~default=first)));
+    Some((
+      kind,
+      Option.value_or_thunk(BinderName.pat(pat), ~default=first),
+    ));
   let binding = (pat, def) => {
     switch (SugaredLet.detect(pat)) {
     | Some((binder, _, _)) => names(binder, Function)
@@ -135,8 +138,8 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     | ModVal(_) => None
     }
   | Some(
-      Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
-      Label(_) | Any(_),
+      Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) | Label(_) |
+      Any(_),
     )
   | None => None
   };
@@ -152,7 +155,7 @@ type block = {
 type cached = {
   sort: Sort.t,
   kind: S.kind,
-  show_result: bool,
+  ending: option((kind, string)),
   mutable pieces: Segment.t,
   block,
 };
@@ -160,7 +163,7 @@ type cache = {
   items: Swept.t(Id.t, cached),
   closed: Swept.t(Id.t, Piece.t),
   mutable count: int,
-  mutable last: option((Segment.t, t)),
+  mutable last: option((Sort.t, Segment.t, t)),
 };
 let create = () => {
   items: Swept.mk(),
@@ -191,7 +194,7 @@ let collect = f => {
    about the entire module, including its member boundaries. At the Exp
    root each such module or bare rule is within a single piece, so we
    can keep the answer for each unchanged piece. */
-let closed = (cache, source) => {
+let closed_pieces = (cache, source) => {
   /* A new spelling of an operand cannot introduce a member head,
      open slot or case rule. Use the parser's test down to the edit:
      the shape of the enclosing module alone says nothing about its
@@ -232,17 +235,28 @@ let closed = (cache, source) => {
   );
 };
 
-let build = (~terms=?, cache, source: Segment.t): t =>
+let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
+  let root = Segment.root_sort(root);
   switch (cache.last) {
-  | Some((prev, rows)) when Segment.ptr_eq(prev, source) => rows
+  | Some((sort, prev, rows))
+      when Sort.equal(sort, root) && Segment.ptr_eq(prev, source) => rows
   | _ =>
     Swept.next_pass(cache.items);
     let (terms, program) =
       switch (terms) {
-      | Some(terms) when closed(cache, source) => (terms, source)
+      /* At a member root an open slot and the head that ends it can be
+         in different pieces. Completion needs the whole member list. */
+      | Some(terms)
+          when
+            Sort.equal(root, Mod)
+              ? !CanonicalCompletion.has_open_end(~sort=root, source)
+              : closed_pieces(cache, source) => (
+          terms,
+          source,
+        )
       | _ =>
         let (parse, completion) =
-          MakeTerm.from_segment_for_sem(source, ~root=Exp);
+          MakeTerm.from_segment_for_sem(source, ~root);
         (
           parse.terms,
           phys_equal(completion.completed, completion.source)
@@ -282,7 +296,9 @@ let build = (~terms=?, cache, source: Segment.t): t =>
           outside: [id, ...inside.outside],
         },
       );
-    let rec level = (~result, lv: S.level) =>
+    let result = Some((Result, "result"));
+    let statement = Some((Statement, "statement"));
+    let rec level = (~tail, lv: S.level) =>
       collect((add, _) =>
         Array.iteri(
           lv.spans,
@@ -296,7 +312,19 @@ let build = (~terms=?, cache, source: Segment.t): t =>
                 );
               add(scan(None, before));
             };
-            let show_result = result && Poly.equal(sp.kind, Tail);
+            /* The same pieces can move from a binding's body to a
+               statement or the final expression. Their role is part of
+               the cache key. At Mod even the last expression is a Stmt. */
+            let ending =
+              switch (sp.kind) {
+              | Tail => tail
+              | Stmt when Option.is_some(tail) =>
+                k == Array.length(lv.spans) - 1 && Option.is_none(sp.sep)
+                  ? result : statement
+              | Stmt
+              | Def
+              | Use => None
+              };
             let pieces = S.core(lv, k);
             let block =
               switch (Swept.find_opt(cache.items, sp.anchor)) {
@@ -304,21 +332,21 @@ let build = (~terms=?, cache, source: Segment.t): t =>
                   when
                     Sort.equal(old.sort, lv.sort)
                     && Poly.equal(old.kind, sp.kind)
-                    && Bool.equal(old.show_result, show_result)
+                    && Poly.equal(old.ending, ending)
                     && Segment.same_pieces(old.pieces, pieces) =>
                 /* Restoring the editor can give us an equal copy. Compare
                    with the current objects on subsequent keys. */
                 old.pieces = pieces;
                 old.block;
               | _ =>
-                let block = item(lv, k, pieces, show_result);
+                let block = item(lv, k, pieces, ending);
                 Swept.replace(
                   cache.items,
                   sp.anchor,
                   {
                     sort: lv.sort,
                     kind: sp.kind,
-                    show_result,
+                    ending,
                     pieces,
                     block,
                   },
@@ -329,15 +357,16 @@ let build = (~terms=?, cache, source: Segment.t): t =>
           },
         )
       )
-    and item = (lv: S.level, k, pieces, show_result) => {
+    and item = (lv: S.level, k, pieces, ending) => {
       let below = S.children(lv, k);
       switch (below, lv.spans[k].kind) {
       | (Some({ owner: Chain(_), _ } as chain), _) =>
-        level(~result=true, chain)
-      | (_, (Stmt | Tail) as kind) =>
-        /* In an expression a test is one operand. The tests to either
-           side of a + are siblings. Neither owns the operation. */
-        expression(below, pieces, kind, show_result)
+        /* A chain followed by another top-level member ends in a
+           statement. A chain inside a literal keeps its local result. */
+        level(~tail=Option.first_some(ending, result), chain)
+      | (_, Stmt) =>
+        expression(below, pieces, Option.first_some(ending, statement))
+      | (_, Tail) => expression(below, pieces, ending)
       | (_, Def | Use) =>
         switch (List.drop_while(pieces, ~f=Piece.is_secondary)) {
         | [] => scan(below, pieces)
@@ -356,7 +385,9 @@ let build = (~terms=?, cache, source: Segment.t): t =>
         }
       };
     }
-    and expression = (below, pieces, kind, show_result) => {
+    /* A test is one operand. The tests to either side of a + are
+       siblings. Neither owns the operation. */
+    and expression = (below, pieces, ending) => {
       let block = scan(below, pieces);
       /* Ignore a leading hole. Completion can have supplied it,
          so there need not be a place to jump to, as in "type T *". */
@@ -368,15 +399,13 @@ let build = (~terms=?, cache, source: Segment.t): t =>
         | Some(p) => row(Piece.id(p), d, block)
         | None => block
         };
-      show_result
-        ? wrap((Result, "result"))
-        : Poly.equal(kind, Stmt) ? wrap((Statement, "statement")) : block;
+      Option.value_map(ending, ~default=block, ~f=wrap);
     }
-    /* Inside a definition, descend through ordinary expressions too.
-       A branch of a case or an argument can itself contain a binding. */
+    /* At either root a binding contains an expression. A branch of a
+       case or an argument can itself contain a binding. */
     and nested = (below, pieces) =>
       List.exists(pieces, ~f=p => Segment.is_in_tile(p) || Piece.is_semi(p))
-        ? level(~result=false, S.top(~ends=Read, ~root=Exp, pieces))
+        ? level(~tail=None, S.top(~ends=Read, ~root=Exp, pieces))
         : scan(below, pieces)
     and scan = (below, pieces) =>
       collect((add, own) =>
@@ -399,8 +428,8 @@ let build = (~terms=?, cache, source: Segment.t): t =>
           when Option.is_some(S.module_body(p)) =>
         switch (below) {
         | Some({ owner: Members(brace), _ } as lv) when Id.equal(brace, id) =>
-          level(~result=false, lv)
-        | _ => level(~result=false, S.top(~ends=Read, ~root=Mod, members))
+          level(~tail=None, lv)
+        | _ => level(~tail=None, S.top(~ends=Read, ~root=Mod, members))
         }
       | Tile({ form: Compound(ModBody), children: [signature], _ }) =>
         /* Signature items are part of the type that declares them. */
@@ -422,8 +451,8 @@ let build = (~terms=?, cache, source: Segment.t): t =>
           outside: [],
         }
       };
-    let rows =
-      level(~result=true, S.top(~ends=Read, ~root=Exp, program)).rows;
-    cache.last = Some((source, rows));
+    let rows = level(~tail=result, S.top(~ends=Read, ~root, program)).rows;
+    cache.last = Some((root, source, rows));
     rows;
   };
+};
