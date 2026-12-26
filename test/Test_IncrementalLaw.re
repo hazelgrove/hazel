@@ -644,6 +644,47 @@ let definitions =
     },
   );
 
+/* Wrapping just "let" leaves "=" and "in" as two pieces of one tile,
+   on either side of the lines between them. */
+let wrap_let = shape => {
+  let root = Sort.Exp;
+  let z = load(~root, EditorWork.definition(shape, 3));
+  let start: Action.t =
+    Move(
+      Point(
+        {
+          row: 0,
+          col: 0,
+        },
+        None,
+      ),
+    );
+  let z = EditorWork.perform(z, [start]);
+  let edits: list(Action.t) = [
+    Select(Resize(Local(Right, ByToken))),
+    Insert("("),
+  ];
+  ignore(
+    List.fold(
+      edits,
+      ~init=(z, CachedSyntax.init(~root, z)),
+      ~f=((z, old), action) => {
+        let z = EditorWork.perform(z, [action]);
+        let syntax = recalculate(~root, z, old);
+        check(~root, z, syntax);
+        (z, syntax);
+      },
+    ),
+  );
+};
+let wrapped_lets =
+  List.map(EditorWork.definitions, ~f=shape =>
+    Alcotest.test_case(
+      "wrap the let of one " ++ EditorWork.name(shape), `Quick, () =>
+      wrap_let(shape)
+    )
+  );
+
 let tests = (
   "IncrementalLaw",
   after_edits(~root=Exp)
@@ -655,5 +696,6 @@ let tests = (
   @ stray_closer(~root=Mod)
   @ history
   @ definitions
+  @ wrapped_lets
   @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
 );

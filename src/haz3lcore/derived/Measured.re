@@ -971,21 +971,35 @@ module Partition = {
      or rules. A local let chain is directly in the definition's last
      child. These need only the same line boundary as [cuts], without
      deciding whether an unfinished operand belongs to the next line. */
-  let has_lines = (seg: Segment.t) =>
+  let can_cut = (p: Piece.t) =>
     /* An incomplete tile may have shards on both sides of a cut.
        Code also tracks implicit constructors across whitespace. */
-    List.exists(seg, ~f=Piece.is_linebreak)
-    && List.for_all(seg, ~f=(p: Piece.t) =>
-         switch (p) {
-         | Tile(t) => Tile.is_complete(t) && !Id.is_implicit(t.id)
-         | Secondary(_)
-         | Grout(_)
-         | Projector(_) => true
-         }
-       );
+    switch (p) {
+    | Tile(t) => Tile.is_complete(t) && !Id.is_implicit(t.id)
+    | Secondary(_)
+    | Grout(_)
+    | Projector(_) => true
+    };
+  let has_lines = (seg: Segment.t) =>
+    List.exists(seg, ~f=Piece.is_linebreak) && List.for_all(seg, ~f=can_cut);
+  /* The same holds of the pieces around the lines, at each level: once
+     its "let" is wrapped, "=" and "in" stand on either side of them. */
+  let can_cut_inside = (lv: S.level, k, path: list(frame)) => {
+    let (lo, hi) = lv.spans[k].core;
+    let rec kids = (path: list(frame)) =>
+      switch (path) {
+      | []
+      | [_] => true
+      | [(_, t), ...path] =>
+        List.for_all(List.last_exn(t.children), ~f=can_cut) && kids(path)
+      };
+    let rec core = i => i >= hi || can_cut(lv.pieces[i]) && core(i + 1);
+    core(lo) && kids(path);
+  };
   let written_lines = (lv: S.level, k) =>
     switch (S.collection(lv, k)) {
-    | Some({ path, content }) when has_lines(content) =>
+    | Some({ path, content })
+        when has_lines(content) && can_cut_inside(lv, k, path) =>
       Some(Body(path, Lines(content)))
     /* A list on one line can end a chain that has many. */
     | Some(_)
@@ -1162,7 +1176,7 @@ module Partition = {
         | [_, ..._] =>
           let cut =
             switch (body) {
-            | Lines(_) => has_lines(last)
+            | Lines(_) => true
             | Members(_) => false
             };
           through(~cut, Array.of_list(last), 0, List.length(last), path);
