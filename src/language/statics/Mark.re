@@ -178,6 +178,9 @@ type t =
   | ExpectedStringLiteral
   /* `let ^x = def` where def is not a module expression, `{ ... }`: on def. */
   | LivelitDefNotModule
+  /* `^x` in a pattern but as a let's whole pattern: only `let ^x = { ... }`
+     binds a livelit (UserLivelit). On the variable. */
+  | LivelitBinderNotLet
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -269,6 +272,7 @@ let syntax_mark: t => option(syntax_mark) =
   | ExpectedConstructor
   | ExpectedStringLiteral
   | LivelitDefNotModule
+  | LivelitBinderNotLet
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 

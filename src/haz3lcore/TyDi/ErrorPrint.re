@@ -220,6 +220,11 @@ let livelit_not_module_parts: list(part) = [
   Code("{ ... }"),
 ];
 
+let livelit_binder_parts: list(part) = [
+  Text("A livelit name binds only as a let's whole pattern: "),
+  Code("let ^x = { ... }"),
+];
+
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts = (name: Var.t): list(part) => [
   Text("Module or type "),
@@ -355,6 +360,7 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
+  | LivelitBinderNotLet => string_of_parts(livelit_binder_parts)
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
@@ -549,6 +555,7 @@ let exp_mark_to_string =
   | SigLetNotAName => "(internal)"
   | Redundant
   | ExpectedConstructor
+  | LivelitBinderNotLet
   | CtrPatMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
@@ -683,6 +690,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | ExpectedConstructor
   | ExpectedStringLiteral
   | LivelitDefNotModule
+  | LivelitBinderNotLet
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
@@ -749,6 +757,7 @@ let sig_mark_string: Mark.t => string =
   | TypParseFailure
   | ExpectedStringLiteral
   | LivelitDefNotModule
+  | LivelitBinderNotLet
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -818,6 +827,7 @@ let tpat_mark_string: Mark.t => string =
   | ExpectedConstructor
   | ExpectedStringLiteral
   | LivelitDefNotModule
+  | LivelitBinderNotLet
   | IsMulti
   | DuplicateLabel(_) => "(static error)";
 

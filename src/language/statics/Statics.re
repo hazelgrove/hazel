@@ -109,6 +109,8 @@ type let_binding = {
   /* The type the pattern is ascribed, its open parts the definition's as it is
      written: one with an error has the type expected of it otherwise. */
   own_ty: Typ.t,
+  /* Whether the pattern may be `^x`, binding a livelit (upat_to_info_map). */
+  binds_livelit: bool,
 };
 
 /* Of the members, by their items, that may be of the module's own type or of
@@ -925,6 +927,7 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~is_synswitch=false,
         ~is_param=false,
+        ~binds_livelit=false,
         ~ana=?,
         p,
       )
@@ -937,6 +940,7 @@ and uexp_to_info_map_core =
         ~probe_ids,
         ~is_synswitch,
         ~is_param,
+        ~binds_livelit,
         ~co_ctx=CoCtx.empty,
         ~ana?,
         p,
@@ -955,6 +959,8 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~ana_pat: option(Typ.t)=None,
         ~settling=settling,
+        /* Whether p may be `^x`: only an expression's let binds a livelit. */
+        ~binds_livelit=false,
         p: Pat.t,
         def: Exp.t,
         m,
@@ -982,7 +988,7 @@ and uexp_to_info_map_core =
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
-    let binder_info = binder_info(~ctx, ~ancestors);
+    let binder_info = binder_info(~ctx, ~ancestors, ~binds_livelit);
     /* Some(n) when the definition is function-shaped: n functions for
        the n variables the pattern binds. Only then can it be recursive. */
     let fn_vars =
@@ -1294,6 +1300,7 @@ and uexp_to_info_map_core =
         is_rec,
         is_checked: Option.is_some(ana_pat),
         own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
+        binds_livelit,
       },
       m,
     );
@@ -1311,6 +1318,7 @@ and uexp_to_info_map_core =
         ~ancestors,
         ~probe_ids,
         ~is_synswitch=false,
+        ~binds_livelit=b.binds_livelit,
         ~co_ctx=scope_co_ctx,
         ~ana=b.ty_p,
         b.p,
@@ -3507,6 +3515,7 @@ and uexp_to_info_map_core =
         let_binding(
           ~ctx,
           ~ana_pat=Option.bind(livelit, ~f=snd),
+          ~binds_livelit=true,
           binder,
           def,
           m,
@@ -4727,6 +4736,9 @@ and upat_to_info_map =
          written far from it. A pattern of a `let`, a `case` or a module's item
          stands at its value, which a variable is a name for, whatever name. */
       ~is_param: bool=false,
+      /* Whether this is a let's whole pattern, or what one wraps, which may be
+         `^x` and then binds a livelit (UserLivelit.pattern_var). */
+      ~binds_livelit: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       /* Whether a list's elements are analyzed again at what they all say of
@@ -4863,6 +4875,7 @@ and upat_to_info_map =
         ~is_ap_head=false,
         ~cast_variables=cast_variables,
         ~refine_lists=refine_lists,
+        ~binds_livelit=false,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -4878,6 +4891,7 @@ and upat_to_info_map =
       ~is_ap_head,
       ~cast_variables,
       ~is_param,
+      ~binds_livelit,
       ~probe_ids,
       ~warn_unused,
       ~refine_lists,
@@ -5333,6 +5347,13 @@ and upat_to_info_map =
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
       let (ctx_bound, _) =
         Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
+      let (livelit_marks, ctx_bound) =
+        UserLivelit.pattern_var(
+          ctx_bound,
+          ~binds_livelit,
+          ~var=name,
+          ~id=Pat.rep_id(upat),
+        );
 
       leaf(
         ~elab_term=
@@ -5340,8 +5361,11 @@ and upat_to_info_map =
             ? ascribe_pat(ctx, upat, ctx_typ) : upat,
         ~rule_ty=unknown,
         ~marks=
-          List.mem(duplicate_bindings, name, ~equal=String.equal)
-            ? [Mark.DuplicateVar(name, unknown)] : [],
+          livelit_marks
+          @ (
+            List.mem(duplicate_bindings, name, ~equal=String.equal)
+              ? [Mark.DuplicateVar(name, unknown)] : []
+          ),
         ~ctx=ctx_bound,
         ~constraint_=Coverage.Constraint.Truth,
         m,
@@ -5526,7 +5550,7 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~binds_livelit, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Parens(p_elab) |> rewrap,
@@ -5540,7 +5564,7 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~binds_livelit, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Projector(data, p_elab) |> rewrap,
@@ -5675,6 +5699,7 @@ and upat_to_info_map =
           /* The value is cast here. */
           ~cast_variables=false,
           ~ana=ann_ty,
+          ~binds_livelit,
           p,
           m,
         );
@@ -7609,6 +7634,7 @@ let upat_to_info_map =
     ~is_ap_head=false,
     ~cast_variables=false,
     ~is_param=false,
+    ~binds_livelit=false,
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
     ~refine_lists=true,

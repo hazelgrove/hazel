@@ -167,3 +167,23 @@ let entry =
     user_defined: true,
   };
 };
+
+/* The marks on the pattern variable [var] and [ctx], where it is bound, with
+   what else it binds. As in PLDI '21, `^x` binds a livelit only as a let's
+   whole pattern ([binds_livelit]). Anywhere else it is marked, and shadows
+   the livelit ^x with one of unknown types: a use in its scope reads this
+   variable, so it is not checked against the livelit ^x names outside. */
+let pattern_var =
+    (ctx: Ctx.t, ~binds_livelit: bool, ~var: string, ~id: Id.t)
+    : (list(Mark.t), Ctx.t) =>
+  if (binds_livelit || !Token.is_livelit(var)) {
+    ([], ctx);
+  } else {
+    (
+      [Mark.LivelitBinderNotLet],
+      Ctx.extend(
+        ctx,
+        LivelitEntry(entry(ctx, ~name=Token.parse_livelit(var), ~id, None)),
+      ),
+    );
+  };

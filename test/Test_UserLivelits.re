@@ -132,6 +132,29 @@ let not_module = [
   ("a definition not yet written, a hole", "let ^x = ? in ^x(3)", []),
 ];
 
+/* `^x` binds a livelit only as a let's whole pattern. Anywhere else it is
+   marked, and shadows the livelit, so a use under it is not checked against
+   the livelit outside: else ^dbl("x") would be marked for its model. */
+let misplaced_binder =
+  "^dbl: A livelit name binds only as a let's whole pattern: let ^x = { ... }";
+let misplaced_binders = [
+  (
+    "a function's parameter",
+    def("let f = fun ^dbl -> ^dbl(\"x\") in f(5)"),
+    [misplaced_binder],
+  ),
+  (
+    "a case's pattern",
+    def("case 5 | ^dbl => ^dbl(\"x\") end"),
+    [misplaced_binder],
+  ),
+  (
+    "a part of a let's pattern",
+    def("let (^dbl, y) = (1, 2) in ^dbl(\"x\")"),
+    [misplaced_binder],
+  ),
+];
+
 let evaluation_cases = [
   ("a use is its expansion", "6", def("^dbl(3)")),
   (
@@ -149,9 +172,11 @@ let evaluation_cases = [
   ),
 ];
 
+let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
+
 let tests = (
   "UserLivelits",
-  List.map(statics_cases @ not_module, ~f=((name, program, expected)) =>
+  List.map(all_statics_cases, ~f=((name, program, expected)) =>
     test_case(name, `Quick, () =>
       check(list(string), program, expected, errors(program))
     )
