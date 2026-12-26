@@ -604,6 +604,7 @@ module View = {
                           [
                             CodeEditable.View.view(
                               ~globals,
+                              ~shown=false,
                               ~signal=
                                 fun
                                 | MakeActive =>
