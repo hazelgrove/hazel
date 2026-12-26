@@ -4,6 +4,15 @@
    that mode from the store, as on any page. */
 open Web;
 
+/* The lesson of this title. Only this one is built: all of them
+   (TutorialText.all) take over half a second. */
+let lesson = (title: string): Tutorial.spec =>
+  List.find_exn(TutorialSettings.lessons, ~f=lesson =>
+    String.equal(lesson.title, title)
+  ).
+    spec
+  |> Lazy.force;
+
 let of_lesson =
     (~settings=Settings.Model.init, spec: Tutorial.spec): Page.Model.t => {
   let editors: Editors.Model.t =
