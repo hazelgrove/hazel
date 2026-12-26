@@ -87,10 +87,10 @@ let loop = "let loop = fun x -> loop(x) in";
 let boxed = (src: string): (ProjectorBase.View.t, ref(list(string))) => {
   let (p, info) = Test_LivelitProj.info_of_first_projector(src);
   let sent = ref([]);
+  let to_string = ProjectorInfo.utility_shown.seg_to_string;
   let view =
     Test_LivelitProj.projector_view(
-      ~on_syntax=
-        seg => sent := [ProjectorInfo.utility.seg_to_string(seg), ...sent^],
+      ~on_syntax=seg => sent := [to_string(seg), ...sent^],
       info,
       p,
     );
@@ -546,8 +546,8 @@ let cache_tests = {
   let started_at = value =>
     switch (UserLivelitEval.init(value)) {
     | Ok(model) =>
-      ProjectorInfo.utility.seg_to_string(
-        ProjectorInfo.utility.exp_to_seg(~inline=true, model),
+      ProjectorInfo.utility_shown.seg_to_string(
+        ProjectorInfo.utility_shown.exp_to_seg(~inline=true, model),
       )
     | Error(err) => fail(err)
     };
