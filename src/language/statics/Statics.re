@@ -2576,12 +2576,12 @@ and uexp_to_info_map_core =
               )
             | None =>
               let (mark: Mark.t, message: Message.exp) =
-                switch (Sig.find_type_def(members, name)) {
-                | Some(_) => (
+                switch (Sig.has_type(members, name)) {
+                | true => (
                     ModuleMemberIsType(name),
                     ModuleMemberIsType(name),
                   )
-                | None =>
+                | false =>
                   let not_found: Mark.member_not_found = {
                     name,
                     members: labels,
@@ -3975,9 +3975,9 @@ and uexp_to_info_map_core =
          its definition. Which of the two was meant is not known, so to the
          members after it the type is unknown, and none of them is marked for
          the same thing. */
-      let expected_of = (redefined: list(string)) =>
+      let expected_of = (~by=(_,_)=>None,redefined: list(string)) =>
         Option.value_map(declared_items, ~default=[], ~f=items =>
-          List.map(items, ~f=(item: Sig.t) =>
+          List.map(ModuleHelpers.define_hidden(~by,items), ~f=(item: Sig.t) =>
             switch (Sig.member_of_item(item)) {
             | Some(Type(label, _, _))
                 when List.mem(redefined, label, ~equal=String.equal) =>
@@ -3999,8 +3999,15 @@ and uexp_to_info_map_core =
       let exported_by = (item: Mod.t): ModuleHelpers.exported =>
         Id.Map.find(exports, Mod.rep_id(item))
         |> Option.value(~default=ModuleHelpers.exports_nothing);
-      let export = (~siblings, inner, ty) =>
-        ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
+      let export = (~siblings, inner, ty) => {
+        /* A returned module may give a local path another name.
+           Close references through that member while it is still in scope. */
+        let siblings = List.concat_map(siblings,~f=((x,root) as sibling) =>
+          switch(Ctx.lookup_var_named(inner,x)){
+          | Some({stands_for:Some({term:Var(other),_}),_}) when Option.is_none(Ctx.lookup_var_named(ctx,other)) => [sibling,(other,root)]
+          | _ => [sibling]
+          });
+        ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);};
       let add_item =
           (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
         add_info(
@@ -4068,7 +4075,15 @@ and uexp_to_info_map_core =
                   )
                 | Type(_) => [m]
                 },
-            expected_with(redefined),
+            expected_of(~by=(label,_) =>
+              List.find_map(siblings,~f=((name,root)) =>
+                switch(root){
+                | Grammar.TypeRoot(x) when String.equal(label,x) => Ctx.lookup_alias(ctx,name)
+                | _ => None
+                }
+              ) |> Option.value(~default=Typ.temp(Unknown(Internal))) |> Option.some,
+              redefined),
+
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
@@ -4531,7 +4546,7 @@ and uexp_to_info_map_core =
           let sealed =
             ModuleHelpers.sealed(
               ~ctx,
-              ~expected=expected_as_declared,
+              ~expected=expected_of(~by=(name,_)=>Sig.find_type_def(Sig.members(assumed_items),name),[]),
               ~checked=c.checked,
               ~mismatched_types=c.mismatched_types,
               assumed_items,
@@ -5999,7 +6014,7 @@ and resolved_utyp_to_info_map_once =
            not when it names a type member. */
         let items = ClosedSig.items(items);
         projected(
-          Sig.find_type_def(Sig.members(items), l),
+          Option.first_some(Sig.find_type_def(Sig.members(items), l),Option.some_if(Option.is_some(Sig.hidden_params(Sig.members(items),l)),ty)),
           Message.ModuleMemberMissing(
             path_member,
             {
@@ -7369,7 +7384,7 @@ and sig_to_info_map =
         m,
       );
     (p.typ_co_ctx, Sig(s_term), add_sig_info(m));
-  | SigType(tp,None) => let (co_ctx,_,m) = any_to_info_map(~only_type,~ctx,~ancestors,TPat(tp),m); (co_ctx,Sig(s_term),add_sig_info(m));
+  | SigType(tp,None) => let (head,m) = utpat_to_info_map(~only_type,~ctx,~ancestors,~at_alias_head=true,~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),tp,m); (head.co_ctx,Sig(s_term),add_sig_info(m));
   | SigType(tp, Some(t)) =>
     let (co_ctx, m) =
       type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);

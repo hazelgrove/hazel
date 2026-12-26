@@ -522,6 +522,7 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
           id: Id.invalid,
           typ: module_of(ty()),
           custom_statics: None,
+          member_aliases: [],
           stands_for: List.nth(stands_for, i) |> Option.map(~f=path),
         }),
       )
@@ -689,6 +690,7 @@ let resolved =
               id: Id.invalid,
               typ: m_sig,
               custom_statics: None,
+              member_aliases: [],
               stands_for: None,
             }),
           );

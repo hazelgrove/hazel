@@ -292,7 +292,7 @@ let missing_items =
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
        | Some(Type(t, _, _)) =>
-         Option.is_none(Sig.find_type_def(have, t))
+         !Sig.has_type(have,t)
        | None => false
        }
      );
@@ -307,7 +307,7 @@ let declared_items =
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
        | Some(Type(t, _, _)) =>
-         Option.is_some(Sig.find_type_def(want, t))
+         Sig.has_type(want,t)
        | None => false
        }
      );
@@ -323,7 +323,7 @@ let left_in =
   let keeps_all = Sig.has_hole_item(ana_items);
   let stays = ({ root, _ }: Grammar.member_ref) =>
     switch (root) {
-    | TypeRoot(t) => keeps_all || Option.is_some(Sig.find_type_def(want, t))
+    | TypeRoot(t) => keeps_all || Sig.has_type(want,t)
     | ValueRoot(x) =>
       (keeps_all || Option.is_some(Sig.find_value(want, x)))
       && !List.mem(narrowed, x, ~equal=String.equal)
@@ -356,16 +356,34 @@ let without_extra_members =
   || List.length(declared_items(~ana_items, have)) == List.length(have)
     ? have : left_in(~ana_items, have);
 
+/* Open only the members this signature hides. The ordinary signature
+   comparison checks the resulting types, including every value that uses
+   the representation. An already abstract member remains abstract. */
+let define_hidden = (~by, items) =>
+  List.map(items,~f=item =>
+    switch(Sig.member_of_item(item)){
+    | Some(Type(name,params,None)) =>
+      switch(by(name,params)){
+      | Some(def) => Sig.item_of_member(Type(name,[],Some(def)))
+      | None => item
+      }
+    | _ => item
+    }
+  );
+
 let at_written_signature =
     (~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
   /* Inside, a recursive type is not unfolded, so this ends. */
   let rec go = (~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
     | (Some(ana_sig), Some(ty_sig)) =>
-      let ana_items = Typ.resolved_items(ana_sig);
+      let written = ClosedSig.items(Sig.closed(ana_sig));
+      let own = Typ.sig_members(ty_sig);
+      let filled = define_hidden(~by=(name,_)=>Sig.find_type_def(own,name),written);
+      let ana_items = Typ.resolved_items(Closed(ClosedSig.of_items(filled)));
       let expected = Sig.members(ana_items);
       let narrowed =
-        List.filter_map(Typ.sig_members(ty_sig), ~f=(m: Sig.member) =>
+        List.filter_map(own, ~f=(m: Sig.member) =>
           switch (m) {
           | Val(x, ty) =>
             Sig.find_value(expected, x)
@@ -396,7 +414,10 @@ let at_written_signature =
              | None => item
              }
            );
-      Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
+      let signature = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+      let kept = signature(items);
+      List.exists(written,~f=item => switch(item.term){ | SigType(_,None)=>true | _=>false })
+      && Typ.is_consistent(ctx,signature(filled),kept) ? ana : kept;
     | (None, _)
     | (_, None) => ty
     }
