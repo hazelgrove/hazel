@@ -185,6 +185,7 @@ let view_tokens =
     (i: int) => (
       {
         let token = Tile.token(t, i);
+        /* A hole stands for code of any sort. */
         let is_hole =
           Token.is_explicit_hole(token) || Token.is_llm_hole(token);
         of_delim'((
@@ -198,7 +199,6 @@ let view_tokens =
           font_metrics,
         ));
       }: t
-      /* A hole stands for code of any sort. */
     );
   };
 
