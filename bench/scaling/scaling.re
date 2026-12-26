@@ -49,6 +49,7 @@ type stage =
   | Indent
   | Format
   | Parent
+  | NextToken
   | Caret
   | Stream
   /* an edit with a `(`, which leaves an item unfinished: the action, then
@@ -69,6 +70,7 @@ let stage_name = (stage: stage): string =>
   | Indent => "indent"
   | Format => "format"
   | Parent => "parent shards"
+  | NextToken => "next token"
   | Caret => "local moves"
   | Stream => "stream"
   | Unfinished => "unfinished"
@@ -86,6 +88,7 @@ let expected = (stage: stage): float =>
   | Indent
   | Format
   | Parent
+  | NextToken
   | Caret
   | Stream
   | Eval => 1.
@@ -472,7 +475,15 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
                 ignore(Relatives.absorb_shards(siblings, parent));
               }
             });
-          [(Format, format), (Parent, parent_work)];
+          /* Looking right should not inspect the growing prefix on the
+             left of the caret. */
+          let (_, next) =
+            count(() => {
+              for (_i in 1 to n) {
+                ignore(Zipper.Caret.nhbr_max_idx(Right, model.state.zipper));
+              }
+            });
+          [(Format, format), (Parent, parent_work), (NextToken, next)];
         } else {
           [];
         };

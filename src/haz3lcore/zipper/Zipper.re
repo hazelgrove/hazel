@@ -1182,12 +1182,9 @@ module Caret = {
 
   /* Max internal index of the shard the caret is adjacent to */
   let nhbr_max_idx = (d: Direction.t, z: t): option(int) => {
-    let* t =
-      switch (d, neighbor_tokens(z)) {
-      | (Left, (Some(t), _)) => Some(t)
-      | (Right, (_, Some(t))) => Some(t)
-      | _ => None
-      };
+    /* Asking for both tokens splits the whole left prefix even on a
+       step to the right. */
+    let* t = neighbor_token(d, z);
     let max_idx = Token.length(t) - 2;
     max_idx < 0 ? None : Some(max_idx);
   };
