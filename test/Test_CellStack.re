@@ -3,17 +3,17 @@ open Haz3lcore;
 open Alcotest;
 module U = Test_Undo;
 
-let with_slide = (~typed=false, src, run) =>
+let with_slide = (~root=Sort.Exp, ~typed=false, src, run) =>
   Test_SaveLeft.with_clean_store(
     () =>
       U.with_stub_worker((~step, ~reply as _) => {
         let editor =
           (
             typed
-              ? CorpusUtil.typed_zipper(src)
-              : CorpusUtil.seg_of(src) |> Zipper.unzip
+              ? CorpusUtil.typed_zipper(~root, src)
+              : CorpusUtil.seg_of(~root, src) |> Zipper.unzip
           )
-          |> Editor.Model.mk(~root=Exp)
+          |> Editor.Model.mk(~root)
           |> CellEditor.Model.mk;
         let slide =
           ScratchMode.Scratchpad.mk_code(~name="Cells", ~editor, ());
@@ -35,6 +35,7 @@ let with_slide = (~typed=false, src, run) =>
           step,
           m,
           Outline.build(
+            ~root,
             Outline.create(),
             editor.editor.editor.syntax.segment,
           ),
@@ -42,6 +43,16 @@ let with_slide = (~typed=false, src, run) =>
       }),
     (),
   );
+
+let editor = m => U.scratchpad_of(m).editor.editor;
+let site = m => {
+  let e = editor(m).editor;
+  (
+    U.text_of(m),
+    Zipper.Caret.point(e.syntax.measured, e.state.zipper),
+    e.state.col_target,
+  );
+};
 
 let stack = m => U.scratchpad_of(m).stack;
 let act = a => Page.Update.Editors(Scratch(Stack(a)));
@@ -428,15 +439,6 @@ let key_law =
             try(step(m, a)) {
             | Action.Failure.Exception(_) => m
             };
-          let editor = m => U.scratchpad_of(m).editor.editor;
-          let site = m => {
-            let e = editor(m).editor;
-            (
-              U.text_of(m),
-              Zipper.Caret.point(e.syntax.measured, e.state.zipper),
-              e.state.col_target,
-            );
-          };
           let send = (m, a) =>
             step(
               m,
@@ -756,6 +758,7 @@ let leave_and_reload = () =>
       true,
       Option.is_none(stack(jumped).zoom),
     );
+    assert_ids("the whole program, as after Zoom out", [], ids(jumped));
   });
 
 /* Inserting a closer between members can move the following members
@@ -765,11 +768,13 @@ let closer =
     ~quick=1,
     ~count=60,
     "a closer typed in a zoom has the same effect as in the program",
-    QCheck.(triple(int_bound(6), int_bound(6), int_bound(8))),
-    ((before, after, digit)) => {
+    QCheck.(pair(bool, triple(int_bound(6), int_bound(6), int_bound(8)))),
+    ((mod_root, (before, after, digit))) => {
+      let root = mod_root ? Sort.Mod : Exp;
       let (src, move, edits) =
-        Test_RoundtripFuzz.stray_closer(before, after, digit);
+        Test_RoundtripFuzz.stray_closer(~root, before, after, digit);
       with_slide(
+        ~root,
         src,
         (step, m, rows) => {
           let body = Option.value_exn(List.hd_exn(rows).body);
@@ -801,9 +806,116 @@ let closer =
       true;
     },
   );
+let zipper = m => editor(m).editor.state.zipper;
+let inside = (body, m) => Option.exists(stack(m).zoom, ~f=Id.equal(body));
+let selected = (step, m, a) =>
+  step(m, act(In(List.hd_exn(stack(m).ids), Perform(a))));
+let edges = () =>
+  with_slide("module M = {let x = 1} in M.x", (step, m, rows) => {
+    let entry = List.hd_exn(rows);
+    let body = Option.value_exn(entry.body);
+    let zoom = step(m, act(Zoom(body)));
+    let protect = (key, m) => {
+      let after = press(step, m, key);
+      check(
+        bool,
+        key ++ " preserves the whole zipper",
+        true,
+        Poly.equal(zipper(m), zipper(after)),
+      );
+      check(bool, key ++ " stays inside", true, inside(body, after));
+    };
+    let test = m => {
+      protect("Backspace", m);
+      protect("Delete", selected(step, m, Move(End)));
+    };
+    test(zoom);
+    test(step(zoom, act(Open(List.hd_exn(entry.children).id))));
+  });
+
+let unfinished = () =>
+  with_slide(
+    ~typed=true,
+    "module M = {\n  let x = 1",
+    (step, m, rows) => {
+      let entry = List.hd_exn(rows);
+      check(
+        bool,
+        "a missing right brace offers no zoom",
+        true,
+        Option.is_none(entry.body),
+      );
+      let finished = step(m, Globals(ActiveEditor(Insert("}"))));
+      let source = Zipper.zip(zipper(finished));
+      let rows = Outline.build(Outline.create(), source);
+      check(
+        bool,
+        "the real brace offers zoom",
+        true,
+        Option.is_some(List.hd_exn(rows).body),
+      );
+    },
+  );
+
+let empty_module = () => {
+  let fill = (step, m) => {
+    let body = Option.value_exn(stack(m).zoom);
+    assert_ids("empty body is an editor", [body], ids(m));
+    let filled = press(step, m, "7");
+    check(
+      bool,
+      "still zoomed after typing",
+      true,
+      Option.is_some(stack(filled).zoom),
+    );
+    check(
+      string,
+      "between braces",
+      "module M = {7} in 2",
+      U.text_of(step(filled, act(ZoomOut))),
+    );
+  };
+  with_slide("module M = {} in 2", (step, m, rows) => {
+    let body = Option.value_exn(List.hd_exn(rows).body);
+    fill(step, step(m, act(Zoom(body))));
+  });
+  with_slide("module M = {let x = 1} in 2", (step, m, rows) => {
+    let entry = List.hd_exn(rows);
+    let body = Option.value_exn(entry.body);
+    let zoom = step(m, act(Zoom(body)));
+    let clear = m => {
+      let all = selected(step, m, Select(All));
+      let cleared = press(step, all, "Backspace");
+      check(string, "no members", "module M = {} in 2", U.text_of(cleared));
+      check(
+        bool,
+        "still zoomed after clearing",
+        true,
+        Option.is_some(stack(cleared).zoom),
+      );
+      fill(step, cleared);
+    };
+    clear(zoom);
+    clear(step(zoom, act(Open(List.hd_exn(entry.children).id))));
+  });
+};
+
 let tests = (
   "Cell stack",
-  reversal
+  [
+    test_case("an unfinished brace offers no zoom", `Quick, unfinished),
+    test_case(
+      "backspace and delete stop before hidden braces",
+      `Quick,
+      edges,
+    ),
+    test_case(
+      "clear and refill, including a one-member cell",
+      `Quick,
+      empty_module,
+    ),
+  ]
+  @ reversal
   @ key_law
   @ [
     test_case(

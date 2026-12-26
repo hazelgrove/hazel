@@ -49,7 +49,7 @@ type span = {
   lines: option((int, int)),
   /* the indentation of the line its core starts on */
   base_col: int,
-  /* a module literal's brace tile, whose child is the member level */
+  /* a module literal's brace tile, including the single token {} */
   body: option(Id.t),
   /* the index of the `;` that ends it, if one */
   sep: option(int),
@@ -461,23 +461,32 @@ let with_members =
   };
 };
 
-let child_brace = (t: Tile.t) =>
-  Option.bind(List.last(t.children), ~f=kid =>
-    Option.bind(only_content_seg(kid), ~f=((m, p)) =>
-      Option.map(~f=b => (m, b), module_body(p))
-    )
-  );
-
-/* a module literal's brace, and its index in the segment holding it: the
-   head's last child, or the member level */
-let brace_of = (arr: array(Piece.t), s: site): option((int, Tile.t)) =>
+/* Look for the same sole operand for a brace pair and the single
+   token {}. The latter names a body but has no member level. */
+let child_value = (t: Tile.t) =>
+  Option.bind(List.last(t.children), ~f=only_content_seg);
+let value = (arr: array(Piece.t), s: site) =>
   switch (s) {
-  | Kid(_, t) => child_brace(t)
-  | Run(_, a, b) =>
-    Option.bind(only_content(arr, a, b), ~f=m =>
-      Option.map(~f=br => (m, br), module_body(arr[m]))
-    )
+  | Kid(_, t) => child_value(t)
+  | Run(_, a, b) => Option.map(only_content(arr, a, b), ~f=m => (m, arr[m]))
   };
+let body_id = operand =>
+  Option.bind(operand, ~f=((_, p: Piece.t)) =>
+    switch (p) {
+    | Tile({ sort: Exp, _ } as t)
+        when Option.exists(Tile.single_token(t), ~f=Token.is_empty_module) =>
+      Some(t.id)
+    /* Only a nonempty literal has a child for the member level. */
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => Option.map(module_body(p), ~f=b => b.id)
+    }
+  );
+let brace_of = (arr, s): option((int, Tile.t)) =>
+  Option.bind(value(arr, s), ~f=((m, p)) =>
+    Option.map(module_body(p), ~f=br => (m, br))
+  );
 
 /* a module member that is a let chain: its core [c0, c1) opens with an
    `…in` item, which the expression rule cuts */
@@ -703,9 +712,7 @@ let build =
         let body =
           switch (r.r_kind, r.r_head) {
           | (Def, Some(h)) =>
-            Option.bind(site_at(arr, h, c1), ~f=s =>
-              Option.map(~f=((_, b: Tile.t)) => b.id, brace_of(arr, s))
-            )
+            Option.bind(site_at(arr, h, c1), ~f=s => body_id(value(arr, s)))
           | (Def, None)
           | (Use | Stmt | Tail, _) => None
           };
@@ -748,7 +755,7 @@ let build =
    case always go back through [build]. Test_OutlinePaths compares
    against [rebuild] at every level after each generated edit. */
 let same_for_spans = (p: Piece.t, q: Piece.t) => {
-  let brace = t => Option.map(child_brace(t), ~f=((_, b: Tile.t)) => b.id);
+  let brace = t => body_id(child_value(t));
   phys_equal(p, q)
   || (
     switch (p, q) {

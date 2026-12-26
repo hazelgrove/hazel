@@ -47,7 +47,7 @@ type span = {
   lines: option((int, int)),
   /* the indentation of the line its core starts on */
   base_col: int,
-  /* a module literal's brace tile, whose child is the member level */
+  /* a module literal's brace tile, including the single token {} */
   body: option(Id.t),
   /* the index of the `;` that ends it, if one */
   sep: option(int),

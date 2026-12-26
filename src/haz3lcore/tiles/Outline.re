@@ -485,6 +485,41 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         }
       };
     let rows = level(~tail=result, S.top(~ends=Read, ~root, program)).rows;
+    /* Completion can supply a closing brace the editor cannot enter.
+       Keep this check outside the completed-item cache: a real and
+       an inferred brace can give it the very same pieces. */
+    let rows =
+      if (phys_equal(program, source)) {
+        rows;
+      } else {
+        switch (Segment.incomplete_tiles_incr(source)) {
+        | [] => rows
+        | incomplete =>
+          let missing =
+            List.fold(incomplete, ~init=Id.Set.empty, ~f=(ids, t) =>
+              Id.Set.add(ids, t.id)
+            );
+          let rec available = (row: entry) => {
+            let children = ListUtil.map_keep(available, row.children);
+            switch (row.body) {
+            | Some(id) when Id.Set.mem(missing, id) => {
+                ...row,
+                children,
+                body: None,
+              }
+            | Some(_)
+            | None =>
+              phys_equal(children, row.children)
+                ? row
+                : {
+                  ...row,
+                  children,
+                }
+            };
+          };
+          ListUtil.map_keep(available, rows);
+        };
+      };
     cache.last = Some((root, source, rows));
     rows;
   };

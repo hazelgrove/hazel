@@ -357,7 +357,7 @@ let item_programs = (~root): array(string) => {
 
 /* Close a module from the middle of a member, then type on that line.
    Keep at least one sibling to each side so the closer crosses a cut. */
-let stray_closer = (before, after, digit) => {
+let stray_closer = (~root=Sort.Exp, before, after, digit) => {
   let member = i => "  let v" ++ string_of_int(i) ++ " = 1";
   let body =
     List.init(before + after + 3, ~f=member) |> String.concat(~sep=";\n");
@@ -372,7 +372,7 @@ let stray_closer = (before, after, digit) => {
       ),
     );
   (
-    "module M = {\n" ++ body ++ "\n} in 3",
+    "module M = {\n" ++ body ++ (Sort.equal(root, Mod) ? "\n}; 3" : "\n} in 3"),
     move,
     [Action.Insert("}"), Insert(string_of_int(digit + 1)), Insert("2")],
   );

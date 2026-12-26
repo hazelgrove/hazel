@@ -224,11 +224,28 @@ let within = (body, z: Zipper.t) => {
       ancestors,
     },
   };
-  List.is_empty(around)
-    ? None
-    : Some((
-        path(z, inside),
+  switch (around, z.caret, Zipper.generalized_neighbor(Right, z)) {
+  | ([], Inner(0), Some(p))
+      when
+        Id.equal(Piece.id(p), body)
+        && Option.exists(Piece.token_of(p), ~f=Token.is_empty_module) =>
+    /* {} is one token. The empty editor has only this one position.
+       Edits run on the whole zipper and reopen the token there. */
+    Some((
+      {
+        ...Zipper.unzip([]),
+        refractors: z.refractors,
+      },
+      (_ => z),
+    ))
+  | ([], _, _) => None
+  | ([_, ..._], _, _) =>
+    Some((
+      path(z, inside),
+      (
         (edited: Zipper.t) =>
-          path(edited, edited.relatives.ancestors @ around),
-      ));
+          path(edited, edited.relatives.ancestors @ around)
+      ),
+    ))
+  };
 };

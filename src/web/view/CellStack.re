@@ -26,22 +26,18 @@ let select = (s, id) => {
    Moving to a binding outside the module leaves the zoom. */
 let scope = (s, e: Editor.t) => {
   let z = e.state.zipper;
-  switch (Option.bind(s.zoom, ~f=id => Program.within(id, z))) {
-  | None => (
-      {
-        ...s,
-        zoom: None,
-      },
-      e.root,
-      z,
-      (z => z),
-    )
-  | Some((members, put)) => (s, Sort.Mod, members, put)
+  switch (s.zoom) {
+  | None => (s, e.root, z, Fn.id)
+  | Some(body) =>
+    switch (Program.within(body, z)) {
+    | None => (empty, e.root, z, Fn.id)
+    | Some((members, put)) => (s, Sort.Mod, members, put)
+    }
   };
 };
 let divide = (s, root, z) =>
   switch (s.zoom) {
-  | Some(id) when active(s, id) =>
+  | Some(id) when active(s, id) || List.is_empty(Zipper.zip(z)) =>
     let current: Program.cell = {
       root,
       id,
@@ -67,12 +63,12 @@ let divide = (s, root, z) =>
 /* The whole editor already did the type check and evaluation. A copy
    needs layout for local clicks and selections. Keep the binding and
    call information even for ids outside it. Never catch up on a copy. */
-let refresh = (s, whole: CellEditor.Model.t) =>
+let refresh = (s, whole: CellEditor.Model.t) => {
+  let w = whole.editor;
+  let (s, root, z, _) = scope(s, w.editor);
   switch (s.ids) {
   | [] => empty
   | [_, ..._] =>
-    let w = whole.editor;
-    let (s, root, z, _) = scope(s, w.editor);
     let (cells, current, _) = divide(s, root, z);
     switch (current) {
     | None => empty
@@ -174,6 +170,7 @@ let refresh = (s, whole: CellEditor.Model.t) =>
       };
     };
   };
+};
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
@@ -286,7 +283,7 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
     switch (
       Option.bind(
         Move.jump_to_side_of_id(Left, w.state.zipper, body),
-        ~f=Move.by_token(Right),
+        ~f=Move.by_char(Right),
       )
     ) {
     | None => stay()
@@ -341,7 +338,26 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         let* local = CodeEditable.Update.update(~settings, a, local);
         (with_pane(local), put(id, local));
       };
+      /* The hidden braces are outside the editable range. Check on
+         the module, since a member edge can be well inside it. */
+      let at_brace = d =>
+        Option.exists(
+          s.zoom,
+          ~f=body => {
+            let w = was_active ? whole : put(id, local);
+            Option.exists(
+              Program.within(body, w.editor.editor.state.zipper),
+              ~f=((z, _)) =>
+              Selection.is_empty(z.selection)
+              && Option.is_none(Move.by_char(d, z))
+            );
+          },
+        );
       switch (a) {
+      | Perform(Destruct(Local(d, _))) when at_brace(d) => stay()
+      /* Cut with an empty selection is also Backspace. */
+      | Perform(Cut) when at_brace(Left) => stay()
+
       | Perform(Move(Vertical(v, ByChar)))
           when Selection.is_empty(local.editor.state.zipper.selection) =>
         let measured = local.editor.syntax.measured;
