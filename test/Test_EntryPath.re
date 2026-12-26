@@ -679,6 +679,70 @@ let signs = (~root) => {
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 
+let keyboard = () => {
+  open Web.OutlineFollow;
+  let command = (~closed=false, ~inside=false, marked) =>
+    shortcut(~closed, ~inside, ~marked, ~fallback=() => "M");
+  check(
+    bool,
+    "open even if the button has focus",
+    true,
+    Poly.equal(command(~closed=true, ~inside=true, None), `Open),
+  );
+  check(
+    bool,
+    "enter on marked member",
+    true,
+    Poly.equal(command(Some("b")), `Focus("b")),
+  );
+  check(
+    bool,
+    "first row if nothing is marked",
+    true,
+    Poly.equal(command(None), `Focus("M")),
+  );
+  check(
+    bool,
+    "back to the editor",
+    true,
+    Poly.equal(command(~inside=true, Some("b")), `Editor),
+  );
+  /* Walk M [a, b], z, then fold M. Only visible rows have indices. */
+  let press = (index, key, expected) => {
+    let expanded = index == 0 ? Some(true) : None;
+    let actual = navigate(~expanded, ~position=() => (index, 4), key);
+    check(
+      bool,
+      key ++ " at " ++ Int.to_string(index),
+      true,
+      Poly.equal(actual, expected),
+    );
+  };
+  press(0, "ArrowUp", Stay);
+  press(0, "ArrowRight", Row(1));
+  press(1, "ArrowRight", Stay);
+  press(1, "ArrowDown", Row(2));
+  press(2, "Enter", Jump);
+  press(2, " ", Jump);
+  press(2, "Escape", Editor);
+  press(2, "ArrowLeft", Parent);
+  press(2, "End", Row(3));
+  press(3, "ArrowDown", Stay);
+  press(3, "ArrowUp", Row(2));
+  press(3, "Home", Row(0));
+  press(0, "ArrowLeft", Toggle);
+  let folded = key =>
+    navigate(~expanded=Some(false), ~position=() => (0, 2), key);
+  check(bool, "skip hidden rows", true, Poly.equal(folded("End"), Row(1)));
+  check(bool, "expand", true, Poly.equal(folded("ArrowRight"), Toggle));
+  check(
+    bool,
+    "other keys reach the page",
+    true,
+    Poly.equal(folded("o"), Unhandled),
+  );
+};
+
 let inspector_names = () => {
   let rows =
     of_text(
@@ -882,6 +946,7 @@ let tests = (
   @ signs(~root=Exp)
   @ signs(~root=Mod)
   @ [
+    test_case("focus and navigate the visible rows", `Quick, keyboard),
     test_case(
       "the cursor inspector names rows for sight and speech",
       `Quick,
