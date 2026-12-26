@@ -1239,7 +1239,16 @@ let disagreement = rs => {
       );
     };
   let (a, b) = Gen.bool(rs) ? (a, b) : (b, a);
-  pair ++ prefix ++ "pair(" ++ a ++ "," ++ b ++ ")";
+  /* Singleton lifting and unary negation both look at a type before
+     checking the whole use. Each conflict must still occur only once. */
+  let use = "pair(" ++ a ++ "," ++ b ++ ")";
+  let recursive =
+    "map(_,fun x -> let f = fun z -> if true then "
+    ++ use
+    ++ " else f(x) in f(x))";
+  pair
+  ++ prefix
+  ++ Gen.oneof_list([use, use ++ " : (x=?)", "-" ++ use, recursive], rs);
 };
 
 /* A definition that has no use of its own, or stands where nothing is walked
