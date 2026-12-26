@@ -165,7 +165,18 @@ let has_split_piece = (e: Exp.t): bool => {
    would be missing on both sides of that comparison. */
 let typed_text_survives = (~typed: string, printed: string): bool => {
   let skeleton = (text: string): list(char) =>
-    String.to_list(text)
+    /* MarkerParse loads these as missing operands and operators.
+       The display spells them with a question mark or a gap. */
+    text
+    |> String.substr_replace_all(
+         ~pattern=Token.implicit_hole_marker,
+         ~with_="",
+       )
+    |> String.substr_replace_all(
+         ~pattern=Token.concave_hole_marker,
+         ~with_="",
+       )
+    |> String.to_list
     |> List.filter(~f=c =>
          !(
            Char.is_whitespace(c)

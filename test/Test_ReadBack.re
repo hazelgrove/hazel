@@ -8,31 +8,53 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
-/* An unclosed parenthesis before a line break can lose the break
-   separating its implied end from the next operator, as in x (\n+ 1.
-   Look at the raw tokens, even when adjacent operators rule out Menhir. */
-let open_paren_before_newline = text => {
-  open MenhirParser;
-  Lexer.reset();
-  let lexbuf = Lexing.from_string(text);
-  let rec go = opens =>
-    switch (Lexer.raw_token(lexbuf)) {
-    | EOF =>
-      List.exists(opens, ~f=i => Stdlib.String.contains_from(text, i, '\n'))
-    | _ =>
-      switch (Lexing.lexeme(lexbuf), opens) {
-      | ("(", _) => go([Lexing.lexeme_end(lexbuf), ...opens])
-      | (")", [_, ...rest]) => go(rest)
-      | _ => go(opens)
-      }
-    | exception (Failure(_)) => false
-    };
-  go([]);
-};
+/* Observations belong to one run. In particular the quick sample
+   must not contribute to the full law's coverage. */
+let with_report = (~reset, ~report, tests) =>
+  List.map(tests, ~f=((name, speed, run)) =>
+    test_case(
+      name,
+      speed,
+      () => {
+        reset();
+        run();
+        if (Poly.equal(speed, `Slow)) {
+          report();
+        };
+      },
+    )
+  );
+
+/* A missing delimiter can end at a line break. A display chooses
+   its own layout. Check for a change in completion by replacing only
+   the editor's line breaks with spaces (keep those inside literals). */
+let depends_on_layout = (text, term) =>
+  String.contains(text, '\n')
+  && Option.exists(
+       PersistentZipper.parse_text(~source="property", ~root=Exp, text),
+       ~f=z => {
+         let src =
+           MakeTerm.semantic_source(z)
+           |> List.map(
+                ~f=
+                  Base.map_piece(~f_piece=(go, p) =>
+                    switch (p) {
+                    | Secondary(w) when Haz3lcore.Secondary.is_linebreak(w) =>
+                      Secondary(Haz3lcore.Secondary.mk_space(w.id))
+                    | _ => go(p)
+                    }
+                  ),
+              );
+         let (completed, records) = CanonicalCompletion.for_make_term(src);
+         let masks = CanonicalCompletion.masks_of_records(records);
+         let flat = MakeTerm.go_impl(~masks, completed).term;
+         !Printed.equal.exp(holes_as_text(term), holes_as_text(flat));
+       },
+     );
 
 /* Completion uses layout. Print over several lines so that an unfinished
    form has the same extent when the editor reads it again. */
-let unfinished_reads_back = (typed, term) => {
+let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
   let printed =
     ExpToSegment.exp_to_segment(
       ~settings=ExpToSegment.Settings.editable(~inline=false),
@@ -43,7 +65,13 @@ let unfinished_reads_back = (typed, term) => {
   | None => QCheck.Test.fail_reportf("Unreadable: %s", printed)
   | Some(reread) =>
     Printed.equal.exp(holes_as_text(term), holes_as_text(reread))
-    || open_paren_before_newline(typed)
+    || (
+      depends_on_layout(typed, term) || depends_on_layout(printed, reread)
+    )
+    && {
+      on_layout();
+      true;
+    }
     || QCheck.Test.fail_reportf(
          "Unfinished %S changed when printed as %S",
          typed,
@@ -52,7 +80,9 @@ let unfinished_reads_back = (typed, term) => {
   };
 };
 
-let typed_invalid_forms =
+let typed_invalid_forms = {
+  let layout = ref(0);
+  let total = ref(0);
   QuickAndSlow.law(
     ~quick=3,
     ~slow_cases=
@@ -64,6 +94,7 @@ let typed_invalid_forms =
       QCheck.nat_small,
     ),
     ((exp, seed)) => {
+      incr(total);
       let text = Mistyped.text(seed, exp);
       switch (Typed.read(text)) {
       /* The reader turns an exception into None. */
@@ -74,10 +105,28 @@ let typed_invalid_forms =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
         print_reads_back(~typed=text, term)
-        && (!is_incomplete(term) || unfinished_reads_back(text, term));
+        && (
+          !is_incomplete(term)
+          || unfinished_reads_back(~on_layout=() => incr(layout), text, term)
+        );
       };
     },
-  );
+  )
+  |> with_report(
+       ~reset=
+         () => {
+           total := 0;
+           layout := 0;
+         },
+       ~report=
+         () =>
+           Printf.printf(
+             "Layout changed completion on %d/%d inputs\n%!",
+             layout^,
+             total^,
+           ),
+     );
+};
 
 let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
@@ -1031,38 +1080,24 @@ let elaborated = {
      allowing 15% so a few quotations in a small sample do not decide it. */
   let count = 200;
   let reads = ref([]);
-  let with_coverage = ((name, speed, run)) =>
-    test_case(
-      name,
-      speed,
-      () => {
-        reads := [];
-        run();
-        if (Poly.equal(speed, `Slow)) {
-          let total = List.length(reads^);
-          let check_rate = (parser, read) => {
-            let missed = List.count(reads^, ~f=result => !read(result));
-            Printf.printf(
-              "%s declined %d/%d prints\n%!",
-              parser,
-              missed,
-              total,
-            );
-            if (total < count || 100 * missed > 15 * total) {
-              failf(
-                "%s declined %d of %d prints (at least %d prints, at most 15%% declined)",
-                parser,
-                missed,
-                total,
-                count,
-              );
-            };
-          };
-          check_rate("Menhir", fst);
-          check_rate("FastParse", snd);
-        };
-      },
-    );
+  let report = () => {
+    let total = List.length(reads^);
+    let check_rate = (parser, read) => {
+      let missed = List.count(reads^, ~f=result => !read(result));
+      Printf.printf("%s declined %d/%d prints\n%!", parser, missed, total);
+      if (total < count || 100 * missed > 15 * total) {
+        failf(
+          "%s declined %d of %d prints (at least %d prints, at most 15%% declined)",
+          parser,
+          missed,
+          total,
+          count,
+        );
+      };
+    };
+    check_rate("Menhir", fst);
+    check_rate("FastParse", snd);
+  };
   QuickAndSlow.law(
     ~quick=16,
     ~count,
@@ -1084,7 +1119,7 @@ let elaborated = {
       true;
     },
   )
-  |> List.map(~f=with_coverage);
+  |> with_report(~reset=() => reads := [], ~report);
 };
 let tests = [
   valid_input_tests,
