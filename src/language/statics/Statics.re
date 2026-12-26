@@ -139,18 +139,18 @@ type checked_items = {
 
 let apply_instance = (ctx, user_term, program_term, args) =>
   Inference.apply(
-            ~user_term,
-            program_term,
-            List.map(
-              args,
-              ~f=
-                List.map(~f=arg =>
-                  Kinding.erase_kind_errors(ctx, arg)
-                  |> embedded_typ(ctx)
-                  |> Typ.all_ids_temp
-                ),
-            ),
-          );
+    ~user_term,
+    program_term,
+    List.map(
+      args,
+      ~f=
+        List.map(~f=arg =>
+          Kinding.erase_kind_errors(ctx, arg)
+          |> embedded_typ(ctx)
+          |> Typ.all_ids_temp
+        ),
+    ),
+  );
 
 /* The type the function of an application is analyzed at. A constructor
    is analyzed at its entry in the expected sum, so its application
@@ -802,7 +802,11 @@ and uexp_to_info_map_core =
     /* A polymorphic value where another type is expected goes on as the
        instance that its use asks for. */
     let instance =
-      Option.is_none(met) && mark_mismatch
+      mark_mismatch
+      && (
+        Option.is_none(met)
+        || Inference.requested(definition, ctx, user_term, elab_syn_ty)
+      )
         ? Inference.instantiate(
             definition,
             ctx,
@@ -996,6 +1000,23 @@ and uexp_to_info_map_core =
         );
   /* The scope of a binding, whose type is that of the whole. */
   let in_scope = Inference.scope(definition, uexp);
+  let syn_marks_match = (m, sites, tys, ids) =>
+    switch (
+      Inference.meet_all(
+        definition,
+        ctx,
+        m,
+        ~empty=Unknown(Internal) |> Typ.fresh,
+        sites,
+        tys,
+      )
+    ) {
+    | None => (
+        SynTy.meet_of(Id, SynTy.unknown_internal()),
+        [Mark.NoMeet(Id, Typ.add_source(ids, tys))],
+      )
+    | Some(ty) => (ty, [])
+    };
   let map_m_go = (m, anas, es) => {
     let (pairs, m) =
       map_m2(
@@ -1926,14 +1947,16 @@ and uexp_to_info_map_core =
       let anas = List.init(List.length(es), ~f=_ => inner_ana_ty);
       let ((es, es_elabs), m) = map_m_go(m, anas, es);
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
-      Inference.alike(definition, ctx, syn_tys);
       let meet_ty =
-        Typ.meet_all(
+        Inference.meet_all(
+          definition,
+          ctx,
+          m,
           /* A value's list says what its elements were cast to. */
           ~empty=
             settled_elem_typ(ctx, elem_ty)
             |> Option.value(~default=Unknown(Internal) |> Typ.temp),
-          ctx,
+          es,
           syn_tys,
         );
       let meet_ty =
@@ -2107,7 +2130,7 @@ and uexp_to_info_map_core =
          a non-list constructor type but the result should still be `[?]`). */
       let elem_ty1 = MatchedTyp.list_tolerant(ctx, e1.elab_syn_ty);
       let elem_ty2 = MatchedTyp.list_tolerant(ctx, e2.elab_syn_ty);
-      Inference.alike(definition, ctx, [elem_ty1, elem_ty2]);
+      Inference.relate(definition, ctx, [elem_ty1, elem_ty2]);
       let elem_meet =
         Typ.meet_all(
           ~empty=Unknown(Internal) |> Typ.temp,
@@ -2336,7 +2359,6 @@ and uexp_to_info_map_core =
            expected of them, not even `?`. */
         let ((es, es_elabs), m) = map_m_go(m, [syn, syn], [e1, e2]);
         let tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
-        Inference.alike(definition, ctx, tys);
         let elab_poly =
           BinOp(op, List.nth_exn(es_elabs, 0), List.nth_exn(es_elabs, 1))
           |> rewrap;
@@ -2345,7 +2367,16 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all(
             List.map(~f=Info.exp_probe_targets, es),
           );
-        switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys)) {
+        switch (
+          Inference.meet_all(
+            definition,
+            ctx,
+            m,
+            ~empty=Unknown(Internal) |> Typ.temp,
+            es,
+            tys,
+          )
+        ) {
         | None =>
           add(
             ~elab_term=elab_poly,
@@ -3034,14 +3065,20 @@ and uexp_to_info_map_core =
         /* Keep the schema on the constructor. Both a type supplied by
            the expected sum and one found by inference are applied by add. */
         let (schema, instance_args, syn_ty) =
-          switch (Option.is_none(ty)
-            ? ConstructorStaticsHelpers.expected_instance(ctx, ctr, ana) : None) {
+          switch (
+            Option.is_none(ty)
+              ? ConstructorStaticsHelpers.expected_instance(ctx, ctr, ana)
+              : None
+          ) {
           | Some(instance) => instance
           | None => (syn_res, [], syn_res)
           };
         let annotation = embedded_typ(ctx, schema) |> Typ.all_ids_temp;
         let elab_term = Constructor(ctr, Some(Some(annotation))) |> rewrap;
-        let elab_term = List.is_empty(instance_args) ? elab_term : apply_instance(ctx, uexp, elab_term, [instance_args]);
+        let elab_term =
+          List.is_empty(instance_args)
+            ? elab_term
+            : apply_instance(ctx, uexp, elab_term, [instance_args]);
         add(
           ~elab_term,
           ~casts=d => is_ap_head ? [] : add_cast(ascribe_constructor, d, []),
@@ -3774,10 +3811,10 @@ and uexp_to_info_map_core =
       let (cond, cond_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e0, m);
       let (cons, cons_elab, m) = go(~ana, e1, m);
       let (alt, alt_elab, m) = go(~ana, e2, m);
-      Inference.alike(definition, ctx, [cons.elab_syn_ty, alt.elab_syn_ty]);
       let (syn_if, cms_if) =
-        ConstructorStaticsHelpers.syn_marks_match(
-          ctx,
+        syn_marks_match(
+          m,
+          [cons, alt],
           [cons.elab_syn_ty, alt.elab_syn_ty],
           branch_ids,
         );
@@ -3835,10 +3872,9 @@ and uexp_to_info_map_core =
         List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
           Typ.leave_scope(~inner, ~outer=ctx, e.elab_syn_ty)
         );
-      Inference.alike(definition, ctx, e_syn_tys);
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
-        ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
+        syn_marks_match(m, es, e_syn_tys, branch_ids);
       let (m, infos_and_elabs) =
         List.fold_map(
           List.zip_exn(ps, e_co_ctxs),

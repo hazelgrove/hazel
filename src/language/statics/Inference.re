@@ -132,7 +132,7 @@ let nested_entries = (t, ctx, ~expected, elements) =>
     };
   };
 
-let alike = (t, ctx, tys) =>
+let relate = (t, ctx, tys) =>
   if (is_looking(t) && List.exists(tys, ~f=Typ.is_open)) {
     switch (tys) {
     | [] => ()
@@ -439,6 +439,83 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
         }
       };
     };
+  };
+
+/* A poly can stand alone. Only at the join do we know that it
+   stands beside a monomorphic value. Ask for its instance there,
+   then use the answer on the next walk just as at an application. */
+let rec at_join = (t, ctx, m, sites, tys) => {
+  let poly = is_poly(ctx);
+  if (List.exists(tys, ~f=poly)) {
+    switch (List.find(tys, ~f=ty => !Typ.is_unknown(ty) && !poly(ty))) {
+    | None => ()
+    | Some(ana) =>
+      relate(
+        t,
+        ctx,
+        List.map2_exn(sites, tys, ~f=(e: Info.exp, syn) =>
+          switch (instantiate(t, e.typ_ctx, e.user_term, ~ana, ~syn)) {
+          | Some((At(_), ty)) => ty
+          | _ => syn
+          }
+        ),
+      )
+    };
+  } else {
+    /* The same join inside tuple literals, in the field order that
+       statics recorded. Only fields already lined up may agree. */
+    let entries = (e: Info.exp, ty: Typ.t) => {
+      let id = Exp.rep_id(Exp.strip_wrappers(e.user_term));
+      let e = Option.value(StaticsBase.Map.lookup_exp(id, m), ~default=e);
+      switch (e.label_inference, ty.term) {
+      | (Some(MultiLabelInference({ matched, _ })), Prod(fields))
+          when List.length(matched) == List.length(fields) =>
+        List.map2_exn(matched, fields, ~f=(id, field) =>
+          Option.map(StaticsBase.Map.lookup_exp(id, m), ~f=info =>
+            (info, field)
+          )
+        )
+        |> Option.all
+      | _ => None
+      };
+    };
+    switch (
+      List.map2_exn(sites, tys, ~f=entries)
+      |> Option.all
+      |> Option.bind(~f=List.transpose)
+    ) {
+    | None => ()
+    | Some(columns) =>
+      List.iter(
+        columns,
+        ~f=column => {
+          let (es, fields) = List.unzip(column);
+          let same = TupleEntry.labels_agree(List.hd_exn(fields));
+          if (List.for_all(fields, ~f=f => Poly.equal(same(f), Some(true)))) {
+            at_join(t, ctx, m, es, List.map(fields, ~f=TupleEntry.value));
+          };
+        },
+      )
+    };
+  };
+};
+
+let meet_all = (t, ctx, m, ~empty, sites, tys) => {
+  let met = Typ.meet_all(~empty, ctx, tys);
+  relate(t, ctx, tys);
+  if (Option.is_none(met)) {
+    at_join(t, ctx, m, sites, tys);
+  };
+  met;
+};
+
+let requested = (t, ctx, e, ty) =>
+  (!Id.Map.is_empty(t.known.types) || !Id.Map.is_empty(t.known.refused))
+  && is_poly(ctx, ty)
+  && {
+    let id = Exp.rep_id(e);
+    Id.Map.mem(t.known.refused, id)
+    || Id.Map.mem(t.known.types, unknown_id(id, 0));
   };
 
 /* The outermost application has the id of the expression, so that a probe there

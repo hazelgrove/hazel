@@ -164,8 +164,7 @@ type env = {
   /* what the names of the aliases start with here */
   aliases: string,
   /* Whether the program says every type but the type arguments: it has no `[]`,
-     no `None` and no function whose parameter has no type, and a `Some` has its
-     type beside it, as a constructor's type arguments are found by another rule. What is
+     no bare `None` and no function whose parameter has no type. What is
      wrong in such a program is then a use of a value that is not wrong itself,
      so that its type arguments are what they would be. */
   is_said: bool,
@@ -367,7 +366,9 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       }
     | Option(t) =>
       !env.is_said && (fuel <= 1 || !has_values(env, t) || Gen.bool(rs))
-        ? same("None")
+        /* The generator needs an option value here. A bare None
+           can itself be a polymorphic argument, as id can. */
+        ? same("(None : Option(?))")
         : env.is_said && List.for_all(vars(t), ~f=writable(env))
             ? {
               let o = fresh(counter, "o");
@@ -1464,7 +1465,7 @@ let definition_of = (f, params, t, e) =>
 let tuple_names = rs =>
   Gen.shuffle_list(["a", "b", "c", "d"], rs)
   |> List.take(_, 1 + Gen.int_bound(3, rs));
-let gen_tuples = (~ill, rs): src => {
+let gen_tuple_list = (~ill, rs): src => {
   let names = tuple_names(rs);
   let tuple = entries =>
     cat([same("("), sep_by(", ", entries), same(")")]);
@@ -1564,6 +1565,85 @@ let gen_tuples = (~ill, rs): src => {
   ]);
 };
 
+/* Give the quantifier laws their two spellings of a definition, and
+   a declaration for every displayed type variable to point to. */
+let with_constructors = (decl, body) =>
+  cat([
+    definition_of("identity", "t", "t -> t", "fun x -> x"),
+    same(decl ++ "let r = " ++ body ++ " in (r, identity@<Int>(0))"),
+  ]);
+
+let option_decl = "type Option(a) = + Some(a) + None in ";
+
+/* Give a payload its labels through a value beside the application. */
+let gen_constructor_tuple = (~ill, rs) => {
+  let names = tuple_names(rs);
+  let tuple = f =>
+    "(" ++ String.concat(~sep=",", List.mapi(names, ~f)) ++ ")";
+  let typ = tuple((_, l) => l ++ "=Int");
+  let value = (i, _) => Int.to_string(i + 1);
+  let payload = tuple((i, l) => l ++ "=" ++ value(i, l));
+  let bare = tuple((i, l) => i == 0 && ill ? "true" : value(i, l));
+  let pair = (a, b) => Gen.bool(rs) ? (a, b) : (b, a);
+  let (x, y) = pair("p", "Some@<" ++ typ ++ ">(" ++ bare ++ ")");
+  let term = Gen.bool(rs) ? x ++ " == " ++ y : "[" ++ x ++ "," ++ y ++ "]";
+  with_constructors(
+    option_decl
+    ++ "let p : Option("
+    ++ typ
+    ++ ") = Some@<"
+    ++ typ
+    ++ ">("
+    ++ payload
+    ++ ") in ",
+    term,
+  );
+};
+
+let gen_tuples = (~ill, rs) =>
+  Gen.int_bound(2, rs) == 0
+    ? gen_constructor_tuple(~ill, rs) : gen_tuple_list(~ill, rs);
+
+/* Values of one sum can determine different parameters. A nullary
+   constructor can get all of them from its neighbors. */
+let gen_constructors = rs => {
+  let n = Int.to_string(Gen.int_bound(20, rs));
+  let (prefix, a, b) =
+    Gen.oneof_list(
+      [
+        (option_decl, "Some@<Int>(" ++ n ++ ")", "None@<Int>"),
+        (
+          option_decl,
+          "(x=Some@<Int>(" ++ n ++ "),y=None@<Bool>)",
+          "(x=None@<Int>,y=Some@<Bool>(true))",
+        ),
+        (
+          "type Either(a,b) = + L(a) + R(b) in ",
+          "L@<Int,Bool>(" ++ n ++ ")",
+          "R@<Int,Bool>(true)",
+        ),
+        (
+          "type Chain(a) = + Nil + Cons(a, Chain(a)) in ",
+          "Cons@<Int>(" ++ n ++ ",Nil@<Int>)",
+          "Nil@<Int>",
+        ),
+      ],
+      rs,
+    );
+  let (x, y) = Gen.bool(rs) ? (a, b) : (b, a);
+  let body =
+    Gen.oneof_list(
+      [
+        "[" ++ x ++ "," ++ y ++ "]",
+        "if true then " ++ x ++ " else " ++ y,
+        "case true | true => " ++ x ++ " | false => " ++ y ++ " end",
+        x ++ " == " ++ y,
+      ],
+      rs,
+    );
+  with_constructors(prefix, body);
+};
+
 let gen_program = (~ill, ~is_said): Gen.t(src) =>
   rs => {
     let counter = ref(0);
@@ -1607,6 +1687,7 @@ let programs = (~ill, ~is_said) =>
     Gen.oneof_weighted([
       (8, gen_program(~ill, ~is_said)),
       (1, gen_tuples(~ill)),
+      (2, gen_constructors),
     ]),
     ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit

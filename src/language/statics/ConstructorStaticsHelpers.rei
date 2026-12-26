@@ -1,6 +1,4 @@
 include (module type of StaticsBase);
-let syn_marks_match:
-  (Ctx.t, list(Typ.t), list(Id.t)) => (Typ.t, list(Mark.t));
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
 let syn_marks_ctr:
   (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
@@ -18,7 +16,8 @@ let is_poly: Typ.t => bool;
 let args_of_owner:
   (~arrows: int=?, Ctx.t, ~owner: TyVar.t, Typ.t) => option(list(Typ.t));
 /* Schema, arguments and instance when the expected result names the owner. */
-let expected_instance: (Ctx.t, Constructor.t, Typ.t) => option((Typ.t, list(Typ.t), Typ.t));
+let expected_instance:
+  (Ctx.t, Constructor.t, Typ.t) => option((Typ.t, list(Typ.t), Typ.t));
 /* The declared type for a pattern on an unknown scrutinee. */
 let pattern_schema: (Ctx.t, Constructor.t, Typ.t) => option(Typ.t);
 /* The type of constructor [name] where [ana] is expected, and its marks, in

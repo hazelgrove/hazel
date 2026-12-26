@@ -10,7 +10,8 @@ module Written = Test_ImplicitQuantificationLaws;
 
 /* What each `f@<...>` that was left out was, by the id of `f`, which is now its
    instance. */
-let leave_out = (e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
+let leave_out =
+    (~constructors_only=false, e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
   let left_out = ref(Id.Map.empty);
   let rec bare = (e: Exp.t): Exp.t =>
     switch (e.term) {
@@ -23,7 +24,12 @@ let leave_out = (e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
       ~f_exp=
         (continue, e) =>
           switch (e.term) {
-          | Ap(direction, { term: TypAp(_), _ } as instance, arg) =>
+          | TypAp({ term: Constructor(_), _ } as f, _) =>
+            left_out :=
+              Id.Map.set(left_out^, ~key=Exp.rep_id(f), ~data=Exp.rep_id(e));
+            continue(f);
+          | Ap(direction, { term: TypAp(_), _ } as instance, arg)
+              when !constructors_only =>
             let f = bare(instance);
             left_out :=
               Id.Map.set(
@@ -155,7 +161,7 @@ let is_undetermined = (map: Statics.Map.t, (id, mark: Mark.t)): bool =>
 let show_marks = List.map(~f=((_, mark)) => Mark.show(mark));
 
 /* The type arguments that statics found, by the id of what they are for. Those
-   of a constructor it finds by another rule, and can be `?`. */
+   of a constructor are recorded in the same way. */
 let found_in = (elaborated: Exp.t): Id.Map.t(list(Typ.t)) => {
   let found = ref(Id.Map.empty);
   let rec groups = (e: Exp.t): list(Typ.t) =>
@@ -165,18 +171,11 @@ let found_in = (elaborated: Exp.t): Id.Map.t(list(Typ.t)) => {
     /* what they are applied to */
     | _ => []
     };
-  let rec is_of_constructor = (e: Exp.t): bool =>
-    switch (e.term) {
-    | TypAp(f, _) => is_of_constructor(f)
-    | Constructor(_) => true
-    /* a value of another kind */
-    | _ => false
-    };
   let _: Exp.t =
     Exp.map_term(
       ~f_exp=
         (continue, e) => {
-          switch (is_of_constructor(e) ? [] : groups(e)) {
+          switch (groups(e)) {
           | [] => ()
           | [_, ..._] as groups =>
             /* The outermost application comes first, and has the id. */
@@ -463,6 +462,7 @@ let pair = "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in ";
 
 /* What a program without errors is. */
 let examples = [
+  ("let f : ? = Some in f@<Int>(3)", "Some@<Int>(3)"),
   (id ++ "id(1)", "1"),
   (id ++ "1 |> id", "1"),
   (id ++ "(id)(1)", "1"),
@@ -941,8 +941,7 @@ let same_program =
   }).
     exp;
 
-let tuples_as_written = p => {
-  let { written, left_out, instances } = program_of(p);
+let as_written_program = ({ written, left_out, instances }) => {
   let (m, el) = checked(left_out);
   let (m', el') = checked(written);
   same_errors(~instances, m, m')
@@ -962,6 +961,169 @@ let tuples_as_written = p => {
     !List.is_empty(marks_by_id(m))
     || same_result(Written.result(el), Written.result(el'))
   );
+};
+
+let tuples_as_written = p => as_written_program(program_of(p));
+
+/* docs/constructor-inference.md, in order. Use the written program as
+   the reference for every term. Check missing arguments separately,
+   including what was learned about the other parameters. */
+type outcome =
+  | Same
+  | Mismatch
+  | Missing(list(string))
+  | Schema
+  | Scrutinee
+  | Shadowed;
+
+let constructors = {
+  let result = "type Result(e,a) = + Error(e) + Ok(a) in ";
+  let choice = "type Choice(a,b) = + Left(a) + Right(b) in ";
+  let ghost = "type Ghost(a) = + Tag(Int) in ";
+  let chain = "type Chain(a) = + Nil + Cons(a, Chain(a)) in ";
+  let tree = "type Tree(a) = + Leaf + Node(Tree(a),a,Tree(a)) in ";
+  let point = "let p : Option((a=Int,b=Int)) = Some@<(a=Int,b=Int)>(a=1,b=2) in ";
+  let box = "type Pair(a) = + Box(x=a,y=a) in ";
+  let pack = "module M = { type T(a) = + Pack(a) } in type Box = M.T in ";
+  let map = "let map : ([a],a -> b) -> [b] = fun (xs,f) -> case xs | [] => [] | x :: ys => f(x) :: map@<a,b>(ys,f) end in ";
+  let shared = "type First(a) = + Shared(a) + One in type Second(a) = + Shared(a) + Two in ";
+  [
+    ("Some@<Int>(3)", Same),
+    ("Some@<Int>(3) + 1", Mismatch),
+    ("None@<Int>", Schema),
+    ("[None@<Int>, Some@<Int>(3)]", Same),
+    ("[Some@<Int>(3), None@<Int>]", Same),
+    ("if true then None@<Int> else Some@<Int>(3)", Same),
+    ("let f : Option(Int) -> Int = fun _ -> 1 in f(None@<Int>)", Same),
+    ("let x : Option(Int) = None@<Int> in x", Same),
+    ("case None@<Int> | None => 0 | Some(x) => x end", Scrutinee),
+    ("case Some@<Int>(3) | None => 0 | Some(x) => x end", Same),
+    (result ++ "Error@<Bool,Int>(true)", Missing(["Bool", "a"])),
+    (result ++ "[Error@<Bool,Int>(true), Ok@<Bool,Int>(1)]", Same),
+    (
+      result ++ "if false then Error@<Bool,Int>(true) else Ok@<Bool,Int>(1)",
+      Same,
+    ),
+    (
+      result
+      ++ "let f : Result(Bool,Int) -> Int = fun _ -> 1 in f(Error@<Bool,Int>(true))",
+      Same,
+    ),
+    (
+      result ++ "let x : Result(Bool,Int) = Error@<Bool,Int>(true) in x",
+      Same,
+    ),
+    (
+      result
+      ++ "case Error@<Bool,Int>(true) | Error(b) => b | Ok(_) => false end",
+      Missing(["Bool", "a"]),
+    ),
+    (choice ++ "Left@<Int,Bool>(1)", Missing(["Int", "b"])),
+    (choice ++ "[Right@<Int,Bool>(true),Left@<Int,Bool>(1)]", Same),
+    (choice ++ "let x : Choice(Int,?) = Left@<Int,?>(1) in x", Same),
+    (ghost ++ "Tag@<Bool>(1)", Missing(["a"])),
+    (ghost ++ "let x : Ghost(Bool) = Tag@<Bool>(1) in x", Same),
+    (chain ++ "Cons@<Int>(1,Nil@<Int>)", Same),
+    (chain ++ "Cons@<Int>(1,Cons@<Int>(2,Nil@<Int>))", Same),
+    (chain ++ "[Nil@<Int>,Cons@<Int>(1,Nil@<Int>)]", Same),
+    (tree ++ "Node@<Int>(Leaf@<Int>,1,Leaf@<Int>)", Same),
+    (
+      tree ++ "Node@<Int>(Node@<Int>(Leaf@<Int>,2,Leaf@<Int>),1,Leaf@<Int>)",
+      Same,
+    ),
+    (point ++ "p == Some@<(a=Int,b=Int)>((1,2))", Same),
+    (point ++ "Some@<(a=Int,b=Int)>((1,2)) == p", Same),
+    (point ++ "[p,Some@<(a=Int,b=Int)>((1,2))]", Same),
+    (box ++ "Box@<Int>(1,2)", Same),
+    (box ++ "Box@<Int>(y=2,x=1)", Same),
+    (pack ++ "Pack@<Int>(3)", Same),
+    (pack ++ "let x : M.T(Int) = Pack@<Int>(3) in x", Same),
+    ("map([1,2],Some@<Int>)", Missing(["a"])),
+    (map ++ "map@<Int,Option(Int)>([1,2],Some@<Int>)", Same),
+    (shared ++ "Shared@<Int>(1)", Same),
+    (shared ++ "let x : First(Int) = Shared@<Int>(1) in x", Shadowed),
+    ("Some@<?>(?)", Same),
+    ("[None@<Int>,?,Some@<Int>(3)]", Same),
+    ("let p : Option((x=Int)) = Some(x=1) in Some@<(x=Int)>(1) == p", Same),
+    (
+      "[(x=Some@<Int>(1),y=None@<Bool>),(x=None@<Int>,y=Some@<Bool>(true))]",
+      Same,
+    ),
+  ];
+};
+
+let check_constructor = ((src, expected)) => {
+  let written = AtOnce.exp(src);
+  let (left_out, instances) = leave_out(~constructors_only=true, written);
+  let (m, el) = checked(left_out);
+  let marks = marks_by_id(m);
+  switch (expected) {
+  | Same
+  | Mismatch =>
+    check(
+      bool,
+      src,
+      true,
+      as_written_program({
+        written,
+        left_out,
+        instances,
+      }),
+    );
+    switch (expected) {
+    | Same => check(list(string), src, [], messages(m))
+    | _ =>
+      check(
+        list(string),
+        src,
+        ["Expecting type Int but got inconsistent type Option(Int)"],
+        messages(m),
+      )
+    };
+  | Missing(args) =>
+    switch (marks) {
+    | [(_, TypeArgumentsNotFound({ arguments, _ }))] =>
+      check(
+        list(string),
+        src,
+        args,
+        List.map(List.concat(arguments), ~f=({ name, found, missing }) =>
+          switch (found, missing) {
+          | (Some(ty), None) => Typ.pretty_print(ty)
+          | (None, Some(Unsaid)) => name
+          | _ => fail(src)
+          }
+        ),
+      )
+    | _ => fail(src ++ String.concat(show_marks(marks)))
+    }
+  | Schema =>
+    check(list(string), src, [], messages(m));
+    check(
+      string,
+      src,
+      "poly a -> Option(a)",
+      Typ.pretty_print(
+        snd(Option.value_exn(type_at(m, Exp.rep_id(left_out)))),
+      ),
+    );
+  | Scrutinee =>
+    check(
+      list(string),
+      src,
+      ["ExpectationMismatch", "ExpectationMismatch"],
+      List.map(marks, ~f=((_, mark)) => Mark.Variants.to_name(mark)),
+    )
+  | Shadowed =>
+    check(list(string), src, [], messages(m));
+    check(int, src, 1, List.length(messages(fst(checked(written)))));
+    check(
+      bool,
+      src,
+      true,
+      same_result(Written.result(el), AtOnce.exp("Shared(1)")),
+    );
+  };
 };
 
 /* The list has the same elements after a permutation. Compare by the ids
@@ -1231,6 +1393,11 @@ let tests = (
     List.mapi(List.chunks_of(tuple_examples, ~length=5), ~f=(i, examples) =>
       test_case("tuple arguments " ++ Int.to_string(i), `Quick, () =>
         List.iter(examples, ~f=check_tuple)
+      )
+    ),
+    List.mapi(List.chunks_of(constructors, ~length=4), ~f=(i, cases) =>
+      test_case("constructor arguments " ++ Int.to_string(i), `Quick, () =>
+        List.iter(cases, ~f=check_constructor)
       )
     ),
     tuple_law(

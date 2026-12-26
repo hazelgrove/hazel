@@ -259,12 +259,27 @@ let solve =
   /* Keep a literal's own type until all the facts are in. Its labels
      cannot settle another literal. Where the literals are elements or
      branches, statics has already found what they say together. */
+  /* A concrete type on either side of a join can give a literal
+     its labels, just like a type expected of the literal. */
+  let labels = (ctx, expected: Typ.t, given: Typ.t) =>
+    switch (given.term) {
+    | Unknown(Open(id, []))
+        when
+          !Typ.is_open(expected)
+          && LabeledTupleStaticsHelpers.asks_for_labels(ctx, expected) => [
+        (id, (Expected, (ctx, expected))),
+      ]
+    | _ => []
+    };
   let given_to =
     List.concat_map(
       facts,
       ~f=
         fun
-        | Alike(_) => []
+        | Alike(ctx, a, b) =>
+          List.concat_map(parts(ctx, a, b), ~f=((ctx, a, b)) =>
+            labels(ctx, a, b) @ labels(ctx, b, a)
+          )
         | Fits({ ctx, expected, given, source }) => {
             let direct = Typ.is_unknown(MatchedTyp.head(ctx, expected));
             List.concat_map(
@@ -305,18 +320,10 @@ let solve =
                     );
                   [offer(id, Supplied, list)];
                 | _ =>
-                  switch (given.term) {
-                  | Unknown(Open(id, []))
-                      when
-                        !Typ.is_open(expected)
-                        && LabeledTupleStaticsHelpers.asks_for_labels(
-                             ctx,
-                             expected,
-                           ) => [
-                      offer(id, Expected, expected),
-                    ]
+                  switch (labels(ctx, expected, given), given.term) {
+                  | ([_, ..._] as offers, _) => offers
                   /* A type that has it is expected of an expression of unknown type. */
-                  | Unknown(_) =>
+                  | ([], Unknown(_)) =>
                     List.filter_map(opens(expected), ~f=((id, path)) =>
                       List.is_empty(path)
                         ? Some(offer(id, PartOfUnknown, given)) : None
@@ -348,6 +355,8 @@ let solve =
        The next walk will say whether it is lifted. */
     if (List.exists(in_type, ~f=singleton)) {
       in_type;
+    } else if (List.is_empty(in_type) && List.exists(expected, ~f=singleton)) {
+      expected;
     } else if (!List.is_empty(types)) {
       let single = List.filter(types, ~f=singleton);
       if (List.is_empty(in_type) && !List.is_empty(single)) {

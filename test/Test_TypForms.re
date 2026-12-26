@@ -589,7 +589,8 @@ let constructor_tests = [
           ctx,
           ctr,
           Typ.resolve_vars(ctx, ana),
-        ) |> Option.value_map(~default=[], ~f=((_, args, _)) => args);
+        )
+        |> Option.value_map(~default=[], ~f=((_, args, _)) => args);
       let check_args = (what, ctr, ana, expected) => {
         let got = args(ctr, ana);
         check(
@@ -627,12 +628,7 @@ let constructor_tests = [
         ap("Flip", [int_(), bool_()]),
         [bool_(), int_()],
       );
-      check_args(
-        "no expected type",
-        "Two",
-        unknown(),
-        [],
-      );
+      check_args("no expected type", "Two", unknown(), []);
       check_args("monomorphic", "Red", var("Color"), []);
       check_args("undeclared", "Unbound", int_(), []);
       /* None of these forms names the owning alias. Patterns can
@@ -640,7 +636,14 @@ let constructor_tests = [
       each((n, ana) => {
         check(int, n, 0, List.length(args("Some", ana)));
         check(int, n, 0, List.length(args("Two", ana)));
-        let (pat, _) = ConstructorStaticsHelpers.pat_typ(~is_ap_head=true,ctx,"Some",ana,None);
+        let (pat, _) =
+          ConstructorStaticsHelpers.pat_typ(
+            ~is_ap_head=true,
+            ctx,
+            "Some",
+            ana,
+            None,
+          );
         check(bool, n ++ " in a pattern", true, Typ.is_arrow(pat));
         ignore(args("Some", arrow(int_(), ana)): list(Typ.t));
         ignore(

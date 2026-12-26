@@ -48,7 +48,19 @@ let apply: (~user_term: Exp.t, Exp.t, list(list(Typ.t))) => Exp.t;
 let fits: (t, Ctx.t, Exp.t, ~expected: Typ.t, ~given: Typ.t) => unit;
 /* What the entries of tuples in a list without a meet say. */
 let nested_entries: (t, Ctx.t, ~expected: Typ.t, list(Info.exp)) => unit;
-let alike: (t, Ctx.t, list(Typ.t)) => unit;
+let relate: (t, Ctx.t, list(Typ.t)) => unit;
+/* A join can ask for an instance even where the poly alone fits. */
+let meet_all:
+  (
+    t,
+    Ctx.t,
+    StaticsBase.Map.t,
+    ~empty: Typ.t,
+    list(Info.exp),
+    list(Typ.t)
+  ) =>
+  option(Typ.t);
+let requested: (t, Ctx.t, Exp.t, Typ.t) => bool;
 
 /* Whether a part of an expression can say something of an unknown, so that it
    is walked also where only the type of the whole is asked for. */

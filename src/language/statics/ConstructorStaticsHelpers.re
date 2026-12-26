@@ -1,15 +1,5 @@
 include StaticsBase;
 
-let syn_marks_match =
-    (ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t)): (Typ.t, list(Mark.t)) =>
-  switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)) {
-  | None => (
-      SynTy.meet_of(Id, SynTy.unknown_internal()),
-      [Mark.NoMeet(Id, Typ.add_source(ids, tys))],
-    )
-  | Some(ty) => (ty, [])
-  };
-
 let ctr_ana_typ =
     (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
   Util.OptUtil.Syntax.(
@@ -318,18 +308,23 @@ let args_of_owner =
 /* Only a matching result type supplies an instance here. Otherwise
    expressions keep the schema for Inference.instantiate. */
 let expected_instance = (ctx, name, ana) =>
-  Util.OptUtil.Syntax.({
+  Util.OptUtil.Syntax.(
     let* entry = lookup_ctr_for_ana(ctx, name, ana);
     switch (entry.typ.term) {
     | Poly(binder, body) =>
-      let* owner = Ctx.result_head_name_of(entry.typ);
-      let* args = args_of_owner(~arrows=schema_arrows(entry.typ), ctx, ~owner, ana);
+      let args =
+        Option.bind(Ctx.result_head_name_of(entry.typ), ~f=owner =>
+          args_of_owner(~arrows=schema_arrows(entry.typ), ctx, ~owner, ana)
+        );
       let binders = TPat.binders_of(binder);
-      List.length(args) == List.length(binders)
-        ? Some((entry.typ, args, Typ.subst_many(args, binders, body))) : None;
+      switch (args) {
+      | Some(args) when List.length(args) == List.length(binders) =>
+        Some((entry.typ, args, Typ.subst_many(args, binders, body)))
+      | _ => Some((entry.typ, [], entry.typ))
+      };
     | _ => None
     }
-  });
+  );
 
 let exp_typ = (ctx, name, ana, ty) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
@@ -343,8 +338,8 @@ let exp_typ = (ctx, name, ana, ty) => {
    parameter from it, so a use of the bound variable can learn its type
    in the same walk as the scrutinee. */
 let pattern_schema = (ctx, name, ana) =>
-  switch (lookup_ctr_for_ana(ctx, name, ana)) {
-  | Some({typ, _}) when is_poly(typ) && Option.is_none(expected_instance(ctx,name,ana)) => Some(typ)
+  switch (expected_instance(ctx, name, ana)) {
+  | Some((typ, [], _)) => Some(typ)
   | _ => None
   };
 
@@ -362,11 +357,16 @@ let pat_typ =
     switch (ty, syn.term) {
     | (None, Poly(binder, body)) =>
       let binders = TPat.binders_of(binder);
-      let args = List.mapi(binders, ~f=(i, _) =>
-        switch (Ctx.result_head_name_of(syn)) {
-        | Some(owner) => Typ.part_of_unknown(Argument(owner,i), ana)
-        | None => Unknown(Internal) |> Typ.temp
-        });
+      let result =
+        is_ap_head ? snd(MatchedTyp.arrow_tolerant(ctx, ana)) : ana;
+      let owner = Ctx.result_head_name_of(syn);
+      let args =
+        List.mapi(binders, ~f=(i, _) =>
+          switch (owner) {
+          | Some(owner) => Typ.part_of_unknown(Argument(owner, i), result)
+          | None => Unknown(Internal) |> Typ.temp
+          }
+        );
       Typ.subst_many(args, binders, body);
     | _ => syn
     };
