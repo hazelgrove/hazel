@@ -140,8 +140,7 @@ type t =
   | Put_down
   | ApplyCompletion(apply_target)
   | Introduce
-  | RenameAt(Util.Id.t, string)
-  | Rename(string)
+  | Rename(option(Util.Id.t),string)
   | Probe(probe)
   | Format(format)
   | AdjustIndent(Util.Direction.t, indent_gate)

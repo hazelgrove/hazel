@@ -32,23 +32,7 @@ type target = {
    without moving the zipper, and leave the choice of a tuple member to
    the user in the code. */
 let row_site = (map: Sites.t, info: Language.Info.t) => {
-  open Language;
-  let pat =
-    switch (info) {
-    | InfoExp({
-        user_term: { term: Let(p, _, _) | Theorem(p, _, _), _ },
-        _,
-      }) =>
-      Some(Pat.rep_id(p))
-    | InfoExp({ user_term: { term: ModuleExp(p, _, _), _ }, _ }) =>
-      Some(MPat.rep_id(p))
-    | InfoExp({ user_term: { term: TyAlias(p, _, _), _ }, _ }) =>
-      Some(TPat.rep_id(p))
-    | InfoMod({ user_term, _ }) =>
-      Option.map(Mod.pat(user_term), ~f=Any.rep_id)
-    /* Statements, tests and results have no pattern to name. */
-    | _ => None
-    };
+  let (pat,_,_) = GeneralTreeUtils.declaration_parts(info);
   switch (Option.bind(pat, ~f=id => Sites.lookup(id, map))) {
   | Some((InfoPat(_) | InfoTPat(_)) as p) =>
     switch (GeneralTreeUtils.binders_of(~params=false, p)) {
@@ -57,7 +41,7 @@ let row_site = (map: Sites.t, info: Language.Info.t) => {
     | [_, _, ..._] => None
     }
   /* An unfinished item can have no checked pattern. */
-  | _ => None
+  | Some(InfoExp(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) | InfoTyp(_) | InfoLabel(_) | InfoDrv(_) | Secondary(_)) | None => None
   };
 };
 
@@ -183,7 +167,7 @@ let verify = (~before, ~after, ~uses_before=?, ~site, ~old_name, name) => {
             Language.Info.is_error(data) && !Language.Info.is_error(prev)
           }
         )) {
-      Error("\"" ++ name ++ "\" is not a valid name here.");
+      Error("Renaming this definition would cause an error.");
     } else {
       Ok();
     }

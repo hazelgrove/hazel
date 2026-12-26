@@ -408,8 +408,8 @@ module Update = {
       let requested =
         switch (action) {
         | RenameField(Submit(field, name)) => Some((field.site, name))
-        | Perform(Rename(name)) => Some((None, name))
-        | Perform(RenameAt(id, name)) => Some((Some(id), name))
+        | Perform(Rename(None,name)) => Some((None, name))
+        | Perform(Rename(Some(id), name)) => Some((Some(id), name))
         /* Only rename promises to preserve bindings in other cells. */
         | _ => None
         };

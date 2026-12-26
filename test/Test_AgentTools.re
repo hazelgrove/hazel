@@ -6145,7 +6145,7 @@ let rename_keeps_meaning = command =>
           || fail(what, before, after);
         let edit = (z, path, by, pattern) =>
           command
-            ? Test_Editing.perform_one(RenameAt(site, by), z)
+            ? Test_Editing.perform_one(Rename(Some(site), by), z)
             : run_agent_action_on(z, Update(Pattern, path, pattern));
         switch (edit(z, path, by, replace_word(~old, ~by, pattern))) {
         | Error(e) =>

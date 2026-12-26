@@ -1,44 +1,26 @@
 open Language;
 open Language.Statics;
 
-/* The infos of the wanted parts of a binding, out of those of the program. A
-   part is not checked again by itself: what it means can depend on where it
-   stands. A function's name in `let f(x) = …` is no constructor pattern, and
-   the definition in `let id : a -> a = fun (x : a) -> x` is checked in the
-   `typfun` that its annotation puts around it. */
-let subtree_of =
-    (
-      ~info: Info.t,
-      ~orig_info_map: Id.Map.t(Info.t),
-      ~of_pat: bool,
-      ~of_def: bool,
-      ~of_body: bool,
-    )
-    : Statics.Map.t => {
-  let no_binding = () =>
-    raise(
-      Failure(
-        "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
-      ),
-    );
-  let (pat, def, body) =
+/* The parts present in a declaration, in pattern, definition, body order. */
+let declaration_parts = (info:Info.t) => {
+  let none = (None,None,None);
     switch (info) {
     | InfoExp({ user_term, _ }) =>
       switch (Exp.term_of(user_term)) {
-      | Let(pat, def, body) => (
-          Pat.rep_id(pat),
-          Exp.rep_id(def),
-          Exp.rep_id(body),
+      | Theorem(pat,def,body) | Let(pat, def, body) => (
+          Some(Pat.rep_id(pat)),
+          Some(Exp.rep_id(def)),
+          Some(Exp.rep_id(body)),
         )
       | TyAlias(tpat, def, body) => (
-          TPat.rep_id(tpat),
-          Typ.rep_id(def),
-          Exp.rep_id(body),
+          Some(TPat.rep_id(tpat)),
+          Some(Typ.rep_id(def)),
+          Some(Exp.rep_id(body)),
         )
       | ModuleExp(mpat, def, body) => (
-          MPat.rep_id(mpat),
-          Exp.rep_id(def),
-          Exp.rep_id(body),
+          Some(MPat.rep_id(mpat)),
+          Some(Exp.rep_id(def)),
+          Some(Exp.rep_id(body)),
         )
       | Invalid(_)
       | EmptyHole
@@ -57,7 +39,6 @@ let subtree_of =
       | Dot(_)
       | LivelitName(_)
       | Var(_)
-      | Theorem(_)
       | ProofObject(_)
       | Forall(_)
       | FixF(_)
@@ -81,13 +62,13 @@ let subtree_of =
       | Asc(_)
       | Parens(_)
       | Projector(_)
-      | Module(_) => no_binding()
+      | Module(_) => none
       }
     | InfoMod({ user_term: item, _ }) =>
       /* A module item has no body. An item is checked as part of its module. */
       let id = part =>
-        Option.value_map(part, ~default=Id.invalid, ~f=Any.rep_id);
-      (id(Mod.pat(item)), id(Mod.def(item)), Id.invalid);
+        Option.map(part, ~f=Any.rep_id);
+      (id(Mod.pat(item)), id(Mod.def(item)), None);
     | InfoPat(_)
     | InfoTyp(_)
     | InfoTPat(_)
@@ -95,10 +76,25 @@ let subtree_of =
     | InfoSig(_)
     | InfoMPat(_)
     | InfoDrv(_)
-    | Secondary(_) => raise(Failure("Current node is not an expression"))
+    | Secondary(_) => none
     };
-  let roots =
-    (of_pat ? [pat] : []) @ (of_def ? [def] : []) @ (of_body ? [body] : []);
+};
+/* The infos of the wanted parts of a binding, out of those of the program. A
+   part is not checked again by itself: what it means can depend on where it
+   stands. A function's name in `let f(x) = …` is no constructor pattern, and
+   the definition in `let id : a -> a = fun (x : a) -> x` is checked in the
+   `typfun` that its annotation puts around it. */
+let subtree_of =
+    (
+      ~info: Info.t,
+      ~orig_info_map: Id.Map.t(Info.t),
+      ~of_pat: bool,
+      ~of_def: bool,
+      ~of_body: bool,
+    )
+    : Statics.Map.t => {
+  let (pat,def,body) = declaration_parts(info);
+  let roots = List.filter_opt([of_pat ? pat : None, of_def ? def : None, of_body ? body : None]);
   let is_root = List.mem(roots, ~equal=Id.equal);
   Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as part) =>
     is_root(id) || List.exists(Info.ancestors_of(part), ~f=is_root)

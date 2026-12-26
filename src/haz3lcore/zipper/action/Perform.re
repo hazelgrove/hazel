@@ -359,11 +359,8 @@ let rec go =
      reassociation guard rather than the cheap caret-local one. */
   let maybe_reassoc_thorough = Reassociate.go_thorough;
   switch (a) {
-  | Rename(name) =>
-    Rename.go(~settings, ~statics, ~root, name, z)
-    |> Result.map_error(~f=msg => Action.Failure.CantRename(msg))
-  | RenameAt(id, name) =>
-    Rename.go(~settings, ~statics, ~root, ~id, name, z)
+  | Rename(id,name) =>
+    Rename.go(~settings, ~statics, ~root, ~id?, name, z)
     |> Result.map_error(~f=msg => Action.Failure.CantRename(msg))
   | Introduce =>
     Select.current_term(

@@ -48,7 +48,6 @@ module Update = {
         ApplyCompletion(_) |
         Introduce |
         Rename(_) |
-        RenameAt(_) |
         ToggleLineComment,
       )
     | RenameField(_)

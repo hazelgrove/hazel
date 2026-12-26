@@ -15,64 +15,11 @@ module Local = {
 
   module Utils = {
     let get_inner_term_id = (inner_term: inner_term, node: node): Id.t => {
-      /*
-       Returns the specified "inner_term" from the "curr_node_info"
-
-       E.g. If current node is "x" in a program "let x : Int = 2 + 3 in 100 + 200",
-       calling get_inner_term_id(curr_node_info, Pat) will return the id of the pattern "x : Int",
-       calling get_inner_term_id(curr_node_info, Def) will return the id of the definition "2 + 3",
-       calling get_inner_term_id(curr_node_info, Body) will return the id of the body "100 + 200".
-       */
-      switch (node.info) {
-      | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(pat, def, body) =>
-          switch (inner_term) {
-          | Pat => Pat.rep_id(pat)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
-          }
-        | TyAlias(tpat, tdef, body) =>
-          switch (inner_term) {
-          | Pat => TPat.rep_id(tpat)
-          | Def => Typ.rep_id(tdef)
-          | Body => Exp.rep_id(body)
-          }
-        | ModuleExp(mp, def, body) =>
-          switch (inner_term) {
-          | Pat => MPat.rep_id(mp)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
-          }
-        | _ =>
-          raise(
-            Failure(
-              "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
-            ),
-          )
-        }
-      | InfoMod({ user_term: item, _ }) =>
-        let part =
-          switch (inner_term) {
-          | Pat => Mod.pat(item)
-          | Def => Mod.def(item)
-          | Body => None
-          };
-        switch (part) {
-        | Some(part) => Any.rep_id(part)
-        | None =>
-          raise(
-            Failure(
-              "Module members end at their `;` and have no body; a bare expression or hole item has no pattern",
-            ),
-          )
-        };
-      | _ =>
-        raise(
-          Failure(
-            "Current node is not a let or type alias expression, so no pattern to update",
-          ),
-        )
+      let (pat,def,body) = GeneralTreeUtils.declaration_parts(node.info);
+      let part = switch(inner_term){ |Pat => pat | Def => def | Body => body};
+      switch(part){
+      | Some(id) => id
+      | None => raise(Failure("This declaration has no such part."))
       };
     };
 

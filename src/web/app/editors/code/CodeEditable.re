@@ -95,8 +95,7 @@ module Update = {
     | ApplyCompletion(_)
     | Introduce
     | Rename(_)
-    | RenameAt(_)
-    | Probe(_)
+      | Probe(_)
     | Format(_)
     | AdjustIndent(_)
     | ToggleLineComment
@@ -158,8 +157,7 @@ module Update = {
            ~scroll={
              switch (action) {
              | Move(Point(_)) => Updated.Never
-             | Rename(_)
-             | RenameAt(_) => Never
+             | Rename(_) => Never
              | Select(All) => Never
              | Select(Resize(Point(_))) => Never
              | Move(_)
@@ -233,7 +231,7 @@ module Update = {
           rename: None,
         })
       | Some(site) =>
-        switch (perform(RenameAt(site, name), model)) {
+        switch (perform(Rename(Some(site), name), model)) {
         | updated => updated
         | exception (Action.Failure.Exception(CantRename(reason))) =>
           Updated.return_quiet({

@@ -1591,7 +1591,7 @@ module Projectors = {
           Reparse,
           Put_down,
           Introduce,
-          Rename("n"),
+          Rename(None,"n"),
           ApplyCompletion(All),
           Format(Pretty),
           AdjustIndent(Right, Always),

@@ -3,11 +3,11 @@
 open Alcotest;
 open Haz3lcore;
 
-/* Perform Rename(name) on init (¦ marks the caret); the printed result
+/* Perform Rename(None,name) on init (¦ marks the caret); the printed result
    (with caret) or the failure. */
 let rename = (init: string, name: string): result(string, Action.Failure.t) =>
   Test_Editing.perform_one(
-    Rename(name),
+    Rename(None,name),
     Test_Editing.parse_with_caret(init),
   )
   |> Result.map(~f=Test_Editing.printer);
@@ -258,8 +258,7 @@ let tests = (
                    _,
                  }) =>
                  Some(id)
-               /* Only the first declaration. */
-               | _ => None
+               | InfoPat(_) | InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoMPat(_) | InfoMod(_) | InfoSig(_) | InfoLabel(_) | InfoDrv(_) | Secondary(_) => None
                }
              )
           |> Option.value_exn;
@@ -333,6 +332,7 @@ let tests = (
     refuses(~name="unknown carrier", "module M = { let ¦x = 1 } in let m : ? = M in m.x", "z"),
     refuses(~name="unknown argument", "module M = { let ¦x = 1 } in let f = fun m -> m.x in f(M)", "z"),
     renames(~name="known unrelated carrier", "module M = { let ¦x = 1 } in let p = (x=1, y=2) in p.x", "z", "module M = { let ¦z = 1 } in let p = (x=1, y=2) in p.x"),
+    test_case("a duplicate binding is an error, not a bad spelling",`Quick,()=>check(result,"explanation",Error(CantRename("Renaming this definition would cause an error.")),rename("let (x, ¦y) = (1, 2) in 3","x"))),
     refuses(~name="prelude", "¦string_length", "len"),
     refuses(
       ~name="module member collision",
@@ -359,14 +359,14 @@ let tests = (
             [Test_Editing.fold, Move(Start)] @ Test_Editing.mv_r(4),
           );
         let forward =
-          Test_Editing.perform_one(Rename("y"), folded)
+          Test_Editing.perform_one(Rename(None,"y"), folded)
           |> Result.ok
           |> Option.value_exn;
         check(
           result,
           "folded use",
           Ok(Test_Editing.printer(folded)),
-          Test_Editing.perform_one(Rename("x"), forward)
+          Test_Editing.perform_one(Rename(None,"x"), forward)
           |> Result.map(~f=Test_Editing.printer),
         );
       },
