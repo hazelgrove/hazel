@@ -72,22 +72,14 @@ let should_probe = (info: Info.t): bool =>
 let all_probeable_ids =
     (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
   let found = ref(Id.Map.empty);
-  let visit = (continue, t: IdTagged.t(_)) => {
-    List.iter(IdTagged.ids(t), ~f=id =>
-      if (Option.exists(Id.Map.find(info_map, id), ~f=should_probe)) {
-        found := Id.Map.set(found^, ~key=id, ~data=());
-      }
-    );
-    continue(t);
-  };
-  ignore(
-    Exp.map_term(
-      ~f_exp=visit,
-      ~f_pat=visit,
-      ~f_mod=visit,
-      ~f_mpat=visit,
-      term,
-    ),
+  Exp.each_tag(
+    tag =>
+      List.iter(tag.ids, ~f=id =>
+        if (Option.exists(Id.Map.find(info_map, id), ~f=should_probe)) {
+          found := Id.Map.set(found^, ~key=id, ~data=());
+        }
+      ),
+    term,
   );
   found^;
 };
@@ -288,7 +280,14 @@ let init =
     )
     : t => {
   let (make_term_result, completion) =
-    MakeTerm.from_zip_for_sem_with_completion(z, ~root);
+    MakeTerm.from_zip_for_sem_with_completion(
+      ~previous=?
+        Option.bind(previous, ~f=(st: t) =>
+          Option.map(st.completion, ~f=c => c.completed)
+        ),
+      z,
+      ~root,
+    );
   let term = make_term_result.term |> stitch;
   let probe_ids = probe_ids_of_zipper(z);
 

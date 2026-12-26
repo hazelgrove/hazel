@@ -378,13 +378,12 @@ let type_names = (ms: list(member)): list(Var.t) =>
 
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
-let same_kind = (a: member, b: member) =>
-  switch (a, b) {
-  | (Val(x, _), Val(y, _))
-  | (TypeManifest(x, _), TypeManifest(y, _)) => String.equal(x, y)
-  | (Val(_), TypeManifest(_))
-  | (TypeManifest(_), Val(_)) => false
-  };
+let member_key =
+  fun
+  | Val(x, _) => (`Value, x)
+  | TypeManifest(x, _) => (`Type, x);
+
+let same_kind = (a, b) => Core.Poly.equal(member_key(a), member_key(b));
 
 let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
   List.find_map(

@@ -382,27 +382,73 @@ type cache = {
 type pass = {
   previous: cache,
   mutable bindings: Id.Map.t(saved),
-  parents: PhysMemo.t(Info.ancestors, Info.ancestors),
+  parents: PhysMemo.t(Info.ancestors, (Info.ancestors, bool)),
 };
+
+/* Keep only a complete analysis at an item boundary. A container
+   delegates to its items. An intermediate type-only pass publishes
+   nothing, even for an inner definition. */
+let has_items = (e: Exp.t) =>
+  switch (e.term) {
+  | Module(_)
+  | Let(_)
+  | ModuleExp(_)
+  | TyAlias(_)
+  | Seq(_)
+  | Use(_)
+  | Filter(_)
+  | Theorem(_) => true
+  | _ => false
+  };
+let standalone = (~only_type, pass, def) =>
+  only_type || has_items(def) ? None : pass;
 
 /* Consecutive items share the whole ancestor list but its head. */
 let same_parents = (pass, old, now) => {
   let rec same = (a, b) =>
     phys_equal(a, b)
-    || Option.exists(PhysMemo.find(pass.parents, a), ~f=phys_equal(b))
     || (
-      switch (a, b) {
-      | ([x, ...xs], [y, ...ys]) => Id.equal(x, y) && same(xs, ys)
-      | ([], _)
-      | (_, []) => false
+      switch (PhysMemo.find(pass.parents, a)) {
+      | Some((prior, equal)) when phys_equal(prior, b) => equal
+      | _ =>
+        switch (a, b) {
+        | ([x, ...xs], [y, ...ys]) => Id.equal(x, y) && same(xs, ys)
+        | ([], _)
+        | (_, []) => false
+        }
       }
     );
   let equal = same(old, now);
-  if (equal) {
-    PhysMemo.set(pass.parents, old, now);
-  };
+  PhysMemo.set(pass.parents, old, (now, equal));
   equal;
 };
+
+/* Replace only the path above this item. A node with no such tail
+   belongs to another walk, so fall back to the ordinary analysis. */
+let replace_parents = (~from, ~onto) => {
+  let rec go = path =>
+    if (phys_equal(path, from)) {
+      Some(onto);
+    } else {
+      switch (path) {
+      | [] => None
+      | [x, ...xs] => Option.map(go(xs), ~f=xs => [x, ...xs])
+      };
+    };
+  go;
+};
+
+let map_infos = (~parents=Option.some, retail, m, infos) =>
+  Id.Map.fold(
+    infos,
+    ~init=Some(m),
+    ~f=(~key, ~data, m) => {
+      open OptUtil.Syntax;
+      let* m = m;
+      let+ data = Info.map_ctx(~parents, retail, data);
+      Id.Map.set(m, ~key, ~data);
+    },
+  );
 
 let merge_infos = (a, b) =>
   Id.Map.merge_skewed(a, b, ~combine=(~key as _, _, later) => later);
@@ -460,30 +506,32 @@ let reuse_down = (~pass, ~ctx, ~ancestors, source, d: down): option(down) => {
   open OptUtil.Syntax;
   let* () =
     source_equal(d.source, source)
-    && same_parents(pass, d.ancestors, ancestors)
     && Poly.equal(ctx.Ctx.use_mode, d.ctx.use_mode)
       ? Some() : None;
-  if (phys_equal(ctx.entries, d.ctx.entries)) {
+  let same_path = same_parents(pass, d.ancestors, ancestors);
+  let same_scope = phys_equal(ctx.entries, d.ctx.entries);
+  if (same_path && same_scope) {
     Some(d);
   } else {
     let* () =
-      DefinitionInputs.same(~before=d.ctx, ~after=ctx, Lazy.force(d.needs))
+      same_scope
+      || DefinitionInputs.same(
+           ~before=d.ctx,
+           ~after=ctx,
+           Lazy.force(d.needs),
+         )
         ? Some() : None;
-    let retail = Ctx.retail(~from=d.ctx, ~onto=ctx);
+    let parents =
+      same_path
+        ? Option.some : replace_parents(~from=d.ancestors, ~onto=ancestors);
+    let retail =
+      same_scope ? Option.some : Ctx.retail(~from=d.ctx, ~onto=ctx);
     let* ctx_scope = retail(d.binding.ctx_scope);
-    let* def = Info.map_exp_ctx(retail, d.binding.def);
-    let+ infos =
-      Id.Map.fold(
-        d.infos,
-        ~init=Some(Map.empty),
-        ~f=(~key, ~data, m) => {
-          let* m = m;
-          let+ data = Info.map_ctx(retail, data);
-          Id.Map.set(m, ~key, ~data);
-        },
-      );
+    let* def = Info.map_exp_ctx(~parents, retail, d.binding.def);
+    let+ infos = map_infos(~parents, retail, Map.empty, d.infos);
     {
       ...d,
+      ancestors: same_path ? d.ancestors : ancestors,
       ctx,
       binding: {
         ...d.binding,
@@ -1184,18 +1232,7 @@ and uexp_to_info_map_core =
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
       go(
-        ~pass=
-          switch (def.term) {
-          | Module(_)
-          | Let(_)
-          | ModuleExp(_)
-          | TyAlias(_)
-          | Seq(_)
-          | Use(_)
-          | Filter(_)
-          | Theorem(_) => pass
-          | _ => None
-          },
+        ~pass=has_items(def) ? pass : None,
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
@@ -1411,16 +1448,7 @@ and uexp_to_info_map_core =
         || Lazy.force(names_binders);
       let* () = !mentions_binders || Lazy.force(same_binders) ? Some() : None;
       let retail = Ctx.retail(~from=p_syn.ctx, ~onto);
-      let* m =
-        Id.Map.fold(
-          m_def,
-          ~init=Some(m),
-          ~f=(~key as id, ~data as info, m) => {
-            let* m = m;
-            let+ info = Info.map_ctx(retail, info);
-            Id.Map.set(m, ~key=id, ~data=info);
-          },
-        );
+      let* m = map_infos(retail, m, m_def);
       let+ def_info = Info.map_exp_ctx(retail, def_info);
       (def_info, def_elab, m);
     };
@@ -1669,19 +1697,11 @@ and uexp_to_info_map_core =
         );
       (f, m);
     };
-    switch (pass, only_type, def.term) {
-    | (None, _, _)
-    | (_, true, _)
-    | (
-        _,
-        _,
-        Module(_) | Let(_) | ModuleExp(_) | TyAlias(_) | Seq(_) | Use(_) |
-        Filter(_) |
-        Theorem(_),
-      ) =>
+    switch (standalone(~only_type, pass, def)) {
+    | None =>
       let (b, m) = let_binding(~ctx, ~ancestors, ~expectation, p, def, m);
       (b, m, finish(b));
-    | (Some(pass), false, _) =>
+    | Some(pass) =>
       let key = Pat.rep_id(p);
       let source = {
         p,
@@ -1728,7 +1748,12 @@ and uexp_to_info_map_core =
       let complete = (uses, m) => {
         let saved =
           switch (old) {
-          | Some(s) when phys_equal(s.down, down) && Poly.equal(s.uses, uses) => s
+          | Some(s)
+              when
+                phys_equal(s.down, down)
+                && (
+                  phys_equal(s.uses, uses) || Poly.compare(s.uses, uses) == 0
+                ) => s
           | _ =>
             let (finished, local) = finish(down.binding, uses, down.infos);
             let finished =

@@ -74,6 +74,15 @@ let value_names: list(member) => list(string);
 let type_names: list(member) => list(string);
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
+let member_key:
+  member =>
+  (
+    [
+      | `Value
+      | `Type
+    ],
+    string,
+  );
 let same_kind: (member, member) => bool;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);

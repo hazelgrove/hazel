@@ -106,5 +106,6 @@ let semantic_segment:
   (Segment.t, Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask));
 let semantic_source: Zipper.t => Segment.t;
 let from_zip_for_sem_with_completion:
-  (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
+  (~previous: Segment.t=?, Zipper.t, ~root: Language.Sort.t) =>
+  (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;

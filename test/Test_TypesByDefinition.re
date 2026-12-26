@@ -104,11 +104,28 @@ let compare_walk = (current: CachedStatics.t) => {
       };
     };
   same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
+  let ids = ids => Sexplib.Sexp.List(List.map(ids, ~f=Id.sexp_of_t));
+  same("error ids", ids, Statics.Map.error_ids(whole), current.error_ids);
+  same(
+    "warning ids",
+    ids,
+    Statics.Map.warning_ids(whole),
+    current.warning_ids,
+  );
   let trim = Ctx.retail(~from=ctx, ~onto=Ctx.empty);
   let sexp = i =>
     Info.sexp_of_t(Option.value(Info.map_ctx(trim, i), ~default=i));
   if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
     fail("different numbers of infos");
+  };
+  /* Synthetic ids can be minted in a different order on each walk. */
+  let generated = m =>
+    Id.Map.fold(m, ~init=[], ~f=(~key, ~data, acc) =>
+      Id.Set.mem(source^, key) ? acc : [normalize((), sexp(data)), ...acc]
+    )
+    |> List.sort(~compare=Poly.compare);
+  if (generated(whole) != generated(current.info_map)) {
+    failwith("different synthetic infos");
   };
   List.iter(Id.Set.to_list(source^), ~f=id =>
     switch (Id.Map.find(whole, id), Id.Map.find(current.info_map, id)) {
@@ -171,6 +188,59 @@ let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
   );
 };
 
+/* A token replacement keeps the id, unlike delete followed by paste.
+   Here we know exactly which definition can be kept. Exercise its
+   identity in both directions, including under an unrelated rename. */
+let replacement = seed => {
+  let (program, needle, repl, keeps_second) =
+    switch (seed mod 4) {
+    | 0 => (
+        "let a = 1 in let f = fun n -> n + a in f(2)",
+        "1",
+        Int.to_string(seed + 2),
+        true,
+      )
+    | 1 => (
+        "let a = 1 in let f = ? in f",
+        "a",
+        "v" ++ Int.to_string(seed),
+        true,
+      )
+    | 2 => (
+        "type T = Int in type U = T in let a : U = 1 in type U = Bool in let b = a in b + 1",
+        "Int",
+        "Float",
+        false,
+      )
+    | _ => (
+        "module M = { module N = { let x = 1; let y = x }; let p = N.y } in let b = M.p in b + 1",
+        "1",
+        "true",
+        false,
+      )
+    };
+  let seg = CorpusUtil.seg_of(program);
+  let (new_seg, changed) =
+    CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
+  if (!changed) {
+    failwith(program);
+  };
+  let (a, b) = (Zipper.unzip(seg), Zipper.unzip(new_seg));
+  let first = step(~root=Exp, CachedStatics.empty, a);
+  List.fold(
+    [b, a, b],
+    ~init=first,
+    ~f=(before, z) => {
+      let after = step(~root=Exp, before, z);
+      if (keeps_second) {
+        shared(before, after);
+      };
+      after;
+    },
+  )
+  |> ignore;
+};
+
 let law =
   QuickAndSlow.law(
     ~quick=2,
@@ -178,6 +248,9 @@ let law =
     "after edits, undo and redo every info agrees with a whole walk",
     QCheck.(pair(bool, int_bound(0xffffff))),
     ((members, seed)) => {
+      if (seed mod 8 < 4) {
+        replacement(seed);
+      };
       let root: Sort.t = members ? Mod : Exp;
       let rand = Stdlib.Random.State.make([|seed|]);
       let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);

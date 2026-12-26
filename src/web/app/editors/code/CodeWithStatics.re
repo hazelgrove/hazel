@@ -184,6 +184,11 @@ module Update = {
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
      * instead of several. */
+    /* A deferred edit must not keep every earlier catch-up closure alive. */
+    let previous: CachedStatics.t = {
+      ...statics,
+      catch_up: None,
+    };
     let do_init = (editor: Editor.t) =>
       switch (
         ctx == None
@@ -197,7 +202,7 @@ module Update = {
       | None =>
         PerfMetrics.time_statics(() =>
           CachedStatics.init(
-            ~previous=statics,
+            ~previous,
             ~settings,
             ~stitch,
             ~ctx?,

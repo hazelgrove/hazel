@@ -400,35 +400,46 @@ let map_label_inference_ctx =
   | None => Some(li)
   };
 
-let rec map_exp_ctx = (f: Ctx.t => option(Ctx.t), i: exp): option(exp) => {
+let rec map_exp_ctx =
+        (~parents=Option.some, f: Ctx.t => option(Ctx.t), i: exp)
+        : option(exp) => {
+  let* ancestors = parents(i.ancestors);
   let* ctx = f(i.ctx);
   let* typ_ctx = phys_equal(i.typ_ctx, i.ctx) ? Some(ctx) : f(i.typ_ctx);
   let+ label_inference =
-    map_label_inference_ctx(map_exp_ctx(f), i.label_inference);
+    map_label_inference_ctx(map_exp_ctx(~parents, f), i.label_inference);
   {
     ...i,
+    ancestors,
     ctx,
     typ_ctx,
     label_inference,
   };
 };
 
-let rec map_pat_ctx = (f: Ctx.t => option(Ctx.t), i: pat): option(pat) => {
+let rec map_pat_ctx =
+        (~parents=Option.some, f: Ctx.t => option(Ctx.t), i: pat)
+        : option(pat) => {
+  let* ancestors = parents(i.ancestors);
   let* ctx = f(i.ctx);
   let+ label_inference =
-    map_label_inference_ctx(map_pat_ctx(f), i.label_inference);
+    map_label_inference_ctx(map_pat_ctx(~parents, f), i.label_inference);
   {
     ...i,
+    ancestors,
     ctx,
     label_inference,
   };
 };
 
-let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
-  let exp = map_exp_ctx(f);
-  let pat = map_pat_ctx(f);
+let map_ctx =
+    (~parents=Option.some, f: Ctx.t => option(Ctx.t), info: t): option(t) => {
+  let exp = map_exp_ctx(~parents, f);
+  let pat = map_pat_ctx(~parents, f);
   switch (info) {
-  | InfoDrv(_) => Some(info)
+  | InfoDrv(d) =>
+    let* before = parents(DrvInfo.ancestors_of(d));
+    phys_equal(before, DrvInfo.ancestors_of(d)) ? Some(info) : None;
   | InfoExp(i) =>
     let+ i = exp(i);
     InfoExp(i);
@@ -436,39 +447,51 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
     let+ i = pat(i);
     InfoPat(i);
   | InfoTyp(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoTyp({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoTPat(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoTPat({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoMod(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoMod({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoSig(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoSig({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoMPat(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoMPat({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoLabel(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoLabel({
       ...i,
+      ancestors,
       ctx,
     });
   | Secondary(i) =>
