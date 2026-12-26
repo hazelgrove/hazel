@@ -177,6 +177,9 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
+    /* CoCtx.union looks up each name in the growing association list
+       of a module's members (VarMap.contains). */
+    hold(2., Statics, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),

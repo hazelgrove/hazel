@@ -409,6 +409,19 @@ let all: list(t) = [
     probed: false,
   },
   {
+    name: "typed module",
+    text: n =>
+      "let change=-5 in\nmodule M = {\n"
+      ++ String.concat(
+           ";\n",
+           List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
+         )
+      ++ "\n} in M.x0",
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
     name: "let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
