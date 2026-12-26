@@ -821,7 +821,7 @@ module Local = {
          `;\n` ++ m / m ++ `;\n`); the wrap parse cannot take a bare
          separator, so it is split off here and spliced back as a tile
          (molded at splice time like everything else) — else every
-         member insert fell to the quadratic parser */
+         member insert fell to the slower typing parser */
       let (lead_sep, core, trail_sep) =
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
@@ -889,7 +889,7 @@ module Local = {
       | None =>
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
-             pushed us onto the quadratic path, and roughly how bad */
+             pushed us onto the slower path, and roughly how bad */
           print_endline(
             "FastParse fallback ("
             ++ string_of_int(String.length(code))

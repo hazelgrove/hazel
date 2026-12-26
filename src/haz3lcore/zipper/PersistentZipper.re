@@ -54,8 +54,8 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
    marker-aware recovering parser. Persisted programs are complete, so the
-   linear zip usually takes it — the simulated-typing parser is quadratic
-   in program size and can hang startup on big stale-sexp slides. Returns
+   linear zip usually takes it — the simulated-typing parser is much
+   slower, and quadratic in a long expression without blanks. Returns
    None only when both parsers fail; the failure policy lives at the call
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
