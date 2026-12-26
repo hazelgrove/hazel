@@ -694,8 +694,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
   let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
     let id =
       switch (tag.ids) {
-      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-      | [_, ..._]
+      | [id, ..._] => Id.fresh_like(id)
       | [] => Id.mk()
       };
     {

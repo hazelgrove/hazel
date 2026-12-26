@@ -1330,9 +1330,11 @@ let ascribe_constructor = (d: Exp.t): Exp.t =>
 
 /* A pattern `p` whose value is first cast to [ty]. */
 let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
-  IdTagged.derived(
-    ~salt=elab_ascription_salt,
-    Pat.rep_id(p),
+  /* Like the signature's implicit pattern annotations (modlet_pat),
+     this one must remain recognizable when evaluation gives the result
+     fresh ids. Exp.replace_all_ids preserves implicitness. */
+  IdTagged.mk_internal(
+    [Id.derive_implicit(~salt=elab_ascription_salt, Pat.rep_id(p))],
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
   );
 
@@ -1417,9 +1419,7 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
 let without_inserted_casts: Pat.t => Pat.t =
   Pat.map_term(~f_pat=(continue, p) =>
     switch (p.term) {
-    | Asc(inner, _)
-        when is_inserted(Pat.rep_id(p), ~inner=Pat.rep_id(inner)) =>
-      continue(inner)
+    | Asc(inner, _) when Id.is_implicit(Pat.rep_id(p)) => continue(inner)
     /* Any other pattern is not such an ascription. */
     | _ => continue(p)
     }
