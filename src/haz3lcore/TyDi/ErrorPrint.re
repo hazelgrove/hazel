@@ -215,8 +215,8 @@ let dot_requires_module_or_tuple_parts: list(part) = [
   Text("Expected a module or tuple on the left of the dot"),
 ];
 
-let livelit_def_not_written_out_parts: list(part) = [
-  Text("Expected a module written out: a livelit is defined by "),
+let livelit_not_module_parts: list(part) = [
+  Text("Expected a module expression: a livelit is defined by "),
   Code("{ ... }"),
 ];
 
@@ -429,7 +429,7 @@ let core_mark_string =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
-  | LivelitDefNotWrittenOut => "(static error)"
+  | LivelitDefNotModule => "(static error)"
   };
 };
 
@@ -497,8 +497,7 @@ let exp_mark_to_string =
   | DotOperatorRequiresTuple =>
     string_of_parts(dot_requires_module_or_tuple_parts)
   | ExpectedStringLiteral => "Expected a string literal"
-  | LivelitDefNotWrittenOut =>
-    string_of_parts(livelit_def_not_written_out_parts)
+  | LivelitDefNotModule => string_of_parts(livelit_not_module_parts)
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
@@ -683,7 +682,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
-  | LivelitDefNotWrittenOut
+  | LivelitDefNotModule
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
@@ -749,7 +748,7 @@ let sig_mark_string: Mark.t => string =
   | TypWantConstructorFoundAp
   | TypParseFailure
   | ExpectedStringLiteral
-  | LivelitDefNotWrittenOut
+  | LivelitDefNotModule
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -818,7 +817,7 @@ let tpat_mark_string: Mark.t => string =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
-  | LivelitDefNotWrittenOut
+  | LivelitDefNotModule
   | IsMulti
   | DuplicateLabel(_) => "(static error)";
 

@@ -423,7 +423,7 @@ let core_mark_err_view =
     | Redundant
     | ExpectedConstructor
     | ExpectedStringLiteral
-    | LivelitDefNotWrittenOut
+    | LivelitDefNotModule
     | TypFreeTypeVariable(_)
     | TypVariableCalled(_)
     | TypKindMismatch(_)
@@ -896,7 +896,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
-  | LivelitDefNotWrittenOut
+  | LivelitDefNotModule
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
@@ -1044,7 +1044,7 @@ let exp_mark_err_view =
           Redundant |
           ExpectedConstructor |
           ExpectedStringLiteral |
-          LivelitDefNotWrittenOut |
+          LivelitDefNotModule |
           IsMulti |
           DuplicateLabel(_) |
           DuplicateVar(_),
@@ -1148,12 +1148,9 @@ let exp_mark_err_view =
       ),
     )
   | ExpectedStringLiteral => div_err([text("Expected a string literal")])
-  | LivelitDefNotWrittenOut =>
+  | LivelitDefNotModule =>
     div_err(
-      parts_view(
-        ~view_type,
-        Haz3lcore.ErrorPrint.livelit_def_not_written_out_parts,
-      ),
+      parts_view(~view_type, Haz3lcore.ErrorPrint.livelit_not_module_parts),
     )
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
@@ -1592,7 +1589,7 @@ let mod_view =
       TypWantConstructorFoundAp |
       TypParseFailure |
       ExpectedStringLiteral |
-      LivelitDefNotWrittenOut |
+      LivelitDefNotModule |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
@@ -1764,7 +1761,7 @@ let tpat_view =
       | Redundant
       | ExpectedConstructor
       | ExpectedStringLiteral
-      | LivelitDefNotWrittenOut
+      | LivelitDefNotModule
       | IsMulti
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
@@ -1905,7 +1902,7 @@ let label_info_view =
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
-      LivelitDefNotWrittenOut |
+      LivelitDefNotModule |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid label")])
@@ -1989,7 +1986,7 @@ let sig_view =
       TypWantConstructorFoundAp |
       TypParseFailure |
       ExpectedStringLiteral |
-      LivelitDefNotWrittenOut |
+      LivelitDefNotModule |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
@@ -2062,7 +2059,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
-      LivelitDefNotWrittenOut |
+      LivelitDefNotModule |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>

@@ -10,7 +10,7 @@ let binder_name: Pat.t => option(string);
 let signature: (Ctx.t, Exp.t) => option(Typ.t);
 
 /* The marks on [def] in `let ^x = def` when [signature] gives it none. */
-let not_written_out: Exp.t => list(Mark.t);
+let not_module: Exp.t => list(Mark.t);
 
 /* The livelit `let ^name = def` binds, given the signature [signature] gave
    [def], if any: with none, its types are unknown. */

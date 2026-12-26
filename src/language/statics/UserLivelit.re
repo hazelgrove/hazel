@@ -56,10 +56,10 @@ module F = IdTagged.FreshGrammar;
    declared `type T = ?`: the module check then says it is missing, as for
    any member, and the members that mention it are still checked.
 
-   Only a module written out is a definition. Its types are read from what is
+   Only a module expression is a definition. Its types are read from what is
    written, and a module literal may have members the signature does not list,
    its helpers, which the check leaves out. So any other definition, `let ^x =
-   m` or `let ^x = ({ ... } : S)`, is marked (not_written_out). */
+   m` or `let ^x = ({ ... } : S)`, is marked (not_module). */
 let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   open OptUtil.Syntax;
   let+ items = Exp.module_items(Exp.strip_wrappers(def));
@@ -123,24 +123,24 @@ let expansion = (~name: string, model: Exp.t): Exp.t =>
     model,
   );
 
-/* `let ^x = def` where def is not a module written out: marked at def, unless
+/* `let ^x = def` where def is not a module expression: marked at def, unless
    it is a hole, which is not yet written at all. */
-let not_written_out = (def: Exp.t): list(Mark.t) =>
+let not_module = (def: Exp.t): list(Mark.t) =>
   Exp.equal_cls(Exp.cls_of_term(Exp.strip_wrappers(def).term), EmptyHole)
-    ? [] : [Mark.LivelitDefNotWrittenOut];
+    ? [] : [Mark.LivelitDefNotModule];
 
 /* The livelit `let ^name = def` binds, where [livelit_sig] is the signature
    [signature] gave the definition. Its types are those the signature
    declares, which the definition was checked against. A definition that is
-   not written out has none: its types are unknown, so its uses are not
-   marked again for what is marked at the definition. */
+   not a module expression has none: its types are unknown, so its uses are
+   not marked again for what is marked at the definition. */
 let entry =
     (ctx: Ctx.t, ~name: string, ~id: Id.t, livelit_sig: option(Typ.t))
     : LivelitCtx.raw_livelit => {
   let members =
     switch (Option.bind(livelit_sig, ~f=Typ.head_sig(ctx))) {
     | Some(s) => Typ.sig_members(s)
-    /* Not written out; [signature] makes any other a signature. */
+    /* Not a module expression; [signature] makes any other a signature. */
     | None => []
     };
   let member_type = name =>

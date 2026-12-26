@@ -52,7 +52,7 @@ let errors = (program: string): list(string) =>
 let statics_cases = [
   ("a well-formed definition and a use", def("^dbl(3)"), []),
   (
-    "a helper member, allowed as the definition is a module written out",
+    "a helper member, allowed as the definition is a module expression",
     def(
       ~expand="let twice = fun x -> x * 2; let expand = fun m -> twice(m)",
       "^dbl(3)",
@@ -113,20 +113,20 @@ let statics_cases = [
   ),
 ];
 
-/* Only a module written out defines a livelit, so any other definition is
+/* Only a module expression defines a livelit, so any other definition is
    marked where it is written. Its uses then have unknown types, and are not
    marked again. */
-let not_written_out = [
+let not_module = [
   (
-    "a definition that is a variable, not a module written out",
+    "a definition that is a variable, not a module expression",
     "let m = { type Model = Int; type Action = Int; type Expansion = Int; let init = Pure(1); let update = fun m -> fun a -> Pure(m + a); let view = fun m -> Pure(Text(\"n\")); let expand = fun m -> m * 2 } in let ^x = m in ^x(3)",
-    ["m: Expected a module written out: a livelit is defined by { ... }"],
+    ["m: Expected a module expression: a livelit is defined by { ... }"],
   ),
   (
     "a definition that is a module under an ascription",
     "let ^x = ({ let expand = fun m -> m * 2 } : { let expand : Int -> Int }) in ^x(3)",
     [
-      "({ let expand = (fun m -> m * 2) }:{ let expand:Int -> Int }): Expected a module written out: a livelit is defined by { ... }",
+      "({ let expand = (fun m -> m * 2) }:{ let expand:Int -> Int }): Expected a module expression: a livelit is defined by { ... }",
     ],
   ),
   ("a definition not yet written, a hole", "let ^x = ? in ^x(3)", []),
@@ -151,7 +151,7 @@ let evaluation_cases = [
 
 let tests = (
   "UserLivelits",
-  List.map(statics_cases @ not_written_out, ~f=((name, program, expected)) =>
+  List.map(statics_cases @ not_module, ~f=((name, program, expected)) =>
     test_case(name, `Quick, () =>
       check(list(string), program, expected, errors(program))
     )

@@ -159,8 +159,8 @@ type t =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
-  /* `let ^x = def` where def is not a module written out, `{ ... }`: on def. */
-  | LivelitDefNotWrittenOut
+  /* `let ^x = def` where def is not a module expression, `{ ... }`: on def. */
+  | LivelitDefNotModule
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);

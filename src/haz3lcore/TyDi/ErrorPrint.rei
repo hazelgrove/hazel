@@ -24,8 +24,8 @@ let some_of:
   (~sep: list(part)=?, ~as_part: string => part, list(string)) => list(part);
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);
-/* `let ^x = def` where def is not a module written out. */
-let livelit_def_not_written_out_parts: list(part);
+/* `let ^x = def` where def is not a module expression. */
+let livelit_not_module_parts: list(part);
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */

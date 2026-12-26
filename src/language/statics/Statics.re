@@ -3514,7 +3514,7 @@ and uexp_to_info_map_core =
       let m =
         switch (livelit) {
         | Some((_, None)) =>
-          append_mark_exp(m, def, UserLivelit.not_written_out(def))
+          append_mark_exp(m, def, UserLivelit.not_module(def))
         | Some((_, Some(_)))
         | None => m
         };
