@@ -676,6 +676,14 @@ let get_binding_site = (info: t): option(Id.t) => {
       }
     };
   switch (info) {
+  /* Filter metavariables are not lexical uses. */
+  | InfoExp({
+      user_term: { term: Var(("$e" | "$v") as name), _ },
+      co_ctx,
+      _,
+    })
+      when !CoCtx.has_any(co_ctx, [name]) =>
+    None
   | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
   /* A capitalized name that statics found to be a variable, a module: its
      class says so, whatever constructors share the name. */
@@ -691,6 +699,8 @@ let get_binding_site = (info: t): option(Id.t) => {
     | Some(Constructor(_))
     | None => None
     }
+  | InfoExp({ user_term: { term: Constructor(_, Some(None)), _ }, _ }) =>
+    None
   | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
     ctr_binding_id(~ctx, ~ana, name)
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
@@ -718,7 +728,8 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
-  | InfoDrv(_)
+  | InfoDrv({ quotes, _ }) => quotes
+  /* Other terms are not names. */
   | InfoExp(_)
   | InfoPat(_)
   | InfoTyp(_)

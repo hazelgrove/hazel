@@ -23,6 +23,8 @@ type t = {
   ancestors,
   sort: DrvSort.t,
   status,
+  /* the binding site of the variable that a `$x` quotes */
+  quotes: option(Id.t),
 };
 
 let sort_of: t => DrvSort.t = ({ sort, _ }) => sort;
@@ -117,6 +119,7 @@ let derived = (drv: Drv.Any.t, ~ancestors, ~sort): t => {
     term: drv,
     cls,
     status,
+    quotes: None,
     ancestors,
     sort,
   };
