@@ -2,7 +2,7 @@
 
 This page explains what the editor stores and what it reads as a program, so that you can decide three things: whether holes stay in the stored text, which of Andrew's six drafts to take up, and later whether indentation gets a meaning.
 
-I ran every program here with the keys given, on layout (`a0210c16fc`) and on the printing row (`98e73c6581`). Neither contains the other. Unless the text says otherwise, both behave the same. Function names are those of layout. The reference with more detail is `docs/tylr-page.md`.
+I ran every program here with the keys given and the settings of the app, on two versions. *Layout* is the branch at `a0210c16fc`. *The row* is `origin/try/print-row-final` at `98e73c6581`. Neither contains the other. Unless the text says otherwise, both behave the same. Function names are those of layout. The reference with more detail is `docs/tylr-page.md`.
 
 In the programs, `¦` is the caret, `↵` is Enter, `·` is a space where one could miss it, and `?` and `~` are the two kinds of hole that the editor adds.
 
@@ -208,7 +208,7 @@ Type `11`, Left, Space. You see `1 1`. The segment holds this:
 1    Grout { id: 2, shape: Concave }    1        no space
 ```
 
-The editor drops the space that you typed, because the hole takes one column and looks like it. In `1 2`, typed straight, there is a real space and then a hole. The same picture has two representations.
+The editor does not store the space that you typed, because the hole takes one column and looks like it. In `1 2`, typed straight, there is a real space and then a hole. The same picture has two representations.
 
 If you now type `+`, the hole is no longer needed and the space has to return: `1 +1`. Layout remembers the debt in one global variable, `Grout.suppressed_space`, which holds the id of one hole. The row stores a count, `spaces`, in each hole.
 
@@ -235,7 +235,7 @@ It does not hold for `{let x=1 2}`. The hole between `1` and `2` separates two m
 
 ### Reading a part gives the same as reading everything
 
-Layout keeps the terms, types and measurements of the parts of a program that an edit did not reach. `Test_CompletionLaw` and `Test_IncrementalLaw` compare this with a fresh reading. I know no small program where it fails. It matters for a change of the holes, since every function that keeps results by piece or by id would have to keep this rule.
+Layout keeps the terms, types and measurements of the parts of a program that an edit did not reach. `Test_CompletionLaw` and `Test_IncrementalLaw` compare this with a fresh reading. I know no program where it fails. It matters for a change of the holes, since every function that keeps results by piece or by id would have to keep this rule.
 
 ### The same text is the same program
 
@@ -254,7 +254,7 @@ The second one is about holes. The two segments are:
 (1↵2, Left, two spaces       (  1  ↵  ~  space  space  2
 ```
 
-The spaces count as indentation only up to the hole. In the first segment the second line is indented by two, so it belongs to the parentheses. In the second segment it is indented by zero, so the `)` goes before it. On the screen the caret and the hole's sign show a difference, but the characters are the same. A saved program keeps the difference, because the saved text has a sign for the hole.
+The spaces count as indentation only up to the hole. In the first segment the second line is indented by two, so it belongs to the parentheses. In the second segment it is indented by zero, so the `)` goes before it. A saved program keeps the difference, because the saved text has a sign for the hole.
 
 There is one case where even the saved text is the same. On layout, `{let x = 1↵let y = 2}` and the same with two more spaces before the second `let` have equal saved texts after the `}`, because layout then corrects the indentation. In the first the second `let` is a member. In the second it is an expression that waits for `in`. The `;` decides it: with `1;` both give two members.
 
@@ -337,11 +337,11 @@ In #2406 the zipper has no holes. `GroutPlace.place` computes them, by the same 
 |`1+`, Right|moves over the hole|does not move|
 |`1+`, Shift-Right|selects the hole|does nothing|
 
-*Where a hole is shown.* `HolePlacement.decide` puts it one space after the left token. If there is a space there, the hole is drawn in the column of that space, so nothing moves. If there is none, as in `1+`, the hole has no width and is drawn as a thin mark. The place does not depend on the caret. The caret does depend on the hole: it takes a shape that points toward it. This is part of what you want. A hole that follows the caret is not there.
+*Where a hole is shown.* `HolePlacement.decide` puts it one space after the left token. If there is a space there, the hole is drawn in the column of that space, so nothing moves. If there is none, as in `1+`, the hole has no width and is drawn as a thin mark. The place does not depend on the caret. The caret does depend on the hole: it takes a shape that points toward it. The draft does not have a hole that follows the caret.
 
 *What identifies a hole.* The id is computed from the enclosing place, the ids of the neighbors and the shape. A probe on the hole in `1+` stays on the hole when you type `2`. The `2` has a new id and no probe. After Backspace the hole and its probe are back. The other way fails: in `1+2` with a probe on `2`, Backspace loses the target, and typing `3` does not bring it back.
 
-*A defect.* In `(1+`, a probe set at the hole lands on another piece. After `(1+`, probe, `2)` it is on `1+2`. The caret computes the id from the zipper, where `(` is unfinished. The display computes it from the completed copy, where the hole is inside the parentheses. The enclosing places differ, so the ids differ. This affects every hole inside an unfinished form, so also our program at the key `+`.
+*A defect.* In `(1+`, a probe set at the hole lands on another piece. After `(1+`, probe, `2)` it is on `1+2`. The caret computes the id from the zipper, where `(` is unfinished. The display computes it from the completed copy, where the hole is inside the parentheses. The enclosing places differ, so the ids differ. I saw the same in `f(1+` and in our program at the key `+`.
 
 The draft starts from an older state, before layout read members by lines and kept results by part. With 188 conflicts, I would take `GroutPlace` and `HolePlacement` from it and write the rest again on the base that you choose. I have not tried this.
 
@@ -375,7 +375,7 @@ Type `(`, Enter, `1`, Enter. Today the caret returns to column 0, and the `)` of
 
 So this draft is not only about looks. It answers a part of the question on indentation in section 6.
 
-## 6. Layout
+## 6. Indentation
 
 Indentation already has a meaning, but only in unfinished forms. It tells `CanonicalCompletion` where a missing delimiter goes. The function is `MemberLines.partition_segment` on layout and `CanonicalCompletion.partition_segment` on the row. A form that is not finished ends in one of these cases:
 
@@ -391,7 +391,7 @@ Indentation already has a meaning, but only in unfinished forms. It tells `Canon
 |`let x = (1↵2`|`let x = (1) in 2`|
 |then `)`|`let x = (1 ~ 2) in ?`|
 
-The fourth row is already a notation with layout, without any `in`. The last two rows show its limit. The indentation proposes an end, and a later delimiter overrules it. A finished form does not look at indentation at all.
+In the fourth row, indentation already does the work of `in`. The last two rows show its limit. The indentation proposes an end, and a later delimiter overrules it. A finished form does not look at indentation at all.
 
 Inside `{ }` there is a second rule. The members of a module need no `;` on layout. `Insert.member_head_sort` asks whether a `let` begins a line at the indentation of the members. If so, it is a member and otherwise an expression with `in`. This decision is made when the `let` is typed and stored in the tile. The row does not have it. There, the second `let` of `{let x = 1↵let y = 2}` waits for `in`.
 
@@ -405,7 +405,7 @@ Four things in the present code are in the way of a notation in which indentatio
 |`let x = 1↵x`|`let x =1 ~ x`|`let x = 1 in x`|the same, by the operator hole|
 |`case x↵\| 1 => 2↵3`|`case↵x↵\| 1 => 2 ~ 3`|a `case`, then `3`|`case ? end`, then a second `case` on `x`|
 
-The other commands, `Format(Preferred)`, spacing and indentation, left these three as they were. Cmd-S runs one of those by default. No test compares the reading before and after `Format(Pretty)`. `format_law` compares the indentation of members.
+The other commands, `Format(Preferred)`, spacing and indentation, left these three as they were. Cmd-S runs one of those by default. I found no test that compares the reading before and after `Format(Pretty)`.
 
 **The editor indents by itself.** Enter inserts spaces, and `LocalReformat` moves lines when a form is finished. Where indentation decides the reading, these are edits of the program. In `let x = (1↵2)`, the `)` moves the second line to column 2.
 
@@ -442,7 +442,7 @@ If the hole is another shape of the caret, the second choice needs a sign for ho
 **5. How much may the copy guess from an unfinished word?** Program: `let x = f 2`.
 
 * *As now:* `let x = f in 2`. The body is seen at once, but a missing operator between `f` and `2` changes the whole program, and so does an `i` in `let x = 1 i 2`.
-* *Only from what is typed and from lines:* `let x = f ~ 2 in ?`. The reading changes less from key to key. A `let` on one line has no body until `in` is there. The `=` that is missing in `let x 1 in x` is then found by the sort or not at all.
+* *Only from what is typed and from lines:* `let x = f ~ 2 in ?`. The reading changes less from key to key. A `let` on one line has no body until `in` is there. The same rule about operator holes finds the missing `=` in `let x 1 in x`, which would then need other evidence.
 
 **6. May types add to the copy?** Program: `f(1` with `f : (Int, String) -> Int`.
 
@@ -454,3 +454,29 @@ If the hole is another shape of the caret, the second choice needs a sign for ho
 * *Only a proposal, as now:* a later `)` can take back the end. `Format` must still not change the proposal, which `Format(Pretty)` does.
 * *Yes, for some forms:* `let x = 1↵x` is then finished and needs no chip. `Format` has to keep lines and indentation of those forms, automatic indentation has to be right in each case, and #3208 has to agree with it. Question 1 has to be answered first with "computed", or the hole has to be ignored when indentation is counted.
 
+## Reference: all keys of the first program
+
+The ids are those of one run, so they have gaps. The spaces of the copy are left out where they do not matter.
+
+|Key|Zipper|What changes|Copy|
+|---|---|---|---|
+|`l`|`l¦`|tile 1, word `l`, Exp|`l`|
+|`e`|`le¦`|tile 1 is `le`|`le`|
+|`t`|`let¦?`|tile 1 is a `let` with shard 0; hole 2|`let ? = ? in ?`|
+|space|`let ¦?`||the same|
+|`x`|`let x¦`|tile 2, word `x`, Pat; hole 2 gone|`let x = ? in ?`|
+|space|`let x ¦`||the same|
+|`=`|`let x =¦?`|tile 1 has shards 0, 1 and the child `x`; hole 12|`let x = ? in ?`|
+|space|`let x = ¦?`||the same|
+|`(`|`let x = (¦?`|tile 12, `Parens` with shard 0; hole 15|`let x = (?) in ?`|
+|`1`|`let x = (1¦`|tile 15; hole 15 gone|`let x = (1) in ?`|
+|space|`let x = (1 ¦`||the same|
+|`+`|`let x = (1 +¦?`|tile 20; hole 21|`let x = (1 + ?) in ?`|
+|space|`let x = (1 + ¦?`||the same|
+|`2`|`let x = (1 + 2¦`|tile 21; hole 21 gone|`let x = (1 + 2) in ?`|
+|`)`|`let x = (1 + 2)¦`|tile 12 has shards 0, 1 and the child `1 + 2`|the same|
+|space|`let x = (1 + 2) ¦`||the same|
+|`i`|`let x = (1 + 2) i¦?`|tile 28, operator `i`; hole 29|the same|
+|`n`|`let x = (1 + 2) in¦?`|tile 1 has all shards and two children; tile 28 gone|the same|
+|space|`let x = (1 + 2) in ¦?`||the same|
+|`x`|`let x = (1 + 2) in x¦`|tile 29, Exp; hole 29 gone|`let x = (1 + 2) in x`|
