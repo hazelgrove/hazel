@@ -162,11 +162,44 @@ let limits =
     },
   );
 
+/* An exponent that a JS int holds and a Wasm one does not */
+let exponent_between =
+  test_case("An exponent between the ints of the two engines", `Quick, () =>
+    List.iter(
+      [(2, None), (0, Some(0)), (1, Some(1)), ((-1), Some(1))],
+      ~f=((base, expected)) => {
+        module F = IdTagged.FreshGrammar;
+        let power =
+          F.Exp.(
+            bin_op(
+              Int(Power),
+              int(base),
+              big_int(Bigint.of_string("1073741824")),
+            )
+          );
+        check(
+          option(string),
+          Int.to_string(base) ++ " ** 1073741824",
+          Option.map(expected, ~f=Int.to_string),
+          switch (
+            Evaluator.evaluate(~env=Builtins.env_for_evaluator(), power)
+          ) {
+          | ({ term: Atom(Int(n)), _ }, _) => Some(Bigint.to_string(n))
+          /* No number is the answer: the power is stuck, which it says. */
+          | _ => None
+          | exception e => fail(Exn.to_string(e))
+          },
+        );
+      },
+    )
+  );
+
 let tests = (
   "Operators",
   in_range
   @ [
     limits,
+    exponent_between,
     test_case(
       "numeric_bin_op: numeric classes lift op_bin_num",
       `Quick,

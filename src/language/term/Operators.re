@@ -309,15 +309,17 @@ let int_power = (x, y) =>
   if (Bigint.(y < zero)) {
     Error(InvalidOperationError.NegativeExponent);
   } else {
-    /* Bigint.pow converts its exponent to a host int. If it cannot,
-       only 0, 1 and -1 can still give a representable answer. Every
-       other result would need at least y + 1 bits. */
+    /* Bigint.pow converts its exponent to a host int, whose range is not the
+       same on every engine: the bound here is that of the narrowest (Wasm),
+       so that all give the same answer. Beyond it only 0, 1 and -1 can still
+       give a representable one. Every other result would need at least y + 1
+       bits, more than a JS BigInt can have. */
     switch (Bigint.to_int(y)) {
-    | Some(_) => Ok(Bigint.pow(x, y))
-    | None when Bigint.(equal(x, zero) || equal(x, one)) => Ok(x)
-    | None when Bigint.equal(x, Bigint.minus_one) =>
+    | Some(n) when n <= 0x3fffffff => Ok(Bigint.pow(x, y))
+    | _ when Bigint.(equal(x, zero) || equal(x, one)) => Ok(x)
+    | _ when Bigint.equal(x, Bigint.minus_one) =>
       Ok(Bigint.(equal(y % of_int(2), zero) ? one : minus_one))
-    | None => Error(InvalidOperationError.IntegerTooBig)
+    | _ => Error(InvalidOperationError.IntegerTooBig)
     };
   };
 let sint_power = (x, y) =>
