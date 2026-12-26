@@ -753,15 +753,6 @@ let get_local_storage = (key: string): option(string) =>
   | _ => None
   };
 
-let set_css_variable = (name: string, value: string) => {
-  let doc = Dom_html.document;
-  let root = doc##.documentElement;
-  let style: Js.t(Dom_html.cssStyleDeclaration) = root##.style;
-
-  let _ =
-    style##setProperty(Js.string(name), Js.string(value), Js.undefined);
-  ();
-};
 let prompt = (message: string, default: string): option(string) => {
   Js.Opt.to_option(
     Dom_html.window##prompt(Js.string(message), Js.string(default)),
@@ -815,6 +806,21 @@ let on_dpr_change = (callback: unit => unit): unit => {
   };
   listen();
 };
+
+/* Runs `f` when the window loses focus, after which a key can be released
+   unseen. Element blurs don't bubble, so they don't reach this listener. */
+let on_window_blur = (f: unit => unit): unit =>
+  ignore(
+    Dom_html.addEventListener(
+      Dom_html.window,
+      Dom_html.Event.make("blur"),
+      Dom_html.handler(_ => {
+        f();
+        Js._true;
+      }),
+      Js._false,
+    ),
+  );
 
 /* Runs `f` when the page is hidden or unloaded (tab switch, close,
    reload). */
