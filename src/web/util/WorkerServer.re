@@ -695,7 +695,7 @@ and run_scheduled_slice = (~step_limit, model) => {
   };
 };
 
-let install_message_handler = (~step_limit=total_step_limit, ()) => {
+let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => {
   let model = ref(initial_model);
 
   /* A slice asks for the next one by a message to itself, and so lets requests
@@ -708,7 +708,15 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
    * a later request has overtaken. */
   let channel = Js.Unsafe.new_obj(Js.Unsafe.global##.MessageChannel, [||]);
 
-  let commit = next_model => {
+  let commit = (next_model: model) => {
+    /* The retention test tags each installed cache without taking a
+       reference to the model or making it part of a message. */
+    if (!phys_equal(next_model.walk, model^.walk)) {
+      switch (on_walk, next_model.walk) {
+      | (Some(mark), Some((_, st))) => Option.iter(st.definitions, ~f=mark)
+      | _ => ()
+      };
+    };
     let should_schedule_slice =
       switch (next_model.runtime) {
       | Idle

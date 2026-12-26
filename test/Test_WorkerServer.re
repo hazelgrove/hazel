@@ -777,9 +777,9 @@ module Loop = {
     );
   };
 
-  let restart = () => {
+  let restart = (~on_walk=?, ()) => {
     queued := 0;
-    WorkerServer.install_message_handler();
+    WorkerServer.install_message_handler(~on_walk?, ());
     Js_of_ocaml.Js.Unsafe.meth_call(
       Web.WorkerClient.get_worker(),
       "onerror",

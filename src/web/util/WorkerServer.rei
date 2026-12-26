@@ -80,4 +80,6 @@ type evaluation_start =
 let incremental_min_statics: int;
 let incremental_min_prev_steps: int;
 let start_evaluation: Request.value => evaluation_start;
-let install_message_handler: (~step_limit: int=?, unit) => unit;
+let install_message_handler:
+  (~step_limit: int=?, ~on_walk: Language.Statics.cache => unit=?, unit) =>
+  unit;

@@ -818,6 +818,59 @@ let no_answer = () => {
   );
 };
 
+/* The page keeps the entire undo stack while a real worker loop owns
+   the checked walk. Count live caches, including anything reachable
+   through closures, replies, samples and suspended continuations. */
+let retained_walk = () => {
+  module Loop = Test_WorkerServer.Loop;
+  let (tag, living) = Test_TypesByDefinition.walk_counter();
+  let seen = ref(0);
+  let on_walk = walk => {
+    incr(seen);
+    tag(walk);
+  };
+  WorkerClient.slides := true;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCheck.current := None;
+      },
+    ~f=
+      () =>
+        with_page((page, ~run as _, ~finish) => {
+          WorkerServer.install_message_handler(~on_walk, ());
+          let change = action => {
+            let before = seen^;
+            act(page, action);
+            finish();
+            if (seen^ <= before) {
+              fail("no new worker walk");
+            };
+            check(
+              bool,
+              "page has no definition walk",
+              true,
+              Option.is_none(cell(page).editor.statics.definitions),
+            );
+          };
+          change(
+            Globals(ActiveEditor(Paste("let a = 1 in let b = a in b + 2"))),
+          );
+          for (i in 1 to 10) {
+            change(insert(Int.to_string(i mod 10)));
+            change(undo);
+          };
+          check(int, "only the current walk after undo", 1, living());
+          Loop.restart(~on_walk, ());
+          check(int, "the retired worker releases its walk", 0, living());
+          change(redo);
+          change(undo);
+          check(int, "only the new worker's last walk", 1, living());
+        }),
+  );
+};
+
 let command_rows =
   QCheck.(
     triple(
@@ -862,6 +915,11 @@ let tests = (
     ),
     test_case("Undo behind a completion undoes the last typed key", `Quick, () =>
       ignore(ordered((0, [14, 16], 0)))
+    ),
+    test_case(
+      "One live worker walk across edits, undo and restart",
+      `Slow,
+      retained_walk,
     ),
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>
