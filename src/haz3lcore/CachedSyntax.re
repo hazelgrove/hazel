@@ -115,6 +115,12 @@ let refractor_entries = (r: Refractors.t) =>
 let rows_key = (id, term_data) =>
   Option.value_map(TermData.extreme_ids(id, term_data), ~default=id, ~f=snd);
 
+/* Terms can end on the same tile: as on a line, the taller drawer counts. */
+let reserve = (id, term_data, n, rows) =>
+  Id.Map.update(rows, rows_key(id, term_data), ~f=reserved =>
+    Option.value_map(reserved, ~default=n, ~f=max(n))
+  );
+
 let mk_refractor_rows =
     (
       ~show_implicit_quantifiers: bool,
@@ -152,7 +158,7 @@ let mk_refractor_rows =
         rows;
       } else {
         switch (Id.Map.find(z.refractors.drawer_rows, id)) {
-        | Some(n) => Id.Map.set(rows, ~key=rows_key(id, term_data), ~data=n)
+        | Some(n) => reserve(id, term_data, n, rows)
         | None =>
           let (module P) = ProjectorInit.to_module(entry.kind);
           let shape = P.placeholder(entry.model, info);
@@ -161,8 +167,7 @@ let mk_refractor_rows =
           | Block(0)
           | Tab(0) => rows
           | Tab(n)
-          | Block(n) =>
-            Id.Map.set(rows, ~key=rows_key(id, term_data), ~data=n)
+          | Block(n) => reserve(id, term_data, n, rows)
           };
         };
       };

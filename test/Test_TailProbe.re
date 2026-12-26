@@ -380,6 +380,29 @@ let rows_under_last_line = () => {
   );
 };
 
+/* `x + 1` and its `1` end on one tile: the taller of their drawers counts,
+   whichever comes first */
+let rows_shared_end = () => {
+  let z = zipper("let x = 1 in\nx + 1");
+  let (_, syntax) = analysed(z);
+  let whole = Option.get(AutoProbePerform.tail_id(syntax));
+  let last = CachedSyntax.rows_key(whole, syntax.term_data);
+  let rows = (tall, short) => {
+    let entry = Refractors.mk_entry(~model=ProbeProj.tail_model, Probe);
+    let z =
+      Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          manuals: [(whole, entry), (last, entry)],
+          drawer_rows: Id.Map.of_alist_exn([(tall, 7), (short, 2)]),
+        }
+      );
+    Id.Map.find(reserved(z), last);
+  };
+  check(option(int), "the whole's", Some(7), rows(whole, last));
+  check(option(int), "its last operand's", Some(7), rows(last, whole));
+};
+
 let agrees = src => {
   let (z, id) = tail_on(src);
   let (value, probes) = evaluate(z);
@@ -415,6 +438,7 @@ let tests = (
       `Quick,
       rows_under_last_line,
     ),
+    test_case("drawers ending on one tile", `Quick, rows_shared_end),
     test_case("the last expression", `Quick, finds_tail),
     test_case("on and off", `Quick, toggles),
     test_case("steady", `Quick, steady),
