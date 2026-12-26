@@ -11,6 +11,7 @@ type flight = {
   mutable reply: option(PageReply.t),
   mutable needs_refresh: bool,
   expects_value: bool,
+  overtook: bool,
   grace: option(ref(bool)),
 };
 let current: ref(option(flight)) = ref(None);
@@ -29,7 +30,20 @@ let live = f =>
 let post = (request_id, send) =>
   after_frame^(() =>
     switch (current^) {
-    | Some(f) when f.request_id == request_id && live(f) => send()
+    | Some(f) when f.request_id == request_id && live(f) =>
+      /* A new edit arrived before the last answer could be displayed.
+         Allow a short burst to collapse into the latest question. Never
+         postpone an expiring mark, a command, or the first question. */
+      if (f.overtook && Option.is_none(SlideCommands.pending^)) {
+        after_ms^(80, () =>
+          if (live(f)) {
+            send();
+          }
+        );
+      } else {
+        send();
+      }
+
     | _ => ()
     }
   );
@@ -101,6 +115,7 @@ let needs_refresh = (before: Editor.t, after: CodeEditable.Model.t) => {
 let prepare =
     (
       ~refresh,
+      ~is_edited,
       ~autoprobe_mode,
       ~settings,
       ~show_incremental_deco,
@@ -274,6 +289,12 @@ let prepare =
           reply: None,
           needs_refresh: false,
           expects_value: !WorkerProgram.checks_only(outgoing),
+          overtook:
+            is_edited
+            && Option.is_some(previous)
+            && Option.is_some(statics.relations)
+            && CachedStatics.outdated(statics)
+            && Option.is_none(grace),
         });
       let targets =
         Id.Map.map(input.probe_ids, ~f=() =>
