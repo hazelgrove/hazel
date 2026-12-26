@@ -88,7 +88,7 @@ module DB = {
       indexedDB.open = () => ({
         set onsuccess(f) {
           if (hold < 0) f({});
-          else opens[hold].push(() => f({}));
+          else opens[hold].push(ok => ok === false ? this.onerror({}) : f({}));
         },
         result: { transaction() {
           const values = new Map(disk);

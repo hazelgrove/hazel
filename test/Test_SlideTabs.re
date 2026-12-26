@@ -372,6 +372,333 @@ let history = {
   );
 };
 
+/* Whatever a tab saved or left in its journal must survive a restart,
+   unless the other tab saved the same slide later. Every listed slide
+   must open whole. None of these programs is empty.
+
+   The preceding law arbitrates competing writes to the same program.
+   Here each tab owns the slides it adds. Both tabs can select any slide,
+   choose the same new name and work on "first" (one edits the program,
+   the other the conversation). That makes every lost update observable.
+   Identify a live slide by its chat, as SlideDeck.gone_chats does. */
+module DeckHistory = {
+  [@deriving show({ with_path: false })]
+  type action =
+    | Add
+    | AddNamed
+    | Rename
+    | Delete
+    | Switch
+    | Edit
+    | EditAndSwitch
+    | Message
+    | Commit
+    | Abort
+    | RefuseOpen
+    | Restart;
+  let code = (s: Slide.t) =>
+    switch (s.kind) {
+    | Code({ editor, agent }) => (editor, agent)
+    | Drv(_) => assert(false)
+    };
+  let id = s => Id.to_string(snd(code(s)).chat_system.current);
+  let settings = Language.CoreSettings.on;
+  let fresh = (name, n) =>
+    make_slide(
+      ~settings,
+      name,
+      Program({
+        source: "let n = " ++ Int.to_string(n) ++ " in n + 0",
+        stepper: false,
+        reply: Some("start"),
+      }),
+    );
+  let deck = (): SlideDeck.t => {
+    let { current, names }: SlideStore.slide_meta =
+      Option.value_exn(SlideStore.load_meta(Scratch));
+    {
+      current,
+      slides: List.map(names, ~f=SlideStore.load_slide(~settings, Scratch)),
+    };
+  };
+  let save = SlideStore.save_current(~autosave=true, Scratch);
+  let run = steps =>
+    DB.run(() => {
+      let first = fresh("first", 0);
+      let second = fresh("x", 1);
+      let start: SlideDeck.t = {
+        current: 0,
+        slides: [first],
+      };
+      let both = SlideDeck.append(start, second);
+      save(start);
+      save(both);
+      save({
+        ...both,
+        current: 0,
+      });
+      DB.drain();
+      let tabs = Array.init(2, ~f=_ => another_tab(() => HazelDB.tab^));
+      let owner = Hashtbl.create((module String));
+      Hashtbl.set(owner, ~key=id(second), ~data=1);
+      let expected = Hashtbl.create((module String));
+      let keep = s => Hashtbl.set(expected, ~key=id(s), ~data=s);
+      keep(first);
+      keep(second);
+      let pending = [|[], []|];
+      let record = (i, f) => pending[i] = [f, ...pending[i]];
+      let check = i => {
+        List.iter(List.rev(pending[i]), ~f=f => f());
+        pending[i] = [];
+        DB.hold(-1);
+        another_tab(() => {
+          let actual = deck();
+          ignore(SlideDeck.current(actual));
+          let left = Hashtbl.copy(expected);
+          let observe = observe(~built_in=false);
+          List.iter(actual.slides, ~f=(s: Slide.t) =>
+            switch (Hashtbl.find_and_remove(left, id(s))) {
+            | None =>
+              QCheck.Test.fail_report("empty or unexpected slide " ++ s.name)
+            | Some(want) =>
+              if (!Sexplib.Sexp.equal(observe(want), observe(s))) {
+                QCheck.Test.fail_report(
+                  "lost program or conversation on " ++ s.name,
+                );
+              };
+              if (!String.equal(want.name, s.name)
+                  && !String.is_prefix(want.name, ~prefix="Scratchpad ")) {
+                QCheck.Test.fail_report("lost name " ++ want.name);
+              };
+            }
+          );
+          Hashtbl.iter(left, ~f=s =>
+            QCheck.Test.fail_report("lost slide " ++ s.name)
+          );
+          HazelDB.tab^;
+        });
+      };
+      let step = (n, (i, action)) => {
+        HazelDB.tab := tabs[i];
+        DB.hold(i);
+        let opens = "opens[" ++ Int.to_string(i) ++ "]";
+        /* In the test process the two pages share the editor's last-save
+           gates. Reinstall this page's gates from its own synchronous view. */
+        let from = deck();
+        let current = SlideDeck.current(from);
+        let next = (from.current + 1) mod List.length(from.slides);
+        let write = SlideStore.save_left(Scratch, ~from);
+        let mine = s =>
+          Option.exists(Hashtbl.find(owner, id(s)), ~f=Int.equal(i));
+        let unique = "chapter:" ++ Int.to_string(n);
+        switch (action) {
+        | Add
+        | AddNamed =>
+          let name =
+            Poly.equal(action, AddNamed)
+              ? unique
+              : SlideActions.add_new_slide(
+                  ~kind=NewCode,
+                  ~settings,
+                  ~is_documentation=false,
+                  from,
+                )
+                |> SlideDeck.current
+                |> (s => s.name);
+          let s = fresh(name, n + 2);
+          Hashtbl.set(owner, ~key=id(s), ~data=i);
+          record(i, () => keep(s));
+          write(SlideDeck.append(from, s));
+        | Rename
+        | Delete =>
+          Option.iter(
+            List.findi(from.slides, ~f=(_, s) => mine(s)), ~f=((index, s)) =>
+            if (Poly.equal(action, Delete)) {
+              record(i, () => Hashtbl.remove(expected, id(s)));
+              write({
+                current: 0,
+                slides: List.filteri(from.slides, ~f=(j, _) => j != index),
+              });
+            } else {
+              let renamed = {
+                ...s,
+                name: unique,
+              };
+              record(i, () => keep(renamed));
+              write(
+                SlideDeck.replace_current(
+                  {
+                    ...from,
+                    current: index,
+                  },
+                  renamed,
+                ),
+              );
+            }
+          )
+        | Switch =>
+          write({
+            ...from,
+            current: next,
+          })
+        | Edit
+        | EditAndSwitch
+        | Message =>
+          let chat = Poly.equal(action, Message);
+          if (mine(current)
+              || String.equal(current.name, "first")
+              && Bool.equal(chat, i == 1)) {
+            let (editor, agent) = code(current);
+            let s =
+              if (chat) {
+                let agent =
+                  Agent.Utils.append_message(
+                    ~chat_id=agent.chat_system.current,
+                    Message.Utils.mk_agent_message(unique, None),
+                    agent,
+                  );
+                Slide.mk_code(~name=current.name, ~editor, ~agent, ());
+              } else {
+                {
+                  ...Work.type_key(Work.act(Move(End), current)),
+                  name: current.name,
+                };
+              };
+            record(
+              i,
+              () => {
+                let (editor, agent) =
+                  code(Hashtbl.find_exn(expected, id(s)));
+                let (e, a) = code(s);
+                keep(
+                  Slide.mk_code(
+                    ~name=s.name,
+                    ~editor=chat ? editor : e,
+                    ~agent=chat ? a : agent,
+                    (),
+                  ),
+                );
+              },
+            );
+            let changed = SlideDeck.replace_current(from, s);
+            if (Poly.equal(action, EditAndSwitch)) {
+              write({
+                ...changed,
+                current: next,
+              });
+            } else {
+              save(changed);
+            };
+          };
+        | Commit
+        | Abort
+        | RefuseOpen =>
+          HazelDB.kv_batch(() => ());
+          while (DB.count(opens ++ ".length") > 0) {
+            if (Poly.equal(action, RefuseOpen)) {
+              DB.js(opens ++ ".shift()(false)");
+            } else {
+              DB.start(i);
+              Poly.equal(action, Commit) ? DB.commit() : DB.abort();
+            };
+          };
+          if (Poly.equal(action, Commit)) {
+            ignore(check(i));
+          };
+        | Restart =>
+          HazelDB.kv_journal(() => save(from));
+          DB.js(opens ++ ".length=0");
+          tabs[i] = check(i);
+        };
+      };
+      List.iteri(steps, ~f=step);
+      step(0, (0, Restart));
+      step(0, (1, Restart));
+    });
+  /* The final two restarts in run are implicit in each trace. */
+  let examples = {
+    let test = (name, steps) =>
+      Alcotest.test_case(name, `Quick, () => run(steps));
+    [
+      test(
+        "add on one page, rename on the other, close both",
+        [(1, Rename), (0, AddNamed)],
+      ),
+      test(
+        "add a slide while another tab adds and closes",
+        [(1, AddNamed), (1, Commit), (0, AddNamed)],
+      ),
+      test(
+        "an edit and a switch survive another tab's addition",
+        [(1, AddNamed), (1, Commit), (0, EditAndSwitch)],
+      ),
+      test(
+        "a message does not veto a program at close",
+        [(1, Message), (1, Commit), (0, Edit)],
+      ),
+      test(
+        "switching to a deleted slide does not restore its name",
+        [(1, Delete), (1, Commit), (0, Switch), (0, Commit)],
+      ),
+      test(
+        "both additions get a name and later edits keep it",
+        [
+          (0, Add),
+          (1, Add),
+          (0, Commit),
+          (1, Commit),
+          (1, Edit),
+          (1, Commit),
+        ],
+      ),
+      test(
+        "both additions survive when both pages close",
+        [(0, Add), (1, Add)],
+      ),
+      test(
+        "a refused open leaves a recoverable save",
+        [(0, Edit), (0, RefuseOpen), (0, Restart)],
+      ),
+    ];
+  };
+  let law = {
+    let actions = [|
+      Add,
+      AddNamed,
+      Delete,
+      Switch,
+      Edit,
+      EditAndSwitch,
+      Message,
+      Rename,
+      Commit,
+      Abort,
+      RefuseOpen,
+      Restart,
+      Commit,
+      Restart,
+    |];
+    let decode = n => (n mod 2, actions[n / 2 mod Array.length(actions)]);
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=160,
+      "two tabs keep whole decks through changes, failures and restarts",
+      Test_RoundtripFuzz.edits_of(~max_edits=18, [|"first"|])
+      |> QCheck.set_print(((_, _, ns)) =>
+           QCheck.Print.list(
+             QCheck.Print.pair(Int.to_string, show_action),
+             List.map(ns, ~f=decode),
+           )
+         ),
+      ((_, _, ns)) => {
+        let steps = List.map(ns, ~f=decode);
+        run(steps);
+        true;
+      },
+    );
+  };
+};
+
 let deletion = () =>
   DB.run(() => {
     Work.save(Work.make(3, 2));
@@ -542,5 +869,7 @@ let tests = (
       roster_case(~chat=true, true)
     ),
   ]
-  @ history,
+  @ history
+  @ DeckHistory.examples
+  @ DeckHistory.law,
 );
