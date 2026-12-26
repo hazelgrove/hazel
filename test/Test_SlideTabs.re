@@ -182,6 +182,50 @@ let refused = () =>
     });
   });
 
+/* Both saves change the slide list, but share nothing else. */
+let refused_twice = () =>
+  DB.run(() => {
+    let first = Work.make(3, 2);
+    let named = name => {
+      ...first,
+      name,
+    };
+    let save = names =>
+      SlideStore.save_current(
+        ~autosave=true,
+        Scratch,
+        {
+          current: List.length(names) - 1,
+          slides: List.map(names, ~f=named),
+        },
+      );
+    save(["a"]);
+    DB.drain();
+    let names = ["a", "b", "c"];
+    save(["a", "b"]);
+    DB.abort();
+    save(names);
+    while (DB.pending() > 0) {
+      DB.abort();
+    };
+    HazelDB.kv_journal(() => save(names));
+    DB.crash();
+    DB.drain();
+    let meta = Option.value_exn(SlideStore.load_meta(Scratch));
+    Alcotest.(check(list(string), "slide list", names, meta.names));
+    List.iter(names, ~f=name =>
+      same_slide(
+        name,
+        named(name),
+        SlideStore.load_slide(
+          ~settings=Language.CoreSettings.on,
+          Scratch,
+          name,
+        ),
+      )
+    );
+  });
+
 let recovery_case = () =>
   List.iter(["missing", "damaged", "backup"], ~f=damage =>
     DB.run(() => {
@@ -523,6 +567,11 @@ let tests = (
       "a refused slide leaves the next save independent",
       `Quick,
       refused,
+    ),
+    Alcotest.test_case(
+      "slides added by two refused saves survive closing the page",
+      `Quick,
+      refused_twice,
     ),
     Alcotest.test_case(
       "both tabs add slides, then the first keeps editing", `Quick, () =>
