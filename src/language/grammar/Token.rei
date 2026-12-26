@@ -75,7 +75,6 @@ let operator_chars: string;
 let is_potential_operand: string => bool;
 let is_potential_operator: string => bool;
 let begins_with_potential_operator: string => bool;
-let is_potential_token: string => bool;
 let is_int: string => bool;
 let is_float: string => bool;
 let is_livelit: string => bool;

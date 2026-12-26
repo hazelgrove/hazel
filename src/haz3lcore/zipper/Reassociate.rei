@@ -8,5 +8,6 @@ type repair_stats = {
   incomplete_multitiles: int,
   preserved_anchors: int,
 };
+let tokens_of_segment: Segment.t => list(Token.t);
 let go: t => t;
 let go_thorough: t => t;

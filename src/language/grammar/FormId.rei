@@ -131,3 +131,4 @@ let label_of: t => FormLabel.t;
 let has_label_of: (t, family) => bool;
 let delims: list(Token.t);
 let bin_op_to_string: Operators.op_bin => Token.t;
+let is_potential_token: Token.t => bool;
