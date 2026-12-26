@@ -315,7 +315,8 @@ let check_cells = (page, ~seen, ~settled) => {
                        )) {
                 fail("the value lost its worker check");
               };
-            | _ => fail("no value editor")
+            | Evaluation(_)
+            | Stepper(_) => fail("no value editor")
             };
           };
           let fresh =
@@ -663,7 +664,12 @@ let ordered = ((which, keys, deliveries)) => {
       List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
         switch (m) {
         | Checked(_) => true
-        | _ => false
+        | NeedFull(_)
+        | Ack(_)
+        | Checking(_)
+        | Stream(_)
+        | Result(_)
+        | Coverage(_) => false
         }
       );
     Int.bit_and(deliveries, 128) != 0 ? others @ checks @ checks : messages;
@@ -1054,7 +1060,12 @@ let suspended = () => {
         List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
           switch (m) {
           | Result(_) => true
-          | _ => false
+          | NeedFull(_)
+          | Ack(_)
+          | Checking(_)
+          | Checked(_)
+          | Stream(_)
+          | Coverage(_) => false
           }
         );
       held := held^ @ values;
@@ -1089,7 +1100,10 @@ let suspended = () => {
             let slide =
               switch (history(page).current.editors) {
               | Scratch({ current, _ }) => current
-              | _ => fail("expected scratch")
+              | Documentation(_)
+              | Tutorial(_)
+              | Exercises(_)
+              | Config(_) => fail("expected scratch")
               };
             let resume = () => {
               drain(frames);
@@ -1331,7 +1345,11 @@ let tests = (
                 switch (message) {
                 | Ack(_)
                 | Checking(_) => true
-                | _ => false
+                | NeedFull(_)
+                | Checked(_)
+                | Stream(_)
+                | Result(_)
+                | Coverage(_) => false
                 }
               );
         WorkerClient.slides := true;

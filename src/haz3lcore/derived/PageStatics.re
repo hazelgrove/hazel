@@ -161,7 +161,13 @@ let touched_between = (~root, ~before, ~after, touched) => {
               Some({ owner: Chain(_), _ } as now),
             ) =>
             compare_items(Id.Map.set(ids, ~key=id, ~data=()), old, now)
-          | _ => changed(ids, seg, pieces)
+          | (None, _)
+          | (_, None)
+          | (
+              Some({ owner: Top | Members(_) | Chain(_), _ }),
+              Some({ owner: Top | Members(_) | Chain(_), _ }),
+            ) =>
+            changed(ids, seg, pieces)
           }
         };
       },

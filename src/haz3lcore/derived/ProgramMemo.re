@@ -60,7 +60,9 @@ let incremental = f => {
           | Some(token) => h * 31 + String.hash(token)
           | None => h
           }
-        | _ => h
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => h
         }
       );
     (stamp, (context, seg));

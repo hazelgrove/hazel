@@ -44,7 +44,26 @@ let probe_sites = (key: CodeEditable.Update.t) =>
   | Perform(Probe(StepInto(_, frame))) =>
     Some([frame.id, ...Option.to_list(frame.fn_def_id)])
   | Perform(Probe(ToggleManual | ToggleAuto | ToggleStatics)) => Some([])
-  | _ => None
+  | TAB
+  | ContextMenu(_)
+  | DebugConsole(_)
+  | Perform(
+      Probe(RemoveAll) | Reparse | Buffer(_) | Paste(_) | Copy | Cut |
+      Project(_) |
+      Move(_) |
+      Select(_) |
+      Unselect |
+      Destruct(_) |
+      Insert(_) |
+      Put_down |
+      ApplyCompletion(_) |
+      Introduce |
+      Format(_) |
+      AdjustIndent(_) |
+      ToggleLineComment |
+      Structural(_),
+    ) =>
+    None
   };
 let needs_probe_sites = (key, statics: CachedStatics.t) =>
   switch (probe_sites(key), statics.relations) {
@@ -157,7 +176,31 @@ let resume = (~dispatch, model: CodeEditable.Model.t) =>
               w.cursor.refractors.sample_focus,
               z.refractors.sample_focus,
             )
-          | _ => true
+          | TAB
+          | ContextMenu(_)
+          | DebugConsole(_)
+          | Perform(
+              Probe(ToggleManual | ToggleAuto | ToggleStatics | RemoveAll) |
+              Reparse |
+              Buffer(_) |
+              Paste(_) |
+              Copy |
+              Cut |
+              Project(_) |
+              Move(_) |
+              Select(_) |
+              Unselect |
+              Destruct(_) |
+              Insert(_) |
+              Put_down |
+              ApplyCompletion(_) |
+              Introduce |
+              Format(_) |
+              AdjustIndent(_) |
+              ToggleLineComment |
+              Structural(_),
+            ) =>
+            true
           }
         );
       flush(~dispatch, ~drop=!same, w);

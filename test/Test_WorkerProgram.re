@@ -644,7 +644,13 @@ let interrupt_range = () =>
               _,
             }) =>
             request_id == id
-          | _ => false,
+          | Checked({ reply: None, _ })
+          | NeedFull(_)
+          | Ack(_)
+          | Checking(_)
+          | Stream(_)
+          | Result(_)
+          | Coverage(_) => false,
       );
     let text = "length(range(1, 5000000))";
     let z = Test_Editing.parse_zipper(text ++ "¦");
