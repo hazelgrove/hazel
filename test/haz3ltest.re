@@ -19,6 +19,7 @@ let suites =
       Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
+      Test_LineNumbers.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
@@ -59,7 +60,9 @@ let suites =
       Test_Equality.tests,
       Test_Printed.tests,
       Test_Substitution.tests,
+      Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
+      Test_TypWalk.tests,
       Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
@@ -71,12 +74,14 @@ let suites =
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
     @ Test_Typ.tests
+    @ Test_TypForms.tests
     @ Test_Statics.tests
     @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests
     @ Test_Evaluator.tests
     @ Test_Editing.tests
     @ Test_TypToSegment.tests
+    @ [Test_TypeProj.tests]
     @ Test_Reassociate.tests
     @ Test_MultiProbe.tests
     @ [Test_SampleSelection.tests]
@@ -87,6 +92,8 @@ let suites =
     @ Test_CompletionVisualization.tests
     @ Test_QuiverDisplay.tests
     @ Test_TabDispatch.tests
+    @ [Test_ArrowEscape.tests]
+    @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
@@ -129,6 +136,7 @@ let suites =
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
+      Test_LabeledFamilies.tests,
       Test_LabeledLiteral.tests,
     ]
     @ [Test_GradingReport.tests]
@@ -144,7 +152,11 @@ let suites =
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
-    @ [Test_CursorInspector.tests, Test_IncrEvalOverlay.tests]
+    @ [
+      Test_CursorInspector.tests,
+      Test_ContextInspector.tests,
+      Test_IncrEvalOverlay.tests,
+    ]
     @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
     @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
@@ -157,6 +169,8 @@ let suites =
     @ [
       Test_CodeColors.tests,
       Test_ExplainThis.tests,
+      Test_ImplicitQuantificationDisplay.tests,
+      Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
     ],
   );

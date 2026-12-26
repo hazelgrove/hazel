@@ -74,6 +74,8 @@ let replace_selection_and_unselect =
     (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t =>
   z
   |> Zipper.replace_selection(focus, [piece])
+  /* an offset into the replaced token means nothing in the new piece */
+  |> Zipper.Caret.set(Outer)
   |> Zipper.directional_unselect(focus);
 
 let remove = (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t => {
