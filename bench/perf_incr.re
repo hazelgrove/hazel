@@ -10,8 +10,7 @@
 
    Each repetition first evaluates the original program to seed the cache.
    Both timed evaluations use the worker's yielding evaluator and outbox.
-   The scratch run starts with an empty cache. The incremental run includes
-   the reuse pre-pass, which is also timed separately.
+   The scratch run starts with an empty cache.
 
    Both edited programs are parsed, checked and elaborated before timing.
    The incremental edit shares ids with the original. The scratch run gets
@@ -209,7 +208,8 @@ let describe = (a: Atom.t): string =>
 type counts = {
   scratch_steps: int,
   incr_steps: int,
-  /* Top-level entries the pre-pass found reusable, and the nodes under them. */
+  /* The entries reused, not counting those inside one, and the nodes under
+     them. */
   reused_entries: int,
   reused_nodes: int,
   statics: int,
@@ -219,9 +219,7 @@ type counts = {
 
 type rep = {
   scratch_ms: float,
-  /* The reuse pre-pass and the evaluation. */
   incr_ms: float,
-  pass_ms: float,
   counts,
 };
 
@@ -257,32 +255,20 @@ let count_work = (~step_limit, ~prev=?, (elab, eval_info)) =>
   | Some(((_, state), steps)) => (state.incr_eval, steps)
   };
 
-/* As in WorkerServer.start_evaluation, the scratch run has an empty
-   cache and plan. Charge the incremental run for computing its plan once. */
+/* As in WorkerServer.start_evaluation, the scratch run has an empty cache. */
 let timed_evaluation = (~step_limit, ~prev, (elab, eval_info)) => {
   gc();
   let t0 = now();
-  let stream =
-    IncrEval.is_empty(prev)
-      ? IncrEval.empty : ReusePass.reuse_pass(~prev, ~eval_info, ~env, elab);
-  let t1 = now();
   let evaluation =
-    Evaluator.start_yielding_evaluation(
-      ~prev,
-      ~eval_info,
-      ~env,
-      ~reuse_stream=stream,
-      elab,
-    );
+    Evaluator.start_yielding_evaluation(~prev, ~eval_info, ~env, elab);
   let result =
     Evaluator.run_yielding_slice(~step_budget=step_limit, evaluation);
-  let t2 = now();
+  let t1 = now();
   switch (result) {
   | EvaluationCompleted((exp, state)) => (
       (exp, state.tests),
-      t2 -. t0,
       t1 -. t0,
-      stream,
+      state.incr_eval,
     )
   | EvaluationYielded(_) => raise(Unmeasured(OverLimit))
   };
@@ -377,9 +363,9 @@ let rep = (~step_limit, ~fresh): rep => {
   let (_, other_edited, scratch_ids) = fresh();
   let scratch = StandaloneProgram.prepare(other_edited);
   let incr = StandaloneProgram.prepare(edited);
-  let (scratch_result, scratch_ms, _, _) =
+  let (scratch_result, scratch_ms, _) =
     timed_evaluation(~step_limit, ~prev=IncrEval.empty, scratch);
-  let (incr_result, incr_ms, pass_ms, stream) =
+  let (incr_result, incr_ms, cache) =
     timed_evaluation(~step_limit, ~prev, incr);
   check_results(scratch_ids, incr_ids, scratch_result, incr_result);
   let (_, scratch_steps) = count_work(~step_limit, scratch);
@@ -393,12 +379,11 @@ let rep = (~step_limit, ~fresh): rep => {
   {
     scratch_ms,
     incr_ms,
-    pass_ms,
     counts: {
       scratch_steps,
       incr_steps,
-      reused_entries: Id.Map.length(stream.entries),
-      reused_nodes: List.length(IncrEval.visible_ids(stream)),
+      reused_entries: Id.Map.length(cache.reused),
+      reused_nodes: List.length(IncrEval.frozen_ids(cache)),
       statics: Id.Map.length(eval_info.statics),
       prev_steps: prev.steps,
     },
@@ -485,7 +470,6 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
           ("reused_nodes", `Int(r.reused_nodes)),
           ("scratch_ms", floats(r => r.scratch_ms, reps)),
           ("incr_ms", floats(r => r.incr_ms, reps)),
-          ("pass_ms", floats(r => r.pass_ms, reps)),
         ]
       | NoLiteral
       | ZeroSteps
@@ -512,7 +496,7 @@ let same_result_of_files = (a: string, b: string) => {
   let result = path =>
     switch (parse(path)) {
     | Some((parsed, _)) =>
-      let ((exp, _), _, _, _) =
+      let ((exp, _), _, _) =
         timed_evaluation(
           ~step_limit=default_step_limit,
           ~prev=IncrEval.empty,

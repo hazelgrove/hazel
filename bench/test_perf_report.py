@@ -55,8 +55,7 @@ def incr_program(name, scratch_ms, incr_ms, incr_steps=100, reused=50,
             "statics": 10, "prev_steps": scratch_steps,
             "scratch_steps": scratch_steps, "incr_steps": incr_steps,
             "reused_entries": 3, "reused_nodes": reused,
-            "scratch_ms": list(scratch_ms), "incr_ms": list(incr_ms),
-            "pass_ms": [x / 4 for x in incr_ms]}
+            "scratch_ms": list(scratch_ms), "incr_ms": list(incr_ms)}
 
 
 def incr_side(*rounds_of_programs):
@@ -543,7 +542,6 @@ class CompareIncr(unittest.TestCase):
         self.assertEqual(agg["slower"], 1)
         self.assertAlmostEqual(agg["ratio"], 1.05)
         self.assertAlmostEqual(agg["total_ratio"], 45.5 / 30)
-        self.assertAlmostEqual(agg["pass_share"], 0.25)
 
     def test_samples_pooled_over_rounds(self):
         side = incr_side([incr_program("a.hz", [10.0], [5.0])],
@@ -653,7 +651,7 @@ class CompareIncr(unittest.TestCase):
         pr.render_incr(pr.compare_incr(base, head), lines, True,
                        {"key": "incr", "used": "head"})
         self.assertIn("| `a.hz` | `1 -> 2` | 5.00 / 10.0 | 0.50× "
-                      "| error: Failure | error: Failure | – | – | – |", lines)
+                      "| error: Failure | error: Failure | – | – |", lines)
 
     def test_skipped_on_both(self):
         side = incr_side([incr_program("a.hz", [10.0], [5.0]),
