@@ -44,6 +44,7 @@ let display_settings: ExpToSegment.Settings.t = {
   use_literal_lexemes: false,
   hole_tiles: false,
   show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
