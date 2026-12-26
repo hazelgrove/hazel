@@ -122,7 +122,9 @@ let implicit_typfun_ids = (exp: Exp.t): list(string) => {
           | TypFun(tp, _, _) when ImplicitQuantification.is_implicit_tpat(tp) =>
             /* (a single binder is the binder list itself) */
             let tpat_ids =
-              List.concat_map(~f=IdTagged.ids, [tp, ...TPat.binders_of(tp)])
+              List.concat_map([tp, ...TPat.binders_of(tp)], ~f=tp =>
+                IdTagged.(own_ids(ids(tp)))
+              )
               |> List.map(~f=Id.to_string)
               |> List.dedup_and_sort(~compare=String.compare);
             ids :=
@@ -451,7 +453,8 @@ let tests = (
             list(string),
             name,
             expected,
-            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t]),
+            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t])
+            |> List.map(~f=fst),
           );
           /* The annotation of a `let` is quantified over just those. */
           let p = Pat.fresh(Asc(Pat.fresh(Var("x")), t));
@@ -2327,7 +2330,7 @@ let y : O.I.T = ? in y|},
           );
         let exp = AtOnce.exp(src);
         let t0 = Stdlib.Sys.time();
-        let s = statics_only(exp);
+        let s = statics_unchecked(exp);
         let dt = Stdlib.Sys.time() -. t0;
         check(bool, "no static errors", true, List.is_empty(errors(s)));
         check(
@@ -2354,7 +2357,7 @@ let y : O.I.T = ? in y|},
           (
             "type a = Int in let f : poly a -> a -> a = typfun ? -> fun (x : a) -> (x : String) in f",
             [
-              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> a' -> String",
+              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> ? -> String",
             ],
           ),
           (
@@ -2367,7 +2370,7 @@ let y : O.I.T = ? in y|},
           (
             "type b = Int in let f : poly a, b -> a -> b -> a = typfun a -> fun x -> fun (y : b) -> (y : String) in f",
             [
-              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> b' -> String",
+              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> ? -> String",
             ],
           ),
           (

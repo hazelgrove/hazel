@@ -1138,9 +1138,8 @@ let recursive_call_tests = (
   ],
 );
 
-/* A type binder that reuses a name in scope is renamed with its scope
-   (Typ.unshadow); completion offers the name as written, never the
-   renamed one, which would not parse. */
+/* Statics names a type binder by its site (Typ.bind_tvar); completion offers
+   the name as written, never with the site, which would not parse. */
 let renamed_type_name_tests = (
   "TyDi.RenamedTypeName",
   [

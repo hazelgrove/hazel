@@ -50,24 +50,27 @@
    nested `poly`, and any type in an error message, keeps it. With the setting
    on, all are shown, dimmed. */
 
+/* A variable, and its place in the program: where the annotation first writes it.
+   The inserted binder carries it (IdTagged.place), as does that of a `typfun`
+   that rule 2 puts in for the same variable, so a type variable that nobody
+   wrote a binder for is shown and found by the place where it is written. */
+type variable = (TyVar.t, Id.t);
+
 /* Rule 1: what a binding with this pattern quantifies over, and where. It looks
    only at what is written and what is in scope. [def] is the definition, which
    a line of a signature has none of. */
 type quantified =
   | Nothing
   /* A `poly` around the annotation. */
-  | Annotation(list(TyVar.t))
+  | Annotation(list(variable))
   /* A `typfun` around the definition. */
-  | Definition(list(TyVar.t));
+  | Definition(list(variable));
 let bound_here: (~ctx: Ctx.t, ~def: option(Exp.t), Pat.t) => quantified;
-
-/* A name that `module` binds, marked so that rule 1 passes over it. */
-let mark_module_name: Pat.t => Pat.t;
 
 /* Rule 1, done: the pattern with its annotation quantified, and the names that
    the definition is quantified over. */
 let quantify_pat:
-  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(TyVar.t));
+  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(variable));
 
 /* Typ.resolve_vars for a type that the user wrote, in which each `let` line of
    a signature quantifies its own names. */
@@ -110,7 +113,7 @@ let wrap_exp:
   (
     ~ctx: Ctx.t,
     ~ana: Typ.t,
-    ~own: list(TyVar.t),
+    ~own: list(variable),
     ~scope: scope,
     ~chain: chain,
     Exp.t
@@ -173,5 +176,5 @@ let strip_any: Any.t => Any.t;
 let example_instantiation:
   (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
 
-/* The type variables rule 1 quantifies over. Exported for the tests. */
-let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);
+/* The type variables rule 1 quantifies over, each with its place. Exported for the tests. */
+let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list((string, Id.t));
