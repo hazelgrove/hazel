@@ -5,8 +5,7 @@
 /** The value printed whole, and the columns it takes. */
 let seg_of_exp: (ProjectorBase.utility, Language.Exp.t) => (Segment.t, int);
 
-/** The abbreviated value, and its length as the abbreviation counts it. Printed
-    it may be longer (see TableCore.column_widths). */
+/** The abbreviated value and its printed width. */
 let abbreviate:
   (ProjectorBase.utility, int, Language.Exp.t) => (Language.Exp.t, int);
 

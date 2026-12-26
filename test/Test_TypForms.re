@@ -851,9 +851,6 @@ let shape_tests = [
   ),
 ];
 
-/* The columns by which a shortened type can be over its limit: widths are
-   estimated, as parentheses and spaces are the printer's to place. */
-let slack = 2;
 
 let show_typ = (ty: Typ.t): string =>
   Haz3lcore.ExpToSegment.any_to_segment(
@@ -862,14 +859,14 @@ let show_typ = (ty: Typ.t): string =>
   )
   |> Test_Abbreviate.seg_to_str;
 
-/* At every limit, [ty] is hardly wider, and what it lacks is marked. */
+/* At every limit, [ty] fits, and what it lacks is marked. */
 let abbreviated_typ = (~every=1, ty: Typ.t) => {
   let full = show_typ(ty);
   for (i in 0 to (String.length(full) + 9) / every) {
     let limit = 1 + i * every;
     let shown =
-      show_typ(fst(Abbreviate.abbreviate_typ(~available=limit, ty)));
-    if (Test_Abbreviate.display_width(shown) > limit + slack) {
+      show_typ(fst(Test_Abbreviate.abbreviate_typ(~available=limit, ty)));
+    if (Test_Abbreviate.display_width(shown) > limit) {
       failf("%s within %d columns is %s", full, limit, shown);
     };
     if (!(
@@ -952,11 +949,7 @@ let abbreviate_tests =
   at_budgets(
     "each type form fits its budget, alone and as an operand", (~every) => {
     let abbreviated_typ = abbreviated_typ(~every);
-    /* A projector is left out: the editor can fold a type, but
-       abbreviation keeps the projector without charging for its
-       `^^fold(…)`, so it can exceed the budget. */
-    let shown =
-      List.filter(forms(), ~f=((n, _)) => !String.equal(n, "projector"));
+    let shown = forms();
     List.iter(
       shown,
       ~f=((_, ty)) => {
@@ -975,7 +968,7 @@ let abbreviate_tests =
         endings(),
         ~f=((n, thing)) => {
           let ty = t(Sig([sig_item(MultiHole([thing]))]));
-          let (kept, _) = Abbreviate.abbreviate_typ(~available=200, ty);
+          let (kept, _) = Test_Abbreviate.abbreviate_typ(~available=200, ty);
           check(string, n, show_typ(ty), show_typ(kept));
         },
       )
@@ -991,7 +984,7 @@ let qcheck_room_enough =
     ty =>
     String.equal(
       show_typ(ty),
-      show_typ(fst(Abbreviate.abbreviate_typ(~available=10_000, ty))),
+      show_typ(fst(Test_Abbreviate.abbreviate_typ(~available=10_000, ty))),
     )
   );
 
@@ -1370,7 +1363,7 @@ let show_any = (any: Any.t): string =>
 let sweep_exp = (e: Exp.t) => {
   let full = show_any(Exp(e));
   for (budget in 0 to String.length(full) + 3) {
-    let (kept, _) = Abbreviate.abbreviate_exp(~available=budget, e);
+    let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=budget, e);
     check(bool, full, true, !String.is_empty(show_any(Exp(kept))));
   };
   /* `<function>` is invalid text, so a space sets it off from a `.`. */
@@ -1384,7 +1377,7 @@ let sweep_exp = (e: Exp.t) => {
       ~f=(shown, (folded, abbreviated)) =>
       String.substr_replace_all(shown, ~pattern=folded, ~with_=abbreviated)
     );
-  let (kept, _) = Abbreviate.abbreviate_exp(~available=200, e);
+  let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=200, e);
   check(string, "ample budget", whole, show_any(Exp(kept)));
 };
 
@@ -1570,14 +1563,14 @@ let coverage_tests =
           let ty = t(Sig([item, sig_item(SigLet(pat(Var("z"))))]));
           for (i in 0 to 60 / every) {
             let budget = i * every;
-            let (kept, _) = Abbreviate.abbreviate_typ(~available=budget, ty);
+            let (kept, _) = Test_Abbreviate.abbreviate_typ(~available=budget, ty);
             let shown = show_any(Typ(kept));
             check(bool, n, true, !String.is_empty(shown));
             check(
               bool,
               Printf.sprintf("%s within %d columns: %s", n, budget, shown),
               true,
-              Test_Abbreviate.display_width(shown) <= max(1, budget) + slack,
+              Test_Abbreviate.display_width(shown) <= max(1, budget),
             );
           };
         },

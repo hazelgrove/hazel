@@ -28,6 +28,17 @@ let pat_to_seg = (pat: Pat.t): Segment.t =>
   ExpToSegment.any_to_segment(~settings=abbrev_settings, Pat(pat));
 let seg_to_str = Printer.of_segment(~holes="?");
 
+let measure = any => {
+    let seg = ExpToSegment.any_to_segment(~settings=abbrev_settings,any);
+    (seg,display_width(seg_to_str(seg)));
+};
+let abbreviate_exp = (~available, e) => {
+    let (x,_,w) = Abbreviate.abbreviate_exp(~render=e=>measure(Exp(e)),~available,e);
+    (x,w);
+};
+let abbreviate_pat = Abbreviate.abbreviate_pat(~render=p=>measure(Pat(p)));
+let abbreviate_typ = Abbreviate.abbreviate_typ(~render=t=>measure(Typ(t)));
+
 /* Render an expression to string using the same pipeline as ProbeProj */
 let render_exp = (exp: Exp.t): string => {
   exp |> exp_to_seg |> seg_to_str;
@@ -52,7 +63,7 @@ let parse = (src: string): Exp.t =>
 
 /* Abbreviate at given budget, render to string */
 let abbreviate_term_and_render = (~available: int, term: Exp.t): string => {
-  let (abbreviated, _length) = Abbreviate.abbreviate_exp(~available, term);
+  let (abbreviated, _length) = abbreviate_exp(~available, term);
   render_exp(abbreviated);
 };
 
@@ -107,7 +118,7 @@ let check_monotonicity = (name: string, src: string): unit => {
 /* Helper: run abbreviation on already-parsed expression */
 let run_abbreviation = (~available: int, exp: Exp.t): Exp.t => {
   let (abbreviated: Exp.t, _length: int) =
-    Abbreviate.abbreviate_exp(~available, exp);
+    abbreviate_exp(~available, exp);
   abbreviated;
 };
 
@@ -345,7 +356,7 @@ let check_hard_cap = (~render=render_exp, name: string, src: string): unit => {
       ();
     } else {
       let rendered =
-        render(fst(Abbreviate.abbreviate_exp(~available=budget, term)));
+        render(fst(abbreviate_exp(~available=budget, term)));
       let len = display_width(rendered);
       if (len > budget && violation^ == None) {
         violation :=
@@ -446,7 +457,7 @@ let type_argument_tests = {
     ExpToSegment.any_to_segment(~settings=abbrev_settings, Typ(t))
     |> seg_to_str;
   let abbreviated = (~available: int): string =>
-    render(fst(Abbreviate.abbreviate_typ(~available, typ())));
+    render(fst(abbreviate_typ(~available, typ())));
   let ints = (rendered: string): int =>
     List.length(
       String.substr_index_all(rendered, ~may_overlap=false, ~pattern="Int"),
@@ -894,7 +905,7 @@ let float_tests = [
       [(4.0, 12, "4.0"), (0.1 +. 0.2, 8, "0.30000…")],
       ~f=((f, available, expected)) => {
         let (pat, _) =
-          Abbreviate.abbreviate_pat(
+          abbreviate_pat(
             ~available,
             IdTagged.FreshGrammar.Pat.float(f),
           );
@@ -1225,7 +1236,7 @@ let number_tests = [
     `Quick,
     () => {
       let (pat, _) =
-        Abbreviate.abbreviate_pat(
+        abbreviate_pat(
           ~available=8,
           IdTagged.FreshGrammar.Pat.float(1e20),
         );
@@ -1491,7 +1502,7 @@ let colour_tests = [
     () => {
       let shown = (budget, src) => {
         let (exp, width) =
-          Abbreviate.abbreviate_exp(~available=budget, parse(src));
+          abbreviate_exp(~available=budget, parse(src));
         (render_exp(exp), width);
       };
       check(
@@ -1513,7 +1524,7 @@ let colour_tests = [
           List.range(3, 16),
           ~f=budget => {
             let (exp, width) =
-              Abbreviate.abbreviate_exp(~available=budget, parse(src));
+              abbreviate_exp(~available=budget, parse(src));
             let shown = render_exp(exp);
             check(
               int,
@@ -1592,7 +1603,7 @@ let colour_tests = [
     `Quick,
     () => {
       let (pat, _) =
-        Abbreviate.abbreviate_pat(
+        abbreviate_pat(
           ~available=5,
           IdTagged.FreshGrammar.Pat.float(1.0 /. 3.0),
         );

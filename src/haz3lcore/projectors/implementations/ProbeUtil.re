@@ -15,20 +15,17 @@ let seg_of_exp = (utility: utility, exp: Exp.t): (Segment.t, int) => {
   (seg, len_seg(utility, seg));
 };
 
-let abbreviate = (utility: utility, available: int, exp: Exp.t): (Exp.t, int) =>
-  exp
-  |> DHExp.strip_ascriptions
-  |> Exp.strip_projectors
-  |> (
-    utility.show_implicit_quantifiers
-      ? Fun.id : ImplicitQuantification.strip_exp
-  )
-  |> Abbreviate.abbreviate_exp(~available);
+let show = (utility,available,exp) =>
+  Abbreviate.abbreviate_exp(~render=seg_of_exp(utility),~available,exp);
 
-let abbreviated_seg_of =
-    (utility: utility, available: int, exp: Exp.t): (Segment.t, int) => {
-  let (abbr_exp, _length) = abbreviate(utility, available, exp);
-  seg_of_exp(utility, abbr_exp);
+let abbreviate = (utility,available,exp) => {
+  let (e,_,w)=show(utility,available,exp);
+  (e,w);
+};
+
+let abbreviated_seg_of = (utility,available,exp) => {
+  let (_,s,w)=show(utility,available,exp);
+  (s,w);
 };
 
 let width_at = (utility: utility, exp: Exp.t, budget: int): int =>
