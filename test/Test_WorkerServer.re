@@ -155,6 +155,7 @@ let request =
   {
     previous: None,
     input: {
+      question: None,
       program: Stitched(exp),
       settings: CoreSettings.on,
       pinned: None,

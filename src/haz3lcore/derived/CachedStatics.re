@@ -1,8 +1,19 @@
 open Util;
 open Language;
 
+/* Relations that cannot be recovered from individual inspector records. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type relations = {
+  sites: Util.Id.Map.t(list(Util.Id.t)),
+  bindings: Util.Id.Map.t(Util.Id.t),
+  definitions_of: Util.Id.Map.t(Util.Id.t),
+  projections: Util.Id.Map.t(Language.Exp.t),
+  sorts: Util.Id.Map.t(Language.Sort.t),
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  relations: option(relations),
   /* The previous walk belongs to this editor only. */
   definitions:
     option([@opaque] [@sexp.opaque] [@yojson.opaque] Statics.cache),
@@ -37,6 +48,7 @@ let fresh_revision = {
 };
 let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
+  relations: None,
   definitions: None,
   term: {
     term: Tuple([]),
@@ -212,6 +224,7 @@ let init_from_term =
       : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
   let revision = fresh_revision();
   {
+    relations: None,
     definitions,
     term,
     elaborated,

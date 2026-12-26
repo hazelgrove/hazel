@@ -43,7 +43,10 @@ module ServerMessage: {
     | NeedFull(ack)
     | Ack(ack)
     | Checking(ack)
-    | Checked(ack)
+    | Checked({
+        request_id: int,
+        reply: option(Haz3lcore.PageReply.t),
+      })
     | Stream(stream)
     | Result(result)
     | Coverage(string);

@@ -1,5 +1,16 @@
+/* Relations that cannot be recovered from individual inspector records. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type relations = {
+  sites: Util.Id.Map.t(list(Util.Id.t)),
+  bindings: Util.Id.Map.t(Util.Id.t),
+  definitions_of: Util.Id.Map.t(Util.Id.t),
+  projections: Util.Id.Map.t(Language.Exp.t),
+  sorts: Util.Id.Map.t(Language.Sort.t),
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  relations: option(relations),
   definitions: option(Language.Statics.cache),
   term: Language.Exp.t,
   elaborated: Language.Exp.t,

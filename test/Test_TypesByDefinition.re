@@ -468,7 +468,7 @@ let retained = () => {
           };
         })()|},
     );
-  let count = walk: int =>
+  let count = (walk): int =>
     Js.Unsafe.fun_call(mark, [|Js.Unsafe.inject(walk)|]);
   let seg = CorpusUtil.seg_of("let a = 1 in let b = a in b");
   let (changed, _) =

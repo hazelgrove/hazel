@@ -63,7 +63,10 @@ module ServerMessage = {
     | NeedFull(ack)
     | Ack(ack)
     | Checking(ack)
-    | Checked(ack)
+    | Checked({
+        request_id: int,
+        reply: option(Haz3lcore.PageReply.t),
+      })
     | Stream(stream)
     | Result(result)
     /* The worker's coverage counters so far, after each Result; see
@@ -262,6 +265,7 @@ type runtime =
 
 type model = {
   copies: Request.copies,
+  walk: option(Haz3lcore.CachedStatics.t),
   revision: int,
   runtime,
   slice_already_scheduled: bool,
@@ -283,6 +287,7 @@ let slice_step_budget = 5000;
 let total_step_limit = 100_000_000;
 let initial_model = {
   copies: Request.empty,
+  walk: None,
   revision: 0,
   runtime: Idle,
   slice_already_scheduled: false,
@@ -323,8 +328,7 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
   x;
 };
 
-let start_evaluation = (value: Request.value): evaluation_start => {
-  let req_value = Request.prepare(value);
+let start_prepared = (req_value: Request.prepared): evaluation_start => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     timed_eval(() =>
@@ -340,6 +344,8 @@ let start_evaluation = (value: Request.value): evaluation_start => {
   | evaluation => Yielding(evaluation)
   };
 };
+
+let start_evaluation = value => start_prepared(Request.prepare(value));
 
 /* All worker→client messages cross postMessage in the Active encoding
  * (see ENCODING above): posting the live value graph overflows Chrome's
@@ -425,11 +431,49 @@ let rec evaluate_next_batch_item =
     /* While this cell parses and checks, even a new request's Ack
        must wait. Always end this phase, including on a cell error. */
     post_message(Checking({ request_id: request_id }));
+    let prepare = () =>
+      switch (req_value.Request.input.question) {
+      | None => (model, None, Request.prepare(req_value))
+      | Some(question) =>
+        let last =
+          Option.value(model.walk, ~default=Haz3lcore.CachedStatics.empty);
+        let walk = Request.check_program(~last, req_value);
+        let reply = Haz3lcore.PageReply.answer(question, walk);
+        let input =
+          Request.of_statics(
+            ~prev=req_value.prev,
+            ~pinned=req_value.input.pinned,
+            walk,
+          );
+        (
+          {
+            ...model,
+            walk: Some(walk),
+          },
+          Some(reply),
+          input,
+        );
+      };
+    let prepared =
+      try(Ok(prepare())) {
+      | exn => Error(exn)
+      };
+    let (model, reply) =
+      switch (prepared) {
+      | Ok((next, reply, _)) => (next, reply)
+      | Error(_) => (model, None)
+      };
+    post_message(
+      Checked({
+        request_id,
+        reply,
+      }),
+    );
     switch (
-      Fun.protect(
-        ~finally=() => post_message(Checked({ request_id: request_id })),
-        () => start_evaluation(req_value),
-      )
+      switch (prepared) {
+      | Error(exn) => raise(exn)
+      | Ok((_, _, value)) => start_prepared(value)
+      }
     ) {
     | exception exn =>
       /* A preparation failure belongs to this cell. Keep its siblings running. */
@@ -663,6 +707,7 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
           ...model^,
           runtime: Idle,
           revision: request_id,
+          walk: keep ? model^.walk : None,
           copies: keep ? model^.copies : Request.empty,
         });
       }

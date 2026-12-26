@@ -227,7 +227,7 @@ let rec setup_worker_message_handler = worker => {
           | Some(latest) => retry(latest)
           }
         );
-      | ServerMessage.Checked({ request_id }) =>
+      | ServerMessage.Checked({ request_id, _ }) =>
         clear_timer(check_timeout_id);
         Option.iter(
           latest_request^,

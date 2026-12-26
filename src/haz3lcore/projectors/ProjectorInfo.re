@@ -100,6 +100,19 @@ let utility_hidden =
     ExpToSegment.in_scope_everywhere,
   );
 
+let projection_id = (p: Piece.projector) => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  if (P.elaborate_syntax) {
+    let seg = Piece.unparenthesize(p.syntax);
+    let inner_id =
+      try(Some(Segment.root_id(Segment.skel(seg), seg))) {
+      | _ => None
+      };
+    inner_id;
+  } else {
+    None;
+  };
+};
 let mk_info =
     (
       ~show_implicit_quantifiers: bool,
@@ -128,19 +141,9 @@ let mk_info =
               );
          }),
     elaborated: {
-      let (module P) = ProjectorInit.to_module(p.kind);
-      if (P.elaborate_syntax) {
-        let seg = Piece.unparenthesize(p.syntax);
-        let inner_id =
-          try(Some(Segment.root_id(Segment.skel(seg), seg))) {
-          | _ => None
-          };
-        Option.bind(inner_id, ~f=id =>
-          PageStatics.optional(PageStatics.projection(statics, id))
-        );
-      } else {
-        None;
-      };
+      Option.bind(projection_id(p), ~f=id =>
+        PageStatics.optional(PageStatics.projection(statics, id))
+      );
     },
     utility:
       switch (info) {

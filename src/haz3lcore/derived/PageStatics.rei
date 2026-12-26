@@ -60,6 +60,7 @@ type problems = {
   errors: list(Language.Id.t),
   warnings: list(Language.Id.t),
 };
+let sort: (t, Language.Id.t) => option(Language.Sort.t);
 let problems: t => answer(problems);
 let marks: t => problems;
 /* Just the elaborated subexpression requested by a projector. */

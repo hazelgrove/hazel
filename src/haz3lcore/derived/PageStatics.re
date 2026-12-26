@@ -11,6 +11,7 @@ type problems = {
 /* Keep neither a zipper nor the debounce's catch_up closure in a view cache.
    In particular a pending source cannot retain the previous editor. */
 type data = {
+  relations: option(CachedStatics.relations),
   info_map: Statics.Map.t,
   elaborated: Exp.t,
   problems,
@@ -23,6 +24,7 @@ let completion = s => checked(s, s => s.completion);
 let of_cache = s =>
   checked(s, s =>
     {
+      relations: s.relations,
       info_map: s.info_map,
       elaborated: s.elaborated,
       problems: {
@@ -41,6 +43,7 @@ let local = (~elaborated=CachedStatics.empty.elaborated, info_map) =>
   Current(
     0,
     {
+      relations: None,
       info_map,
       elaborated,
       problems: {
@@ -107,37 +110,74 @@ let refine_sort = (~info_map as s: t, ~id, mold_out) =>
   | Current(_, s) =>
     Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out)
   };
+let related = (s, local, remote) =>
+  switch (s.relations) {
+  | None => local()
+  | Some(r) => remote(r)
+  };
 let binding = (s, id) =>
   ask(s, s =>
-    Option.bind(
-      Statics.Map.lookup(id, s.info_map),
-      ~f=Statics.Map.binding_site_of(s.info_map),
+    related(
+      s,
+      () =>
+        Option.bind(
+          Statics.Map.lookup(id, s.info_map),
+          ~f=Statics.Map.binding_site_of(s.info_map),
+        ),
+      r => Id.Map.find(r.bindings, id),
     )
   );
 let binding_site_of = (s, id) => optional(binding(s, id));
 let enclosing_let_of_binding = (~statics, ~binding_id) =>
   optional(
     ask(statics, s =>
-      Statics.Map.enclosing_let_of_binding(~statics=s.info_map, ~binding_id)
+      related(
+        s,
+        () =>
+          Statics.Map.enclosing_let_of_binding(
+            ~statics=s.info_map,
+            ~binding_id,
+          ),
+        r => Id.Map.find(r.definitions_of, binding_id),
+      )
     ),
   );
 let sites = (s, id) =>
   ask(s, s =>
-    Option.value_map(
-      Statics.Map.lookup(id, s.info_map),
-      ~default=[],
-      ~f=ci => {
-        /* A projected type is indicated at the dot but its reference is the label. */
-        let current_id =
-          switch ((ci: Info.t)) {
-          | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
-            Label.rep_id(label)
-          | _ => Info.id_of(ci)
-          };
-        Statics.Map.var_highlight_ids(s.info_map, ci)
-        |> List.filter(~f=id => !Id.equal(id, current_id));
-      },
+    related(
+      s,
+      () =>
+        Option.value_map(
+          Statics.Map.lookup(id, s.info_map),
+          ~default=[],
+          ~f=ci => {
+            /* A projected type is indicated at the dot but its reference is the label. */
+            let current_id =
+              switch ((ci: Info.t)) {
+              | InfoTyp({
+                  user_term: { term: ProdProjection(_, label), _ },
+                  _,
+                }) =>
+                Label.rep_id(label)
+              | _ => Info.id_of(ci)
+              };
+            Statics.Map.var_highlight_ids(s.info_map, ci)
+            |> List.filter(~f=id => !Id.equal(id, current_id));
+          },
+        ),
+      r => Id.Map.find(r.sites, id) |> Option.value(~default=[]),
     )
+  );
+let sort = (s, id) =>
+  optional(
+    ask(s, s =>
+      related(
+        s,
+        () =>
+          Option.map(Statics.Map.lookup(id, s.info_map), ~f=Info.sort_of),
+        r => Id.Map.find(r.sorts, id),
+      )
+    ),
   );
 let problems = s => ask(s, s => s.problems);
 let marks = s =>
@@ -148,7 +188,14 @@ let marks = s =>
       warnings: [],
     }
   };
-let projection = (s, id) => ask(s, s => Exp.find_by_id(id, s.elaborated));
+let projection = (s, id) =>
+  ask(s, s =>
+    related(
+      s,
+      () => Exp.find_by_id(id, s.elaborated),
+      r => Id.Map.find(r.projections, id),
+    )
+  );
 let same = (s: t, t: t) =>
   switch (s, t) {
   | (Current(_, s), Current(_, t)) =>

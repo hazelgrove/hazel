@@ -355,15 +355,72 @@ let fast_tab = () => {
   Alcotest.(check(string, "Tab during debounce", immediate, commit(Defer)));
 };
 
+/* Deliver a real wire answer twice, then out of order against a different
+   request. Compare the drawn page with one that never used a worker. */
+let delivered = (~root, z) => {
+  let model = Code.Model.mk(Editor.Model.mk(~root, z));
+  let now = calculate(~is_edited=true, ~statics_mode=Force, model);
+  let waiting = calculate(~is_edited=true, ~statics_mode=Defer, model);
+  let request_id = waiting.statics.requested;
+  let input =
+    WorkerProgram.input(~settings, ~ana=None, ~pinned=None, now.statics);
+  let cache =
+    WorkerProgram.check_program(
+      ~last=CachedStatics.empty,
+      {
+        input,
+        previous: None,
+        prev: IncrEval.empty,
+      },
+    );
+  let reply = PageReply.answer(PageReply.question(waiting.editor), cache);
+  let wire =
+    WorkerServer.Active.encode_response(
+      Checked({
+        request_id,
+        reply: Some(reply),
+      }),
+    );
+  switch (WorkerServer.Active.decode_response(wire)) {
+  | Checked({ request_id, reply: Some(reply) }) =>
+    let receive = PageReply.receive(~request_id, reply);
+    let late = {
+      ...waiting.statics,
+      requested: request_id + 1,
+    };
+    require("displaced", phys_equal(receive(late), late));
+    let statics = receive(waiting.statics);
+    require("duplicate", phys_equal(receive(statics), statics));
+    let arrived =
+      calculate(
+        ~is_edited=false,
+        ~statics_mode=Normal,
+        {
+          ...waiting,
+          statics,
+        },
+      );
+    require("worker display", Poly.equal(shown(now), shown(arrived)));
+  | _ => QCheck.Test.fail_report("lost reply")
+  };
+};
+
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
-    "answers agree with direct reads at both roots",
+    "late and duplicate replies agree with a local check",
     cases,
-    through_edits((~root, z) => agreement(~root, z)),
+    through_edits((~root, z) => delivered(~root, z)),
   )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "answers agree with direct reads at both roots",
+      cases,
+      through_edits((~root, z) => agreement(~root, z)),
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=100,

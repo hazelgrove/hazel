@@ -1269,6 +1269,7 @@ let messages =
                   "cell",
                   (
                     {
+                      question: None,
                       program: Stitched(expr),
                       settings: CoreSettings.on,
                       ana: None,

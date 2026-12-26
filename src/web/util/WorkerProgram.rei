@@ -9,6 +9,7 @@ type program('a) =
 
 [@deriving sexp]
 type input('a) = {
+  question: option(PageReply.question),
   program: program('a),
   settings: CoreSettings.t,
   ana: option(Typ.t),
@@ -51,6 +52,7 @@ let input:
     CachedStatics.t
   ) =>
   input(Segment.t);
+let check_program: (~last: CachedStatics.t=?, value) => CachedStatics.t;
 let prepare: value => prepared;
 let of_statics:
   (

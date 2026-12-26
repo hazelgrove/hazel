@@ -161,6 +161,7 @@ let edit_law = {
 
 let raw = (segment): value => {
   input: {
+    question: None,
     program: Pieces(segment, Exp),
     settings: CoreSettings.on,
     ana: None,
