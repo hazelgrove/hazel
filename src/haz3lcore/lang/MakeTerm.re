@@ -123,6 +123,9 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
    module items to isolate breakage — valid items keep their statics. */
 let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
+  /* A rejected modifier contains a single item. Keep it grouped so
+     it cannot contribute bindings to the enclosing module. */
+  | MultiHole([Mod(_)]) => [m]
   | MultiHole(kids) =>
     kids
     |> List.map(
@@ -1091,7 +1094,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            IMPORTANT: Only absorb for MultiHole (multiple items with semicolons).
            Single items have ModLet/ModType IDs that would conflict with expansion. */
         switch (body) {
-        | { term: EmptyHole, _ } => ret(Module([body]))
+        | { term: EmptyHole | MultiHole([Mod(_)]), _ } =>
+          ret(Module([body]))
         | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
           (Module(flatten_mod(body)), ids);
@@ -1906,7 +1910,20 @@ and mod_ = unsorted => {
           Grammar.ModType(q, p, d),
           ids(unsorted) @ IdTagged.ids(inner),
         )
-      | _ => (mod_term(unsorted), ids(unsorted))
+      | ModLet(Private | Readonly, _, _)
+      | ModType(Private | Readonly, _, _)
+      | ModuleMod(Private | Readonly, _, _)
+      | ModTheorem(_)
+      | ModUse(_)
+      | ModFilter(_)
+      | ModExp(_)
+      | ModVal(_)
+      | ModRenamed(_)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) =>
+        set_lexeme(word == Private ? "private" : "readonly");
+        (Grammar.MultiHole([Mod(inner)]), ids(unsorted));
       };
     | _ => (mod_term(unsorted), ids(unsorted))
     };

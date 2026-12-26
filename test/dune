@@ -36,6 +36,7 @@
 (alias
  (name files-tests-read)
  (deps
+  ../docs/module-item-design.md
   goldens/colors.tsv
   ../src/web/www/index.html
   ../src/web/www/prebundle.js

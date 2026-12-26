@@ -205,7 +205,14 @@ and go_mod_items =
       |> Set.of_list((module String)),
     );
   let binding =
-      (env, item: Mod.t, p, e, unrenamed: (Pat.t, Exp.t) => Mod.term) => {
+      (
+        env,
+        item: Mod.t,
+        p,
+        e,
+        ~rename=(labels, p, e): Mod.term => ModRenamed(labels, p, e),
+        unrenamed: (Pat.t, Exp.t) => Mod.term,
+      ) => {
     let e = go(avoid, env, e);
     let (env', p') =
       in_pat(~renames=Set.mem(captured^), avoid, env, env, p);
@@ -222,11 +229,7 @@ and go_mod_items =
     let term: Mod.term =
       switch (renamed) {
       | [] => unrenamed(p', e)
-      | [_, ..._] =>
-        switch (item.term) {
-        | ModTheorem(_) => ModTheorem(renamed, p', e)
-        | _ => ModRenamed(renamed, p', e)
-        }
+      | [_, ..._] => rename(renamed, p', e)
       };
     (
       env',
@@ -244,7 +247,14 @@ and go_mod_items =
         let (env', item') =
           switch (item.term) {
           | ModTheorem(_, p, e) =>
-            binding(env, item, p, e, (p, e) => ModTheorem([], p, e))
+            binding(
+              env,
+              item,
+              p,
+              e,
+              ~rename=(labels, p, e) => ModTheorem(labels, p, e),
+              (p, e) => ModTheorem([], p, e),
+            )
           | ModUse(t) => (
               env,
               {

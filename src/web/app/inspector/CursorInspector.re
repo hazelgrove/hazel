@@ -1214,11 +1214,7 @@ let exp_mark_err_view =
       ),
     )
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
-  | BadTheorem(typ) =>
-    div_err([
-      text("Theorem pattern is not of the form p : t, got "),
-      view_type(typ),
-    ])
+  | BadTheorem(_) => div_err([text(Haz3lcore.ErrorPrint.bad_theorem)])
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
   | TypKindMismatch(_)
@@ -1568,8 +1564,7 @@ let mod_view =
       view_type(~globals, ~ctx, bad_typ),
       text(" for number operators and literals."),
     ])
-  | Some(BadTheorem(_)) =>
-    div_err([text("A theorem needs a variable name.")])
+  | Some(BadTheorem(_)) => div_err([text(Haz3lcore.ErrorPrint.bad_theorem)])
   | Some(InexhaustiveMatch(_, example)) =>
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(

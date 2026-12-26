@@ -341,6 +341,7 @@ let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
   );
 let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
 
+let bad_theorem = "A theorem needs a variable name.";
 let hidden_error: Mark.hidden_error => string =
   fun
   | Unnamed(name) =>
@@ -567,11 +568,7 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
-  | BadTheorem(typ) =>
-    prn(
-      "Theorem pattern is not of the form p : t, got %s",
-      Print.typ(~ctx, typ),
-    )
+  | BadTheorem(_) => bad_theorem
   | LabelNotFound(name, labels) =>
     string_of_parts(~ctx, label_not_found_parts(name, labels))
   | HiddenType(problem) => hidden_error(problem)

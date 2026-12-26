@@ -52,4 +52,5 @@ let string_of_marks: (Language.Info.t, list(Language.Mark.t)) => string;
 let term_string_of: Language.Info.t => string;
 let all: Language.Statics.Map.t => list(string);
 
+let bad_theorem: string;
 let hidden_error: Language.Mark.hidden_error => string;

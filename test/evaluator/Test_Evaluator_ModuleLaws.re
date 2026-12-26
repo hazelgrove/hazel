@@ -1572,6 +1572,151 @@ let scoped_law =
     same_observations,
   );
 
+let design_table = () => {
+  let path =
+    List.find_exn(
+      ["docs/module-item-design.md", "../docs/module-item-design.md"],
+      ~f=Stdlib.Sys.file_exists,
+    );
+  let rows =
+    In_channel.read_lines(path)
+    |> List.filter(~f=String.is_prefix(_, ~prefix="| `"));
+  check(int, "examples", 31, List.length(rows));
+  List.iter(rows, ~f=line =>
+    switch (String.split(line, ~on='|') |> List.map(~f=String.strip)) {
+    | ["", source, expected, result, ""] =>
+      let source = String.strip(source, ~drop=Char.equal('`'));
+      let (ty, errors, tests, _, v) = observations(source);
+      let typ =
+        Haz3lcore.ErrorPrint.Print.typ(~ctx=Lazy.force(builtins), ty);
+      let (expected_type, error) =
+        switch (expected) {
+        | "bad theorem binder" => (
+            None,
+            Some("A theorem needs a variable name."),
+          )
+        | "unbound p" => (None, Some("Variable p is not bound"))
+        | "incompatible member" => (
+            None,
+            Some("Expecting type { let p:Bool }"),
+          )
+        | "missing p" => (None, Some("Module has no member p"))
+        | "Int, expected Bool at 1" => (
+            Some("Int"),
+            Some("  1\nNature of error: Expecting type Bool"),
+          )
+        | "Int, invalid use" => (Some("Int"), Some("Cannot use type Bool"))
+        | ty => (Some(ty), None)
+        };
+      switch (error) {
+      | None => check(list(string), source, [], errors)
+      | Some(substring) =>
+        switch (errors) {
+        | [message] =>
+          check(
+            bool,
+            source ++ message,
+            true,
+            String.is_substring(message, ~substring),
+          )
+        | _ => fail(source ++ String.concat(errors))
+        }
+      };
+      let expand = (s, pattern, with_) =>
+        String.substr_replace_all(s, ~pattern, ~with_);
+      let compact = s => String.filter(s, ~f=c => !Char.is_whitespace(c));
+      Option.iter(expected_type, ~f=t =>
+        check(
+          string,
+          source,
+          compact(expand(t, "P", "proof_of true end")),
+          compact(typ),
+        )
+      );
+      let (result, status) =
+        switch (result) {
+        | "{}, pass" => ("{}", ["Pass"])
+        | "p₀, fail" => ("p₀", ["Fail"])
+        | "({}, 3), outer addition visible" =>
+          let e = AtOnce.exp(source);
+          /* The stepper freshens ids after every step. */
+          let outer = (e: Exp.t) =>
+            switch (e.term) {
+            | Parens({ term: Tuple([_, Unlabeled(outer)]), _ })
+            | Tuple([_, Unlabeled(outer)]) => Exp.rep_id(outer)
+            | _ => fail(Exp.show(e))
+            };
+          let rec visible = (fuel, e) =>
+            if (fuel == 0) {
+              false;
+            } else {
+              switch (
+                EvaluatorStep.get_status(
+                  ~settings=CoreSettings.on,
+                  e,
+                  Builtins.env_init,
+                )
+              ) {
+              | AvailableSteps(steps)
+                  when
+                    List.exists(steps, ~f=step =>
+                      Id.equal(outer(e), EvaluatorStep.get_step_id(step))
+                    ) =>
+                true
+              | _ =>
+                Option.exists(next_step(e), ~f=e => visible(fuel - 1, e))
+              };
+            };
+          check(bool, source, true, visible(20, elaborate(e)));
+          ("({}, 3)", []);
+        | v => (v, [])
+        };
+      check(list(string), source, status, tests);
+      if (!String.equal(result, "—")) {
+        let expected = expand(result, "p₀", "proof_object true end");
+        check(string, source, expected, v);
+      };
+    | _ => fail(line)
+    }
+  );
+};
+let modifier_tests =
+  List.map(
+    [
+      "theorem p = true",
+      "use Float",
+      "hide 1",
+      "eval 1",
+      "pause 1",
+      "debug 1",
+      "type T = Int",
+      "module M = {}",
+      "1",
+      "test true end",
+    ],
+    ~f=item =>
+    test_case(
+      "Reject private " ++ item,
+      `Quick,
+      () => {
+        let code = "{ private " ++ item ++ " }";
+        let messages = errors(parse_exp(code));
+        check(
+          bool,
+          code,
+          true,
+          List.exists(
+            messages,
+            ~f=
+              String.is_substring(
+                _,
+                ~substring="private can only precede let",
+              ),
+          ),
+        );
+      },
+    )
+  );
 let tests = (
   "Evaluator.ModuleLaws",
   scoped_law
@@ -1700,5 +1845,32 @@ let tests = (
       gen_with_hole,
       binds_a_hole_as_a_hole_item,
     ),
-  ],
+    test_case(
+      "A rejected private theorem contributes no member",
+      `Quick,
+      () => {
+        let messages =
+          errors(
+            parse_exp("module M = { private theorem p = true } in M.p"),
+          );
+        check(
+          bool,
+          "not exported",
+          true,
+          List.exists(
+            messages,
+            ~f=String.is_substring(_, ~substring="Module has no member p"),
+          ),
+        );
+        check(
+          list(string),
+          "a private let is in scope",
+          [],
+          errors(parse_exp("{ private let x = 1; let y = x }")),
+        );
+      },
+    ),
+    test_case("The module item design table", `Slow, design_table),
+  ]
+  @ modifier_tests,
 );
