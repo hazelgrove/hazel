@@ -473,10 +473,15 @@ let law = {
   let left_out = aim("with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
-  let left = aim("with an unknown type, a hole or a known fault");
+  let with_error = aim("with an error");
+  let unknown = aim("with an unknown type or a hole");
+  let known_fault = aim("broken by a known fault");
   let too_long = aim("too long");
   let edited = aim("edits without an error compared");
   let marked = aim("edits with an error");
+  let edited_unknown = aim("edits with an unknown type or a hole");
+  let edited_known_fault = aim("edits broken by a known fault");
+  let edited_too_long = aim("edits too long");
   QuickAndSlow.law(
     ~quick=2,
     ~count=80,
@@ -486,10 +491,15 @@ let law = {
       left_out,
       at_two_types,
       at_labels,
-      left,
+      with_error,
+      unknown,
+      known_fault,
       too_long,
       edited,
       marked,
+      edited_unknown,
+      edited_known_fault,
+      edited_too_long,
     ],
     "A program without errors and unknown types never gets stuck",
     QCheck.make(
@@ -509,10 +519,10 @@ let law = {
       let reach = QuickAndSlow.reach;
       switch (judged) {
       | Breaks(why) => Alcotest.fail(why)
-      | Marked
+      | Marked => reach(with_error)
       | With_hole
-      | With_unknown_type
-      | Known_fault => reach(left)
+      | With_unknown_type => reach(unknown)
+      | Known_fault => reach(known_fault)
       | Too_long => reach(too_long)
       | Safe(_, is_all) =>
         let (_, elab) = StandaloneProgram.statics_and_elab(exp);
@@ -535,9 +545,9 @@ let law = {
         | Marked => reach(marked)
         | Safe(_) => reach(edited)
         | With_hole
-        | With_unknown_type
-        | Known_fault
-        | Too_long => ()
+        | With_unknown_type => reach(edited_unknown)
+        | Known_fault => reach(edited_known_fault)
+        | Too_long => reach(edited_too_long)
         }
       );
       true;
