@@ -49,8 +49,8 @@ class PerfCompare(unittest.TestCase):
         (self.head / "bench").mkdir(parents=True)
         base.mkdir()
         shutil.copy(SCRIPT, self.head / "bench")
-        for name in ["dune", "editorWork.re", "editorWork.rei", "perf_work.re",
-                     "perf_incr.re", "hazel_bench.re"]:
+        for name in ["dune", "editorWork.re", "editorWork.rei", "sameResults.re",
+                     "sameResults.rei", "perf_work.re", "perf_incr.re", "hazel_bench.re"]:
             (self.head / "bench" / name).write_text("")
         prefix, tools = root / "switch", root / "tools"
         (prefix / "bin").mkdir(parents=True)
