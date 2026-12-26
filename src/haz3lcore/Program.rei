@@ -19,8 +19,9 @@ let place: (cell, t) => option(Zipper.t);
 let edit: (cell, Zipper.t => Zipper.t, t) => t;
 /* Local movement and layout require a convex segment. Put the
    temporary end hole on the copy and take it off before an edit. */
-let for_editor: cell => Zipper.t;
-let from_editor: cell => cell;
+let for_editor: (~first: bool, cell) => Zipper.t;
+let from_editor: (~first: bool, cell, Zipper.t) => cell;
+let place_editor: (Id.t, Zipper.t, t) => option(Zipper.t);
 let has_padding: (Id.t, Segment.t) => bool;
 /* Whether only the temporary end hole is to the right of the caret. */
 let before_padding: (Id.t, Zipper.t) => bool;

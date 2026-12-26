@@ -5,14 +5,17 @@ module Broken = Test_CompletionLaw.Broken;
 let check = (z, program) => {
   let source = Zipper.zip(z);
   let copies =
-    List.concat_map(Program.cells(program), ~f=c =>
-      Zipper.zip(
-        Program.from_editor({
-          ...c,
-          zipper: Program.for_editor(c),
-        }).
-          zipper,
-      )
+    List.concat(
+      List.mapi(
+        Program.cells(program),
+        ~f=(i, c) => {
+          let first = i == 0;
+          Zipper.zip(
+            Program.from_editor(~first, c, Program.for_editor(~first, c)).
+              zipper,
+          );
+        },
+      ),
     );
   if (!Segment.same_pieces(source, copies)) {
     QCheck.Test.fail_report(
@@ -176,14 +179,14 @@ let elsewhere =
             None,
           ),
         );
-      let local = Zipper.caret_to_start(Program.for_editor(c));
+      let local = Zipper.caret_to_start(Program.for_editor(~first=false, c));
       let measured = CachedSyntax.init(~root=c.root, local).measured;
       let local =
         Option.value_exn(
           Move.to_point(
             ~measured,
             ~goal={
-              row: 1,
+              row: 0,
               col: 10,
             },
             local,
@@ -192,10 +195,7 @@ let elsewhere =
       let action = Action.Insert(Int.to_string(digit));
       let next =
         Program.edit(
-          Program.from_editor({
-            ...c,
-            zipper: local,
-          }),
+          Program.from_editor(~first=false, c, local),
           z => F.apply_at(~root, z, action),
           p,
         );

@@ -105,7 +105,7 @@ let arrows = () =>
     let down = press(step, at_end, "ArrowDown");
     check(bool, "down goes on", true, CellStack.active(stack(down), y));
     /* No editor follows the last one: the caret stays at its end. */
-    let last = step(both, act(In(y, point(1, 16))));
+    let last = step(both, act(In(y, point(0, 16))));
     let stay = press(step, last, "ArrowRight");
     check(bool, "right stays", true, CellStack.active(stack(stay), y));
   });
@@ -132,13 +132,12 @@ let column = () =>
     check_point("typed", (1, 4), m, f);
     let m = press(step, m, "ArrowDown");
     check_point("down from where the typing ended", (2, 4), m, f);
-    /* Through a short line, and the empty first line of the next editor. */
+    /* Through a short line, and directly to the next editor. */
     let m = step(both, act(In(f, point(1, 12))));
     let m = press(step, m, "ArrowDown");
     check_point("the short line's end", (2, 8), m, f);
     let m = press(step, m, "ArrowDown");
-    let m = press(step, m, "ArrowDown");
-    check_point("the column again in the next editor", (1, 12), m, y);
+    check_point("the column again in the next editor", (0, 12), m, y);
   });
 
 let menu = () =>
@@ -298,7 +297,7 @@ let jump = () =>
               Move(
                 Point(
                   {
-                    row: 1,
+                    row: 0,
                     col: 9,
                   },
                   None,

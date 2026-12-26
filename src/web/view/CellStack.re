@@ -46,12 +46,12 @@ let refresh = (s, whole: CellEditor.Model.t) =>
       };
       let wanted = select(s, current.id);
       let panes =
-        List.filter_map(Program.cells(p), ~f=c =>
+        List.filter_mapi(Program.cells(p), ~f=(i, c) =>
           if (!List.mem(wanted.ids, c.id, ~equal=Id.equal)) {
             None;
           } else {
             let root = c.root;
-            let zipper = Program.for_editor(c);
+            let zipper = Program.for_editor(~first=i == 0, c);
             let prev = pane(s, c.id);
             let local =
               Option.value_or_thunk(prev, ~default=() =>
@@ -156,14 +156,9 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
     let w = whole.editor.editor;
     let p = divide(s, w);
     let zipper = local.editor.state.zipper;
-    let cell =
-      Program.from_editor({
-        root: local.editor.root,
-        id,
-        zipper,
-      });
     /* The program as it is, if the item is gone from it. */
-    Option.value_map(Program.place(cell, p), ~default=whole, ~f=zipper =>
+    Option.value_map(
+      Program.place_editor(id, zipper, p), ~default=whole, ~f=zipper =>
       CellEditor.Model.with_editor(
         {
           ...w,

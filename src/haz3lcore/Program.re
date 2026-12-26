@@ -129,14 +129,17 @@ let divide = (~root, ~prefer=?, program) => {
   cut(0, [], slices);
 };
 
-let place = (cell, program) => {
+let replace = (id, program, f) => {
   let (before, rest) =
-    List.split_while(cells(program), ~f=c => !Id.equal(c.id, cell.id));
+    List.split_while(cells(program), ~f=c => !Id.equal(c.id, id));
   switch (rest) {
   | [] => None
-  | [_, ...after] => Some(join(Divided(before, cell, after)))
+  | [c, ...after] =>
+    Some(join(Divided(before, f(List.is_empty(before), c), after)))
   };
 };
+
+let place = (cell, program) => replace(cell.id, program, (_, _) => cell);
 
 let edit = (cell, change, program) =>
   switch (place(cell, program)) {
@@ -159,7 +162,32 @@ let before_padding = (id, z: Zipper.t) =>
   | (Outer | Inner(_), _) => false
   };
 
-let for_editor = c => {
+/* The cell border already starts a new line. Leave just that break
+   outside the editor. Blank lines and indentation after it stay. A
+   selection reaching back into the break must still show it. */
+let split_line = (first, c) => {
+  let ((left, right), put) = outer(c.zipper);
+  switch (left) {
+  | [br, ...rest] when !first && Piece.is_linebreak(br) => (
+      put((rest, right)),
+      (
+        z => {
+          let ((l, r), restore) = outer(z);
+          restore(([br, ...l], r));
+        }
+      ),
+    )
+  /* The first item, a shared line or a break the caret hasn't passed. */
+  | []
+  | [_, ..._] => (c.zipper, Fn.id)
+  };
+};
+let for_editor = (~first, c) => {
+  let (zipper, _) = split_line(first, c);
+  let c = {
+    ...c,
+    zipper,
+  };
   switch (Segment.end_hole(~id=() => padding(c.id), Zipper.zip(c.zipper))) {
   | None => c.zipper
   | Some(hole) =>
@@ -168,15 +196,16 @@ let for_editor = c => {
   };
 };
 
-let from_editor = c => {
+let from_editor = (~first, c, z) => {
+  let (_, restore) = split_line(first, c);
   let id = padding(c.id);
   let zipper =
-    Zipper.map_segments(
-      List.filter(~f=p => !Id.equal(Piece.id(p), id)),
-      c.zipper,
-    );
+    Zipper.map_segments(List.filter(~f=p => !Id.equal(Piece.id(p), id)), z);
   {
     ...c,
-    zipper,
+    zipper: restore(zipper),
   };
 };
+
+let place_editor = (id, z, program) =>
+  replace(id, program, (first, c) => from_editor(~first, c, z));
