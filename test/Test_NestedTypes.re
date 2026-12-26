@@ -655,6 +655,39 @@ let cuts = [
   ),
 ];
 
+/* `j` alone is cut a level later than beside itself. */
+let cut_together =
+  test_case(
+    "types in one message are cut at one level",
+    `Quick,
+    () => {
+      let src =
+        nest.def
+        ++ "fun (x : Nest(Int)) -> case x | "
+        ++ nest.value(12, "End(j)")
+        ++ " => if true then (true, j) else (j, j) | _ => ? end";
+      let message =
+        ErrorPrint.all(fst(statics(src))) |> String.concat(~sep="\n");
+      let types = "got types: ";
+      let shown =
+        String.drop_prefix(
+          message,
+          String.substr_index_exn(message, ~pattern=types)
+          + String.length(types),
+        );
+      /* `(Bool, j), (j, j)`, with 14 characters besides the three `j`s. */
+      let j =
+        String.sub(shown, ~pos=7, ~len=(String.length(shown) - 14) / 3);
+      check(bool, "j is cut", true, is_cut(j));
+      check(
+        string,
+        "each j is shown alike",
+        Printf.sprintf("(Bool, %s), (%s, %s)", j, j, j),
+        shown,
+      );
+    },
+  );
+
 /* Whether [cut] is [whole] down to each `…`, which stands for a type made of
    parts, and not for the arguments of an application together: `P(…, …)`. Goes
    no further through [whole] than [cut] does. */
@@ -1076,7 +1109,7 @@ let walks = [
    that nothing binds. */
 let copy = (~shown, segment) => {
   let z = Test_Editing.perform(Zipper.unzip(segment), [Select(All)]);
-  let copied = Printer.copied_segment(~shown, z);
+  let copied = Printer.copied(~shown, z).segment;
   (copied, text(copied));
 };
 
@@ -1289,5 +1322,13 @@ let messages =
 
 let tests = (
   "NestedTypes",
-  deep @ [orders] @ growth @ cuts @ cut_law @ walks @ copied @ [messages],
+  deep
+  @ [orders]
+  @ growth
+  @ cuts
+  @ [cut_together]
+  @ cut_law
+  @ walks
+  @ copied
+  @ [messages],
 );

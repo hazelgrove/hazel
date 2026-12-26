@@ -851,3 +851,13 @@ let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
   | [_, _, ..._] => Alcotest.fail("several cases")
   };
 };
+
+/* What a view shows, with each tag of a type variable (`a~3f2`) without the
+   start of its site's id, which differs by the run: `a~`. */
+let text_without_tag_ids = (text: string): string =>
+  switch (String.split(text, ~on='~')) {
+  | [] => text
+  | [first, ...rest] =>
+    [first, ...List.map(rest, ~f=String.lstrip(~drop=Char.is_hex_digit))]
+    |> String.concat(~sep="~")
+  };
