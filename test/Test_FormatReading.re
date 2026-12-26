@@ -27,6 +27,52 @@ let example = (~auto_indent=true, ~expected=?, name, input) =>
     },
   );
 
+/* These unfinished forms end at a flush expression. Exercise the same
+   boundary in a tile child, including the body of a hanging function. */
+let unfinished = {
+  open QCheck.Gen;
+  let atom = oneof_list(["1", "2", "x", "true", "foo"]);
+  let* a = atom;
+  let* b = atom;
+  let* next = atom;
+  let* (open_, close) =
+    oneof_list([
+      ("", ""),
+      ("(", ")"),
+      ("[", "]"),
+      ("let v = ", " in v"),
+      ("let f = fun x -> ", " in f"),
+    ]);
+  let* prefix =
+    oneof_list(["case   x\n| 1 => ", String.equal(open_, "(") ? "[" : "(", "if x then "]);
+  let* gap = oneof_list(["\n", "\n\n"]);
+  let+ n = int_range(2, 5);
+  open_ ++ prefix ++ a ++ String.make(n, ' ') ++ "+   " ++ b ++ gap ++ next ++ close;
+};
+
+let progress =
+  QuickAndSlow.law(
+    ~quick=7,
+    ~count=200,
+    "extra spaces disappear even with an unfinished tile",
+    QCheck.make(~print=Printf.sprintf("%S"), unfinished),
+    input => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+      let pretty = format(z);
+      /* Printing an operator hole as a space would count it as padding. */
+      let out = Printer.of_segment(~holes="?", ~concave_holes="~", MakeTerm.semantic_source(pretty));
+      let clean =
+        String.split_lines(out)
+        |> List.for_all(~f=line =>
+             !String.is_substring(String.lstrip(line), ~substring="  ")
+           );
+      let kept_blank =
+        !String.is_substring(input, ~substring="\n\n")
+        || List.exists(String.split_lines(out), ~f=line => String.is_empty(String.strip(line)));
+      (clean && kept_blank) || QCheck.Test.fail_reportf("%S -> %S", input, out);
+    },
+  );
+
 /* Keep the smaller malformed programs from the printing law, including
    two expressions side by side. A lost final delimiter matters especially
    when there is another line for the unfinished form to swallow. */
@@ -48,7 +94,7 @@ let programs = (~size, ~fuel) => {
       let+ gaps =
         list_size(
           pure(List.length(tokens)),
-          oneof_list([" ", " ", " ", "\n", "\n  "]),
+          oneof_list([" ", " ", "   ", "\n", "\n  ", "\n\n"]),
         );
       List.map2_exn(tokens, gaps, ~f=(t, gap) => t ++ gap)
       |> String.concat
@@ -61,15 +107,24 @@ let programs = (~size, ~fuel) => {
       Test_ParserPieces.tokens_text,
       QCheck.gen(Test_ParserPieces.arb_tokens()),
     );
-  QCheck.make(
-    ~print=Printf.sprintf("%S"),
-    oneof_weighted([
+  /* The body has to break. Replacing spaces inside the parameter
+     must not change whether the header fits next to the binding. */
+  let binding = {
+    let+ spaces = int_range(2, 12);
+    "let f = fun" ++ String.make(spaces, ' ') ++ "x -> x + x + x + x + x + x in f";
+  };
+  let inputs = oneof_weighted([
+      (2, binding),
       (1, printed),
       (2, changed),
       (1, prefix),
       (2, pieces),
       (5, broken),
-    ]),
+      (2, unfinished),
+    ]);
+  QCheck.make(
+    ~print=(((input, width)) => Printf.sprintf("%S at width %d", input, width)),
+    pair(inputs, int_range(6, 32)),
   );
 };
 
@@ -97,8 +152,7 @@ let contents = z =>
        ),
      );
 
-let holds = input => {
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+let check_format = (format, z) => {
   let once = format(z);
   let twice = format(once);
   let fail = why =>
@@ -120,9 +174,19 @@ let holds = input => {
   );
 };
 
+let holds = ((input, width)) => {
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+  /* Also exercise the width parameter that Cmd-S leaves at its default. */
+  let narrow = z =>
+    CaretPreserving.transform(z, seg =>
+      seg |> SpaceNormalize.go |> PrettySegment.prettify(~width)
+    );
+  check_format(format, z) && check_format(narrow, z);
+};
+
 let law =
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=6,
     ~count=400,
     ~slow_cases=programs(~size=3, ~fuel=3),
     "pretty keeps the reading and settles in one pass",
@@ -198,6 +262,7 @@ let tests = [
         "if true then 2",
       ),
     ]
+    @ progress
     @ law @ [
         test_case("formatting the corpus twice", `Slow, corpus),
       ],
