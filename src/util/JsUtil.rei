@@ -61,14 +61,19 @@ module CodeScroll: {
     Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => (float, float);
   let scroll_by:
     (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
-  /** Pixels to scroll right (negative: left) to bring the element spanning
-      [el_left, el_right] within [left, right], less a 10% margin each side;
-      zero if it already is. */
-  let reveal_delta:
-    (~left: float, ~right: float, ~el_left: float, ~el_right: float) => float;
 };
+/** How far to scroll on either axis to place an element inside a
+    viewport with a 10% margin at each end. */
+let reveal_delta:
+  (~viewport: (float, float), ~element: (float, float)) => float;
 let caret_in_view: unit => bool;
-let scroll_cursor_into_view_if_needed: unit => unit;
+let connected: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => bool;
+let find_scroll_container:
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
+  option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+let by_class:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom.nodeList(Js_of_ocaml.Dom_html.element));
 let main_scroll_top: unit => float;
 let set_main_scroll_top: float => unit;
 /** `when_browser_ready(boot)` hands `boot` to the browser check in
@@ -93,7 +98,10 @@ let sync_at_bottom_class:
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => unit;
 /** `delay(ms, f)` runs `f` after `ms` milliseconds. */
 let delay: (float, unit => unit) => unit;
+/** Watch the sample bar's size for scroll compensation and breadcrumbs. */
 let setup_focus_bar_scroll_compensation: unit => unit;
+/** Available width at the last layout, including when the bar has no height. */
+let focus_bar_width: unit => int;
 let set_local_storage: (string, string) => unit;
 let get_local_storage: string => option(string);
 let set_css_variable: (string, string) => unit;
