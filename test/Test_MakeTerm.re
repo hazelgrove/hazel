@@ -148,6 +148,12 @@ let tests =
           exp_check(parse_exp("{ let x = 1; ^w^ }"), "{ let x = 1 ^w^ }");
         },
       ),
+      test_case("An unknown operator stays in one expression item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp("x !!! y"))]),
+          "{ x !!! y }",
+        )
+      ),
       test_case("Parenthesized sequence as a module item", `Quick, () =>
         exp_check(
           module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),
@@ -1483,6 +1489,8 @@ module InvalidText = {
           },
         )
       ),
+      /* The next two tests require the exact shapes below. Any other term
+         or list of items fails the check. */
       /* A word that starts a keyword (`th` of `then`) is no operator of an
          expression: after an ascription's type it joins what is around it
          at the type's sort, so what follows it is read as a type. */
@@ -1555,6 +1563,7 @@ module InvalidText = {
                   (continue, t) => {
                     switch (t.term) {
                     | Sig(_) => of_sigs := IdTagged.ids(t) @ of_sigs^
+                    /* Every non-signature id must be disjoint from the signature. */
                     | _ => of_others := IdTagged.ids(t) @ of_others^
                     };
                     continue(t);

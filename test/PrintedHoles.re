@@ -43,6 +43,8 @@ let holes_as_text = (e: Exp.t): Exp.t => {
     | "" => Mod.fresh(EmptyHole)
     | tokens => Mod.fresh(Invalid(tokens))
     };
+  /* Replace only holes. For every other form, continue rebuilds the form
+     from its children so that holes deeper inside it are checked too. */
   Exp.map_term(
     ~f_exp=
       (continue, e) =>

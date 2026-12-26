@@ -523,6 +523,24 @@ let unprinted_ids = (ty: Typ.t): Id.Set.t => {
   Id.Set.of_list(ids^);
 };
 
+/* The full grammar reaches more forms but often draws a leaf. Mix in the
+   nested types that exercise parentheses and ids below the root. */
+let printed_types = depth =>
+  closed(
+    QCheck.oneof([
+      QCheck_Util.arb_typ(~minimal_idents=false, depth),
+      QCheck_Util.arb_typ_full(),
+    ]),
+  );
+
+let quick_types =
+  closed(
+    QCheck.oneof([
+      QCheck_Util.arb_typ(~minimal_idents=false, 5),
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
+    ]),
+  );
+
 /* SOUNDNESS. Every id in the set must appear somewhere in the segment. An id that
    appears nowhere describes nothing, and means the dynamic_ids and the segment were
    computed from different types. */
@@ -530,16 +548,9 @@ let qcheck_dynamic_ids_are_emitted =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    ~slow_cases=
-      QCheck.pair(
-        closed(QCheck_Util.arb_typ_full()),
-        closed(QCheck_Util.arb_typ_full()),
-      ),
+    ~slow_cases=QCheck.pair(printed_types(12), printed_types(12)),
     "every dynamic id appears in the printed segment",
-    QCheck.pair(
-      closed(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ())),
-      closed(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ())),
-    ),
+    QCheck.pair(quick_types, quick_types),
     ((static_typ, dynamic_typ)) => {
       let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
@@ -557,9 +568,9 @@ let qcheck_fully_dynamic_colours_everything =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    ~slow_cases=closed(QCheck_Util.arb_typ_full()),
+    ~slow_cases=printed_types(12),
     "a wholly runtime-derived type has every tile green",
-    closed(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ())),
+    quick_types,
     dynamic_typ => {
       /* Only meaningful when runtime refined something: if the dynamic type
          is itself unknown, nothing was learned and nothing should be green.
@@ -584,9 +595,9 @@ let qcheck_identical_colours_nothing =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    ~slow_cases=closed(QCheck_Util.arb_typ_full()),
+    ~slow_cases=printed_types(12),
     "a type identical to the static one dynamic_ids nothing",
-    closed(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ())),
+    quick_types,
     typ => {
       let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
@@ -618,9 +629,9 @@ let qcheck_prepared_ids_are_sufficient =
   QuickAndSlow.law(
     ~quick=30,
     ~count=500,
-    ~slow_cases=closed(QCheck_Util.arb_typ_full()),
+    ~slow_cases=printed_types(20),
     "a prepared type carries every id printing it consumes",
-    closed(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ())),
+    quick_types,
     typ =>
     TypToSegment.ids_sufficient(~settings, typ)
   );
