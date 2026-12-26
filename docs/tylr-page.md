@@ -71,3 +71,20 @@ These are comparisons on generated or enumerated inputs. Each has its own meanin
 * The row's `Test_TypingOrder.any_order` (“reads as the text read whole”) enters parts in different orders and deletes and retypes a character. It compares text, segment and term after normalizing hole position among spaces, space debts and ids. `known_exceptions` excuses specific segment differences. Type `a|b`, Left three times, then `case `. Both versions keep a plain bar and read a multi-hole inside the case. Typing `case a|b` straight gives a Rule awaiting its arrow.
 * An opposite edit can fail even with the same characters. Type `f@<a> >a`, Left three times, Backspace, then `>`. The second `>` now closes the application. The first is inside it. The comparison has become a multi-hole.
 * Undo restores saved state. `Test_Undo`’s “edit then undo restores the original state” checks object identity for the scratch editor, agent and settings after `1`, Undo. Redo restores the edit. Movement adds no undo step. A new edit clears redo. A fresh deletion has its own caret rule. From `1`, Backspace gives `¦?`, while Left then Delete gives `?¦`.
+
+## 4. Who needs the hole?
+
+Type `1+`, toggle a manual probe, type `2`, then Backspace. On both versions the same id went from grout to the numeral and back. The probe kept that id. The first and last marked texts were `1+^^probe(¿)`.
+
+|Reader|What it has today|What it would need without stored grout|
+|---|---|---|
+|Identity|[Insert.preserve_grout_id](../src/haz3lcore/zipper/action/Insert.re) tries to reuse a neighboring id. `Destruct.capture` can reserve one for `Grout.mk_fits_shape`.|A way to identify a gap across edits and transfer references on fill and reopening.|
+|Terms and types|`MakeTerm` gives the operand hole an id. `Indicated.ci_of` finds that id in the statics map. At `1+`, `InfoExp.ana` was Int.|The same id in derived syntax, statics and the caret lookup.|
+|Probes|`ProbePerform.go` uses `Indicated.index` at an empty selection. Manual probes live in `Refractors`.|A target even where neither neighboring token is the operand.|
+|Movement|`Move` can cross one piece from `1+¦?` to `1+?¦` with Right.|A rule for how many stops occupy one text position.|
+|Selection|`Select` can put just the hole in `Selection.content`. From `1+`, Shift-Right then `2` gives `1+2`.|A range or a separate selection target for replacement and copying.|
+|Geometry|`Measured.add_grout` counts one column. `EmptyHoleDec` draws by shape. Typing `(  )`, Left twice gives `(? ¦ )`. The hole stays before both spaces.|Placement among spaces and a mapping both ways between text and drawn columns.|
+|Spaces|`Segment.Trim` and Insert distinguish a space represented by grout in `11`, Left, Space from a surviving space in `1 2`.|Which real space, if any, typing or deleting consumes.|
+|Text|`Printer.of_segment` defaults to spaces. `MarkerParse` writes `1+¿` and `1 ⧖2` for `1+` and `1 2`. A typed question mark is a tile.|A way to recover both shapes, including on the slow parse path, without turning implicit holes into explicit ones.|
+|Assistant|`CompositionView` prints `?` and `⧖`. `CompositionGo` edits pieces, including empty member slots.|Agreement between prompt positions and edit targets.|
+|Saved slides|`PersistentZipper.persist` saves a zipper S-expression and marked backup text. `of_slide_text` uses text alone. `parse_text` tries FastParse then MarkerParse.|Readers for old pieces and marked slides. Text alone does not encode the caret, original ids or the row's space counts.|
