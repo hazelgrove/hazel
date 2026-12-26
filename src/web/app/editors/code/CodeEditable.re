@@ -478,6 +478,12 @@ let incr_eval_overlay_for =
     },
   );
 
+/* A clipboard that holds no text (an image, say) is read as "". */
+let paste_of_clipboard =
+    (z: Haz3lcore.Zipper.t, text: string): option(Haz3lcore.Action.t) =>
+  String.is_empty(text)
+    ? None : Some(Paste(Haz3lcore.Parser.prepare_clipboard(z, text)));
+
 module View = {
   type event =
     | MakeActive;
@@ -851,13 +857,10 @@ module View = {
     };
     let paste_from_clipboard = () =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
-        inject(
-          Perform(
-            Haz3lcore.Action.Paste(
-              Parser.prepare_clipboard(model.editor.state.zipper, text),
-            ),
-          ),
-        )
+        switch (paste_of_clipboard(model.editor.state.zipper, text)) {
+        | Some(action) => inject(Perform(action))
+        | None => Effect.Ignore
+        }
       );
     /* Inject for context-menu rows. Clipboard rows need view-layer side
        effects the core can't perform: Copy/Cut write the system clipboard

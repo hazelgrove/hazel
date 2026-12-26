@@ -5509,6 +5509,43 @@ let char_selection_tests = [
       );
     },
   ),
+  test_case(
+    "Paste a copied space",
+    `Quick,
+    () => {
+      let paste = z => {
+        Parser.segment_cache := None;
+        perform(z, [Paste(Parser.prepare_clipboard(z, " "))]) |> printer;
+      };
+      check(
+        testable(Fmt.string, String.equal),
+        "over part of a name",
+        "f ¦+ 2",
+        paste(mk_zipper("f§oo¦+ 2")),
+      );
+      check(
+        testable(Fmt.string, String.equal),
+        "at the caret",
+        "1 ¦+ 2",
+        paste(mk_zipper("1¦+ 2")),
+      );
+    },
+  ),
+  test_case(
+    "Paste from a clipboard without text",
+    `Quick,
+    () => {
+      let paste = text => {
+        Parser.segment_cache := None;
+        let z = mk_zipper("f(§1¦) + 2");
+        Web.CodeEditable.paste_of_clipboard(z, text)
+        |> Option.map(~f=action => printer(perform(z, [action])));
+      };
+      let check = check(option(testable(Fmt.string, String.equal)));
+      check("no text: no action", None, paste(""));
+      check("text", Some("f(3¦) + 2"), paste("3"));
+    },
+  ),
   /* P. Cut and paste with char-level selections */
   test_case(
     "Cut and paste partial keyword (via Cut)",

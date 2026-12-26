@@ -534,6 +534,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       {
         ids,
         secondary: to_variant_secondary(secondary),
+        before_argument: [],
       },
       None,
     )
@@ -542,7 +543,12 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         TypParamAp(
           {
             term: Var(ctr),
-            annotation: { ids: ids_ctr, secondary: (inner_before, _), _ },
+            annotation:
+              {
+                ids: ids_ctr,
+                secondary: (inner_before, before_argument),
+                _,
+              },
           },
           u,
         ),
@@ -594,6 +600,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         {
           ids: ids_ctr @ ids_ap,
           secondary: (inner_before, outer_after),
+          before_argument,
         },
         Some(payload),
       );
@@ -611,7 +618,11 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
               Typ({
                 term: Var(ctr),
                 annotation:
-                  { ids: ids_ctr, secondary: (inner_before, _), _ },
+                  {
+                    ids: ids_ctr,
+                    secondary: (inner_before, before_argument),
+                    _,
+                  },
               }),
               Typ({
                 term: Parens(u),
@@ -634,6 +645,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       {
         ids: ids_ctr @ [ap_id],
         secondary: (inner_before, outer_after),
+        before_argument,
       },
       Some({
         ...u,
@@ -1934,8 +1946,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Pre(
       tiles,
       Typ({ term: Sum([_, ..._] as t0), annotation: { ids, _ } }),
-    ) as tm =>
-    /* Case for leading prefix + preceeding a sum */
+    ) as tm
+      when !ConstructorMap.has_leading_plus(~ids, t0) =>
+    /* Only a sum without its own leading plus can take this one.
+       In + + A the inner sum is an entry of the outer sum. */
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
       adopted_ids := ids @ adopted_ids^;
@@ -2021,6 +2035,8 @@ and tpat_term: unsorted => TPat.term = {
     | _ => Some([tp])
     };
   fun
+  | tm when all_exp_only(~host=Sort.TPat, tm) =>
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>

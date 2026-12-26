@@ -414,7 +414,20 @@ let rec sides = (piece: Any.t): sides => {
     | Cons(_, r, _) => ending(Exp(r), infix(Precedence.cons))
     | ListConcat(_, r, _) => ending(Exp(r), infix(Precedence.concat))
     | TupleExtension(_, r) => ending(Exp(r), infix(Precedence.plus))
-    | Dot(_) => infix(Precedence.dot)
+    /* A malformed field can end in a looser form. In a tuple,
+       (x.type t = A in y), z needs its closing paren before the comma. */
+    | Dot(_, label) => {
+        ...closed,
+        open_at: (
+          fun
+          | Left => Some(Precedence.dot)
+          | Right =>
+            looser(
+              Some(Precedence.dot),
+              sides(Label(label)).open_at(Right),
+            )
+        ),
+      }
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Seq(_, r) => ending(Exp(r), infix(Precedence.semi))
     | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
@@ -535,6 +548,9 @@ let rec sides = (piece: Any.t): sides => {
     | Invalid(_)
     | EmptyHole
     | MultiHole([]) => closed
+    /* A hosted expression keeps its own delimiters (hole_pieces). */
+    | MultiHole([Exp(e)]) when Option.is_none(op_lexeme(tp.annotation)) =>
+      sides(Exp(e))
     /* prints in parens: see tpat_to_pretty */
     | MultiHole([_]) when Option.is_none(op_lexeme(tp.annotation)) => closed
     | MultiHole(pieces) => hole_sides(Sort.TPat, tp.annotation, pieces)
@@ -3442,9 +3458,13 @@ let hole_pieces =
   /* A type binder's lone piece with no operator before it was inside a tile
      the term does not keep, `(a !!! b)`: bare, the hole would read back as
      the piece. */
-  | (None, [x]) when sort == TPat => [
-      mk_form(~secondary, ~sort, Parens, rep_id, [x]),
-    ]
+  | (None, [x]) when sort == TPat =>
+    switch (pieces) {
+    /* An expression where a type name belongs is already a hole there
+       (MakeTerm.hosted_exp). It had no enclosing parentheses. */
+    | [Exp(_)] => x
+    | _ => [mk_form(~secondary, ~sort, Parens, rep_id, [x])]
+    }
   | (None, _)
   | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
@@ -4359,7 +4379,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, p @ [mk_form(TypeAsc, id, [])] @ t);
   };
 }
-and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
+and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty =>
+  typ_to_pretty_with(~settings, ~bad_entry=false, typ)
+and typ_to_pretty_with =
+    (~settings: Settings.t, ~bad_entry, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
@@ -4398,6 +4421,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         wrap_variant_secondary(
           ann,
           constructor
+          @ (
+            switch (settings.secondary) {
+            | PreserveExact => secondary_to_segment(ann.before_argument)
+            | AutoFormat => []
+            }
+          )
           @ [
             mk_form(
               Ap,
@@ -4407,7 +4436,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ],
         );
       }
-    | BadEntry(x) => go(x);
+    | BadEntry(x) => typ_to_pretty_with(~settings, ~bad_entry=true, x);
   switch (typ |> Typ.term_of) {
   | Unknown(Hole(Invalid(s))) =>
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
@@ -4581,8 +4610,11 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, [mk_form(SumSingle, id, [])] @ t);
   | Sum([t, ...ts]) =>
     let n = PadIds.necessary_ids(typ);
+    /* Without its own plus a bare sum merges into the enclosing sum.
+       Menhir gives a sum one id, even when it had a leading plus. */
     let has_leading =
-      ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
+      bad_entry
+      || ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
     /* The entries after the first, each behind its plus. Not List.concat,
        which would put no space before a plus. */
     let plus_entries = (ids, ts) =>

@@ -361,6 +361,16 @@ let typed_case = (name, str) =>
 let typed_regressions = (
   "Round-Trip: Edit-Derived",
   [
+    typed_case("space before a constructor's argument", "1 : [+A (Int)]"),
+    typed_case("lines before a constructor's argument", "1 : [+A\n\n(Int)]"),
+    typed_case("two leading pluses in a sum", "1 : [+ +A]"),
+    typed_case("two leading pluses before a longer sum", "1 : [+ +A + B]"),
+    typed_case("if as a type's name", "type if a then b else c = Int in 1"),
+    typed_case("case as a type's name", "typfun case x | y => z end -> 1"),
+    typed_case(
+      "if as a rec type's name",
+      "1 : rec if a then b else c -> Int",
+    ),
     typed_case("adjacent op run after ascription", "?: ?+=>+f"),
     typed_case("a hole that owes a space", "1 x"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
@@ -988,6 +998,9 @@ module Written = {
     let* op = oneof_list(["!!!", "!:", "@@@"]);
     let+ words =
       oneof_list([
+        ["1", ":", "[+A", "(Int)]"],
+        ["1", ":", "[+", "+A", "+", "B]"],
+        ["type", "if", name, "then b else c", "= Int in", name],
         ["1", op, "-2"],
         [name ++ ".a", op, "-1"],
         ["fun", name, ":", "a", "==", "x", "->", name],
@@ -1159,7 +1172,6 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
    parentheses that make it another program:
    - a signature's items beside other code, `1 : ({ let x = 1; x } && x)`, are a
      hole that does not print the `{` and the `;`;
-   - the space in a sum's `A (Int)`;
    - an `=` after an ascription that is not in parentheses takes all before it
      for a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses,
      which `==` gives its operand, the ascription ends before the `=`. */
@@ -1175,17 +1187,9 @@ let rec is_exception = (seg: Segment.t): bool => {
       | Projector(_) => false
       }
     );
-  let rec has_spaced_argument = (seg: Segment.t) =>
-    switch (seg) {
-    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
-      true
-    | [_, ...rest] => has_spaced_argument(rest)
-    | [] => false
-    };
   has(ModBody, Typ)
   || has(TypeAsc, Exp)
   && has(TupleLabeled, Typ)
-  || has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) => List.exists(t.children, ~f=is_exception)
