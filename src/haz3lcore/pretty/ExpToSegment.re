@@ -406,6 +406,12 @@ let rec sides = (piece: Any.t): sides => {
     /* A negative literal is written with its minus and read as a negation,
        so it groups as one: `(-5)(x)`, `-5:Int`, `- (-5)`. */
     | Atom(a) when Atom.is_negative(a) => prefix(Precedence.neg)
+    /* A retained integer spelling can carry a minus even at zero. */
+    | Atom(Int(n))
+        when
+          Option.exists(e.annotation.lexeme, ~f=String.is_prefix(~prefix="-"))
+          && Bigint.(n == zero) =>
+      prefix(Precedence.neg)
 
     // Indivisible, or already surrounded
     | Atom(_)
@@ -3909,7 +3915,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(
       exp,
       is_literal
-        ? list_append([mk_form(UnaryMinus, id, [])], e)
+        ? concat_tight(
+            ~secondary=settings.secondary,
+            [mk_form(UnaryMinus, id, [])],
+            e,
+          )
         : [mk_form(UnaryMinus, id, [])] @ e,
     );
   /* TODO: this isn't actually correct because we could the builtin

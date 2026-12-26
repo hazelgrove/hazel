@@ -978,7 +978,13 @@ exp:
     |  WILD {Deferral}
     | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN; { TypAp(after_asc e, ty) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
-    | ERROR_HOLE; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {DynamicErrorHole(e, s)}
+    | ERROR_HOLE; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {
+        (* Conversion runs after the parser's fallback handler. Only pass it
+           names that decode to an error. *)
+        match Language.InvalidOperationError.t_of_sexp (Sexp.Atom s) with
+        | exception Sexplib.Conv.Of_sexp_error _ -> give_up ()
+        | _ -> DynamicErrorHole (e, s)
+      }
     | UNDEF; {Undefined}
     | u = unExp { u }
     | e1 = exp; TUPLE_EXTENSION; e2 = exp { TupleExtension(left_exp e1, e2) } %prec PLUS
