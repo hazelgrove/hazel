@@ -350,6 +350,8 @@ let rec type_of =
         | _ => None
         }
       | (Unknown(_), _) => Some(unknown)
+      /* Only tuples, and lists of them, have entries, and only a name is the
+         label of one. */
       | _ => None
       };
     | Seq(e1, e2) =>
@@ -375,7 +377,24 @@ let rec type_of =
       Some(Prod([]) |> temp);
     | Closure(_, e)
     | Filter(_, e) => go(e)
-    | _ => None
+    /* See NOT LOOKED AT, above. */
+    | Constructor(_, None | Some(None))
+    | Fun(_, _, None, _)
+    | Invalid(_)
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | BuiltinFun(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
   Option.iter(ty, ~f=ty => at(e, Type(ty)));
   ty;
