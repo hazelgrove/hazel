@@ -1767,18 +1767,16 @@ and uexp_to_info_map_core =
       };
 
     | LivelitName(name) =>
-      let (syn_lit, marks_lit) =
+      let (syn_lit, marks_lit, used) =
         switch (Ctx.lookup_livelit(ctx, name)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(name)])
-        | Some(livelit) => (livelit.expansion_t, [])
+        | None => (SynTy.unknown_internal(), [Mark.Free(name)], name)
+        | Some(livelit) => (livelit.expansion_t, [], livelit.use_var)
         };
       add(
         ~elab_term=LivelitName(name) |> rewrap,
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
-        /* A use reads the variable `^name` that binds a defined livelit
-           (UserLivelit.expansion). No variable binds a builtin. */
-        ~co_ctx=CoCtx.singleton("^" ++ name, Exp.rep_id(uexp), ana),
+        ~co_ctx=CoCtx.singleton(used, Exp.rep_id(uexp), ana),
         m,
       );
     | ListLit((es, elem_ty)) =>

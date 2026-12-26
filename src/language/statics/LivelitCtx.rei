@@ -31,6 +31,8 @@ type impl =
 type raw_livelit = {
   name: string,
   id: Util.Id.t,
+  /* The variable a use's co-context records. */
+  use_var: string,
   model_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
   /* A use's expansion, of its model as written and as elaborated. */

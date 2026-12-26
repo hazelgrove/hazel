@@ -38,6 +38,10 @@ type impl =
 type raw_livelit = {
   name: string,
   id: Id.t,
+  /* The variable a use's co-context records: a defined livelit's binder,
+     `^name`, which its expansion reads (UserLivelit.expansion), or a
+     builtin's name, as the statics recorded for every use before. */
+  use_var: string,
   model_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
   /* A use's expansion, given its model as written and as the statics
@@ -78,6 +82,7 @@ module type BuiltinLivelit = {
 let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
   name: B.name,
   id: Id.mk_str(B.name),
+  use_var: B.name,
   model_t: B.hazel_model_t,
   expansion_t: B.hazel_expansion_t,
   expand: (~written, ~elab as _) =>

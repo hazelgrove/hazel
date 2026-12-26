@@ -164,6 +164,7 @@ let entry =
   {
     LivelitCtx.name,
     id,
+    use_var: "^" ++ name,
     model_t: member_type("Model"),
     expansion_t: member_type("Expansion"),
     expand: (~written as _, ~elab) => Some(expansion(~name, elab)),
