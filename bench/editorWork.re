@@ -58,7 +58,7 @@ let zipper_of = (text: string): Zipper.t =>
    pipeline is keyed on syntax that includes ids, so this is a program
    none of them has seen, without clearing anything. */
 let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => [Segment.IDs.replace_piece(p)], z);
+  ZipperBase.MapPiece.go(p => fst(Segment.IDs.replace([p])), z);
 
 /* --- The pipeline --- */
 
