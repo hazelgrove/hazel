@@ -114,7 +114,7 @@ let known: list(exception_) = {
     hold(2., Eval, ["module members"]),
     /* A member is looked for among all of its signature's, for each item and
        at each use (Sig.find_value). */
-    hold(2., Statics, ["module members"]),
+    hold(2., Statics, ["module members", "probed module members"]),
     hold(2., Edit, ["module members"]),
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
@@ -200,7 +200,7 @@ let statics_only = ["nested type holes", "nested proof types with types"];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */
-let eval_only = ["growing list", "growing tree"];
+let eval_only = ["growing list", "growing tree", "polymorphic length"];
 
 /* --- Fitting --- */
 
