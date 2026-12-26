@@ -23,13 +23,18 @@ module HtmlValue = {
         list_lit(kids),
       ]),
     );
+  /* SetModel's own type, Int -> ?: as a constructor that takes an
+     argument, applied it is a value (Ascriptions.is_nullary). */
+  let set_model_typ: Typ.t =
+    (Arrow(Atom(Int) |> Typ.fresh, Unknown(Internal) |> Typ.fresh): Typ.term)
+    |> Typ.fresh;
   /* The action a range input's text makes: SetModel(int_of_string(s)) */
   let set_model_of_text: DHExp.t =
     fn(
       IdTagged.FreshGrammar.Pat.var("s"),
       ap(
         Forward,
-        constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh))),
+        constructor("SetModel", Some(Some(set_model_typ))),
         ap(Forward, var("int_of_string"), var("s")),
       ),
       None,
