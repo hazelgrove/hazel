@@ -641,6 +641,7 @@ let key_nodes_test = () => {
       let perform = (a: Haz3lcore.Action.t, cell) =>
         Web.CellEditor.Update.update(
           ~settings,
+          ~mode=Editable,
           MainEditor(Perform(a)),
           cell,
         ).

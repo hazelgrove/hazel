@@ -333,6 +333,7 @@ module F =
           CodeEditable.Selection.get_cursor_info(
             ~inject=a => inject(ScrutUpdate(a)),
             ~selection=a,
+            ~takes=_ => true,
             model.scrut,
           );
         ScrutUpdate(ci);
@@ -382,6 +383,7 @@ module F =
         ~signal=
           fun
           | MakeActive => take_focus(Scrut()),
+        ~takes=_ => true,
         ~edit_mode=
           EditMode.Editable({
             inject: x => inject(ScrutUpdate(x)),

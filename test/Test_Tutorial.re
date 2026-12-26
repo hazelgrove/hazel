@@ -98,10 +98,18 @@ let starter_cases =
            let starter =
              if (String.equal(lesson.title, "Probes / Tuples and Records")) {
                let blocked = test_results_with(spec, spec.your_impl);
-               check(int, "the pattern hole blocks the tests", 0, blocked.total);
+               check(
+                 int,
+                 "the pattern hole blocks the tests",
+                 0,
+                 blocked.total,
+               );
                Haz3lcore.PersistentZipper.to_string(spec.your_impl)
-               |> String.substr_replace_first(~pattern="¿", ~with_="(name, water)")
-               |> Haz3lcore.PersistentZipper.from_backup_text(~root=Exp)
+               |> String.substr_replace_first(
+                    ~pattern="¿",
+                    ~with_="(name, water)",
+                  )
+               |> Haz3lcore.PersistentZipper.from_backup_text(~root=Exp);
              } else {
                spec.your_impl;
              };

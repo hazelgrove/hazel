@@ -194,6 +194,7 @@ let view =
       selected: false,
       error: false,
       warning: false,
+      read_only: false,
     },
     core_settings: CoreSettings.on,
   });
@@ -584,6 +585,7 @@ let projector_node =
           selected: false,
           error: false,
           warning: false,
+          read_only: false,
         },
         statics_map: Statics.Map.empty,
         dynamics_map: Dynamics.Map.empty,
@@ -1313,7 +1315,7 @@ let tests = (
     ),
     test_case(
       "in Many mode text is whole in the focused sample alone",
-      `Quick,
+      `Slow,
       () => {
         let rows_of = values => {
           let info = probe(values);

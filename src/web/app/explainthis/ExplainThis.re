@@ -250,6 +250,7 @@ let mk_translation_doc =
                     ~inject=_ => Ui_effect.Ignore,
                     ~selected=None,
                     ~caption=None,
+                    ~mode=ReadOnly,
                     ~locked=true,
                     ~lines=false,
                     zipper
@@ -467,6 +468,7 @@ let example_view =
                     ~inject=_ => Ui_effect.Ignore,
                     ~selected=None,
                     ~caption=None,
+                    ~mode=ReadOnly,
                     ~locked=true,
                     ~lines=false,
                     {

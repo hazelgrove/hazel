@@ -41,6 +41,7 @@ let shown = nodes => renders(".has-line-numbers", html(nodes));
 
 let cell_view = (~line_numbers, ~lines=?, code) =>
   Web.CellEditor.View.view(
+    ~mode=Editable,
     ~globals=globals(~line_numbers),
     ~signal=_ => Ui_effect.Ignore,
     ~inject=_ => Ui_effect.Ignore,
@@ -104,6 +105,7 @@ let derivation_conclusion = () => {
     );
   let view =
     Web.DerivationExerciseMode.View.view(
+      ~scratch_mode=false,
       ~globals=globals(~line_numbers=true),
       ~signal=_ => Ui_effect.Ignore,
       ~inject=_ => Ui_effect.Ignore,

@@ -959,7 +959,8 @@ module Update = {
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({ editor, agent }) =>
-        let* new_ed = CellEditor.Update.update(~settings, a, editor);
+        let* new_ed =
+          CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
         let new_sp =
           ListUtil.put_nth(
             model.current,
@@ -1304,7 +1305,12 @@ module Selection = {
     };
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     let cursor =
@@ -1314,12 +1320,15 @@ module Selection = {
           CellEditor.Selection.get_cursor_info(
             ~inject=a => inject(CellAction(a)),
             ~selection,
+            ~mode=Editable,
             editor,
           );
         Update.CellAction(a);
       | (Drv(selection), Drv(m)) =>
         let+ a =
           DerivationExerciseMode.Selection.get_cursor_info(
+            ~settings,
+            ~scratch_mode=true,
             ~inject=a => inject(DrvAction(a)),
             ~selection,
             m,
@@ -1410,6 +1419,7 @@ module View = {
             | Some(Selection.Cell(s)) => Some(s)
             | _ => None
             },
+          ~mode=Editable,
           ~locked=false,
           editor,
         ),

@@ -649,7 +649,7 @@ let tests = (
        returning to it asks again instead of staying pending forever. */
     test_case(
       "A config slide left while it runs gets its result on coming back",
-      `Quick,
+      `Slow,
       () =>
       with_page((page, ~run, ~finish) => {
         let config_status = () =>
@@ -727,7 +727,7 @@ let tests = (
        without sending any are not left beside the error. */
     test_case(
       "Probes and tests stay after an edit until the run sends its own",
-      `Quick,
+      `Slow,
       () =>
       with_page((page, ~run, ~finish) => {
         let first_stream_ms = 500.;

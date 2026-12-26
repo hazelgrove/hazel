@@ -559,13 +559,6 @@ svg:has(.child-line) {
   stroke: var(--token-label);
 }
 
-/* Invisible backdrop to capture clicks outside context menu */
-.context-menu-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--context-menu-z) - 1);
-}
-
 .context-menu {
   position: absolute;
   min-width: 160px;

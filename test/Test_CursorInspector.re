@@ -1684,6 +1684,7 @@ let tests = (
         );
         let l_menu_text =
           Web.ContextMenu.view(
+            ~takes=_ => true,
             ~inject=_ => Ui_effect.Ignore,
             ~inject_menu=_ => Ui_effect.Ignore,
             ~syntax,

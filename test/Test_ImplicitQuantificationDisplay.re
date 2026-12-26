@@ -1577,6 +1577,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           let refractors = Id.Map.of_alist_exn(z.refractors.manuals);
           let data =
             Web.RefractorView.mk_data(
+              ~read_only=false,
               ~refractors,
               ~syntax,
               ~indicated=None,

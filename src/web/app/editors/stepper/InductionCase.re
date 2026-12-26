@@ -277,6 +277,7 @@ module F = (Stepper: STEPPER) => {
           CodeEditable.Selection.get_cursor_info(
             ~inject=a => inject(PatternUpdate(a)),
             ~selection=a,
+            ~takes=_ => true,
             model.pattern,
           );
         PatternUpdate(ci);
@@ -316,6 +317,7 @@ module F = (Stepper: STEPPER) => {
         ~signal=
           fun
           | MakeActive => take_focus(Pattern()),
+        ~takes=_ => true,
         ~edit_mode=
           EditMode.Editable({
             inject: x => inject(PatternUpdate(x)),

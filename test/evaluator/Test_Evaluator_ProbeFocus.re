@@ -424,6 +424,7 @@ let last_request = (~queued): WorkerServer.Request.value =>
 let on_result = (action, cell: Web.CellEditor.Model.t) =>
   Web.CellEditor.Update.update(
     ~settings=Web.Settings.Model.init,
+    ~mode=Editable,
     ResultAction(action),
     cell,
   ).
@@ -555,6 +556,7 @@ module Live = {
         cell:
           Web.CellEditor.Update.update(
             ~settings=Web.Settings.Model.init,
+            ~mode=Editable,
             MainEditor(Perform(action)),
             cell,
           ).

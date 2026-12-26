@@ -146,6 +146,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       selected: false,
       error: false,
       warning: false,
+      read_only: false,
     },
     core_settings: CoreSettings.on,
   }).
