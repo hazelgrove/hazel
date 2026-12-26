@@ -2818,18 +2818,18 @@ let module_lines =
              ~pattern="poly a -> a -> a",
              ~with_="a -> a",
            );
-      let expected = read(as_let(members)) |> List.map(~f=as_let_shows);
-      let found =
-        read(members)
-        |> List.map(~f=as_let_shows)
-        |> (
-          fun
-          | [] => []
-          | [value, ...errors] => [
-              value,
-              ...List.sort(errors, ~compare=String.compare),
-            ]
-        );
+      /* value_and_errors counts each error once. Two terms can become
+         the same only here, e.g. after Y0 and y0 are both written y0. */
+      let shown = members =>
+        switch (List.map(read(members), ~f=as_let_shows)) {
+        | [] => []
+        | [value, ...errors] => [
+            value,
+            ...List.dedup_and_sort(errors, ~compare=String.compare),
+          ]
+        };
+      let expected = shown(as_let(members));
+      let found = shown(members);
       List.equal(String.equal, expected, found)
       || QCheck.Test.fail_report(
            String.concat(
