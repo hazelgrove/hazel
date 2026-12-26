@@ -175,6 +175,27 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "A manual probe leaves the next result on the same line",
+      `Quick,
+      () => {
+        let z = load("^^probe(1); 2");
+        let syntax = CachedSyntax.init(~root, z);
+        let z =
+          ProbePerform.add_ids_from_multi_term(
+            ~syntax,
+            ~info_map=Id.Map.empty,
+            z,
+          );
+        check(int, "one manual probe", 1, List.length(z.refractors.manuals));
+        check(
+          int,
+          "one other result",
+          1,
+          Id.Map.length(z.refractors.multis.ephemerals),
+        );
+      },
+    ),
     test_case("One expression is a slide", `Quick, () =>
       List.iter(
         ["1 + 2", "(fun x -> x)(3)", "let x = 1 in x + 2"],

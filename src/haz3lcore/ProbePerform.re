@@ -264,9 +264,9 @@ let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
   let auto_ids =
     Id.Map.to_alist(z.refractors.multis.ids) |> List.map(~f=fst);
-  let all_ids =
-    syntax.result_probes
-    @ List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
+  let multi_ids =
+    List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
+  let all_ids = syntax.result_probes @ multi_ids;
   let z =
     Zipper.update_suppressed(
       suppressed =>
@@ -274,15 +274,6 @@ let add_ids_from_multi_term =
           List.mem(all_ids, id, ~equal=Id.equal)
         ),
       z,
-    );
-  let manual_ids = List.map(~f=fst, z.refractors.manuals);
-  let ids =
-    List.filter(
-      ~f=
-        id =>
-          !List.mem(manual_ids, id, ~equal=Id.equal)
-          && !Id.Map.mem(z.refractors.multis.suppressed, id),
-      all_ids,
     );
   let manual_end_rows =
     List.filter_map(
@@ -292,7 +283,7 @@ let add_ids_from_multi_term =
           |> Option.map(~f=((_, end_loc: Measured.Point.t)) => end_loc.row),
       z.refractors.manuals,
     );
-  let ids =
+  let by_row =
     List.filter(
       ~f=
         id =>
@@ -300,7 +291,19 @@ let add_ids_from_multi_term =
           |> Option.for_all(~f=((_, end_loc: Measured.Point.t)) =>
                !List.mem(manual_end_rows, end_loc.row, ~equal=Int.equal)
              ),
-      ids,
+      multi_ids,
+    );
+  /* A manual probe takes precedence on its term. The per-row limit
+     only applies to multi probes. It must not hide the value of
+     another expression sharing the same line. */
+  let manual_ids = List.map(~f=fst, z.refractors.manuals);
+  let ids =
+    List.filter(
+      ~f=
+        id =>
+          !List.mem(manual_ids, id, ~equal=Id.equal)
+          && !Id.Map.mem(z.refractors.multis.suppressed, id),
+      syntax.result_probes @ by_row,
     );
   let old_ephemerals = z.refractors.multis.ephemerals;
   /* Preserve surviving ephemeral entries; a fresh mk_entry per id would wipe per-probe state (e.g. drawer_mode). */
