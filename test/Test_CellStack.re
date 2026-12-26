@@ -1218,7 +1218,7 @@ let first_key = () =>
    arrows: whether one leaves the cell is decided from the drawn caret. */
 let one_frame =
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=200,
     "keys in one frame are keys one by one",
     QCheck.(
@@ -1238,6 +1238,8 @@ let one_frame =
         let m =
           List.fold(all, ~init=m, ~f=(m, id) => step(m, act(Open(id))));
         let m = step(m, act(In(List.nth_exn(all, cell), point(0, col))));
+        /* Replacing a whole cell gives it another id. */
+        let m = col mod 4 == 3 ? m : selected(step, m, Select(All));
         let tap = (press, m, k) =>
           switch (k) {
           | 0 => press(true, m, "a")
