@@ -25,7 +25,8 @@ type definition =
   | LocalRows
   | LocalElements
   | LocalRules
-  | MemberLocalRows;
+  | MemberLocalRows
+  | InlineLocalRows;
 let definitions: list(definition);
 let name: definition => string;
 let literal: int => string;

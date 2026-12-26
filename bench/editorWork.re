@@ -58,7 +58,8 @@ type definition =
   | LocalRows
   | LocalElements
   | LocalRules
-  | MemberLocalRows;
+  | MemberLocalRows
+  | InlineLocalRows;
 let definitions = [
   Members,
   Elements,
@@ -71,6 +72,7 @@ let definitions = [
   LocalElements,
   LocalRules,
   MemberLocalRows,
+  InlineLocalRows,
 ];
 let name =
   fun
@@ -84,7 +86,8 @@ let name =
   | LocalRows => "local-table"
   | LocalElements => "local-list"
   | LocalRules => "local-case"
-  | MemberLocalRows => "member-local-table";
+  | MemberLocalRows => "member-local-table"
+  | InlineLocalRows => "inline-local-table";
 let literal = i => string_of_int(10000 + i);
 let local_body = n =>
   String.concat(
@@ -112,6 +115,7 @@ let definition = (shape, n) => {
     ++ lines("\n", Printf.sprintf("| %d => %s"))
     ++ "\n| _ => 0\nend in 0"
   | LocalRows
+  | InlineLocalRows
   | MemberLocalRows =>
     let table =
       "let prices = [\n"
@@ -119,9 +123,11 @@ let definition = (shape, n) => {
       ++ "\n  ] in\n  x";
     shape == LocalRows
       ? "let f = fun x ->\n  " ++ table ++ "\nin 0"
-      : "module M = {\nlet f = fun x -> let g = fun y -> "
-        ++ table
-        ++ " in g;\nlet z = 1\n} in 0";
+      : shape == InlineLocalRows
+          ? "module M = { let f = fun x -> " ++ table ++ " } in 0"
+          : "module M = {\nlet f = fun x -> let g = fun y -> "
+            ++ table
+            ++ " in g;\nlet z = 1\n} in 0";
   | LocalElements =>
     "let f = fun x -> let xs = [\n"
     ++ lines(",\n", (_, s) => "  " ++ s)

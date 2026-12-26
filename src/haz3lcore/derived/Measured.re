@@ -1137,18 +1137,22 @@ module Partition = {
       | Some(site) =>
         switch (S.brace_of(lv.pieces, site)) {
         | Some((at, brace)) =>
-          Option.map(
-            ~f=
-              ((first, last)) =>
-                Body(
-                  switch (site) {
-                  | Run(_) => [(at, brace)]
-                  | Kid(h, t) => [(h, t), (at, brace)]
-                  },
-                  Members(members, first, last),
-                ),
-            edges(members),
-          )
+          /* A member may share both brace lines, leaving no member
+             slot to cut at. Its local definitions can still span lines. */
+          let body =
+            switch (edges(members)) {
+            | Some((first, last)) => Some(Members(members, first, last))
+            | None => lines(members.seg)
+            };
+          Option.map(body, ~f=body =>
+            Body(
+              switch (site) {
+              | Run(_) => [(at, brace)]
+              | Kid(h, t) => [(h, t), (at, brace)]
+              },
+              body,
+            )
+          );
         | None => None
         }
       | None => None

@@ -808,6 +808,7 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
     | EditorWork.Rows => Some(4)
     | LocalRows => Some(7)
     | MemberLocalRows => Some(13)
+    | InlineLocalRows => Some(10)
     | MemberBindings => Some(8)
     | Bindings
     | BindingsToRules
@@ -830,6 +831,7 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
     name ++ " program and definition skeletons",
     switch (shape) {
     | EditorWork.MemberLocalRows => 5
+    | InlineLocalRows => 4
     | MemberBindings
     | LocalRows
     | LocalElements
@@ -865,6 +867,7 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
     | LocalElements
     | Elements => 0
     | MemberLocalRows
+    | InlineLocalRows
     | LocalRows
     | Rows => 7
     | LocalRules
