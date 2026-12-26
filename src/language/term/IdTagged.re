@@ -274,10 +274,39 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   annotation: IdTag.replace_temp(annotation),
 };
 
-type annotation_entry = IdTag.annotation_entry;
+/* What the nodes of a term are annotated with, in the order of a traversal:
+   how many nodes there are, and those with something to compare, few in most
+   terms, each with the number of nodes before it, the latest first. */
+[@deriving eq]
+type annotation_trace = {
+  nodes: int,
+  annotated: list((int, IdTag.annotation_entry)),
+};
 
-let annotation_entry_of = (~leading_plus, t: t(_)): annotation_entry =>
-  IdTag.annotation_entry_of(~leading_plus, t.annotation);
+let no_annotations = {
+  nodes: 0,
+  annotated: [],
+};
+
+let trace_node =
+    (~leading_plus, { nodes, annotated }, t: t(_)): annotation_trace => {
+  nodes: nodes + 1,
+  annotated:
+    switch (t.annotation) {
+    | { lexeme: None, incomplete: [], _ } when !leading_plus => annotated
+    | annotation => [
+        (nodes, IdTag.annotation_entry_of(~leading_plus, annotation)),
+        ...annotated,
+      ]
+    },
+};
+
+let append_trace = (before, after): annotation_trace => {
+  nodes: before.nodes + after.nodes,
+  annotated:
+    List.map(after.annotated, ~f=((n, entry)) => (before.nodes + n, entry))
+    @ before.annotated,
+};
 
 /* Whether the entries of two nodes are equal, but for leading_plus, for which
    it would need their terms. Hardly any node has a lexeme or
@@ -305,16 +334,11 @@ let same_annotation_entry =
    A term is asked about itself first: the walks below are as long as the
    term, and the traces build it again. */
 let with_annotation_trace =
-    (
-      ~trace: 'a => list(annotation_entry),
-      ~eq: ('a, 'a) => bool,
-      a: 'a,
-      b: 'a,
-    )
+    (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, a: 'a, b: 'a)
     : bool =>
   phys_equal(a, b)
   || eq(a, b)
-  && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
+  && equal_annotation_trace(trace(a), trace(b));
 
 module FreshGrammar =
   Grammar.Factory({
