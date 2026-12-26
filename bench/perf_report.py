@@ -390,8 +390,15 @@ def incr_aggregate(rows, side):
 
 
 def compare_incr(base, head):
+    """A wrong result (`stale`) is a finding of its own: it stands even if a
+    later round stopped, so that the comparison as a whole was not made."""
+    stale = {key: [p["stale"] for _, p in sorted(side.get("programs", {}).items())
+                   if "stale" in p]
+             for key, side in (("base", base), ("head", head))}
     if base["status"] != "ok" or head["status"] != "ok":
-        return not_made(base, head)
+        made = not_made(base, head)
+        return {**made, "stale": stale,
+                "significant": made["significant"] or bool(stale["head"])}
     rows = []
     skipped = {}
     names = sorted(set(base["programs"]) | set(head["programs"]))
@@ -460,9 +467,6 @@ def compare_incr(base, head):
     # rounds, by more than TIME_PCT, with disjoint per-round ranges.
     ratio_significant = (rounds >= TIME_MIN_ROUNDS and ratio_pct is not None
                          and abs(ratio_pct) > TIME_PCT and disjoint)
-    stale = {key: [side["programs"][name]["stale"] for name in names
-                   if "stale" in side["programs"].get(name, {})]
-             for key, side in sides.items()}
     return {
         # A wrong result is something found, even if no program could be timed.
         "available": any(r["base"] for r in rows) or bool(stale["head"]),
@@ -1046,6 +1050,11 @@ def render_timings(timings, lines, harness):
         lines.append("")
 
 
+def wrong_results(m):
+    """The programs whose results the head's cache changes, in comparison m."""
+    return {s["program"] for s in m.get("stale", {}).get("head", [])}
+
+
 def summary(report):
     """The significant findings, one phrase each."""
     sig = []
@@ -1054,9 +1063,13 @@ def summary(report):
         if not m["significant"]:
             continue
         if not m["available"]:
-            how = ("timed out" if failure_kind(m["head"]["failure"]) == "timeout"
-                   else "crashed")
-            sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
+            wrong = len(wrong_results(m))
+            if wrong:
+                sig.append(f"{NAME[key]} (❌ wrong results in {n_programs(wrong)})")
+            if head_failed_where_base_ran(m["base"], m["head"]):
+                how = ("timed out" if failure_kind(m["head"]["failure"]) == "timeout"
+                       else "crashed")
+                sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
         elif key == "editor":
             sig.append(NAME[key])
         elif key == "time":
@@ -1065,7 +1078,7 @@ def summary(report):
         else:
             # A wrong result also leaves the program without a measurement on
             # the head, which is significant by itself: count it once.
-            wrong = {s["program"] for s in m.get("stale", {}).get("head", [])}
+            wrong = wrong_results(m)
             n = sum(1 for r in m["programs"]
                     if r["significant"] and r["program"] not in wrong)
             parts = ([f"❌ wrong results in {n_programs(len(wrong))}"] if wrong else []) + (
@@ -1078,8 +1091,9 @@ def summary(report):
 def not_compared(report):
     """The names of the comparisons that were not made. A head that failed
     where the base ran is in `summary` instead."""
-    return [NAME[key] for key in NAME
-            if not (report[key]["available"] or report[key]["significant"])]
+    return [NAME[key] for key, m in ((key, report[key]) for key in NAME)
+            if not m["available"] and not (
+                "base" in m and head_failed_where_base_ran(m["base"], m["head"]))]
 
 
 # The harnesses, and the comparisons each one's bundle is needed for.
@@ -1136,6 +1150,8 @@ def verdict(report):
     comment's findings then stay); "true" if anything is significant; "false" if
     everything was compared, or "incomplete: " and the names of what was not,
     in which case an alert must not be resolved."""
+    if wrong_results(report["incr"]):
+        return "true"
     if nothing_compared(report):
         return "unmeasured"
     if summary(report):
@@ -1294,7 +1310,12 @@ def main():
         print(f"::error::Not measured: {failure['message']}", flush=True)
         for log in failure["logs"]:
             print(f"--- end of {log['name']} ---\n{log['tail']}", flush=True)
-    if report["failures"]:
+    # The one finding that fails the run: not a measurement, but a wrong result.
+    wrong = sorted(wrong_results(incr))
+    for program in wrong:
+        print(f"::error::Wrong result with the evaluator's cache after an edit: {program}",
+              flush=True)
+    if report["failures"] or wrong:
         sys.exit(1)
 
 

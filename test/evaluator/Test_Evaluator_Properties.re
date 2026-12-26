@@ -969,9 +969,10 @@ let check_incremental_against_fresh_after_edit =
    values, for #2457): a stuck result keeps its residual environment, which
    incremental reuse must reproduce. */
 let qcheck_incremental_matches_fresh_after_edit =
-  QCheck.Test.make(
-    ~name="Incremental eval agrees with fresh eval after a literal edit",
+  QuickAndSlow.law(
+    ~quick=10,
     ~count=2000,
+    "Incremental eval agrees with fresh eval after a literal edit",
     QCheck.pair(
       QCheck.nat_small,
       QCheck_Util.arb_exp(~minimal_idents=true, 30),
@@ -1398,7 +1399,6 @@ let tests = (
     pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
-    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
     incremental_literal_edit_nan_test,
     /* Preservation does not currently hold: stepping can produce a type that
@@ -1411,5 +1411,6 @@ let tests = (
       }
     }),
   ]
+  @ qcheck_incremental_matches_fresh_after_edit
   @ incremental_recursive_lets_tests,
 );

@@ -14,6 +14,8 @@ type difference = {
 };
 
 let is_value: Exp.t => bool;
+/* Two texts from shortly before where they differ */
+let excerpts: (string, string) => (string, string);
 let excerpt: Exp.t => string;
 let difference:
   (~same: (Exp.t, Exp.t) => bool=?, ~scratch: run, run) => option(difference);

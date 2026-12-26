@@ -82,7 +82,8 @@ into `dev` (drafts are skipped until marked ready), and again when a stacked
 pull request is retargeted to `dev`. It compares the PR head against its merge
 base with `dev` and shows up as the **Performance report** check. It is not a
 required check and should not be made one: wall time on a shared runner is too
-noisy to gate on. No result of a measurement turns it red. It goes red when it
+noisy to gate on. No result of a measurement turns it red. It goes red when the
+head gives a [wrong result](#stale-results) with the evaluator's cache, when it
 did not do its work (below), or when the tooling breaks.
 
 It can also be started by hand for one pull request (**Run workflow** on the
@@ -112,7 +113,9 @@ the base's ran counts as significant instead.
 
 The job **fails** if a harness does not build on the head; if it builds for
 the base neither as the head has it nor as the base has it; or if nothing was
-compared. The message names which and ends with the end of the build log. One
+compared. It also fails for a wrong result on the head, which the report keeps
+even if the harness stopped in a later round. For a harness, the message names
+which and ends with the end of the build log. One
 exception: a base from before a harness existed, which has no file of its own
 to build, is not a failure. When the job fails this way, or nothing was
 compared at all, the report starts with **Nothing was measured** (for the

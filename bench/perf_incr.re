@@ -29,12 +29,14 @@
    runs this (bench/dune), so a stale result fails a required check. With
    --stale it takes the program before the edit for the run with the cache, as
    if everything in the cache were stale: the test of the check itself.
+   --cached-step-limit, for that run alone, is for the smoke tests: the run
+   from scratch then ends and that with the cache does not.
 
    Usage: node --expose-gc --stack-size=8192 perf_incr.bc.js
             [--reps N] [--budget-ms MS] [--step-limit N] [--out FILE]
             FILE_OR_DIR...
           node --stack-size=8192 perf_incr.bc.js --compare
-            [--stale] [--step-limit N] FILE_OR_DIR...
+            [--stale] [--step-limit N] [--cached-step-limit N] FILE_OR_DIR...
    Directories are searched recursively for .hz and .hzt files.
    perf_incr.bc.js --same-result A B is for the smoke tests: it compares
    two programs' results as a repetition compares its two. */
@@ -206,11 +208,23 @@ let describe = (a: Atom.t): string =>
   | Nat(n) => Util.Bigint.to_string(n)
   | SInt(n) => string_of_int(n)
   | Float(f) => Printf.sprintf("%g", f)
-  | String(s) =>
-    let s = String.length(s) > 20 ? String.sub(s, 0, 17) ++ "..." : s;
-    Printf.sprintf("%S", s);
+  | String(s) => Printf.sprintf("%S", s)
   | Bool(b) => string_of_bool(b)
   };
+
+/* The edit of a literal. A long string is cut around where the two differ,
+   which is what the edit adds. */
+let describe_edit = (from: Atom.t, to_: Atom.t): string => {
+  let (from, to_) =
+    switch (from, to_) {
+    | (String(a), String(b)) =>
+      let (a, b) = SameResults.excerpts(a, b);
+      (Atom.String(a), Atom.String(b));
+    /* An edit keeps the literal's type, and only strings are long. */
+    | _ => (from, to_)
+    };
+  describe(from) ++ " -> " ++ describe(to_);
+};
 
 /* --- Measurement --- */
 
@@ -391,7 +405,13 @@ type input = {
    mode does with every program. `input` and what `fresh` gives are two parses
    of it. */
 let compare_runs =
-    (~step_limit, ~stale=false, ~fresh: unit => input, input: input) => {
+    (
+      ~step_limit,
+      ~cached_step_limit=step_limit,
+      ~stale=false,
+      ~fresh: unit => input,
+      input: input,
+    ) => {
   let (seed, _) =
     during(Original, () =>
       count_work(~step_limit, StandaloneProgram.prepare(input.original))
@@ -407,7 +427,9 @@ let compare_runs =
       timed_evaluation(~step_limit, ~prev=IncrEval.empty, scratch)
     );
   let (incr_result, incr_ms, cache) =
-    during(Cached, () => timed_evaluation(~step_limit, ~prev, incr));
+    during(Cached, () =>
+      timed_evaluation(~step_limit=cached_step_limit, ~prev, incr)
+    );
   let scratch_run = run_of(other.ids, other.edited, scratch_result);
   switch (
     SameResults.difference(
@@ -471,8 +493,11 @@ let measure =
 };
 
 let compare_only =
-    (~step_limit, ~stale, ~literal as _, ~fresh, input): outcome => {
-  ignore(compare_runs(~step_limit, ~stale, ~fresh, input));
+    (~step_limit, ~cached_step_limit, ~stale, ~literal as _, ~fresh, input)
+    : outcome => {
+  ignore(
+    compare_runs(~step_limit, ~cached_step_limit, ~stale, ~fresh, input),
+  );
   Compared;
 };
 
@@ -490,8 +515,7 @@ let with_edit = (~run, scenario, path: string): (outcome, option(int)) => {
     Option.map(
       ((target, from, to_)) =>
         (
-          scenario == Structural
-            ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
+          scenario == Structural ? "2 -> (2 + 1)" : describe_edit(from, to_),
           {
             original: parsed.term,
             edited: edit(scenario, ~target, ~to_, parsed.term),
@@ -728,6 +752,7 @@ let () = {
   };
   let comparing = ref(false);
   let stale = ref(false);
+  let cached_step_limit = ref(None);
   let rec parse_args = ((reps, budget_ms, step_limit, out, paths)) =>
     fun
     | [] => (reps, budget_ms, step_limit, out, List.rev(paths))
@@ -745,6 +770,10 @@ let () = {
       }
     | ["--stale", ...rest] => {
         stale := true;
+        parse_args((reps, budget_ms, step_limit, out, paths), rest);
+      }
+    | ["--cached-step-limit", n, ...rest] => {
+        cached_step_limit := Some(int_of_string(n));
         parse_args((reps, budget_ms, step_limit, out, paths), rest);
       }
     | ["--budget-ms", n, ...rest] =>
@@ -787,7 +816,12 @@ let () = {
            with_edit(
              ~run=
                comparing^
-                 ? compare_only(~step_limit, ~stale=stale^)
+                 ? compare_only(
+                     ~step_limit,
+                     ~cached_step_limit=
+                       Option.value(cached_step_limit^, ~default=step_limit),
+                     ~stale=stale^,
+                   )
                  : measure(~reps, ~budget_ms, ~step_limit),
              scenario,
              path,

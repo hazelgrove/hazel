@@ -131,6 +131,22 @@ class PerfIncr(unittest.TestCase):
         self.assertIn("loop.hz, after the edit 0 -> 1 of its last number or string literal: "
                       "not compared: from scratch, it goes over the step limit", run.stdout)
 
+    def test_a_run_with_the_cache_that_does_not_end_is_a_wrong_result(self):
+        run = self.compare("--cached-step-limit", "1", sums="let x = 1 in x + 2 + 3")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sums.hz, after the edit 3 -> 4 of its last number or string literal, "
+                      "in the run with the cache: it goes over the step limit, "
+                      "unlike the run from scratch", run.stdout)
+        self.assertNotIn("not compared", run.stdout)
+        # What the report reads as a wrong result
+        self.assertIn("sums.hz: mismatch: run with the cache", run.stderr)
+
+    def test_the_edit_of_a_long_string_shows_what_it_adds(self):
+        run = self.compare("--stale", long=f'"{"a" * 100}{"z" * 30}"', short='"last"')
+        self.assertIn(f'after the edit "...{"a" * 10}{"z" * 30}" -> '
+                      f'"...{"a" * 10}{"z" * 30}!" of', run.stdout)
+        self.assertIn('after the edit "last" -> "last!" of', run.stdout)
+
     def test_says_what_differs(self):
         for a, b, said in (
             ("(1, 2)", "(1, 3)", "final result: `(1, 2)` from scratch, `(1, 3)` with the cache"),
