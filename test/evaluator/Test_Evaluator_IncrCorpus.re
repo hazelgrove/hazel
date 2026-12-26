@@ -23,7 +23,12 @@ let tests = (
           |> List.concat_map(~f=ParsedCorpus.find_hz)
           |> List.dedup_and_sort(~compare=String.compare);
         let compared = ref(0);
-        let st = QCheck_base_runner.random_state();
+        /* As QCheck_alcotest does: run_node.sh sets it. */
+        let seed =
+          Sys.getenv("QCHECK_SEED")
+          |> Option.bind(~f=Int.of_string_opt)
+          |> Option.value(~default=42);
+        let st = Stdlib.Random.State.make([|seed|]);
         List.iter(
           files,
           ~f=path => {

@@ -147,9 +147,9 @@ case "${SHOW_SKIPS:-0}" in
 esac
 
 # Alcotest's last line, "Test Successful in 12.3s. 456 tests run.", which under
-# GitHub Actions is followed by ::endgroup::.
+# GitHub Actions is followed by ::endgroup::, and in a slow run by the laws' lines.
 summary_line() {
-  awk '{ gsub(/::endgroup::/, "") } NF { last = $0 } END { print last }' "$1"
+  awk '{ gsub(/::endgroup::/, "") } NF && !/^Law: / { last = $0 } END { print last }' "$1"
 }
 
 skip_lines() {
