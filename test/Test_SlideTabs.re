@@ -1,4 +1,5 @@
 open Web;
+open Haz3lcore;
 open Test_SlideRoundTrip;
 module DB = Test_HazelDB.DB;
 
@@ -181,9 +182,7 @@ let recovery_case = () =>
       let text =
         switch (loaded.kind) {
         | Code({ editor, _ }) =>
-          Haz3lcore.PersistentZipper.to_string(
-            editor.editor.editor.state.zipper,
-          )
+          PersistentZipper.to_string(editor.editor.editor.state.zipper)
         | Drv(_) => assert(false)
         };
       List.iter(
@@ -224,9 +223,202 @@ let recovery_case = () =>
     })
   );
 
+/* Each tab sees its own edits immediately. A fresh tab must see exactly
+   the last editor whose transaction committed, even with queued edits,
+   and an abort must never change it. Compare whole live slides here,
+   without asking the store which items need writing. */
+let with_tabs = (source, run) =>
+  DB.run(() => {
+    let initial =
+      make_slide(
+        ~settings=Language.CoreSettings.on,
+        Work.name,
+        Program({
+          source,
+          stepper: false,
+          reply: Some("the same conversation"),
+        }),
+      );
+    Work.save(initial);
+    DB.drain();
+    let tabs = Array.init(2, ~f=_ => another_tab(() => HazelDB.tab^));
+    let current = ref(initial);
+    let writing = [|None, None|];
+    let queued = [|None, None|];
+    let select = i => {
+      HazelDB.tab := tabs[i];
+      DB.hold(i);
+    };
+    let lines = String.split_lines(source);
+    let edit = (i, n, digit) => {
+      select(i);
+      /* Click a number. Repeated keys may leave the click inside it. */
+      let row = n mod List.length(lines);
+      let col =
+        List.nth_exn(lines, row)
+        |> String.chop_suffix_if_exists(~suffix=" in")
+        |> String.length;
+      let goal: Util.Point.t = {
+        row,
+        col,
+      };
+      let next =
+        Work.load()
+        |> Work.act(Move(Point(goal, None)))
+        |> Work.act(Insert(digit));
+      Work.save(next);
+      if (Option.is_some(writing[i])) {
+        queued[i] = Some(next);
+      } else {
+        writing[i] = Some(next);
+      };
+    };
+    let deliver = (i, ok) =>
+      Option.iter(
+        writing[i],
+        ~f=editor => {
+          select(i);
+          DB.start(i);
+          if (ok) {
+            DB.commit();
+            current := editor;
+          } else {
+            DB.abort();
+          };
+          writing[i] = queued[i];
+          queued[i] = None;
+          DB.hold(-1);
+          another_tab(() => same_slide("last commit", current^, Work.load()));
+        },
+      );
+    run(edit, deliver);
+    for (i in 0 to 1) {
+      deliver(i, true);
+      deliver(i, true);
+    };
+    Alcotest.(
+      check(
+        int,
+        "all delivered",
+        0,
+        DB.count("opens[0].length+opens[1].length"),
+      )
+    );
+  });
+
+let dependency_case = () =>
+  with_tabs(
+    EditorWork.let_chain(2),
+    (edit, deliver) => {
+      edit(0, 0, "7");
+      edit(1, 2, "9");
+      /* Drop the tail from tab 0's cache before its first save opens.
+         The other tab also removes the tail from disk. */
+      edit(0, 2, "8");
+      deliver(1, true);
+      deliver(0, true);
+      deliver(0, false);
+      edit(0, 1, "2");
+    },
+  );
+
+let history = {
+  let programs = [|EditorWork.let_chain(2), EditorWork.let_chain(3)|];
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=140,
+    "two tabs see the last commit after edits, commits and aborts",
+    Test_RoundtripFuzz.edits_of(~max_edits=18, programs),
+    ((start, offset, ns)) => {
+      with_tabs(programs[start], (edit, deliver) => {
+        List.iter(
+          ns,
+          ~f=n => {
+            let i = n mod 2;
+            switch (n / 2 mod 5) {
+            | 0 => deliver(i, false)
+            | 1 => deliver(i, true)
+            | _ => edit(i, offset + n / 10, Int.to_string(n / 40 mod 10))
+            };
+          },
+        )
+      });
+      true;
+    },
+  );
+};
+
+let deletion = () =>
+  DB.run(() => {
+    Work.save(Work.make(3, 2));
+    DB.drain();
+    SlideStore.save_meta(
+      Scratch,
+      {
+        current: 0,
+        names: ["new"],
+      },
+    );
+    DB.drain();
+    /* Check the committed keys before a restart could clean up. */
+    Alcotest.(check(int, "only the slide list", 1, DB.count("disk.size")));
+  });
+
+let replaced = () =>
+  DB.run(() => {
+    let initial = Work.make(3, 2);
+    Work.save(initial);
+    DB.drain();
+    HazelDB.kv_save(SlideStore.slide_key(Scratch, Work.name), "replaced");
+    DB.drain();
+    Work.save(initial);
+    DB.drain();
+    another_tab(() =>
+      same_slide("gate belongs to a stored value", initial, Work.load())
+    );
+  });
+
+let caret = () =>
+  DB.run(() => {
+    let z = Test_Editing.parse_zipper("12¦34");
+    let agent = Agent.Utils.init();
+    let slide = z => {
+      let editor = CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
+      Slide.mk_code(~name=Work.name, ~editor, ~agent, ());
+    };
+    Work.save(slide(z));
+    DB.drain();
+    let moved =
+      slide({
+        ...z,
+        caret: Inner(0),
+      });
+    Work.save(moved);
+    DB.drain();
+    another_tab(() =>
+      same_slide("only the offset changed", moved, Work.load())
+    );
+  });
+
 let tests = (
   "SlideTabs",
   [
+    Alcotest.test_case(
+      "restore an item collected by another tab",
+      `Quick,
+      dependency_case,
+    ),
+    Alcotest.test_case(
+      "deletion removes every body before a reload",
+      `Quick,
+      deletion,
+    ),
+    Alcotest.test_case(
+      "a different stored value invalidates the save gate",
+      `Quick,
+      replaced,
+    ),
+    Alcotest.test_case("save just a caret offset", `Quick, caret),
     Alcotest.test_case(
       "keep damaged slides until an edit",
       `Quick,
@@ -248,5 +440,6 @@ let tests = (
       "edit after the other tab deletes the slide", `Quick, () =>
       roster_case(true)
     ),
-  ],
+  ]
+  @ history,
 );
