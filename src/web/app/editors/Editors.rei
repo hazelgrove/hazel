@@ -14,6 +14,13 @@ module Model: {
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=?,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t=?,
+      t
+    ) =>
+    t;
 };
 module StoreMode: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

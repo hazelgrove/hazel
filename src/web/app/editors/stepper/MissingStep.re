@@ -47,6 +47,32 @@ module Model = {
   let persist = (_: t): persistent => ();
 
   let unpersist = (_: persistent): t => init;
+
+  let has_open_box = (model: t): bool =>
+    switch (model.open_box) {
+    | AxiomsOpen(_)
+    | RewritesOpen(_) => true
+    | NoneOpen => false
+    };
+
+  let drop_caches = (model: t): t => {
+    ...init,
+    open_box:
+      switch (model.open_box) {
+      | AxiomsOpen(m) =>
+        AxiomsOpen({
+          ...AxiomsBox.Model.init,
+          filter: Calc.make_new(m.filter),
+        })
+      | RewritesOpen({ editor, cached_exp: _, cached_result: _ }) =>
+        RewritesOpen({
+          editor: CodeEditable.Model.drop_caches(editor),
+          cached_exp: Calc.Pending,
+          cached_result: None,
+        })
+      | NoneOpen => NoneOpen
+      },
+  };
 };
 
 module Update = {

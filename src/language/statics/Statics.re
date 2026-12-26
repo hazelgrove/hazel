@@ -6317,8 +6317,8 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
    no walk. A key with a zero literal stores the bits it was computed under
    with its result, and each call walks the key and reuses the result only
    if its bits are equal, else recomputes and replaces it. The cache holds
-   at most one result per key class, so the total stays within the 1,000
-   entries bound below. */
+   at most one result per key class, so the total stays within the bound
+   below. */
 type float_key =
   | NoSignedZero(Map.t, Exp.t)
   | SignedZero(ref((FloatLitBits.t, Map.t, Exp.t)));
@@ -6334,10 +6334,13 @@ let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
    consumes the flag. */
 let missed = ref(false);
 
+/* Each entry keeps a whole program's info map alive. Keep enough for
+   a page's editors to be checked in turn without evicting one another
+   (Test_Memo). */
 let by_key =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=1000,
+    ~cache_size_bound=32,
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));

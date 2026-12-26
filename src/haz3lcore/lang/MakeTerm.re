@@ -2386,7 +2386,7 @@ let for_projection =
    * drawing a page asks for every projector on it. */
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=1000,
+    ~cache_size_bound=512,
     (seg: Segment.t) =>
     if (!Segment.deep_tile_complete(seg)) {
       None; /* Returns None if any subsegment contains incomplete tiles */

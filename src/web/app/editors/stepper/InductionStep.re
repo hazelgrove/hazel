@@ -121,6 +121,19 @@ module F =
     };
   };
 
+  let drop_caches = (model: model): model => {
+    scrut: CodeEditable.Model.drop_caches(model.scrut),
+    cases: List.map(~f=InductionCase.drop_caches, model.cases),
+    elab_scrut_raw: Calc.Pending,
+    elab_scrut_sub: Calc.Pending,
+    scrut_ty: Calc.Pending,
+    scrut_co_ctx: Calc.Pending,
+    result: Calc.Pending,
+    join_exp: Calc.Pending,
+    is_exhaustive: Calc.Pending,
+    validity: Calc.Pending,
+  };
+
   let update = (~settings: Settings.t, action: action, model: model) => {
     Updated.(
       switch (action) {

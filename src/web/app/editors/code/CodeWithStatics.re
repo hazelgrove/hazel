@@ -55,6 +55,35 @@ module Model = {
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };
 
+  /* What an editor whose syntax was dropped holds until calculate rebuilds
+     it: shared, and marked old. */
+  let stale_syntax =
+    lazy(
+      CachedSyntax.mark_old(
+        CachedSyntax.init(
+          Zipper.unzip(
+            ~direction=Left,
+            [
+              Piece.Grout({
+                id: Id.mk(),
+                shape: Convex,
+              }),
+            ],
+          ),
+        ),
+      )
+    );
+
+  let drop_caches = (model: t): t => {
+    ...model,
+    editor: {
+      ...model.editor,
+      syntax: Lazy.force(stale_syntax),
+    },
+    statics: CachedStatics.empty,
+    dynamics: Language.Dynamics.Map.empty,
+  };
+
   let get_statics = (model: t) => model.statics;
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
@@ -161,7 +190,10 @@ module Update = {
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
-     * reuse old probes and a new probe shows ∅ until the next refresh. */
+     * reuse old probes and a new probe shows ∅ until the next refresh. Bypass
+     * it too when there are no statics yet, as in a restored undo entry
+     * (History.slim): there is nothing to show meanwhile, so types and errors
+     * would blink off. */
     let probes_differ = (z, statics: CachedStatics.t) =>
       !
         Language.Id.Map.equal(
@@ -199,6 +231,7 @@ module Update = {
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || phys_equal(statics, CachedStatics.empty)
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;

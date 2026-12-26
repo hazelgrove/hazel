@@ -149,6 +149,35 @@ module Model = {
 
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    scratchpads:
+      List.map(model.scratchpads, ~f=(sp: Scratchpad.t): Scratchpad.t =>
+        {
+          name: sp.name,
+          dormant: sp.dormant,
+          kind:
+            switch (sp.kind) {
+            | Code(code) =>
+              Code({
+                agent: code.agent,
+                editor: cell(code.editor),
+              })
+            | Drv(dm) =>
+              Drv(
+                DerivationExerciseMode.Model.map_editors(~editor, ~cell, dm),
+              )
+            },
+        }
+      ),
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent

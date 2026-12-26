@@ -25,7 +25,6 @@ module Model: {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     shortcut_overrides: list((string, option(string))),
@@ -113,7 +112,6 @@ module Update: {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))

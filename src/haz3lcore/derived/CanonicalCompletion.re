@@ -2740,6 +2740,6 @@ let for_editor = (seg: Segment.t): completion_result => {
 let for_editor =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=64,
+    ~cache_size_bound=16,
     for_editor,
   );

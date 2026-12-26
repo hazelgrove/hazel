@@ -26,6 +26,8 @@ module Model: {
   type persistent = unit;
   let persist: t => persistent;
   let unpersist: persistent => t;
+  let has_open_box: t => bool;
+  let drop_caches: t => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
