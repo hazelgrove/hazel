@@ -1779,12 +1779,24 @@ let gen_callbacks = rs => {
   ]);
 };
 
+/* The result parameter has no evidence. The input can be known
+   or get its type from a hole. */
+let gen_open_result = rs => {
+  let (ty, input) =
+    Gen.oneof_list([("Int", "1"), ("Bool", "true"), ("?", "?")], rs);
+  cat([
+    definition_of("empty", "a,b", "a -> [b]", "fun _ -> []"),
+    same("empty@<" ++ ty ++ ",?>(" ++ input ++ ")"),
+  ]);
+};
+
 let programs = (~ill, ~is_said) =>
   QCheck.make(
     Gen.oneof_weighted([
       (8, gen_program(~ill, ~is_said)),
       (1, gen_tuples(~ill)),
       (1, gen_callbacks),
+      (1, gen_open_result),
     ]),
     ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit

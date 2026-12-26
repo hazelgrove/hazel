@@ -3,7 +3,9 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
-  types: Id.Map.t(Typ.t),
+  /* A solved argument with no evidence (None) stays distinct from
+     one given a ? (Some(?)), also across walks. Both run at ?. */
+  types: Id.Map.t(option(Typ.t)),
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
@@ -199,34 +201,8 @@ let unknown_id = (site: Id.t, i: int): Id.t =>
    without its arguments. */
 let max_walks = 50;
 
-/* An argument that cannot fit even with the remaining unknowns as ?
-   already has an error. Use the type before the cast to its parameter:
-   a tuple's elaborated type may already have hidden a bad entry. */
-let bad_argument = (map, site) => {
-  open StaticsBase;
-  let rec applied = (id, parents) =>
-    switch (parents) {
-    | [] => false
-    | [parent, ...rest] =>
-      switch (
-        Option.map(Map.lookup_exp(parent, map), ~f=info =>
-          info.user_term.term
-        )
-      ) {
-      | Some(Ap(_, fn, arg)) when Id.equal(Exp.rep_id(fn), id) =>
-        Option.exists(Map.lookup_exp(Exp.rep_id(arg), map), ~f=info =>
-          !Typ.is_consistent(info.typ_ctx, info.ana, info.syn_ty)
-        )
-        || applied(parent, rest)
-      | Some(Parens(_) | Projector(_)) => applied(parent, rest)
-      | _ => false
-      }
-    };
-  applied(site, Map.ancestors_of(site, map));
-};
-
 /* What the next walk knows more than [t] did. */
-let next = (t: t, map): known => {
+let next = (t: t): known => {
   let uses = List.rev(t.uses);
   let ask = (~settle) => {
     let unknowns =
@@ -248,7 +224,7 @@ let next = (t: t, map): known => {
     let types =
       List.fold(answers, ~init=t.known.types, ~f=(types, (id, answer)) =>
         switch (answer) {
-        | Found(ty) => Id.Map.set(types, ~key=id, ~data=ty)
+        | Found(ty) => Id.Map.set(types, ~key=id, ~data=Some(ty))
         | Waits
         | Nothing
         | Clash(_)
@@ -264,58 +240,50 @@ let next = (t: t, map): known => {
         types,
       };
     } else {
-      let has = answer =>
-        List.exists(answers, ~f=((_, a)) => Poly.equal(a, answer));
-      if (!settle && has(Waits) && !has(Nothing)) {
-        learn(~settle=true);
-      } else {
-        /* Refuse conflicts first. A use waiting for a refused one can
-           then take its type from the program with that error in it. */
-        let conflict =
-          List.exists(answers, ~f=((_, answer)) =>
-            switch (answer) {
-            | Clash(_)
-            | Endless
-            | OutOfScope(_) => true
-            | Found(_)
-            | Waits
-            | Nothing => false
-            }
-          );
-        let missing = id =>
-          switch (List.Assoc.find_exn(answers, id, ~equal=Id.equal)) {
-          | Found(_) => None
-          | Waits when !settle => None
-          | Waits
-          | Nothing => conflict ? None : Some((id, Mark.Unsaid))
+      /* Refuse conflicts first. A use waiting for a refused one can
+         then take its type from the program with that error in it. */
+      let failures =
+        List.filter_map(answers, ~f=((id, answer)) =>
+          switch (answer) {
           | Clash(ty1, ty2) => Some((id, Mark.SaidTwice(ty1, ty2)))
           | Endless => Some((id, Mark.InItself))
           | OutOfScope(ty) => Some((id, Mark.OutOfScope(ty)))
-          };
-        let (types, refused) =
-          List.fold(
-            uses, ~init=(types, t.known.refused), ~f=((types, refused), use) =>
-            switch (List.filter_map(use.unknowns, ~f=missing)) {
-            | [] => (types, refused)
-            | missing when !conflict && bad_argument(map, use.site) =>
-              let types =
-                List.fold(missing, ~init=types, ~f=(types, (id, _)) =>
-                  Id.Map.set(
-                    types,
-                    ~key=id,
-                    ~data=Typ.temp(Unknown(Internal)),
-                  )
-                );
-              (types, refused);
-            | missing => (
-                types,
-                Id.Map.set(refused, ~key=use.site, ~data=missing),
+          | Found(_)
+          | Waits
+          | Nothing => None
+          }
+        )
+        |> Id.Map.of_alist_exn;
+      if (!Id.Map.is_empty(failures)) {
+        let refused =
+          List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
+            switch (
+              List.filter_map(use.unknowns, ~f=id =>
+                Option.map(Id.Map.find(failures, id), ~f=why => (id, why))
               )
+            ) {
+            | [] => refused
+            | missing => Id.Map.set(refused, ~key=use.site, ~data=missing)
             }
           );
         {
           types,
           refused,
+        };
+      } else if (!settle
+                 && List.exists(answers, ~f=((_, a)) =>
+                      Poly.equal(a, Waits)
+                    )) {
+        learn(~settle=true);
+      } else {
+        /* Nothing more can be learned. */
+        let types =
+          List.fold(answers, ~init=types, ~f=(types, (id, _)) =>
+            Id.Map.set(types, ~key=id, ~data=None)
+          );
+        {
+          ...t.known,
+          types,
         };
       };
     };
@@ -354,7 +322,7 @@ let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
       solved,
       walked,
     };
-    let (_, _, map) as result = walk(t);
+    let result = walk(t);
     switch (t.uses) {
     | [] =>
       /* Also where a walk began with what one for the type alone found, which
@@ -372,7 +340,7 @@ let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
           );
       };
       (result, t.facts);
-    | [_, ..._] => go(walks + 1, next(t, map))
+    | [_, ..._] => go(walks + 1, next(t))
     };
   };
   go(
@@ -468,7 +436,13 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
           binders,
           ~f=(j, binder) => {
             let id = unknown_id(site, i + j);
-            let found = Id.Map.find(t.known.types, id);
+            let found =
+              Id.Map.find(t.known.types, id)
+              |> Option.map(~f=ty =>
+                   Option.value_or_thunk(ty, ~default=() =>
+                     Typ.temp(Unknown(Internal))
+                   )
+                 );
             unknowns := [(id, binder, found), ...unknowns^];
             Option.value_or_thunk(found, ~default=() =>
               Unknown(Open(id, [])) |> Typ.temp

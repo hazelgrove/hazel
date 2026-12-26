@@ -37,6 +37,7 @@ type answer =
   | Found(Typ.t)
   /* It depends on what is not known yet. */
   | Waits
+  /* No evidence. A supplied ? is Found(?), even at settlement. */
   | Nothing
   /* Two arguments say otherwise. */
   | Clash(Typ.t, Typ.t)

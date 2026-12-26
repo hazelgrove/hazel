@@ -123,35 +123,6 @@ let is_up_to_unknowns = (ctx, ty, ty') =>
   | None => false
   };
 
-/* The type variables that the parameters of a polymorphic function tell. */
-let rec told_by_parameters = (ctx: Ctx.t, ty: Typ.t): list(string) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Poly(_, body) => told_by_parameters(ctx, body)
-  | Arrow(param, result) =>
-    List.map(Typ.free_vars(Typ.normalize(ctx, param)), ~f=TyVar.written)
-    @ told_by_parameters(ctx, result)
-  /* no more parameters */
-  | _ => []
-  };
-
-/* Whether [mark] says no more than that the program does not determine a type
-   argument, and it does not: no parameter has it in its type. */
-let is_undetermined = (map: Statics.Map.t, (id, mark: Mark.t)): bool =>
-  switch (mark) {
-  | TypeArgumentsNotFound({ syn, arguments, _ }) =>
-    let told =
-      told_by_parameters(Info.ctx_of(Id.Map.find_exn(map, id)), syn);
-    List.for_all(List.concat(arguments), ~f=({ name, missing, _ }) =>
-      switch (missing) {
-      | None => true
-      | Some(Unsaid) => !List.mem(told, name, ~equal=String.equal)
-      | Some(SaidTwice(_) | InItself | OutOfScope(_) | NotReached) => false
-      }
-    );
-  /* an error that leaving them out brought */
-  | _ => false
-  };
-
 let show_marks = List.map(~f=((_, mark)) => Mark.show(mark));
 
 /* The type arguments that statics found, by the id of what they are for. Those
@@ -370,19 +341,12 @@ let means_what_is_written = p => {
   let { written, left_out, instances } = program_of(p);
   let (map, elaborated) = checked(left_out);
   let (map', elaborated') = checked(written);
-  let marks = marks_by_id(map);
-  none(
-    "errors",
-    show_marks(List.filter(marks, ~f=mark => !is_undetermined(map, mark))),
-  )
+  none("errors", show_marks(marks_by_id(map)))
   && none(
        "types that differ",
        types_that_differ(~instances, ~holds=is_up_to_unknowns, map, map'),
      )
-  && (
-    !List.is_empty(marks)
-    || same_result(Written.result(elaborated), Written.result(elaborated'))
-  );
+  && same_result(Written.result(elaborated), Written.result(elaborated'));
 };
 
 /* The same terms are in error, each with the same kinds of mark. */
@@ -430,7 +394,7 @@ let types_in_error = (mark: Mark.t): list(Typ.t) =>
           switch (missing) {
           | Some(SaidTwice(ty1, ty2)) => [ty1, ty2]
           | Some(OutOfScope(ty)) => [ty]
-          | Some(Unsaid | InItself | NotReached)
+          | Some(InItself | NotReached)
           | None => []
           }
         )
@@ -490,6 +454,14 @@ let examples = [
   (id ++ "id(id)(1)", "1"),
   (id ++ "id(id(id(1)))", "1"),
   (id ++ "id(?)", "?"),
+  (id ++ "id([])", "[]"),
+  (mk ++ "mk(1)", "[]"),
+  (mk ++ "let l = mk(1) in l :: [[2]]", "[[],[2]]"),
+  (id ++ "map([1], id)", "[1]"),
+  (
+    "let prefix : ([a],Int) -> [a] = fun (xs,n) -> if n == 0 then [] else (case xs | [] => [] | x :: ys => x :: prefix(ys,n - 1) end) in let first3 = prefix(_,3) in first3([1,2,3,4])",
+    "[1,2,3]",
+  ),
   ("let one : [a] -> Int = fun _ -> 1 in one(?)", "1"),
   /* also where another use is found to make it, and the type is not a part. */
   (
@@ -552,14 +524,6 @@ let at_types = "; apply it to type arguments, e.g. ";
 /* The errors of a program. */
 let errors = [
   (
-    mk ++ "mk(1)",
-    [
-      "Type argument b is not determined by this use"
-      ++ at_types
-      ++ "mk@<Int, Int>",
-    ],
-  ),
-  (
     pair ++ "pair(1, true)",
     [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
@@ -614,15 +578,6 @@ let errors = [
       ++ "poke@<Int>",
     ],
   ),
-  /* What comes after a definition says nothing of what is in it. */
-  (
-    mk ++ "let l = mk(1) in l :: [[2]]",
-    [
-      "Type argument b is not determined by this use"
-      ++ at_types
-      ++ "mk@<Int, Int>",
-    ],
-  ),
   /* The passes for the type alone find it, too. */
   (
     id
@@ -665,13 +620,6 @@ let errors = [
   (
     id ++ "let b : Bool = id(1) in b",
     ["Expecting type Bool but got inconsistent type Int"],
-  ),
-  /* A later step's. */
-  (
-    id ++ "map([1], id)",
-    [
-      "Type argument a is not determined by this use" ++ at_types ++ "id@<Int>",
-    ],
   ),
 ];
 
@@ -1324,6 +1272,16 @@ let through_unknown = {
   let append = "let app : ([a],[a]) -> [a] = fun (xs,ys) -> xs @ ys in ";
   let rev = "let rev : [a] -> [a] = fun xs -> reverse(xs) in ";
   [
+    (
+      len ++ map_def ++ "let run = fun xss -> map(xss,len) in run([[1]])",
+      "[7]",
+    ),
+    (
+      "type Either(a,b) = + Left(a) + Right(b) in let left : a -> Either(a,b) = fun x -> Left(x) in "
+      ++ map_def
+      ++ "map([1],left)",
+      "[Left(1)]",
+    ),
     (len ++ "let apply = fun f -> f([1,2]) in apply(len)", "7"),
     (len ++ "let apply = fun f -> f([1,2]) in len |> apply", "7"),
     (
@@ -1478,6 +1436,32 @@ let tests = (
   "Inference",
   List.concat([
     [
+      test_case(
+        "an open argument differs from a given ?",
+        `Quick,
+        () => {
+          let ctx = Written.ctx;
+          let open_arg: Solver.unknown = {
+            ctx,
+            id: Id.mk(),
+          };
+          let supplied: Solver.unknown = {
+            ctx,
+            id: Id.mk(),
+          };
+          let fact: Solver.fact =
+            Fits({
+              ctx,
+              source: Value,
+              expected: Typ.temp(Unknown(Open(supplied.id, []))),
+              given: Typ.temp(Unknown(Internal)),
+            });
+          switch (Solver.solve(~settle=true, [open_arg, supplied], [fact])) {
+          | [Nothing, Found(ty)] when Typ.is_unknown(ty) => ()
+          | _ => fail("only the second argument was given a ?")
+          };
+        },
+      ),
       test_case(
         "filling a shared argument keeps it shared",
         `Quick,

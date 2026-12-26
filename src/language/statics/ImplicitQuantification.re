@@ -778,7 +778,7 @@ let written_instance =
     switch (found, missing) {
     | (Some(ty), _)
     | (None, Some(SaidTwice(ty, _))) => show(ty)
-    | (None, Some(Unsaid | InItself | OutOfScope(_) | NotReached) | None) =>
+    | (None, Some(InItself | OutOfScope(_) | NotReached) | None) =>
       example_for(name)
     };
   let rec path = (e: Exp.t): option(string) =>
