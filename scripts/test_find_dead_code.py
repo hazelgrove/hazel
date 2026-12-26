@@ -117,6 +117,34 @@ and related uids:{{}}
                     rows, _ = analyzer.run()
                     self.assertEqual([r["kind"] for r in rows if not r["sup"]], expected)
 
+    def test_a_value_a_functor_requires_is_a_contract(self):
+        # `Make(A)` relates A's declaration to the functor's signature. In A's
+        # own library that is one group of three; in another library it is a
+        # second pair, in that library's index.
+        pair = "([intf]A.1 A.7)"
+        for related, expected in [
+            ([pair], []),
+            (["([intf]A.1 A.7 S.0)"], ["private-or-contract"]),
+            ([pair, "(S.0 [intf]A.1)"], ["private-or-contract"]),
+            (["(S.0 [intf]A.1)", pair], ["private-or-contract"]),
+        ]:
+            with self.subTest(related=related):
+                path = "src/A.re"
+                locs = f"""{{uid: A.7; locs: "x": File "{path}", line 1, characters 4-5
+ uid: [intf]A.1; locs: "x": File "{path}i", line 1, characters 4-5
+}}, 0 approx shapes: {{}}, and shapes for CUS ."""
+                dumps = [
+                    mock.Mock(stdout=f"2 uids:\n{locs}\nand related uids:{{{groups}}}\n")
+                    for groups in related
+                ]
+                with mock.patch.object(dead.subprocess, "run", side_effect=dumps):
+                    occ = dead.load_occurrences(range(len(dumps)))
+                analyzer = dead.Analyzer(occ, {"A": [path]})
+                analyzer._src = {path: ["let x = 1;"], path + "i": ["let x: int;"]}
+                analyzer._contracted = set()
+                rows, _ = analyzer.run()
+                self.assertEqual([(r["kind"], r["sup"]) for r in rows], [("DEAD", expected)])
+
 
 class Suppressions(unittest.TestCase):
     def test_only_the_blank_exercise_templates_are_suppressed(self):

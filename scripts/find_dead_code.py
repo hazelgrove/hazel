@@ -221,7 +221,7 @@ class Occurrence(NamedTuple):
 def load_occurrences(indexes):
     """uid -> set of occurrences, with byte columns on their respective lines."""
     occ = collections.defaultdict(set)
-    exports = set()
+    related = collections.defaultdict(set)
     for idx in indexes:
         try:
             proc = subprocess.run(
@@ -245,17 +245,10 @@ def load_occurrences(indexes):
         for n, ln in enumerate(lines[1:], 2):
             ln = ln.strip()
             if ln.startswith("and related uids:"):
-                # Dune can put the declaration, definition and clients in
-                # different indexes. Only pair uids from the same unit.
-                # Larger groups also relate implementations of a shared
-                # signature, e.g. the comparator passed to MapUtil.Make.
                 for group in re.findall(r"\(([^()]*)\)", " ".join(lines[n - 1:])):
-                    pair = group.split()
-                    if len(pair) != 2:
-                        continue
-                    public, impl = sorted(pair, key=lambda u: not u.startswith("[intf]"))
-                    if public.startswith("[intf]" + impl.split(".")[0] + "."):
-                        exports.add((impl, public))
+                    uids = set(group.split())
+                    for uid in uids:
+                        related[uid] |= uids - {uid}
                 break
             m = UID_RE.search(ln)
             if m and FRAME_RE.fullmatch(ln[:m.start()]):
@@ -270,8 +263,16 @@ def load_occurrences(indexes):
                 ln = ln[lm.end():].lstrip(" ;")
             if ln and not FRAME_RE.fullmatch(ln) and not NO_LOC_RE.fullmatch(ln):
                 die(f"ocaml-index dump format changed: {idx}:{n}: {ln[:100]}")
-    for impl, public in exports:
-        if impl in occ:
+    # Dune can put the declaration, definition and clients in different indexes,
+    # so pair uids only once every index is read. Only pair uids from the same
+    # unit that are related to nothing else: a further relation, perhaps from
+    # another library, is to a signature that requires the value, e.g. the
+    # comparator passed to MapUtil.Make.
+    for impl in list(occ):
+        if impl.startswith("[intf]") or len(related.get(impl, ())) != 1:
+            continue
+        (public,) = related[impl]
+        if public.startswith("[intf]" + impl.split(".")[0] + ".") and related[public] == {impl}:
             occ[impl].update(occ.get(public, ()))
     return occ
 
