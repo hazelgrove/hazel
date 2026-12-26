@@ -141,9 +141,14 @@ let taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) => {
     List.filter(Typ.free_vars(ty), ~f=x => !is_bound(outer, x));
   switch (left(ty)) {
   | [] => Some(ty)
-  | xs =>
-    List.exists(xs, ~f=x => Ctx.is_abstract(inner, x) || !is_bound(inner, x))
-      ? None : Some(Typ.leave_scope(~inner, ~outer, ty))
+  | _ =>
+    /* A fact can come from inside a type declaration. As at TyAlias,
+       expand just the escaping aliases as well as closing projections.
+       An abstract variable, even one exposed by expansion, cannot leave. */
+    let ty =
+      Typ.normalize(~expand=x => !is_bound(outer, x), inner, ty)
+      |> Typ.leave_scope(~inner, ~outer);
+    List.is_empty(left(ty)) ? Some(ty) : None
   };
 };
 

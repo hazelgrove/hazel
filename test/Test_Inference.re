@@ -703,15 +703,15 @@ let tuple_examples = {
     (id ++ p ++ points ++ "([p,(10,3)])", Ok("[(a=1,b=2),(a=10,b=3)]")),
     (
       id ++ mixed ++ "([(10,3),(b=1,a=2),(a=1,b=2)])",
-      Error("List literal: NoMeet"),
+      Ok("[(10,3),(b=1,a=2),(a=1,b=2)]"),
     ),
     (
       id ++ mixed ++ "([(a=1,b=2),(10,3),(b=1,a=2)])",
-      Error("List literal: NoMeet"),
+      Ok("[(a=1,b=2),(10,3),(b=1,a=2)]"),
     ),
     (
       id ++ mixed ++ "([(b=1,a=2),(a=1,b=2),(10,3)])",
-      Error("List literal: NoMeet"),
+      Ok("[(b=1,a=2),(a=1,b=2),(10,3)]"),
     ),
     (
       map_def ++ sub ++ over_points ++ "([(10,3,4)],sub)",
@@ -853,15 +853,15 @@ let tuple_examples = {
     ),
     (
       id ++ mixed ++ "([(10,3),(a=1,b=2),(b=1,a=2)])",
-      Error("List literal: NoMeet"),
+      Ok("[(10,3),(a=1,b=2),(b=1,a=2)]"),
     ),
     (
       id ++ mixed ++ "([(a=1,b=2),(b=1,a=2),(10,3)])",
-      Error("List literal: NoMeet"),
+      Ok("[(a=1,b=2),(b=1,a=2),(10,3)]"),
     ),
     (
       id ++ mixed ++ "([(b=1,a=2),(10,3),(a=1,b=2)])",
-      Error("List literal: NoMeet"),
+      Ok("[(b=1,a=2),(10,3),(a=1,b=2)]"),
     ),
     (
       "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
@@ -871,7 +871,7 @@ let tuple_examples = {
       "let f = fun x -> case (x,3) | _ => (true,4) end in f(1)",
       Ok("(true,4)"),
     ),
-    (keep ++ "keep@<?>([(1,2),(a=2,b=1)])", Error("List literal: NoMeet")),
+    (keep ++ "keep@<?>([(1,2),(a=2,b=1)])", Ok("[(1,2),(a=2,b=1)]")),
     (
       keep ++ p ++ "keep@<" ++ point ++ ">([(1,2),p])",
       Ok("[(a=1,b=2),(a=1,b=2)]"),
@@ -922,6 +922,9 @@ let nested_examples = {
     id ++ "let u = (1,2) in id@<[?]>([u,true])",
     id ++ p ++ "let q = (b=1,a=2) in id@<[?]>([p,q])",
     "let xs : [?] = [(a=1,b=2),(b=2,a=1)] in xs",
+    f ++ "f([(a=1,b=2),true])",
+    f ++ "f([(a=1,b=2),(b=2,a=1)])",
+    "let xs : (c=[?]) = (c=[(a=1),(b=1)]) in xs",
     f ++ "f([1,true])",
     f ++ "f([(1,2),(true,3,4)])",
     id ++ p ++ "id@<[" ++ point ++ "]>((10,3) :: [p])",
@@ -1324,7 +1327,7 @@ let tests = (
     ),
     [
       test_case("written arguments inside other uses", `Quick, () =>
-        List.iter(local_aliases @ inner_uses, ~f=src =>
+        List.iter(inner_uses, ~f=src =>
           check(
             list(string),
             src,
@@ -1334,7 +1337,7 @@ let tests = (
         )
       ),
     ],
-    List.mapi(List.chunks_of(nested_examples, ~length=4), ~f=(i, examples) =>
+    List.mapi(List.chunks_of(local_aliases @ nested_examples, ~length=4), ~f=(i, examples) =>
       test_case("nested arguments " ++ Int.to_string(i), `Quick, () =>
         List.iter(
           examples,
