@@ -103,6 +103,7 @@ let any_to_segment:
 let collect_shard_masks:
   Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);
 /* Compared with Form.forms by the printer tests. */
-let external_precedence: Language.Exp.t => Precedence.t;
-let external_precedence_pat: Language.Pat.t => Precedence.t;
+let external_precedence: Language.Any.t => Precedence.t;
 let external_precedence_typ: Language.Typ.t => Precedence.t;
+/* How many holes the precedence check inspected. */
+let holes_searched: ref(int);
