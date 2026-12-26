@@ -26,6 +26,7 @@ type display = {
 
 let row =
     (
+      ~open_cell,
       ~jump: Id.t => Effect.t(unit),
       ~toggle,
       { depth, parent, expanded, current, errors, status },
@@ -115,6 +116,18 @@ let row =
             ~attrs=[Attr.class_("outline-errors")],
             [text(Int.to_string(errors))],
           ),
+      button(
+        ~attrs=[
+          Attr.class_("open-cell"),
+          Attr.title("Open as cell"),
+          Attr.create("aria-label", "Open " ++ entry.label ++ " as cell"),
+          Attr.on_click_js_of_ocaml(evt => {
+            Js_of_ocaml.Dom_html.stopPropagation(evt);
+            open_cell(id);
+          }),
+        ],
+        [text({js|⊞|js})],
+      ),
     ],
   );
 };
@@ -179,7 +192,15 @@ let rec same_rows = (xs, ys) =>
      );
 
 let view =
-    (~jump: Id.t => Effect.t(unit), ~toggle, ~path, ~marks, cache, entries) => {
+    (
+      ~open_cell=_ => Effect.Ignore,
+      ~jump: Id.t => Effect.t(unit),
+      ~toggle,
+      ~path,
+      ~marks,
+      cache,
+      entries,
+    ) => {
   let rec visible = (path: t): option(Id.t) =>
     switch (path) {
     | [] => None
@@ -243,7 +264,13 @@ let view =
                 prev.row
               | _ =>
                 cache.built = cache.built + 1;
-                row(~jump, ~toggle=() => toggle(entry.id), display, entry);
+                row(
+                  ~open_cell,
+                  ~jump,
+                  ~toggle=() => toggle(entry.id),
+                  display,
+                  entry,
+                );
               };
             let tree =
               switch (display.expanded) {

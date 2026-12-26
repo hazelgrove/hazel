@@ -1086,6 +1086,7 @@ module View = {
         OutlineControl.view(
           ~globals,
           ~problems=problem_collection,
+          ~open_cell=id => inject(Editors(Scratch(Stack(Open(id))))),
           ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
           editor,
           outline,

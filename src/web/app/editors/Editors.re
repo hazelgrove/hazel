@@ -108,12 +108,31 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
-  /* Viewport culling measures ONE code container (the first cell not opted
-     out via CellEditor ~cull=false) and keeps one row range, so it is only
-     supported when the mode renders a single probe-bearing editor: Code
-     scratchpads and Tutorial (whose instructor-only hidden-tests cell opts
-     out). Drv scratchpads and Exercises render several cells and stay
-     unculled. */
+  /* RefractorShift and viewport culling measure the active copy's
+     container. Only the open editors can change its position on screen. */
+  let cell_stack = (model: t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      Option.bind(List.nth(m.scratchpads, m.current), ~f=sp =>
+        switch (sp.kind) {
+        | Code({ stack, _ }) => Some(stack)
+        | Drv(_) => None
+        }
+      )
+    | Tutorial(_)
+    | Config(_)
+    | Exercises(_) => None
+    };
+  let open_editors = model =>
+    Option.bind(cell_stack(model), ~f=stack =>
+      Option.map(
+        List.find(stack.panes, ~f=((id, _)) => CellStack.active(stack, id)),
+        ~f=((id, editor)) =>
+        (id, editor, List.map(stack.panes, ~f=snd))
+      )
+    );
+  /* Only one editor on the page may opt into viewport culling. */
   let supports_viewport_culling: t => bool =
     fun
     | Scratch(m)
@@ -128,16 +147,25 @@ module Model = {
     | Config(_)
     | Exercises(_) => false;
 
-  /* Identity of the editor Page.Update.get_editor returns: stable across
+  /* Identity of the editor that owns the viewport: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
      after-display caches (RefractorShift) and culling-range resets. */
-  let editor_key: t => string =
+  let slide_key: t => string =
     fun
     | Scratch(m) => "scratch:" ++ string_of_int(m.current)
     | Documentation(m) => "documentation:" ++ string_of_int(m.current)
     | Tutorial(m) => "tutorial:" ++ string_of_int(m.current)
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
+
+  let editor_key = model => {
+    let key = slide_key(model);
+    /* The requested copy may still be waiting for refresh. */
+    switch (Option.bind(cell_stack(model), ~f=s => List.hd(s.ids))) {
+    | None => key
+    | Some(id) => key ++ "/" ++ Util.Id.to_string(id)
+    };
+  };
 
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */

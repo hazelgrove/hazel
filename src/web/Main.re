@@ -78,26 +78,34 @@ let seed_visible_rows =
    rebaselines. */
 let shift_editor = (page: Page.Model.t) => {
   let key = Editors.Model.editor_key(page.editors);
-  let (key, editor) =
-    switch (
-      Editors.Selection.get_cursor_info(
-        ~settings=page.globals.settings,
-        ~inject=_ => Ui_effect.Ignore,
-        ~selection=page.selection,
-        page.editors,
-      ).
-        editor
-    ) {
-    | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
-    | None => (key, Page.Update.get_editor(page).editor)
-    };
-  let cells =
-    Page.Update.get_problem_editors(page)
-    |> List.concat_map(~f=snd)
-    |> List.map(~f=(cell: CodeEditable.Model.t) =>
-         cell.editor.syntax.refractor_rows
-       );
-  (key, editor, cells);
+  let rows = (cell: CodeEditable.Model.t) =>
+    cell.editor.syntax.refractor_rows;
+  switch (Editors.Model.open_editors(page.editors)) {
+  | Some((_, current, panes)) => (
+      key,
+      current.editor,
+      List.map(panes, ~f=rows),
+    )
+  | None =>
+    let (key, editor) =
+      switch (
+        Editors.Selection.get_cursor_info(
+          ~settings=page.globals.settings,
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=page.selection,
+          page.editors,
+        ).
+          editor
+      ) {
+      | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
+      | None => (key, Page.Update.get_editor(page).editor)
+      };
+    let cells =
+      Page.Update.get_problem_editors(page)
+      |> List.concat_map(~f=snd)
+      |> List.map(~f=rows);
+    (key, editor, cells);
+  };
 };
 
 let apply =

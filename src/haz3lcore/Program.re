@@ -1,4 +1,5 @@
 type cell = {
+  root: Sort.t,
   id: Id.t,
   zipper: Zipper.t,
 };
@@ -79,6 +80,7 @@ let divide = (~root, ~prefer=?, program) => {
   let stop = List.length(source) - after;
   let slices = ItemSpans.keyed(ItemSpans.top(~ends=Read, ~root, source));
   let copy = ((id, seg)) => {
+    root,
     id,
     zipper: {
       ...Zipper.unzip(seg),
@@ -116,6 +118,7 @@ let divide = (~root, ~prefer=?, program) => {
         Divided(
           List.rev(before),
           {
+            root,
             id,
             zipper,
           },
@@ -126,27 +129,66 @@ let divide = (~root, ~prefer=?, program) => {
   cut(0, [], slices);
 };
 
-let place = (cell, program) => {
+let replace = (id, program, f) => {
   let (before, rest) =
-    List.split_while(cells(program), ~f=c => !Id.equal(c.id, cell.id));
+    List.split_while(cells(program), ~f=c => !Id.equal(c.id, id));
   switch (rest) {
   | [] => None
-  | [_, ...after] => Some(join(Divided(before, cell, after)))
+  | [c, ...after] =>
+    Some(join(Divided(before, f(List.is_empty(before), c), after)))
   };
 };
 
-let edit = (~root, cell, change, program) =>
+let place = (cell, program) => replace(cell.id, program, (_, _) => cell);
+
+let edit = (cell, change, program) =>
   switch (place(cell, program)) {
   | None => program
-  | Some(z) => divide(~root, ~prefer=cell.id, Whole(change(z)))
+  | Some(z) => divide(~root=cell.root, ~prefer=cell.id, Whole(change(z)))
   };
 
 /* A let ending in "in" (likewise a semicolon) needs an operand for
    local layout and movement. It is never a piece of the program. */
-let padding = c => Id.derive(~salt="cell-end", c.id);
+let padding = id => Id.derive(~salt="cell-end", id);
+let has_padding = (id, seg) =>
+  Option.exists(List.last(seg), ~f=p =>
+    Id.equal(Piece.id(p), padding(id))
+  );
+/* The caret is at the end of the program's part of the copy. */
+let before_padding = (id, z: Zipper.t) =>
+  switch (z.caret, z.relatives) {
+  | (Outer, { siblings: (_, [p]), ancestors: [] }) =>
+    Id.equal(Piece.id(p), padding(id))
+  | (Outer | Inner(_), _) => false
+  };
 
-let for_editor = c => {
-  switch (Segment.end_hole(~id=() => padding(c), Zipper.zip(c.zipper))) {
+/* The cell border already starts a new line. Leave just that break
+   outside the editor. Blank lines and indentation after it stay. A
+   selection reaching back into the break must still show it. */
+let split_line = (first, c) => {
+  let ((left, right), put) = outer(c.zipper);
+  switch (left) {
+  | [br, ...rest] when !first && Piece.is_linebreak(br) => (
+      put((rest, right)),
+      (
+        z => {
+          let ((l, r), restore) = outer(z);
+          restore(([br, ...l], r));
+        }
+      ),
+    )
+  /* The first item, a shared line or a break the caret hasn't passed. */
+  | []
+  | [_, ..._] => (c.zipper, Fn.id)
+  };
+};
+let for_editor = (~first, c) => {
+  let (zipper, _) = split_line(first, c);
+  let c = {
+    ...c,
+    zipper,
+  };
+  switch (Segment.end_hole(~id=() => padding(c.id), Zipper.zip(c.zipper))) {
   | None => c.zipper
   | Some(hole) =>
     let ((left, right), put) = outer(c.zipper);
@@ -154,12 +196,16 @@ let for_editor = c => {
   };
 };
 
-let from_editor = (c, z) => {
-  let id = padding(c);
+let from_editor = (~first, c, z) => {
+  let (_, restore) = split_line(first, c);
+  let id = padding(c.id);
   let zipper =
     Zipper.map_segments(List.filter(~f=p => !Id.equal(Piece.id(p), id)), z);
   {
     ...c,
-    zipper,
+    zipper: restore(zipper),
   };
 };
+
+let place_editor = (id, z, program) =>
+  replace(id, program, (first, c) => from_editor(~first, c, z));
