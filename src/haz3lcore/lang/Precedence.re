@@ -9,7 +9,7 @@ open Util;
  * your new construct's precedence is below the comment with
  * the example. (i.e. higher int)
  */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = int;
 
 let associativity_map: ref(list((t, Direction.t))) = ref([]);
@@ -24,7 +24,14 @@ let right_associative = (level: t) => {
 
 let max: t = 0;
 
+// `M.T` qualified access (and expression-level `m.x` field access)
+// must bind tighter than the type-level postfix application `T(Int)`,
+// so `M.T(Int)` parses as `(M.T)(Int)` rather than `M.(T(Int))`.
+let dot = 10 |> left_associative;
+
 // ========== TYPES ==========
+// _____.a
+let type_dot = 10 |> left_associative;
 let type_sum_ap = 11;
 // _____ (Int)
 // + T1 + _____
@@ -42,14 +49,13 @@ let type_binder = 15;
 // ======= EXPRESSIONS =======
 
 // $_____
-let dot = 22 |> left_associative;
 let ap = 23;
 // _____(x)
 // 5 : _____
-let asc = 24 |> left_associative;
-// _____ : T
 // - _____
-let neg = 25;
+let neg = 24;
+let asc = 25 |> left_associative;
+// _____ : T
 // _____ ** 2
 let power = 26 |> right_associative;
 // 2 ** _____
@@ -128,6 +134,19 @@ let associativity_map: IntMap.t(Direction.t) =
 
 let associativity = (p: t): option(Direction.t) =>
   IntMap.find_opt(p, associativity_map);
+
+/* Whether an operand between an operator of precedence `left` and one of
+   precedence `right` belongs to the right one */
+let right_takes_operand = (~left: t, ~right: t): bool =>
+  switch (compare(left, right)) {
+  | 0 =>
+    switch (associativity(left)) {
+    | Some(Left) => false
+    | Some(Right)
+    | None => true
+    }
+  | c => c < 0
+  };
 
 let of_bin_op: Language.Operators.op_bin => t =
   fun

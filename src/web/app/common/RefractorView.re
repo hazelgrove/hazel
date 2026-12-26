@@ -54,7 +54,7 @@ let mk_data =
       (),
     )
     : list(ProjectorView.Model.projector_data) => {
-  let {measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+  let { measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
@@ -66,22 +66,12 @@ let mk_data =
        row_range(~refractor_rows, id, measurement)
      )
   |> List.map(~f=((id, entry, measurement)) => {
-       let syntax_piece =
-         Option.value(
-           TermData.segment(id, term_data)
-           |> Option.map(~f=Segment.unparenthesize)
-           |> Option.map(~f=Segment.trim_secondary(Left))
-           |> Option.map(~f=Segment.trim_secondary(Right))
-           |> Option.map(~f=Segment.parenthesize),
-           ~default=
-             Base.Secondary({
-               id: Id.invalid,
-               content: Whitespace(""),
-             }),
-         );
+       let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
        let p = Refractors.to_projector(syntax_piece, id, entry);
        let info =
+         /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,
            ~statics,
@@ -151,7 +141,7 @@ let all =
          )
        )
     |> List.unzip;
-  let overlay_views = List.filter_map(~f=Fn.id, overlay_views);
+  let overlay_views = List.filter_opt(overlay_views);
   [
     div_c(
       "refractors",

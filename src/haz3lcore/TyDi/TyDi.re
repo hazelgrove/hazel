@@ -13,7 +13,7 @@ let min_prefix_len = 2;
    source. Syntax-derived; needs no statics. */
 let suggest_witnesses = (z: Zipper.t): list(t) =>
   switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({id, _} as t), ..._]) when Tile.arity(t) == 1 =>
+  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
     let result = CanonicalCompletion.for_editor(seg);
@@ -21,7 +21,7 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
     |> List.filter_map(~f=(i: CanonicalCompletion.insertion) =>
          Id.equal(i.adjacent_id, id) && i.side == Util.Direction.Right
            ? switch (i.delimiters) {
-             | [{typed_len: Some(n), text, _}, ..._]
+             | [{ typed_len: Some(n), text, _ }, ..._]
                  when n == Token.length(tok) =>
                Some({
                  content: text,
@@ -37,14 +37,75 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
 /* Check if the expected type is unknown (no type annotation context) */
 let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
-  | InfoExp({ana, _})
-  | InfoPat({ana, _}) =>
+  | InfoExp({ ana, _ })
+  | InfoPat({ ana, _ }) =>
     switch (Typ.term_of(ana)) {
     | Unknown(_) => true
     | _ => false
     }
   | _ => false
   };
+
+/* If there is a monotile to the left of the caret, return it. We
+ * currently only make suggestions in such situations */
+let token_to_left = (z: Zipper.t): option(string) =>
+  switch (
+    z.caret,
+    z.relatives.siblings |> fst |> List.rev,
+    z.relatives.siblings |> snd,
+  ) {
+  | (Outer, [Tile(t), ..._], _) when Tile.arity(t) == 1 =>
+    Some(Tile.token(t, 0))
+  | _ => None
+  };
+
+/* `label=` for a tuple entry being typed where a label is expected: the
+   label statics inferred for an unlabeled entry, or the labels of the
+   product an expression or pattern is expected to be. A label that needs
+   backticks cannot extend a bare prefix, so it is not offered, nor is one
+   already typed in full: that entry may be a punned variable, and its `=`
+   is written by hand. */
+let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
+  let labels = (ctx, ana, inferred_label) =>
+    switch (inferred_label) {
+    | Some(label) => [label]
+    | None =>
+      LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)
+      |> Option.value(~default=[])
+    };
+  let entries = (labels, strategy) =>
+    labels
+    |> List.filter(~f=label =>
+         String.equal(Token.quote_label_when_necessary(label), label)
+         && !Option.equal(String.equal, typed, Some(label))
+       )
+    |> List.map(~f=label =>
+         {
+           content: label ++ "=",
+           strategy,
+         }
+       );
+  switch (ci) {
+  | InfoExp({ ctx, ana, inferred_label, _ }) =>
+    entries(labels(ctx, ana, inferred_label), Exp(Common(NewForm(ana))))
+  | InfoPat({ ctx, ana, inferred_label, _ }) =>
+    entries(labels(ctx, ana, inferred_label), Pat(Common(NewForm(ana))))
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | InfoLabel(_)
+  | Secondary(_) => []
+  };
+};
+
+/* A label as it is completed. The name of a type function that has to be applied
+ * comes with the parenthesis of its arguments, as in TyDiCtx.bound_types. */
+let label_completion = (labels_to_apply: list(string), label: string): string =>
+  List.mem(labels_to_apply, label, ~equal=String.equal)
+    ? label ++ "(" : label;
 
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
@@ -55,39 +116,30 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
    * recency bias in ctx. Revisit this later. I'm sorting before
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
-  | InfoExp({dot_labels, _}) when dot_labels != [] =>
+  | InfoLabel({ dot_labels, labels_to_apply, _ })
+      when !List.is_empty(dot_labels) =>
     List.map(
       ~f=
         label =>
           TyDiSuggestion.{
-            content: label,
+            content: label_completion(labels_to_apply, label),
             strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
           },
       dot_labels,
     )
-  | InfoTyp({
-      expects: TypExpectation.LabelProjectionExpected(Some(labels)),
-      _,
-    })
-      when labels != [] =>
-    List.map(
-      ~f=
-        label =>
-          TyDiSuggestion.{
-            content: label,
-            strategy: Typ(FromCtx),
-          },
-      labels,
-    )
-  | InfoExp({label_sort: true, _})
-  | InfoPat({label_sort: true, _})
-  | InfoExp({cls: Exp(Label), _})
-  | InfoPat({cls: Pat(Label), _})
-  | InfoTyp({cls: Typ(Label), _})
-  | InfoExp({cls: Exp(TupLabel), _})
-  | InfoPat({cls: Pat(TupLabel), _})
-  | InfoTyp({cls: Typ(TupLabel), _}) => []
-  | _ =>
+  | InfoLabel(_)
+  | InfoExp({ cls: Exp(LabelLit), _ })
+  | InfoPat({ cls: Pat(LabelLit), _ })
+  | InfoTyp({ cls: Typ(Label), _ }) => []
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) =>
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
@@ -102,28 +154,27 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     let operators =
       TyDiForms.suggest_operator(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
+    /* An expected label is the most specific signal there is */
+    let entry_labels =
+      suggest_entry_labels(~typed=token_to_left(z), ci)
+      |> List.sort(~compare=TyDiSuggestion.compare);
     if (has_unknown_expectation(ci)) {
       /* Unknown type: keywords first, then context, then operators */
-      suggest_witnesses(z) @ forms @ ctx_suggestions @ operators;
+      suggest_witnesses(z)
+      @ entry_labels
+      @ forms
+      @ ctx_suggestions
+      @ operators;
     } else {
       /* Known type: context variables first (type-directed), then forms */
-      suggest_witnesses(z) @ ctx_suggestions @ forms @ operators;
+      suggest_witnesses(z)
+      @ entry_labels
+      @ ctx_suggestions
+      @ forms
+      @ operators;
     };
   };
 };
-
-/* If there is a monotile to the left of the caret, return it. We
- * currently only make suggestions in such situations */
-let token_to_left = (z: Zipper.t): option(string) =>
-  switch (
-    z.caret,
-    z.relatives.siblings |> fst |> List.rev,
-    z.relatives.siblings |> snd,
-  ) {
-  | (Outer, [Tile(t), ..._], _) when Tile.arity(t) == 1 =>
-    Some(Tile.token(t, 0))
-  | _ => None
-  };
 
 /* The selection buffer used by TyDi is currently unstructured; it simply
  * holds an unparsed string, which is parsed via the same mechanism as
@@ -149,10 +200,41 @@ let suffix_of = (candidate: Token.t, current: Token.t): option(Token.t) => {
   String.equal(candidate_suffix, "") ? None : Some(candidate_suffix);
 };
 
+/* Completing a label that needs backticks, e.g. `a b` from the typed `a`,
+   cannot extend the typed token: the whole quoted label replaces it */
+let quoted_label_completion =
+    (~ci: option(Info.t), z: Zipper.t, completion: Token.t): option(Token.t) => {
+  let* tok_to_left = token_to_left(z);
+  switch (ci) {
+  /* The name of a type, with a parenthesis that is not part of it */
+  | Some(InfoLabel({ labels_to_apply, _ }))
+      when
+        List.exists(labels_to_apply, ~f=label =>
+          String.equal(
+            label_completion(labels_to_apply, label),
+            tok_to_left ++ completion,
+          )
+        ) =>
+    None
+  | Some(InfoLabel(_)) =>
+    let label = tok_to_left ++ completion;
+    let quoted = Token.quote_label_when_necessary(label);
+    String.equal(quoted, label) ? None : Some(quoted);
+  | Some(
+      InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      InfoDrv(_) |
+      Secondary(_),
+    )
+  | None => None
+  };
+};
+
 /* Returns the text content of the suggestion buffer */
 let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
   switch (z.selection.mode, z.selection.content) {
-  | (Buffer(Unparsed), [Secondary({content: Comment(completion), _})]) =>
+  | (Buffer(Unparsed), [Secondary({ content: Comment(completion), _ })]) =>
     Some(completion)
   | _ => None
   };
@@ -177,7 +259,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     };
   let suggestions =
     suggestions
-    |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+    |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
          String.is_prefix(content, ~prefix=tok_to_left)
        );
   /* expectation-backed suggestions bypass the length gate: a 1-char
@@ -185,7 +267,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let expectation_backed =
     List.exists(
       ~f=
-        ({strategy, _}: TyDiSuggestion.t) =>
+        ({ strategy, _ }: TyDiSuggestion.t) =>
           strategy == Any(FromMissingShards),
       suggestions,
     );
@@ -200,12 +282,12 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let has_exact_match =
     List.exists(
       ~f=
-        ({content, _}: TyDiSuggestion.t) =>
+        ({ content, _ }: TyDiSuggestion.t) =>
           String.equal(content, tok_to_left),
       suggestions,
     );
   let* _ = has_exact_match ? None : Some();
-  let* top_suggestion = suggestions |> Util.ListUtil.hd_opt;
+  let* top_suggestion = suggestions |> List.hd;
   let* suggestion_suffix = suffix_of(top_suggestion.content, tok_to_left);
   let content = mk_unparsed_buffer(suggestion_suffix);
   let z = Zipper.set_buffer(z, ~content, ~mode=Unparsed);

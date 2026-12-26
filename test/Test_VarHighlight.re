@@ -11,12 +11,30 @@ let parse_exp = (s: string) =>
   | None => fail("Failed to parse: " ++ s)
   };
 
+/* The first reference found, failing the test (naming what was looked for)
+   when there is none. */
+let first = (what: string, refs: list('a)): 'a =>
+  switch (refs) {
+  | [] => fail("found no " ++ what)
+  | [r, ..._] => r
+  };
+
+/* The infos of a program, each once. A node with several ids, as `B(Int)` in a
+   sum has, is in the map under each, and which comes first there depends on how
+   many ids were made before: they are numbered, and sorted by their bytes. */
+let nodes = (info_map: Statics.Map.t): Statics.Map.t =>
+  Id.Map.filteri(info_map, ~f=(~key, ~data) =>
+    Id.equal(key, Info.id_of(data))
+  );
+
 /* Build info_map and find all InfoExp Var entries with the given name */
 let find_var_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+  Id.Map.fold(
+    nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term: {term: Var(n), _}, _}) when String.equal(n, name) => [
+    | InfoExp({ user_term: { term: Var(n), _ }, _ })
+        when String.equal(n, name) => [
         (id, info),
         ...acc,
       ]
@@ -29,12 +47,12 @@ let find_var_refs =
 let find_var_binding =
     (info_map: Statics.Map.t, name: string): option((Id.t, Info.t)) =>
   Id.Map.fold(
-    info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+    nodes(info_map), ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (acc) {
     | Some(_) => acc
     | None =>
       switch (info) {
-      | InfoPat({user_term: {term: Var(n), _}, _})
+      | InfoPat({ user_term: { term: Var(n), _ }, _ })
           when String.equal(n, name) =>
         Some((id, info))
       | _ => None
@@ -46,12 +64,12 @@ let find_var_binding =
 let find_tvar_binding =
     (info_map: Statics.Map.t, name: string): option((Id.t, Info.t)) =>
   Id.Map.fold(
-    info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+    nodes(info_map), ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (acc) {
     | Some(_) => acc
     | None =>
       switch (info) {
-      | InfoTPat({user_term: {term: Var(n), _}, _})
+      | InfoTPat({ user_term: { term: Var(n), _ }, _ })
           when TyVar.equal(n, TyVar.of_written(name)) =>
         Some((id, info))
       | _ => None
@@ -59,14 +77,15 @@ let find_tvar_binding =
     }
   );
 
-/* Find InfoTyp Var entries for type variable references */
+/* Find InfoTyp Var entries for type variable references, as the payload */
 let find_tvar_refs =
-    (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+    (info_map: Statics.Map.t, name: string): list((Id.t, Info.typ)) =>
+  Id.Map.fold(
+    nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoTyp({user_term: {term: Var(n), _}, _})
+    | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
         when TyVar.equal(n, TyVar.of_written(name)) => [
-        (id, info),
+        (id, ti),
         ...acc,
       ]
     | _ => acc
@@ -88,12 +107,11 @@ let test_let_ref_to_binding =
       let exp = parse_exp("let x = 1 in x");
       let info_map = statics(exp);
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should include the binding site */
       let binding = find_var_binding(info_map, "x");
-      check(bool, "found x binding", true, binding != None);
+      check(bool, "found x binding", true, Option.is_some(binding));
       let (binding_id, _) = Option.value_exn(binding);
       check(bool, "highlights binding", true, has_id(ids, binding_id));
     },
@@ -191,8 +209,7 @@ let test_match_ref_to_binding =
       let exp = parse_exp("case 1 | x => x end");
       let info_map = statics(exp);
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       let (binding_id, _) =
         Option.value_exn(find_var_binding(info_map, "x"));
@@ -209,15 +226,14 @@ let test_shadowing =
       let info_map = statics(exp);
       /* The reference x should resolve to the inner binding */
       let refs = find_var_refs(info_map, "x");
-      check(bool, "found x reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("x reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should highlight exactly 1 binding (the inner one) */
       let bindings =
         Id.Map.fold(
           info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
           switch (info) {
-          | InfoPat({user_term: {term: Var("x"), _}, _})
+          | InfoPat({ user_term: { term: Var("x"), _ }, _ })
               when has_id(ids, id) => [
               id,
               ...acc,
@@ -292,11 +308,10 @@ let test_tvar_ref_to_binding =
       let exp = parse_exp("type T = Int in let x : T = 1 in x");
       let info_map = statics(exp);
       let tvar_refs = find_tvar_refs(info_map, "T");
-      check(bool, "found T reference", true, List.length(tvar_refs) >= 1);
-      let (_, ref_info) = List.hd_exn(tvar_refs);
-      let ids = highlight_ids(info_map, ref_info);
+      let (_, ref_ti) = first("T reference", tvar_refs);
+      let ids = highlight_ids(info_map, Info.InfoTyp(ref_ti));
       let binding = find_tvar_binding(info_map, "T");
-      check(bool, "found T binding", true, binding != None);
+      check(bool, "found T binding", true, Option.is_some(binding));
       let (binding_id, _) = Option.value_exn(binding);
       check(bool, "highlights binding", true, has_id(ids, binding_id));
     },
@@ -311,7 +326,7 @@ let test_tvar_binding_to_refs =
         parse_exp("type T = Int in let x : T = 1 in let y : T = 2 in x + y");
       let info_map = statics(exp);
       let binding = find_tvar_binding(info_map, "T");
-      check(bool, "found T binding", true, binding != None);
+      check(bool, "found T binding", true, Option.is_some(binding));
       let (_, binding_info) = Option.value_exn(binding);
       let ids = highlight_ids(info_map, binding_info);
       let tvar_refs = find_tvar_refs(info_map, "T");
@@ -333,14 +348,15 @@ let test_tvar_binding_to_refs =
 /* Find InfoExp or InfoPat Constructor entries with the given name */
 let find_ctr_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+  Id.Map.fold(
+    nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoExp({user_term: {term: Constructor(n, _), _}, _})
+    | InfoExp({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
         (id, info),
         ...acc,
       ]
-    | InfoPat({user_term: {term: Constructor(n, _), _}, _})
+    | InfoPat({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
         (id, info),
         ...acc,
@@ -349,18 +365,19 @@ let find_ctr_refs =
     }
   );
 
-/* Find the InfoTyp entry for a constructor definition (Var with ConstructorExpected) */
+/* Find the InfoTyp entry for a constructor definition (Var with
+   ConstructorExpected or VariantExpected) */
 let find_ctr_def =
     (info_map: Statics.Map.t, name: string): option((Id.t, Info.t)) =>
   Id.Map.fold(
-    info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+    nodes(info_map), ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (acc) {
     | Some(_) => acc
     | None =>
       switch (info) {
       | InfoTyp({
-          user_term: {term: Var(n), _},
-          expects: ConstructorExpected(_, _),
+          user_term: { term: Var(n), _ },
+          expects: ConstructorExpected(_, _) | VariantExpected(_),
           _,
         })
           when TyVar.equal(n, TyVar.of_written(name)) =>
@@ -378,12 +395,11 @@ let test_ctr_ref_to_def =
       let exp = parse_exp("type T = A + B in let x : T = A in x");
       let info_map = statics(exp);
       let refs = find_ctr_refs(info_map, "A");
-      check(bool, "found A reference", true, List.length(refs) >= 1);
-      let (_, ref_info) = List.hd_exn(refs);
+      let (_, ref_info) = first("A reference", refs);
       let ids = highlight_ids(info_map, ref_info);
       /* Should highlight the constructor definition site */
       let def = find_ctr_def(info_map, "A");
-      check(bool, "found A definition", true, def != None);
+      check(bool, "found A definition", true, Option.is_some(def));
       let (def_id, _) = Option.value_exn(def);
       check(bool, "highlights definition", true, has_id(ids, def_id));
     },
@@ -399,16 +415,14 @@ let test_ctr_distinct_defs =
       let info_map = statics(exp);
       let a_refs = find_ctr_refs(info_map, "A");
       let b_refs = find_ctr_refs(info_map, "B");
-      check(bool, "found A ref", true, List.length(a_refs) >= 1);
-      check(bool, "found B ref", true, List.length(b_refs) >= 1);
-      let (_, a_info) = List.hd_exn(a_refs);
-      let (_, b_info) = List.hd_exn(b_refs);
+      let (_, a_info) = first("A ref", a_refs);
+      let (_, b_info) = first("B ref", b_refs);
       let a_ids = highlight_ids(info_map, a_info);
       let b_ids = highlight_ids(info_map, b_info);
       let a_def = find_ctr_def(info_map, "A");
       let b_def = find_ctr_def(info_map, "B");
-      check(bool, "found A def", true, a_def != None);
-      check(bool, "found B def", true, b_def != None);
+      check(bool, "found A def", true, Option.is_some(a_def));
+      check(bool, "found B def", true, Option.is_some(b_def));
       let (a_def_id, _) = Option.value_exn(a_def);
       let (b_def_id, _) = Option.value_exn(b_def);
       /* A highlights A's def, not B's */
@@ -439,7 +453,7 @@ let test_ctr_def_to_uses =
         parse_exp("type T = A + B in let x : T = A in let y : T = A in x");
       let info_map = statics(exp);
       let def = find_ctr_def(info_map, "A");
-      check(bool, "found A definition", true, def != None);
+      check(bool, "found A definition", true, Option.is_some(def));
       let (_, def_info) = Option.value_exn(def);
       let ids = highlight_ids(info_map, def_info);
       let refs = find_ctr_refs(info_map, "A");
@@ -495,7 +509,7 @@ let test_ctr_pat_in_case =
       let exp = parse_exp("type T = A + B in case A | A => A end");
       let info_map = statics(exp);
       let def = find_ctr_def(info_map, "A");
-      check(bool, "found A definition", true, def != None);
+      check(bool, "found A definition", true, Option.is_some(def));
       let (_, def_info) = Option.value_exn(def);
       let def_ids = highlight_ids(info_map, def_info);
       /* All constructor refs (expr + pat) should be highlighted from def */
@@ -528,8 +542,7 @@ let test_ctr_pat_in_case =
               },
           all_refs,
         );
-      check(bool, "found expr A ref", true, List.length(expr_refs) >= 1);
-      let (expr_ref_id, expr_ref_info) = List.hd_exn(expr_refs);
+      let (expr_ref_id, expr_ref_info) = first("expr A ref", expr_refs);
       let expr_ids = highlight_ids(info_map, expr_ref_info);
       List.iter(
         ~f=
@@ -544,6 +557,404 @@ let test_ctr_pat_in_case =
             },
         all_refs,
       );
+    },
+  );
+
+/* Regression: a constructor declared inside a module is referenced
+   from outside the module via the analysis target's qualified type.
+   `lookup_ctr` returns nothing (modules don't export constructors as
+   `ConstructorEntry` in the outer ctx) so the binding-site logic
+   used to give up and produce no highlights. The fix walks the
+   analysis target's `get_sum_constructors` to locate the variant's
+   declaration id. */
+let test_ctr_use_from_outside_module =
+  test_case(
+    "Constructor: use outside module highlights ctr defined inside",
+    `Quick,
+    () => {
+      let exp =
+        parse_exp(
+          "let m = { type T = + Nil + Cons(Int) } in let x : m.T = Cons(0) in x",
+        );
+      let info_map = statics(exp);
+      let cons_uses = find_ctr_refs(info_map, "Cons");
+      check(bool, "found Cons use", true, List.length(cons_uses) >= 1);
+      let (_, use_info) = List.hd_exn(cons_uses);
+      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "Cons"));
+      check(
+        bool,
+        "outside use highlights the definition inside the module",
+        true,
+        has_id(highlight_ids(info_map, use_info), def_id),
+      );
+    },
+  );
+
+let test_ctr_through_alias =
+  test_case(
+    "Constructor: a sum given a local name keeps its constructors' definitions",
+    `Quick,
+    () => {
+      let info_map =
+        statics(
+          parse_exp(
+            "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
+          ),
+        );
+      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "B"));
+      let uses = find_ctr_refs(info_map, "B");
+      check(int, "B is used twice", 2, List.length(uses));
+      List.iter(uses, ~f=((_, use)) =>
+        check(
+          option(string),
+          "binding site of B",
+          Some(Id.to_string(def_id)),
+          Info.get_binding_site(use) |> Option.map(~f=Id.to_string),
+        )
+      );
+    },
+  );
+
+let test_ctr_def_named_like_its_type =
+  test_case(
+    "Constructor: definition sharing its type's name is not a type reference",
+    `Quick,
+    () => {
+      let exp =
+        parse_exp("type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v");
+      let info_map = statics(exp);
+      let (_, ctr_def_info) =
+        Option.value_exn(find_ctr_def(info_map, "Foo"));
+      let (tpat_id, _) =
+        Option.value_exn(find_tvar_binding(info_map, "Foo"));
+      check(
+        option(string),
+        "constructor definition has no binding site",
+        None,
+        Info.get_binding_site(ctr_def_info) |> Option.map(~f=Id.to_string),
+      );
+      let ctr_ids = highlight_ids(info_map, ctr_def_info);
+      let (ctr_ref_id, _) = List.hd_exn(find_ctr_refs(info_map, "Foo"));
+      check(bool, "def highlights use", true, has_id(ctr_ids, ctr_ref_id));
+      check(
+        bool,
+        "def doesn't highlight alias",
+        false,
+        has_id(ctr_ids, tpat_id),
+      );
+      /* The annotation `Foo` refers to the alias, not the constructor.
+       * `Foo(Int)` has several ids, each with its own entry for the
+       * definition, and map order varies with how many ids earlier tests
+       * minted: tell definition from annotation by the info, not the id. */
+      let (ctr_defs, anns) =
+        List.partition_tf(
+          ~f=((_, ti)) => Info.typ_is_constructor_expected(ti),
+          find_tvar_refs(info_map, "Foo"),
+        );
+      let (_, ann_ti) = first("Foo annotation", anns);
+      let ann_ids = highlight_ids(info_map, Info.InfoTyp(ann_ti));
+      check(
+        bool,
+        "alias use highlights alias",
+        true,
+        has_id(ann_ids, tpat_id),
+      );
+      check(
+        bool,
+        "alias use doesn't highlight constructor",
+        false,
+        List.exists(~f=((id, _)) => has_id(ann_ids, id), ctr_defs),
+      );
+    },
+  );
+
+/* For a parameterized alias `type PList(a) = …`, the binding-site
+   id must be the *head* tpat's id (the `PList` tile), not the
+   `Param` node's rep_id — that points at the postfix `(a)`
+   application tile. */
+let test_qualified_type_label_highlight_parameterized =
+  test_case(
+    "Type: qualified-access label for parameterized alias picks head",
+    `Quick,
+    () => {
+      let exp =
+        parse_exp(
+          "let m = { type PList(a) = +PNil + PCons(a) } in let x : m.PList(Int) = PNil in x",
+        );
+      let info_map = statics(exp);
+      let label_use =
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoLabel({ user_term: { term: Label("PList"), _ }, _ }) =>
+              Some((id, info))
+            /* Only the projected label `PList` is sought. */
+            | _ => None
+            }
+          }
+        );
+      check(
+        bool,
+        "found m.PList label use",
+        true,
+        Option.is_some(label_use),
+      );
+      let (use_id, use_info) = Option.value_exn(label_use);
+      let ids = highlight_ids(info_map, use_info);
+      let other_ids = List.filter(~f=id => !Id.equal(id, use_id), ids);
+      /* The binding-site id must point at the `PList` head tpat (an
+         InfoTPat with term `Var("PList")`), not the parent `Param`'s
+         postfix tile. */
+      check(
+        bool,
+        "label use highlights at least one other id",
+        true,
+        List.length(other_ids) > 0,
+      );
+      let head_targets =
+        List.filter(
+          ~f=
+            id =>
+              switch (Id.Map.find(info_map, id)) {
+              | Some(InfoTPat({ user_term: { term: Var(v), _ }, _ }))
+                  when String.equal(TyVar.written(v), "PList") =>
+                true
+              /* Only the other binder named `PList` is wanted. */
+              | _ => false
+              },
+          other_ids,
+        );
+      check(
+        bool,
+        "highlight set contains PList head tpat",
+        true,
+        List.length(head_targets) > 0,
+      );
+    },
+  );
+
+/* Regression: hovering on the `T` part of a qualified type access
+   `M.T` must highlight the corresponding `type T = …` declaration
+   inside the module. The `T` is a label (it isn't a tvar reference in
+   the outer ctx — the binding lives inside the module's exports).
+   The fix records the alias's tile id on the synthesized `Label` in
+   the module's exports tuple, and `var_highlight_ids` walks up to
+   the parent `ProdProjection` to recover it. */
+let test_qualified_type_label_highlight =
+  test_case(
+    "Type: qualified-access label highlights inside-module declaration",
+    `Quick,
+    () => {
+      let exp = parse_exp("let m = { type T = Int } in let x : m.T = 5 in x");
+      let info_map = statics(exp);
+      /* Find the `T` of `m.T` — the only label */
+      let label_use =
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoLabel({ user_term: { term: Label("T"), _ }, _ }) =>
+              Some((id, info))
+            /* Only the projected label `T` is sought. */
+            | _ => None
+            }
+          }
+        );
+      check(bool, "found m.T label use", true, Option.is_some(label_use));
+      let (_, use_info) = Option.value_exn(label_use);
+      let (def_id, _) = Option.value_exn(find_tvar_binding(info_map, "T"));
+      check(
+        bool,
+        "label use highlights the alias declaration",
+        true,
+        has_id(highlight_ids(info_map, use_info), def_id),
+      );
+    },
+  );
+
+/* The analysis type may name the owner directly or through an alias.
+   In both cases a later declaration of B must not steal the highlight. */
+let test_ctr_type_directed_disambiguation =
+  test_case(
+    "Constructor: disambiguate direct and aliased uses",
+    `Quick,
+    () => {
+      let info_map =
+        statics(
+          parse_exp(
+            "type OneOfThree(a, b, c) = + A(a) + B(b) + C(c) in
+         type Target = OneOfThree(Int, Bool, String) in
+         type Either(a, b) = + A(a) + B(b) in
+         let x : OneOfThree(Int, Bool, String) = B(true) in
+         let y : Target = B(false) in (x, y)",
+          ),
+        );
+      let uses = find_ctr_refs(info_map, "B");
+      check(int, "both uses", 2, List.length(uses));
+      List.iter(
+        uses,
+        ~f=((_, info)) => {
+          let ctx =
+            switch (info) {
+            | InfoExp({ ctx, _ }) => ctx
+            /* Every use of `B` is an expression, so any other info means the
+               wrong reference was collected. */
+            | _ => fail("missing expression")
+            };
+          let ids = highlight_ids(info_map, info);
+          switch (Ctx.lookup_ctrs(ctx, "B")) {
+          | [other, owner, ..._] =>
+            check(
+              bool,
+              "highlights OneOfThree.B",
+              true,
+              has_id(ids, owner.id),
+            );
+            check(bool, "skips Either.B", false, has_id(ids, other.id));
+          /* The check compares the two declarations of `B`, so finding fewer is
+             a failure. */
+          | _ => fail("missing constructor declarations")
+          };
+        },
+      );
+    },
+  );
+
+/* Regression: a type alias and a constructor sharing the lexical
+   name `B` are *different* bindings. Hovering on the type alias
+   declaration must not light up constructor declarations or uses.
+   The bug was that `Info.get_binding_site` for an `InfoTyp(Var(_))`
+   in a constructor-declaration position (`+ B(b)`) was falling
+   through to `Ctx.lookup_tvar_id` and matching the unrelated type
+   alias `B = Int`, conflating their binding sites. */
+let test_tvar_does_not_conflate_with_ctr =
+  test_case(
+    "Type alias `B` doesn't share binding with constructor `B(b)`",
+    `Quick,
+    () => {
+      let exp =
+        parse_exp(
+          "type B = Int in type S = + A(B) + B(B) in let x : S = A(0) in x",
+        );
+      let info_map = statics(exp);
+      /* `B` type-alias binding (the `type B =` head). */
+      let alias_binding = find_tvar_binding(info_map, "B");
+      check(
+        bool,
+        "found B alias binding",
+        true,
+        Option.is_some(alias_binding),
+      );
+      let (alias_binding_id, alias_info) = Option.value_exn(alias_binding);
+      let alias_ids = highlight_ids(info_map, alias_info);
+      /* Find the constructor declaration `+ B(B)` in `S`. */
+      let b_ctr_def = find_ctr_def(info_map, "B");
+      check(
+        bool,
+        "found B constructor def",
+        true,
+        Option.is_some(b_ctr_def),
+      );
+      let (b_ctr_def_id, _) = Option.value_exn(b_ctr_def);
+      /* Sanity: the two binding ids are NOT the same id (the bug
+         would otherwise be impossible to observe). */
+      check(
+        bool,
+        "alias and ctr have distinct ids",
+        false,
+        Id.equal(alias_binding_id, b_ctr_def_id),
+      );
+      /* The alias's highlight set must not include the constructor
+         declaration. */
+      check(
+        bool,
+        "alias does not highlight ctr def",
+        false,
+        has_id(alias_ids, b_ctr_def_id),
+      );
+      /* Conversely, the constructor's highlight set must not
+         include the alias's binding. */
+      let (_, ctr_info) = Option.value_exn(b_ctr_def);
+      let ctr_ids = highlight_ids(info_map, ctr_info);
+      check(
+        bool,
+        "ctr def does not highlight alias binding",
+        false,
+        has_id(ctr_ids, alias_binding_id),
+      );
+    },
+  );
+
+let test_bare_ctr_def_named_like_its_type =
+  test_case(
+    "Constructor: bare definition sharing its type's name is not a type reference",
+    `Quick,
+    () => {
+      let exp = parse_exp("type Foo = Foo + Bar in let v : Foo = Foo in v");
+      let info_map = statics(exp);
+      let defs =
+        List.filter(
+          ~f=((_, ti)) => Info.typ_is_constructor_expected(ti),
+          find_tvar_refs(info_map, "Foo"),
+        );
+      check(bool, "found bare constructor definition", true, defs != []);
+      List.iter(
+        ~f=
+          ((_, ti)) =>
+            check(
+              option(string),
+              "bare constructor definition has no binding site",
+              None,
+              Info.get_binding_site(Info.InfoTyp(ti))
+              |> Option.map(~f=Id.to_string),
+            ),
+        defs,
+      );
+    },
+  );
+
+/* 2254/F152: a constructor and a module of one name, bound in either order.
+   The name refers to the later one, as in statics. */
+let test_ctr_and_module_of_one_name =
+  test_case(
+    "Module: a later module named like a constructor is what the name refers to",
+    `Quick,
+    () => {
+      let site_is_module = src => {
+        let info_map = statics(parse_exp(src));
+        let use =
+          Id.Map.fold(
+            info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoExp({ user_term: { term: Constructor("M", _), _ }, _ }) => [
+                info,
+                ...acc,
+              ]
+            /* Only the uses of `M` are sought. */
+            | _ => acc
+            }
+          )
+          |> first("use of M");
+        switch (
+          Info.get_binding_site(use)
+          |> Option.bind(~f=id => Statics.Map.lookup(id, info_map))
+        ) {
+        | Some(InfoPat(_) | InfoMPat(_)) => true
+        | Some(InfoTyp(_)) => false
+        /* `M` binds nowhere else, so any other site is a failure. */
+        | _ =>
+          fail("M is bound at neither a module nor a constructor: " ++ src)
+        };
+      };
+      let site = (expected, src) =>
+        check(bool, src, expected, site_is_module(src));
+      site(true, "type T = + M in module M = { let x = 1 } in M.x");
+      site(false, "module M = { let x = 1 } in type T = + M in M");
     },
   );
 
@@ -565,5 +976,70 @@ let tests = (
     test_ctr_def_to_uses,
     test_ctr_ref_to_siblings,
     test_ctr_pat_in_case,
+    test_tvar_does_not_conflate_with_ctr,
+    test_ctr_type_directed_disambiguation,
+    test_ctr_use_from_outside_module,
+    test_ctr_through_alias,
+    test_qualified_type_label_highlight,
+    test_qualified_type_label_highlight_parameterized,
+    test_ctr_def_named_like_its_type,
+    test_bare_ctr_def_named_like_its_type,
+    test_ctr_and_module_of_one_name,
+    test_case(
+      "Projected type label at caret is excluded from var-highlight overlays",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let code = "module M = { type L(a) = (a, a) } in let x : M.L(Int) = (1, 2) in x";
+        let z0 =
+          Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, code));
+        let syntax = Haz3lcore.CachedSyntax.init(z0);
+        let (info_map, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            Haz3lcore.MakeTerm.from_zip_for_sem(z0, ~root=Exp).term,
+          );
+        let l_use_id =
+          Id.Map.fold(
+            info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+            switch (acc, info) {
+            | (Some(_), _) => acc
+            | (None, InfoLabel({ user_term: { term: Label("L"), _ }, _ })) =>
+              Some(Info.id_of(info))
+            | (
+                None,
+                InfoLabel(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+                InfoTPat(_) |
+                InfoMod(_) |
+                InfoSig(_) |
+                InfoMPat(_) |
+                InfoDrv(_) |
+                Secondary(_),
+              ) =>
+              None
+            }
+          )
+          |> Option.value_exn;
+        let z_on_l =
+          Option.value_exn(Haz3lcore.Move.jump_to_tile(z0, l_use_id));
+        let overlay_count =
+          switch (
+            Web.VarHighlight.view(
+              ~measured=syntax.measured,
+              ~font_metrics=Web.FontMetrics.init,
+              ~info_map,
+              z_on_l,
+            )
+            |> H.unsafe_convert_exn
+          ) {
+          | Element({ children, _ }) => List.length(children)
+          | Text(_)
+          | Widget => fail("expected var-highlights container div")
+          };
+        /* Only the binding of L in module M should be highlighted, not L at the caret. */
+        check(int, "highlight count at M.L", 1, overlay_count);
+      },
+    ),
   ],
 );

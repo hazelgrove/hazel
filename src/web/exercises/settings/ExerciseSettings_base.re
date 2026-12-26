@@ -1,5 +1,4 @@
 let filename = "haz3l-demo";
-let log_key = filename;
 
 /* Code and theorem exercises are the .hzt text in hazel-programs/exercises/
    (format in its README.md), copied next to src/web/dune and embedded here

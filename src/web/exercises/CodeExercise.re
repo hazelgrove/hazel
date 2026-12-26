@@ -1,42 +1,42 @@
 open Util;
 open Haz3lcore;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hint = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type wrong_impl('code) = {
   impl: 'code,
   hint,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hidden_tests('code) = {
   tests: 'code,
   hints: list(hint),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_test = (hint, SyntaxTest.predicate);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_tests = list(syntax_test);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type your_tests('code) = {
   tests: 'code,
   required: int,
   provided: int,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type point_distribution = {
   test_validation: int,
   mutation_testing: int,
   impl_grading: int,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type p('code) = {
   id: Id.t,
   title: string,
@@ -54,7 +54,7 @@ type p('code) = {
 
 type record = p(Zipper.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | Prelude
   | CorrectImpl
@@ -64,7 +64,7 @@ type pos =
   | HiddenBugs(int)
   | HiddenTests;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Zipper.t);
 
 let map = (p: p('a), f: 'a => 'b, f_hidden: 'a => 'b): p('b) => {
@@ -98,13 +98,13 @@ let map = (p: p('a), f: 'a => 'b, f_hidden: 'a => 'b): p('b) => {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Editor.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {eds};
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = {
   editors: list((pos, PersistentZipper.t)),
   title: string,
@@ -248,7 +248,7 @@ let eds_of_spec =
   let your_impl = editor_of_serialization(your_impl);
   let hidden_bugs =
     hidden_bugs
-    |> List.map(~f=({impl, hint}) => {
+    |> List.map(~f=({ impl, hint }) => {
          let impl = editor_of_serialization(impl);
          {
            impl,
@@ -256,7 +256,7 @@ let eds_of_spec =
          };
        });
   let hidden_tests = {
-    let {tests, hints} = hidden_tests;
+    let { tests, hints } = hidden_tests;
     let tests = editor_of_serialization(tests);
     {
       tests,
@@ -299,7 +299,7 @@ let shown_in = (pos, ~instructor_mode) =>
   | _ => is_editable(pos, ~instructor_mode)
   };
 
-let update_exercise_title = ({eds, _}: state, new_title: string) => {
+let update_exercise_title = ({ eds, _ }: state, new_title: string) => {
   eds: {
     ...eds,
     title: new_title,
@@ -329,14 +329,14 @@ let delete_buggy_impl = (state: state, index: int) => {
   };
 };
 
-let update_exercise_prompt = ({eds}: state, new_prompt: string) => {
+let update_exercise_prompt = ({ eds }: state, new_prompt: string) => {
   eds: {
     ...eds,
     prompt: new_prompt,
   },
 };
 
-let update_test_val_rep = ({eds}: state, new_test_num: int, new_dist: int) => {
+let update_test_val_rep = ({ eds }: state, new_test_num: int, new_dist: int) => {
   eds: {
     ...eds,
     your_tests: {
@@ -351,7 +351,7 @@ let update_test_val_rep = ({eds}: state, new_test_num: int, new_dist: int) => {
 };
 
 let update_mut_test_rep =
-    ({eds}: state, new_dist: int, new_hints: list(string)) => {
+    ({ eds }: state, new_dist: int, new_hints: list(string)) => {
   let updated_bugs =
     List.mapi(
       ~f=
@@ -380,7 +380,7 @@ let update_mut_test_rep =
 };
 
 let update_impl_grd_rep =
-    ({eds}: state, new_dist: int, new_hints: list(string)) => {
+    ({ eds }: state, new_dist: int, new_hints: list(string)) => {
   {
     eds: {
       ...eds,
@@ -396,7 +396,7 @@ let update_impl_grd_rep =
   };
 };
 
-let update_syntax_rep = ({eds}: state, new_hints: list(string)) => {
+let update_syntax_rep = ({ eds }: state, new_hints: list(string)) => {
   eds: {
     ...eds,
     syntax_tests:
@@ -414,7 +414,7 @@ let update_syntax_rep = ({eds}: state, new_hints: list(string)) => {
   },
 };
 
-let update_module_name = ({eds}: state, new_module_name: string) => {
+let update_module_name = ({ eds }: state, new_module_name: string) => {
   eds: {
     ...eds,
     module_name: new_module_name,
@@ -434,7 +434,7 @@ module StaticsItem = {
   type t = CachedStatics.t;
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stitched('a) = {
   test_validation: 'a, // prelude + correct_impl + your_tests
   user_impl: 'a, // prelude + your_impl
@@ -669,7 +669,7 @@ let persist = (state: state, ~instructor_mode: bool) => {
        });
   let persistent_hidden_bugs =
     state.eds.hidden_bugs
-    |> List.map(~f=({impl, hint}: wrong_impl(Editor.t)) => {
+    |> List.map(~f=({ impl, hint }: wrong_impl(Editor.t)) => {
          {
            impl: PersistentZipper.persist(impl.state.zipper),
            hint,
@@ -722,7 +722,7 @@ let unpersist =
   let your_impl = lookup(YourImpl, spec.your_impl);
   let hidden_bugs =
     hidden_bugs
-    |> List.map(~f=({impl, hint}) => {
+    |> List.map(~f=({ impl, hint }) => {
          let impl =
            Editor.Model.mk(
              PersistentZipper.unpersist(impl, ~root=Exp),

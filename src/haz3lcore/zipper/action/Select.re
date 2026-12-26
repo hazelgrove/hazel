@@ -10,7 +10,7 @@ let local = (d: Direction.t, z: t): option(t) =>
     z
     |> Zipper.Caret.set(Outer)
     |> Zipper.move(Right)
-    |> OptUtil.and_then(Zipper.select(d));
+    |> Option.bind(~f=Zipper.select(d));
   } else {
     z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
   };
@@ -143,7 +143,7 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           },
         }
         |> Zipper.move(Right)
-        |> OptUtil.and_then(z => Zipper.grow_selection(z));
+        |> Option.bind(~f=z => Zipper.grow_selection(z));
       let z = {
         ...z,
         selection: {
@@ -177,7 +177,7 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         ? Zipper.grow_selection_raw(z) : Zipper.shrink_selection(z);
     let p =
       switch (d) {
-      | Right => ListUtil.last(z.selection.content)
+      | Right => List.last_exn(z.selection.content)
       | Left => List.hd_exn(z.selection.content)
       };
     switch (piece_max_idx(p)) {
@@ -403,8 +403,7 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  * term in tylr is considered to be the combination of the
  * rules and the scrutinee, but we want to consider it to be
  * the whole case expression. */
-let current_term_id = (z: t): option(Id.t) => {
-  let* {piece: p, relation: rel, _} = Indicated.for_decoration(z);
+let term_id_of = (p: Piece.t, rel: Indicated.relation, z: t): option(Id.t) => {
   switch (p) {
   | Secondary(_) => None
   | Grout(_)
@@ -413,16 +412,16 @@ let current_term_id = (z: t): option(Id.t) => {
     switch (t.form, Zipper.parent(z)) {
     | (
         Form.Compound(Comma),
-        Some(Tile({form: Form.Compound(ListLit | Parens | Ap), id, _})),
+        Some(Tile({ form: Form.Compound(ListLit | Parens | Ap), id, _ })),
       ) =>
       Some(id)
     | (
         Form.Compound(Rule),
-        Some(Tile({form: Form.Compound(Case), id, _})),
+        Some(Tile({ form: Form.Compound(Case), id, _ })),
       )
         when rel == Sibling =>
       Some(id)
-    | (Form.Compound(Rule), Some(Tile({form: Form.Compound(Rule), _})))
+    | (Form.Compound(Rule), Some(Tile({ form: Form.Compound(Rule), _ })))
         when rel == Parent =>
       switch (z.relatives.ancestors) {
       | [_, (gp, _), ..._] => Some(gp.id)
@@ -482,14 +481,14 @@ let containing_rule = (z: t): option(t) => {
   let rule_or_end_of_seg_to_right =
     fun
     | (_, None) => true
-    | (_, Some(Piece.Tile({form: Form.Compound(Rule), _}))) => true
+    | (_, Some(Piece.Tile({ form: Form.Compound(Rule), _ }))) => true
     | _ => false;
   let grow_right_until_case_or_rule = z =>
     Zipper.do_until_piece(grow_left_by_piece, rule_or_end_of_seg_to_right, z);
   /* shrink while the selection still ENDS in secondaries: the grow
      pass swept up the trailing linebreak + next line's indentation */
   let rec shrink_past_secondary = (z: t): option(t) =>
-    switch (ListUtil.last_opt(z.selection.content)) {
+    switch (List.last(z.selection.content)) {
     | Some(Piece.Secondary(_)) =>
       switch (shrink_right_by_piece(z)) {
       | Some(z) => shrink_past_secondary(z)
@@ -539,52 +538,67 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   Zipper.do_until(local(Right), pr, z);
 };
 
-/* Select the currently indicated term. Optionally, we can consider
- * definitions to not include their bodies, and we can consider case
- * rules as separate pseudo-terms. */
-let current_term =
-    (
-      term_data: TermData.t,
-      ~defs_exclude_bodies: bool,
-      ~case_rules: bool,
-      z: t,
-    ) => {
-  let* {piece: p, _} = Indicated.for_decoration(z);
-  switch (p) {
-  | Tile({form: Form.Compound(Let | TypeAlias | ModuleExp), _})
-      when defs_exclude_bodies =>
-    current_tile(z)
-  | Tile({form: Form.Compound(Rule), _}) when case_rules =>
-    containing_rule(z)
-  | _ =>
-    let* id = current_term_id(z);
-    switch (TermData.extreme_ids(id, term_data)) {
-    | Some((lid, rid)) when Id.equal(lid, rid) =>
-      /* Term bounded by a single tile (parens, brackets, etc.);
-       * shard_range can't handle same-tile extremes after reassembly */
-      tile(lid, z)
-    | _ =>
-      let* (l, r) = TermData.extremes_shards(id, term_data);
-      shard_range(l, r, z);
-    };
-  };
-};
-
 /* Select a term by its id using term_data extremes, without
- * needing to navigate to the term first. Used as fallback for
- * terms whose id doesn't correspond to any tile (e.g., Ap from
- * juxtaposition, where MakeTerm assigns a fresh id). */
+ * needing to navigate to the term first. */
 let term_by_extremes = (id: Id.t, term_data: TermData.t, z: t): option(t) =>
   switch (TermData.extreme_ids(id, term_data)) {
-  | Some((lid, rid)) when Id.equal(lid, rid) => tile(lid, z)
-  | _ =>
+  | Some((lid, rid)) when Id.equal(lid, rid) =>
+    /* Term bounded by a single tile (parens, brackets, etc.);
+     * shard_range can't handle same-tile extremes after reassembly */
+    tile(lid, z)
+  | Some(_)
+  | None =>
     let* (l, r) = TermData.extremes_shards(id, term_data);
     shard_range(l, r, z);
   };
 
+/* Select the term of a piece at the caret. Optionally, we can consider
+ * definitions to not include their bodies, and we can consider case
+ * rules as separate pseudo-terms. */
+let term_of_piece =
+    (
+      term_data: TermData.t,
+      ~defs_exclude_bodies: bool,
+      ~case_rules: bool,
+      p: Piece.t,
+      relation: Indicated.relation,
+      z: t,
+    )
+    : option(t) =>
+  switch (p) {
+  | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
+      when defs_exclude_bodies =>
+    tile(Piece.id(p), z)
+  | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
+    containing_rule(z)
+  | Tile(_)
+  | Grout(_)
+  | Projector(_)
+  | Secondary(_) =>
+    let* id = term_id_of(p, relation, z);
+    term_by_extremes(id, term_data, z);
+  };
+
+/* Select the currently indicated term */
+let current_term =
+    (term_data, ~defs_exclude_bodies, ~case_rules, z: t): option(t) => {
+  let* { piece, relation, _ } = Indicated.for_decoration(z);
+  term_of_piece(
+    term_data,
+    ~defs_exclude_bodies,
+    ~case_rules,
+    piece,
+    relation,
+    z,
+  );
+};
+
 /* Select a term by id. Navigates to the term and uses current_term
  * (which applies special cases for defs, case rules, comma→parens).
- * Falls back to term_by_extremes for virtual term ids. */
+ * No position may indicate its tile, as `+` in n+m; then the tile is the one
+ * to the right of its left side. An id of no tile (e.g., Ap from
+ * juxtaposition, where MakeTerm assigns a fresh id) falls back to
+ * term_by_extremes. */
 let term =
     (
       ~defs_exclude_bodies: bool,
@@ -596,7 +610,24 @@ let term =
     : option(t) =>
   switch (Move.jump_to_id_indicated(z, id)) {
   | Some(z) => current_term(term_data, ~defs_exclude_bodies, ~case_rules, z)
-  | None => term_by_extremes(id, term_data, z)
+  | None =>
+    let at_tile = {
+      let* z = Move.jump_to_side_of_id(Left, z, id);
+      let+ p = Siblings.neighbor(Right, z.relatives.siblings);
+      (p, z);
+    };
+    switch (at_tile) {
+    | Some((p, z)) =>
+      term_of_piece(
+        term_data,
+        ~defs_exclude_bodies,
+        ~case_rules,
+        p,
+        Sibling,
+        z,
+      )
+    | None => term_by_extremes(id, term_data, z)
+    };
   };
 
 /* Select the containing run of secondary if any */
@@ -624,41 +655,46 @@ let containing_secondary_run = (z: t): option(t) => {
           not_comment_or_space_to_left,
           z,
         );
-  let z =
-    switch (move_left_until_not_comment_or_space(z)) {
-    | None => z
-    | Some(z) => z
-    };
-  grow_right_until_not_comment_or_space(z);
+  z
+  |> OptUtil.replace(move_left_until_not_comment_or_space)
+  |> grow_right_until_not_comment_or_space;
 };
 
-/* Select the indicated token. For the purposes of this function,
- * contiguous spans of secondary are considered a single token,
- * although technically this is not the case */
-let indicated_token = (z: t) =>
-  switch (Indicated.for_index(z)) {
-  | Some({piece: Secondary(_), _}) =>
+/* Select the token that was clicked: between two that touch, the one under the
+ * mouse, which is on this side of the caret, and else the indicated one. For
+ * the purposes of this function, contiguous spans of secondary are considered
+ * a single token, although technically this is not the case */
+let clicked_token = (~side: Direction.t, z: t): option(t) => {
+  let side =
+    switch (Siblings.neighbors(z.relatives.siblings)) {
+    | (Some(l), Some(r))
+        when !Piece.is_secondary(l) && !Piece.is_secondary(r) =>
+      Some(side)
+    | (Some(_) | None, Some(_) | None) => Indicated.direction(z)
+    };
+  switch (Indicated.for_index(z), side) {
+  | (Some({ piece: Secondary(_), _ }), _) =>
     /* If there is secondary on both sides, select the
      * largest contiguous run of non-linebreak secondary */
     containing_secondary_run(z)
-  | Some({side: Left, _}) when z.caret == Outer =>
+  | (Some(_), Some(Left)) when z.caret == Outer =>
     /* If we're on the far right side of a non-secondary piece, we
      * still prefer to select it over secondary to the right */
     let* z = Move.local(ByToken, Left, z);
     local(Right, z);
-  | Some(_) => local(Right, z)
-  | _ => None
+  | (Some(_), _) => local(Right, z)
+  | (None, _) => None
   };
+};
 
-/* See `parent_of_indicated` */
+/* See `select_as_parent` */
 let def_body_indicated =
     (z: t, info_map: Language.Statics.Map.t): option(Id.t) => {
   let* id = Indicated.index(z);
-  let* parent_id =
-    Language.Statics.Map.ancestors_of(id, info_map) |> ListUtil.hd_opt;
+  let* parent_id = Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
   let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
   switch (ci_parent) {
-  | {user_term: {term: Let(_, _, body) | TyAlias(_, _, body), _}, _} =>
+  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
     let body_id = Language.IdTagged.rep_id(body);
     id == body_id ? Some(body_id) : None;
   | _ => None
@@ -667,10 +703,10 @@ let def_body_indicated =
 
 /* Rules aren't treated as terms in the syntax model, but we
  * do want to treat them as possible parents for selection */
-let parent_is_rule = (z: t, info_map): option(Id.t) => {
+let parent_is_rule = (id: Id.t, z: t, info_map): option(Id.t) => {
   let is_case_or_rule = (p: Piece.t) =>
     switch (p) {
-    | Tile({form: Form.Compound(Case | Rule), _}) => true
+    | Tile({ form: Form.Compound(Case | Rule), _ }) => true
     | _ => false
     };
   let move_left_until_case_or_rule =
@@ -682,37 +718,33 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
     );
   let is_inside_rule = (z: t) => {
     let* z = move_left_until_case_or_rule(z);
-    let* {piece: p, _} = Indicated.for_decoration(z);
+    let* { piece: p, _ } = Indicated.for_decoration(z);
     switch (p) {
-    | Tile({form: Form.Compound(Rule), id, _}) => Some(id)
+    | Tile({ form: Form.Compound(Rule), id, _ }) => Some(id)
     | _ => None
     };
   };
-  let parent_cls = (z: t, info_map) => {
-    let* id = Indicated.index(z);
+  let parent_cls = {
     let* parent_id =
-      Language.Statics.Map.ancestors_of(id, info_map) |> ListUtil.hd_opt;
+      Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
     let+ parent_statics = Language.Statics.Map.lookup(parent_id, info_map);
     Language.Statics.Info.cls_of(parent_statics);
   };
   switch (is_inside_rule(z)) {
-  | Some(id) when parent_cls(z, info_map) == Some(Exp(Match)) => Some(id)
+  | Some(rule_id) when parent_cls == Some(Exp(Match)) => Some(rule_id)
   | _ => None
   };
 };
 
-let parent_term_id = (z: t, info_map) => {
-  let* base_id = Indicated.index(z);
-  switch (parent_is_rule(z, info_map)) {
-  | Some(id) => Some(id)
-  | None =>
-    Language.Statics.Map.ancestors_of(base_id, info_map) |> ListUtil.hd_opt
+let parent_term_id = (id: Id.t, z: t, info_map) =>
+  switch (parent_is_rule(id, z, info_map)) {
+  | Some(rule_id) => Some(rule_id)
+  | None => Language.Statics.Map.ancestors_of(id, info_map) |> List.hd
   };
-};
 
 let is_rule_tile =
   fun
-  | Piece.Tile({form: Form.Compound(Rule), _}) => true
+  | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
   | _ => false;
 
 /* Check if id has a module item cls (ModLet, ModType, etc.).
@@ -733,6 +765,7 @@ let has_mod_cls = (id, info_map) =>
         InfoMod(_) |
         InfoSig(_) |
         InfoMPat(_) |
+        InfoLabel(_) |
         Secondary(_)
       ),
     )
@@ -753,7 +786,7 @@ let is_def_body = (from_id, parent_id, info_map) =>
     false
   | Some(
       Language.Statics.Info.InfoExp({
-        user_term: {term: Let(_, _, body) | TyAlias(_, _, body), _},
+        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
         _,
       }),
     ) =>
@@ -771,17 +804,15 @@ let is_def_body = (from_id, parent_id, info_map) =>
  * or def terms. */
 let select_as_parent =
     (parent_id: Id.t, z: t, term_data: TermData.t, info_map) => {
-  let defs_exclude_bodies =
-    switch (def_body_indicated(z, info_map)) {
-    | Some(_) => false
-    | None => true
-    };
+  let defs_exclude_bodies = Option.is_none(def_body_indicated(z, info_map));
   term(~defs_exclude_bodies, ~case_rules=true, term_data, parent_id, z);
 };
 
-let parent_of_indicated = (z: t, term_data, info_map) => {
-  let* id = parent_term_id(z, info_map);
-  select_as_parent(id, z, term_data, info_map);
+/* The parent of the term with this id, which the caret is beside. It need not
+ * be the indicated one: beside the label of p.a that is the projection. */
+let parent_of = (id: Id.t, z: t, term_data, info_map) => {
+  let* parent_id = parent_term_id(id, z, info_map);
+  select_as_parent(parent_id, z, term_data, info_map);
 };
 
 /* Escalate from a fully-matched selection to its parent.
@@ -852,13 +883,12 @@ let select_enclosing_term =
           z0,
         );
       let sel_matches =
-        switch (root_sel) {
-        | Some(z') => z'.selection.content == sel
-        | None => false
-        };
+        Option.exists(root_sel, ~f=(z': Zipper.t) =>
+          z'.selection.content == sel
+        );
       if (sel_matches) {
         let* info = Id.Map.find(info_map, root_id);
-        let* parent_id = Language.Info.ancestors_of(info) |> ListUtil.hd_opt;
+        let* parent_id = Language.Info.ancestors_of(info) |> List.hd;
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {
         /* Selection is partial or matches only def header:
@@ -869,23 +899,23 @@ let select_enclosing_term =
   };
 };
 
-let smart = (term_data, info_map, n, z: t): option(t) => {
-  switch (n) {
-  | 2 => indicated_token(z)
+let smart = (term_data, info_map, ~side, clicks, z: t): option(t) => {
+  switch (clicks) {
+  | 2 => clicked_token(~side, z)
   | 3 =>
-    /* Use the selected piece from Smart(2) to determine what
+    /* Use the selected piece from two clicks to determine what
      * term to select. This avoids the fragile unselect-then-
      * re-indicate pattern, which fails when reassembly after
      * unselect changes the cursor's structural position (e.g.
      * creating ancestors from multi-shard tile shards). */
     switch (z.selection.content) {
     | [p] when Piece.is_term(p) =>
-      /* Single-token term: Smart(2) already selected the whole
-       * term, so Smart(3) escalates to the parent term. Unselect
+      /* Single-token term: two clicks already selected the whole
+       * term, so three escalates to the parent term. Unselect
        * to anchor side (safe for single-token terms). */
       let z0 =
         Zipper.directional_unselect(Direction.toggle(z.selection.focus), z);
-      parent_of_indicated(z0, term_data, info_map);
+      parent_of(Piece.id(p), z0, term_data, info_map);
     | [p] =>
       /* Non-term token (operator, delimiter, multi-shard tile):
        * select the term containing this token. Jump to the piece

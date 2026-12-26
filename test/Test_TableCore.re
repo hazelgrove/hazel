@@ -60,7 +60,7 @@ let assert_table_headers =
     (msg: string, expected_headers: list(string), exp: Language.Exp.t) =>
   switch (TableCore.parse_table(exp)) {
   | Some((headers, _rows)) =>
-    let header_strs = List.filter_map(~f=Fn.id, headers);
+    let header_strs = List.filter_opt(headers);
     Alcotest.(check(list(string), msg, expected_headers, header_strs));
   | None => Alcotest.fail(msg ++ ": parse_table returned None")
   };
@@ -81,6 +81,16 @@ let assert_table_shape =
   | None => Alcotest.fail(msg ++ ": parse_table returned None")
   };
 };
+
+let assert_numeric_columns =
+    (msg: string, expected: list(bool), exp: Language.Exp.t) =>
+  switch (TableCore.parse_table(exp)) {
+  | Some((_headers, rows)) =>
+    Alcotest.(
+      check(list(bool), msg, expected, TableCore.numeric_columns(rows))
+    )
+  | None => Alcotest.fail(msg ++ ": parse_table returned None")
+  };
 
 let tests = (
   "TableCore.parse_table",
@@ -166,6 +176,271 @@ let tests = (
           ["name", "age", "score"],
           2,
           exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: number literals, not strings or bools",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, n=Int, x=Float, ok=Bool) in
+              let t : [Row] = [("a", 1, 1.5, true), ("b", 2, 0., false)] in t|},
+          );
+        assert_numeric_columns(
+          "numeric flags",
+          [false, true, true, false],
+          exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: a hole leaves its column unaligned",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, age=Int, score=Int) in
+              let t : [Row] = [
+                ("Alice", 12, ?),
+                ("Bob", 17, 9)
+              ] in t|},
+          );
+        assert_numeric_columns("hole in score", [false, true, false], exp);
+      },
+    ),
+    test_case(
+      "Numeric columns: negative literals",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (a=Int, b=Float, c=Int, d=Int) in
+              let t : [Row] = [(-5, -1.5, -2, 1), (3, 2., 4, 2)] in t|},
+          );
+        assert_numeric_columns(
+          "negative literals",
+          [true, true, true, true],
+          exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: a number is one in parentheses or with a type, too",
+      `Quick,
+      () => {
+        let columns = (msg, src) =>
+          assert_numeric_columns(
+            msg,
+            [false, true],
+            elaborate_and_find_list(src),
+          );
+        columns(
+          "parentheses",
+          {|type Row = (name=String, age=Int) in
+            let t : [Row] = [("a", (5)), ("b", 2)] in t|},
+        );
+        columns(
+          "a type",
+          "let t = [(name=\"a\", age=(-5 : Int)), (name=\"b\", age=2)] in t",
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: negation of a non-literal is not numeric",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (a=Int, b=Bool) in
+              let t : [Row] = [(-(1 + 2), !true), (3, false)] in t|},
+          );
+        assert_numeric_columns("negated expression", [false, false], exp);
+      },
+    ),
+    test_case(
+      "a number column is marked in its header and its cells alike",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, score=Int) in
+              let t : [Row] = [("a", 1), ("b", -20)] in t|},
+          );
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: None,
+          dynamics: None,
+          elaborated: Some(exp),
+          utility: ProjectorInfo.utility_shown,
+        };
+        let table =
+          TableProj.M.view({
+            model: TableProj.M.init(Exp(exp)) |> Option.value_exn,
+            info,
+            local: _ => Ui_effect.Ignore,
+            parent: _ => Ui_effect.Ignore,
+            view_seg:
+              (
+                ~background as _=?,
+                ~classes as _=?,
+                ~text_only as _=?,
+                ~bare as _=?,
+                _,
+                _,
+              ) => Virtual_dom.Vdom.Node.none,
+            status: {
+              kind: Table,
+              sort: Exp,
+              editor_active: true,
+              indication: None,
+              selected: false,
+              error: false,
+              warning: false,
+            },
+            core_settings: Language.CoreSettings.on,
+          }).
+            inline
+          |> H.unsafe_convert_exn;
+        let numeric = tag =>
+          H.select(table, ~selector="tr " ++ tag)
+          |> List.map(~f=H.has_class(~cls="numeric"));
+        check(list(bool), "header", [false, true], numeric("th"));
+        check(
+          list(bool),
+          "cells",
+          [false, true, false, true],
+          numeric("td"),
+        );
+      },
+    ),
+    test_case(
+      "a heading is drawn and counted as code writes its label",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            "let t = [(total=1, `unit price`=2, `let`=3)] in t",
+          );
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: None,
+          dynamics: None,
+          elaborated: Some(exp),
+          utility: ProjectorInfo.utility_shown,
+        };
+        let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;
+        /* what is drawn as a label */
+        let drawn = ref([]);
+        let _ =
+          TableProj.M.view({
+            model,
+            info,
+            local: _ => Ui_effect.Ignore,
+            parent: _ => Ui_effect.Ignore,
+            view_seg:
+              (
+                ~background as _=?,
+                ~classes as _=?,
+                ~text_only as _=?,
+                ~bare as _=?,
+                sort,
+                seg,
+              ) => {
+              if (Language.Sort.equal(sort, Label)) {
+                drawn :=
+                  drawn^ @ [ProjectorInfo.utility_shown.seg_to_string(seg)];
+              };
+              Virtual_dom.Vdom.Node.none;
+            },
+            status: {
+              kind: Table,
+              sort: Exp,
+              editor_active: true,
+              indication: None,
+              selected: false,
+              error: false,
+              warning: false,
+            },
+            core_settings: Language.CoreSettings.on,
+          });
+        let headings = ["total", "`unit price`", "`let`"];
+        check(list(string), "drawn", headings, drawn^);
+        /* Each column is as wide as its heading here, and has 3 of padding;
+           the frame has 4 */
+        let columns =
+          List.fold(headings, ~init=0, ~f=(n, h) =>
+            n + String.length(h) + 3
+          );
+        check(
+          int,
+          "reserved width",
+          columns + 4,
+          TableProj.M.placeholder(model, info).horizontal,
+        );
+      },
+    ),
+    test_case(
+      "a column is as wide as its widest cell is when printed",
+      `Quick,
+      () => {
+        let columns = [
+          "[1, 22, 333]",
+          "[(1, 2), (-17, 30), (100, 30)]",
+          {|["a", "abcdefghijklmnopqrstuvwxyz", "abc"]|},
+          "[[1], [1, 2, 3, 4, 5, 6, 7, 8, 9], [77]]",
+          "[Some((1, 2)), None, Some((10, 2))]",
+          "[((1, 2), 3), ((1, 2), 30), ((10, 20), 3)]",
+          "[1, fun x -> x]",
+          "[1, string_of_int]",
+          "[[1], [fun x -> x, 2]]",
+          "[1, ?, 1 / 0, x]",
+          "[A, Foo(1), Bar((1, 2))]",
+          "[-1, -22]",
+          "[(a=1, b=2), (a=1, b=22)]",
+          "[(averylongname=1, b=2), (a=1, b=22)]",
+          "[1.5, 2., -10.25]",
+          "[true, false]",
+        ];
+        /* values have no Parens: the printer puts them around a tuple */
+        module G = Language.IdTagged.FreshGrammar.Exp;
+        let bare = [G.int(12345), G.tuple([G.int(1), G.int(2)])];
+        let parsed = column =>
+          switch (parse_exp(column).term) {
+          | ListLit(cells) => (column, cells)
+          | _ => fail("not a list: " ++ column)
+          };
+        List.iter(
+          [("bare tuple", bare), ...List.map(columns, ~f=parsed)],
+          ~f=((column, cells)) => {
+            let printed =
+              List.map(cells, ~f=e =>
+                ProjectorInfo.utility_shown
+                |> ProbeUtil.abbreviated_seg_of(
+                     _,
+                     TableCore.max_column_length,
+                     e,
+                   )
+                |> snd
+              );
+            let widths = order =>
+              TableCore.column_widths(
+                ProjectorInfo.utility_shown,
+                List.map(order(cells), ~f=e => [e]),
+              );
+            let widest = [List.fold(printed, ~init=0, ~f=max)];
+            check(list(int), column, widest, widths(Fn.id));
+            check(
+              list(int),
+              column ++ " reversed",
+              widest,
+              widths(List.rev),
+            );
+          },
         );
       },
     ),

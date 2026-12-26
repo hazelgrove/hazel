@@ -1,7 +1,15 @@
 open Language;
 open Poly;
 
-/* Predicates for checking if a type can be introduced.
+/* The type whose form is introduced where an expression of type [ana] is
+   expected. A `typfun` is written only for a `poly` that was: under an implicit
+   one the form that the user means is that of its body. A pattern has no form
+   under a `poly`, whoever wrote it. */
+let introduced_type = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
+  snd(ImplicitQuantification.under_implicit_polys(ctx, ana));
+
+/* Predicates for checking if a type can be introduced: [introduced_type] for
+   an expression, the type's own head for a pattern.
    Used by ContextMenu to show/hide the Introduce action. */
 let can_introduce_exp_type = (ty: Typ.t): bool =>
   switch (ty.term) {
@@ -61,13 +69,24 @@ module IntroducePat: Introducable with type t = Pat.t = {
             Some(
               tuple([]) |> (pat => (pat, List.hd_exn(pat.annotation.ids))),
             )
-          | Prod([_, ...ts]) =>
-            let (head_element, head_id) =
-              empty_hole()
-              |> (hole => (hole, List.hd_exn(hole.annotation.ids)));
-
+          /* holes under the product's labels, as for an expression */
+          | Prod([t, ...ts]) =>
+            let tuple_entry = (t: TupleEntry.t(TermBase.Typ.t)) => {
+              let hole = empty_hole();
+              (
+                switch (TupleEntry.known_label_name(t)) {
+                | Some(l) => labeled(l, hole)
+                | None => Unlabeled(hole)
+                },
+                List.hd_exn(hole.annotation.ids),
+              );
+            };
+            let (head_element, head_id) = tuple_entry(t);
             Some((
-              tuple([head_element, ...List.map(~f=_ => empty_hole(), ts)]),
+              tuple_entries([
+                head_element,
+                ...List.map(~f=t => t |> tuple_entry |> fst, ts),
+              ]),
               head_id,
             ));
           | Sum([Variant(c, _, None)]) =>
@@ -128,13 +147,12 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             |> (exp => (exp, List.hd_exn(exp.annotation.ids), false)),
           )
         | Prod([t, ...ts]) =>
-          let tuple_entry = (t: TermBase.Typ.t) => {
+          let tuple_entry = (t: TupleEntry.t(TermBase.Typ.t)) => {
             let hole = empty_hole();
             (
-              switch (t) {
-              | {term: TupLabel({term: Label(l), _}, _), _} =>
-                tup_label(label(l), hole)
-              | _ => hole
+              switch (TupleEntry.known_label_name(t)) {
+              | Some(l) => labeled(l, hole)
+              | None => Unlabeled(hole)
               },
               List.hd_exn(hole.annotation.ids),
             );
@@ -143,7 +161,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
           let (head_element, head_id) = tuple_entry(t);
 
           Some((
-            tuple([
+            tuple_entries([
               head_element,
               ...List.map(~f=t => t |> tuple_entry |> fst, ts),
             ]),
@@ -166,17 +184,34 @@ module IntroduceExp: Introducable with type t = Exp.t = {
               )
             ),
           )
-        | Poly(_, _) =>
-          Some(
-            TPat.empty_hole()
-            |> (
-              exp => (
-                typ_fun(exp, empty_hole(), None),
-                List.hd_exn(exp.annotation.ids),
-                false,
-              )
-            ),
-          )
+        | Poly(tpat, _) =>
+          /* One binder for each of the type's, named as there, since a type
+             application supplies them all at once. The caret goes to the
+             first hole: a binder the type leaves unnamed, or the body. */
+          let binders =
+            List.map(Language.TPat.binders_of(tpat), ~f=binder =>
+              switch (Language.TPat.tyvar_of_utpat(binder)) {
+              | Some(name) => TPat.var(TyVar.written(name))
+              | None => TPat.empty_hole()
+              }
+            );
+          let body = empty_hole();
+          let unnamed =
+            List.find(binders, ~f=binder =>
+              Option.is_none(Language.TPat.tyvar_of_utpat(binder))
+            );
+          let caret_id =
+            switch (unnamed) {
+            | Some(binder) => List.hd_exn(binder.annotation.ids)
+            | None => List.hd_exn(body.annotation.ids)
+            };
+          let binder =
+            switch (binders) {
+            | [binder] => binder
+            | []
+            | [_, _, ..._] => TPat.tuple(binders)
+            };
+          Some((typ_fun(binder, body, None), caret_id, false));
         | List(_) =>
           Some(
             list_lit([])
@@ -203,7 +238,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
 module Make =
        (I: Introducable)
        : {
-         let introduce: (Zipper.t, Typ.t, Ctx.t) => option(Zipper.t);
+         let introduce: (Zipper.t, Typ.t) => option(Zipper.t);
        } => {
   let rec move_right_until_id = (id: Id.t, z: Zipper.t): Zipper.t =>
     ZipperBase.MapPiece.left_sib_has_id(z, id)
@@ -234,7 +269,7 @@ module Make =
     |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };
 
-  let introduce = (z: Zipper.t, ty: Typ.t, ctx: Ctx.t) => {
+  let introduce = (z: Zipper.t, ty: Typ.t) => {
     open Util.OptUtil.Syntax;
     let selection = z.selection.content;
     let selected_term = I.parse(selection);
@@ -242,7 +277,7 @@ module Make =
     // This is to prevent replacing an pattern that is not an empty hole
     let* _ = I.is_hole(selected_term) ? Some() : None;
 
-    let+ (term, id, move_left) = I.introduce(MatchedTyp.head(ctx, ty));
+    let+ (term, id, move_left) = I.introduce(ty);
 
     let seg =
       I.to_segment(
@@ -260,6 +295,7 @@ module Make =
           show_unknown_as_hole: true,
           use_literal_lexemes: true,
           hole_tiles: false,
+          show_implicit_quantifiers: true,
         },
         term,
         already_parenthesized(z),
@@ -275,24 +311,24 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
   | Some(
       InfoExp({
         cls: Exp(EmptyHole),
-        message: Exp(Common(Ana(Consistent({ana, _})))),
+        message: Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
     ) =>
     module IE = Make(IntroduceExp);
-    IE.introduce(z, ana, ctx);
+    IE.introduce(z, introduced_type(ctx, ana));
 
   | Some(
       InfoPat({
         cls: Pat(EmptyHole),
-        message: Pat(Common(Ana(Consistent({ana, _})))),
+        message: Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
     ) =>
     module IP = Make(IntroducePat);
-    IP.introduce(z, ana, ctx);
+    IP.introduce(z, MatchedTyp.head(ctx, ana));
   | _ => None
   };
 };

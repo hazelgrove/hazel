@@ -116,6 +116,9 @@
 .code .token.MPat {
   color: var(--token-mpat);
 }
+.code .token.Label {
+  color: var(--token-label);
+}
 
 .code .token.poly,
 .code .token.keyword {
@@ -265,6 +268,9 @@ svg.shard.indicated.Sig {
 svg.shard.indicated.MPat {
   filter: drop-shadow(var(--off-x) var(--off-y) var(--blur) var(--token-mpat));
 }
+svg.shard.indicated.Label {
+  filter: drop-shadow(var(--off-x) var(--off-y) var(--blur) var(--token-label));
+}
 
 svg.shard.indicated.Any > path {
   fill: var(--shard-any);
@@ -296,6 +302,9 @@ svg.shard.indicated.Sig > path {
 svg.shard.indicated.MPat > path {
   fill: var(--shard-mpat);
 }
+svg.shard.indicated.Label > path {
+  fill: var(--shard-label);
+}
 
 svg.shard.indicated.caret.Exp > path {
   fill: var(--shard-caret-exp);
@@ -317,6 +326,9 @@ svg.shard.indicated.caret.Sig > path {
 }
 svg.shard.indicated.caret.MPat > path {
   fill: var(--shard-caret-mpat);
+}
+svg.shard.indicated.caret.Label > path {
+  fill: var(--shard-caret-label);
 }
 
 svg.shard.selected {
@@ -554,6 +566,9 @@ svg:has(.child-line) {
 .child-line.MPat {
   stroke: var(--token-mpat);
 }
+.child-line.Label {
+  stroke: var(--token-label);
+}
 
 /* Invisible backdrop to capture clicks outside context menu */
 .context-menu-backdrop {
@@ -575,33 +590,29 @@ svg:has(.child-line) {
   padding: 0.2em;
 }
 
-/* Border radius, transforms, and animations based on opening direction */
+/* The side a menu opens to, set once it is placed (FloatingElement's flip): the
+ * corner at what it hangs from is sharp. */
+.context-menu {
+  animation: context-menu-open 0.12s ease-out;
+}
 .context-menu.open-down-right {
-  border-radius: 0 0.5em 0.5em 0.5em; /* top-left sharp */
+  border-radius: 0 0.5em 0.5em 0.5em;
   transform-origin: top left;
-  animation: context-menu-open-down-right 0.12s ease-out;
 }
 .context-menu.open-down-left {
-  border-radius: 0.5em 0 0.5em 0.5em; /* top-right sharp */
-  transform: translateX(-100%);
+  border-radius: 0.5em 0 0.5em 0.5em;
   transform-origin: top right;
-  animation: context-menu-open-down-left 0.12s ease-out;
 }
 .context-menu.open-up-right {
-  border-radius: 0.5em 0.5em 0.5em 0; /* bottom-left sharp */
-  transform: translateY(-100%);
+  border-radius: 0.5em 0.5em 0.5em 0;
   transform-origin: bottom left;
-  animation: context-menu-open-up-right 0.12s ease-out;
 }
 .context-menu.open-up-left {
-  border-radius: 0.5em 0.5em 0 0.5em; /* bottom-right sharp */
-  transform: translate(-100%, -100%);
+  border-radius: 0.5em 0.5em 0 0.5em;
   transform-origin: bottom right;
-  animation: context-menu-open-up-left 0.12s ease-out;
 }
 
-/* Open animations for each direction - scale from origin while maintaining translate */
-@keyframes context-menu-open-down-right {
+@keyframes context-menu-open {
   from {
     opacity: 0;
     transform: scale(0.95);
@@ -609,36 +620,6 @@ svg:has(.child-line) {
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-@keyframes context-menu-open-down-left {
-  from {
-    opacity: 0;
-    transform: translateX(-100%) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(-100%) scale(1);
-  }
-}
-@keyframes context-menu-open-up-right {
-  from {
-    opacity: 0;
-    transform: translateY(-100%) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(-100%) scale(1);
-  }
-}
-@keyframes context-menu-open-up-left {
-  from {
-    opacity: 0;
-    transform: translate(-100%, -100%) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-100%, -100%) scale(1);
   }
 }
 
@@ -683,4 +664,19 @@ svg:has(.child-line) {
   height: 0.6px;
   background: var(--menu-outline);
   margin: 6px 0.5em;
+}
+
+/* Implicit `poly`, `typfun`, and `@<...>` type instantiations inserted by
+   elaboration, shown dimmed when the "Implicit quantifiers" setting is on
+   (CodeViewable.view_typ_with, Code.view). */
+.implicit-poly {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.5ch;
+}
+.implicit-quantifier {
+  font-family: var(--code-font);
+  font-style: italic;
+  white-space: pre;
+  opacity: 0.45;
 }

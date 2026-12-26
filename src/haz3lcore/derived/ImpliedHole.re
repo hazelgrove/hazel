@@ -38,8 +38,9 @@ let at_caret =
           | Some(p) =>
             let* info = Id.Map.find(statics.info_map, Piece.id(p));
             switch (info) {
-            | InfoExp({user_term: {term: EmptyHole, _}, _})
-            | InfoPat({user_term: {term: EmptyHole, _}, _}) => Some(info)
+            | InfoExp({ user_term: { term: EmptyHole, _ }, _ })
+            | InfoPat({ user_term: { term: EmptyHole, _ }, _ }) =>
+              Some(info)
             | InfoDrv(_)
             | InfoExp(_)
             | InfoPat(_)
@@ -48,6 +49,7 @@ let at_caret =
             | InfoMod(_)
             | InfoSig(_)
             | InfoMPat(_)
+            | InfoLabel(_)
             | Secondary(_) => None
             };
           | _ => None

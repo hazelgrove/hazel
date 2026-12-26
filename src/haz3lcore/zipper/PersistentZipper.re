@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   zipper: string,
   backup_text: string,
@@ -41,12 +41,26 @@ let of_slide_text = (text: string): t =>
     |> StringUtil.replace(StringUtil.regexp("\r"), _, "\n"),
   );
 
+/* The note a slow parse logs. It goes to stderr, on one line: the CLI
+   prints programs to stdout, where a note quoting a multi-line program's
+   head would read as part of the output. Non-ASCII text stays as it is,
+   so the hole markers that often lead here remain readable. */
+let slow_parse_note = (~source: string, ~why: string, text: string): string =>
+  "SLOW PARSE ("
+  ++ HazelString.escaped(source)
+  ++ ", "
+  ++ string_of_int(String.length(text))
+  ++ " bytes): "
+  ++ HazelString.escaped(why)
+  ++ " | head: "
+  ++ HazelString.escaped(StringUtil.abbreviate(60, text));
+
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
    marker-aware recovering parser. Persisted programs are complete, so the
    linear zip usually takes it — the simulated-typing parser is quadratic
    in program size and can hang startup on big stale-sexp slides. Returns
-   None only when both parsers fail; the failure POLICY lives at the call
+   None only when both parsers fail; the failure policy lives at the call
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
    edge whitespace is content — leading/trailing blank lines round-trip. */
@@ -60,8 +74,8 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
       text,
     )
   ) {
-  | Ok({segment, refractors}) =>
-    /* Caret starts at the TOP: unzip's default direction (Right) leaves
+  | Ok({ segment, refractors }) =>
+    /* Caret starts at the top: unzip's default direction (Right) leaves
        the caret after the whole program, and the editor scrolls the caret
        into view on display — a freshly loaded slide would open at the
        bottom.
@@ -76,18 +90,8 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
     )
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
-       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names
-       itself, on stderr so a CLI's stdout (grade-json, ...) stays clean. */
-    prerr_endline(
-      "SLOW PARSE ("
-      ++ source
-      ++ ", "
-      ++ string_of_int(String.length(text))
-      ++ " chars): "
-      ++ why
-      ++ " | head: "
-      ++ String.sub(text, ~pos=0, ~len=min(60, String.length(text))),
-    );
+       `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
+    prerr_endline(slow_parse_note(~source, ~why, text));
     switch (MarkerParse.of_text(~root, text)) {
     | None => None
     | Some(z) =>
@@ -121,6 +125,8 @@ let unpersist = (persisted: t, ~root) =>
     from_backup_text(persisted.backup_text, ~root);
   } else {
     try(Sexplib.Sexp.of_string(persisted.zipper) |> Zipper.t_of_sexp) {
+    /* Exceptions are an open type, and whichever one decoding raises, the
+       backup text is what there is left to load. */
     | _ =>
       prerr_endline(
         "Warning: using backup text! Serialization may be for an older version of Hazel.",

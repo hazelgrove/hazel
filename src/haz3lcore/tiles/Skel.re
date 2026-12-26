@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | Op(root)
   | Pre(root, t)
@@ -19,7 +19,7 @@ let root =
 exception Input_contains_secondary;
 exception Nonconvex_segment;
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type ip = (int, Piece.t);
 
 // Determines if two adjacent pieces (p1 left of p2) can be chained
@@ -27,7 +27,7 @@ type ip = (int, Piece.t);
 // should form a single chain node.
 let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   switch (p1, p2) {
-  | (Grout({shape: Concave, _}), Grout({shape: Concave, _})) => true
+  | (Grout({ shape: Concave, _ }), Grout({ shape: Concave, _ })) => true
   | (Tile(t1), Tile(t2)) =>
     let both_infix = () =>
       Mold.is_infix_op(Tile.mold(t1)) && Mold.is_infix_op(Tile.mold(t2));
@@ -51,9 +51,9 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   };
 
 module Stacks = {
-  [@deriving show({with_path: false})]
+  [@deriving show({ with_path: false })]
   type skel = t;
-  [@deriving show({with_path: false})]
+  [@deriving show({ with_path: false })]
   type t = {
     output: list(skel),
     shunted: list(ip),
@@ -82,7 +82,7 @@ module Stacks = {
 
   let shapes = (~sort: Sort.t, p: Piece.t): (Nib.Shape.t, Nib.Shape.t) =>
     switch (p) {
-    | Grout({shape: Concave, _}) =>
+    | Grout({ shape: Concave, _ }) =>
       /* In Mod/Sig sort context, grout acts like a module/sig semicolon
          (very loose) so that incomplete syntax between module items
          doesn't absorb surrounding items into one broken body. */
@@ -90,66 +90,84 @@ module Stacks = {
         switch (sort) {
         | Mod
         | Sig => Precedence.mod_seq
-        | _ => Precedence.concave_grout
+        | Drv(_)
+        | Any
+        | Pat
+        | Typ
+        | TPat
+        | Rul
+        | Exp
+        | MPat
+        | Label => Precedence.concave_grout
         };
       (Concave(prec), Concave(prec));
-    | _ => Piece.shapes(p) |> OptUtil.get_or_raise(Input_contains_secondary)
+    | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
+    | Tile(t) => Tile.shapes(t)
+    | Projector(pr) => ProjectorCore.shapes(pr)
+    | Secondary(_) => raise(Input_contains_secondary)
     };
 
-  let shapes_of_chain =
-      (~sort: Sort.t, chain: list(ip)): option((Nib.Shape.t, Nib.Shape.t)) =>
-    switch (chain, ListUtil.split_last_opt(chain)) {
-    | ([(_, first), ..._], Some((_, (_, last)))) =>
-      let (l, _) = shapes(~sort, first);
-      let (_, r) = shapes(~sort, last);
-      Some((l, r));
-    | _ => None
+  /* Whether PREC, the left precedence of an incoming operator, leaves alone
+     the chain on top of the shunted stack, whose right shape is R. */
+  let stops_at = (~prec: option(Precedence.t), r: Nib.Shape.t): bool =>
+    switch (prec, r) {
+    | (Some(prec), Concave(prec')) =>
+      Precedence.right_takes_operand(~left=prec', ~right=prec)
+    | (None, _)
+    | (_, Convex) => false
     };
 
   let rec push_output =
           (~sort: Sort.t, ~prec: option(Precedence.t)=?, stacks: t): t => {
-    let (chain, shunted) = pop_chain(stacks.shunted);
-    switch (prec, shapes_of_chain(~sort, chain)) {
-    | (Some(prec), Some((_, Concave(prec'))))
-        when
-          Precedence.compare(prec', prec) < 0
-          || Precedence.compare(prec', prec) == 0
-          && Precedence.associativity(prec') != Some(Left) => stacks
-    | (_, None) => stacks
-    | (_, Some((l, r))) =>
-      let is = List.map(~f=fst, chain);
-      let chain_len = List.length(chain);
-      let split_kids = (n: int): (list(skel), list(skel)) =>
-        try(ListUtil.split_n(n, stacks.output) |> PairUtil.map_fst(List.rev)) {
-        | _ => failwith("Skel.push_output: split_kids: index out of bounds")
-        };
-      let output =
-        switch (l, r) {
-        | (Convex, Convex) =>
-          let (kids, output) = split_kids(chain_len - 1);
-          [Op(Aba.mk(is, kids)), ...output];
-        | (Convex, Concave(_)) =>
-          let (kids, output) = split_kids(chain_len);
-          let (kids, r) = ListUtil.split_last(kids);
-          [Pre(Aba.mk(is, kids), r), ...output];
-        | (Concave(_), Convex) =>
-          let (kids, output) = split_kids(chain_len);
-          let (l, kids) = ListUtil.split_first(kids);
-          [Post(l, Aba.mk(is, kids)), ...output];
-        | (Concave(_), Concave(_)) =>
-          let (kids, output) = split_kids(chain_len + 1);
-          let (l, kids) = ListUtil.split_first(kids);
-          let (kids, r) = ListUtil.split_last(kids);
-          [Bin(l, Aba.mk(is, kids), r), ...output];
-        };
-      push_output(
-        ~sort,
-        ~prec?,
-        {
-          shunted,
-          output,
-        },
-      );
+    switch (stacks.shunted) {
+    | [] => stacks
+    | [(_, last), ..._] =>
+      /* The top piece is the last of its chain, so it alone says whether to
+         stop. Popping first would walk a list's whole chain of commas again
+         for each comma. */
+      let (_, r) = shapes(~sort, last);
+      if (stops_at(~prec, r)) {
+        stacks;
+      } else {
+        let (chain, shunted) = pop_chain(stacks.shunted);
+        let (l, _) = shapes(~sort, snd(List.hd_exn(chain)));
+        let is = List.map(~f=fst, chain);
+        let chain_len = List.length(chain);
+        let split_kids = (n: int): (list(skel), list(skel)) =>
+          try(
+            ListUtil.split_n(n, stacks.output) |> Tuple2.map_fst(~f=List.rev)
+          ) {
+          | Invalid_argument(_) =>
+            failwith("Skel.push_output: split_kids: index out of bounds")
+          };
+        let output =
+          switch (l, r) {
+          | (Convex, Convex) =>
+            let (kids, output) = split_kids(chain_len - 1);
+            [Op(Aba.mk(is, kids)), ...output];
+          | (Convex, Concave(_)) =>
+            let (kids, output) = split_kids(chain_len);
+            let (kids, r) = ListUtil.split_last(kids);
+            [Pre(Aba.mk(is, kids), r), ...output];
+          | (Concave(_), Convex) =>
+            let (kids, output) = split_kids(chain_len);
+            let (l, kids) = ListUtil.split_first(kids);
+            [Post(l, Aba.mk(is, kids)), ...output];
+          | (Concave(_), Concave(_)) =>
+            let (kids, output) = split_kids(chain_len + 1);
+            let (l, kids) = ListUtil.split_first(kids);
+            let (kids, r) = ListUtil.split_last(kids);
+            [Bin(l, Aba.mk(is, kids), r), ...output];
+          };
+        push_output(
+          ~sort,
+          ~prec?,
+          {
+            shunted,
+            output,
+          },
+        );
+      };
     };
   };
 
@@ -177,7 +195,7 @@ let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
          ~init=Stacks.empty,
        )
     |> Stacks.finish(~sort);
-  ListUtil.hd_opt(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
+  List.hd(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
 };
 
 let rec range = (skel: t): (int, int) =>

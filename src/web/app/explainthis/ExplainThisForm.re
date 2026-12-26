@@ -3,21 +3,19 @@ open Haz3lcore;
 // TODO Make unified way of using consistent metavariables for syntactic forms
 // TODO Use /tau instead of ty when can do that and still have highlighting work
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type list_examples =
   | Int
   | Tuple
   | Cons1
   | Cons2;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typfun_examples =
   | Basic
-  | EmptyHole
-  | MultiHole /* TODO: Maybe no good examples with Multihole? */
-  | Var;
+  | Multi;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type fun_examples =
   | Basic
   | Wild
@@ -39,7 +37,7 @@ type fun_examples =
   | Ctr
   | Ap;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type let_examples =
   | Basic
   | Wild
@@ -59,7 +57,7 @@ type let_examples =
   | Ctr
   | Ap;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type numeric_bin_op_examples =
   | Plus
   | Minus
@@ -77,9 +75,10 @@ type numeric_bin_op_examples =
   | GreaterThanEqualEqual
   | GreaterThanEqualFalse;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type example_id =
   | RecTyp
+  | RecTypFunction
   | Deferral
   | List(list_examples)
   | TypFun(typfun_examples)
@@ -106,6 +105,14 @@ type example_id =
   | Yes
   | UseExp1
   | TypFunAp
+  | TypFunAp2
+  | TypAbsTyp1
+  | TypAbsTyp2
+  | TypParamAp1
+  | TypParamAp2
+  | DeferredTypParamAp
+  | ParamTyAlias1
+  | ParamTyAlias2
   | FunAp
   | ConAp
   | LivelitAp
@@ -166,7 +173,7 @@ type example = {
   message: string,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type pat_sub_form_id =
   | Base
   | EmptyHole
@@ -193,7 +200,7 @@ type pat_sub_form_id =
 /* `enumerate` gives all_of_form_id, which the characterization test uses to
    tell "this doc is not covered by the corpus" apart from "this doc cannot be
    reached at all". */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type form_id =
   | Derivation
   | EmptyHoleExp
@@ -238,6 +245,7 @@ type form_id =
   | BinOpExp(Language.Operators.op_bin)
   | CaseExp
   | TyAliasExp
+  | ParamTyAliasExp
   | EmptyHolePat
   | MultiHolePat
   | WildPat
@@ -272,6 +280,11 @@ type form_id =
   | VarTyp
   | ListTyp
   | PolyTyp
+  | TypAbsTyp
+  | TypParamApTyp
+  | DeferredTypParamApTyp
+  | DeferralTyp
+  | TypArgsTyp
   | RecTyp
   | ArrowTyp
   | Arrow3Typ
@@ -290,6 +303,8 @@ type form_id =
   | EmptyHoleTPat
   | MultiHoleTPat
   | VarTPat
+  | ParamTPat
+  | TupleTPat
   | PipelineExp
   | FilterPause
   | FilterEval
@@ -322,7 +337,7 @@ type form = {
 
 /* A group's id is the id of its most specific form, so one enum serves both.
    Kept as a named alias so signatures still say which of the two they mean. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type group_id = form_id;
 
 type group = {

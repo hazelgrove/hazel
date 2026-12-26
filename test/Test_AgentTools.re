@@ -1562,6 +1562,30 @@ let high_level_node_map_tests = (
       },
     ),
     test_case(
+      "node at the caret does not depend on the spaces at an operator",
+      `Quick,
+      () => {
+        let node_at = (code: string): string => {
+          let z = Test_Editing.parse_zipper(code);
+          let info_map = mk_statics(z);
+          switch (HighLevelNodeMap.build(z, info_map)) {
+          | Some(node_map) =>
+            HighLevelNodeMap.node_of_cursor(node_map, z, info_map).name
+          | None => Alcotest.fail("Failed to build HighLevelNodeMap")
+          };
+        };
+        List.iter(
+          [
+            "let a = (let b = 1 in b) + ¦2 in a",
+            "let a = (let b = 1 in b)+¦2 in a",
+            "let a = (let b = 1 in b)+2¦ in a",
+          ],
+          ~f=code =>
+          check(string, code, "a", node_at(code))
+        );
+      },
+    ),
+    test_case(
       "path_to_id_opt returns None for missing path",
       `Quick,
       () => {
@@ -3293,25 +3317,15 @@ let error_print_tests = (
    ============================================================ */
 
 let get_tool_name = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("name", func)) {
-    | Some(name_json) => API.Json.str(name_json)
-    | None => None
-    }
-  | None => None
-  };
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot("name"))
+  |> Option.bind(~f=API.Json.str);
 };
 
 let get_tool_description = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("description", func)) {
-    | Some(desc_json) => API.Json.str(desc_json)
-    | None => None
-    }
-  | None => None
-  };
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot("description"))
+  |> Option.bind(~f=API.Json.str);
 };
 
 let tool_json_tests = (
@@ -3381,7 +3395,7 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        let first_tool = List.nth_exn(tools, 0);
+        let first_tool = List.hd_exn(tools);
         switch (get_tool_name(first_tool)) {
         | Some("expand") => ()
         | Some(name) =>
@@ -4959,6 +4973,37 @@ let fn_sugar_tests = (
           "fn_sugar_param_arity_mismatch",
         )
       ),
+    test_case(
+      "a definition may name the type variables that its annotation quantifies",
+      `Quick,
+      () => {
+        check_rendered(
+          "implicit_poly_let",
+          "let id : a -> a = fun (x : a) -> x in id@<Int>(1)",
+          apply_and_render(
+            "let id : a -> a = fun x -> x in id@<Int>(1)",
+            Update(Definition, "id", "fun (x : a) -> x"),
+          ),
+        );
+        check_rendered(
+          "implicit_typfun_module",
+          "module M : poly a -> a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
+          apply_and_render(
+            "module M : poly a -> a -> Int = fun x -> 1 in M@<Int>(1)",
+            Update(Definition, "M", "fun (x : a) -> 1"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a definition that names another type variable is rejected", `Quick, () =>
+      expect_failure_mentioning(
+        "let id : a -> a = fun x -> x in id@<Int>(1)",
+        Update(Definition, "id", "fun (x : b) -> x"),
+        ["Type variable b is not bound"],
+        "implicit_poly_other_name",
+      )
+    ),
     test_case(
       "place_probe on sugared fn path",
       `Quick,

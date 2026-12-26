@@ -11,12 +11,12 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type display =
     | Evaluation(Calc.saved(option((Exp.t, CodeSelectable.Model.t))))
     | Stepper(StepperView.Model.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
@@ -34,7 +34,7 @@ module Model = {
     theorems: Theorems.Model.t,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     stepper: option(StepperView.Model.persistent),
     theorems: Theorems.Model.persistent,
@@ -127,7 +127,7 @@ module Model = {
      carries a result no `UpdateResult` will ever be sent for. */
   let get_value = (model: t): option(Exp.t) =>
     switch (Calc.get_value(model.result)) {
-    | ProgramResult.ResultOk({result, _}) => Some(result)
+    | ProgramResult.ResultOk({ result, _ }) => Some(result)
     | ProgramResult.ResultFail(_)
     | ProgramResult.ResultPending(_) => None
     };
@@ -136,7 +136,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
@@ -163,19 +163,19 @@ module Update = {
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
-    | (ToggleStepper, {display: Stepper(_), _}) =>
+    | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
         ...model,
         display: Evaluation(Calc.Pending),
       }
       |> Updated.return
-    | (ToggleStepper, {display: Evaluation(_), _}) =>
+    | (ToggleStepper, { display: Evaluation(_), _ }) =>
       {
         ...model,
         display: Stepper(StepperView.Model.init),
       }
       |> Updated.return
-    | (StepperAction(a), {display: Stepper(stepper), _}) =>
+    | (StepperAction(a), { display: Stepper(stepper), _ }) =>
       let* stepper = StepperView.Update.update(~settings, a, stepper);
       {
         ...model,
@@ -184,7 +184,7 @@ module Update = {
     | (StepperAction(_), _) => model |> Updated.raise_invalid_action
     | (
         EvalEditorAction(a),
-        {display: Evaluation(Calculated(Some((exp, editor)))), _},
+        { display: Evaluation(Calculated(Some((exp, editor)))), _ },
       ) =>
       let* editor = CodeSelectable.Update.update(~settings, a, editor);
       {
@@ -283,10 +283,12 @@ module Update = {
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. */
     let eval_info_map =
-      EvalInfo.of_info_map(
-        ~probe_all=Calc.get_value(settings).probe_all,
-        ~targets=Calc.get_value(targets),
-        statics.info_map,
+      lazy(
+        EvalInfo.of_info_map(
+          ~probe_all=Calc.get_value(settings).probe_all,
+          ~targets=Calc.get_value(targets),
+          statics.info_map,
+        )
       );
     let result =
       result
@@ -302,7 +304,7 @@ module Update = {
         | Some(queue_worker) =>
           queue_worker({
             expr: elab,
-            eval_info_map,
+            eval_info_map: Lazy.force(eval_info_map),
             prev: prev_incr,
           });
           ProgramResult.awaiting_worker_ack;
@@ -311,7 +313,7 @@ module Update = {
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
-              eval_info_map,
+              eval_info_map: Lazy.force(eval_info_map),
               prev: prev_incr,
             })
           ) {
@@ -368,7 +370,7 @@ module Update = {
       | (NewValue(ProgramResult.ResultOk(_)), None) =>
         ReusePass.reuse_pass(
           ~prev=prev_incr,
-          ~eval_info=eval_info_map,
+          ~eval_info=Lazy.force(eval_info_map),
           ~env=Builtins.env_init,
           Calc.get_value(elab),
         )
@@ -380,11 +382,9 @@ module Update = {
       |> {
         let.calc elab = elab
         and.calc streaming_outbox = streaming_outbox;
-        switch (streaming_outbox) {
-        | Some(streaming_outbox) =>
-          Some(StreamCollector.collect_stream_state(streaming_outbox, elab))
-        | None => None
-        };
+        Option.map(streaming_outbox, ~f=streaming_outbox =>
+          StreamCollector.collect_stream_state(streaming_outbox, elab)
+        );
       };
 
     // Turn state into dynamics map
@@ -406,7 +406,7 @@ module Update = {
         | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
           dynamics |> Calc.get_saved(None)
-        | (ProgramResult.ResultOk({state, _}), _) =>
+        | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };
       };
@@ -424,7 +424,7 @@ module Update = {
         | (ProgramResult.ResultPending(_), None) =>
           incr_eval |> Calc.get_saved(IncrEval.empty)
         | (ProgramResult.ResultFail(_), _) => IncrEval.empty
-        | (ProgramResult.ResultOk({state, _}), _) => state.incr_eval
+        | (ProgramResult.ResultOk({ state, _ }), _) => state.incr_eval
         };
       };
 
@@ -438,7 +438,7 @@ module Update = {
             let.calc settings = settings
             and.calc result = result;
             switch (result) {
-            | ResultOk({result: exp, _}) =>
+            | ResultOk({ result: exp, _ }) =>
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
@@ -479,7 +479,7 @@ module Update = {
               OldValue(
                 SemanticCtx.of_ctx_and_env(
                   Builtins.ctx_init(None),
-                  Builtins.closure_env,
+                  Builtins.env_init,
                 ),
               ),
             elab,
@@ -522,7 +522,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)
@@ -572,21 +572,55 @@ module View = {
     switch (err) {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
-    | Timeout => "Evaluation timed out"
+    | Timeout =>
+      Printf.sprintf(
+        "Evaluation timed out after %d s",
+        WorkerClient.eval_timeout_ms / 1000,
+      )
     };
 
-  let result_status_of: ProgramResult.t('a) => string =
-    fun
-    | ResultPending(_) => "pending"
-    | ResultOk(_) => "ok"
-    | ResultFail(_) => "fail";
-
-  let status_classes_of: ProgramResult.t('a) => list(string) =
-    fun
-    | ResultPending(AwaitingWorkerAck) => ["pending", "pending-ack"]
-    | ResultPending(Evaluating) => ["pending", "pending-evaluating"]
-    | ResultOk(_) => ["ok"]
-    | ResultFail(_) => ["fail"];
+  /* A failed evaluation has no result to show: just its message, with
+     neither the status block (spinner and ≡) nor the result editor. The
+     result editor is only built (via [code_view]) when there is a result. */
+  let result_bar =
+      (
+        ~code_view: unit => option(Node.t),
+        result: ProgramResult.t(ProgramResult.inner),
+      )
+      : list(Node.t) => {
+    let status_and_result = (~status, ~status_classes) => [
+      div(
+        ~attrs=[Attr.classes(["status", ...status_classes])],
+        [
+          div(~attrs=[Attr.classes(["spinner"])], []),
+          div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
+        ],
+      ),
+      div(
+        ~attrs=[Attr.classes(["result", status])],
+        Option.to_list(code_view()),
+      ),
+    ];
+    switch (result) {
+    | ResultFail(err) => [
+        div(
+          ~attrs=[Attr.classes(["error-msg"])],
+          [text(error_msg(err))],
+        ),
+      ]
+    | ResultPending(AwaitingWorkerAck) =>
+      status_and_result(
+        ~status="pending",
+        ~status_classes=["pending", "pending-ack"],
+      )
+    | ResultPending(Evaluating) =>
+      status_and_result(
+        ~status="pending",
+        ~status_classes=["pending", "pending-evaluating"],
+      )
+    | ResultOk(_) => status_and_result(~status="ok", ~status_classes=["ok"])
+    };
+  };
 
   let live_eval =
       (
@@ -599,7 +633,7 @@ module View = {
         editor: option(('a, CodeSelectable.Model.t)),
       ) => {
     let editor = Option.map(~f=snd, editor);
-    let code_view =
+    let code_view = () =>
       Option.map(
         ~f=
           (editor: CodeSelectable.Model.t) =>
@@ -620,33 +654,10 @@ module View = {
             ),
         editor,
       );
-    let exn_view =
-      switch (result) {
-      | ResultFail(err) => [
-          div(
-            ~attrs=[Attr.classes(["error-msg"])],
-            [text(error_msg(err))],
-          ),
-        ]
-      | _ => []
-      };
     Node.(
       div(
         ~attrs=[Attr.classes(["cell-item", "cell-result"])],
-        exn_view
-        @ [
-          div(
-            ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
-            [
-              div(~attrs=[Attr.classes(["spinner"])], []),
-              div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
-            ],
-          ),
-          div(
-            ~attrs=[Attr.classes(["result", result_status_of(result)])],
-            Option.to_list(code_view),
-          ),
-        ]
+        result_bar(~code_view, result)
         @ (
           locked
             ? []
@@ -702,7 +713,7 @@ module View = {
   let test_status_icon_view =
       (~font_metrics, insts, ms: Haz3lcore.Measured.Shards.t): option(Node.t) =>
     switch (ms) {
-    | [(_, {origin: _, last}), ..._] =>
+    | [(_, { origin: _, last }), ..._] =>
       let status = insts |> TestMap.joint_status |> TestStatus.to_string;
       let pos = DecUtil.abs_position(~font_metrics, last);
       Some(
@@ -723,10 +734,10 @@ module View = {
       List.filter_map(
         ~f=
           ((id, insts)) =>
-            switch (Id.Map.find(measured.tiles, id)) {
-            | Some(ms) => test_status_icon_view(~font_metrics, insts, ms)
-            | None => None
-            },
+            Id.Map.find(measured.tiles, id)
+            |> Option.bind(~f=ms =>
+                 test_status_icon_view(~font_metrics, insts, ms)
+               ),
         test_results.test_map,
       ),
     );

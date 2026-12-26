@@ -44,7 +44,7 @@ let id_f = Id.mk();
 /* Make a minimal sample with the given call stack */
 let mk_sample =
     (~seq=0, ~step_start=0, ~step_end=0, stack: CallStack.t): Sample.t => {
-  id: Stdlib.Hashtbl.hash((stack, Id.invalid)),
+  id: Hashtbl.hash((stack, Id.invalid)),
   syntax_id: Id.invalid,
   value: IdTagged.FreshGrammar.Exp.empty_hole(),
   env: Sample.Env.empty,
@@ -638,10 +638,10 @@ let intent_preservation_tests = [
           inner_samples,
         );
       check(
-        bool,
+        option(int),
         "should find inner_1 sample at index 1 (not reset to 0)",
-        true,
-        result == Some(1),
+        Some(1),
+        result,
       );
     },
   ),
@@ -668,10 +668,10 @@ let intent_preservation_tests = [
         );
       /* Should find first related (index 0) via is_related fallback */
       check(
-        bool,
+        option(int),
         "should find first related sample at index 0",
-        true,
-        result == Some(0),
+        Some(0),
+        result,
       );
     },
   ),
@@ -698,7 +698,7 @@ let intent_preservation_tests = [
         );
       /* Full stack [inner_1, outer_0] doesn't match any outer sample,
        * so [outer_0] is the longest suffix match → finds index 0. */
-      check(bool, "should find outer_0 at index 0", true, result == Some(0));
+      check(option(int), "should find outer_0 at index 0", Some(0), result);
     },
   ),
   test_case(
@@ -752,22 +752,18 @@ let intent_preservation_tests = [
         );
       /* Should be at index 1 (inner_1), not index 0 */
       check(
-        bool,
+        option(int),
         "cursor should be at index 1",
-        true,
-        cursor_idx == Some(1),
+        Some(1),
+        cursor_idx,
       );
       /* Arrow right (offset=-1): next_idx = 1 + 1 = 2 (inner_2) */
-      let next_idx =
-        switch (cursor_idx) {
-        | Some(idx) => Some(idx + 1)
-        | None => None
-        };
+      let next_idx = Option.map(cursor_idx, ~f=idx => idx + 1);
       check(
-        bool,
+        option(int),
         "next sample should be index 2",
-        true,
-        next_idx == Some(2),
+        Some(2),
+        next_idx,
       );
     },
   ),
@@ -808,10 +804,10 @@ let three_level_tests = [
       let result =
         Sample.Selection.most_aligned_index(~ap_id=None, cursor, mid_samples);
       check(
-        bool,
+        option(int),
         "should find M1 at index 1 via intermediate match (not M0 at 0)",
-        true,
-        result == Some(1),
+        Some(1),
+        result,
       );
     },
   ),
@@ -837,10 +833,10 @@ let three_level_tests = [
         );
       /* Full match: [N0, M1, F] == [N0, M1, F] → finds index 0 */
       check(
-        bool,
+        option(int),
         "should find N0 at index 0 via full-stack match",
-        true,
-        result == Some(0),
+        Some(0),
+        result,
       );
     },
   ),
@@ -861,7 +857,7 @@ let three_level_tests = [
       let result =
         Sample.Selection.most_aligned_index(~ap_id=None, cursor, top_samples);
       /* Intermediate: [F] is suffix of [N0,M1,F] → picks F at index 0 */
-      check(bool, "should find F at index 0", true, result == Some(0));
+      check(option(int), "should find F at index 0", Some(0), result);
     },
   ),
   test_case(
@@ -929,10 +925,10 @@ let three_level_tests = [
         step_end: 0,
       };
       let is_suffix =
-        Util.ListUtil.is_suffix_of(
-          ~eq=CallStack.equal_frame,
-          mid_data.call_stack,
+        List.is_suffix(
           cursor_inner.call_stack,
+          ~suffix=mid_data.call_stack,
+          ~equal=CallStack.equal_frame,
         );
       check(bool, "[M1,F] is suffix of [N0,M1,F]", true, is_suffix);
       /* capture keeps deeper stack, lowers index */
@@ -958,10 +954,10 @@ let three_level_tests = [
         step_end: 0,
       };
       let is_suffix2 =
-        Util.ListUtil.is_suffix_of(
-          ~eq=CallStack.equal_frame,
-          top_data.call_stack,
+        List.is_suffix(
           cursor_mid.call_stack,
+          ~suffix=top_data.call_stack,
+          ~equal=CallStack.equal_frame,
         );
       check(bool, "[F] is suffix of [N0,M1,F]", true, is_suffix2);
       let cursor_top: Sample.Focus.t = {
@@ -991,10 +987,10 @@ let three_level_tests = [
           mid_samples,
         );
       check(
-        bool,
+        option(int),
         "mid probe should find M1 at index 1",
-        true,
-        result == Some(1),
+        Some(1),
+        result,
       );
     },
   ),
@@ -1045,10 +1041,10 @@ let recursive_tests = [
       let result =
         Sample.Selection.most_aligned_index(~ap_id=None, cursor, rec_samples);
       check(
-        bool,
+        option(int),
         "should find depth-2 sample at index 1 (x=4), not depth-3 at index 2 (x=3)",
-        true,
-        result == Some(1),
+        Some(1),
+        result,
       );
     },
   ),
@@ -1065,10 +1061,10 @@ let recursive_tests = [
       let result =
         Sample.Selection.most_aligned_index(~ap_id=None, cursor, rec_samples);
       check(
-        bool,
+        option(int),
         "should find depth-1 sample at index 0 (x=5)",
-        true,
-        result == Some(0),
+        Some(0),
+        result,
       );
     },
   ),
@@ -1095,10 +1091,10 @@ let recursive_tests = [
           rec_samples,
         );
       check(
-        bool,
+        option(int),
         "step 1: should be at index 1 (x=4)",
-        true,
-        idx_step1 == Some(1),
+        Some(1),
+        idx_step1,
       );
 
       /* Step 2: ArrowLeft from index 1 → capture index 0 (x=5).
@@ -1111,10 +1107,10 @@ let recursive_tests = [
           rec_samples,
         );
       check(
-        bool,
+        option(int),
         "step 2: should be at index 0 (x=5)",
-        true,
-        idx_step2 == Some(0),
+        Some(0),
+        idx_step2,
       );
     },
   ),
@@ -1143,10 +1139,10 @@ let recursive_tests = [
           rec_samples,
         );
       check(
-        bool,
+        option(int),
         "should find x=3 at index 2, not x=2 at index 3",
-        true,
-        result == Some(2),
+        Some(2),
+        result,
       );
     },
   ),
@@ -1190,10 +1186,10 @@ let recursive_tests = [
           other_rec_samples,
         );
       check(
-        bool,
+        option(int),
         "other probe should also find depth-2 sample (index 1)",
-        true,
-        result == Some(1),
+        Some(1),
+        result,
       );
     },
   ),
@@ -1219,10 +1215,10 @@ let recursive_tests = [
           rec_samples,
         );
       check(
-        bool,
+        option(int),
         "should recover depth-3 sample (index 2) via full stack",
-        true,
-        result == Some(2),
+        Some(2),
+        result,
       );
     },
   ),
@@ -1267,10 +1263,10 @@ let call_click_alignment_tests = [
           inner_samples,
         );
       check(
-        bool,
+        option(int),
         "should find sample from f(2) at index 1",
-        true,
-        result == Some(1),
+        Some(1),
+        result,
       );
     },
   ),
@@ -1315,7 +1311,7 @@ let call_click_alignment_tests = [
           cursor_1,
           inner_samples,
         );
-      check(bool, "f(1) should align to index 0", true, result_1 == Some(0));
+      check(option(int), "f(1) should align to index 0", Some(0), result_1);
       /* Click f(2) */
       let cursor_2 = mk_cursor(~indicated_call=Some(id_app_2), []);
       let result_2 =
@@ -1324,7 +1320,7 @@ let call_click_alignment_tests = [
           cursor_2,
           inner_samples,
         );
-      check(bool, "f(2) should align to index 1", true, result_2 == Some(1));
+      check(option(int), "f(2) should align to index 1", Some(1), result_2);
       /* Click f(3) */
       let cursor_3 = mk_cursor(~indicated_call=Some(id_app_3), []);
       let result_3 =
@@ -1333,7 +1329,7 @@ let call_click_alignment_tests = [
           cursor_3,
           inner_samples,
         );
-      check(bool, "f(3) should align to index 2", true, result_3 == Some(2));
+      check(option(int), "f(3) should align to index 2", Some(2), result_3);
     },
   ),
   test_case(
@@ -1362,10 +1358,10 @@ let call_click_alignment_tests = [
         );
       /* Falls through to is_related → always finds first sample */
       check(
-        bool,
+        option(int),
         "without indicated_call, always picks index 0 (first sample)",
-        true,
-        result == Some(0),
+        Some(0),
+        result,
       );
     },
   ),
@@ -1400,10 +1396,10 @@ let perspective_extension_tests = [
           inner_samples,
         );
       check(
-        bool,
+        option(int),
         "should find sample via full-sightline fallback (tier 1b)",
-        true,
-        result == Some(0),
+        Some(0),
+        result,
       );
     },
   ),
@@ -1432,10 +1428,10 @@ let perspective_extension_tests = [
           inner_samples,
         );
       check(
-        bool,
+        option(int),
         "should find sample via full-sightline fallback (tier 1b)",
-        true,
-        result == Some(0),
+        Some(0),
+        result,
       );
     },
   ),
@@ -1464,16 +1460,16 @@ let perspective_extension_tests = [
           samples,
         );
       check(
-        bool,
+        option(int),
         "peek should find sample (index 0)",
-        true,
-        peek_result == Some(0),
+        Some(0),
+        peek_result,
       );
       check(
-        bool,
+        option(int),
         "navigate-in should find same sample (index 0)",
-        true,
-        nav_result == Some(0),
+        Some(0),
+        nav_result,
       );
     },
   ),
@@ -1493,10 +1489,10 @@ let perspective_extension_tests = [
       let result =
         Sample.Selection.most_aligned_index(~ap_id=None, cursor, samples);
       check(
-        bool,
+        option(int),
         "should pick celsius (index 0), not fahrenheit (index 1)",
-        true,
-        result == Some(0),
+        Some(0),
+        result,
       );
     },
   ),
@@ -1527,20 +1523,211 @@ let perspective_extension_tests = [
           samples,
         );
       check(
-        bool,
+        option(int),
         "extended cursor should find sample",
-        true,
-        ext_result == Some(0),
+        Some(0),
+        ext_result,
       );
       check(
-        bool,
+        option(int),
         "navigated cursor should find same sample",
-        true,
-        nav_result == Some(0),
+        Some(0),
+        nav_result,
       );
     },
   ),
 ];
+
+/* --- Test: Sample.mk content-derived id stability --- */
+
+let mk_id_stability_tests = [
+  test_case(
+    "Sample.mk: id is stable for fixed inputs and matches Stdlib.Hashtbl.hash_param",
+    `Quick,
+    () => {
+      let syntax_id = Id.v("11111111-2222-4333-8444-555555555555");
+      let f1 =
+        named_frame(Id.v("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"), "fact");
+      let f2: CallStack.frame = {
+        id: Id.v("01234567-89ab-4cde-8f01-23456789abcd"),
+        name: None,
+        fn_def_id: Some(Id.v("fedcba98-7654-4321-8fed-cba987654321")),
+      };
+      let dummy_val = IdTagged.FreshGrammar.Exp.empty_hole();
+      let mk_id = (stack: CallStack.t) =>
+        Sample.mk(
+          ~step_start=0,
+          ~step_end=1,
+          syntax_id,
+          dummy_val,
+          Environment.empty,
+          stack,
+          Sample.empty_capture_spec,
+        ).
+          id;
+      let cases = [
+        ("empty stack", [], 101466619),
+        ("single named frame", [f1], 904555577),
+        ("nested frames", [f2, f1], 474929837),
+      ];
+      let actuals =
+        List.map(
+          ~f=
+            ((label, stack, _)) => {
+              let actual = mk_id(stack);
+              let stdlib_hash =
+                Stdlib.Hashtbl.hash_param(
+                  64,
+                  256,
+                  (List.length(stack), syntax_id, stack),
+                );
+              check(
+                int,
+                label ++ ": matches Stdlib.Hashtbl.hash_param",
+                stdlib_hash,
+                actual,
+              );
+              (label, actual);
+            },
+          cases,
+        );
+      check(
+        list(pair(string, int)),
+        "pinned Sample.mk ids",
+        List.map(~f=((label, _, id)) => (label, id), cases),
+        actuals,
+      );
+    },
+  ),
+];
+
+/* --- ProbeProj.many_samples: the samples side by side in the drawer --- */
+
+let many_samples_tests = {
+  let int_exp = (n: int): Exp.t =>
+    switch (Haz3lcore.Parser.to_term(string_of_int(n), ~root=Sort.Exp)) {
+    | Some(e) => e
+    | None => failwith("parse")
+    };
+  /* Samples at distinct sequence points, each with its own value; they
+     share the (empty) call stack, so none is filtered out */
+  let sample_with = (n: int): Sample.t => {
+    ...mk_sample(~seq=n, ~step_start=n, ~step_end=n, []),
+    id: n,
+    value: int_exp(n),
+  };
+  let statics_of = (src: string): option(Statics.Info.t) => {
+    let term =
+      Haz3lcore.Parser.to_term(src, ~root=Sort.Exp) |> Option.value_exn;
+    let (info_map, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+    Statics.Map.lookup(Exp.rep_id(term), info_map);
+  };
+  let info_of =
+      (~dynamics=true, ~statics=true, n: int): Haz3lcore.ProjectorBase.info => {
+    id: Id.mk(),
+    syntax: [],
+    statics: statics ? statics_of("1") : None,
+    dynamics:
+      dynamics
+        ? Some({
+            samples: List.init(n, ~f=i => sample_with(i + 1)),
+            sample_focus: Sample.Focus.init,
+            pinned_interval: None,
+          })
+        : None,
+    elaborated: None,
+    utility: Haz3lcore.ProjectorInfo.utility_shown,
+  };
+  let many = {
+    ...Haz3lcore.ProbeProj.Settings.init,
+    window: Many,
+  };
+  let single = {
+    ...Haz3lcore.ProbeProj.Settings.init,
+    window: Single,
+  };
+  let values = (~settings=many, info) =>
+    Haz3lcore.ProbeProj.many_samples(~settings, info)
+    |> Option.map(~f=List.map(~f=(s: Sample.t) => Exp.show(s.value)));
+  [
+    test_case("many_samples: Single mode is None", `Quick, () =>
+      check(
+        option(list(string)),
+        "single",
+        None,
+        values(~settings=single, info_of(3)),
+      )
+    ),
+    test_case(
+      "many_samples: no dynamics or no statics is None",
+      `Quick,
+      () => {
+        check(
+          option(list(string)),
+          "no dynamics",
+          None,
+          values(info_of(~dynamics=false, 3)),
+        );
+        check(
+          option(list(string)),
+          "no statics",
+          None,
+          values(info_of(~statics=false, 3)),
+        );
+      },
+    ),
+    test_case(
+      "many_samples: fewer than two samples is None",
+      `Quick,
+      () => {
+        check(option(list(string)), "zero", None, values(info_of(0)));
+        check(option(list(string)), "one", None, values(info_of(1)));
+      },
+    ),
+    test_case(
+      "many_samples: two or more samples give every value",
+      `Quick,
+      () => {
+        check(
+          int,
+          "two",
+          2,
+          Option.value_exn(values(info_of(2))) |> List.length,
+        );
+        let got = Option.value_exn(values(info_of(3)));
+        check(
+          list(string),
+          "all values present",
+          List.sort(
+            ~compare=String.compare,
+            List.map([1, 2, 3], ~f=n => Exp.show(int_exp(n))),
+          ),
+          List.sort(~compare=String.compare, got),
+        );
+      },
+    ),
+    test_case(
+      "many_samples: the window holds at most max_samples",
+      `Quick,
+      () => {
+        let n = Sample.Window.max_samples(Many);
+        check(
+          int,
+          "at the cap",
+          n,
+          Option.value_exn(values(info_of(n))) |> List.length,
+        );
+        check(
+          int,
+          "over the cap",
+          n,
+          Option.value_exn(values(info_of(n + 5))) |> List.length,
+        );
+      },
+    ),
+  ];
+};
 
 let tests = (
   "SampleSelection",
@@ -1557,5 +1744,7 @@ let tests = (
     recursive_tests,
     call_click_alignment_tests,
     perspective_extension_tests,
+    many_samples_tests,
+    mk_id_stability_tests,
   ]),
 );
