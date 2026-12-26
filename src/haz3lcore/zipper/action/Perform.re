@@ -564,14 +564,16 @@ let rec go_unguarded =
       )
       |> return(Cant_move)
     }
-  | Move(Vertical(d, _)) when Zipper.splice_context(z) != None =>
+  | Move(Vertical(d, _) as move) when Zipper.splice_context(z) != None =>
     /* Vertical movement inside a splice: within the splice's own rows
      * it behaves normally (against the swapped, splice-local measured).
      * At the top/bottom row it moves to the previous/next splice of the
      * same projector — for a vlist, the row above/below — landing on
      * that splice's nearest row at the current column target; with no
      * neighboring splice it exits the projector and continues in the
-     * enclosing frame. */
+     * enclosing frame. A selection is dropped first, as Move.go does:
+     * leaving with one would carry the selected code out of the splice. */
+    let z = Selection.is_empty(z.selection) ? z : Move.pre_unselect(move, z);
     let measured = CachedSyntax.measured(syntax);
     let cur = Zipper.Caret.point(measured, z);
     let col = Option.value(col_target, ~default=cur.col);
@@ -580,20 +582,30 @@ let rec go_unguarded =
       | Up => cur.row <= 0
       | Down => cur.row >= Measured.last_row(measured)
       };
-    if (!leaving) {
-      /* Empty map: refractor_rows is keyed by main-frame ids, and the
-         drawer rows it reserves are laid out in the main frame, so
-         nothing it names is in this splice-local measured map. */
+    /* Empty map: refractor_rows is keyed by main-frame ids, and the
+       drawer rows it reserves are laid out in the main frame, so
+       nothing it names is in a splice-local measured map. */
+    let vertical_in = (measured, z) =>
       Move.vertical(
         ~measured,
         ~refractor_rows=Id.Map.empty,
         ~col_target=col,
         d,
         z,
-      )
-      |> return(Cant_move);
-    } else {
+      );
+    /* There may be no way on before the last row: beside a projector of
+       several rows, with nothing below it. */
+    switch (leaving ? None : vertical_in(measured, z)) {
+    | Some(z) => Ok(z)
+    | None =>
       let exit_d: Util.Direction.t = d == Up ? Left : Right;
+      let around =
+        List.filter_map(z.relatives.ancestors, ~f=((a, _)) =>
+          Option.map(Ancestor.is_splice(a), ~f=s => s.id)
+        );
+      /* the way out is from the splice's edge, also when the caret is in a
+         form or a token there */
+      let z = d == Up ? Move.to_start(z) : Move.to_end(z);
       switch (Move.exit_current_splice(exit_d, z)) {
       | None => Error(Cant_move)
       | Some(z) =>
@@ -601,6 +613,10 @@ let rec go_unguarded =
         | Some(next_id) =>
           switch (CachedSyntax.splice_opt(next_id, syntax)) {
           | None => Ok(z)
+          | Some(next) when List.mem(around, next_id, ~equal=Id.equal) =>
+            /* Exited the projector into the splice that holds it: on from
+             * the projector's edge, as in the main frame below. */
+            Ok(vertical_in(next.measured, z) |> Option.value(~default=z))
           | Some(next) =>
             let row = d == Down ? 0 : Measured.last_row(next.measured);
             Move.to_point(
@@ -660,8 +676,23 @@ let rec go_unguarded =
         },
       );
     } else {
-      Ok(adjust_indent_with_comments(~syntax, d, z));
+      /* [syntax] is the splice's own there */
+      Ok(
+        Zipper.in_splice(adjust_indent_with_comments(~syntax, d), z),
+      );
     }
+  | Move(Goal(BindingSiteOfIndicatedVar))
+      when Zipper.splice_context(z) != None =>
+    /* what is bound outside a splice is found there */
+    Indicated.ci_of(z, statics.info_map)
+    |> Option.bind(~f=Language.Info.get_binding_site)
+    |> Option.bind(
+         ~f=Move.jump_to_id_anywhere(~projectors=syntax.projectors, z),
+       )
+    |> return(Cant_move)
+  | Move(Goal(TileId(id))) =>
+    Move.jump_to_id_anywhere(~projectors=syntax.projectors, z, id)
+    |> return(Cant_move)
   | Move(d) =>
     Move.go(
       ~statics=statics.info_map,
@@ -703,7 +734,12 @@ let rec go_unguarded =
        )
     |> return(Cant_move)
   | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
-  | Unselect(None) => Ok(Zipper.unselect(z))
+  | Unselect(None) =>
+    /* at the selection's end, which may be inside a token */
+    Ok(
+      Selection.is_empty(z.selection)
+        ? z : Move.pre_unselect(Line(Right), z),
+    )
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>

@@ -33,6 +33,25 @@ let splice_context = (z: t): option(Id.t) =>
     }
   );
 
+/* Apply [f] to the innermost splice around the caret as if what is in it were
+ * the whole program; to the program itself if the caret is in no splice. For
+ * actions on whole lines, which would otherwise act on the line outside. */
+let in_splice = (f: t => t, z: t): t => {
+  let (inner, outer) =
+    List.split_while(z.relatives.ancestors, ~f=((a, _)) =>
+      Option.is_none(Ancestor.is_splice(a))
+    );
+  let with_ancestors = (ancestors, z) => {
+    ...z,
+    relatives: {
+      ...z.relatives,
+      ancestors,
+    },
+  };
+  let z = f(with_ancestors(inner, z));
+  with_ancestors(z.relatives.ancestors @ outer, z);
+};
+
 let delete_parent = (z: t): t => {
   ...z,
   relatives: Relatives.delete_parent(z.relatives),

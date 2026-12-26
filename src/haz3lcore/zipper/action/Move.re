@@ -537,6 +537,46 @@ let rec enter_splice_by_id =
   };
 };
 
+/* The frame that holds a piece: the innermost splice around it, or None for the
+ * program's own. No frame if there is no such piece, or if it is in a
+ * projector's syntax outside its splices, where no caret can go. */
+let rec frame_of = (id: Id.t, seg: Segment.t): option(option(Id.t)) =>
+  List.find_map(seg, ~f=(p: Piece.t) =>
+    Id.equal(Piece.id(p), id)
+      ? Some(None)
+      : (
+        switch (p) {
+        | Tile(t) => List.find_map(t.children, ~f=frame_of(id))
+        | Projector(pr) =>
+          Option.filter(frame_of(id, pr.syntax), ~f=Option.is_some)
+        | Splice(s) =>
+          Option.map(frame_of(id, s.content), ~f=inner =>
+            Some(Option.value(inner, ~default=s.id))
+          )
+        | Grout(_)
+        | Secondary(_) => None
+        }
+      )
+  );
+
+/* [jump_to_id_indicated] in the caret's own frame, or else in the frame that
+ * holds the piece, across the borders of splices. */
+let jump_to_id_anywhere =
+    (~projectors: Id.Map.t(Base.projector), z: t, id: Id.t): option(t) => {
+  let z = unselect(z);
+  switch (jump_to_id_indicated(z, id)) {
+  | Some(_) as here => here
+  | None =>
+    let* frame = frame_of(id, zip(z));
+    let* z =
+      switch (frame) {
+      | None => Some(to_top(z))
+      | Some(splice_id) => enter_splice_by_id(~projectors, ~splice_id, z)
+      };
+    jump_to_id_indicated(z, id);
+  };
+};
+
 /* Land the caret at [goal] in the coordinate frame of splice [splice_id],
  * entering the splice first if the caret isn't already inside it.
  * [measured] must be the splice's own measured (its cached frame). */

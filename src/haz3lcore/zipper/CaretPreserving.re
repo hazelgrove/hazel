@@ -297,12 +297,25 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
 
   let current_seg = Zipper.unselect_and_zip(z);
   let new_seg = f(current_seg);
+  let splice = Zipper.splice_context(z);
   let z = Zipper.unzip(~direction=Left, new_seg);
 
   let z = {
     ...z,
     refractors,
   };
+  /* the walks below stay in the caret's frame */
+  let z =
+    switch (splice) {
+    | None => z
+    | Some(splice_id) =>
+      Move.enter_splice_by_id(
+        ~projectors=Segment.projectors(new_seg),
+        ~splice_id,
+        z,
+      )
+      |> Option.value(~default=z)
+    };
 
   let (z, found_exact) =
     reposition_cursor(
