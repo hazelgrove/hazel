@@ -67,7 +67,9 @@ module Print = {
         | Some({ tag: None, _ })
         | None => [piece]
         }
-      | (Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as piece => [piece];
+      | (Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as piece => [
+          piece,
+        ];
     /* A function in a proposition is in a projector, which the tags are not
        looked for in. */
     segment

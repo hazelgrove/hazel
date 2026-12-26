@@ -2571,7 +2571,8 @@ let derive_insertions =
       switch (l) {
       | LPiece(Secondary(_))
       | LPiece(Grout(_)) => None
-      | LPiece((Tile(_) | Projector(_) | Splice(_)) as p) => Some(Piece.id(p))
+      | LPiece((Tile(_) | Projector(_) | Splice(_)) as p) =>
+        Some(Piece.id(p))
       | LShard(t, i) =>
         let os = originals_of(t);
         let qualifies =

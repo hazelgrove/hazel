@@ -1781,8 +1781,7 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Parens(inner) => Parens(without_inserted_ascription(inner)) |> rewrap
     | Projector(data, inner) =>
       Projector(data, without_inserted_ascription(inner)) |> rewrap
-    | Splice(inner) =>
-      Splice(without_inserted_ascription(inner)) |> rewrap
+    | Splice(inner) => Splice(without_inserted_ascription(inner)) |> rewrap
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
