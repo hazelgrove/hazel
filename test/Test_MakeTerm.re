@@ -1432,18 +1432,20 @@ x",
         "Broken and cross-sort items in signatures",
         `Quick,
         () => {
-          let check_sig = (src, expected) => {
+          let sig_items = src =>
             switch (parse_exp(src).term) {
-            | Let({ term: Asc(_, { term: Sig(items), _ }), _ }, _, _) =>
-              check(
-                list(sig_cls),
-                src,
-                expected,
-                List.map(~f=s => Language.Sig.cls_of_term(s.term), items),
-              )
+            | Let({ term: Asc(_, { term: Sig(items), _ }), _ }, _, _) => items
             | _ => Alcotest.fail("expected a signature ascription: " ++ src)
             };
-          };
+          let check_sig = (src, expected) =>
+            check(
+              list(sig_cls),
+              src,
+              expected,
+              List.map(sig_items(src), ~f=s =>
+                Language.Sig.cls_of_term(s.term)
+              ),
+            );
           check_sig(
             "let s : { let x : Int; type T = Int; ?; 1abc } = ? in s",
             [SigLet, SigType, EmptyHole, Invalid],
@@ -1456,12 +1458,20 @@ x",
             "let s : { let x : Int let y : Int } = ? in s",
             [SigLet, MultiHole],
           );
-          check_sig(
-            "let s : { let x : Int; x + 1 } = ? in s",
-            [SigLet, MultiHole, MultiHole],
-          );
-          /* Every non-Sig kid inside a signature is isolated in a cross-sort
-             Sig.MultiHole with deterministic derived IDs. */
+          /* An operator keeps both operands in one broken item. */
+          switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
+          | [
+              { term: SigLet(_), _ },
+              {
+                term: MultiHole([_, _]),
+                annotation: { lexeme: Some("+"), _ },
+              },
+            ] =>
+            ()
+          | _ => Alcotest.fail("expected a signature hole keeping x + 1")
+          };
+          /* The signature hole keeps the whole parenthesized expression.
+             Inside its parens the original kid must keep its sort. */
           List.iter(concrete_sorts, ~f=((sort, tag)) =>
             if (!Language.Sort.equal(sort, Sig)) {
               let sig_body =
@@ -1469,15 +1479,21 @@ x",
               switch (in_alias_def(sig_body).term) {
               | TyAlias(
                   _,
-                  { term: Sig([{ term: MultiHole([kid]), _ }]), _ },
+                  { term: Sig([{ term: MultiHole([Exp(e)]), _ }]), _ },
                   _,
                 ) =>
+                let kid: Language.Any.t =
+                  switch (e.term) {
+                  | Parens({ term: MultiHole([kid]), _ }) => kid
+                  | Parens(body) => Exp(body)
+                  | _ => Alcotest.fail("lost parens in signature: " ++ tag)
+                  };
                 check(
                   Alcotest.string,
                   "flatten_sig " ++ tag,
                   tag,
                   any_sort_tag(kid),
-                )
+                );
               | _ =>
                 Alcotest.fail("expected signature MultiHole wrapping " ++ tag)
               };
