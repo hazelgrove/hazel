@@ -426,7 +426,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
        case or an argument can itself contain a binding. */
     and nested = (below, pieces) =>
       List.exists(pieces, ~f=p => Segment.is_in_tile(p) || Piece.is_semi(p))
-        ? level(~tail=None, S.top(~ends=Read, ~root=Exp, pieces))
+        ? collect((add,_) => List.iter(S.rule_parts(pieces), ~f=part => add(level(~tail=None, S.top(~ends=Read, ~root=Exp, part)))))
         : scan(below, pieces)
     and scan = (below, pieces) =>
       collect((add, own) =>

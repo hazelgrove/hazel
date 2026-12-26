@@ -157,11 +157,18 @@ let right_operand = (p: Piece.t): Precedence.t =>
   | Projector(_) => Precedence.max
   };
 
-/* a function body shares its segment with its `fun x ->` head */
-let is_fun_head = (p: Piece.t): bool =>
+/* A case stores the scrutinee and all arms in one segment. Keep the
+   rule head with its body, like the head of a function. */
+let rule_parts = (seg: Segment.t) =>
+  List.group(seg, ~break=(_,p) =>switch (p) {
+  | Piece.Tile(t) => Tile.is_case_rule(t)
+  | Grout(_) | Secondary(_) | Projector(_) => false
+  });
+
+let is_body_head = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
-    switch (Tile.label(t)) {
+    Tile.is_case_rule(t) || switch (Tile.label(t)) {
     | ["fun", "->"]
     | ["typfun", "->"] => true
     | _ => false
@@ -386,10 +393,10 @@ let raw_spans =
         walk(i + 1, start, ~operand=operand || !Piece.is_secondary(p), acc)
       };
     };
-  /* a function body's items start after its heads */
+  /* An arm or a function body starts after its heads. */
   let rec after_heads = i => {
     let j = ws_end(i);
-    j < len && is_fun_head(arr[j]) ? after_heads(j + 1) : i;
+    j < len && is_body_head(arr[j]) ? after_heads(j + 1) : i;
   };
   let first =
     switch (at_mod ? from : after_heads(from)) {
@@ -439,14 +446,16 @@ let only_content_seg = (seg: Segment.t): option((int, Piece.t)) => {
 
 /* the piece of the segment holding site [s], and its index there, with
    [members] in its module literal's brace (at [m]) */
-let with_members =
-    (s: site, (m, brace): (int, Tile.t), members: Segment.t)
-    : (int, Piece.t) => {
-  let brace' =
-    Piece.Tile({
-      ...brace,
-      children: [members],
-    });
+let brace = (t: Tile.t, members): Piece.t =>
+  if (List.is_empty(members)) {
+    let (form, sort) = Form.classify_label(Exp, [Token.empty_module]);
+    Tile({...t,form,sort,shards:[0],children:[]});
+  } else {
+    Tile({...t,form:Compound(ModBody),sort:Exp,shards:[0,1],children:[members]});
+  };
+
+let with_members = (s:site, (m,t),members) => {
+  let brace' = brace(t,members);
   switch (s) {
   | Kid(h, t) =>
     let (init, kid) = ListUtil.split_last(t.children);
@@ -461,21 +470,26 @@ let with_members =
   };
 };
 
-let child_brace = (t: Tile.t) =>
+/* An empty literal has no level to visit, but can take new members. */
+let literal = (~empty, p) => switch (p) {
+| Piece.Tile(t) when empty && Tile.has_label(t,[Token.empty_module]) && Sort.equal(Tile.mold(t).out,Exp) => Some(t)
+| Tile(_) | Secondary(_) | Projector(_) | Grout(_) => module_body(p)
+};
+let child_brace = (~empty, t: Tile.t) =>
   Option.bind(List.last(t.children), ~f=kid =>
     Option.bind(only_content_seg(kid), ~f=((m, p)) =>
-      Option.map(~f=b => (m, b), module_body(p))
+      Option.map(~f=b => (m, b), literal(~empty,p))
     )
   );
 
 /* a module literal's brace, and its index in the segment holding it: the
    head's last child, or the member level */
-let brace_of = (arr: array(Piece.t), s: site): option((int, Tile.t)) =>
+let brace_of = (~empty=false, arr: array(Piece.t), s: site): option((int, Tile.t)) =>
   switch (s) {
-  | Kid(_, t) => child_brace(t)
+  | Kid(_, t) => child_brace(~empty,t)
   | Run(_, a, b) =>
     Option.bind(only_content(arr, a, b), ~f=m =>
-      Option.map(~f=br => (m, br), module_body(arr[m]))
+      Option.map(~f=br => (m, br), literal(~empty,arr[m]))
     )
   };
 
@@ -748,7 +762,7 @@ let build =
    case always go back through [build]. Test_OutlinePaths compares
    against [rebuild] at every level after each generated edit. */
 let same_for_spans = (p: Piece.t, q: Piece.t) => {
-  let brace = t => Option.map(child_brace(t), ~f=((_, b: Tile.t)) => b.id);
+  let brace = t => Option.map(child_brace(~empty=false,t), ~f=((_, b: Tile.t)) => b.id);
   phys_equal(p, q)
   || (
     switch (p, q) {

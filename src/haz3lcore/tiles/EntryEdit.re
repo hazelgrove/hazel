@@ -287,24 +287,22 @@ let render = (~permutation=false, b, items) => {
   );
 };
 
-let empty = (t: Tile.t) =>
-  Tile.has_label(t, [Token.empty_module])
-  && Sort.equal(Tile.mold(t).out, Exp);
-
-let brace = (t: Tile.t, members): Piece.t =>
-  if (List.is_empty(members)) {
-    let (form, sort) = Form.classify_label(Exp, [Token.empty_module]);
-    reform(t, form, sort, []);
-  } else {
-    reform(t, Compound(ModBody), Exp, [members]);
-  };
-
 /* Only build a level for the containing segment. Segment.find_ctx gives
    the segment, but not its parent sort or a way to put the edits back. */
 let locate = (~root, program, id) => {
   let rec search = (sort, seg: Segment.t, finish) =>
     List.find_mapi(seg, ~f=(i, p) =>
       if (Id.equal(Piece.id(p), id)) {
+        let rec part = (left,i,parts) => switch(parts) {
+        | [] => refuse(Missing)
+        | [ps,...rest] when i < List.length(ps) =>
+          (ps,i,qs => finish(List.concat(List.rev(left)) @ qs @ List.concat(rest)))
+        | [ps,...rest] => part([ps,...left],i-List.length(ps),rest)
+        };
+        let (seg,i,finish) = switch(S.rule_parts(seg)) {
+        | [] | [_] => (seg,i,finish)
+        | parts => part([],i,parts)
+        };
         let lv = S.top(~ends=Read, ~root=sort, seg);
         let at =
           Array.find_mapi(lv.spans, ~f=(j, sp: S.span) =>
@@ -336,7 +334,7 @@ let locate = (~root, program, id) => {
         | Tile(t) =>
           let put = q => finish(ListUtil.put_nth(i, q, seg));
           switch (S.module_body(p), t.children) {
-          | (Some(_), [kid]) => search(Mod, kid, ps => put(brace(t, ps)))
+          | (Some(_), [kid]) => search(Mod, kid, ps => put(S.brace(t, ps)))
           | _ =>
             /* ordinary children are expression contexts for nested rows */
             List.find_mapi(t.children, ~f=(c, kid) =>
@@ -398,16 +396,10 @@ let insert = (b, k, col, taken) => {
 };
 
 let into = (b, k, i: item, taken) => {
-  let rec replace = (ps: Segment.t) =>
-    switch (ps) {
-    | [p, ...rest] when Piece.is_secondary(p) => [p, ...replace(rest)]
-    | [Tile(t) as p, ...rest] when List.for_all(rest, ~f=Piece.is_secondary) =>
-      let members =
-        switch (S.module_body(p), t.children) {
-        | (Some(_), [kid]) => kid
-        | (None, []) when empty(t) => []
-        | _ => refuse(NotModule) /* aliases and signatures have no member list */
-        };
+  let lv = S.top(~root=b.sort, ~ends=Read,i.body);
+  let site = need(NotModule,S.site_of(lv,0));
+  let (m,t) = need(NotModule,S.brace_of(~empty=true,lv.pieces,site));
+  let members = Option.value(List.hd(t.children), ~default=[]);
       let inner = block(S.top(~root=Mod, ~ends=Read, members), Fn.id);
       let ps =
         switch (List.last(inner.items)) {
@@ -437,20 +429,8 @@ let into = (b, k, i: item, taken) => {
             rows,
           );
         };
-      [brace(t, ps), ...rest];
-    | _ => refuse(NotModule) /* only a literal can be opened */
-    };
-  let body =
-    switch (i.body) {
-    | [Tile({ children: [pat, def], _ } as t)] => [
-        Piece.Tile({
-          ...t,
-          children: [pat, replace(def)],
-        }),
-      ]
-    | [p, ...rest] => [p, ...replace(rest)]
-    | [] => refuse(NotModule)
-    };
+  let (at,q) = S.with_members(site,(m,t),ps);
+  let body = ListUtil.put_nth(at,q,i.body);
   render(
     b,
     ListUtil.put_nth(
@@ -471,8 +451,8 @@ let keep_written = (~source, ~completed, ~touched, result) => {
   if (phys_equal(source,completed)) {result;} else {
     let key = ps => Piece.id(List.hd_exn(ps));
     let cuts = ps => Id.Set.of_list(List.map(Segment.top_items(ps), ~f=key));
-    let starts = Id.Set.inter(cuts(source),cuts(completed));
-    let groups = ps => List.group(ps,~break=(_,p)=>Id.Set.mem(starts,Piece.id(p)));
+    let (written_starts,read_starts) = (cuts(source),cuts(completed));
+    let groups = ps => List.group(ps,~break=(_,p)=>Id.Set.mem(written_starts,Piece.id(p)) && Id.Set.mem(read_starts,Piece.id(p)));
     let index = ps => Id.Map.of_list(List.map(groups(ps),~f=xs=>(key(xs),xs)));
     let written = index(source);
     let was = index(completed);

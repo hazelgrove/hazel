@@ -19,6 +19,8 @@ let expect = (src, ns, op, want) => {
   check(string, src, want, text(program));
 };
 let examples = () => {
+  expect("case 1 | 1 => let a = 1 in let b = 2 in b | _ => 0 end",[1],_=>E.Delete,"case 1 | 1 => let b = 2 in b | _ => 0 end");
+  expect("case 1 | 1 => 3 | _ => let a = 1 in let b = 2 in b end",[1],at=>E.Move(After(at(2))),"case 1 | 1 => 3 | _ => let b = 2 in let a = 1 in b end");
   expect(
     "let a = 1 in # a #\n\n# b #\nlet b = 2 in\nlet c = 3 in\na",
     [1],

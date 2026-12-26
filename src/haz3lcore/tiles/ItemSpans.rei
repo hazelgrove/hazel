@@ -97,7 +97,9 @@ type site =
   | Run(int, int, int);
 
 /* a module literal's brace, and its index in the segment holding it */
-let brace_of: (array(Piece.t), site) => option((int, Tile.t));
+let brace_of: (~empty:bool=?, array(Piece.t), site) => option((int, Tile.t));
+let brace: (Tile.t,Segment.t) => Piece.t;
+let with_members: (site,(int, Tile.t),Segment.t) => (int,Piece.t);
 /* the span's definition body, if it is a definition */
 let site_of: (level, int) => option(site);
 /* the ids of a member level's separators */
@@ -133,3 +135,6 @@ let module_item:
 let chain_item:
   (~line: option(int)=?, Segment.t) =>
   option((list(Segment.t), Segment.t => Segment.t, option(int)));
+
+/* Scrutinee and each rule with its own expression body. */
+let rule_parts: Segment.t => list(Segment.t);
