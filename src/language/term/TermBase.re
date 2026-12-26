@@ -137,7 +137,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
 
 /* Whether anything but types and the names they bind is in [ty]: an expression,
    a signature, or terms that did not parse. Found once for each type object. */
-let holds_other_terms: typ_t => bool = {
+let make_holds_other_terms = (~include_wrappers): (typ_t => bool) => {
   /* VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
   let rec in_tpat = (tp: tpat_t) =>
@@ -165,13 +165,14 @@ let holds_other_terms: typ_t => bool = {
     | Sig(_) => true
     | Unknown(Hole(MultiHole(tms))) =>
       /* `Typ.ill_kinded(t)` wraps a type as `MultiHole([Typ(t)])`, which holds
-         no non-type terms unless `t` itself does. */
+         no non-type terms unless `t` itself does. An Any callback also
+         visits the Typ wrapper itself. */
       ObjectTable.find_or_add(table, ty, () =>
         List.exists(
           tms,
           ~f=
             fun
-            | Typ(inner) => go(inner)
+            | Typ(inner) => include_wrappers || go(inner)
             | Exp(_)
             | Pat(_)
             | TPat(_)
@@ -216,6 +217,10 @@ let holds_other_terms: typ_t => bool = {
     };
   go;
 };
+
+/* Each answer is cached per type object, separately for the two questions. */
+let holds_any_or_other_terms = make_holds_other_terms(~include_wrappers=true);
+let holds_other_terms = make_holds_other_terms(~include_wrappers=false);
 
 /* map_eq maps a labeled entry's `=` annotation, which no term holds */
 let map_tuple_entry =
@@ -1061,12 +1066,15 @@ and Typ: {
         && phys_equal(f_tpat, continue)
         && phys_equal(f_label, continue)
         && phys_equal(f_eq, continue)) {
-      if (!holds_other_terms(x)) {
+      let needs_visit =
+        phys_equal(f_any, continue)
+          ? holds_other_terms : holds_any_or_other_terms;
+      if (!needs_visit(x)) {
         x;
       } else {
         let table = ObjectTable.create();
         let f_typ = (cont, ty) =>
-          !holds_other_terms(ty)
+          !needs_visit(ty)
             ? ty : ObjectTable.find_or_add(table, ty, () => cont(ty));
         Typ.map_term(
           ~f_exp,
