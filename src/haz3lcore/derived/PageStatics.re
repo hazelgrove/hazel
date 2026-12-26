@@ -20,6 +20,7 @@ type t = {
   completion: option(MakeTerm.completion_snapshot),
   touched: option(Id.Map.t(unit)),
   mark_grace: bool,
+  check_failed: bool,
 };
 let of_cache = (s: CachedStatics.t): t => {
   relations: s.relations,
@@ -34,11 +35,14 @@ let of_cache = (s: CachedStatics.t): t => {
   },
   touched: s.touched,
   mark_grace: s.mark_grace,
+  check_failed: s.check_failed,
 };
 let pending = s => s.pending;
 /* The current syntax, even when the previous check has the same id. */
 let checking = (~terms=Id.Map.empty, ~id=?, s) =>
-  if (!pending(s)) {
+  if (s.check_failed) {
+    Some("This program could not be checked.");
+  } else if (!pending(s)) {
     None;
   } else {
     let cls = (term: Any.t) =>
@@ -428,6 +432,7 @@ let same = (s, t) =>
   && phys_equal(s.elaborated, t.elaborated)
   && phys_equal(s.relations, t.relations)
   && phys_equal(s.touched, t.touched)
+  && Bool.equal(s.check_failed, t.check_failed)
   && Bool.equal(s.mark_grace, t.mark_grace)
   && Bool.equal(pending(s), pending(t));
 let count = s => pending(s) ? 0 : Id.Map.length(s.info_map);

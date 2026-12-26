@@ -1,5 +1,10 @@
-let slides = ref(false);
-let unavailable = ref(false);
+/* Browser boot selects Slides after creating a worker. A failed startup
+   selects Unavailable. Tests and tools start in Local. */
+type slide_mode =
+  | Local
+  | Slides
+  | Unavailable;
+let slide_mode = ref(Local);
 open Js_of_ocaml;
 open WorkerServer;
 
@@ -362,11 +367,8 @@ and start_ack_timeout = (~cold_start, latest) => {
 }
 and retry = latest =>
   if (latest.ack_retries >= max_ack_retries) {
-    /* A worker can be constructed but never load its script. A slide
-       that exhausted cold starts switches to the no-worker path. */
-    if (Option.is_some(ack_timeout_id^) && slides^) {
-      unavailable := true;
-      slides := false;
+    if (Option.is_some(ack_timeout_id^) && Poly.equal(slide_mode^, Slides)) {
+      slide_mode := Unavailable;
     };
     retire_worker();
     fail_latest(latest);

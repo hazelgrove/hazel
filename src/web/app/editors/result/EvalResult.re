@@ -339,12 +339,7 @@ module Update = {
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (
-        Model.must_ask_again(model)
-        || remote
-        && !Model.takes_answer(statics.requested, model)
-          ? Calc.make_new : Fn.id
-      );
+      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -396,7 +391,7 @@ module Update = {
         and.calc _ = pinned;
         switch (queue_worker) {
         | _ when remote =>
-          asked := Some(statics.requested);
+          asked := None;
           ProgramResult.awaiting_worker_ack;
         // Dynamics is off:
         | _ when !settings.dynamics =>
@@ -577,7 +572,10 @@ module Update = {
                       ~root=Exp,
                       exp,
                     );
-                  switch (value_answer, asked^) {
+                  switch (
+                    value_answer,
+                    remote ? Some(statics.requested) : asked^,
+                  ) {
                   | (Some(reply), Some(request_id)) =>
                     let pending = {
                       ...Haz3lcore.CachedStatics.empty,

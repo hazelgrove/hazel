@@ -369,17 +369,15 @@ let boot = (): unit =>
        thread for 20+ s, so the worker never acknowledged, the page reported
        "Evaluation timed out", and the slide never drew. Created here, it is
        loaded and listening before the first request. */
-    WorkerClient.slides :=
+    WorkerClient.slide_mode :=
       (
         try(
           {
             ignore(WorkerClient.get_worker());
-            true;
+            Slides;
           }
         ) {
-        | _ =>
-          WorkerClient.unavailable := true;
-          false;
+        | _ => Unavailable
         }
       );
     /* Load all IndexedDB data, then construct model and start Bonsai.

@@ -961,20 +961,14 @@ module Update = {
     | CellAction(a) =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
-      | Code({ editor, _ })
-          when
-            switch (a) {
-            | MainEditor(key) =>
-              SlideCommands.hold(
-                ~arm=SlideCommands.arm,
-                ~dispatch=k => schedule_action(CellAction(MainEditor(k))),
-                key,
-                editor.editor,
-              )
-            | ResultAction(_) => false
-            } =>
-        Updated.return_quiet(~recalculate=true, model)
       | Code({ editor, agent }) =>
+        let a =
+          switch (a) {
+          | ResultAction(Answer(id, inner))
+              when SlideCheck.accepts(id, editor.editor.view_id) =>
+            CellEditor.Update.ResultAction(inner)
+          | _ => a
+          };
         let* new_ed =
           CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
         let new_sp =
@@ -1025,7 +1019,8 @@ module Update = {
       | Code(_) => model |> return_quiet
       };
     | RefreshStatics =>
-      CodeWithStatics.StaticsDebounce.force_on_next := ! WorkerClient.slides^;
+      CodeWithStatics.StaticsDebounce.force_on_next :=
+        !Poly.equal(WorkerClient.slide_mode^, Slides);
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
       WorkerClient.cancel();
@@ -1241,7 +1236,7 @@ module Update = {
          before RefreshStatics reaches the derivation. */
       let requests = EvalRequest.mk();
       let remote =
-        WorkerClient.slides^
+        Poly.equal(WorkerClient.slide_mode^, Slides)
         && settings.Language.CoreSettings.statics
         && (
           switch (editor.result.display) {
@@ -1272,7 +1267,7 @@ module Update = {
                when the slide was already up to date. */
             /* With no worker, check edits immediately. Tab can arrive
                before the first provisional offer has any context. */
-            WorkerClient.unavailable^
+            Poly.equal(WorkerClient.slide_mode^, Unavailable)
             && (starting || is_edited)
             || Option.is_some(editor.editor.statics.relations)
             || Haz3lcore.CachedStatics.outdated(editor.editor.statics)
@@ -1291,15 +1286,12 @@ module Update = {
           ~is_edited,
           ~statics_mode,
           ~queue_worker=
-            WorkerClient.unavailable^
+            Poly.equal(WorkerClient.slide_mode^, Unavailable)
               ? None : Some(EvalRequest.queue(requests, "")),
           ~stitch=Fn.id,
           editor,
         );
-      SlideCommands.resume(
-        ~dispatch=k => schedule_action(CellAction(MainEditor(k))),
-        new_ed.editor,
-      );
+      SlideCheck.resume(new_ed.editor);
       if (remote
           && !starting
           && SlideCheck.needs_refresh(editor.editor.editor, new_ed.editor)) {
@@ -1313,15 +1305,7 @@ module Update = {
       EvalRequest.send(
         ~schedule=?remote ? Some(SlideCheck.post) : None,
         ~checked=
-          (id, reply) =>
-            Option.iter(
-              reply,
-              ~f=
-                SlideCheck.deliver(
-                  ~refresh=() => schedule_action(RefreshStatics),
-                  id,
-                ),
-            ),
+          SlideCheck.deliver(~refresh=() => schedule_action(RefreshStatics)),
         requests,
         ~pos_of_key=Fn.id,
         ~dispatch,

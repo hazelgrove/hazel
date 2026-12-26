@@ -165,6 +165,7 @@ module Update = {
     | Editors(Editors.Update.t)
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
+    | Released(t) /* Unwrapped before logging or history. */
     | Benchmark(benchmark_action)
     | Refresh
     | Start
@@ -474,6 +475,7 @@ module Update = {
       export_submission: Store.export_submission(~get_log_and, model),
     };
     switch (action) {
+    | Released(_) => model |> Updated.raise_invalid_action
     | Globals(action) =>
       update_global(~globals, ~import_log, ~schedule_action, action, model)
     | Editors(action) =>

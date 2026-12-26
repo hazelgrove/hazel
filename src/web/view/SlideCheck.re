@@ -3,18 +3,49 @@ open Haz3lcore;
 /* A tab has one active slide. History keeps immutable editors, never
    callbacks or requests. WorkerClient.cancel retires the number even
    when undo restores an editor with exactly this source and cursor. */
+type answer =
+  | Asked(option((int, PageReply.t)))
+  | Answered(PageReply.t)
+  | Retry
+  | Failed;
 type flight = {
   request_id: int,
   view_id: int,
   input: WorkerProgram.input(Segment.t),
-  mutable base: option((int, PageReply.t)),
-  mutable reply: option(PageReply.t),
+  mutable answer,
+  mutable postponed: option(unit => unit),
   mutable needs_refresh: bool,
   expects_value: bool,
   overtook: bool,
   grace: option(ref(bool)),
 };
-let current: ref(option(flight)) = ref(None);
+type wait = {
+  command: CodeEditable.Update.t,
+  cursor: Zipper.t,
+  view_id: int,
+  replay: unit => unit,
+  mutable dismiss: unit => unit,
+};
+type slide = {
+  mutable flight: option(flight),
+  mutable waiting: option(wait),
+  mutable draining: bool,
+  following: Queue.t(unit => unit),
+};
+let slide = {
+  flight: None,
+  waiting: None,
+  draining: false,
+  following: Queue.create(),
+};
+/* The model kept in history records what was displayed, never the live
+   deadline or authority to resume a command. Only this slide owns them. */
+let mark_ms = Float.to_int(CodeWithStatics.StaticsDebounce.debounce_ms) - 50;
+let combine_ms = 80; /* Let a prompt value carry the marks to the frame. */
+let burst_ms = 80; /* Collapse edits that overtake an unanswered request. */
+let notice_ms = 300; /* Ordinary completions should not flash a notice. */
+let command_ms = 2000; /* Bound how long typing can be blocked. */
+let skipped_ms = 3000; /* Leave the explanation readable after typing resumes. */
 
 /* Let a key paint before worker notifications cause another render.
    If a value, stream update or user action picks up the answer in the
@@ -23,23 +54,126 @@ let current: ref(option(flight)) = ref(None);
 let after_frame: ref((unit => unit) => unit) = ref(f => f());
 let after_ms: ref((int, unit => unit) => unit) = ref((_, f) => f());
 let live = f =>
-  Option.exists(current^, ~f=phys_equal(f))
+  Option.exists(slide.flight, ~f=phys_equal(f))
   && !WorkerClient.is_abandoned(f.request_id);
+let send_now = (f: flight) => {
+  let send = f.postponed;
+  f.postponed = None;
+  if (live(f)) {
+    Option.iter(send, ~f=send => send());
+  };
+};
+/* One released action at a time. It can itself begin another wait. */
+let advance = () =>
+  if (Option.is_none(slide.waiting)) {
+    let next = Queue.dequeue(slide.following);
+    slide.draining = Option.is_some(next);
+    Option.iter(next, ~f=replay => replay());
+  };
+let later = (ms, f) => {
+  Js_of_ocaml.(
+    ignore(
+      Dom_html.window##setTimeout(
+        Js.wrap_callback(f),
+        Js.float(float_of_int(ms)),
+      ),
+    )
+  );
+};
+let skipped = text => later(skipped_ms, SlideCommands.notice^(text));
+type ending =
+  | Release
+  | Drop(string)
+  | Reset;
+let finish = ending => {
+  let waiting = slide.waiting;
+  slide.waiting = None;
+  Option.iter(waiting, ~f=w => w.dismiss());
+  switch (ending, waiting) {
+  | (Reset, _) =>
+    slide.flight = None;
+    slide.draining = false;
+    Queue.clear(slide.following);
+  | (Release, Some(w)) =>
+    slide.draining = true;
+    w.replay();
+  | (Drop(text), Some(_)) =>
+    skipped(text);
+    advance();
+  | (Release | Drop(_), None) => ()
+  };
+};
+let reset = () => finish(Reset);
+let behind = replay =>
+  if (slide.draining || Option.is_some(slide.waiting)) {
+    Queue.enqueue(slide.following, replay);
+    true;
+  } else {
+    false;
+  };
+let hold = (~replay, command, model: CodeEditable.Model.t) =>
+  switch (slide.flight) {
+  | Some(f)
+      when
+        live(f)
+        && f.view_id == model.view_id
+        && SlideCommands.needs(command, model) =>
+    if (model.statics.check_failed) {
+      skipped("Could not check this program. Skipped one command.");
+      true;
+    } else {
+      let w = {
+        command,
+        cursor: Zipper.clear_unparsed_buffer(model.editor.state.zipper),
+        view_id: model.view_id,
+        replay,
+        dismiss: () => (),
+      };
+      slide.waiting = Some(w);
+      let if_waiting = (ms, go) =>
+        later(ms, () =>
+          if (Option.exists(slide.waiting, ~f=phys_equal(w))) {
+            go();
+          }
+        );
+      if_waiting(notice_ms, () =>
+        w.dismiss =
+          SlideCommands.notice^("Checking types. Your keys are queued.")
+      );
+      if_waiting(command_ms, () =>
+        finish(Drop("Still checking types. Skipped one command."))
+      );
+      send_now(f);
+      true;
+    }
+  | Some(_)
+  | None => false
+  };
+let resume = (model: CodeEditable.Model.t) =>
+  Option.iter(slide.waiting, ~f=w =>
+    if (model.statics.check_failed) {
+      finish(Drop("Could not check this program. Skipped one command."));
+    } else if (w.view_id != model.view_id) {
+      finish(Drop("The editor changed. Skipped one command."));
+    } else if (!CachedStatics.outdated(model.statics)) {
+      finish(
+        SlideCommands.still_here(w.command, w.cursor, model)
+          ? Release : Drop("The selection changed. Skipped one command."),
+      );
+    }
+  );
 /* Do not even serialize a question overtaken before paint. This also
    covers an animation frame suspended while the tab is hidden. */
 let post = (request_id, send) =>
   after_frame^(() =>
-    switch (current^) {
+    switch (slide.flight) {
     | Some(f) when f.request_id == request_id && live(f) =>
       /* A new edit arrived before the last answer could be displayed.
          Allow a short burst to collapse into the latest question. Never
          postpone an expiring mark, a command, or the first question. */
-      if (f.overtook && Option.is_none(SlideCommands.pending^)) {
-        after_ms^(80, () =>
-          if (live(f)) {
-            send();
-          }
-        );
+      if (f.overtook && Option.is_none(slide.waiting)) {
+        f.postponed = Some(send);
+        after_ms^(burst_ms, () => send_now(f));
       } else {
         send();
       }
@@ -47,8 +181,13 @@ let post = (request_id, send) =>
     | _ => ()
     }
   );
+/* Checking again when the scheduled action runs covers an intervening edit. */
+let accepts = (request_id, view_id) =>
+  Option.exists(slide.flight, ~f=f =>
+    f.request_id == request_id && f.view_id == view_id && live(f)
+  );
 let result = (request_id, dispatch) =>
-  switch (current^) {
+  switch (slide.flight) {
   | Some(f) when f.request_id == request_id =>
     f.needs_refresh = false;
     after_frame^(() =>
@@ -60,38 +199,38 @@ let result = (request_id, dispatch) =>
   };
 
 let deliver = (~refresh, request_id, reply) =>
-  switch (current^) {
-  | Some(f)
-      when
-        f.request_id == request_id
-        && !WorkerClient.is_abandoned(request_id)
-        && Option.is_none(f.reply) =>
-    Option.iter(
-      PageReply.expand(f.base, reply),
-      ~f=full => {
-        f.base = None;
-        f.reply = Some(full);
-        f.needs_refresh = true;
-        let show = () =>
-          if (live(f) && f.needs_refresh) {
-            f.needs_refresh = false;
-            refresh();
-          };
-        /* Give an ordinary evaluation a chance to carry the check into
-           the very same render. Commands and check-only questions have
-           no reason to wait, and slow runs must not hold back marks. */
-        if (f.expects_value && Option.is_none(SlideCommands.pending^)) {
-          /* The timer can fire between the two messages just before
-             a frame. Check again in that frame so a value already
-             delivered by then carries both updates. */
-          after_ms^(80, () =>
-            after_frame^(show)
-          );
-        } else {
-          after_frame^(show);
+  switch (slide.flight) {
+  | Some({ answer: Asked(base), _ } as f)
+      when f.request_id == request_id && live(f) =>
+    switch (Option.bind(reply, ~f=PageReply.expand(base))) {
+    | None =>
+      /* A patch cannot answer without its exact base. Retire this
+         question and ask once with no base. A failed check is terminal. */
+      f.answer =
+        Option.is_some(reply) && Option.is_some(base) ? Retry : Failed;
+      refresh();
+    | Some(full) =>
+      f.answer = Answered(full);
+      f.needs_refresh = true;
+      let show = () =>
+        if (live(f) && f.needs_refresh) {
+          f.needs_refresh = false;
+          refresh();
         };
-      },
-    )
+      /* Give an ordinary evaluation a chance to carry the check into
+         the very same render. Commands and check-only questions have
+         no reason to wait, and slow runs must not hold back marks. */
+      if (f.expects_value && Option.is_none(slide.waiting)) {
+        /* The timer can fire between the two messages just before
+           a frame. Check again in that frame so a value already
+           delivered by then carries both updates. */
+        after_ms^(combine_ms, () =>
+          after_frame^(show)
+        );
+      } else {
+        after_frame^(show);
+      };
+    }
   | _ => ()
   };
 
@@ -146,16 +285,21 @@ let prepare =
     pinned: z.refractors.sample_focus.pinned,
   };
   let same =
-    Option.filter(current^, ~f=f =>
+    Option.filter(slide.flight, ~f=f =>
       f.request_id == statics.requested
+      && (
+        switch (f.answer) {
+        | Retry => false
+        | Asked(_)
+        | Answered(_)
+        | Failed => true
+        }
+      )
       && f.view_id == view_id
       && !WorkerClient.is_abandoned(f.request_id)
       && WorkerProgram.same_input(input, f.input)
     );
-  let command =
-    Option.filter(SlideCommands.pending^, ~f=w =>
-      w.view_id == view_id && w.request_id == statics.requested
-    );
+  let command = Option.filter(slide.waiting, ~f=w => w.view_id == view_id);
   let probe_sites =
     switch (
       Option.bind(command, ~f=w => SlideCommands.probe_sites(w.command))
@@ -175,20 +319,25 @@ let prepare =
   let (statics, result) =
     switch (same) {
     | Some(f) when Poly.equal(input.question, f.input.question) => (
-        Option.value_map(
-          f.reply,
-          ~default=
-            statics.mark_grace && !Option.exists(f.grace, ~f=r => r^)
-              ? {
-                ...statics,
-                mark_grace: false,
-              }
-              : statics,
-          ~f=reply => {
-            f.needs_refresh = false;
-            PageReply.receive(~request_id=f.request_id, reply, statics);
-          },
-        ),
+        switch (f.answer) {
+        | Failed => {
+            ...statics,
+            check_failed: true,
+            mark_grace: false,
+            touched: None,
+          }
+        | Answered(reply) =>
+          f.needs_refresh = false;
+          PageReply.receive(~request_id=f.request_id, reply, statics);
+        | Asked(_)
+        | Retry =>
+          statics.mark_grace && !Option.exists(f.grace, ~f=r => r^)
+            ? {
+              ...statics,
+              mark_grace: false,
+            }
+            : statics
+        },
         result,
       )
     | _ =>
@@ -200,13 +349,15 @@ let prepare =
         )
         && !EvalResult.Model.eval_is_pending(result);
       let base =
-        switch (current^) {
+        switch (slide.flight) {
         | Some(f)
             when
               f.view_id == view_id && !WorkerClient.is_abandoned(f.request_id) =>
-          switch (f.reply) {
-          | Some(reply) => Some((f.request_id, reply))
-          | None => f.base
+          switch (f.answer) {
+          | Answered(reply) => Some((f.request_id, reply))
+          | Asked(base) => base
+          | Retry
+          | Failed => None
           }
         | _ => None
         };
@@ -232,11 +383,11 @@ let prepare =
         );
       /* A command may enlarge the current question, and a setting may
          change while it waits. It then waits for the new answer. Its
-         original deadline still applies, and SlideCommands.resume
+         original deadline still applies, and resume
          performs it only if program and cursor are as they were. */
-      Option.iter(command, ~f=w => w.request_id = request_id);
+
       let previous =
-        switch (current^) {
+        switch (slide.flight) {
         | Some(f)
             when f.view_id == view_id && f.request_id == statics.requested =>
           switch (f.input.program) {
@@ -259,7 +410,7 @@ let prepare =
          waiting must not extend it. Leave 50 ms of the old 225 ms
          pause for the page to apply the expiry. */
       let grace =
-        switch (current^, previous, waiting.touched) {
+        switch (slide.flight, previous, waiting.touched) {
         | (Some(f), Some(_), Some(_))
             when CachedStatics.outdated(statics) && Option.is_some(f.grace) =>
           f.grace
@@ -272,15 +423,23 @@ let prepare =
               ) =>
           let active = ref(true);
           after_ms^(
-            175,
+            mark_ms,
             () => {
               active := false;
-              switch (current^) {
+              switch (slide.flight) {
               | Some(f)
                   when
                     live(f)
                     && Option.exists(f.grace, ~f=phys_equal(active))
-                    && (f.needs_refresh || Option.is_none(f.reply)) =>
+                    && (
+                      f.needs_refresh
+                      || (
+                        switch (f.answer) {
+                        | Asked(_) => true
+                        | _ => false
+                        }
+                      )
+                    ) =>
                 refresh()
               | _ => ()
               };
@@ -289,14 +448,14 @@ let prepare =
           Some(active);
         | _ => None
         };
-      current :=
+      slide.flight =
         Some({
           grace,
           request_id,
           view_id,
           input,
-          base,
-          reply: None,
+          answer: Asked(base),
+          postponed: None,
           needs_refresh: false,
           expects_value: !WorkerProgram.checks_only(outgoing),
           overtook:
@@ -313,16 +472,20 @@ let prepare =
       (
         {
           ...waiting,
+          check_failed: false,
           mark_grace: Option.exists(grace, ~f=r => r^),
           targets,
           probe_ids: input.probe_ids,
         },
+        /* Only a new run invalidates the value. The slide's live request
+           gates delivery, so EvalResult needs no second request number. */
         check_only
-          ? {
+          ? result
+          : {
             ...result,
-            asked: Some(request_id),
-          }
-          : result,
+            elab: Util.Calc.Pending,
+            asked: None,
+          },
       );
     };
   {

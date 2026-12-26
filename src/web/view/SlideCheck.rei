@@ -1,10 +1,30 @@
-/* On a slide the page draws a key without checking types. This module asks
-   the worker about the slide on screen, and brings the answer to a render. */
+/* One active slide. State columns are idle, asked, waiting for a command,
+   answered, failed. Only messages belonging to the live request count.
+   Event                  Idle       Asked      Waiting      Answered    Failed
+   key                    ask        replace    queue        replace     ask
+   command needing types  ask+hold   hold/send  queue        run or ask  report
+   frame                  -          post       post         show        show
+   send timer             -          post       sent         -           -
+   mark timer             -          expire     expire       -           -
+   command timer          -          -          warn/drop    -           -
+   Checked                -          answer     release      ignore      ignore
+   Result                 -          value      value        combine     value
+   undo/slide/reset       switch     switch     queue        switch      switch
+   settings               ask        replace    retarget     ask         ask
+   worker lost            local      retry      retry        retry       local
+   check failed           -          fail       drop         -           -
+   Bad base retries once in full. Retry keeps the deadline. Release or drop
+   drains in order through the last performed action. New input joins the
+   tail even if the next released action is already in the page queue. */
 
-/* The question the slide on screen waits for, or was last answered. */
-type flight;
-let current: ref(option(flight));
-
+/* Page input is gated once, before history and all cell-replacing actions.
+   advance is called after applying a released input, including an Undo. */
+let behind: (unit => unit) => bool;
+let hold:
+  (~replay: unit => unit, CodeEditable.Update.t, CodeEditable.Model.t) => bool;
+let advance: unit => unit;
+let resume: CodeEditable.Model.t => unit;
+let reset: unit => unit;
 /* The page's clock. Main installs the browser's; by default all runs at once. */
 let after_frame: ref((unit => unit) => unit);
 let after_ms: ref((int, unit => unit) => unit);
@@ -27,8 +47,10 @@ let prepare:
 let post: (int, unit => unit) => unit;
 /* The worker's two answers to a question: its check, and what it evaluated.
    Answers to any question but the current one are dropped. */
-let deliver: (~refresh: unit => unit, int, Haz3lcore.PageReply.t) => unit;
+let deliver:
+  (~refresh: unit => unit, int, option(Haz3lcore.PageReply.t)) => unit;
 let result: (int, unit => unit) => unit;
 
 /* Whether the calculated cell has probes or calls that no answer covers yet. */
 let needs_refresh: (Haz3lcore.Editor.t, CodeEditable.Model.t) => bool;
+let accepts: (int, int) => bool;

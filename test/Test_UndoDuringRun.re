@@ -288,7 +288,8 @@ let check_cells = (page, ~seen, ~settled) => {
     cells(page),
     ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
       let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
-        if (WorkerClient.slides^ && String.is_empty(key)) {
+        if (Poly.equal(WorkerClient.slide_mode^, Slides)
+            && String.is_empty(key)) {
           if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
             fail("a slide never received its check");
           };
@@ -676,13 +677,13 @@ let ordered = ((which, keys, deliveries)) => {
   };
   let run = remote => {
     let answer = ref("");
-    WorkerClient.slides := remote;
+    WorkerClient.slide_mode := remote ? Slides : Local;
     Exn.protect(
       ~finally=
         () => {
-          WorkerClient.slides := false;
-          SlideCommands.pending := None;
-          SlideCheck.current := None;
+          WorkerClient.slide_mode := Local;
+
+          SlideCheck.reset();
         },
       ~f=
         () =>
@@ -831,13 +832,13 @@ let ordered = ((which, keys, deliveries)) => {
 /* A setting changed behind a waiting Tab asks anew about the same program,
    and Tab waits for that answer. */
 let setting_behind_command = () => {
-  WorkerClient.slides := true;
+  WorkerClient.slide_mode := Slides;
   Exn.protect(
     ~finally=
       () => {
-        WorkerClient.slides := false;
-        SlideCommands.clear();
-        SlideCheck.current := None;
+        WorkerClient.slide_mode := Local;
+
+        SlideCheck.reset();
       },
     ~f=
       () =>
@@ -867,12 +868,12 @@ let setting_behind_command = () => {
 /* An editor that comes back has its own marks. They stay in view while the
    worker is asked again. */
 let marks_come_back = () => {
-  WorkerClient.slides := true;
+  WorkerClient.slide_mode := Slides;
   Exn.protect(
     ~finally=
       () => {
-        WorkerClient.slides := false;
-        SlideCheck.current := None;
+        WorkerClient.slide_mode := Local;
+        SlideCheck.reset();
       },
     ~f=
       () =>
@@ -927,14 +928,14 @@ let no_answer = () => {
         () => message := "";
       }
     );
-  WorkerClient.slides := true;
+  WorkerClient.slide_mode := Slides;
   Exn.protect(
     ~finally=
       () => {
-        WorkerClient.slides := false;
-        SlideCommands.clear();
+        WorkerClient.slide_mode := Local;
+
         SlideCommands.notice := saved;
-        SlideCheck.current := None;
+        SlideCheck.reset();
       },
     ~f=
       () =>
@@ -998,12 +999,12 @@ let retained_walk = () => {
     incr(seen);
     tag(walk);
   };
-  WorkerClient.slides := true;
+  WorkerClient.slide_mode := Slides;
   Exn.protect(
     ~finally=
       () => {
-        WorkerClient.slides := false;
-        SlideCheck.current := None;
+        WorkerClient.slide_mode := Local;
+        SlideCheck.reset();
       },
     ~f=
       () =>
@@ -1076,14 +1077,14 @@ let suspended = () => {
       all;
     };
   let sent = ref(0);
-  WorkerClient.slides := true;
+  WorkerClient.slide_mode := Slides;
   SlideCheck.after_frame := (f => Queue.enqueue(frames, f));
   SlideCheck.after_ms := ((_, f) => Queue.enqueue(timers, f));
   Exn.protect(
     ~finally=
       () => {
-        WorkerClient.slides := false;
-        SlideCheck.current := None;
+        WorkerClient.slide_mode := Local;
+        SlideCheck.reset();
         SlideCheck.after_frame := frame;
         SlideCheck.after_ms := timer;
       },
@@ -1162,7 +1163,7 @@ let mark_deadline = () => {
   open Haz3lcore;
   let timer = SlideCheck.after_ms^;
   let alarms = Queue.create();
-  WorkerClient.slides := true;
+  WorkerClient.slide_mode := Slides;
   SlideCheck.after_ms :=
     (
       (ms, f) =>
@@ -1175,8 +1176,8 @@ let mark_deadline = () => {
   Exn.protect(
     ~finally=
       () => {
-        WorkerClient.slides := false;
-        SlideCheck.current := None;
+        WorkerClient.slide_mode := Local;
+        SlideCheck.reset();
         SlideCheck.after_ms := timer;
       },
     ~f=
@@ -1249,13 +1250,13 @@ let tests = (
       "slide answers follow undo, settings and changes of slide",
       sessions(~short=QuickAndSlow.is_quick_run, ()),
       inputs => {
-        WorkerClient.slides := true;
+        WorkerClient.slide_mode := Slides;
         Exn.protect(
           ~finally=
             () => {
-              WorkerClient.slides := false;
-              SlideCommands.clear();
-              SlideCheck.current := None;
+              WorkerClient.slide_mode := Local;
+
+              SlideCheck.reset();
             },
           ~f=() => ends_with_its_own_result(inputs),
         );
@@ -1307,10 +1308,10 @@ let tests = (
       "Immediate Tab when the worker cannot start",
       `Quick,
       () => {
-        let saved = WorkerClient.unavailable^;
-        WorkerClient.unavailable := true;
+        let saved = WorkerClient.slide_mode^;
+        WorkerClient.slide_mode := Unavailable;
         Exn.protect(
-          ~finally=() => WorkerClient.unavailable := saved,
+          ~finally=() => WorkerClient.slide_mode := saved,
           ~f=
             () =>
               with_page((page, ~run as _, ~finish as _) => {
@@ -1352,12 +1353,12 @@ let tests = (
                 | Coverage(_) => false
                 }
               );
-        WorkerClient.slides := true;
+        WorkerClient.slide_mode := Slides;
         Exn.protect(
           ~finally=
             () => {
-              WorkerClient.slides := false;
-              SlideCheck.current := None;
+              WorkerClient.slide_mode := Local;
+              SlideCheck.reset();
             },
           ~f=
             () =>
