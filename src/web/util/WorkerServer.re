@@ -266,7 +266,8 @@ type runtime =
 
 type model = {
   copies: Request.copies,
-  walk: option(Haz3lcore.CachedStatics.t),
+  walk:
+    option((Request.input(Haz3lcore.Segment.t), Haz3lcore.CachedStatics.t)),
   revision: int,
   runtime,
   slice_already_scheduled: bool,
@@ -434,22 +435,34 @@ let rec evaluate_next_batch_item =
     post_message(Checking({ request_id: request_id }));
     let prepare = () =>
       switch (req_value.Request.input.question) {
-      | None => (model, None, Request.prepare(req_value))
+      | None => (model, None, Some(Request.prepare(req_value)))
       | Some(question) =>
-        let last =
-          Option.value(model.walk, ~default=Haz3lcore.CachedStatics.empty);
-        let walk = Request.check_program(~last, req_value);
+        let walk =
+          switch (model.walk) {
+          | Some((input, last))
+              when Request.same_input(input, req_value.input) => last
+          | Some((_, last)) => Request.check_program(~last, req_value)
+          | None =>
+            Request.check_program(
+              ~last=Haz3lcore.CachedStatics.empty,
+              req_value,
+            )
+          };
         let reply = Haz3lcore.PageReply.answer(question, walk);
         let input =
-          Request.of_statics(
-            ~prev=req_value.prev,
-            ~pinned=req_value.input.pinned,
-            walk,
-          );
+          Request.checks_only(req_value.input)
+            ? None
+            : Some(
+                Request.of_statics(
+                  ~prev=req_value.prev,
+                  ~pinned=req_value.input.pinned,
+                  walk,
+                ),
+              );
         (
           {
             ...model,
-            walk: Some(walk),
+            walk: Some((req_value.input, walk)),
           },
           Some(reply),
           input,
@@ -471,7 +484,7 @@ let rec evaluate_next_batch_item =
         reply,
       }),
     );
-    if (Option.is_some(reply) && !req_value.input.settings.dynamics) {
+    if (Option.is_some(reply) && Request.checks_only(req_value.input)) {
       evaluate_next_batch_item(
         model,
         request_id,
@@ -483,7 +496,8 @@ let rec evaluate_next_batch_item =
       switch (
         switch (prepared) {
         | Error(exn) => raise(exn)
-        | Ok((_, _, value)) => start_prepared(value)
+        | Ok((_, _, Some(value))) => start_prepared(value)
+        | Ok((_, _, None)) => assert(false)
         }
       ) {
       | exception exn =>

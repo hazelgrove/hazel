@@ -62,6 +62,26 @@ let input = (~settings, ~ana, ~pinned, s: CachedStatics.t) => {
   };
 };
 
+/* A different question about the same program cannot change its check
+   or its value. Compare the actual source including ids, settings,
+   requested samples and pin, even when the wire edit was empty. */
+let same_input = (a: input(Segment.t), b: input(Segment.t)) =>
+  Poly.compare(
+    {
+      ...a,
+      question: None,
+    },
+    {
+      ...b,
+      question: None,
+    },
+  )
+  == 0;
+let checks_only = (input: input(_)) =>
+  Option.exists(input.question, ~f=q =>
+    q.check_only || !input.settings.dynamics
+  );
+
 let of_statics = (~prev, ~pinned, s: CachedStatics.t): prepared => {
   expr: s.elaborated,
   eval_info_map:

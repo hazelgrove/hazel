@@ -23,47 +23,65 @@ let deliver = (~refresh, request_id, reply) =>
   | _ => ()
   };
 
-let policy = () =>
-  switch (Util.JsUtil.QueryParams.get_param("pending-marks")) {
-  | Some("hide") => PageReply.Hide
-  | Some("keep") => Keep
-  | _ => Unchanged
-  };
+let policy =
+  lazy(
+    switch (Util.JsUtil.QueryParams.get_param("pending-marks")) {
+    | Some("hide") => PageReply.Hide
+    | Some("keep") => Keep
+    | _ => Unchanged
+    }
+  );
 
-let prepare = (~settings, ~requests, cell: CellEditor.Model.t) => {
+let prepare =
+    (~settings, ~requests, cell: CellEditor.Model.t): CellEditor.Model.t => {
   let result = cell.result;
   let { editor, statics, view_id, _ }: CodeEditable.Model.t = cell.editor;
   let z = editor.state.zipper;
   let root = editor.root;
-  let source = MakeTerm.semantic_source(z);
+  let source = CompletionQuery.engine_seg(~syntax=editor.syntax, z);
+  let question = PageReply.question(editor);
   let input: WorkerProgram.input(Segment.t) = {
-    question: Some(PageReply.question(editor)),
+    question: Some(question),
     program: Pieces(source, root),
     settings,
     ana: None,
     probe_ids: CachedStatics.probe_ids_of_zipper(z),
     pinned: z.refractors.sample_focus.pinned,
   };
-  let statics =
-    switch (current^) {
-    | Some(f)
-        when
-          f.request_id == statics.requested
-          && f.view_id == view_id
-          && !WorkerClient.is_abandoned(f.request_id)
-          && Poly.compare(input, f.input) == 0 =>
-      Option.value_map(f.reply, ~default=statics, ~f=reply =>
-        PageReply.receive(~request_id=f.request_id, reply, statics)
+  let same =
+    Option.filter(current^, ~f=f =>
+      f.request_id == statics.requested
+      && f.view_id == view_id
+      && !WorkerClient.is_abandoned(f.request_id)
+      && WorkerProgram.same_input(input, f.input)
+    );
+  let (statics, result) =
+    switch (same) {
+    | Some(f) when Poly.equal(input.question, f.input.question) => (
+        Option.value_map(f.reply, ~default=statics, ~f=reply =>
+          PageReply.receive(~request_id=f.request_id, reply, statics)
+        ),
+        result,
       )
     | _ =>
+      let check_only =
+        Option.is_some(same) && !EvalResult.Model.eval_is_pending(result);
       let request_id =
         EvalRequest.queue(
           requests,
           "",
           {
             previous: None,
-            input,
-            prev: EvalResult.Model.latest_incr_eval(result),
+            input: {
+              ...input,
+              question:
+                Some({
+                  ...question,
+                  check_only,
+                }),
+            },
+            prev:
+              Util.Calc.get_saved(Language.IncrEval.empty, result.incr_eval),
           },
         );
       current :=
@@ -73,16 +91,34 @@ let prepare = (~settings, ~requests, cell: CellEditor.Model.t) => {
           input,
           reply: None,
         });
-      PageReply.waiting(
-        ~policy=policy(),
-        ~request_id,
-        ~root,
-        ~source,
-        statics,
+      let waiting =
+        PageReply.waiting(
+          ~policy=Lazy.force(policy),
+          ~request_id,
+          ~root,
+          ~source,
+          statics,
+        );
+      let targets =
+        Id.Map.map(input.probe_ids, ~f=() =>
+          Language.Sample.empty_capture_spec
+        );
+      (
+        {
+          ...waiting,
+          targets,
+          probe_ids: input.probe_ids,
+        },
+        check_only
+          ? {
+            ...result,
+            asked: Some(request_id),
+          }
+          : result,
       );
     };
   {
-    ...cell,
+    result,
     editor: {
       ...cell.editor,
       statics,

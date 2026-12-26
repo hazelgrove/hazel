@@ -7,6 +7,7 @@ let values = m => List.map(Id.Map.to_alist(m), ~f=snd);
    names lead to. No source segment or editor crosses in this question. */
 [@deriving sexp]
 type question = {
+  check_only: bool,
   indicated: option(Id.t),
   nearby: list(Id.t),
   projections: list(Id.t),
@@ -34,6 +35,7 @@ let question = (editor: Editor.t) => {
         }
       );
   {
+    check_only: false,
     indicated: Indicated.site(z),
     nearby:
       List.filter_opt([

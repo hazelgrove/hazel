@@ -52,6 +52,8 @@ let input:
     CachedStatics.t
   ) =>
   input(Segment.t);
+let same_input: (input(Segment.t), input(Segment.t)) => bool;
+let checks_only: input('a) => bool;
 let check_program: (~last: CachedStatics.t=?, value) => CachedStatics.t;
 let prepare: value => prepared;
 let of_statics:
