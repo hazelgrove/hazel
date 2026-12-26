@@ -98,10 +98,11 @@ and element = (ty: found): found =>
   };
 
 /* The type that the pattern of a function that takes a [ty] casts what it binds
-   to. */
+   to. What binds nothing needs no cast. */
 let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
   switch (p.term) {
   | Asc(_, ty) => ty
+  | _ when List.is_empty(Pat.bindings(p)) => ty
   | Parens(p)
   | Projector(_, p) => cast_by(p, ty)
   | Tuple(ps) =>
@@ -1309,9 +1310,32 @@ let label_not_known_yet =
     )
   );
 
+/* A cast is only for what a pattern binds, so where it binds nothing the
+   elaboration has none, and none is missing. */
+let parameter_binding_nothing =
+  Alcotest.(
+    test_case("a parameter with a part that binds nothing", `Quick, () =>
+      List.iter(
+        [
+          "fun (x, 1) -> x",
+          "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
+          "type S = + A + B in let f : (Int, S) -> Int = fun (x, A) -> x in f(2, A)",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
+    parameter_binding_nothing,
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
