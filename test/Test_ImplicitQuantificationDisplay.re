@@ -437,6 +437,7 @@ let tests = (
               "(Bad : Int -> Res(Int, Bool))",
               ": Int -> Res ( Int , Bool ) equals expected type",
             ),
+            ("module Good = { let x = 1 } in Good", ": ( x = Int )"),
           ],
           ~f=((src, text)) =>
           check(string, src, text, shown(res ++ src))
