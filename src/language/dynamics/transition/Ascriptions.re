@@ -477,12 +477,16 @@ let known_to_have = (d: DHExp.t, t: Typ.t): bool =>
     | None => false
     }
   };
-let remember_has = (key: Obj.t, h: TypHash.t): unit => {
+/* Remembers that the value keyed [key] has the type hashed [h], and says
+   whether that was new. */
+let remember_has = (key: Obj.t, h: TypHash.t): bool => {
   let hs =
     Util.IdentityTable.find_opt(has_type, key) |> Option.value(~default=[]);
-  if (!List.exists(hs, ~f=same_hash(h))) {
+  let added = !List.exists(hs, ~f=same_hash(h));
+  if (added) {
     Util.IdentityTable.replace(has_type, key, [h, ...hs]);
   };
+  added;
 };
 /* The cells of the list [ds] before its first tail known to have the type
    hashed [h], first cell first: each with its element and the hashes the
@@ -520,18 +524,10 @@ let noted =
       let rec tails = (l: list(DHExp.t)) =>
         switch (l) {
         | [] => ()
-        | [_, ...tl] =>
-          let key = Obj.repr(l);
-          let hs =
-            Util.IdentityTable.find_opt(has_type, key)
-            |> Option.value(~default=[]);
-          if (!List.exists(hs, ~f=same_hash(h))) {
-            Util.IdentityTable.replace(has_type, key, [h, ...hs]);
-            tails(tl);
-          };
+        | [_, ...tl] => remember_has(Obj.repr(l), h) ? tails(tl) : ()
         };
       tails(ds);
-    | _ => remember_has(k, h)
+    | _ => ignore(remember_has(k, h))
     }
   | Some(_)
   | None => ()

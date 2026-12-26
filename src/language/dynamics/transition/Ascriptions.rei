@@ -16,7 +16,8 @@ let consistent_by_hash: (Typ.t, Typ.t) => bool;
 /* has_type: what each value is already known to have, by type hash. */
 let forget_known_types: unit => unit;
 let known_to_have: (DHExp.t, Typ.t) => bool;
-let remember_has: (Obj.t, TypHash.t) => unit;
+/* Remembers that a value has a type, and says whether that was new. */
+let remember_has: (Obj.t, TypHash.t) => bool;
 
 /* A function under a cast that stays on it, with the argument and result type it
    is cast to, unrolled if the type is recursive; None if [d] is no such cast. */
