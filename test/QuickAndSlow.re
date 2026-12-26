@@ -1,5 +1,6 @@
-/* Whether this run leaves out the slow tests. These are the only two ways to ask
-   Alcotest for that. */
+/* Whether this run leaves out the slow tests, as `make` and CI ask for that. Flags
+   in one (`-vq`) are not seen: such a run only takes longer. Nor are tags, which
+   can bring slow tests back into a quick run. */
 let is_quick_run =
   Array.exists(Stdlib.Sys.argv, ~f=arg =>
     List.mem(["-q", "--quick-tests"], arg, ~equal=String.equal)
