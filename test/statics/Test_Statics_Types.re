@@ -1512,7 +1512,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       () => {
         // This was https://github.com/hazelgrove/hazel/issues/1459 which used to crash statics.
         // With type-level application syntax, it is now a kind error rather than a parse failure.
-        let exp = "type x = Int(Float) in let y : x =  1";
+        let exp = parse_exp("type x = Int(Float) in let y : x =  1");
         let s = statics(exp);
         let marks = errors(s) |> List.map(~f=snd) |> List.concat;
 
@@ -1566,7 +1566,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           Statics.mk(
             CoreSettings.on,
             Builtins.ctx_init(Some(Int)),
-            "if - 1.5 then 1 else 2",
+            parse_exp("if - 1.5 then 1 else 2"),
           );
         check(
           int,

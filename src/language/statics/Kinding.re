@@ -150,7 +150,8 @@ and judge_form = (scope, ctx, ty) => {
      checked there, and `Type` is a neutral fallback. */
   | TypTuple(ts) => proper(() => TypTuple(List.map(~f=proper_part, ts)))
   /* Cell(T), JS(T): a builtin type with parameters, each a proper type */
-  | Named(name, ts) => proper(() => Named(name, List.map(~f=proper_part, ts)))
+  | Named(name, ts) =>
+    proper(() => Named(name, List.map(~f=proper_part, ts)))
   | Poly(tp, body) =>
     proper(() => {
       let ctx_body = Typ.bind_apart(ctx, tp);
