@@ -1055,6 +1055,58 @@ let tests = (
            and C may match; the incremental cache compares syntactically. */
       },
     ),
+    /* The incremental cache's comparison sees an edit to a parameterized
+       type's head that only its annotations show, and no edit in new ids
+       (Equality.type_def; 2673/F28). */
+    test_case(
+      "A type definition's head is compared with its annotations",
+      `Quick,
+      () => {
+        let parse = (src: string): Language.Exp.t =>
+          switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
+          | Some(seg) =>
+            let result =
+              Haz3lcore.CanonicalCompletion.complete_segment_deep(
+                ~sort=Sort.Exp,
+                seg,
+              );
+            let masks =
+              Haz3lcore.CanonicalCompletion.masks_of_records(
+                result.shard_records,
+              );
+            Haz3lcore.MakeTerm.go_impl(~masks, result.completed_seg).term;
+          | None => Alcotest.fail("parse failed: " ++ src)
+          };
+        let same = (expected, src1, src2) =>
+          check(
+            bool,
+            src1 ++ "  vs  " ++ src2,
+            expected,
+            Language.Exp.fast_equal_hashed_with_annotations(
+              parse(src1),
+              parse(src2),
+            ),
+          );
+        /* One term without the annotations, two with them. */
+        let annotation_only = (src1, src2) => {
+          check(
+            bool,
+            src1 ++ "  vs  " ++ src2 ++ " (without annotations)",
+            true,
+            Language.Exp.fast_equal(parse(src1), parse(src2)),
+          );
+          same(false, src1, src2);
+        };
+        /* The parameter list completed */
+        annotation_only("type T(a = Int in 0", "type T(a) = Int in 0");
+        /* Parentheses around the head on one side only */
+        annotation_only("type (T(a)) = Int in 0", "type T(a) = Int in 0");
+        /* The same definitions, parsed again under new ids */
+        same(true, "type T(a, b) = (a, b) in 0", "type T(a, b) = (a, b) in 0");
+        same(true, "type (T(a)) = a in 0", "type (T(a)) = a in 0");
+        same(true, "type T(a = Int in 0", "type T(a = Int in 0");
+      },
+    ),
     /* `type T(a) = t in e`: the parameters scope over `t` alone, and `T` over
        `t` and `e`. */
     test_case(
