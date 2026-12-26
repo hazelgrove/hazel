@@ -660,10 +660,11 @@ let many_problems = (n, rhs) => {
       bool,
       "expanded lexical context",
       true,
-      Poly.equal(
+      Poly.compare(
         Option.map(Id.Map.find(last.info_map, id), ~f=Info.ctx_of),
         Option.map(Id.Map.find(page.info_map, id), ~f=Info.ctx_of),
-      ),
+      )
+      == 0,
     )
   );
   let names = s =>

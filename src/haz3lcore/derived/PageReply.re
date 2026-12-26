@@ -90,6 +90,7 @@ type patch = {
   previous: int,
   removed: list(Id.t),
   reuse_marks: bool,
+  reuse_pending: bool,
   removed_scopes: list(int),
 };
 
@@ -163,11 +164,12 @@ let unpack = reply => {
   let scopes =
     Array.create(~len=IntMap.cardinal(reply.scopes) + 1, Ctx.empty);
   let get = n => n == (-1) ? builtins : scopes[n];
-  IntMap.iter(
-    (n, (parent, one)) =>
-      scopes[n] = Ctx.extend(get(parent), List.hd_exn(one.Ctx.entries)),
-    reply.scopes,
-  );
+  /* Patricia-tree iteration is not lexical order. Numbers are assigned
+     parent first, so restore them in number order. */
+  for (n in 1 to Array.length(scopes) - 1) {
+    let (parent, one) = IntMap.find(n, reply.scopes);
+    scopes[n] = Ctx.extend(get(parent), List.hd_exn(one.Ctx.entries));
+  };
   List.fold(
     reply.details,
     ~init=Id.Map.empty,
@@ -197,7 +199,8 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
         ~data=
           switch (Q.sites(source, id)) {
           | Current(_, ids) => ids
-          | Pending(_) => []
+          | Pending(_)
+          | Not_asked => []
           },
       )
     );
@@ -207,8 +210,20 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
         Id.Map.set(map, ~key=id, ~data)
       )
     );
+  let absent = ref([]);
+  let select = (kind, ids, read) =>
+    collect(
+      ids,
+      id => {
+        let result = read(id);
+        if (Option.is_none(result)) {
+          absent := [(kind, id), ...absent^];
+        };
+        result;
+      },
+    );
   let sorts =
-    collect(List.concat(values(sites)), id =>
+    select(CachedStatics.Sort, List.concat(values(sites)), id =>
       Q.optional(Q.sort(source, id))
     );
   /* The page colours every derivation token by its sort, not just those
@@ -230,7 +245,9 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
       }
     );
   let projections =
-    collect(q.projections, id => Q.optional(Q.projection(source, id)));
+    select(CachedStatics.Projection, q.projections, id =>
+      Q.optional(Q.projection(source, id))
+    );
   let implied = {
     open OptUtil.Syntax;
     let* gap = q.gap;
@@ -244,8 +261,10 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
     @ Option.value(q.probe_sites, ~default=[])
     @ Id.Map.keys(cache.probe_ids);
   let definition_bodies =
-    collect(
-      List.filter_map(focus, ~f=id => Q.optional(Q.parent(source, id))), id =>
+    select(
+      CachedStatics.Body,
+      List.filter_map(focus, ~f=id => Q.optional(Q.parent(source, id))),
+      id =>
       Q.optional(Q.definition_body(source, id))
     );
   let related =
@@ -325,9 +344,12 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
     @ List.filter_map(ids, ~f=id =>
         Option.map(Q.optional(Q.lookup(id, source)), ~f=Info.id_of)
       );
-  let bindings = collect(ids, id => Q.optional(Q.binding(source, id)));
+  let bindings =
+    select(CachedStatics.Binding, ids, id =>
+      Q.optional(Q.binding(source, id))
+    );
   let definitions_of =
-    collect(values(bindings), binding_id =>
+    select(CachedStatics.Definition, values(bindings), binding_id =>
       Q.optional(Q.enclosing_let_of_binding(~statics=source, ~binding_id))
     );
   let anchor_sites =
@@ -388,7 +410,11 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
         ErrorSites.enclosing_parens(~info_map=source, id)
       );
   let (scopes, details) =
-    pack(collect(ids, id => Q.optional(Q.lookup(id, source))));
+    pack(
+      select(CachedStatics.Detail, ids, id =>
+        Q.optional(Q.lookup(id, source))
+      ),
+    );
   {
     forms: include_forms ? Some(TyDiForms.Typ.tables()) : None,
     patch: None,
@@ -397,6 +423,9 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
     scopes,
     details,
     relations: {
+      absent: List.dedup_and_sort(absent^, ~compare=Poly.compare),
+      pending_eval:
+        q.check_only ? [] : EvalWorklist.pending_ids(cache.info_map),
       implied,
       probe_sites: q.probe_sites,
       targets_of,
@@ -447,6 +476,12 @@ let difference = ((previous, before), after) => {
       after.scopes,
       IntMap.empty,
     );
+  let reuse_pending =
+    List.equal(
+      Id.equal,
+      before.relations.pending_eval,
+      after.relations.pending_eval,
+    );
   let reuse_marks =
     Poly.equal(before.errors, after.errors)
     && Poly.equal(before.warnings, after.warnings);
@@ -457,9 +492,17 @@ let difference = ((previous, before), after) => {
         previous,
         removed,
         reuse_marks,
+        reuse_pending,
         removed_scopes,
       }),
     scopes,
+    relations:
+      reuse_pending
+        ? {
+          ...after.relations,
+          pending_eval: [],
+        }
+        : after.relations,
     errors: reuse_marks ? [] : after.errors,
     warnings: reuse_marks ? [] : after.warnings,
     details,
@@ -484,6 +527,13 @@ let expand = (base, reply) =>
       ...reply,
       scopes,
       patch: None,
+      relations:
+        p.reuse_pending
+          ? {
+            ...reply.relations,
+            pending_eval: before.relations.pending_eval,
+          }
+          : reply.relations,
       errors: p.reuse_marks ? before.errors : reply.errors,
       warnings: p.reuse_marks ? before.warnings : reply.warnings,
       details:

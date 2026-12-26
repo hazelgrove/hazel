@@ -205,7 +205,8 @@ let delayed = (~root, previous, z) => {
     let hidden = (answer: Q.answer(_)) =>
       switch (answer) {
       | Pending(r) => Int.equal(r, st.requested)
-      | Current(_) => false
+      | Current(_)
+      | Not_asked => false
       };
     let cursor =
       Code.Model.get_cursor_info({
@@ -721,7 +722,8 @@ let delivered = (~root, ~base, ~previous, z) => {
     "no pending problems for commands",
     switch (Q.problems(Q.of_cache(waiting.statics))) {
     | Pending(n) => n == request_id
-    | Current(_) => false
+    | Current(_)
+    | Not_asked => false
     },
   );
   let input =
@@ -889,6 +891,59 @@ let answered = z => {
   (Q.of_cache(st), Q.of_cache(remote));
 };
 
+let coverage = () => {
+  let z = Test_Editing.parse_zipper("let x = 1 in x¦");
+  let id = Id.mk();
+  let question = PageReply.question(Editor.Model.mk(~root=Exp, z));
+  let st =
+    CachedStatics.init(
+      ~settings,
+      ~root=Exp,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      z,
+    );
+  let read = q =>
+    Q.of_cache(
+      PageReply.receive(
+        ~request_id=1,
+        PageReply.answer(q, st),
+        {
+          ...CachedStatics.empty,
+          requested: 1,
+          revision: 0,
+        },
+      ),
+    );
+  let remote = read(question);
+  let missed = a =>
+    switch (a) {
+    | Q.Not_asked => true
+    | Current(_)
+    | Pending(_) => false
+    };
+  require(
+    "omitted reads",
+    missed(Q.lookup(id, remote))
+    && missed(Q.parent(remote, id))
+    && missed(Q.binding(remote, id))
+    && missed(Q.sites(remote, id))
+    && missed(Q.projection(remote, id))
+    && missed(Q.sort(remote, id))
+    && missed(Q.completion(remote)),
+  );
+  let asked =
+    read({
+      ...question,
+      nearby: [id],
+      projections: [id],
+    });
+  require(
+    "explicit negatives",
+    Option.is_none(current(1, Q.lookup(id, asked)))
+    && Option.is_none(current(1, Q.projection(asked, id))),
+  );
+};
 let derivation_colours = () => {
   let z = Test_Editing.parse_zipper("let j = of_jdmt a |- b end in ¦j");
   let (local, remote) = answered(z);
@@ -1028,6 +1083,7 @@ let tests = (
       interleaved,
     )
   @ [
+    Alcotest.test_case("missing and negative answers", `Quick, coverage),
     Alcotest.test_case("derivation colours", `Quick, derivation_colours),
     Alcotest.test_case(
       "focus on a line that Auto Probe has left",

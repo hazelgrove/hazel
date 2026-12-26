@@ -1,4 +1,5 @@
 /* A command gets Current for the requested revision or Pending until it is checked.
+   Not_asked means a selected answer did not cover this read.
    Current with no value means the checked program has no information there.
    Only display queries can reuse earlier evidence for layout, provisional
    suggestions and decoration in definitions untouched since that check. */
@@ -16,8 +17,9 @@ let checking:
 
 type answer('a) =
   | Current(int, 'a)
-  | Pending(int);
-/* Omit the detail or decline the action while waiting. */
+  | Pending(int)
+  | Not_asked;
+/* Omit the detail or decline the action while waiting or outside the selected sites. */
 let optional: answer(option('a)) => option('a);
 /* Local details including context and user syntax. Parent skips hidden ancestors. */
 let lookup: (Language.Id.t, t) => answer(option(Language.Info.t));
@@ -42,7 +44,7 @@ let enclosing_let_of_binding:
 let sites: (t, Language.Id.t) => answer(list(Language.Id.t));
 
 /* Original ids, in checker order. ErrorSites chooses their visible positions.
-   marks hides both lists while waiting. */
+   marks hides both lists while waiting or outside the selected sites. */
 type problems = {
   errors: list(Language.Id.t),
   warnings: list(Language.Id.t),
@@ -84,3 +86,5 @@ let touched_between:
     option(Util.Id.Map.t(unit))
   ) =>
   Util.Id.Map.t(unit);
+/* Expression leaves awaiting a value. Empty for a check-only question. */
+let pending_eval_ids: t => list(Language.Id.t);

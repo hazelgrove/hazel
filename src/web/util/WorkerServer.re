@@ -507,7 +507,10 @@ let rec evaluate_next_batch_item =
         let full =
           Haz3lcore.PageReply.answer(
             ~include_forms=Option.is_none(question.previous),
-            question,
+            {
+              ...question,
+              check_only: Request.checks_only(req_value.input),
+            },
             walk,
           );
         let base =
