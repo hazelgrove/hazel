@@ -16,7 +16,11 @@ let builtin_typ: BuiltinsUtil.builtin => Typ.t =
 
 let typ_to_string: Typ.t => string = (typ: Typ.t) => {
   let segment: Segment.t =
-    TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings=builtin_printer_settings, typ);
+    TypToSegment.typ_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=builtin_printer_settings,
+      typ,
+    );
   Printer.of_segment(~holes="?", segment);
 };
 

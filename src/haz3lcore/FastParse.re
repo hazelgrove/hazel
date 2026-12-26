@@ -505,7 +505,13 @@ let attempt =
           hole_tiles: true,
           show_implicit_quantifiers: true,
         };
-      switch (ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings, term)) {
+      switch (
+        ExpToSegment.exp_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~settings,
+          term,
+        )
+      ) {
       | exception _ => None
       | seg =>
         switch (weave(~materialize, ~collect_refractors, tokens, seg)) {

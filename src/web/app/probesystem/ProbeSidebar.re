@@ -370,7 +370,8 @@ let collect_print_entries =
   |> List.map(~f=sample => {
        let value_str =
          sample.Sample.value
-         |> ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+         |> ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
             )

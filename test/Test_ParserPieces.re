@@ -52,7 +52,8 @@ let print_program = (~inline, e: AST.exp): string =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
   |> Exp.map_term(~f_exp=strip_error_hole)
-  |> ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+  |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline),
      )
   |> Printer.of_segment(~holes="?", ~refractors=[]);
