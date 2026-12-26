@@ -230,11 +230,11 @@ let prepare =
               Util.Calc.get_saved(Language.IncrEval.empty, result.incr_eval),
           },
         );
-      /* A command may enlarge the current question without changing
-         the program. Its original deadline and cursor still apply. */
-      if (Option.is_some(same)) {
-        Option.iter(command, ~f=w => w.request_id = request_id);
-      };
+      /* A command may enlarge the current question, and a setting may
+         change while it waits. It then waits for the new answer. Its
+         original deadline still applies, and SlideCommands.resume
+         performs it only if program and cursor are as they were. */
+      Option.iter(command, ~f=w => w.request_id = request_id);
       let previous =
         Option.bind(current^, ~f=f =>
           switch (f.input.program) {

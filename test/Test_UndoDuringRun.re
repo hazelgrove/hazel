@@ -822,6 +822,42 @@ let ordered = ((which, keys, deliveries)) => {
   true;
 };
 
+/* A setting changed behind a waiting Tab asks anew about the same program,
+   and Tab waits for that answer. */
+let setting_behind_command = () => {
+  WorkerClient.slides := true;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCommands.clear();
+        SlideCheck.current := None;
+      },
+    ~f=
+      () =>
+        with_page((page, ~run as _, ~finish) => {
+          act(
+            page,
+            Globals(ActiveEditor(Paste("let m = (length=1,x=2) in m.l"))),
+          );
+          act(page, insert("e"));
+          act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
+          act(page, insert("+"));
+          act(page, Globals(Set(Dynamics)));
+          finish();
+          check(
+            bool,
+            "Tab, then the key behind it",
+            true,
+            String.is_substring(
+              text_of(history(page)),
+              ~substring="m.length+",
+            ),
+          );
+        }),
+  );
+};
+
 /* Never acknowledge the edit. A deadline must release everything after
    the command, even when it still cannot answer that command. */
 let no_answer = () => {
@@ -1175,6 +1211,11 @@ let tests = (
       "Skip only the waiting command when the worker is silent",
       `Quick,
       no_answer,
+    ),
+    test_case(
+      "A setting changed while Tab waits does not skip it",
+      `Quick,
+      setting_behind_command,
     ),
     test_case("Undo behind a completion undoes the last typed key", `Quick, () =>
       ignore(ordered((0, [14, 16], 0)))
