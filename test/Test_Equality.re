@@ -1062,49 +1062,64 @@ let tests = (
       "A type definition's head is compared with its annotations",
       `Quick,
       () => {
-        let parse = (src: string): Language.Exp.t =>
-          switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
-          | Some(seg) =>
-            let result =
-              Haz3lcore.CanonicalCompletion.complete_segment_deep(
-                ~sort=Sort.Exp,
-                seg,
-              );
-            let masks =
-              Haz3lcore.CanonicalCompletion.masks_of_records(
-                result.shard_records,
-              );
-            Haz3lcore.MakeTerm.go_impl(~masks, result.completed_seg).term;
-          | None => Alcotest.fail("parse failed: " ++ src)
-          };
-        let same = (expected, src1, src2) =>
+        let same = (name, expected, e1, e2) =>
           check(
             bool,
-            src1 ++ "  vs  " ++ src2,
+            name,
             expected,
-            Language.Exp.fast_equal_hashed_with_annotations(
-              parse(src1),
-              parse(src2),
-            ),
+            Language.Exp.fast_equal_hashed_with_annotations(e1, e2),
           );
         /* One term without the annotations, two with them. */
-        let annotation_only = (src1, src2) => {
+        let annotation_only = (name, e1, e2) => {
           check(
             bool,
-            src1 ++ "  vs  " ++ src2 ++ " (without annotations)",
+            name ++ " (without annotations)",
             true,
-            Language.Exp.fast_equal(parse(src1), parse(src2)),
+            Language.Exp.fast_equal(e1, e2),
           );
-          same(false, src1, src2);
+          same(name, false, e1, e2);
         };
-        /* The parameter list completed */
-        annotation_only("type T(a = Int in 0", "type T(a) = Int in 0");
-        /* Parentheses around the head on one side only */
-        annotation_only("type (T(a)) = Int in 0", "type T(a) = Int in 0");
+        /* The head's parameter list marked as completed, as the parser
+           marks a `)` it supplied. Text cannot show it here: in
+           `type T(a = Int in 0` the `=` reads as a label's. */
+        let completed_head = (e: Language.Exp.t): Language.Exp.t =>
+          switch (e.term) {
+          | TyAlias(tp, t, body) =>
+            let mask: IdTagged.IdTag.incomplete_mask = {
+              present: [0],
+              prefixes: [],
+            };
+            let mark = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+              ...ann,
+              incomplete: [(Util.Id.mk(), mask)],
+            };
+            Language.Exp.fresh(
+              TyAlias(Grammar.map_tpat_annotation(mark, tp), t, body),
+            );
+          | _ => fail("expected a type definition")
+          };
+        let param = "type T(a) = Int in 0";
+        annotation_only(
+          "a completed parameter list",
+          completed_head(parse(param)),
+          parse(param),
+        );
+        annotation_only(
+          "parentheses around the head on one side only",
+          parse("type (T(a)) = Int in 0"),
+          parse(param),
+        );
         /* The same definitions, parsed again under new ids */
-        same(true, "type T(a, b) = (a, b) in 0", "type T(a, b) = (a, b) in 0");
-        same(true, "type (T(a)) = a in 0", "type (T(a)) = a in 0");
-        same(true, "type T(a = Int in 0", "type T(a = Int in 0");
+        List.iter(
+          ["type T(a, b) = (a, b) in 0", "type (T(a)) = a in 0"],
+          ~f=src => same(src, true, parse(src), parse(src)),
+        );
+        same(
+          "a completed parameter list, twice",
+          true,
+          completed_head(parse(param)),
+          completed_head(parse(param)),
+        );
       },
     ),
     /* `type T(a) = t in e`: the parameters scope over `t` alone, and `T` over
