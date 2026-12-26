@@ -244,7 +244,9 @@ let comments = (ps: Segment.t): Segment.t =>
 let render = (~permutation=false, b, items) => {
   /* An open last binding would take in what now follows it. */
   let items =
-    List.mapi(items, ~f=(k, i) => k + 1 < List.length(items) ? close(i) : i);
+    List.mapi(items, ~f=(k, i) =>
+      k + 1 < List.length(items) ? close(i) : i
+    );
   /* For a permutation keep every boundary in place, including a
      missing member separator. No detour through an empty block. */
   let slots = Array.of_list(b.items);
@@ -353,8 +355,7 @@ let locate = (~root, program, id) => {
         | (None, Some(Run(_, a, b)))
             when Sort.equal(sort, Mod) && i >= a && i < b =>
           inside(a, b, S.top(~root=Exp, ~ends=Read, slice(lv, a, b)))
-        | (None, Some(Kid(_) | Run(_)) | None) =>
-          Some(block(lv, finish)) /* the head or an ordinary item */
+        | (None, Some(Kid(_) | Run(_)) | None) => Some(block(lv, finish)) /* the head or an ordinary item */
         };
       } else {
         switch (p) {

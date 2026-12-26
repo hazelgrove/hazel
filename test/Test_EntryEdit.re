@@ -129,8 +129,7 @@ let open_end = () => {
     Id.equal(id(seg, 0), id(out, 1)),
   );
   /* On one line nothing but the `in` ends the open binding. */
-  let seg =
-    Option.value_exn(CorpusUtil.typed_seg("let x = 1 in let y = 2"));
+  let seg = Option.value_exn(CorpusUtil.typed_seg("let x = 1 in let y = 2"));
   let (x, y) = (id(seg, 0), id(seg, 1));
   List.iter(
     [
