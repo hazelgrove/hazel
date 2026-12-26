@@ -27,24 +27,24 @@ module HtmlValue = {
         items(kids),
       ]),
     );
-  /* The action a range input's text makes: SetModel(int_of_string(s)).
-     A constructor carries its own type, a function's for one that takes
-     an argument; given its argument's type alone, it would take none, and
-     its application would be no value. */
+  /* SetModel's own type, arg -> ?: as a constructor that takes an
+     argument, applied it is a value (Ascriptions.is_nullary). */
+  let set_model_typ = (arg: Typ.t): Typ.t =>
+    (Arrow(arg, Unknown(Internal) |> Typ.fresh): Typ.term) |> Typ.fresh;
+  /* SetModel(arg), with arg of type arg_typ. Every livelit's action and
+     the range input's handler build it here, so each is a value. */
+  let set_model = (arg_typ: Typ.t, arg: DHExp.t): DHExp.t =>
+    ap(
+      Forward,
+      constructor("SetModel", Some(Some(set_model_typ(arg_typ)))),
+      arg,
+    );
+  /* The action a range input's text makes: SetModel(int_of_string(s)) */
   let set_model_of_text: DHExp.t =
     fn(
       IdTagged.FreshGrammar.Pat.var("s"),
-      ap(
-        Forward,
-        constructor(
-          "SetModel",
-          Some(
-            Some(
-              Arrow(Atom(Int) |> Typ.fresh, Unknown(Internal) |> Typ.fresh)
-              |> Typ.fresh,
-            ),
-          ),
-        ),
+      set_model(
+        Typ.fresh(Atom(Int)),
         ap(Forward, var("int_of_string"), var("s")),
       ),
       None,
@@ -114,13 +114,7 @@ module Slider: BuiltinLivelit = {
   let action_to_hazel: action_t => action_exp = (action: action_t) =>
     switch (action) {
     | SetModel(n) =>
-      Ap(
-        Forward,
-        Constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh)))
-        |> DHExp.fresh,
-        Atom(Int(n)) |> DHExp.fresh,
-      )
-      |> DHExp.fresh
+      HtmlValue.set_model(Typ.fresh(Atom(Int)), DHExp.fresh(Atom(Int(n))))
     };
   let action_from_hazel: action_exp => option(action_t) =
       (action: action_exp) => {
@@ -213,13 +207,7 @@ module Emotion: BuiltinLivelit = {
   let action_to_hazel: action_t => action_exp = (action: action_t) =>
     switch (action) {
     | SetModel(n) =>
-      Ap(
-        Forward,
-        Constructor("SetModel", Some(Some(Atom(Int) |> Typ.fresh)))
-        |> DHExp.fresh,
-        Atom(Int(n)) |> DHExp.fresh,
-      )
-      |> DHExp.fresh
+      HtmlValue.set_model(Typ.fresh(Atom(Int)), DHExp.fresh(Atom(Int(n))))
     };
 
   let action_from_hazel: action_exp => option(action_t) =
@@ -380,24 +368,14 @@ module Js: BuiltinLivelit = {
       let tuple_expr =
         DHExp.fresh(Tuple([Unlabeled(code_expr), Unlabeled(result_expr)]));
 
-      Ap(
-        Forward,
-        Constructor(
-          "SetModel",
-          Some(
-            Some(
-              Prod([
-                Unlabeled(Typ.temp(Atom(String))),
-                Unlabeled(Typ.temp(Atom(String))),
-              ])
-              |> Typ.fresh,
-            ),
-          ),
-        )
-        |> DHExp.fresh,
+      HtmlValue.set_model(
+        Prod([
+          Unlabeled(Typ.temp(Atom(String))),
+          Unlabeled(Typ.temp(Atom(String))),
+        ])
+        |> Typ.fresh,
         tuple_expr,
-      )
-      |> DHExp.fresh;
+      );
     };
 
   /* Convert Hazel expression -> action. */
