@@ -41,7 +41,15 @@ let init_model = (kind, any: Language.Any.t, ~elaborated) => {
         PageStatics.projection(elaborated, Language.Exp.rep_id(exp)),
       );
     P.init(Exp(term));
-  | (None, _) => None
+  /* Only expressions are elaborated. */
+  | (
+      None,
+      Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+      MPat(_) |
+      Label(_) |
+      Any (),
+    ) =>
+    None
   };
 };
 

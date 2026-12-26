@@ -131,7 +131,16 @@ let sites = (s, id) =>
           switch ((ci: Info.t)) {
           | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
             Label.rep_id(label)
-          | _ => Info.id_of(ci)
+          | InfoTyp(_)
+          | InfoExp(_)
+          | InfoPat(_)
+          | InfoTPat(_)
+          | InfoDrv(_)
+          | InfoMod(_)
+          | InfoSig(_)
+          | InfoMPat(_)
+          | InfoLabel(_)
+          | Secondary(_) => Info.id_of(ci)
           };
         Statics.Map.var_highlight_ids(s.info_map, ci)
         |> List.filter(~f=id => !Id.equal(id, current_id));
@@ -154,7 +163,8 @@ let same = (s: t, t: t) =>
     phys_equal(s.info_map, t.info_map)
     && phys_equal(s.elaborated, t.elaborated)
   | (Pending(_), Pending(_)) => true
-  | _ => false
+  | (Current(_), Pending(_))
+  | (Pending(_), Current(_)) => false
   };
 let is_empty = (s: t) =>
   !enabled(ask(s, s => !Id.Map.is_empty(s.info_map)));
