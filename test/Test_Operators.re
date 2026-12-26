@@ -13,7 +13,7 @@ let in_range =
   QuickAndSlow.law(
     ~quick=16,
     ~count=400,
-    "Every SInt in an elaborated program fits its evaluator",
+    "SInt literals and conversions respect the evaluator range",
     QCheck.pair(
       QCheck.make(
         ~print=Bigint.to_string,
@@ -59,6 +59,43 @@ let in_range =
               continue(p);
             };
             ignore(Exp.map_term(~f_exp, ~f_pat, elab));
+            /* The same number should be representable regardless of
+               how we wrote it. Exercise both ends, including min_sint. */
+            let conversion = (n, name, arg) => {
+              let term = F.Exp.ap(Forward, F.Exp.var(name), arg);
+              let (_, expr) = Statics.mk(CoreSettings.on, ctx, term);
+              let (value, _) =
+                Evaluator.evaluate(~env=Builtins.env_for_evaluator(), expr);
+              let top = Bigint.of_int(max);
+              let fits = Bigint.(n <= top && n >= zero - top - one);
+              switch (value.term) {
+              | Atom(SInt(i)) when fits && Bigint.equal(n, Bigint.of_int(i)) =>
+                ()
+              | Ap(_, { term: BuiltinFun(_), _ }, _) when !fits => ()
+              | _ =>
+                QCheck.Test.fail_reportf(
+                  "%s with max_sint=%d gave %s",
+                  Exp.show(term),
+                  max,
+                  Exp.show(value),
+                )
+              };
+            };
+            List.iter(
+              [n, Bigint.(zero - n - one)],
+              ~f=i => {
+                let digits = Bigint.to_string(i);
+                conversion(
+                  i,
+                  "sint_of_float",
+                  F.Exp.float(Float.of_string(digits ++ ".75")),
+                );
+                conversion(i, "sint_of_string", F.Exp.string(digits));
+              },
+            );
+            let hex =
+              Printf.sprintf("0x%Lx", Int64.of_string(Bigint.to_string(n)));
+            conversion(n, "sint_of_string", F.Exp.string(hex));
             true;
           },
         );

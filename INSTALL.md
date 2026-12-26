@@ -223,7 +223,10 @@ build just leaves the PR link off), but it's also handy for working with PRs
   JavaScript remains the default. If the browser lacks Wasm GC or the
   Wasm worker fails to start, Hazel logs a warning and uses JavaScript.
   The worker determines the range of `SInt`. Try `(min_sint, max_sint)`
-  with and without the flag. `Int` and `Nat` keep their arbitrary precision.
+  with and without the flag. On both engines, conversion to `SInt` rejects
+  non-finite and out-of-range values after truncating floats toward zero
+  and reading strings (including hexadecimal) with their written sign.
+  `Int` and `Nat` keep their arbitrary precision.
 
   For the same startup and evaluation check as CI, use a Node with Wasm GC
   and run

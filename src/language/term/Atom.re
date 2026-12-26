@@ -164,16 +164,22 @@ let string_of_float = (f: float): string =>
     );
   };
 
+/* Convert the mathematical integer before narrowing to the evaluator's
+   range. Host int parsers can reinterpret a prefixed string as signed. */
+let to_sint = n =>
+  SInt.of_bigint(n)
+  |> Result.of_option(~error=InvalidOperationError.IntegerTooBig);
+
+/* Zarith accepts empty digits as zero, including after a base prefix.
+   Require a digit and keep the sign before the prefix. */
+let missing_digits = StringUtil.regexp("^[+-]?(0[xXbBoO]([+-]|$)|$)");
+
 let convert =
     (type a, type b, from: kind(a), to_: kind(b), v: a)
     : result(b, InvalidOperationError.t) => {
   switch (from, to_) {
   | (Int, Int) => Ok(v)
-  | (Int, SInt) =>
-    switch (SInt.of_bigint(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.IntegerTooBig)
-    }
+  | (Int, SInt) => to_sint(v)
   | (Int, Nat) =>
     Bigint.(v < zero) ? Error(InvalidOperationError.NegativeNat) : Ok(v)
   | (Int, Float) => Ok(Bigint.to_float(v))
@@ -189,18 +195,17 @@ let convert =
   | (SInt, String) => Ok(string_of_int(v))
 
   | (Nat, Nat) => Ok(v)
-  | (Nat, SInt) =>
-    switch (SInt.of_bigint(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.IntegerTooBig)
-    }
+  | (Nat, SInt) => to_sint(v)
   | (Nat, Int) => Ok(v)
   | (Nat, Bool) => Ok(!Bigint.equal(v, Bigint.zero))
   | (Nat, Float) => Ok(Bigint.to_float(v))
   | (Nat, String) => Ok(Bigint.to_string(v))
 
   | (Float, Float) => Ok(v)
-  | (Float, SInt) => Ok(SInt.wrap(int_of_float(v)))
+  | (Float, SInt) =>
+    Float.is_finite(v)
+      ? to_sint(Bigint.of_float(v))
+      : Error(InvalidOperationError.IntegerTooBig)
   | (Float, Int) => Ok(Bigint.of_float(v))
   | (Float, Nat) =>
     Float.(v < 0.0)
@@ -216,9 +221,11 @@ let convert =
   | (Bool, String) => Ok(string_of_bool(v))
 
   | (String, String) => Ok(v)
+  | (String, SInt) when StringUtil.match(missing_digits, v) =>
+    Error(InvalidOperationError.InvalidOfString)
   | (String, SInt) =>
-    switch (int_of_string_opt(v) |> Option.filter(~f=SInt.contains)) {
-    | Some(i) => Ok(i)
+    switch (Bigint.of_string_opt(v)) {
+    | Some(i) => to_sint(i)
     | None => Error(InvalidOperationError.InvalidOfString)
     }
   | (String, Int) =>
