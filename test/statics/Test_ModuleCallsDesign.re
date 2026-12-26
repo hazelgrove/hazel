@@ -1,0 +1,964 @@
+open Test_ModuleDesign;
+open Test_HiddenTypesDesign;
+
+/* The type that a module is about is a parameter of its signature, `Ord(Int)`,
+   and only what a module makes and hides is a type member. A call of a function
+   that makes a module is then a path, `make_set@<Int>(IntOrd).T`: programs, and
+   what each is to give. Those that wait for nothing run in [tests]; [cases] has
+   all of them and is in no suite until calls in types are built. */
+
+type waits_for =
+  | Nothing
+  /* `(m : S)` leaves out the members that S does not list. */
+  | Written_signature
+  /* `type T` in a signature hides what T is, as in Test_HiddenTypesDesign. */
+  | Hidden_types
+  | Calls_in_types;
+
+type row = {
+  name: string,
+  program: string,
+  gives,
+  waits_for,
+  /* Another answer that is reasonable too, not the one proposed. */
+  instead: option(gives),
+  /* It writes a type that has no syntax yet: a constant or a type argument in a
+     path. */
+  unread: bool,
+};
+
+let row =
+    (~waits_for=Nothing, ~instead=?, ~unread=false, name, program, gives) => {
+  name,
+  program,
+  gives,
+  waits_for,
+  instead,
+  unread,
+};
+
+let int = value =>
+  Gives({
+    ty: "Int",
+    value,
+  });
+
+let counter = "type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in\n";
+let first_alone = "type CounterOf(t) = { type T = t; let start : T; let next : T -> T; let read : T -> Int } in\nlet first : poly t -> CounterOf(t) -> t = typfun t -> fun m -> m.start in\n";
+let ids = "type Id = { type T; let of_int : Int -> T; let show : T -> Int } in\nmodule Plain = { type T = Int; let of_int = fun (n : Int) -> n; let show = fun (n : Int) -> n } in\n";
+let orders = "type Ord(a) = { let compare : (a, a) -> Int } in\nmodule IntOrd : Ord(Int) = { let compare = fun (x, y) -> x - y } in\nmodule Down : Ord(Int) = { let compare = fun (x, y) -> y - x } in\n";
+let makes =
+  counter
+  ++ "let make = fun (n : Int) -> ({ type T = Int; let start = n; let next(k) = k + 1; let read(k) = k } : Counter) in\n";
+let make_ids = "type Id = { type T; let of_int : Int -> T; let show : T -> Int } in\nlet make_id : poly a -> a -> Id = typfun a -> fun zero -> { type T = (Int, a); let of_int = fun (n : Int) -> (n, zero); let show = fun ((n, _) : (Int, a)) -> n } in\n";
+let two =
+  counter
+  ++ "module A : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in\nmodule O : Counter = { type T = Bool; let start = true; let next(b) = !b; let read(b) = if b then 1 else 0 } in\n";
+let larger =
+  orders
+  ++ "let larger : poly a -> (Ord(a), a, a) -> a = typfun a -> fun (o, x, y) -> if o.compare(x, y) <= 0 then y else x in\n";
+let modules_of_monad = "type Monad = { type T(a); let return : poly a -> a -> T(a); let bind : poly a, b -> (T(a), a -> T(b)) -> T(b) } in\nmodule M = { type T(a) = Option(a); let return = typfun a -> fun (x : a) -> Some(x) : Option(a); let bind = typfun a, b -> fun (o : Option(a), f : a -> Option(b)) -> case o | None => None : Option(b) | Some(x) => f(x) end } in\n";
+let counters_of =
+  two
+  ++ "type CounterOf(t) = { type T = t; let start : T; let next : T -> T; let read : T -> Int } in\n";
+let shift_hiding =
+  counter
+  ++ "module A : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in\nmodule I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet shift : Counter -> Counter = fun m -> { type T = m.T; let start = m.next(m.start); let next = m.next; let read = m.read } in\n";
+let firsts =
+  counters_of
+  ++ "let first : poly t -> CounterOf(t) -> t = typfun t -> fun m -> m.start in\n";
+let shifts =
+  counters_of
+  ++ "let shift : poly t -> CounterOf(t) -> CounterOf(t) = typfun t -> fun m -> { type T = t; let start = m.next(m.start); let next = m.next; let read = m.read } in\n";
+let boxes =
+  counters_of
+  ++ "type Box(a) = { type T; let wrap : a -> T; let unwrap : T -> a } in\nlet box : poly t -> CounterOf(t) -> Box(t) = typfun t -> fun m -> { type T = t; let wrap = fun x -> x; let unwrap = fun x -> x } in\n";
+let equal = "type Eq(a) = { let equal : (a, a) -> Bool } in\nmodule IntEq : Eq(Int) = { let equal = fun (x, y) -> x == y } in\nlet pair_eq : poly a, b -> (Eq(a), Eq(b)) -> Eq((a, b)) = typfun a, b -> fun (e, f) -> { let equal = fun ((x, y), (z, w)) -> e.equal(x, z) && f.equal(y, w) } in\nlet list_eq : poly a -> Eq(a) -> Eq([a]) = typfun a -> fun e -> { let equal : ([a], [a]) -> Bool = fun (xs, ys) -> case (xs, ys) | ([], []) => true | (x :: xs, y :: ys) => e.equal(x, y) && equal(xs, ys) | _ => false end } in\nlet option_eq : poly a -> Eq(a) -> Eq(Option(a)) = typfun a -> fun e -> { let equal = fun (o, p) -> case (o, p) | (None, None) => true | (Some(x), Some(y)) => e.equal(x, y) | _ => false end } in\nlet eq : poly a -> Eq(a) -> (a, a) -> Bool = typfun a -> fun e -> e.equal in\n";
+let showing = "type Show(a) = { let show : a -> String } in\nmodule IntShow : Show(Int) = { let show = fun n -> string_of_int(n) } in\nmodule BoolShow : Show(Bool) = { let show = fun b -> if b then \"yes\" else \"no\" } in\nlet pair_show : poly a, b -> (Show(a), Show(b)) -> Show((a, b)) = typfun a, b -> fun (s, t) -> { let show = fun (x, y) -> s.show(x) ++ \"&\" ++ t.show(y) } in\nlet list_show : poly a -> Show(a) -> Show([a]) = typfun a -> fun s -> { let show : [a] -> String = fun l -> case l | [] => \".\" | x :: rest => s.show(x) ++ \",\" ++ show(rest) end } in\nlet option_show : poly a -> Show(a) -> Show(Option(a)) = typfun a -> fun s -> { let show = fun o -> case o | None => \"none\" | Some(x) => \"some \" ++ s.show(x) end } in\nlet show : poly a -> Show(a) -> a -> String = typfun a -> fun s -> s.show in\n";
+let sorting =
+  orders
+  ++ "let insert : poly a -> Ord(a) -> a -> [a] -> [a] = typfun a -> fun o -> fun x -> fun l -> case l | [] => [x] | h :: t => if o.compare(x, h) <= 0 then x :: l else h :: insert@<a>(o)(x)(t) end in\nlet sort : poly a -> Ord(a) -> [a] -> [a] = typfun a -> fun o -> fun l -> case l | [] => [] | h :: t => insert@<a>(o)(h)(sort@<a>(o)(t)) end in\nlet list_ord : poly a -> Ord(a) -> Ord([a]) = typfun a -> fun o -> { let compare : ([a], [a]) -> Int = fun (x, y) -> case (x, y) | ([], []) => 0 | ([], _) => -1 | (_, []) => 1 | (h :: t, g :: s) => let c = o.compare(h, g) in if c == 0 then compare(t, s) else c end } in\n";
+let sets =
+  orders
+  ++ "let insert : poly a -> Ord(a) -> a -> [a] -> [a] = typfun a -> fun o -> fun x -> fun l -> case l | [] => [x] | h :: t => if o.compare(x, h) <= 0 then x :: l else h :: insert@<a>(o)(x)(t) end in\nlet list_ord : poly a -> Ord(a) -> Ord([a]) = typfun a -> fun o -> { let compare : ([a], [a]) -> Int = fun (x, y) -> case (x, y) | ([], []) => 0 | ([], _) => -1 | (_, []) => 1 | (h :: t, g :: s) => let c = o.compare(h, g) in if c == 0 then compare(t, s) else c end } in\ntype SetOf(a) = { type T; let empty : T; let add : (a, T) -> T; let list : T -> [a] } in\nlet make_set : poly a -> Ord(a) -> SetOf(a) = typfun a -> fun o -> { type T = [a]; let empty = []; let add = fun (x, s) -> insert@<a>(o)(x)(s); let list = fun s -> s } in\n";
+let sorting_with_num =
+  sorting
+  ++ "module Num = { let zero = 0; let compare = fun (x : Int, y : Int) -> x - y; let plus = fun (x : Int, y : Int) -> x + y } in\n";
+let sets_with =
+  sets
+  ++ "type SetWith(a, t) = { type T = t; let empty : T; let add : (a, T) -> T; let list : T -> [a] } in\n";
+let sets_of_num =
+  sets
+  ++ "module Num = { let zero = 0; let compare = fun (x : Int, y : Int) -> x - y; let plus = fun (x : Int, y : Int) -> x + y } in\n";
+let showing_and_equal =
+  showing
+  ++ "type Eq(a) = { let equal : (a, a) -> Bool } in\nmodule IntEq : Eq(Int) = { let equal = fun (x, y) -> x == y } in\nlet pair_eq : poly a, b -> (Eq(a), Eq(b)) -> Eq((a, b)) = typfun a, b -> fun (e, f) -> { let equal = fun ((x, y), (z, w)) -> e.equal(x, z) && f.equal(y, w) } in\nlet list_eq : poly a -> Eq(a) -> Eq([a]) = typfun a -> fun e -> { let equal : ([a], [a]) -> Bool = fun (xs, ys) -> case (xs, ys) | ([], []) => true | (x :: xs, y :: ys) => e.equal(x, y) && equal(xs, ys) | _ => false end } in\nlet option_eq : poly a -> Eq(a) -> Eq(Option(a)) = typfun a -> fun e -> { let equal = fun (o, p) -> case (o, p) | (None, None) => true | (Some(x), Some(y)) => e.equal(x, y) | _ => false end } in\nlet eq : poly a -> Eq(a) -> (a, a) -> Bool = typfun a -> fun e -> e.equal in\n";
+
+let programs: list((string, list(row))) = [
+  (
+    "a type parameter for what a module is about",
+    [
+      row(
+        "a module that shows the type",
+        first_alone
+        ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nfirst@<Int>(I) + 1",
+        int("1"),
+      ),
+      row(
+        "a module written out",
+        first_alone
+        ++ "first@<Int>({ type T = Int; let start = 3; let next = fun (n : Int) -> n; let read = fun (n : Int) -> n }) + 1",
+        int("4"),
+      ),
+      row(
+        "a hidden type as the argument",
+        firsts ++ "A.read(first@<A.T>(A))",
+        int("0"),
+      ),
+      row(
+        "two of the functions in a list",
+        counters_of
+        ++ "let second : poly t -> CounterOf(t) -> t = typfun t -> fun c -> c.next(c.start) in\nlet first : poly t -> CounterOf(t) -> t = typfun t -> fun m -> m.start in\ncase [first, second] | _ :: f :: _ => A.read(f@<A.T>(A)) | _ => 9 end",
+        int("1"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "a result of another module's type",
+        firsts ++ "A.read(first@<O.T>(O))",
+        Errors([
+          "first @< O.T > (O): Expecting type A.T but got inconsistent type O.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "a type argument that is another module's",
+        firsts ++ "A.read(first@<A.T>(O))",
+        Errors([
+          "O: Expecting type CounterOf(A.T) but got inconsistent type { type T = O.T; let start:T; let next:T -> T; let read:T -> Int }",
+        ]),
+      ),
+      row(
+        "a later parameter of the same type",
+        larger ++ "larger@<Int>(IntOrd, 1, 2)",
+        int("2"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "a later parameter of a hidden type",
+        larger
+        ++ "module M : { type T; let one : T; let two : T; let compare : (T, T) -> Int } = { type T = Int; let one = 1; let two = 2; let compare = fun (x : Int, y : Int) -> x - y } in\nmodule MOrd : Ord(M.T) = { let compare = M.compare } in\nlarger@<M.T>(MOrd, M.one, M.two)",
+        Gives({
+          ty: "M.T",
+          value: "2",
+        }),
+      ),
+      row(
+        "curried, with a wrong argument",
+        orders
+        ++ "let larger : poly a -> Ord(a) -> (a, a) -> a = typfun a -> fun o -> fun (x, y) -> if o.compare(x, y) <= 0 then y else x in\nlarger@<Int>(IntOrd)(1, true)",
+        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      row(
+        "some arguments left for later",
+        larger ++ "let l = larger@<Int>(IntOrd, _, _) in\nl(1, 2)",
+        int("2"),
+      ),
+      row(
+        "returned from a function",
+        firsts
+        ++ "let pick : Bool -> poly t -> CounterOf(t) -> t = fun b -> if b then first else typfun t -> fun m -> m.next(m.start) in\nA.read(pick(false)@<A.T>(A))",
+        int("1"),
+      ),
+      row(
+        "in a signature",
+        counters_of
+        ++ "module M : { let first : poly t -> CounterOf(t) -> t } = { let first = typfun t -> fun (m : CounterOf(t)) -> m.start } in\nA.read(M.first@<A.T>(A))",
+        int("0"),
+      ),
+      row(
+        "given to a function",
+        firsts
+        ++ "let both : (poly t -> CounterOf(t) -> t) -> Int = fun f -> A.read(f@<A.T>(A)) + O.read(f@<O.T>(O)) in\nboth(first)",
+        int("1"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "a function given that returns one module's type",
+        counters_of
+        ++ "let both : (poly t -> CounterOf(t) -> t) -> Int = fun f -> A.read(f@<A.T>(A)) + O.read(f@<O.T>(O)) in\nboth(typfun t -> fun m -> A.start)",
+        Errors(["A.start: Expecting type t but got inconsistent type A.T"]),
+      ),
+      row(
+        "where no type parameter is expected",
+        firsts ++ "let f : Counter -> Int = first in\nf(A)",
+        Errors([
+          "first: Expecting type Counter -> Int but got inconsistent type poly t -> CounterOf(t) -> t",
+        ]),
+      ),
+      row(
+        "the module after what has its type",
+        orders
+        ++ "let f : poly a -> (a, Ord(a)) -> Int = typfun a -> fun (x, o) -> o.compare(x, x) in\nf@<Int>(1, IntOrd)",
+        int("0"),
+      ),
+      row(
+        "the arguments as one tuple with a name",
+        larger ++ "let t = (IntOrd, 1, 2) in\nlarger@<Int>(t)",
+        int("2"),
+      ),
+      row(
+        "an if with a name",
+        firsts ++ "let m = if true then A else O in\nm.read(first@<m.T>(m))",
+        int("0"),
+      ),
+      row(
+        "a module made of a module, twice",
+        shifts
+        ++ "let a = shift@<A.T>(shift@<A.T>(A)) in\nlet b = shift@<A.T>(shift@<A.T>(A)) in\na.read(b.start)",
+        int("2"),
+      ),
+      row(
+        "recursion with the same module",
+        counters_of
+        ++ "let count : poly t -> (CounterOf(t), Int, t) -> t = typfun t -> fun (m, n, x) -> if n == 0 then x else count@<t>(m, n - 1, m.next(x)) in\nA.read(count@<A.T>(A, 3, A.start))",
+        int("3"),
+      ),
+      row(
+        "recursion with a new module each time",
+        shifts
+        ++ "let up : poly t -> (CounterOf(t), Int) -> Int = typfun t -> fun (m, n) -> if n == 0 then m.read(m.start) else up@<t>(shift@<t>(m), n - 1) in\nup@<A.T>(A, 3)",
+        int("3"),
+      ),
+      row(
+        "a module made by recursion",
+        shifts
+        ++ "let nest : poly t -> (CounterOf(t), Int) -> CounterOf(t) = typfun t -> fun (m, n) -> if n == 0 then m else nest@<t>(shift@<t>(m), n - 1) in\nlet a = nest@<A.T>(A, 3) in\nlet b = nest@<A.T>(A, 3) in\na.read(b.start)",
+        int("3"),
+      ),
+    ],
+  ),
+  (
+    "modules of different types in one list",
+    [
+      row(
+        "used by what the signature shows",
+        two
+        ++ "let total : [Counter] -> Int = fun ms -> case ms | [] => 0 | m :: rest => m.read(m.next(m.start)) + total(rest) end in\ntotal([A, O])",
+        int("1"),
+      ),
+      row(
+        "each given to a function with a type parameter",
+        firsts
+        ++ "let total : [Counter] -> Int = fun ms -> case ms | [] => 0 | m :: rest => m.read(first@<m.T>(m)) + total(rest) end in\ntotal([A, O])",
+        int("1"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "one of them shows its type",
+        two
+        ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet total : [Counter] -> Int = fun ms -> case ms | [] => 0 | m :: rest => m.read(m.next(m.start)) + total(rest) end in\ntotal([A, (I : Counter)])",
+        int("2"),
+      ),
+    ],
+  ),
+  (
+    "a module that shows a type, where it is to be hidden",
+    [
+      row(
+        ~waits_for=Hidden_types,
+        "not written",
+        counter
+        ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(I)",
+        Errors([
+          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }",
+        ]),
+      ),
+      row(
+        "written",
+        counter
+        ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf((I : Counter))",
+        int("1"),
+      ),
+      row(
+        "with a type parameter instead",
+        "type CounterOf(t) = { type T = t; let start : T; let next : T -> T; let read : T -> Int } in\nmodule I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f : poly t -> CounterOf(t) -> Int = typfun t -> fun m -> m.read(m.next(m.start)) in\nf@<Int>(I)",
+        int("1"),
+      ),
+    ],
+  ),
+  (
+    "a call twice",
+    [
+      row(
+        "with one argument",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet b = box@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        int("0"),
+      ),
+      row(
+        "once, with a second name",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet b = a in\nA.read(a.unwrap(b.wrap(A.start)))",
+        int("0"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "with two arguments",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet b = box@<O.T>(O) in\na.unwrap(b.wrap(O.start))",
+        Errors([
+          "b.wrap(O.start): Expecting type a.T but got inconsistent type b.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "with a second name for the argument",
+        boxes
+        ++ "module B = A in\nlet a = box@<A.T>(A) in\nlet b = box@<B.T>(B) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        int("0"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "with an argument that is hidden anew",
+        boxes
+        ++ "module B : Counter = A in\nlet a = box@<A.T>(A) in\nlet b = box@<B.T>(B) in\na.unwrap(b.wrap(B.start))",
+        Errors([
+          "b.wrap(B.start): Expecting type a.T but got inconsistent type b.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "with a second name for the function",
+        boxes
+        ++ "let pack = box in\nlet a = box@<A.T>(A) in\nlet b = pack@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        int("0"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "of another function that does the same",
+        boxes
+        ++ "let box2 : poly t -> CounterOf(t) -> Box(t) = typfun t -> fun m -> { type T = t; let wrap = fun x -> x; let unwrap = fun x -> x } in\nlet a = box@<A.T>(A) in\nlet b = box2@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        Errors([
+          "b.wrap(A.start): Expecting type a.T but got inconsistent type b.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        ~instead=int("0"),
+        "of a function that only calls the other",
+        boxes
+        ++ "let pack : poly t -> CounterOf(t) -> Box(t) = typfun t -> fun m -> box@<t>(m) in\nlet a = box@<A.T>(A) in\nlet b = pack@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        Errors([
+          "b.wrap(A.start): Expecting type a.T but got inconsistent type b.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "of another function of the same name",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet box : poly t -> CounterOf(t) -> Box(t) = typfun t -> fun m -> { type T = t; let wrap = fun x -> x; let unwrap = fun x -> x } in\nlet b = box@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        Errors([
+          "b.wrap(A.start): Expecting type a.T but got inconsistent type b.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        ~unread=true,
+        "without a name, and in a type",
+        boxes
+        ++ "let x : box@<A.T>(A).T = box@<A.T>(A).wrap(A.start) in\nA.read(box@<A.T>(A).unwrap(x))",
+        int("0"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        ~instead=int("0"),
+        "in an if",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        Errors([
+          "b.wrap(A.start): Expecting type a.T but got inconsistent type b.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "named by a case",
+        boxes
+        ++ "let a = box@<A.T>(A) in\ncase box@<A.T>(A) | b => A.read(a.unwrap(b.wrap(A.start))) end",
+        int("0"),
+      ),
+    ],
+  ),
+  (
+    "what the argument is",
+    [
+      row(
+        ~waits_for=Calls_in_types,
+        "a constant",
+        makes ++ "let a = make(1) in\nlet b = make(1) in\na.read(b.start)",
+        int("1"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "two constants, which decide what is hidden",
+        two
+        ++ "let pick = fun (b : Bool) -> if b then A else O in\nlet a = pick(true) in\nlet b = pick(false) in\na.read(b.start)",
+        Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        ~instead=
+          Errors([
+            "b.start: Expecting type a.T but got inconsistent type b.T",
+          ]),
+        "a constant and a name for it",
+        makes
+        ++ "let one = 1 in\nlet a = make(1) in\nlet b = make(one) in\na.read(b.start)",
+        int("1"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        ~instead=int("2"),
+        "something else",
+        makes ++ "make(1 + 1).read(make(1 + 1).start)",
+        Errors([
+          "make(1 + 1).read: Type T is hidden, and its module has no name; name the module with let first",
+          "make(1 + 1).start: Type T is hidden, and its module has no name; name the module with let first",
+        ]),
+      ),
+      row(
+        "something else, where the result's type does not depend on it",
+        makes
+        ++ "let f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(make(1 + 1))",
+        int("3"),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "a type",
+        make_ids
+        ++ "let a = make_id@<Bool>(true) in\nlet b = make_id@<Bool>(true) in\na.show(b.of_int(7))",
+        int("7"),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "two types",
+        make_ids
+        ++ "let a = make_id@<Bool>(true) in\nlet b = make_id@<Int>(1) in\na.show(b.of_int(7))",
+        Errors([
+          "b.of_int(7): Expecting type a.T but got inconsistent type b.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "a type and another name for it",
+        sets
+        ++ "type N = Int in\nlet s = make_set@<Int>(IntOrd) in\nlet t = make_set@<N>(IntOrd) in\nt.list(s.add(1, s.empty))",
+        Gives({
+          ty: "[Int]",
+          value: "[1]",
+        }),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "a type and ?",
+        sets
+        ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<?>(IntOrd) in\nt.list(s.add(1, s.empty))",
+        Errors([
+          "s.add(1, s.empty): Expecting type t.T but got inconsistent type s.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        ~unread=true,
+        "a call in a type that does not end",
+        counter
+        ++ "let forever : Int -> Counter = fun n -> forever(n) in\nlet f = fun (x : forever(1).T) -> x in\n1",
+        int("1"),
+      ),
+    ],
+  ),
+  (
+    "a signature at the binding",
+    [
+      row(
+        ~waits_for=Hidden_types,
+        "one call, two names with a signature",
+        make_ids
+        ++ "module UserId : Id = make_id@<Bool>(true) in\nmodule OrderId : Id = make_id@<Bool>(true) in\nOrderId.show(UserId.of_int(7))",
+        Errors([
+          "UserId.of_int(7): Expecting type OrderId.T but got inconsistent type UserId.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "one module, two names with a signature",
+        ids
+        ++ "module UserId : Id = Plain in\nmodule OrderId : Id = Plain in\nOrderId.show(UserId.of_int(7))",
+        Errors([
+          "UserId.of_int(7): Expecting type OrderId.T but got inconsistent type UserId.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "a name with a signature, and the call",
+        sets
+        ++ "let s = make_set@<Int>(IntOrd) in\nlet t : SetOf(Int) = s in\nt.list(s.add(1, s.empty))",
+        Errors([
+          "s.add(1, s.empty): Expecting type t.T but got inconsistent type s.T",
+        ]),
+      ),
+      row(
+        "a name with a signature that says what the type is",
+        sets_with
+        ++ "let s = make_set@<Int>(IntOrd) in\nlet t : SetWith(Int, s.T) = s in\nt.list(s.add(1, s.empty))",
+        Gives({
+          ty: "[Int]",
+          value: "[1]",
+        }),
+      ),
+    ],
+  ),
+  (
+    "what a reader sees",
+    [
+      row(
+        ~waits_for=Calls_in_types,
+        "a call's type as the result",
+        sets ++ "make_set@<Int>(IntOrd).empty",
+        Gives({
+          ty: "make_set@<Int>(IntOrd).T",
+          value: "[]",
+        }),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "a call's type in a message",
+        sets ++ "make_set@<Int>(IntOrd).empty + 1",
+        Errors([
+          "make_set @< Int > (IntOrd).empty: Expecting type Int but got inconsistent type make_set@<Int>(IntOrd).T",
+        ]),
+      ),
+    ],
+  ),
+  (
+    "what is left for a function type that names its parameter",
+    [
+      row(
+        ~waits_for=Hidden_types,
+        "a value of the hidden type of a set that the function makes",
+        sets
+        ++ "let singleton = typfun a -> fun (o : Ord(a)) -> fun (x : a) -> let s = make_set@<a>(o) in s.add(x, s.empty) in\nlet s = make_set@<Int>(IntOrd) in\ns.list(singleton@<Int>(IntOrd)(3))",
+        Errors([
+          "s.add(x, s.empty): Type s.T is hidden, and s is not in scope outside; return it in a module together with s",
+        ]),
+      ),
+      row(
+        "the same, given the set",
+        sets_with
+        ++ "let singleton : poly a, t -> SetWith(a, t) -> a -> t = typfun a, t -> fun s -> fun x -> s.add(x, s.empty) in\nlet s = make_set@<Int>(IntOrd) in\ns.list(singleton@<Int, s.T>(s)(3))",
+        Gives({
+          ty: "[Int]",
+          value: "[3]",
+        }),
+      ),
+      row(
+        "the same, where the type does not leave",
+        sets
+        ++ "let dedupe : poly a -> Ord(a) -> [a] -> [a] = typfun a -> fun o -> fun l -> let s = make_set@<a>(o) in case l | [] => [] | x :: _ => s.list(s.add(x, s.empty)) end in\ndedupe@<Int>(IntOrd)([3, 4])",
+        Gives({
+          ty: "[Int]",
+          value: "[3]",
+        }),
+      ),
+      row(
+        "the same, returned with its set",
+        sets
+        ++ "let singleton : poly a -> Ord(a) -> a -> { module S : SetOf(a); let it : S.T } = typfun a -> fun o -> fun x -> let s = make_set@<a>(o) in { module S = s; let it = s.add(x, s.empty) } in\nlet r = singleton@<Int>(IntOrd)(3) in\nr.S.list(r.it)",
+        Gives({
+          ty: "[Int]",
+          value: "[3]",
+        }),
+      ),
+      row(
+        "a monad, at the types it is used at",
+        modules_of_monad
+        ++ "type MonadAt(a, b, ma, mb) = { let return : b -> mb; let bind : (ma, a -> mb) -> mb } in\nlet pair : poly ma, mb -> MonadAt(Int, (Int, Int), ma, mb) -> ma -> mb = typfun ma, mb -> fun m -> fun x -> m.bind(x, fun n -> m.return((n, n))) in\npair@<Option(Int), Option((Int, Int))>({ let return = M.return@<(Int, Int)>; let bind = M.bind@<Int, (Int, Int)> })(Some(2))",
+        Gives({
+          ty: "Option((Int, Int))",
+          value: "Some(2, 2)",
+        }),
+      ),
+    ],
+  ),
+];
+
+/* Implicit arguments, as the editor would insert them: the choice stands in the
+   program, so each is a call as above, and no program here needs a search. A
+   module with more members than are asked for is inserted narrowed,
+   `(Num : Ord(Int))`. */
+
+let implicits: list((string, list(row))) = [
+  (
+    "sorting",
+    [
+      row(
+        "a list of numbers",
+        sorting ++ "sort@<Int>(IntOrd)([3, 1, 2])",
+        Gives({
+          ty: "[Int]",
+          value: "[1, 2, 3]",
+        }),
+      ),
+      row(
+        "a list of lists",
+        sorting ++ "sort@<[Int]>(list_ord@<Int>(IntOrd))([[2], [1, 3], [1]])",
+        Gives({
+          ty: "[[Int]]",
+          value: "[[1], [1, 3], [2]]",
+        }),
+      ),
+      row(
+        "the other ordering, chosen by hand",
+        sorting ++ "sort@<Int>(Down)([3, 1, 2])",
+        Gives({
+          ty: "[Int]",
+          value: "[3, 2, 1]",
+        }),
+      ),
+      row(
+        "an ordering of another type",
+        sorting ++ "sort@<[Int]>(list_ord@<Int>(IntOrd))([3])",
+        Errors(["3: Expecting type [Int] but got inconsistent type Int"]),
+      ),
+      row(
+        "an ordering made of the parameter",
+        sorting
+        ++ "let sort_all : poly a -> Ord(a) -> [[a]] -> [[a]] = typfun a -> fun o -> sort@<[a]>(list_ord@<a>(o)) in\nsort_all@<Int>(Down)([[1], [2]])",
+        Gives({
+          ty: "[[Int]]",
+          value: "[[2], [1]]",
+        }),
+      ),
+      row(
+        "an ordering of the user's own",
+        sorting
+        ++ "module Mod3 : Ord(Int) = { let compare = fun (x, y) -> (x - x / 3 * 3) - (y - y / 3 * 3) } in\nsort@<Int>(Mod3)([2, 4, 3])",
+        Gives({
+          ty: "[Int]",
+          value: "[3, 4, 2]",
+        }),
+      ),
+    ],
+  ),
+  (
+    "sets",
+    [
+      row(
+        ~waits_for=Calls_in_types,
+        "made in two places",
+        sets
+        ++ "let s = (let t = make_set@<[Int]>(list_ord@<Int>(IntOrd)) in t.add([1], t.empty)) in\nlet u = make_set@<[Int]>(list_ord@<Int>(IntOrd)) in\nu.list(u.add([2], s))",
+        Gives({
+          ty: "[[Int]]",
+          value: "[[1], [2]]",
+        }),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "made in two places, of two orderings",
+        sets
+        ++ "let s = (let t = make_set@<Int>(Down) in t.add(1, t.empty)) in\nlet u = make_set@<Int>(IntOrd) in\nu.list(u.add(2, s))",
+        Errors([
+          "s: Expecting type u.T but got inconsistent type make_set@<Int>(Down).T",
+        ]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "the same call twice",
+        sets
+        ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<Int>(IntOrd) in\nt.list(s.add(1, s.empty))",
+        Gives({
+          ty: "[Int]",
+          value: "[1]",
+        }),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "of two orderings",
+        sets
+        ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<Int>(Down) in\nt.list(s.add(1, s.empty))",
+        Errors([
+          "s.add(1, s.empty): Expecting type t.T but got inconsistent type s.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "a choice changed in one of two places",
+        sets
+        ++ "let s = make_set@<[Int]>(list_ord@<Int>(IntOrd)) in\nlet t = make_set@<[Int]>(list_ord@<Int>(Down)) in\nt.list(t.add([1], s.empty))",
+        Errors(["s.empty: Expecting type t.T but got inconsistent type s.T"]),
+      ),
+    ],
+  ),
+  (
+    "show and equality",
+    [
+      row(
+        "show a pair",
+        showing
+        ++ "show@<(Int, Bool)>(pair_show@<Int, Bool>(IntShow, BoolShow))((1, true))",
+        Gives({
+          ty: "String",
+          value: "\"1&yes\"",
+        }),
+      ),
+      row(
+        "show a list of Options",
+        showing
+        ++ "show@<[Option(Int)]>(list_show@<Option(Int)>(option_show@<Int>(IntShow)))([Some(1), None])",
+        Gives({
+          ty: "String",
+          value: "\"some 1,none,.\"",
+        }),
+      ),
+      row(
+        "compare pairs",
+        equal
+        ++ "eq@<(Int, [Int])>(pair_eq@<Int, [Int]>(IntEq, list_eq@<Int>(IntEq)))((1, [2]), (1, [2]))",
+        Gives({
+          ty: "Bool",
+          value: "true",
+        }),
+      ),
+      row(
+        "compare Options",
+        equal ++ "eq@<Option(Int)>(option_eq@<Int>(IntEq))(Some(1), None)",
+        Gives({
+          ty: "Bool",
+          value: "false",
+        }),
+      ),
+      row(
+        "compare a hidden type by its own module",
+        equal
+        ++ "module M : { type T; let one : T; let equal : (T, T) -> Bool } = { type T = Int; let one = 1; let equal = fun (x : Int, y : Int) -> x == y } in\nmodule MEq : Eq(M.T) = { let equal = M.equal } in\neq@<[M.T]>(list_eq@<M.T>(MEq))([M.one], [M.one])",
+        Gives({
+          ty: "Bool",
+          value: "true",
+        }),
+      ),
+    ],
+  ),
+  (
+    "in a function's own signature",
+    [
+      row(
+        "one parameter",
+        showing
+        ++ "let twice : poly a -> Show(a) -> a -> String = typfun a -> fun s -> fun x -> show@<a>(s)(x) ++ show@<a>(s)(x) in\ntwice@<Int>(IntShow)(3)",
+        Gives({
+          ty: "String",
+          value: "\"33\"",
+        }),
+      ),
+      row(
+        "two parameters on one type",
+        showing_and_equal
+        ++ "let both : poly a -> (Show(a), Eq(a), a) -> String = typfun a -> fun (s, e, x) -> if e.equal(x, x) then s.show(x) else \"\" in\nboth@<Int>(IntShow, IntEq, 3)",
+        Gives({
+          ty: "String",
+          value: "\"3\"",
+        }),
+      ),
+      row(
+        "two parameters on two types",
+        showing_and_equal
+        ++ "let both : poly a -> (Show(a), Eq(a), a) -> String = typfun a -> fun (s, e, x) -> if e.equal(x, x) then s.show(x) else \"\" in\nboth@<Bool>(BoolShow, IntEq, true)",
+        Errors([
+          "IntEq: Expecting type Eq(Bool) but got inconsistent type Eq(Int)",
+        ]),
+      ),
+    ],
+  ),
+  (
+    "a module with more members",
+    [
+      row(
+        ~waits_for=Written_signature,
+        "narrowed for a call",
+        sorting_with_num ++ "sort@<Int>((Num : Ord(Int)))([3, 1, 2])",
+        Gives({
+          ty: "[Int]",
+          value: "[1, 2, 3]",
+        }),
+      ),
+      row(
+        ~waits_for=Written_signature,
+        "narrowed inside a call",
+        sorting_with_num
+        ++ "sort@<[Int]>(list_ord@<Int>((Num : Ord(Int))))([[2], [1, 3], [1]])",
+        Gives({
+          ty: "[[Int]]",
+          value: "[[1], [1, 3], [2]]",
+        }),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "narrowed twice alike",
+        sets_of_num
+        ++ "let s = make_set@<Int>((Num : Ord(Int))) in\nlet t = make_set@<Int>((Num : Ord(Int))) in\nt.list(s.add(1, s.empty))",
+        Gives({
+          ty: "[Int]",
+          value: "[1]",
+        }),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "narrowed to what it is, beside itself",
+        sets
+        ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<Int>((IntOrd : Ord(Int))) in\nt.list(s.add(1, s.empty))",
+        Gives({
+          ty: "[Int]",
+          value: "[1]",
+        }),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        ~instead=
+          Errors([
+            "s.add(1, s.empty): Expecting type t.T but got inconsistent type s.T",
+          ]),
+        "narrowed at a name, beside narrowed at a call",
+        sets_of_num
+        ++ "module N : Ord(Int) = Num in\nlet s = make_set@<Int>(N) in\nlet t = make_set@<Int>((Num : Ord(Int))) in\nt.list(s.add(1, s.empty))",
+        Gives({
+          ty: "[Int]",
+          value: "[1]",
+        }),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "narrowed in two steps",
+        sets_of_num
+        ++ "let s = make_set@<Int>(((Num : { let zero : Int; let compare : (Int, Int) -> Int }) : Ord(Int))) in\nlet t = make_set@<Int>((Num : Ord(Int))) in\nt.list(s.add(1, s.empty))",
+        Gives({
+          ty: "[Int]",
+          value: "[1]",
+        }),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "another module that does the same",
+        sets_of_num
+        ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<Int>((Num : Ord(Int))) in\nt.list(s.add(1, s.empty))",
+        Errors([
+          "s.add(1, s.empty): Expecting type t.T but got inconsistent type s.T",
+        ]),
+      ),
+      row(
+        ~waits_for=Hidden_types,
+        "narrowed so that a type is hidden, twice",
+        shift_hiding
+        ++ "let a = shift((I : Counter)) in\nlet b = shift((I : Counter)) in\na.read(b.start)",
+        Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
+      ),
+      row(
+        ~waits_for=Calls_in_types,
+        "narrowed so that a type is hidden, with a name",
+        shift_hiding
+        ++ "module J : Counter = I in\nlet a = shift(J) in\nlet b = shift(J) in\na.read(b.start)",
+        int("1"),
+      ),
+      row(
+        ~waits_for=Written_signature,
+        "narrowed so that its hidden type keeps its name",
+        "type CounterOf(t) = { type T = t; let start : T; let next : T -> T; let read : T -> Int } in\nmodule Wide : { type T; let start : T; let next : T -> T; let read : T -> Int; let name : String } = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n; let name = \"w\" } in\nlet first : poly t -> CounterOf(t) -> t = typfun t -> fun m -> m.start in\nWide.read(first@<Wide.T>((Wide : CounterOf(Wide.T))))",
+        int("0"),
+      ),
+    ],
+  ),
+];
+
+/* The stepper takes the same steps where a type is hidden as where the signature
+   gives it, also where the module is a call. */
+let steps_of_calls =
+  Alcotest.test_case(
+    "the steps of a program with calls in types",
+    `Quick,
+    () => {
+      let program =
+        a
+        ++ "let shift = fun (m : Counter) -> ({ type T = m.T; let start = m.next(m.start); let next = m.next; let read = m.read } : Counter) in\nlet x : shift(A).T = shift(A).next(shift(A).start) in\nshift(A).read(x)";
+      let replace = (pattern, with_) =>
+        String.substr_replace_all(~pattern, ~with_);
+      let steps = program =>
+        shown_steps(program)
+        |> List.map(~f=replace("type T = Int;", "type T = ?;"));
+      Alcotest.(check(list(string)))(
+        program,
+        steps(replace("type T;", "type T = Int;", program)),
+        steps(program),
+      );
+    },
+  );
+
+let rows =
+  List.concat_map(programs @ implicits, ~f=((group, rows)) =>
+    List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
+  );
+
+/* What a row gives; [as_read] is the program as today's parser can read it. */
+let case = (~as_read, (name, { program, gives, instead, _ })) =>
+  Alcotest.test_case(name, `Quick, () =>
+    Alcotest.(check(list(string)))(
+      program
+      ++ Option.value_map(instead, ~default="", ~f=instead =>
+           "\n(the other answer: "
+           ++ String.concat(~sep="; ", show(instead))
+           ++ ")"
+         ),
+      show(gives),
+      show(given(as_read(program))),
+    )
+  );
+
+let cases = List.map(rows, ~f=case(~as_read=Fn.id)) @ [steps_of_calls];
+
+let can_be_read = (program: string): bool =>
+  switch (read(with_holes(program))) {
+  | _ => true
+  | exception _ => false
+  };
+
+let waits_for_nothing = ((_, { waits_for, _ })) =>
+  switch (waits_for) {
+  | Nothing => true
+  | Written_signature
+  | Hidden_types
+  | Calls_in_types => false
+  };
+
+let tests = (
+  "Statics.ModuleCallsDesign",
+  [
+    Alcotest.test_case(
+      "the programs that can be read are those without a new form of type",
+      `Quick,
+      () => {
+        List.iter(rows, ~f=((name, { program, unread, _ })) =>
+          Alcotest.(check(bool))(
+            name ++ "\n" ++ program,
+            !unread,
+            can_be_read(program),
+          )
+        );
+        Alcotest.(check(option(string)))(
+          "a name twice",
+          None,
+          List.find_a_dup(List.map(rows, ~f=fst), ~compare=String.compare),
+        );
+      },
+    ),
+    ...List.filter(rows, ~f=waits_for_nothing)
+       |> List.map(~f=case(~as_read=with_holes)),
+  ],
+);
