@@ -1139,8 +1139,7 @@ let match_entries =
   (matched, tys, fits_without_unexpected);
 };
 
-/* Apply inferred_label to an info record and update the map if needed.
-   Works for both exp and pat by taking updater functions. */
+/* Record the label inferred for an entry, in its info and in the map. */
 let apply_inferred_label_exp =
     (~inferred_label: option(string), info: Info.exp, m: Map.t)
     : (Info.exp, Map.t) =>
