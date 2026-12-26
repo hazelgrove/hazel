@@ -250,35 +250,6 @@ let classify_blank_lines = (seg: Segment.t): Id.Map.t(unit) => {
   set;
 };
 
-/* Re-insert blank lines into formatted segment based on piece IDs.
-   Keep two line breaks even where layout chose a space. A single
-   reinserted break there would disappear on the next format. */
-let reinsert_blank_lines =
-    (blank_ids: Id.Map.t(unit), formatted: Segment.t): Segment.t => {
-  let nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
-  let rec go = (acc, remaining_ids, formatted) =>
-    switch (formatted) {
-    | [] => List.rev(acc)
-    | [p, ...rest] =>
-      if (Piece.is_whitespace(p)) {
-        go([p, ...acc], remaining_ids, rest);
-      } else {
-        let pid = Piece.id(p);
-        if (Id.Map.mem(remaining_ids, pid)) {
-          let acc = List.drop_while(acc, ~f=Piece.is_whitespace);
-          go(
-            [p, nl(), nl(), ...acc],
-            Id.Map.remove(remaining_ids, pid),
-            rest,
-          );
-        } else {
-          go([p, ...acc], remaining_ids, rest);
-        };
-      }
-    };
-  go([], blank_ids, formatted);
-};
-
 let is_comment = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(s) => Secondary.is_comment(s)
@@ -314,6 +285,39 @@ let classify_trailing_comments = (seg: Segment.t): Id.Map.t(unit) => {
     | [_, ...rest] => go(acc, true, rest)
     };
   go(Id.Map.empty, false, seg);
+};
+
+/* Keep two breaks at a blank line even where layout chose a space.
+   Also keep a standalone comment on its own line. Otherwise it becomes
+   a trailing comment that the next format can absorb. */
+let restore_breaks =
+    (blank_ids: Id.Map.t(unit), formatted: Segment.t): Segment.t => {
+  let nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
+  let rec go = (acc, remaining_ids, formatted) =>
+    switch (formatted) {
+    | [] => List.rev(acc)
+    | [p, ...rest] =>
+      if (Piece.is_whitespace(p)) {
+        go([p, ...acc], remaining_ids, rest);
+      } else {
+        let pid = Piece.id(p);
+        if (Id.Map.mem(remaining_ids, pid)) {
+          let acc = List.drop_while(acc, ~f=Piece.is_whitespace);
+          go(
+            [p, nl(), nl(), ...acc],
+            Id.Map.remove(remaining_ids, pid),
+            rest,
+          );
+        } else if (is_comment(p) && !Id.Map.mem(absorbable_comments^, pid)) {
+          let acc = List.drop_while(acc, ~f=Piece.is_whitespace);
+          let acc = List.is_empty(acc) ? acc : [nl(), ...acc];
+          go([p, ...acc], remaining_ids, rest);
+        } else {
+          go([p, ...acc], remaining_ids, rest);
+        };
+      }
+    };
+  go([], blank_ids, formatted);
 };
 
 /* Absorb leading comment pieces from a piece list.
@@ -1449,8 +1453,8 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   let outputs = tighten_applications(outputs);
   /* Step 5: Convert to segment */
   let seg = output_to_segment(outputs);
-  /* Step 6: Re-insert blank lines from original */
-  let seg = reinsert_blank_lines(blank_lines, seg);
+  /* Step 6: Restore blank lines and standalone comments */
+  let seg = restore_breaks(blank_lines, seg);
   /* Step 7: Reassemble tiles from single-shard pieces */
   Segment.reassemble(seg);
 };

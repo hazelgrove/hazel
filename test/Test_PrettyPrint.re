@@ -630,6 +630,12 @@ let break_fun_params_tests = [
 /* === Comments (segment-path tests, preserves comments) === */
 
 let comment_tests = [
+  test_format_seg(
+    ~name="A comment after an operator stays after it",
+    ~input="1 + #c# 2",
+    ~expected="1 + #c# 2",
+    (),
+  ),
   /* Trailing comments stay on same line after comma */
   test_format_seg(
     ~name="Record trailing comments break",
@@ -890,6 +896,12 @@ x|},
   + 4 + 5
 } in
 x|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A blank line survives even in a group that fits",
+    ~input="1 +\n\n2",
+    ~expected="1 +\n\n2",
     (),
   ),
   /* Blank line preservation between let chains.

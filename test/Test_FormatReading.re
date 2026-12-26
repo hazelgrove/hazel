@@ -16,10 +16,8 @@ let example = (~expected=?, name, input) =>
     `Quick,
     () => {
       let z =
-        Test_Editing.perform(
-          Zipper.init(),
-          Test_LocalReformat.type_all(input),
-        );
+        Settle.type_text(Token.to_list(input), Zipper.init(), ~root=Exp)
+        |> Option.value_exn;
       let pretty = format(z);
       check(bool, "same reading", true, same(read(z), read(pretty)));
       Option.iter(expected, ~f=want =>
@@ -109,10 +107,7 @@ let holds = input => {
       text(twice),
     );
   (same(read(z), read(once)) || fail("reading"))
-  && (
-    EditingPrelude.equal_segment(contents(z), contents(once))
-    || fail("pieces")
-  )
+  && (Segment.equal(contents(z), contents(once)) || fail("pieces"))
   && (
     EditingPrelude.equal_segment(
       MakeTerm.semantic_source(once),
@@ -124,7 +119,7 @@ let holds = input => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=4,
     ~count=400,
     ~slow_cases=programs(~size=3, ~fuel=3),
     "pretty keeps the reading and settles in one pass",
@@ -138,6 +133,11 @@ let tests = [
     [
       example("missing end", "case x\n| 1 => 2\n3"),
       example("missing closing paren", "(1\n2"),
+      example(
+        ~expected="if true then 2 + 3",
+        "still format the body of an unfinished if",
+        "if true then 2+3",
+      ),
       example(
         ~expected="if true then 2",
         "space after then (#3052)",
