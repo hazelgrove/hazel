@@ -906,6 +906,14 @@ and uexp_to_info_map_core =
           let name = Typ.pretty_print(path);
           let root = TyVar.written(root);
           switch (at) {
+          /* Only walk to the result when there is a mark to put on it.
+             Doing it at each enclosing let revisits the same suffix. */
+          | Some(Exp(e)) =>
+            append_mark_exp(
+              m,
+              ModuleNames.result_of(e),
+              [HiddenType(Escapes(name, root))],
+            )
           | Some(term) =>
             append_mark_any(m, term, [HiddenType(Escapes(name, root))])
           | None =>
@@ -924,7 +932,7 @@ and uexp_to_info_map_core =
   let leaving = (~inner, ~final=false, ~body=?, ty, m) =>
     closing(
       ~final,
-      ~at=?Option.map(body, ~f=(e): Any.t => Exp(ModuleNames.result_of(e))),
+      ~at=?Option.map(body, ~f=(e): Any.t => Exp(e)),
       on_hidden => Typ.leave_scope(~on_hidden, ~inner, ~outer=ctx, ty),
       m,
     );
@@ -966,7 +974,11 @@ and uexp_to_info_map_core =
           ~is_ap_head,
           ~only_type,
           ~ana_written,
-          ~result=Option.exists(result_child, ~f=phys_equal(uexp)),
+          ~result=
+            switch (result_child) {
+            | Some(child) => phys_equal(child, uexp)
+            | None => false
+            },
           ~argument,
           ~ancestors,
           ~probe_ids,
@@ -4323,13 +4335,7 @@ and uexp_to_info_map_core =
             ~init=m,
             ~f=(m, (label, entry: Ctx.var_entry)) => {
               let (ty, m) =
-                export(
-                  ~siblings,
-                  ~at=Exp(ModuleNames.result_of(def)),
-                  b.ctx_scope,
-                  entry.typ,
-                  m,
-                );
+                export(~siblings, ~at=Exp(def), b.ctx_scope, entry.typ, m);
               (m, member(~label, entry, ty));
             },
           );
