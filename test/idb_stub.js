@@ -13,12 +13,21 @@ if (typeof document === "undefined") {
   // supplies the targets that change size in each layout pass.
   globalThis.ResizeObserver ??= class ResizeObserver {
     constructor(callback) { this.callback = callback; }
-    observe(target) { (target.observers ??= new Set()).add(this); }
+    observe(target) {
+      const observers = (target.observers ??= new Set());
+      // A root with a constant size reports only when observed afresh.
+      if (target === document.documentElement && !observers.has(this)) this.fresh = true;
+      observers.add(this);
+    }
     unobserve(target) { target.observers?.delete(this); }
     static deliver(targets) {
       const changes = new Map();
       for (const target of targets) {
         for (const observer of target.observers ?? []) {
+          if (target === document.documentElement) {
+            if (!observer.fresh) continue;
+            observer.fresh = false;
+          }
           if (!changes.has(observer)) changes.set(observer, []);
           changes.get(observer).push({target});
         }

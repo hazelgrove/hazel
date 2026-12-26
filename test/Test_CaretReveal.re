@@ -40,10 +40,107 @@ let burst = () => {
   close("still at the margin", 450., bottom);
 };
 
+module Js = Js_of_ocaml.Js;
+
+/* A code box that can start scrolling vertically within a pane. The
+   caret's glide rect is deliberately unavailable. */
+let page: Js.Unsafe.any =
+  Js.Unsafe.eval_string(
+    {|(() => {
+      const view = (parentNode, name, height, overflowY) => Object.assign(
+        new HTMLElement(), {parentNode, scrollHeight: 2000, clientHeight: height,
+          classList: {contains: c => c === name}, overflowY,
+          scrollTop: 0, scrollLeft: 0});
+      const main = view(null, 'main', 500, 'auto');
+      const box = view(main, 'code-scroll', 120, 'hidden');
+      const code = view(box, 'code-container', 2000, 'visible');
+      const caret = view(code, 'caret', 20, 'visible');
+      caret.style = {top:'400px',height:'20px',left:'480px',width:'10px'};
+      main.reads = 0;
+      main.getBoundingClientRect = () => {
+        ++main.reads;
+        return {top:10, bottom:10+main.clientHeight};
+      };
+      box.getBoundingClientRect = () => ({left:0, right:560,
+        top:10-main.scrollTop, bottom:10-main.scrollTop+box.clientHeight});
+      box.querySelector = () => ({getBoundingClientRect: () => ({right:60})});
+      code.getBoundingClientRect = () => ({left:60-box.scrollLeft,
+        top:10-main.scrollTop-box.scrollTop});
+      return {main, box, caret};
+    })|},
+  );
+
+let on_page = f => {
+  let p = Js.Unsafe.fun_call(page, [||]);
+  let caret = Js.Unsafe.get(p, "caret");
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => caret))),
+      ("querySelector", Js.Unsafe.inject(Js.wrap_callback(_ => caret))),
+    ],
+    () =>
+    FakePage.with_props(
+      FakePage.window,
+      [("getComputedStyle", Js.Unsafe.eval_string("(el => el)"))],
+      () =>
+      f(Js.Unsafe.get(p, "main"), Js.Unsafe.get(p, "box"), caret)
+    )
+  );
+};
+
+let frame = () =>
+  on_page((main, box, caret) => {
+    CaretReveal.reveal();
+    CaretReveal.reveal();
+    check(int, "no read at render", 0, Js.Unsafe.get(main, "reads"));
+    FakePage.layout();
+    check(int, "one read before paint", 1, Js.Unsafe.get(main, "reads"));
+    close("initially visible", 0., Js.Unsafe.get(main, "scrollTop"));
+    close(
+      "sticky numbers reduce the viewport",
+      40.,
+      Js.Unsafe.get(box, "scrollLeft"),
+    );
+    /* The origin stays fixed. A side panel shortens the viewport in a burst. */
+    Js.Unsafe.set(main, "clientHeight", 300);
+    let menu_top = ref(0.);
+    AfterLayout.schedule(() => {
+      menu_top := Js.Unsafe.get(main, "scrollTop");
+      () => ();
+    });
+    CaretReveal.reveal();
+    close("no synchronous scroll", 0., Js.Unsafe.get(main, "scrollTop"));
+    FakePage.layout();
+    close("shorter viewport", 150., Js.Unsafe.get(main, "scrollTop"));
+    close("a menu scheduled earlier sees the scroll", 150., menu_top^);
+    Js.Unsafe.set(box, "overflowY", Js.string("auto"));
+    CaretReveal.reveal();
+    FakePage.layout();
+    close("nearer scroller", 312., Js.Unsafe.get(box, "scrollTop"));
+    close("outer one stands still", 150., Js.Unsafe.get(main, "scrollTop"));
+    Js.Unsafe.set(box, "overflowY", Js.string("hidden"));
+    Js.Unsafe.set(main, "scrollHeight", 300);
+    Js.Unsafe.set(Js.Unsafe.get(caret, "style"), "left", Js.string("60px"));
+    /* A second editor draws a caret earlier in document order. */
+    let other = Js.Unsafe.get(Js.Unsafe.fun_call(page, [||]), "caret");
+    FakePage.with_props(
+      FakePage.document(),
+      [("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => other)))],
+      () => {
+        CaretReveal.reveal();
+        FakePage.layout();
+      },
+    );
+    close("horizontal only", 10., Js.Unsafe.get(box, "scrollLeft"));
+    close("no vertical scroller", 150., Js.Unsafe.get(main, "scrollTop"));
+  });
+
 let tests = (
   "CaretReveal",
   [
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
+    test_case("a reveal before paint, after layout", `Quick, frame),
   ],
 );

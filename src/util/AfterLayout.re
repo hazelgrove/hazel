@@ -2,14 +2,12 @@ open Js_of_ocaml;
 
 /* Reading layout without forcing it. A ResizeObserver reports after the
    browser lays a frame out and before it paints, so reads there cost no
-   layout of their own. One observer serves every hook, in passes: watched
-   elements whose size changed go to their watchers and the reads scheduled
-   for the frame run, then the writes these return run, so no read follows
-   a write. A scroll counts as a read: it needs layout and doesn't change
-   it. Schedule and watch from outside a pass (after_display, an event):
-   the observer would deliver from inside it a frame late. Only a frame
-   that schedules a read re-arms the observer, so an idle frame costs
-   nothing here. */
+   layout of their own. One observer serves every hook. Scrolling needs
+   layout but does not invalidate it, and changes where anchors appear.
+   Scroll first, then measure changed elements and run requested reads.
+   Only then may the writes change the layout. Schedule and watch from
+   outside a pass (after_display or an event). Doing so inside a pass
+   would deliver a frame late. An idle frame leaves the observer alone. */
 
 type write = unit => unit;
 type read = unit => write;
@@ -18,7 +16,10 @@ type read = unit => write;
    once watched, unless 0×0); it reads, as part of a pass */
 type watcher = list(Js.t(Dom_html.element)) => write;
 
-let pending: ref(list(read)) = ref([]);
+type request =
+  | Scroll(unit => unit)
+  | Read(read);
+let pending: ref(list(request)) = ref([]);
 let watchers: ref(array(watcher)) = ref([||]);
 
 let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
@@ -60,8 +61,16 @@ let pass =
       },
     );
   };
-  let reads = List.rev(pending^);
+  let (scrolls, reads) =
+    List.partition_map(
+      List.rev(pending^),
+      ~f=
+        fun
+        | Scroll(f) => Either.First(f)
+        | Read(f) => Either.Second(f),
+    );
   pending := [];
+  List.iter(scrolls, ~f=f => guard("scroll", f, ()));
   let watched =
     List.filter_map(
       ~f=
@@ -90,10 +99,9 @@ let get = (): Js.t(ResizeObserver.resizeObserver) =>
     o;
   };
 
-/* [read] runs after the next layout, before that frame's paint; the write
-   it returns runs once every read of the pass has. The root always has a
-   size, so observing it afresh always reports. */
-let schedule = (read: read): unit => {
+/* Arm a pass for the first request since the last layout. The root
+   always has a size, so observing it afresh always reports. */
+let enqueue = (request: request): unit => {
   switch (pending^) {
   | [] =>
     let o = get();
@@ -101,22 +109,26 @@ let schedule = (read: read): unit => {
     o##observe(root());
   | [_, ..._] => ()
   };
-  pending := [read, ...pending^];
+  pending := [request, ...pending^];
 };
+let schedule = read => enqueue(Read(read));
 
 /* A hidden tab can update several times before a frame is laid out.
    Queue this read at most once and look up what to measure when it runs. */
-let once = (read: read) => {
+let coalesce = (queue, f) => {
   let queued = ref(false);
   () =>
     if (! queued^) {
       queued := true;
-      schedule(() => {
+      queue(() => {
         queued := false;
-        read();
+        f();
       });
     };
 };
+
+let once = (read: read) => coalesce(schedule, read);
+let scroll = f => coalesce(f => enqueue(Scroll(f)), f);
 
 /* registers a watcher, for [watch] */
 let watcher = (f: watcher): int => {

@@ -44,12 +44,16 @@ let reveal_caret =
 };
 
 let reveal =
-  AfterLayout.once(() => {
-    Option.iter(JsUtil.get_elem_by_id_opt("caret"), ~f=caret =>
+  AfterLayout.scroll(() => {
+    let caret =
+      switch (JsUtil.get_elem_in_selected_cell("caret")) {
+      | Some(_) as el => el
+      | None => JsUtil.get_elem_by_id_opt("caret")
+      };
+    Option.iter(caret, ~f=caret =>
       Option.iter(
         JsUtil.find_ancestor_with_class(caret, "code-container"),
         ~f=reveal_caret(caret),
       )
     );
-    () => ();
   });

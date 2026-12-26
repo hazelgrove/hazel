@@ -1,10 +1,8 @@
 open Js_of_ocaml;
 
-/* Reading layout without forcing it: reads run after the browser lays a
-   frame out and before it paints (a ResizeObserver reports then), and the
-   writes they return run once every read of the pass has. A scroll counts
-   as a read. Schedule and watch from outside a pass (after_display, an
-   event). */
+/* Run after layout, before paint. Scroll first so all positions include
+   the scroll. Run every read before any of the writes they return.
+   Schedule and watch from outside a pass (after_display or an event). */
 
 type write = unit => unit;
 type read = unit => write;
@@ -18,6 +16,8 @@ let schedule: read => unit;
 
 /* Make a request function. Several calls before one pass queue one read. */
 let once: (read, unit) => unit;
+/* Like [once], for scrolls which must precede all measurements. */
+let scroll: (unit => unit, unit) => unit;
 
 /* registers a watcher, for [watch] and [unwatch] */
 let watcher: watcher => int;
