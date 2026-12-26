@@ -596,50 +596,48 @@ let check_zipper = (msg: string, z: Zipper.t) => {
   };
 };
 
-/* Parsed once for every case below: the typing parser is slow on task30,
-   and zippers are immutable. */
-let task30_zipper = lazy(Haz3lcore.Parser.to_zipper(~root=Exp, task30));
+/* Loaded as a slide is: typing task30 takes longer than the edits below. */
+let task30_zipper = () =>
+  PersistentZipper.of_slide_text(task30)
+  |> PersistentZipper.unpersist(~root=Exp);
 
 let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
   let settings = {
     ...Language.CoreSettings.on,
     probe_all: true,
   };
-  let z0 =
-    switch (Lazy.force(task30_zipper)) {
-    | Some(z) => z
-    | None => Alcotest.fail("task30 failed to parse")
-    };
+  let z0 = task30_zipper();
   let (bug_row, bug_col) = find_bug_token(task30);
   /* Selection over the `row` token, as every witness had. */
   let setup = [
     Test_Editing.move_point(~row=bug_row, ~col=bug_col, ()),
     Test_Editing.resize_point(~row=bug_row, ~col=bug_col + 3, ()),
   ];
-  let steps = setup @ edit_actions;
   let prev = ref(Language.IncrEval.empty);
-  let _final =
-    List.fold_left(
-      ~f=
-        (z, a) => {
-          let z' = Test_Editing.perform(z, [a]);
-          let step_msg = msg ++ " after " ++ Action.show(a);
-          check_zipper(step_msg, z');
-          /* Live-editor-style recompute: probe_all eval threading prev. */
-          switch (MakeTerm.from_zip_for_sem(z', ~root=Exp).term) {
-          | exp =>
-            switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
-            | (_, samples, incr) =>
-              prev := incr;
-              check_sample_values(step_msg, samples);
-            | exception _ => () /* eval failures are fine; crash is in display */
-            }
-          };
-          z';
-        },
-      ~init=z0,
-      steps,
-    );
+  let step = (z, a) => {
+    let z' = Test_Editing.perform(z, [a]);
+    let step_msg = msg ++ " after " ++ Action.show(a);
+    check_zipper(step_msg, z');
+    /* Live-editor-style recompute: probe_all eval threading prev. */
+    switch (MakeTerm.from_zip_for_sem(z', ~root=Exp).term) {
+    | exp =>
+      switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
+      | (_, samples, incr) =>
+        prev := incr;
+        check_sample_values(step_msg, samples);
+      | exception _ => () /* eval failures are fine; crash is in display */
+      }
+    };
+    z';
+  };
+  let selected = List.fold_left(~f=step, ~init=z0, setup);
+  /* A text that cannot be read loads as an empty program, without an error. */
+  Alcotest.(check(string))(
+    msg ++ ": task30 is loaded, and its `row` token is selected",
+    "row",
+    Printer.copied(~shown=false, selected).text,
+  );
+  let _final = List.fold_left(~f=step, ~init=selected, edit_actions);
   ();
 };
 
