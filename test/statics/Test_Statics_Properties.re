@@ -474,9 +474,7 @@ let tests = (
        `let` elaborates to must carry the function's type there. */
     Alcotest.test_case(
       "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
-      check_elaboration_has_type(
-        parse_exp("let f = fun x -> f(x) in f"),
-      )
+      check_elaboration_has_type(parse_exp("let f = fun x -> f(x) in f"))
     ),
     /* A type written on the binder can say less than the definition's, which is
        the one recorded: in `let f : Int -> ? = …` it is `Int -> Int`, and

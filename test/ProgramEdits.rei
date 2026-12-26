@@ -43,7 +43,8 @@ type edit =
   | Swap(int)
   /* a type function applied to another type, and to a value of that */
   | Apply(int)
-  /* an expression replaced by a literal, mostly of another type */
+  /* an expression replaced by a literal, mostly of another type, and half of
+     the times the body of a function */
   | Misplace(int);
 
 let gen: QCheck.Gen.t(edit);

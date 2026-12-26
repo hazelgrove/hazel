@@ -542,7 +542,8 @@ let apply_at_another_type = (index, exp: Exp.t): option(Exp.t) => {
   );
 };
 
-/* An expression replaced by a literal, mostly of another type */
+/* An expression replaced by a literal, mostly of another type: half of the times
+   the body of a function, whose type is seldom written at it */
 let misplace = (index, exp: Exp.t): option(Exp.t) => {
   let literal: Exp.term =
     switch (index mod 3) {
@@ -550,15 +551,31 @@ let misplace = (index, exp: Exp.t): option(Exp.t) => {
     | 1 => Atom(Bool(true))
     | _ => Atom(String("s"))
     };
-  change_exp(
-    index / 3,
-    e =>
-      Some({
-        ...e,
-        term: literal,
-      }),
-    exp,
-  );
+  let replaced = (e: Exp.t): Exp.t => {
+    ...e,
+    term: literal,
+  };
+  let anywhere = () => change_exp(index / 6, e => Some(replaced(e)), exp);
+  if (index / 3 mod 2 == 0) {
+    let in_body =
+      change_exp(
+        index / 6,
+        e =>
+          switch (e.term) {
+          | Fun(p, body, ty, name) =>
+            Some({
+              ...e,
+              term: Fun(p, replaced(body), ty, name),
+            })
+          /* No other form is a function. */
+          | _ => None
+          },
+        exp,
+      );
+    Option.is_some(in_body) ? in_body : anywhere();
+  } else {
+    anywhere();
+  };
 };
 
 type edit =
@@ -662,7 +679,7 @@ let gen = (st): edit => {
     | 2 => Delete(index)
     | 3 => Swap(index)
     | 4 => Spell_out(index)
-    | 5 => Misplace(index)
+    | 5 => Misplace(QCheck.Gen.int_range(0, 2999, st))
     | _ => Apply(index)
     };
   } else if (percent(35, st)) {

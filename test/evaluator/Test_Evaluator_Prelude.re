@@ -141,12 +141,7 @@ let eval_info_with_probes =
    has the one of the run before. So has the binding of a pattern that is put
    into one. */
 let check_same_samples =
-    (
-      msg: string,
-      term: Exp.t,
-      expected: Sample.Map.t,
-      received: Sample.Map.t,
-    )
+    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
     : unit => {
   let ids = ref(Id.Set.empty);
   let _ =

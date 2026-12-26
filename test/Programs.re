@@ -760,6 +760,17 @@ and gen_operation = (scope, t, fuel, st): string => {
     Printf.sprintf("(%s %s %s)", left, pick(operators, st), right);
   };
   switch (t) {
+  | _ when percent(10, st) =>
+    let t1 = gen_ty(scope, 0, st);
+    let bound = gen_operation(scope, option_of(t1), fuel, st);
+    let x = name(scope, t1, st);
+    Printf.sprintf(
+      "(case %s | None => %s | Some(%s) => %s end)",
+      bound,
+      gen_exp(scope, t, fuel - 1, st),
+      x,
+      gen_exp(bind(scope, x, t1), t, fuel - 1, st),
+    );
   | Int => operation(["+", "-", "*"], Int)
   | String => operation(["++"], String)
   | Bool when percent(40, st) => operation(["<", "=="], Int)
@@ -960,16 +971,16 @@ and gen_labeled_function = (scope, st) => {
   let arg = gen_ty(scope, 1, st);
   let at = instantiate(arg, t);
   let x = name(scope, at, st);
+  let inside = {
+    ...scope,
+    has_param: true,
+  };
+  /* One that is a part of something else does not get the quantifier that is
+     left out, unless it says its type. */
   let body =
-    gen_exp(
-      {
-        ...scope,
-        has_param: true,
-      },
-      t,
-      2,
-      st,
-    );
+    percent(50, st)
+      ? gen_intro(inside, t, 2, st)
+      : Printf.sprintf("(%s : %s)", gen_exp(inside, t, 2, st), show(t));
   let p = "p" ++ Int.to_string(scope.count);
   let definition =
     Printf.sprintf(

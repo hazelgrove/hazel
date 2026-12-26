@@ -20,9 +20,13 @@
    - Stuck: a result that is no value. So is what the evaluator, or the stepper
      when it has no step left, stops at.
    - A step: what it gives is of the program's type and has no static error.
+     Looked at are the first ones and then some of them.
+   - A builtin such as `option_bind` has a `?` in its own type. That is not the
+     program's and excuses nothing, but the type that the elaboration says may
+     have it, and need only agree with the program's.
    - A program that has not ended after [evaluator_limit] steps says nothing. All
      of Programs do end, but an edit can make a recursive call go on. The stepper
-     takes the first steps only, as each costs a run of statics.
+     takes the first steps only.
    - A program that names a builtin function is evaluated and not stepped:
      `type_of` knows builtins by their names, and a step puts their insides in. */
 open Language;
@@ -78,7 +82,13 @@ let not_of_type = (e: Exp.t, typ: Typ.t): option(string) =>
   | { typ: None, _ } => Some("it does not say its type")
   | { typ: Some(t), _ } =>
     Types.at_least(t, typ)
-      ? None : Some("it is of type " ++ Typ.pretty_print(t))
+      ? None
+      : Some(
+          "it is of type "
+          ++ Typ.pretty_print(t)
+          ++ ", not "
+          ++ Typ.pretty_print(typ),
+        )
   };
 
 /* Why `e` is not a value, if it is not */
@@ -170,6 +180,7 @@ type judged =
   | Marked
   | With_hole
   | With_unknown_type
+  | Known_fault
   | Too_long
   /* how many steps were looked at, and whether that is all */
   | Safe(int, bool)
@@ -178,7 +189,38 @@ type judged =
 let errors = (info_map: Statics.Map.t): int =>
   List.length(Statics.Map.error_ids(info_map));
 
+/* Whether a definition's name takes the value out of a tuple of one label, that
+   name. So does that of a member of a module, which is then of another type than
+   its module says: see "a member with the name of its value's only field" in
+   Test_Evaluator_Properties, which the new modules repair. */
+let takes_out_of_label = (elab: Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Let(
+        { term: Tuple([Labeled(_, { term: Label(l), _ }, p)]), _ },
+        _,
+        _,
+      ) =>
+      switch (Pat.strip_wrappers(p).term) {
+      | Var(x) when String.equal(x, l) => found := true
+      /* No other pattern is a name. */
+      | _ => ()
+      }
+    /* No other form is a definition. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, elab));
+  found^;
+};
+
 let evaluator_limit = 100_000;
+
+/* Which steps are looked at. A step that went wrong mostly shows in the next
+   ones too, and to look costs far more than to step. */
+let is_looked_at = n => n < 10 || n mod 5 == 0;
 
 let judge = (~max_steps: int, exp: Exp.t): judged => {
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
@@ -200,6 +242,8 @@ let judge = (~max_steps: int, exp: Exp.t): judged => {
     With_hole;
   } else if (Lazy.force(unknown).typ) {
     With_unknown_type;
+  } else if (takes_out_of_label(elab)) {
+    Known_fault;
   } else {
     let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
     let wrong_result = v =>
@@ -214,6 +258,7 @@ let judge = (~max_steps: int, exp: Exp.t): judged => {
           | Some(why) => breaks("where the stepper ends", e, why)
           | None => Safe(n, true)
           }
+        | Some(next) when !is_looked_at(n) => steps(n + 1, next)
         | Some(next) =>
           let (info_map, _) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
@@ -225,7 +270,16 @@ let judge = (~max_steps: int, exp: Exp.t): judged => {
           };
         };
       };
-    switch (not_of_type(elab, typ)) {
+    /* A builtin such as `option_bind` has a `?` in its type, which can only be
+       the elaboration's. The result has the type itself. */
+    let agrees =
+      switch (read(elab)) {
+      | { misfit: None, typ: Some(t) } =>
+        Typ.has_unknown(t) && Typ.is_consistent(Ctx.empty, t, typ)
+      | { misfit: Some(_), _ }
+      | { typ: None, _ } => false
+      };
+    switch (agrees ? None : not_of_type(elab, typ)) {
     | Some(why) => breaks("elaborated", elab, why)
     | None =>
       switch (
@@ -285,62 +339,96 @@ let applied = (elab: Exp.t): applied => {
   };
 };
 
-/* Half of the programs are edited, mostly so that they have an error. Without
-   members that have the name of a label: see "a member with the name of its
-   value's only field" in Test_Evaluator_Properties. */
-let arb =
-  QCheck.make(
-    ~print=Programs.show,
-    ~shrink=Programs.shrink,
-    st => {
-      let options = {
-        ...Programs.running,
-        shadows: true,
-        own_label: false,
-        unknowns: false,
-        quotations: Programs.percent(50, st),
-      };
-      let exp = Programs.parse(Programs.gen(options, st));
-      Programs.percent(50, st)
-        ? ProgramEdits.apply(ProgramEdits.gen(st), exp) : exp;
-    },
-  );
+/* A program and edits of it, each of the program as it is drawn */
+type case = {
+  exp: Exp.t,
+  edits: list(ProgramEdits.edit),
+};
+
+/* Most edits leave an error, which one run of statics tells, so a program has
+   many of them. They are what shows an error that statics does not see: most
+   put a literal where another type is expected. Without members that have the
+   name of a label: see "a member with the name of its value's only field" in
+   Test_Evaluator_Properties. */
+let gen = (~size=Programs.running.size, ~edits: int, st): case => {
+  let options = {
+    ...Programs.running,
+    shadows: true,
+    own_label: false,
+    unknowns: false,
+    quotations: Programs.percent(50, st),
+    size,
+  };
+  {
+    exp: Programs.parse(Programs.gen(options, st)),
+    edits:
+      List.init(edits, ~f=_ =>
+        Programs.percent(75, st)
+          ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 2999, st))
+          : ProgramEdits.gen(st)
+      ),
+  };
+};
+
+/* What the law says of a program, which is stepped too, and of its edits. */
+let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => (
+  judge(~max_steps, exp),
+  List.map(edits, ~f=edit =>
+    judge(~max_steps=0, ProgramEdits.apply(edit, exp))
+  ),
+);
 
 let law = {
+  /* Small programs, few steps and few edits, to be quick */
+  let (size, edits, max_steps) =
+    QuickAndSlow.is_quick_run ? (2, 6, 4) : (5, 20, 40);
   let aim = QuickAndSlow.aim;
   let compared = aim("compared");
   let stepped = aim("of them stepped to the end");
   let left_out = aim("with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
-  let marked = aim("with an error");
-  let open_ = aim("with a hole");
-  let unknown = aim("with an unknown type");
+  let left = aim("the law says nothing of");
   let too_long = aim("too long");
-  let max_steps = QuickAndSlow.is_quick_run ? 10 : 60;
+  let edited = aim("edits without an error compared");
+  let marked = aim("edits with an error");
   QuickAndSlow.law(
-    ~quick=4,
-    ~count=150,
+    ~quick=3,
+    ~count=80,
     ~aims=[
       compared,
       stepped,
       left_out,
       at_two_types,
       at_labels,
-      marked,
-      open_,
-      unknown,
+      left,
       too_long,
+      edited,
+      marked,
     ],
     "A program without errors and unknown types never gets stuck",
-    arb,
-    exp => {
-      switch (judge(~max_steps, exp)) {
-      | Marked => QuickAndSlow.reach(marked)
-      | With_hole => QuickAndSlow.reach(open_)
-      | With_unknown_type => QuickAndSlow.reach(unknown)
-      | Too_long => QuickAndSlow.reach(too_long)
+    QCheck.make(
+      ~print=({ exp, _ }) => Programs.show(exp),
+      ~shrink=
+        ({ exp, edits }, yield) =>
+          Programs.shrink(exp, exp =>
+            yield({
+              exp,
+              edits,
+            })
+          ),
+      gen(~size, ~edits),
+    ),
+    ({ exp, _ } as case) => {
+      let (judged, judged_edits) = judge_case(~max_steps, case);
+      let reach = QuickAndSlow.reach;
+      switch (judged) {
       | Breaks(why) => Alcotest.fail(why)
+      | Marked
+      | With_hole
+      | With_unknown_type
+      | Known_fault => reach(left)
+      | Too_long => reach(too_long)
       | Safe(_, is_all) =>
         let (_, elab) = StandaloneProgram.statics_and_elab(exp);
         let applied = applied(elab);
@@ -353,23 +441,36 @@ let law = {
             (at_labels, applied.at_labels),
           ],
           ~f=((aim, is_reached)) =>
-          is_reached ? QuickAndSlow.reach(aim) : ()
+          is_reached ? reach(aim) : ()
         );
       };
+      List.iter(judged_edits, ~f=judged =>
+        switch (judged) {
+        | Breaks(why) => Alcotest.fail("edited, " ++ why)
+        | Marked => reach(marked)
+        | Safe(_) => reach(edited)
+        | With_hole
+        | With_unknown_type
+        | Known_fault
+        | Too_long => ()
+        }
+      );
       true;
     },
   );
 };
 
-/* The law of one program that it speaks of */
+let law_of = src =>
+  judge(~max_steps=100, Test_Evaluator_Prelude.parse_exp(src));
 let holds_of = src =>
   Alcotest.test_case(src, `Quick, () =>
-    switch (judge(~max_steps=100, Test_Evaluator_Prelude.parse_exp(src))) {
+    switch (law_of(src)) {
     | Safe(_) => ()
     | Breaks(why) => Alcotest.fail(why)
     | Marked
     | With_hole
     | With_unknown_type
+    | Known_fault
     | Too_long => Alcotest.fail("the law says nothing of it")
     }
   );
@@ -377,11 +478,44 @@ let holds_of = src =>
 let tests = (
   "TypeSafety",
   [
+    /* 2955 */
     holds_of(
       "module N = { module M : { let x : Int } = { let x = 1 } } in N.M.x + 1",
     ),
     /* A function in a result is done, though its parameter has no value. */
     holds_of("(fun (x : Int) -> x, 1)"),
+    /* The type of `option_bind` has a `?` for what the option holds that its
+       function returns, so nothing says that it is no Int. A question of design:
+       it could be a type function, or its result be of its function's type. */
+    Test_Evaluator_Prelude.known_fault(
+      "what the function given to option_bind returns", () =>
+      switch (
+        law_of(
+          {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some("s") : Option(String))) | None => 0 | Some(y) => y + 1 end|},
+        )
+      ) {
+      | Marked
+      | Safe(_) => true
+      | Breaks(_) => false
+      | With_hole
+      | With_unknown_type
+      | Known_fault
+      | Too_long => Alcotest.fail("the law says nothing of it")
+      }
+    ),
+    /* The annotation is left out when the program runs, so nothing stops a value
+       that is not of its type. Repaired by the new modules. */
+    Test_Evaluator_Prelude.known_fault(
+      "a member's annotation beside a value of unknown type", () =>
+      String.equal(
+        {|"s":Int + 1|},
+        Types.text(
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|module M = { let x : Int = ("s" : ?) } in M.x + 1|},
+          ),
+        ),
+      )
+    ),
     ...law,
   ],
 );

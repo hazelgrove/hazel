@@ -315,6 +315,18 @@ let known_faults = {
     known_fault("a member with the name of its value's only field", () =>
       gives("3", "module M = { let a = (a=3) } in M.a.a")
     ),
+    /* Test_TypeSafety has the law that a step keeps the type, for programs
+       without `?`. */
+    known_fault(
+      "a step makes the type of a tuple with a hole less precise", () =>
+      List.for_all(["(_=?, ())", "[(), []].x"], ~f=src =>
+        switch (types_over_a_step(parse_exp(src))) {
+        | Some((before, after)) =>
+          Typ.is_more_precise(Ctx.empty, after, before)
+        | None => true
+        }
+      )
+    ),
     /* So is a module that is the only member of one of its own name. Repaired
        by the new modules. */
     known_fault("a module in a module of the same name", () =>
@@ -676,27 +688,6 @@ let cast_to_alias_law = {
     },
   );
 };
-
-/* A step makes a type no less precise. A program that takes none passes. */
-[@warning "-52"]
-let qcheck_preservation_test =
-  QCheck.Test.make(
-    ~name="Preservation of types",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 10),
-    uexp => {
-      switch (types_over_a_step(uexp)) {
-      | Some(types) =>
-        check_preserved(~program=QCheck_Util.show_core_exp(uexp), types)
-      | None => ()
-      /* https://github.com/hazelgrove/hazel/issues/1673 */
-      | exception (Invalid_argument("List.fold_left2")) => ()
-      /* some programs make the stepper recurse without end */
-      | exception Stack_overflow => ()
-      };
-      true;
-    },
-  );
 
 /* The literals and the unary and binary operators in a term, in order. */
 let kinds_decided = (exp: Exp.t): list(string) => {
@@ -1347,14 +1338,6 @@ let tests = (
     pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
-    /* It does not hold yet: `[(), []] .x` and `(_=?, ())` break it. */
-    test_case("Preservation of types (disabled)", `Quick, () => {
-      [@warning "-21"]
-      {
-        Alcotest.skip();
-        ignore(QCheck_alcotest.to_alcotest(qcheck_preservation_test));
-      }
-    }),
   ]
   @ numbers_are_decided_once_tests
   @ cast_to_alias_law
