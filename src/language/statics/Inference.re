@@ -213,11 +213,11 @@ let next = (t: t): known => {
          List.map(unknowns, ~f=({ id, _ }: Solver.unknown) => id),
        );
   };
-  /* [refuses]: whether a use is refused for an answer that is no error yet. */
-  let learn = (~refuses: Solver.answer => bool, answers): known => {
+  let rec learn = (~settle) => {
+    let answers = ask(~settle);
     let types =
       List.fold(answers, ~init=t.known.types, ~f=(types, (id, answer)) =>
-        switch ((answer: Solver.answer)) {
+        switch (answer) {
         | Found(ty) => Id.Map.set(types, ~key=id, ~data=ty)
         | Waits
         | Nothing
@@ -226,54 +226,57 @@ let next = (t: t): known => {
         | OutOfScope(_) => types
         }
       );
-    let missing = id =>
-      switch (
-        (List.Assoc.find_exn(answers, id, ~equal=Id.equal): Solver.answer)
-      ) {
-      | Found(_) => None
-      | (Waits | Nothing) as answer =>
-        refuses(answer) ? Some((id, Mark.Unsaid)) : None
-      | Clash(ty1, ty2) => Some((id, Mark.SaidTwice(ty1, ty2)))
-      | Endless => Some((id, Mark.InItself))
-      | OutOfScope(ty) => Some((id, Mark.OutOfScope(ty)))
+    /* A found argument can give a tuple its expected type on the next
+       walk, even where its literals disagree on this one. */
+    if (Id.Map.length(types) > Id.Map.length(t.known.types)) {
+      {
+        ...t.known,
+        types,
       };
-    let refused =
-      List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
-        switch (List.filter_map(use.unknowns, ~f=missing)) {
-        | [] => refused
-        | missing => Id.Map.set(refused, ~key=use.site, ~data=missing)
-        }
-      );
-    {
-      types,
-      refused,
+    } else {
+      let has = answer =>
+        List.exists(answers, ~f=((_, a)) => Poly.equal(a, answer));
+      if (!settle && has(Waits) && !has(Nothing)) {
+        learn(~settle=true);
+      } else {
+        /* Refuse conflicts first. A use waiting for a refused one can
+           then take its type from the program with that error in it. */
+        let conflict =
+          List.exists(answers, ~f=((_, answer)) =>
+            switch (answer) {
+            | Clash(_)
+            | Endless
+            | OutOfScope(_) => true
+            | Found(_)
+            | Waits
+            | Nothing => false
+            }
+          );
+        let missing = id =>
+          switch (List.Assoc.find_exn(answers, id, ~equal=Id.equal)) {
+          | Found(_) => None
+          | Waits when !settle => None
+          | Waits
+          | Nothing => conflict ? None : Some((id, Mark.Unsaid))
+          | Clash(ty1, ty2) => Some((id, Mark.SaidTwice(ty1, ty2)))
+          | Endless => Some((id, Mark.InItself))
+          | OutOfScope(ty) => Some((id, Mark.OutOfScope(ty)))
+          };
+        let refused =
+          List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
+            switch (List.filter_map(use.unknowns, ~f=missing)) {
+            | [] => refused
+            | missing => Id.Map.set(refused, ~key=use.site, ~data=missing)
+            }
+          );
+        {
+          types,
+          refused,
+        };
+      };
     };
   };
-  let is_news = (known: known) =>
-    Id.Map.length(known.types) > Id.Map.length(t.known.types)
-    || Id.Map.length(known.refused) > Id.Map.length(t.known.refused);
-  let is_nothing = (answer: Solver.answer) =>
-    switch (answer) {
-    | Nothing => true
-    | Found(_)
-    | Waits
-    | Clash(_)
-    | Endless
-    | OutOfScope(_) => false
-    };
-  let answers = ask(~settle=false);
-  let known = learn(~refuses=_ => false, answers);
-  if (is_news(known)) {
-    known;
-  } else if (List.exists(answers, ~f=((_, answer)) => is_nothing(answer))) {
-    /* What waits may wait for one of these. */
-    learn(
-      ~refuses=is_nothing,
-      answers,
-    );
-  } else {
-    learn(~refuses=_ => true, ask(~settle=true));
-  };
+  learn(~settle=false);
 };
 
 let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {

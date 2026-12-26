@@ -738,6 +738,13 @@ let tuple_examples = {
   let mixed = "id@<[?]>";
   [
     (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
+    /* Learning the first argument of f moves the error from g to true. */
+    (
+      "let f : a -> (a, Int) -> Int = fun x -> fun p -> 0 in "
+      ++ "let g : a -> a -> a = fun x -> fun y -> x in "
+      ++ "f@<Int>(1)(g@<(Int,Int)>((1,2))((true,3)))",
+      Error("Boolean literal: ExpectationMismatch"),
+    ),
     (map_def ++ sub ++ over_points ++ "([(10,3)],sub)", Ok("[7]")),
     (
       map_def ++ sub ++ over_points ++ "([(10,3),(b=1,a=2)],sub)",
@@ -1020,6 +1027,16 @@ let nested_examples = {
     pair ++ p ++ "pair@<[" ++ point ++ "]>([(8,9)] @ [],[p])",
     id ++ p ++ "id@<[(" ++ point ++ ",Int)]>([(p,0),((8,9),1)])",
     id ++ p ++ "id@<[" ++ point ++ "]>([(if true then (8,9) else p),p])",
+    id
+    ++ "let f : [Option(a)] -> a -> a = fun xs -> fun x -> x in "
+    ++ "f@<(Int,Int)>(id@<[Option((Int,Int))]>([]))((1,2))",
+    id
+    ++ p
+    ++ "let f : [a] -> a -> a = fun xs -> fun x -> x in f@<"
+    ++ point
+    ++ ">(id@<["
+    ++ point
+    ++ "]>([p]))((1,2))",
   ];
 };
 let check_tuple = ((src, expected)) => {
@@ -1359,7 +1376,7 @@ let tests = (
       /* Each use is known by the one before, as that gives a `poly`. */
       test_case(
         "a use that waits for too many others",
-        `Quick,
+        `Slow,
         () => {
           let src =
             id
@@ -1454,15 +1471,29 @@ let tests = (
       )
     ),
     [
-      test_case("written arguments inside other uses", `Quick, () =>
-        List.iter(inner_uses, ~f=src =>
+      test_case(
+        "written arguments inside other uses",
+        `Quick,
+        () => {
+          let waits =
+            id
+            ++ ap
+            ++ {|ap@<Int,Int>(fun x -> (let y = id@<Int>(x) in id@<Int>(y)), if true then 0 else "ill")|};
           check(
-            list(string),
-            src,
-            [],
-            messages(fst(checked(AtOnce.exp(src)))),
-          )
-        )
+            bool,
+            waits,
+            true,
+            found_can_be_written(Written.same(waits)),
+          );
+          List.iter(inner_uses, ~f=src =>
+            check(
+              list(string),
+              src,
+              [],
+              messages(fst(checked(AtOnce.exp(src)))),
+            )
+          );
+        },
       ),
     ],
     List.mapi(
@@ -1538,35 +1569,35 @@ let tests = (
       )
     ),
     Written.law(
-      ~quick=7,
+      ~quick=2,
       "a program means what it does with its type arguments written out",
       ~ill=false,
       means_what_is_written,
     ),
     Written.law(
-      ~quick=7,
+      ~quick=1,
       ~is_said=true,
       "a program that says all other types is the one with its type arguments",
       ~ill=false,
       is_as_written,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=2,
       "no type has an unknown that is looked for",
       ~ill=true,
       nothing_is_open,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=2,
       "the type arguments that are found can be written",
       ~ill=true,
       found_can_be_written,
     ),
-    Written.law(~quick=5, "no type argument depends on an id", ~ill=true, p =>
+    Written.law(~quick=3, "no type argument depends on an id", ~ill=true, p =>
       fresh_ids_change_nothing(p)
     ),
     Written.law(
-      ~quick=3,
+      ~quick=2,
       /* A program is checked once for each of its definitions. */
       ~count=300,
       "code after a definition changes nothing in it",
@@ -1574,7 +1605,7 @@ let tests = (
       code_after_changes_nothing,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=2,
       "an elaborated program is checked as the program was",
       ~ill=false,
       elaborated_is_as_written,

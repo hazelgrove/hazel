@@ -345,9 +345,10 @@ let solve =
       List.filter(givens, ~f=((origin, _)) =>
         switch (origin) {
         | InType
-        | Supplied
-        | PartOfUnknown => true
+        | Supplied => true
         | Joined => !tuple
+        /* A part of an unknown has no type yet to outrank a literal. */
+        | PartOfUnknown
         | Expected
         | FromLiteral => false
         }
@@ -486,12 +487,12 @@ let solve =
         ~f=((origin, (ctx, given))) => {
           let given = resolve(ctx, given);
           switch (find(id), given.term) {
-          /* The parts of a `?` are `?`. What else is found to be given says what
-             its parts are in the next walk. */
-          | _
+          /* The parts of a `?` are `?`. If the whole has just become
+             known, wait for its parts before committing to a literal. */
+          | (Some((id, cell)), _)
               when
                 Poly.equal(origin, PartOfUnknown) && !Typ.is_unknown(given) =>
-            ()
+            set_waits(id, cell)
           | (Some((id, cell)), Unknown(Open(other, path)))
               when Option.is_some(find(other)) =>
             /* One that is not given anything is told below. */
