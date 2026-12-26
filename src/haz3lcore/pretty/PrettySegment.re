@@ -15,10 +15,11 @@ open Poly;
    rest of the segment after `->` may include operators that bind looser
    than `fun`, which are NOT part of the body in the parsed term.
 
-   The pretty printer works at the segment level, not the term level. The
-   split_at_comma workaround and precedence-aware infix chains are sufficient
-   for formatting. Full Skel/MakeTerm integration would add complexity for
-   marginal benefit.
+   Unfinished tiles add a dependency in the other direction. Before
+   MakeTerm parses precedence, CanonicalCompletion partitions the segment
+   at blank lines and by relative indentation, and uses line breaks to
+   limit the reach of missing openers. Indentation.level_map sees only
+   the breaks left after layout. It cannot recover a lost boundary.
 
    == On-Demand Tile Decomposition ==
 
