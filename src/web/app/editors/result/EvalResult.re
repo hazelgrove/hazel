@@ -986,7 +986,8 @@ module View = {
     let running =
       switch (result) {
       | ResultPending(_) => ["running"]
-      | _ => []
+      | ResultOk(_)
+      | ResultFail(_) => []
       };
     let proofs =
       switch (outcome, Theorems.Model.get_score(model.theorems)) {
