@@ -620,6 +620,7 @@ module View = {
                                     | _ => None
                                     },
                                 }),
+                              ~lines=false,
                               ~dynamics=Dynamics.Map.empty,
                               editor,
                             ),
