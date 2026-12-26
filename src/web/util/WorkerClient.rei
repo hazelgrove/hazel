@@ -20,6 +20,27 @@ type deadline_check =
   | Postpone;
 let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
 let cancel: unit => unit;
+let worker_ref:
+  ref(
+    option(
+      WorkerServer.Js.t(
+        Js_of_ocaml.Worker.worker(
+          WorkerServer.Active.request,
+          WorkerServer.Active.response,
+        ),
+      ),
+    ),
+  );
+let create_worker:
+  ref(
+    string =>
+    WorkerServer.Js.t(
+      Js_of_ocaml.Worker.worker(
+        WorkerServer.Active.request,
+        WorkerServer.Active.response,
+      ),
+    ),
+  );
 let get_worker:
   unit =>
   WorkerServer.Js.t(

@@ -31,7 +31,7 @@ let columns: list(PerfFormat.column(EvalMetrics.record)) = [
   },
   {
     label: "status",
-    tooltip: "Outcome: pending (awaiting response), ok, fail (evaluator error), or timeout.",
+    tooltip: "Outcome: pending (awaiting response), ok, fail (evaluator error or worker failure), or timeout.",
     cell: r => {
       let (label, outcome) = status(r.status);
       PerfFormat.status_cell(~outcome, label);

@@ -62,7 +62,8 @@ module ServerMessage: {
     | ReusePlan(reuse_plan)
     | Stream(stream)
     | Result(result)
-    | Coverage(string);
+    | Coverage(string)
+    | DecodeError(string);
 };
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type encoding =
@@ -80,10 +81,16 @@ module type ENCODING = {
   let size_response: response => Core.Byte_units.t;
 };
 module DirectEncoding: ENCODING;
+module MarshalNegZero: {
+  let neg_zero_prefix: char;
+  let to_string: 'a => string;
+  let from_string: string => 'a;
+};
 module MarshalEncoding: ENCODING;
 module SexpEncoding: ENCODING;
 let module_of_encoding: encoding => (module ENCODING);
 module Active = MarshalEncoding;
+let decode_error: (string, exn) => string;
 let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
@@ -110,4 +117,11 @@ let incremental_min_prev_steps: int;
 let predict_reuse_for_request:
   ((key, Request.value)) =>
   (key, Language.IncrEval.t(Language.EvaluatorState.t));
+let handle_request:
+  (
+    ~on_evaluate: Request.t => unit,
+    ~post: ServerMessage.t => unit,
+    Active.request
+  ) =>
+  unit;
 let install_message_handler: unit => unit;

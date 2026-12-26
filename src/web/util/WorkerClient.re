@@ -145,48 +145,6 @@ let cancel = (): unit => {
   latest_request := None;
 };
 
-let setup_worker_message_handler = worker => {
-  worker##.onmessage :=
-    Dom.handler(evt => {
-      /* Stop the latency clock first thing, before any decode/benchmark. */
-      let now = Util.JsUtil.precise_timestamp();
-      switch (Active.decode_response(evt##.data)) {
-      | ServerMessage.Ack({ request_id }) =>
-        /* Liveness only — reuse tinting arrives next via ReusePlan. */
-        with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({ request_id, initial }) =>
-        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
-      | ServerMessage.Stream({ request_id, key, update }) =>
-        with_latest(request_id, latest =>
-          latest.callbacks.on_stream(key, update)
-        )
-      | ServerMessage.Result(result) as msg =>
-        with_latest(
-          result.request_id,
-          latest => {
-            clear_timeouts();
-            latest_request := None;
-            /* Hand the result off first; benchmarking the other encodings
-             * can take tens of ms and must not delay evaluation latency. */
-            latest.callbacks.on_result(result.response);
-            WorkerMetrics.record_response(result.request_id, msg);
-            EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
-          },
-        )
-      | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
-      };
-      Js._true;
-    });
-};
-
-let init_worker
-    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
-    () => {
-  let worker = Worker.create(name);
-  setup_worker_message_handler(worker);
-  worker;
-};
-
 /* Main starts the worker at page load (see there); get_worker also creates
    it on first use if nothing has yet. Not at module init: the test binary
    links this module (via ScratchMode) under node, where Worker doesn't
@@ -195,43 +153,127 @@ let worker_ref:
   ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
   ref(None);
 
-let get_worker = () =>
+/* Set when a worker has been retired so the next successful creation counts
+ * as a restart rather than counting before a replacement exists. */
+let worker_retired = ref(false);
+
+let retire_worker = () =>
+  switch (worker_ref.contents) {
+  | None => ()
+  | Some(w) =>
+    w##terminate;
+    worker_ref.contents = None;
+    retired_coverage := worker_coverage();
+    live_coverage := None;
+    worker_retired := true;
+  };
+
+/* Without a decoded request_id the channel is unusable. Stop its timers and
+ * deliver an error to every waiting cell. The next request gets a new worker. */
+let fail_worker = message => {
+  retire_worker();
+  switch (latest_request^) {
+  | None => Console.console##error(Js.string(message))
+  | Some(latest) =>
+    cancel();
+    EvalMetrics.record_failure(~id=latest.request.request_id);
+    let error = Error(Language.ProgramResult.UnknownException(message));
+    latest.callbacks.on_result(
+      List.map(latest.request.batch, ~f=((key, _)) => (key, error)),
+    );
+  };
+};
+
+let error_retry_base_ms = 500;
+
+let create_worker:
+  ref(string => Js.t(Worker.worker(Active.request, Active.response))) =
+  ref(Worker.create);
+
+let rec setup_worker_message_handler = worker => {
+  /* Queued events from a retired worker must not interfere with a scheduled
+   * retry or its successor. */
+  let is_current = () => Option.exists(worker_ref^, ~f=phys_equal(worker));
+  /* A brief failure to load worker.js fires onerror before any Ack arrives;
+   * retry with backoff before failing cells, using the same retry budget as
+   * missing Acks. Errors after Ack or once retries are exhausted fail cells. */
+  worker##.onerror :=
+    Dom.handler(_ => {
+      if (is_current()) {
+        switch (latest_request^) {
+        | Some(latest)
+            when
+              Option.is_some(ack_timeout_id^)
+              && latest.ack_retries < max_ack_retries =>
+          retire_worker();
+          schedule_error_retry(latest);
+        | Some(_)
+        | None =>
+          fail_worker("Evaluation worker failed. Try reloading the page.")
+        };
+      };
+      Js._true;
+    });
+  worker##.onmessage :=
+    Dom.handler(evt => {
+      if (is_current()) {
+        /* Stop the latency clock first thing, before any decode/benchmark. */
+        let now = Util.JsUtil.precise_timestamp();
+        switch (Active.decode_response(evt##.data)) {
+        /* `exn` is extensible; any decoding failure leaves an unusable response
+         * with no trustworthy request_id, so every exception must fail the worker. */
+        | exception exn => fail_worker(decode_error("response", exn))
+        | ServerMessage.DecodeError(message) => fail_worker(message)
+        | ServerMessage.Ack({ request_id }) =>
+          /* Liveness only — reuse tinting arrives next via ReusePlan. */
+          with_latest(request_id, _ => clear_timer(ack_timeout_id))
+        | ServerMessage.ReusePlan({ request_id, initial }) =>
+          with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+        | ServerMessage.Stream({ request_id, key, update }) =>
+          with_latest(request_id, latest =>
+            latest.callbacks.on_stream(key, update)
+          )
+        | ServerMessage.Result(result) as msg =>
+          with_latest(
+            result.request_id,
+            latest => {
+              clear_timeouts();
+              latest_request := None;
+              /* Hand the result off first; benchmarking the other encodings
+               * can take tens of ms and must not delay evaluation latency. */
+              latest.callbacks.on_result(result.response);
+              WorkerMetrics.record_response(result.request_id, msg);
+              EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
+            },
+          )
+        | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+        };
+      };
+      Js._true;
+    });
+}
+and init_worker = (): Js.t(Worker.worker(Active.request, Active.response)) => {
+  let worker = create_worker^(name);
+  setup_worker_message_handler(worker);
+  worker;
+}
+and get_worker = () =>
   switch (worker_ref.contents) {
   | Some(w) => w
   | None =>
     let w = init_worker();
     worker_ref.contents = Some(w);
+    if (worker_retired^) {
+      worker_retired := false;
+      EvalMetrics.incr_restarts();
+    };
     w;
-  };
-
-let restart_worker = (): unit => {
-  EvalMetrics.incr_restarts();
-  switch (worker_ref.contents) {
-  | Some(w) => w##terminate
-  | None => ()
-  };
-  retired_coverage := worker_coverage();
-  live_coverage := None;
-  worker_ref.contents = Some(init_worker());
-};
-
-/* Wall-clock cap for the whole request (including ACK wait). On expiry the
- * worker is terminated so a runaway eval cannot keep a core busy after the
- * UI has already shown Timeout. */
-let start_eval_timeout = latest => {
-  clear_timer(eval_timeout_id);
-  set_deadline(eval_timeout_id, ~delay_ms=eval_timeout_ms, () =>
-    with_latest(
-      latest.request.request_id,
-      latest => {
-        restart_worker();
-        fail_latest(latest);
-      },
-    )
-  );
-};
-
-let rec start_ack_timeout = (~cold_start, latest) => {
+  }
+and restart_worker = (): unit => {
+  retire_worker();
+  ignore(get_worker());
+}
+and start_ack_timeout = (~cold_start, latest) => {
   clear_timer(ack_timeout_id);
   let duration = cold_start ? ack_cold_start_timeout_ms : ack_timeout_ms;
   set_deadline(ack_timeout_id, ~delay_ms=duration, () =>
@@ -249,6 +291,47 @@ let rec start_ack_timeout = (~cold_start, latest) => {
         post_evaluate(get_worker(), latest.request);
         start_ack_timeout(~cold_start=true, latest);
       }
+    )
+  );
+}
+and schedule_error_retry = (latest: latest) => {
+  let retry = latest.ack_retries + 1;
+  let latest = {
+    ...latest,
+    ack_retries: retry,
+  };
+  latest_request := Some(latest);
+  let delay_ms = error_retry_base_ms lsl (retry - 1);
+  clear_timer(ack_timeout_id);
+  ack_timeout_id :=
+    Some(
+      Dom_html.window##setTimeout(
+        Js.wrap_callback(() =>
+          with_latest(
+            latest.request.request_id,
+            latest => {
+              post_evaluate(get_worker(), latest.request);
+              start_ack_timeout(~cold_start=true, latest);
+            },
+          )
+        ),
+        Js.float(float_of_int(delay_ms)),
+      ),
+    );
+};
+
+/* Wall-clock cap for the whole request (including ACK wait). On expiry the
+ * worker is terminated so a runaway eval cannot keep a core busy after the
+ * UI has already shown Timeout. */
+let start_eval_timeout = latest => {
+  clear_timer(eval_timeout_id);
+  set_deadline(eval_timeout_id, ~delay_ms=eval_timeout_ms, () =>
+    with_latest(
+      latest.request.request_id,
+      latest => {
+        restart_worker();
+        fail_latest(latest);
+      },
     )
   );
 };
@@ -344,7 +427,8 @@ let request =
       ack_retries: 0,
     };
     latest_request := Some(latest);
+    let cold_start = Option.is_none(worker_ref.contents);
     post_evaluate(get_worker(), latest.request);
     start_eval_timeout(latest);
-    start_ack_timeout(~cold_start=false, latest);
+    start_ack_timeout(~cold_start, latest);
   };
