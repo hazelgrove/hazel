@@ -1,24 +1,5 @@
 open Util;
 
-/* A program's items by piece structure alone. A level is the program's top
-   level, a module literal's member list or a member that is a let chain; its
-   spans are its items, whose slices partition it. Split down to definitions,
-   never inside one. A signature's body is not a level: what is per item takes
-   the item it is in whole. Pure: no parse, no statics. Levels are memoized on
-   their pieces.
-
-   Completion cuts the top level finer than this (Segment.top_items). Here an
-   unfinished `let x =` holds all that follows it, as it does in the parse;
-   completion has to say where it ends, so it starts from every place where an
-   item could, and joins the parts again that belong together
-   (CanonicalCompletion.complete_slices). An expression level's cuts here are
-   among the cuts there (Test_ItemSpans), and what an `...in` item is is said
-   once, in Segment.is_in_tile. Below the top level completion divides by
-   [module_item] and [chain_item].
-
-   The rest (levels from [top] down, [Read], [separators]) is for the parse and
-   the layout by items, which are to come; until then only tests read it. */
-
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
      `;` */

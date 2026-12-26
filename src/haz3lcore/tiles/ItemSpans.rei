@@ -14,9 +14,8 @@
    once, in Segment.is_in_tile. Below the top level completion divides by
    [module_item] and [chain_item].
 
-   The rest (levels from [top] down, [Read], [separators]) is what the parse and
-   the layout by items call, the next part of this work (#2937); until then only
-   tests read it. */
+   The rest (levels from [top] down, [Read], [separators]) is for the parse and
+   the layout by items, which are to come; until then only tests read it. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
