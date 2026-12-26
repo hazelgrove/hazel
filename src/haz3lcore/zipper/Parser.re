@@ -428,6 +428,15 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
+  /* A blank is necessary for a cut. Reject an overlong run anywhere
+     before typing even the first key. A blank is not sufficient, so keep
+     counting to the actual cuts below. */
+  let rec fits = (chars, cs) =>
+    switch (cs) {
+    | [] => true
+    | [c, ...rest] =>
+      chars < max_uncut && fits(is_blank(c) ? 0 : chars + 1, rest)
+    };
   let rec go = (settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | [] => Some((settled, put_back(z, cuts)))
@@ -456,7 +465,9 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
         }
       }
     };
-  go([], [], 0, z, Token.to_list(str));
+  let cs = Token.to_list(str);
+  String.length(str) > max_uncut && !fits(0, cs)
+    ? None : go([], [], 0, z, cs);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if

@@ -515,10 +515,22 @@ let tests = (
           true,
           fits("[1, 2, 3, 4, 5, 6]"),
         );
+        Alcotest.(check(bool))("at the limit", true, fits("1+2+3+4+55"));
         Alcotest.(check(bool))(
-          "one long piece",
+          "a blank between openers leaves no settled piece",
           false,
-          fits("[1,2,3,4,5,6]"),
+          fits("((((( ((((("),
+        );
+        let before = Segment.tiles_remolded^;
+        Alcotest.(check(bool))(
+          "one long piece after a short one",
+          false,
+          fits("1 ; [1,2,3,4,5,6] ; 7"),
+        );
+        Alcotest.(check(int))(
+          "refused before typing",
+          before,
+          Segment.tiles_remolded^,
         );
       },
     ),
