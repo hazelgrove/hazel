@@ -685,6 +685,10 @@ module DeckHistory = {
         [(1, Delete), (1, Commit), (0, Switch), (0, Commit)],
       ),
       test(
+        "closing on a deleted slide leaves it deleted",
+        [(1, Delete), (1, Commit), (0, Switch)],
+      ),
+      test(
         "both additions get a name and later edits keep it",
         [
           (0, Add),

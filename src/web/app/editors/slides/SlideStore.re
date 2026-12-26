@@ -266,9 +266,7 @@ let reconcile = (mode, meta, ~writing, before, found) => {
     let active = List.nth_exn(meta.names, meta.current);
     let has = names => List.mem(names, ~equal=String.equal);
     let editing = name =>
-      String.equal(name, active)
-      || writing(slide_key(mode, name))
-      || writing(agent_key(mode, name));
+      writing(slide_key(mode, name)) || writing(agent_key(mode, name));
     let kept =
       List.filter(disk.names, ~f=n => !has(old, n) || has(meta.names, n));
     let names =
@@ -281,8 +279,17 @@ let reconcile = (mode, meta, ~writing, before, found) => {
           failwith("overlapping slide keys");
         }
       );
+    /* Switching to a slide another tab deleted is not an edit. Keep
+       the stored selection when the requested slide no longer exists. */
+    let position = name =>
+      List.findi(names, ~f=(_, n) => String.equal(n, name))
+      |> Option.map(~f=fst);
     let current =
-      List.findi_exn(names, ~f=(_, n) => String.equal(n, active)) |> fst;
+      Option.value_or_thunk(position(active), ~default=() =>
+        List.nth(disk.names, disk.current)
+        |> Option.bind(~f=position)
+        |> Option.value(~default=0)
+      );
     encode({
       names,
       current,
