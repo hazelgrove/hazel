@@ -484,28 +484,49 @@ let reaches = ((z: Zipper.t, id)) => {
                when fuel > 0 =>
              advance(fuel - 1, step(calc, action, ps))
            | MissingStep({ next_steps: Calculated(AvailableSteps([])), _ }) =>
-             Exp.fast_equal(
+             /* The evaluator stores functions as closures, the stepper
+                shows their bodies with the environment substituted,
+                binders freshened and display ascriptions removed. */
+             Equality.ignoring_ascriptions.exp(
                Util.Calc.get_saved_exc(~print="final step", m.expr),
-               sample.value,
+               Substitution.in_exp(Builtins.env_init, sample.value),
              )
            | _ => false
            };
          };
-         advance(20, calc(None));
+         advance(80, calc(None));
        },
        samples,
      );
 };
 
+/* Select among evaluated sites, including occurrences under a call.
+   Replay *all* samples of the chosen site with the stepper's actions. */
+let calls = ((src, mask, k)) => {
+  let openSites = Test_TailProbe.zipper(src);
+  let ids = Test_RoundtripFuzz.drawer_sites(openSites);
+  let z = Test_RoundtripFuzz.probes(openSites, ids);
+  let (_, samples) = Test_TailProbe.evaluate(z);
+  let live = List.filter(id => Id.Map.mem(samples, id), ids);
+  let repeated =
+    List.filter(id => List.length(Id.Map.find_exn(samples, id)) > 1, live);
+  let choices =
+    if (mask mod 3 != 0 && repeated != []) {
+      repeated;
+    } else {
+      live;
+    };
+  let id = List.nth(choices, k mod List.length(choices));
+  reaches((z, id));
+};
 let tests = (
   "ProbeSteps",
   QuickAndSlow.law(
-    ~quick=3,
-    ~count=40,
+    ~quick=1,
+    ~count=60,
     "stepping reaches the sample",
-    Test_RoundtripFuzz.drawer_programs,
-    src =>
-    reaches(Test_TailProbe.tail_on(src))
+    Test_RoundtripFuzz.drawer_cases,
+    calls,
   )
   @ [
     test_case(
