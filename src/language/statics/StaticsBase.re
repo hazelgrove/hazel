@@ -1269,7 +1269,7 @@ let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
       | [_, ..._] as scope =>
         ObjectTable.find_or_add(of_scope, scope, Typ.new_normal_forms)
       };
-    Typ.normal_form(~forms, ctx, ty);
+    Typ.normal_form(~forms, ctx, ty) |> Typ.erase_hidden(ctx);
   };
 };
 

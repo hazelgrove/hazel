@@ -61,12 +61,12 @@ type hidden_error =
   | ExposedReadonly(string)
   | MisplacedPrivate
   | PrivateInSignature
-  | MisplacedReadonly
-  | ExtraMember(string);
+  | MisplacedReadonly;
 
 [@deriving (show({with_path:false}),sexp,yojson,variants)]
 type t =
   | HiddenType(hidden_error)
+  | ModuleExtraMember(string)
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)

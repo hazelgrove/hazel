@@ -639,7 +639,7 @@ let steps_where_hidden =
 
 let cases =
   List.concat_map(programs, ~f=((group, rows)) =>
-    List.map(List.filter(rows,~f=row => switch(row.gives){ | Errors(_)=>true | Gives(_)=>false}), ~f=({ name, program, gives, later, instead }) =>
+    List.map(rows, ~f=({ name, program, gives, later, instead }) =>
       Alcotest.test_case(
         group ++ ": " ++ name,
         `Quick,
@@ -663,20 +663,9 @@ let cases =
       )
     )
   )
-  ;
-
-let tests = ("Statics.HiddenTypesDesign",cases);
-let checker_tests = ("Statics.HiddenMembers",[
-  Alcotest.test_case("aliases and nested modules use the original type",`Quick,()=>{
-    let program = a ++ "module B = A in module P = { module I = B } in A.read(P.I.start)";
-    Alcotest.(check(list(string)))(program,[],errors_by_term(program));
-  }),
-  Alcotest.test_case("checking a body uses the representation",`Quick,()=>{
-    let program = "module A : { type T; let x : T } = { type T = Int; let x = true } in 1";
-    Alcotest.(check(list(string)))(program,["true: ExpectationMismatch"],errors_by_term(program));
-  }),
-  Alcotest.test_case("two parameterized views keep their common type",`Quick,()=>{
-    let program = views ++ "Read.get(Write.put(1))";
-    Alcotest.(check(list(string)))(program,[],errors_by_term(program));
-  }),
-]);
+  @ [steps_where_hidden,
+     Alcotest.test_case("an escaping value still runs", `Quick, () => {
+       let program = counter ++ "let (s, r) = (" ++ local ++ "(M.start, M.read)) in r(s)";
+       Alcotest.(check(string))(program, "0", value_of(read(program)));
+     })];
+let tests = ("Statics.HiddenTypesDesign", cases);

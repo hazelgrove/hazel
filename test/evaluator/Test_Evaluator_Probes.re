@@ -1096,6 +1096,11 @@ in quicksort([5, 0, 9, 3, 1])|},
 
 let module_tests = [
   probe_line_test(
+    "A probe on a private value shows the value",
+    {|module A : { type T; let x : T } = { type T = Int; let x = 4 } in ^^probe(A.x)|},
+    [(0, ["4"])],
+  ),
+  probe_line_test(
     "Probe inside module body",
     {|let m = { let x = ^^probe(1 + 2) } in m.x|},
     [(0, ["3"])],

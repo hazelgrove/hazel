@@ -342,12 +342,13 @@ let hidden_error: Mark.hidden_error => string =
   | ExposedReadonly(name) => "Type member " ++ name ++ " is readonly but its signature shows it"
   | MisplacedPrivate => "private can only precede let"
   | PrivateInSignature => "A signature cannot declare private members"
-  | MisplacedReadonly => "readonly must precede a type with a sum definition"
-  | ExtraMember(name) => "Module has members its signature does not declare: " ++ name;
+  | MisplacedReadonly => "readonly must precede a type with a sum definition";
+let extra_member = name => "Module has members its signature does not declare: " ++ name;
 
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
+  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
@@ -519,6 +520,7 @@ let exp_mark_to_string =
     )
   | LabelNotFound(name, labels) =>
     string_of_parts(~ctx, label_not_found_parts(name, labels))
+  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | ModuleMissingMembers(names) =>
     string_of_parts(~ctx, module_missing_members_parts(names))
@@ -631,6 +633,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
   | TypWantProduct(ty) => string_of_parts(~ctx, want_product_parts(ty))
+  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
@@ -731,7 +734,7 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | HiddenType(_) | ModuleMissingMembers(_)
+  | ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | BadOperator(_)
@@ -792,7 +795,7 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | HiddenType(_) | ModuleMissingMembers(_)
+  | ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)
