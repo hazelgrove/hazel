@@ -28,12 +28,13 @@ type var_entry = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
-  /* What statics calls the variable: no other in scope has this name. */
+  /* What statics calls the variable, by the site that binds it: no other in
+     scope has this name. */
   name: TyVar.t,
   /* What the term being read calls it: its binder's name there. A use in the
-     term is resolved by this name ([lookup_in_term]). The two differ where
-     statics renamed the binder apart from one in scope; and the name in a term
-     may itself be a renaming, where elaboration made the term. */
+     term is resolved by this name ([lookup_in_term]). A program's binder has
+     the name written; one in a term that elaboration made has the name statics
+     gave it, or a renaming. */
   in_term: TyVar.t,
   id: Id.t,
   kind,
@@ -82,7 +83,7 @@ type names = {
   /* By what a term calls the variable (in_term). */
   tvars_in_term: TyVarMap.t(tvar_entry),
   livelits: Maps.StringMap.t(LivelitCtx.raw_livelit),
-  /* These entries from the newest type entry on (see the function below). */
+  /* These entries from the newest on that a type can name (see is_in_types). */
   type_scope: list(entry),
 };
 
@@ -124,6 +125,15 @@ let no_names: names = {
   livelits: Maps.StringMap.empty,
   type_scope: [],
 };
+
+/* Whether a type, or an expression in one, can name the entry: a type, or a
+   capitalized name, which is a module's or a constructor's. */
+let is_in_types: entry => bool =
+  fun
+  | TVarEntry(_)
+  | ConstructorEntry(_) => true
+  | VarEntry({ name, _ }) => Token.is_ctr(name)
+  | LivelitEntry(_) => false;
 
 let add_name = (entry: entry, names: names): names => {
   let named = name =>
@@ -191,15 +201,12 @@ let rec names_of = (entries: list(entry)): names =>
           switch (entries) {
           | [entry, ...rest] when left > 0 =>
             let names = add_name(entry, add(rest, left - 1));
-            switch (entry) {
-            | TVarEntry(_) => {
+            is_in_types(entry)
+              ? {
                 ...names,
                 type_scope: entries,
               }
-            | VarEntry(_)
-            | ConstructorEntry(_)
-            | LivelitEntry(_) => names
-            };
+              : names;
           | []
           | [_, ..._] => names_of(entries)
           };
@@ -242,7 +249,7 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
    types' references to its name. Statics binds a written binder through
-   Typ.bind_tvar, which renames it apart first, and a module's name through
+   Typ.bind_tvar, which names it by its site, and a module's name through
    Typ.extend_alias. */
 let extend_alias =
     (
@@ -474,19 +481,16 @@ module PhysEntries =
       | [LivelitEntry({ name, _ }), ..._] => String.hash(name);
   });
 
-/* The entries of ctx from its newest type entry on. What a type means in ctx
-   depends on no others, so two ctxs for which this is one object read every
-   type alike. */
+/* The entries of ctx from the newest on that a type can name (is_in_types). What
+   a type means in ctx depends on no others, so two ctxs for which this is one
+   object read every type alike. */
 let type_scope = (ctx: t): list(entry) => {
   let rec go = (entries: list(entry), recent) =>
     switch (entries) {
-    | []
-    | [TVarEntry(_), ..._] => entries
-    | [VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), ...rest]
-        when recent > 0 =>
-      go(rest, recent - 1)
-    | [VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), ..._] =>
-      names_of(entries).type_scope
+    | [] => entries
+    | [entry, ..._] when is_in_types(entry) => entries
+    | [_, ...rest] when recent > 0 => go(rest, recent - 1)
+    | [_, ..._] => names_of(entries).type_scope
     };
   go(ctx.entries, ctx.recent);
 };
@@ -666,7 +670,8 @@ let added_bindings = (ctx_after: t, ctx_before: t): t =>
   );
 
 /* Removes shadowed variables from the context. A type variable is shadowed
-   by a later one with the same written name, renamed apart or not. */
+   by a later one with the same written name; one no term can write is none
+   a program can use. */
 let filter_shadowed = (ctx: t): t =>
   ctx.entries
   |> List.fold_left(

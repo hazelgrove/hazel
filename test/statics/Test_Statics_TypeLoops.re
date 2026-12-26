@@ -75,7 +75,7 @@ let make = (name, prop) =>
     c => {
       let { ctx, ana, _ }: Info.exp =
         info_where(
-          statics(parse_menhir_exp(source(c))),
+          statics_unchecked(parse_menhir_exp(source(c))),
           fun
           | EmptyHole => true
           /* Only the hole is sought. */
