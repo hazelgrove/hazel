@@ -36,7 +36,9 @@ let default_settings = {
  * statics, depend only on the caret-free source, so a state with the same
  * source as the last one derived (after a move or a selection) reuses its
  * statics, as the editor does. The last state outlives a perform call
- * because tests often chain states one action per call. */
+ * because tests often chain states one action per call. It can be that of
+ * another test with the same text, whose ids are others; Segment.equal does not
+ * look at them. */
 type derived = {
   source: Segment.t,
   statics: Lazy.t(CachedStatics.t),
@@ -55,6 +57,11 @@ let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
           && (
             phys_equal(last_z, z)
             || Segment.equal(last.source, Lazy.force(source))
+            && List.equal(
+                 Id.equal,
+                 Segment.ids(last.source),
+                 Segment.ids(Lazy.force(source)),
+               )
           ) => last
     | _ =>
       let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
