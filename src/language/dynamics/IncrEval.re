@@ -38,17 +38,21 @@ type reuse_map = Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type dependencies =
+  | Shared(reuse_map, CoCtx.t)
+  | Projected(reuse_map);
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
-  /* Share the persistent map and the co-context until a reuse check needs
-     their projection. A module expands into nested lets, each depending on
-     all the members in scope. Copying each projection costs quadratic work. */
-  prev_reuse_map: reuse_map,
-  prev_co_ctx: CoCtx.t,
+  /* Share within a run: projecting every nested let of a module on
+     creation costs quadratic work. Project once on carry-over so that
+     surviving entries do not keep a whole environment per edit. */
+  dependencies,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
@@ -161,24 +165,6 @@ let merge_outbox =
     },
 };
 
-let copy_descendant_entries =
-    (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
-    : t('state) => {
-  let acc = ref(incr);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    let sub_id = Exp.rep_id(e);
-    if (!Id.equal(sub_id, root_id)) {
-      switch (Id.Map.find(prev.entries, sub_id)) {
-      | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
-      | None => ()
-      };
-    };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, root);
-  acc^;
-};
-
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
  * so expand via prev_program_term rather than using only the map keys. */
 let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
@@ -273,39 +259,73 @@ let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
     VarMap.to_list(co_ctx),
   );
 
+let project = entry =>
+  switch (entry.dependencies) {
+  | Projected(_) => entry
+  | Shared(env, ctx) => {
+      ...entry,
+      dependencies: Projected(make_clean(restrict_to_co_ctx(env, ctx))),
+    }
+  };
+
+let copy_descendant_entries =
+    (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
+    : t('state) => {
+  let acc = ref(incr);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    let sub_id = Exp.rep_id(e);
+    if (!Id.equal(sub_id, root_id)) {
+      switch (Id.Map.find(prev.entries, sub_id)) {
+      | Some(sub_entry) =>
+        acc := add_entry(sub_id, project(sub_entry), acc^)
+      | None => ()
+      };
+    };
+    continue(e);
+  };
+  let _ = TermBase.Exp.map_term(~f_exp, root);
+  acc^;
+};
+
 /* Usually the two co-contexts list the same names in the same order.
    Compare their projections as we go, stopping at the first dirty binding.
    If the order or the names differ, compare as maps as before. */
 let same_dependencies = (~same_typ, entry, reuse_map, co_ctx) => {
-  let rec go = (before, now) =>
-    switch (before, now) {
-    | ([], []) => true
-    | ([(x, _), ...xs], [(y, _), ...ys]) when String.equal(x, y) =>
-      let same =
-        Option.equal(
-          (prev: provenance, current) =>
-            equal_provenance(
-              ~same_typ,
-              {
-                ...prev,
-                flag: Clean,
-              },
-              current,
-            ),
-          Maps.StringMap.find(entry.prev_reuse_map, x),
-          Maps.StringMap.find(reuse_map, y),
-        );
-      same && go(xs, ys);
-    | _ =>
-      equal_reuse_map(
-        ~same_typ,
-        make_clean(
-          restrict_to_co_ctx(entry.prev_reuse_map, entry.prev_co_ctx),
-        ),
-        restrict_to_co_ctx(reuse_map, co_ctx),
-      )
-    };
-  go(VarMap.to_list(entry.prev_co_ctx), VarMap.to_list(co_ctx));
+  let matches = projected =>
+    equal_reuse_map(
+      ~same_typ,
+      projected,
+      restrict_to_co_ctx(reuse_map, co_ctx),
+    );
+  switch (entry.dependencies) {
+  | Projected(projected) => matches(projected)
+  | Shared(env, ctx) =>
+    let rec go = (before, now) =>
+      switch (before, now) {
+      | ([], []) => true
+      | ([(x, _), ...xs], [(y, _), ...ys]) when String.equal(x, y) =>
+        let same =
+          Option.equal(
+            (prev: provenance, current) =>
+              equal_provenance(
+                ~same_typ,
+                {
+                  ...prev,
+                  flag: Clean,
+                },
+                current,
+              ),
+            Maps.StringMap.find(env, x),
+            Maps.StringMap.find(reuse_map, y),
+          );
+        same && go(xs, ys);
+      | ([_, ..._], [_, ..._])
+      | ([_, ..._], [])
+      | ([], [_, ..._]) =>
+        matches(make_clean(restrict_to_co_ctx(env, ctx)))
+      };
+    go(VarMap.to_list(ctx), VarMap.to_list(co_ctx));
+  };
 };
 
 // For builtins
@@ -448,5 +468,5 @@ let reuse_check =
       (),
     );
 
-  Some(entry);
+  Some(project(entry));
 };

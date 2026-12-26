@@ -97,7 +97,51 @@ let strip_let_with_int_rhs = (~rhs_val: int, exp: Exp.t): Exp.t => {
   go(exp);
 };
 
-/* A non-empty incremental map after a run of a non-trivial program. */
+/* Each insertion leaves one more generation of entries alive, including
+   descendants of reused sums. Keep the prefix large enough to exercise
+   the cache at the size where the worker uses it. */
+let test_cache_size = () => {
+  let source =
+    String.concat(
+      List.init(700, ~f=i =>
+        "let x"
+        ++ Int.to_string(i)
+        ++ " = "
+        ++ Int.to_string(i + 1)
+        ++ " + 1 in "
+      ),
+    )
+    ++ "0";
+  let exp = parse_exp(source);
+  let (_, _, first) = eval_incr(exp);
+  let bytes = cache => String.length(Stdlib.Marshal.to_string(cache, []));
+  let rec edit = (i, exp, prev) =>
+    if (i > 90) {
+      prev;
+    } else {
+      let n = Int.to_string(i);
+      let insertion = parse_exp("let y" ++ n ++ " = " ++ n ++ " in 0");
+      let f_exp = (continue, e: Exp.t) =>
+        switch (e.term) {
+        | Atom(Int(n)) when String.equal(Bigint.to_string(n), "0") => insertion
+        | _ => continue(e)
+        };
+      let exp = TermBase.Exp.map_term(~f_exp, exp);
+      let (_, _, next) = eval_incr(~prev, exp);
+      edit(i + 1, exp, next);
+    };
+  let last = edit(1, exp, first);
+  let (before, after) = (bytes(first), bytes(last));
+  check(bool, "reused the prefix", true, !Id.Map.is_empty(last.reused));
+  Stdio.printf("cache %d -> %d\n%!", before, after);
+  check(
+    bool,
+    "cache growth under 50%",
+    true,
+    after < before + before / 2,
+  );
+};
+
 let test_populates_entries = () => {
   let src = "let x = 1 + 2 in let y = x + 10 in y";
   let exp = parse_exp(src);
@@ -129,8 +173,7 @@ let test_add_stream_keeps_the_streams_entry = () => {
         IncrEval.{
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
-          prev_reuse_map: empty_reuse_map,
-          prev_co_ctx: CoCtx.empty,
+          dependencies: Shared(empty_reuse_map, CoCtx.empty),
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
           state,
@@ -2436,8 +2479,7 @@ let qcheck_dependencies = {
           {
             prev_program_term: expression,
             prev_ascribed: None,
-            prev_reuse_map,
-            prev_co_ctx,
+            dependencies: Shared(prev_reuse_map, prev_co_ctx),
             prev_probe_targets: targets,
             value: expression,
             state: (),
@@ -2449,16 +2491,33 @@ let qcheck_dependencies = {
         co_ctx,
         probe_targets: targets,
       };
-      let hit =
+      let hit = (~prev, ~reuse_map, ~program) =>
         reuse_check(~same, ~prev, ~reuse_map, ~program, ~ascribed=None, ~id);
-      Bool.equal(
-        Option.is_some(hit),
+      let expected =
         equal_reuse_map(
           ~same_typ=same.typ,
           make_clean(restrict_to_co_ctx(prev_reuse_map, prev_co_ctx)),
           restrict_to_co_ctx(reuse_map, co_ctx),
-        ),
-      );
+        );
+      let agrees = prev =>
+        Bool.equal(
+          Option.is_some(hit(~prev, ~reuse_map, ~program)),
+          expected,
+        );
+      /* Carry the entry through an unchanged run, then try the same edit. */
+      switch (
+        hit(
+          ~prev,
+          ~reuse_map=make_clean(prev_reuse_map),
+          ~program={
+            ...program,
+            co_ctx: prev_co_ctx,
+          },
+        )
+      ) {
+      | None => false
+      | Some(entry) => agrees(prev) && agrees(add_reused(id, entry, empty))
+      };
     },
   );
 };
@@ -4227,6 +4286,11 @@ let tests = (
       "Editing a repeated constructor re-evaluates what shows it",
       `Quick,
       test_repeated_constructor_edit,
+    ),
+    test_case(
+      "Cache size after successive insertions",
+      `Slow,
+      test_cache_size,
     ),
     test_case(
       "Populates entries on fresh run",

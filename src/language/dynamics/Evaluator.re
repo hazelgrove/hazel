@@ -513,8 +513,7 @@ let rec evaluate =
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_program_term,
             prev_ascribed: ascribed,
-            prev_reuse_map: reuse_map,
-            prev_co_ctx: co_ctx,
+            dependencies: Shared(reuse_map, co_ctx),
             prev_probe_targets,
             value: with_omitted_closure(omitted_closure, env, final_value),
             state: EvaluatorState.clear_transient(state^),

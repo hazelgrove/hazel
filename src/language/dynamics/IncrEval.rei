@@ -22,17 +22,21 @@ type provenance = {
 type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type dependencies =
+  | Shared(reuse_map, CoCtx.t)
+  | Projected(reuse_map);
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
-  /* Share the persistent map and the co-context until a reuse check needs
-     their projection. A module expands into nested lets, each depending on
-     all the members in scope. Copying each projection costs quadratic work. */
-  prev_reuse_map: reuse_map,
-  prev_co_ctx: CoCtx.t,
+  /* Share within a run: projecting every nested let of a module on
+     creation costs quadratic work. Project once on carry-over so that
+     surviving entries do not keep a whole environment per edit. */
+  dependencies,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
