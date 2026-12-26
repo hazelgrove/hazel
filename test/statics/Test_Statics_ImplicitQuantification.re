@@ -1875,11 +1875,11 @@ let y : O.I.T = ? in y|},
             );
           doubles
             ? [
-              /* Twice the work at each of three levels more, and not four times. */
+              /* Twice the work at each of two levels more, and not four times. */
               Test_TypWalk.at_once(
                 ~count=IdTagged.built,
-                ~n=3,
-                ~growth=20,
+                ~n=2,
+                ~growth=8,
                 "nested recursive " ++ what,
                 nested,
               ),

@@ -172,7 +172,9 @@ let constructor_map_pairs = () => {
   check(bool, "equal: other bad", false, eq([bad(1)], [bad(2)]));
   check(bool, "equal: other ctr", false, eq([a(None)], [b(None)]));
   let meet =
-    ConstructorMap.meet(Int.equal, (x, y) => x == y ? Some(x) : None);
+    ConstructorMap.meet(~size=Fn.const(0), Int.equal, (x, y) =>
+      x == y ? Some(x) : None
+    );
   check(
     option(map),
     "meet: same payload",
@@ -463,7 +465,11 @@ let reuse_effects = () => {
       bool,
       name,
       true,
-      IncrEval.equal_reuse_map(seeded, fold(effects)),
+      IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
+        seeded,
+        fold(effects),
+      ),
     );
   same("no effects", []);
   same(
@@ -496,7 +502,11 @@ let reuse_effects = () => {
     bool,
     "pattern match binds x",
     false,
-    IncrEval.equal_reuse_map(seeded, fold([pat_match])),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      seeded,
+      fold([pat_match]),
+    ),
   );
   List.iter([true, false], ~f=reused =>
     check(
@@ -504,6 +514,7 @@ let reuse_effects = () => {
       "pattern match binds as update_maps_after_binding",
       true,
       IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
         bind(reused),
         fold(
           ~rhs_reused=id => Id.equal(id, DHExp.rep_id(rhs)) && reused,

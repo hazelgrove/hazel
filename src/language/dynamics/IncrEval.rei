@@ -57,6 +57,7 @@ let empty_outbox: outbox('state);
 let is_empty: t('state) => bool;
 let outbox_is_empty: outbox('state) => bool;
 let add_entry: (Util.Id.t, entry('state), t('state)) => t('state);
+let add_reused: (Util.Id.t, entry('state), t('state)) => t('state);
 let add_outbox_entry:
   (Util.Id.t, entry('state), outbox('state)) => outbox('state);
 let add_outbox_reused:
@@ -70,30 +71,39 @@ let copy_descendant_entries:
   t('state);
 let visible_ids: t('state) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
-let equal_provenance: (provenance, provenance) => bool;
+let equal_provenance:
+  (~same_typ: (Typ.t, Typ.t) => bool, provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
 /* Whether an entry's reuse map, given first, is the one there is now. */
-let equal_reuse_map: (reuse_map, reuse_map) => bool;
+let equal_reuse_map:
+  (~same_typ: (Typ.t, Typ.t) => bool, reuse_map, reuse_map) => bool;
 let restrict_to_co_ctx: (reuse_map, CoCtx.t) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
-/* The previous run's entry for an expression, if it still holds. `ascribed` is
-   the type of the ascription pushed into it, if one was. To be asked
-   only of an expression evaluated in its place (Transition.stays_in_place):
-   what is checked is the program there, so an entry must not depend on
-   anything else, such as an argument. Evaluator (`in_place`) keeps to
-   that: elsewhere no entry is recorded or reused, and the reuse map
-   is not kept up. And the term that is checked at an id is the one evaluated
-   there, with the names that one depends on: EvalInfo takes both from the
-   Info at the id, where statics keeps to that (Statics.in_program). */
+/* The previous run's entry for an expression, if it still holds. `program` is
+   what the program has there now, and `ascribed` the type of the ascription
+   pushed into it, if one was. `same` says whether terms are what they were. The
+   program at an expression has in it that at each expression inside, all asked
+   about on the way to an edit, and the type of a variable is asked about at
+   each read. So `same` is Equality.syntactic_with_annotations_remembering, one
+   for each evaluation.
+
+   To be asked only of an expression evaluated in its place
+   (Transition.stays_in_place): what is checked is the program there, so an
+   entry must not depend on anything else, such as an argument. Evaluator
+   (`in_place`) keeps to that: elsewhere no entry is recorded or reused, and
+   the reuse map is not kept up. And the term that is checked at an id is the
+   one evaluated there, with the names that one depends on: EvalInfo takes both
+   from the Info at the id, where statics keeps to that (Statics.in_program). */
 let reuse_check:
   (
+    ~same: Equality.equality,
     ~prev: t('state),
     ~reuse_map: reuse_map,
-    ~eval_info: EvalInfo.t,
+    ~program: EvalInfo.entry,
     ~ascribed: option(Typ.t),
     ~id: Util.Id.t
   ) =>
