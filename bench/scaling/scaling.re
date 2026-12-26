@@ -47,6 +47,7 @@ type stage =
   | SelectAll
   | Pending
   | Indent
+  | Format
   | Caret
   | Stream
   /* an edit with a `(`, which leaves an item unfinished: the action, then
@@ -65,6 +66,7 @@ let stage_name = (stage: stage): string =>
   | SelectAll => "select all"
   | Pending => "pending"
   | Indent => "indent"
+  | Format => "format"
   | Caret => "local moves"
   | Stream => "stream"
   | Unfinished => "unfinished"
@@ -80,6 +82,7 @@ let expected = (stage: stage): float =>
   | SelectAll
   | Pending
   | Indent
+  | Format
   | Caret
   | Stream
   | Eval => 1.
@@ -446,6 +449,15 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
             (Caret, caret),
             (Stream, stream),
           ];
+        } else if (family.name == "list") {
+          /* The result editor formats the whole value. Use enough commas
+             that repeated scans stand out from constructing the output. */
+          let items =
+            family.text(16 * n) |> EditorWork.zipper_of |> Zipper.zip;
+          skip_uncounted();
+          let (_, format) =
+            count(() => PrettySegment.prettify(~root=Exp, items));
+          [(Format, format)];
         } else {
           [];
         };
