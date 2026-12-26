@@ -140,6 +140,22 @@ let fast = text =>
     check(string, text, text, Printer.of_segment(~holes="", segment));
     true;
   };
+let reached = {
+  open QCheck.Gen;
+  let* n = int_range(1, 4);
+  let* wrappers =
+    list_size(
+      return(n),
+      oneof_list([
+        "type T = Int in ",
+        "use Float in ",
+        "type T = Int in use Float in ",
+        "",
+      ]),
+    );
+  let+ leaf = oneof_list(["1 + 2", "let x = 1 in x", "(fun x -> x)(3)"]);
+  List.map(wrappers, ~f=prefix => prefix ++ leaf);
+};
 let tests = (
   "ScratchProgram",
   QuickAndSlow.law(
@@ -149,6 +165,19 @@ let tests = (
     QCheck.make(~print=fst, programs),
     agrees,
   )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "Each reached expression has a sample",
+      QCheck.make(~print=String.concat(~sep="; "), reached),
+      items => {
+        let (_, _, values) = run(load(String.concat(~sep="; ", items)));
+        List.length(items) == List.length(values)
+        && List.for_all(values, ~f=((_, samples)) =>
+             !List.is_empty(samples)
+           );
+      },
+    )
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=100,
@@ -297,6 +326,54 @@ let tests = (
         },
       )
     }),
+    test_case(
+      "Manual probes and slide results sample erased bindings at their body",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("type T = Int in let x : T = 1 in x", "1"),
+          ("use Float in 1 + 2", "3."),
+        ],
+        ~f=((text, value)) =>
+        List.iter(
+          [typed(text), load(text)],
+          ~f=z => {
+            let (_, _, values) = run(z);
+            check(
+              list(list(string)),
+              text,
+              [[value]],
+              List.map(values, ~f=snd),
+            );
+            let term = MakeTerm.from_zip_for_sem(z, ~root).term;
+            let (map, _) =
+              statics_with_probes(
+                ~check_entries=false,
+                {
+                  all: false,
+                  own: [],
+                },
+                term,
+              );
+            switch (term.term) {
+            | Module([{ term: ModExp(e), _ }]) =>
+              check(
+                bool,
+                "same manual target",
+                true,
+                List.equal(
+                  Id.equal,
+                  ScratchProgram.result_probes(~root, term),
+                  ProbeTargets.target_subterm_ids(Exp.rep_id(e), map),
+                ),
+              )
+            | _ => fail(text)
+            };
+          },
+        )
+      )
+    ),
     test_case("One expression is a slide", `Quick, () =>
       List.iter(
         ["1 + 2", "(fun x -> x)(3)", "let x = 1 in x + 2"],

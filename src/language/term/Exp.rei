@@ -59,6 +59,7 @@ let fast_equal_with_annotations: (t, t) => bool;
 let temp: term => t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => term;
+let runtime_id: t => Id.t;
 let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);

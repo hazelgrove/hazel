@@ -19,7 +19,7 @@ let result_probes = (~root, term: Exp.t) =>
     List.filter_map(items, ~f=(item: Mod.t) =>
       switch (item.term) {
       | ModExp({ term: Test(_) | HintedTest(_), _ }) => None
-      | ModExp(e) => Some(Exp.rep_id(e))
+      | ModExp(e) => Some(Exp.runtime_id(e))
       | _ => None
       }
     )

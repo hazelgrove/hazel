@@ -101,6 +101,15 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
+/* Elaboration erases these bindings. A probe of the whole expression
+   samples the body, including when more such bindings follow. */
+let rec runtime_id = (e: t) =>
+  switch (e.term) {
+  | TyAlias(_, _, body)
+  | Use(_, body) => runtime_id(body)
+  | _ => rep_id(e)
+  };
+
 let strip_projectors =
   map_term(
     ~f_exp=
