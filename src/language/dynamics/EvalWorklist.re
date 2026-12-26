@@ -59,9 +59,6 @@ let pending_ids = (info_map: StaticsBase.Map.t): list(Id.t) =>
 
 let remove_streamed_ids =
     (stream: IncrEval.outbox(EvaluatorState.t), pending_ids) => {
-  let completed_ids = IncrEval.visible_ids(stream.completed);
-  List.filter(
-    ~f=id => !List.mem(completed_ids, id, ~equal=Id.equal),
-    pending_ids,
-  );
+  let completed_ids = Id.Set.of_list(IncrEval.visible_ids(stream.completed));
+  List.filter(~f=id => !Id.Set.mem(completed_ids, id), pending_ids);
 };

@@ -24,12 +24,17 @@ module Model = {
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
-    /* ReusePass prediction for the current/last eval. Feeds the frozen debug
-     * tint; kept after completion so fast evals remain inspectable. */
+    /* The last ReusePass plan received. Feeds the frozen debug tint, and
+     * stands in for the plan of a request whose own plan has not arrived;
+     * kept after completion so fast evals remain inspectable. */
     predicted_reuse: EvaluatorState.incr_eval,
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
+    /* What a render marks pending while awaiting the worker's ack:
+     * pending_eval_ids less the last plan's reuse. Made in calculate once
+     * per request, so a render only reads it. */
+    awaiting_pending_ids: list(Id.t),
     display,
     theorems: Theorems.Model.t,
   };
@@ -51,6 +56,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
+    awaiting_pending_ids: [],
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -78,6 +84,7 @@ module Model = {
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
+        awaiting_pending_ids: [],
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -114,8 +121,19 @@ module Model = {
     | ProgramResult.ResultFail(_) => false
     };
 
+  /* Until the worker's plan for this request arrives, the last plan stands
+     in for it: a definition it reused is likely reused again. Marking such a
+     definition pending would flash a box over it on every quick edit, as
+     when dragging a slider. The new plan puts back any that it no longer
+     reuses, since only it is subtracted from the stored ids. */
   let pending_eval_ids = (model: t): list(Id.t) =>
-    eval_is_pending(model) ? model.pending_eval_ids : [];
+    switch (Calc.get_value(model.result)) {
+    | ProgramResult.ResultPending(AwaitingWorkerAck) =>
+      model.awaiting_pending_ids
+    | ProgramResult.ResultPending(Evaluating) => model.pending_eval_ids
+    | ProgramResult.ResultOk(_)
+    | ProgramResult.ResultFail(_) => []
+    };
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -236,6 +254,11 @@ module Update = {
         streaming_state: Calc.Pending,
         pending_eval_ids:
           EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
+        awaiting_pending_ids:
+          EvalWorklist.remove_streamed_ids(
+            stream,
+            model.awaiting_pending_ids,
+          ),
       }
       |> Updated.return_quiet;
     };
@@ -258,6 +281,7 @@ module Update = {
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          awaiting_pending_ids,
           display,
           theorems,
         }: Model.t,
@@ -361,12 +385,12 @@ module Update = {
       | OldValue(ProgramResult.ResultFail(_)) => []
       };
 
-    /* Clear on a fresh eval request; ReusePlan / sync path re-fills it.
-     * Otherwise keep the last prediction so the frozen tint stays useful
-     * after a fast eval completes. */
+    /* The worker's ReusePlan replaces this; the sync path predicts here.
+     * A fresh request keeps the last plan rather than clearing it: in a run
+     * of quick edits each request is superseded before its plan arrives,
+     * and the pending marks rely on the last plan until a new one comes. */
     let predicted_reuse =
       switch (result, queue_worker) {
-      | (NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)), _) => IncrEval.empty
       | (NewValue(ProgramResult.ResultOk(_)), None) =>
         ReusePass.reuse_pass(
           ~prev=prev_incr,
@@ -374,7 +398,28 @@ module Update = {
           ~env=Builtins.env_init,
           Calc.get_value(elab),
         )
-      | _ => predicted_reuse
+      /* A failure empties incr_eval, so the next request reuses nothing:
+       * drop the plan, or it would hide the pending marks of definitions
+       * that do rerun. */
+      | (NewValue(ProgramResult.ResultFail(_)), _) => IncrEval.empty
+      | (NewValue(ProgramResult.ResultOk(_)), Some(_))
+      | (NewValue(ProgramResult.ResultPending(_)), _) => predicted_reuse
+      /* No new request or result since the last calculate, so the stored
+       * plan (set otherwise only by UpdateStreamingEval) is current. */
+      | (OldValue(_), _) => predicted_reuse
+      };
+
+    let awaiting_pending_ids =
+      switch (result) {
+      | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
+        EvalWorklist.remove_streamed_ids(
+          IncrEval.outbox_of_completed(predicted_reuse),
+          pending_eval_ids,
+        )
+      | NewValue(ProgramResult.ResultPending(Evaluating))
+      | NewValue(ProgramResult.ResultOk(_))
+      | NewValue(ProgramResult.ResultFail(_)) => []
+      | OldValue(_) => awaiting_pending_ids
       };
 
     let streaming_state =
@@ -513,6 +558,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
+        awaiting_pending_ids,
         display,
         theorems,
       }: Model.t
