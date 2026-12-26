@@ -701,6 +701,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     } else {
       d;
     };
+  /* A part of a value under its part of the cast, as [cast] does it. */
+  let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
+    recursive && has_type(d, t) ? d : recur(Asc(d, t) |> DHExp.fresh);
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
@@ -760,7 +763,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        tuple here, inside the closure, where nothing finds the tuple. */
     | (Closure(ce, d), _) =>
       transition(~recursive, Asc(d, t) |> DHExp.fresh)
-      |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
+      |> Option.map(~f=d' =>
+           phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
+         )
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       let p' = add_cast_pat(p, t1);
       let body' = add_cast_exp(body, t2);
@@ -802,10 +807,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         };
       let es' =
         List.map2_exn(arranged, tys, ~f=(entry, ty) =>
-          TupleEntry.map(
-            v => recur(Asc(v, TupleEntry.value(ty)) |> DHExp.fresh),
-            entry,
-          )
+          TupleEntry.map(cast_part(_, TupleEntry.value(ty)), entry)
         );
       Some(
         unchanged(arranged, es)
@@ -831,7 +833,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         ),
       )
     | (ListLit((ds, _)), List(ty)) =>
-      let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
+      let ds' = List.map(~f=cast_part(_, ty), ds);
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
@@ -839,8 +841,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         ),
       );
     | (Cons(d1, d2, ty0), List(ty)) =>
-      let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
-      let d2' = recur(Asc(d2, t) |> DHExp.fresh);
+      let d1' = cast_part(d1, ty);
+      let d2' = cast_part(d2, t);
       phys_equal(d1', d1) && phys_equal(d2', d2) && Typ.fast_equal(ty0, ty)
         ? Some(e)
         : Some(
@@ -912,7 +914,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           let (_, rewrap) = DHExp.unwrap(con);
           let con =
             Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp))) |> rewrap;
-          let payload = recur(Asc(payload, t') |> DHExp.fresh);
+          let payload = cast_part(payload, t');
           Some(
             IdTagged.fast_copy(
               DHExp.rep_id(e),

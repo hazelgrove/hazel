@@ -161,9 +161,18 @@ let print_g = (seg: Segment.t): string =>
   Segment.without_owed_spaces(seg)
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
+/* An edit state as the semantic parse reads it: completed, and which of its
+   tiles were unfinished */
+let complete = (seg: Segment.t) => {
+  let result = CanonicalCompletion.for_make_term(seg);
+  (
+    CanonicalCompletion.masks_of_records(result.shard_records),
+    result.completed_seg,
+  );
+};
+
 let roundtrips = (seg: Segment.t): bool => {
-  let (completed, records) = CanonicalCompletion.for_make_term(seg);
-  let masks = CanonicalCompletion.masks_of_records(records);
+  let (masks, completed) = complete(seg);
   let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
@@ -189,8 +198,7 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
-/* Edits around labels, from programs that have some: what comes before and
-   after a label is typed and deleted, and parts are selected and wrapped. */
+/* Programs with labels */
 let label_programs = [|
   "(a=1, b=2)",
   "e.a",
@@ -209,6 +217,8 @@ let label_chars =
     List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
     @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
   );
+/* Edits for [edited]: text is typed and deleted around the caret, and parts are
+   selected and wrapped. */
 let label_edit = (n: int): list(Action.t) => {
   let k = n / 14;
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
@@ -231,6 +241,10 @@ let label_edit = (n: int): list(Action.t) => {
   | _ => [Destruct(Local(d, ByChar))]
   };
 };
+
+let show_actions = actions =>
+  String.concat(~sep=", ", List.map(actions, ~f=Action.show));
+
 let fuzz_labels =
   QCheck.Test.make(
     ~name="editor-action fuzz: a tile molded as a label is read as one",
@@ -255,7 +269,7 @@ let fuzz_labels =
         QCheck.Test.fail_reportf(
           "%s, after %s: `%s` has %s",
           label_programs[start],
-          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          show_actions(actions),
           EditingPrelude.print_seg(Zipper.zip(final)),
           String.concat(~sep="; ", tiles),
         )
