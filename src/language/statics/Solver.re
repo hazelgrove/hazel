@@ -416,42 +416,27 @@ let solve =
       || (
         switch (Typ.strip_wrappers(given).term) {
         | Prod(entries) when literal =>
-          LabeledTupleStaticsHelpers.labels_missing_around(
+          let entries =
+            List.map2_exn(
+              TupleEntry.paths(entries), entries, ~f=(part, entry) =>
+              TupleEntry.map(ty => (part, ty), entry)
+            );
+          LabeledTupleStaticsHelpers.match_literal(
             ctx,
+            ~joined=Poly.equal(origin, Joined),
             expected,
             entries,
           )
-          /* A literal with labels of its own is not put into another one.
-             A join can be: its branches have facts of their own. */
-          |> Option.filter(~f=((missing, _)) =>
-               List.is_empty(missing)
-               || Poly.equal(origin, Joined)
-               || !LabeledTupleStaticsHelpers.has_own_labels(entries)
-             )
-          |> Option.exists(~f=((_, ty)) => {
-               let claim = ((_, e)) => TupleEntry.term_claim(e);
-               let (entries, fields) =
-                 MatchedTyp.prod_strict(
-                   ctx,
-                   List.zip_exn(TupleEntry.paths(entries), entries),
-                   claim,
-                   ty,
-                 );
-               Option.exists(fields, ~f=fields =>
-                 List.for_all2_exn(
-                   fields, entries, ~f=(field, (part, entry)) =>
-                   TupleEntry.may_line_up(
-                     Typ.label_claim(field),
-                     TupleEntry.term_claim(entry),
-                   )
-                   && child(
-                        part,
-                        TupleEntry.value(field),
-                        TupleEntry.value(entry),
-                      )
-                 )
-               );
-             })
+          |> Option.exists(~f=((entries, fields)) =>
+               List.for_all2_exn(
+                 entries,
+                 fields,
+                 ~f=(entry, field) => {
+                   let (part, given) = TupleEntry.value(entry);
+                   child(part, TupleEntry.value(field), given);
+                 },
+               )
+             );
         /* Any value can take a label around it. Only a list literal
            can also take labels on its elements. */
         | _ =>
