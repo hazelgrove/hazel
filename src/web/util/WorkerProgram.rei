@@ -16,7 +16,7 @@ type input('a) = {
   pinned: option(list(Id.t)),
 };
 
-type value = {input: input(Segment.t), prev: EvaluatorState.incr_eval};
+type value = {previous: option(Segment.t), /* local parse hint */ input: input(Segment.t), prev: EvaluatorState.incr_eval};
 type batch = list((string, value));
 type t = {request_id: int, batch};
 

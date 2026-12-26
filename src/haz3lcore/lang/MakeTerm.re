@@ -3609,36 +3609,24 @@ let semantic_segment =
   );
 };
 
-/* The semantic term depends on the caret-free source alone, so it is
-   memoized on that segment (and the sort it is read at): a caret move or
-   a selection changes the zipper but not its source, and reuses the parse.
-   (Tutorial mode restitches its program on every calculate, caret moves
-   included.) A hit returns the earlier result as is, so ids minted during
-   completion (grout) are stable across caret moves rather than fresh on
-   each call.
-   With the result comes whether the source is large, for the table of
-   zippers below: a caret move misses there, and is not to walk the source. */
+/* The editor normally has a syntax parse under the raw source already.
+   A worker has only the last revision, whose unchanged items are just
+   as useful. program checks the pieces before reusing any parse. */
+let from_source = (~root, ~previous=?, source) => {
+  let root = Segment.root_sort(root);
+  let (completed, masks) = semantic_segment(~root, source);
+  let completed = Segment.ptr_eq(completed, source) ? source : completed;
+  let previous = Option.value(previous, ~default=source);
+  let parsed = program(~root, ~previous, ~masks, completed);
+  (parsed, {source, root, completed});
+};
+
+/* A caret move or a selection keeps the source. Cache by segment as
+   well as by zipper so a miss on the latter needn't reparse. */
 let of_semantic_source =
   memo_by_size(
     ~is_large=(_, (is_large, _)) => is_large,
-    ((seg: Segment.t, sort: Sort.t)) => {
-      let (completed, masks) = semantic_segment(~root=sort, seg);
-      /* A complete item comes back as the pieces it was. Where all did, the
-         source itself is kept, not a copy, and a lookup by it is quick. */
-      let completed = Segment.ptr_eq(completed, seg) ? seg : completed;
-      let parsed = program(~root=sort, ~previous=seg, ~masks, completed);
-      (
-        is_large_seg(seg),
-        (
-          parsed,
-          {
-            source: seg,
-            root: sort,
-            completed,
-          },
-        ),
-      );
-    },
+    ((seg, sort)) => (is_large_seg(seg), from_source(~root=sort, seg)),
   );
 
 /* Keyed on the zipper and the sort. Memoizing the curried function on the
@@ -3649,9 +3637,6 @@ let of_semantic_source =
    Semantic terms come from the canonical completion of the visible segment
    (caret-independent, provenance-recorded). A Mod root completes and reads as
    a member list, every other root at Exp. */
-let from_source = (~root, source) =>
-  snd(of_semantic_source((source, Segment.root_sort(root))));
-
 let from_zip_for_sem_with_completion = {
   let of_zipper =
     memo_by_size(

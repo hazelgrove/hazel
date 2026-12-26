@@ -364,6 +364,7 @@ module Update = {
           asked :=
             Some(
               queue_worker({
+                previous: None,
                 input: WorkerProgram.input(~settings, ~ana, ~pinned=Calc.get_value(pinned), statics),
                 prev: prev_incr,
               }),

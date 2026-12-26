@@ -150,7 +150,7 @@ let test_span_yojson = (): test_case(_) =>
 
 let request = (~key="cell", ~prev=IncrEval.empty, ~probe_ids=Id.Map.empty, exp: Exp.t)
     : (WorkerServer.key, WorkerServer.Request.value) =>
-    (key, {input: {program: Stitched(exp), settings: CoreSettings.on, pinned:None, ana:None, probe_ids}, prev});
+    (key, {previous:None,input: {program: Stitched(exp), settings: CoreSettings.on, pinned:None, ana:None, probe_ids}, prev});
 
 /* A request that covers only some keys must not drop the rest of the one in
  * flight: Next onto a task slide re-requested YourImpl alone, and HiddenTests
@@ -682,14 +682,14 @@ module Loop = {
 
   /* Run f with this worker as the one that WorkerClient talks to. f gets a way
    * to hand the page what the worker has posted. */
-  let with_client = (f: (~receive: unit => unit) => unit) =>
+  let with_client = (~transmit=(send, request) => send(request), f: (~receive: unit => unit) => unit) =>
     with_wire((~send, ~take_posted) => {
       let set_on_request = value =>
         Js.Unsafe.set(Js.Unsafe.global, "on_worker_request", value);
       let on_request = (_, message) => {
         let WorkerServer.ClientMessage.Evaluate(request) =
           WorkerServer.Active.decode_request(message);
-        send(request);
+        transmit(send, request);
       };
       set_on_request(Js.Unsafe.inject(Js.wrap_callback(on_request)));
       let receive = () =>

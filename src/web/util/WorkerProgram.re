@@ -16,7 +16,7 @@ type input('a) = {
   pinned: option(list(Id.t)),
 };
 
-type value = {input: input(Segment.t), prev: EvaluatorState.incr_eval};
+type value = {previous: option(Segment.t), /* local parse hint */ input: input(Segment.t), prev: EvaluatorState.incr_eval};
 type batch = list((string, value));
 type t = {request_id: int, batch};
 
@@ -52,11 +52,11 @@ let of_statics = (~prev, ~pinned, s: CachedStatics.t): prepared => {
   prev,
 };
 
-let prepare = ({input: {program, settings, ana, probe_ids, pinned}, prev}: value) => {
+let prepare = ({previous,input: {program, settings, ana, probe_ids, pinned}, prev}: value) => {
   let term = switch (program) {
   | Stitched(term) => term
   | Pieces(source, root) =>
-    fst(MakeTerm.from_source(~root, source)).term
+    fst(MakeTerm.from_source(~root, ~previous?, source)).term
   };
   let statics = settings.statics
     ? CachedStatics.init_from_term(~settings, ~ana?, ~probe_ids, ~is_dynamic_term=false, term)
@@ -85,7 +85,7 @@ let finished = (copies, revision, response) => {
 
 let post = (copies, ({request_id, batch}: t)) => {
   let sources = ref(copies.sources);
-  let batch = List.map(batch, ~f=((key, {input, prev}: value)) => {
+  let batch = List.map(batch, ~f=((key, {input, prev, _}: value)) => {
     let cache = switch (Map.find(copies.caches, key)) {
     | Some((revision, existing)) when phys_equal(existing, prev) => Some(revision)
     | Some(_) | None => None
@@ -131,7 +131,7 @@ let receive = (copies, ({request_id, batch}: posted)) => {
       sources := Map.set(sources^, ~key, ~data=(request_id, source));
       Pieces(source, root);
     };
-    (key, {input: {...input, program}, prev});
+    (key, {previous: Option.map(Map.find(copies.sources,key),~f=snd),input: {...input, program}, prev});
   }) |> Option.all;
   ({...copies, sources:sources^}, ({request_id, batch}: t));
 };
