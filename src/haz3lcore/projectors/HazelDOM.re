@@ -13,7 +13,12 @@ open IdTagged.FreshGrammar;
    of what a livelit may put on the page. From livelits-mvp-core2's
    HazelDOM.re, without its splices and its app (State/Syntax) commits. */
 
-type t = {inject: DHExp.t => Ui_effect.t(unit)};
+/* Where a fired handler's msg goes, and what a handler that makes none
+   does, given the handler and why. */
+type t = {
+  inject: DHExp.t => Ui_effect.t(unit),
+  no_msg: (DHExp.t, string) => Ui_effect.t(unit),
+};
 
 /* A value's parts, read with Unboxing. An indet part (a hole, say) is no
    more drawable than a part of the wrong form. */
@@ -127,7 +132,12 @@ let is_value = (d: DHExp.t): bool =>
    handler_step_limit makes none. Nor does one that fails: a failure does
    not raise, but ends in a term that is not a value (an error hole, a call
    that could not be made, a failed cast, a hole), which no update can
-   read. */
+   read.
+
+   It runs with the builtins alone, not the program's definitions, which
+   are not at hand here: for now a handler that uses a name only the
+   program defines fails, though the statics, which see the program,
+   accept it. */
 let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   try(
     switch (
@@ -155,13 +165,14 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
    editor listens above, and stopping it here broke undo after a drag. */
 let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
 
-/* A handler that makes no msg dispatches nothing. */
+/* A handler that makes no msg dispatches nothing, and hands why to
+   no_msg. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
   switch (msg_of(handler, payload)) {
   | Ok(msg) => dispatch(dom, msg)
   | Error(err) =>
     prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
-    Effect.Ignore;
+    dom.no_msg(handler, err);
   };
 
 /* Event fields, read by name. A JS number is an OCaml float. */
@@ -566,6 +577,9 @@ and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
 
 /* What a livelit draws goes in an HTML element, its box. */
 let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
+
+let read = (dom: t, d: DHExp.t): option(Node.t) =>
+  read_elem(dom, ~parent=Html, d);
 
 /* Whether a key event is aimed at a field whose text the user edits,
    which has shortcuts of its own, as its undo. :read-write is exactly
