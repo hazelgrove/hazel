@@ -87,34 +87,27 @@ let derivation_doc_slides_round_trip = () => {
      builds an editor we throw away. Missing metadata must fail the test
      instead of silently supplying the default names. */
   let meta = ScratchMode.Persist.load_meta("doc") |> Option.value_exn;
-  let drv_names = Init.documentation_drv_slide_names();
-  let kinds =
-    meta.names
-    |> List.filter(~f=name => List.mem(drv_names, name, ~equal=String.equal))
-    |> List.map(~f=name =>
-         ScratchMode.Persist.load_scratchpad(~settings, "doc", name)
-       );
+  let names = Init.documentation_drv_slide_names();
+  List.iter(names, ~f=drv =>
+    check(
+      bool,
+      drv ++ " is imported",
+      true,
+      List.mem(meta.names, drv, ~equal=String.equal),
+    )
+  );
+  /* An untouched slide has no stored kind. Open one from its imported
+     name to check that it comes back as a derivation, all five in full. */
   List.iter(
-    ~f=
-      drv =>
-        check(
-          bool,
-          drv ++ " is a derivation slide after import",
-          true,
-          List.exists(
-            ~f=
-              (sp: ScratchMode.Scratchpad.t) =>
-                String.equal(sp.name, drv)
-                && (
-                  switch (sp.kind) {
-                  | Drv(_) => true
-                  | Code(_) => false
-                  }
-                ),
-            kinds,
-          ),
-        ),
-    drv_names,
+    QuickAndSlow.is_quick_run ? List.take(names, 1) : names,
+    ~f=drv => {
+      let slide = ScratchMode.Persist.load_scratchpad(~settings, "doc", drv);
+      check(string, "imported name", drv, slide.name);
+      switch (slide.kind) {
+      | Drv(_) => ()
+      | Code(_) => fail(drv ++ " became a code slide")
+      };
+    },
   );
 };
 
