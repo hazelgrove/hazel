@@ -2935,8 +2935,17 @@ and uexp_to_info_map_core =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, _ }) =>
+        | Some({ expansion_t, model_t, expand, impl, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
+          /* A defined livelit's splices are the client's code, written in
+             its model where Model says SpliceRef, so each is typed here, in
+             the client's scope, as the value of the ref to it. */
+          let arg =
+            switch (impl) {
+            | LivelitCtx.Defined(_) =>
+              UserLivelit.expose_splice_refs(~ctx, ~model_t, arg)
+            | LivelitCtx.Builtin(_) => arg
+            };
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
           // try to expand
