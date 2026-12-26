@@ -2550,25 +2550,15 @@ module Incr = {
     if (refuse_items^) {
       raise(Unparseable_item("refused (refuse_items)"));
     };
+    let id = () =>
+      switch (List.last(pieces)) {
+      | Some(p) => Id.derive(~salt="body-grout", Piece.id(p))
+      | None => raise(Unparseable_item("empty item"))
+      };
     let (ps, hole) =
-      switch (Segment.shape_affix(Left, pieces, Nib.Shape.concave())) {
-      | Convex => (pieces, None)
-      | Concave(_) =>
-        let id =
-          switch (List.last(pieces)) {
-          | Some(p) => Id.derive(~salt="body-grout", Piece.id(p))
-          | None => raise(Unparseable_item("empty item"))
-          };
-        (
-          pieces
-          @ [
-            Piece.Grout({
-              id,
-              shape: Convex,
-            }),
-          ],
-          Some(id),
-        );
+      switch (Segment.end_hole(~id, pieces)) {
+      | None => (pieces, None)
+      | Some(hole) => (pieces @ [hole], Some(Piece.id(hole)))
       };
     incr(full_analyzed);
     switch (Segment.skel(ps)) {

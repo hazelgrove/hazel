@@ -17,6 +17,9 @@ let global_missing_shards_incr: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
+/* The hole that a slice needs at its end to stand alone, if it ends in an
+   `in`, a `;` or an operator, whose operand is in the next slice. */
+let end_hole: (~id: unit => Id.t, t) => option(Piece.t);
 /* [owed]: the delimiters that the form around the segment still expects right
    after it; none for a whole program, or where the form has its next one */
 let remold: (~shape: Nib.Shape.t=?, ~owed: list(Token.t), t, Sort.t) => t;
