@@ -552,8 +552,8 @@ type unit_ = (Segment.t, option(follows));
 /* a member-level item cut where completion ends a member: the guess at a
    member's end, from layout, so an unfinished member's unit stops at the
    next member line instead of running on through every `;` its open form
-   reaches. Each part but the last carries what follows it. [line]: the level of [item]'s
-   first line, when it starts mid-line */
+   reaches. Each part but the last carries what follows it. [line]: the level
+   of [item]'s first line, when it starts mid-line */
 let member_parts =
     (~line: option(int)=None, ~sort: Sort.t, item: Segment.t): list(unit_) =>
   switch (Segment.incomplete_tiles(item)) {
@@ -576,6 +576,36 @@ let member_parts =
   };
 
 /* ---- typing at a member line ---- */
+
+/* The member level that holds what comes after [pre]: that of a `{` in [pre]
+   that is not closed, else [pre]'s own, at [sort] and starting at [line]. Its
+   sort, where in [pre] it starts, and the level of the line it starts on */
+let holding_level =
+    (~sort: Sort.t, ~line: unit => option(int), pre: array(Piece.t))
+    : option((Sort.t, int, option(int))) => {
+  let rec opener = k =>
+    k < 0
+      ? None
+      : (
+        switch (pre[k]) {
+        | Tile(t) when opens_members(t) => Some((k, t))
+        | Tile(t) when closes_members(t) => None
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => opener(k - 1)
+        }
+      );
+  switch (opener(Array.length(pre) - 1)) {
+  | Some((k, t)) =>
+    Some((
+      snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort,
+      k + 1,
+      Some(member_level(level_at(~line=line(), pre, k))),
+    ))
+  | None => at_members(sort) ? Some((sort, 0, line())) : None
+  };
+};
 
 /* The member level whose member line the caret after [pre] starts, if it
    does: [pre] is the caret's level's pieces before it, that level at
@@ -605,30 +635,7 @@ let member_line_sort =
   | None => None
   | Some(j) when ends_member(arr[j]) || Segment.is_in_tile(arr[j]) => None
   | Some(j) =>
-    let rec opener = k =>
-      k < 0
-        ? None
-        : (
-          switch (arr[k]) {
-          | Tile(t) when opens_members(t) => Some((k, t))
-          | Tile(t) when closes_members(t) => None
-          | Tile(_)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => opener(k - 1)
-          }
-        );
-    let level =
-      switch (opener(j)) {
-      | Some((k, t)) =>
-        Some((
-          snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort,
-          k + 1,
-          Some(member_level(level_at(~line=line(), arr, k))),
-        ))
-      | None => at_members(sort) ? Some((sort, 0, line())) : None
-      };
-    switch (level) {
+    switch (holding_level(~sort, ~line, arr)) {
     | Some((sort, from, line)) =>
       let (_, first) = member_at(~line, ~floor=from, arr, j);
       indent <= first ? Some(sort) : None;

@@ -209,18 +209,20 @@ let retype_member_head = (~tok: Token.t, z: t, ~root): t => {
       None;
     };
   };
-  /* is what follows [rev] at a member level: the caret's own, or that of a `{`
-     that is not closed yet */
-  let in_members = (rev: Segment.t) =>
-    Sort.equal(Ancestors.sort(root, z.relatives.ancestors), Mod)
-    || List.exists(rev, ~f=(p: Piece.t) =>
-         switch (p) {
-         | Tile(t) => MemberLines.opens_members(t)
-         | Grout(_)
-         | Secondary(_)
-         | Projector(_) => false
-         }
-       );
+  /* is what follows [rev] at a module's member level? */
+  let in_members = (rev: Segment.t) => {
+    let ancestors = z.relatives.ancestors;
+    switch (
+      MemberLines.holding_level(
+        ~sort=Ancestors.sort(root, ancestors),
+        ~line=() => line_of(ancestors),
+        Array.of_list(List.rev(rev)),
+      )
+    ) {
+    | Some((sort, _, _)) => Sort.equal(sort, Mod)
+    | None => false
+    };
+  };
   /* the member above goes on with an expression, as after its `=` */
   let wants_exp = (p: Piece.t) =>
     switch (p) {
