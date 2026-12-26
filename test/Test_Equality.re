@@ -1111,8 +1111,8 @@ let tests = (
         );
         /* The same definitions, parsed again under new ids */
         List.iter(
-          ["type T(a, b) = (a, b) in 0", "type (T(a)) = a in 0"],
-          ~f=src => same(src, true, parse(src), parse(src)),
+          ["type T(a, b) = (a, b) in 0", "type (T(a)) = a in 0"], ~f=src =>
+          same(src, true, parse(src), parse(src))
         );
         same(
           "a completed parameter list, twice",
