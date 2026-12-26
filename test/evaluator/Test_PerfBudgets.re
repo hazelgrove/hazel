@@ -513,6 +513,39 @@ let caret_move_maketerm_test = () => {
   );
 };
 
+/* The work of parsing an edited program is the same whichever other programs
+   the memo tables hold. Every round is the same program with other ids, edited:
+   ids decide which programs share a bucket of a hash table, so a table whose
+   lookups may compare the program with its old version, or not, shows as
+   rounds that differ. */
+let edit_among_others_test = () => {
+  open Haz3lcore;
+  let z = EditorWork.zipper_of(EditorWork.let_chain(100));
+  let parse = z => {
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
+    ignore(MakeTerm.go(Zipper.unselect_and_zip(z)));
+  };
+  let round = (_: int) => {
+    let copy = EditorWork.fresh_copy(z);
+    parse(copy);
+    let edited = EditorWork.(perform(copy, edit));
+    EditorWork.function_calls(() => parse(edited));
+  };
+  let rounds = n => List.map(List.range(0, n), ~f=round);
+  let same_work = () => {
+    let calls = rounds(24);
+    let least = List.reduce_exn(calls, ~f=min);
+    let most = List.reduce_exn(calls, ~f=max);
+    Printf.printf("PERF edit among others: %d to %d calls\n", least, most);
+    (most - least) * 100 < least;
+  };
+  /* fill the tables, which hold 8 large programs */
+  ignore(rounds(4));
+  /* Twice before it fails: two programs can still meet in one of the many
+     buckets, about once in 200 runs. */
+  check(bool, "within 1%", true, same_work() || same_work());
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -543,6 +576,11 @@ let tests = (
       "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
       `Quick,
       caret_move_maketerm_test,
+    ),
+    test_case(
+      "Edit: MakeTerm's work does not depend on the other programs kept",
+      `Quick,
+      edit_among_others_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

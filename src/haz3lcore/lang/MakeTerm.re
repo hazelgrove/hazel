@@ -2345,37 +2345,28 @@ let go_impl =
    [is_large] is asked of a new entry's key and value, never on a hit. */
 let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
   open Core.Hash_queue;
-  let small = create(Core.Hashtbl.Hashable.poly);
-  /* The large ones are a list, the latest used first, not a hash table: the
-     polymorphic hash reads only the first few ids, so all versions of a program
-     share a bucket, and whether finding the new one first compares it with
-     an old one, from end to end, would depend on which unrelated programs
-     are in the bucket too, that is on random ids. */
-  let large = ref([]);
-  let find_large = key =>
-    /* compare, not equality, which does not skip what is physically shared */
-    switch (List.find(large^, ~f=((k, _)) => Poly.compare(k, key) == 0)) {
-    | None => None
-    | Some((_, value) as entry) =>
-      large := [entry, ...List.filter(large^, ~f=e => !phys_equal(e, entry))];
-      Some(value);
-    };
+  /* Far more buckets than entries, so that a program shares its bucket only
+     with its own versions. They always share one: the polymorphic hash reads
+     just the first few ids. In a bucket of their own the version added last
+     is found without comparing it with the others, each from end to end; an
+     unrelated program in there (with 16 buckets, the default, every 16th, as
+     ids are random) can put an old version in front of it. */
+  let table = () => create(~size=16384, Core.Hashtbl.Hashable.poly);
+  let (small, large) = (table(), table());
   key =>
     switch (lookup_and_move_to_back(small, key)) {
     | Some(value) => value
     | None =>
-      switch (find_large(key)) {
+      switch (lookup_and_move_to_back(large, key)) {
       | Some(value) => value
       | None =>
         let value = f(key);
-        if (is_large(key, value)) {
-          large := [(key, value), ...List.take(large^, 7)];
-        } else {
-          if (length(small) >= 64) {
-            ignore(dequeue_front(small));
-          };
-          ignore(enqueue_back(small, key, value));
+        let (table, bound) =
+          is_large(key, value) ? (large, 8) : (small, 64);
+        if (length(table) >= bound) {
+          ignore(dequeue_front(table));
         };
+        ignore(enqueue_back(table, key, value));
         value;
       }
     };
