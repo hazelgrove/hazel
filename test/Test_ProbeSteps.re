@@ -324,6 +324,12 @@ let incremental = () => {
       info_map;
   let one = step(calc, StepForward(0), calc(None));
   let before = first_statics(one);
+  check(
+    bool,
+    "unchanged inputs reuse the whole stepper",
+    true,
+    calc(Some(one)) === one,
+  );
   let again =
     step(
       calc,

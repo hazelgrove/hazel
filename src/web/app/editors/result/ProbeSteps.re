@@ -10,6 +10,9 @@ type t = {
   /* None until the sample is there with its function values, which a
      sample keeps only while its probe steps */
   exp: option(Exp.t),
+  /* Inputs to substitution for this span. Avoid walking the captured
+     values again on a selection, a step or a caret move. */
+  source: option((Language.Exp.t, Language.Sample.Env.t)),
   stepper: StepperView.Model.t,
   /* the stepper took an action since it was last calculated */
   dirty: bool,
@@ -18,6 +21,7 @@ type t = {
 let init = (span: Sample.span_ref): t => {
   span,
   exp: None,
+  source: None,
   stepper: StepperView.Model.init,
   dirty: false,
 };
@@ -53,19 +57,23 @@ let targets = (stepping: option(Sample.span_ref), targets: Sample.targets) =>
     )
   };
 
-let closed_exp =
+let source =
     (
       ~info_map: Statics.Map.t,
       ~dynamics: Dynamics.Map.t,
       span: Sample.span_ref,
     )
-    : option(Exp.t) => {
+    : option((Exp.t, Sample.Env.t)) => {
   open OptUtil.Syntax;
   let* info = Statics.Map.lookup_exp(span.probe_id, info_map);
   let* samples = Dynamics.Map.lookup(span.probe_id, dynamics);
-  let* sample = List.find(samples, ~f=Sample.ref_matches(span));
+  let+ sample = List.find(samples, ~f=Sample.ref_matches(span));
+  (info.elab_term, sample.env);
+};
+let close = ((e, env)) => {
+  open OptUtil.Syntax;
   let+ bindings =
-    sample.env
+    env
     |> List.map(~f=(en: Sample.Env.entry) =>
          switch (en.value) {
          | Val(d) => Some((en.binding.name, d))
@@ -73,8 +81,10 @@ let closed_exp =
          }
        )
     |> Option.all;
-  info.elab_term |> Substitution.in_exp(Environment.of_list(bindings));
+  e |> Substitution.in_exp(Environment.of_list(bindings));
 };
+let closed_exp = (~info_map, ~dynamics, span) =>
+  Option.bind(source(~info_map, ~dynamics, span), ~f=close);
 
 let ctx =
   SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
@@ -95,15 +105,29 @@ let calculate =
   | Some(span) =>
     let ps =
       switch (prev) {
-      | Some(ps) when Sample.equal_span_ref(ps.span, span) => ps
+      | Some(ps)
+          when
+            phys_equal(ps.span, span) || Sample.equal_span_ref(ps.span, span) => ps
       | _ => init(span)
       };
-    /* a run in progress may lack the sample: keep the last one */
+    /* Keep the previous expression through gaps in a streaming run. */
+    let source = source(~info_map, ~dynamics, span);
+    let same_source =
+      Option.equal(
+        ((e, env), (old, values)) =>
+          phys_equal(e, old) && phys_equal(env, values),
+        source,
+        ps.source,
+      );
     let exp =
-      switch (closed_exp(~info_map, ~dynamics, span)) {
-      | Some(e) => Some(e)
-      | None => ps.exp
-      };
+      same_source
+        ? ps.exp
+        : (
+          switch (Option.bind(source, ~f=close)) {
+          | Some(_) as exp => exp
+          | None => ps.exp
+          }
+        );
     let same_exp =
       switch (exp, ps.exp) {
       | (Some(a), Some(b)) => phys_equal(a, b) || Exp.fast_equal(a, b)
@@ -116,12 +140,18 @@ let calculate =
       | None => true
       };
     if (!fresh && same_exp && !ps.dirty && !Calc.is_new(settings)) {
-      prev;
+      same_source
+        ? prev
+        : Some({
+            ...ps,
+            source,
+          });
     } else {
       switch (exp, ps.exp) {
       | (None, _) =>
         Some({
           ...ps,
+          source,
           dirty: false,
         })
       | (Some(e), old) =>
@@ -132,6 +162,7 @@ let calculate =
           };
         Some({
           span,
+          source,
           exp: Some(e),
           stepper:
             StepperView.Update.calculate(

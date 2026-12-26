@@ -5,6 +5,9 @@ type t = {
   span: Language.Sample.span_ref,
   /* None until the sample is there with its function values */
   exp: option(Language.Exp.t),
+  /* Inputs to substitution for this span. Avoid walking the captured
+     values again on a selection, a step or a caret move. */
+  source: option((Language.Exp.t, Language.Sample.Env.t)),
   stepper: StepperView.Model.t,
   dirty: bool,
 };
