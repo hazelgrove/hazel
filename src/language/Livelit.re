@@ -11,16 +11,20 @@ module HtmlValue = {
   let ctr = (name: string, arg: DHExp.t): DHExp.t =>
     ap(Forward, constructor(name, None), arg);
   let str_pair = ((k, v)) => tuple([string(k), string(v)]);
+  /* A list of attributes or of children, of elements `?`, as a builtin's
+     list may be: only drawing reads it. */
+  let items = (l: list(DHExp.t)): DHExp.t =>
+    list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), l);
   let elem = (name: string, attrs: list(DHExp.t), kids: list(DHExp.t)) =>
-    ctr(name, tuple([list_lit(attrs), list_lit(kids)]));
+    ctr(name, tuple([items(attrs), items(kids)]));
   /* Node(tag, attrs, kids), with each attribute a Create(name, value) */
   let svg = (tag: string, attrs: list((string, string)), kids) =>
     ctr(
       "Node",
       tuple([
         string(tag),
-        list_lit(List.map(attrs, ~f=a => ctr("Create", str_pair(a)))),
-        list_lit(kids),
+        items(List.map(attrs, ~f=a => ctr("Create", str_pair(a)))),
+        items(kids),
       ]),
     );
   /* The action a range input's text makes: SetModel(int_of_string(s)).
@@ -50,7 +54,7 @@ module HtmlValue = {
   let range = (n: Bigint.t): DHExp.t =>
     ctr(
       "Input",
-      list_lit([
+      items([
         ctr("Type", string("range")),
         ctr("Min", string("0")),
         ctr("Max", string("100")),
