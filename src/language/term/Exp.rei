@@ -49,8 +49,8 @@ type cls =
 include (module type of TermBase.Exp);
 let fast_equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
-type annotation_entry = IdTagged.annotation_entry;
-let annotation_trace: t => list(annotation_entry);
+let fast_equal_ignoring_list_types: (t, t) => bool;
+let annotation_trace: t => IdTagged.annotation_trace;
 let fast_equal_with_annotations: (t, t) => bool;
 let temp: term => t;
 let fresh: term => t;
@@ -78,7 +78,7 @@ let is_deferral: t => bool;
    numbered */
 let deferral_number: t => option(int);
 /* The arguments of a partial application with a number for each deferral: in the
-   order they are in, unless they have theirs */
+   order they are in, unless they have theirs. A stray `_` is given, not left */
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;

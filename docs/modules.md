@@ -31,9 +31,10 @@ let m : { let x : Int; let y : Bool } = { let x = 1; let y = true }
 let m : { type T = Int; let x : T }   = { type T = Int; let x = 1 }
 type MSig = { let x : Int }
 let m : MSig = { let x = 1 }
+module Outer : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } }
 ```
 
-Signature items use `let name : Type` (note: colon, not equals) for value declarations, and `type T = Type` for type aliases.
+Signature items use `let name : Type` (note: colon, not equals) for value declarations, `type T = Type` for type aliases, and `module Name : Signature` for modules. A `module` item is read as a `let` of the same type, but its name may be capitalized. Without `: Signature`, the module may be any.
 
 ### Field Access
 
@@ -167,10 +168,10 @@ Sig annotations in type position are desugared to labeled tuples before type che
 
 ### No width subtyping
 
-Signatures must exactly match the module's exported bindings:
+A module must have the members of its signature and no others, in any order. Each member has its own error: one that is too many, or of another type, at its name or its definition, and one that is missing at the module:
 
 ```
--- This ERRORS (module has extra member y):
+-- This ERRORS, at y:
 let m : { let x : Int } = { let x = 1; let y = 2 }
 
 -- Unlike real ML modules, the signature must be precise.
@@ -178,6 +179,8 @@ let m : { let x : Int } = { let x = 1; let y = 2 }
 ```
 
 Similarly, a singleton module doesn't match an empty signature, and a singleton signature doesn't match a multi-member module, even though width subtyping would allow this in a full module system.
+
+A signature names each `let` or `module` once: a second one of the same name is an error there.
 
 ### Capitalized names require `module` keyword
 
@@ -193,7 +196,7 @@ The statics has a fallback: if a capitalized name isn't a known constructor, it 
 
 ### Type declarations in signatures are not checked against the module
 
-A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). The module itself is not checked to declare `T`, or to declare it as `Int`:
+A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). It is not a part of the labeled tuple that the signature stands for, so the module itself is not checked to declare `T`, or to declare it as `Int`, and `m.T` is the module's own:
 
 ```
 -- No error, though the module declares no T:
@@ -219,7 +222,7 @@ let m : { let x : Int } = { let x = 1 }
 Three sorts were added for the module system:
 
 - **Mod** (`Sort.Mod`): Module items — `let x = 1`, `type T = Int`, bare expressions
-- **Sig** (`Sort.Sig`): Signature items — `let x : Int`, `type T = Int`
+- **Sig** (`Sort.Sig`): Signature items — `let x : Int`, `type T = Int`, `module M : S`
 - **MPat** (`Sort.MPat`): Module name patterns — `M`, `M : { let x : Int }`
 
 All follow the established sort patterns with forms, remolding, and MakeTerm parsing.
@@ -238,6 +241,7 @@ All follow the established sort patterns with forms, remolding, and MakeTerm par
 
 - `SigLet(pat)` — value declaration (pattern includes optional `: Type`)
 - `SigType(tpat, typ)` — type alias declaration
+- `SigModule(mpat)` — module declaration (the module name pattern includes the optional `: Signature`)
 - `Invalid`, `EmptyHole`, `MultiHole` — error cases
 
 **Module name patterns** (`mpat_term` in `Grammar.re`):
@@ -267,7 +271,7 @@ The expanded form uses nested `let`/`type` bindings with a final labeled tuple c
 
 ### Type-Directed Expansion
 
-When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to `let` patterns for proper error attribution:
+When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to the names that `let` and `module` items bind, for proper error attribution:
 
 ```
 let m : { let x : Int } = { let x = true }
@@ -283,7 +287,7 @@ Without this, type errors would appear on the synthetic tuple node which has no 
 Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
 
 ```
-{ let x : Int; let y : Bool }  -->  (x=Int, y=Bool)
+{ let x : Int; module M : { let y : Bool } }  -->  (x=Int, M=(y=Bool))
 ```
 
 A type member is in scope in its own definition and in the items after it, nested signatures included. The labeled tuple has no place for it, so each use is replaced by the type it stands for: its definition, recursive if it mentions itself, or a type function if it has parameters. The substitution avoids capture, and a later member of the same name shadows an earlier one:

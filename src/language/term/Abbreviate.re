@@ -88,7 +88,7 @@ module AbbrevSequence = {
     | Atom(String(_)) => 3 /* "…" */
     | Ap(Forward, { term: Constructor(_, _), _ }, _) => 4 /* …(…) */
     | Parens(_) => 3 /* (…) */
-    | ListLit([_, ..._]) => 3 /* […] */
+    | ListLit(([_, ..._], _)) => 3 /* […] */
     | Tuple([_, _, ..._]) => 1 /* `…` */
     | _ => 1
     };
@@ -672,13 +672,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       | EmptyHole =>
         available := available^ - 1;
         EmptyHole;
-      | ListLit([]) =>
+      | ListLit(([], t)) =>
         if (available^ < 2) {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else {
           available := available^ - 2;
-          ListLit([]);
+          ListLit(([], t));
         }
       | Tuple([]) =>
         if (available^ < 2) {
@@ -700,13 +700,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         }
 
       // composite literal cases
-      | ListLit(xs) =>
+      | ListLit((xs, t)) =>
         if (available^ < 3) {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else {
           available := available^ - 2; /* brackets */
-          ListLit(abbreviate_list_seq(xs));
+          ListLit((abbreviate_list_seq(xs), t));
         }
       | Tuple([_, _, ..._] as xs) =>
         if (available^ < 3) {
@@ -770,17 +770,17 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       // Indeterminant forms
 
       // List operations
-      | Cons(e1, e2) =>
+      | Cons(e1, e2, t) =>
         handle_op_indet(
           ~cost=4, // " :: "
-          ~make_term=(e1', e2') => Cons(e1', e2'),
+          ~make_term=(e1', e2') => Cons(e1', e2', t),
           e1,
           e2,
         )
-      | ListConcat(e1, e2) =>
+      | ListConcat(e1, e2, t) =>
         handle_op_indet(
           ~cost=3, // " @ "
-          ~make_term=(e1', e2') => ListConcat(e1', e2'),
+          ~make_term=(e1', e2') => ListConcat(e1', e2', t),
           e1,
           e2,
         )
@@ -1345,6 +1345,15 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
         let tp' = abbreviate_tpat(tp);
         available := available^ + 1;
         SigType(tp', abbreviate_typ(t));
+      }
+    | SigModule(mp) =>
+      /* "module " <mp> */
+      if (available^ < 8) {
+        available := available^ - ellipsis_cost;
+        Invalid(flat_ellipses);
+      } else {
+        available := available^ - 7;
+        SigModule(abbreviate_mpat(mp));
       }
     };
   rewrap(term);

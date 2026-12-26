@@ -7,20 +7,24 @@ module Info = StaticsBase.Info;
    The first has the label's place in the tuple, so the later ones are marked. */
 type first_labels = String.Map.t(Label.t);
 let no_labels: first_labels = String.Map.empty;
-let first_labels = (entries: list(TupleEntry.t('e))): first_labels =>
-  List.fold(entries, ~init=no_labels, ~f=(first, entry) =>
-    switch (entry) {
-    | Grammar.Labeled(_, { term: Label(name), _ } as l, _) =>
-      Core.Map.mem(first, name)
-        ? first : Core.Map.set(first, ~key=name, ~data=l)
-    | Labeled(
-        _,
-        { term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
-        _,
-      )
-    | Unlabeled(_) => first
+let first_of_labels = (labels: list(Label.t)): first_labels =>
+  List.fold(labels, ~init=no_labels, ~f=(first, l) =>
+    switch (Label.name(l)) {
+    | Some(name) when !Core.Map.mem(first, name) =>
+      Core.Map.set(first, ~key=name, ~data=l)
+    | Some(_)
+    | None => first
     }
   );
+let first_labels = (entries: list(TupleEntry.t('e))): first_labels =>
+  entries
+  |> List.filter_map(~f=entry =>
+       switch (entry) {
+       | Grammar.Labeled(_, l, _) => Some(l)
+       | Unlabeled(_) => None
+       }
+     )
+  |> first_of_labels;
 /* Told by the label itself, as the labels of a type may have no ids of their
    own */
 let is_repeated = (first: first_labels, l: Label.t): bool =>
@@ -243,22 +247,44 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
+/* Bound on the recursive types a value is lifted into at one place, one in the
+   other */
+let max_unrollings = 16;
+
 /* The field of a tuple type with one labeled field, and its label and type.
-   None for a recursive type, and for a recursive family at its arguments, also
-   where it unrolls to such a tuple: `type R = (x=R)` would take a label more
-   without end, and a value of unknown type is not known to be in as many of
-   them as the type it is cast to. */
-let sole_labeled_field =
-    (ctx: Ctx.t, ana: Typ.t)
-    : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
-  switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, ana))) {
-  | Entries([entry]) =>
-    Typ.match_tup_label(entry)
-    |> Option.map(~f=((label, ty)) => (entry, label, ty))
-  | Entries([] | [_, _, ..._])
-  | MayBeTuple
-  | NoTuple => None
-  };
+   A recursive type is what it unrolls to here too. None for one that is
+   nothing but labels, as `type R = (x=R)` and its unrolling are: a value would
+   take a label more without end. */
+let sole_labeled_field = {
+  let field = (ctx, ty) =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    | Entries([entry]) =>
+      Typ.match_tup_label(entry)
+      |> Option.map(~f=((label, ty)) => (entry, label, ty))
+    | Entries([] | [_, _, ..._])
+    | MayBeTuple
+    | NoTuple => None
+    };
+  /* Whether the labels around a value of [ty] end. The arguments of a recursive
+     type may grow, so that none comes again: it is unrolled so many times. */
+  let rec ends = (~unrollings, ctx, ty) =>
+    switch (field(ctx, ty)) {
+    | None => true
+    | Some((_, _, inner)) =>
+      let unrollings =
+        Option.is_some(Typ.recursive_head(Typ.weak_head_normalize(ctx, ty)))
+          ? unrollings + 1 : unrollings;
+      unrollings < max_unrollings && ends(~unrollings, ctx, inner);
+    };
+  (ctx: Ctx.t, ana: Typ.t) => (
+    switch (field(ctx, ana)) {
+    | Some((_, _, inner)) as found when ends(~unrollings=0, ctx, inner) => found
+    | Some(_)
+    | None => None
+    }:
+      option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t))
+  );
+};
 
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, as (a=1) has for (b=Int).
@@ -467,8 +493,9 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | Module(_)
     | ModuleExp(_) => None
     };
-  switch (name) {
-  | Some(name) => Option.is_none(Ctx.shadowing_var(ctx, name))
+  switch (Option.map(name, ~f=Ctx.lookup_value(ctx))) {
+  | Some(Some(Constructor(_)) | None) => true
+  | Some(Some(Variable(_)))
   | None => false
   };
 };
@@ -504,10 +531,62 @@ let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
   Typ.closed_if(!is_hole, Unlabeled(ty));
 };
 
+/* A module that is written out has labels of its own too, or no member at all:
+   its members are what the signature is compared with. */
+let is_module_literal = (e: Exp.t): bool =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Module(_) => true
+  | Tuple(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | ModuleExp(_)
+  | Parens(_)
+  | Projector(_) => false
+  };
+
 /* A literal in a branch is as much written where the type is expected as one
    that is the whole expression. */
 let rec gives_labeled_literal = (e: Exp.t): bool =>
   Option.is_some(labeled_literal(e))
+  || is_module_literal(e)
   || List.exists(value_positions(e), ~f=gives_labeled_literal);
 
 /* The labels that are missing around a literal with these entries for it to be
@@ -814,8 +893,8 @@ let partial_application =
     )
     : partial_application => {
   let number = arg => Exp.deferral_number(TupleEntry.value(arg));
-  let is_only =
-    List.count(written, ~f=x => Exp.is_deferral(TupleEntry.value(x))) == 1;
+  let numbered = Exp.number_deferrals(written);
+  let is_only = List.count(numbered, ~f=x => Option.is_some(number(x))) == 1;
   /* The only argument left is a value by itself, unless it has a name, or is
      written with `_` and the function's only one: f(_=_) takes (_=1), as f
      does. */
@@ -827,8 +906,7 @@ let partial_application =
     && List.length(fields) > 1
       ? Grammar.Unlabeled(TupleEntry.value(entry)) : entry;
   let placed =
-    Exp.number_deferrals(written)
-    |> Typ.align_entries(fields)
+    Typ.align_entries(fields, numbered)
     |> List.map2_exn(fields, ~f=(field, arg) =>
          (
            field,

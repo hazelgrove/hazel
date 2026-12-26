@@ -735,12 +735,13 @@ let rec parenthesize =
       parenthesize(r) |> paren_assoc_at(Precedence.dot),
     )
     |> rewrap
-  | ListLit(es) =>
-    ListLit(
+  | ListLit((es, ty)) =>
+    ListLit((
       es
       |> List.map(~f=parenthesize)
       |> List.map(~f=paren_at(Precedence.comma)),
-    )
+      ty,
+    ))
     |> rewrap
   | Let(p, e1, e2) =>
     Let(
@@ -841,16 +842,18 @@ let rec parenthesize =
     |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
-  | Cons(e1, e2) =>
+  | Cons(e1, e2, ty) =>
     Cons(
       parenthesize(e1) |> paren_at(Precedence.cons),
       parenthesize(e2) |> paren_assoc_at(Precedence.cons),
+      ty,
     )
     |> rewrap
-  | ListConcat(e1, e2) =>
+  | ListConcat(e1, e2, ty) =>
     ListConcat(
       parenthesize(e1) |> paren_at(Precedence.concat),
       parenthesize(e2) |> paren_assoc_at(Precedence.concat),
+      ty,
     )
     |> rewrap
   | UnOp(Bool(Not), e) =>
@@ -2419,11 +2422,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, e);
   // @ [mk_form("typeasc", id, [])]
   // @ (t |> fold_if(settings.fold_cast_types));
-  | ListLit([]) =>
+  | ListLit(([], _)) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_list))
   | Deferral(_) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
-  | ListLit([x, ...xs]) =>
+  | ListLit(([x, ...xs], _)) =>
     /* ID order: [bracket_id] @ comma_ids (outer first, then adopted).
        IMPORTANT: Must align with MakeTerm.exp_term ListLit case,
        which produces IDs in this order during absorption. */
@@ -2799,13 +2802,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
-  | Cons(e1, e2) =>
+  | Cons(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
     and+ e2 = go(e2);
     wrap(exp, e1 @ [mk_form(Cons, id, [])] @ e2);
-  | ListConcat(e1, e2) =>
+  | ListConcat(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
@@ -3515,39 +3518,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
     let id = List.hd_exn(ids);
     let ids = List.tl_exn(ids);
-    let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      items
-      |> List.map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigLet(p) =>
-             let+ p = pat_to_pretty(~settings, p);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Sig, SigLet, item |> Sig.rep_id, [])] @ p,
-             );
-           | SigType(tp, t) =>
-             let+ tp = tpat_to_pretty(~settings, tp)
-             and+ t = go(t);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Sig, ModType, item |> Sig.rep_id, [tp])]
-               @ t,
-             );
-           | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
-           | Invalid(s) =>
-             p_just(
-               wrap_item(
-                 item,
-                 text_to_pretty(item |> Sig.rep_id, Sort.Sig, s),
-               ),
-             )
-           | MultiHole(es) =>
-             let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-             wrap_item(item, List.concat(es));
-           }
-         )
-      |> all;
+      items |> List.map(~f=sig_to_pretty(~settings)) |> all;
     /* Join items with semicolons and wrap in braces */
     let body =
       switch (items_pretty) {
@@ -3719,6 +3691,7 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   };
 }
 and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
+  let (@) = concat_segment(~secondary=settings.secondary);
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Sig, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
@@ -3730,15 +3703,22 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
     let+ tp = tpat_to_pretty(~settings, tp)
     and+ t = typ_to_pretty(~settings, t);
     wrap_item(item, [mk_form(ModType, item |> Sig.rep_id, [tp])] @ t);
+  | SigModule(mp) =>
+    p_just(
+      wrap_item(
+        item,
+        [mk_form(SigModule, item |> Sig.rep_id, [])]
+        @ mpat_to_seg(~settings, mp),
+      ),
+    )
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Sig.rep_id, Sort.Sig, s)),
     )
-  | MultiHole(_) =>
-    p_just(
-      wrap_item(item, text_to_pretty(item |> Sig.rep_id, Sort.Sig, "?")),
-    )
+  | MultiHole(es) =>
+    let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap_item(item, List.concat(es));
   };
 }
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
@@ -3949,7 +3929,8 @@ let collect_shard_masks =
     Any.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=f,
+      /* A list or cast holds a whole type, one object at many of them. */
+      ~f_typ=TypWalk.once_in_term(f),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,

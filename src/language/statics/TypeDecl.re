@@ -33,8 +33,8 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   TPat.head_of(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
-          parameters. Both bind through Typ.bind_tvar, so that names shadowing
-          outer ones are renamed apart before the definition is resolved. */
+          parameters. Both are bound before the definition is resolved, so
+          that it names them, and not outer types of their names. */
        let (ctx_self, name, binder) =
          Typ.bind_tvar(
            ctx,
@@ -48,7 +48,8 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            params,
            ~init=(ctx_self, []),
            ~f=((ctx, acc), p) => {
-             let (ctx, p) = Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
+             let (ctx, p) =
+               Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, p);
              (ctx, [p, ...acc]);
            },
          );
@@ -166,6 +167,7 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
     | None => ctx
     }
   | SigLet(_)
+  | SigModule(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => ctx

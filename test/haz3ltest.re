@@ -19,6 +19,7 @@ let suites =
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
       Test_FastParse.tests,
+      Test_SignatureTyping.tests,
       Test_MultilineComments.tests,
       Test_LineNumbers.tests,
       Test_StringEnterProjector.tests,
@@ -75,6 +76,7 @@ let suites =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ [Test_TyVar.tests]
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Statics.tests

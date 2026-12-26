@@ -385,12 +385,11 @@ let test_limitation_sig_too_narrow =
     {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = true; let z = "hello" } in annotated|},
   );
 
-/* Sec 26: Label mismatch with hole type produces no error (limitation) */
-let test_limitation_label_mismatch_hole =
-  fully_consistent_typecheck(
-    "Limitation: label mismatch with hole type has no error",
+/* Sec 26: The module is not taken for the value of `x` */
+let test_label_mismatch_hole =
+  inconsistent_typecheck(
+    "Label mismatch with hole type",
     {|let m : { let x : ? } = { let y = 1 } in m|},
-    Some(prod_entries([labeled("x", unknown(Hole(EmptyHole)))])),
   );
 
 /* ===== MODULE KEYWORD TESTS ===== */
@@ -900,8 +899,177 @@ let test_sig_item_names_its_own_type_member =
     {|type T = Int in
 type T = String in
 let f = fun (m : {type T = Bool; let x : T}) -> m.x in
-let y : Bool = f(?) in
+let y : Bool = f({type T = Bool; let x = true}) in
 y|},
+  );
+
+/* [m.x] has the member's type, and not one that nothing binds, which would go
+   with every other. */
+let test_sig_item_type_member_is_no_other_type =
+  Alcotest.test_case(
+    "A signature's item with its own type member's type is of no outer type of that name",
+    `Quick,
+    () =>
+    List.iter(["Int", "String"], ~f=outer =>
+      Alcotest.check(
+        Alcotest.int,
+        outer,
+        1,
+        {|type T = Int in
+type T = String in
+let f = fun (m : {type T = Bool; let x : T}) -> m.x in
+let y : |}
+        ++ outer
+        ++ {| = f(?) in
+y|}
+        |> parse_exp
+        |> statics
+        |> errors
+        |> List.length,
+      )
+    )
+  );
+
+/* A member may name one above it, take parameters, or be recursive; the last of
+   two of one name is the one that the items below it name. */
+let test_sig_type_members_by_definition =
+  Alcotest.test_case(
+    "A signature's type members are read as in a program", `Quick, () =>
+    List.iter(
+      [
+        ("{type T = Bool; type U = [T]; let x : U}", "[Bool]"),
+        ("{type P(a, b) = (b, a); let x : P(Bool, Int)}", "(Int, Bool)"),
+        ("{type L = + Nil + Cons(L); let x : L}", "rec L -> + Nil + Cons(L)"),
+        ("{type T = Int; let y : T; type T = Bool; let x : T}", "Bool"),
+        ("{let n : {type T = Bool; let x : T}; let x : Int}", "Int"),
+      ],
+      ~f=((signature, field)) => {
+      Alcotest.check(
+        testable_typ,
+        signature,
+        parse_typ(field),
+        {
+          let normalize = Language.Typ.normalize(Language.Ctx.empty);
+          normalize(
+            prod_projection(
+              normalize(parse_typ(signature)),
+              Language.IdTagged.FreshGrammar.Label.label("x"),
+            ),
+          );
+        },
+      )
+    })
+  );
+
+/* No [T] is outside, so it is the member or nothing; [L] names itself. */
+let test_sig_items_name_types_above =
+  reports_errors(
+    0,
+    "A signature's items name the types declared above them",
+    {|let m : {
+  type T = Bool;
+  type P(a) = (a, T);
+  type L = + Nil + Cons(L);
+  let x : P(Int);
+  let n : {let l : L}
+} = {
+  type L = + Nil + Cons(L);
+  let x = (1, true);
+  let n = {let l = Cons(Nil)}
+} in
+m.x|},
+  );
+
+let test_sig_items_do_not_name_types_below =
+  reports_errors(
+    1,
+    "A signature's item does not name a type declared below it",
+    {|type S = {let x : T; type T = Bool} in 1|},
+  );
+
+/* `module M : S` in a signature: a field, as `let` declares one, whose name may
+   be capitalized. */
+let test_sig_module =
+  fully_consistent_typecheck(
+    "A signature declares a module",
+    {|module M : { module N : { let x : Int }; let y : Bool } = { module N = { let x = 1 }; let y = true } in M.N|},
+    Some(prod_entries([labeled("x", int())])),
+  );
+
+let test_sig_module_as_let =
+  Alcotest.test_case("A signature's module is read like a let", `Quick, () =>
+    List.iter(
+      [
+        ("module n : { let x : Int }", "let n : { let x : Int }"),
+        ("type T = Bool; module n : [T]", "type T = Bool; let n : [T]"),
+        ("module n : ?", "let n : ?"),
+        ("module n", "let n"),
+      ],
+      ~f=((module_, let_)) => {
+        let read = item =>
+          Language.Typ.normalize(
+            Language.Ctx.empty,
+            parse_typ("{ " ++ item ++ "; let y : Int }"),
+          );
+        Alcotest.check(testable_typ, module_, read(let_), read(module_));
+      },
+    )
+  );
+
+let test_sig_module_names_types_above =
+  reports_errors(
+    0,
+    "A signature's module names the types declared above it",
+    {|type T = Int in
+module M : {
+  type T = Bool;
+  module N : { let x : T; type T = String; let y : T }
+} = {
+  module N = { let x = true; let y = "" }
+} in
+(M.N.x && true, M.N.y ++ "")|},
+  );
+
+let test_sig_module_unknown =
+  reports_errors(
+    0,
+    "A module declared without a signature may be any",
+    {|module M : { module N } = { module N = { let x = 1 } } in M.N.x + 1|},
+  );
+
+let test_sig_shadowing_does_not_capture_outer_poly =
+  reports_errors(
+    1,
+    "A signature's type member does not capture a type parameter around it that an earlier member names",
+    {|let f : poly a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x : G(String) } = typfun a -> { let x = (true, "hi") } in (f@<Int>).x|},
+  );
+
+let test_sig_shadowing_does_not_capture_outer_sig_member =
+  fully_consistent_typecheck(
+    "A signature's type member does not capture one of the signature around it that an earlier member names",
+    {|let m : { type T = Int; let n : { type A = T; type T = Bool; type C = A; let x : C } } = { let n = { let x = 1 } } in m.n.x + 1|},
+    Some(int()),
+  );
+
+let test_sig_unbound_not_captured_by_later_member =
+  reports_errors(
+    1,
+    "A name that a signature's type member leaves unbound is not one declared below it",
+    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|},
+  );
+
+let test_sig_recursive_sig_member =
+  reports_errors(
+    1,
+    "A signature's type member that is a signature may name itself",
+    {|let m : { type T = { let x : T }; let a : T } = { let a = { let x = 42 } } in m.a.x|},
+  );
+
+let test_name_twice_in_pattern =
+  reports_errors(
+    2,
+    "A name bound twice by one pattern is an error at each, and nowhere else",
+    {|let m = { let (x, x) = (1, 2); let y = 1 } in m.y|},
   );
 
 /* Modules still capture type names in the ways below (known gaps, #2732):
@@ -929,6 +1097,23 @@ let test_module_shadowing_module_keeps_expected_type =
     {|module B = { type T = Int } in
 let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
 x|},
+  );
+
+/* The definition of [N] is the constructor, so [N] has no type [T]. */
+let test_constructor_shadowing_module_exports_no_types =
+  inconsistent_typecheck(
+    "A constructor that shadows a module does not export its types",
+    {|module M = { type T = Int } in type S = + M + B in let n = M in (1 : n.T)|},
+  );
+
+/* The items after [T] read [M] as the constructor, but the member [M] is
+   still the module. */
+let test_constructor_shadowing_module_keeps_member =
+  reports_errors(
+    0,
+    "A module member with a constructor's name is still exported",
+    {|module N = { module M = { let y = 1 }; type T = + M + B; let t : T = M } in
+(N.M.y + 1, N.t)|},
   );
 
 /* [P.A]'s [B] is [M]'s item, Int, not the later alias [B], Bool. */
@@ -973,39 +1158,31 @@ let l : M.L = Cons(1, Nil) in
 l|},
   );
 
-/* Module aliasing applies to any name, so [x] is a type alias of the type
-   [y] and the ascription checks. With the type named apart, [x] is an
-   unbound type. */
+/* The variable [y] is not the type [y], so [x] names no type. */
 let test_let_of_variable_is_not_a_type_alias =
-  skip_known_bug(
-    ~fixed_errors=1,
+  reports_errors(
+    1,
     "A let whose definition is a variable does not alias a type of that name", // https://github.com/hazelgrove/hazel/issues/2956
     {|let y = 1 in type y = Bool in let x = y in (true : x)|},
   );
 
-/* With [y] bound as a type twice, [x] aliases the shadowed [y], Int, not
-   the [y] in scope, Bool, so [true] is reported against it. Part 1 reports
-   [x] unbound instead: one error, as here, so this checks which error, not
-   how many (fixed by #2493 / Modules II part 1). */
+/* Nor is it with [y] bound as a type twice: the error is that [x] is unbound,
+   not that [true] is no Int. */
 let test_let_of_variable_aliases_shadowed_type =
   Alcotest.test_case(
-    "Known Bug: A let whose definition is a variable does not alias a shadowed type of that name",
+    "A let whose definition is a variable does not alias a shadowed type of that name",
     `Quick,
-    () => {
-      let marks =
-        {|let y = 1 in type y = Int in type y = Bool in let x = y in (true : x)|}
-        |> parse_exp
-        |> statics
-        |> errors
-        |> List.concat_map(~f=snd);
-      switch (marks) {
-      | [TypFreeTypeVariable("x")] =>
-        Alcotest.fail(
-          "the shadowed-type alias is fixed: make it an ordinary test",
-        )
-      | _ => Alcotest.skip()
-      };
-    },
+    () =>
+    Alcotest.check(
+      Alcotest.list(testable_issue),
+      "marks",
+      [Marks([TypFreeTypeVariable("x")])],
+      {|let y = 1 in type y = Int in type y = Bool in let x = y in (true : x)|}
+      |> parse_exp
+      |> statics
+      |> errors
+      |> List.map(~f=((_, marks)) => Marks(marks)),
+    )
   );
 
 /* The expanded let resolves T to Bool. Rechecking the definition against
@@ -1017,16 +1194,62 @@ let test_module_sig_resolved =
     Some(bool()),
   );
 
-/* The signature's [T] is the outer one, Int, but it is read in the
-   module's scope, where the module's own [T], Bool, captures it: false
-   errors. Part 1 reports only the item the signature does not declare
-   (fixed by #2493 / Modules II part 1). */
+/* The signature's [T] is the outer one, Int, also where a member is checked,
+   in the scope of the module's own [T], Bool. */
 let test_sig_annotation_not_captured_by_module_item =
-  skip_known_bug(
-    ~fixed_errors=1,
+  reports_errors(
+    0,
     "A signature annotation's type is not captured by the module's own type item",
     {|type T = Int in let m : { let x : T } = { type T = Bool; let x = 1 } in m.x + 1|},
   );
+
+let test_module_sig_by_name_checked =
+  reports_errors(
+    1,
+    "A module's definition is checked at a signature given by its name",
+    {|type S = { let x : Int } in module M : S = { let x = true } in M.x + 1|},
+  );
+
+let test_module_sig_of_variable_checked =
+  reports_errors(
+    1,
+    "A module that is a variable is checked at a signature that names a type",
+    {|type T = Int in let m = { let x = true } in module M : { let x : T } = m in M.x + 1|},
+  );
+
+let test_module_sig_not_captured_by_own_type =
+  reports_errors(
+    0,
+    "A module's signature does not name the module's own type",
+    {|type T = Int in module M : { let x : T } = { type T = Bool; let x = 1 } in M.x + 1|},
+  );
+
+let test_module_sig_checked_beside_own_type =
+  reports_errors(
+    1,
+    "A module's member is checked at the type its signature names, not at the module's own",
+    {|type T = Int in module M : { let x : T } = { type T = Bool; let x = true } in M.x + 1|},
+  );
+
+let test_let_sig_unbound_type_reported_once =
+  reports_errors(
+    1,
+    "An unbound type in a module's signature is reported once",
+    {|let m : { let x : T } = { let x = 1 } in m|},
+  );
+
+/* Checked twice at each depth, the innermost would be checked 2^18 times. */
+let test_nested_module_definitions_checked_once = {
+  let rec nested = i =>
+    i > 18
+      ? "{ let x = 1 }"
+      : Printf.sprintf("(module M%d = %s in M%d)", i, nested(i + 1), i);
+  reports_errors(
+    0,
+    "The definition of a module in a module's definition is checked once",
+    nested(1) ++ ".x",
+  );
+};
 
 /* A signature's type member is in scope in the items after it, wherever the
    signature is written (2955/F16). Each program's type is read through the
@@ -1340,7 +1563,7 @@ let tests = (
     test_limitation_extra_member,
     test_limitation_extra_member_multi,
     test_limitation_sig_too_narrow,
-    test_limitation_label_mismatch_hole,
+    test_label_mismatch_hole,
     /* Module keyword tests */
     test_module_keyword_lowercase,
     test_module_keyword_capitalized,
@@ -1404,8 +1627,23 @@ let tests = (
     test_module_type_item_names_renamed_alias,
     test_module_type_item_unbound_name_not_captured,
     test_sig_item_names_its_own_type_member,
+    test_sig_item_type_member_is_no_other_type,
+    test_sig_type_members_by_definition,
+    test_sig_items_name_types_above,
+    test_sig_items_do_not_name_types_below,
+    test_sig_module,
+    test_sig_module_as_let,
+    test_sig_module_names_types_above,
+    test_sig_module_unknown,
+    test_name_twice_in_pattern,
+    test_sig_shadowing_does_not_capture_outer_poly,
+    test_sig_shadowing_does_not_capture_outer_sig_member,
+    test_sig_unbound_not_captured_by_later_member,
+    test_sig_recursive_sig_member,
     test_module_shadowing_tvar_keeps_variable_types,
     test_module_shadowing_module_keeps_expected_type,
+    test_constructor_shadowing_module_exports_no_types,
+    test_constructor_shadowing_module_keeps_member,
     test_nested_module_type_keeps_enclosing_item,
     test_module_recursive_type_keeps_earlier_item,
     test_nested_module_names_outer_item,
@@ -1414,6 +1652,12 @@ let tests = (
     test_let_of_variable_aliases_shadowed_type,
     test_module_sig_resolved,
     test_sig_annotation_not_captured_by_module_item,
+    test_module_sig_by_name_checked,
+    test_module_sig_of_variable_checked,
+    test_module_sig_not_captured_by_own_type,
+    test_module_sig_checked_beside_own_type,
+    test_let_sig_unbound_type_reported_once,
+    test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
     test_sig_type_member_in_scope,
     test_sig_type_member_errors,
