@@ -143,8 +143,9 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
     /* A wrapper and what gives it its value have the same expectation. */
     switch (LabeledTupleStaticsHelpers.value_positions(e)) {
     | [_] when Typ.is_open(expected) => ()
-    /* No unique child gives the expected type, or the given type is open. */
-    | _ =>
+    | []
+    | [_]
+    | [_, _, ..._] =>
       t.facts = [
         Fits({
           source,
@@ -266,7 +267,8 @@ let next = (t: t): known => {
           List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
             switch (List.filter_map(use.unknowns, ~f=missing)) {
             | [] => refused
-            | missing => Id.Map.set(refused, ~key=use.site, ~data=missing)
+            | [_, ..._] as missing =>
+              Id.Map.set(refused, ~key=use.site, ~data=missing)
             }
           );
         {

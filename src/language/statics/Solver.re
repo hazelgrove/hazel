@@ -437,22 +437,25 @@ let solve =
                  },
                )
              );
-        /* Any value can take a label around it. Only a list literal
-           can also take labels on its elements. */
-        | _ =>
+        /* Only tuple literals have entries to arrange. A value of any
+           shape can be the contents of one labeled field. */
+        | term =>
           switch (
-            LabeledTupleStaticsHelpers.sole_labeled_field(ctx, expected),
-            Typ.strip_wrappers(given).term,
+            LabeledTupleStaticsHelpers.sole_labeled_field(ctx, expected)
           ) {
-          | (Some((_, _, inner)), _) =>
+          | Some((_, _, inner)) =>
             Typ.is_consistent(ctx, expected, given)
             || fits(~origin, inner, given)
-          | (None, List(elem)) when literal =>
-            Option.exists(MatchedTyp.list_strict(ctx, expected), ~f=ty =>
-              child(Grammar.Element, ty, elem)
-            )
-          /* No field around it or elements inside it to relabel. */
-          | (None, _) => Typ.is_consistent(ctx, expected, given)
+          | None =>
+            switch (term) {
+            | List(elem) when literal =>
+              Option.exists(MatchedTyp.list_strict(ctx, expected), ~f=ty =>
+                child(Grammar.Element, ty, elem)
+              )
+            /* Only a list literal has elements still to check. Other
+               values must fit with the labels they already have. */
+            | _ => Typ.is_consistent(ctx, expected, given)
+            }
           }
         }
       );
@@ -582,11 +585,14 @@ let solve =
             if (!is_untold) {
               set_waits(id, cell);
             };
+          /* Every other type contributes to the meet of a live cell. */
           | (Some((id, { is: Free | Bound(_), _ } as cell)), _) =>
             switch (met(ctx, id, cell, given)) {
             | Ok((ty, _)) => set_state(id, cell, Bound(ty))
             | Error(answer) => set_state(id, cell, Failed(answer))
             }
+          /* A failed or absent cell cannot take further evidence.
+             find follows SameAs links before returning a cell. */
           | (Some((_, { is: Failed(_) | SameAs(_), _ })) | None, _) => ()
           };
         },
@@ -685,8 +691,10 @@ let solve =
           switch (fact, part1.term) {
           | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
             ()
-          /* All other comparisons still tell unknowns what is expected. */
-          | _ => agree(ctx, part1, part2)
+          /* Only a literal's whole type is provisional here. Its parts,
+             fixed values and equality facts still constrain unknowns. */
+          | (Fits({ source: Literal | Together | Value, _ }), _)
+          | (Alike(_), _) => agree(ctx, part1, part2)
           };
         }
       );

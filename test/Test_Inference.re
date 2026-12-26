@@ -1196,7 +1196,8 @@ let list_order = p => {
          |> Option.exists(~f=other =>
               Poly.equal(labels(info), labels(other))
             )
-       /* Only expressions have inferred labels. */
+       /* The permutation moves expressions. Only their labels and
+          entry order are compared here. */
        | _ => true
        }
      );

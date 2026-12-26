@@ -247,7 +247,9 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
                 Id.equal(Exp.rep_id(branch), child_id)
               )
                 ? Some(elab_syn_ty) : None
-            /* These are the only joins of sibling literals considered here. */
+            /* This rule needs a meet of sibling elements or branches.
+               An enclosing expression's result alone gives no evidence
+               about the type of a parameter used inside it. */
             | _ => None
             };
           (typ_ctx, ty);
