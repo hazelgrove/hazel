@@ -1133,7 +1133,7 @@ let reaching = [
   (
     "a line, the open forms further up",
     "module M = {\n  fun x  x;\n  let y = 1;\n in\n(2)",
-    "module M = {\n  fun x  ->x;\n  let y = 1;?\n in?}\n(2)in?",
+    "module M = {\n  fun x  ->x;\n  let y = 1;?\n} in\n(2)",
   ),
 ];
 let reaching_case = ((name, src, want)) =>
