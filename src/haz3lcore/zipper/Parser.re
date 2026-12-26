@@ -71,26 +71,112 @@ let try_segment_paste =
   };
 };
 
+/* The editor keeps line breaks as "\n". Token.to_list segments by grapheme,
+   and "\r\n" is one grapheme, so Windows text arrives as "\r\n" (never a
+   lone "\r"); inserted as is, it would be an unknown token. A lone "\r"
+   (old Mac endings, or a stray one) is also a line break: dropping it
+   would glue `in\rx` into `inx`. */
+let line_ending = (c: string): string =>
+  switch (c) {
+  | "\r\n"
+  | "\r" => "\n"
+  | c => c
+  };
+
+/* The longest prefix of [chars] that stays one operand, or one operator,
+   at every step: exactly the characters typing would keep appending to
+   the token they start. Brackets, quotes, comment delimiters and
+   whitespace are in neither class, so they always come one at a time. */
+let take_run = (chars: list(string)): option((string, list(string))) => {
+  let same_class =
+    switch (chars) {
+    | [c, ..._] when Token.is_potential_operand(c) =>
+      Some(Token.is_potential_operand)
+    | [c, ..._] when Token.is_potential_operator(c) =>
+      Some(Token.is_potential_operator)
+    | _ => None
+    };
+  let+ same_class = same_class;
+  let fits = t => Token.is_potential_token(t) && same_class(t);
+  let rec go = (acc, rest) =>
+    switch (rest) {
+    | [c, ...rest'] when fits(acc ++ c) => go(acc ++ c, rest')
+    | _ => (acc, rest)
+    };
+  go(List.hd_exn(chars), List.tl_exn(chars));
+};
+
 /* Insert characters one-by-one into a zipper. Used for paste and
-   other operations that start from an existing zipper state. */
+   other operations that start from an existing zipper state.
+   With ~by_run, a run from take_run goes in as one insertion whenever
+   the caret is between tokens, and insertions skip their regrout, which
+   is done once at the end: regrouting walks the whole sibling run, so
+   doing it per insertion made loading quadratic in the run's length. */
 let to_zipper =
-    (~root, ~zipper_init=Zipper.init(), str: string): option(Zipper.t) => {
-  let insert = (z: option(Zipper.t), c: string): option(Zipper.t) => {
-    let* z = z;
+    (~by_run=false, ~root, ~zipper_init=Zipper.init(), str: string)
+    : option(Zipper.t) => {
+  /* Insert.go's first arm reads a quote typed just left of a string or
+     quoted label as closing it, and skips over it. A line break inside an
+     unclosed string or quoted label splits it, leaving a stray `""` (or
+     ``) right of the caret. Typing regrouts after each insertion, which
+     puts grout between the caret and that stray as soon as the text needs
+     a hole, so a later quote opens a new string. So while the caret sits
+     just left of a string, quoted label or comment, ~by_run loads as
+     typing does (a character at a time, each regrouted), or a next line
+     `x"s"` would read its first quote as closing the stray. Well-formed text
+     has the caret there only inside the literal, where it is Inner. A
+     comment runs across line breaks, so it leaves no such stray. Look past
+     grout: after `1 +` a convex hole sits before the stray, and a token
+     that fills it (`(`, `let`, ...) would, unregrouted, leave the stray as
+     the caret's neighbour again. */
+  let before_string_or_comment = (z: Zipper.t): bool =>
+    z.caret == Outer
+    && (
+      switch (
+        List.find(snd(z.relatives.siblings), ~f=p => !Piece.is_grout(p))
+      ) {
+      | Some(p) =>
+        Option.exists(Piece.token_of(p), ~f=Token.is_string_or_comment)
+      | None => false
+      }
+    );
+  let insert = (~regrout, z: Zipper.t, c: string): option(Zipper.t) =>
     /* Disable auto_indent so Parser faithfully reproduces input without adding spaces */
-    try(
-      String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
-    ) {
+    try(Insert.go(~auto_indent=false, ~regrout, line_ending(c), z, ~root)) {
+    /* Running out of stack or memory is not a parse failure: re-raise, so
+       a regression on large slides fails loudly instead of as a WARN. */
+    | (Stack_overflow | Out_of_memory) as exn => raise(exn)
     | exn =>
       print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
       None;
     };
-  };
-  let+ z =
-    str
-    |> Token.to_list
-    |> List.fold_left(~f=insert, ~init=Some(zipper_init));
+  let rec go = (z: Zipper.t, chars: list(string)): option(Zipper.t) =>
+    switch (chars) {
+    | [] => Some(z)
+    | [c, ...rest] =>
+      let as_typed = !by_run || before_string_or_comment(z);
+      let (s, rest) =
+        switch (
+          !as_typed && z.caret == Outer && z.selection.content == []
+            ? take_run(chars) : None
+        ) {
+        | Some(run) => run
+        | None => (c, rest)
+        };
+      /* A direct self call, which js_of_ocaml compiles to a loop. Through
+         `let*` it was a call inside Option.bind's closure: a stack frame per
+         run of characters, each holding the zipper it started from, so a
+         20 KB slide overflowed the stack or ran out of memory. */
+      switch (insert(~regrout=as_typed, z, s)) {
+      | None => None
+      | Some(z) => go(z, rest)
+      };
+    };
+  let+ z = go(zipper_init, Token.to_list(str));
+  /* ~by_run skipped most per-insertion regrouts (all but those
+     before_string_or_comment asks for, and rescan_reassemble's when a
+     rescan changed something); do it once here. */
+  let z = by_run ? Zipper.remold_regrout(Left, z, ~root) : z;
   Zipper.rescan_reassemble(~with_parent=true, Left, z, ~root);
 };
 
@@ -268,25 +354,25 @@ let to_pieces =
     let* z = z;
     /* Disable auto_indent so Parser faithfully reproduces input without
      * adding spaces. Matches to_zipper's behavior. */
-    try(
-      String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
-    ) {
+    try(Insert.go(~auto_indent=false, line_ending(c), z, ~root)) {
+    /* As in to_zipper: not a parse failure. */
+    | (Stack_overflow | Out_of_memory) as exn => raise(exn)
     | exn =>
       print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
       None;
     };
   };
-  /* A CRLF pair is one character here, and read as a linebreak. */
+  /* Applied after line_ending, so a CRLF pair or a lone CR is a linebreak. */
   let is_blank = c =>
-    List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
+    List.mem([Token.space, Token.linebreak], c, ~equal=String.equal);
 
   List.iter(
     ~f=
       c => {
         current_z := insert_char(current_z^, c);
         incr(chars_since_split);
-        if (chars_since_split^ >= min_segment_size && is_blank(c)) {
+        if (chars_since_split^ >= min_segment_size
+            && is_blank(line_ending(c))) {
           switch (Option.bind(current_z^, ~f=split_settled(~root))) {
           | None => ()
           | Some((settled, z)) =>

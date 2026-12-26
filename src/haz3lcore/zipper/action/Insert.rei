@@ -32,6 +32,7 @@ let try_wrap_selection:
 let go:
   (
     ~auto_indent: bool=?,
+    ~regrout: bool=?,
     ~ci: option(Language.Info.t)=?,
     string,
     Zipper.t,

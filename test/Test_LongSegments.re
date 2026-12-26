@@ -105,7 +105,7 @@ let tests = (
         [words, definition],
         seg => {
           ignore(Segment.reassemble(seg));
-          Segment.rescan(seg);
+          fst(Segment.rescan_changed(seg));
         },
       ),
     ),
