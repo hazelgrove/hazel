@@ -1268,7 +1268,11 @@ module Update = {
           : (
             /* A stepper or a failed worker needs a full local walk even
                when the slide was already up to date. */
-            Option.is_some(editor.editor.statics.relations)
+            /* With no worker, check edits immediately. Tab can arrive
+               before the first provisional offer has any context. */
+            WorkerClient.unavailable^
+            && (starting || is_edited)
+            || Option.is_some(editor.editor.statics.relations)
             || Haz3lcore.CachedStatics.outdated(editor.editor.statics)
             && Option.is_none(editor.editor.statics.catch_up)
               ? StaticsMode.Force

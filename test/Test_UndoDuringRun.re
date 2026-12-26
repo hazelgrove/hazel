@@ -999,6 +999,35 @@ let tests = (
         ignore(ordered((8, [], 128)));
       },
     ),
+    test_case(
+      "Immediate Tab when the worker cannot start",
+      `Quick,
+      () => {
+        let saved = WorkerClient.unavailable^;
+        WorkerClient.unavailable := true;
+        Exn.protect(
+          ~finally=() => WorkerClient.unavailable := saved,
+          ~f=
+            () =>
+              with_page((page, ~run as _, ~finish as _) => {
+                act(
+                  page,
+                  Globals(
+                    ActiveEditor(Paste("let m = (length=1,x=2) in m.l")),
+                  ),
+                );
+                act(page, insert("e"));
+                act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
+                type_(page, "+1");
+                check_shown(
+                  "the checked offer and the local value",
+                  ("let m = (length=1,x=2) in m.length+1", "2"),
+                  page,
+                );
+              }),
+        );
+      },
+    ),
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
