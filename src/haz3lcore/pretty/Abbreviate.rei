@@ -21,8 +21,5 @@ let shorten_number: (~width: int, string) => string;
 let abbreviate_typ:
   (~render: Typ.t => (Segment.t, int), ~available: int=?, Typ.t) =>
   (Typ.t, int);
-module AbbrevBudget: {
-  let split_evenly: (~total: int, ~parts: int) => list(int);
-};
 /* What stands for something left out, alone or before a count. */
 let flat_ellipses: string;
