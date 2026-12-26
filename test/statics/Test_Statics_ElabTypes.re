@@ -101,18 +101,26 @@ and element = (ty: found): found =>
   };
 
 /* What the types written over each name that [p] binds say together, those on
-   the name and those on what it is a part of. None for a name without any. */
-let written_over = (p: Pat.t): list((Var.t, found)) =>
-  bound(
-    ~written=
-      (around, ty) =>
-        switch (around) {
-        | None => Some(ty)
-        | Some(around) => Typ.meet(Ctx.empty, around, ty)
-        },
-    StaticsBase.without_inserted_casts(p),
-    None,
-  );
+   the name and those on what it is a part of. None for a name without any, and
+   for the whole binder where two of them conflict. */
+let written_over = (p: Pat.t): option(list((Var.t, found))) => {
+  let conflict = ref(false);
+  let names =
+    bound(
+      ~written=
+        (around, ty) =>
+          switch (around) {
+          | None => Some(ty)
+          | Some(around) =>
+            let both = Typ.meet(Ctx.empty, around, ty);
+            conflict := conflict^ || Option.is_none(both);
+            both;
+          },
+      StaticsBase.without_inserted_casts(p),
+      None,
+    );
+  conflict^ ? None : Some(names);
+};
 
 /* The type that the pattern of a function that takes a [ty] casts what it binds
    to. What binds nothing needs no cast. */
@@ -226,13 +234,27 @@ let rec type_of =
       let names = bound(p, written);
       /* All that is written over a name is the name's in the type of the whole
          too, and no more, though the definition says more. */
-      List.iter2_exn(
+      let in_whole = bound(Pat.without_types(p), written);
+      Option.iter(
         written_over(p),
-        bound(Pat.without_types(p), written),
-        ~f=((_, over), (_, whole)) =>
-        switch (over, whole) {
-        | (Some(over), Some(whole)) when !agree(over, whole) =>
-          at(e, Types([over, whole]))
+        ~f=
+          List.iter2_exn(in_whole, ~f=((_, whole), (_, over)) =>
+            switch (over, whole) {
+            | (Some(over), Some(whole)) when !agree(over, whole) =>
+              at(e, Types([over, whole]))
+            | (Some(_), _)
+            | (None, _) => ()
+            }
+          ),
+      );
+      /* Where they conflict, the type closest to the name still counts. */
+      List.iter2_exn(
+        bound(StaticsBase.without_inserted_casts(p), None),
+        in_whole,
+        ~f=((_, own), (_, whole)) =>
+        switch (own, whole) {
+        | (Some(own), Some(whole)) when !at_least(whole, own) =>
+          at(e, Types([own, whole]))
         | (Some(_), _)
         | (None, _) => ()
         }
@@ -728,14 +750,21 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
       };
       let typed = (f, ty) => sp("%s : %s", f, print(like(ty, rs)));
       /* Up to three types on one binder, each around the last, and any of them
-         the one that says the least */
+         the one that says the least, or one that conflicts with the others */
       let typed_often = (binder, ty: unit => typ) =>
         Fn.apply_n_times(
           ~n=below(4, rs),
           binder => sp("(%s : %s)", binder, print(ty())),
           binder,
         );
-      let maybe = ty => below(3, rs) == 0 ? Hole : like(ty, rs);
+      let maybe = ty =>
+        switch (below(9, rs)) {
+        | 0
+        | 1
+        | 2 => Hole
+        | 3 => like(of_(any(), any()), rs)
+        | _ => like(ty, rs)
+        };
       let (binder, def, vars) =
         if (below(2, rs) == 0) {
           let ty = of_(t1, result);
