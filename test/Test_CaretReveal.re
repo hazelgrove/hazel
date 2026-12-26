@@ -42,11 +42,11 @@ let burst = () => {
 
 module Js = Js_of_ocaml.Js;
 
-/* A code box that can start scrolling vertically within a pane. The
-   caret's glide rect is deliberately unavailable. */
+/* A code box that can start scrolling vertically within a pane. Only
+   the animation itself should need the caret's transformed rect. */
 let page: Js.Unsafe.any =
   Js.Unsafe.eval_string(
-    {|(() => {
+    {|(glide => {
       const view = (parentNode, name, height, overflowY) => Object.assign(
         new HTMLElement(), {parentNode, scrollHeight: 2000, clientHeight: height,
           classList: {contains: c => c === name}, overflowY,
@@ -66,12 +66,20 @@ let page: Js.Unsafe.any =
       box.querySelector = () => ({getBoundingClientRect: () => ({right:60})});
       code.getBoundingClientRect = () => ({left:60-box.scrollLeft,
         top:10-main.scrollTop-box.scrollTop});
+      if (glide) {
+        caret.getBoundingClientRect = () => ({
+          top:code.getBoundingClientRect().top+parseFloat(caret.style.top),
+          left:code.getBoundingClientRect().left+parseFloat(caret.style.left),
+          height:20, width:10});
+        caret.from = '';
+        caret.animate = frames => { caret.from = frames[0].transform; };
+      }
       return {main, box, caret};
     })|},
   );
 
-let on_page = f => {
-  let p = Js.Unsafe.fun_call(page, [||]);
+let on_page = (~glide=false, f) => {
+  let p = Js.Unsafe.fun_call(page, [|Js.Unsafe.inject(Js.bool(glide))|]);
   let caret = Js.Unsafe.get(p, "caret");
   FakePage.with_props(
     FakePage.document(),
@@ -82,7 +90,10 @@ let on_page = f => {
     () =>
     FakePage.with_props(
       FakePage.window,
-      [("getComputedStyle", Js.Unsafe.eval_string("(el => el)"))],
+      [
+        ("getComputedStyle", Js.Unsafe.eval_string("(el => el)")),
+        ("innerHeight", Js.Unsafe.inject(800)),
+      ],
       () =>
       f(Js.Unsafe.get(p, "main"), Js.Unsafe.get(p, "box"), caret)
     )
@@ -135,6 +146,34 @@ let frame = () =>
     close("horizontal only", 10., Js.Unsafe.get(box, "scrollLeft"));
     close("no vertical scroller", 150., Js.Unsafe.get(main, "scrollTop"));
   });
+
+let glide = () =>
+  on_page(
+    ~glide=true,
+    (_, _, caret) => {
+      let from = () => Js.to_string(Js.Unsafe.get(caret, "from"));
+      Web.Animation.request([Web.Animation.Actions.move("caret")]);
+      Js.Unsafe.set(
+        Js.Unsafe.get(caret, "style"),
+        "top",
+        Js.string("500px"),
+      );
+      CaretReveal.reveal();
+      Web.Animation.go();
+      let during_reads = ref(None);
+      AfterLayout.schedule(() => {
+        during_reads := Some(from());
+        () => ();
+      });
+      FakePage.layout();
+      /* The destination moved down 100px in the code. The viewport
+         scrolled down 70px and right 40px before the glide began. */
+      let (_, start) =
+        Web.Animation.Keyframes.transform_translate(-30., 40.);
+      check(string, "start at the old screen position", start, from());
+      check(option(string), "play after reads", Some(""), during_reads^);
+    },
+  );
 
 /* The scroll nearest the old one that fits the row inside both margins
    is its projection onto the interval of acceptable scroll positions.
@@ -190,6 +229,7 @@ let tests = (
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("a reveal before paint, after layout", `Quick, frame),
+    test_case("glide to the revealed position", `Quick, glide),
   ]
   @ law,
 );
