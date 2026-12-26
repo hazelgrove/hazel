@@ -412,10 +412,14 @@ def download(repo, artifact):
     return data if data["version"] == VERSION else None
 
 
+def merge_base(repo, base, head):
+    return gh(f"repos/{repo}/compare/{base}...{head}")["merge_base_commit"]["sha"]
+
+
 def dev_commits(repo, dev, head):
     """dev's own commits, newest first: the merge base of the head and the
     first parents before it. A commit of dev is compared with the one before."""
-    start = gh(f"repos/{repo}/compare/{dev}...{head}")["merge_base_commit"]["sha"]
+    start = merge_base(repo, dev, head)
     parents = {}
 
     def parent(sha):
