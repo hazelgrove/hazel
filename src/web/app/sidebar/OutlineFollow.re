@@ -208,13 +208,16 @@ module Reveal =
 let reveal = Attr.create_hook("follow-outline", Reveal.create());
 /* A permutation can leave the same row current. Its mount hook will
    not run again, and a browser can drop focus when moving the node. */
-let after_edit =
-  AfterLayout.scroll(() =>
+let after_edit = target =>
+  AfterLayout.scroll(() => {
+    /* The edit can be outside the editor's zoom. Follow its destination
+       in the tree, falling back to the caret if it is folded away. */
+    let row = Option.bind(target, ~f=id => JsUtil.get_elem_by_id_opt(row_id(id)));
     Option.iter(
-      find(".outline-row[aria-current]"),
+      Option.first_some(row, find(".outline-row[aria-current]")),
       ~f=el => {
         Haz3lcore.FocusEffect.focus_no_scroll(el);
         JsUtil.scroll_vertically_into_view_ancestors(el);
       },
     )
-  );
+  }, ());

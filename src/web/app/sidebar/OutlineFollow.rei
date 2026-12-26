@@ -41,4 +41,4 @@ let keys:
   Attr.t;
 /* Bring a newly marked row into view after the page has been laid out. */
 let reveal: Attr.t;
-let after_edit: unit => unit;
+let after_edit: option(Util.Id.t) => unit;

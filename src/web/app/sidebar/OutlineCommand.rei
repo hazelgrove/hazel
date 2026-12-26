@@ -41,4 +41,4 @@ let landing:
   (string, EntryEdit.place);
 let check:
   (~root: Sort.t, ~program: Segment.t, block, list(Id.t), EntryEdit.op) =>
-  Core.result(action, string);
+  Core.result(option(Id.t), string);

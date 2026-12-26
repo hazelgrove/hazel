@@ -37,8 +37,7 @@ let of_key = (~overrides=[], key) => {
   let key =
     switch (key) {
     | "Backspace" => "Delete"
-    | _ when String.length(key) == 1 => String.lowercase(key)
-    | _ => key /* named browser keys */
+    | _ => key
     };
   List.find([Menu, ...commands], ~f=c => !String.is_empty(key) && String.Caseless.equal(fst(label(~overrides,c)), key));
 };
@@ -104,6 +103,11 @@ let resolve = ({ siblings, parent }, ids, cmd) => {
       };
     go(None, rows);
   };
+  let single = action =>
+    switch(ids) {
+    | [id] => action(id)
+    | [] | [_,_,..._] => Error("Choose a single row")
+    };
   let move = place => Ok(Edit(E.Move(place)));
   switch (cmd) {
   | Up =>
@@ -131,17 +135,14 @@ let resolve = ({ siblings, parent }, ids, cmd) => {
   | Remove => Ok(Edit(Delete))
   | Choose => Ok(Select)
   | Menu => Ok(Show)
-  | Rename | Cell | Zoom =>
-    switch (ids) {
-    | [id] when Poly.equal(cmd, Rename) => Ok(RenameAt(id))
-    | [id] when Poly.equal(cmd, Cell) => Ok(OpenCell(id))
-    | [id] =>
+  | Rename => single(id => Ok(RenameAt(id)))
+  | Cell => single(id => Ok(OpenCell(id)))
+  | Zoom => single(id =>
       switch (List.find(siblings,~f=r => Id.equal(id,r.id))) {
       | Some({body:Some(body),_}) => Ok(ZoomInto(body))
       | _ => Error("Choose a module with a body")
       }
-    | [] | [_,_,..._] => Error("Choose a single row")
-    }
+    )
   };
 };
 
@@ -166,7 +167,7 @@ let check = (~root, ~program, { siblings, parent }, ids, op: E.op) => {
     Error(E.describe(AlreadyThere))
   | (Move(_) | Duplicate | Delete, _) =>
     switch (E.preview(~root, program, ids, op)) {
-    | Ok(_) => Ok(Edit(op))
+    | Ok(change) => Ok(change.focus)
     | Error(why) => Error(E.describe(why))
     }
   };

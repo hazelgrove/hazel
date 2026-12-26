@@ -22,7 +22,7 @@ type t = {
   mutable context: option(context),
   mutable drag: list(Id.t),
   mutable mark: option(element),
-  mutable checked: option((place, bool)),
+  mutable checked: option((place, Core.result(option(Id.t), string))),
   mutable anchor: option(Id.t),
   mutable menu_row: option(Id.t),
 };
@@ -97,8 +97,8 @@ let click = (t, i, ~jump) =>
   );
 let selection = el =>
   has(el, "aria-selected") ? selected_ids() : Option.to_list(id(el));
-let send = (t, ~edit, ids, op) => {
-  OutlineFollow.after_edit();
+let send = (t, ~edit, ids, op, target) => {
+  OutlineFollow.after_edit(target);
   switch (op) {
   | Move(_) when List.length(ids) > 1 =>
     /* Crossing a module boundary creates new elements. */
@@ -106,7 +106,8 @@ let send = (t, ~edit, ids, op) => {
   | Move(_)
   | Delete
   | Duplicate =>
-    reset();
+    /* Let history capture the old selection before clearing it. */
+    AfterLayout.scroll(reset, ());
     t.anchor = None;
   };
   edit(ids, op);
@@ -123,8 +124,9 @@ let prepare = (t, ids, cmd) =>
   switch (t.context, ids) {
   | (Some(ctx), [i, ..._]) =>
     switch (Cmd.resolve(block(ctx, i), ids, cmd)) {
-    | Ok(Edit(op)) => check(t, ids, op)
-    | (Ok(Select | Show | RenameAt(_) | OpenCell(_) | ZoomInto(_)) | Error(_)) as action => action
+    | Ok(Edit(op) as a) => Result.map(check(t,ids,op), ~f=target => (a,target))
+    | Ok(a) => Ok((a,None))
+    | Error(why) => Error(why)
     }
   | (None, _)
   | (_, []) => Error(describe(Missing))
@@ -181,7 +183,7 @@ let button = (t, i) => {
     ~attrs=[
       Attr.tabindex(-1),
       Attr.title(title ++ " (" ++ String.uppercase(key) ++ ")"),
-      Attr.create("aria-label", snd(Cmd.label(Menu))),
+      Attr.create("aria-label", title),
       Attr.class_("outline-more"),
       Attr.on_click_js_of_ocaml(evt => {
         Dom_html.stopPropagation(evt);
@@ -195,14 +197,14 @@ let button = (t, i) => {
 let command = (t, h, el, cmd) => {
   let ids = selection(el);
   switch (prepare(t, ids, cmd)) {
-  | Ok(Show) => show(t, el)
-  | Ok(Select) =>
+  | Ok((Show,_)) => show(t, el)
+  | Ok((Select,_)) =>
     select(t, ~range=false, el);
     Effect.Ignore;
-  | Ok(RenameAt(i)) => h.rename(i)
-  | Ok(OpenCell(i)) => h.open_cell(i)
-  | Ok(ZoomInto(i)) => h.zoom(i)
-  | Ok(Edit(op)) => send(t, ~edit=h.edit, ids, op)
+  | Ok((RenameAt(i),_)) => h.rename(i)
+  | Ok((OpenCell(i),_)) => h.open_cell(i)
+  | Ok((ZoomInto(i),_)) => h.zoom(i)
+  | Ok((Edit(op),target)) => send(t, ~edit=h.edit, ids, op,target)
   | Error(_) => Effect.Ignore /* Leave the focus and selection alone. */
   };
 };
@@ -283,23 +285,23 @@ let landing = (t, target, y) => {
             ~fraction,
             i,
           );
-        let allowed =
+        let destination =
           switch (t.checked) {
-          | Some((p, ok)) when equal_place(p, place) => ok
+          | Some((p, result)) when equal_place(p, place) => result
           | None
           | Some(_) =>
-            let ok = Result.is_ok(check(t, from, Move(place)));
-            t.checked = Some((place, ok));
-            ok;
+            let result = check(t, from, Move(place));
+            t.checked = Some((place, result));
+            result;
           };
-        if (allowed) {
+        switch(destination) {
+        | Ok(target) =>
           /* For an expanded branch, After is below its children. */
           let marker = String.equal(mark, "after") ? branch(el) : el;
           set(marker, "data-drop", mark);
           t.mark = Some(marker);
-          Some((from, place));
-        } else {
-          None;
+          Some((from, place,target));
+        | Error(_) => None
         };
       },
     );
@@ -359,10 +361,10 @@ let attrs = (t, h) => [
     Option.value_map(
       at,
       ~default=Effect.Ignore,
-      ~f=((from, place)) => {
+      ~f=((from, place,target)) => {
         Dom.preventDefault(evt);
         Dom_html.stopPropagation(evt);
-        send(t, ~edit=h.edit, from, Move(place));
+        send(t, ~edit=h.edit, from, Move(place),target);
       },
     );
   }),
