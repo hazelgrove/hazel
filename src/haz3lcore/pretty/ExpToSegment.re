@@ -705,6 +705,8 @@ let paren_item_typ =
   | (Defensive, Unknown(Hole(MultiHole(pieces))))
       when reads_as_items(typ.annotation, pieces) =>
     Typ.fresh(Parens(typ))
+  /* The item's own `+`s: nothing beside them could take one. */
+  | (_, Sum(_)) => typ
   /* what `paren_typ_at` does at any place that is a type's own */
   | _ => paren_typ_at(~parenthesization, Precedence.min, typ)
   };
@@ -2032,8 +2034,36 @@ and parenthesize_sig_item =
      separates them, so a pattern at grout level or looser takes
      parens (`{ let x y }` would read as two items). */
   | SigLet(p) =>
-    let p =
-      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+    /* The type here is what the item says, not one that elaboration added,
+       and it ends where the item does, as that of a `type` item. */
+    let parenthesize_pat =
+      parenthesize_pat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions=true,
+      );
+    let p: Pat.t =
+      (
+        switch (p.term) {
+        | Asc(named, t) => {
+            ...p,
+            term:
+              Asc(
+                parenthesize_pat(named)
+                |> paren_pat_assoc_at(~parenthesization, Precedence.asc),
+                parenthesize_typ(
+                  ~parenthesization,
+                  ~show_filters,
+                  ~show_ascriptions,
+                  t,
+                )
+                |> paren_item_typ(~parenthesization),
+              ),
+          }
+        /* no other pattern ends in a type of its own */
+        | _ => parenthesize_pat(p)
+        }
+      )
       |> paren_pat_at(~parenthesization, Precedence.concave_grout);
     {
       ...item,
@@ -2106,8 +2136,8 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* Always paren the type: Menhir reads a labeled type
-     (`a=T`) only in parens. One that has them already keeps them. */
+  /* Paren the type unless it is one name or has its own delimiters: Menhir
+     reads a labeled type (`a=T`) only in parens. */
   | Asc(inner, t) =>
     let t =
       parenthesize_typ(
@@ -2123,11 +2153,8 @@ and parenthesize_mpat =
         ~show_ascriptions,
         inner,
       ),
-      switch (t.term) {
-      | Parens(_) => t
-      /* any other type gets parens */
-      | _ => paren_typ_at(~parenthesization, Precedence.max, t)
-      },
+      /* Closed types, including Void, have maximum precedence. */
+      paren_typ_assoc_at(~parenthesization, Precedence.max, t),
     )
     |> rewrap;
   };
@@ -2329,7 +2356,9 @@ and parenthesize_any =
   | Any(_) => any
   }
 /* A label's own parts are only a malformed one's kids. They are an operand of
-   the `.` or `=` beside the label, whose precedence [beside] is. */
+   the `.` or `=` beside the label, whose precedence [beside] is, and a name
+   there would read as the label: if a step removes the parens from `t.(x)`,
+   printing `t.x` would turn the variable into one. A literal is none. */
 and parenthesize_label =
     (
       ~beside: Precedence.t,
@@ -2361,9 +2390,25 @@ and parenthesize_label =
       term:
         MultiHole(
           switch (parenthesization, kids) {
-          | (Defensive, [kid]) when external_precedence(kid) >= beside => [
-              enclose(kid),
-            ]
+          | (Defensive, [kid]) =>
+            let open_at = sides(kid);
+            switch (looser(open_at(Left), open_at(Right)), kid) {
+            | (Some(loosest), _) =>
+              loosest >= beside ? [enclose(kid)] : kids
+            /* The float `infinity` is spelled as a name. */
+            | (None, Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }))
+                when Token.is_label_name(Atom.to_literal(a)) => [
+                enclose(kid),
+              ]
+            | (
+                None,
+                Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
+                Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
+                Typ({ term: Parens(_) | Prod([]), _ }),
+              ) => kids
+            /* a name: bare, it would be the label */
+            | (None, _) => [enclose(kid)]
+            };
           | (Defensive | Structural, _) => kids
           },
         ),
@@ -3414,6 +3459,28 @@ let hole_pieces =
   };
 };
 
+/* The module name a `let` pattern binds when it is a capitalized variable,
+   with the type it is ascribed (`module M : T = …` elaborates to
+   `let M : T = …`). */
+let rec module_binder = (p: Pat.t): option(MPat.t) =>
+  switch (p.term) {
+  | Var(name) when Token.is_ctr(name) =>
+    Some({
+      annotation: p.annotation,
+      term: Var(name),
+    })
+  | Asc(inner, t) =>
+    module_binder(inner)
+    |> Option.map(~f=(inner: MPat.t): MPat.t =>
+         {
+           annotation: p.annotation,
+           term: Asc(inner, t),
+         }
+       )
+  /* a module binder is a name, ascribed or not */
+  | _ => None
+  };
+
 /* Assumes parentheses have already been added as necessary. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
@@ -3696,16 +3763,27 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
+  /* Elaboration turns `module M = e in body` into a `let` binding the
+     variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
-    // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
-    // This step undoes the adding of fixpoints that happens in elaboration.
-    let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ e1 = go(e1)
-    and+ e2 = go(e2);
-    let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
-    wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    switch (module_binder(p)) {
+    | Some(m) =>
+      exp_to_pretty(
+        ~settings,
+        {
+          ...exp,
+          term: ModuleExp(m, e1, e2),
+        },
+      )
+    | None =>
+      // TODO: Add optional newlines
+      let id = exp |> Exp.rep_id;
+      let+ p = pat_to_pretty(~settings: Settings.t, p)
+      and+ e1 = go(e1)
+      and+ e2 = go(e2);
+      let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
+      wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    };
   | Theorem(p, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -5258,6 +5336,13 @@ let any_to_segment =
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, _) when hidden_asc => x
+    /* The fixpoint added by elaboration binds the same pattern, possibly
+       with a cast inserted by cast_param. Compare before adding parens. */
+    | Let(p, {term: FixF(bound, def, _), _}, body)
+        when settings.hide_fixpoints &&
+          Pat.fast_equal(StaticsBase.without_inserted_casts(p),
+                         StaticsBase.without_inserted_casts(bound)) =>
+      {...e, term: Let(p, def, body)}
     | Asc(_)
     | Filter(Filter(_), _)
     | Invalid(_)
@@ -5311,6 +5396,16 @@ let any_to_segment =
     | _ => p
     };
   };
+  let f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
+    switch (item.term) {
+    /* its types are its own: see parenthesize_sig_item */
+    | SigLet(_) => item
+    | SigModule(_)
+    | SigType(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => continue(item)
+    };
   let any =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
@@ -5319,7 +5414,7 @@ let any_to_segment =
        place by place. */
     (settings.cut_types ? Any.with_types_cut(any) : any)
     |> Any.written_apart
-    |> Any.map_term(~f_exp, ~f_pat);
+    |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,
