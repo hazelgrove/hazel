@@ -345,15 +345,14 @@ module Persist = {
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({ editor, agent, outline })) =>
-      if (Lazy.is_val(outline)) {
-        let folds = OutlineControl.folded(Lazy.force(outline));
-        let key = fold_key(prefix, sp.name);
-        if (!List.is_empty(folds) || Option.is_some(HazelDB.kv_get(key))) {
-          HazelDB.kv_save(
-            key,
-            sexp_of_folds(folds) |> Sexplib.Sexp.to_string,
-          );
-        };
+      /* Also when the outline is hidden: the slide may have a new name. */
+      let folds = OutlineControl.folded(Lazy.force(outline));
+      let folds_at = fold_key(prefix, sp.name);
+      if (!List.is_empty(folds) || Option.is_some(HazelDB.kv_get(folds_at))) {
+        HazelDB.kv_save(
+          folds_at,
+          sexp_of_folds(folds) |> Sexplib.Sexp.to_string,
+        );
       };
       switch (CellEditor.Model.persist(editor)) {
       | e =>

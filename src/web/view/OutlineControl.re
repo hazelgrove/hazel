@@ -21,11 +21,15 @@ let create = (~folded, ()) => {
 };
 
 let toggle = (control, id) => OutlineSidebar.toggle(control.panel, id);
-let folded = control =>
-  OutlineSidebar.folded(control.panel)
-  |> List.filter(~f=id =>
-       !List.is_empty(EntryPath.of_piece(control.paths, id))
-     );
+/* Until the outline is drawn there are no rows to check the folds against. */
+let folded = control => {
+  let folds = OutlineSidebar.folded(control.panel);
+  phys_equal(control.paths, EntryPath.empty)
+    ? folds
+    : List.filter(folds, ~f=id =>
+        !List.is_empty(EntryPath.of_piece(control.paths, id))
+      );
+};
 
 let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
   let editor = cell.editor.editor;
