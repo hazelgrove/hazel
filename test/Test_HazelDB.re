@@ -245,6 +245,19 @@ let batch_tests = {
       expect("two", ["one", "oversize"]);
       check(option(string), "other save", Some("safe"), kv_get("setting"));
     }),
+    case("a database that does not open warns and keeps the save", () => {
+      DB.js(
+        {|globalThis.opening=indexedDB.open;
+          indexedDB.open=()=>({ set onerror(f) { f({}) } })|},
+      );
+      save("two", "one");
+      DB.js("indexedDB.open=opening; delete globalThis.opening");
+      check(int, "one warning", 1, DB.count("alerts.length"));
+      kv_batch(() => ());
+      DB.commit();
+      DB.load();
+      expect("two", ["one"]);
+    }),
     case("a newer setting rejects only its own patch", () => {
       kv_journal(() => {
         kv_batch(() => kv_save("setting", "stale"));

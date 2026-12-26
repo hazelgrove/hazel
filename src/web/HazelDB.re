@@ -282,7 +282,11 @@ let rec flush = t =>
         flush(t);
       };
     let aborted = () => finish(false);
-    with_db(~failed=aborted, db =>
+    let failed = () => {
+      aborted();
+      warn(t);
+    };
+    with_db(~failed, db =>
       if (current()) {
         let st = kv_store(db);
         on_settle(t, st, ~aborted, () => finish(true));
