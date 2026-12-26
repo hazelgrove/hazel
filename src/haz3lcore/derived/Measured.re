@@ -965,7 +965,8 @@ module Partition = {
 
   type split =
     | Body(list(frame), interior)
-    | Chain(S.level);
+    | Chain(S.level)
+    | RunLines(int, int);
 
   /* A complete list or case has one child containing its elements
      or rules. A local let chain is directly in the definition's last
@@ -1008,7 +1009,11 @@ module Partition = {
       | Some(Kid(h, t)) =>
         let kid = List.last_exn(t.children);
         has_lines(kid) ? Some(Body([(h, t)], Lines(kid))) : None;
-      | Some(Run(_))
+      | Some(Run(_, lo, hi)) =>
+        let rec newline = i =>
+          i < hi && (Piece.is_linebreak(lv.pieces[i]) || newline(i + 1));
+        newline(lo) && can_cut_inside(lv, k, [])
+          ? Some(RunLines(lo, hi)) : None;
       | None => None
       }
     };
@@ -1036,6 +1041,15 @@ module Partition = {
     };
   };
 
+  let push_line = (b, p) => {
+    push(b, Whole(p));
+    if (Piece.is_linebreak(p)) {
+      close(b);
+      /* Unlike the first piece on a line, its preceding newline
+         can never be a shard of another line's tile. */
+      b.name = Some(Piece.id(p));
+    };
+  };
   /* [lv]'s pieces [a, z), cut at its cut points between; the caller
      closes at [z] */
   let rec level = (b: builder, lv: S.level, a: int, z: int) => {
@@ -1105,6 +1119,13 @@ module Partition = {
     | [k, ...rest] =>
       switch (split_of(lv, k)) {
       | Some(Body(path, body)) => split_item(b, lv, k, r0, r1, path, body)
+      | Some(RunLines(lo, hi)) =>
+        name(b, lv.spans[k].anchor);
+        push_range(b, lv.pieces, r0, lo);
+        for (i in lo to hi - 1) {
+          push_line(b, lv.pieces[i]);
+        };
+        push_range(b, lv.pieces, hi, r1);
       | Some(Chain(cl)) when List.is_empty(rest) =>
         /* the chain owns the trivia around it, which can start above
            [r0]: a blank line cuts there, and what is above it is in a
@@ -1125,15 +1146,6 @@ module Partition = {
   and split_item = (b: builder, lv: S.level, k, r0, r1, path, body) => {
     let (head, foot) = names_of(lv.spans[k].anchor);
     b.name = Some(head);
-    let push_line = p => {
-      push(b, Whole(p));
-      if (Piece.is_linebreak(p)) {
-        close(b);
-        /* Unlike the first piece on a line, its preceding newline
-           can never be a shard of another line's tile. */
-        b.name = Some(Piece.id(p));
-      };
-    };
     let emit = () =>
       switch (body) {
       | Members(ml, first, last) =>
@@ -1144,7 +1156,7 @@ module Partition = {
         b.name = Some(foot);
         push_range(b, ml.pieces, last, Array.length(ml.pieces));
       | Lines(seg) =>
-        List.iter(seg, ~f=push_line);
+        List.iter(seg, ~f=push_line(b));
         b.name = Some(foot);
       };
     let rec through = (~cut=false, pieces, lo, hi, path: list(frame)) =>
@@ -1155,7 +1167,7 @@ module Partition = {
            their own. The last of these also has its opening shards. */
         if (cut) {
           for (i in lo to at - 1) {
-            push_line(pieces[i]);
+            push_line(b, pieces[i]);
           };
         } else {
           push_range(b, pieces, lo, at);

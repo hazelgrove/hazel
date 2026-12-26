@@ -20,6 +20,7 @@ type definition =
   | Rows
   | Rules
   | Bindings
+  | MemberBindings
   | BindingsToRules;
 let definitions: list(definition);
 let name: definition => string;

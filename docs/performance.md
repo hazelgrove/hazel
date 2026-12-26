@@ -440,9 +440,10 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
 ```
 
 For a digit inside **one large definition**, use the same bundle and
-counter directly. Choose `module`, `list`, `table`, `case`, `chain` or
+counter directly. Choose `module`, `list`, `table`, `case`, `chain`,
+`member-chain` or
 `chain-case` and a size of at least three (members, elements, rows, rules
-or local bindings).
+or local bindings). Use `member-chain` to put the function inside a module.
 
 ```sh
 node --stack-size=8192 -r ./bench/scaling/count_work.js \
@@ -458,7 +459,8 @@ draw itself. The last columns count chunks measured anew, items parsed
 and total chunks. These diagnostic sizes do not run in CI.
 
 CI edits a number in the middle of each 64-line shape. The work budgets
-count terms kept by identity and the height of chunks measured again. A
+count terms kept by identity, entries added to the program term map for a
+chain and the height of chunks measured again. A
 single rebuilt chunk can be the entire definition, so counting chunks
 alone would miss that regression. The scaling harness also checks two
 smaller comparisons on startup. Replacing a list must stay within 88%

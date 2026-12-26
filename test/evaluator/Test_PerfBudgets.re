@@ -745,12 +745,19 @@ let drawer_test = () => {
 
 /* Rebuilding a single chunk can still mean redrawing the entire file.
    Count the lines actually measured and the retained operands too. */
-let definition_test = shape => {
+let definition_test = (~root: Sort.t=Exp, shape) => {
   open Haz3lcore;
   let n = 64;
 
   let name = EditorWork.name(shape);
-  let seg = CorpusUtil.seg_of(EditorWork.definition(shape, n));
+  let seg =
+    CorpusUtil.seg_of(
+      ~root,
+      Sort.equal(root, Mod)
+        ? EditorWork.definition(Bindings, n)
+          |> String.chop_suffix_exn(~suffix=" in 0")
+        : EditorWork.definition(shape, n),
+    );
   let (edited, found) =
     CorpusUtil.edit_token(
       ~keep_id=true,
@@ -759,14 +766,14 @@ let definition_test = shape => {
       seg,
     );
   check(bool, name ++ " edit", true, found);
-  let before = MakeTerm.program(~root=Exp, seg);
+  let before = MakeTerm.program(~root, seg);
   let added = MakeTerm.Incr.terms_added^;
   let kept = MakeTerm.Incr.skels_kept^;
-  let after = MakeTerm.program(~root=Exp, ~previous=seg, edited);
+  let after = MakeTerm.program(~root, ~previous=seg, edited);
   check(
     int,
     name ++ " program and definition skeletons",
-    2,
+    Poly.equal(shape, EditorWork.MemberBindings) ? 3 : 2,
     MakeTerm.Incr.skels_kept^ - kept,
   );
   if (Poly.equal(shape, EditorWork.Bindings)) {
@@ -795,6 +802,7 @@ let definition_test = shape => {
     | Elements => 1
     | Rows => 7
     | Rules
+    | MemberBindings
     | Bindings
     | BindingsToRules => 2
     };
@@ -805,10 +813,10 @@ let definition_test = shape => {
     retained >= per_line * (n - 1),
   );
   let empty = Id.Map.empty;
-  let old = Measured.program(~root=Exp, seg, empty, empty);
+  let old = Measured.program(~root, seg, empty, empty);
   let current =
     Measured.program(
-      ~root=Exp,
+      ~root,
       ~previous=(seg, empty, empty),
       edited,
       empty,
@@ -829,6 +837,9 @@ let tests = (
     )
   )
   @ [
+    test_case("One changed local definition at Mod", `Quick, () =>
+      definition_test(~root=Mod, Bindings)
+    ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
