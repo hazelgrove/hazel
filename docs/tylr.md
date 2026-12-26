@@ -223,3 +223,92 @@ If you now type `+`, the hole is no longer needed and the space has to return: `
 
 In the first row the copy takes `i` for a started `in`. The written `in` ends that reading. In the third row there is one operator hole, and the `in` takes it. In the fourth row there are two, so none of them is chosen. A single key in the middle of an unfinished `let` can thus change the reading of all that follows.
 
+## 3. Rules that hold, and where they do not
+
+The tests compare many generated programs and edits. I ran the suites named here, and all pass. The failures below are programs that they leave out, list as exceptions, or did not hit.
+
+### Every state can be read
+
+After any key, the copy is complete, and the term printed back gives the text that you typed. `Test_RoundtripFuzz` checks this after random edits. Because of this rule the program can run while you type.
+
+It does not hold for `{let x=1 2}`. The hole between `1` and `2` separates two members of a module. The term knows only that there are two members, and prints a `;` between them. The test does not type braces. On layout, `case 1↵↵| 2 => 3` fails too: `end` goes before the blank line, and the bar and arrow after it are lost in the printed term. The row passes this one. The row fails when you delete the `l` of `let x = 1 in x`, where layout passes.
+
+### Reading a part gives the same as reading everything
+
+Layout keeps the terms, types and measurements of the parts of a program that an edit did not reach. `Test_CompletionLaw` and `Test_IncrementalLaw` compare this with a fresh reading. I know no small program where it fails. It matters for a change of the holes, since every function that keeps results by piece or by id would have to keep this rule.
+
+### The same text is the same program
+
+This rule does not hold. The row has a test for it, `Test_TypingOrder`, with a list of exceptions. Layout has none for typing in different orders. These are the smallest failures I found, all on both versions:
+
+|Text|One way to type it|Another way|Difference|
+|---|---|---|---|
+|`case a\|b`|straight|`a\|b`, then `case ` before it|a rule, or no rule|
+|`(1↵··2`|`(1↵··2`|`(1↵2`, Left, two spaces|`(1 ~ 2)`, or `(1) ~ 2`|
+|`f@<a> >a`|straight|delete and retype the first `>`|the application ends at the first `>`, or at the second|
+
+The second one is about holes. The two segments are:
+
+```
+(1↵··2 typed straight        (  1  ↵  space  space  ~  2
+(1↵2, Left, two spaces       (  1  ↵  ~  space  space  2
+```
+
+The spaces count as indentation only up to the hole. In the first segment the second line is indented by two, so it belongs to the parentheses. In the second segment it is indented by zero, so the `)` goes before it. On the screen the caret and the hole's sign show a difference, but the characters are the same. A saved program keeps the difference, because the saved text has a sign for the hole.
+
+There is one case where even the saved text is the same. On layout, `{let x = 1↵let y = 2}` and the same with two more spaces before the second `let` have equal saved texts after the `}`, because layout then corrects the indentation. In the first the second `let` is a member. In the second it is an expression that waits for `in`. The `;` decides it: with `1;` both give two members.
+
+### Undo gives back the same state
+
+This holds, because undo restores the stored state and does not run an edit backwards. Deleting and retyping a character is not undo, as the last line of the table shows.
+
+## 4. What depends on a hole being in the text
+
+If the zipper no longer stored holes, they would be computed from it for display. `Segment.Trim.regrout` shows that shapes are enough to say where one is needed. These five things use more than that.
+
+### The id, and with it the probe
+
+A probe is stored under the id of a piece. The hole has an id, and the next piece takes it over.
+
+|Keys|The probe then stands on|
+|---|---|
+|`1+`, probe, `2`|`2`|
+|then Backspace|the hole again|
+|`let x = `, probe, `1 + 2`|`1`|
+|`let x = `, probe, `(1 + 2)`|`(1 + 2)`|
+
+The last two show what the rule is. The probe follows the first token typed into the hole, not the place that the hole stood for. With `(`, the token happens to become the whole definition.
+
+A computed hole needs an id that is computed too. Type errors, the cursor inspector and test results find a hole in the same way.
+
+### Where the caret can stand
+
+In `1+` there are two positions after the `+`, before and after the hole: `1+¦?` and `1+?¦`. They have the same place in the text. Right moves from one to the other. In `1 2` there are also two positions between the space and the `2`, one on each side of the `~`.
+
+Without a stored hole there is one position for each place in the text.
+
+### Selecting the hole
+
+In `1+`, Shift-Right selects the hole alone. If you then type `2`, the selection is deleted first, so `2` gets a new id, and a probe on the hole is lost. The result is `1+2` as without a selection. I found nothing else that needs this selection.
+
+### Which space is meant
+
+Two effects are shown in sections 2 and 3. The hole can stand for a space that is not stored (`11`, Left, Space). And the position of the hole among spaces changes how a line is read (`(1↵··2`).
+
+There is a third one, which is what you see near the caret. Type `(  )` and Left twice. The hole stays where it was put: `(? ¦ )`. If you type `1` there, it goes to the caret, and the hole at the left is removed: `( 1¦ )`. The editor shows one place and uses another.
+
+### Saved text
+
+`Printer` can write a hole as `¿` or `⧖`. The slides are saved in this way, so `1+` is saved as `1+¿`. Without the signs, the text is parsed again, and the holes appear by the rule for shapes. They can then stand at another place among the spaces, as in `(1↵··2`.
+
+### The rest
+
+|Part|Use of the stored hole|Needed instead|
+|---|---|---|
+|`MakeTerm`|the id of an empty hole in the term|a computed id, the same in term, types and display|
+|`Measured`|a hole is one column wide|a rule where a hole has width|
+|`EmptyHoleDec`|draws at the measured place|the computed place|
+|`CompositionGo`|the assistant edits pieces and can name a hole|a target that is a place|
+|`PersistentZipper`|old saved zippers contain holes|a reader that drops them|
+|`Indentation`|a line with only an operand hole counts as content|the same test on the computed hole|
+
