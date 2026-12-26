@@ -349,7 +349,9 @@ let solve =
         | Supplied
         | InType
         | PartOfUnknown => true
-        | _ => false,
+        | Expected
+        | Joined
+        | FromLiteral => false,
       );
     let joined = of_kind(Poly.equal(Joined));
     let expected = of_kind(Poly.equal(Expected));
