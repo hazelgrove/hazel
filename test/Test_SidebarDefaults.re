@@ -579,17 +579,7 @@ let with_sidebar_fields =
     | List(_) => field
     };
   switch (Settings.Store.sexp_of_t(settings)) {
-  | List(fields) =>
-    /* These old records also predate the outline. */
-    let fields =
-      List.filter(
-        fields,
-        ~f=
-          fun
-          | List([Atom("outline_visible" | "outline_width"), _]) => false
-          | _ => true,
-      );
-    List(List.map(fields, ~f=rewrite)) |> to_string;
+  | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
   | Atom(_) => fail("settings should serialize to a record")
   };
 };
@@ -630,12 +620,6 @@ let legacy_settings_load = () => {
           "legacy blob keeps other settings",
           false,
           loaded.captions,
-        );
-        check(
-          option(bool),
-          "let the window decide",
-          None,
-          loaded.outline_visible,
         );
         check_all_modes(
           "legacy blob loads per-mode defaults",
