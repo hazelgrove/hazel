@@ -199,6 +199,84 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* Every piece in [seg], including tile children and projector syntax.
+   Walked here rather than with [Base.map_piece], which is what these
+   tests are checking: a search that shares it cannot see what it skips. */
+let rec all_pieces = (seg: Segment.t): list(Piece.t) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
+    [
+      p,
+      ...switch (p) {
+         | Tile(t) => List.concat_map(t.children, ~f=all_pieces)
+         | Projector(pr) => all_pieces([pr.syntax])
+         | Grout(_)
+         | Secondary(_) => []
+         },
+    ]
+  );
+
+/* Markers inside projector syntax used to survive the recovering parser
+   as literal marker tiles (#2455): the marker swap did not descend into
+   a projector, so `^^fold(¿)` loaded with a `¿` TILE where the program
+   had Grout. The text round-trip cannot see this (the tile prints as
+   `¿` too), so check the structure: the projector's syntax holds Grout
+   and no marker tile is left anywhere. */
+let projector_hole_case =
+    (~name, ~implicit_hole=MarkerParse.default_implicit_hole, text) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        switch (MarkerParse.of_text(~implicit_hole, ~root=Exp, text)) {
+        | Some(z) => z
+        | None => Alcotest.fail("of_text returned None on: " ++ text)
+        };
+      let all = all_pieces(Zipper.zip(z));
+      let is_projector: Piece.t => bool =
+        fun
+        | Projector(_) => true
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_) => false;
+      let is_marker_tile: Piece.t => bool =
+        fun
+        | Tile(t) =>
+          Tile.has_label(t, [implicit_hole])
+          || Tile.has_label(t, [Token.concave_hole_marker])
+        | Projector(_)
+        | Grout(_)
+        | Secondary(_) => false;
+      check(
+        bool,
+        "projector reconstructed",
+        true,
+        List.exists(all, ~f=is_projector),
+      );
+      check(
+        bool,
+        "no marker tile left inside the projector",
+        false,
+        List.exists(all, ~f=is_marker_tile),
+      );
+    },
+  );
+
+let projector_hole_cases = [
+  projector_hole_case(~name="hole as projector syntax", "^^fold(¿)"),
+  projector_hole_case(~name="hole inside projector syntax", "^^fold([1, ¿])"),
+  projector_hole_case(
+    ~name="concave hole inside projector syntax",
+    "^^fold((1 ⧖ 2))",
+  ),
+  /* a caller-configured marker (CLI --implicit-hole) swaps too */
+  projector_hole_case(
+    ~name="custom marker inside projector syntax",
+    ~implicit_hole="_?_",
+    "^^fold([1, _?_])",
+  ),
+];
+
 /* Render an arbitrary `Exp.t` to source text (same path
  * `QCheck_Util.arb_exp` uses for `show`), then parse it. Going through
  * the parser canonicalizes the segment so the fixed-point check is
@@ -738,6 +816,7 @@ let tests = [
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
+  ("TextRoundtrip.ProjectorHoles", projector_hole_cases),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),
   ("TextRoundtrip.EditedGrout", edited_grout_cases),
   ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),
