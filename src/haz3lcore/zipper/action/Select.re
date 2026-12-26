@@ -959,10 +959,15 @@ let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
 /* As extending from the start to the end, but put the pieces back together
    once. Growing the selection a token at a time reassembles every prefix.
-   Unselect first to join any shards split by a selection. */
+   Unselect first to join any shards split by a selection. That leaves apart
+   those of unfinished forms outside of the one the caret is in. */
 let all = (z: t): t => {
   ...Zipper.unzip([]),
-  selection: Selection.mk(~focus=Right, Zipper.unselect_and_zip(z)),
+  selection:
+    Selection.mk(
+      ~focus=Right,
+      Segment.reassemble(Zipper.unselect_and_zip(z)),
+    ),
   refractors: z.refractors,
 };
 

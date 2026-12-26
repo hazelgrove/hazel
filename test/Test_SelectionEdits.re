@@ -144,6 +144,20 @@ let law =
 /* Select All must reach the same end with the same pieces as a selection
    extended from the start, also from a selection across delimiters.
    Reassembly can mint fresh grout. */
+let all_is_walked = (z: Zipper.t): bool => {
+  let all = Select.all(z);
+  let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
+  let without_content = (z: Zipper.t) => {
+    ...z,
+    selection: {
+      ...z.selection,
+      content: [],
+    },
+  };
+  Segment.equiv_mod_grout(all.selection.content, walked.selection.content)
+  && Zipper.equal(without_content(all), without_content(walked));
+};
+
 let select_all_law =
   QuickAndSlow.law(
     ~quick=20,
@@ -155,17 +169,7 @@ let select_all_law =
         Test_RoundtripFuzz.(
           edited(programs, ~edit=n => [wide_action_of(n)], case)
         );
-      let all = Select.all(z);
-      let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
-      let without_content = (z: Zipper.t) => {
-        ...z,
-        selection: {
-          ...z.selection,
-          content: [],
-        },
-      };
-      Segment.equiv_mod_grout(all.selection.content, walked.selection.content)
-      && Zipper.equal(without_content(all), without_content(walked))
+      all_is_walked(z)
       || QCheck.Test.fail_reportf(
            "%s, after %s: `%s`",
            programs[start],
@@ -174,6 +178,27 @@ let select_all_law =
          );
     },
   );
+
+/* `{let }y = 1 in y`: the braces cut the `let` off from its `=` and `in`. Not
+   by Test_Editing.perform, which makes the term: that fails for this program. */
+let select_all_crossing = () => {
+  let z =
+    List.fold(
+      [
+        Action.Select(Resize(Local(Left, ByToken))),
+        Select(Resize(Local(Left, ByToken))),
+        Insert("{"),
+      ],
+      ~init=
+        Test_Editing.perform(
+          Zipper.init(),
+          Test_Editing.mk("let ¦y = 1 in y"),
+        ),
+      ~f=Test_RoundtripFuzz.apply,
+    );
+  Alcotest.(check(string))("program", "{let }y = 1 in y", text(z));
+  Alcotest.(check(bool))("as walked", true, all_is_walked(z));
+};
 
 /* A selection that already reaches the start, made by going left. */
 let select_all_from_start = (): unit =>
@@ -199,6 +224,11 @@ let tests = (
       "Select All after selecting back to the start",
       `Quick,
       select_all_from_start,
+    ),
+    Alcotest.test_case(
+      "Select All with a form that crosses another",
+      `Quick,
+      select_all_crossing,
     ),
     ...law @ select_all_law,
   ],
