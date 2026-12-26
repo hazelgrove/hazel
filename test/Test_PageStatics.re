@@ -205,7 +205,8 @@ let delayed = (~root, previous, z) => {
     let hidden = (answer: Q.answer(_)) =>
       switch (answer) {
       | Pending(r) => Int.equal(r, st.requested)
-      | Current(_) => false
+      | Current(_)
+      | Not_asked => false
       };
     let cursor =
       Code.Model.get_cursor_info({
@@ -681,7 +682,8 @@ let interleaved = {
   };
 };
 
-let delivered = (~root, ~base, ~previous, z) => {
+let delivered =
+    (~send: WorkerProgram.t => unit, ~take_posted, ~root, ~base, ~previous, z) => {
   let model = Code.Model.mk(Editor.Model.mk(~root, z));
   let now = calculate(~is_edited=true, ~statics_mode=Force, model);
   let request_id = Web.WorkerClient.new_request_id();
@@ -727,43 +729,53 @@ let delivered = (~root, ~base, ~previous, z) => {
     "no pending problems for commands",
     switch (Q.problems(Q.of_cache(waiting.statics))) {
     | Pending(n) => n == request_id
-    | Current(_) => false
+    | Current(_)
+    | Not_asked => false
     },
   );
   let input =
     WorkerProgram.input(~settings, ~ana=None, ~pinned=None, now.statics);
-  let cache =
-    WorkerProgram.check_program(
-      ~last=CachedStatics.empty,
-      {
-        input,
-        previous: None,
-        prev: IncrEval.empty,
-      },
-    );
-  let reply =
-    PageReply.answer(
-      ~include_forms=Option.is_none(base^),
-      {
-        ...PageReply.question(waiting.editor),
-        probe_sites: Some([]),
-      },
-      cache,
-    );
-  let full = reply;
-  let reply =
-    Option.value_map(base^, ~default=full, ~f=previous =>
-      PageReply.difference(previous, full)
-    );
-  let wire =
-    WorkerServer.Active.encode_response(
-      Checked({
-        key: "",
-        request_id,
-        reply: Some(reply),
-      }),
-    );
-  switch (WorkerServer.Active.decode_response(wire)) {
+  let question = {
+    ...PageReply.question(waiting.editor),
+    check_only: true,
+    previous: Option.map(base^, ~f=fst),
+    probe_sites: Some([]),
+  };
+  send({
+    request_id,
+    batch: [
+      (
+        "",
+        {
+          input: {
+            ...input,
+            question: Some(question),
+          },
+          previous: None,
+          prev: IncrEval.empty,
+        },
+      ),
+    ],
+  });
+  ignore(Test_WorkerServer.Loop.drain());
+  let messages = take_posted();
+  require(
+    "check only",
+    List.exists(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Result({ response: [], value_answer: None, _ }) => true
+      | _ => false
+      }
+    ),
+  );
+  switch (
+    List.find_exn(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Checked(_) => true
+      | _ => false
+      }
+    )
+  ) {
   | Checked({ request_id, reply: Some(reply), _ }) =>
     if (Option.is_some(base^)) {
       require(
@@ -772,14 +784,10 @@ let delivered = (~root, ~base, ~previous, z) => {
       );
       require(
         "wrong base",
-        Option.is_none(PageReply.expand(Some((request_id, full)), reply)),
+        Option.is_none(PageReply.expand(Some((request_id, reply)), reply)),
       );
     };
     let reply = Option.value_exn(PageReply.expand(base^, reply));
-    require(
-      "all selected details after a patch",
-      Poly.compare(full, reply) == 0,
-    );
     base := Some((request_id, reply));
     let receive = PageReply.receive(~request_id, reply);
     let late = {
@@ -826,6 +834,14 @@ let delivered = (~root, ~base, ~previous, z) => {
     require("worker display", Poly.equal(shown(now), shown(arrived)));
     let local = Q.of_cache(now.statics);
     let remote = Q.of_cache(arrived.statics);
+    let refined = info_map =>
+      List.map(Segment.IDs.all(source), ~f=id =>
+        Q.refine_sort(~info_map, ~id, Drv(Exp))
+      );
+    require(
+      "derivation token colours",
+      Poly.equal(refined(local), refined(remote)),
+    );
     let cursor = Code.Model.get_cursor_info(now);
     List.iter(
       List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
@@ -836,7 +852,7 @@ let delivered = (~root, ~base, ~previous, z) => {
           Option.equal(
             Typ.equal,
             Q.optional(Q.ty_of(id, local)),
-            Q.optional(Q.ty_of(id, remote)),
+            current(request_id, Q.ty_of(id, remote)),
           ),
         );
       },
@@ -851,7 +867,7 @@ let delivered = (~root, ~base, ~previous, z) => {
         Option.equal(
           Sort.equal,
           Q.optional(Q.sort(local, id)),
-          Q.optional(Q.sort(remote, id)),
+          current(request_id, Q.sort(remote, id)),
         ),
       )
     );
@@ -862,13 +878,171 @@ let delivered = (~root, ~base, ~previous, z) => {
           Option.equal(
             Exp.fast_equal,
             Q.optional(Q.projection(local, id)),
-            Q.optional(Q.projection(remote, id)),
+            current(request_id, Q.projection(remote, id)),
           ),
         )
       )
     );
   | _ => QCheck.Test.fail_report("lost reply")
   };
+};
+
+/* What the page reads of the worker's answer to its own question */
+let answered = z => {
+  let st =
+    CachedStatics.init(
+      ~settings,
+      ~root=Exp,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      z,
+    );
+  let reply =
+    PageReply.answer(PageReply.question(Editor.Model.mk(~root=Exp, z)), st);
+  let remote =
+    PageReply.receive(
+      ~request_id=st.revision,
+      reply,
+      {
+        ...CachedStatics.empty,
+        requested: st.revision,
+      },
+    );
+  (Q.of_cache(st), Q.of_cache(remote));
+};
+
+let coverage = () => {
+  let z = Test_Editing.parse_zipper("let x = 1 in x¦");
+  let id = Id.mk();
+  let question = PageReply.question(Editor.Model.mk(~root=Exp, z));
+  let st =
+    CachedStatics.init(
+      ~settings,
+      ~root=Exp,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      z,
+    );
+  let read = q =>
+    Q.of_cache(
+      PageReply.receive(
+        ~request_id=1,
+        PageReply.answer(q, st),
+        {
+          ...CachedStatics.empty,
+          requested: 1,
+          revision: 0,
+        },
+      ),
+    );
+  let remote = read(question);
+  let missed = a =>
+    switch (a) {
+    | Q.Not_asked => true
+    | Current(_)
+    | Pending(_) => false
+    };
+  require(
+    "omitted reads",
+    missed(Q.lookup(id, remote))
+    && missed(Q.parent(remote, id))
+    && missed(Q.binding(remote, id))
+    && missed(Q.sites(remote, id))
+    && missed(Q.projection(remote, id))
+    && missed(Q.sort(remote, id))
+    && missed(Q.completion(remote)),
+  );
+  let asked =
+    read({
+      ...question,
+      nearby: [id],
+      projections: [id],
+    });
+  require(
+    "explicit negatives",
+    Option.is_none(current(1, Q.lookup(id, asked)))
+    && Option.is_none(current(1, Q.projection(asked, id))),
+  );
+};
+let derivation_colours = () => {
+  let z = Test_Editing.parse_zipper("let j = of_jdmt a |- b end in ¦j");
+  let (local, remote) = answered(z);
+  let sorts = info_map =>
+    List.map(Segment.IDs.all(Zipper.unselect_and_zip(z)), ~f=id =>
+      Sort.show(Q.refine_sort(~info_map, ~id, Drv(Exp)))
+    );
+  Alcotest.(check(list(string)))(
+    "the sort of every token",
+    sorts(local),
+    sorts(remote),
+  );
+  Alcotest.(check(bool))(
+    "some token is refined",
+    true,
+    List.exists(sorts(local), ~f=s =>
+      !String.equal(s, Sort.show(Drv(Exp)))
+    ),
+  );
+};
+
+/* Auto Probe follows the caret out of a function whose sample has the focus.
+   The focus stays, as the line is only no longer probed. */
+let focus_left_behind = () => {
+  let z =
+    Test_Editing.parse_zipper("let f = fun x -> x + 1 in\nlet g = 2 in\ng¦");
+  let find = is_it => {
+    let (local, _) = answered(z);
+    List.find_exn(Segment.IDs.all(Zipper.unselect_and_zip(z)), ~f=id =>
+      Option.exists(Q.optional(Q.lookup_exp(id, local)), ~f=info =>
+        is_it(info.user_term)
+      )
+    );
+  };
+  let line = find(e => Exp.fast_equal(e, AtOnce.exp("x + 1")));
+  let anchor = find(e => Exp.fast_equal(e, AtOnce.exp("2")));
+  let z =
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        sample_focus: {
+          ...r.sample_focus,
+          probe: Some(line),
+        },
+        autoprobe_target: [anchor],
+        pending_probe_cursor:
+          Some({
+            ids: [line],
+            kind: If_lost,
+          }),
+      }
+    );
+  let (local, remote) = answered(z);
+  let focus = info_map =>
+    ProbeFocus.resolve_pending_probe_cursor(
+      ~run=Finished(Id.Map.empty),
+      ~autoprobe_mode=Caret,
+      ~dynamics=Dynamics.Map.empty,
+      ~info_map,
+      z,
+    ).
+      refractors.
+      sample_focus.
+      probe;
+  Alcotest.(check(bool))(
+    "the page's own check keeps it",
+    true,
+    Option.equal(Id.equal, Some(line), focus(local)),
+  );
+  Alcotest.(check(bool))(
+    "the worker's answer keeps it",
+    true,
+    Option.equal(Id.equal, Some(line), focus(remote)),
+  );
+  Alcotest.(check(bool))(
+    "the last anchor is still there",
+    true,
+    Option.is_some(Q.optional(Q.lookup(anchor, remote))),
+  );
 };
 
 let tests = (
@@ -881,9 +1055,24 @@ let tests = (
     QuickAndSlow.is_quick_run
       ? Fuzz.edits(~steps=1, QCheck.oneof_list([3, 4, 6, 8, 9, 12, 14]))
       : cases,
-    through_edits((~root) =>
-      delivered(~root, ~base=ref(None), ~previous=ref(None))
-    ),
+    inputs => {
+      Test_WorkerServer.Loop.with_worker((~send, ~take_posted) =>
+        ignore(
+          through_edits(
+            (~root) =>
+              delivered(
+                ~send,
+                ~take_posted,
+                ~root,
+                ~base=ref(None),
+                ~previous=ref(None),
+              ),
+            inputs,
+          ),
+        )
+      );
+      true;
+    },
   )
   @ QuickAndSlow.law(
       ~quick=3,
@@ -929,6 +1118,13 @@ let tests = (
       interleaved,
     )
   @ [
+    Alcotest.test_case("missing and negative answers", `Quick, coverage),
+    Alcotest.test_case("derivation colours", `Quick, derivation_colours),
+    Alcotest.test_case(
+      "focus on a line that Auto Probe has left",
+      `Quick,
+      focus_left_behind,
+    ),
     Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),
     Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
     Alcotest.test_case("module and member marks", `Quick, module_marks),

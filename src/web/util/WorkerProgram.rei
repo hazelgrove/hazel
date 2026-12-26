@@ -22,6 +22,8 @@ type value = {
   /* local parse hint */ input: input(Segment.t),
   prev: EvaluatorState.incr_eval,
 };
+/* A batch is either one slide with a question or any number of ordinary
+   cells without questions. post rejects a mixed batch before transmission. */
 type batch = list((string, value));
 type t = {
   request_id: int,

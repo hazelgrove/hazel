@@ -33,8 +33,18 @@ let resolve = (completed, (id, shard)) => {
     | Some(p) => Some(Piece.id(p))
     | None => None
     };
-  | _ => None
+  | Grout(_)
+  | Projector(_)
+  | Secondary(_) => None
   };
+};
+
+/* The one rule for the hole at a gap, for the page's own check and the
+   worker's: both name the gap by a neighbour in the checked source. */
+let at_gap = ({ root, source, completed }: MakeTerm.completion_snapshot, gap) => {
+  let* chip = CompletionQuery.chip_at_site(~root, ~source, gap);
+  let* slot = slot(chip);
+  resolve(completed, slot);
 };
 
 let at_caret =
@@ -56,14 +66,16 @@ let at_caret =
         let* (answered, id) = r.implied;
         Poly.equal(request, answered) ? Some(id) : None;
       | None =>
-        let source = CompletionQuery.engine_seg(~syntax?, z);
-        let* chip = CompletionQuery.chip_at_caret(~root, ~seg=source, z);
-        let* request = slot(chip);
         let* snapshot =
           PageStatics.optional(PageStatics.completion(checked));
         /* Segment.equal ignores ids. A local check must refer to this source. */
-        Poly.compare(source, snapshot.source) == 0
-          ? resolve(snapshot.completed, request) : None;
+        Sort.equal(Segment.root_sort(root), snapshot.root)
+        && Poly.compare(
+             CompletionQuery.engine_seg(~syntax?, z),
+             snapshot.source,
+           )
+        == 0
+          ? at_gap(snapshot, request) : None;
       };
     let* info = PageStatics.optional(PageStatics.lookup(id, checked));
     switch (info) {

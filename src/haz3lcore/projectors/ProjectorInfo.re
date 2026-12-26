@@ -102,16 +102,8 @@ let utility_hidden =
 
 let projection_id = (p: Piece.projector) => {
   let (module P) = ProjectorInit.to_module(p.kind);
-  if (P.elaborate_syntax) {
-    let seg = Piece.unparenthesize(p.syntax);
-    let inner_id =
-      try(Some(Segment.root_id(Segment.skel(seg), seg))) {
-      | _ => None
-      };
-    inner_id;
-  } else {
-    None;
-  };
+  P.elaborate_syntax
+    ? Segment.root_id_opt(Piece.unparenthesize(p.syntax)) : None;
 };
 let mk_info =
     (

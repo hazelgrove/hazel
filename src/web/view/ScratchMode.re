@@ -1313,7 +1313,15 @@ module Update = {
       EvalRequest.send(
         ~schedule=?remote ? Some(SlideCheck.post) : None,
         ~checked=
-          SlideCheck.deliver(~refresh=() => schedule_action(RefreshStatics)),
+          (id, reply) =>
+            Option.iter(
+              reply,
+              ~f=
+                SlideCheck.deliver(
+                  ~refresh=() => schedule_action(RefreshStatics),
+                  id,
+                ),
+            ),
         requests,
         ~pos_of_key=Fn.id,
         ~dispatch,

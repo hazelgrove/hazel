@@ -1,6 +1,18 @@
 /* Relations that cannot be recovered from individual inspector records. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type query =
+  | Detail
+  | Binding
+  | Body
+  | Definition
+  | Projection
+  | Sort;
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type relations = {
+  /* Positive answers already name their sites. Keep the explicit negatives
+     too, so silence is never evidence that a requested detail is absent. */
+  absent: list((query, Util.Id.t)),
+  pending_eval: list(Util.Id.t),
   probe_sites: option(list(Util.Id.t)),
   targets_of: Util.Id.Map.t(list(Util.Id.t)),
   toplevel: Util.Id.Map.t(Util.Id.t),
@@ -19,7 +31,6 @@ type relations = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   relations: option(relations),
-  decorations: Language.Statics.Map.t,
   definitions: option(Language.Statics.cache),
   term: Language.Exp.t,
   elaborated: Language.Exp.t,

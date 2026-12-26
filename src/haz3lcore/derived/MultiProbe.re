@@ -256,7 +256,7 @@ let is_function_type = Language.Typ.is_arrow(~under_polys=true);
 /* Whether the term is a function: it synthesizes a function type, or a
    function is what it is expected to be, as for a `?`-typed term in a
    function's place. */
-let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
+let local_has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
   switch (PageStatics.optional(PageStatics.lookup_exp(id, info_map))) {
   | Some({ elab_syn_ty, ana, _ }) =>
     is_function_type(elab_syn_ty) || is_function_type(ana)
@@ -268,7 +268,7 @@ let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
 let has_function_type = (id, info_map) =>
   PageStatics.resolve(
     info_map,
-    ~local=() => has_function_type(id, info_map),
+    ~local=() => local_has_function_type(id, info_map),
     ~remote=r => Id.Map.mem(r.functions, id),
   );
 

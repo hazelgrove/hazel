@@ -3,7 +3,19 @@ open Language;
 
 /* Relations that cannot be recovered from individual inspector records. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type query =
+  | Detail
+  | Binding
+  | Body
+  | Definition
+  | Projection
+  | Sort;
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type relations = {
+  /* Positive answers already name their sites. Keep the explicit negatives
+     too, so silence is never evidence that a requested detail is absent. */
+  absent: list((query, Util.Id.t)),
+  pending_eval: list(Util.Id.t),
   probe_sites: option(list(Util.Id.t)),
   targets_of: Util.Id.Map.t(list(Util.Id.t)),
   toplevel: Util.Id.Map.t(Util.Id.t),
@@ -22,7 +34,6 @@ type relations = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   relations: option(relations),
-  decorations: Language.Statics.Map.t,
   /* The previous walk belongs to this editor only. */
   definitions:
     option([@opaque] [@sexp.opaque] [@yojson.opaque] Statics.cache),
@@ -60,7 +71,6 @@ let fresh_revision = {
 let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
   relations: None,
-  decorations: Id.Map.empty,
   definitions: None,
   term: {
     term: Tuple([]),
@@ -247,7 +257,6 @@ let init_from_term =
   let revision = fresh_revision();
   {
     relations: None,
-    decorations: Id.Map.empty,
     definitions,
     term,
     elaborated,

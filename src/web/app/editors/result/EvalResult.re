@@ -452,7 +452,11 @@ module Update = {
             && !Haz3lcore.CachedStatics.outdated(statics)
             && Calc.get_value(settings).dynamics =>
         Calc.NewValue(ProgramResult.evaluating)
-      | _ => result
+      | OldValue(
+          ResultPending(AwaitingWorkerAck | Evaluating) | ResultOk(_) |
+          ResultFail(_),
+        )
+      | NewValue(_) => result
       };
     let streaming_outbox =
       streaming_outbox
@@ -469,10 +473,23 @@ module Update = {
 
     let pending_eval_ids =
       switch (result) {
+      | NewValue(ProgramResult.ResultPending(Evaluating | AwaitingWorkerAck))
+          when remote =>
+        let ids =
+          Haz3lcore.PageStatics.pending_eval_ids(
+            Haz3lcore.PageStatics.of_cache(statics),
+          );
+        Option.value_map(
+          Calc.get_value(streaming_outbox), ~default=ids, ~f=stream =>
+          EvalWorklist.remove_streamed_ids(stream, ids)
+        );
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
         if (Calc.get_value(settings).dynamics) {
           switch (queue_worker) {
-          | Some(_) => EvalWorklist.pending_ids(statics.info_map)
+          | Some(_) =>
+            Haz3lcore.PageStatics.pending_eval_ids(
+              Haz3lcore.PageStatics.of_cache(statics),
+            )
           | None => []
           };
         } else {
