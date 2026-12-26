@@ -86,8 +86,11 @@ let refractor_of_invoke_token =
 
 let exp_to_seg =
   ExpToSegment.exp_to_segment(
-    ~settings=
-      ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
+    ~settings={
+      ...
+        ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
+      cut_types: false,
+    },
   );
 
 let invoked_projector = (name: string, syntax: Segment.t): option(Piece.t) => {

@@ -32,6 +32,14 @@ module Model = {
     syntax: CachedSyntax.init(zipper),
   };
 
+  /* A copy to live beside the original: its pieces have fresh ids, and a
+     completion that was not accepted stays behind. */
+  let refresh_ids = (model: t): t =>
+    mk(
+      Zipper.refresh_ids(Buffer.buffer_clear(model.state.zipper)),
+      ~root=model.root,
+    );
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Sort.t,
@@ -124,6 +132,7 @@ module Update = {
              will be looking for tiles inside the buffer, for example if we try
              to click or move down to dismiss a completion.*/
           CachedSyntax.calculate(
+            ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
             old_statics.info_map,
             old_dynamics,
@@ -216,6 +225,7 @@ module Update = {
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
         statics.info_map,
         new_dynamics,

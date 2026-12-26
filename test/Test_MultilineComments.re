@@ -695,14 +695,15 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      let text = Printer.selected_text(~holes="", z);
+      let Printer.{ segment, text, _ } =
+        Printer.copied(~holes="", ~shown=false, z);
       check(string, "clipboard", "# a\nb #", text);
       let expected = "let z = 1 in # a\n             b #z";
       let target = at("let z = 1 in z", 0, 13);
       let pasted =
         perform(target, [Paste(Parser.prepare_clipboard(target, text))]);
       check(string, "text paste", expected, printed(pasted));
-      Parser.set_segment_cache(Some(Printer.copied_segment(z)), text);
+      Parser.set_segment_cache(Some(segment), text);
       let pasted = perform(target, [Paste(text)]);
       Parser.set_segment_cache(None, "");
       check(string, "segment paste", expected, printed(pasted));
@@ -713,18 +714,19 @@ let tests = (
       let source = "x +\n  # a\n  b\n  c #\n  y";
       let copy = ((row, col), (row', col')) => {
         let z = at(source, row, col);
-        Select.to_point(
-          ~measured=measure(z),
-          ~goal=
-            Point.{
-              row: row',
-              col: col',
-            },
-          ~chunkiness=ByChar,
-          z,
-        )
-        |> Option.value_exn
-        |> Printer.selected_text(~holes="");
+        let z =
+          Select.to_point(
+            ~measured=measure(z),
+            ~goal=
+              Point.{
+                row: row',
+                col: col',
+              },
+            ~chunkiness=ByChar,
+            z,
+          )
+          |> Option.value_exn;
+        Printer.copied(~holes="", ~shown=false, z).text;
       };
       check(
         string,
@@ -807,22 +809,29 @@ let tests = (
       let z = delete(text, 1, 10);
       check(string, "just after #", "# a\n## c\n  d #", printed(z));
     }),
-    run("Cmd+Backspace with a selection ending inside a comment", () => {
-      let z = at("1 + # first\nsecond #\n2", 0, 0);
-      let z =
-        Select.to_point(
-          ~measured=measure(z),
-          ~goal=
-            Point.{
-              row: 0,
-              col: 8,
-            },
-          z,
+    run("Cmd+Backspace deletes a selection that ends inside a comment", () => {
+      let selected =
+        at("1 + # first\nsecond #\n2", 0, 0)
+        |> (
+          z =>
+            Select.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 0,
+                  col: 8,
+                },
+              z,
+            )
         )
-        |> Option.value_exn
-        |> perform(_, [Destruct(Line(Left))]);
-      check(string, "from the focus", "1 + #rst\nsecond #\n2", printed(z));
-      check_point(0, 5, z);
+        |> Option.value_exn;
+      let after = by => printed(perform(selected, [Destruct(by)]));
+      check(
+        string,
+        "as Backspace does, not the row up to the focus",
+        after(Local(Left, ByChar)),
+        after(Line(Left)),
+      );
     }),
     run("uncommenting juxtaposed rows adds holes, not spaces", () => {
       /* `a b 1` needs operator holes, which print as spaces. Like typing or

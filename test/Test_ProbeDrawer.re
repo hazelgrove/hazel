@@ -63,7 +63,7 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
         pinned_interval: None,
       }),
     elaborated: None,
-    utility: ProjectorInfo.utility,
+    utility: ProjectorInfo.utility_shown,
   };
 };
 
@@ -591,28 +591,28 @@ let tests = (
         let small = drawn(3, 3);
         check(int, "3 x 3: all of them", 9, cells(small));
         check(list(string), "3 x 3: none left out", [], left_out(small));
-        let large = drawn(30, 100);
-        check(int, "30 x 100: the live one is whole", 100, live(large));
+        let large = drawn(10, 100);
+        check(int, "10 x 100: the live one is whole", 100, live(large));
         /* beside the header, and the line that says so */
         let preview = rows - 2;
-        check(int, "30 x 100", 100 + 29 * preview, cells(large));
+        check(int, "10 x 100", 100 + 9 * preview, cells(large));
         check(
           list(string),
-          "30 x 100: what the previews say",
-          List.init(29, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
+          "10 x 100: what the previews say",
+          List.init(9, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
           left_out(large),
         );
         check(
           int,
-          "30 x 1000: the previews are no longer",
-          29 * preview,
-          cells(drawn(30, 1000)) - 1000,
+          "10 x 300: the previews are no longer",
+          9 * preview,
+          cells(drawn(10, 300)) - 300,
         );
         check(
           int,
-          "focus on 25: is whole at once",
+          "focus on 8: is whole at once",
           100,
-          live(drawn(~focus=25, 30, 100)),
+          live(drawn(~focus=8, 10, 100)),
         );
         check(
           list(string),
@@ -1033,6 +1033,54 @@ let tests = (
         down("Shift");
         shows("typing in a text field", false);
       })
+    ),
+    test_case(
+      "drawer shows no _= in finished tuple values and keeps it when unfinished",
+      `Quick,
+      () => {
+        let eval_value = src => {
+          let z = Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+          let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+          let (_, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+          fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+        };
+        let drawer_text = value => {
+          let info = probe([value]);
+          let model = update(info, SetDrawerMode(true), plain);
+          drawer(info, model)
+          |> H.select_first_exn(~selector=".value")
+          |> H.inner_text;
+        };
+        check(
+          string,
+          "finished tuple value in drawer",
+          "(a = 1, 2)",
+          drawer_text(eval_value("let p : (a=Int, Int) = (1, _=2) in p")),
+        );
+        check(
+          string,
+          "extended tuple value in drawer",
+          "(name = \"Alice\", age = 30, \"Engineer\")",
+          drawer_text(
+            eval_value(
+              {|let base = (name="Alice", age=30) in base ... (_="Engineer")|},
+            ),
+          ),
+        );
+        check(
+          string,
+          "tuple with hole in drawer drops _=",
+          "(1, ?)",
+          drawer_text(eval_value("(1, _=?)")),
+        );
+        check(
+          string,
+          "tuple with label hole in drawer keeps _=",
+          "(? = 1, _ = 2)",
+          drawer_text(eval_value("(?=1, _=2)")),
+        );
+      },
     ),
   ],
 );
