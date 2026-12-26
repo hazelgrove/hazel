@@ -4332,7 +4332,11 @@ and uexp_to_info_map_core =
                 ~ctx=ctx_rest,
                 ~siblings=
                   exported
-                    ? Ctx.TyVarMap.set(siblings, ~key=name, ~data=Grammar.ValueRoot(x))
+                    ? Ctx.TyVarMap.set(
+                        siblings,
+                        ~key=name,
+                        ~data=Grammar.ValueRoot(x),
+                      )
                     : siblings,
                 m,
               );
