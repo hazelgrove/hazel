@@ -152,8 +152,10 @@ The app follows the component pattern in
 - **Persistence**: `HazelDB.re` is the IndexedDB database (an action log and
   a key-value store). There is one database per git branch
   (`HazelDB.db_name_for_branch`), so preview builds don't clobber each other's
-  state; `Store.re` is the key-value layer on top of it,
-  and `PersistentData.re` the saved Scratch and Documentation editors.
+  state; `Store.re` is the key-value layer on top of it. `SlideStore.re` saves
+  the Scratch and Documentation slides, each top-level definition by itself
+  (`ItemPersist.re`). `PersistentData.re` is the type of their built-in
+  contents.
   `init/Init.re` has the default contents.
 - **`www/`**: `index.html`, CSS (`style/`) and other static assets served with
   the compiled `hazel.js` and `worker.js`.
