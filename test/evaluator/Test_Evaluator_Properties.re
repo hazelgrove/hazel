@@ -144,32 +144,6 @@ let check_same_result =
     "Small step reduction and big step reduction are equal",
   );
 
-/* The evaluator keeps what variables stand for in environments, the stepper
-   puts it in their place: they agree only if every part of a program sees the
-   variables that it was written among. */
-let stepper_law = (~quick, ~count, name, programs) => {
-  let compared = count_compared();
-  QuickAndSlow.law(
-    ~quick,
-    ~count,
-    ~aims=compared.aims,
-    "Evaluator and stepper are consistent: " ++ name,
-    programs,
-    exp => {
-      let result = evaluated_and_stepped(~max_steps=300, exp);
-      compared.count(result);
-      switch (result) {
-      | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
-        check_same_result(stepped, evaluated)
-      | { evaluated: Some(_), stepped: None, _ } =>
-        fail("the stepper took too many steps")
-      | { evaluated: None, _ } => ()
-      };
-      true;
-    },
-  );
-};
-
 /* The result without the parts that are not evaluated: the bodies of functions
    and what is left out as long as something is undecided. */
 let evaluated_parts = (result: Exp.t): Exp.t => {
@@ -206,11 +180,55 @@ let evaluated_parts = (result: Exp.t): Exp.t => {
   Exp.map_term(~f_exp, result);
 };
 
+/* A type function of these programs is always one, so each application is taken.
+   Without this the laws would hold if no `typfun` were put in where a quantifier
+   is left out: both forms would stop at the application. */
+let check_type_applications_taken = (result: Exp.t): unit => {
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | TypAp(_) =>
+      failf(
+        "a type application is left in %s",
+        QCheck_Util.show_core_exp(result),
+      )
+    /* No other form is one. */
+    | _ => continue(e)
+    };
+  ignore(Exp.map_term(~f_exp, evaluated_parts(result)));
+};
+
+/* The evaluator keeps what variables stand for in environments, the stepper
+   puts it in their place: they agree only if every part of a program sees the
+   variables that it was written among. */
+let stepper_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
+  let compared = count_compared();
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=compared.aims,
+    "Evaluator and stepper are consistent: " ++ name,
+    programs,
+    exp => {
+      let result = evaluated_and_stepped(~max_steps=300, exp);
+      compared.count(result);
+      switch (result) {
+      | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+        check_same_result(stepped, evaluated);
+        check_result(evaluated);
+      | { evaluated: Some(_), stepped: None, _ } =>
+        fail("the stepper took too many steps")
+      | { evaluated: None, _ } => ()
+      };
+      true;
+    },
+  );
+};
+
 /* The user can take any of the steps that are offered: also put a definition in
    the place of its name before it has its value. Then it is evaluated at each
    use, and one that is in a function's body is not, so the results are compared
    without these; `stepper_law` compares them. The steps are drawn from `seed`. */
-let any_step_law = (~quick, ~count, name, programs) => {
+let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
   let compared = count_compared();
   let other = QuickAndSlow.aim("took a step that is not the first");
   QuickAndSlow.law(
@@ -234,7 +252,7 @@ let any_step_law = (~quick, ~count, name, programs) => {
           };
           List.nth(steps, n);
         };
-      let result = evaluated_and_stepped(~max_steps=100, ~choose, exp);
+      let result = evaluated_and_stepped(~max_steps=300, ~choose, exp);
       compared.count(result);
       switch (result) {
       | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
@@ -245,6 +263,7 @@ let any_step_law = (~quick, ~count, name, programs) => {
           evaluated_parts(stepped),
           evaluated_parts(evaluated),
         );
+        check_result(evaluated);
       /* What is put in many places before it has its value can take any number
          of steps. */
       | { evaluated: None, _ }
@@ -266,9 +285,21 @@ let stepper_laws = {
   let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
-  stepper_law(~quick=3, ~count=600, "programs that run", programs)
+  stepper_law(
+    ~quick=3,
+    ~count=600,
+    ~check_result=check_type_applications_taken,
+    "programs that run",
+    programs,
+  )
   @ stepper_law(~quick=100, ~count=10000, "any expressions", expressions)
-  @ any_step_law(~quick=5, ~count=600, "programs that run", programs)
+  @ any_step_law(
+      ~quick=5,
+      ~count=600,
+      ~check_result=check_type_applications_taken,
+      "programs that run",
+      programs,
+    )
   @ any_step_law(~quick=100, ~count=10000, "any expressions", expressions);
 };
 

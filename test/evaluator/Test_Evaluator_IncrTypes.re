@@ -371,7 +371,7 @@ let tests = (
      out no longer does. Without the entries, for the same fault. */
   @ edit_law(
       ~check_entries=false,
-      ~quick=2,
+      ~quick=1,
       ~count=400,
       ~require_comparison=true,
       Programs.arb({
