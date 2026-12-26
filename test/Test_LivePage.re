@@ -484,6 +484,29 @@ let calculate_crash_keeps_live_state = () => {
   );
 };
 
+/* No code is on the screen here, so the page asks to forget its rows. The crash
+   screen drops that, and would be asked again at each frame. */
+let crash_screen_follows_no_rows = () => {
+  let page = page_of(Lazy.force(waiting_start));
+  let m =
+    page
+    |> Page.Model.with_live({
+         ...page.globals.live,
+         visible_rows:
+           Some({
+             first: 0,
+             last: 40,
+           }),
+       })
+    |> wrap;
+  let asks = () => Option.is_some(CrashHandling.View.follow_rows(m));
+  check(bool, "the page asks", true, asks());
+  CrashHandling.current_exception := Some(View("a crash"));
+  let crashed = asks();
+  CrashHandling.current_exception := None;
+  check(bool, "the crash screen does not", false, crashed);
+};
+
 /* Main, which can't be linked here as it starts the page, sends this action
    from this listener. */
 let window_blur_releases_cmd = () => {
@@ -528,6 +551,11 @@ let tests = (
       "a crash in calculate keeps the live page's state",
       `Quick,
       calculate_crash_keeps_live_state,
+    ),
+    test_case(
+      "the crash screen follows no rows",
+      `Quick,
+      crash_screen_follows_no_rows,
     ),
     test_case(
       "the window losing focus releases Cmd",

@@ -356,7 +356,7 @@ let start = default_model => {
         FloatingElement.update_all();
         /* Once all is in its place. Not only on a scroll: also when an editor
            is first shown, and when the window has another size. */
-        Page.View.follow_rows(model.model.current.current)
+        CrashHandling.View.follow_rows(model)
         |> Option.iter(~f=a =>
              app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
            );
