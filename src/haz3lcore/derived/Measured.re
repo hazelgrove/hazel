@@ -1398,7 +1398,7 @@ let program_cache_bound = ProgramMemo.small_bound;
 let program = {
   let memo =
     ProgramMemo.incremental(
-      ~is_large=((_, (seg, _, _)), _) => ProgramMemo.is_large(seg),
+      ~segment=((_, (seg, _, _))) => seg,
       (prior, (root, (seg, shapes, rows))) => {
         let cache =
           switch (prior) {
