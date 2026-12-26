@@ -19,6 +19,7 @@ type relations = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   relations: option(relations),
+  decorations: Language.Statics.Map.t,
   definitions: option(Language.Statics.cache),
   term: Language.Exp.t,
   elaborated: Language.Exp.t,

@@ -22,6 +22,7 @@ type relations = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   relations: option(relations),
+  decorations: Language.Statics.Map.t,
   /* The previous walk belongs to this editor only. */
   definitions:
     option([@opaque] [@sexp.opaque] [@yojson.opaque] Statics.cache),
@@ -58,6 +59,7 @@ let fresh_revision = {
 let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
   relations: None,
+  decorations: Id.Map.empty,
   definitions: None,
   term: {
     term: Tuple([]),
@@ -243,6 +245,7 @@ let init_from_term =
   let revision = fresh_revision();
   {
     relations: None,
+    decorations: Id.Map.empty,
     definitions,
     term,
     elaborated,

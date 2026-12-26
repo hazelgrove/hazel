@@ -102,12 +102,18 @@ type patch = {
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type detail =
+  | Full
+  | WithoutBuiltins
+  | Decoration;
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   forms: option(TyDiForms.Typ.tables),
   patch: option(patch),
   errors: list(Id.t),
   warnings: list(Id.t),
-  details: list((Id.t, bool, Info.t)),
+  details: list((Id.t, detail, Info.t)),
   relations: CachedStatics.relations,
 };
 
@@ -274,7 +280,10 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
   let ids =
     ids
     @ Option.to_list(Option.map(implied, ~f=snd))
-    @ values(definitions_of)
+    @ values(definitions_of);
+  let requested = Id.Map.of_list(List.map(ids, ~f=id => (id, ())));
+  let ids =
+    ids
     @ problems
     @ List.filter_map(problems, ~f=id =>
         ErrorSites.enclosing_parens(~info_map=source, id)
@@ -283,9 +292,26 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
   let details =
     Id.Map.to_alist(collect(ids, id => Q.optional(Q.lookup(id, source))))
     |> List.map(~f=((id, info)) =>
-         switch (Info.map_ctx(strip, info)) {
-         | Some(short) => (id, true, short)
-         | None => (id, false, info)
+         switch (info) {
+         /* The unused-variable warning names its binder. Renaming a
+            different binder may change the entire context while changing
+            nothing drawn. Only a display query can see this record. */
+         | Info.InfoPat(
+             { warnings: [Pat(UnusedVar(_))], marks: [], _ } as p,
+           )
+             when !Id.Map.mem(requested, id) => (
+             id,
+             Decoration,
+             Info.InfoPat({
+               ...p,
+               ctx: Ctx.empty,
+             }),
+           )
+         | _ =>
+           switch (Info.map_ctx(strip, info)) {
+           | Some(short) => (id, WithoutBuiltins, short)
+           | None => (id, Full, info)
+           }
          }
        );
   {
@@ -411,15 +437,20 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
     pending;
   } else {
     let attach = Ctx.retail(~from=Ctx.empty, ~onto=builtins);
-    let info_map =
+    let (info_map, decorations) =
       List.fold(
         reply.details,
-        ~init=Id.Map.empty,
-        ~f=(m, (id, short, info)) => {
+        ~init=(Id.Map.empty, Id.Map.empty),
+        ~f=((m, decorations), (id, kind, info)) =>
+        switch (kind) {
+        | Decoration => (m, Id.Map.set(decorations, ~key=id, ~data=info))
+        | Full
+        | WithoutBuiltins =>
           let data =
-            short ? Option.value_exn(Info.map_ctx(attach, info)) : info;
-          Id.Map.set(m, ~key=id, ~data);
-        },
+            Poly.equal(kind, WithoutBuiltins)
+              ? Option.value_exn(Info.map_ctx(attach, info)) : info;
+          (Id.Map.set(m, ~key=id, ~data), decorations);
+        }
       );
     {
       ...pending,
@@ -429,6 +460,7 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
       error_ids: reply.errors,
       warning_ids: reply.warnings,
       info_map,
+      decorations,
     };
   };
 
