@@ -1502,7 +1502,7 @@ let definition_of = (f, params, t, e) =>
 let tuple_names = rs =>
   Gen.shuffle_list(["a", "b", "c", "d"], rs)
   |> List.take(_, 1 + Gen.int_bound(3, rs));
-let gen_tuples = (~ill, rs): src => {
+let gen_flat_tuples = (~ill, rs): src => {
   let names = tuple_names(rs);
   let tuple = entries =>
     cat([same("("), sep_by(", ", entries), same(")")]);
@@ -1601,6 +1601,107 @@ let gen_tuples = (~ill, rs): src => {
     same(" in answer"),
   ]);
 };
+
+/* One labeled product under zero or more lists and pairs. The two
+   inhabitants need not put their variables at the same depth. */
+type shape =
+  | Point
+  | Elements(shape)
+  | Beside(shape, bool);
+
+let gen_nested = rs => {
+  let names = Gen.shuffle_list(["a", "b", "c"], rs);
+  let x = List.nth_exn(names, 0);
+  let y = List.nth_exn(names, 1);
+  let point = "(" ++ x ++ "=Int," ++ y ++ "=Int)";
+  let named = "(" ++ x ++ "=1," ++ y ++ "=2)";
+  let n = () => Int.to_string(Gen.int_bound(9, rs));
+  let rec draw = depth =>
+    depth == 0
+      ? Point
+      : Gen.bool(rs)
+          ? Elements(draw(depth - 1))
+          : Beside(draw(depth - 1), Gen.bool(rs));
+  let shape = draw(Gen.int_bound(3, rs));
+  let beside = (left, a, b) =>
+    left ? "(" ++ a ++ "," ++ b ++ ")" : "(" ++ b ++ "," ++ a ++ ")";
+  let rec typ =
+    fun
+    | Point => point
+    | Elements(t) => "[" ++ typ(t) ++ "]"
+    | Beside(t, left) => beside(left, typ(t), "Int");
+  let list = e => "[" ++ e ++ "]";
+  let singleton = e =>
+    Gen.oneof_list(
+      [list(e), "(" ++ e ++ " :: [])", "(" ++ list(e) ++ " @ [])"],
+      rs,
+    );
+  let branch = (a, b) =>
+    Gen.bool(rs)
+      ? "(if true then " ++ a ++ " else " ++ b ++ ")"
+      : "(case false | true => " ++ a ++ " | false => " ++ b ++ " end)";
+  let rec inhabit = (t, typed) => {
+    let term =
+      switch (t) {
+      | Point =>
+        typed
+          ? "p"
+          : Gen.oneof_list(
+              [
+                "(" ++ n() ++ "," ++ n() ++ ")",
+                "(" ++ y ++ "=" ++ n() ++ "," ++ x ++ "=" ++ n() ++ ")",
+              ],
+              rs,
+            )
+      | Elements(t) => singleton(inhabit(t, typed))
+      | Beside(t, left) => beside(left, inhabit(t, typed), n())
+      };
+    let term = Gen.int_bound(6, rs) == 0 ? branch(term, term) : term;
+    typed && Gen.int_bound(3, rs) == 0
+      ? "(let v : " ++ typ(t) ++ " = " ++ term ++ " in v)" : term;
+  };
+  let ty = typ(shape);
+  let a = inhabit(shape, false);
+  let b = inhabit(shape, true);
+  let value = same("let p = " ++ named ++ " in ");
+  let identity = definition_of("same", "x", "x -> x", "fun x -> x");
+  let call = (ty, arg) =>
+    cat([identity, value, same("same@<" ++ ty ++ ">(" ++ arg ++ ")")]);
+  let together = (a, b) => "[" ++ a ++ "," ++ b ++ "]";
+  let other = Gen.oneof_list(["true", n()], rs);
+  switch (Gen.int_bound(9, rs)) {
+  | 0 => call(ty, "(type T = " ++ ty ++ " in (" ++ b ++ " : T))")
+  | 1 => call("[?]", together("p", other))
+  | 2 => call("[?]", together(named, other))
+  | 3 => call(list(ty), "(" ++ a ++ " :: " ++ list(b) ++ ")")
+  | 4 => call(list(ty), "(" ++ list(a) ++ " @ " ++ list(b) ++ ")")
+  | 5 => call(ty, branch(a, b))
+  | 6 =>
+    cat([
+      definition_of("pair", "x", "(x,x) -> [x]", "fun (x,y) -> [x,y]"),
+      value,
+      same("pair@<" ++ ty ++ ">" ++ beside(Gen.bool(rs), a, b)),
+    ])
+  | 7 =>
+    /* Supply the constructor argument type from outside the constructor. */
+    cat([
+      identity,
+      same(
+        "let o : Option("
+        ++ ty
+        ++ ") = same@<Option("
+        ++ ty
+        ++ ")>(Some("
+        ++ a
+        ++ ")) in o",
+      ),
+    ])
+  | _ => call(list(ty), together(a, b))
+  };
+};
+
+let gen_tuples = (~ill, rs) =>
+  Gen.bool(rs) ? gen_flat_tuples(~ill, rs) : gen_nested(rs);
 
 let gen_program = (~ill, ~is_said): Gen.t(src) =>
   rs => {

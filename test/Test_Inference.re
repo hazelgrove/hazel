@@ -1058,6 +1058,7 @@ let single_arg =
   Exp.map_term(~f_typ=(continue, ty) =>
     switch (ty.term) {
     | TypTuple([t]) => continue(t)
+    /* All other types, including larger groups, have the same form. */
     | _ => continue(ty)
     }
   );
@@ -1070,11 +1071,14 @@ let same_program =
   }).
     exp;
 
-let tuples_as_written = p => {
+let tuples_as_written = (~well_typed=false, p) => {
   let { written, left_out, instances } = program_of(p);
   let (m, el) = checked(left_out);
   let (m', el') = checked(written);
-  same_errors(~instances, m, m')
+  /* When both programs acquire the same spurious error (as at [?]),
+     comparing their marks alone cannot tell. */
+  (!well_typed || none("errors in written program", messages(m')))
+  && same_errors(~instances, m, m')
   && none(
        "different types",
        types_that_differ(~instances, ~holds=Typ.equal_up_to_aliases, m, m'),
@@ -1102,11 +1106,26 @@ let list_order = p => {
       ~f_exp=
         (continue, e) =>
           switch (e.term) {
-          | ListLit((xs, ty)) =>
+          | ListLit(([x, ...xs], ty)) =>
             continue({
               ...e,
-              term: ListLit((List.rev(xs), ty)),
+              term: ListLit((xs @ [x], ty)),
             })
+          | ListConcat(l, r, ty) =>
+            continue({
+              ...e,
+              term: ListConcat(r, l, ty),
+            })
+          | Cons(x, { term: ListLit(([y, ...ys], t)), _ } as tail, ty) =>
+            let tail: Exp.t = {
+              ...tail,
+              term: ListLit(([x, ...ys], t)),
+            };
+            continue({
+              ...e,
+              term: Cons(y, tail, ty),
+            });
+          /* Recurse through everything else to permute the lists inside. */
           | _ => continue(e)
           },
       left_out,
@@ -1132,6 +1151,7 @@ let list_order = p => {
          |> Option.exists(~f=other =>
               Poly.equal(labels(info), labels(other))
             )
+       /* Only expressions have inferred labels. */
        | _ => true
        }
      );
@@ -1143,8 +1163,11 @@ let tuple_law = (~quick, name, holds) =>
     ~count=300,
     name,
     QCheck.make(
-      rs => Written.gen_tuples(~ill=QCheck.Gen.bool(rs), rs),
-      ~print=(p: Written.src) => p.implicit,
+      rs => {
+        let ill = QCheck.Gen.bool(rs);
+        (!ill, Written.gen_tuples(~ill, rs));
+      },
+      ~print=((_, p: Written.src)) => p.implicit,
     ),
     holds,
   );
@@ -1442,51 +1465,60 @@ let tests = (
         )
       ),
     ],
-    List.mapi(List.chunks_of(local_aliases @ nested_examples, ~length=4), ~f=(i, examples) =>
+    List.mapi(
+      List.chunks_of(local_aliases @ nested_examples, ~length=4),
+      ~f=(i, examples) =>
       test_case("nested arguments " ++ Int.to_string(i), `Quick, () =>
-        List.iter(
-          examples,
-          ~f=src => {
-            let (m, _) = checked(AtOnce.exp(src));
-            check(list(string), src, [], messages(m));
-            check(bool, src, true, tuples_as_written(Written.same(src)));
-          },
-        )
+        List.iter(examples, ~f=src => {
+          check(
+            bool,
+            src,
+            true,
+            tuples_as_written(~well_typed=true, Written.same(src)),
+          )
+        })
       )
     ),
     tuple_law(
       ~quick=2,
       "leaving out tuple arguments preserves the program",
-      tuples_as_written,
+      ((well_typed, p)) =>
+      tuples_as_written(~well_typed, p)
     ),
-    tuple_law(~quick=4, "list order preserves errors and labels", list_order),
+    tuple_law(~quick=4, "list order preserves errors and labels", ((_, p)) =>
+      list_order(p)
+    ),
     tuple_law(
       ~quick=2,
       "code after a tuple definition changes nothing in it",
-      code_after_changes_nothing,
+      ((_, p)) =>
+      code_after_changes_nothing(p)
     ),
-    tuple_law(
-      ~quick=4,
-      "tuple arguments do not depend on ids",
-      fresh_ids_change_nothing(~compare_elab=same_program),
+    tuple_law(~quick=4, "tuple arguments do not depend on ids", ((_, p)) =>
+      fresh_ids_change_nothing(~compare_elab=same_program, p)
     ),
     /* Statics.joined_parameter is independent of type arguments. */
-    [test_case("a parameter used in joined tuple entries", `Quick, () =>
-      List.iter([
-    (
-      "let f = fun x -> [(x,3),(true,4)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
-    ),
-    (
-      "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
-    ),
-    (
-      "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
-    ),
-      ], ~f=check_tuple)
-    )],
+    [
+      test_case("a parameter used in joined tuple entries", `Quick, () =>
+        List.iter(
+          [
+            (
+              "let f = fun x -> [(x,3),(true,4)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+            (
+              "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+            (
+              "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+          ],
+          ~f=check_tuple,
+        )
+      ),
+    ],
     QuickAndSlow.law(
       ~quick=4,
       ~count=100,
