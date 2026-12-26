@@ -867,7 +867,10 @@ let lifted_ty_exp = (info: Info.exp): option(Typ.t) => {
   | labels =>
     Some(
       List.fold_right(
-        labels, ~init=Statics.refined_by_ana(info), ~f=(label, ty) =>
+        labels,
+        /* syn_ty, the type as written, is without the labels. */
+        ~init=Statics.fixed_typ(info.ctx, info.ana, info.syn_ty),
+        ~f=(label, ty) =>
         Prod([Typ.labeled_entry(label, ty)]) |> Typ.temp
       ),
     )
