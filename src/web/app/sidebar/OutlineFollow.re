@@ -56,7 +56,10 @@ let escape =
     Effect.Ignore;
   });
 
-let row_id = id => "outline-" ++ Id.to_string(id);
+let row_prefix = "outline-";
+let row_id = id => row_prefix ++ Id.to_string(id);
+let id_of_row = row =>
+  Option.bind(String.chop_prefix(row, ~prefix=row_prefix), ~f=Id.of_string);
 
 /* The tree only mounts visible rows. Query them when browsing instead
    of maintaining another ordered list on every edit. */

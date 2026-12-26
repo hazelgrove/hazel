@@ -21,10 +21,7 @@ let has = (el, key) => Option.is_some(attr(el, key));
 let set = (el: element, key, value) =>
   el##setAttribute(Js.string(key), Js.string(value));
 let clear = (el: element, key) => el##removeAttribute(Js.string(key));
-let id = (el: element) =>
-  Id.of_string(
-    Js.to_string(el##.id) |> String.chop_prefix_if_exists(~prefix="outline-"),
-  );
+let id = (el: element) => OutlineFollow.id_of_row(Js.to_string(el##.id));
 let row = target =>
   Option.bind(Js.Opt.to_option(target), ~f=t =>
     JsUtil.closest(Js.Unsafe.coerce(t), ".outline-row")
