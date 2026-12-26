@@ -158,3 +158,26 @@ let from_editor = c => {
     zipper,
   };
 };
+
+/* A module editor sees just the members of the brace at [body]. Its
+   ancestry above the cut still belongs to the enclosing program. */
+let within = (body, z: Zipper.t) => {
+  let (inside, around) =
+    List.split_while(z.relatives.ancestors, ~f=((a: Ancestor.t, _)) =>
+      !Id.equal(a.id, body)
+    );
+  let path = (z: Zipper.t, ancestors) => {
+    ...z,
+    relatives: {
+      ...z.relatives,
+      ancestors,
+    },
+  };
+  List.is_empty(around)
+    ? None
+    : Some((
+        path(z, inside),
+        (edited: Zipper.t) =>
+          path(edited, edited.relatives.ancestors @ around),
+      ));
+};

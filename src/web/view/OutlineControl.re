@@ -29,6 +29,7 @@ let folded = control =>
 
 let body =
     (
+      ~zoom,
       ~open_cell,
       ~inject,
       ~toggle,
@@ -58,6 +59,7 @@ let body =
       Option.exists(List.last(path), ~f=e => Id.equal(e.id, id))
     );
   OutlineSidebar.view(
+    ~zoom,
     ~open_cell,
     ~jump=
       id => {
@@ -137,7 +139,15 @@ let resize = (~inject: Globals.Action.t => Effect.t(unit), width) => {
 };
 
 let view =
-    (~globals: Globals.t, ~problems, ~open_cell, ~toggle, cell, control) => {
+    (
+      ~globals: Globals.t,
+      ~problems,
+      ~zoom,
+      ~open_cell,
+      ~toggle,
+      cell,
+      control,
+    ) => {
   let inject = globals.inject_global;
   let visible =
     switch (globals.settings.outline_visible) {
@@ -179,6 +189,7 @@ let view =
       ? [
         button,
         body(
+          ~zoom,
           ~open_cell,
           ~inject,
           ~toggle,

@@ -95,9 +95,9 @@ module Scratchpad = {
     };
   };
 
-  let new_code = (~folded=[], ~cells=[], editor, agent) =>
+  let new_code = (~folded=[], ~zoom=?, ~cells=[], editor, agent) =>
     Code({
-      stack: CellStack.restore(cells),
+      stack: CellStack.restore(~zoom?, cells),
       editor,
       agent,
       outline: lazy(OutlineControl.create(~folded, ())),
@@ -251,6 +251,7 @@ module Persist = {
   [@deriving sexp]
   type folds = list(Id.t);
   let fold_key = (prefix, name) => "outline:" ++ slide_key(prefix, name);
+  let zoom_key = (prefix, name) => "zoom:" ++ slide_key(prefix, name);
   let cells_key = (prefix, name) => "cells:" ++ slide_key(prefix, name);
   let save_ids = (key, ids) =>
     if (!List.is_empty(ids) || Option.is_some(HazelDB.kv_get(key))) {
@@ -354,6 +355,7 @@ module Persist = {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({ editor, agent, outline, stack })) =>
       save_ids(cells_key(prefix, sp.name), stack.ids);
+      save_ids(zoom_key(prefix, sp.name), Option.to_list(stack.zoom));
       if (Lazy.is_val(outline)) {
         let folds = OutlineControl.folded(Lazy.force(outline));
         save_ids(fold_key(prefix, sp.name), folds);
@@ -475,6 +477,7 @@ module Persist = {
         kind:
           new_code(
             ~folded=load_ids(fold_key(prefix, name)),
+            ~zoom=?List.hd(load_ids(zoom_key(prefix, name))),
             ~cells=load_ids(cells_key(prefix, name)),
             editor,
             Agent.Persistent.unpersist(agent),
@@ -1513,7 +1516,15 @@ module View = {
         | panes => [
             Node.div(
               ~attrs=[Attr.class_("cell-toolbar")],
-              [button("Show whole program", "Whole program", Join)],
+              switch (stack.zoom) {
+              | None => [button("Show whole program", "Whole program", Join)]
+              | Some(body) => [
+                  button("Zoom out to program", "Zoom out", ZoomOut),
+                  CellStack.active(stack, body)
+                    ? Node.none
+                    : button("Show whole module", "Whole module", Join),
+                ]
+              },
             ),
             ...List.mapi(
                  panes,
@@ -1556,7 +1567,9 @@ module View = {
                        ]),
                      ],
                      [
-                       button("Close cell", {js|×|js}, Close(id)),
+                       Option.exists(stack.zoom, ~f=Id.equal(id))
+                         ? Node.none
+                         : button("Close cell", {js|×|js}, Close(id)),
                        view(
                          ~inject=
                            fun

@@ -21,3 +21,7 @@ let edit: (cell, Zipper.t => Zipper.t, t) => t;
 let for_editor: cell => Zipper.t;
 let from_editor: cell => cell;
 let has_padding: (Id.t, Segment.t) => bool;
+
+/* If the caret is inside this module literal, return the member
+   zipper and the operation that puts it back in its context. */
+let within: (Id.t, Zipper.t) => option((Zipper.t, Zipper.t => Zipper.t));

@@ -1092,6 +1092,7 @@ module View = {
             ~globals,
             ~problems=problem_collection,
             ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
+            ~zoom=id => inject(Editors(Scratch(Stack(Zoom(id))))),
             ~open_cell=id => inject(Editors(Scratch(Stack(Open(id))))),
             editor,
             outline,

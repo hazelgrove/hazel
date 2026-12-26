@@ -17,6 +17,8 @@ type entry = {
   kind,
   label: string,
   children: list(entry),
+  /* The brace of the module literal, when this row has one. */
+  body: option(Id.t),
   /* The pieces in this item outside any of its children's items. */
   owned: list(Id.t),
 };

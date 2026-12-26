@@ -18,6 +18,8 @@ type entry = {
   kind,
   label: string,
   children: list(entry),
+  /* The brace of the module literal, when this row has one. */
+  body: option(Id.t),
   owned: list(Id.t),
 };
 type t = list(entry);
@@ -234,12 +236,13 @@ let build = (~terms=?, cache, source: Segment.t): t =>
         title(terms, tile)
       | _ => None
       };
-    let row = (id, (kind, label), inside) => {
+    let row = (~body=?, id, (kind, label), inside) => {
       cache.count = cache.count + 1;
       let entry = {
         id,
         kind,
         label,
+        body,
         children: inside.rows,
         owned: inside.outside,
       };
@@ -248,8 +251,9 @@ let build = (~terms=?, cache, source: Segment.t): t =>
         outside: [],
       };
     };
-    let named = (id, d, inside) =>
+    let named = (~body=?, id, d, inside) =>
       row(
+        ~body?,
         id,
         d,
         {
@@ -326,7 +330,7 @@ let build = (~terms=?, cache, source: Segment.t): t =>
                 /* A member's definition follows its head on this level. */
                 add(nested(below, rest));
               });
-            named(Piece.id(p), d, inside);
+            named(~body=?lv.spans[k].body, Piece.id(p), d, inside);
           }
         }
       };

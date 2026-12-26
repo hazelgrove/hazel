@@ -26,6 +26,7 @@ type display = {
 
 let row =
     (
+      ~zoom,
       ~open_cell,
       ~jump: Id.t => Effect.t(unit),
       ~toggle,
@@ -76,6 +77,19 @@ let row =
     | 1 => title ++ " (1 error)"
     | n => title ++ " (" ++ Int.to_string(n) ++ " errors)"
     };
+  let action = (title, label, icon, on_click) =>
+    button(
+      ~attrs=[
+        Attr.class_("open-cell"),
+        Attr.title(title),
+        Attr.create("aria-label", label),
+        Attr.on_click_js_of_ocaml(evt => {
+          Js_of_ocaml.Dom_html.stopPropagation(evt);
+          on_click();
+        }),
+      ],
+      [text(icon)],
+    );
   let row_id = OutlineFollow.row_id(id);
   div(
     ~key=row_id,
@@ -108,17 +122,16 @@ let row =
             ~attrs=[Attr.class_("outline-errors")],
             [text(Int.to_string(errors))],
           ),
-      button(
-        ~attrs=[
-          Attr.class_("open-cell"),
-          Attr.title("Open as cell"),
-          Attr.create("aria-label", "Open " ++ entry.label ++ " as cell"),
-          Attr.on_click_js_of_ocaml(evt => {
-            Js_of_ocaml.Dom_html.stopPropagation(evt);
-            open_cell(id);
-          }),
-        ],
-        [text({js|⊞|js})],
+      switch (entry.body) {
+      | None => Node.none
+      | Some(body) =>
+        action("Zoom into module", "Zoom into " ++ entry.label, {js|↗|js}, () =>
+          zoom(body)
+        )
+      },
+      action(
+        "Open as cell", "Open " ++ entry.label ++ " as cell", {js|⊞|js}, () =>
+        open_cell(id)
       ),
     ],
   );
@@ -184,6 +197,7 @@ let rec same_rows = (xs, ys) =>
 
 let view =
     (
+      ~zoom=_ => Effect.Ignore,
       ~open_cell=_ => Effect.Ignore,
       ~jump: Id.t => Effect.t(unit),
       ~toggle,
@@ -256,6 +270,7 @@ let view =
               | _ =>
                 cache.built = cache.built + 1;
                 row(
+                  ~zoom,
                   ~open_cell,
                   ~jump,
                   ~toggle=() => toggle(entry.id),
