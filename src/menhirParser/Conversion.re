@@ -866,7 +866,10 @@ and Typ: {
     | TypVar(s) =>
       switch (Language.BaseAtom.typ_term_of(s)) {
       | Some(term) =>
-        Language.Grammar.map_typ_annotation(_ => false, Language.Typ.temp(term))
+        Language.Grammar.map_typ_annotation(
+          _ => false,
+          Language.Typ.temp(term),
+        )
       | None => var(s)
       }
     | ParenTyp(t) => parens(of_menhir_ast(t))

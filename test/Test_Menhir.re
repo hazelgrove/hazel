@@ -3171,7 +3171,8 @@ let shrink_and_convert_group = {
             "type t = + A(ALFAExp) in 1",
             "case ALFAExp(1) | ALFAExp(x) => x end",
           ],
-          ~f=text => menhir_matches(make_term_read(text), text),
+          ~f=text =>
+          menhir_matches(make_term_read(text), text)
         )
       ),
       test_case("Derivation types read back as base types", `Quick, () =>
