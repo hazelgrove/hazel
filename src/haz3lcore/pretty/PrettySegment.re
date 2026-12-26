@@ -687,7 +687,6 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   let fallback = () => tile_with_rest(piece_doc(Tile.to_piece(t)));
 
   switch (t.form) {
-  | _ when !Tile.is_complete(t) => fallback()
   /* Definition forms: let/=/in, type/=/in, theorem/=/in, module/=/in */
   | _ when Tile.is_definition_form(t) =>
     switch (triples) {
