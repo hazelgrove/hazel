@@ -51,7 +51,9 @@ let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
    have to be typed, and typing even one level per function took longer
    than checking the entire program. */
 let nested = (~depth, level): Exp.t => {
-  /* No type, wherever it stands, as a name in `Int (inner)` would be. */
+  /* No type, wherever it stands, as a name in `Int (inner)` would be. But a
+     let takes in all that follows it, as the `, 1` of `(inner, 1)`, which would
+     be lost with it: only one with no more than its `1` is replaced. */
   let inner = "let inner = 1 in 1";
   /* Level 1 names its functions f1 and g1. A reference to the outermost
      function f0 must stay f0, even when it is inside another definition. */
@@ -69,7 +71,7 @@ let nested = (~depth, level): Exp.t => {
         ~f_exp=
           (continue, e) =>
             switch (Language.Exp.term_of(e)) {
-            | Let({ term: Var("inner"), _ }, _, _) =>
+            | Let({ term: Var("inner"), _ }, _, { term: Atom(_), _ }) =>
               places := places^ + 1;
               held;
             | Var(x) => {
@@ -220,6 +222,238 @@ let uses_see_binder_types =
       ignore(Language.Exp.map_term(~f_exp=check_use, exp));
       all_agree^;
     },
+  );
+
+/* --- The type-only pass --- */
+
+/* The expressions in EXP to which a pass for the type alone gives another type
+   than the full pass, each where it stands: with the ctx it has there, and
+   both with what is expected of it there and on its own. */
+let type_only_disagreements = (exp: Exp.t): list(string) => {
+  let s = statics(exp);
+  let found = ref([]);
+  let check = (e: Exp.t, ~ctx, ~ana) => {
+    let types = (~only_type) => {
+      let (info: Info.exp, _, _) =
+        Statics.uexp_to_info_map(
+          ~ctx,
+          ~ana,
+          ~only_type,
+          ~ancestors=[],
+          e,
+          Statics.Map.empty,
+        );
+      (info.elab_syn_ty, info.syn_ty);
+    };
+    let (elab, syn) = types(~only_type=false);
+    let (elab', syn') = types(~only_type=true);
+    if (!(
+          Language.Typ.fast_equal(elab, elab')
+          && Language.Typ.fast_equal(syn, syn')
+        )) {
+      let show = QCheck_Util.show_core_typ;
+      found :=
+        [
+          Printf.sprintf(
+            "%s: %s and %s, but %s and %s for the type alone",
+            QCheck_Util.show_core_exp(e),
+            show(elab),
+            show(syn),
+            show(elab'),
+            show(syn'),
+          ),
+          ...found^,
+        ];
+    };
+  };
+  let f_exp = (continue, e: Exp.t) => {
+    switch (Statics.Map.lookup_exp(Language.Exp.rep_id(e), s)) {
+    | Some({ ctx, ana, _ }) =>
+      check(e, ~ctx, ~ana);
+      check(e, ~ctx, ~ana=Unknown(SynSwitch) |> Language.Typ.temp);
+    /* in a type */
+    | None => ()
+    };
+    continue(e);
+  };
+  ignore(Language.Exp.map_term(~f_exp, exp));
+  found^;
+};
+
+let type_only_agrees = (what, code) =>
+  Alcotest.test_case(
+    "a pass for the type alone gives the full pass's type: " ++ what,
+    `Quick,
+    () =>
+    Alcotest.(check(list(string)))(
+      code,
+      [],
+      type_only_disagreements(parse_exp(code)),
+    )
+  );
+
+/* Programs of the forms a type-only pass leaves parts out of, and of those
+   beside them that it must not: lets whose variables are ascribed, in all, in
+   part or not at all, also with types that are partly unknown; labeled tuples
+   and fields; calls, some with a `_`; label builtins; modules with a
+   signature; cases, type functions, types named inside and functions that call
+   each other. Many are ill typed. */
+let gen_labeled = (size: int): QCheck.Gen.t(string) => {
+  open QCheck.Gen;
+  let sp = Printf.sprintf;
+  let name = oneof_list(["x", "y", "f", "g"]);
+  let ty =
+    oneof_list([
+      "Int",
+      "?",
+      "(a=Int)",
+      "(a=?)",
+      "(a=Int, b=Bool)",
+      "(a=Int, b=?)",
+      "(?, Int)",
+      "Int -> (a=Int)",
+      "Int -> ?",
+      "(a=Int) -> Int",
+      "(a=Int, b=Int) -> (a=Int)",
+      "[(a=Int)]",
+      "T",
+      "A",
+      "A -> (a=A)",
+      "poly A -> A -> (a=A)",
+    ]);
+  let leaf =
+    oneof_weighted([
+      (4, name),
+      (3, oneof_list(["1", "true", "?", "(a=1)", "(b=true, a=1)"])),
+    ]);
+  let rec go = size => size <= 0 ? leaf : compound(size)
+  and compound = size => {
+    let e = go(size - 1);
+    let small = go(size / 2);
+    let let_ = {
+      let* x = name;
+      let* y = name;
+      let* t = ty;
+      let* u = ty;
+      let* pat =
+        oneof_list([
+          x,
+          sp("%s : %s", x, t),
+          sp("(%s : %s)", x, t),
+          sp("(%s : %s, %s : %s)", x, t, y, u),
+          sp("(%s : %s, %s)", x, t, y),
+          sp("(a=%s : %s, b=%s : %s)", x, t, y, u),
+          sp("(%s, %s) : (%s, %s)", x, y, t, u),
+          sp("[%s : %s]", x, t),
+          sp("%s(%s : %s)", x, y, t),
+          sp("%s(%s : %s) : %s", x, y, t, u),
+          "_",
+        ]);
+      map2(sp("(let %s = %s in %s)", pat), e, e);
+    };
+    let call =
+      oneof([
+        map2(sp("%s(%s)"), small, e),
+        map2(sp("%s(a=%s)"), name, e),
+        map2(sp("%s(_, %s)"), name, e),
+        map2(sp("%s(b=_, a=%s)"), name, e),
+        map2(sp("%s(%s, _)"), small, e),
+      ]);
+    /* Mostly with labels to take, as without them all of these are ill typed. */
+    let labels =
+      oneof_weighted([(1, e), (3, map(sp("(a=%s, b=true)"), e))]);
+    let builtin =
+      oneof([
+        map(sp("project_labels(%s, `a`)"), labels),
+        map(sp("project_labels(%s, `b`, `a`)"), labels),
+        map(sp("select_labels(%s, `a`)"), labels),
+        map(sp("omit_labels(%s, `a`)"), labels),
+        map(sp("omit_all_labels(%s)"), labels),
+        map(sp("to_lvs(%s)"), labels),
+        map(sp("select_labels(%s, _)"), labels),
+      ]);
+    let module_ = {
+      let* x = name;
+      let* t = ty;
+      let* u = ty;
+      let* member =
+        oneof_list([x, sp("%s : %s", x, t), sp("%s(z : %s)", x, t)]);
+      let* m =
+        oneof_list([
+          "module M",
+          sp("module M : { let %s : %s }", x, u),
+          sp("let M : { let %s : %s }", x, u),
+        ]);
+      map2(sp("(%s = { let %s = %s } in %s)", m, member), e, e);
+    };
+    let mutual = {
+      let* t = ty;
+      let* u = ty;
+      let* pat =
+        oneof_list([
+          "(f, g)",
+          sp("(f : %s, g : %s)", t, u),
+          sp("(f : %s, g)", t),
+          sp("(f, g) : (%s, %s)", t, u),
+        ]);
+      let* body = oneof_list(["f(1)", "g(1).a", "(f, g)"]);
+      map2(
+        (f, g) =>
+          sp("(let %s = (fun x -> %s, fun y -> %s) in %s)", pat, f, g, body),
+        small,
+        small,
+      );
+    };
+    let other =
+      oneof([
+        map2(sp("(%s : %s)"), e, ty),
+        map(sp("(a=%s)"), e),
+        map2(sp("(a=%s, b=%s)"), small, e),
+        map(sp("%s.a"), e),
+        map3(sp("(fun %s : %s -> %s)"), name, ty, e),
+        map2(sp("(fun %s -> %s)"), name, e),
+        map3(sp("(if %s then %s else %s)"), small, small, e),
+        map2(sp("[%s, %s]"), small, e),
+        map(sp("M.%s"), name),
+        map3(sp("(case %s | (x : %s) => %s | y => y end)"), small, ty, e),
+        map2(sp("(case %s | (x, y) => %s | _ => x end)"), small, e),
+        map2(sp("(type T = %s in %s)"), ty, e),
+        map2(sp("(typfun A -> %s)@<%s>"), e, ty),
+        map(sp("(typfun A -> %s)"), e),
+        mutual,
+      ]);
+    oneof_weighted([
+      (1, leaf),
+      (4, let_),
+      (3, call),
+      (2, builtin),
+      (1, module_),
+      (3, other),
+    ]);
+  };
+  go(size) >|= sp("type T = (a=?) in %s");
+};
+
+/* The quick tests take more programs that are small: what the pass must not leave
+   out shows in those, and half of the time goes into the few large ones. */
+let type_only_law =
+  QuickAndSlow.law(
+    ~quick=25,
+    ~count=100,
+    "a pass for the type alone gives the full pass's type",
+    {
+      let largest = QuickAndSlow.is_quick_run ? 3 : 5;
+      QCheck.make(
+        ~print=Fn.id,
+        QCheck.Gen.(int_range(1, largest) >>= gen_labeled),
+      );
+    },
+    code =>
+    switch (type_only_disagreements(AtOnce.exp(code))) {
+    | [] => true
+    | [_, ..._] as found =>
+      QCheck.Test.fail_report(String.concat(~sep="\n", found))
+    }
   );
 
 /* `f(true)`, where f takes an Int, is an error wherever it is written, and
@@ -594,6 +828,60 @@ let tests = (
         i,
       )
     ),
+    /* Where a type with one labeled field is expected, the type of what is
+       there is asked for first. */
+  ]
+  @ List.map(
+      ~f=
+        ((what, level)) =>
+          nested_recursive_lets_are_fast(~depth=20, what, level),
+      [
+        (
+          "functions annotated to return a labeled tuple",
+          (i, inner) =>
+            Printf.sprintf(
+              "let f%d : Int -> (a=Int) = fun x -> (%s) in f%d(1).a",
+              i,
+              inner,
+              i,
+            ),
+        ),
+        (
+          "functions with a labeled tuple as return type",
+          (i, inner) =>
+            Printf.sprintf(
+              "let f%d(x : Int) : (a=Int) = (%s) in f%d(1).a",
+              i,
+              inner,
+              i,
+            ),
+        ),
+        (
+          "lets annotated with a labeled tuple that is unknown in part",
+          (i, inner) =>
+            Printf.sprintf(
+              "let y%d : (a=(Int, ?)) = ((%s), 1) in let (y, _) = y%d.a in y",
+              i,
+              inner,
+              i,
+            ),
+        ),
+        (
+          "lets annotated with a labeled tuple",
+          (i, inner) =>
+            Printf.sprintf("let y%d : (a=Int) = (%s) in y%d.a", i, inner, i),
+        ),
+        (
+          "arguments for a labeled parameter",
+          (_, inner) => Printf.sprintf("(? : (a=Int) -> Int)(%s)", inner),
+        ),
+        (
+          "ascriptions to a labeled tuple",
+          (_, inner) => Printf.sprintf("((%s) : (a=Int)).a", inner),
+        ),
+      ],
+    )
+  @ [
     nested_recursive_lets_are_fast(
       "pairs of mutually recursive functions", (i, inner) =>
       Printf.sprintf(
@@ -773,6 +1061,109 @@ let tests = (
         inner,
       )
     ),
+  ]
+  @ List.map(
+      ~f=((what, code)) => type_only_agrees(what, code),
+      [
+        /* The definition says the type. */
+        ("a let that is not ascribed", "let y = (a=1) in y"),
+        ("a let ascribed in part", "let (x : Int, y) = (1, (a=1)) in y"),
+        (
+          "a let ascribed in part, by a list",
+          "let (x : Int) :: y = [1, 2] in y",
+        ),
+        (
+          "a constructor's argument that is not ascribed",
+          "type S(b) = + C + D(b) in let d : S(Int) = D(1) in let D(x) = d in x",
+        ),
+        /* It does not. */
+        (
+          "a let with one name twice",
+          "let d : (b=?, ?) = ? in let (x : ?, b=x : Bool) = d in x",
+        ),
+        ("an annotated let", "let y : (a=Int) = 1 in y"),
+        ("an annotation of ?", "let y : ? = (a=1) in y"),
+        (
+          "a constructor's argument, ascribed",
+          "type S = + C + D((a=?)) in let D(x : ?) = D(1) in x",
+        ),
+        ("a constructor", "type S = + C + D(Int) in let C = C in (a=1)"),
+        ("a literal", "let (1, y : (a=?)) = (1, 1) in y"),
+        ("a hole as a pattern", "let (?, y : (a=?)) = (1, 1) in y"),
+        ("a partly unknown annotation", "let y : (a=?) = 1 in y"),
+        (
+          "a partly unknown annotation in an alias",
+          "type T = (a=?) in let y : T = 1 in y.a",
+        ),
+        (
+          "a partly unknown function type",
+          "let f : Int -> ? = fun x -> (a=x) in f(1)",
+        ),
+        ("ascribed parts", "let (x : ?, y : (a=?)) = (true, 1) in (y, x)"),
+        /* A module exports the types of its binders. */
+        ("a member with a partly unknown type", "{ let y : (a=?) = 1 }"),
+        (
+          "a member with a signature",
+          "let M : { let y : (a=?) } = { let y = 1 } in M.y",
+        ),
+        (
+          "a function member with a partly unknown signature",
+          "({ let f(x : Int) = (a=x) } : { let f : Int -> ? })",
+        ),
+        (
+          "a module with a signature",
+          "module M : { let y : (a=?) } = { let y = 1 } in M.y",
+        ),
+        ("a call", "let f : (a=Int) -> (b=Int) = ? in f(1)"),
+        ("a call of ?", "let f = ? in f(1)"),
+        (
+          "a call that takes one of two",
+          "let f : (a=Int, b=Bool) -> Int = ? in f(_, true)",
+        ),
+        (
+          "a call that takes one by its label",
+          "let f : (a=Int, b=Bool) -> Int = ? in f(b=_, a=1)",
+        ),
+        ("an ascription", "((a=1) : (a=?))"),
+        ("project_labels", "project_labels((a=1, b=true), `b`, `a`)"),
+        ("select_labels", "select_labels((a=1, b=true), `a`)"),
+        ("omit_labels", "omit_labels((a=1, b=true), `a`)"),
+        ("omit_all_labels", "omit_all_labels((a=1, b=true))"),
+        ("to_lvs", "to_lvs((a=1, b=2))"),
+        ("group_by_label", {|group_by_label([(a="x", b=1)], `a`)|}),
+        ("a partial project_labels", "project_labels((a=1, b=true), _)"),
+        /* Forms that leave nothing out, each around one that does. */
+        ("a case", "case ((a=1) : (a=?)) | z => z end"),
+        ("a sequence", "((1 : ?); ((a=1) : (a=?)))"),
+        ("a cons", "((a=1) : (a=?)) :: []"),
+        ("a concatenation", "[((a=1) : (a=?))] @ []"),
+        ("an extension", "((a=1) : (a=?)) ... (b=2)"),
+        ("a negation", "-(1 : ?)"),
+        ("a test", "test (true : ?) end"),
+        ("a use", "use Float in ((a=1) : (a=?))"),
+        (
+          "a type function, applied",
+          "(typfun A -> fun (x : A) -> ((a=x) : (a=?)))@<Int>(1)",
+        ),
+        ("a fixpoint", "(fix f : Int -> (a=?) -> fun x -> (a=x))(1)"),
+      ],
+    )
+  @ type_only_law
+  @ [
+    /* The argument that is given is looked at twice, once for its type alone. */
+    Test_TypWalk.at_once(
+      ~count=IdTagged.built, ~n=5, "nested calls with a `_`", n =>
+      List.init(n, ~f=Fn.id)
+      |> List.fold(~init="1", ~f=(inner, _) =>
+           Printf.sprintf("f(%s, _)(1)", inner)
+         )
+      |> Printf.sprintf("let f : ((a=Int), Int) -> Int = ? in %s")
+      |> AtOnce.exp
+      |> statics_only
+      |> ignore
+    ),
+  ]
+  @ [
     quote_is_checked(
       "unannotated",
       "let $f = fun x : Int -> (let d = of_alfa_exp $f end in 1) in $f(1)",

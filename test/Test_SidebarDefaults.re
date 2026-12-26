@@ -799,7 +799,8 @@ let disabled_panel_stays_hidden_across_modes = () =>
 /* Log import */
 
 /* Import a log while `source` is the current mode, with Tutorial's saved
-   sidebar set to `tutorial_saved`. Import resets to Tutorial. */
+   sidebar set to `tutorial_saved`. Import resets to Tutorial, and keeps what
+   only the open page knows (see Test_LivePage). */
 let import_log_from =
     (
       ~source: EditorMode.t,
@@ -807,6 +808,19 @@ let import_log_from =
       ~source_sidebar: Page.Model.t => Page.Model.t,
     )
     : Page.Model.t => {
+  let live: Globals.Live.t = {
+    font_metrics: {
+      row_height: 24.5,
+      col_width: 9.6,
+    },
+    meta_down: true,
+    visible_rows:
+      Some({
+        first: 10,
+        last: 50,
+      }),
+    settings_filter: "probe",
+  };
   let page =
     OneLessonPage.first()
     |> with_settings(s =>
@@ -817,7 +831,8 @@ let import_log_from =
        )
     |> with_settings(with_state(Tutorial, tutorial_saved))
     |> switch_mode(source)
-    |> source_sidebar;
+    |> source_sidebar
+    |> Page.Model.with_live(live);
   let data =
     Export.yojson_of_all({
       settings: "",
@@ -856,6 +871,16 @@ let import_log_from =
     "import resets to Tutorial",
     Tutorial,
     mode_of(imported),
+  );
+  /* The rows were those of another editor. */
+  check(
+    testable(Globals.Live.pp, Globals.Live.equal),
+    "import keeps the live page's state",
+    {
+      ...live,
+      visible_rows: None,
+    },
+    imported.globals.live,
   );
   imported;
 };
