@@ -164,6 +164,19 @@ QCheck properties run in `Full tests` (the merge queue) and the nightly Extended
 
 Extended Tests files one issue per failing property itself; close it once the property is fixed.
 
+## Finding unused definitions
+
+Run `make dead-code` with the instructor or student settings you want to
+check. It builds the dev indexes and lists unused values in `src/` separately
+from values referenced only by `test/`. A declaration in a `.rei` or `.mli`
+doesn't count as a use. Calls from executables and benchmarks do.
+
+After that build, run `python3 scripts/find_dead_code.py --no-build
+--include-tests --show-suppressed` to see unused test helpers and excluded
+candidates. Check for functor arguments, generated code and names in emitted
+source before deleting a binding. Build both settings and rerun the search
+after deletions. See the script for the limits of the check.
+
 ## Continuous Integration
 
 The workflows below run against `hazelgrove/hazel`; see the [Actions tab on

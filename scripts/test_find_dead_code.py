@@ -64,6 +64,60 @@ class Locations(unittest.TestCase):
                 self.assertIn("ocaml-index dump format changed", err.getvalue())
 
 
+class Interfaces(unittest.TestCase):
+    def test_same_uid_and_implicit_contract(self):
+        path = "src/A.re"
+        definition = dead.Occurrence(path, 1, 4, 1, 5, "x")
+        decl = dead.Occurrence(path + "i", 1, 4, 1, 5, "x")
+        for signature, occs, expected in [
+            ("let x: int;", {definition, decl}, []),
+            ("include S;", {definition}, ["private-or-contract"]),
+        ]:
+            with self.subTest(signature=signature):
+                analyzer = dead.Analyzer({"A.1": occs}, {"A": [path]})
+                analyzer._src = {path: ["let x = 1;"], path + "i": [signature]}
+                analyzer._contracted = set()
+                rows, _ = analyzer.run()
+                self.assertEqual([(r["kind"], r["sup"]) for r in rows], [("DEAD", expected)])
+
+    def test_export_classification_across_indexes(self):
+        # The public uid can differ from the implementation uid. Adding the
+        # signature alone must not change the result for any set of clients.
+        for ext, decl in [("re", "let x: int;"), ("ml", "val x: int")]:
+            for client, expected in [
+                (None, ["DEAD"]),
+                ("test/Law.re", ["TEST-ONLY"]),
+                ("src/B.re", []),
+                ("src/CLI/Cli.re", []),
+                ("bench/perf_work.re", []),
+            ]:
+                with self.subTest(ext=ext, client=client):
+                    path = "src/A." + ext
+                    owner = f"""2 uids:
+{{uid: A.7; locs: "x": File "{path}", line 1, characters 4-5
+ uid: [intf]A.1; locs: "x": File "{path}i", line 1, characters 4-5
+}}, 0 approx shapes: {{}}, and shapes for CUS .
+and related uids:{{([intf]A.1
+                    A.7)}}
+"""
+                    dumps = [mock.Mock(stdout=owner)]
+                    sources = {path: ["let x = 1"], path + "i": [decl]}
+                    if client:
+                        sources[client] = ["let y = A.x"]
+                        dumps.append(mock.Mock(stdout=f"""1 uids:
+{{uid: [intf]A.1; locs: "A.x": File "{client}", line 1, characters 8-11
+}}, 0 approx shapes: {{}}, and shapes for CUS .
+and related uids:{{}}
+"""))
+                    with mock.patch.object(dead.subprocess, "run", side_effect=dumps):
+                        occ = dead.load_occurrences(range(len(dumps)))
+                    analyzer = dead.Analyzer(occ, {"A": [path]})
+                    analyzer._src = sources
+                    analyzer._contracted = set()
+                    rows, _ = analyzer.run()
+                    self.assertEqual([r["kind"] for r in rows if not r["sup"]], expected)
+
+
 class Suppressions(unittest.TestCase):
     def test_only_the_blank_exercise_templates_are_suppressed(self):
         for module, expected in [
