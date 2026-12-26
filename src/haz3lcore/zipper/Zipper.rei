@@ -18,6 +18,9 @@ let split_char_selection: t => (Segment.t, Segment.t, Segment.t);
 let normalize_char_selection: t => t;
 let normalize_and_destroy_selection: t => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
+/* What completion reads: [seg], the zipper's zip if the caller has it, else
+   a fresh zip without the suggestion */
+let completion_source: (~seg: Segment.t=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 let grow_selection: t => option(t);
 let grow_selection_raw: t => option(t);

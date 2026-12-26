@@ -173,6 +173,7 @@ let view_tokens =
          strict sort equality with the statics-refined sort would spuriously
          flag judgments/contexts/propositions as inconsistent. */
       | (Drv(_), _) => true
+      /* Any other sort, a new one too, agrees with itself alone. */
       | _ => sort == actual
       }
     };
@@ -185,6 +186,7 @@ let view_tokens =
     (i: int) => (
       {
         let token = Tile.token(t, i);
+        /* A hole stands for code of any sort. */
         let is_hole =
           Token.is_explicit_hole(token) || Token.is_llm_hole(token);
         of_delim'((
@@ -198,7 +200,6 @@ let view_tokens =
           font_metrics,
         ));
       }: t
-      /* A hole stands for code of any sort. */
     );
   };
 
