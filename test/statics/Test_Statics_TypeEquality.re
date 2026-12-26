@@ -833,14 +833,12 @@ let rec written_through = (ty: typ, rs): typ => {
     : ty;
 };
 /* The same in the body of a definition, which stays a type former. */
-let within_body = (f: typ => typ, body: typ): typ =>
+let within_body = (~map=map_parts, f: typ => typ, body: typ): typ =>
   switch (body) {
-  | Sum(entries) =>
-    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
-  | Open(entries) =>
-    Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  | Sum(_)
+  | Open(_)
   | Tuple(_)
-  | List(_) => map_parts(f, body)
+  | List(_) => map(f, body)
   | Int
   | Bool
   | Hole
@@ -861,7 +859,7 @@ let case_written_through = ({ defs, left, right }, rs): case => {
       List.map(defs, ~f=d =>
         {
           ...d,
-          body: within_body(go, d.body),
+          body: within_body(~map=respell_parts, go, d.body),
         }
       ),
     left: go(left),
