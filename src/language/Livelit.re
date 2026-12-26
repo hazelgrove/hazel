@@ -26,7 +26,9 @@ module HtmlValue = {
   /* SetModel's own type, Int -> ?: as a constructor that takes an
      argument, applied it is a value (Ascriptions.is_nullary). */
   let set_model_typ: Typ.t =
-    (Arrow(Atom(Int) |> Typ.fresh, Unknown(Internal) |> Typ.fresh): Typ.term)
+    (
+      Arrow(Atom(Int) |> Typ.fresh, Unknown(Internal) |> Typ.fresh): Typ.term
+    )
     |> Typ.fresh;
   /* The action a range input's text makes: SetModel(int_of_string(s)) */
   let set_model_of_text: DHExp.t =
