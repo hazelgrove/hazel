@@ -17,8 +17,9 @@ open Test_Evaluator_Prelude;
    Probe budgets count every piece the printer builds, including failed
    trials. This catches both too many trials and a single enormous one.
 
-   One budget is the editor's: the tiles it remolds for a key typed
-   (Segment.tiles_remolded).
+   The editor budgets include the tiles remolded for a key typed and
+   function calls on cold parses and paste. Allow some headroom for
+   hash table lookups, which depend on the random part of fresh ids.
 
    Each budget is a ratchet. Over it is a regression: find it, or raise the
    budget with the reason in the commit. Well under it (by more than a
@@ -54,6 +55,7 @@ type work_kind =
   | Nodes
   | Tiles
   | Printed
+  | Calls
   | Searched;
 
 let within_budget =
@@ -64,6 +66,7 @@ let within_budget =
     | Nodes => "nodes"
     | Tiles => "tiles remolded"
     | Printed => "pieces printed"
+    | Calls => "calls"
     | Searched => "pieces searched"
     };
   /* in the test's log, so a run shows where each count stands */
@@ -1039,6 +1042,40 @@ let caret_move_maketerm_test = () => {
   );
 };
 
+/* As in hazel_bench, give each pass fresh ids. After statics the
+   syntax pass on a complete program should reuse the semantic parse.
+   Count the passes separately so a saving in one cannot hide a second
+   parse or print in another. */
+let cold_editor_tests = {
+  open Haz3lcore;
+  open EditorWork;
+  let budget = (name, ~budget, setup) =>
+    test_case(name, `Quick, () => {
+      let calls = function_calls(setup());
+      within_budget(name, ~what=Calls, ~budget, calls);
+    });
+  let program = () => fresh_copy(zipper_of(let_chain(100)));
+  [
+    budget("Cold MakeTerm", ~budget=980000, () => {
+      let z = program();
+      () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+    }),
+    budget("Cold syntax after statics", ~budget=350000, () => {
+      let z = program();
+      let st = statics(z);
+      () => ignore(syntax(z, st));
+    }),
+    budget("Paste a list of 64 items", ~budget=323000, () => {
+      let z = Zipper.init();
+      let paste = [Action.Paste(items("[", "]", 64))];
+      /* Prime Form's per-token tables even when this test runs alone.
+         The measured paste builds a new program with fresh ids. */
+      ignore(perform(Zipper.init(), paste));
+      () => ignore(perform(z, paste));
+    }),
+  ];
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -1128,5 +1165,6 @@ let tests = (
       fresh_grammar_test,
     ),
   ]
-  @ pasted_tests,
+  @ pasted_tests
+  @ cold_editor_tests,
 );
