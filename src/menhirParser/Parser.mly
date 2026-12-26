@@ -253,7 +253,7 @@ let rec has_open_asc e =
    that begins no keyword. *)
 let same_after_typ = function
   | Atom _ -> true
-  | Var name -> not (Language.Token.begins_word name)
+  | Var name -> not (Language.FormId.begins_word name)
   | ParenExp _ | LivelitName _ | Constructor (_, _) | ListExp _ | TupleExp _
   | BinExp (_, _, _) | UnOp (_, _) | Let (_, _, _) | Theorem (_, _, _)
   | ProofObject _ | Fun (_, _, _) | ForallExp (_, _) | CaseExp (_, _)
