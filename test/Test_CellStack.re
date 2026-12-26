@@ -1907,6 +1907,58 @@ let replace = () =>
     });
   });
 
+let activate = () =>
+  with_slide("module M = {let x = 1} in M.x", (step, m, _) => {
+    module H = Virtual_dom_test_helpers.Node_helpers;
+    open Js_of_ocaml;
+    Editors.Store.save(~autosave=false, m.current.editors);
+    let m = step(m, Editors(SwitchMode(Config)));
+    let m = step(m, MakeActive(Configuration(Cell(MainEditor))));
+    let m = step(m, Editors(SwitchMode(Scratch)));
+    let m = step(m, Globals(Set(ShowOutline(true))));
+    let active = (m: History.Model.t) =>
+      switch (m.current.selection) {
+      | Scratch(Cell(MainEditor)) => true
+      | _ => false
+      };
+    check(bool, "back from Configuration", false, active(m));
+    let after = ref(m);
+    let page =
+      Page.View.main_view(
+        ~get_log_and=_ => (),
+        ~log_model={
+          messages: [],
+          is_playing: false,
+          current_step: 0,
+          total_steps: 0,
+          show_details: false,
+        },
+        ~cursor=Cursor.empty,
+        ~inject=Ui_effect.of_sync_fun(a => after := step(after^, a)),
+        m.current,
+      )
+      |> Virtual_dom.Vdom.Node.div
+      |> H.unsafe_convert_exn;
+    let click = (label, zoom) => {
+      after := m;
+      H.select_first_exn(page, ~selector="[aria-label='" ++ label ++ "']")
+      |> H.trigger(
+           ~event_name="onclick",
+           ~extra_fields=[
+             (
+               "stopPropagation",
+               Js.Unsafe.inject(Js.wrap_callback(() => ())),
+             ),
+           ],
+         );
+      check(bool, label, true, active(after^));
+      check(bool, "opened", true, !List.is_empty(ids(after^)));
+      check(bool, "zoom", zoom, Option.is_some(stack(after^).zoom));
+    };
+    click("Open M as cell", false);
+    click("Zoom into M", true);
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -1970,6 +2022,11 @@ let tests = (
     test_case("a type error and a jump across cells", `Quick, jump),
     test_case("select all and copy or cut in one frame", `Quick, clipboard),
     test_case("reset and import forget cells and zoom", `Quick, replace),
+    test_case(
+      "outline activates the program after Configuration",
+      `Slow,
+      activate,
+    ),
   ]
   @ closer,
 );
