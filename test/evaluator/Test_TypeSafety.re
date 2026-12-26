@@ -21,6 +21,11 @@
      when it has no step left, stops at.
    - A step: what it gives is of the program's type and has no static error.
      Looked at are the first ones and then some of them.
+   - Left out: an operator or a builtin that has no value for some arguments of
+     its type. `1 / 0`, `2 ** (-1)`, `int_of_string("a")` and
+     `string_sub("abc", 5, 9)` have no static error and are stuck. Programs draws
+     none of them, so the law is not of programs that have one.
+   - Left out: what the Known fault tests pin (see [has_known_fault]).
    - A builtin such as `option_bind` has a `?` in its own type. That is not the
      program's and excuses nothing.
    - A program that has not ended after [evaluator_limit] steps says nothing. All
