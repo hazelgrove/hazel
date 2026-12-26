@@ -1568,7 +1568,12 @@ module View = {
                          ~escape=d => stack_action(Leave(id, d)),
                          ~selected=active ? selected : None,
                          ~cull=false,
-                         ~result_kind=last ? `StatusLine : `NoResults,
+                         /* Tests and proofs are marked where they stand. Only
+                            the elaboration, shown when nothing is run, is of
+                            the whole program. */
+                         ~result_kind=
+                           last || globals.settings.core.dynamics
+                             ? `StatusLine : `NoResults,
                          {
                            ...editor,
                            editor: local,
