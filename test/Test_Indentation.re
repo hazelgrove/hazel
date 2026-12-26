@@ -1014,46 +1014,15 @@ let mod_root_indent = reindent_at(~root=Sort.Mod);
 /* [init] at [root] (the caret at ¦), then Enter: where the new line's
    caret lands */
 let enter_at = (~root, ~name, ~init, ~goal): test_case(_) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let (before, after) =
-        switch (StringUtil.plain_split(init, caret_char)) {
-        | [before, after] => (before, after)
-        | _ => fail("one caret: " ++ init)
-        };
-      let lines = Stdlib.String.split_on_char('\n', before);
-      let pt: Point.t = {
-        row: List.length(lines) - 1,
-        col: String.length(List.last_exn(lines)),
-      };
-      let go = (z: Zipper.t, a: Action.t) =>
-        switch (
-          Perform.go(
-            ~settings=default_settings,
-            ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
-            ~root,
-            a,
-            {
-              zipper: z,
-              col_target: None,
-            },
-          )
-        ) {
-        | Ok(z) => z
-        | Error(e) => fail(Action.Failure.show(e))
-        };
-      let z = Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after));
-      let z = go(go(z, Move(Point(pt, None))), Insert("\n"));
-      check(
-        string,
-        name,
-        goal,
-        Printer.of_zipper(~holes=convex_char, ~caret=caret_char, z),
-      );
-    },
+  test_case(name, `Quick, () =>
+    check(
+      string,
+      name,
+      goal,
+      Insert("\n")
+      |> act_exn(~root, ~statics=CachedStatics.empty, caret_at(~root, init))
+      |> Printer.of_zipper(~holes=convex_char, ~caret=caret_char),
+    )
   );
 
 let module_indentation_tests = [

@@ -113,14 +113,46 @@ let shops = [
       ["price", "tax", "z", "count"],
     ),
   ),
-  /* the line after the blank one is indented like a member */
+  (
+    "a `;` inside an open bracket",
+    shop(
+      ~root=Exp,
+      ~src=
+        "module Shop = {\n  let price = 3;\n  let count = 2\n} in\nShop.price",
+      ~line="  let price = 3;",
+      "let tax = (1;\nlet z = 2;",
+      ["price", "tax", "z", "count"],
+    ),
+  ),
+  /* `e` is a prefix of the `end` that the `case` waits for */
+  (
+    "a member `e` after a `case` without its `end`",
+    shop(
+      ~root=Mod,
+      ~src="let price = 3;",
+      ~line="let price = 3;",
+      "let tax = case 1 | 1 => 2\nlet e = 1",
+      ["price", "tax", "e"],
+    ),
+  ),
+  /* Enter indents the line after the blank one like a member */
   (
     "a blank line in a top-level module not yet closed",
     shop(
       ~root=Exp,
       ~src="let a = 1 in\na",
       ~line="let a = 1 in",
-      "module Shop = {\nlet price = 3;\n\n  let count = price",
+      "module Shop = {\nlet price = 3;\n\nlet count = price",
+      ["price", "count"],
+    ),
+  ),
+  (
+    "a blank line at a Mod root",
+    shop(
+      ~root=Mod,
+      ~src="let a = 1;\na",
+      ~line="let a = 1;",
+      "module Shop = {\nlet price = 3;\n\nlet count = price",
       ["price", "count"],
     ),
   ),
@@ -643,8 +675,7 @@ let member_head = ((name, root, src, after, keys, synth, marked), ()) => {
    member, with no `;` between, also starts a member, as after a `;` */
 let sig_member_same_line = () => {
   let z0 = at_line(~root=Sort.Exp, sig_counter, "  let x : Int");
-  let z =
-typed(~root=Sort.Exp, z0, " let y : Int");
+  let z = typed(~root=Sort.Exp, z0, " let y : Int");
   check(
     bool,
     "the missing `;` marked between the members",
@@ -922,7 +953,8 @@ let n_lines = (n: int, text: string): list(string) => {
   let rec from = ls =>
     switch (ls) {
     | [] => []
-    | [l, ..._] when String.is_substring(~substring="module N", l) => List.take(ls, n)
+    | [l, ..._] when String.is_substring(~substring="module N", l) =>
+      List.take(ls, n)
     | [_, ...ls] => from(ls)
     };
   from(Stdlib.String.split_on_char('\n', text));
@@ -1097,27 +1129,15 @@ let unclosed_format = () => {
 /* ---- what reads a fresh line's keyword prefix, and the sort a non-member
    head takes at a member line ---- */
 
-/* each tile of [seg], outermost first, with its children's */
-let rec all_tiles = (seg: Segment.t): list(Tile.t) =>
-  List.concat_map(
-    ~f=
-      (p: Piece.t) =>
-        switch (p) {
-        | Tile(t) => [t, ...List.concat_map(~f=all_tiles, t.children)]
-        | _ => []
-        },
-    seg,
-  );
-
 let tile_labeled = (z: Zipper.t, label: FormLabel.t): Tile.t =>
   switch (
-    List.find(
-      ~f=(t: Tile.t) => FormLabel.equal(Tile.label(t), label),
-      all_tiles(Zipper.unselect_and_zip(z)),
+    EditingPrelude.find_tiles(
+      t => FormLabel.equal(Tile.label(t), label),
+      Zipper.unselect_and_zip(z),
     )
   ) {
-  | Some(t) => t
-  | None => fail("no tile " ++ String.concat(~sep=" ", label))
+  | [t, ..._] => t
+  | [] => fail("no tile " ++ String.concat(~sep=" ", label))
   };
 
 /* a prefix of the keyword its parent still owes (`th` above a missing
@@ -1152,6 +1172,32 @@ let owed_prefix = () => {
     "nothing owed: `th` starts its line",
     true,
     List.mem(lines(paid), "~th", ~equal=Poly.equal),
+  );
+};
+
+/* a prefix that starts its line is a variable also to what follows it: of
+   these, `i` is the beginning of the `in` that the `let` expects, so an operand
+   comes after it, and that operand is applied to `(2)` */
+let applied_prefix = () => {
+  let z = typed(~root=Exp, Zipper.init(), "let a = 1\nt\ni\nen (2)");
+  check(
+    bool,
+    "applied",
+    true,
+    tile_labeled(z, ["(", ")"]).form == Compound(Ap),
+  );
+};
+
+/* what a prefix is follows from what is before it when that is settled: with
+   `th` read as going on from the line above, the `let` is a member's, which
+   expects no `in`; it is an expression's, so `i` begins its `in` */
+let settled_prefix = () => {
+  let z = typed(~root=Mod, Zipper.init(), "y\nth\n= let y = 1\ni");
+  check(
+    bool,
+    "expected",
+    true,
+    tile_labeled(z, ["i"]).form == TokInfix("i"),
   );
 };
 
@@ -1291,7 +1337,7 @@ let four_space_brace_line = () => {
     [
       "module M = {let q = (1",
       "~let next = 1;",
-      "let after = 2in?in?)",
+      "let after = 2in?)",
       "};",
       "M.next",
     ],
@@ -1303,30 +1349,34 @@ let four_space_brace_line = () => {
    that is not closed, a line indented like a member stays in the module,
    whatever it starts with; a line back at the left edge ends the module ---- */
 
-let after_missing_semi = ((line, completed), ()) =>
+let after_missing_semi = ((line, states), ()) =>
   List.iter(
-    ~f=
-      ((root, closed)) =>
+    [(Sort.Mod, "}"), (Exp, "}in?")],
+    ~f=((root, closed)) => {
+      let above = typed(~root, Zipper.init(), "module M = {\nlet a = 1\n");
+      let typed = after_keys(~root, above, line);
+      List.iter(states, ~f=state =>
         check(
           list(string),
-          line ++ " at " ++ Sort.show(root),
-          ["module M = {", "let a = 1", "~" ++ completed ++ closed],
+          state ++ " at " ++ Sort.show(root),
+          ["module M = {", "let a = 1", "~" ++ state ++ closed],
           completed_lines(
             ~root,
             MakeTerm.semantic_source(
-              typed(
-                ~root,
-                Zipper.init(),
-                "module M = {\nlet a = 1\n" ++ line,
-              ),
+              List.nth_exn(typed, String.length(state) - 1),
             ),
           ),
-        ),
-    [(Sort.Mod, "}"), (Exp, "}in?")],
+        )
+      );
+    },
   );
 
-let after_missing_semi_cases =
-  List.map(~f=l => (l, l), ["fun x -> x", "1 + 2", "t", "ty", "typ"]);
+/* the lines typed, and after which of their keys */
+let after_missing_semi_cases = [
+  ("fun x -> x", ["fun x -> x"]),
+  ("1 + 2", ["1 + 2"]),
+  ("typ", ["t", "ty", "typ"]),
+];
 
 let left_edge_ends = () =>
   check(
@@ -1352,21 +1402,47 @@ let one_line_deleted = () =>
     ),
   );
 
-/* ---- `let ... in` typed as a member: the head that a member's `let` has
-   takes the `in`, as in text read whole ---- */
+/* ---- a program is the same typed key by key, pasted, and loaded: what is
+   completed, and what it is read as, since the text can be the same where the
+   program is not ---- */
 
-let typed_in = ((name, root, src), ()) =>
-  check(
-    list(string),
-    name,
-    completed_lines(~root, CorpusUtil.seg_of(~root, src)),
-    completed_lines(
+let entered_alike = ((name, root, src), ()) => {
+  let term = seg =>
+    Test_CompletionLaw.term(
       ~root,
-      MakeTerm.semantic_source(typed(~root, Zipper.init(), src)),
-    ),
+      CanonicalCompletion.complete_items(~sort=root, seg),
+    );
+  let loaded =
+    MakeTerm.semantic_source(
+      Option.value_exn(
+        PersistentZipper.parse_text(~source=name, ~root, src),
+      ),
+    );
+  List.iter(
+    [
+      ("typed", typed(~root, Zipper.init(), src)),
+      ("pasted", perform(~root, Zipper.init(), Paste(src))),
+    ],
+    ~f=((how, z)) => {
+      let entered = MakeTerm.semantic_source(z);
+      check(
+        list(string),
+        how,
+        completed_lines(~root, loaded),
+        completed_lines(~root, entered),
+      );
+      check(
+        bool,
+        how ++ ": read alike",
+        true,
+        Language.Equality.(syntactic.exp)(term(loaded), term(entered)),
+      );
+    },
   );
+};
 
-let typed_in_cases = [
+/* the head that a member's `let` has takes a typed `in` */
+let let_in_cases = [
   ("the only member", Sort.Exp, "module M = {\nlet b = 2 in b\n} in\n1"),
   (
     "after a member",
@@ -1376,6 +1452,38 @@ let typed_in_cases = [
   ("a chain", Mod, "let a = 1;\nlet b = 2 in let c = b in\nc;\nlet d = 3;"),
   ("a type", Mod, "type T = Int in 1;\nlet d = 3;"),
   ("a word that starts with `in`", Mod, "let b = 2 index;\nlet d = 3;"),
+  ("a type, and such a word", Mod, "type T = Int index;\nlet d = 3;"),
+  ("such a word after the `=`", Mod, "let b = index;\nlet d = 3;"),
+  (
+    "such a word in a chain",
+    Mod,
+    "let b = 2 in let c = 3 index;\nlet d = 3;",
+  ),
+  (
+    "such a word in a module in a program",
+    Exp,
+    "module M = {\nlet a = 1;\nlet b = 2 index\n} in\n1",
+  ),
+  (
+    "what a `case` matches",
+    Mod,
+    "let b = case let x = 1 in x | 1 => 2 end;\nlet d = 3;",
+  ),
+];
+
+/* what is or is not the beginning of a keyword that a form still expects, and
+   delimiters that no form expects */
+let prefix_cases = [
+  ("a prefix on each line", Sort.Mod, "let a = 1;\nt\nth\nte\nlet d = 3;"),
+  ("prefixes in a program", Exp, "let a = 1 in\na\nt\nel\nth"),
+  ("expected prefixes", Exp, "if true\nth 1\nel 2"),
+  ("expected by the form around", Exp, "if (true\nth) else 2"),
+  ("a closed form before", Mod, "let a = (1 + 2)\nth\nlet b = 2;"),
+  ("in a form that is closed", Mod, "let a = (if true\nth);\nlet b = 2;"),
+  ("a stray `)`", Mod, "let a = 1);\nlet b = 2;"),
+  ("a stray `}`", Mod, "let a = 1};\nt\nlet b = 2;"),
+  ("a stray `end`", Mod, "let a = 1 end;\nlet b = 2;"),
+  ("a stray `then`", Exp, "let a = 1 then 2 in\nth"),
 ];
 
 let tests = (
@@ -1389,6 +1497,8 @@ let tests = (
   @ [test_case("a new let-chain link", `Quick, chain_link)]
   @ [
     test_case("an owed keyword's prefix reads on", `Quick, owed_prefix),
+    test_case("what follows a fresh line's prefix", `Quick, applied_prefix),
+    test_case("a prefix after an unsettled `let`", `Quick, settled_prefix),
     test_case(
       "a keyword's prefix at a member line: a module whose `}` isn't typed",
       `Quick,
@@ -1508,11 +1618,11 @@ let tests = (
       ~f=
         ((name, _, _) as c) =>
           test_case(
-            "`let ... in` typed as a member: " ++ name,
+            "typed, pasted and loaded alike: " ++ name,
             `Quick,
-            typed_in(c),
+            entered_alike(c),
           ),
-      typed_in_cases,
+      let_in_cases @ prefix_cases,
     )
   @ [
     test_case("an unfinished member in loaded text", `Quick, loaded),
