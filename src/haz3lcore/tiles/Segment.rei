@@ -131,7 +131,8 @@ module SecondaryCollection: {
   /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   /* [levels] receives every level read on the way; [skel] is the top
-     level's, if the caller has it; [child_read] supplies the work already done for a child */
+     level's, if the caller has it. [child_read] can skip a parsed child
+     or supply its skeleton while collecting its secondary again. */
   let collect:
     (
       ~levels: levels,

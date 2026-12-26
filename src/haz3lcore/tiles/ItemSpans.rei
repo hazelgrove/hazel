@@ -1,9 +1,9 @@
 /* A program's items by piece structure alone. A level is the program's top
-   level, a module literal's member list or a member that is a let chain; its
-   spans are its items, whose slices partition it. Split down to definitions,
-   never inside one. A signature's body is not a level: what is per item takes
-   the item it is in whole. Pure: no parse, no statics. Levels are memoized on
-   their pieces.
+   level, a module literal's members or a let chain. Its spans partition
+   that level. A definition can contain another level. Lists and cases
+   have their own grouping in the parser, so [collection] locates their
+   contents without partitioning them. A signature stays in its item.
+   Levels are memoized on their pieces and require no parse or statics.
 
    Completion cuts the top level finer than this (Segment.top_items). Here an
    unfinished `let x =` holds all that follows it, as it does in the parse;
