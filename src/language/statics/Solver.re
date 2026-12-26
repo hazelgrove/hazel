@@ -143,6 +143,11 @@ let part_of = (ctx: Ctx.t, ty: Typ.t, part: Grammar.type_part): option(Typ.t) =>
     };
   };
 
+let at_parts = (ctx, ty, path) =>
+  List.fold(path, ~init=Some(ty), ~f=(ty, part) =>
+    Option.bind(ty, ~f=part_of(ctx, _, part))
+  );
+
 let is_bound = (ctx: Ctx.t, x: TyVar.t): bool =>
   Option.is_some(Ctx.newest_tvar_or_var(ctx, x));
 
@@ -221,9 +226,7 @@ let solve =
   let known = (~outer: Ctx.t, id: Id.t, path): option(Typ.t) =>
     switch (find(id)) {
     | Some((_, { is: Bound(ty), ctx, _ })) =>
-      List.fold(path, ~init=Some(ty), ~f=(ty, part) =>
-        Option.bind(ty, ~f=part_of(ctx, _, part))
-      )
+      at_parts(ctx, ty, path)
       |> Option.map(~f=ty =>
            Option.value(taken_out(~inner=ctx, ~outer, ty), ~default=ty)
          )
@@ -374,6 +377,81 @@ let solve =
     )
     |> Option.value(~default=[]);
   };
+  /* A type can label a part of a list only if the other expressions
+     could be checked there. Use the same arrangement of literal entries
+     as statics. A value can only take a label around the whole value. */
+  let rec fits = (ctx, ~literal, expected, given) =>
+    Typ.is_consistent(ctx, expected, given)
+    || (
+      switch (Typ.strip_wrappers(given).term) {
+      | Prod(entries) when literal =>
+        Option.exists(
+          LabeledTupleStaticsHelpers.labels_missing_around(
+            ctx,
+            expected,
+            entries,
+          ),
+          ~f=((_, ty)) => {
+            let (entries, fields) =
+              MatchedTyp.prod_strict(ctx, entries, TupleEntry.term_claim, ty);
+            Option.exists(fields, ~f=fields =>
+              List.for_all2_exn(fields, entries, ~f=(field, entry) =>
+                TupleEntry.may_line_up(
+                  Typ.label_claim(field),
+                  TupleEntry.term_claim(entry),
+                )
+                && fits(
+                     ctx,
+                     ~literal,
+                     TupleEntry.value(field),
+                     TupleEntry.value(entry),
+                   )
+              )
+            );
+          },
+        )
+      /* Anything other than a tuple literal may be a field's value.
+         Only list literals can also take labels on their elements. */
+      | _ =>
+        switch (
+          LabeledTupleStaticsHelpers.sole_labeled_field(ctx, expected),
+          Typ.strip_wrappers(given).term,
+        ) {
+        | (Some((_, _, inner)), _) => fits(ctx, ~literal, inner, given)
+        | (None, List(elem)) when literal =>
+          Option.exists(MatchedTyp.list_strict(ctx, expected), ~f=ty =>
+            fits(ctx, ~literal, ty, elem)
+          )
+        /* No field around it or elements inside it to relabel. */
+        | (None, _) => false
+        }
+      }
+    );
+  /* A literal may contain a variable. For [(u,1),t] where t is (p,0),
+     the type of p must fit u as a value, even if a literal with u's
+     type would fit. Check the evidence already recorded at each path. */
+  let fits_all = (resolve, ctx, offers, ty) =>
+    List.for_all(offers, ~f=((path, (origin, (inner, other)))) => {
+      switch (at_parts(ctx, ty, path)) {
+      /* Where adding labels changes the path, the enclosing tuple's
+         arrangement decides which entry goes where. */
+      | None => true
+      | Some(expected) =>
+        let literal =
+          switch (origin) {
+          | Joined
+          | FromLiteral => true
+          | InType
+          | Supplied
+          | PartOfUnknown
+          | Expected => false
+          };
+        Option.exists(
+          taken_out(~inner, ~outer=ctx, resolve(inner, other)),
+          ~f=fits(ctx, ~literal, expected),
+        );
+      }
+    });
   /* Start with what statics found for the literal. At each part use what
      the expressions checked there say together, if they agree. If they
      don't, the list or branch keeps its original meet (possibly ?). */
@@ -397,8 +475,9 @@ let solve =
              );
            Option.all(types)
            |> Option.bind(~f=Typ.meet_all(~empty=unknown_type, ctx))
-           |> Option.filter(
-                ~f=LabeledTupleStaticsHelpers.asks_for_labels(ctx),
+           |> Option.filter(~f=ty =>
+                LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
+                && fits_all(resolve, ctx, offers, ty)
               );
          });
     let child = (part, original) =>

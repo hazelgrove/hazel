@@ -1554,7 +1554,9 @@ let gen_flat_tuples = (~ill, rs): src => {
       sep_by(", ", Gen.shuffle_list(entries, rs)),
       same("]"),
     ]);
-  let list_ty = source == 3 ? "[?]" : "[" ++ point ++ "]";
+  /* With no parameter or result annotation the mixed list keeps [?]. */
+  let list_ty =
+    source == 3 || source == 1 && ill ? "[?]" : "[" ++ point ++ "]";
   let (definition, call) =
     if (source == 0) {
       (
@@ -1609,7 +1611,7 @@ type shape =
   | Elements(shape)
   | Beside(shape, bool);
 
-let gen_nested = rs => {
+let gen_nested = (~mixed=false, rs) => {
   let names = Gen.shuffle_list(["a", "b", "c"], rs);
   let x = List.nth_exn(names, 0);
   let y = List.nth_exn(names, 1);
@@ -1640,63 +1642,83 @@ let gen_nested = rs => {
     Gen.bool(rs)
       ? "(if true then " ++ a ++ " else " ++ b ++ ")"
       : "(case false | true => " ++ a ++ " | false => " ++ b ++ " end)";
-  let rec inhabit = (t, typed) => {
+  let rec inhabit = (t, typed, leaf) => {
     let term =
       switch (t) {
-      | Point =>
-        typed
-          ? "p"
-          : Gen.oneof_list(
-              [
-                "(" ++ n() ++ "," ++ n() ++ ")",
-                "(" ++ y ++ "=" ++ n() ++ "," ++ x ++ "=" ++ n() ++ ")",
-              ],
-              rs,
-            )
-      | Elements(t) => singleton(inhabit(t, typed))
-      | Beside(t, left) => beside(left, inhabit(t, typed), n())
+      | Point => leaf
+      | Elements(t) => singleton(inhabit(t, typed, leaf))
+      | Beside(t, left) => beside(left, inhabit(t, typed, leaf), n())
       };
     let term = Gen.int_bound(6, rs) == 0 ? branch(term, term) : term;
     typed && Gen.int_bound(3, rs) == 0
       ? "(let v : " ++ typ(t) ++ " = " ++ term ++ " in v)" : term;
   };
   let ty = typ(shape);
-  let a = inhabit(shape, false);
-  let b = inhabit(shape, true);
+  let literal =
+    Gen.oneof_list(
+      [
+        "(" ++ n() ++ "," ++ n() ++ ")",
+        "(" ++ y ++ "=" ++ n() ++ "," ++ x ++ "=" ++ n() ++ ")",
+      ],
+      rs,
+    );
   let value = same("let p = " ++ named ++ " in ");
   let identity = definition_of("same", "x", "x -> x", "fun x -> x");
   let call = (ty, arg) =>
     cat([identity, value, same("same@<" ++ ty ++ ">(" ++ arg ++ ")")]);
   let together = (a, b) => "[" ++ a ++ "," ++ b ++ "]";
-  let other = Gen.oneof_list(["true", n()], rs);
-  switch (Gen.int_bound(9, rs)) {
-  | 0 => call(ty, "(type T = " ++ ty ++ " in (" ++ b ++ " : T))")
-  | 1 => call("[?]", together("p", other))
-  | 2 => call("[?]", together(named, other))
-  | 3 => call(list(ty), "(" ++ a ++ " :: " ++ list(b) ++ ")")
-  | 4 => call(list(ty), "(" ++ list(a) ++ " @ " ++ list(b) ++ ")")
-  | 5 => call(ty, branch(a, b))
-  | 6 =>
-    cat([
-      definition_of("pair", "x", "(x,x) -> [x]", "fun (x,y) -> [x,y]"),
-      value,
-      same("pair@<" ++ ty ++ ">" ++ beside(Gen.bool(rs), a, b)),
-    ])
-  | 7 =>
-    /* Supply the constructor argument type from outside the constructor. */
-    cat([
-      identity,
-      same(
-        "let o : Option("
-        ++ ty
-        ++ ") = same@<Option("
-        ++ ty
-        ++ ")>(Some("
-        ++ a
-        ++ ")) in o",
-      ),
-    ])
-  | _ => call(list(ty), together(a, b))
+  if (mixed) {
+    /* Place the disagreement under the same lists and pairs on each
+       side. The enclosing list is allowed to have element type ?. */
+    let (a, b) =
+      Gen.oneof_list(
+        [
+          ("(let r = (a=1) in r)", "true"),
+          ("p", "(true,3)"),
+          ("p", "(1,2,3)"),
+          ("p", "true"),
+          ("p", "(let u = (1,2) in u)"),
+          ("p", "(" ++ y ++ "=false," ++ x ++ "=1)"),
+        ],
+        rs,
+      );
+    let a = inhabit(shape, false, a);
+    let a = Gen.bool(rs) ? "(let t = " ++ a ++ " in t)" : a;
+    let b = inhabit(shape, false, b);
+    call("[?]", Gen.bool(rs) ? together(a, b) : together(b, a));
+  } else {
+    let a = inhabit(shape, false, literal);
+    let b = inhabit(shape, true, "p");
+    let other = Gen.oneof_list(["true", n()], rs);
+    switch (Gen.int_bound(9, rs)) {
+    | 0 => call(ty, "(type T = " ++ ty ++ " in (" ++ b ++ " : T))")
+    | 1 => call("[?]", together("p", other))
+    | 2 => call("[?]", together(named, other))
+    | 3 => call(list(ty), "(" ++ a ++ " :: " ++ list(b) ++ ")")
+    | 4 => call(list(ty), "(" ++ list(a) ++ " @ " ++ list(b) ++ ")")
+    | 5 => call(ty, branch(a, b))
+    | 6 =>
+      cat([
+        definition_of("pair", "x", "(x,x) -> [x]", "fun (x,y) -> [x,y]"),
+        value,
+        same("pair@<" ++ ty ++ ">" ++ beside(Gen.bool(rs), a, b)),
+      ])
+    | 7 =>
+      /* Supply the constructor argument type from outside the constructor. */
+      cat([
+        identity,
+        same(
+          "let o : Option("
+          ++ ty
+          ++ ") = same@<Option("
+          ++ ty
+          ++ ")>(Some("
+          ++ a
+          ++ ")) in o",
+        ),
+      ])
+    | _ => call(list(ty), together(a, b))
+    };
   };
 };
 

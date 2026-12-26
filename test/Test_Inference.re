@@ -963,6 +963,15 @@ let nested_examples = {
     id ++ "id@<[?]>([1,true])",
     id ++ p ++ "id@<[?]>([p,3])",
     id ++ p ++ "id@<[?]>([p,true])",
+    id ++ "let r = (a=1) in id@<[?]>([r,true])",
+    id ++ "let r = (a=1) in id@<[?]>([true,r])",
+    id ++ "let r = (a=1) in id@<[?]>([[r],[true]])",
+    id ++ "let r = (a=1) in id@<[?]>([(r,1),(true,2)])",
+    id ++ "let r = (a=1) in id@<[(a=Int)]>([r,5])",
+    id ++ p ++ "id@<[?]>([p,(true,3)])",
+    id ++ p ++ "id@<[?]>([p,(1,2,3)])",
+    id ++ p ++ "let t = (p,0) in let u = (1,2) in id@<[?]>([(u,1),t])",
+    id ++ p ++ "let t = [p] in let u = (1,2) in id@<[?]>([[u],t])",
     id ++ "let u = (1,2) in id@<[?]>([u,true])",
     id ++ p ++ "let q = (b=1,a=2) in id@<[?]>([p,q])",
     "let xs : [?] = [(a=1,b=2),(b=2,a=1)] in xs",
@@ -1527,6 +1536,22 @@ let tests = (
     ),
     tuple_law(~quick=4, "tuple arguments do not depend on ids", ((_, p)) =>
       fresh_ids_change_nothing(~compare_elab=same_program, p)
+    ),
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=300,
+      "inferring labels preserves acceptance of mixed lists",
+      QCheck.make(Written.gen_nested(~mixed=true), ~print=(p: Written.src) =>
+        p.implicit
+      ),
+      p => {
+        let { written, left_out, _ } = program_of(p);
+        !List.is_empty(messages(fst(checked(written))))
+        || none(
+             "errors after inferring labels",
+             messages(fst(checked(left_out))),
+           );
+      },
     ),
     /* Statics.joined_parameter is independent of type arguments. */
     [
