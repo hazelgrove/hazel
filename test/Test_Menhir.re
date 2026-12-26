@@ -1109,6 +1109,51 @@ let (parse_cases, agreement_cases, read_back_cases) =
           if_(bool(true), int(8), int(6)),
           "if true then 8 else 6",
         ),
+        test_case("A marked deferral keeps its indication", `Quick, () =>
+          List.iter(["f({{{_}}})", "f(1, {{{_}}})"], ~f=text =>
+            switch (
+              Conversion.Exp.of_menhir_ast(Interface.parse_program(text)).
+                term
+            ) {
+            | DeferredAp(_, args) =>
+              switch (List.last_exn(args)) {
+              | Unlabeled({ term: Deferral(InAp), annotation: true }) => ()
+              | _ => fail(text)
+              }
+            | _ => fail(text)
+            }
+          )
+        ),
+        gives_up_on_each_test(
+          "An unknown dynamic error goes to the editor",
+          [{|<<1 ? `Foo`>>|}],
+        ),
+        test_case("Known dynamic errors convert", `Quick, () =>
+          List.iter(
+            InvalidOperationError.all,
+            ~f=(error: InvalidOperationError.t) => {
+              let text =
+                "<<1 ? `"
+                ++ Sexplib.Sexp.to_string(
+                     InvalidOperationError.sexp_of_t(error),
+                   )
+                ++ "`>>";
+              switch (
+                Conversion.Exp.of_menhir_ast(Interface.parse_program(text)).
+                  term
+              ) {
+              | DynamicErrorHole(_, got) =>
+                check(
+                  Alcotest.bool,
+                  text,
+                  true,
+                  InvalidOperationError.equal(error, got),
+                )
+              | _ => fail(text)
+              };
+            },
+          )
+        ),
         full_parser_test(
           "Deferred Ap",
           deferred_ap(var("x"), [deferral(InAp)]),
@@ -1859,6 +1904,8 @@ let (parse_cases, agreement_cases, read_back_cases) =
         negative_pattern_test("fun -0.:Float -> 1"),
         negative_pattern_test("fun (-0.):(Float) -> 1"),
         negative_pattern_test("fun (-5)(x) -> 1"),
+        negative_pattern_test("fun (-0)(x) -> 1"),
+        negative_pattern_test("fun 0(x) -> 1"),
         negative_pattern_test("let (-5, - 1) = 1 in 2"),
         negative_pattern_test("case [1] | -1 :: x => 1 | [-2, -0] => 2 end"),
         negative_pattern_test("case 1. | -0. => 1 | C(-2.5) => 2 end"),
@@ -1867,6 +1914,9 @@ let (parse_cases, agreement_cases, read_back_cases) =
           List.iter(
             [
               "fun -5(x) -> 1",
+              "fun -0(x) -> 1",
+              "fun -0() -> 1",
+              "fun -0(x,y) -> 1",
               "fun -0.() -> 1",
               "case 1 | x :: -5(y, z) => 1 end",
             ],
@@ -3467,8 +3517,8 @@ let found_agreement = [
     "Type projection of labeled field",
     {|type t = ? .(a=Int) in 1|},
   ),
-  /* Parentheses around a label field must not become MultiHole (Menhir
-     erases `(e)`; MakeTerm peels Parens before classifying `.`). */
+  /* Only a bare name selects a field. A parenthesized label stays an
+     expression in a label hole. */
   menhir_maketerm_equivalent_test(
     "Parenthesized label in dot",
     {|undefined . ((`l`))|},
@@ -3580,8 +3630,7 @@ let found_agreement = [
     "Quoted label as let binder",
     {|let `a` = 1 in ?|},
   ),
-  /* A face-invalid `o^o` as a bare module item: MakeTerm turns Mod Invalid
-     into Mod MultiHole; Menhir keeps ModExp(Invalid). */
+  /* Both parsers keep an invalid token on its own as a module item. */
   menhir_maketerm_equivalent_test(
     "Face invalid mod item o^o under Dot",
     {|typfun z -> ({ o^o }).B|},
@@ -3732,10 +3781,8 @@ let found_agreement = [
     "Nested underscore-labeled singleton in a tuple",
     {|(c=1, _=(_=1))|},
   ),
-  /* MakeTerm does not peel parens when deciding deferral, so a parenthesized
-     tuple argument that happens to contain `_` is an ordinary ap, not a
-     deferred one. Menhir's AST has no parens, so it can't tell these two
-     apart. */
+  /* The extra parentheses make the tuple one argument. The `_` inside it
+     does not defer this application. */
   menhir_maketerm_equivalent_test(
     "Parenthesized tuple ap arg containing a deferral",
     {|f((_, 1))|},
