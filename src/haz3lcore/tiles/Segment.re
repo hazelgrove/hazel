@@ -1259,16 +1259,15 @@ module Trim = {
   let cons_g = (g: Grout.t, (wss, gs)) =>
     Aba.mk([[], ...wss], [g, ...gs]);
 
-  let ws = ((wss, gs): t): seg => {
-    let extra = Option.to_list(Grout.redeem_space_from(gs));
-    List.(map(concat(wss) @ extra, ~f=Piece.secondary));
-  };
-
-  /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = ((wss, gs): t): t => {
-    let extra = Option.to_list(Grout.redeem_space_from(gs));
-    Aba.mk([List.concat(wss) @ extra], []);
-  };
+  /* With no grout a trim already holds just one run of secondaries.
+     Reuse it: completion regrouts the levels around an edit in turn. */
+  let strip_grout = ((wss, gs) as trim: t): t =>
+    switch (gs) {
+    | [] => trim
+    | _ =>
+      let extra = Option.to_list(Grout.redeem_space_from(gs));
+      Aba.mk([List.concat(wss) @ extra], []);
+    };
 
   // postcond: result is either <ws> or <ws,g,ws'>
   let merge = ((wss, gs): t): t => {
@@ -1285,9 +1284,7 @@ module Trim = {
 
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
-      let (_, gs) = trim;
-      let extra = Option.to_list(Grout.redeem_space_from(gs));
-      Aba.mk([List.concat(trim |> fst) @ extra], []);
+      strip_grout(trim);
     } else {
       let (_, gs) as merged = merge(trim);
       switch (gs) {
@@ -1300,9 +1297,15 @@ module Trim = {
     };
 
   let to_seg = (trim: t) =>
-    trim
-    |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-    |> List.concat;
+    switch (trim) {
+    | ([ws], []) => List.map(ws, ~f=Piece.secondary)
+    | _ =>
+      trim
+      |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
+      |> List.concat
+    };
+
+  let ws = trim => to_seg(strip_grout(trim));
 };
 
 let ptr_eq = (a: t, b: t): bool =>
