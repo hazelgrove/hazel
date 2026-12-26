@@ -1146,12 +1146,19 @@ let apply_inferred_label_exp =
     : (Info.exp, Map.t) =>
   switch (inferred_label) {
   | Some(_) =>
-    let info = {
+    let labeled = (info: Info.exp) => {
       ...info,
       inferred_label,
     };
-    let m = Map.replace_exp(Exp.info_ids(info.user_term), info, m);
-    (info, m);
+    /* What is recorded is of the entry as written. Where that was lifted into a
+       tuple of one label, `info` is of the tuple, which does not have the
+       entry's marks. */
+    let ids = Exp.info_ids(info.user_term);
+    let recorded =
+      List.hd(ids)
+      |> Option.bind(~f=Map.lookup_exp(_, m))
+      |> Option.value(~default=info);
+    (labeled(info), Map.replace_exp(ids, labeled(recorded), m));
   | None => (info, m)
   };
 
