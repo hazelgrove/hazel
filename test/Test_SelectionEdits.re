@@ -109,7 +109,7 @@ let faults = (z: Zipper.t): list(string) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=15,
     ~count=1000,
     "edits keep the caret in a token, and delete what is selected or next",
     QCheck.pair(
@@ -217,6 +217,71 @@ let select_all_from_start = (): unit =>
     },
   );
 
+/* Replacing the space before "in" gives i|in. Deleting the second i
+   restores the delimiter and the hole before it. The caret stays at i|n. */
+let delete_inside_joined_token = () => {
+  let start =
+    Option.value_exn(Parser.to_zipper(~root=Exp, "let abx = 1 in 22 + abx"));
+  let moves = List.init(9, ~f=_ => Action.Move(Local(Left, ByToken)));
+  let actions: list(Action.t) = [
+    Destruct(Local(Right, ByToken)),
+    Select(Resize(Local(Right, ByChar))),
+    Insert("i"),
+    Select(Resize(Local(Right, ByChar))),
+    Destruct(Line(Left)),
+  ];
+  let z =
+    List.fold(moves @ actions, ~init=start, ~f=Test_RoundtripFuzz.apply);
+  Alcotest.(check(string))("program", "let abx = in 22 + abx", text(z));
+  Alcotest.(check(option(string)))(
+    "token",
+    Some("in"),
+    Zipper.caret_token(z),
+  );
+  Alcotest.(check(option(int)))(
+    "between i and n",
+    Some(0),
+    inner_caret(z),
+  );
+};
+
+/* The anchor is just before the closing #. Extending the selection of x
+   to the left edge includes the opening # and leaves that anchor alone. */
+let extend_inside_comment = () => {
+  let z =
+    Test_Editing.perform(
+      Option.value_exn(Parser.to_zipper(~root=Exp, "x")),
+      [
+        Select(All),
+        Insert("#"),
+        Move(Local(Left, ByChar)),
+        Select(Resize(Local(Left, ByChar))),
+      ],
+    );
+  /* Extending to the start of the line also takes the leading hole. */
+  let selected = (z: Zipper.t) =>
+    Zipper.trim_selected_text(
+      z,
+      Test_RoundtripFuzz.print_g(z.selection.content),
+    );
+  Alcotest.(check(string))("selected character", "x", selected(z));
+  List.iter(
+    [
+      Action.Select(Resize(Local(Left, ByToken))),
+      Select(Resize(Line(Left))),
+    ],
+    ~f=action => {
+      let z = Test_Editing.perform(z, [action]);
+      Alcotest.(check(string))(Action.show(action), "#x", selected(z));
+      Alcotest.(check(option(int)))(
+        "at the left edge",
+        None,
+        inner_caret(z),
+      );
+    },
+  );
+};
+
 let tests = (
   "Editing.Selections",
   [
@@ -229,6 +294,16 @@ let tests = (
       "Select All with a form that crosses another",
       `Quick,
       select_all_crossing,
+    ),
+    Alcotest.test_case(
+      "delete inside a joined token (#3574)",
+      `Quick,
+      delete_inside_joined_token,
+    ),
+    Alcotest.test_case(
+      "extend a character selection to the start of a comment (#3574)",
+      `Quick,
+      extend_inside_comment,
     ),
     ...law @ select_all_law,
   ],

@@ -23,7 +23,6 @@ type appendability = option((Util.Direction.t, Token.t));
 let parens_edge_case: (string, Zipper.t) => bool;
 let preserve_grout_id: (string, Zipper.t) => (Util.Id.t, Zipper.t);
 let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
-let adjust_caret_pos: (~z_final: Zipper.t, ~z_init: Zipper.t) => Zipper.t;
 /* Text actually covered by the selection: a char-level selection keeps whole
  * boundary pieces in `selection.content`, so trim their unselected parts. */
 let selected_text: ZipperBase.t => string;

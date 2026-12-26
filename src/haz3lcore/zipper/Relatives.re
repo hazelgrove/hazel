@@ -198,9 +198,10 @@ let remold_levels = ({ siblings, ancestors }: t, root: Sort.t): t => {
 };
 
 /* regrout's sibling half, which the sparse path runs on a caret window
-   with true boundary shapes; d is the caret's side of the grout */
+   with true boundary shapes. For an Outer caret, d chooses the side of new grout. */
 let regrout_siblings =
     (
+      ~caret: CaretBase.t,
       d: Direction.t,
       ~l_shape: option(Nib.Shape.t)=?,
       ~r_shape: option(Nib.Shape.t)=?,
@@ -254,12 +255,21 @@ let regrout_siblings =
       };
     };
   };
-  (pre @ trim_l, trim_r @ suf);
+  /* Inner indexes the token immediately to the right. Keep any grout
+     inserted before that token to the left of the caret, even when a
+     rescan has just turned the token into a delimiter. */
+  switch (caret, trim_r) {
+  | (Inner(_), [Grout(_) as g, ...rest]) => (
+      pre @ trim_l @ [g],
+      rest @ suf,
+    )
+  | _ => (pre @ trim_l, trim_r @ suf)
+  };
 };
 
-let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
+let regrout = (~caret, d: Direction.t, { siblings, ancestors }: t): t => {
   let ancestors = Ancestors.regrout(ancestors);
-  let siblings = regrout_siblings(d, siblings);
+  let siblings = regrout_siblings(~caret, d, siblings);
   {
     siblings,
     ancestors,
