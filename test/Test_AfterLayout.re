@@ -55,6 +55,33 @@ let ordering = () => {
   check(list(string), "no deliveries left", [], events^);
 };
 
+/* One client's exception must not cost the others their turn, in this
+   frame or in the next. */
+let failures = () => {
+  let events = ref([]);
+  let record = event => events := [event, ...events^];
+  let round = name => {
+    AfterLayout.schedule(() => failwith("read"));
+    AfterLayout.schedule(((), ()) => failwith("write"));
+    AfterLayout.scroll(() => failwith("scroll"), ());
+    AfterLayout.scroll(() => record("scroll"), ());
+    AfterLayout.schedule(() => {
+      record("read");
+      () => record("write");
+    });
+    layout();
+    check(
+      list(string),
+      name,
+      ["scroll", "read", "write"],
+      List.rev(events^),
+    );
+    events := [];
+  };
+  round("the others still run");
+  round("and so does the next frame");
+};
+
 let collection: Js.Unsafe.any =
   Js.Unsafe.eval_string("els => ({length:els.length, item:i=>els[i]})");
 
@@ -443,6 +470,7 @@ let tests = (
       `Quick,
       ordering,
     ),
+    test_case("an exception stays with its client", `Quick, failures),
     test_case("code boxes own their measurements", `Quick, box_size),
     test_case("overlapping probes", `Quick, overlapping),
     test_case(
