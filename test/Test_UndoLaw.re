@@ -15,8 +15,7 @@ open Web;
 /* What the page has asked to be done, first to last. */
 let scheduled: ref(list(Page.Update.t)) = ref([]);
 
-/* The page after an action, as Main.apply. An action that cannot be done
-   leaves it as it was. */
+/* The page after an action, as Main.apply. */
 let act = (m: History.Model.t, action: Page.Update.t): History.Model.t => {
   let schedule_action = a => scheduled := scheduled^ @ [a];
   switch (
@@ -35,8 +34,6 @@ let act = (m: History.Model.t, action: Page.Update.t): History.Model.t => {
       ~dynamics=true,
       updated.model,
     )
-  | exception (Action.Failure.Exception(_)) => m
-  | exception Updated.InvalidAction => m
   };
 };
 let rec act_scheduled = (m: History.Model.t): History.Model.t =>
@@ -168,16 +165,10 @@ let cells = (page: Page.Model.t): list(CellEditor.Model.t) => {
 let shown_editors = (page: Page.Model.t): list(CodeEditable.Model.t) =>
   Page.Update.get_problem_editors(page) |> List.concat_map(~f=snd);
 
-let same_ids = (what, a: list(Id.t), b: list(Id.t)) =>
-  List.equal(Id.equal, a, b)
-    ? []
-    : [
-      Printf.sprintf("%s: %d, not %d", what, List.length(b), List.length(a)),
-    ];
-
 /* The statics of a page that was still waiting for them are those of its
-   program. Types are compared at the terms of the text: statics makes up other
-   ids each time, as for what a module stands for. */
+   program. Types, errors and warnings are compared at the terms of the text. Others
+   have new ids each time, as what a module stands for and the holes that
+   complete a program: of those only the number of errors and warnings. */
 let statics_faults = (kept: CodeEditable.Model.t, now: CodeEditable.Model.t) => {
   let syntax = kept.editor.syntax;
   let kept =
@@ -198,9 +189,30 @@ let statics_faults = (kept: CodeEditable.Model.t, now: CodeEditable.Model.t) => 
         Id.Map.find(now.info_map, id),
       )
     );
+  let same_places = (what, a, b) => {
+    let made_up = id => !Id.Map.mem(syntax.terms, id);
+    let (made_a, a) = List.partition_tf(a, ~f=made_up);
+    let (made_b, b) = List.partition_tf(b, ~f=made_up);
+    let show = (ids, made) =>
+      Printf.sprintf(
+        "[%s] and %d in no text",
+        String.concat(~sep=" ", List.map(ids, ~f=Id.to_string)),
+        List.length(made),
+      );
+    List.equal(Id.equal, a, b) && List.length(made_a) == List.length(made_b)
+      ? []
+      : [
+        Printf.sprintf(
+          "%s: %s, not %s",
+          what,
+          show(b, made_b),
+          show(a, made_a),
+        ),
+      ];
+  };
   (types ? [] : ["other types"])
-  @ same_ids("errors", kept.error_ids, now.error_ids)
-  @ same_ids("warnings", kept.warning_ids, now.warning_ids);
+  @ same_places("errors", kept.error_ids, now.error_ids)
+  @ same_places("warnings", kept.warning_ids, now.warning_ids);
 };
 
 /* Results are compared as those of an incremental evaluation are: SameResults. */
@@ -331,52 +343,42 @@ let shown_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
       shown_editors(kept),
       shown_editors(now),
     );
-let show_refractors = (r: Refractors.t): string =>
+/* The probes and the pinned call. Not which sample is focused: after what
+   calculate takes for an edit, as an undo is, that follows the caret
+   (ProbeFocus.align_to_indicated_probe). */
+let probes = (c: CellEditor.Model.t): Refractors.t => {
+  let refractors = c.editor.editor.state.zipper.refractors;
+  {
+    ...refractors,
+    sample_focus: {
+      ...Sample.Focus.init,
+      pinned_stack: refractors.sample_focus.pinned_stack,
+    },
+    pending_probe_cursor: None,
+  };
+};
+let show_probes = (r: Refractors.t): string => {
+  let ids = ids => String.concat(~sep=" ", List.map(ids, ~f=Id.to_string));
   Printf.sprintf(
-    "%d placed, %d automatic, target %s, focus %s",
-    List.length(r.manuals),
-    Id.Map.length(r.multis.ephemerals),
-    String.concat(~sep=" ", List.map(r.autoprobe_target, ~f=Id.to_string)),
-    Sexp.to_string(Sample.Focus.sexp_of_t(r.sample_focus)),
+    "placed [%s], in all of [%s] but [%s], which are [%s]",
+    ids(List.map(r.manuals, ~f=fst)),
+    ids(Id.Map.keys(r.multis.ids)),
+    ids(Id.Map.keys(r.multis.suppressed)),
+    ids(Id.Map.keys(r.multis.ephemerals)),
   );
+};
 /* What it shows when all is done. */
 let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
   shown_faults(~kept, now)
   @ zip_with(
       "cells",
       (a: CellEditor.Model.t, b: CellEditor.Model.t) => {
-        /* When the sample was taken, and at which step, tells runs apart, not
-           samples. */
-        let refractors = (c: CellEditor.Model.t): Refractors.t => {
-          let refractors = c.editor.editor.state.zipper.refractors;
-          {
-            ...refractors,
-            sample_focus: {
-              ...refractors.sample_focus,
-              time: None,
-              seq: 0,
-              step_range: None,
-              anchor:
-                Option.map(
-                  refractors.sample_focus.anchor, ~f=(span: Sample.span_ref) =>
-                  {
-                    ...span,
-                    opened: None,
-                  }
-                ),
-            },
-          };
-        };
+        let (due, now) = (probes(a), probes(b));
         outcome_faults(b.editor.statics.term, outcome_of(a), outcome_of(b))
         @ (
-          Refractors.equal(refractors(a), refractors(b))
+          Refractors.equal(due, now)
             ? []
-            : [
-              "probes or focused sample: "
-              ++ show_refractors(refractors(b))
-              ++ ", not "
-              ++ show_refractors(refractors(a)),
-            ]
+            : ["probes " ++ show_probes(now) ++ ", not " ++ show_probes(due)]
         );
       },
       cells(kept),
@@ -410,33 +412,45 @@ let edits = (ns: list(int)): list(step) =>
 /* Edits, and then rows of undos and redos with some more edits after them. A
    row is often longer than the entries that keep their results, and so are the
    first edits, of which one in three or so is an undo step. */
-let cases = programs => {
-  let row = QCheck.(list_size(Gen.int_range(0, 14), int_bound(1000000)));
-  QCheck.pair(
-    Test_RoundtripFuzz.edits_of(
-      ~number=QCheck.Gen.int_range(5, 40),
-      programs,
-    ),
-    QCheck.(
-      list_size(
-        Gen.int_range(1, 3),
-        triple(
-          row,
-          row,
-          Test_RoundtripFuzz.edit_seeds(~number=Gen.int_range(0, 6), ()),
-        ),
-      )
-    ),
+let gen_steps = (programs): QCheck.Gen.t((string, list(step))) => {
+  open QCheck.Gen;
+  let seeds = (least, most) =>
+    QCheck.gen(
+      Test_RoundtripFuzz.edit_seeds(~number=int_range(least, most), ()),
+    );
+  let row = (step, ns) => List.concat_map(ns, ~f=n => [step, ...waits(n)]);
+  let+ (program, left, ns) =
+    QCheck.gen(
+      Test_RoundtripFuzz.edits_of(~number=int_range(5, 40), programs),
+    )
+  and+ rows =
+    list_size(
+      int_range(1, 3),
+      triple(seeds(0, 14), seeds(0, 14), seeds(0, 6)),
+    );
+  (
+    programs[program],
+    List.init(left, ~f=_ => Edit(Move(Local(Left, ByToken))))
+    @ edits(ns)
+    @ List.concat_map(rows, ~f=((undos, redos, ns)) =>
+        row(Undo, undos) @ row(Redo, redos) @ edits(ns)
+      ),
   );
 };
-let steps_of = (((_, left, ns), rows)): list(step) => {
-  let row = (step, ns) => List.concat_map(ns, ~f=n => [step, ...waits(n)]);
-  List.init(left, ~f=_ => Edit(Move(Local(Left, ByToken))))
-  @ edits(ns)
-  @ List.concat_map(rows, ~f=((undos, redos, ns)) =>
-      row(Undo, undos) @ row(Redo, redos) @ edits(ns)
-    );
-};
+let show_steps = ((program, steps)): string =>
+  Printf.sprintf(
+    "`%s`, after\n%s",
+    program,
+    String.concat(~sep="\n", List.map(steps, ~f=show_step)),
+  );
+let cases = programs =>
+  QCheck.(
+    make(
+      ~print=show_steps,
+      ~shrink=Shrink.(pair(nil, list_spine)),
+      gen_steps(programs),
+    )
+  );
 
 /* The page and its history, and beside them the same history of whole pages. */
 type world = {
@@ -471,7 +485,15 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) =>
       None,
     )
   | (Edit(a), _, _) =>
-    let model = act(w.model, Globals(ActiveEditor(a)));
+    /* An edit that crashes leaves the page as it was, as CrashHandling does.
+       Other laws are about those. */
+    let model =
+      try(act(w.model, Globals(ActiveEditor(a)))) {
+      | e =>
+        print_endline("CRASH " ++ Action.show(a) ++ " " ++ Exn.to_string(e) ++ " " ++ String.concat(~sep=" | ", List.map(editors(w.model.current), ~f=e => Editor.Model.to_string(e) ++ "@" ++ CaretBase.show(e.state.zipper.caret) ++ "sel:" ++ Printer.of_segment(~holes="?", ~refractors=[], e.state.zipper.selection.content))) ++ Printexc.get_backtrace());
+        scheduled := [];
+        w.model;
+      };
     (
       phys_equal(model.undo_stack, w.model.undo_stack)
         ? {
@@ -511,7 +533,8 @@ let programs =
     Test_RoundtripFuzz.label_programs,
   );
 
-let holds = (page: Page.Model.t, ((program, _, _), _) as case): bool => {
+/* Whether the law holds of these steps, after the program is pasted. */
+let holds = (page: Page.Model.t, (program, steps)): bool => {
   let check = (done_, (w: world, kept)) =>
     Option.iter(
       kept,
@@ -526,9 +549,8 @@ let holds = (page: Page.Model.t, ((program, _, _), _) as case): bool => {
           };
         if (!List.is_empty(faults)) {
           QCheck.Test.fail_reportf(
-            "`%s`, after\n%s:\n%s",
-            programs[program],
-            String.concat(~sep="\n", List.rev_map(done_, ~f=show_step)),
+            "%s:\n%s",
+            show_steps((program, List.rev(done_))),
             String.concat(~sep="\n", faults),
           );
         };
@@ -546,9 +568,9 @@ let holds = (page: Page.Model.t, ((program, _, _), _) as case): bool => {
   let steps = [
     Load,
     Edit(Select(All)),
-    Edit(Paste(programs[program])),
+    Edit(Paste(program)),
     Wait,
-    ...steps_of(case),
+    ...steps,
   ];
   forget();
   Exn.protect(
