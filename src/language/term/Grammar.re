@@ -265,6 +265,10 @@ and type_provenance('a) =
   | SynSwitch
   | Hole(type_hole('a))
   | Internal
+  /* A type argument that was left out, while statics looks for it (Inference):
+     the unknown, and the way to the part of it that this is. In no type that
+     statics gives. */
+  | Open(Id.t, list(string))
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
@@ -669,6 +673,7 @@ and map_type_provenance_annotation
   | SynSwitch => SynSwitch
   | Hole(h) => Hole(map_type_hole_annotation(f, h))
   | Internal => Internal
+  | Open(id, part) => Open(id, part)
   };
 }
 and map_type_hole_annotation

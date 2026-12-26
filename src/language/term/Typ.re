@@ -202,7 +202,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Unknown(Hole(EmptyHole)) => EmptyHole
   | Unknown(Hole(MultiHole(_))) => MultiHole
   | Unknown(SynSwitch) => SynSwitch
-  | Unknown(Internal) => Internal
+  | Unknown(Internal | Open(_)) => Internal
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
@@ -346,6 +346,8 @@ let meet_type_provenance =
     (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
     : TermBase.type_provenance =>
   switch (p1, p2) {
+  | (Open(_) as sought, _)
+  | (_, Open(_) as sought) => sought
   | (Hole(h1), Hole(h2)) when Poly.equal(h1, h2) => Hole(h1)
   | (Hole(EmptyHole), Hole(EmptyHole) | SynSwitch)
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
@@ -1311,7 +1313,7 @@ let forget_tokens = (ty: t): t =>
         /* Terms as the user wrote them, tokens included */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
-        | Unknown(Hole(EmptyHole) | SynSwitch | Internal)
+        | Unknown(Hole(EmptyHole) | SynSwitch | Internal | Open(_))
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -3371,7 +3373,9 @@ and apply_written_abs_in = (ty: t): t =>
         /* Terms as the user wrote them */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
-        | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+        | Unknown(
+            Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal | Open(_),
+          )
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -6005,6 +6009,9 @@ let steps_to_settle = 100;
 type known = {
   /* Whether a pair of tuples whose labels only may fit does not meet. */
   labels_known: bool,
+  /* Told of each `?` of one type and what the other has there, the first type's
+     part first ([meet_parts]). */
+  on_hole: (Ctx.t, t, t) => unit,
   settled: Lazy.t(Hashtbl.t(question, option(met))),
   mutable resting: list(question),
   mutable steps: int,
@@ -6177,14 +6184,16 @@ let rec meet_within =
       Rec(_) |
       Poly(_),
     ) =>
-    Some(with_unknown(~flipped=false, ~bound, ctx, ty2))
+    known.on_hole(ctx, ty1, ty2);
+    Some(with_unknown(~flipped=false, ~bound, ctx, ty2));
   | (
       Atom(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) | TypParamAp(_) |
       Rec(_) |
       Poly(_),
       Unknown(_),
     ) =>
-    Some(with_unknown(~flipped=true, ~bound, ctx, ty1))
+    known.on_hole(ctx, ty1, ty2);
+    Some(with_unknown(~flipped=true, ~bound, ctx, ty1));
   /* Any other pair, whatever its forms, is for the general case. */
   | _ =>
     meet_terms(
@@ -6867,9 +6876,11 @@ and meet_terms =
     } else {
       switch (is_hole(head1, blocked1), is_hole(head2, blocked2)) {
       | (true, false) =>
-        Some(Some(with_unknown(~flipped=false, ~bound, ctx, ty2)))
+        known.on_hole(ctx, head1, ty2);
+        Some(Some(with_unknown(~flipped=false, ~bound, ctx, ty2)));
       | (false, true) =>
-        Some(Some(with_unknown(~flipped=true, ~bound, ctx, ty1)))
+        known.on_hole(ctx, ty1, head2);
+        Some(Some(with_unknown(~flipped=true, ~bound, ctx, ty1)));
       | (true, true)
       | (false, false) =>
         let met = meet(ctx, head1, head2);
@@ -7002,13 +7013,17 @@ and meet_terms =
             ? same(ty1, ty2) && !has_unknown(ty1)
             : Equality.syntactic.typ(ty1, ty2) => first
     | (Unknown(p1), Unknown(p2)) =>
+      known.on_hole(ctx, ty1, ty2);
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       left := equal(ty, ty1);
       right := equal(ty, ty2);
       Some(whole(ty));
     | (Unknown(_), _) =>
-      Some(with_unknown(~flipped=false, ~bound, ctx, ty2))
-    | (_, Unknown(_)) => Some(with_unknown(~flipped=true, ~bound, ctx, ty1))
+      known.on_hole(ctx, ty1, ty2);
+      Some(with_unknown(~flipped=false, ~bound, ctx, ty2));
+    | (_, Unknown(_)) =>
+      known.on_hole(ctx, ty1, ty2);
+      Some(with_unknown(~flipped=true, ~bound, ctx, ty1));
     /* of_heads and of_forms name every form. */
     | _ =>
       switch (of_heads()) {
@@ -7175,10 +7190,18 @@ and meet_terms =
 };
 
 let found_meet =
-    (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): option(met) => {
+    (
+      ~labels_known=false,
+      ~on_hole=(_, _, _) => (),
+      ctx: Ctx.t,
+      ty1: t,
+      ty2: t,
+    )
+    : option(met) => {
   let find = (~by_definitions) => {
     let known = {
       labels_known,
+      on_hole,
       settled: lazy(Hashtbl.Poly.create()),
       resting: [],
       steps: 0,
@@ -7227,6 +7250,30 @@ let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   Option.map(found_meet(~labels_known?, ctx, ty1, ty2), ~f=({ ty, _ }: met) =>
     ty
   );
+
+let meet_parts =
+    (ctx: Ctx.t, ty1: t, ty2: t): option((t, list((Ctx.t, t, t)))) => {
+  let parts = ref([]);
+  let on_hole = (ctx, part1, part2) =>
+    parts := [(ctx, part1, part2), ...parts^];
+  found_meet(~on_hole, ctx, ty1, ty2)
+  |> Option.map(~f=({ ty, _ }: met) => (ty, List.rev(parts^)));
+};
+
+let is_open =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Unknown(Open(_)) => true
+    /* Any other form is what it says. */
+    | _ => false
+    }
+  );
+let part_of_unknown = (part: string, ty: t): t =>
+  switch (term_of(ty)) {
+  | Unknown(Open(id, path)) => Unknown(Open(id, path @ [part])) |> temp
+  /* Whatever else it is, its parts are not looked for. */
+  | _ => Unknown(Internal) |> temp
+  };
 
 let has_synswitch =
   somewhere(ty =>
@@ -7353,7 +7400,7 @@ and match_within = (~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Hole(_))
+        | Some(Internal | Hole(_) | Open(_))
         | None => e1
         }
       | (
@@ -7592,7 +7639,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> term_of) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal)
+  | Unknown(Hole(_) | Internal | Open(_))
   | Parens(_)
   | Projector(_)
   | Atom(_)
