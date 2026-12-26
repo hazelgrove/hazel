@@ -1527,7 +1527,9 @@ let prettify =
               ...w,
               id: Id.invalid,
             })
-          | _ => p
+          | Tile(_)
+          | Grout(_)
+          | Projector(_) => p
           }
         ),
       );

@@ -89,7 +89,10 @@ let contents = z =>
                  ),
              }),
            )
-         | _ => Piece.is_whitespace(p) ? None : Some(p)
+         | Secondary({ content: Whitespace(_), _ }) => None
+         | Tile(_)
+         | Grout(_)
+         | Projector(_) => Some(p)
          }
        ),
      );
