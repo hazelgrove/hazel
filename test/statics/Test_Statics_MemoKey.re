@@ -143,66 +143,6 @@ let has_signed_zero_predicate =
     },
   );
 
-/* `FloatLitBits.of_key` does not walk again the end of a context that it found
-   to hold no float. What it gives for a context is the same whatever contexts
-   came before: those that share an end with it, with a float or without. */
-let ctx_floats_in_any_order =
-  test_case(
-    "the floats of a context do not depend on the contexts before it",
-    `Quick,
-    () => {
-      let extend = (ctx, x) =>
-        Ctx.extend(
-          ctx,
-          VarEntry({
-            name: "y",
-            id: Id.mk(),
-            typ:
-              switch (x) {
-              | Some(x) => proof_of(x)
-              | None => IdTagged.FreshGrammar.Typ.int()
-              },
-            custom_statics: None,
-          }),
-        );
-      let grown = (ctx, xs) =>
-        List.folding_map(
-          xs,
-          ~init=(ctx, []),
-          ~f=((ctx, floats), x) => {
-            let next = (
-              extend(ctx, x),
-              Option.to_list(Option.map(x, ~f=float_bits)) @ floats,
-            );
-            (next, next);
-          },
-        );
-      /* Two that share no end, of which one is found to hold no float */
-      let ctxs =
-        grown(Ctx.empty, [None, None])
-        @ grown(Ctx.empty, [None, Some(0.0), None, Some(-0.0)]);
-      let look = ((ctx, floats)) =>
-        check(
-          slist(bits_testable, Int64.compare),
-          "floats",
-          floats,
-          FloatLitBits.of_key(
-            ~ana=IdTagged.FreshGrammar.Typ.unknown(Internal),
-            ~ctx,
-            IdTagged.FreshGrammar.Exp.empty_hole(),
-          ).
-            bits,
-        );
-      List.iter(ctxs, ~f=first =>
-        List.iter(ctxs, ~f=second =>
-          List.iter(ctxs, ~f=third =>
-            List.iter([first, second, third], ~f=look)
-          )
-        )
-      );
-    },
-  );
-
 /* The type forms of parameterized types, and the patterns that bind their
    parameters, each holding a -0.0 the key has to reach. */
 let signed_zero_in_binders =
@@ -459,7 +399,6 @@ let tests = (
     closure_chain_signed_zero,
     same_id_copy_walked,
     has_signed_zero_predicate,
-    ctx_floats_in_any_order,
     signed_zero_in_binders,
     sharing_recorded,
     reuse_index_distinguished,

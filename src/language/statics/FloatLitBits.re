@@ -287,25 +287,7 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
     typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t)
   };
 
-/* The entries of a context that were found to hold nothing to collect, which
-   those of the next one mostly end in: a context grows at its head, and all have
-   the builtins at their end. A walk stops where it reaches this very list. */
-let nothing_in: ref(list(Ctx.entry)) = ref([]);
-
-let ctx = (acc: acc, ctx: Ctx.t): acc => {
-  let rec entries = (acc, l) =>
-    switch (l) {
-    | [] => (acc, false)
-    | _ when phys_equal(l, nothing_in^) => (acc, true)
-    | [entry, ...l] => entries(ctx_entry(acc, entry), l)
-    };
-  let (after, reached) = entries(acc, ctx.entries);
-  /* Whatever is collected is added to `acc`. */
-  if (!reached && phys_equal(after, acc)) {
-    nothing_in := ctx.entries;
-  };
-  after;
-};
+let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
 
 let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
   let init = {
