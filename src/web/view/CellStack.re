@@ -250,6 +250,12 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
     | _ => otherwise()
     };
   };
+  /* All of what the stack is a view of: the module, or the program. */
+  let join = () =>
+    switch (s.zoom) {
+    | None => focus(empty, whole)
+    | Some(body) => focus(restore(~zoom=body, [body]), whole)
+    };
   switch (action) {
   | ZoomOut => focus(empty, whole)
   | Zoom(body) =>
@@ -274,16 +280,12 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         CellEditor.Model.with_editor(editor, whole),
       );
     };
-  | Join =>
-    switch (s.zoom) {
-    | None => focus(empty, whole)
-    | Some(body) => focus(restore(~zoom=body, [body]), whole)
-    }
+  | Join => join()
   | Open(id) => move(id)
   | Close(id) =>
     let ids = List.filter(s.ids, ~f=i => !Id.equal(i, id));
     switch (ids) {
-    | [] => focus(empty, whole)
+    | [] => join()
     | [next, ..._] when active(s, id) =>
       switch (pane(s, next)) {
       | Some(local) =>

@@ -201,6 +201,11 @@ let zoom = () =>
     );
     let divided = step(zoomed, act(Open(x)));
     assert_ids("member cell", [x], ids(divided));
+    assert_ids(
+      "closing the last member shows the module",
+      [body],
+      ids(step(divided, act(Close(x)))),
+    );
     let move =
       act(
         In(
