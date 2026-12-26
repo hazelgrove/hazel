@@ -22,7 +22,6 @@ type probe_model = {
   auto_rich: bool,
   /* dbl-click toggles the auto rendering back to the text view */
   rich_off: bool,
-  [@default false]
   bare: bool,
   /* Drawer folds, by path into the value, shared by the probe's samples:
      a group the user opened (true) or folded (false), and the items a

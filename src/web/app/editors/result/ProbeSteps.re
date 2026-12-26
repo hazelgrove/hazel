@@ -15,7 +15,6 @@ type t = {
   dirty: bool,
   /* the step the pointer last went to: its editor draws its selection,
      so a redex's first click shows before the second steps */
-  [@default None]
   focus: option(StepperView.Focus.t),
 };
 

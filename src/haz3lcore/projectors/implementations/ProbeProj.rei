@@ -4,7 +4,6 @@ type probe_model = {
   drawer_mode: bool,
   auto_rich: bool,
   rich_off: bool,
-  [@default false]
   bare: bool,
   /* Drawer folds, by path into the value, shared by the probe's samples:
      groups the user opened (true) or folded (false), and the items a

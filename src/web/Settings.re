@@ -41,7 +41,6 @@ module Model = {
     simple_indication: bool,
     /* the ⇓ toggle: a Scratch or Documentation program's value in a
        drawer after the program */
-    [@sexp.default true]
     tail_probe: bool,
   };
 

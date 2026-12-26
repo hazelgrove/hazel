@@ -6,7 +6,6 @@ open Util;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type capture_spec = {
   refs: Binding.s,
-  [@default false]
   full: bool,
 };
 

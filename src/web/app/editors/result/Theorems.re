@@ -42,7 +42,6 @@ module Model = {
     thms: Calc.saved(list(Id.t)),
     /* a proof drawer's step the pointer last went to, as ProbeSteps.focus:
        its editors draw their selections and take the keys */
-    [@default None]
     focus: option((int, StepperView.Focus.t)),
   };
 
