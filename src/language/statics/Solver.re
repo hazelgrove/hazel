@@ -400,43 +400,58 @@ let solve =
           fits_all(resolve, ctx, offers, expected);
         };
       };
-    let rec fits = (~literal, expected, given) =>
+    let rec fits = (~origin, expected, given) => {
+      let literal =
+        switch (origin) {
+        | Joined
+        | FromLiteral => true
+        | InType
+        | Supplied
+        | PartOfUnknown
+        | Expected => false
+        };
       /* A list can already have type [?] because its elements disagree.
          Check the elements before accepting a more specific type. */
       Typ.is_unknown(expected)
       || (
         switch (Typ.strip_wrappers(given).term) {
         | Prod(entries) when literal =>
-          Option.exists(
-            LabeledTupleStaticsHelpers.labels_missing_around(
-              ctx,
-              expected,
-              entries,
-            ),
-            ~f=((_, ty)) => {
-              let claim = ((_, e)) => TupleEntry.term_claim(e);
-              let (entries, fields) =
-                MatchedTyp.prod_strict(
-                  ctx,
-                  List.zip_exn(TupleEntry.paths(entries), entries),
-                  claim,
-                  ty,
-                );
-              Option.exists(fields, ~f=fields =>
-                List.for_all2_exn(fields, entries, ~f=(field, (part, entry)) =>
-                  TupleEntry.may_line_up(
-                    Typ.label_claim(field),
-                    TupleEntry.term_claim(entry),
-                  )
-                  && child(
-                       part,
-                       TupleEntry.value(field),
-                       TupleEntry.value(entry),
-                     )
-                )
-              );
-            },
+          LabeledTupleStaticsHelpers.labels_missing_around(
+            ctx,
+            expected,
+            entries,
           )
+          /* A literal with labels of its own is not put into another one.
+             A join can be: its branches have facts of their own. */
+          |> Option.filter(~f=((missing, _)) =>
+               List.is_empty(missing)
+               || Poly.equal(origin, Joined)
+               || !LabeledTupleStaticsHelpers.has_own_labels(entries)
+             )
+          |> Option.exists(~f=((_, ty)) => {
+               let claim = ((_, e)) => TupleEntry.term_claim(e);
+               let (entries, fields) =
+                 MatchedTyp.prod_strict(
+                   ctx,
+                   List.zip_exn(TupleEntry.paths(entries), entries),
+                   claim,
+                   ty,
+                 );
+               Option.exists(fields, ~f=fields =>
+                 List.for_all2_exn(
+                   fields, entries, ~f=(field, (part, entry)) =>
+                   TupleEntry.may_line_up(
+                     Typ.label_claim(field),
+                     TupleEntry.term_claim(entry),
+                   )
+                   && child(
+                        part,
+                        TupleEntry.value(field),
+                        TupleEntry.value(entry),
+                      )
+                 )
+               );
+             })
         /* Any value can take a label around it. Only a list literal
            can also take labels on its elements. */
         | _ =>
@@ -446,7 +461,7 @@ let solve =
           ) {
           | (Some((_, _, inner)), _) =>
             Typ.is_consistent(ctx, expected, given)
-            || fits(~literal, inner, given)
+            || fits(~origin, inner, given)
           | (None, List(elem)) when literal =>
             Option.exists(MatchedTyp.list_strict(ctx, expected), ~f=ty =>
               child(Grammar.Element, ty, elem)
@@ -456,23 +471,12 @@ let solve =
           }
         }
       );
-    List.for_all(
-      here,
-      ~f=((origin, (inner, other))) => {
-        let literal =
-          switch (origin) {
-          | Joined
-          | FromLiteral => true
-          | InType
-          | Supplied
-          | PartOfUnknown
-          | Expected => false
-          };
-        Option.exists(
-          taken_out(~inner, ~outer=ctx, resolve(inner, other)),
-          ~f=fits(~literal, ty),
-        );
-      },
+    };
+    List.for_all(here, ~f=((origin, (inner, other))) =>
+      Option.exists(
+        taken_out(~inner, ~outer=ctx, resolve(inner, other)),
+        ~f=fits(~origin, ty),
+      )
     );
   };
   /* Start with what statics found for the literal. At each part use what

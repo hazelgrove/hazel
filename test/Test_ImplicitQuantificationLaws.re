@@ -1679,6 +1679,7 @@ let gen_nested = (~mixed=false, rs) => {
         [
           ("(let r = (a=1) in r)", "true"),
           ("p", "(true,3)"),
+          ("(let w = (" ++ x ++ "=p) in w)", "(" ++ x ++ "=1," ++ y ++ "=2)"),
           ("p", "(1,2,3)"),
           ("p", "true"),
           ("p", "(let u = (1,2) in u)"),

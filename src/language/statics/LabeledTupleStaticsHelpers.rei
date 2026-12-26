@@ -54,6 +54,9 @@ let literal_entries: Exp.t => option(list(TupleEntry.t(Exp.t)));
 /* The branches of an if or a case, the end of a let, and any other part of an
    expression that gives its value and is of its type */
 let value_positions: Exp.t => list(Exp.t);
+/* Whether entries have labels, none of them twice: those of a literal are then
+   its own */
+let has_own_labels: list(TupleEntry.t('e)) => bool;
 /* The entries of a tuple literal with labels of its own, also in parentheses.
    Where a tuple of one label is expected, it is not put into one, as any other
    expression may be. */
