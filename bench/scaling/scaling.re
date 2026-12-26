@@ -169,11 +169,14 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* The fast parser (menhirParser) has no proof types or derivations, so
+    /* The fast parser (menhirParser) has no derivations, so
        these are typed in a character at a time. */
-    hold(2., Parse, ["nested proof types", "nested derivations"]),
+    hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
+    /* Two proof types are compared by the whole expressions in them, at each
+       level again: Equality remembers no type that holds an expression. */
+    hold(1.5, Statics, ["nested proof types"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -181,7 +184,7 @@ let known: list(exception_) = {
 };
 
 /* Families of which only the statics is measured. The fast parser reads no
-   expression in a type, so each program is typed in a character at a time,
+   type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
 let statics_only = ["nested type holes", "nested proof types with types"];
