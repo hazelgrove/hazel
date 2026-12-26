@@ -344,10 +344,8 @@ let start = default_model => {
     Bonsai.Effect.of_sync_fun(
       () => {
         let font_metrics = model.model.current.current.globals.font_metrics;
-        /* First what completes the layout, as all else measures it.
-           Stagger multi-row offside displays clear of code and of each
-           other (top-down priority, first-fit), per code container; then
-           size the cells to their displays. */
+        /* Place known displays now. Read new sizes and fit code boxes
+           together after the browser has laid this frame out. */
         ProbeStagger.update(~font_metrics);
         ScrollWidth.fit_code_boxes();
         /* Before anything scrolls: it undoes any scrolling since the render */
@@ -360,7 +358,7 @@ let start = default_model => {
         );
         if (scroll_to_caret.contents) {
           scroll_to_caret := false;
-          JsUtil.scroll_cursor_into_view_if_needed();
+          CaretReveal.reveal();
         } else {
           ();
         };

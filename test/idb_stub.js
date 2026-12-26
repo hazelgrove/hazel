@@ -9,11 +9,30 @@ if (typeof window === "undefined") {
 if (typeof document === "undefined") {
   globalThis.addEventListener ??= () => {};
   globalThis.HTMLElement ??= class HTMLElement {};
+  // js_of_ocaml also captures this constructor when loaded. FakePage
+  // supplies the targets that change size in each layout pass.
+  globalThis.ResizeObserver ??= class ResizeObserver {
+    constructor(callback) { this.callback = callback; }
+    observe(target) { (target.observers ??= new Set()).add(this); }
+    unobserve(target) { target.observers?.delete(this); }
+    static deliver(targets) {
+      const changes = new Map();
+      for (const target of targets) {
+        for (const observer of target.observers ?? []) {
+          if (!changes.has(observer)) changes.set(observer, []);
+          changes.get(observer).push({target});
+        }
+      }
+      for (const [observer, entries] of changes) observer.callback(entries, observer);
+    }
+  };
   globalThis.document = {
+    documentElement: new HTMLElement(),
     addEventListener: () => {},
     getElementById: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
+    getElementsByClassName: () => [],
     activeElement: null,
   };
 }
