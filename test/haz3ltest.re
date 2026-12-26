@@ -14,6 +14,8 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_UndoDuringRun.tests,
+      Test_SaveLeft.tests,
       Test_ResetExercise.tests,
       Test_ExerciseFocus.tests,
       Test_FastParseCorpus.tests,
