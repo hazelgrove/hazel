@@ -1539,6 +1539,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
                 (),
               ),
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, on_fn_settings),
               stepped,

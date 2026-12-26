@@ -20,7 +20,10 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
 };
 
 let segmentize =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=exp_to_segment_settings,
+  );
 
 let format =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
@@ -94,6 +97,18 @@ let test_format =
 
 let flat_tests = [
   test_format(~name="Integer literal", ~input="42", ~expected="42", ()),
+  test_format(
+    ~name="Literal negation in the result view",
+    ~input="fun x -> (x - -5, -1.5, - (-2), - x)",
+    ~expected="fun x -> (x - -5, -1.5, - (-2), - x)",
+    (),
+  ),
+  test_format_seg(
+    ~name="A minus hugs the digits but stays apart from another minus",
+    ~input="(- 1, - -2, 1 - -3)",
+    ~expected="(-1, - -2, 1 - -3)",
+    (),
+  ),
   test_format(
     ~name="Simple let",
     ~input="let x = 5 in x + 1",

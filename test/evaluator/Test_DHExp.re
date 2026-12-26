@@ -1130,6 +1130,7 @@ let poly_equal_tests = [
 let show_exp = (e: Exp.t): string =>
   Haz3lcore.(
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings={
         ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
         show_ascriptions: true,
@@ -1297,7 +1298,7 @@ let explicit_nonlabel_value_tests = [
       check(
         string,
         "partial application with hole drops _=",
-        "(1, ^^fold((fun (x, y):((?, ?)) -> x + y))(?, _))",
+        "(1, ^^fold((fun (x, y):(?, ?) -> x + y))(?, _))",
         eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?, _))"),
       );
       check(

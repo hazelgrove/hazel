@@ -106,15 +106,6 @@ let sum_type_values = (n: int): string =>
   ++ "] in\nxs";
 
 /* ((0 + 1000) + 1001) ... */
-/* Values of two names for one type, in turn, put together two at a time. */
-let names_that_meet = (n: int): string =>
-  "type A = (Int, Int) in type B = (Int, Int) in "
-  ++ "let a : A = (1, 2) in let b : B = (3, 4) in "
-  ++ repeat(n, i =>
-       Printf.sprintf("%s :: (%s, 1) :: ", i mod 2 == 0 ? "a" : "b", lit(i))
-     )
-  ++ "[]";
-
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
   ++ "0"
@@ -153,6 +144,31 @@ let module_members = (n: int): string => {
     each("; ", Printf.sprintf("let x%d : T")),
     each("; ", i => Printf.sprintf("let x%d = %s", i, lit(i))),
     each(", ", Printf.sprintf("M.x%d")),
+  );
+};
+
+/* module M = {
+     type T0 = Int; ... type T7 = Int;
+     let x0 : (T0, ..., T7) = 1000; let x1 : (T0, ..., T7) = 1001; ... } in 0
+   A module of 8 types and n values that each mention all of the types. What an
+   item exports is said by the names of the members before it, and these are not
+   to be gone through for each: work would grow as n^2. */
+let module_exports = (n: int): string => {
+  let types = List.init(8, Printf.sprintf("T%d"));
+  let values =
+    List.init(
+      n,
+      i => {
+        let ty = String.concat(", ", types);
+        Printf.sprintf("let x%d : (%s) = %s", i, ty, lit(i));
+      },
+    );
+  Printf.sprintf(
+    "module M = { %s } in 0",
+    String.concat(
+      "; ",
+      List.map(Printf.sprintf("type %s = Int"), types) @ values,
+    ),
   );
 };
 
@@ -394,6 +410,19 @@ let nested_proof_types_with_types =
 let nested_type_holes =
   nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
 
+/* Modules in members of modules, each with a type that differs from its
+   signature's and a member that is of neither type:
+   (module M : { type T = Bool; let x : T; let z : Int } =
+     { type T = Int; let x = ...; let z = 1001 } in "") */
+let rec nested_mismatched_members = (n: int): string =>
+  n == 0
+    ? "\"\""
+    : Printf.sprintf(
+        "(module M : { type T = Bool; let x : T; let z : Int } =\n{ type T = Int; let x = %s; let z = %s } in \"\")",
+        nested_mismatched_members(n - 1),
+        lit(n),
+      );
+
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
 /* A value of a sum type that is given on from call to call, one constructor
@@ -427,11 +456,10 @@ let all: list(t) = [
     probed: false,
   },
   {
-    name: "nested proof types",
-    text: nested_proof_types,
+    name: "nested type holes",
+    text: nested_type_holes,
     edit_after: middle_lit,
-    /* Its slow parse (see `known`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
     probed: false,
   },
   {
@@ -467,13 +495,6 @@ let all: list(t) = [
     text: growing_tree,
     edit_after: _ => "n - 1",
     largest: 16,
-    probed: false,
-  },
-  {
-    name: "names that meet",
-    text: names_that_meet,
-    edit_after: middle_lit,
-    largest: 32,
     probed: false,
   },
   {
@@ -563,10 +584,24 @@ let all: list(t) = [
     probed: false,
   },
   {
+    name: "nested mismatched members",
+    text: nested_mismatched_members,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
+  },
+  {
+    name: "module exports",
+    text: module_exports,
+    edit_after: middle_lit,
+    largest: 1024,
     probed: false,
   },
   {
@@ -620,11 +655,10 @@ let all: list(t) = [
     probed: false,
   },
   {
-    name: "nested type holes",
-    text: nested_type_holes,
+    name: "nested proof types",
+    text: nested_proof_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
     probed: false,
   },
   {

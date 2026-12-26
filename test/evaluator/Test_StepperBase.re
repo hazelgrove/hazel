@@ -81,6 +81,7 @@ module InductionCaseHelpers = {
         ~root=Exp,
         Zipper.unzip(
           ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=ExpToSegment.Settings.editable(~inline=true),
             pattern_exp,
           ),

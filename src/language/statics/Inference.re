@@ -51,6 +51,7 @@ and given = {
   is_in_filter: bool,
   is_ap_head: bool,
   ana_written: bool,
+  settling: ModuleHelpers.settling,
   ancestors: Info.ancestors,
   scope: ImplicitQuantification.scope,
 };
@@ -65,6 +66,7 @@ let is_same = (given1: given, given2: given): bool =>
   && Bool.equal(given1.is_in_filter, given2.is_in_filter)
   && Bool.equal(given1.is_ap_head, given2.is_ap_head)
   && Bool.equal(given1.ana_written, given2.ana_written)
+  && ModuleHelpers.is_same_settling(given1.settling, given2.settling)
   && List.equal(Id.equal, given1.ancestors, given2.ancestors)
   && ImplicitQuantification.is_same_scope(given1.scope, given2.scope)
   && Typ.equal_with_annotations(given1.ana, given2.ana);

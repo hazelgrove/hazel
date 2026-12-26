@@ -32,6 +32,7 @@ type given = {
   is_in_filter: bool,
   is_ap_head: bool,
   ana_written: bool,
+  settling: ModuleHelpers.settling,
   ancestors: Info.ancestors,
   scope: ImplicitQuantification.scope,
 };
