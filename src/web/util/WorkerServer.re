@@ -504,18 +504,19 @@ let rec evaluate_next_batch_item =
               req_value,
             )
           };
+        let base =
+          List.find(model.answers, ~f=((id, _)) =>
+            Option.equal(Int.equal, Some(id), question.previous)
+          );
         let full =
           Haz3lcore.PageReply.answer(
+            ~base=?Option.map(base, ~f=snd),
             ~include_forms=Option.is_none(question.previous),
             {
               ...question,
               check_only: Request.checks_only(req_value.input),
             },
             walk,
-          );
-        let base =
-          List.find(model.answers, ~f=((id, _)) =>
-            Option.equal(Int.equal, Some(id), question.previous)
           );
         let reply =
           Option.value_map(base, ~default=full, ~f=b =>

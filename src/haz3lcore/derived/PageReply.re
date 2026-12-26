@@ -98,6 +98,7 @@ type patch = {
 type t = {
   forms: option(TyDiForms.Typ.tables),
   patch: option(patch),
+  waiting_for_value: bool,
   errors: list(Id.t),
   warnings: list(Id.t),
   /* A lexical scope extends one earlier scope by one binding. The use
@@ -188,7 +189,8 @@ let unpack = reply => {
     },
   );
 };
-let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
+let answer =
+    (~base: option(t)=?, ~include_forms=false, q, cache: CachedStatics.t) => {
   let source = Q.of_cache(cache);
   let { PageStatics.errors, warnings } = Q.marks(source);
   let sites =
@@ -416,6 +418,7 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
       ),
     );
   {
+    waiting_for_value: !q.check_only,
     forms: include_forms ? Some(TyDiForms.Typ.tables()) : None,
     patch: None,
     errors,
@@ -425,7 +428,13 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
     relations: {
       absent: List.dedup_and_sort(absent^, ~compare=Poly.compare),
       pending_eval:
-        q.check_only ? [] : EvalWorklist.pending_ids(cache.info_map),
+        /* A caret move must not evict the compression base for the next
+           edit. No list travels in this case and receive hides it. */
+        q.check_only
+          ? Option.value_map(base, ~default=[], ~f=old =>
+              old.relations.pending_eval
+            )
+          : EvalWorklist.pending_ids(cache.info_map),
       implied,
       probe_sites: q.probe_sites,
       targets_of,
@@ -552,7 +561,15 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
       ...pending,
       revision: request_id,
       touched: None,
-      relations: Some(reply.relations),
+      relations:
+        Some(
+          reply.waiting_for_value
+            ? reply.relations
+            : {
+              ...reply.relations,
+              pending_eval: [],
+            },
+        ),
       error_ids: reply.errors,
       warning_ids: reply.warnings,
       info_map: unpack(reply),
