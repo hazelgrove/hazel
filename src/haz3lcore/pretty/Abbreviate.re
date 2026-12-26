@@ -411,11 +411,6 @@ let sequence = (limit, node: Any.t): option(sequence) => {
   };
 };
 
-module AbbrevBudget = {
-  let split_evenly = (~total, ~parts) =>
-    List.init(parts, ~f=i => total / parts + (i < total mod parts ? 1 : 0));
-};
-
 /* Slots have distinct ids even when the original term shares children.
    Reading those ids from the segment avoids depending on the order in
    which OCaml evaluates constructor arguments. */
@@ -681,16 +676,14 @@ let in_order = (budget, used, even, seg, slots, visit) => {
   let ordered = List.filter_map(Segment.ids(seg), ~f=Id.Map.find(by_id));
   if (even) {
     let pairs = List.chunks_of(ordered, ~length=2);
-    let budgets =
-      AbbrevBudget.split_evenly(
-        ~total=budget - used^,
-        ~parts=List.length(pairs),
-      );
-    List.iter2_exn(
+    let fields = List.length(pairs);
+    /* Divide what is left again before each field, so that the next ones get
+       what a short field did not need. */
+    List.iteri(
       pairs,
-      budgets,
-      ~f=(pair, extra) => {
-        let until = used^ + extra;
+      ~f=(i, pair) => {
+        let left = fields - i;
+        let until = used^ + (budget - used^ + left - 1) / left;
         List.iter(pair, ~f=slot => visit(until, slot));
       },
     );

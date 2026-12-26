@@ -314,13 +314,16 @@ let structural_tests = [
     },
   ),
   test_case(
-    "split_evenly distributes fairly",
-    `Quick,
-    (): unit => {
-      let budgets: list(int) =
-        Abbreviate.AbbrevBudget.split_evenly(~total=10, ~parts=3);
-      check(Alcotest.list(Alcotest.int), "even split", [4, 3, 3], budgets);
-    },
+    "a field gets the room that the ones before it did not need", `Quick, () =>
+    check(
+      string,
+      "34 columns",
+      {|(id=1, name="Alexandria the Gre…")|},
+      abbreviate_and_render(
+        ~available=34,
+        {|(id=1, name="Alexandria the Great")|},
+      ),
+    )
   ),
 ];
 
@@ -815,15 +818,6 @@ let module_abbreviation_tests = [
         ()
       | _ => check(Alcotest.bool, "expected ModuleExp", true, false)
       };
-    },
-  ),
-  test_case(
-    "split_evenly distributes fairly",
-    `Quick,
-    (): unit => {
-      let budgets: list(int) =
-        Abbreviate.AbbrevBudget.split_evenly(~total=10, ~parts=3);
-      check(Alcotest.list(Alcotest.int), "even split", [4, 3, 3], budgets);
     },
   ),
 ];
