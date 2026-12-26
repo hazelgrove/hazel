@@ -2054,11 +2054,16 @@ and parenthesize_sig_item =
       ),
     };
   | MultiHole(xs) =>
+    /* An expression by itself (MakeTerm's hosted_exp) ends where the item does:
+       a tuple keeps its commas bare. */
+    let already_paren =
+      List.length(xs) == 1 && Option.is_none(op_lexeme(item.annotation));
     let xs =
       List.map(
         ~f=
           parenthesize_any(
             ~parenthesization,
+            ~already_paren,
             ~show_ascriptions,
             ~show_filters,
           ),
