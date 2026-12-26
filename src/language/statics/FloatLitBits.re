@@ -307,6 +307,7 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
       impl,
       name: _,
       id: _,
+      use_var: _,
       expand: _,
       size: _,
     }) =>
