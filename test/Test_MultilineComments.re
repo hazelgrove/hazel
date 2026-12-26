@@ -695,10 +695,7 @@ let tests = (
       let pasted =
         perform(target, [Paste(Parser.prepare_clipboard(target, text))]);
       check(string, "text paste", expected, printed(pasted));
-      Parser.set_segment_cache(
-        Some(segment),
-        text,
-      );
+      Parser.set_segment_cache(Some(segment), text);
       let pasted = perform(target, [Paste(text)]);
       Parser.set_segment_cache(None, "");
       check(string, "segment paste", expected, printed(pasted));
@@ -709,17 +706,18 @@ let tests = (
       let source = "x +\n  # a\n  b\n  c #\n  y";
       let copy = ((row, col), (row', col')) => {
         let z = at(source, row, col);
-        let z = Select.to_point(
-          ~measured=measure(z),
-          ~goal=
-            Point.{
-              row: row',
-              col: col',
-            },
-          ~chunkiness=ByChar,
-          z,
-        )
-        |> Option.value_exn;
+        let z =
+          Select.to_point(
+            ~measured=measure(z),
+            ~goal=
+              Point.{
+                row: row',
+                col: col',
+              },
+            ~chunkiness=ByChar,
+            z,
+          )
+          |> Option.value_exn;
         Printer.copied(~holes="", ~shown=false, z).text;
       };
       check(

@@ -241,19 +241,19 @@ let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
 let binding_tests =
   sugar_binds_as_fun
   @ [
-  proof_types_agree(
-    "a proof type may name the parameter of function sugar otherwise",
-    ~errors=0,
-    "let g(x) = x in g(1)",
-    "let h(y) = y in h(1)",
-  ),
-  proof_types_agree(
-    "a parameter of function sugar in a proof type is not bound in the body",
-    ~errors=1,
-    "let g(x) = 1 in x",
-    "let g(y) = 1 in y",
-  ),
-];
+    proof_types_agree(
+      "a proof type may name the parameter of function sugar otherwise",
+      ~errors=0,
+      "let g(x) = x in g(1)",
+      "let h(y) = y in h(1)",
+    ),
+    proof_types_agree(
+      "a parameter of function sugar in a proof type is not bound in the body",
+      ~errors=1,
+      "let g(x) = 1 in x",
+      "let g(y) = 1 in y",
+    ),
+  ];
 
 let tests = (
   "Statics.FunctionSugar",

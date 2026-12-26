@@ -550,7 +550,8 @@ let tests = (
     ),
     nested_recursive_lets_are_fast(
       ~speed=`Slow,
-      "recursive functions in a label builtin's tuple", (i, inner) =>
+      "recursive functions in a label builtin's tuple",
+      (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> let (y, _) = project_labels((a=(%s), b=2), `a`, `b`) in y + f%d(x - 1) in f%d(1) + 1",
         i,
@@ -639,8 +640,7 @@ let tests = (
       ],
       ~f=((what, before, after, well_typed, speed)) =>
       nested_recursive_lets_are_fast(
-        ~well_typed,
-        ~speed, "recursive functions in " ++ what, (i, inner) =>
+        ~well_typed, ~speed, "recursive functions in " ++ what, (i, inner) =>
         Printf.sprintf(
           "let f%d = fun x : Int -> let _ = %s%s%s in f%d(x - 1) in f%d(1) + 1",
           i,
