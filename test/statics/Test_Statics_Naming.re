@@ -727,7 +727,7 @@ let rec gen_type = (~fuel, names, rs): string => {
 /* A definition of [itself], in which that is the type itself, if it is in it. */
 let gen_definition = (~itself, names, rs): string => {
   let ty = gen_type(~fuel=2, names, rs);
-  below(4, rs) == 0 ? sprintf("+ L + N(%s, %s)", ty, itself) : ty;
+  below(4, rs) == 0 ? sprintf("+ Leaf + Node(%s, %s)", ty, itself) : ty;
 };
 
 /* A binding, and the names after it. A module can be bound to another's name, by
