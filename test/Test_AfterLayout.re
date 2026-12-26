@@ -218,6 +218,15 @@ let make_container: Js.Unsafe.any =
     })|},
   );
 
+let update_probes = () =>
+  Web.ProbeStagger.update(
+    ~font_metrics=
+      Web.FontMetrics.{
+        row_height: 20.,
+        col_width: 10.,
+      },
+  );
+
 let probes = () => {
   let container = Js.Unsafe.fun_call(make_container, [||]);
   let el = Js.Unsafe.get(container, "display");
@@ -226,14 +235,6 @@ let probes = () => {
   let reads = () => Js.Unsafe.get(el, "reads");
   let left = () =>
     Js.to_string(Js.Unsafe.get(Js.Unsafe.get(el, "style"), "left"));
-  let update = () =>
-    Web.ProbeStagger.update(
-      ~font_metrics=
-        Web.FontMetrics.{
-          row_height: 20.,
-          col_width: 10.,
-        },
-    );
   with_elements(
     cls =>
       switch (cls) {
@@ -244,7 +245,7 @@ let probes = () => {
       | _ => []
       },
     () => {
-      update();
+      update_probes();
       check(int, "subscribed before layout", 1, count());
       check(int, "no layout yet", 0, reads());
       /* A hidden tab may render and remove a display without laying it out. */
@@ -253,11 +254,11 @@ let probes = () => {
       check(int, "detached before first pass", 0, count());
       check(int, "never measured dead node", 0, reads());
       Js.Unsafe.set(el, "isConnected", Js._true);
-      update();
+      update_probes();
       layout(~resized, ());
       check(int, "scheduled and observed once", 1, reads());
       check(string, "one row", "70.0px", left());
-      update();
+      update_probes();
       layout();
       check(int, "cached", 1, reads());
       Js.Unsafe.set(el, "height", 40);
@@ -265,16 +266,16 @@ let probes = () => {
       check(int, "resize reported", 2, reads());
       check(string, "clears longer second row", "180.0px", left());
       Js.Unsafe.set(container, "ends", Js.string("15,3"));
-      update();
+      update_probes();
       layout();
       check(string, "changed code", "170.0px", left());
       check(int, "line edit reuses size", 2, reads());
       Js.Unsafe.set(el, "isConnected", Js._false);
-      update();
+      update_probes();
       check(int, "release on removal", 0, count());
       Js.Unsafe.set(el, "isConnected", Js._true);
       Js.Unsafe.set(el, "height", 0);
-      update();
+      update_probes();
       layout();
       check(
         int,
@@ -283,7 +284,7 @@ let probes = () => {
         reads(),
       );
       Js.Unsafe.set(el, "isConnected", Js._false);
-      update();
+      update_probes();
     },
   );
 };
@@ -306,14 +307,6 @@ let overlapping = () => {
   let container = Js.Unsafe.fun_call(grid, [||]);
   let els =
     Js.to_array(Js.Unsafe.get(container, "displays")) |> Array.to_list;
-  let update = () =>
-    Web.ProbeStagger.update(
-      ~font_metrics=
-        Web.FontMetrics.{
-          row_height: 20.,
-          col_width: 10.,
-        },
-    );
   let positions = () =>
     List.map(els, ~f=el =>
       Js.to_string(Js.Unsafe.get(Js.Unsafe.get(el, "style"), "left"))
@@ -331,7 +324,7 @@ let overlapping = () => {
         [];
       },
     () => {
-      update();
+      update_probes();
       layout(~resized=els, ());
       check(
         list(string),
@@ -350,10 +343,86 @@ let overlapping = () => {
       );
       live := false;
       List.iter(els, ~f=el => Js.Unsafe.set(el, "isConnected", Js._false));
-      update();
+      update_probes();
     },
   );
 };
+
+/* Keep one probe mounted while the code and its height change.
+   Compare it on every frame to a second, newly mounted copy. A frame
+   that only changes the code must not remeasure the first probe. */
+let display_law =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=300,
+    "the cached probe lands where a new one does",
+    QCheck.(
+      list_size(
+        Gen.int_range(2, 12),
+        triple(int_bound(2), int_bound(60), int_bound(60)),
+      )
+    ),
+    frames => {
+      let create = () => Js.Unsafe.fun_call(make_container, [||]);
+      let display = container => Js.Unsafe.get(container, "display");
+      let left = el =>
+        Js.to_string(Js.Unsafe.get(Js.Unsafe.get(el, "style"), "left"));
+      let remove = el => Js.Unsafe.set(el, "isConnected", Js._false);
+      let mounted = create();
+      let kept = display(mounted);
+      let previous = ref(None);
+      let containers = ref([]);
+      with_elements(
+        cls =>
+          switch (cls) {
+          | "code-container" => containers^
+          | "offside-wrapper" => List.map(containers^, ~f=display)
+          | _ => []
+          },
+        () => {
+          let ok =
+            List.for_all(
+              frames,
+              ~f=((rows, a, b)) => {
+                let next = create();
+                let fresh = display(next);
+                containers := [mounted, next];
+                List.iter(
+                  containers^,
+                  ~f=c => {
+                    Js.Unsafe.set(
+                      c,
+                      "ends",
+                      Js.string(sprintf("%d,%d", a, b)),
+                    );
+                    Js.Unsafe.set(display(c), "height", rows * 20);
+                  },
+                );
+                let changed =
+                  !Option.equal(Int.equal, previous^, Some(rows));
+                let reports =
+                  changed && (rows > 0 || Option.is_some(previous^));
+                previous := Some(rows);
+                let reads: int = Js.Unsafe.get(kept, "reads");
+                update_probes();
+                let resized = rows == 0 ? [] : [fresh];
+                layout(~resized=reports ? [kept, ...resized] : resized, ());
+                remove(fresh);
+                String.equal(left(kept), left(fresh))
+                && Int.equal(
+                     Js.Unsafe.get(kept, "reads"),
+                     reads + (changed ? 1 : 0),
+                   );
+              },
+            );
+          remove(kept);
+          containers := [];
+          update_probes();
+          ok;
+        },
+      );
+    },
+  );
 
 let tests = (
   "AfterLayout",
@@ -370,5 +439,6 @@ let tests = (
       `Quick,
       probes,
     ),
-  ],
+  ]
+  @ display_law,
 );

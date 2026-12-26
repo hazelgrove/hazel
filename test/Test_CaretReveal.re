@@ -136,11 +136,60 @@ let frame = () =>
     close("no vertical scroller", 150., Js.Unsafe.get(main, "scrollTop"));
   });
 
+/* The scroll nearest the old one that fits the row inside both margins
+   is its projection onto the interval of acceptable scroll positions.
+   Change the destination and available height after requesting a reveal. */
+let law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=400,
+    "use the last row and height of every frame",
+    QCheck.(
+      list_size(Gen.int_range(2, 12), pair(int_bound(65), int_bound(30)))
+    ),
+    frames =>
+    on_page((main, _, caret) =>
+      List.for_all(
+        frames,
+        ~f=((row, size)) => {
+          let before: float = Js.Unsafe.get(main, "scrollTop");
+          let top = 100. +. float_of_int(row) *. rh;
+          let h = 120. +. 10. *. float_of_int(size);
+          let first = top +. rh -. 0.9 *. h;
+          let last = top -. 0.1 *. h;
+          let expected = Float.max(first, Float.min(last, before));
+          CaretReveal.reveal();
+          Js.Unsafe.set(
+            Js.Unsafe.get(caret, "style"),
+            "top",
+            Js.string(sprintf("%fpx", top)),
+          );
+          Js.Unsafe.set(main, "clientHeight", h);
+          CaretReveal.reveal();
+          let queued: float = Js.Unsafe.get(main, "scrollTop");
+          FakePage.layout();
+          let after: float = Js.Unsafe.get(main, "scrollTop");
+          Float.(queued == before && abs(after - expected) < 0.001)
+          || QCheck.Test.fail_reportf(
+               "top %.0f, height %.0f, scroll %.2f to %.2f to %.2f, expected %.2f",
+               top,
+               h,
+               before,
+               queued,
+               after,
+               expected,
+             );
+        },
+      )
+    )
+  );
+
 let tests = (
   "CaretReveal",
   [
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("a reveal before paint, after layout", `Quick, frame),
-  ],
+  ]
+  @ law,
 );
