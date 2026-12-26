@@ -145,6 +145,21 @@ let rec dependencies =
     )
   );
 
+/* The caches below hold at most this many livelits or uses. One past it
+   empties the cache, so the entries of deleted livelits and uses don't
+   stay for the session; an entry dropped while in use is just run again. */
+let cache_limit = 64;
+
+let remember = (cache: Stdlib.Hashtbl.t(Id.t, 'a), key, data) => {
+  let full =
+    Stdlib.Hashtbl.length(cache) >= cache_limit
+    && !Stdlib.Hashtbl.mem(cache, key);
+  if (full) {
+    Stdlib.Hashtbl.reset(cache);
+  };
+  Stdlib.Hashtbl.replace(cache, key, data);
+};
+
 /* The last run per livelit, by its binder's id: the closed term run and
    what it gave. A drag rewrites the program at each step, so statics runs
    again and makes every term anew; the result is reused while the closed
@@ -180,7 +195,7 @@ let definition =
     | Some(_)
     | None =>
       let result = evaluate(closed);
-      Stdlib.Hashtbl.replace(ran, binder, (closed, result));
+      remember(ran, binder, (closed, result));
       result;
     }
   );
@@ -228,7 +243,7 @@ let view =
   | Some(_)
   | None =>
     let html = run(~member="view", value, [model]);
-    Stdlib.Hashtbl.replace(viewed, use, (value, model, html));
+    remember(viewed, use, (value, model, html));
     html;
   };
 };
