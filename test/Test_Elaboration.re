@@ -1975,6 +1975,7 @@ module RuntimeSafeElaboration = {
       () => {
         module P = IdTagged.FreshGrammar.Pat;
         let int_ty = IdTagged.FreshGrammar.Typ.int();
+        let stray = E.deferral(OutsideAp);
         let ap =
           E.(
             deferred_ap(
@@ -1987,7 +1988,7 @@ module RuntimeSafeElaboration = {
                 None,
                 None,
               ),
-              [deferral(OutsideAp), deferral(InAp)],
+              [stray, deferral(InAp)],
             )
           );
         let type_in = (info_map, e) =>
@@ -1995,6 +1996,17 @@ module RuntimeSafeElaboration = {
         let (info_map, elab) = statics_of(ap);
         let (again, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+        check_marks([IsDeferral(OutsideAp)], stray, info_map);
+        switch (DHExp.strip_ascriptions(elab).term) {
+        | DeferredAp(_, [first, _]) =>
+          check(
+            dhexp_typ,
+            "stray argument",
+            E.empty_hole(),
+            TupleEntry.value(first),
+          )
+        | _ => fail("expected a deferred application of two arguments")
+        };
         let expected =
           Typ.show(
             IdTagged.FreshGrammar.Typ.arrow(int_ty, int_ty)
