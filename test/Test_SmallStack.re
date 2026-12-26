@@ -100,6 +100,64 @@ let flat_list = () => {
   };
 };
 
+/* Every form that the rest of a program can be in: a definition of a name (or
+   of none) around an expression, and an expression that uses the name. */
+let definitions: list((string, (string, Exp.t) => Exp.t, string => Exp.t)) = {
+  let value = name => F.Exp.var(name);
+  let filter =
+    F.StepperFilter.filter({
+      pat: F.Exp.var("$e"),
+      act: (Eval, All),
+    });
+  [
+    ("let", x => F.Exp.let_(F.Pat.var(x), F.Exp.int(1)), value),
+    ("theorem", x => F.Exp.theorem(F.Pat.var(x), F.Exp.int(1)), value),
+    ("module", x => F.Exp.module_exp(F.MPat.var(x), F.Exp.int(1)), value),
+    (
+      "type",
+      x => F.Exp.ty_alias(F.TPat.var(x), F.Typ.int()),
+      x => F.Exp.asc(F.Exp.int(1), F.Typ.var(x)),
+    ),
+    ("use", _ => F.Exp.use(F.Typ.int()), _ => F.Exp.int(1)),
+    ("filter", _ => F.Exp.filter(filter), _ => F.Exp.int(1)),
+    (";", _ => F.Exp.seq(F.Exp.int(1)), _ => F.Exp.int(1)),
+  ];
+};
+
+let compared = () =>
+  List.iter(
+    definitions,
+    ~f=((form, define, use)) => {
+      let chain = (name, last) =>
+        Fn.apply_n_times(~n=1000, define(name), last);
+      let same = (how, expected, equal: Equality.equality, a, b) =>
+        check(bool, form ++ ": " ++ how, expected, equal.exp(a, b));
+      let a = chain("A", use("A"));
+      List.iter(
+        [
+          ("syntactic", Equality.syntactic),
+          ("semantic", Equality.semantic),
+          ("remembering", Equality.syntactic_with_annotations_remembering()),
+        ],
+        ~f=((name, equal)) => {
+          same(name ++ ", a copy", true, equal, a, chain("A", use("A")));
+          same(
+            name ++ ", another end",
+            false,
+            equal,
+            a,
+            chain("A", F.Exp.int(2)),
+          );
+        },
+      );
+      same("renamed", true, Equality.semantic, a, chain("B", use("B")));
+      /* Bound on the left, free on the right. */
+      if (!Equality.syntactic.exp(use("A"), use("B"))) {
+        same("unbound", false, Equality.semantic, a, chain("B", use("A")));
+      };
+    },
+  );
+
 let tests = (
   "Small stack",
   [
@@ -107,6 +165,11 @@ let tests = (
       "A chain of 1,000 lets is evaluated from the results before",
       `Quick,
       reuse,
+    ),
+    test_case(
+      "Chains of 1,000 definitions of each form are compared",
+      `Quick,
+      compared,
     ),
     test_case("A list of 4,000 numbers is pasted", `Quick, flat_list),
   ],
