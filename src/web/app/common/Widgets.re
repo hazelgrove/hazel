@@ -49,6 +49,7 @@ let toggle = (~tooltip="", label, active, action) =>
     [div_c("toggle-knob", [text(label)])],
   );
 
+[@keep "used by #2716"]
 let toggle_named = (~name="", ~tooltip=?, icon, active, action) => {
   let tooltip_attrs =
     switch (tooltip) {

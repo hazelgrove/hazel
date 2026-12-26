@@ -145,32 +145,78 @@ and related uids:{{}}
                     self.assertEqual([r["kind"] for r in rows if not r["sup"]], expected)
 
 
-class Suppressions(unittest.TestCase):
-    def test_named_exclusions_require_the_right_file_and_binding(self):
-        for path, name, expected in [
-            ("src/web/exercises/Tutorial.re", "transition", ["generated-source"]),
-            ("src/web/exercises/Tutorial.re", "other", []),
-            ("src/web/exercises/Other.re", "transition", []),
-            ("src/util/Aba.re", "cons", ["kept-on-purpose"]),
-            ("src/util/Aba.re", "other", []),
-            ("src/other/Aba.re", "cons", []),
-            ("src/haz3lcore/projectors/implementations/ProbeProj.re", "str", []),
-        ]:
-            with self.subTest(path=path, name=name):
-                module = os.path.basename(path)[:-3]
-                occ = {module + ".0": {
-                    dead.Occurrence(file, 1, 4, 1, 4 + len(name), name)
-                    for file in (path, path + "i")
-                }}
-                analyzer = dead.Analyzer(occ, {module: [path]})
-                analyzer._src = {
-                    path: [f"let {name} = 1;"],
-                    path + "i": [f"let {name}: int;"],
-                }
-                analyzer._contracted = set()
-                rows, _ = analyzer.run()
-                self.assertEqual([r["sup"] for r in rows], [expected])
+class Marks(unittest.TestCase):
+    def check(self, mark, *, test=False, live=False):
+        path = "src/A.re"
+        name = "x"
+        uses = {dead.Occurrence(path, 2, 4, 2, 5, name)}
+        sources = {path: ["", "let x = 1;"]}
+        for client, include in [("test/T.re", test), ("src/B.re", live)]:
+            if include:
+                sources[client] = ["let y = A.x;"]
+                uses.add(dead.Occurrence(client, 1, 8, 1, 11, "A.x"))
+        analyzer = dead.Analyzer({"A.1": uses}, {"A": [path]})
+        analyzer._src = sources
+        analyzer._contracted = set()
+        rows, _ = analyzer.run()
+        marks = [(path, 2, name, mark)] if mark else []
+        return dead.apply_marks(rows, marks) + dead.unmarked(rows, set())
 
+    def test_the_mark_must_follow_the_callers(self):
+        for mark, test, live, valid in [
+            (None, False, False, False),
+            ("keep", False, False, True),
+            ("for_tests", False, False, False),
+            ("keep", True, False, False),
+            (None, True, False, False),
+            ("for_tests", True, False, True),
+            ("for_tests", True, True, False),
+            ("keep", False, True, False),
+            (None, True, True, True),
+        ]:
+            with self.subTest(mark=mark, test=test, live=live):
+                errors = self.check(mark, test=test, live=live)
+                self.assertEqual(not errors, valid, errors)
+                if errors:
+                    self.assertIn("src/A.re:2", errors[0])
+                    self.assertIn("x", errors[0])
+
+    def test_invalid_marks(self):
+        self.assertIn("reason", self.check("bad_keep")[0])
+        self.assertIn("implementation", self.check("misplaced")[0])
+        self.assertIn("payload", self.check("bad_for_tests")[0])
+
+    def test_one_mark_cannot_cover_another_binding(self):
+        marks = [("src/A.re", 1, "x", "keep")]
+        rows = [dict(file="src/A.re", line=3, name="x", qual="M.x", kind="DEAD", sup=[])]
+        errors = dead.apply_marks(rows, marks) + dead.unmarked(rows, set())
+        self.assertEqual(len(errors), 2)
+        self.assertIn("M.x", " ".join(errors))
+
+
+class IndexHealth(unittest.TestCase):
+    def test_dump_must_be_readable_and_complete(self):
+        for text in ["", "0 uids:\n{}\nand related uids:{}", "1 uids:\n{uid: A.1; locs:",
+                     "20 uids:\n{}\nand related uids:{}"]:
+            with self.subTest(text=text), contextlib.redirect_stderr(io.StringIO()) as err:
+                with mock.patch.object(dead.subprocess, "run", return_value=mock.Mock(stdout=text)):
+                    with self.assertRaises(SystemExit):
+                        dead.load_occurrences(["empty.ocaml-index"])
+                self.assertIn("empty.ocaml-index", err.getvalue())
+
+    def test_missing_program(self):
+        with mock.patch.object(dead.subprocess, "run", side_effect=FileNotFoundError):
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                dead.load_occurrences(["example.ocaml-index"])
+            self.assertIn("ocaml-index not found", err.getvalue())
+
+    def test_small_but_parseable_index_cannot_pass(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            dead.check_coverage({"src": 1, "test": 1, "exports": 1})
+        self.assertIn("too few", err.getvalue())
+
+
+class Suppressions(unittest.TestCase):
     def test_only_the_blank_exercise_templates_are_suppressed(self):
         for module, expected in [
             ("BlankCodeExercise", ["exercise-template"]),

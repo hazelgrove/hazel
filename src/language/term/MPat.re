@@ -8,6 +8,7 @@ type cls =
 
 include TermBase.MPat;
 
+[@for_tests]
 let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
@@ -44,6 +45,7 @@ let show_cls: cls => string =
   | Var => "Module name"
   | Asc => "Annotated module name";
 
+[@keep "used by #2508"]
 let temp: term => t = term => {
   term,
   annotation: IdTagged.IdTag.temp(),

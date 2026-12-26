@@ -539,6 +539,7 @@ module Debug = {
     |> List.map(~f=(f: CallStack.frame) => Id.str3(f.id))
     |> String.concat(~sep="\n");
 
+  [@keep "inspect probe samples by hand"]
   let str = (~ap_id: option(Id.t), sample: Sample.t): string =>
     "sample id: "
     ++ string_of_int(sample.id)

@@ -244,6 +244,7 @@ let collect_category =
 
 /* ---------- Convenience: all problems ---------- */
 
+[@for_tests]
 let collect_all_problems = (ctx: problem_context): list(problem) => {
   [Syntax, Hole, Static, Warning, Projector]
   |> List.concat_map(~f=cat => collect_category(ctx, cat) |> Sequence.to_list);

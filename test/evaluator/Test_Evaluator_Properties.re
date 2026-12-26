@@ -779,6 +779,7 @@ let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t =
 
 /* Same wrapper the incremental tests use — statics plus elaboration in
  * one call, so both sides of the equation see identical elab terms. */
+[@keep "used by #2662"]
 let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
   Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
 

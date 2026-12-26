@@ -35,6 +35,7 @@ let rm_edge = (d: Direction.t, t) =>
 let split_nth = Unicode.split_nth;
 let insert_nth = (idx, s, t) => Unicode.insert_nth(t, idx, s);
 let to_list = Unicode.to_list;
+[@for_tests]
 let of_list = Unicode.of_list;
 
 /* Token Recognition Predicates */

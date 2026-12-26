@@ -72,6 +72,7 @@ let empty: t = {
   incr_eval: IncrEval.empty,
 };
 
+[@for_tests]
 let get_step_count = ({ step_count, _ }: t): int => step_count;
 
 let shift_sample = (delta: int, s: Sample.t): Sample.t => {
@@ -166,6 +167,7 @@ let get_probes = ({ probes, _ }) => probes;
 
 let get_theorems = ({ theorems, _ }) => theorems;
 
+[@for_tests]
 let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
 let update =

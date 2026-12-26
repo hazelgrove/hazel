@@ -142,6 +142,7 @@ let fold_step = (acc: fold, ev: event): fold =>
   };
 
 /* Batch-assemble a probe map from a chronological event sequence. */
+[@for_tests]
 let assemble = (events: list(event)): Sample.Map.t => {
   let final = List.fold_left(~f=fold_step, ~init, events);
   switch (final.opens) {

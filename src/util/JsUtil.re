@@ -50,6 +50,7 @@ let timestamp = () => Js.to_float(date_now()##valueOf);
 
 let precise_timestamp = () => Js.Unsafe.global##.performance##now()##valueOf;
 
+[@keep "format browser timestamps when debugging"]
 let print_timestamp = (ts: float): string => {
   let date =
     Js.Unsafe.new_obj(Js.date_fromTimeValue, [|Js.Unsafe.inject(ts)|]);
