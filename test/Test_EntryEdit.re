@@ -208,8 +208,7 @@ let laws = (root: Sort.t) => {
   let observe = seg =>
     mod_root
       ? [Piece.mk_tile((Form.Compound(ModBody), Exp), [seg])] : seg;
-  let rows = seg =>
-    mod_root ? List.hd_exn(rows(observe(seg))).children : rows(seg);
+  let rows = seg => Outline.build(~root,Outline.create(),seg);
   let edit = edit(~root);
   let id = (seg, k) => List.nth_exn(flatten(rows(seg)), k).id;
   let read = src => read(~root, src);
@@ -249,6 +248,73 @@ let laws = (root: Sort.t) => {
     same(seg, loaded);
   };
 
+  /* Count actual source pieces, including comments. A separator can change
+     sides, an unfinished head can gain shards and spacing can change. */
+  let rec content = (ps: Segment.t) =>
+    List.concat_map(ps, ~f=p =>
+      switch (p) {
+      | Grout(_) => []
+      | Secondary(s) when Secondary.is_comment(s) =>
+        [(s.id, Secondary.get_string(s.content))]
+      | Secondary(_) => []
+      | Projector(_) => [(Piece.id(p), "projector")]
+      | Tile(t) when Piece.is_semi(p) && Sort.equal(t.sort, Mod) => []
+      | Tile(t) =>
+        let name = List.hd_exn(Tile.label(t));
+        [(t.id, name), ...List.concat_map(t.children, ~f=content)];
+      }
+    );
+  let conservation =
+    QuickAndSlow.law(
+      ~quick=1, ~count=90,
+      name("an unfinished member edit conserves every content piece and comment"),
+      QCheck.int_bound(0xffffff),
+      seed => {
+        module C = Test_CompletionLaw;
+        let (names, tokens, gone) = C.unfinished_members(~editing=true, ~root, seed);
+        let src = C.Broken.text(~without=gone, tokens);
+        let seg = C.typed(~root, src);
+        let m = List.hd_exn(rows(seg));
+        let before = content(seg);
+        let verify = (id, op, expected, spelling) => {
+          let out = edit(seg, [id], op).program;
+          let old = Id.Set.of_list(List.map(before, ~f=fst));
+          let got = content(out);
+          let original = List.filter(got, ~f=((i, _)) => Id.Set.mem(old,i));
+          require("lost, repeated or reordered content in " ++ src, out,
+            List.equal((a,b) => Id.equal(fst(a),fst(b)),expected,original)
+            && List.equal(String.equal, List.map(spelling,~f=snd), List.map(got,~f=snd))
+            && !List.contains_dup(List.map(got,~f=fst), ~compare=Id.compare));
+          reload(out);
+        };
+        /* The generator labels both edges of the member list, independently
+           of the parser's idea of where a definition ends. */
+        let split = (xs, marker) =>
+          List.split_while(xs, ~f=((_, s)) => !String.equal(s,marker));
+        let (inside, after) = split(before,"# footer #");
+        let after = List.tl_exn(after);
+        let (module_, tail) = List.split_n(before,List.length(before)-List.length(after));
+        switch (names,m.children) {
+        | ([], []) =>
+          let x = List.nth_exn(rows(seg),1);
+          verify(x.id, Move(Into(m.id)), before, before);
+        | ([_, ..._], [a,...others]) =>
+          let (prefix, body) = split(inside,"# above #");
+          let (taken, rest) =
+            switch (others) {
+            | [] => (body, [])
+            | [b,..._] => List.split_while(body,~f=((i,_)) => !Id.equal(i,b.id))
+            };
+          let keep = prefix @ rest @ List.drop(before,List.length(inside));
+          let moved = prefix @ rest @ [List.last_exn(module_)] @ taken @ tail;
+          verify(a.id, Delete,keep,keep);
+          verify(a.id, Duplicate,before,prefix @ taken @ taken @ rest @ List.drop(before,List.length(inside)));
+          verify(a.id, Move(After(m.id)), moved,moved);
+        | ([], [_, ..._]) | ([_, ..._], []) => QCheck.Test.fail_report(src)
+        };
+        true;
+      },
+    );
   let members =
     QuickAndSlow.law(
       ~quick=2,
@@ -480,7 +546,7 @@ let laws = (root: Sort.t) => {
         true;
       },
     );
-  members @ crossing @ copies @ locality @ history;
+  conservation @ members @ crossing @ copies @ locality @ history;
 };
 let tests = (
   "EntryEdit",
