@@ -96,8 +96,8 @@ let calculate = (~queue_worker=None, model, term) => {
   Web.EvalResult.Update.calculate(
     ~settings,
     ~queue_worker,
-    ~pinned=None,
     ~is_edited=true,
+    ~pinned=None,
     Haz3lcore.CachedStatics.init_from_term(
       ~settings,
       ~is_dynamic_term=false,

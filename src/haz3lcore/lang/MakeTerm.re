@@ -3230,7 +3230,7 @@ module Incr = {
     let term =
       switch (term) {
       | Some(term) => term
-      | None => IdTagged.mk_internal([Id.invalid], EmptyHole: Exp.term)
+      | None => raise(Recompose)
       };
     (term, terms);
   };

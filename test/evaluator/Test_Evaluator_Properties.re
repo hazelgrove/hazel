@@ -890,16 +890,18 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* Both runs evaluate the same edited term, so a test has the same site id.
-   Keep the order of sites and of every execution at each site. */
-let test_reports = exp => {
+/* Keep source ids and the order of sites and of every execution at each
+   site. In `let (x=_) = test () end in 0` the test id is generated. */
+let test_reports = (ids, exp) => {
+  let site =
+    testable(Id.pp, (a, b) => Id.equal(a, b) || both_unwritten(ids, a, b));
   let instance =
     testable(TestMap.pp_instance_report, (a, b) =>
       a.status == b.status
       && a.hint == b.hint
       && Alcotest.equal(exp, a.exp, b.exp)
     );
-  list(pair(testable(Id.pp, Id.equal), list(instance)));
+  list(pair(site, list(instance)));
 };
 
 /* Runs the programs in turn, each with the cache of the run before it, and
@@ -964,8 +966,9 @@ let check_incremental_runs =
             Some(LimitedCompleted((e_incr, state_incr))),
           ) =>
           Option.iter(compared, ~f=incr);
+          let ids = ids_in(exp);
           check(
-            test_reports(testable),
+            test_reports(ids, testable),
             msg ++ " (test reports)",
             TestMap.to_list(state_fresh.tests),
             TestMap.to_list(state_incr.tests),
@@ -973,7 +976,7 @@ let check_incremental_runs =
           check(testable, msg, e_fresh, e_incr);
           check_same_samples(
             msg,
-            exp,
+            ids,
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
