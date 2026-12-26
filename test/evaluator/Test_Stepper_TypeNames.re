@@ -158,9 +158,9 @@ let program = (~fuel, random): string => {
       | Pair(t1, t2) =>
         "(" ++ small(scope, t1) ++ ", " ++ small(scope, t2) ++ ")"
       | Option(ty) =>
-        below(4) == 0 ? "None" : "Some(" ++ small(scope, ty) ++ ")"
+        below(4) == 0 ? "None@<?>" : "Some(" ++ small(scope, ty) ++ ")"
       | L(ty) =>
-        below(2) == 0 ? "Nil" : "Cons(" ++ small(scope, ty) ++ ", Nil)"
+        below(2) == 0 ? "Nil@<?>" : "Cons(" ++ small(scope, ty) ++ ", Nil)"
       | PolyId =>
         let (name, x) = (type_name(), value_name());
         Printf.sprintf(

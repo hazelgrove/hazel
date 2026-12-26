@@ -248,9 +248,7 @@ let map : poly (a, b) -> (a -> b, [a]) -> [b] =
 map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
       )
     ),
-    /* Prelude `Option(a)` and `Either(a, b)` are now parameterized;
-       constructor uses without explicit `@<>` rely on auto-instantiation
-       with `?` for the missing type args (gradually-typed). */
+    /* Some supplies its parameter. R supplies only the second. */
     test_case(
       "Prelude Option: Some(3) evaluates without explicit type-arg",
       `Quick,
@@ -258,20 +256,20 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
         let (ok, _) = evaluated_is_self_typed_ctr({|Some(3)|}, "Some");
         check(
           bool,
-          "Some specialized via auto-instantiation under ana=?",
+          "Some specialized at the type of its payload",
           true,
           ok,
         );
       },
     ),
     test_case(
-      "Prelude Either: R(true) evaluates without explicit type-arg",
+      "Prelude Either: R(true) with an unknown left type",
       `Quick,
       () => {
-        let (ok, _) = evaluated_is_self_typed_ctr({|R(true)|}, "R");
+        let (ok, _) = evaluated_is_self_typed_ctr({|R@<?, Bool>(true)|}, "R");
         check(
           bool,
-          "R specialized via auto-instantiation under ana=?",
+          "R specialized with an unknown left type",
           true,
           ok,
         );
@@ -703,11 +701,11 @@ let g = fun (y : T) -> y in
       List.iter(
         [
           (
-            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = None in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
+            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = None@<?> in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
             "None == None",
           ),
           (
-            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = L(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
+            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = L@<Int, ?>(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
             "L(1) == L(1)",
           ),
           (
@@ -910,9 +908,9 @@ let g = fun (y : T) -> y in
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
             "Some",
           ),
-          /* At `?` it was given a type, so this cast has failed. */
+          /* The instance is monomorphic, so the cast to a poly fails. */
           (
-            "let x : ? = Some in let f : poly b -> b -> ? = x in f",
+            "let x : ? = Some@<?> in let f : poly b -> b -> ? = x in f",
             "Some:(poly b -> b -> ?)",
           ),
           (

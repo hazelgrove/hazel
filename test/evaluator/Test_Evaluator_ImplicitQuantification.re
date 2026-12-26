@@ -335,7 +335,7 @@ case d | Nil => 0 | Cons(_) => 1 end|},
       () => {
         let prefix = {|type F = Int -> Int in let n : Option(a) = None in |};
         List.iter(
-          [{|(None : ?) == (n@<F> : ?)|}, {|(n@<F> : ?) == (None : ?)|}],
+          [{|(None@<?> : ?) == (n@<F> : ?)|}, {|(n@<F> : ?) == (None@<?> : ?)|}],
           ~f=comparison =>
           parse_and_evaluate_test(
             ~ignore_constructor_types=true,
@@ -345,7 +345,7 @@ case d | Nil => 0 | Cons(_) => 1 end|},
         );
         parse_and_evaluate_test(
           "true",
-          prefix ++ {|(None : ?) == (n@<Int> : ?)|},
+          prefix ++ {|(None@<?> : ?) == (n@<Int> : ?)|},
         );
       },
     ),
