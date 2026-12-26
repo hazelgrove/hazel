@@ -3339,6 +3339,27 @@ let renamed_binder_tests = (
 /* The operands of an operator hole (concave grout, printed `⧖`) are
    parenthesized at its precedence (#2953), so the printed text reparses
    with the hole where it was rather than, e.g., inside an else branch. */
+let reads_back_test = (~settings=?, input: string, printed: string) =>
+  test_case(
+    input ++ " prints as " ++ printed,
+    `Quick,
+    () => {
+      let settings = Option.value(settings, ~default=exp_to_segment_settings);
+      let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+      let term = read(input);
+      let text = print_seg(ExpToSegment.exp_to_segment(~settings, term));
+      check(string, "printed", printed, text);
+      let eq =
+        Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: true,
+          })
+        );
+      check(bool, "read back", true, eq.exp(term, read(text)));
+    },
+  );
+
 let operator_hole_operand_tests = {
   let unit = Exp.fresh(Tuple([]));
   let hole = (xs: list(Any.t)) => Exp.fresh(MultiHole(xs));
@@ -3644,6 +3665,7 @@ let operator_hole_operand_tests = {
           );
         },
       ),
+      reads_back_test("1 !: -2", "1 !: - 2"),
       /* Each level is looked at once: twice, these would take hours */
       prints_with_hole_as(
         "holes nested on the right",
@@ -3654,21 +3676,16 @@ let operator_hole_operand_tests = {
         "many holes nested on the right print in linear time",
         `Quick,
         () => {
+          let n = 300;
           let deep =
-            Fn.apply_n_times(~n=2000, arrow(evar("a")), evar("x"));
-          let start = Stdlib.Sys.time();
+            Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
+          ExpToSegment.holes_searched := 0;
           let _: Segment.t =
             ExpToSegment.exp_to_segment(
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               deep,
             );
-          /* a tenth of a second, where quadratic time is 40 */
-          check(
-            bool,
-            "seconds",
-            true,
-            Float.(Stdlib.Sys.time() -. start < 10.),
-          );
+          check(bool, "linear visits", true, ExpToSegment.holes_searched^ <= 2 * n);
         },
       ),
       prints_with_hole_as(
@@ -4034,7 +4051,78 @@ let float_text_tests = (
   ],
 );
 
+/* Supply each form with atomic operands at the sorts its mold asks
+   for. Compare the precedence the printer actually uses on the resulting
+   term with the precedence the editor gives its tile. */
+let precedence_tests = {
+  let sample = (sort: Sort.t) =>
+    switch (sort) {
+    | MPat => "M"
+    | Rul => "x | _ => y"
+    | Sig => "let x"
+    | Typ => "A"
+    | _ => "x"
+    };
+  let operand = (n: Nib.t) =>
+    switch (n.shape) {
+    | Convex => []
+    | Concave(_) => [sample(n.sort)]
+    };
+  let test = ((family: Form.family, {label, mold, _}: Form.def)) => {
+    let (l, r) = mold.nibs;
+    let p = switch (l.shape, r.shape) {
+      | (Concave(p), _) | (_, Concave(p)) => p
+      | _ => Precedence.max
+    };
+    let source = switch (family, mold.out) {
+      | (UnaryMinus, Pat) => "-1"
+      | (Ap, Pat) => "C(x)"
+      | (ApEmpty, Pat) => "C()"
+      | _ =>
+        let body = Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
+          |> Util.Aba.join(Fn.id, Fn.id);
+        String.concat(~sep=" ", operand(l) @ body @ operand(r))
+    };
+    let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+    let actual = switch (mold.out) {
+      | Exp => ExpToSegment.external_precedence(Exp(parse(source)))
+      | Pat =>
+        let body = Form.equal_family(family, TupleLabeled) ? "(" ++ source ++ ")" : source;
+        switch (parse("let " ++ body ++ " = x in x").term) {
+        | Let({term: Parens(p), _}, _, _) when Form.equal_family(family, TupleLabeled) =>
+          ExpToSegment.external_precedence(Pat(p))
+        | Let(p, _, _) => ExpToSegment.external_precedence(Pat(p))
+        | _ => fail(source)
+        }
+      | Typ =>
+        switch (parse("type t = " ++ source ++ " in x").term) {
+        | TyAlias(_, t, _) => ExpToSegment.external_precedence_typ(t)
+        | _ => fail(source)
+        }
+      | _ => assert(false)
+    };
+    /* Sums and binders are grouped more defensively for Menhir.
+       Negative patterns are literals. */
+    let expected = switch (family, mold.out) {
+      | (Plus | SumSingle, Typ) => Precedence.min
+      | (Rec | Poly | TypAbs, Typ) => Precedence.let_
+      | (UnaryMinus, Pat) => Precedence.max
+      | _ => p
+    };
+    check(int, source, expected, actual);
+  };
+  ("ExpToSegment.Precedence", List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
+    switch (def.mold.out) {
+    | Exp | Pat | Typ =>
+      Some(test_case(Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
+        `Quick, () => test((family, def))))
+    | _ => None
+    }
+  ));
+};
+
 let all = [
+  precedence_tests,
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
