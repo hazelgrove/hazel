@@ -715,7 +715,7 @@ let same_result_of_files = (a: string, b: string) => {
   switch (check_results(ids, other_ids, results, other_results)) {
   | ()
   /* They agree, on a program that the report does not time. */
-  | exception (Unmeasured(_)) =>
+  | exception (Unmeasured(Indeterminate | FailedTest)) =>
     print_endline("same");
     exit(0);
   | exception (Differs({ what, detail })) =>
