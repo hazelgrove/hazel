@@ -163,7 +163,14 @@ module View: {
     | Action(Update.t)
     | Ignore;
   let dispatch_key:
-    (~takes: ContextMenu.command => bool, Model.t, Util.Key.t) => key_dispatch;
+    (
+      ~takes: ContextMenu.command => bool,
+      /* Whether a key may leave the editor from where the model's caret is */
+      ~handoff: bool=?,
+      Model.t,
+      Util.Key.t
+    ) =>
+    key_dispatch;
   let view:
     (
       ~globals: Globals.t,

@@ -721,12 +721,17 @@ module View = {
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
   let dispatch_key =
-      (~takes: ContextMenu.command => bool, model: Model.t, key: Key.t)
+      (
+        ~takes: ContextMenu.command => bool,
+        ~handoff=true,
+        model: Model.t,
+        key: Key.t,
+      )
       : key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
-    switch (bare_caret_handoff(~takes, model, key)) {
+    switch (handoff ? bare_caret_handoff(~takes, model, key) : None) {
     | Some(result) => result
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
@@ -1282,7 +1287,9 @@ module View = {
               inject(Perform(Probe(HideSteps))),
             ])
           | _ =>
-            switch (dispatch_key(~takes, model, key)) {
+            /* Before the selection arrives, this model's caret is still where
+               it was before the click, so it cannot decide a handoff. */
+            switch (dispatch_key(~takes, ~handoff=selected, model, key)) {
             | Escape(dir) =>
               Effect.Many([Effect.Prevent_default, escape(dir)])
             | Copy =>
