@@ -289,6 +289,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (EmptyHole, EmptyHole) => Some([])
   | (EmptyHole, _) => None
   // Note: not attempting to match multi-pattern-holes
+  | (TypeParams(_), _)
   | (MultiHole(_), _) => None
   | (Wild, Wild) => Some([])
   | (Wild, Var(x)) => Some([("_", x)])

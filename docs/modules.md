@@ -37,6 +37,25 @@ An item is one of:
 An item sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
 
+### Parameters on definitions
+
+Write type parameters in `@<…>` and value parameters in parentheses after
+the name. Both `module` and `let` accept successive groups. The order is
+the order of application. A type after the last group describes the result.
+
+```
+type Source(a) = { let value : a } in
+module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+let first@<a>(x : a)(y : a) : a = x in
+module One = { let value = 1 } in
+Twice@<Int>(One).pair
+```
+
+A module parameter such as `X` binds a name even when capitalized.
+The definition of `first` means `let first = typfun a -> fun (x : a) ->
+fun (y : a) -> (x : a)`. A signature declares the whole type with
+`poly` and arrows, as in `let first : poly a -> a -> a -> a`.
+
 ## Signatures
 
 The items of a signature are `let x : typ`, `type T`, `type T = typ` and
@@ -182,12 +201,11 @@ type Ticket(a) = { type T; let issue : a -> T; let read : T -> a } in
 type Desk = { let id : Int } in
 module Red = { let id = 1 } in
 module Blue = { let id = 1 } in
-let make : poly a -> Desk -> Ticket(a) =
-  typfun a -> fun d -> {
-    type T = (Int, a);
-    let issue = fun x -> (d.id, x);
-    let read = fun (_, x) -> x
-  } in
+let make@<a>(d : Desk) : Ticket(a) = {
+  type T = (Int, a);
+  let issue = fun x -> (d.id, x);
+  let read = fun (_, x) -> x
+} in
 let r = make@<String>(Red) in
 let t : make@<String>(Red).T = r.issue("Ada") in
 r.read(t)

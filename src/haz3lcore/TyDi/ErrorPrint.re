@@ -245,7 +245,7 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
        );
      });
 
-let sig_let_not_a_name = "Not a member name: a signature declares members one at a time, each as let name : Type";
+let sig_let_not_a_name = "Not a member name: a signature declares members one at a time, each as let name : Type or module Name : Type";
 
 let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
   Code(name),

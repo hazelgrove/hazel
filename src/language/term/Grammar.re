@@ -165,6 +165,7 @@ and pat_term('a) =
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Ap(pat_t('a), pat_t('a))
+  | TypeParams(pat_t('a), tpat_t('a))
   | Asc(pat_t('a), typ_t('a))
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
 and typ_term('a) =
@@ -259,6 +260,8 @@ and mpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(Var.t)
+  | Arguments(mpat_t('a), pat_t('a))
+  | TypeParams(mpat_t('a), tpat_t('a))
   | Asc(mpat_t('a), typ_t('a))
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
 and stepper_filter_kind_t('a) =
@@ -463,6 +466,8 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) = (f, e) => {
       | LabelLit(l) => LabelLit(l)
       | Parens(p) => Parens(map_pat_annotation(f, p))
       | Projector(data, p) => Projector(data, map_pat_annotation(f, p))
+      | TypeParams(p, tp) =>
+        TypeParams(map_pat_annotation(f, p), map_tpat_annotation(f, tp))
       | Ap(p1, p2) =>
         Ap(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
       | Asc(p, t) =>
@@ -632,6 +637,10 @@ and map_mpat_annotation: 'a 'b. ('a => 'b, mpat_t('a)) => mpat_t('b) =
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | Var(v) => Var(v)
+      | Arguments(mp, p) =>
+        Arguments(map_mpat_annotation(f, mp), map_pat_annotation(f, p))
+      | TypeParams(mp, tp) =>
+        TypeParams(map_mpat_annotation(f, mp), map_tpat_annotation(f, tp))
       | Asc(mp, t) =>
         Asc(map_mpat_annotation(f, mp), map_typ_annotation(f, t))
       },

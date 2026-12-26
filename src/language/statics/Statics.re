@@ -219,6 +219,7 @@ let cast_in_program =
 let rec ascribes_all_variables = (p: Pat.t): bool =>
   switch (p.term) {
   | Var(_) => false
+  | TypeParams(_)
   | Asc(_)
   | Invalid(_)
   | EmptyHole
@@ -4223,6 +4224,8 @@ and uexp_to_info_map_core =
             m,
           )
           : (let_finished, checked_items, Map.t) => {
+        let user_pat = p;
+        let (p, def) = SugaredLet.desugar(p, def);
         /* The names it binds, each with the label of its member, of the
            members it exports. */
         /* A pattern that binds a name twice has its error there. */
@@ -4316,6 +4319,7 @@ and uexp_to_info_map_core =
             ~scope_co_ctx=CoCtx.union([c.co_ctx, ...export_uses]),
             m,
           );
+        let m = FunctionSugar.add_binder_infos(m, ~user_pat);
         let members =
           List.filter_map(labels, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
@@ -4385,7 +4389,6 @@ and uexp_to_info_map_core =
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           switch (item.term) {
           | ModLet(p, def) =>
-            let (binder, def) = SugaredLet.desugar(p, def);
             let (f, c, m) =
               binding_item(
                 ~ctx,
@@ -4396,11 +4399,10 @@ and uexp_to_info_map_core =
                     Sig.val_item(~id=entry.id, label, ty),
                 ~go_rest=go_rest(~redefined),
                 item,
-                binder,
+                p,
                 def,
                 m,
               );
-            let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
             (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
           | ModRenamed(labels, p, def) =>
             let (f, c, m) =
@@ -5241,34 +5243,39 @@ and upat_to_info_map =
     (info, elab, add_info(Pat.info_ids(upat), InfoPat(info), m));
   };
 
+  let multi_pattern = tms => {
+    let (co_ctxs, tms_elab, m) =
+      multi(
+        ~only_type,
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        ~probe_ids,
+        m,
+        tms,
+      );
+    /* Only the pattern children are elaborated; the others are written
+       syntax, which an elaborated term does not carry. */
+    let pats =
+      List.filter(
+        ~f=(any: Any.t) => Option.is_some(Any.is_pat(any)),
+        tms_elab,
+      );
+    add(
+      ~typ_co_ctx=CoCtx.union(co_ctxs),
+      ~elab_term=Pat.hole(pats) |> rewrap,
+      ~rule_ty=Unknown(Internal) |> Typ.temp,
+      ~marks=[IsMulti],
+      ~ctx,
+      ~constraint_=Coverage.Constraint.Hole(None),
+      m,
+    );
+  };
+
   let default_case = () =>
     switch (term) {
-    | MultiHole(tms) =>
-      let (co_ctxs, tms_elab, m) =
-        multi(
-          ~only_type,
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          ~probe_ids,
-          m,
-          tms,
-        );
-      /* Only the pattern children are elaborated; the others are written
-         syntax, which an elaborated term does not carry. */
-      let pats =
-        List.filter(
-          ~f=(any: Any.t) => Option.is_some(Any.is_pat(any)),
-          tms_elab,
-        );
-      add(
-        ~typ_co_ctx=CoCtx.union(co_ctxs),
-        ~elab_term=Pat.hole(pats) |> rewrap,
-        ~rule_ty=Unknown(Internal) |> Typ.temp,
-        ~marks=[IsMulti],
-        ~ctx,
-        ~constraint_=Coverage.Constraint.Hole(None),
-        m,
-      );
+    /* A parameter list outside a definition stays a broken pattern. */
+    | TypeParams(p, tp) => multi_pattern([Pat(p), TPat(tp)])
+    | MultiHole(tms) => multi_pattern(tms)
     | Invalid(token) =>
       leaf(
         ~rule_ty=SynTy.unknown_internal(),
@@ -7733,14 +7740,18 @@ and mpat_to_info_map =
       }),
       m,
     );
+  let broken = (tms): (CoCtx.t, Any.t, Map.t) => {
+    let (co_ctxs, _, m) =
+      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+    (CoCtx.union(co_ctxs), MPat(mp_term), add_mpat_info(m));
+  };
   switch (mp_term.term) {
   | Invalid(_)
   | EmptyHole
   | Var(_) => (CoCtx.empty, MPat(mp_term), add_mpat_info(m))
-  | MultiHole(tms) =>
-    let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
-    (CoCtx.union(co_ctxs), MPat(mp_term), add_mpat_info(m));
+  | Arguments(mp, p) => broken([MPat(mp), Pat(p)])
+  | TypeParams(mp, tp) => broken([MPat(mp), TPat(tp)])
+  | MultiHole(tms) => broken(tms)
   | Asc(inner, typ) =>
     let (co_ctx_inner, _, m) =
       any_to_info_map(

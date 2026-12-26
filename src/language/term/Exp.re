@@ -1037,6 +1037,22 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
         items,
         ~init=bound,
         ~f=(bound, item: Mod.t) => {
+          let item: Mod.t =
+            switch (item.term) {
+            | ModLet(p, def) =>
+              let (p, def) = SugaredLet.desugar(p, def);
+              {
+                ...item,
+                term: ModLet(p, def),
+              };
+            | ModuleMod(mp, def) =>
+              let (mp, def) = MPat.desugar(mp, def);
+              {
+                ...item,
+                term: ModuleMod(mp, def),
+              };
+            | _ => item
+            };
           ignore(TermBase.Mod.map_term(~f_exp=f_exp(bound), item));
           switch (item.term) {
           | ModVal(_, _) => bound
@@ -1087,8 +1103,12 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
     | UnOp(_)
     | BinOp(_)
     | TupleExtension(_)
-    | Asc(_)
-    | ModuleExp(_) => ignore(cont(e))
+    | Asc(_) => ignore(cont(e))
+    | ModuleExp(mp, def, body) =>
+      let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
+      go_pat(bound, p);
+      go(bound, def);
+      under(Pat.bound_vars(p) @ bound, [body]);
     };
     e;
   }
@@ -1253,6 +1273,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | LabelLit(_)
     | Parens(_)
     | Projector(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => ()
     };

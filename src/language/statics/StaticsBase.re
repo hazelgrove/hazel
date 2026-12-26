@@ -896,6 +896,7 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
       Constructor(_) |
       Cons(_) |
       LabelLit(_) |
+      TypeParams(_) |
       Ap(_),
       _,
     ) => ty
@@ -1018,6 +1019,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => ([], Some(p))
     };
@@ -1122,6 +1124,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
       Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | Constructor(_) |
       Var(_) |
       LabelLit(_) |
+      TypeParams(_) |
       Ap(_),
       _,
     ) =>

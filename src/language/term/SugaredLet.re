@@ -1,6 +1,6 @@
 open Grammar;
 
-/* Function-definition syntactic sugar for `let`-bindings.
+/* Function-definition syntactic sugar for `let` and `module` bindings.
 
    Hazel supports a user-facing shorthand for defining functions:
 
@@ -19,18 +19,34 @@ open Grammar;
        let f = fun (x: Int, y) -> (x + y : Ret)
 
    and a curried binder, `let f(x: Int)(y: Int) = x + y`, gives one function
-   per argument pattern. The `let` items of a module have the same sugar.
+   per argument pattern. Module names go through MPat.to_pat first.
+   Both kinds of definition work the same way inside a module.
+
+   Each `@<a, b>` on the same spine adds one `TypFun` with both binders,
+   in the order written.
 
    The surface parser produces `Let(Ap(Var(f), args), def, body)` (optionally
-   wrapped in `Asc(_, ret_ty)`). Statics elaborates it away: its `Let` and
-   `ModLet` cases check the desugared binding. But terms that are not elaborated, such as
+   wrapped in `Asc(_, ret_ty)`). Statics checks the desugared binding.
+   But terms that are not elaborated, such as
    the proposition in a `proof_of` type, keep it, so whatever follows the
    binding structure of a `let` has to go through `desugar` (or `binder`) too:
    `f` is bound in the body, and the parameters in the definition. This file
    is below Pat and Exp so that all of them can; FunctionSugar has what statics
    adds. */
 
-/* Match an `Ap` spine headed by `Var(f)`.
+type parameter =
+  | Values(TermBase.Pat.t)
+  | Types(TermBase.TPat.t);
+
+let value_ids =
+  List.filter_map(
+    ~f=
+      fun
+      | Values(p) => Some(IdTagged.rep_id(p))
+      | Types(_) => None,
+  );
+
+/* Match a parameter spine headed by `Var(f)`.
 
    For the nullary form `f()`, the parser tags the empty tuple with
    `Id.nullary_ap_flag` so it can be distinguished from a 0-tuple
@@ -38,7 +54,7 @@ open Grammar;
    so each argument pattern is well-formed once it becomes a `Fun`
    parameter. */
 let match_inner_binder =
-    (pat: TermBase.Pat.t): option((TermBase.Pat.t, list(TermBase.Pat.t))) => {
+    (pat: TermBase.Pat.t): option((TermBase.Pat.t, list(parameter))) => {
   let rec go = (pat, args) =>
     switch (IdTagged.term_of(pat)) {
     | Ap(fn, arg) =>
@@ -47,7 +63,8 @@ let match_inner_binder =
           ? (Tuple([]): TermBase.Pat.term)
             |> IdTagged.fresh_deterministic(IdTagged.rep_id(fn))
           : arg;
-      go(fn, [arg, ...args]);
+      go(fn, [Values(arg), ...args]);
+    | TypeParams(fn, tp) => go(fn, [Types(tp), ...args])
     /* The name may carry an ascription. */
     | Var(_)
     | Asc({ term: Var(_), _ }, _) =>
@@ -77,9 +94,7 @@ let match_inner_binder =
    pattern, and optional return-type annotation. */
 let detect =
     (pat: TermBase.Pat.t)
-    : option(
-        (TermBase.Pat.t, list(TermBase.Pat.t), option(TermBase.Typ.t)),
-      ) => {
+    : option((TermBase.Pat.t, list(parameter), option(TermBase.Typ.t))) => {
   let (inner_pat, ret_ty) =
     switch (IdTagged.term_of(pat)) {
     | Asc(inner, ret_ty) => (inner, Some(ret_ty))
@@ -96,6 +111,7 @@ let detect =
     | LabelLit(_)
     | Parens(_)
     | Projector(_)
+    | TypeParams(_)
     | Ap(_) => (pat, None)
     };
   match_inner_binder(inner_pat)
@@ -131,9 +147,15 @@ let desugar =
       List.fold_right(
         args,
         ~f=
-          (args, body) =>
-            (Fun(args, body, None, None): TermBase.Exp.term)
-            |> IdTagged.fresh_deterministic(IdTagged.rep_id(args)),
+          (param, body) =>
+            switch (param) {
+            | Values(p) =>
+              (Fun(p, body, None, None): TermBase.Exp.term)
+              |> IdTagged.fresh_deterministic(IdTagged.rep_id(p))
+            | Types(tp) =>
+              (TypFun(tp, body, None): TermBase.Exp.term)
+              |> IdTagged.fresh_deterministic(IdTagged.rep_id(tp))
+            },
         ~init=def_in_fun,
       );
     (f_name, fun_exp);

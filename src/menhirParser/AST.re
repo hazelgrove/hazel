@@ -520,6 +520,7 @@ and pat =
   | ConsPat(pat, pat)
   | ListPat([@gen gen_ppx_list(gen_pat_sized(n / 2))] list(pat))
   | ApPat(pat, pat)
+  | TypeParamsPat(pat, [@gen gen_ppx_binders] tpat)
   | InvalidPat([@gen gen_invalid_token] string)
   /* Also injected as tuple fields via TuplePat above. */
   | TupLabelPat(
@@ -637,6 +638,8 @@ and mpat =
   | InvalidMPat([@gen gen_invalid_token] string)
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
+  | ArgumentsMPat(mpat, pat)
+  | TypeParamsMPat(mpat, [@gen gen_ppx_binders] tpat)
   | AscMPat(mpat, typ)
 
 and sig_item =
@@ -990,6 +993,28 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             let* e1 = self((n - 1) / 3);
             let+ e2 = self((n - 1) / 3);
             Let(p, e1, e2);
+          },
+          {
+            /* Draw definition headers as well as applications. */
+            let* tp = gen_tpat_binder;
+            let* x = gen_ident;
+            let* m = bool;
+            let* def = self((n - 1) / 3);
+            let+ body = self((n - 1) / 3);
+            m
+              ? ModuleExp(
+                  ArgumentsMPat(
+                    TypeParamsMPat(VarMPat("M"), tp),
+                    VarPat(x),
+                  ),
+                  def,
+                  body,
+                )
+              : Let(
+                  ApPat(TypeParamsPat(VarPat("f"), tp), VarPat(x)),
+                  def,
+                  body,
+                );
           },
           {
             let* p = gen_pat_sized((n - 1) / 2);
@@ -1976,6 +2001,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             let* shrunk = shrink_typ(t);
             return(AscPat(p, shrunk));
           }
+        | TypeParamsPat(p, _) => Iter.return(p)
         | ApPat(p1, p2) =>
           {
             of_list([p1, p2]);
@@ -2043,6 +2069,8 @@ and shrink_mpat: QCheck.Shrink.t(mpat) =
       Iter.(
         switch (mp) {
         | VarMPat(x) => shrink_ident(x) >|= ((x: string) => VarMPat(x))
+        | ArgumentsMPat(mp, _)
+        | TypeParamsMPat(mp, _) => Iter.return(mp)
         | AscMPat(mp, t) =>
           return(mp)
           <+> {

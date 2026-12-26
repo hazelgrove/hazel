@@ -135,6 +135,7 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(pat_to_exp), xs)))
   | Parens(e) => rewrap(Parens(pat_to_exp(e)))
   | Projector(data, e) => rewrap(Projector(data, pat_to_exp(e)))
+  | TypeParams(_) => rewrap(EmptyHole)
   | Ap(e1, e2) => rewrap(Ap(Forward, pat_to_exp(e1), pat_to_exp(e2)))
   | Asc(e, t1) => rewrap(Asc(pat_to_exp(e), t1))
   | LabelLit(l) => rewrap(LabelLit(l))
@@ -209,6 +210,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
       let* typ = ConstructorMap.get_entry(name, ctrs);
       let* typ' = typ;
       dhpat_var_entry(dhp, typ');
+    | TypeParams(_)
     | EmptyHole
     | Wild
     | Invalid(_)
@@ -252,6 +254,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
     )
   | Parens(e)
   | Projector(_, e) => get_inductive_hypotheses_inner(m, t, e)
+  | TypeParams(_) => []
   | Ap(e1, e2) =>
     get_inductive_hypotheses_inner(m, t, e1)
     @ get_inductive_hypotheses_inner(m, t, e2)
@@ -283,6 +286,7 @@ and get_inductive_hypotheses_inner = (m, t, pat) =>
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => get_inductive_hypotheses_inner'(m, t, pat)
   };
 

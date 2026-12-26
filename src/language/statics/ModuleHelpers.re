@@ -309,6 +309,7 @@ let rec expected_pat_type =
       ~ctx,
       List.map(~f=p => Option.map(~f=list_of, go(p)), ps),
     )
+  | TypeParams(_)
   | Ap(_, _)
   | Invalid(_)
   | EmptyHole

@@ -837,8 +837,70 @@ let steps_of_calls =
     },
   );
 
+/* The same hidden result reached through short module and let headers. */
+let headers = {
+  let sig_ = "type S = { type T; let v : T; let read : T -> Int } in ";
+  let body = " = { type T = Int; let v = n; let read(x) = x } in ";
+  let make = sig_ ++ "module Make@<a>(n : Int) : S" ++ body;
+  let m = make ++ "module M = Make@<Bool>(1) in ";
+  [
+    row(
+      "literal helper beside a hidden type",
+      "let f(m : { type T; let x : T }) = 1 in f({ type T = Int; let helper = 1; let x = helper })",
+      int("1"),
+    ),
+    row("hidden result", m ++ "M.read(M.v)", int("1")),
+    row(
+      "hidden representation",
+      m ++ "M.read(1)",
+      Errors(["1: Expecting type M.T but got inconsistent type Int"]),
+    ),
+    row(
+      "call as a path",
+      m ++ "let x : Make@<Bool>(1).T = M.v in M.read(x)",
+      int("1"),
+    ),
+    row(
+      "let and a constant alias",
+      sig_
+      ++ "let f@<a>(n : Int) : S"
+      ++ body
+      ++ "let k = 2 in let x : f@<Bool>(k).T = f@<Bool>(2).v in f@<Bool>(2).read(x)",
+      int("2"),
+    ),
+    row(
+      "a second maker name",
+      m ++ "let g = Make in g@<Bool>(1).read(M.v)",
+      int("1"),
+    ),
+    row(
+      "another type argument",
+      m ++ "module N = Make@<Int>(1) in M.read(N.v)",
+      Errors(["N.v: Expecting type M.T but got inconsistent type N.T"]),
+    ),
+    row(
+      "another value argument",
+      m ++ "module N = Make@<Bool>(2) in M.read(N.v)",
+      Errors(["N.v: Expecting type M.T but got inconsistent type N.T"]),
+    ),
+    row(
+      "hidden argument in a visible result",
+      m
+      ++ "module Box@<a>(x : a) : { type U = a; let y : U } = { type U = a; let y = x } in M.read(Box@<M.T>(M.v).y)",
+      int("1"),
+    ),
+    row(
+      "maker as a member",
+      sig_
+      ++ "module P = { module F(n : Int) : S = { type T = Int; let v = n; let read(x) = x } } in let y : P.F(3).T = P.F(3).v in P.F(3).read(y)",
+      int("3"),
+    ),
+  ];
+};
+
 let rows =
-  List.concat_map(programs @ implicits, ~f=((group, rows)) =>
+  List.concat_map(
+    programs @ implicits @ [("Short headers", headers)], ~f=((group, rows)) =>
     List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
   );
 
@@ -1045,6 +1107,7 @@ let gen_call = {
   let* narrowed = bool;
   let* fn = oneof_list(["f", "g"]);
   let* local = bool;
+  let* header = oneof_list(["let f", "module f", ""]);
   let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
   let signature = "{ let n : Int }";
   let ty = boxed ? "[Int]" : "Int";
@@ -1073,11 +1136,18 @@ let gen_call = {
            let first = (poly ? "f@<Int>" : "f") ++ "(" ++ a ++ ")";
            let second = fn ++ (poly ? "@<N>" : "") ++ "(" ++ x ++ ")";
            let maker =
-             "let f : "
-             ++ (poly ? "poly a -> " : "")
-             ++ "Arg -> S = "
-             ++ (poly ? "typfun a -> " : "")
-             ++ "fun m -> { type T = "
+             (
+               switch (header) {
+               | "" =>
+                 "let f : "
+                 ++ (poly ? "poly a -> " : "")
+                 ++ "Arg -> S = "
+                 ++ (poly ? "typfun a -> " : "")
+                 ++ "fun m -> "
+               | _ => header ++ (poly ? "@<a>" : "") ++ "(m : Arg) : S = "
+               }
+             )
+             ++ "{ type T = "
              ++ ty
              ++ "; let v = "
              ++ v

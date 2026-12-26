@@ -50,6 +50,13 @@ module M = {
 } in
 
 
+# 6a. Give a module a type and a module that uses it. #
+# The first argument chooses the type of both values in the pair. #
+type Source(a) = { let value : a } in
+module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+module One = { let value = 1 } in
+test Twice@<Int>(One).pair == (1, 1) end;
+
 # B. QUALIFIED TYPE ACCESS #
 
 # 7. Type aliases are accessible via dot notation in types #

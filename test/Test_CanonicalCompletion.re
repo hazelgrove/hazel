@@ -2047,9 +2047,10 @@ let clippable_guard_tests = {
            89 -> 90 labels, one more at each sort but Rul: a signature's
            `module M`, whose bare `module` is an identifier's token too.
            90 -> 91 adds the declaration `type T` in signatures.
-           Typ 18 -> 19 adds @<...> inside module paths. The
-           type sort still accepts only a minority of the forms. */
-        "Exp 69/91 | Pat 11/91 | Typ 19/91 | TPat 7/91 | Rul 1/91",
+           Typ 18 -> 19 adds @<...> inside module paths. Pat also accepts it
+           for type parameters (11 -> 12). Both the pattern and
+           type sorts still accept only a minority of the forms. */
+        "Exp 69/91 | Pat 12/91 | Typ 19/91 | TPat 7/91 | Rul 1/91",
         table,
       )
     ),

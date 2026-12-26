@@ -168,6 +168,7 @@ let rec of_example = (p: Pat.t): C.t =>
     List.fold_right(ps, ~init=C.nil, ~f=(p, tl) =>
       C.cons(of_example(p), tl)
     )
+  | TypeParams(_)
   | Ap(_)
   | Invalid(_)
   | EmptyHole

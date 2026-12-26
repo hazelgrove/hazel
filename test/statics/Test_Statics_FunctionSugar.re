@@ -149,14 +149,28 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
           4,
           {
             let* f = name;
-            let* params = list_size(int_range(1, 3), param);
+            let* params =
+              list_size(
+                int_range(1, 3),
+                oneof([
+                  param,
+                  return(("@<a>", "typfun a -> ")),
+                  return(("@<b, a>", "typfun b, a -> ")),
+                ]),
+              );
             let* returns = bool;
             let* (def, def') = smaller;
             let+ (body, body') = smaller;
             let args = String.concat(List.map(~f=fst, params));
             let funs =
               String.concat(
-                List.map(~f=((_, p)) => sp("fun %s -> ", p), params),
+                List.map(
+                  ~f=
+                    ((arg, p)) =>
+                      String.is_prefix(arg, ~prefix="@")
+                        ? p : sp("fun %s -> ", p),
+                  params,
+                ),
               );
             (
               sp(
@@ -182,24 +196,126 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
   go(size);
 };
 
+/* Draw a definition with the calls that consume its parameters. Keep
+   choosing from a small vocabulary so names can repeat and shadow. */
+let gen_definition = {
+  open QCheck.Gen;
+  let+ keyword = oneof_list(["let f", "module F"])
+  and+ item = bool
+  and+ before = bool
+  and+ binders = oneof_list(["a", "a, b", "b, a", "a, a"])
+  and+ after = bool
+  and+ result = oneof_list(["", "a", "Int"])
+  and+ body = oneof_list(["x", "1", "true"]);
+  let name = String.suffix(keyword, 1);
+  let params =
+    (before ? "(x : Int)" : "")
+    ++ "@<"
+    ++ binders
+    ++ ">"
+    ++ (after ? "(x : a)" : "");
+  let funs =
+    (before ? "fun (x : Int) -> " : "")
+    ++ "typfun "
+    ++ binders
+    ++ " -> "
+    ++ (after ? "fun (x : a) -> " : "");
+  let call =
+    name
+    ++ (before ? "(2)" : "")
+    ++ (
+      switch (binders) {
+      | "a" => "@<Int>"
+      | "b, a" => "@<Bool, Int>"
+      | _ => "@<Int, Bool>"
+      }
+    )
+    ++ (after ? "(3)" : "");
+  let program = binding =>
+    item
+      ? "let r = { "
+        ++ keyword
+        ++ binding
+        ++ "; let v = "
+        ++ call
+        ++ " } in r.v"
+      : keyword ++ binding ++ " in " ++ call;
+  let asc = String.is_empty(result) ? "" : " : " ++ result;
+  (
+    program(params ++ asc ++ " = " ++ body),
+    program(
+      " = "
+      ++ funs
+      ++ (String.is_empty(result) ? body : "(" ++ body ++ asc ++ ")"),
+    ),
+  );
+};
+
+/* In a module header X is a binder. In an ordinary fun pattern it
+   would be a constructor, so name the same parameter x there. */
+let gen_module_argument = {
+  open QCheck.Gen;
+  let+ pair = bool
+  and+ n = int_range(0, 9);
+  let rest = pair ? ", y : a" : "";
+  let args = pair ? ", 1" : "";
+  let call = Printf.sprintf(" in M@<Int>({ let v = %d }%s)", n, args);
+  (
+    "module M@<a>(X : { let v : a }" ++ rest ++ ") = X.v" ++ call,
+    "module M = typfun a -> fun (x : { let v : a }"
+    ++ rest
+    ++ ") -> x.v"
+    ++ call,
+  );
+};
+
+let definitions =
+  QCheck.make(
+    ~print=((s, l)) => s ++ "\n" ++ l,
+    QCheck.Gen.oneof_weighted([
+      (4, gen_definition),
+      (1, gen_module_argument),
+    ]),
+  );
+
+let roundtrip =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=60,
+    "printed parameter lists read back in both parsers",
+    definitions,
+    ((s, l)) => {
+      let check = src => {
+        let exp = Test_Menhir.menhir_parse(src);
+        let printed = Test_Menhir.print_exp(exp);
+        Test_Menhir.exp_equal(exp, Test_Menhir.menhir_parse(printed))
+        && Test_Menhir.exp_equal(exp, Test_Menhir.make_term_parse(printed))
+        || QCheck.Test.fail_reportf("printed as %s", printed);
+      };
+      check(s) && check(l);
+    },
+  );
+
 /* What follows the binding structure of a term that is not elaborated sees
    the sugar as the `fun` it stands for. */
 let sugar_binds_as_fun =
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=10,
     ~count=100,
     "function sugar binds as the fun it stands for",
     QCheck.make(
       ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
-      QCheck.Gen.(int_range(1, 3) >>= gen_sugar_and_fun),
+      QCheck.Gen.(
+        oneof([int_range(1, 3) >>= gen_sugar_and_fun, gen_definition])
+      ),
     ),
     ((sugar, fn)) => {
       let (sugar, fn) = (AtOnce.exp(sugar), AtOnce.exp(fn));
       let substitute =
         Substitution.in_exp(
           Environment.of_bindings([
-            ("f", parse_exp("(x, g)")),
-            ("x", parse_exp("1")),
+            ("f", AtOnce.exp("(x, g)")),
+            ("x", AtOnce.exp("1")),
           ]),
         );
       let law = (what, holds) =>
@@ -242,6 +358,42 @@ let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
     },
   );
 
+/* Compare marks as a multiset. The two headers put them in different places. */
+let meaning = src => {
+  let term = AtOnce.exp(src);
+  let (m, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let marks = List.concat_map(errors(m), ~f=snd);
+  (synthesized_type(m, term), marks, elab);
+};
+
+let parity =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "short definitions have the type, errors and value of nested functions",
+    definitions,
+    ((s, l)) => {
+      let (t, ms, e) = meaning(s);
+      let (u, ns, d) = meaning(l);
+      Alcotest.check(Alcotest.option(testable_typ), "type", u, t);
+      let count = (xs, m) => List.count(xs, ~f=equal_mark(m));
+      if (!List.for_all(ms @ ns, ~f=m => count(ms, m) == count(ns, m))) {
+        QCheck.Test.fail_reportf(
+          "marks differ: %s vs %s",
+          show_issue(Marks(ms)),
+          show_issue(Marks(ns)),
+        );
+      };
+      if (List.is_empty(ns)) {
+        Test_Evaluator_Prelude.(
+          Alcotest.check(dhexp_typ, "value", evaluate(d), evaluate(e))
+        );
+      };
+      true;
+    },
+  );
+
 let binding_tests =
   sugar_binds_as_fun
   @ [
@@ -262,6 +414,35 @@ let binding_tests =
 let tests = (
   "Statics.FunctionSugar",
   [
+    fully_consistent_typecheck(
+      "a type parameter in a module parameter and a result signature",
+      "type Ord(a) = { let x : a } in type Set(a) = { let v : a } in module IntOrd = { let x = 1 } in module MakeSet@<a>(X : Ord(a)) : Set(a) = { let v = X.x } in MakeSet@<Int>(IntOrd).v",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "a module item exports the function alone",
+      "module A = { module Make@<a>(x : a) = { let v = x } } in A.Make@<Int>(4).v",
+      Some(int()),
+    ),
+    inconsistent_typecheck(
+      "a module parameter type is not implicitly quantified",
+      "module M(x : a) = x in M",
+    ),
+    fully_consistent_typecheck(
+      "explicit type arguments keep their order",
+      "let first@<b, a>(x : a)(y : b) : a = x in first@<Bool, Int>(1)(true)",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "recursive use sees the declared polymorphic result",
+      "let f@<a>(x : a)(n : Int) : a = if n == 0 then x else f@<a>(x)(n - 1) in f@<Int>(1)(2)",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "a free name before typfun is still quantified",
+      "let f(x : b)@<a>(y : a) : b = x in f@<Int>(1)@<Bool>(true)",
+      Some(int()),
+    ),
     /* ===== Typechecking: sugar matches the desugared form ===== */
     fully_consistent_typecheck(
       "let f(x, y) = x + y in f(3, 4)",
@@ -381,6 +562,10 @@ let tests = (
        Ensure every id in the surface term survives into the info map
        so downstream features (cursor, highlighting, explain-this) work. */
     info_map_preserves_ids(
+      "type and value parameters of a module item",
+      "{ module M@<a, b>(X : { let v : a })(y : b) : a = X.v }",
+    ),
+    info_map_preserves_ids(
       "ids preserved: simple sugar",
       "let f(x: Int, y: Int) = x + y in f(3, 4)",
     ),
@@ -443,5 +628,7 @@ let tests = (
       Some(int()),
     ),
   ]
-  @ binding_tests,
+  @ binding_tests
+  @ roundtrip
+  @ parity,
 );

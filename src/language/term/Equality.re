@@ -580,6 +580,8 @@ let equality_with =
       mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
     | (ModuleExp(mp1, def1, body1), ModuleExp(mp2, def2, body2)) =>
+      let (mp1, def1) = exp_alpha ? MPat.desugar(mp1, def1) : (mp1, def1);
+      let (mp2, def2) = exp_alpha ? MPat.desugar(mp2, def2) : (mp2, def2);
       switch (
         mpat(
           ~exp_alpha,
@@ -599,7 +601,7 @@ let equality_with =
              body2,
            )
       | None => false
-      }
+      };
     | (ModuleExp(_, _, _), _) => false
     | (DrvQuote(d1, s1), DrvQuote(d2, s2)) => s1 == s2 && drv_equal(d1, d2)
     | (DrvQuote(_, _), _) => false
@@ -718,6 +720,8 @@ let equality_with =
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
     | (ModLet(p1, e1), ModLet(p2, e2)) =>
+      let (p1, e1) = exp_alpha ? SugaredLet.desugar(p1, e1) : (p1, e1);
+      let (p2, e2) = exp_alpha ? SugaredLet.desugar(p2, e2) : (p2, e2);
       binds(
         pat_with(
           ~exp_alpha=false,
@@ -729,7 +733,7 @@ let equality_with =
         ),
         e1,
         e2,
-      )
+      );
     /* An evaluated binding equals the literal binding `let x = e`, and, as it
        prints so if its name is capitalized, `module X = e` (ExpToSegment). */
     | (ModVal(x1, e1), ModLet({ term: Var(x2), _ }, e2))
@@ -765,6 +769,8 @@ let equality_with =
     | (ModExp(e1), ModExp(e2)) => binds_nothing(exp'(e1, e2))
     | (ModExp(_), _) => None
     | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
+      let (mp1, e1) = exp_alpha ? MPat.desugar(mp1, e1) : (mp1, e1);
+      let (mp2, e2) = exp_alpha ? MPat.desugar(mp2, e2) : (mp2, e2);
       binds(
         mpat(
           ~exp_alpha=false,
@@ -776,7 +782,7 @@ let equality_with =
         ),
         e1,
         e2,
-      )
+      );
     | (ModuleMod(_, _), _) => None
     };
   }
@@ -906,6 +912,10 @@ let equality_with =
       let* alphas2 = pat'(p2, p4);
       Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
+    | (TypeParams(p, tp), TypeParams(q, tq))
+        when any'(TPat(tp), TPat(tq)) =>
+      pat'(p, q)
+    | (TypeParams(_), _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
       open OptUtil.Syntax;
       let* alphas1 = pat'(p1, p3);
@@ -1235,6 +1245,12 @@ let equality_with =
     | (Var(v1), Var(v2)) when String.equal(v1, v2) =>
       Some(Alphas.singleton(v1, v1))
     | (Var(_), _) => None
+    | (Arguments(a, p), Arguments(b, q)) when any'(Pat(p), Pat(q)) =>
+      mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, a, b)
+    | (TypeParams(a, tp), TypeParams(b, tq))
+        when any'(TPat(tp), TPat(tq)) =>
+      mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, a, b)
+    | (Arguments(_) | TypeParams(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
       | Some(alphas) when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>

@@ -1443,6 +1443,10 @@ and abbreviate_mpat = (mp: MPat.t): MPat.t => {
   let term: MPat.term =
     switch (mp.term) {
     | Var(v) => Var(abbreviate_str(available^, v))
+    | Arguments(inner, p) =>
+      Arguments(abbreviate_mpat(inner), abbreviate_pat(p))
+    | TypeParams(inner, tp) =>
+      TypeParams(abbreviate_mpat(inner), abbreviate_tpat(tp))
     | Asc(inner, typ) =>
       if (available^ <= 2) {
         Var(flat_ellipses);
@@ -1598,6 +1602,8 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           };
         }
 
+      | TypeParams(p, tp) =>
+        TypeParams(abbreviate_pat(p), abbreviate_tpat(tp))
       | Ap(p1, p2) =>
         if (available^ < 3) {
           available := available^ - ellipsis_cost;

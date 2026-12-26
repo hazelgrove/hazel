@@ -71,7 +71,7 @@ type reading =
   | Member(member)
   /* A hole or invalid piece where the member would be named. */
   | Incomplete
-  /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
+  /* A declaration whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
 
 /* The name is read under the same wrappers as its annotation. */
@@ -95,26 +95,16 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => NotAName
-  };
-
-let read_mpat = (mp: TermBase.MPat.t): reading =>
-  switch (mp.term) {
-  | Var(x) => Member(Val(x, Build.Typ.unknown(Internal)))
-  | Asc(inner, ty) =>
-    switch (MPat.name(inner)) {
-    | Some(x) => Member(Val(x, ty))
-    | None => Incomplete
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => Incomplete
   };
 
 let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_pat(p)
-  | SigModule(mp) => read_mpat(mp)
+  /* Only definitions take parameters. A signature declares a name
+     with its whole type, including any explicit poly and arrows. */
+  | SigModule(mp) => read_pat(MPat.to_pat(mp))
   | SigType({ term: Var(name), _ }, Some(ty)) =>
     Member(Type(TyVar.written(name), [], Some(ty)))
   | SigType(tp, None) =>
@@ -227,11 +217,12 @@ let declared_value = (item: t): option((Var.t, Id.t)) => {
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => None
     };
   switch (item.term) {
   | SigLet(p) => in_pat(p)
-  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
+  | SigModule(mp) => in_pat(MPat.to_pat(mp))
   | SigType(_)
   | Invalid(_)
   | EmptyHole
@@ -285,6 +276,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => p
     };
   let mpat_map = (mp: TermBase.MPat.t): TermBase.MPat.t =>
@@ -301,6 +293,8 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
         }
       | None => mp
       }
+    | Arguments(_)
+    | TypeParams(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => mp

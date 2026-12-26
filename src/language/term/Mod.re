@@ -63,7 +63,7 @@ let binder = (item: t): option(TermBase.Pat.t) =>
   switch (item.term) {
   | ModLet(p, _) => Some(SugaredLet.binder(p))
   | ModRenamed(_, p, _) => Some(p)
-  | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
+  | ModuleMod(mp, _) => Some(SugaredLet.binder(MPat.to_pat(mp)))
   | ModVal(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -167,6 +167,7 @@ let renamed_as_written =
           | LabelLit(_)
           | Parens(_)
           | Projector(_)
+          | TypeParams(_)
           | Ap(_)
           | Asc(_) => cont(p)
           },

@@ -149,6 +149,7 @@ and pat =
   | ConsPat(pat, pat)
   | ListPat(list(pat))
   | ApPat(pat, pat)
+  | TypeParamsPat(pat, tpat)
   | InvalidPat(string)
   | TupLabelPat(pat, pat)
   | LabelPat(string)
@@ -209,6 +210,8 @@ and mpat =
   | InvalidMPat(string)
   | EmptyHoleMPat
   | VarMPat(string)
+  | ArgumentsMPat(mpat, pat)
+  | TypeParamsMPat(mpat, tpat)
   | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =

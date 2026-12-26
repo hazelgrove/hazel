@@ -114,13 +114,19 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => None
     };
   switch (item.term) {
   | SigLet(p) => of_pat(p)
   | SigType(_, ty) => ty
   | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
-  | SigModule({ term: Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _ })
+  | SigModule({
+      term:
+        Arguments(_) | TypeParams(_) | Var(_) | Invalid(_) | EmptyHole |
+        MultiHole(_),
+      _,
+    })
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -283,6 +289,8 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Invalid(_)
     | EmptyHole
     | Var(_) => false
+    | Arguments(mp, p) => in_mpat(mp) || in_pat(p)
+    | TypeParams(mp, tp) => in_mpat(mp) || in_tpat(tp)
     | Asc(mp, ty) => in_mpat(mp) || go(ty)
     }
   and in_pat = (p: pat_t) =>
@@ -297,6 +305,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Constructor(_, None | Some(None)) => false
     | Constructor(_, Some(Some(ty))) => go(ty)
     | ListLit(ps) => List.exists(ps, ~f=in_pat)
+    | TypeParams(p, tp) => in_pat(p) || in_tpat(tp)
     | Cons(p1, p2)
     | Ap(p1, p2) => in_pat(p1) || in_pat(p2)
     | Tuple(entries) =>
@@ -864,6 +873,20 @@ and Pat: {
         ~f_eq,
         ~f_any,
       );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
     let typ_map_term =
       Typ.map_term(
         ~f_exp,
@@ -919,6 +942,8 @@ and Pat: {
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | ListLit(ts) => ListLit(List.map(~f=pat_map_term, ts))
+        | TypeParams(p, tp) =>
+          TypeParams(pat_map_term(p), tpat_map_term(tp))
         | Ap(e1, e2) => Ap(pat_map_term(e1), pat_map_term(e2))
         | Cons(e1, e2) => Cons(pat_map_term(e1), pat_map_term(e2))
         | Tuple(xs) =>
@@ -1815,6 +1840,34 @@ and MPat: {
         ~f_eq,
         ~f_any,
       );
+    let pat_map_term =
+      Pat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
     let typ_map_term =
       Typ.map_term(
         ~f_exp,
@@ -1841,6 +1894,10 @@ and MPat: {
         | Invalid(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Arguments(mp, p) =>
+          Arguments(f_mpat(rec_call, mp), pat_map_term(p))
+        | TypeParams(mp, tp) =>
+          TypeParams(f_mpat(rec_call, mp), tpat_map_term(tp))
         | Asc(inner, ty) => Asc(f_mpat(rec_call, inner), typ_map_term(ty))
         },
     };
