@@ -122,10 +122,8 @@ update-css-defaults:
 
 # Report unused values (including exports) and values used only by tests.
 # See scripts/find_dead_code.py for the predicate and its limits.
-# Analyses whichever ExerciseSettings/TutorialSettings variant is currently in
-# place; deliberately does not run setup-instructor, which would flip a student
-# checkout. Do not point this at a bisect_ppx-instrumented build.
-# Reuse the release build from ci-check. No profile switch or JS link.
+# Do not point these at a bisect_ppx-instrumented build.
+# check-dead-code reuses the release build from ci-check.
 check-dead-code:
 	dune build @ocaml-index scripts/dead_code_marks.exe --profile release
 	python3 scripts/find_dead_code.py --no-build --check
