@@ -8,12 +8,14 @@ let copy = (x: 'a): 'a => Marshal.from_bytes(Marshal.to_bytes(x, []), 0);
 
 /* Use the actual result of Perform as the oracle. Apply the edit
    separately to both copies, carrying the results into the next step.
-   Poly.equal checks every id, including those of whitespace and grout. */
+   Poly.equal checks every id, including those of whitespace and grout.
+   Undo is the edit back, and redo the edit forward again. An edit from
+   the first program stands for several keys sent as one. */
 let law =
   QuickAndSlow.law(
     ~quick=2,
     ~count=250,
-    "the same edits give the same pieces and ids after every action",
+    "edits, their undo and several as one give the same pieces and ids",
     edits(~steps=16, QCheck.(pair(bool, no_shrink(int_bound(0xffffff))))),
     (((mod_root, seed), left, ns)) => {
       let root: Sort.t = mod_root ? Mod : Exp;
@@ -22,26 +24,36 @@ let law =
         Test_CompletionLaw.Broken.(
           text(program(~loads=mod_root, rng, ~root))
         );
+      let send = (what, action, ~before, ~after, other) => {
+        let edit = EditIdentity.between(~before, ~after);
+        let first = EditIdentity.apply(edit, before);
+        let second = EditIdentity.apply(copy(edit), other);
+        if (!Poly.equal(after, first) || !Poly.equal(first, second)) {
+          QCheck.Test.fail_reportf(
+            "On %S, %s %s:\nexpected %s\nfirst %s\nsecond %s",
+            text,
+            what,
+            Action.show(action),
+            Segment.show(after),
+            Segment.show(first),
+            Segment.show(second),
+          );
+        };
+        (first, second);
+      };
       let copies = ref(None);
       let observe = (action, z) => {
         let after = MakeTerm.semantic_source(z);
         switch (copies^, action) {
-        | (None, None) => copies := Some((after, copy(after)))
-        | (Some((before, other)), Some(a)) =>
-          let edit = EditIdentity.between(~before, ~after);
-          let first = EditIdentity.apply(edit, before);
-          let second = EditIdentity.apply(copy(edit), other);
-          if (!Poly.equal(after, first) || !Poly.equal(first, second)) {
-            QCheck.Test.fail_reportf(
-              "On %S after %s:\nexpected %s\nfirst %s\nsecond %s",
-              text,
-              Action.show(a),
-              Segment.show(after),
-              Segment.show(first),
-              Segment.show(second),
-            );
-          };
-          copies := Some((first, second));
+        | (None, None) =>
+          copies := Some((after, copy(after), (after, copy(after))))
+        | (Some((start, other_start, (before, other))), Some(a)) =>
+          let (first, second) = send("after", a, ~before, ~after, other);
+          let (undone, other) =
+            send("undoing", a, ~before=first, ~after=before, second);
+          let next = send("redoing", a, ~before=undone, ~after, other);
+          ignore(send("all up to", a, ~before=start, ~after, other_start));
+          copies := Some((start, other_start, next));
         | _ => assert(false)
         };
       };
