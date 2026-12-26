@@ -82,6 +82,31 @@ let init = {
   pending_probe_cursor: None,
 };
 
+let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
+  Option.first_some(
+    List.Assoc.find(refractors.manuals, id, ~equal=Id.equal),
+    Id.Map.find(refractors.multis.ephemerals, id),
+  )
+  |> Option.map(~f=(entry: entry) => entry.kind);
+
+/* Whether the probe on this term takes part in choosing the sample focus.
+ * Every automatic choice of a call asks this, or draws from
+ * `focus_probe_ids`. */
+let chooses_focus = (id: Id.t, refractors: t): bool =>
+  Option.exists(
+    kind_at(id, refractors),
+    ~f=ProjectorCore.Kind.shows_samples_per_call,
+  );
+
+/* The probes for which `chooses_focus` holds, ephemerals first. */
+let focus_probe_ids = (refractors: t): list(Id.t) =>
+  Id.Map.to_alist(refractors.multis.ephemerals)
+  @ refractors.manuals
+  |> List.filter_map(~f=((id, entry: entry)) =>
+       ProjectorCore.Kind.shows_samples_per_call(entry.kind)
+         ? Some(id) : None
+     );
+
 /* Resets the state that is not persisted: only `manuals` is - see state
  * location docs at top of file. For serialization (Exercise export) and for
  * a copy of a zipper (Zipper.refresh_ids). */
