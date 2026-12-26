@@ -1345,7 +1345,7 @@ let forget_tokens = (ty: t): t =>
 /* An expression in a type stays as the user wrote it. Equality sees through the
    folds in it, and to go through it at every type around it would take time
    that grows with the square of how deep they are nested. */
-let forget_projectors = (ty: t): t =>
+let without_projectors = (~display, ty: t): t =>
   map_term(
     ~f_exp=(_, e) => e,
     ~f_typ=
@@ -1353,12 +1353,29 @@ let forget_projectors = (ty: t): t =>
         let ty = continue(ty);
         switch (term_of(ty)) {
         | Projector(_, inner) => inner
+        /* A positional slot has no written syntax. Show the ordinary
+           positional type, so copying it cannot introduce label holes. */
+        | Prod(entries) when display =>
+          let entries =
+            List.map(entries, ~f=entry =>
+              switch (entry) {
+              | Labeled(_, label, ty) when Label.is_positional(label) =>
+                Grammar.Unlabeled(ty)
+              | _ => entry
+              }
+            );
+          {
+            ...ty,
+            term: Prod(entries),
+          };
         /* Any other form stays. */
         | _ => ty
         };
       }),
     ty,
   );
+
+let forget_projectors = without_projectors(~display=false);
 
 let bind =
     (
@@ -3591,7 +3608,8 @@ let cut_to_show = (~among: list(t)=[], ty: t): t =>
 
 /* A fold is how the editor shows a written type: a type shown in the
    inspector or a message is the one it hides (#2177). */
-let as_displayed = (ty: t): t => ty |> forget_projectors |> apply_written_abs;
+let as_displayed = (ty: t): t =>
+  ty |> without_projectors(~display=true) |> apply_written_abs;
 
 /* Put in the form they are displayed in first, as applying can put a variable
    under a binder that shadows it, and repeats nodes, each copy of which is to

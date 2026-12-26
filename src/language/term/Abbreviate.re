@@ -656,7 +656,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       switch (exp |> Exp.term_of) {
       | Fun(_p, _e, _, Some(s)) => Var("<" ++ s ++ ">")
       | Fun(_p, _e, _, None) => Var("<function>")
-      | BuiltinFun(f) => Var("<" ++ f ++ ">")
+      | BuiltinFun(f, _) => Var("<" ++ f ++ ">")
       | Tuple([_]) when available^ < 5 =>
         available := available^ - ellipsis_cost;
         Var(flat_ellipses);

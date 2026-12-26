@@ -523,6 +523,8 @@ let exp_mark_to_string =
   | IsDeferral(OutsideAp) => "Unused deferral"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
+  | BuiltinError(LabelsUnknown(ty)) =>
+    prn("No labels are known for type %s", Print.typ(~ctx, ty))
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"
   | BuiltinError(ProjectLabelsMissingLabels(labels)) =>
     prn(

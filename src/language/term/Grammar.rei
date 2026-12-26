@@ -96,7 +96,9 @@ and exp_term('a) =
   | ListConcat(exp_t('a), exp_t('a), typ_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
-  | BuiltinFun(string)
+  /* A primitive is the body under its type abstraction. Its arguments
+     specialize with it, even before it receives a value. */
+  | BuiltinFun(string, list(typ_t('a)))
   | Match(exp_t('a), list((pat_t('a), exp_t('a))))
   | TupleExtension(exp_t('a), exp_t('a))
   | Asc(exp_t('a), typ_t('a))

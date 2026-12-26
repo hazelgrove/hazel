@@ -23,7 +23,8 @@ stepper and the printer see an ordinary type application, and the setting
 When nothing more can be learned, a type argument with no evidence
 becomes `?`. For example, with `mk : a -> [b]`, `mk(1)` runs as
 `mk@<Int, ?>(1)`. The solver distinguishes this open `b` from one that
-was given a `?`. Both elaborate to `?` for now.
+was given a `?`. Both elaborate to `?`. At the function the inspector shows
+the free variable `b` for the former and `?` for the latter.
 
 If an argument cannot fit even then, the ordinary error stands at the
 argument, as in `len@<?>(3)` for `len : [a] -> Int`. Two incompatible
@@ -103,6 +104,9 @@ The [builtin examples](../test/goldens/builtins.tsv) give each signature,
 a call with its type arguments, the result type and value.
 In these signatures `?=` denotes an implicit slot for any label. Unlike
 a hole written in a program, it never has to wait for a label at a cast.
+The inspector shows the ordinary positional type, e.g. `(Int, Bool)`.
+That annotation only accepts unlabeled pairs. Leave it out to accept
+either kind of pair.
 
 Operations that compute a tuple from labels, such as `pivot_table`, still
 use gradual types.

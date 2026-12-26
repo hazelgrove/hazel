@@ -28,7 +28,7 @@ let custom_statics_of_head =
     | Some(Constructor(_))
     | None => None
     }
-  | BuiltinFun(name) =>
+  | BuiltinFun(name, _) =>
     Ctx.lookup_var(Builtins.ctx_init(None), name)
     |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
   | Invalid(_)
@@ -848,7 +848,7 @@ and uexp_to_info_map_core =
         : None;
     let (program_term, elab_syn_ty, syn_ty, met) =
       switch (instance) {
-      | Some((At(args), ty)) => (
+      | Some((At(args, _), ty)) => (
           Inference.apply(
             ~user_term,
             program_term,
@@ -921,14 +921,19 @@ and uexp_to_info_map_core =
       };
     let message =
       Option.value_or_thunk(message, ~default=() =>
-        Typ.is_syn_switch(ana)
-          ? Message.Exp(Default)
-          : {
-            let met =
-              phys_equal(syn_ty, elab_syn_ty)
-                ? met : Typ.meet(ctx, ana, syn_ty);
-            Message.Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
-          }
+        switch (instance) {
+        | Some((At(_, Some(display)), _)) =>
+          Message.Exp(Common(syn_ana_ok_common(~met, ana, display)))
+        | _ =>
+          Typ.is_syn_switch(ana)
+            ? Message.Exp(Default)
+            : {
+              let met =
+                phys_equal(syn_ty, elab_syn_ty)
+                  ? met : Typ.meet(ctx, ana, syn_ty);
+              Message.Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
+            }
+        }
       );
     /* INVARIANT: the type recorded is the one the elaboration has. A rule gives
        both, and builds the type from those of the parts, as they are. Here only
@@ -2011,6 +2016,21 @@ and uexp_to_info_map_core =
       | None =>
         let unknown = Unknown(Internal) |> Typ.temp;
         let syn_no_meet = SynTy.meet_of(List, unknown);
+        /* An open slot can accept either label on its own, but does
+           not make two different rows one element type. The conflict
+           belongs on the list, since neither element has an error. */
+        let open_labels =
+          switch (Typ.tuple_type(MatchedTyp.head(ctx, inner_ana_ty))) {
+          | Entries(entries) =>
+            List.exists(entries, ~f=entry =>
+              switch (entry) {
+              | Labeled(_, _, _) => Typ.is_open_entry(entry)
+              | Unlabeled(_) => false
+              }
+            )
+          | NoTuple
+          | MayBeTuple => false
+          };
         /* As in ascribe_branch: of one type, `?`, with the disagreement at the
            mark. */
         let ds =
@@ -2024,7 +2044,7 @@ and uexp_to_info_map_core =
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty=list_syn_ty,
           ~marks=
-            should_emit_nomeet_mark(ctx, ana, syn_no_meet)
+            open_labels || should_emit_nomeet_mark(ctx, ana, syn_no_meet)
               ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
           ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es)),
           ~probe_targets=
@@ -2648,7 +2668,7 @@ and uexp_to_info_map_core =
         ~co_ctx=CoCtx.empty,
         m,
       )
-    | BuiltinFun(string) =>
+    | BuiltinFun(string, args) =>
       /* Only the names in Builtins.forms_init have an OCaml implementation
          that Transition can apply. Builtins.ctx_init also types the builtins
          written in Hazel and the constants, which are no BuiltinFun. */
@@ -2658,8 +2678,15 @@ and uexp_to_info_map_core =
       switch (fn_entry) {
       | Some(var) =>
         add(
-          ~elab_term=BuiltinFun(string) |> rewrap,
-          ~elab_syn_ty=var.typ,
+          ~elab_term=BuiltinFun(string, args) |> rewrap,
+          ~elab_syn_ty=
+            List.is_empty(args)
+              ? var.typ
+              : Inference.at(
+                  ctx,
+                  var.typ,
+                  [List.map(args, ~f=Typ.resolve_vars(ctx))],
+                ),
           ~marks=[],
           ~co_ctx=CoCtx.empty,
           m,

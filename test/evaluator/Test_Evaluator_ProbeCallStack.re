@@ -581,7 +581,11 @@ let ids_of_term = (e: Exp.t): list(Id.t) => {
 let with_fresh_ids = (e: Exp.t): Exp.t => {
   let f_eq = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
     ...ann,
-    ids: List.map(~f=_ => Id.mk(), ann.ids),
+    ids:
+      List.map(
+        ~f=id => Id.is_implicit(id) ? Id.mk_implicit() : Id.mk(),
+        ann.ids,
+      ),
   };
   let f
       :
@@ -704,13 +708,15 @@ let library_frame_tests = [
         true,
         stable(with_fresh_ids(record)) == stable(record),
       );
-      /* Id.mk mints version 4 UUIDs; stable ids are version 5 */
+      /* Ordinary stable ids are version 5. Implicit ids have a reserved prefix. */
       check(
         bool,
         "no session ids",
         true,
         List.for_all(
-          ~f=id => Char.equal(Id.to_string(id).[14], '5'),
+          ~f=
+            id =>
+              Id.is_implicit(id) || Char.equal(Id.to_string(id).[14], '5'),
           ids_of_term(map),
         ),
       );

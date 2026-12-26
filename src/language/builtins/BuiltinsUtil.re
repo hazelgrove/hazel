@@ -49,6 +49,8 @@ let positional_pair = (a, b) => {
   Fresh.Typ.prod_entries([entry(a), entry(b)]);
 };
 
+let implicit = () => IdTagged.IdTag.mk_internal([Id.mk_implicit()]);
+
 let fn_builtin = x => Fn(x);
 let const_builtin = x => Const(x);
 let hazel_fn_builtin = x => HazelFn(x);
@@ -67,11 +69,11 @@ let parameters = (arg, ret) =>
       ~ctx=Ctx.empty,
       [Typ.temp(arg), Typ.temp(ret)],
     )
-    |> List.map(~f=((name, _)) => Fresh.TPat.var(name))
+    |> List.map(~f=((name, _)) => Fresh.TPat.var(~ann=implicit(), name))
   ) {
   | [] => None
   | [p] => Some(p)
-  | ps => Some(Fresh.TPat.tuple(ps))
+  | ps => Some(Fresh.TPat.tuple(~ann=implicit(), ps))
   };
 
 let builtin_typ: builtin => Typ.t =
@@ -114,7 +116,8 @@ let form_of_builtin:
    calling its callback, say) made a frame with a different id in every
    evaluator worker, and a focus or pin through it stopped matching after a
    worker restart. Re-id each term from its name and node order instead:
-   the same ids in every process, and v5 so disjoint from Id.mk's v4 ones. */
+   the same ids in every process. Ordinary ones are v5. Inserted
+   binders and arguments keep the implicit prefix used by the display. */
 let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   let count = ref(0);
   let stable = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
@@ -122,9 +125,12 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
     ids:
       List.map(
         ~f=
-          _ => {
+          old => {
             incr(count);
-            Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
+            let id =
+              Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
+            Id.is_implicit(old)
+              ? Id.derive_implicit(~salt="builtin", id) : id;
           },
         ann.ids,
       ),
@@ -158,7 +164,15 @@ let function_term = (name, arg, ret, body) =>
     name,
     switch (parameters(arg, ret)) {
     | None => body
-    | Some(p) => Fresh.Exp.typ_fun(p, body, Some(name))
+    | Some(p) =>
+      let body =
+        switch (body.term) {
+        | BuiltinFun(name, _) =>
+          let args = List.map(TPat.tyvars_of(p), ~f=x => Typ.fresh(Var(x)));
+          Exp.fresh(BuiltinFun(name, args));
+        | _ => body
+        };
+      Fresh.Exp.typ_fun(p, body, Some(name));
     },
   );
 

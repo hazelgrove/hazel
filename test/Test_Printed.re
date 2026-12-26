@@ -485,7 +485,7 @@ module Law = {
           switch (e.term) {
           | _ when !coin() => e
           | Atom(Int(n)) => rewrap(Atom(Nat(n)))
-          | Var(x) => rewrap(BuiltinFun(x))
+          | Var(x) => rewrap(BuiltinFun(x, []))
           | Constructor(c, _) =>
             rewrap(Constructor(c, Some(Some(Typ.int()))))
           | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {

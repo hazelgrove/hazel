@@ -1084,7 +1084,7 @@ let get_fn_name_from_statics =
     | Var(name) => Some(name)
     | Constructor(name, _) => Some(name)
     | Fun(_) => Some({js|λ|js})
-    | BuiltinFun(name) => Some(name)
+    | BuiltinFun(name, _) => Some(name)
     | _ => Some("fn")
     }
   | _ => None

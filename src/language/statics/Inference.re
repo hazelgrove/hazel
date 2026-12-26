@@ -78,7 +78,9 @@ type place =
   | Alone(option(t));
 
 type instance =
-  | At(list(list(Typ.t)))
+  /* Runtime arguments, and the type to show if an argument has
+     no evidence and reads as a free variable. */
+  | At(list(list(Typ.t)), option(Typ.t))
   | NotFound(Mark.type_arguments);
 
 /* Around a `let` that is a definition itself, nothing is looked for in it but
@@ -93,7 +95,12 @@ let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
 let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
-  if (is_looking(t) && (Typ.is_open(expected) || Typ.is_open(given))) {
+  /* A slot for a future argument says nothing. A written ? supplies
+     a gradual type. Both run at ?, but only the former still has a
+     free variable to show in the inspector. */
+  if (is_looking(t)
+      && (Typ.is_open(expected) || Typ.is_open(given))
+      && !Exp.is_deferral(e)) {
     let source: Solver.source =
       switch (e.term) {
       | Tuple(_) => Literal
@@ -434,6 +441,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
   } else {
     let site = Exp.rep_id(e);
     let unknowns = ref([]);
+    let unsaid = ref(false);
     let (groups, ty) =
       instantiate_polys(ctx, syn, ~args_of=(i, binders) =>
         List.mapi(
@@ -443,8 +451,12 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
             let found =
               Id.Map.find(t.known.types, id)
               |> Option.map(~f=ty =>
-                   Option.value_or_thunk(ty, ~default=() =>
-                     Typ.temp(Unknown(Internal))
+                   Option.value_or_thunk(
+                     ty,
+                     ~default=() => {
+                       unsaid := true;
+                       Typ.temp(Unknown(Internal));
+                     },
                    )
                  );
             unknowns := [(id, binder, found), ...unknowns^];
@@ -500,7 +512,25 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
               Option.is_none(found) ? Some(id) : None
             );
           if (List.is_empty(looked_for)) {
-            Some((At(groups), ty));
+            let display =
+              if (! unsaid^) {
+                None;
+              } else {
+                /* Keep the binder's name only where nothing spoke for it.
+                   An actual ? from the program stays a ?. */
+                let args =
+                  List.map(unknowns, ~f=((id, binder, found)) =>
+                    switch (
+                      Id.Map.find(t.known.types, id),
+                      TPat.tyvar_of_utpat(binder),
+                    ) {
+                    | (Some(None), Some(x)) => Typ.temp(Var(x))
+                    | _ => Option.value_exn(found)
+                    }
+                  );
+                Some(at(ctx, syn, [args]));
+              };
+            Some((At(groups, display), ty));
           } else if (t.is_last) {
             not_found(List.map(looked_for, ~f=id => (id, Mark.NotReached)));
           } else {
@@ -512,7 +542,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
               },
               ...t.uses,
             ];
-            Some((At(groups), ty));
+            Some((At(groups, None), ty));
           };
         }
       };

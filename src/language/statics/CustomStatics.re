@@ -33,6 +33,14 @@ let argument_info =
     (info, m);
   };
 
+/* A parameter may stand for a labeled row, but its labels are not
+   known in the body of a polymorphic function. */
+let tuple_error = (head: Typ.t, otherwise: Mark.t) =>
+  switch (head.term) {
+  | Var(_) => Mark.BuiltinError(LabelsUnknown(head))
+  | _ => otherwise
+  };
+
 // Generic argument analysis, after the pass over all arguments
 let analyze_argument =
     (
@@ -45,11 +53,17 @@ let analyze_argument =
     ) => {
   let (arg_info, m) = argument_info((module S), ~ctx, m, arg);
 
-  switch (extract_entries(MatchedTyp.head(ctx, arg_info.elab_syn_ty))) {
+  let head = MatchedTyp.head(ctx, arg_info.elab_syn_ty);
+  switch (extract_entries(head)) {
   | Success(entries) => (Some(entries), arg_info, m)
   | Unknown => (None, arg_info, m)
   | Failure =>
-    let m = append_mark_exp(m, arg_info.user_term, [error_override]);
+    let m =
+      append_mark_exp(
+        m,
+        arg_info.user_term,
+        [tuple_error(head, error_override)],
+      );
     (None, arg_info, m);
   };
 };
@@ -686,7 +700,8 @@ let to_lvs_statics =
   let arg_ty = refined_by_ana(arg_info);
   let add = add_builtin_ap((module S), ~annotation, ~fn_info, ~arg_info);
 
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
+  let head = MatchedTyp.head(ctx, arg_ty);
+  switch (Typ.tuple_type(head)) {
   | Entries(entries) =>
     switch (entries_with_labels(entries)) {
     | Some(entries) =>
@@ -726,7 +741,9 @@ let to_lvs_statics =
   | NoTuple =>
     add(
       ~elab_syn_ty=ty_out,
-      ~marks=[BuiltinError(ToLvsMissingLabelsOnTuple(ty_out))],
+      ~marks=[
+        tuple_error(head, BuiltinError(ToLvsMissingLabelsOnTuple(ty_out))),
+      ],
       m,
     )
   };
@@ -748,7 +765,8 @@ let omit_all_labels_statics =
     let arg_ty = refined_by_ana(arg_info);
     let add = add_builtin_ap((module S), ~annotation, ~fn_info, ~arg_info);
 
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
+    let head = MatchedTyp.head(ctx, arg_ty);
+    switch (Typ.tuple_type(head)) {
     | Entries(entries) =>
       add(
         ~elab_syn_ty=LabelOperations.(type_(omit_all(entries))),
@@ -759,7 +777,7 @@ let omit_all_labels_statics =
     | NoTuple =>
       add(
         ~elab_syn_ty=unknown,
-        ~marks=[BuiltinError(ArgumentMustBeTuple)],
+        ~marks=[tuple_error(head, BuiltinError(ArgumentMustBeTuple))],
         m,
       )
     };

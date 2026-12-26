@@ -419,7 +419,7 @@ module Transition = (EV: EV_MODE) => {
     | Fun(_, _, _, name) => name
     | TypFun(_, _, name) => name
     | DeferredAp(d3, _) => get_fn_name_from_expr(d3)
-    | BuiltinFun(name) => Some(name)
+    | BuiltinFun(name, _) => Some(name)
     | _ => Exp.get_fn_name(d)
     };
 

@@ -448,7 +448,7 @@ let gradual = rs => {
       [
         (
           "length",
-          "fun xs -> case xs | [] => 0 | _ :: ys => 1 + size(ys) end",
+          "fun xs -> case xs | [] => 0 | _ :: ys => 1 + local(ys) end",
           xs,
         ),
         ("is_empty", "fun xs -> case xs | [] => true | _ => false end", xs),
@@ -485,7 +485,7 @@ let gradual = rs => {
       ],
       rs,
     );
-  ("let size = " ++ fn ++ " in " ++ use("size"), use(name));
+  ("let local = " ++ fn ++ " in " ++ use("local"), use(name));
 };
 
 let same_value = ((own, builtin)) => {
@@ -504,6 +504,72 @@ let same_value = ((own, builtin)) => {
   I.same_result(run(own), run(builtin));
 };
 
+/* Before and after specialization the value itself can be inspected
+   and checked again, even if it is never applied. */
+let primitive = rs => {
+  let pick = G.oneof_list(["fst", "snd"], rs);
+  let arg = () =>
+    G.oneof_list(["Int", "Bool", "[Int]", "(x=Int,y=Bool)"], rs);
+  G.bool(rs) ? pick : pick ++ "@<" ++ arg() ++ "," ++ arg() ++ ">";
+};
+
+let stays_typed = src => {
+  let exp = AtOnce.exp(src);
+  let (m, e) = I.checked(exp);
+  let v = W.result(e);
+  let (m', _) = I.checked(v);
+  let expected = E.elaborated_type(m, exp);
+  let actual = E.elaborated_type(m', v);
+  I.none("errors", messages(m) @ messages(m'))
+  && (
+    switch (v.term) {
+    | TypFun(_)
+    | BuiltinFun(_) => true
+    | _ =>
+      QCheck.Test.fail_reportf("stuck at %s", E.printed_with_ascriptions(v))
+    }
+  )
+  && (
+    Typ.equal_up_to_aliases(W.ctx, expected, actual)
+    || QCheck.Test.fail_reportf(
+         "expected %s, got %s",
+         Typ.pretty_print(expected),
+         Typ.pretty_print(actual),
+       )
+  );
+};
+
+let inspector = ((src, shown)) =>
+  test_case(
+    src ++ " in the inspector",
+    `Quick,
+    () => {
+      let exp = AtOnce.exp(src);
+      let (m, _) = I.checked(exp);
+      check(list(string), src, [], messages(m));
+      let head =
+        switch (exp.term) {
+        | Ap(_, fn, _)
+        | DeferredAp(fn, _) => fn
+        | _ => fail(src)
+        };
+      let info =
+        Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(head), m));
+      let syn =
+        switch (info.message) {
+        | Exp(Common(Ana(Consistent({ syn, _ }))))
+        | Exp(Common(Syn(syn))) => syn
+        | Exp(Default) => info.syn_ty
+        | _ => fail(src)
+        };
+      check(
+        testable_typ,
+        src ++ " gives " ++ Typ.pretty_print(syn),
+        parse_typ(shown),
+        syn,
+      );
+    },
+  );
 let tests = (
   "BuiltinInference",
   [
@@ -531,6 +597,34 @@ let tests = (
   @ laws
   @ List.map(calls, ~f=call)
   @ [nested]
+  @ List.map(
+      [
+        ("take(_,3)", "([a],Int) -> [a]"),
+        ("take(?,3)", "([?],Int) -> [?]"),
+        ("map([1],_)", "([Int],Int -> b) -> [b]"),
+      ],
+      ~f=inspector,
+    )
+  @ List.map(
+      ["to_lvs(row)", "select_labels(row, `a`)", "omit_all_labels(row)"],
+      ~f=op =>
+      test_case(
+        op ++ " at a type parameter",
+        `Quick,
+        () => {
+          let src =
+            "let f : [r] -> [r] = fun t -> filter(t, fun row -> let fields = "
+            ++ op
+            ++ " in true) in f([(a=1,b=2)])";
+          check(
+            list(string),
+            src,
+            ["No labels are known for type r"],
+            messages(fst(I.checked(AtOnce.exp(src)))),
+          );
+        },
+      )
+    )
   @ List.map(bad_calls, ~f=src =>
       test_case(src, `Quick, () =>
         check(bool, src, true, I.bad_argument(src))
@@ -542,5 +636,106 @@ let tests = (
       "unannotated functions agree with builtin values",
       QCheck.make(~print=((a, b)) => a ++ "\n" ++ b, gradual),
       same_value,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=40,
+      "pair primitives keep their type as values",
+      QCheck.make(~print=Fn.id, primitive),
+      stays_typed,
+    )
+  @ List.map(["map", "mem"], ~f=name =>
+      test_case(
+        name ++ " hides implicit type arguments",
+        `Quick,
+        () => {
+          let v = W.result(snd(I.checked(AtOnce.exp(name))));
+          let shown = ImplicitQuantification.strip_exp(v);
+          ignore(
+            Exp.map_term(shown, ~f_exp=(continue, e) =>
+              switch (e.term) {
+              | TypFun(_)
+              | TypAp(_) => fail(E.printed_with_ascriptions(shown))
+              | _ => continue(e)
+              }
+            ),
+          );
+        },
+      )
+    )
+  @ [
+    test_case(
+      "positional slots do not print as holes",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("map(_,fst@<Int,Bool>)");
+        let (m, _) = I.checked(e);
+        check(list(string), "map", [], messages(m));
+        let shown = Typ.as_displayed(E.elaborated_type(m, e));
+        expect_type("map", "[(Int,Bool)] -> [Int]", shown);
+      },
     ),
+    test_case(
+      "remove_assoc returns unlabeled pairs",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("remove_assoc([(x=1,y=true)],2)");
+        check(
+          bool,
+          "requires unlabeled pairs",
+          false,
+          List.is_empty(messages(fst(I.checked(e)))),
+        );
+      },
+    ),
+    test_case(
+      "a list with incompatible pairs has one error",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("map([(x=1,y=true),(y=false,x=2)],fst)");
+        check(
+          int,
+          "one list error",
+          1,
+          List.length(messages(fst(I.checked(e)))),
+        );
+      },
+    ),
+    test_case(
+      "a label slot does not give different rows a common type",
+      `Quick,
+      () => {
+        let e =
+          AtOnce.exp(
+            "let rows : [(?=Int,?=Bool)] = [(x=1,y=true),(u=1,v=true)] in rows",
+          );
+        check(
+          int,
+          "one list error",
+          1,
+          List.length(messages(fst(I.checked(e)))),
+        );
+      },
+    ),
+    test_case(
+      "filter_map requires Option",
+      `Quick,
+      () => {
+        let e =
+          AtOnce.exp(
+            "type Maybe = + Just(Int) + Nothing in filter_map([1],fun x -> Just(x))",
+          );
+        let errors = messages(fst(I.checked(e)));
+        check(
+          bool,
+          String.concat(errors),
+          true,
+          List.exists(
+            errors,
+            ~f=String.is_substring(_, ~substring="Option"),
+          ),
+        );
+      },
+    ),
+  ],
 );

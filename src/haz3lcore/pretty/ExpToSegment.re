@@ -3994,7 +3994,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   /* TODO: this isn't actually correct because we could the builtin
      could have been overriden in this scope; worth fixing when we fix
      closures. */
-  | BuiltinFun(f) =>
+  | BuiltinFun(f, _) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, f))
   | Asc(e, t) =>
     let id = exp |> Exp.rep_id;

@@ -50,7 +50,9 @@ let solve:
 
 /* What to write for an argument that is not found, and why it is not. */
 type instance =
-  | At(list(list(Typ.t)))
+  /* Runtime arguments, and the type to show if an argument has
+     no evidence and reads as a free variable. */
+  | At(list(list(Typ.t)), option(Typ.t))
   | NotFound(Mark.type_arguments);
 
 /* The type arguments of [e], of type [syn], where [ana] is expected and [syn]

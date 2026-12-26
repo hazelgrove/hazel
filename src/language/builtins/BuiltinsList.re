@@ -12,7 +12,7 @@ let c = var("c");
 let pair_typ = () => prod([a, b]);
 let group_typ = () => prod([b, list(a)]);
 let at = (name, args) =>
-  Fresh.Exp.typ_ap(Fresh.Exp.var(name), typ_tuple(args));
+  Fresh.Exp.typ_ap(Fresh.Exp.var(name), typ_tuple(~ann=implicit(), args));
 
 /* Other names for some of the builtins below, and those builtins. */
 let aliases = [

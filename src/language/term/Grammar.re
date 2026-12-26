@@ -142,7 +142,9 @@ and exp_term('a) =
   | ListConcat(exp_t('a), exp_t('a), typ_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
-  | BuiltinFun(string)
+  /* A primitive is the body under its type abstraction. Its arguments
+     specialize with it, even before it receives a value. */
+  | BuiltinFun(string, list(typ_t('a)))
   | Match(exp_t('a), list((pat_t('a), exp_t('a))))
   | TupleExtension(exp_t('a), exp_t('a))
   | Asc(exp_t('a), typ_t('a))
@@ -401,7 +403,8 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | UnOp(op, e) => UnOp(op, map_exp_annotation(f, e))
     | BinOp(op, e1, e2) =>
       BinOp(op, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
-    | BuiltinFun(s) => BuiltinFun(s)
+    | BuiltinFun(s, ts) =>
+      BuiltinFun(s, List.map(ts, ~f=map_typ_annotation(f)))
     | Match(e, l) =>
       Match(
         map_exp_annotation(f, e),
@@ -961,7 +964,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let builtin_fun = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
-      term: BuiltinFun(s),
+      term: BuiltinFun(s, []),
       annotation: default_annotation(ann),
     };
     let match = (~ann=?, e, l): exp_t(DefaultAnnotation.t) => {

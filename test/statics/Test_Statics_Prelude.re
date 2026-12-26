@@ -41,6 +41,7 @@ let equal_partial_ap = (a: Mark.error_partial_ap, b: Mark.error_partial_ap) =>
 
 let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   switch (a, b) {
+  | (LabelsUnknown(t1), LabelsUnknown(t2))
   | (ToLvsMissingLabelsOnTuple(t1), ToLvsMissingLabelsOnTuple(t2)) =>
     typ_equal(t1, t2)
   | (ProjectLabelsMissingLabels(l1), ProjectLabelsMissingLabels(l2)) =>

@@ -759,7 +759,8 @@ and Exp: {
         | UnOp(op, e) => UnOp(op, exp_map_term(e))
         | BinOp(op, e1, e2) =>
           BinOp(op, exp_map_term(e1), exp_map_term(e2))
-        | BuiltinFun(str) => BuiltinFun(str)
+        | BuiltinFun(str, ts) =>
+          BuiltinFun(str, List.map(~f=typ_map_term, ts))
         | Match(e, rls) =>
           Match(
             exp_map_term(e),

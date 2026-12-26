@@ -256,7 +256,7 @@ let lacks_what_is_asked = (~if_unknown: bool, d: Exp.t): bool => {
         (continue, e) => {
           switch (Exp.term_of(e)) {
           | Dot(_) => found := true
-          | Ap(_, { term: BuiltinFun(name), _ }, arg)
+          | Ap(_, { term: BuiltinFun(name, _), _ }, arg)
               when is_not_for(name, arg) =>
             found := true
           | Ap(_, { term: DeferredAp(_, args), _ }, arg) =>

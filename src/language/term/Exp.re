@@ -988,10 +988,11 @@ let free_vars_with =
       if (!List.mem(bound, x, ~equal=String.equal)) {
         found := [x, ...found^];
       }
-    | BuiltinFun(x) =>
+    | BuiltinFun(x, ts) =>
+      List.iter(ts, ~f=go_typ(bound));
       if (include_builtins && !List.mem(bound, x, ~equal=String.equal)) {
         found := [x, ...found^];
-      }
+      };
     | Constructor(x, _) =>
       if (include_constructors && !List.mem(bound, x, ~equal=String.equal)) {
         found := [x, ...found^];

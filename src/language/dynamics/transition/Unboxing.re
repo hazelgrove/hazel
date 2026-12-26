@@ -182,7 +182,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (Fun, Closure(env', { term: Fun(dp, d3, _, _), _ })) =>
     Matches(FunEnv(dp, d3, env'))
   | (Fun, Fun(dp, d3, _, _)) => Matches(FunNoEnv(dp, d3))
-  | (Fun, BuiltinFun(name)) => Matches(BuiltinFun(name))
+  | (Fun, BuiltinFun(name, _)) => Matches(BuiltinFun(name))
   | (Fun, DeferredAp(d1, ds)) => Matches(DeferredAp(d1, ds))
 
   | (Fun, Closure(_, { term: TypFun(tp, _, _), _ }) | TypFun(tp, _, _)) =>

@@ -142,7 +142,7 @@ let form = (any: Any.t): Any.t => {
     | TypFun(tp, body, _) => continue(rewrap(TypFun(tp, body, None)))
     | FixF(p, body, _) => continue(rewrap(FixF(p, body, None)))
     | Constructor(c, _) => rewrap(Constructor(c, None))
-    | BuiltinFun(f) => rewrap(Var(f))
+    | BuiltinFun(f, _) => rewrap(Var(f))
     | Deferral(_) => rewrap(Deferral(OutsideAp))
     | Atom(a) => rewrap(Atom(atom(a)))
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))

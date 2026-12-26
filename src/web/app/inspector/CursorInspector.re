@@ -1116,6 +1116,8 @@ let exp_mark_err_view =
           label_list_view(labels),
         ]),
       ])
+    | LabelsUnknown(ty) =>
+      div_err([text("No labels are known for type "), view_type(ty)])
     | ArgumentMustBeTuple => div_err([text("Argument must be a tuple")])
     | AtLeast2Arguments =>
       div_err([text("Must have 2 or more direct arguments")])

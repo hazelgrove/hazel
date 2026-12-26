@@ -16,6 +16,7 @@ type error_builtin =
   | ProjectLabelsMissingLabels(list(string))
   | MissingLabels(list(string))
   | PivotLabelIsNotString(Typ.t)
+  | LabelsUnknown(Typ.t)
   | ArgumentMustBeTuple
   | ArgumentMustBeListOfTuples
   | AtLeast2Arguments

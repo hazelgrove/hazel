@@ -47,7 +47,7 @@ let get_fn_info =
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */
       (Some({js|λ|js}), Some(fn_id))
-    | BuiltinFun(name) =>
+    | BuiltinFun(name, _) =>
       /* Built-in functions have no user-visible body */
       (Some(name), None)
     | _ => (Some("fn"), None)
