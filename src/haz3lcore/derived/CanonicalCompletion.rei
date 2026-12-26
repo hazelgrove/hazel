@@ -76,8 +76,11 @@ let derive_insertions:
 let items_completed: ref(int);
 let items_by_member: ref(int);
 let items_widened: ref(int);
-/* the item re-molded at [sort] and regrouted, when that changes it */
-let remolded: (~sort: Sort.t, Segment.t) => option(Segment.t);
+/* the item re-molded at [sort] and regrouted against what [follows] it, when
+   that changes it */
+let remolded:
+  (~sort: Sort.t, ~follows: option(MemberLines.follows), Segment.t) =>
+  option(Segment.t);
 let complete_item_uncached:
   (
     ~line: option(int)=?,

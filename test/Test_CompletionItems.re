@@ -82,7 +82,9 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     Segment.top_items(seg)
     |> List.filter(~f=item =>
          complete(~sort, item)
-         && Option.is_none(CanonicalCompletion.remolded(~sort, item))
+         && Option.is_none(
+              CanonicalCompletion.remolded(~sort, ~follows=None, item),
+            )
        );
   let kept =
     complete_items

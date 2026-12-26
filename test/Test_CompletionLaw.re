@@ -633,6 +633,139 @@ let kept_law =
     "what completion keeps is what it computes from nothing",
   );
 
+/* ---- the members of a module, some unfinished ---- */
+
+/* some members on lines of their own, each a name and a definition, in a closed
+   module or at a Mod root: the names, the finished program, and which of its
+   tokens to delete, so that any of the members are unfinished, with their `;`
+   or without */
+let unfinished_members =
+    (~root: Sort.t, seed: int)
+    : (list(string), list(Broken.token), list(int)) => {
+  let r = Stdlib.Random.State.make([|seed|]);
+  let pick = xs => Broken.pick(r, xs);
+  let one_in = n => Broken.int(r, n) == 0;
+  let (word, delim) = Broken.(word, delim);
+  let nested = !Sort.equal(root, Mod) || one_in(2);
+  let line = nested ? "\n  " : "\n";
+  let names = List.take(["a", "b", "c", "d", "e"], 2 + Broken.int(r, 4));
+  /* the delimiters written with delim are those an unfinished one lacks */
+  let definition = () =>
+    pick([
+      word("(1") @ delim(")"),
+      word("[1") @ delim("]"),
+      word("[1, (2") @ delim(")") @ delim("]"),
+      word("(1; 2") @ delim(")"),
+      word("if true then 1 ") @ delim("else") @ word(" 2"),
+      word("case 1 | 1 => 2 ") @ delim("end"),
+    ]);
+  let members =
+    List.mapi(
+      names,
+      ~f=(k, name) => {
+        let last = k == List.length(names) - 1;
+        let unfinished = !one_in(3);
+        let kept = tokens =>
+          List.map(tokens, ~f=(t: Broken.token) =>
+            {
+              ...t,
+              form: None,
+            }
+          );
+        word("let " ++ name ++ " = ")
+        @ (unfinished ? definition() : kept(definition()))
+        @ (last ? [] : unfinished && one_in(3) ? delim(";") : word(";"))
+        @ word(pick(["", "", "", " # c #"]))
+        @ word(last ? "" : pick(["", "", "", "\n"]) ++ line);
+      },
+    );
+  let body = List.concat(members);
+  let (before, after) =
+    switch (nested, Sort.equal(root, Mod)) {
+    | (false, _) => ("", "")
+    | (true, true) => ("module M = {" ++ line, "\n};\nlet z = M.a")
+    | (true, false) => ("module M = {" ++ line, "\n} in\nM.a")
+    };
+  let tokens = word(before) @ body @ word(after);
+  (names, tokens, Broken.delimiters(tokens));
+};
+
+/* the members of the first module, or else of the program; None is a hole or anything
+   else that is no `let` of a name */
+let members_of = (t: Language.Exp.t): list(option(string)) => {
+  let binder = (m: Language.Mod.t) =>
+    switch (Language.IdTagged.term_of(m)) {
+    | ModLet(p, _) => Language.Pat.get_var(p)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModType(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModRenamed(_)
+    | ModVal(_) => None
+    };
+  let rec of_exp = (e: Language.Exp.t) =>
+    switch (Language.IdTagged.term_of(e)) {
+    | ModuleExp(_, def, _) => of_exp(def)
+    | Let(_, _, body) => of_exp(body)
+    | Module(items) =>
+      let nested =
+        List.find_map(items, ~f=m =>
+          switch (Language.IdTagged.term_of(m)) {
+          | ModuleMod(_, def) => Some(def)
+          | _ => None
+          }
+        );
+      switch (nested) {
+      | Some(def) => of_exp(def)
+      | None => List.map(~f=binder, items)
+      };
+    | _ => []
+    };
+  of_exp(t);
+};
+
+/* every member written is a member, whatever is unfinished before it: with a
+   hole among them, the module's type is unknown. Not for the
+   same text typed: a `let` typed after an unfinished member is read as an
+   expression's, and stays one */
+let lost_member = (~root: Sort.t, seed: int): option(string) => {
+  let (names, tokens, gone) = unfinished_members(~root, seed);
+  let src = Broken.text(~without=gone, tokens);
+  let deleted = Broken.deleted(~root, tokens, gone);
+  let items = CanonicalCompletion.complete_items(~sort=root, deleted);
+  let has = members_of(term(~root, items));
+  let lost =
+    has == List.map(~f=Option.some, names)
+      ? []
+      : [
+        "has "
+        ++ String.concat(
+             ~sep=" ",
+             List.map(~f=Option.value(~default="?"), has),
+           )
+        ++ ":\n"
+        ++ Printer.of_segment(
+             ~holes="?",
+             ~concave_holes="~",
+             items.completed_seg,
+           ),
+      ];
+  switch (lost @ completion(~root, deleted)) {
+  | [] => None
+  | why => Some(String.concat(~sep="\n", [src, ...why]))
+  };
+};
+
+let members_law =
+  holds(
+    ~quick=8,
+    ~count=1500,
+    ~differs=lost_member,
+    "a module has every member written, unfinished or not",
+  );
+
 /* the smallest of each kind, and where the opener goes */
 let openers: list((string, Sort.t, string, string)) = [
   ("over a `;`", Exp, "1;\n2)", "(1;\n2)"),
@@ -891,5 +1024,6 @@ let tests = (
   @ [member_two_case, opened_case, owed_space]
   @ law
   @ one_edit_law
-  @ kept_law,
+  @ kept_law
+  @ members_law,
 );

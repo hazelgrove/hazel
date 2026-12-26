@@ -1262,6 +1262,17 @@ let seal =
   go(List.rev(seg), []);
 };
 
+/* the shapes beside a segment that is a prefix of its level, cut where a member
+   ends, when what [follows] is there, and else a level: what a regrout of it
+   has to meet */
+let bounds = (~follows: option(follows)): (Nib.Shape.t, Nib.Shape.t) => (
+  Nib.Shape.concave(),
+  switch (Option.bind(follows, ~f=f => Piece.shapes(f.head))) {
+  | Some((l, _)) => l
+  | None => Nib.Shape.concave()
+  },
+);
+
 /* open right slots (not a `;`, nor a `{`'s member list) before a member
    head ([follows] past the end), which no slot holds: the member ends
    there */
@@ -2015,15 +2026,7 @@ let rec complete_segment =
   let line = at_members(sort) || cut ? line : None;
   let partitioned = partition_segment(~use_indent_heuristic, ~line, seg);
   let ends = member_ends(~line, ~sort, ~follows, seg, partitioned);
-  /* [follows]: [seg] is a prefix of its level, cut where a member ends;
-     the regrout meets what follows as it is */
-  let bounds = (
-    Nib.Shape.concave(),
-    switch (Option.bind(follows, ~f=f => Piece.shapes(f.head))) {
-    | Some((l, _)) => l
-    | None => Nib.Shape.concave()
-    },
-  );
+  let bounds = bounds(~follows);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
     List.length(partitioned) <= 1 && Option.is_none(follows)
@@ -2911,8 +2914,8 @@ let derive_insertions =
 /* === Integration Points === */
 
 /* per-item completion over Segment.top_items. a complete item comes back
- * physically unchanged, so pointer-keyed layers downstream (MakeTerm.Incr,
- * Measured.Incr) stay local to the edit. an item whose completion runs
+ * physically unchanged, so what is kept downstream by a piece's pointer
+ * stays local to the edit. an item whose completion runs
  * off its end may depend on what follows, so it is widened by its
  * successor and redone; one after an unfinished one is re-molded (see
  * [remolded]). that it is read as what complete_segment_deep completes,
@@ -2983,11 +2986,13 @@ let items_widened: ref(int) = ref(0); /* observability for tests */
 /* an open tile molds everything after it into its slot (`let foo` reads
    the rest as patterns), and whole completion re-molds the lot at the
    root sort. [item] so re-molded and regrouted, when that changes it */
-let remolded = (~sort: Sort.t, item: Segment.t): option(Segment.t) => {
+let remolded =
+    (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
+    : option(Segment.t) => {
   let r = Segment.remold(item, sort);
   Segment.same_tiles(item, r)
     ? None
-    : Some(Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), r));
+    : Some(Segment.regrout(bounds(~follows), r));
 };
 
 /* the editor rewraps the secondaries an open tile reaches on every key
@@ -3010,23 +3015,27 @@ let same_pieces = (a: Segment.t, b: Segment.t): bool =>
 /* [remolded], memoized like items (only items after an unfinished one ask).
    A miss keeps the last reading's pieces where the new ones equal them,
    so the layers keyed on pieces (MakeTerm's member memo) still hit */
-let remold_cache: Swept.t((Sort.t, Id.t), (Segment.t, option(Segment.t))) =
+let remold_cache:
+  Swept.t((Sort.t, Id.t), (Segment.t, option(follows), option(Segment.t))) =
   Swept.mk();
-let remolded_item = (~sort: Sort.t, item: Segment.t): option(Segment.t) =>
+let remolded_item =
+    (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
+    : option(Segment.t) =>
   switch (item) {
   | [] => None
   | [p, ..._] =>
     let key = (sort, Piece.id(p));
     switch (Swept.find_opt(remold_cache, key)) {
-    | Some((ps, r)) when same_pieces(ps, item) => r
+    | Some((ps, f, r))
+        when same_pieces(ps, item) && same_follows(f, follows) => r
     | last =>
       let r =
-        switch (last, remolded(~sort, item)) {
-        | (Some((_, Some(old))), Some(neu)) =>
+        switch (last, remolded(~sort, ~follows, item)) {
+        | (Some((_, _, Some(old))), Some(neu)) =>
           Some(Segment.restore_identity(old, neu))
         | (_, r) => r
         };
-      Swept.replace(remold_cache, key, (item, r));
+      Swept.replace(remold_cache, key, (item, follows, r));
       r;
     };
   };
@@ -3394,12 +3403,12 @@ and complete_members =
 and complete_opened =
     (~line, ~sort, ~follows, item: Segment.t): completion_result =>
   if (List.is_empty(Segment.incomplete_tiles_deep(item))) {
-    remolded_item(~sort, item)
+    remolded_item(~sort, ~follows, item)
     |> Option.value(~default=item)
     |> complete_item(~line, ~sort, ~follows);
   } else {
     let r = complete_item(~line, ~sort, ~follows, item);
-    switch (remolded(~sort, r.completed_seg)) {
+    switch (remolded(~sort, ~follows, r.completed_seg)) {
     | None => r
     | Some(seg) =>
       let ended = complete_item_uncached(~line, ~sort, ~follows, seg);

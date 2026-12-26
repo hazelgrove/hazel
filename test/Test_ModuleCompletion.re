@@ -79,6 +79,39 @@ let text = (z: Zipper.t): string =>
     Zipper.unselect_and_zip(~erase_buffer=true, z),
   );
 
+/* the members the semantics reads of module Shop after [keys], typed at the end
+   of the line [line] of [src] */
+let shop =
+    (~root: Sort.t, ~src: string, ~line: string, keys: string, names, ()) => {
+  let z = List.last_exn(type_line(~root, at_line(~root, src, line), keys));
+  let completed =
+    CanonicalCompletion.complete_items(
+      ~sort=root,
+      MakeTerm.semantic_source(z),
+    );
+  check(
+    list(option(string)),
+    text(z)
+    ++ "\nread as\n"
+    ++ Printer.of_segment(~holes="?", completed.completed_seg),
+    List.map(~f=Option.some, names),
+    Test_CompletionLaw.(members_of(term(~root, completed))),
+  );
+};
+let shops = [
+  (
+    "two unfinished members in a row",
+    shop(
+      ~root=Exp,
+      ~src=
+        "module Shop = {\n  let price = 3;\n  let count = 2\n} in\nShop.price",
+      ~line="  let price = 3;",
+      "let tax = (1\nlet z = (2",
+      ["price", "tax", "z", "count"],
+    ),
+  ),
+];
+
 /* ---- the Modules slide's shapes ---- */
 
 let counter = "module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after";
@@ -686,6 +719,11 @@ let tests = (
     sibling_keys,
   )
   @ [test_case("a new let-chain link", `Quick, chain_link)]
+  @ List.map(
+      ~f=
+        ((name, f)) => test_case("a module's members: " ++ name, `Quick, f),
+      shops,
+    )
   @ List.map(
       ~f=
         ((name, _, _, _, _) as c) =>
