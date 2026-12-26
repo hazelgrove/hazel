@@ -1472,13 +1472,12 @@ module Selection = {
 };
 
 module View = {
-  open Virtual_dom.Vdom;
   type event =
     | MakeActive(Selection.t);
 
   let view =
       (
-        ~globals,
+        ~globals: Globals.t,
         ~signal: event => 'a,
         ~inject: Update.t => 'a,
         ~inject_explainthis,
@@ -1490,130 +1489,36 @@ module View = {
     | Code({ editor, stack, _ }) =>
       (SlideContent.get_content(current.name) |> Option.to_list)
       @ {
-        let view =
-            (
-              ~inject,
-              ~selected,
-              ~escape=?,
-              ~cull=true,
-              ~result_kind=`StatusLine,
-              editor,
-            ) =>
-          CellEditor.View.view(
-            ~escape?,
-            ~cull,
-            ~globals,
-            ~signal=
-              fun
-              | MakeActive(selection) =>
-                signal(MakeActive(Cell(selection))),
-            ~inject,
-            ~selected,
-            ~mode=Editable,
-            ~result_kind,
-            editor,
-          );
         let selected =
           switch (selected) {
           | Some(Selection.Cell(s)) => Some(s)
           | Some(Drv(_) | TextBox)
           | None => None
           };
-        let stack_action = a => inject(Update.Stack(a));
-        let button = (title, label, a) =>
-          Node.button(
-            ~attrs=[
-              Attr.title(title),
-              Attr.create("aria-label", title),
-              Attr.on_click(_ => stack_action(a)),
-            ],
-            [Node.text(label)],
-          );
-        let count = List.length(stack.panes);
-        switch (stack.panes) {
-        | [] => [
-            view(
-              ~inject=a => inject(Update.CellAction(a)),
-              ~selected,
-              editor,
-            ),
-          ]
-        | panes => [
-            Node.div(
-              ~attrs=[Attr.class_("cell-toolbar")],
-              [button("Show whole program", "Whole program", Join)],
-            ),
-            ...List.mapi(
-                 panes,
-                 ~f=(i, (id, local)) => {
-                   let active = CellStack.active(stack, id);
-                   let last = i + 1 == count;
-                   /* The value drawer belongs below the entire stack. Keep
-                      the probe state intact for all edits. */
-                   let local: CodeEditable.Model.t =
-                     if (last) {
-                       local;
-                     } else {
-                       let e: Editor.t = (local: CodeEditable.Model.t).editor;
-                       let zipper =
-                         Zipper.update_refractors(e.state.zipper, r =>
-                           {
-                             ...r,
-                             tail_target: None,
-                           }
-                         );
-                       {
-                         ...local,
-                         editor: {
-                           ...e,
-                           state: {
-                             ...e.state,
-                             zipper,
-                           },
-                         },
-                       };
-                     };
-                   Node.div(
-                     ~key=Id.to_string(id),
-                     ~attrs=[
-                       Attr.classes([
-                         "program-cell",
-                         active ? "current" : "",
-                         Program.has_padding(id, local.editor.syntax.segment)
-                           ? "padded" : "",
-                       ]),
-                     ],
-                     [
-                       button("Close cell", {js|×|js}, Close(id)),
-                       view(
-                         ~inject=
-                           fun
-                           | CellEditor.Update.MainEditor(a) =>
-                             stack_action(In(id, a))
-                           | DrawerRows(_) as a =>
-                             inject(Update.CellAction(a))
-                           | ResultAction(a) =>
-                             inject(Update.CellAction(ResultAction(a))),
-                         ~escape=d => stack_action(Leave(id, d)),
-                         ~selected=active ? selected : None,
-                         ~cull=false,
-                         /* Tests and proofs are marked where they stand. Only
-                            the elaboration, shown when nothing is run, is of
-                            the whole program. */
-                         ~result_kind=
-                           last || globals.settings.core.dynamics
-                             ? `StatusLine : `NoResults,
-                         {
-                           ...editor,
-                           editor: local,
-                         },
-                       ),
-                     ],
-                   );
-                 },
-               ),
-          ]
-        };
+        CellStack.View.view(
+          ~stack_action=a => inject(Update.Stack(a)),
+          ~inject=a => inject(Update.CellAction(a)),
+          ~selected,
+          ~dynamics=globals.settings.core.dynamics,
+          ~draw=
+            (~inject, ~escape, ~selected, ~cull, ~status, editor) =>
+              CellEditor.View.view(
+                ~escape?,
+                ~cull,
+                ~globals,
+                ~signal=
+                  fun
+                  | MakeActive(selection) =>
+                    signal(MakeActive(Cell(selection))),
+                ~inject,
+                ~selected,
+                ~mode=Editable,
+                ~result_kind=status ? `StatusLine : `NoResults,
+                editor,
+              ),
+          stack,
+          editor,
+        );
       }
     | Drv(m) =>
       DerivationExerciseMode.View.view(

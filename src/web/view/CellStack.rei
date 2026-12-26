@@ -17,3 +17,26 @@ type action =
 let update:
   (~settings: Settings.t, action, t, CellEditor.Model.t) =>
   Updated.t((t, CellEditor.Model.t));
+
+module View: {
+  let view:
+    (
+      ~stack_action: action => Ui_effect.t(unit),
+      ~inject: CellEditor.Update.t => Ui_effect.t(unit),
+      ~selected: option(CellEditor.Selection.t),
+      ~dynamics: bool,
+      ~draw:
+        (
+          ~inject: CellEditor.Update.t => Ui_effect.t(unit),
+          ~escape: option(Direction.t => Ui_effect.t(unit)),
+          ~selected: option(CellEditor.Selection.t),
+          ~cull: bool,
+          ~status: bool,
+          CellEditor.Model.t
+        ) =>
+        Virtual_dom.Vdom.Node.t,
+      t,
+      CellEditor.Model.t
+    ) =>
+    list(Virtual_dom.Vdom.Node.t);
+};

@@ -328,3 +328,110 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
     }
   };
 };
+
+module View = {
+  open Virtual_dom.Vdom;
+  let view =
+      (
+        ~stack_action,
+        ~inject,
+        ~selected,
+        ~dynamics,
+        ~draw,
+        stack,
+        editor: CellEditor.Model.t,
+      ) => {
+    let button = (title, label, a) =>
+      Node.button(
+        ~attrs=[
+          Attr.title(title),
+          Attr.create("aria-label", title),
+          Attr.on_click(_ => stack_action(a)),
+        ],
+        [Node.text(label)],
+      );
+    let count = List.length(stack.panes);
+    switch (stack.panes) {
+    | [] => [
+        draw(
+          ~inject,
+          ~escape=None,
+          ~selected,
+          ~cull=true,
+          ~status=true,
+          editor,
+        ),
+      ]
+    | panes => [
+        Node.div(
+          ~attrs=[Attr.class_("cell-toolbar")],
+          [button("Show whole program", "Whole program", Join)],
+        ),
+        ...List.mapi(
+             panes,
+             ~f=(i, (id, local)) => {
+               let active = active(stack, id);
+               let last = i + 1 == count;
+               /* The value drawer belongs below the entire stack. Keep
+                  the probe state intact for all edits. */
+               let local: CodeEditable.Model.t =
+                 if (last) {
+                   local;
+                 } else {
+                   let e: Editor.t = (local: CodeEditable.Model.t).editor;
+                   let zipper =
+                     Zipper.update_refractors(e.state.zipper, r =>
+                       {
+                         ...r,
+                         tail_target: None,
+                       }
+                     );
+                   {
+                     ...local,
+                     editor: {
+                       ...e,
+                       state: {
+                         ...e.state,
+                         zipper,
+                       },
+                     },
+                   };
+                 };
+               Node.div(
+                 ~key=Id.to_string(id),
+                 ~attrs=[
+                   Attr.classes([
+                     "program-cell",
+                     active ? "current" : "",
+                     Program.has_padding(id, local.editor.syntax.segment)
+                       ? "padded" : "",
+                   ]),
+                 ],
+                 [
+                   button("Close cell", {js|×|js}, Close(id)),
+                   draw(
+                     ~inject=
+                       fun
+                       | CellEditor.Update.MainEditor(a) =>
+                         stack_action(In(id, a))
+                       | (ResultAction(_) | DrawerRows(_)) as a => inject(a),
+                     ~escape=Some(d => stack_action(Leave(id, d))),
+                     ~selected=active ? selected : None,
+                     ~cull=false,
+                     /* Tests and proofs are marked where they stand. Only
+                        the elaboration, shown when nothing is run, is of
+                        the whole program. */
+                     ~status=last || dynamics,
+                     {
+                       ...editor,
+                       editor: local,
+                     },
+                   ),
+                 ],
+               );
+             },
+           ),
+      ]
+    };
+  };
+};
