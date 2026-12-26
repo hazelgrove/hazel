@@ -30,6 +30,7 @@ let read_file:
   (Js_of_ocaml.Js.t(#Js_of_ocaml.File.blob), option(string) => unit) => unit;
 let reset_file_input: string => unit;
 let confirm: string => bool;
+let focus_no_scroll: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
 let focus_page: unit => unit;
 let install_text_selection_guards: unit => unit;
 let active_cell_id: string;

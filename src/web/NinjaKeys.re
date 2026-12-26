@@ -15,35 +15,48 @@ let open_command_palette = (): unit => {
   );
 };
 
-let of_contextual_action =
-    (action: ContextualAction.t)
-    : {
-        .
-        "handler": Js.readonly_prop(unit => unit),
-        "id": Js.readonly_prop(string),
-        "mdIcon": Js.readonly_prop(Js.optdef(string)),
-        "hotkey": Js.readonly_prop(Js.optdef(string)),
-        "title": Js.readonly_prop(string),
-        "section": Js.readonly_prop(Js.optdef(string)),
-      } => {
+/* Both palettes hand these fields to the web component. An OCaml
+   string or closure is opaque to JavaScript under wasm_of_ocaml. */
+type item = Js.t({
+  .
+  handler: Js.readonly_prop(Js.callback(unit => unit)),
+  id: Js.readonly_prop(Js.t(Js.js_string)),
+  title: Js.readonly_prop(Js.t(Js.js_string)),
+  mdIcon: Js.readonly_prop(Js.optdef(Js.t(Js.js_string))),
+  hotkey: Js.readonly_prop(Js.optdef(Js.t(Js.js_string))),
+  section: Js.readonly_prop(Js.optdef(Js.t(Js.js_string))),
+  keywords: Js.readonly_prop(Js.optdef(Js.t(Js.js_string))),
+});
+
+let item = (~id, ~title, ~section=?, ~mdIcon=?, ~hotkey=?, ~keywords=?, run): item => {
+  let text = s => Js.Optdef.option(Option.map(s, ~f=Js.string));
   [%js
    {
-     val id = action.label;
-     val title = action.label;
-     val mdIcon = Js.Optdef.option(action.mdIcon);
-     val hotkey = Js.Optdef.option(action.hotkey);
-     val section = Js.Optdef.option(action.section);
-     val handler =
-       () => {
-         switch (action.update_action) {
-         | Some(effect) =>
-           Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(effect)
-         | None => print_endline("Could not find action for " ++ action.label)
-         };
-       }
+     val id = Js.string(id);
+     val title = Js.string(title);
+     val mdIcon = text(mdIcon);
+     val hotkey = text(hotkey);
+     val section = text(section);
+     val keywords = text(keywords);
+     val handler = Js.wrap_callback(_ => run())
    }
   ];
 };
+
+let of_contextual_action = (action: ContextualAction.t) =>
+  item(
+    ~id=action.label,
+    ~title=action.label,
+    ~mdIcon=?action.mdIcon,
+    ~hotkey=?action.hotkey,
+    ~section=?action.section,
+    () =>
+      switch (action.update_action) {
+      | Some(effect) =>
+        Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(effect)
+      | None => print_endline("Could not find action for " ++ action.label)
+      },
+  );
 
 /* The Shortcuts config slide wins over the
    ShortcutAction registry defaults. An action the config leaves Unbound maps to

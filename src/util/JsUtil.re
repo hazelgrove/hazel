@@ -65,10 +65,8 @@ let precise_timestamp = (): float =>
   Js.to_float(Js.Unsafe.global##.performance##now());
 
 let print_timestamp = (ts: float): string => {
-  let date =
-    Js.Unsafe.new_obj(Js.date_fromTimeValue, [|Js.Unsafe.inject(ts)|]);
-  let date_str = date##toLocaleString(Js.undefined, Js.undefined);
-  date_str;
+  let date: Js.t(Js.date) = Js.Unsafe.new_obj(Js.date_fromTimeValue, [|Js.Unsafe.inject(Js.float(ts))|]);
+  Js.to_string(date##toLocaleString);
 };
 
 let download_string_file =
@@ -114,14 +112,19 @@ let confirm = message => {
   Js.to_bool(Dom_html.window##confirm(Js.string(message)));
 };
 
+/* The typed focus method takes no options. Keep this one binding for
+   projectors, cell changes and probe navigation. */
+let focus_no_scroll = (el: Js.t(Dom_html.element)): unit =>
+  Js.Unsafe.coerce(el)##focus(
+    Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
+  );
+
 /* Where keyboard focus rests when nothing more specific holds it: incr_dom
    makes the app root focusable, so page-level key handlers still see keys. */
 let focus_page = () =>
   switch (get_elem_by_id_opt("page")) {
   | Some(el) =>
-    Js.Unsafe.coerce(el)##focus(
-      Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
-    )
+    focus_no_scroll(el)
   | None => ()
   };
 
@@ -179,9 +182,7 @@ let focus_active_editor = () =>
     )
   ) {
   | Some(el) =>
-    Js.Unsafe.coerce(el)##focus(
-      Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
-    )
+    focus_no_scroll(el)
   | None => focus_page()
   };
 
@@ -197,14 +198,7 @@ let active_cell_id = "active-code-editor";
 let focus_active_cell = (): bool =>
   switch (get_elem_by_id_opt(active_cell_id)) {
   | Some(elem) =>
-    let _: unit =
-      Js.Unsafe.meth_call(
-        elem,
-        "focus",
-        [|
-          Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
-        |],
-      );
+    focus_no_scroll(elem);
     true;
   | None => false
   };
@@ -372,11 +366,6 @@ let find_scroll_container =
  * not mounted / no scroll container. Measures the first cell that has not
  * opted out of culling (CodeWithStatics `cull-scope`, CellEditor ~cull). */
 let code_viewport_geometry = (): option((float, float)) => {
-  let rect_prop = (el, prop): float =>
-    Js.Unsafe.get(
-      Js.Unsafe.meth_call(el, "getBoundingClientRect", [||]),
-      prop,
-    );
   switch (
     Js.Opt.to_option(
       Dom_html.document##querySelector(
@@ -389,12 +378,12 @@ let code_viewport_geometry = (): option((float, float)) => {
     switch (find_scroll_container(code)) {
     | None => None
     | Some(container) =>
-      let scroll_top =
-        Float.max(
-          0.,
-          rect_prop(container, "top") -. rect_prop(code, "top"),
-        );
-      Some((scroll_top, rect_prop(container, "height")));
+      let rect = container##getBoundingClientRect;
+      let scroll_top = Float.max(
+        0.,
+        Js.to_float(rect##.top) -. Js.to_float(code##getBoundingClientRect##.top),
+      );
+      Some((scroll_top, Js.to_float(rect##.height)));
     }
   };
 };
@@ -462,8 +451,8 @@ module CodeScroll = {
    * setup_focus_bar_scroll_compensation. */
   let scroll_by = (scroller: Js.t(Dom_html.element), delta: float): unit =>
     if (Float.(delta != 0.)) {
-      let current: float = Js.Unsafe.get(scroller, Js.string("scrollLeft"));
-      Js.Unsafe.set(scroller, Js.string("scrollLeft"), current +. delta);
+      let current = Js.to_float(scroller##.scrollLeft);
+      scroller##.scrollLeft := Js.float(current +. delta);
     };
 
   let reveal_delta =
@@ -681,10 +670,10 @@ let scroll_main_by = (dy: float): unit =>
   Js.Opt.iter(
     Dom_html.document##getElementById(Js.string("main")),
     main => {
-      let st: float = Js.Unsafe.get(main, Js.string("scrollTop"));
+      let st: float = Js.to_float(main##.scrollTop);
       let target = st +. dy +. main_scroll_carry^;
-      Js.Unsafe.set(main, Js.string("scrollTop"), target);
-      let landed: float = Js.Unsafe.get(main, Js.string("scrollTop"));
+      main##.scrollTop := Js.float(target);
+      let landed: float = Js.to_float(main##.scrollTop);
       /* rounding only; a clamp at either scroll end isn't carried */
       main_scroll_carry :=
         Float.(abs(target -. landed) < 1.) ? target -. landed : 0.;
@@ -700,11 +689,8 @@ let scroll_main_by = (dy: float): unit =>
  * trackpad scrolling), and OCaml int ops compile to JS `| 0` which truncates
  * the fractional part, causing visible drift on each toggle. */
 let focus_bar_observer_installed = ref(false);
-let get_height = el =>
-  Js.Unsafe.get(
-    Js.Unsafe.meth_call(el, "getBoundingClientRect", [||]),
-    "height",
-  );
+let get_height = (el: Js.t(Dom_html.element)) =>
+  Js.to_float(el##getBoundingClientRect##.height);
 let setup_focus_bar_scroll_compensation = () =>
   if (! focus_bar_observer_installed^) {
     let bar =
@@ -716,10 +702,8 @@ let setup_focus_bar_scroll_compensation = () =>
       | _ => None
       };
     switch (bar, main) {
-    | (Some(bar_el), Some(main_el)) =>
+    | (Some(bar), Some(main)) =>
       focus_bar_observer_installed := true;
-      let bar = Js.Unsafe.coerce(bar_el);
-      let main = Js.Unsafe.coerce(main_el);
       let last_height: ref(float) = ref(get_height(bar));
       let callback =
         Js.wrap_callback(_entries => {
@@ -727,7 +711,7 @@ let setup_focus_bar_scroll_compensation = () =>
           let delta = new_height -. last_height^;
           last_height := new_height;
           let scroll_top: float =
-            Js.Unsafe.get(main, Js.string("scrollTop"));
+            Js.to_float(main##.scrollTop);
           if (Float.(delta != 0.0) && Float.(scroll_top > 0.0)) {
             scroll_main_by(delta);
           };
@@ -974,9 +958,8 @@ let navigate_probes =
   for (i in 0 to len - 1) {
     switch (elements##item(i) |> Js.Opt.to_option) {
     | Some(el) =>
-      let el = Js.Unsafe.coerce(el);
       let rect = el##getBoundingClientRect;
-      items := [(el, rect##.top, rect##.left), ...items^];
+      items := [(el, Js.to_float(rect##.top), Js.to_float(rect##.left)), ...items^];
     | None => ()
     };
   };
@@ -999,7 +982,7 @@ let navigate_probes =
   List.iteri(
     ~f=
       (i, (el, _, _)) =>
-        if (phys_equal(el, Js.Unsafe.coerce(current))) {
+        if (Js.strict_equals(el, current)) {
           current_idx := i;
         },
     sorted,
@@ -1030,10 +1013,8 @@ let navigate_probes =
     };
   switch (find_target(current_idx^ + offset)) {
   | Some(el) =>
-    el##focus(
-      Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
-    );
-    scroll_vertically_into_view_ancestors(Js.Unsafe.coerce(el));
+    focus_no_scroll(el);
+    scroll_vertically_into_view_ancestors(el);
     let probe_id_str =
       el##getAttribute(Js.string("data-probe-id")) |> Js.Opt.to_option;
     Option.bind(probe_id_str, ~f=s => Id.of_string(Js.to_string(s)));

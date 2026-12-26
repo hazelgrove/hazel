@@ -178,7 +178,7 @@ let cancel = (): unit => {
 let worker_ref:
   ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
   ref(None);
-let current = w => Option.exists(worker_ref^, ~f=phys_equal(w));
+let current = w => Option.exists(worker_ref^, ~f=Js.strict_equals(w));
 let startup_timeout_id = ref(None);
 let waiting: ref(option(unit => unit)) = ref(None);
 let on_engine_change: ref(unit => unit) = ref(() => ());

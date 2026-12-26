@@ -270,7 +270,7 @@ module Selection = {
 
   let is_command_palette_open = (): bool => {
     let palette = JsUtil.get_elem_by_id("ninja-keys");
-    Js.Unsafe.get(palette, "opened");
+    Js.to_bool(Js.Unsafe.get(palette, "opened"));
   };
 
   let get_cursor_info =

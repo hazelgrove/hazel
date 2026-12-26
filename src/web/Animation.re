@@ -47,14 +47,8 @@ module Js = {
     };
   };
 
-  let client_height = (): float =>
-    Js.Optdef.get(
-      Js.Unsafe.get(Dom_html.document, "documentElement")##.clientHeight, _ =>
-      0.0
-    );
-
-  let inner_height = (): float =>
-    Js.Optdef.get(Js.Unsafe.get(Dom_html.window, "innerHeight"), _ => 0.0);
+  let client_height = () => float_of_int(Dom_html.document##.documentElement##.clientHeight);
+  let inner_height = () => float_of_int(Dom_html.window##.innerHeight);
 
   let check_visible = (client_height, inner_height, box: box): bool => {
     let viewHeight = Float.max(client_height, inner_height);
@@ -176,7 +170,7 @@ let go = (): unit =>
    previous glide is still in flight reads as decoration lag */
 let last_caret_glide: ref(float) = ref(0.);
 let caret_glide_available = (): bool => {
-  let now: float = Js_of_ocaml.Js.Unsafe.global##.Date##now();
+  let now = JsUtil.timestamp();
   if (now -. last_caret_glide^ > 170.) {
     last_caret_glide := now;
     true;

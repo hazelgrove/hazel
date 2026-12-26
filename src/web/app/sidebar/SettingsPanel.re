@@ -224,7 +224,7 @@ let view =
               Attr.placeholder("Filter settings"),
               Attr.property(
                 "autocomplete",
-                Js_of_ocaml.Js.Unsafe.inject("off"),
+                Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string("off")),
               ),
               Attr.value(globals.settings_filter),
               Attr.on_input_js_of_ocaml((_, v) =>

@@ -307,32 +307,33 @@ let resetElementStyles = () => {
 };
 
 let resize_handle = (): Node.t => {
-  let isResizing = ref(false);
-
-  let rec handle_mousemove = event => {
-    if (isResizing^) {
-      let current_x = Js.Unsafe.coerce(event)##.clientX;
-      let window_width = Dom_html.window##.innerWidth;
-      let persistent_width = 38.9;
-      let new_width =
-        max(400, window_width - current_x - int_of_float(persistent_width));
-      updateElementStyles(new_width);
-    };
-    ();
-  }
-  and handle_mouseup = _ => {
-    isResizing := false;
-    let doc = Js.Unsafe.coerce(Dom_html.document);
-    let _ = doc##removeEventListener("mousemove", handle_mousemove);
-    let _ = doc##removeEventListener("mouseup", handle_mouseup);
-    ();
+  /* Keep the listener ids so release removes exactly the installed
+     JavaScript callbacks, including on a Wasm page. */
+  let listeners = ref([]);
+  let handle_mousemove = event => {
+    let current_x = int_of_float(Js.to_float(event##.clientX));
+    let window_width = Dom_html.window##.innerWidth;
+    let persistent_width = 38.9;
+    let new_width =
+      max(400, window_width - current_x - int_of_float(persistent_width));
+    updateElementStyles(new_width);
+    Js._true;
+  };
+  let handle_mouseup = _ => {
+    List.iter(listeners^, ~f=Dom.removeEventListener);
+    listeners := [];
+    Js._true;
   };
 
   let handle_mousedown = _ => {
-    isResizing := true;
-    let doc = Js.Unsafe.coerce(Dom_html.document);
-    let _ = doc##addEventListener("mousemove", handle_mousemove);
-    let _ = doc##addEventListener("mouseup", handle_mouseup);
+    let listen = (event, handler) =>
+      Dom.addEventListener(Dom_html.document, event, Dom.handler(handler), Js._false);
+    if (List.is_empty(listeners^)) {
+      listeners := [
+        listen(Dom_html.Event.mousemove, handle_mousemove),
+        listen(Dom_html.Event.mouseup, handle_mouseup),
+      ];
+    };
     Effect.Ignore;
   };
 

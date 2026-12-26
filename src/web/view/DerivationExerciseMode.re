@@ -684,38 +684,21 @@ module NinjaKeys = {
       | None => ()
       };
 
-    let from_rule =
-        (rule: RuleImage.t)
-        : {
-            .
-            "handler": Js.readonly_prop(unit => unit),
-            "id": Js.readonly_prop(string),
-            "title": Js.readonly_prop(string),
-            "section": Js.readonly_prop(Js.optdef(string)),
-            "keywords": Js.readonly_prop(string),
-          } => {
+    let from_rule = (rule: RuleImage.t) => {
       open RuleImage;
-      [%js
-       {
-         val id = sexp_of_t(rule) |> Sexplib.Sexp.to_string;
-         val title = show(rule);
-         val section = Js.Optdef.option(Some(show_kind(of_kind(rule))));
-         val handler =
-           () =>
-             Ui_effect.Expert.handle(
-               ~on_exn=raise,
-               M.schedule_action(
-                 MapEditor(
-                   DerivationExercise.switch_rule(
-                     ~pos=M.pos,
-                     ~rule=Some(rule),
-                   ),
-                 ),
-               ),
-             );
-         val keywords = keywords(rule) |> String.concat(~sep=" ")
-       }
-      ];
+      NinjaKeys.item(
+        ~id=sexp_of_t(rule) |> Sexplib.Sexp.to_string,
+        ~title=show(rule),
+        ~section=show_kind(of_kind(rule)),
+        ~keywords=keywords(rule) |> String.concat(~sep=" "),
+        () =>
+          Ui_effect.Expert.handle(
+            ~on_exn=raise,
+            M.schedule_action(
+              MapEditor(DerivationExercise.switch_rule(~pos=M.pos, ~rule=Some(rule))),
+            ),
+          ),
+      );
     };
 
     let set_data = () => {

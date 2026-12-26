@@ -234,7 +234,7 @@ let title_of = (rel: string): string => {
 
 /* Deterministic per-index fallback id, for slides without an id= flag. */
 let id_string = (i: int): string =>
-  Printf.sprintf("%08x-7507-4000-8000-000000000000", 0x70000000 + i);
+  Printf.sprintf("7%07x-7507-4000-8000-000000000000", i);
 
 /* Fast-first text->zipper (FastParse, then the recovering parser); a
    total parse failure loads an empty buffer rather than failing. */

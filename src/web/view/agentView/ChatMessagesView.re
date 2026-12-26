@@ -689,7 +689,7 @@ module ChatMessagesScrollHook = {
     };
   };
   let follow_grace_ms = 1500.;
-  let now = (): float => Js.Unsafe.coerce(Js.Unsafe.global)##._Date##now();
+  let now = JsUtil.timestamp;
 
   module Input = {
     [@deriving sexp_of]
@@ -701,16 +701,14 @@ module ChatMessagesScrollHook = {
   let bottom_slack_px = 12.0;
 
   let is_near_bottom = (el: Js.t(Dom_html.element)): bool => {
-    let h = Js.Unsafe.coerce(el);
-    let st = float_of_int(h##.scrollTop);
-    let ch = float_of_int(h##.clientHeight);
-    let sh = float_of_int(h##.scrollHeight);
+    let st = Js.to_float(el##.scrollTop);
+    let ch = float_of_int(el##.clientHeight);
+    let sh = float_of_int(el##.scrollHeight);
     Float.(sh -. st -. ch <= bottom_slack_px);
   };
 
   let scroll_to_bottom = (el: Js.t(Dom_html.element)): unit => {
-    let h = Js.Unsafe.coerce(el);
-    h##.scrollTop :=  h##.scrollHeight;
+    el##.scrollTop := Js.float(float_of_int(el##.scrollHeight));
   };
 
   /** After vdom patch, flex layout and user-message textarea autosize (rAF + [delay 0])
@@ -1040,7 +1038,7 @@ let view =
                       clss(["user-message-input"]),
                       Attr.id(unique_id),
                       Attr.value(user_msg.content),
-                      Attr.property("autocomplete", Js.Unsafe.inject("off")),
+                      Attr.property("autocomplete", Js.Unsafe.inject(Js.string("off"))),
                       Attr.on_focus_js_of_ocaml(_ => {
                         JsUtil.delay(0.0, () => autosize_textarea(unique_id));
                         Effect.Many([
@@ -1062,7 +1060,7 @@ let view =
                       }),
                       Attr.on_keydown_js_of_ocaml(event => {
                         let key =
-                          Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
+                          Js.Optdef.to_option(event##.key) |> Option.map(~f=Js.to_string);
                         let shift_pressed = Key.shift_held(event);
                         switch (key) {
                         | Some("Enter") when !shift_pressed =>
