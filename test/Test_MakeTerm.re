@@ -38,13 +38,20 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
-      test_case("An unknown operator starts an expression item", `Quick, () => {
-        exp_check(parse_exp("{ ? !!! type e = ?; 1 }"), "{ !!! type e = ?; 1 }");
-        exp_check(
-          parse_exp("1 : { let x; ? !!! let y }"),
-          "1 : { let x; !!! let y }",
-        );
-      }),
+      test_case(
+        "An unknown operator starts an expression item",
+        `Quick,
+        () => {
+          exp_check(
+            parse_exp("{ ? !!! type e = ?; 1 }"),
+            "{ !!! type e = ?; 1 }",
+          );
+          exp_check(
+            parse_exp("1 : { let x; ? !!! let y }"),
+            "1 : { let x; !!! let y }",
+          );
+        },
+      ),
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
       /* Text over 100 characters is parsed in pieces split at whitespace; a
          split must not separate a type's `...` from its operand. */
@@ -133,10 +140,20 @@ let tests =
           {|{ 1; ^w^ @< (^_^) >; 2 }|},
         )
       ),
-      test_case("A hole split off a module item stands alone", `Quick, () => {
-        exp_check(parse_exp("{ module B = w; ? }"), "{ module B = w ? }");
-        exp_check(parse_exp("{ let x = 1; ^w^ }"), "{ let x = 1 ^w^ }");
-      }),
+      test_case(
+        "A hole split off a module item stands alone",
+        `Quick,
+        () => {
+          exp_check(parse_exp("{ module B = w; ? }"), "{ module B = w ? }");
+          exp_check(parse_exp("{ let x = 1; ^w^ }"), "{ let x = 1 ^w^ }");
+        },
+      ),
+      test_case("An unknown operator stays in one expression item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp("x !!! y"))]),
+          "{ x !!! y }",
+        )
+      ),
       test_case("Parenthesized sequence as a module item", `Quick, () =>
         exp_check(
           module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),
