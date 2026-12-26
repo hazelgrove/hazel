@@ -279,12 +279,13 @@
   background: var(--shard-selected);
 }
 
+/* Reserve the menu slot so bringing the pointer to a zoom or cell
+   button never moves the button out from under it. */
 .outline-more {
-  display: none;
+  visibility: hidden;
   flex: none;
   border: none;
   border-radius: 0.25em;
-  margin-left: auto;
   padding: 0 0.25em;
   background: transparent;
   color: var(--text-strong);
@@ -293,7 +294,7 @@
 }
 
 .outline-row:is(:hover, :focus-within) .outline-more {
-  display: block;
+  visibility: visible;
 }
 
 #outline-actions {

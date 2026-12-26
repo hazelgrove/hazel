@@ -7,6 +7,8 @@ type t = {
 };
 let restore: (~zoom: Id.t=?, list(Id.t)) => t;
 let active: (t, Id.t) => bool;
+let keep_zoom: (t, CellEditor.Model.t) => CellEditor.Model.t;
+let follow: (~before: Haz3lcore.Segment.t=?, t, Haz3lcore.Editor.t) => t;
 let refresh: (t, CellEditor.Model.t) => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
@@ -16,7 +18,10 @@ type action =
   | Join
   | Close(Id.t)
   | Leave(Id.t, Direction.t)
-  | In(Id.t, CodeEditable.Update.t);
+  /* On this cell, or on the current one if there is no such cell now. */
+  | In(Id.t, CodeEditable.Update.t)
+  /* On the cell that is current when the action runs. */
+  | Here(CodeEditable.Update.t);
 let update:
   (~settings: Settings.t, action, t, CellEditor.Model.t) =>
   Updated.t((t, CellEditor.Model.t));

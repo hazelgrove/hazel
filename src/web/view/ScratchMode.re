@@ -610,15 +610,19 @@ module Persist = {
             )
           );
         let with_view = (stack, agent, outline): Scratchpad.t => {
-          ...s,
-          kind:
-            Code({
-              ...code,
-              stack,
-              agent,
-              outline,
-            }),
+          let editor = CellStack.keep_zoom(stack, editor);
+          {
+            ...s,
+            kind:
+              Code({
+                stack: CellStack.follow(stack, editor.editor.editor),
+                editor,
+                agent,
+                outline,
+              }),
+          };
         };
+
         switch (loaded) {
         | Some({ kind: Code(l), _ } as slide) =>
           /* The page's own slide if it is the same, so that save_left finds it
@@ -1019,13 +1023,22 @@ module Update = {
         {
           ...code,
           agent,
-          editor,
+          /* its edits need not be where the user is looking */
+          editor: CellStack.keep_zoom(code.stack, editor),
         };
       })
     | CellAction(a) =>
       on_code(code => {
         let* editor =
           CellEditor.Update.update(~settings, ~mode=Editable, a, code.editor);
+        let editor =
+          switch (a) {
+          | MainEditor(Perform(EditEntries(_))) =>
+            CellStack.keep_zoom(code.stack, editor)
+          | MainEditor(_)
+          | ResultAction(_)
+          | DrawerRows(_) => editor
+          };
         /* A resize is quiet. The worker won't refresh the copies. */
         let stack =
           switch (a) {
@@ -1209,6 +1222,7 @@ module Update = {
                   Code({
                     ...code,
                     editor: data,
+                    stack: CellStack.restore([]),
                   }),
               },
               model.scratchpads,
@@ -1262,6 +1276,7 @@ module Update = {
                   Code({
                     ...code,
                     editor: new_data,
+                    stack: CellStack.restore([]),
                   }),
               },
               model.scratchpads,

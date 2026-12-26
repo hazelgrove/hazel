@@ -156,6 +156,7 @@ module Update = {
             | Perform(_)
             | ContextMenu(_)
             | RenameField(_)
+            | CopySelection(_)
             | DebugConsole(_) => CodeSelectable.Update.convert_action(action)
             };
           switch (selection_action) {

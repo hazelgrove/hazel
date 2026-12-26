@@ -7,6 +7,12 @@ let get_elem_by_id = id => {
   Js.Opt.get(doc##getElementById(Js.string(id)), () => {assert(false)});
 };
 
+let query_all = selector => {
+  let els = Dom_html.document##querySelectorAll(Js.string(selector));
+  List.filter_map(List.init(els##.length, ~f=Fn.id), ~f=i =>
+    Js.Opt.to_option(els##item(i))
+  );
+};
 let get_elem_by_id_opt = id =>
   switch (get_elem_by_id(id)) {
   | exception _ => None

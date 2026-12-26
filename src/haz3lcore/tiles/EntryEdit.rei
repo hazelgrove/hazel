@@ -28,3 +28,6 @@ type change = {
 };
 let apply:
   (~root: Sort.t, Segment.t, list(Id.t), op) => Core.result(change, refusal);
+/* The next apply can consume an unchanged preview. */
+let preview:
+  (~root: Sort.t, Segment.t, list(Id.t), op) => Core.result(change, refusal);

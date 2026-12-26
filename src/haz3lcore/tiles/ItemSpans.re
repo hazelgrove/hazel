@@ -545,6 +545,7 @@ let brace_of =
       Option.map(~f=br => (m, br), literal(~empty, arr[m]))
     )
   };
+
 /* a module member that is a let chain: its core [c0, c1) opens with an
    `…in` item, which the expression rule cuts */
 let opens_chain = (arr: array(Piece.t), c0: int, c1: int): bool => {

@@ -109,7 +109,7 @@ let all:
   ) =>
   list(Util.WebUtil.Node.t);
 let key_handoff:
-  (Haz3lcore.Editor.t, Util.Key.t, list(Util.Id.t)) =>
+  (Haz3lcore.Editor.t, Util.Direction.t, list(Util.Id.t)) =>
   option(Haz3lcore.Action.project);
 
 let below_wrapper:
