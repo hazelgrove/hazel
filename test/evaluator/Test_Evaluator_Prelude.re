@@ -43,12 +43,7 @@ let evaluation_test =
     evaluate(unevaluated),
   );
 
-let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  };
-};
+let parse_exp = AtOnce.exp;
 
 /* Build probe capture targets from a zipper's refractors: the union of the
  * manual and ephemeral probe ids, each paired with the refs visible at that
