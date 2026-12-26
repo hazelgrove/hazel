@@ -58,8 +58,6 @@ let escape =
 
 let row_id = id => "outline-" ++ Id.to_string(id);
 
-/* The tree only mounts visible rows. Query them when browsing instead
-   of maintaining another ordered list on every edit. */
 /* The command registry dispatches the configured shortcut. A row menu
    can use this same entry point by giving its row focus before dispatch. */
 let focused_row = () =>
@@ -69,6 +67,8 @@ let focused_row = () =>
      )
   |> Option.bind(~f=id => Id.of_string(id));
 
+/* The tree only mounts visible rows. Query them when browsing instead
+   of maintaining another ordered list on every edit. */
 let keys = (~parent, ~expanded, ~toggle, ~jump) =>
   Attr.on_keydown_js_of_ocaml(evt => {
     let move = el => {
