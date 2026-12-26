@@ -246,6 +246,10 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
       | Defined(None) => None
       };
     let seg = exp_to_seg(model);
+    /* The model goes between the parentheses of the use, `^name(model)`,
+       which delimit any expression. A tuple is the argument list itself,
+       `^name(a, b)`, so its own parentheses go; any other form, whatever a
+       defined livelit's init answers, is written as exp_to_seg writes it. */
     let seg =
       switch (model) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
