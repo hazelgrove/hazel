@@ -22,6 +22,7 @@ let copied_segment: (~shown: bool, ZipperBase.t) => Segment.t;
 let selected_text:
   (
     ~holes: string=?,
+    ~concave_holes: string=?,
     ~refractors: list((Id.t, Refractors.entry))=?,
     ~shown: bool,
     ZipperBase.t

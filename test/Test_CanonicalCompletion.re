@@ -13,10 +13,8 @@ let segment_testable =
 
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
-  /* Parser.to_segment (not bare to_zipper): the final rescan_reassemble
-     is what gloms |/=> shards into rule tiles, and Zipper.init's
-     trailing grout is stripped — matching what the editor's sem path
-     actually feeds completion. */
+  /* Parser.to_segment (not bare to_zipper) strips Zipper.init's trailing
+     grout, matching what the editor's sem path actually feeds completion. */
   switch (Parser.to_segment(~root=Exp, s)) {
   | exception _ => None
   | seg => seg
@@ -337,11 +335,7 @@ let regrout_tests = [
       let incomplete_let = must_parse("let x = 1");
       let let_tile = List.hd_exn(Segment.incomplete_tiles(incomplete_let));
       let shard_2 = make_shard(let_tile, 2);
-      let grout: Piece.t =
-        Grout({
-          id: Id.mk(),
-          shape: Convex,
-        });
+      let grout: Piece.t = Grout(Grout.mk(Convex));
 
       /* Try: incomplete_let @ [shard_2, grout] */
       let with_shard_and_grout =
@@ -1594,13 +1588,8 @@ let ordering_tests = [
    Editor.calculate's exact call. */
 let probe_tydi = (acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let statics =
-    CachedStatics.init_from_term(
-      ~settings=Test_Editing.default_settings,
-      ~is_dynamic_term=true,
-      term,
-    );
+    Test_Editing.statics_of(~settings=Test_Editing.default_settings, z);
   let ci = Indicated.ci_for_completion(z, statics.info_map);
   let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
