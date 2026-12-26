@@ -136,7 +136,7 @@ The segment is flat here. The `(` has no `)`, so it has no child. The pieces `(`
 This is the **fourth decision** in full: *what the program means*. `CanonicalCompletion` has to choose a place for each missing delimiter. It uses the following evidence, the strongest first:
 
 1. You have typed the beginning of the delimiter, such as `i` for `in`.
-2. There is an operator hole. A missing delimiter can take its place, because it has the same shape.
+2. There is exactly one operator hole that fits. The delimiter takes its place, because it has the same shape.
 3. The sort changes there, such as from a pattern to an expression.
 4. Another delimiter closes the space where it can stand.
 5. A line begins that is not indented deeper, or a blank line follows.
@@ -164,7 +164,7 @@ zipper    let x = (1 + 2) i¦?      #28 i, concave on both sides   #29 ?
 copy      let x = (1 + 2) in ?
 ```
 
-`i` alone is a variable elsewhere. Here it stands after a finished operand, and it is the beginning of `in`, for which `let` waits. The editor stores it as an operator, so that `(1 + 2)` does not get an operator hole beside it. The copy already reads it as `in`. This is evidence 1 of the list.
+`i` at the start of an expression is a variable. After a finished operand it is stored as an operator, because some delimiters that stand there begin with `i`. This happens in `1 i` too, where nothing waits for `in`. The copy reads it as `in` only because `let` waits. This is evidence 1 of the list.
 
 ### Keys n, space, x
 
@@ -180,4 +180,46 @@ Tile { id: 29, form: Tok("x"), sort: Exp, shards: [0] }
 The body hole had the id 29 since the key `i`, and `x` takes it.
 
 The four decisions run in this order at each edit, but the first three change the zipper and the fourth changes only the copy. A wrong guess in the fourth is gone with the next key. A wrong guess in the first three has to be found and undone by a later edit.
+
+## 2. Where each decision surprises
+
+### Which form: a | b typed before case
+
+The bar of a rule is a delimiter only inside a `case`. When `|` is typed, `Insert.expansion` looks for an open `case` and otherwise makes a one-word tile.
+
+|Keys|The bar is|Read as|
+|---|---|---|
+|`case a\|b`|shard 0 of a rule, which waits for `=>`|`case a \| b => ? end`|
+|`a\|b`, Left three times, `case `|the word `\|`, as before|a `case` on `a\|b`, which is a hole with two parts|
+
+The text is the same, `case a|b`. Nothing looks at the form of the bar again when the `case` appears. Remolding changes the sort and shape of a tile, but not the word in it to a delimiter.
+
+The spelling has the same effect in `1+-2`. The token `+-` is possible, so `-` extends `+`, and the program is a hole with two parts. `1 + -2` is a sum.
+
+### Which sort: a later key changes an earlier tile
+
+Type `(a = 1)`. At `(a`, the `a` is an expression. At `=`, `Segment.remold` finds an `=` of a labeled tuple after it and gives `a` the sort Label. A decision about a tile can therefore depend on the tile after it. The rule "nearest tile to the left" from section 1 has this exception.
+
+### Which holes: a hole that replaces a space
+
+Type `11`, Left, Space. You see `1 1`. The segment holds this:
+
+```
+1    Grout { id: 2, shape: Concave }    1        no space
+```
+
+The editor drops the space that you typed, because the hole takes one column and looks like it. In `1 2`, typed straight, there is a real space and then a hole. The same picture has two representations.
+
+If you now type `+`, the hole is no longer needed and the space has to return: `1 +1`. Layout remembers the debt in one global variable, `Grout.suppressed_space`, which holds the id of one hole. The row stores a count, `spaces`, in each hole.
+
+### What it means: 1 i 2 inside a let
+
+|Text so far|Read as|
+|---|---|
+|`let x = 1 i 2`|`let x = 1 in 2`|
+|`let x = 1 i 2 in x`|a `let` whose definition is a hole with the parts `1` and `2`|
+|`let x = f 2`|`let x = f in 2`|
+|`let x = 1 z 2`|`let x = (hole with three parts) in ?`|
+
+In the first row the copy takes `i` for a started `in`. The written `in` ends that reading. In the third row there is one operator hole, and the `in` takes it. In the fourth row there are two, so none of them is chosen. A single key in the middle of an unfinished `let` can thus change the reading of all that follows.
 
