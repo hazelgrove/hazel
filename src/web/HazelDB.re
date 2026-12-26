@@ -252,7 +252,9 @@ let queue_requests = (t, st: IDBStore.store, view, changes, written) => {
 
 /* One transaction in flight. On abort, a later save of the same keys
    needs any changes it reused. Otherwise park the batch until the next
-   save and let unrelated writes through now. A clear retires the queue. */
+   save and let unrelated writes through now. A clear retires the queue.
+   Whatever failed is older than what waits, and joins it in that order:
+   where two saves share a key, such as the slide list, the later one wins. */
 let rec flush = t =>
   switch (t.waiting) {
   | [changes, ...rest] when KV.is_empty(t.writing) =>
@@ -275,7 +277,7 @@ let rec flush = t =>
               ~f=enqueue(~journal=false),
             );
         } else {
-          t.failed = [changes, ...t.failed];
+          t.failed = t.failed @ [changes];
         };
         flush(t);
       };
@@ -328,7 +330,7 @@ let kv_batch = (f: unit => unit) => {
           t.journal = Some(enqueue(~journal=true, queue, changes))
         | None =>
           drop_entries(t);
-          t.waiting = enqueue(t.waiting @ t.failed, changes);
+          t.waiting = enqueue(t.failed @ t.waiting, changes);
           t.failed = [];
           flush(t);
         };
@@ -408,8 +410,8 @@ let kv_journal = save => {
   let before = t.cache;
   let pending =
     List.fold(
-      t.waiting @ t.failed,
-      ~init=enqueue([], t.writing),
+      t.failed @ [t.writing, ...t.waiting],
+      ~init=[],
       ~f=enqueue(~journal=true),
     );
   t.journal = Some(pending);
