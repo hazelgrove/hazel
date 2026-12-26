@@ -8,6 +8,7 @@ type store = {
 type t;
 /* Immutable keys referenced by this list, in order. */
 let keys: t => list(string);
+let is_key: string => bool;
 /* Saving with the preceding snapshot reuses items equal down to their
    ids and removes those no longer named. */
 type saved;

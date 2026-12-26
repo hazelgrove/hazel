@@ -473,7 +473,7 @@ let kv_clear = (~callback=() => (), ()) => {
 /* Replay each independent patch in the very transaction which checked
    its bases. A refused patch remains for the next startup. A later patch
    still gets its own transaction, and the page sees only committed data. */
-let kv_load_all = callback => {
+let kv_load_all = (~unreferenced=(~get as _, _) => [], callback) => {
   let t = tab^;
   let ready = view => {
     t.cache = view;
@@ -495,9 +495,18 @@ let kv_load_all = callback => {
           st,
           values => {
             let view = KV.of_list(List.zip_exn(keys, values));
+            let sweep = (view, keys) =>
+              List.fold(
+                unreferenced(~get=KV.find(view), keys),
+                ~init=view,
+                ~f=(view, key) => {
+                  IDBStore.delete(st, IDBStore.K(key));
+                  KV.remove(view, key);
+                },
+              );
             let rec next =
               fun
-              | [] => ready(view)
+              | [] => ready(sweep(view, keys))
               | [(ls, key), ...rest] =>
                 switch (Js.Opt.to_option(ls##getItem(key))) {
                 | None => next(rest)
@@ -524,12 +533,16 @@ let kv_load_all = callback => {
                              reconcile: None,
                            }
                          );
+                    let updated = apply(view, changes);
+                    let updated =
+                      List.is_empty(rest)
+                        ? sweep(updated, KV.keys(updated)) : updated;
                     let finish = ok => {
                       if (ok) {
                         ls##removeItem(key);
                       };
                       if (List.is_empty(rest)) {
-                        ready(ok ? apply(view, changes) : view);
+                        ready(ok ? updated : view);
                       } else {
                         load(rest);
                       };

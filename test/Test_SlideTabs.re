@@ -400,6 +400,74 @@ let caret = () =>
     );
   });
 
+let collect = () =>
+  DB.run(() => {
+    let initial = Work.make(3, 0);
+    Work.save(initial);
+    let doc = {
+      ...initial,
+      name: "A:agent",
+    };
+    SlideStore.save_current(
+      ~autosave=false,
+      Documentation,
+      {
+        current: 0,
+        slides: [doc],
+      },
+    );
+    DB.drain();
+    let count = () =>
+      DB.count("[...disk.keys()].filter(k=>k.startsWith('item:')).length");
+    let size = count();
+    another_tab(() => {
+      Work.save(Work.type_key(Work.load()));
+      DB.drain();
+    });
+    let final = Work.type_key(Work.act(Move(End), Work.load()));
+    Work.save(final);
+    DB.drain();
+    Alcotest.(check(int, "one superseded definition", size + 1, count()));
+    let read = () =>
+      HazelDB.kv_load_all(~unreferenced=SlideStore.unreferenced_items, _ =>
+        ()
+      );
+    DB.reset_count();
+    read();
+    Alcotest.(
+      check(int, "one read and cleanup transaction", 1, DB.pending())
+    );
+    DB.abort();
+    Alcotest.(check(int, "no independent removal", size + 1, count()));
+    read();
+    DB.commit();
+    Alcotest.(check(int, "live items only", size, count()));
+    same_slide("current program", final, Work.load());
+    same_slide(
+      "other mode",
+      doc,
+      SlideStore.load_slide(
+        ~settings=Language.CoreSettings.on,
+        Documentation,
+        doc.name,
+      ),
+    );
+    let edited = Work.type_key(Work.load());
+    HazelDB.kv_journal(() => Work.save(edited));
+    DB.reset_count();
+    read();
+    DB.commit();
+    same_slide("replay before collection", edited, Work.load());
+    Alcotest.(
+      check(
+        int,
+        "no duplicate removal on replay",
+        3,
+        DB.count("writes.length"),
+      )
+    );
+  });
+
 let tests = (
   "SlideTabs",
   [
@@ -439,6 +507,11 @@ let tests = (
     Alcotest.test_case(
       "edit after the other tab deletes the slide", `Quick, () =>
       roster_case(true)
+    ),
+    Alcotest.test_case(
+      "startup collects only unreferenced items",
+      `Quick,
+      collect,
     ),
   ]
   @ history,

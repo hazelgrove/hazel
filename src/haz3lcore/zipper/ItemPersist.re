@@ -83,7 +83,9 @@ let restore = ((z, path, left, selected): context, whole): Zipper.t => {
   };
 };
 
-let item_key = id => "item:" ++ id;
+let item_prefix = "item:";
+let is_key = String.is_prefix(~prefix=item_prefix);
+let item_key = id => item_prefix ++ id;
 let keys = t => List.map(t.roster, ~f=item_key);
 
 type saved = {

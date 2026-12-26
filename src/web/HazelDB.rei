@@ -349,7 +349,15 @@ let kv_save:
   unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
-let kv_load_all: (list((string, string)) => unit) => unit;
+/* Delete keys identified as unreferenced in the same transaction that
+   reads the store. The callback sees the result after journal replay. */
+let kv_load_all:
+  (
+    ~unreferenced:
+      (~get: string => option(string), list(string)) => list(string)=?,
+    list((string, string)) => unit
+  ) =>
+  unit;
 /* During a hide or close, record pending and final changes synchronously.
    Replay a patch only on a whole match with a state it follows. Hiding the
    page changes neither the cache nor the editor's last-saved version. */

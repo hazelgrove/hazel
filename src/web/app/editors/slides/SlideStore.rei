@@ -13,6 +13,9 @@ let slide_key: (mode, string) => string;
 let agent_key: (mode, string) => string;
 /* Both keys must be distinct from the roster and every key in use. */
 let keys_are_free: (mode, ~names: list(string), string) => bool;
+/* Item keys no longer named by a slide in either mode. */
+let unreferenced_items:
+  (~get: string => option(string), list(string)) => list(string);
 /* Write the selected index and ordered names, removing records no
    longer named by the deck. */
 let save_meta: (mode, slide_meta) => unit;

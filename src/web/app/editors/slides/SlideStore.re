@@ -68,8 +68,8 @@ let keys_are_free = (mode: mode, ~names: list(string), name: string): bool => {
 
 /* Unlike Store.F, a missing value here has no single default. An unopened
    slide can use its source, or stay unopened even during export. */
-let read = (key, decode) =>
-  Option.bind(HazelDB.kv_get(key), ~f=Store.decode(decode));
+let read = (~get=HazelDB.kv_get, key, decode) =>
+  Option.bind(get(key), ~f=Store.decode(decode));
 
 let write = (~guard=?, key, encode, value) =>
   HazelDB.kv_save(~guard?, key, value |> encode |> Sexplib.Sexp.to_string);
@@ -101,15 +101,38 @@ let item_store: ItemPersist.store = {
   remove: HazelDB.kv_remove,
 };
 
-let stored = key => read(key, kind_persistent_of_sexp(program_of_sexp));
-
-let clear_items = key =>
-  switch (stored(key)) {
-  | Some(CodePersist({ items, _ })) =>
-    List.iter(ItemPersist.keys(items), ~f=HazelDB.kv_remove)
+let stored = (~get=?, key) =>
+  read(~get?, key, kind_persistent_of_sexp(program_of_sexp));
+let item_keys = (~get=?, key) =>
+  switch (stored(~get?, key)) {
+  | Some(CodePersist({ items, _ })) => ItemPersist.keys(items)
   | Some(DrvPersist(_))
-  | None => ()
+  | None => []
   };
+let clear_items = key => List.iter(item_keys(key), ~f=HazelDB.kv_remove);
+
+/* Alternating writers can retire different versions of one definition.
+   Read only the lists. Never infer a slide name by splitting a key. */
+let unreferenced_items = (~get, keys) => {
+  let unused =
+    Hash_set.of_list(
+      (module String),
+      List.filter(keys, ~f=ItemPersist.is_key),
+    );
+  if (!Hash_set.is_empty(unused)) {
+    List.iter([Scratch, Documentation], ~f=mode =>
+      Option.iter(read(~get, meta_key(mode), slide_meta_of_sexp), ~f=meta =>
+        List.iter(meta.names, ~f=name =>
+          List.iter(
+            item_keys(~get, slide_key(mode, name)),
+            ~f=Hash_set.remove(unused),
+          )
+        )
+      )
+    );
+  };
+  Hash_set.to_list(unused);
+};
 
 /* A gate is valid only for the value that installed it. In particular a
    reset, failed batch or import can change a key behind the editor's back.

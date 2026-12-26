@@ -92,7 +92,7 @@ module DB = {
         result: { transaction() {
           const values = new Map(disk);
           const tx = {
-            values, abort() { tx.onabort({}) },
+            values, abort() { if(tx.onabort) tx.onabort({}) },
             objectStore() { return {
               transaction: tx,
               getAllKeys() { return request([...values.keys()]) },
