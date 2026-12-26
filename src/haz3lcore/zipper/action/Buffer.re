@@ -11,8 +11,9 @@ let buffer_clear = (z: Zipper.t): Zipper.t =>
   | Normal => z
   };
 
-let set_tydi_buffer = (ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
-  OptUtil.replace(TyDi.set_buffer(~ci), z);
+let set_tydi_buffer =
+    (~root: Sort.t, ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
+  OptUtil.replace(TyDi.set_buffer(~root, ~ci), z);
 
 let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
   switch (
@@ -36,7 +37,8 @@ let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
   };
 
 let buffer_accept =
-    (~ci: option(Language.Info.t), z: Zipper.t, ~root): option(Zipper.t) =>
+    (~root: Sort.t, ~ci: option(Language.Info.t), z: Zipper.t)
+    : option(Zipper.t) =>
   switch (z.selection.mode) {
   /* Perform pastes the text of the assistant's */
   | Normal
@@ -77,13 +79,18 @@ let buffer_accept =
   };
 
 let go =
-    (~ci: option(Language.Info.t), a: Action.buffer, z: Zipper.t, ~root)
+    (
+      ~root: Sort.t,
+      ~ci: option(Language.Info.t),
+      a: Action.buffer,
+      z: Zipper.t,
+    )
     : Result.t(Zipper.t, Action.Failure.t) =>
   switch (a) {
-  | Set(TyDi) => Ok(set_tydi_buffer(ci, z))
+  | Set(TyDi) => Ok(set_tydi_buffer(~root, ci, z))
   | Set(LLM(response)) => Ok(set_llm_buffer(z, response, ~root))
   | Accept =>
-    buffer_accept(~ci, z, ~root)
+    buffer_accept(~root, ~ci, z)
     |> Result.of_option(~error=Action.Failure.CantAccept)
   | Clear => Ok(buffer_clear(z))
   };

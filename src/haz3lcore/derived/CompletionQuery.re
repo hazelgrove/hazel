@@ -35,7 +35,7 @@ let fuses_empty = (left: Segment.t, text: string): bool =>
    nearest anchor is NOT the answer — it flips with the caret's
    column inside the indentation and disagrees with the bubble. */
 let chips_at_caret =
-    (~seg: option(Segment.t)=?, z: Zipper.t)
+    (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t)
     : list(CanonicalCompletion.insertion) =>
   switch (z.caret) {
   | Inner(_) => []
@@ -46,7 +46,7 @@ let chips_at_caret =
       Option.value_or_thunk(seg, ~default=() =>
         Zipper.unselect_and_zip(~erase_buffer=true, z)
       );
-    let result = CanonicalCompletion.for_editor(seg);
+    let result = CanonicalCompletion.for_editor(~root, seg);
     let indexed = List.mapi(~f=(i, ins) => (i, ins), result.insertions);
     /* a witness in progress (typed prefix of a delimiter): its Tab
        text is the token REMAINDER, which only extends the prefix when
@@ -222,19 +222,17 @@ let chips_at_caret =
    takes it as ~owned), so the bubble's first delimiter is Tab's by
    construction. */
 let chip_at_caret =
-    (~seg: option(Segment.t)=?, z: Zipper.t)
+    (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t)
     : option(CanonicalCompletion.insertion) =>
-  List.nth(chips_at_caret(~seg?, z), 0);
+  List.nth(chips_at_caret(~root, ~seg?, z), 0);
 
 /* Whether an existing operand hole can remain after this delimiter.
    Closers with convex right nibs consume trailing grout instead. */
-let accepts_right_hole = (z: Zipper.t): bool =>
-  switch (chip_at_caret(z)) {
+let accepts_right_hole = (~root: Sort.t, z: Zipper.t): bool => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  switch (chip_at_caret(~root, ~seg, z)) {
   | Some({ delimiters: [{ of_shard: Some((id, shard)), _ }, ..._], _ }) =>
-    let result =
-      CanonicalCompletion.for_editor(
-        Zipper.unselect_and_zip(~erase_buffer=true, z),
-      );
+    let result = CanonicalCompletion.for_editor(~root, seg);
     switch (Segment.find_ctx(result.completed_seg, id)) {
     | Some((_, _, Tile(t))) =>
       let (_, rn) = Mold.nibs(~index=shard, Tile.mold(t));
@@ -246,6 +244,7 @@ let accepts_right_hole = (z: Zipper.t): bool =>
     };
   | _ => false
   };
+};
 
 /* Padding is shared by Tab and the caret's preview. Existing whitespace
    belongs to the buffer; only missing padding belongs to the chip. The
@@ -326,8 +325,10 @@ let is_opener = (ins: CanonicalCompletion.insertion): bool =>
    the bubble shows it paired with — at `¦?) x ⏎ a)` a typed ( closed
    the outer ), the bubble promised the inner. ApplyCompletion(One)
    lands the engine's own placement. */
-let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
-  switch (chip_at_caret(~seg?, z)) {
+let tab_action =
+    (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t)
+    : option(Action.t) =>
+  switch (chip_at_caret(~root, ~seg?, z)) {
   | None => None
   | Some(ins) when is_opener(ins) =>
     switch (ins.delimiters) {

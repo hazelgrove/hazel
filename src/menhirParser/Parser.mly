@@ -280,21 +280,6 @@ let entries es =
       | Ascription _ | InvalidOperand | OtherExp -> ());
   es
 
-(* An expression as a module's member. The editor reads a member that starts
-   with `let`, `type` or `module` as a definition, `in` or not. *)
-let mod_exp e =
-  match e with
-  | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) -> give_up ()
-  | Asc (_, _) | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
-  | ListExp _ | TupleExp _ | BinExp (_, _, _) | UnOp (_, _)
-  | Theorem (_, _, _) | ProofObject _ | Fun (_, _, _) | ForallExp (_, _)
-  | CaseExp (_, _) | Label _ | ExplicitNonlabel | TupLabel (_, _) | Dot (_, _)
-  | ApExp (_, _) | PipelineExp (_, _) | FixF (_, _) | EmptyHole
-  | BinHole (_, _) | Filter (_, _, _) | BuiltinFun _ | Undefined | Seq (_, _)
-  | Test _ | HintedTest (_, _) | Deferral | TypFun (_, _) | Cons (_, _)
-  | ListConcat (_, _) | If (_, _, _) | InvalidExp _ | TypAp (_, _)
-  | DynamicErrorHole (_, _) | Use (_, _) | IndicationExp _
-  | TupleExtension (_, _) | Module _ -> ModItemExp e
 %}
 
 
@@ -1023,7 +1008,7 @@ modItem:
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
     | MODULE; mp = mpat; SINGLE_EQUAL; e = exp { ModItemModule(mp, e) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
-    | e = exp { mod_exp e }
+    | e = exp { ModItemExp e }
 
 sigItem:
     | LET; p = pat { sig_let p }

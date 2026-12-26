@@ -2393,7 +2393,11 @@ and parenthesize_label =
                In x.a !!! -1 the minus on the far side cannot take the dot. */
             | (left, right, _) =>
               let facing = beside == Precedence.lab ? right : left;
+              /* A binder in a field would take the next tuple entry into
+                 its body: (x.(let y = 1 in y), z). */
               Option.exists(facing, ~f=p => p >= beside)
+              || beside == Precedence.dot
+              && Option.exists(right, ~f=p => p >= Precedence.comma)
               || beside == Precedence.lab
               && edges.last_token() == ClosingAngle
                 ? [enclose(kid)] : kids;
@@ -5259,7 +5263,7 @@ let rec strip_synthesized_shards =
       /* the `;` after an item of a module or a signature ends the item */
       | [Tile({ sort: Mod | Sig, _ } as t), ..._] when Tile.is_semi(t) =>
         false
-      | _ when CanonicalCompletion.continuation_line([form], next) => true
+      | _ when MemberLines.continuation_line([form], next) => true
       | [Tile(t), ..._] =>
         List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
           !Nib.Shape.equal(fst(mold.nibs).shape, Convex)

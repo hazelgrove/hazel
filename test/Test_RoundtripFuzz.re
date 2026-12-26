@@ -162,8 +162,7 @@ let print_g = (seg: Segment.t): string =>
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
 let roundtrips = (seg: Segment.t): bool => {
-  let (completed, records) = CanonicalCompletion.for_make_term(seg);
-  let masks = CanonicalCompletion.masks_of_records(records);
+  let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, seg);
   let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =

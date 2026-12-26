@@ -242,7 +242,13 @@ module Update = {
                the quiver draws at the caret), whether or not an inline
                buffer is showing (buffers only appear on edits; the
                chip is always live) */
-            switch (CompletionQuery.tab_action(z)) {
+            switch (
+              CompletionQuery.tab_action(
+                ~root=model.editor.root,
+                ~seg=Zipper.unselect_and_zip(~erase_buffer=true, z),
+                z,
+              )
+            ) {
             | Some(a) => a
             | None =>
               Zipper.can_put_down(z)
@@ -285,6 +291,7 @@ module Selection = {
       implied_hole:
         Lazy.from_fun(() =>
           ImpliedHole.at_caret(
+            ~root=model.editor.root,
             ~statics=model.statics,
             model.editor.state.zipper,
           )
@@ -529,20 +536,21 @@ module View = {
   let deco =
       (
         ~expand_selection=false,
+        ~root: Sort.t,
         ~syntax: CachedSyntax.t,
         ~info_map: Language.Statics.Map.t,
         ~globals: Globals.t,
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
       ) => {
-    /* one flatten + one completion shared by every completion-aware
-       decoration; lazy so healthy-code renders with quiver off never
-       pay them */
+    /* one segment + one completion shared by every completion-aware
+       decoration (the frame's segment: the inspector's and statics' too);
+       lazy so healthy-code renders with quiver off never pay them */
     let engine_seg =
       Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
     let completion =
       Lazy.from_fun(() =>
-        CanonicalCompletion.for_editor(Lazy.force(engine_seg))
+        CanonicalCompletion.for_editor(~root, Lazy.force(engine_seg))
       );
     [
       CaretDec.view(
@@ -586,14 +594,19 @@ module View = {
       globals.settings.quiver
         ? [
           QuiverDec.view(
+            ~root,
             ~flagpole=globals.settings.quiver_flagpole,
             ~head_padding=
-              CompletionQuery.chip_at_caret(~seg=Lazy.force(engine_seg), z)
+              CompletionQuery.chip_at_caret(
+                ~root,
+                ~seg=Lazy.force(engine_seg),
+                z,
+              )
               |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
                    List.hd(i.delimiters)
                  )
               |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
-                   d.typed_len == None
+                   Option.is_none(d.typed_len)
                      ? Some(CompletionQuery.padding(z, d)) : None
                  ),
             ~measured=syntax.measured,
@@ -614,7 +627,11 @@ module View = {
                 : None,
             /* the caret's chips — the same query Tab dispatches */
             ~owned=
-              CompletionQuery.chips_at_caret(~seg=Lazy.force(engine_seg), z),
+              CompletionQuery.chips_at_caret(
+                ~root,
+                ~seg=Lazy.force(engine_seg),
+                z,
+              ),
             Lazy.force(engine_seg),
           ),
         ]
@@ -639,7 +656,7 @@ module View = {
       | Right => r
       };
     z.caret == Outer
-    && z.relatives.ancestors == []
+    && List.is_empty(z.relatives.ancestors)
     && Option.is_none(neighbor);
   };
 
@@ -905,6 +922,7 @@ module View = {
       selected
         ? deco(
             ~expand_selection?,
+            ~root=model.editor.root,
             ~syntax=model.editor.syntax,
             ~info_map=model.statics.info_map,
             ~globals,
@@ -916,7 +934,11 @@ module View = {
             Arms.Refractors.all(
               ~font_metrics=globals.font_metrics,
               ~syntax=model.editor.syntax,
-              ~completion=Arms.lazy_completion(model.editor.state.zipper),
+              ~completion=
+                Arms.lazy_completion(
+                  ~root=model.editor.root,
+                  model.editor.state.zipper,
+                ),
               model.editor.state.zipper,
             ),
           ]

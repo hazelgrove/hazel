@@ -20,8 +20,6 @@ open Poly;
    states changed. 100% is not the goal — the pins are a ratchet and
    a map of where the heuristics stop. */
 
-let settings = Test_Editing.default_settings; /* ux off: deterministic */
-
 let corpus: list((string, string)) = [
   ("let-chain", "let a = 1 in\nlet b = a + 2 in\na + b"),
   ("fun-ap", "let f = fun x -> x * 2 in\nf(3) + f(4)"),
@@ -42,245 +40,30 @@ let corpus: list((string, string)) = [
   ),
 ];
 
-let build = (text: string): Zipper.t =>
-  switch (Parser.to_zipper(~root=Sort.Exp, text)) {
-  | Some(z) => z
+let build = (text: string): Segment.t =>
+  switch (Parser.to_segment(~root=Sort.Exp, text)) {
+  | Some(seg) => seg
   | None => fail("corpus does not parse: " ++ text)
   };
 
-/* Token stream, whitespace/grout-insensitive, shards in place */
-let rec tokens = (seg: Segment.t): list(string) =>
-  List.concat_map(
-    ~f=
-      (p: Piece.t) =>
-        switch (p) {
-        | Secondary(_)
-        | Grout(_)
-        | Projector(_) => []
-        | Tile(t) =>
-          let rec interleave = (ls, chs) =>
-            switch (ls, chs) {
-            | ([], _) => []
-            | ([l, ...ls], []) => [l, ...interleave(ls, [])]
-            | ([l, ...ls], [c, ...chs]) =>
-              [l, ...tokens(c)] @ interleave(ls, chs)
-            };
-          interleave(Tile.effective_label(t), t.children);
-        },
-    seg,
-  );
-
-/* Delimiter-shard targets: every shard of every multi-token tile,
-   with the caret point just after its last char */
-let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
-  let measured = CachedSyntax.init(z).measured;
-  let acc = ref([]);
-  let rec walk = (sg: Segment.t) =>
-    List.iter(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) =>
-            List.iter(~f=walk, t.children);
-            if (Tile.arity(t) > 1) {
-              switch (Measured.find_shards(~msg="scoreboard", t, measured)) {
-              | shards =>
-                List.iter(
-                  ~f=
-                    ((i, m: Measured.measurement)) =>
-                      acc := [(Tile.token(t, i), m.last), ...acc^],
-                  shards,
-                )
-              | exception _ => ()
-              };
-            };
-          | _ => ()
-          },
-      sg,
-    );
-  walk(Zipper.unselect_and_zip(z));
-  List.rev(acc^);
-};
-
-/* Error-tolerant perform: a failed action makes the mutation
-   inapplicable rather than failing the suite */
-let perform_soft = (z: Zipper.t, acts: list(Action.t)): option(Zipper.t) => {
-  let step = (z: Zipper.t, a: Action.t) =>
-    switch (Test_Editing.perform_one(~settings, a, z)) {
-    | Ok(z) => Some(z)
-    | Error(_) => None
-    | exception _ => None
-    };
-  List.fold_left(
-    ~f=(z, a) => Option.bind(z, ~f=z => step(z, a)),
-    ~init=Some(z),
-    acts,
+/* each program's pairs of closers, the earlier first */
+let closer_pairs = (seg: Segment.t) => {
+  let closers = Deletions.targets(~closers=true, seg);
+  List.concat_map(closers, ~f=((_, p1) as c1) =>
+    List.filter_map(closers, ~f=((_, p2) as c2) =>
+      Point.compare(p1, p2) < 0 ? Some((c1, c2)) : None
+    )
   );
 };
-
-let completed_tokens = (z: Zipper.t): list(string) => {
-  let seg =
-    z
-    |> Zipper.clear_unparsed_buffer
-    |> Zipper.unselect_and_zip(~erase_buffer=true);
-  let result = CanonicalCompletion.for_editor(seg);
-  tokens(result.completed_seg);
-};
-
-type outcome = {
-  restored: int,
-  destroyed: int, /* the EDIT destroyed the evidence (token merge) */
-  total: int,
-};
-
-/* Did the deletion leave the token stream = original minus (or with a
-   prefix of) the deleted shard? If not, the edit itself merged or
-   reshaped tokens — no visible-state completion can restore, and the
-   miss belongs to the editor's delete semantics, not the heuristics. */
-let evidence_intact =
-    (~replacement: option(string), original, mutated, tok): bool => {
-  let rec go = (pre, rest) =>
-    switch (rest) {
-    | [] => false
-    | [x, ...tl] =>
-      x == tok
-      && List.rev_append(
-           pre,
-           switch (replacement) {
-           | None => tl
-           | Some(r) => [r, ...tl]
-           },
-         )
-      == mutated
-      || go([x, ...pre], tl)
-    };
-  go([], original);
-};
-
-let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
-  let z0 = build(text);
-  let original = tokens(Zipper.unselect_and_zip(z0));
-  let shards = targets(z0);
-  let shards =
-    prefix_only
-      ? List.filter(~f=((tok, _)) => Token.length(tok) > 1, shards)
-      : shards;
-  List.fold_left(
-    ~f=
-      (acc, (tok, pt: Point.t)) => {
-        let k = prefix_only ? 1 : Token.length(tok);
-        let acts =
-          [Action.Move(Point(pt, None))]
-          @ List.init(k, ~f=_ => Action.Destruct(Local(Left, ByChar)));
-        switch (perform_soft(z0, acts)) {
-        | None =>
-          print_endline(
-            Printf.sprintf(
-              "[%s/%s] INAPPLICABLE %s at %d:%d",
-              name,
-              prefix_only ? "prefix" : "full",
-              tok,
-              pt.row,
-              pt.col,
-            ),
-          );
-          {
-            ...acc,
-            total: acc.total + 1,
-          };
-        | Some(z') =>
-          let mutated =
-            tokens(Zipper.unselect_and_zip(~erase_buffer=true, z'));
-          let replacement =
-            prefix_only
-              ? Some(String.sub(tok, ~pos=0, ~len=Token.length(tok) - 1))
-              : None;
-          if (!evidence_intact(~replacement, original, mutated, tok)) {
-            print_endline(
-              Printf.sprintf(
-                "[%s/%s] DESTROYED %s at %d:%d -> %s",
-                name,
-                prefix_only ? "prefix" : "full",
-                tok,
-                pt.row,
-                pt.col,
-                String.concat(~sep=" ", mutated),
-              ),
-            );
-            {
-              ...acc,
-              destroyed: acc.destroyed + 1,
-              total: acc.total + 1,
-            };
-          } else {
-            let got = completed_tokens(z');
-            let ok = got == original;
-            if (!ok) {
-              print_endline(
-                Printf.sprintf(
-                  "[%s/%s] MISS %s at %d:%d -> %s",
-                  name,
-                  prefix_only ? "prefix" : "full",
-                  tok,
-                  pt.row,
-                  pt.col,
-                  String.concat(~sep=" ", got),
-                ),
-              );
-            };
-            {
-              ...acc,
-              restored: acc.restored + (ok ? 1 : 0),
-              total: acc.total + 1,
-            };
-          };
-        };
-      },
-    ~init={
-      restored: 0,
-      destroyed: 0,
-      total: 0,
-    },
-    shards,
+let delete_pair = (z: Zipper.t, (left, right)): option(Zipper.t) =>
+  Option.bind(
+    Deletions.delete(~root=Exp, z, right),
+    ~f=Deletions.delete(~root=Exp, _, left),
   );
-};
 
 /* Pair-deletion class: delete two tiles' closing shards (rightmost
    first), complete jointly; check restoration AND that the joint
    result is delimiter-complete. */
-
-let closer_targets = (z: Zipper.t): list((Token.t, Point.t)) => {
-  let measured = CachedSyntax.init(z).measured;
-  let acc = ref([]);
-  let rec walk = (sg: Segment.t) =>
-    List.iter(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) =>
-            List.iter(~f=walk, t.children);
-            let n = Tile.arity(t);
-            if (n > 1) {
-              switch (Measured.find_shards(~msg="scoreboard", t, measured)) {
-              | shards =>
-                List.iter(
-                  ~f=
-                    ((i, m: Measured.measurement)) =>
-                      if (i == n - 1) {
-                        acc := [(Tile.token(t, i), m.last), ...acc^];
-                      },
-                  shards,
-                )
-              | exception _ => ()
-              };
-            };
-          | _ => ()
-          },
-      sg,
-    );
-  walk(Zipper.unselect_and_zip(z));
-  List.rev(acc^);
-};
 
 type joint_outcome = {
   j_restored: int,
@@ -289,31 +72,12 @@ type joint_outcome = {
 };
 
 let run_pairs = (name: string, text: string): joint_outcome => {
-  let z0 = build(text);
-  let original = tokens(Zipper.unselect_and_zip(z0));
-  let closers = closer_targets(z0);
-  let lt = (a: Point.t, b: Point.t) =>
-    a.row < b.row || a.row == b.row && a.col < b.col;
-  let pairs =
-    closers
-    |> List.concat_map(~f=((t1, p1)) =>
-         closers
-         |> List.filter_map(~f=((t2, p2)) =>
-              lt(p1, p2) ? Some(((t1, p1), (t2, p2))) : None
-            )
-       );
+  let seg = build(text);
+  let z0 = Zipper.unzip(seg);
+  let original = Deletions.tokens(seg);
   List.fold_left(
     ~f=
-      (acc, ((tok_l, pt_l: Point.t), (tok_r, pt_r: Point.t))) => {
-        let del = tok =>
-          List.init(Token.length(tok), ~f=_ =>
-            Action.Destruct(Action.Local(Left, ByChar))
-          );
-        let acts =
-          [Action.Move(Point(pt_r, None))]
-          @ del(tok_r)
-          @ [Action.Move(Point(pt_l, None))]
-          @ del(tok_l);
+      (acc, ((tok_l, pt_l: Point.t), (tok_r, pt_r: Point.t)) as pair) => {
         let where =
           Printf.sprintf(
             "%s@%d:%d + %s@%d:%d",
@@ -324,7 +88,7 @@ let run_pairs = (name: string, text: string): joint_outcome => {
             pt_r.row,
             pt_r.col,
           );
-        switch (perform_soft(z0, acts)) {
+        switch (delete_pair(z0, pair)) {
         | None =>
           print_endline(
             Printf.sprintf("[%s/pair] INAPPLICABLE %s", name, where),
@@ -338,8 +102,8 @@ let run_pairs = (name: string, text: string): joint_outcome => {
             z'
             |> Zipper.clear_unparsed_buffer
             |> Zipper.unselect_and_zip(~erase_buffer=true);
-          let result = CanonicalCompletion.for_editor(seg);
-          let got = tokens(result.completed_seg);
+          let result = CanonicalCompletion.for_editor(~root=Exp, seg);
+          let got = Deletions.tokens(result.completed_seg);
           let ok = got == original;
           let inc =
             Segment.incomplete_tiles_deep(result.completed_seg) |> List.length;
@@ -366,7 +130,7 @@ let run_pairs = (name: string, text: string): joint_outcome => {
       j_incomplete: 0,
       j_total: 0,
     },
-    pairs,
+    closer_pairs(seg),
   );
 };
 
@@ -387,7 +151,7 @@ type accept_outcome = {
 
 let entries_of =
     (seg: Segment.t): list((Id.t, Util.Direction.t, string, Id.t)) =>
-  CanonicalCompletion.for_editor(seg).insertions
+  CanonicalCompletion.for_editor(~root=Exp, seg).insertions
   |> List.concat_map(~f=(i: CanonicalCompletion.insertion) =>
        i.delimiters
        |> List.filter_map(~f=(d: CanonicalCompletion.delimiter_info) =>
@@ -398,31 +162,14 @@ let entries_of =
      );
 
 let run_accept = (name: string, text: string): accept_outcome => {
-  let z0 = build(text);
-  let closers = closer_targets(z0);
-  let lt = (a: Point.t, b: Point.t) =>
-    a.row < b.row || a.row == b.row && a.col < b.col;
-  let pairs =
-    closers
-    |> List.concat_map(~f=((t1, p1)) =>
-         closers
-         |> List.filter_map(~f=((t2, p2)) =>
-              lt(p1, p2) ? Some(((t1, p1), (t2, p2))) : None
-            )
-       );
-  let del = tok =>
-    List.init(Token.length(tok), ~f=_ =>
-      Action.Destruct(Action.Local(Left, ByChar))
-    );
+  let seg = build(text);
+  let z0 = Zipper.unzip(seg);
+  let accept = (z, tid) =>
+    Deletions.perform(~root=Exp, z, ApplyCompletion(One(tid)));
   List.fold_left(
     ~f=
-      (acc, ((tok_l, pt_l: Point.t), (tok_r, pt_r: Point.t))) => {
-        let acts =
-          [Action.Move(Point(pt_r, None))]
-          @ del(tok_r)
-          @ [Action.Move(Point(pt_l, None))]
-          @ del(tok_l);
-        switch (perform_soft(z0, acts)) {
+      (acc, ((_, pt_l: Point.t), (_, pt_r: Point.t)) as pair) => {
+        switch (delete_pair(z0, pair)) {
         | None => acc
         | Some(z') =>
           let seg =
@@ -442,12 +189,7 @@ let run_accept = (name: string, text: string): accept_outcome => {
                 List.fold_left(
                   ~f=
                     (acc, tid) =>
-                      switch (
-                        perform_soft(
-                          z',
-                          [Action.ApplyCompletion(One(tid))],
-                        )
-                      ) {
+                      switch (accept(z', tid)) {
                       | None => {
                           ...acc,
                           a_failed: acc.a_failed + 1,
@@ -500,7 +242,7 @@ let run_accept = (name: string, text: string): accept_outcome => {
               /* reverse-trace full sequence: accept in reverse insertion
                  order, compare against materialize-all */
               let joint =
-                tokens(
+                Deletions.tokens(
                   CanonicalCompletion.materialize_all(~sort=Sort.Exp, seg),
                 );
               let order =
@@ -513,7 +255,7 @@ let run_accept = (name: string, text: string): accept_outcome => {
                   ~f=
                     (zo, tid) =>
                       Option.map(zo, ~f=z =>
-                        perform_soft(z, [Action.ApplyCompletion(One(tid))])
+                        accept(z, tid)
                         /* already discharged en route */
                         |> Option.value(~default=z)
                       ),
@@ -522,7 +264,9 @@ let run_accept = (name: string, text: string): accept_outcome => {
                 );
               let converged =
                 Option.exists(final, ~f=zf =>
-                  tokens(Zipper.unselect_and_zip(~erase_buffer=true, zf))
+                  Deletions.tokens(
+                    Zipper.unselect_and_zip(~erase_buffer=true, zf),
+                  )
                   == joint
                 );
               if (!converged) {
@@ -543,7 +287,7 @@ let run_accept = (name: string, text: string): accept_outcome => {
                 r_seqs: acc.r_seqs + 1,
               };
             };
-        };
+        }
       },
     ~init={
       a_stable: 0,
@@ -553,7 +297,7 @@ let run_accept = (name: string, text: string): accept_outcome => {
       r_converged: 0,
       r_seqs: 0,
     },
-    pairs,
+    closer_pairs(seg),
   );
 };
 
@@ -662,10 +406,11 @@ let scoreboard_tests =
          `Slow,
          () => {
            let text = List.Assoc.find_exn(corpus, name, ~equal=String.equal);
-           let full = run_class(~prefix_only=false, name, text);
-           let prefix = run_class(~prefix_only=true, name, text);
-           let show = o =>
-             Printf.sprintf("%d/%d/%d", o.restored, o.destroyed, o.total);
+           let seg = build(text);
+           let full = Deletions.sweep(~root=Exp, name, seg);
+           let prefix =
+             Deletions.sweep(~root=Exp, ~prefix_only=true, name, seg);
+           let show = Deletions.show;
            print_endline(
              Printf.sprintf(
                "SCORE %s: full %s, prefix %s",

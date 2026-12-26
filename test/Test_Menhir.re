@@ -3652,19 +3652,20 @@ let found_agreement = [
     "Case as module item",
     {|{ case _ | _ => 1 end }|},
   ),
-  /* The `…-in` binder forms are no bare module items. Inside `{ }` the editor
-     molds `let` as a module item's `let … =`, which has no `in` shard, so
-     `{ let y = 1 in y }` is a module let whose definition is `1 in y` (`in`
-     left as an unknown infix). Whether it should be is undecided (#2754), so
-     Menhir leaves them to the editor's parser. Defensive printing
-     parenthesizes such an item, so no generated term prints as one. */
-  gives_up_on_each_test(
-    "a let-in, a module-in or a type-in as a module item",
-    [
-      {|{ let y = 1 in y }|},
-      {|{ module v = ? in 1 }|},
-      {|{ type t = Int in 1 }|},
-    ],
+  /* A member whose binder has an explicit in is an expression. */
+  test_case("A binder with in is one expression member", `Quick, () =>
+    List.iter(
+      [
+        "{ let y = 1 in y }",
+        "{ module v = ? in 1 }",
+        "{ type t = Int in 1 }",
+      ],
+      ~f=text =>
+      switch (Interface.parse_program(text)) {
+      | Module([ModItemExp(Let(_) | ModuleExp(_) | TyAlias(_))]) => ()
+      | ast => fail(text ++ " read as " ++ AST.show_exp(ast))
+      }
+    )
   ),
   /* A token no sort reads starts an expression item all the same, so what
      follows it keeps an expression's sorts: the `:` is an ascription and
@@ -3850,6 +3851,15 @@ let found_agreement = [
 ];
 
 let found_read_back = [
+  menhir_ast_roundtrip_test(
+    "A binder after a dot ends before the next tuple entry",
+    AST.(
+      TupleExp([
+        Dot(Deferral, TyAlias(InvalidTPat("^_^"), VoidType, Label("x"))),
+        ExplicitNonlabel,
+      ])
+    ),
+  ),
   /* Singleton TuplePat([p]) prints as `_=p`. */
   menhir_ast_roundtrip_test(
     "TuplePat([EmptyHole]) theorem round-trip",

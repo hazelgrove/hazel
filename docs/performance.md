@@ -111,8 +111,8 @@ on both sides. A profiling failure leaves the other measurements as they are.
 
 **Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
 evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
-count the budgets use) on a cold run of every program in `hazel-programs/` and
-of `bench/eval-bench.hz`, after statics and elaboration
+count the budgets use) on a cold run of every program in `hazel-programs/` (but
+the large ones in `mega/`) and of `bench/eval-bench.hz`, after statics and elaboration
 (`StandaloneProgram.prepare`, as the CLI and the budgets set programs up).
 Programs that do not finish within `default_step_limit` steps (in
 `perf_work.re`) are recorded as over the limit rather than counted. Since a
@@ -127,7 +127,7 @@ counter fails, the head's is not run, as there is nothing to compare it with.
 
 **Incremental re-evaluation** (`bench/perf_incr.re`). Whether evaluating
 with the incremental cache after an edit beats evaluating from scratch, on
-every program in `hazel-programs/` (tutorial lessons, `.hzt`, as their
+the same programs of `hazel-programs/` (tutorial lessons, `.hzt`, as their
 `@solution`, or their `@code` if they have none) and `bench/eval-bench.hz`.
 The harness edits the last numeric or string expression literal in source
 order (including the syntax inside projectors), keeping every id as a text
@@ -403,13 +403,15 @@ is the first slice of
 
 `bench/scaling/families.re` holds the program **families**, each a generator of
 programs of size `n`. For each, `bench/scaling/scaling.re` doubles `n` up to the
-family's largest size and counts the work of seven stages: `parse` (text to
+family's largest size and counts the work of eight stages: `parse` (text to
 zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
 `eval` (cold), `edit`, a digit typed into the middle of a program that is
-already open, through `Editor.Update` with the previous state, and `re-eval`, the
-evaluation after that edit with the cache of the first. A family whose programs
-the fast parser cannot read may count only statics (`statics_only`), and one that
-grows a value rather than its text only `eval` (`eval_only`).
+already open, through `Editor.Update` with the previous state, `re-eval`, the
+evaluation after that edit with the cache of the first, and `unfinished`, a `(`
+typed there and the term made after it, which completes the item it is in. A
+family whose programs the fast parser cannot read may count only statics
+(`statics_only`), and one that grows a value rather than its text only `eval`
+(`eval_only`).
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).

@@ -31,7 +31,8 @@ let to_segment =
   };
 };
 
-let rec find_hz = (dir: string): list(string) =>
+/* [skip]: names of subdirectories to leave out */
+let rec find_hz = (~skip=[], dir: string): list(string) =>
   switch (Stdlib.Sys.readdir(dir)) {
   | entries =>
     entries
@@ -39,7 +40,9 @@ let rec find_hz = (dir: string): list(string) =>
     |> List.concat_map(~f=entry => {
          let path = Filename.concat(dir, entry);
          switch (Stdlib.Sys.is_directory(path)) {
-         | true => find_hz(path)
+         | true =>
+           List.mem(skip, entry, ~equal=String.equal)
+             ? [] : find_hz(~skip, path)
          | false => Filename.check_suffix(entry, ".hz") ? [path] : []
          | exception _ => []
          };

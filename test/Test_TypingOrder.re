@@ -872,41 +872,6 @@ let keyword_before_form = (case: case): bool =>
     String.equal(right, "fun")
   );
 
-/* `type t = a in 1` as a module's item is a definition with a stray `in`, or an
-   expression, or its `in` is a form's around it. */
-let has_definition_with_in_as_item = (tree: tree): bool => {
-  let rec is_definition = (Node(kind, parts): tree) =>
-    Poly.equal(kind, E)
-    && (
-      switch (parts) {
-      | [Text(s), Sub(_), ..._] when !String.is_empty(s) =>
-        List.exists(["let ", "type ", "module "], ~f=prefix =>
-          String.is_prefix(s, ~prefix)
-        )
-      /* An item too in `{a; let x = a in a}`. */
-      | _ =>
-        List.exists(
-          parts,
-          ~f=
-            fun
-            | Text(_) => false
-            | Sub(t) => is_definition(t),
-        )
-      }
-    );
-  let rec has = (Node(kind, parts): tree) =>
-    List.exists(
-      parts,
-      ~f=
-        fun
-        | Text(_) => false
-        | Sub(t) => Poly.equal(kind, M) && is_definition(t) || has(t),
-    );
-  has(tree);
-};
-let definition_with_in_as_item = (case: case): bool =>
-  has_definition_with_in_as_item(case.tree);
-
 type exception_ = {
   name: string,
   covers: case => bool,
@@ -1098,37 +1063,6 @@ let known_exceptions: list(exception_) = [
           [2, 1],
         ),
         (Entering, In_segment("typfun")),
-      ),
-    ],
-  },
-  {
-    name: "a definition with an `in` as a module's item",
-    covers: definition_with_in_as_item,
-    shows: [Entering, Retyping],
-    examples: [
-      (
-        example(
-          node(
-            E,
-            "{%m}",
-            [
-              node(
-                M,
-                "%e",
-                [
-                  node(
-                    E,
-                    "type %q = %t in %e",
-                    [leaf(TP, "t"), leaf(T, "a"), leaf(E, "1")],
-                  ),
-                ],
-              ),
-            ],
-          ),
-          ["{", "ty", "pe t = a in 1}"],
-          [3, 1, 2],
-        ),
-        (Entering, In_segment("type")),
       ),
     ],
   },
@@ -2055,9 +1989,6 @@ let changed_words =
 let gen_change = (~size): QCheck.Gen.t((tree, change)) => {
   open QCheck.Gen;
   let* tree = int_bound(size) >>= gen_tree(E);
-  /* A known exception, in whatever order. */
-  let tree =
-    has_definition_with_in_as_item(tree) ? leaf(E, "(a = 1)") : tree;
   let text = text_of(tree);
   let words =
     tokens_of(text)
@@ -2663,6 +2594,7 @@ let entered_case = (~entry=Typed, pieces, ranks) => {
 
 /* Once exceptions (2888/F35). */
 let in_any_order = [
+  entered_case(["{", "ty", "pe t = a in 1}"], [3, 1, 2]),
   /* A space typed between two symbols, where a hole stands in for it. */
   entered_case(["a : ", "+ A(a) + B"], [2, 1]),
   /* A symbol that another joins for a while. */

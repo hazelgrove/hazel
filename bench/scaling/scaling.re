@@ -43,7 +43,10 @@ type stage =
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
-  | Reeval;
+  | Reeval
+  /* an edit with a `(`, which leaves an item unfinished: the action, then
+     the term, for which that item is completed */
+  | Unfinished;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -54,6 +57,7 @@ let stage_name = (stage: stage): string =>
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
+  | Unfinished => "unfinished"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -67,8 +71,10 @@ let expected = (stage: stage): float =>
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
      statics and the syntax cache for the whole program after each one. Lower
-     this when it no longer does. */
-  | Edit => 1.
+     this when it no longer does. The same goes for the action and the term
+     after a key that leaves an item unfinished. */
+  | Edit
+  | Unfinished => 1.
   /* The evaluator goes through everything on the way to the edit again. */
   | Reeval => 1.
   };
@@ -123,10 +129,11 @@ let known: list(exception_) = {
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. */
+       and Segment.regrout goes through everything inside the level again:
+       the levels around the edit, where it leaves a form unfinished. */
     hold(
       2.,
-      MakeTerm,
+      Unfinished,
       [
         "nested parens",
         "nested lets",
@@ -141,29 +148,6 @@ let known: list(exception_) = {
         "nested labeled arguments",
         "nested labeled definition",
         "nested signatures",
-        "nested derivations",
-        "nested proof types",
-      ],
-    ),
-    hold(
-      2.,
-      Edit,
-      [
-        "nested parens",
-        "nested lets",
-        "nested functions",
-        "nested recursive",
-        "nested shadowed",
-        "nested ascribed",
-        "nested labeled result",
-        "nested labeled parameter",
-        "nested annotated functions",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "nested labeled definition",
-        "nested signatures",
-        "nested derivations",
-        "nested proof types",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
@@ -382,6 +366,11 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
       skip_uncounted();
+      let (_, unfinished) =
+        count(() => {
+          let model = update(~settings, Insert("("), cached, model);
+          MakeTerm.from_zip_for_sem(model.state.zipper, ~root=Exp);
+        });
       let (edited, edit) =
         count(() => {
           let model = update(~settings, Insert("1"), cached, model);
@@ -401,6 +390,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         (Eval, eval),
         (Edit, edit),
         (Reeval, reeval),
+        (Unfinished, unfinished),
       ];
     };
   };

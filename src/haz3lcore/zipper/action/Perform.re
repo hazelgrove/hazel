@@ -703,7 +703,7 @@ let act =
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (
-      CompletionQuery.chip_at_caret(z)
+      CompletionQuery.chip_at_caret(~root, z)
       |> Option.bind(_, ~f=CompletionQuery.tab_text(z))
     ) {
     | None => Error(Cant_put_down)
@@ -728,7 +728,7 @@ let act =
         );
       /* Preserve the positions of existing operand holes and their spaces
          on both sides of the caret while the parser reassembles the tile. */
-      let protect_right = CompletionQuery.accepts_right_hole(z);
+      let protect_right = CompletionQuery.accepts_right_hole(~root, z);
       let protect =
         List.map(
           ~f=

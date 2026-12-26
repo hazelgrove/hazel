@@ -65,6 +65,25 @@ let module_chain = (n: int): string =>
   )
   ++ Printf.sprintf("M%d.a", n - 1);
 
+/* type T0 = Int in
+   module M0 = { let x : T0 = 1000; let y = x + 1 } in
+   let f0 = fun x -> let y = x + M0.x in y * 2 in ... 0
+   Many short items of each kind, none of which uses an earlier group: what a
+   program of some length is made of. */
+let many_items = (n: int): string =>
+  repeat(n, i =>
+    Printf.sprintf(
+      "type T%d = Int in\nmodule M%d = {\n  let x : T%d = %s;\n  let y = x + 1\n} in\nlet f%d = fun x ->\n  let y = x + M%d.x in\n  y * 2 in\n",
+      i,
+      i,
+      i,
+      lit(i),
+      i,
+      i,
+    )
+  )
+  ++ "0";
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -537,6 +556,13 @@ let other: list(t) = [
   {
     name: "type chain",
     text: type_chain,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "many items",
+    text: many_items,
     edit_after: middle_lit,
     largest: 32,
     probed: false,

@@ -38,7 +38,7 @@ when you need to filter tests by group or number:
     ./run_tests
     ```
 
-- **Run all tests in the "Statics" group with quick output:**
+- **Run the quick tests in the "Statics" group:**
     ```sh
     ./run_tests test 'Statics.*' -q
     ```
