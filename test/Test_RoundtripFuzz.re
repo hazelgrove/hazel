@@ -29,6 +29,7 @@ let apply_at = (~root, z: Zipper.t, a: Action.t): Zipper.t => {
       ~settings,
       ~statics,
       ~syntax=CachedSyntax.init(~root, z),
+      ~root,
       a,
       {
         zipper: z,
