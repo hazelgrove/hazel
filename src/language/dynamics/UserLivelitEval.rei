@@ -10,12 +10,42 @@ let definition:
   (~statics_at: Util.Id.t => option(Info.t), ~binder: Util.Id.t, Exp.t) =>
   result(Exp.t, string);
 
-/* Given the definition's value: the model a new use starts from. */
+/* What an update asks of the editor: a new splice, by its id, holding the
+   code given as text or a hole; or a splice's code replaced. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type splice_effect =
+  | NewSplice(string, option(string))
+  | SetSplice(string, string);
+
+/* How a view's commands are answered, given the arguments each was given:
+   eval_splice's ref, and editor's and result_view's ref and Dim. */
+type view_handlers = {
+  eval_splice: Exp.t => result(Exp.t, string),
+  editor: (Exp.t, Exp.t) => result(Exp.t, string),
+  result_view: (Exp.t, Exp.t) => result(Exp.t, string),
+};
+
+/* A use drawn where no splice can be shown: each command says so. */
+let no_splices: view_handlers;
+
+/* `SpliceRef((id, value))`, and the id and value a ref holds. */
+let splice_ref: (string, Exp.t) => Exp.t;
+let of_splice_ref: Exp.t => option((string, Exp.t));
+
+/* init and update, with the splice effects they ask for, in order. */
+let init_effects: Exp.t => result((Exp.t, list(splice_effect)), string);
+let update_effects:
+  (Exp.t, Exp.t, Exp.t) => result((Exp.t, list(splice_effect)), string);
+
+/* Given the definition's value: the model a new use starts from. An init
+   that makes a splice is an error here; see init_effects. */
 let init: Exp.t => result(Exp.t, string);
 
 /* The HTML a use, by its id, draws with this model. Its last answer is
    kept while the value and the model read the same. */
-let view: (~use: Util.Id.t, Exp.t, Exp.t) => result(Exp.t, string);
+let view:
+  (~handlers: view_handlers=?, ~use: Util.Id.t, Exp.t, Exp.t) =>
+  result(Exp.t, string);
 
 /* The model after an action, given the model before it. */
 let update: (Exp.t, Exp.t, Exp.t) => result(Exp.t, string);

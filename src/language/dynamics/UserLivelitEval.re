@@ -21,8 +21,9 @@ open Util;
    reach is a variable bound by a function's parameter or a case's
    pattern: those have a value only in a run of the program.
 
-   Until splices, a command has only Pure (BuiltinsADT.LivelitCmd), so
-   running one is reading its answer.
+   A command is walked here to its answer (walk), with the splices an
+   update makes or sets as effects, and a view's splice reads answered by
+   its caller.
 
    After livelits-mvp-core2's LivelitProj (user_view, event_inject), by
    Matthew Hammer with parts by Andrew Blinn, without its splices, foreign
@@ -201,30 +202,236 @@ let definition =
   );
 };
 
-/* What a command answers: Pure(x) answers x. */
-let answer = (~member: string, cmd: Exp.t): result(Exp.t, string) =>
-  switch (
-    Unboxing.unbox(SumWithArg("Pure"), DHExp.strip_value_wrappers(cmd))
-  ) {
-  | Matches(x) => Ok(DHExp.strip_value_wrappers(x))
+/* Running a command (BuiltinsADT.LivelitCmd). A command is a tree: Pure(x)
+   answers x, and every other arm carries a continuation from its own answer
+   to the command that follows. The walk applies each continuation to the
+   answer and goes on, so a sequence needs no do syntax, and Bind(c, k) runs c
+   and hands its answer to k.
+
+   After livelits-mvp-core2's UpdateCmdRunner and ViewCmdRunner. They run here,
+   not in the evaluator, as the paper has it (Sec. 3.2): making a splice
+   changes the editor, which a run of the program can't. An update's splice
+   commands are effects for the caller to apply, all at once, so an update
+   that fails halfway changes nothing; a view's are answered by the caller,
+   which can see the splices. */
+
+/* What an update asks of the editor: a new splice, by its id, holding the
+   code given as text or a hole; or a splice's code replaced. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type splice_effect =
+  | NewSplice(string, option(string))
+  | SetSplice(string, string);
+
+/* How a view's commands are answered, given the arguments each was given:
+   eval_splice's ref, and editor's and result_view's ref and Dim. */
+type view_handlers = {
+  eval_splice: Exp.t => result(Exp.t, string),
+  editor: (Exp.t, Exp.t) => result(Exp.t, string),
+  result_view: (Exp.t, Exp.t) => result(Exp.t, string),
+};
+
+/* A use drawn where no splice can be shown: each command says so. */
+let no_splices: view_handlers = {
+  let none = name => Error(name ++ " needs a splice the editor can show");
+  {
+    eval_splice: _ => none("eval_splice"),
+    editor: (_, _) => none("editor"),
+    result_view: (_, _) => none("result_view"),
+  };
+};
+
+let unwrap = DHExp.strip_value_wrappers;
+
+let arm = (name: string, d: Exp.t): option(Exp.t) =>
+  switch (Unboxing.unbox(SumWithArg(name), unwrap(d))) {
+  | Matches(x) => Some(unwrap(x))
   | IndetMatch
-  | DoesNotMatch => Error("Expected " ++ member ++ " to answer Pure(...)")
+  | DoesNotMatch => None
   };
 
-/* value.member applied to args, run. */
+let pair = (d: Exp.t): option((Exp.t, Exp.t)) =>
+  switch (Unboxing.unbox(Tuple(2), unwrap(d))) {
+  | Matches([x, y]) => Some((unwrap(x), unwrap(y)))
+  | Matches(_)
+  | IndetMatch
+  | DoesNotMatch => None
+  };
+
+let text = (d: Exp.t): option(string) =>
+  switch (Unboxing.unbox(Atom(String), unwrap(d))) {
+  | Matches(s) => Some(s)
+  | IndetMatch
+  | DoesNotMatch => None
+  };
+
+/* `SpliceRef((id, value))`: the ref to the splice id, whose code had this
+   value in the run a view reads, or a hole when there is none yet. */
+let splice_ref = (id: string, value: Exp.t): Exp.t =>
+  F.Exp.ap(
+    Operators.Forward,
+    F.Exp.constructor("SpliceRef", None),
+    F.Exp.tuple([F.Exp.string(id), value]),
+  );
+
+/* The id a ref names, and its value. */
+let of_splice_ref = (r: Exp.t): option((string, Exp.t)) =>
+  switch (Option.bind(arm("SpliceRef", r), ~f=pair)) {
+  | Some((id, value)) => Option.map(text(id), ~f=id => (id, value))
+  | None => None
+  };
+
+/* Walks the command [cmd] to its answer. [step] answers the commands other
+   than Pure and Bind, each with its answer and its effects, or None for one
+   this monad doesn't have. */
+let rec walk =
+        (
+          ~member: string,
+          ~step:
+             (string, Exp.t) => option(result((Exp.t, list(splice_effect)), string)),
+          cmd: Exp.t,
+        )
+        : result((Exp.t, list(splice_effect)), string) => {
+  let resume = (k: Exp.t, x: Exp.t, done_: list(splice_effect)) =>
+    Result.bind(evaluate(F.Exp.ap(Operators.Forward, k, x)), ~f=next =>
+      walk(~member, ~step, next)
+      |> Result.map(~f=((answer, rest)) => (answer, done_ @ rest))
+    );
+  let malformed = name =>
+    Error(member ++ "'s " ++ name ++ " is not a command and a continuation");
+  switch (arm("Pure", cmd)) {
+  | Some(x) => Ok((x, []))
+  | None =>
+    switch (arm("Bind", cmd)) {
+    | Some(body) =>
+      switch (pair(body)) {
+      | Some((c, k)) =>
+        Result.bind(walk(~member, ~step, c), ~f=((x, done_)) =>
+          resume(k, x, done_)
+        )
+      | None => malformed("Bind")
+      }
+    | None =>
+      let names = [
+        "NewSplice",
+        "SetSplice",
+        "EvalSplice",
+        "Editor",
+        "ResultView",
+      ];
+      switch (
+        List.find_map(names, ~f=name =>
+          Option.map(arm(name, cmd), ~f=body => (name, body))
+        )
+      ) {
+      | None => Error("Expected " ++ member ++ " to answer a command")
+      | Some((name, body)) =>
+        switch (pair(body)) {
+        | None => malformed(name)
+        | Some((args, k)) =>
+          switch (step(name, args)) {
+          | None =>
+            Error(name ++ " is not a command " ++ member ++ " can give")
+          | Some(Error(_) as e) => e
+          | Some(Ok((x, done_))) => resume(k, x, done_)
+          }
+        }
+      };
+    }
+  };
+};
+
+/* An UpdateCmd's commands: new_splice mints the splice's id, and set_splice
+   names the splice by its ref. */
+let update_step =
+    (name: string, args: Exp.t)
+    : option(result((Exp.t, list(splice_effect)), string)) =>
+  switch (name) {
+  | "NewSplice" =>
+    Some(
+      switch (pair(args)) {
+      | None => Error("new_splice expects (Typ, Option(String))")
+      | Some((_typ, init)) =>
+        let code =
+          switch (arm("Some", init)) {
+          | Some(code) =>
+            switch (text(code)) {
+            | Some(code) => Ok(Some(code))
+            | None => Error("new_splice's code is not a string")
+            }
+          | None => Ok(None)
+          };
+        Result.map(code, ~f=code => {
+          let id = Id.to_string(Id.mk());
+          (splice_ref(id, F.Exp.empty_hole()), [NewSplice(id, code)]);
+        });
+      },
+    )
+  | "SetSplice" =>
+    Some(
+      switch (pair(args)) {
+      | None => Error("set_splice expects (SpliceRef, String)")
+      | Some((r, code)) =>
+        switch (of_splice_ref(r), text(code)) {
+        | (None, _) => Error("set_splice expects a SpliceRef")
+        | (_, None) => Error("set_splice's code is not a string")
+        | (Some((id, _)), Some(code)) =>
+          Ok((F.Exp.tuple([]), [SetSplice(id, code)]))
+        }
+      },
+    )
+  | _ => None
+  };
+
+let view_step =
+    (handlers: view_handlers, name: string, args: Exp.t)
+    : option(result((Exp.t, list(splice_effect)), string)) => {
+  let answered = r => Some(Result.map(r, ~f=x => (x, [])));
+  let with_dim = f =>
+    switch (pair(args)) {
+    | Some((r, dim)) => answered(f(r, dim))
+    | None => Some(Error(name ++ " expects (SpliceRef, Dim)"))
+    };
+  switch (name) {
+  | "EvalSplice" => answered(handlers.eval_splice(args))
+  | "Editor" => with_dim(handlers.editor)
+  | "ResultView" => with_dim(handlers.result_view)
+  | _ => None
+  };
+};
+
+/* value.member applied to args, run, and its command walked. */
 let run =
-    (~member: string, value: Exp.t, args: list(Exp.t))
-    : result(Exp.t, string) => {
+    (~member: string, ~step, value: Exp.t, args: list(Exp.t))
+    : result((Exp.t, list(splice_effect)), string) => {
   let call =
     List.fold(
       args, ~init=F.Exp.dot(value, F.Label.label(member)), ~f=(f, arg) =>
       F.Exp.ap(Operators.Forward, f, arg)
     );
-  Result.bind(evaluate(call), ~f=answer(~member));
+  Result.bind(evaluate(call), ~f=walk(~member, ~step));
 };
 
+let init_effects = (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
+  run(~member="init", ~step=update_step, value, []);
+
+let update_effects =
+    (value: Exp.t, model: Exp.t, action: Exp.t)
+    : result((Exp.t, list(splice_effect)), string) =>
+  run(~member="update", ~step=update_step, value, [model, action]);
+
+/* The model alone, where no splice can be made. */
+let without_effects =
+    (~member: string, r: result((Exp.t, list(splice_effect)), string))
+    : result(Exp.t, string) =>
+  switch (r) {
+  | Ok((model, [])) => Ok(model)
+  | Ok((_, [_, ..._])) =>
+    Error(member ++ " makes or sets a splice, which this use can't hold")
+  | Error(_) as e => e
+  };
+
 let init = (value: Exp.t): result(Exp.t, string) =>
-  run(~member="init", value, []);
+  without_effects(~member="init", init_effects(value));
 
 /* The last answer of view per use, by the use's id: the definition's value
    and the model view was given, and what it answered. A redraw asks for a
@@ -235,14 +442,23 @@ let init = (value: Exp.t): result(Exp.t, string) =>
 let viewed: Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, result(Exp.t, string))) =
   Stdlib.Hashtbl.create(8);
 
-let view = (~use: Id.t, value: Exp.t, model: Exp.t): result(Exp.t, string) => {
+let view =
+    (
+      ~handlers: view_handlers=no_splices,
+      ~use: Id.t,
+      value: Exp.t,
+      model: Exp.t,
+    )
+    : result(Exp.t, string) => {
   let same = ((v, m, _)) =>
     phys_equal(v, value) && Exp.fast_equal(m, model);
   switch (Stdlib.Hashtbl.find_opt(viewed, use)) {
   | Some((_, _, html) as last) when same(last) => html
   | Some(_)
   | None =>
-    let html = run(~member="view", value, [model]);
+    let html =
+      run(~member="view", ~step=view_step(handlers), value, [model])
+      |> Result.map(~f=fst);
     remember(viewed, use, (value, model, html));
     html;
   };
@@ -250,4 +466,4 @@ let view = (~use: Id.t, value: Exp.t, model: Exp.t): result(Exp.t, string) => {
 
 let update =
     (value: Exp.t, model: Exp.t, action: Exp.t): result(Exp.t, string) =>
-  run(~member="update", value, [model, action]);
+  without_effects(~member="update", update_effects(value, model, action));
