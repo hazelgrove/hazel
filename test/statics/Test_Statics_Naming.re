@@ -1849,13 +1849,12 @@ let meeting_laws =
         switch (ty.term) {
         | Prod([a, b, ..._]) =>
           let (a, b) = TupleEntry.(value(a), value(b));
-          Typ.equal_up_to_aliases(ctx, Typ.called_as(ctx, a, b), a)
+          /* A recursive type can come out unfolded less. */
+          let same = (x, y) =>
+            Typ.is_more_precise(ctx, x, y) && Typ.is_more_precise(ctx, y, x);
+          same(Typ.called_as(ctx, a, b), a)
           && Option.for_all(Typ.meet(ctx, a, b), ~f=met =>
-               Typ.equal_up_to_aliases(
-                 ctx,
-                 Typ.shared_names(ctx, ~met, a, b),
-                 met,
-               )
+               same(Typ.shared_names(ctx, ~met, a, b), met)
              );
         | _ => QCheck.Test.fail_report("not a tuple")
         };

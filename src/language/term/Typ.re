@@ -7881,41 +7881,61 @@ let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
     /* A normal form has the names of all its parts. */
     let (a, b) = (normalize(ctx, a), normalize(ctx, b));
     let ty = together(~visits=TypWalk.visits(), ~args, ctx, a, b);
-    if (equal_up_to_aliases(ctx, ty, met)) {
-      ty;
-    } else {
-      /* A recursive type can be unfolded further in one, its parts elsewhere. Of
-         those that say all there is to say, the one written shorter, then the
-         first by its text, whichever came first. */
-      let key = x => (written_size(x), pretty_print(x));
-      let one =
-        List.filter([a, b], ~f=x => equal_up_to_aliases(ctx, x, met))
-        |> List.min_elt(~compare=(x, y) => Poly.compare(key(x), key(y)))
-        |> Option.value_or_thunk(~default=() => normalize(ctx, met));
-      with_shared(~args, ctx, a, b, one);
-    };
+    /* The first is quicker, and does not see one type unfolded differently. */
+    equal_up_to_aliases(ctx, ty, met) || is_more_precise(ctx, ty, met)
+      ? ty
+      : with_shared(
+          ~args,
+          ctx,
+          a,
+          b,
+          written_shorter(ctx, a, b)
+          |> Option.value_or_thunk(~default=() => normalize(ctx, met)),
+        );
+  };
+}
+/* Of two normal forms, the one that says all that both say; if both do, the one
+   written shorter, then the first by its text, whichever came first. */
+and written_shorter = (ctx: Ctx.t, a: t, b: t): option(t) => {
+  let key = x => (written_size(x), pretty_print(x));
+  let says_all = (x, y) => is_more_precise(ctx, x, y);
+  switch (says_all(a, b), says_all(b, a)) {
+  | (true, true) => Some(Poly.compare(key(b), key(a)) < 0 ? b : a)
+  | (true, false) => Some(a)
+  | (false, true) => Some(b)
+  | (false, false) => None
   };
 }
 /* Two normal forms, part by part. */
 and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
   let (a, b) = (strip_wrappers(a), strip_wrappers(b));
+  let shorter = lazy(fast_equal(a, b) ? None : written_shorter(ctx, a, b));
   let find = () =>
     switch (term_of(a), term_of(b)) {
     | (Unknown(_), _) => b
     | (_, Unknown(_)) => a
+    /* One can be unfolded further, its parts elsewhere than in the other. */
+    | (Rec(_), _)
+    | (_, Rec(_)) when Option.is_some(Lazy.force(shorter)) =>
+      Option.value(Lazy.force(shorter), ~default=a)
     | (Rec(tp, _) | Poly(tp, _), Rec(tp', _) | Poly(tp', _))
         when Poly.compare(written_binders(tp'), written_binders(tp)) < 0 =>
       together(~visits, ~args, ctx, b, a)
     | (Rec(tp, x) | Poly(tp, x), Rec(tp', y) | Poly(tp', y)) =>
-      let xs = TPat.tyvars_of(tp);
+      /* The binder of [a], whatever is called like it around it. */
+      let (_, tp, x) = under_binder(ctx, tp, x);
       switch (shared_binders(ctx, tp', y, tp, x)) {
-      | Some((tp, y, x))
-          when List.equal(TyVar.equal, xs, TPat.tyvars_of(tp)) =>
+      | Some((shared, y, x)) =>
+        let xs = TPat.tyvars_of(shared);
         let visits = TypWalk.under(xs, visits);
         let args = TypWalk.under(xs, args);
-        let body = together(~visits, ~args, bind_apart(ctx, tp), x, y);
-        TypWalk.map_parts(_ => body, a);
-      | Some(_)
+        let body = together(~visits, ~args, bind_apart(ctx, shared), x, y);
+        let (term, rewrap) = unwrap(a);
+        switch (term) {
+        | Rec(_) => rewrap(Rec(shared, body))
+        /* The only other form with a binder here. */
+        | _ => rewrap(Poly(shared, body))
+        };
       | None => a
       };
     /* In any other form by order; shared_names_with finds what does not fit. */
