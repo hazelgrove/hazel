@@ -23,38 +23,83 @@ let focus = el => {
   scroll();
 };
 
-/* The browser owns the keyboard cursor. The caret stays put while
-   browsing the tree and only moves on Enter or a click. */
-let enter = (~show) =>
-  switch (JsUtil.get_elem_by_id_opt("outline-sidebar")) {
-  | None => None
-  | Some(panel) =>
-    if (Js.to_bool(panel##.classList##contains(Js.string("closed")))) {
-      /* Hold focus here until the marked row mounts. The button may
-         still have focus from closing the panel with the mouse. */
-      Haz3lcore.FocusEffect.focus_no_scroll(panel);
-      Some(show);
-    } else if (Option.is_some(find("#outline-sidebar:focus-within"))) {
-      JsUtil.focus_active_editor();
-      Some(Effect.Ignore);
-    } else {
-      switch (find(".outline-row[aria-current]")) {
-      | Some(row) => focus(row)
-      | None => focus(Option.value(find(".outline-row"), ~default=panel))
-      };
-      Some(Effect.Ignore);
-    }
+/* Focus is independent of the caret until a jump. Decide from the
+   visible rows only. [position] is needed only by movement keys. */
+let shortcut = (~closed, ~inside, ~marked, ~fallback) =>
+  if (closed) {
+    `Open;
+  } else if (inside) {
+    `Editor;
+  } else {
+    `Focus(Option.value_or_thunk(marked, ~default=fallback));
   };
 
-let escape =
-  Attr.on_keydown_js_of_ocaml(evt => {
-    if (Poly.equal(Key.mk(KeyDown, evt).key, Key.D("Escape"))) {
-      Dom.preventDefault(evt);
-      Dom_html.stopPropagation(evt);
-      JsUtil.focus_active_editor();
-    };
-    Effect.Ignore;
-  });
+type action =
+  | Row(int)
+  | Parent
+  | Toggle
+  | Jump
+  | Editor
+  | Stay
+  | Unhandled;
+
+let navigate = (~expanded, ~position, key) => {
+  let move = step => {
+    let (index, length) = position();
+    let next = step(index, length);
+    next < 0 || next >= length ? Stay : Row(next);
+  };
+  switch (key) {
+  | "Home" => move((_, _) => 0)
+  | "End" => move((_, n) => n - 1)
+  | "ArrowUp" => move((i, _) => i - 1)
+  | "ArrowDown" => move((i, _) => i + 1)
+  | "ArrowRight" =>
+    switch (expanded) {
+    | Some(false) => Toggle
+    | Some(true) => move((i, _) => i + 1)
+    | None => Stay
+    }
+  | "ArrowLeft" => Option.value(expanded, ~default=false) ? Toggle : Parent
+  | "Enter"
+  | " " => Jump
+  | "Escape" => Editor
+  | _ => Unhandled
+  };
+};
+
+/* Read focus when the command runs. A palette entry can run repeatedly
+   without any intervening update to the page. */
+let enter = (~show) =>
+  Effect.join(
+    Effect.of_thunk(() =>
+      switch (JsUtil.get_elem_by_id_opt("outline-sidebar")) {
+      | None => Effect.Ignore
+      | Some(panel) =>
+        switch (
+          shortcut(
+            ~closed=
+              Js.to_bool(panel##.classList##contains(Js.string("closed"))),
+            ~inside=Option.is_some(find("#outline-sidebar:focus-within")),
+            ~marked=find(".outline-row[aria-current]"),
+            ~fallback=() =>
+            Option.value(find(".outline-row"), ~default=panel)
+          )
+        ) {
+        | `Open =>
+          /* Hold focus here until the newly marked row mounts. */
+          Haz3lcore.FocusEffect.focus_no_scroll(panel);
+          show;
+        | `Editor =>
+          JsUtil.focus_active_editor();
+          Effect.Ignore;
+        | `Focus(row) =>
+          focus(row);
+          Effect.Ignore;
+        }
+      }
+    ),
+  );
 
 let row_id = id => "outline-" ++ Id.to_string(id);
 
@@ -69,71 +114,73 @@ let focused_row = () =>
 
 /* The tree only mounts visible rows. Query them when browsing instead
    of maintaining another ordered list on every edit. */
+type row = {
+  parent: option(Id.t),
+  expanded: option(bool),
+  toggle: unit => Effect.t(unit),
+  jump: unit => Effect.t(unit),
+};
+
+let keydown = (row, evt) => {
+  switch (Key.mk(KeyDown, evt), Js.Opt.to_option(evt##.currentTarget)) {
+  | (
+      { key: D(key), shift: Up, alt: Up, ctrl: Up, meta: Up, _ },
+      Some(target),
+    )
+      when Option.is_some(row) || String.equal(key, "Escape") =>
+    let rows =
+      lazy(Dom_html.document##querySelectorAll(Js.string(".outline-row")));
+    let position = () => {
+      let rows = Lazy.force(rows);
+      let rec index = i =>
+        switch (Js.Opt.to_option(rows##item(i))) {
+        | Some(row) when !phys_equal(row, target) => index(i + 1)
+        | _ => i
+        };
+      (index(0), rows##.length);
+    };
+    let consume = action => {
+      Dom.preventDefault(evt);
+      Dom_html.stopPropagation(evt);
+      action;
+    };
+    let expanded = Option.bind(row, ~f=r => r.expanded);
+    switch (navigate(~position, ~expanded, key), row) {
+    | (Editor, _) =>
+      JsUtil.focus_active_editor();
+      consume(Effect.Ignore);
+    | (Unhandled, _)
+    | (_, None) => Effect.Ignore
+    | (Row(i), Some(_)) =>
+      Js.Opt.iter(Lazy.force(rows)##item(i), node =>
+        focus(Js.Unsafe.coerce(node))
+      );
+      consume(Effect.Ignore);
+    | (Parent, Some({ parent, _ })) =>
+      Option.iter(parent, ~f=id =>
+        Option.iter(JsUtil.get_elem_by_id_opt(row_id(id)), ~f=focus)
+      );
+      consume(Effect.Ignore);
+    | (Stay, Some(_)) => consume(Effect.Ignore)
+    | (Toggle, Some({ toggle, _ })) => consume(toggle())
+    | (Jump, Some({ jump, _ })) => consume(jump())
+    };
+  | _ => Effect.Ignore
+  };
+};
+
+let escape = Attr.on_keydown_js_of_ocaml(keydown(None));
 let keys = (~parent, ~expanded, ~toggle, ~jump) =>
-  Attr.on_keydown_js_of_ocaml(evt => {
-    let move = el => {
-      Js.Opt.iter(el, node => focus(Js.Unsafe.coerce(node)));
-      Effect.Ignore;
-    };
-    let handle = (key, target: Js.t(Dom_html.element)) => {
-      let step = key => {
-        let rows =
-          Dom_html.document##querySelectorAll(Js.string(".outline-row"));
-        let rec index = i =>
-          switch (Js.Opt.to_option(rows##item(i))) {
-          | Some(row) when !phys_equal(row, target) => index(i + 1)
-          | _ => i
-          };
-        let i =
-          switch (key) {
-          | "Home" => 0
-          | "End" => rows##.length - 1
-          | "ArrowUp" => index(0) - 1
-          | _ => index(0) + 1
-          };
-        move(rows##item(i));
-      };
-      switch (key) {
-      | "ArrowUp"
-      | "ArrowDown"
-      | "Home"
-      | "End" => Some(step(key))
-      | "ArrowRight" =>
-        Some(
-          switch (expanded) {
-          | Some(false) => toggle()
-          | Some(true) => step(key)
-          | None => Effect.Ignore
-          },
-        )
-      | "ArrowLeft" =>
-        Some(
-          switch (expanded) {
-          | Some(true) => toggle()
-          | _ =>
-            Option.iter(parent, ~f=id =>
-              Option.iter(JsUtil.get_elem_by_id_opt(row_id(id)), ~f=focus)
-            );
-            Effect.Ignore;
-          },
-        )
-      | "Enter"
-      | " " => Some(jump())
-      | _ => None
-      };
-    };
-    switch (Key.mk(KeyDown, evt), Js.Opt.to_option(evt##.currentTarget)) {
-    | ({ key: D(key), shift: Up, alt: Up, ctrl: Up, meta: Up, _ }, Some(el)) =>
-      switch (handle(key, el)) {
-      | Some(action) =>
-        Dom.preventDefault(evt);
-        Dom_html.stopPropagation(evt);
-        action;
-      | None => Effect.Ignore
-      }
-    | _ => Effect.Ignore
-    };
-  });
+  Attr.on_keydown_js_of_ocaml(
+    keydown(
+      Some({
+        parent,
+        expanded,
+        toggle,
+        jump,
+      }),
+    ),
+  );
 
 /* Only the row newly holding the caret mounts this hook. In particular,
    editing within it must not fight someone scrolling through the list. */

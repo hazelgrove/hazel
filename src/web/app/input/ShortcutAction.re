@@ -75,6 +75,7 @@ type t =
   | GoToDefinition
   | GoToPreviousProblem
   | GoToNextProblem
+  | FocusOutline
   | SelectCurrentTerm
   | SelectAll
   | ToggleSelectionFocus
@@ -171,6 +172,12 @@ let meta = (a: t): action_meta =>
       section: Navigation,
       mdIcon: "arrow_downward",
       default_binding: Unbound,
+    }
+  | FocusOutline => {
+      label: "Focus Outline",
+      section: Navigation,
+      mdIcon: "account_tree",
+      default_binding: Bound([Alt], "o"),
     }
   | SelectCurrentTerm => {
       label: "Select current term",
@@ -493,3 +500,11 @@ let string_of_binding = S.string_of_binding;
 
 let default_hotkey = (a: t): option(string) =>
   string_of_binding(default_binding(a));
+
+/* An explicit Unbound clears the default. Use the same answer for
+   registering the chord and telling the user which keys to press. */
+let hotkey = (~overrides, a) =>
+  switch (List.Assoc.find(overrides, label(a), ~equal=String.equal)) {
+  | Some(key) => key
+  | None => default_hotkey(a)
+  };
