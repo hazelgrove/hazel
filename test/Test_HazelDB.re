@@ -444,11 +444,18 @@ let batch_tests = {
     }),
     case("a reset before reload suspends all saves", () => {
       kv_journal(() => save("two", "one"));
-      clear_all();
+      let reloaded = ref(false);
+      clear_all(~callback=() => reloaded := true, ());
+      check(bool, "do not reload on request success", false, reloaded^);
       save("three", "one");
       kv_journal(() => kv_save("setting", "stale"));
       check(option(string), "none in cache", None, kv_get("head"));
       check(int, "none journaled", 0, DB.entries());
+      DB.commit();
+      check(bool, "wait for the log too", false, reloaded^);
+      DB.commit();
+      check(bool, "reload after commit", true, reloaded^);
+      check(int, "still empty on disk", 0, DB.count("disk.size"));
     }),
     case("clear discards old batches and a new save follows the clear", () => {
       save("two", "one");

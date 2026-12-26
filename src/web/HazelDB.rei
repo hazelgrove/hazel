@@ -372,4 +372,6 @@ let kv_keys: unit => list(string);
 let log_add: (string, string) => unit;
 let log_get_all: (list(string) => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
-let clear_all: (~callback: unit => unit=?, unit) => unit;
+/* Suppress page-leave saves during reset. Reload only in the callback,
+   after both clear transactions have committed. */
+let clear_all: (~callback: unit => unit, unit) => unit;

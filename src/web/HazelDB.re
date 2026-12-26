@@ -484,6 +484,22 @@ let journal_items = ls =>
   |> List.filter_map(~f=k => Option.map(k, ~f=Js.to_string))
   |> List.filter(~f=String.is_prefix(~prefix=journal_prefix));
 
+let clear_table = (store, callback) => {
+  let t = tab^;
+  let aborted = () => {
+    t.suspended = false;
+    warn(t);
+  };
+  with_db(
+    ~failed=aborted,
+    db => {
+      let st = store(db);
+      on_settle(t, st, ~aborted, callback);
+      IDBStore.clear(st);
+    },
+  );
+};
+
 let kv_clear = (~callback=() => (), ()) => {
   Option.iter(local_storage(), ~f=ls =>
     List.iter(journal_items(ls), ~f=k => ls##removeItem(Js.string(k)))
@@ -495,7 +511,7 @@ let kv_clear = (~callback=() => (), ()) => {
   t.failed = [];
   t.cache = KV.empty;
   t.committed = KV.empty;
-  with_db(db => IDBStore.clear(~callback, kv_store(db)));
+  clear_table(kv_store, callback);
 };
 
 /* Replay each independent patch in the very transaction which checked
@@ -613,16 +629,14 @@ let log_get_all = (f: list(string) => unit): unit => {
   with_db(db => IDBStore.get_all(~error, log_store(db), f));
 };
 
-let log_clear = (~callback=() => (), ()): unit => {
-  let error = _ => print_endline("ERROR: HazelDB.log_clear");
-  with_db(db => IDBStore.clear(~error, ~callback, log_store(db)));
-};
+let log_clear = (~callback=() => (), ()): unit =>
+  clear_table(log_store, callback);
 
 /* === Database-level operations === */
 
 /* Clear all data from all tables and legacy localStorage.
    Used by "Reset Hazel". */
-let clear_all = (~callback=() => (), ()): unit => {
+let clear_all = (~callback, ()): unit => {
   /* Clear legacy localStorage (safe to remove once all users upgraded) */
   try({
     let local_store =

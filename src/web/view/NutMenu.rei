@@ -5,6 +5,7 @@ type setting_item = {
   tooltip: option(string),
 };
 let item_group: (string, list(Util.WebUtil.Node.t)) => Util.WebUtil.Node.t;
+let reset_hazel: Virtual_dom.Vdom.Node.t;
 let submenu:
   (~tooltip: string, ~icon: Util.WebUtil.Node.t, list(Util.WebUtil.Node.t)) =>
   Virtual_dom.Vdom.Node.t;
