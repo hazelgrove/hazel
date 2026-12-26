@@ -48,7 +48,7 @@ let reindent = Array.mem(Sys.get_argv(), "--reindent", ~equal=String.equal);
 /* Reset non-persistable refractor state before serialization, mirroring
  * CodeExercise.editor_pp (keeps manuals, resets multis/sample_focus). */
 let persist_zipper = (z: Zipper.t): PersistentZipper.t =>
-  (reindent ? Perform.reindent_zipper(z) : z)
+  (reindent ? Perform.reindent_zipper(~root=Exp, z) : z)
   |> Zipper.update_refractors(_, Refractors.for_serialization)
   |> PersistentZipper.persist;
 

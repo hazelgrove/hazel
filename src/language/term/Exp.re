@@ -101,16 +101,30 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
-let strip_projectors =
+/* A probe strips ascriptions before projectors. Do both in one walk.
+   As in strip_projectors, remove one projector at a position. Ascriptions
+   can be nested on either side of it and on patterns. */
+let strip = (~ascriptions, ~projectors, e) => {
+  let rec pat = (p: TermBase.Pat.t) =>
+    switch (p.term) {
+    | Asc(inner, _) when ascriptions => pat(inner)
+    | _ => p
+    };
+  let rec exp = (projectors, e: t) =>
+    switch (e.term) {
+    | Asc(inner, _) when ascriptions => exp(projectors, inner)
+    | Projector(_, inner) when projectors => exp(false, inner)
+    | _ => e
+    };
   map_term(
-    ~f_exp=
-      (continue, exp) =>
-        switch (term_of(exp)) {
-        | Projector(_, e) => continue(e)
-        | _ => continue(exp)
-        },
-    _,
+    ~f_pat=(continue, p) => continue(pat(p)),
+    ~f_exp=(continue, e) => continue(exp(projectors, e)),
+    e,
   );
+};
+let strip_ascriptions = strip(~ascriptions=true, ~projectors=false);
+let strip_projectors = strip(~ascriptions=false, ~projectors=true);
+let strip_for_probe = strip(~ascriptions=true, ~projectors=true);
 
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
@@ -977,14 +991,6 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Module(_)
   | ModuleExp(_) => None
   };
-
-/* The expression with the type variables in its types printed apart (see
-   Typ.written_apart_by). */
-let written_apart =
-  Typ.written_apart_by(
-    ~exp_binder=tpat_binder, (~f_exp, ~f_typ, ~f_tpat, exp) =>
-    map_term(~f_exp, ~f_typ, ~f_tpat, exp)
-  );
 
 /* The names free in `e`, sorted and without duplicates, in one walk.
  *

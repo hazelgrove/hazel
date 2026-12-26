@@ -18,11 +18,12 @@ let of_segment:
    first row moves to the clipboard's frame, where that row starts at
    column 0, so its continuation rows keep their place relative to `#`.
    [shown]: the zipper holds a result, not a program (see CutTypes). */
-let copied_segment: (~shown: bool=?, ZipperBase.t) => Segment.t;
+let copied_segment: (~shown: bool, ZipperBase.t) => Segment.t;
 let selected_text:
   (
     ~holes: string=?,
     ~refractors: list((Id.t, Refractors.entry))=?,
+    ~shown: bool,
     ZipperBase.t
   ) =>
   string;

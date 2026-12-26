@@ -23,9 +23,11 @@ module Print = {
 
   /* Types in error messages show outermost implicit `poly` quantifiers so
      mismatches like `id(1)` read `poly a -> a -> a` rather than `a -> a`,
-     matching `CursorInspector.core_mark_err_view`. */
+     matching `CursorInspector.core_mark_err_view`. So do they the types in a
+     proposition, which can be all that two `proof_of` types differ in. */
   let typ_settings = {
     ...settings,
+    show_ascriptions: true,
     show_implicit_quantifiers: true,
   };
 
@@ -33,7 +35,7 @@ module Print = {
   let term = (term: Any.t): string =>
     term
     |> ImplicitQuantification.strip_any
-    |> Any.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty))
+    |> Any.with_types_cut
     |> Any.written_apart
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
@@ -63,7 +65,12 @@ module Print = {
         | None => [piece]
         }
       | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-    segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
+    /* A function in a proposition is in a projector, which the tags are not
+       looked for in. */
+    segment
+    |> remove_projectors
+    |> ZipperBase.MapPiece.of_segment(tagged)
+    |> seg(~holes="?");
   };
 
   let typ = (~ctx: Ctx.t, ty: Typ.t): string =>

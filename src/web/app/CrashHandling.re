@@ -63,6 +63,7 @@ module Update = {
     | Globals(RestoreLastKnownGood) =>
       switch (last_known_good^) {
       | Some(good_model) =>
+        WorkerClient.cancel();
         clear_last_exception();
         clear_current_exception();
         Model.{ model: good_model } |> Updated.return_quiet;

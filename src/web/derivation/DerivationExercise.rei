@@ -98,6 +98,9 @@ let map_stitched: ((pos, 'a) => 'b, stitched('a)) => stitched('b);
 let get_stitched_opt: (pos, stitched('a)) => option('a);
 let put_stitched: (pos, stitched('a), 'a) => stitched('a);
 let term_of: Haz3lcore.Editor.t => Language.Exp.t;
+/* The editors, each from the cell at its own position.
+   Raises if one has no cell. */
+let unstitch: (p('a), stitched('a)) => p('a);
 let stitch_term: Core.Memo.fn(p(Haz3lcore.Editor.t), stitched(TermItem.t));
 let key_for_statics: pos => string;
 let pos_of_key: string => pos;

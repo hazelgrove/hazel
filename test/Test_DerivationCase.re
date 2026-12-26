@@ -57,6 +57,7 @@ let update_once =
     ~settings,
     ~autoprobe_mode=AutoProbe.Off,
     ~is_edited=true,
+    ~run=Unsettled,
     new_statics,
     Language.Dynamics.Map.empty,
     model,
@@ -259,7 +260,7 @@ let prettyprint_settings: ExpToSegment.Settings.t = {
 
 let prettyprint_exp = (exp: Language.Exp.t): unit => {
   let seg = ExpToSegment.exp_to_segment(~settings=prettyprint_settings, exp);
-  let _ = PrettySegment.prettify(seg);
+  let _ = PrettySegment.prettify(~root=Exp, seg);
   ();
 };
 

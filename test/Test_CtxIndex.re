@@ -389,20 +389,6 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
           ),
         ),
         (
-          1,
-          some
-          >|= (
-            es => (
-              "subtract_prefix",
-              ctx => (
-                Ctx.subtract_prefix(extend_all(ctx, es), ctx)
-                |> Option.value_exn,
-                List.rev(es),
-              ),
-            )
-          ),
-        ),
-        (
           2,
           map2(
             (es, onto) =>

@@ -1,5 +1,4 @@
 open Haz3lcore;
-open Util;
 
 /* A CodeEditor that's been restricted to only performing selection with
    mouse/keyboard, no edits to the actual code. */
@@ -12,16 +11,18 @@ module Update = {
   type t =
     | Move(Action.move)
     | Select(Action.select)
-    | Unselect(option(Util.Direction.t))
-    | Copy;
+    | Unselect
+    | Copy
+    | ContextMenu(ContextMenu.Model.action);
 
   let update = (~settings, action: t, model: Model.t): Updated.t(Model.t) => {
     let action': CodeEditable.Update.t =
       switch (action) {
       | Move(move) => Perform(Move(move))
       | Select(select) => Perform(Select(select))
-      | Unselect(dir) => Perform(Unselect(dir))
+      | Unselect => Perform(Unselect)
       | Copy => Perform(Copy)
+      | ContextMenu(action) => ContextMenu(action)
       };
     CodeEditable.Update.update(~settings, action', model);
   };
@@ -31,8 +32,9 @@ module Update = {
     // These actions are allowed in a CodeSelectable
     | Perform(Move(move)) => Some(Move(move))
     | Perform(Select(select)) => Some(Select(select))
-    | Perform(Unselect(dir)) => Some(Unselect(dir))
+    | Perform(Unselect) => Some(Unselect)
     | Perform(Copy) => Some(Copy)
+    | ContextMenu(action) => Some(ContextMenu(action))
 
     // These actions are not allowed in a CodeSelectable
     | Perform(
@@ -48,8 +50,15 @@ module Update = {
         ToggleLineComment,
       )
     | DebugConsole(_)
-    | ContextMenu(_)
     | TAB => None;
+
+  /* What a cell restricted to these actions takes, and so offers.
+     Paste is a command of its own, whose action is only known once the
+     clipboard has been read, and it edits. */
+  let takes_command: ContextMenu.command => bool =
+    fun
+    | Perform(action) => Option.is_some(convert_action(Perform(action)))
+    | PasteFromClipboard => false;
 
   let calculate = CodeEditable.Update.calculate;
 };
@@ -66,14 +75,8 @@ module Selection = {
           | None => Ui_effect.Ignore
           },
       ~selection,
+      ~takes=Update.takes_command,
       model,
-    )
-    |> (
-      ci =>
-        Cursor.{
-          ...ci,
-          editor_read_only: true,
-        }
     )
     |> Cursor.map_opt(Update.convert_action);
 };
@@ -101,8 +104,8 @@ module View = {
 
   let view = (~edit_mode) =>
     CodeEditable.View.view(
-      ~read_only=true,
       ~edit_mode=wrap_edit_mode(edit_mode),
       ~shown=true,
+      ~takes=Update.takes_command,
     );
 };

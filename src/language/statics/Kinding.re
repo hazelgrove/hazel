@@ -1,8 +1,9 @@
 /* Kinds of types: a type function has an arrow kind, every other type
    `Type`. Type variables take their kind from the context. */
 
-/* What is found of a type, each when it is asked for: its kind, and the type
-   with its ill-kinded parts replaced by `?`, whatever kind it has. */
+/* What `judge` finds out about a type: its kind, and the type with its
+   ill-kinded parts replaced by `?`. Both are lazy, as whoever asks for the
+   kind needs no new type. */
 type judgement = {
   kind: Lazy.t(TypKind.t),
   typ: Lazy.t(Typ.t),

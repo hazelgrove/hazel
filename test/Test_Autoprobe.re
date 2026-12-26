@@ -558,6 +558,7 @@ let check_targets = (name, expected, actual) =>
 let perform_cell = (~probe_all=true, a: Action.t, cell) =>
   Web.CellEditor.Update.update(
     ~settings=probe_all_settings(probe_all),
+    ~mode=Editable,
     MainEditor(Perform(a)),
     cell,
   ).
@@ -616,6 +617,7 @@ let menu_text = (cell: Web.CellEditor.Model.t): string => {
   let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
     cell.editor;
   Web.ContextMenu.view(
+    ~takes=_ => true,
     ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
     ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
     ~syntax=editor.syntax,
@@ -637,6 +639,7 @@ let menu_on_new_term = (~probe_all, ()) => {
   let toggle = cell =>
     Web.CellEditor.Update.update(
       ~settings=probe_all_settings(probe_all),
+      ~mode=Editable,
       MainEditor(ContextMenu(Toggle)),
       cell,
     ).

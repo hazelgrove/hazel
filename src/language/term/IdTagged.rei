@@ -44,9 +44,16 @@ module IdTag: {
   let replace_temp: t => t;
   let rep_id: t => Util.Id.t;
   [@deriving eq]
+  type mask_entry = {
+    tile: option(int),
+    present: list(int),
+    prefixes: list((int, int, bool)),
+  };
+  [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
-    masks: list((list(int), list((int, int)))),
+    masks: list(mask_entry),
+    nullary_ap: bool,
     leading_plus: bool,
   };
   let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
@@ -145,7 +152,7 @@ module FreshGrammar: {
     let list_lit:
       (
         ~ann: IdTag.t=?,
-        ~ty: Grammar.typ_t(IdTag.t)=?,
+        ~ty: Grammar.typ_t(IdTag.t),
         list(Grammar.exp_t(IdTag.t))
       ) =>
       Grammar.exp_t(IdTag.t);
@@ -302,7 +309,7 @@ module FreshGrammar: {
     let cons:
       (
         ~ann: IdTag.t=?,
-        ~ty: Grammar.typ_t(IdTag.t)=?,
+        ~ty: Grammar.typ_t(IdTag.t),
         Grammar.exp_t(IdTag.t),
         Grammar.exp_t(IdTag.t)
       ) =>
@@ -310,7 +317,7 @@ module FreshGrammar: {
     let list_concat:
       (
         ~ann: IdTag.t=?,
-        ~ty: Grammar.typ_t(IdTag.t)=?,
+        ~ty: Grammar.typ_t(IdTag.t),
         Grammar.exp_t(IdTag.t),
         Grammar.exp_t(IdTag.t)
       ) =>

@@ -250,13 +250,26 @@ type listener = {
   open_menu: unit => unit,
   press: (~id: string=?, ~cell: string=?, string) => unit,
   key: string => unit,
+  wheel: unit => unit,
   remove_menu: unit => unit,
   passed: ref(list(string)),
   closed: ref(int),
   keys: ref(list(string)),
 };
 
-let with_listener = (f: listener => unit): unit => {
+module Plain = {
+  let supports_keys = true;
+  let scroll_into_view = false;
+  let close_on_scroll = false;
+  let close_on_other_keys = true;
+};
+
+let with_listener =
+    (
+      ~config as module C: Util.MenuListener.Config=(module Plain),
+      f: listener => unit,
+    )
+    : unit => {
   let handlers: ref(list((string, Js.Unsafe.any))) = ref([]);
   let time = ref(0.);
   let present = ref(true);
@@ -268,12 +281,22 @@ let with_listener = (f: listener => unit): unit => {
            Js.Unsafe.fun_call(handler, [|Js.Unsafe.inject(event)|]);
          ();
        });
+  let listen = (
+    "addEventListener",
+    Js.Unsafe.inject(
+      Js.wrap_callback((name, handler) =>
+        handlers := [(Js.to_string(name), handler), ...handlers^]
+      ),
+    ),
+  );
   let on_page = [
+    listen,
     (
-      "addEventListener",
+      "getElementById",
       Js.Unsafe.inject(
-        Js.wrap_callback((name, handler) =>
-          handlers := [(Js.to_string(name), handler), ...handlers^]
+        Js.wrap_callback(id =>
+          String.equal(Js.to_string(id), "main")
+            ? Js.some(Js.Unsafe.obj([|listen|])) : Js.null
         ),
       ),
     ),
@@ -299,15 +322,7 @@ let with_listener = (f: listener => unit): unit => {
       [("now", clock)],
       () => {
         module Listener =
-          Util.MenuListener.Make(
-            Util.MenuListener.MkPage(),
-            {
-              let supports_keys = true;
-              let scroll_into_view = false;
-              let close_on_scroll = false;
-              let close_on_other_keys = true;
-            },
-          );
+          Util.MenuListener.Make(Util.MenuListener.MkPage(), C);
         let closed = ref(0);
         let keys = ref([]);
         let passed = ref([]);
@@ -315,6 +330,7 @@ let with_listener = (f: listener => unit): unit => {
           closed,
           keys,
           passed,
+          wheel: () => fire("wheel", Js.Unsafe.obj([||])),
           remove_menu: () => present := false,
           open_menu: () => {
             Listener.sync(
@@ -442,6 +458,16 @@ let listener_tests = [
       key("ArrowRight");
       check(int, "an arrow it doesn't take", 1, closed^);
     })
+  ),
+  test_case("the wheel closes the right-click menu", `Quick, () =>
+    with_listener(
+      ~config=(module Util.ContextMenuListener.Config),
+      ({ open_menu, wheel, closed, _ }) => {
+        open_menu();
+        wheel();
+        check(int, "closed", 1, closed^);
+      },
+    )
   ),
 ];
 

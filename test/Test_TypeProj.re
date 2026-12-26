@@ -6,17 +6,20 @@ open Language;
 open Test_Statics_Prelude;
 open Virtual_dom.Vdom;
 
-/* What the type probe shows on the last use of [x] in [code], with its
-   syntax views written as text. */
-let shown_on = (~utility, x: string, code: string): string => {
+/* What the type probe shows on the last use of [x] in [code], or on its binder,
+   with its syntax views written as text. */
+let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => {
   let last_use =
     Id.Map.fold(
       statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
       switch (data) {
       | InfoExp({ user_term: { term: Var(y), _ }, _ })
-          when String.equal(x, y) =>
+          when !on_binder && String.equal(x, y) =>
         Some(data)
-      /* Only a use of the variable is probed. */
+      | InfoPat({ user_term: { term: Var(y), _ }, _ })
+          when on_binder && String.equal(x, y) =>
+        Some(data)
+      /* Only the variable is probed. */
       | _ => found
       }
     );
@@ -57,6 +60,7 @@ let shown_on = (~utility, x: string, code: string): string => {
           indication: None,
           selected: false,
           editor_active: false,
+          read_only: false,
           error: false,
           warning: false,
         },
@@ -76,6 +80,16 @@ let shows =
     (~utility=ProjectorInfo.utility_shown, code: string, expected: string) =>
   test_case(code, `Quick, () =>
     check(string, "shown type", expected, shown_on(~utility, "q", code))
+  );
+
+let shows_on_binder = (~utility, code: string, expected: string) =>
+  test_case("on the binder: " ++ code, `Quick, () =>
+    check(
+      string,
+      "shown type",
+      expected,
+      shown_on(~utility, ~on_binder=true, "q", code),
+    )
   );
 
 let tests = (
@@ -109,6 +123,11 @@ let tests = (
       ~utility=ProjectorInfo.utility_hidden,
       "let q : a -> a = fun x -> x in q",
       "⇒a -> a",
+    ),
+    shows_on_binder(
+      ~utility=ProjectorInfo.utility_hidden,
+      "let q : a -> a = fun x -> x in q",
+      "⇐a -> a",
     ),
     shows(
       ~utility=ProjectorInfo.utility_hidden,

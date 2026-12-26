@@ -1,15 +1,38 @@
+/* The probes placed, and those of auto-probe, each entry with its model. */
+type models = (Refractors.RefractorList.t, Refractors.Map.t);
+type sources = ProbeProj.sources(models);
+
+let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
+  ProbeProj.sources(
+    ~models=(z.refractors.manuals, z.refractors.multis.ephemerals),
+    ~statics=info_map,
+    ~dynamics=dyn_map,
+    ~elaborated,
+    ~focus=z.refractors.sample_focus,
+  );
+
+/* The list and the map are made anew at each action (ProbeFocus.editor_effects
+ * filters them), but not an entry that stays as it is. */
+let same_models = ((manuals, ephemerals): models, (manuals', ephemerals')) =>
+  List.equal(
+    ((id, entry), (id', entry')) =>
+      Id.equal(id, id') && phys_equal(entry, entry'),
+    manuals,
+    manuals',
+  )
+  && Id.Map.equal(phys_equal, ephemerals, ephemerals');
+
 type t = {
   old: bool,
   root: Sort.t,
-  /* The exact zipper inputs for [segment]. A record update replacing
-     [segment] invalidates this shortcut as well. */
+  /* An edit can already have zipped the exact program semantics needs. */
   zipped: (Relatives.t, Selection.t, Segment.t),
   segment: Segment.t,
   measured: Measured.t,
   selection_ids: list(Id.t),
   /* May differ from the term used for semantics: with shards missing,
    * that term is built from the canonically COMPLETED segment
-   * (CanonicalCompletion.complete_items), so ids may be present/absent
+   * (CanonicalCompletion.for_make_term), so ids may be present/absent
    * between the two views. */
   term_data: TermData.t,
   terms: TermMap.t,
@@ -31,23 +54,14 @@ type t = {
    * Rebuilds with unchanged contents reuse the old map, so physical
    * identity doubles as a did-anything-change signal downstream. */
   refractor_rows: Id.Map.t(int),
-  /* Refractor inputs last used to compute refractor_rows/shape_map;
-   * compared by physical eq in `calculate` to skip the rebuild. */
-  cached_manuals: Refractors.RefractorList.t,
-  cached_ephemerals: Refractors.Map.t,
+  /* What refractor_rows, shape_map, projector_errors and measured were last
+   * found from. `calculate` finds them anew when it differs, so callers don't
+   * need to say what changed. */
+  sources,
+  shape_show_implicit_quantifiers: bool,
   /* Errors reported by projectors (e.g. "can't render as table") */
   projector_errors: Id.Map.t(ProjectorBase.error),
   missing_shards: list(Tile.t),
-  /* Inputs last used to compute shape_map/projector_errors/measured.
-   * Kept so `calculate` can detect when statics changed and refresh
-   * shapes automatically — callers don't need to plumb that signal. */
-  shape_info_map: Language.Statics.Map.t,
-  shape_dyn_map: Language.Dynamics.Map.t,
-  shape_elaborated: option(Language.Exp.t),
-  /* the "Implicit quantifiers" setting the shapes were computed with:
-   * probe values are elaborated terms, shown with or without the
-   * quantifiers implicit quantification inserts */
-  shape_show_implicit_quantifiers: bool,
 };
 
 // should not be serializing
@@ -129,6 +143,7 @@ let build =
       ~root,
       ~previous=?,
       ~segment=?,
+      ~refractor_rows=?,
       ~show_implicit_quantifiers,
       ~info_map,
       ~dyn_map,
@@ -154,14 +169,18 @@ let build =
       ~elaborated,
     );
   let refractor_rows =
-    mk_refractor_rows(
-      ~show_implicit_quantifiers,
-      z,
-      term_data,
-      info_map,
-      dyn_map,
-      ~elaborated,
-    );
+    switch (refractor_rows) {
+    | Some(rows) => rows
+    | None =>
+      mk_refractor_rows(
+        ~show_implicit_quantifiers,
+        z,
+        term_data,
+        info_map,
+        dyn_map,
+        ~elaborated,
+      )
+    };
   let measured =
     Measured.program(
       ~root,
@@ -183,13 +202,9 @@ let build =
     projector_list,
     shape_map: projector_shapes,
     refractor_rows,
-    cached_manuals: z.refractors.manuals,
-    cached_ephemerals: z.refractors.multis.ephemerals,
+    sources: sources_of(z, info_map, dyn_map, ~elaborated),
     projector_errors,
     missing_shards: Segment.global_missing_shards_incr(segment),
-    shape_info_map: info_map,
-    shape_dyn_map: dyn_map,
-    shape_elaborated: elaborated,
     shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
@@ -220,7 +235,13 @@ let mark_old: t => t = old => {
   old: true,
 };
 
-/* statics or refractor model changed but the segment didn't: reuse
+/* The old list if it is equal, as for refractor_rows. */
+let selection_ids = (z: Zipper.t, old: t): list(Id.t) => {
+  let ids = Selection.selection_ids(z.selection);
+  List.equal(Id.equal, ids, old.selection_ids) ? old.selection_ids : ids;
+};
+
+/* The sources changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
     (
@@ -253,31 +274,27 @@ let refresh_shapes =
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
+  /* the focus moves often, and seldom changes a shape */
   let measured =
-    if (Id.Map.equal(Poly.equal, shape_map, old.shape_map)
-        && phys_equal(refractor_rows, old.refractor_rows)) {
-      old.measured;
-    } else {
-      Measured.program(
-        ~root,
-        ~previous=measurements(old),
-        old.segment,
-        shape_map,
-        refractor_rows,
-      );
-    };
+    phys_equal(refractor_rows, old.refractor_rows)
+    && Id.Map.equal(Poly.equal, shape_map, old.shape_map)
+      ? old.measured
+      : Measured.program(
+          ~root,
+          ~previous=measurements(old),
+          old.segment,
+          shape_map,
+          refractor_rows,
+        );
   {
     ...old,
+    selection_ids: selection_ids(z, old),
     shape_map,
     refractor_rows,
     projector_errors,
     measured,
-    cached_manuals: z.refractors.manuals,
-    cached_ephemerals: z.refractors.multis.ephemerals,
-    shape_info_map: info_map,
-    shape_dyn_map: dyn_map,
-    shape_elaborated: elaborated,
     shape_show_implicit_quantifiers: show_implicit_quantifiers,
+    sources: sources_of(z, info_map, dyn_map, ~elaborated),
   };
 };
 
@@ -294,16 +311,6 @@ let semantic_source = (z: Zipper.t, s: t): option(Segment.t) => {
     ? Some(s.segment) : None;
 };
 
-/* phys-eq on option(Exp.t): phys_equal(None, None) holds but Some(x) and
- * Some(y) never match (new box), so compare the inner Exp ref. */
-let elaborated_phys_eq =
-    (a: option(Language.Exp.t), b: option(Language.Exp.t)): bool =>
-  switch (a, b) {
-  | (None, None) => true
-  | (Some(x), Some(y)) => phys_equal(x, y)
-  | _ => false
-  };
-
 let calculate =
     (
       ~root,
@@ -315,77 +322,66 @@ let calculate =
       ~elaborated=None,
       old: t,
     ) => {
-  let refractor_inputs_changed =
-    !phys_equal(z.refractors.manuals, old.cached_manuals)
-    || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
-  if (!Sort.equal(old.root, root)) {
+  let same =
+    Bool.equal(show_implicit_quantifiers, old.shape_show_implicit_quantifiers)
+    && ProbeProj.same_sources(
+         ~same_models,
+         ~any_open=!Id.Map.is_empty(old.refractor_rows),
+         sources_of(z, info_map, dyn_map, ~elaborated),
+         old.sources,
+       );
+  let same_root = Sort.equal(old.root, root);
+  let changed =
+    if (!same_root || old.old) {
+      let seg =
+        Option.value_or_thunk(segment, ~default=() =>
+          Zipper.unselect_and_zip(z)
+        );
+      !same_root || !Segment.ptr_eq(seg, old.segment) ? Some(seg) : None;
+    } else {
+      None;
+    };
+  switch (changed) {
+  | Some(segment) =>
+    /* Placeholder heights do not depend on the written syntax. */
     build(
       ~root,
-      ~segment?,
-      z,
+      ~previous=?same_root ? Some(old) : None,
+      ~segment,
       ~show_implicit_quantifiers,
+      z,
       ~info_map,
       ~dyn_map,
       ~elaborated,
-    );
-  } else if (old.old) {
-    let segment =
-      Option.value_or_thunk(segment, ~default=() =>
-        Zipper.unselect_and_zip(z)
-      );
-    if (Segment.ptr_eq(segment, old.segment)) {
-      {
-        ...
-          refresh_shapes(
-            ~root,
-            ~show_implicit_quantifiers,
-            z,
-            info_map,
-            dyn_map,
-            ~elaborated,
-            old,
-          ),
-        old: false,
-        selection_ids: Selection.selection_ids(z.selection),
-        zipped: (z.relatives, z.selection, old.segment),
-      };
-    } else {
-      build(
+      ~refractor_rows=?same_root && same ? Some(old.refractor_rows) : None,
+    )
+  | None =>
+    let old =
+      old.old
+        ? {
+          ...old,
+          old: false,
+          zipped: (z.relatives, z.selection, old.segment),
+        }
+        : old;
+    if (!same) {
+      refresh_shapes(
         ~root,
-        ~previous=old,
-        ~segment,
-        z,
         ~show_implicit_quantifiers,
-        ~info_map,
-        ~dyn_map,
+        z,
+        info_map,
+        dyn_map,
         ~elaborated,
+        old,
       );
+    } else {
+      let selection_ids = selection_ids(z, old);
+      phys_equal(selection_ids, old.selection_ids)
+        ? old
+        : {
+          ...old,
+          selection_ids,
+        };
     };
-  } else if (!phys_equal(info_map, old.shape_info_map)
-             || !
-                  Bool.equal(
-                    show_implicit_quantifiers,
-                    old.shape_show_implicit_quantifiers,
-                  )
-             || !phys_equal(dyn_map, old.shape_dyn_map)
-             || !elaborated_phys_eq(elaborated, old.shape_elaborated)
-             || refractor_inputs_changed) {
-    refresh_shapes(
-      ~root,
-      ~show_implicit_quantifiers,
-      z,
-      info_map,
-      dyn_map,
-      ~elaborated,
-      old,
-    );
-  } else {
-    let selection_ids = Selection.selection_ids(z.selection);
-    List.equal(Id.equal, selection_ids, old.selection_ids)
-      ? old
-      : {
-        ...old,
-        selection_ids,
-      };
   };
 };

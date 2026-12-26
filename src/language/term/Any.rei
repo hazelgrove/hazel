@@ -26,4 +26,6 @@ let value_at_eq: (Id.t, t) => option(t);
 /* The value of the entry whose label has the id, if it is an entry of this
    term. */
 let value_at_label: (Id.t, t) => option(t);
+/* The term with each type in it as it is shown to somebody (Typ.cut_to_show). */
+let with_types_cut: t => t;
 let written_apart: t => t;

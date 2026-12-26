@@ -99,18 +99,23 @@ let action_of = (n: int): Action.t => {
 
 let select_of = (k: int): Action.t => {
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-  switch (k / 2 mod 4) {
+  switch (k / 2 mod 5) {
   | 0 => Select(All)
   | 1 => Select(Resize(Local(d, ByToken)))
-  | 2 => Select(Resize(Local(d, ByChar)))
-  | _ => Select(Resize(Line(d)))
+  | 2 => Select(Resize(Line(d)))
+  /* often, as this one ends inside tokens */
+  | _ => Select(Resize(Local(d, ByChar)))
   };
 };
-/* action_of's edits, and selecting, projecting and probing: for laws whose
-   domain includes projectors. */
+let deletions = (d: Util.Direction.t): list(Action.t) =>
+  List.map([Action.ByChar, ByToken, BySmart], ~f=chunk =>
+    Action.Destruct(Local(d, chunk))
+  );
+/* action_of's edits, and selecting, unselecting, deleting both ways and by
+   word, projecting and probing: for laws whose domain includes projectors. */
 let wide_action_of = (n: int): Action.t => {
-  let k = n / 4;
-  switch (n mod 4) {
+  let k = n / 5;
+  switch (n mod 5) {
   | 0 => select_of(k)
   | 1 =>
     switch (k mod 6) {
@@ -121,19 +126,23 @@ let wide_action_of = (n: int): Action.t => {
     | 4 => Probe(ToggleAuto)
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
     }
-  /* Punctuation that makes and breaks members and comments. A delete
-     on the right can remove the start of the following item. */
-  | 2 when k mod 4 == 0 =>
-    switch (k / 4 mod 6) {
+  | 2 =>
+    let edits = [
+      Action.Unselect,
+      Cut,
+      ...deletions(Left) @ deletions(Right),
+    ];
+    List.nth_exn(edits, k mod List.length(edits));
+  /* Punctuation that makes and breaks members and comments. */
+  | 3 when k mod 4 == 0 =>
+    switch (k / 4 mod 4) {
     | 0 => Insert("{")
     | 1 => Insert("}")
     | 2 => Insert(";")
-    | 3 => Insert("#")
-    | 4 => Destruct(Local(Right, ByChar))
-    | _ => Destruct(Local(Left, ByToken))
+    | _ => Insert("#")
     }
   /* Paste can replace a selection with several pieces at once. */
-  | 2 when k mod 4 == 1 =>
+  | 3 when k mod 4 == 1 =>
     switch (k / 4 mod 4) {
     | 0 => Paste("1 + 2")
     | 1 => Paste("let y = 2 in\ny")
@@ -257,13 +266,13 @@ let splices = (n, direction) => {
     | Right => pieces @ [grout]
     };
   };
-  let inner =
+  let inner = splice =>
     Zipper.MapPiece.of_segment(
       fun
       | Tile({ children: [child], _ } as t) => [
           Tile({
             ...t,
-            children: [extra(child)],
+            children: [splice(child)],
           }),
         ]
       | p => [p],
@@ -296,7 +305,20 @@ let splices = (n, direction) => {
       Alcotest.fail("expected a caret inside the parentheses in " ++ src)
     };
   [
-    Zipper.unzip(~direction, inner),
+    Zipper.unzip(~direction, inner(extra)),
+    /* Remolding can leave exactly one grout of the wrong shape. A
+       child whose only operand is missing needs a convex one. */
+    Zipper.unzip(
+      ~direction,
+      inner(_ =>
+        [
+          Grout({
+            id: Id.mk(),
+            shape: Concave,
+          }),
+        ]
+      ),
+    ),
     {
       ...nested,
       relatives: {

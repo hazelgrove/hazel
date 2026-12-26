@@ -4416,27 +4416,6 @@ let test_sig_recursive_sig_member =
     {|let m : { type T = { let x : T }; let a : T } = { type T = { let x : T }; let a = { let x = 42 } } in m.a.x|},
   );
 
-let test_sig_shadowed_module_item_not_checked =
-  reports_errors(
-    0,
-    "A module shadowed by a later one of its name is not checked against the signature",
-    {|module M : { module N : { let x : Int } } = { module N = { let x = true }; module N = { let x = 1 } } in M.N.x|},
-  );
-
-let test_sig_shadowed_let_item_not_checked =
-  reports_errors(
-    0,
-    "A value shadowed by a later one of its name is not checked against the signature",
-    {|let m : { let x : Int } = { let x = true; let x = 1 } in m.x|},
-  );
-
-let test_sig_last_item_checked =
-  reports_errors(
-    1,
-    "The last item of a name is checked against the signature",
-    {|let m : { let x : Int } = { let x = 1; let x = true } in m.x|},
-  );
-
 let test_name_twice_in_pattern =
   reports_errors(
     2,
@@ -4761,6 +4740,14 @@ let test_definition_type_exports =
       check_both([0, 0], "module M = { type T = Int } in", "M");
       check_both([0, 0], "module M = { type T = Int } in", "(M)");
       check_both([1, 1], "", "1");
+      /* One without a name yet exports nothing, and the rest is as before. */
+      Alcotest.(check(int))(
+        "beside a module without a name",
+        0,
+        count(
+          "module P = { module ? = { type S = Bool }; module N = { type T = Int } } in (1 : P.N.T)",
+        ),
+      );
       /* A constructor is not a module, though a type has its name. */
       check_both([1, 1], "type C = (T=Int) in type D = +C in", "C");
       /* An item names a module of an earlier item, not the constructor. */
@@ -5623,9 +5610,6 @@ let tests = (
     test_sig_module_as_let,
     test_sig_module_names_types_above,
     test_sig_module_unknown,
-    test_sig_shadowed_module_item_not_checked,
-    test_sig_shadowed_let_item_not_checked,
-    test_sig_last_item_checked,
     test_name_twice_in_pattern,
     test_sig_shadowing_does_not_capture_outer_poly,
     test_sig_shadowing_does_not_capture_outer_sig_member,

@@ -70,6 +70,9 @@ type command =
   | Perform(Action.t)
   | PasteFromClipboard;
 
+let is_read_only = (~takes: command => bool): bool =>
+  !takes(PasteFromClipboard);
+
 let action_item = (~shortcut=?, ~tooltip=?, ~enabled=true, label, action) =>
   Menu.action_item(
     ~decoration=?shortcut,
@@ -192,7 +195,7 @@ let introduce_data =
       }),
     )
       when
-        Introduce.can_introduce_pat_type(Introduce.introduced_type(ctx, ana)) => [
+        Introduce.can_introduce_pat_type(Language.MatchedTyp.head(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
@@ -416,8 +419,10 @@ let refractor_actions_data =
  * 2. Add it to the appropriate section in get_sections below
  * ============================================================ */
 
+/* [takes] says which rows the editor offers: the others are left out. */
 let get_sections =
     (
+      ~takes: command => bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
@@ -436,7 +441,17 @@ let get_sections =
     /* Section 5: Projectors (fold, livelits) */
     Projectors.actions_data(z, info_map, ~elaborated),
   ]
-  |> List.filter(~f=section => section != []);
+  |> List.map(
+       ~f=
+         List.filter(~f=(item: Menu.item(command)) =>
+           switch (item) {
+           | Action({ action, _ }) => takes(action)
+           | Submenu(_)
+           | Divider => true
+           }
+         ),
+     )
+  |> List.filter(~f=section => !List.is_empty(section));
 };
 
 /* Flatten sections by interspersing `Menu.Divider` between non-empty ones. */
@@ -449,12 +464,13 @@ let flatten_sections =
 
 let get_all_items =
     (
+      ~takes: command => bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~info_map, ~elaborated, z));
+  flatten_sections(get_sections(~takes, ~info_map, ~elaborated, z));
 
 /* ============================================================
  * Update + keyboard
@@ -478,6 +494,7 @@ module WithContext = {
    * `Some(effect)` for handled keys, `None` to let the editor see them. */
   let handle_listener_key =
       (
+        ~takes: command => bool,
         ~info_map: Language.Statics.Map.t,
         ~elaborated: Language.Exp.t,
         ~zipper: Zipper.t,
@@ -487,7 +504,7 @@ module WithContext = {
         key_str: string,
       )
       : option(Ui_effect.t(unit)) => {
-    let items = get_all_items(~info_map, ~elaborated, zipper);
+    let items = get_all_items(~takes, ~info_map, ~elaborated, zipper);
     Menu.key_dispatcher(
       ~items,
       ~dispatch_menu,
@@ -507,6 +524,7 @@ let element_id = "editor-context-menu";
 
 let view =
     (
+      ~takes: command => bool,
       ~inject: command => Ui_effect.t(unit),
       ~inject_menu: Menu.action => Ui_effect.t(unit),
       ~syntax: Haz3lcore.CachedSyntax.t,
@@ -518,7 +536,7 @@ let view =
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~info_map, ~elaborated, z);
+  let items = get_all_items(~takes, ~info_map, ~elaborated, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,

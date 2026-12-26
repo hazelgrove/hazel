@@ -54,7 +54,7 @@ let source = {
     ~settings=ExpToSegment.Settings.editable(~inline=false),
     exp,
   )
-  |> PrettySegment.prettify
+  |> PrettySegment.prettify(~root=Exp)
   |> Zipper.unzip(~direction=Left)
   |> PersistentZipper.persist;
 };

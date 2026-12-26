@@ -48,6 +48,15 @@ let inspect_exp =
   |> H.unsafe_convert_exn;
 };
 
+/* The words that [node] shows. */
+let words = (node: H.t): string =>
+  H.inner_text(node)
+  /* The code view ends a line with a zero-width space. */
+  |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+  |> String.split(~on=' ')
+  |> List.filter(~f=word => !String.is_empty(word))
+  |> String.concat(~sep=" ");
+
 let rec implicit_quantifier_texts = (node: H.t): list(string) =>
   switch (node) {
   | Text(_)
@@ -167,6 +176,7 @@ let render_eval_result =
     Web.EvalResult.Update.calculate(
       ~settings=globals.settings.core,
       ~queue_worker=None,
+      ~pinned=None,
       ~is_edited=true,
       st,
       Web.EvalResult.Model.init,
@@ -313,16 +323,9 @@ let tests = (
             ~init=[],
             ~f=(~key as id, ~data as info: Info.t, acc) =>
             switch (info) {
-            | InfoTyp({ cls, ctx, marks: [_, ..._] as marks, message, _ })
+            | InfoTyp({ marks: [_, ..._], _ } as typ)
                 when Id.equal(id, Info.id_of(info)) => [
-                Web.CursorInspector.typ_view(
-                  ~globals,
-                  ~ctx,
-                  cls,
-                  ~marks,
-                  ~message,
-                  ~warnings=[],
-                )
+                Web.CursorInspector.typ_view(~globals, typ)
                 |> H.unsafe_convert_exn
                 |> H.inner_text
                 |> String.filter(~f=c =>
@@ -368,7 +371,120 @@ let tests = (
       },
     ),
     test_case(
-      "a type equal to the expected one shows an implicit poly unless both are implicit (2955/F13)",
+      "the inspector tells a type variable from a type",
+      `Quick,
+      () => {
+        let globals = mk_globals(~show_implicit_quantifiers=false, ());
+        /* What is said of each use of the type [name], once each. */
+        let said = (name, src) =>
+          Id.Map.fold(
+            statics(parse_exp(src)), ~init=[], ~f=(~key as _, ~data, acc) =>
+            switch (data) {
+            | InfoTyp({ user_term, _ } as typ)
+                when String.equal(Typ.pretty_print(user_term), name) => [
+                Web.CursorInspector.typ_view(~globals, typ)
+                |> H.unsafe_convert_exn
+                |> words,
+                ...acc,
+              ]
+            /* Only the uses of that type are asked for. */
+            | _ => acc
+            }
+          )
+          |> List.dedup_and_sort(~compare=String.compare);
+        List.iter(
+          [
+            ("a", "let f : a -> a = fun x -> x in f", "is a type variable"),
+            (
+              "a",
+              "let f : poly a -> a -> a = typfun a -> fun x -> x in f",
+              "is a type variable",
+            ),
+            ("a", "type P(a) = (a, a) in 1", "is a type variable"),
+            (
+              "L",
+              "type L = + Nope + More(Int, L) in 1",
+              "is equal to rec L -> ( + Nope + More ( Int , L ) )",
+            ),
+            ("Int", "let x : [Int] = [1] in x", "is a type"),
+          ],
+          ~f=((name, src, kind)) =>
+          check(list(string), src, [name ++ " " ++ kind], said(name, src))
+        );
+      },
+    ),
+    test_case(
+      "a constructor reads as declared where nothing says its type arguments",
+      `Quick,
+      () => {
+        let res = "type Res(err, ok) = + Bad(err) + Good(ok) in ";
+        let shown = src =>
+          inspect_exp(
+            ~show_implicit_quantifiers=false,
+            find_exp_info(src, ~f=info =>
+              switch (info.user_term.term) {
+              | Constructor(_) => true
+              /* Only the constructor is asked for. */
+              | _ => false
+              }
+            ),
+          )
+          |> words;
+        List.iter(
+          [
+            ("Bad", ": err -> Res ( err , ok )"),
+            ("Good(3)", ": ok -> Res ( err , ok )"),
+            (
+              "(Bad : Int -> Res(Int, Bool))",
+              ": Int -> Res ( Int , Bool ) equals expected type",
+            ),
+            ("module Good = { let x = 1 } in Good", ": { let x : Int }"),
+          ],
+          ~f=((src, text)) =>
+          check(string, src, text, shown(res ++ src))
+        );
+      },
+    ),
+    test_case(
+      "inspector says how to apply a polymorphic value to types", `Quick, () =>
+      check(
+        bool,
+        "id(1)",
+        true,
+        inspect_exp(
+          ~show_implicit_quantifiers=false,
+          find_exp_info(
+            "let id : a -> a = fun x -> x in id(1)",
+            ~f=is_var("id"),
+          ),
+        )
+        |> H.inner_text
+        |> String.is_substring(
+             ~substring="apply it to type arguments, e.g. id@<Int>",
+           ),
+      )
+    ),
+    test_case(
+      "inspector shows the type that a `_` argument expects", `Quick, () =>
+      check(
+        string,
+        "of a function applied to types",
+        "Expecting type Int",
+        inspect_exp(
+          ~show_implicit_quantifiers=false,
+          find_exp_info(
+            "let f(x : a, y : b) = x in f@<Int, Bool>(_, true)", ~f=info =>
+            Exp.is_deferral(info.user_term)
+          ),
+        )
+        |> H.inner_text
+        /* The code view ends a line with a zero-width space. */
+        |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+        |> String.strip,
+      )
+    ),
+    test_case(
+      "a type equal to the expected one shows no implicit poly",
       `Quick,
       () => {
         let shown = src => {
@@ -397,7 +513,7 @@ let tests = (
         check(
           list(string),
           "one written",
-          ["poly a ->"],
+          [],
           shown(
             {|let id : a -> a = fun x -> x in let k : poly a -> a -> a = id in k|},
           ),
@@ -405,143 +521,157 @@ let tests = (
       },
     ),
     test_case(
-      "an implicit poly shows where the type reads as another one without it (2955/F35)",
+      "the inspector says what is expected only if the program says it",
       `Quick,
       () => {
-        let shows = (msg, ~of_, expected, src) =>
-          check(
-            list(string),
-            msg,
-            expected,
-            implicit_quantifier_texts(
-              inspect_exp(
-                ~show_implicit_quantifiers=false,
-                find_exp_info(src, ~f=is_var(of_)),
-              ),
+        let shown = (~of_, src) =>
+          inspect_exp(
+            ~show_implicit_quantifiers=false,
+            find_exp_info(src, ~f=is_var(of_)),
+          )
+          |> H.inner_text
+          /* The code view ends a line with a zero-width space. */
+          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+          |> String.split(~on=' ')
+          |> List.filter(~f=word => !String.is_empty(word))
+          |> String.concat(~sep=" ");
+        List.iter(
+          [
+            (
+              "f",
+              "let f : a -> b -> a = fun x -> fun y -> x in f@<Int, Bool>(1)",
+              ": a -> b -> a",
+            ),
+            (
+              "f",
+              "let f : poly a -> a -> a = typfun a -> fun x -> x in f@<Int>(1)",
+              ": poly a -> a -> a",
+            ),
+            ("f", "let f : Int -> Int = fun x -> x in f(3)", ": Int -> Int"),
+            (
+              "f",
+              "let f : Int -> Int = fun x -> x in 3 |> f",
+              ": Int -> Int",
+            ),
+            (
+              "id",
+              "let id : a -> a = fun x -> x in let g : b -> b = id in g",
+              ": a -> a equals expected type",
+            ),
+            (
+              "y",
+              "let f : [?] -> Int = fun x -> 1 in let y = [1] in f(y)",
+              ": [ Int ] consistent with expected type [ ? ]",
+            ),
+            /* A name that means another binding there is tagged (a tag is text
+               of its own), by primes that make no name that is there. */
+            (
+              "id",
+              "let id : a -> a = fun x -> x in type a = Int in id",
+              ": a ' -> a '",
+            ),
+            (
+              "g",
+              "let f(x : a) : Int = let g = f in g@<a>(x) in 1",
+              ": a ' -> Int",
+            ),
+            (
+              "p",
+              "let f : (b, b') -> Int = fun p -> let g : poly b -> b -> Int = typfun b -> fun z -> let w = p in 1 in 1 in f",
+              ": ( b '' , b' )",
+            ),
+            /* The holes of `? -> ?` are drawn, and have no text. */
+            (
+              "n",
+              "let n = 3 in n(3)",
+              ": Int inconsistent with expected type ->",
+            ),
+          ],
+          ~f=((of_, src, expected)) =>
+          check(string, src, expected, shown(~of_, src))
+        );
+      },
+    ),
+    test_case(
+      "an implicit poly shows only in an error",
+      `Quick,
+      () => {
+        let texts = (of_, src) =>
+          implicit_quantifier_texts(
+            inspect_exp(
+              ~show_implicit_quantifiers=false,
+              find_exp_info(src, ~f=is_var(of_)),
             ),
           );
-        shows(
-          "compared with the names in another order",
-          ~of_="f",
-          ["poly a, b ->", "poly b, a ->"],
-          {|let f : a -> b -> a = fun x -> fun y -> x in
+        List.iter(
+          [
+            (
+              "compared with the names in another order",
+              "f",
+              {|let f : a -> b -> a = fun x -> fun y -> x in
 let g : b -> a -> ? = f in g|},
+            ),
+            (
+              "under a type of that name",
+              "id",
+              {|let id : a -> a = fun x -> x in type a = Int in id|},
+            ),
+            (
+              "under a type of another name",
+              "id",
+              {|let id : a -> a = fun x -> x in type b = Int in id|},
+            ),
+            (
+              "before a written poly",
+              "f",
+              {|let f : poly a -> a -> b -> a = fun x -> fun y -> x in f|},
+            ),
+            (
+              "a variable dropped by a module's alias",
+              "g",
+              {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let g = M.f in g|},
+            ),
+            (
+              "a variable dropped by a signature's alias",
+              "g",
+              {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x -> x } in let g = M.f in g|},
+            ),
+            (
+              "a variable dropped by a local alias",
+              "f",
+              {|let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = fun x -> x in g) in f|},
+            ),
+            (
+              "variables reordered by a module's alias",
+              "g",
+              {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
+            ),
+            (
+              "with a variable in it that has no name there",
+              "g",
+              {|let f : Int -> (poly a -> a -> a) = fun _ -> fun x -> let g(y : b) = x in let h = g in x in 1|},
+            ),
+            (
+              "of a recursive function, in its definition",
+              "f",
+              {|let f(x : a) : Int = let g = f in g@<a>(x) in 1|},
+            ),
+            (
+              "in the definition of another function with that name",
+              "id",
+              {|let id : a -> a = fun x -> x in let g : a -> a = fun x -> let k = id in x in 1|},
+            ),
+          ],
+          ~f=((msg, of_, src)) =>
+          check(list(string), msg, [], texts(of_, src))
         );
-        shows(
-          "compared with the same names in the same order",
-          ~of_="f",
-          [],
-          {|let f : a -> b -> a = fun x -> fun y -> x in
-let g : a -> b -> ? = f in g|},
-        );
-        let under_alias = {|let id : a -> a = fun x -> x in type a = Int in id|};
-        shows(
-          "under a type of that name",
-          ~of_="id",
+        check(
+          list(string),
+          "inconsistent with the expected type, where it is the reason",
           ["poly a ->"],
-          under_alias,
+          texts("id", {|let id : a -> a = fun x -> x in id(1)|}),
         );
-        shows(
-          "under a type of another name",
-          ~of_="id",
-          [],
-          {|let id : a -> a = fun x -> x in type b = Int in id|},
-        );
-        shows(
-          "before a written poly",
-          ~of_="f",
-          ["poly b ->"],
-          {|let f : poly a -> a -> b -> a = fun x -> fun y -> x in f|},
-        );
-        /* A module's type function is shown by its path, with all its arguments. */
-        shows(
-          "a variable dropped by a module's alias",
-          ~of_="g",
-          [],
-          {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let g = M.f in g|},
-        );
-        shows(
-          "a variable dropped by a signature's alias",
-          ~of_="g",
-          [],
-          {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x -> x } in let g = M.f in g|},
-        );
-        shows(
-          "a variable dropped by a local alias",
-          ~of_="f",
-          ["poly a ->"],
-          {|let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = fun x -> x in g) in f|},
-        );
-        shows(
-          "variables reordered by a module's alias",
-          ~of_="g",
-          [],
-          {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
-        );
-        shows(
-          "with a variable in it that has no name there",
-          ~of_="g",
-          ["poly b ->"],
-          {|let f : Int -> (poly a -> a -> a) = fun _ -> fun x -> let g(y : b) = x in let h = g in x in 1|},
-        );
-        shows(
-          "of a recursive function, in its definition",
-          ~of_="f",
-          ["poly a ->"],
-          {|let f(x : a) : Int = let g = f in g@<a>(x) in 1|},
-        );
-        /* The type of a definition is read outside of its `typfun`. */
-        let definition = (msg, expected, src) =>
-          check(
-            list(list(string)),
-            msg,
-            expected,
-            exp_infos(src)
-            |> List.filter(~f=(info: Info.exp) =>
-                 switch (info.user_term.term) {
-                 | Fun(_) => true
-                 /* only the functions, of all the forms */
-                 | _ => false
-                 }
-               )
-            |> List.sort(~compare=(a: Info.exp, b: Info.exp) =>
-                 Int.compare(
-                   List.length(a.ancestors),
-                   List.length(b.ancestors),
-                 )
-               )
-            |> List.map(~f=info =>
-                 inspect_exp(~show_implicit_quantifiers=false, info)
-                 |> implicit_quantifier_texts
-               ),
-          );
-        definition(
-          "the definition of an annotated name",
-          [[]],
-          {|let id : a -> a = fun x -> x in 1|},
-        );
-        definition(
-          "a function with an annotated parameter",
-          [[]],
-          {|let id = fun (x : a) -> x in 1|},
-        );
-        definition(
-          "a definition whose type is not the expected one",
-          [[]],
-          {|let f : a -> ? = fun x -> x in 1|},
-        );
-        definition(
-          "a definition in one with the same name",
-          [[], []],
-          {|let f : a -> a = fun x -> let g : a -> a = fun y -> y in x in 1|},
-        );
-        shows(
-          "in the definition of another function with that name",
-          ~of_="id",
-          ["poly a ->"],
-          {|let id : a -> a = fun x -> x in let g : a -> a = fun x -> let k = id in x in 1|},
-        );
-        /* The context panel, of `id` as the line above has it. */
+        /* The context panel, of `id` where the program names it */
         let panel = src => {
           let ctx = find_exp_info(src, ~f=is_var("id")).ctx;
           let ids =
@@ -561,30 +691,14 @@ let g : a -> b -> ? = f in g|},
           |> H.unsafe_convert_exn
           |> implicit_quantifier_texts;
         };
-        check(
-          list(string),
-          "context panel, under a type of that name",
-          ["poly a ->"],
-          panel(under_alias),
-        );
         List.iter(
           [
+            {|let id : a -> a = fun x -> x in type a = Int in id|},
             {|let id = fun (x : a) -> id@<a>(x) in 1|},
-            {|let id : a -> a = fun x -> id@<a>(x) in 1|},
+            {|let id : a -> a = fun x -> x in id|},
           ],
           ~f=src =>
-          check(
-            list(string),
-            "context panel, in its definition: " ++ src,
-            ["poly a ->"],
-            panel(src),
-          )
-        );
-        check(
-          list(string),
-          "context panel, without one",
-          [],
-          panel({|let id : a -> a = fun x -> x in id|}),
+          check(list(string), "context panel: " ++ src, [], panel(src))
         );
       },
     ),
@@ -804,6 +918,7 @@ let g : a -> b -> ? = f in g|},
           };
         let drawer_model =
           ProbeProj.sexp_of_probe_model({
+            ...ProbeProj.init_probe_model,
             active_renderer: None,
             drawer_mode: true,
             auto_rich: false,
@@ -1091,6 +1206,19 @@ let g : a -> b -> ? = f in g|},
           implicit_quantifier_texts(mixed_on),
         );
 
+        /* What is inside of one is dimmed with it, and not once more. */
+        let nested_on =
+          render_eval_result(
+            ~show_implicit_quantifiers=true,
+            {|let x : Option([Int]) = if ? then Some([1]) else None in x|},
+          );
+        check(
+          list(string),
+          "setting on dims each of the inserted @<...> once",
+          ["@< [ Int ] >", "@< [ Int ] >"],
+          implicit_quantifier_texts(nested_on),
+        );
+
         /* Evaluated constructor `Some(1)` is not dimmed after specialization. */
         let specialized_on =
           render_eval_result(
@@ -1193,9 +1321,7 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
             render_stepper(~show_implicit_quantifiers=true, design),
           ),
         );
-        /* A bare `map` shows its own type. In the recursive `map@<a, b>` it is
-           compared with `poly ? -> ?`, which has no implicit quantifier, so its
-           own shows either way. */
+        /* A bare `map` and the one in the recursive `map@<a, b>` */
         let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
 case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         let maps = List.filter(exp_infos(map_itself), ~f=is_var("map"));
@@ -1224,8 +1350,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
               list(list(string)),
               "inspector on map",
               show_implicit_quantifiers
-                ? [["poly a, b ->"], ["poly a, b ->"]]
-                : [[], ["poly a, b ->"]],
+                ? [["poly a, b ->"], ["poly a, b ->"]] : [[], []],
               maps
               |> List.map(~f=info =>
                    implicit_quantifier_texts(
@@ -1458,6 +1583,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           let data =
             Web.RefractorView.mk_data(
               ~owner=0,
+              ~read_only=false,
               ~refractors,
               ~syntax,
               ~indicated=None,

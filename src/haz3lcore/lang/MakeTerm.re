@@ -125,6 +125,20 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
 let cross_sort_hole = (hole: list(Any.t) => 'a, kid: Any.t): IdTagged.t('a) =>
   IdTagged.derived(~salt="cross-sort", Any.rep_id(kid), hole([kid]));
 
+/* A definition up to and including its 'in'. The whole reader already
+   has the body. When 'in' ends an item, Incr supplies it at the join. */
+let definition: ((head, list(Any.t))) => option(Exp.t => Exp.term) =
+  fun
+  | (F(Compound(Let)), [Pat(p), Exp(d)]) => Some(b => Let(p, d, b))
+  | (F(Compound(ModuleExp)), [MPat(p), Exp(d)]) =>
+    Some(b => ModuleExp(p, d, b))
+  | (F(Compound(Theorem)), [Pat(p), Exp(d)]) =>
+    Some(b => Theorem(p, d, b))
+  | (F(Compound(Use)), [Typ(t)]) => Some(b => Use(t, b))
+  | (F(Compound(TypeAlias)), [TPat(p), Typ(t)]) =>
+    Some(b => TyAlias(p, t, b))
+  | _ => None;
+
 /* Flatten a module term into a list of module items.
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
@@ -404,20 +418,23 @@ let take_lexeme = (): option(string) => {
   l;
 };
 
+/* Capture the spelling and masks while reading this item. A definition
+   can get its body later, after the next item's parse has started. */
+let surface = (~lexeme, ids) =>
+  IdTagged.mk(
+    ~incomplete=get_incomplete(ids),
+    ~lexeme,
+    ids,
+    get_secondary(ids),
+  );
+
 /* Register the wrapped term under every id and build its annotation
  * from those same ids (present-shard masks, outer secondary, optional
  * surface lexeme). Callers take_lexeme() BEFORE calling, never inside:
  * exp's Drv-reparse branch relies on the top-of-exp take to discard a
  * lexeme set by a discarded unknown-op parse. */
 let return = (wrap, ~lexeme=None, ids, term) => {
-  let tm =
-    IdTagged.mk(
-      ~incomplete=get_incomplete(ids),
-      ~lexeme,
-      ids,
-      get_secondary(ids),
-      term,
-    );
+  let tm = surface(~lexeme, ids, term);
   map := TermMap.set_all(ids, wrap(tm), map^);
   tm;
 };
@@ -1328,11 +1345,6 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         /* `typfun a, b -> e` is one `TypFun` over `TPat.Tuple([a, b])` */
         | (F(Compound(TypFun)), [TPat(tpat)]) =>
           TypFun(binder_of_tpat(tpat), r, None)
-        | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
-        | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
-          ModuleExp(mp, def, r)
-        | (F(Compound(Theorem)), [Pat(pat), Exp(thm)]) =>
-          Theorem(pat, thm, r)
         | (F(Compound(FilterHide)), [Exp(filter)]) =>
           Filter(
             Filter({
@@ -1365,12 +1377,13 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             }),
             r,
           )
-        | (F(Compound(Use)), [Typ(ty)]) => Use(ty, r)
-        | (F(Compound(TypeAlias)), [TPat(tpat), Typ(def)]) =>
-          TyAlias(tpat, def, r)
         | (F(Compound(If)), [Exp(cond), Exp(conseq)]) =>
           If(cond, conseq, r)
-        | _ => hole(tm)
+        | _ =>
+          switch (definition(t)) {
+          | Some(bind) => bind(r)
+          | None => hole(tm)
+          }
         },
       )
     | _ => ret(hole(tm))
@@ -2710,22 +2723,28 @@ module Incr = {
     (e, path^);
   };
 
-  /* grafts each item into its predecessor's body hole; [on_path] sees
-     each graft's rebuilt ancestors. a non-last item always has a hole */
-  let graft_items = (~on_path, items: list((Exp.t, option(Id.t)))): Exp.t =>
-    switch (List.rev(items)) {
-    | [] => IdTagged.mk_internal([Id.invalid], EmptyHole: Exp.term)
-    | [(last, _), ...rest] =>
-      List.fold(rest, ~init=last, ~f=(below, (term, hole)) =>
-        switch (hole) {
-        | Some(h) =>
-          let (term, path) = graft_at(h, below, term);
-          on_path(path);
-          term;
-        | None => raise(Unparseable_item("inner item without a body hole"))
-        }
-      )
+  type expression =
+    | Definition(Exp.t, Exp.t => Exp.t)
+    | Parsed(Exp.t, option(Id.t))
+    | Member;
+
+  /* If the stand-in is the definition's immediate body, wait for the
+     real body. Walking the already parsed header with Exp.map_term here
+     would copy a node for every enclosing let on a deferred key. */
+  let expression = (u: unsorted, hole) => {
+    let parse = () => Parsed(exp(u), hole);
+    switch (u, hole) {
+    | (Pre(([(id, t)], []), Exp(body)), Some(h))
+        when Id.equal(Exp.rep_id(body), h) =>
+      switch (definition(t)) {
+      | Some(bind) =>
+        let finish = surface(~lexeme=None, [id]);
+        Definition(body, b => finish(bind(b)));
+      | None => parse()
+      }
+    | _ => parse()
     };
+  };
 
   /* one item's parse. Its maps hold its own bindings: a module literal's
      leave out its members' (their entries hold them), and a member's
@@ -2733,8 +2752,7 @@ module Incr = {
      composed) and its top pieces' TermData (the level's frame) */
   type entry_full = {
     f_pieces: Segment.t,
-    f_term: Exp.t, /* Exp mode; EmptyHole placeholder in Mod mode */
-    f_hole: option(Id.t),
+    f_exp: expression,
     f_mods: list(Mod.t), /* Mod mode; [] in Exp mode */
     f_map: TermMap.t,
     f_td: TermData.t,
@@ -2871,14 +2889,41 @@ module Incr = {
       adopt(td, id, rep, own)
     );
 
-  /* re-add the grafts' rebuilt nodes so the term map holds grafted terms,
-     not holed bodies; inner first, as go adds them */
-  let fix_spine = (m: TermMap.t, outer_first: list(Exp.t)): TermMap.t =>
-    List.fold_left(
-      ~f=(m, e: Exp.t) => TermMap.set_all(e.annotation.ids, Exp(e), m),
-      ~init=m,
-      List.rev(outer_first),
-    );
+  /* Finish definitions from the inside out. A cut below another
+     expression, e.g. a let under a fun, still needs the general graft.
+     Enter the finished nodes in the map in the same order as go. */
+  let compose_exp = (entries, terms) => {
+    let (term, terms) =
+      List.fold(
+        List.rev(entries),
+        ~init=(None, terms),
+        ~f=((body, terms), (_, item)) => {
+          let (term, path) =
+            switch (item.f_exp, body) {
+            | (Definition(hole, bind), body) =>
+              let e = bind(Option.value(body, ~default=hole));
+              (e, [e]);
+            | (Parsed(term, _), None) => (term, [])
+            | (Parsed(term, Some(id)), Some(body)) =>
+              graft_at(id, body, term)
+            | (Parsed(_, None), Some(_))
+            | (Member, _) =>
+              raise(Unparseable_item("inner item without a body hole"))
+            };
+          let terms =
+            List.fold(List.rev(path), ~init=terms, ~f=(m, e: Exp.t) =>
+              TermMap.set_all(e.annotation.ids, Exp(e), m)
+            );
+          (Some(term), terms);
+        },
+      );
+    let term =
+      switch (term) {
+      | Some(term) => term
+      | None => IdTagged.mk_internal([Id.invalid], EmptyHole: Exp.term)
+      };
+    (term, terms);
+  };
 
   /* a member list composed as go_s(Mod, …) composes it: go's tree over
      the members' separators, each node read by mod_ (a `;` chain over Mod
@@ -3280,21 +3325,16 @@ module Incr = {
         Id.Map.singleton(brace, (term, plist))
       | None => Id.Map.empty
       };
-    let (f_term, f_hole, f_mods, grouts) =
+    let (f_exp, f_mods, grouts) =
       if (Sort.equal(root, Sort.Mod)) {
         let (items, grouts) = parse_item_mod(~masks, ~hooks, ps);
-        (
-          IdTagged.mk_internal([Id.invalid], EmptyHole: Exp.term),
-          None,
-          items,
-          grouts,
-        );
+        (Member, items, grouts);
       } else {
-        let (term, hole) =
+        let (u, hole) =
           read_item(~masks, ~hooks, ps, (ps, skel) =>
-            exp(unsorted(Exp, skel, ps))
+            unsorted(Exp, skel, ps)
           );
-        (term, hole, [], Option.to_list(hole));
+        (expression(u, hole), [], Option.to_list(hole));
       };
     Option.iter(
       ~f=
@@ -3316,8 +3356,7 @@ module Incr = {
       localize(~member, ~mods=f_mods, ps, m, td, adopted_ids^);
     let e = {
       f_pieces: ps,
-      f_term,
-      f_hole,
+      f_exp,
       f_mods,
       f_map,
       f_td,
@@ -3430,13 +3469,7 @@ module Incr = {
         | _ => raise(Recompose)
         };
       } else {
-        let rebuilt = ref([]);
-        let term =
-          graft_items(
-            ~on_path=path => rebuilt := path @ rebuilt^,
-            List.map(~f=((_, e)) => (e.f_term, e.f_hole), entries),
-          );
-        (term, fix_spine(m_map, rebuilt^));
+        compose_exp(entries, m_map);
       };
     let terms = TermMap.set_all(term.annotation.ids, Exp(term), terms);
     let (term_data, projector_list) =

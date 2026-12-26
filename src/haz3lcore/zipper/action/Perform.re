@@ -334,8 +334,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
  * before spacing normalization in Format(Spacing)). Lives here, not in
  * Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
-let reindent_zipper = (z: Zipper.t): Zipper.t => {
-  let indent_map = Indentation.level_map(Zipper.unselect_and_zip(z));
+let reindent_zipper = (~root: Sort.t, z: Zipper.t): Zipper.t => {
+  let indent_map = Indentation.level_map(~root, Zipper.unselect_and_zip(z));
   ZipperBase.MapSegment.go(
     Indentation.fix_indentation_in_segment(indent_map),
     z,
@@ -410,8 +410,8 @@ let rec go =
       z
       |> LocalReformat.follow_pasted_comments(~before_pieces=comment_pieces)
       |> maybe_reassoc_thorough
-      |> LocalReformat.go(~before)
-      |> LocalReformat.go_region(~before_pieces);
+      |> LocalReformat.go(~root, ~before)
+      |> LocalReformat.go_region(~root, ~before_pieces);
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
     | Some(z) => Ok(finish(z))
     | None =>
@@ -437,7 +437,7 @@ let rec go =
        Deletion can COMPLETE a tile (removing junk between split
        shards lets reassembly merge them), so the completion trigger
        applies; ordinary un-settling deletions leave it silent. */
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
+    LocalReformat.around(~root, ~enabled=settings.auto_reindent, z, z =>
       Destruct.go(Local(Left, ByChar), z, ~root)
     )
     |> return(Cant_destruct)
@@ -498,7 +498,7 @@ let rec go =
   | Format(Spacing) =>
     /* Re-indent, then canonicalize within-line spacing. Linebreaks
        and comments untouched; caret restored as in Format(Pretty). */
-    let z = reindent_zipper(z);
+    let z = reindent_zipper(~root, z);
     Some(
       CaretPreserving.transform(z, SpaceNormalize.go(~canonicalize=true)),
     )
@@ -508,7 +508,7 @@ let rec go =
        contain bare glom junctions) but repairs the glom junctions in
        synthesized segments (agent/structural edits) so prettify is
        safe to run on them. */
-    let f = seg => seg |> SpaceNormalize.go |> PrettySegment.prettify;
+    let f = seg => seg |> SpaceNormalize.go |> PrettySegment.prettify(~root);
     Some(
       CaretPreserving.transform(z, f)
       |> LocalReformat.keep_inner_caret(~before=z),
@@ -517,7 +517,7 @@ let rec go =
   | Buffer(a) =>
     /* accepting a TyDi suggestion inserts delimiter text like typing
        it, but via a separate path from the Insert arm */
-    LocalReformat.around_res(~enabled=settings.auto_reindent, z, z =>
+    LocalReformat.around_res(~root, ~enabled=settings.auto_reindent, z, z =>
       Buffer.go(
         ~root,
         ~seg=?CachedSyntax.semantic_source(z, syntax),
@@ -593,8 +593,7 @@ let rec go =
            )
        )
     |> return(Cant_move)
-  | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
-  | Unselect(None) => Ok(Zipper.unselect(z))
+  | Unselect => Ok(Move.unselect_at_focus(z))
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
@@ -686,6 +685,7 @@ let rec go =
           /* width gate: see indent_join_run */
           let level =
             Indentation.level_of(
+              ~root,
               ~target_id=lb_id,
               Zipper.unselect_and_zip(z),
             );
@@ -721,7 +721,7 @@ let rec go =
             | `Other => Some(z)
             }
           );
-      LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
+      LocalReformat.around(~root, ~enabled=settings.auto_reindent, z, z =>
         del_run(z) |> Option.map(~f=maybe_reassoc)
       )
       |> return(Cant_destruct);
@@ -753,14 +753,14 @@ let rec go =
       switch (comment_join) {
       | Some(z) => Ok(z)
       | None =>
-        LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
+        LocalReformat.around(~root, ~enabled=settings.auto_reindent, z, z =>
           Destruct.go(d, z, ~root) |> Option.map(~f=maybe_reassoc)
         )
         |> return(Cant_destruct)
       };
     };
   | Insert(char) =>
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
+    LocalReformat.around(~root, ~enabled=settings.auto_reindent, z, z =>
       z
       |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
       |> Option.map(~f=maybe_reassoc)
@@ -810,6 +810,7 @@ let rec go =
             | p => p,
         );
       LocalReformat.around(
+        ~root,
         ~enabled=settings.auto_reindent,
         z,
         z => {
@@ -848,18 +849,18 @@ let rec go =
     Materialize.one(z, ~root, id)
     |> Result.of_option(~error=Action.Failure.Cant_put_down)
   | Put_down =>
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
+    LocalReformat.around(~root, ~enabled=settings.auto_reindent, z, z =>
       Zipper.put_down(z, ~root)
       |> Option.map(~f=space_put_down_boundary)
       |> Option.map(~f=maybe_reassoc)
     )
     |> return(Cant_put_down)
   | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
-  | Format(Indent) => Ok(reindent_zipper(z))
+  | Format(Indent) => Ok(reindent_zipper(~root, z))
   | ToggleLineComment =>
     /* uncommenting can restore delimiters that complete enclosing
        forms; the comment-out direction leaves the trigger silent */
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
+    LocalReformat.around(~root, ~enabled=settings.auto_reindent, z, z =>
       Comment.go(z, ~root)
     )
     |> return(Cant_destruct)
@@ -882,8 +883,8 @@ let rec go =
     | Ok(z) =>
       Ok(
         z
-        |> LocalReformat.go(~before)
-        |> LocalReformat.go_region(~before_pieces),
+        |> LocalReformat.go(~root, ~before)
+        |> LocalReformat.go_region(~root, ~before_pieces),
       )
     | Error(_) as e => e
     };

@@ -40,6 +40,7 @@
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
   ../src/web/www/style/theme-generated.css
+  (source_tree programs)
   (source_tree ../hazel-programs)))
 
 ; The JUnit report is a target, so that a run answered from dune's cache

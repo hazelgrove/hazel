@@ -271,7 +271,7 @@ let classification_tests = [
         Typ.is_arrow_like,
       );
       check_holding(
-        "is_ana_atom",
+        "MatchedTyp.atom",
         [
           "int",
           "float",
@@ -284,7 +284,7 @@ let classification_tests = [
           "projection",
         ],
         ty =>
-        Option.is_some(Typ.is_ana_atom(Ctx.empty, ty))
+        Option.is_some(MatchedTyp.atom(Ctx.empty, ty))
       );
       check_holding(
         "has a variable free", ["var", "apply", "apply many", "deferred"], ty =>
@@ -805,7 +805,7 @@ let shape_tests = [
           check(bool, n, true, String.length(TPat.show_cls(cls)) > 0);
           ignore(Typ.pretty_print_tvar(p): string);
           ignore(Typ.bind_apart(ctx(), p): Ctx.t);
-          ignore(Typ.bind_tpat_abstract(ctx(), p));
+          ignore(Typ.bind_tpat_abstract(~site=false, ctx(), p));
         },
       );
     },

@@ -347,7 +347,8 @@ let test_copy =
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, z());
+      let actual =
+        Printer.selected_text(~holes=convex_char, ~shown=false, z());
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
@@ -355,7 +356,7 @@ let test_copy =
 /* What Cmd+C writes to the clipboard: CodeEditable.copy_selection's
  * Printer call, trimmed the same way. */
 let copied_text = (z: Zipper.t): string =>
-  Printer.selected_text(~refractors=z.refractors.manuals, z);
+  Printer.selected_text(~refractors=z.refractors.manuals, ~shown=false, z);
 
 let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -3329,16 +3330,56 @@ let module_tests = [
   ),
 ];
 
-/* Cmd+D [n] times from ¦ in [init] at [root], with the editor's
-   (compositional) statics, which give members no statics parent: the
-   selection, or why the last press failed */
-let select_term = (~root, ~n, init: string): string => {
+/* [a] at [root], as the editor applies it */
+let act =
+    (~root, ~statics, z: Zipper.t, a: Action.t): Action.Result.t(Zipper.t) =>
+  Perform.go(
+    ~settings=default_settings,
+    ~statics,
+    ~syntax=CachedSyntax.init(~root, z),
+    ~root,
+    a,
+    {
+      zipper: z,
+      col_target: None,
+    },
+  );
+
+let act_exn = (~root, ~statics, z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (act(~root, ~statics, z, a)) {
+  | Ok(z) => z
+  | Error(e) => Alcotest.fail(Action.Failure.show(e))
+  };
+
+/* the program [init] at [root], read whole, with the caret at its ¦ */
+let caret_at = (~root, init: string): Zipper.t => {
   let (before, after) =
     switch (StringUtil.plain_split(init, caret_char)) {
     | [before, after] => (before, after)
     | _ => Alcotest.fail("one caret: " ++ init)
     };
-  let z = Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after));
+  let lines = Stdlib.String.split_on_char('\n', before);
+  act_exn(
+    ~root,
+    ~statics=CachedStatics.empty,
+    Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after)),
+    Move(
+      Point(
+        {
+          row: List.length(lines) - 1,
+          col: String.length(List.last_exn(lines)),
+        },
+        None,
+      ),
+    ),
+  );
+};
+
+/* Cmd+D [n] times from ¦ in [init] at [root], with the editor's
+   (compositional) statics, which give members no statics parent: the
+   selection, or why the last press failed */
+let select_term = (~root, ~n, init: string): string => {
+  let z = caret_at(~root, init);
   let statics =
     CachedStatics.init(
       ~settings=default_settings,
@@ -3347,32 +3388,16 @@ let select_term = (~root, ~n, init: string): string => {
       ~root,
       z,
     );
-  let go = (z: Zipper.t, a: Action.t) =>
-    Perform.go(
-      ~settings=default_settings,
-      ~statics,
-      ~syntax=CachedSyntax.init(~root, z),
-      ~root,
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  let lines = Stdlib.String.split_on_char('\n', before);
-  let pt: Point.t = {
-    row: List.length(lines) - 1,
-    col: String.length(List.last_exn(lines)),
-  };
+  let press = (z, ()) => act(~root, ~statics, z, Select(Term(Current)));
   switch (
     List.fold_left(
-      ~f=(z, a) => Stdlib.Result.bind(z, z => go(z, a)),
-      ~init=go(z, Move(Point(pt, None))),
-      List.init(n, ~f=_ => Action.Select(Term(Current))),
+      ~f=(z, k) => Stdlib.Result.bind(z, press(_, k)),
+      ~init=Ok(z),
+      List.init(n, ~f=_ => ()),
     )
   ) {
   | Ok(z) => printer(z)
-  | Error(f) => Action.Failure.show(f)
+  | Error(e) => Action.Failure.show(e)
   };
 };
 
@@ -4346,7 +4371,7 @@ let label_sort_tests = {
           List.iter(
             [Sort.Exp, Pat, Typ, TPat, Mod, Sig, MPat],
             ~f=sort => {
-              let molded = Segment.remold(labels, sort);
+              let molded = Segment.remold(~owed=[], labels, sort);
               check(
                 int,
                 Printf.sprintf(
@@ -4538,7 +4563,7 @@ let wrap_selection_tests = [
       mk({|¦x|})
       @ [Action.Select(Term(Current))]
       @ [Action.Insert("(")]
-      @ [Action.Unselect(None)]
+      @ [Action.Unselect]
       @ string_to_ltr_actions(" + z"),
     ~goal={|(x + z¦)|},
   ),
@@ -5268,16 +5293,6 @@ let char_selection_tests = [
     ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Move(Local(Right, ByChar))],
     ~goal={|hell¦o|},
   ),
-  test(
-    ~name="Unselect left from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Left))],
-    ~goal={|he¦llo|},
-  ),
-  test(
-    ~name="Unselect right from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Right))],
-    ~goal={|hell¦o|},
-  ),
   /* H. Destruct over char selections */
   test(
     ~name="Delete intra-token char selection",
@@ -5466,7 +5481,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         "t x = tr",
-        Printer.selected_text(~holes=convex_char, z),
+        Printer.selected_text(~holes=convex_char, ~shown=false, z),
       );
     },
   ),
@@ -5621,6 +5636,28 @@ let char_selection_tests = [
       check(Alcotest.int, "no incomplete tiles", 0, List.length(inc));
     },
   ),
+  test(
+    ~name="Unselect inside a word, then type",
+    ~acts=mk({|let a¦bx = 1 in 2|}) @ sel_r(1) @ [Unselect, Insert("7")],
+    ~goal={|let ab7¦x = 1 in 2|},
+  ),
+  test_case(
+    "Probe with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          mk_zipper({|let a§b¦x = 1 in 2|}),
+          [Probe(ToggleManual), Insert("7")],
+        );
+      check(
+        string,
+        "typed at the selection's end",
+        "let ab7x = 1 in 2",
+        Printer.of_segment(Zipper.unselect_and_zip(z)),
+      );
+    },
+  ),
 ];
 
 /* Paste over a selection (#2707). A paste replaces exactly the selected
@@ -5633,7 +5670,7 @@ let char_selection_tests = [
 /* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
-  let segment = Printer.copied_segment(z);
+  let segment = Printer.copied_segment(~shown=false, z);
   let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
   let str = Zipper.trim_selected_text(~printed=segment, z, full);
   if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
@@ -7089,7 +7126,7 @@ let inner_destruct_tests = [
       mk({|abcd¦|})
       @ mv_l(1)
       @ sel_l(1)
-      @ [Insert("("), Unselect(None)]
+      @ [Insert("("), Unselect]
       @ string_to_ltr_actions("+1"),
     ~goal={|ab(c+1¦)~d|},
   ),
@@ -7509,7 +7546,8 @@ let shown_probes = (z: Zipper.t): string => {
     );
   let z =
     ProbeFocus.editor_effects(
-      ~is_edited=true,
+      ~autoprobe_mode=Off,
+      ~run=Unsettled,
       ~syntax,
       ~info_map,
       ~dynamics=Id.Map.empty,
@@ -7923,6 +7961,105 @@ let fold_tests = [
     () => {
       let z = parse_zipper("let x = 1 in\n¦let y = 2 in\nx + y");
       check(bool, "folded", true, has_fold(perform(z, [fold])));
+    },
+  ),
+  test_case(
+    "Only backspace right after a fold takes the fold away",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦ + 2"), [fold, Action.Move(End)]);
+      let delete = Action.Destruct(Local(Right, ByChar));
+      let left = Action.Select(Resize(Local(Left, ByChar)));
+      let folds = (name, expected, acts) =>
+        check(bool, name, expected, has_fold(perform(folded, acts)));
+      let selected = [left, left, left, left];
+      folds("cut from its edge", true, selected @ [Cut]);
+      check(
+        string,
+        "only the cut text is gone",
+        "^^fold(t)",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(folded, selected @ [Cut])),
+        ),
+      );
+      folds("delete a selection from its edge", true, selected @ [delete]);
+      folds("delete at its edge", true, mv_l(4) @ [delete]);
+      folds(
+        "backspace at its edge",
+        false,
+        mv_l(4) @ [Destruct(Local(Left, ByChar))],
+      );
+    },
+  ),
+  test_case(
+    "Backspace inside the token after a fold deletes a character of it",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦&&u"), [fold, Action.Move(End)]);
+      check(
+        string,
+        "the first & is gone",
+        "^^fold(t)&u",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(
+            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByChar))]),
+          ),
+        ),
+      );
+      /* By word it opens the fold: it goes to the front of the token first, and
+         would otherwise delete the fold with what is in it. */
+      check(
+        string,
+        "by word, the fold's content stays",
+        "t&&u",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(
+            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
+          ),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Cmd+Backspace deletes what is selected, or to the start of the line",
+    `Quick,
+    () => {
+      let to_line_start = Action.Destruct(Line(Left));
+      let after = (at, acts) =>
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(parse_zipper(at), acts)),
+        );
+      /* A hole stands where the text was, and prints as a space. */
+      check(
+        string,
+        "selected",
+        "1 +   + 4",
+        after("1 + §23¦ + 4", [to_line_start]),
+      );
+      check(
+        string,
+        "nothing selected",
+        "  + 4",
+        after("1 + 23¦ + 4", [to_line_start]),
+      );
+    },
+  ),
+  test_case(
+    "Fold with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z = parse_zipper("let a§b¦x = 1 in 2");
+      check(
+        string,
+        "typed after the fold",
+        "let ^^fold(abx)+? = 1 in 2",
+        Printer.of_segment(
+          ~holes=convex_char,
+          Zipper.unselect_and_zip(perform(z, [fold, Insert("+")])),
+        ),
+      );
     },
   ),
 ];

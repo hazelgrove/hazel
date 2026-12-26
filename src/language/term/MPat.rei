@@ -20,6 +20,8 @@ let temp: term => t;
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
 let to_pat: t => TermBase.Pat.t;
+/* Whether [to_pat] made it of a name: what `module` binds is not quantified. */
+let is_module_name: TermBase.Pat.t => bool;
 /* What to_pat makes of a capitalized name, as that name again; None for any
    other pattern. */
 let of_pat: TermBase.Pat.t => option(t);

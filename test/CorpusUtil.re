@@ -24,21 +24,24 @@ let repo_file = (path: string): string =>
   | None => Alcotest.fail("no file " ++ path)
   };
 
-/* HAZEL_BENCH=1: timing the suite, so the runner skips the statics oracle */
-let bench_enabled =
-  Option.equal(
-    String.equal,
-    Stdlib.Sys.getenv_opt("HAZEL_BENCH"),
-    Some("1"),
-  );
-
-let mega_path = (name: string): string => {
-  let path = "hazel-programs/mega/" ++ name;
-  Stdlib.Sys.file_exists(path) ? path : "../hazel-programs/mega/" ++ name;
+/* a mega program; at a Mod root, its definitions end in `;` */
+let mega_src = (~root: Sort.t=Exp, name: string): string => {
+  let src = repo_file("hazel-programs/mega/" ++ name);
+  Sort.equal(root, Mod)
+    ? String.split_lines(src)
+      |> List.map(~f=line =>
+           Char.is_whitespace((line ++ " ").[0])
+             ? line
+             : Option.value_map(
+                 String.chop_suffix(line, ~suffix=" in"),
+                 ~default=line,
+                 ~f=line =>
+                 line ++ ";"
+               )
+         )
+      |> String.concat(~sep="\n")
+    : src;
 };
-
-let mega_src = (name: string): option(string) =>
-  read_file(mega_path(name));
 
 let parse = (~root: Sort.t=Exp, src: string): option(Segment.t) =>
   FastParse.of_text(
@@ -75,33 +78,14 @@ let typed_zipper = (~root: Sort.t=Exp, src: string): Zipper.t =>
 let text_of = (seg: Segment.t): string =>
   MarkerParse.to_text(Zipper.unzip(seg));
 
-let corpus_seg = (~root: Sort.t=Exp, name: string): option(Segment.t) =>
-  Option.bind(mega_src(name), ~f=parse(~root));
-
 /* a mega program, failing the test if it doesn't read */
-/* Mega 4k; at a Mod root, its modules end in `;` */
-let mega_4k = (~root: Sort.t) => {
-  let src = Option.value_exn(mega_src("mega-4k.hz"));
-  Sort.equal(root, Sort.Mod)
-    ? Stdlib.String.split_on_char('\n', src)
-      |> List.map(
-           ~f=
-             fun
-             | "} in" => "};"
-             | "let final = MetaRunner.run_all(()) in" => "let final = MetaRunner.run_all(());"
-             | l => l,
-         )
-      |> String.concat(~sep="\n")
-    : src;
-};
-
 let mega_seg = (~root: Sort.t=Exp, name: string): Segment.t =>
-  switch (corpus_seg(~root, name)) {
+  switch (parse(~root, mega_src(~root, name))) {
   | Some(seg) => seg
   | None =>
     Alcotest.fail(
       name
-      ++ " unreadable or unparseable: "
+      ++ " unparseable: "
       ++ Option.value(FastParse.bail_note^, ~default="?"),
     )
   };
@@ -111,39 +95,29 @@ let mega_seg = (~root: Sort.t=Exp, name: string): Segment.t =>
    then parse_text's final-newline strip), so committed indentation is
    kept and the item checks see non-zero indents */
 let slide_corpus = (): list((string, string)) => {
-  let rec find = (dir: string): list(string) =>
-    switch (Stdlib.Sys.readdir(dir)) {
-    | entries =>
-      entries
-      |> Array.to_list
-      |> List.concat_map(~f=entry => {
-           let path = Filename.concat(dir, entry);
-           switch (Stdlib.Sys.is_directory(path)) {
-           | true => String.equal(entry, "mega") ? [] : find(path)
-           | false => Filename.check_suffix(entry, ".hz") ? [path] : []
-           | exception _ => []
-           };
-         })
-    | exception _ => []
-    };
   let root =
     Stdlib.Sys.file_exists("hazel-programs")
       ? "hazel-programs" : "../hazel-programs";
-  find(root)
-  |> List.sort(~compare=String.compare)
-  |> List.filter_map(~f=path =>
-       Option.map(
-         ~f=
-           src =>
-             (
-               path,
-               Haz3lcore.PersistentZipper.of_slide_text(src).backup_text
-               |> Util.StringUtil.strip_final_newline,
-             ),
-         read_file(path),
+  switch (ParsedCorpus.find_hz(~skip=["mega"], root)) {
+  | [] => Alcotest.fail("no programs in hazel-programs")
+  | paths =>
+    List.sort(paths, ~compare=String.compare)
+    |> List.map(~f=path =>
+         (
+           path,
+           PersistentZipper.of_slide_text(In_channel.read_all(path)).
+             backup_text
+           |> Util.StringUtil.strip_final_newline,
+         )
        )
-     );
+  };
 };
+
+/* two of the standard library's modules, each at a Mod root */
+let stdlib_modules = (): list((string, string)) =>
+  List.map(["List.hz", "Option.hz"], ~f=name =>
+    (name, repo_file("test/programs/" ++ name))
+  );
 
 /* complete programs at the edges of per-item slicing: what sits between
    and around items, and lets off the binding-form spine */
@@ -276,75 +250,6 @@ let edit_token =
   (seg', !phys_equal(seg', seg));
 };
 
-/* a physically fresh copy, ids kept: a change the incremental layers can
-   see, with nothing in it changed */
-let copy_piece = (p: Piece.t): Piece.t =>
-  switch (p) {
-  | Tile(t) =>
-    Tile({
-      ...t,
-      id: t.id,
-    })
-  | Grout(g) =>
-    Grout({
-      ...g,
-      id: g.id,
-    })
-  | Secondary(w) =>
-    Secondary({
-      ...w,
-      id: w.id,
-    })
-  | Projector(pr) =>
-    Projector({
-      ...pr,
-      id: pr.id,
-    })
-  };
-
-/* the first tile of the one token [label], in document order */
-let tile = (label: string, seg: Segment.t): Id.t => {
-  let rec find = (seg: Segment.t) =>
-    List.find_map(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) when Tile.label(t) == [label] => Some(t.id)
-          | Tile(t) => List.find_map(~f=find, t.children)
-          | _ => None
-          },
-      seg,
-    );
-  switch (find(seg)) {
-  | Some(id) => id
-  | None => Alcotest.fail("no tile " ++ label)
-  };
-};
-
-/* the last tile of the one token [label], in document order */
-let last_tile = (label: string, seg: Segment.t): Id.t => {
-  let rec find = (acc, seg: Segment.t) =>
-    List.fold_left(
-      ~f=
-        (acc, p: Piece.t) =>
-          switch (p) {
-          | Tile(t) =>
-            List.fold_left(
-              ~f=find,
-              ~init=Tile.label(t) == [label] ? Some(t.id) : acc,
-              t.children,
-            )
-          | _ => acc
-          },
-      ~init=acc,
-      seg,
-    );
-  switch (find(None, seg)) {
-  | Some(id) => id
-  | None => Alcotest.fail("no tile " ++ label)
-  };
-};
-
 /* the level under span [k]: a module literal's members, or the items of a
    member that is a let chain */
 let children = (lv: ItemSpans.level, k: int): option(ItemSpans.level) =>
@@ -353,13 +258,6 @@ let children = (lv: ItemSpans.level, k: int): option(ItemSpans.level) =>
   | None => ItemSpans.chain(lv, k)
   };
 
-let contains = (needle: string, hay: string): bool => {
-  let (nl, hl) = (String.length(needle), String.length(hay));
-  let rec go = i =>
-    i + nl <= hl && (String.sub(hay, ~pos=i, ~len=nl) == needle || go(i + 1));
-  go(0);
-};
-
-/* mega-scale slides skip the super-linear gates (typing parse, roundtrip);
-   substring match, as names carry folder prefixes ("Perf / Mega 1k") */
-let mega_scale = (name: string): bool => contains("Mega", name);
+/* the level's items, in order */
+let slices = (lv: ItemSpans.level): list(Segment.t) =>
+  List.map(~f=snd, ItemSpans.keyed(lv));

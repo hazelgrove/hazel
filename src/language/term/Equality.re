@@ -115,6 +115,9 @@ type settings = {
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
+  /* Closures and fixpoints are equal if their code is, whatever they close
+     over: for a comparison of how terms look, since no environment prints */
+  ignore_environments: bool,
   ignore_filters: bool,
   /* Terms of a different look are not equal: one with another lexeme, say
      (IdTagged.same_annotation_entry). Only for a comparison that ignores no
@@ -194,6 +197,7 @@ let equality_with =
         ignore_explicit_unlabelling,
         expand_deferred_type_args,
         closures_by_id,
+        ignore_environments,
         ignore_filters,
         compare_annotations,
         ignore_unknown_provenance,
@@ -383,15 +387,18 @@ let equality_with =
       | Some(alphas_exp') =>
         exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
         && (
-          closures_by_id
-            ? Option.equal(Environment.id_equal, c1, c2)
-            : Option.equal(
-                failwith(
-                  "full closure equality has not been implemented yet",
-                ),
-                c1,
-                c2,
-              )
+          ignore_environments
+          || (
+            closures_by_id
+              ? Option.equal(Environment.id_equal, c1, c2)
+              : Option.equal(
+                  failwith(
+                    "full closure equality has not been implemented yet",
+                  ),
+                  c1,
+                  c2,
+                )
+          )
         )
       | None => false
       }
@@ -464,6 +471,8 @@ let equality_with =
     | (Forall(_, _), _) => false
 
     // Forms with environments. (Note fix also has an environment and is handled above.)
+    | (Closure(_, e1), Closure(_, e2)) when ignore_environments =>
+      exp'(e1, e2)
     | (Closure(env1, e1), Closure(env2, e2)) when closures_by_id =>
       Environment.id_equal(env1, env2) && exp'(e1, e2)
     | (Closure(_, _), Closure(_, _)) =>
@@ -929,20 +938,8 @@ let equality_with =
       )
       : bool =>
     switch (memory) {
-    | None =>
-      if (TypWalk.is_long(equal_to) && !List.is_empty(TypWalk.parts(t1))) {
-        let table = TypWalk.table_for([t1, t2], equal_to);
-        let equal_to_t1 =
-          Option.value(ObjectTable.find(table, t1), ~default=[]);
-        List.exists(equal_to_t1, ~f=phys_equal(t2))
-        || typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
-        && {
-          ObjectTable.set(table, t1, [t2, ...equal_to_t1]);
-          true;
-        };
-      } else {
-        typ_within(equal_to, alphas_exp, alphas_typ, t1, t2);
-      }
+    /* The memory answers for the very two types too, and for longer than one
+       way through a type, so nothing is kept in [equal_to] beside it. */
     | Some({ typs, _ }) =>
       phys_equal(t1, t2)
       || {
@@ -957,6 +954,18 @@ let equality_with =
           )
         };
       }
+    | None
+        when TypWalk.is_long(equal_to) && !List.is_empty(TypWalk.parts(t1)) =>
+      let table = TypWalk.table_for([t1, t2], equal_to);
+      let equal_to_t1 =
+        Option.value(ObjectTable.find(table, t1), ~default=[]);
+      List.exists(equal_to_t1, ~f=phys_equal(t2))
+      || typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
+      && {
+        ObjectTable.set(table, t1, [t2, ...equal_to_t1]);
+        true;
+      };
+    | None => typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
     }
   /* For the scope of the names that are [bound] to each other. */
   and equal_under =
@@ -1399,10 +1408,8 @@ let equality_with =
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
     | (Invalid(_), _) => false
     | (MultiHole(xs1), MultiHole(xs2))
-        when
-          List.length(xs1) == List.length(xs2)
-          && List.equal(any(alphas_exp, alphas_typ), xs1, xs2) =>
-      true
+        when List.length(xs1) == List.length(xs2) =>
+      List.equal(any(alphas_exp, alphas_typ), xs1, xs2)
     | (MultiHole(_), _) => false
     };
   }
@@ -1516,6 +1523,7 @@ let syntactic_settings = {
   ignore_explicit_unlabelling: false,
   expand_deferred_type_args: false,
   closures_by_id: true,
+  ignore_environments: false,
   ignore_filters: false,
   compare_annotations: false,
   ignore_unknown_provenance: false,
@@ -1543,6 +1551,7 @@ let semantic_settings = {
   ignore_explicit_unlabelling: true,
   expand_deferred_type_args: true,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
+  ignore_environments: false,
   ignore_filters: true,
   compare_annotations: false,
   ignore_unknown_provenance: true,

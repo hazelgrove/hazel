@@ -119,7 +119,8 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
 /* [seg] split at its first blank line after an incomplete tile (a line of
    spaces and concave grout is blank), one linebreak on each side. A
    member list whose `}` isn't typed reads on through blank lines, which
-   part its members, as the layout partition reads it */
+   part its members, as the layout partition reads it, also behind another
+   open tile (a top-level `module` lacks its `in`) */
 let incomplete_subseg_before_blank_line =
     (seg: Segment.t): option((Segment.t, Segment.t)) => {
   let rec blank = (seg: Segment.t) =>
@@ -128,21 +129,19 @@ let incomplete_subseg_before_blank_line =
     | [p, ..._] => Piece.is_linebreak(p)
     | [] => false
     };
-  let rec go = (first: option(Tile.t), acc, seg: Segment.t) =>
-    switch (seg, first) {
-    | ([], _) => None
-    | ([p, ...rest], Some(t))
-        when
-          Piece.is_linebreak(p)
-          && blank(rest)
-          && !MemberLines.opens_members(t) =>
+  /* [ends]: an incomplete tile came before, and no open member list */
+  let rec go = (~ends, acc, seg: Segment.t) =>
+    switch (seg) {
+    | [] => None
+    | [p, ...rest] when Piece.is_linebreak(p) && ends && blank(rest) =>
       Some((List.rev([p, ...acc]), rest))
-    | ([Tile(t) as p, ...rest], None) when !Tile.is_complete(t) =>
-      go(Some(t), [p, ...acc], rest)
-    | ([(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...rest], _) =>
-      go(first, [p, ...acc], rest)
+    | [Tile(t), ..._] when MemberLines.opens_members(t) => None
+    | [Tile(t) as p, ...rest] =>
+      go(~ends=ends || !Tile.is_complete(t), [p, ...acc], rest)
+    | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
+      go(~ends, [p, ...acc], rest)
     };
-  go(None, [], seg);
+  go(~ends=false, [], seg);
 };
 
 /* When a segment is incomplete, we try to complete it before calculating
@@ -207,17 +206,6 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Module members: `;`-separated ModLets have no `in` to exempt them from
-   the incrementor rule, so without a reset each member's body indent
-   compounds diagonally. A linebreak after a module semicolon returns to
-   member level (one step inside the braces). The Exp `;` (Seq) shares the
-   label but not the sort, and keeps its level as before. */
-let is_module_semi = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) when Tile.is_semi(t) => Tile.mold(t).out == Sort.Mod
-  | _ => false
-  };
-
 /* a `{`'s member list: a module's members, or a signature's */
 let is_member_body = (t: Tile.t): bool =>
   List.exists(~f=MemberLines.at_members, Tile.mold(t).in_);
@@ -263,7 +251,10 @@ let partitions = (~line=None, seg: Segment.t): list(Segment.t) =>
   CanonicalCompletion.partition_segment(~absorb_empty_lines=true, ~line, seg)
   |> List.map(~f=fst);
 
-/* [closer]: a typed closer ends [seg] (its tile's next shard), so its last
+/* [seg] is a child of a tile, or a program's top level ([not_top]); [members]:
+   it is a member list, a `{`'s or a module root's.
+
+   [closer]: a typed closer ends [seg] (its tile's next shard), so its last
    line goes back to the tile's level; else that line is a fresh one, at
    the end of a partition or of an open tile's body.
 
@@ -275,7 +266,7 @@ let partitions = (~line=None, seg: Segment.t): list(Segment.t) =>
 let rec go =
         (
           ~not_top,
-          ~members=false,
+          ~members: bool,
           ~closer: bool,
           ~line: option(int)=None,
           ~target_id: option(Id.t)=?,
@@ -285,7 +276,7 @@ let rec go =
         )
         : Id.Map.t(int) =>
   switch (
-    members && !List.for_all(~f=Piece.is_complete, seg)
+    (members || !not_top) && !List.for_all(~f=Piece.is_complete, seg)
       ? partitions(~line, seg) : [seg]
   ) {
   | [part] =>
@@ -320,6 +311,9 @@ and walk =
     )
     : Id.Map.t(int) => {
   let (completed, open_tile, blank_end) = complete_segment(seg);
+  /* where a member's line stands: one step inside the braces, or at the
+     margin of a program whose root is a module */
+  let member_base = not_top ? MemberLines.member_level(base) : base;
   let complete_trimmed_seg = trim_non_content(completed);
   let context = compute_context(complete_trimmed_seg);
   /* Mark pieces whose immediate predecessor (in the trimmed segment)
@@ -345,7 +339,7 @@ and walk =
     );
   let step =
       (
-        ~missing_semi: bool,
+        ~new_member: bool,
         (level: int, map: Id.Map.t(int)),
         p: Piece.t,
         ctx,
@@ -358,13 +352,11 @@ and walk =
         switch (prev, next) {
         | (_, Some(next)) when Piece.is_comma(next) => base + tab
         | (Some(prev), _) when Piece.is_comma(prev) => base + tab
-        /* module members: reset to member level, one step inside
-           the braces (their `;` has no `in` to exempt it); a
-           module-rooted editor's top level has no braces */
-        | (Some(prev), _) when is_module_semi(prev) =>
-          not_top ? MemberLines.member_level(base) : base
-        | _ when missing_semi =>
-          not_top ? MemberLines.member_level(base) : base
+        /* A member's body indent ends with it: a definition there has no
+           `in` to exempt it from the incrementor rule, so its members would
+           compound diagonally. The Exp `;` (Seq) shares the label but not
+           the sort, and keeps its level */
+        | _ when new_member => member_base
         /* Incomplete case rules (just `|`) shouldn't increment.
          * An incomplete `|` is Concave on right, so would match
          * is_incrementor without this check. */
@@ -385,10 +377,8 @@ and walk =
         /* a fresh line past a member list's last member is the next
            member's; only the `}` line goes back to the braces, and a
            list whose `}` isn't typed has none */
-        | (_, None) =>
-          members && !closer ? MemberLines.member_level(base) : base
-        | _ when members && Option.is_none(effective_next) =>
-          MemberLines.member_level(base)
+        | (_, None) => members && !closer ? member_base : base
+        | _ when members && Option.is_none(effective_next) => member_base
         /* If next is linebreak but eff_next is None, effectively at end */
         | _ when Option.is_none(effective_next) => base
         | (_, Some(p)) when Piece.is_infix_delimiter_op_prefix(p) =>
@@ -450,40 +440,23 @@ and walk =
       };
     };
   };
-  /* A concave grout between members is a missing `;` (is_member_sep), which
-     leads back to member level as the `;` does. The grout is on either side of
-     the linebreak, [after] it or before ([gap]); in an editor whose root is a
-     module, whose top level is not known to be one here, the member head that
-     follows tells */
-  let missing_semi = (~gap: bool, after: Segment.t) => {
-    let rec go = (gap, ps: Segment.t) =>
-      switch (ps) {
-      | [Grout({ shape: Concave, _ }), ...ps] => go(true, ps)
-      | [Secondary(s), ...ps] when Secondary.is_space(s) => go(gap, ps)
-      | [p, ..._] =>
-        gap
-        && !Piece.is_linebreak(p)
-        && (members || MemberLines.is_member_head(p))
-      | [] => false
-      };
-    go(gap, after);
-  };
   /* the pieces read, each with its context; the spaces between give each
      line's level, as completion reads levels: its indentation, or [line]
      on a first line begun mid-line */
-  let rec read = (~gap=false, acc, line_level, run, ctxs, ps: Segment.t) =>
+  let rec read =
+          (~gap=false, acc, (line_level, _) as at, ctxs, ps: Segment.t) =>
     switch (ps, ctxs) {
     | ([p, ...ps], _) when is_non_content(p) =>
-      let run = run && Piece.is_space(p);
       let gap = gap || Piece.is_grout(p);
-      read(~gap, acc, run ? line_level + 1 : line_level, run, ctxs, ps);
-    | ([p, ...ps], [ctx, ...ctxs]) =>
+      read(~gap, acc, MemberLines.line_step(at, p), ctxs, ps);
+    | ([p, ...ps], [((before, _, _), _) as ctx, ...ctxs]) =>
       let lb = Piece.is_linebreak(p);
-      let missing_semi = lb && missing_semi(~gap, ps);
+      let new_member =
+        lb && MemberLines.ends_at_line(~members, ~before, ~gap, ps);
       read(
-        step(~missing_semi, acc, p, ctx, line_level),
-        lb ? 0 : line_level,
-        lb,
+        ~gap=gap && lb,
+        step(~new_member, acc, p, ctx, line_level),
+        MemberLines.line_step(at, p),
         ctxs,
         ps,
       );
@@ -495,33 +468,33 @@ and walk =
     read(
       /* a member started on the `{` line sits at member level, as one
          on a line of its own does */
-      (members ? MemberLines.member_level(base) : base, into),
-      Option.value(line, ~default=0),
-      Option.is_none(line),
+      (members ? member_base : base, into),
+      MemberLines.line_start(line),
       context,
       completed,
     );
   map;
 };
 
-let level_map = (seg: Segment.t): Id.Map.t(int) =>
-  seg
-  |> partitions
-  |> List.fold_left(
-       ~f=(into, part) => go(~not_top=false, ~closer=false, ~into, 0, part),
-       ~init=Id.Map.empty,
-     );
+let go_program = (~root: Sort.t, ~target_id=?, seg: Segment.t): Id.Map.t(int) =>
+  go(
+    ~not_top=false,
+    ~members=MemberLines.at_members(root),
+    ~closer=false,
+    ~target_id?,
+    0,
+    seg,
+  );
+
+let level_map = (~root: Sort.t, seg: Segment.t): Id.Map.t(int) =>
+  go_program(~root, seg);
 
 /* Look up indentation for a single linebreak by ID.
  * Uses exception-based short-circuit for efficiency. */
-let level_of = (~target_id: Id.t, seg: Segment.t): int =>
+let level_of = (~root: Sort.t, ~target_id: Id.t, seg: Segment.t): int =>
   try(
     {
-      seg
-      |> partitions
-      |> List.iter(~f=part =>
-           ignore(go(~not_top=false, ~closer=false, ~target_id, 0, part))
-         );
+      ignore(go_program(~root, ~target_id, seg));
       0;
     }
   ) {
@@ -710,6 +683,6 @@ let fix_indentation_in_segment =
  * favor of an indentation-incorporating PrettyPrint as the single
  * reformat action; related cleanup: the Format/PrettyPrint menu +
  * keybinding split. */
-let reindent_segment = (seg: Segment.t): Segment.t =>
-  fix_indentation_in_segment(level_map(seg), seg)
+let reindent_segment = (~root: Sort.t, seg: Segment.t): Segment.t =>
+  fix_indentation_in_segment(level_map(~root, seg), seg)
   |> follow_comments(~before=comment_columns(seg));

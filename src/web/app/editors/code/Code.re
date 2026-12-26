@@ -108,8 +108,9 @@ let is_implicit_ctor_tile = (t: Tile.t): bool =>
 
 let is_implicit_quantifier_tile =
     (~show_implicit_poly: bool, ~after_implicit_ctor: bool, t: Tile.t): bool =>
+  /* Its own id is the constructor's (ImplicitQuantification.is_implicit_typap) */
   t.form == Form.Compound(ApExpTyp)
-  && (Id.is_implicit(t.id) || after_implicit_ctor)
+  && after_implicit_ctor
   || Id.is_implicit(t.id)
   && (
     t.form == Form.Compound(TypFun)
