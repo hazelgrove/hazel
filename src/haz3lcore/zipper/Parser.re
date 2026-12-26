@@ -339,7 +339,8 @@ let inside = l => {
   | Some((piece, _) as split)
       when !List.for_all(piece, ~f=Piece.is_secondary) =>
     Some(cut(prefix, split))
-  | _ =>
+  | Some(_)
+  | None =>
     /* Some sorts have no separator returning to that sort. Keep the
        first operator too, e.g. the first rule in a case. */
     let (pre, rest) =
@@ -353,7 +354,8 @@ let inside = l => {
           && !Nib.Shape.equal(snd(Tile.shapes(t)), Convex) =>
       let+ split = cut_at_blank(~root, ~after=t, tl);
       cut(prefix @ pre @ [p], split);
-    | _ => None
+    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
+    | [] => None
     };
   };
 };
@@ -383,7 +385,8 @@ let still_open = (z: Zipper.t, cut) =>
     && t.shards == cut.opener.shards
     && t.form == cut.opener.form
     && Sort.equal(t.sort, cut.opener.sort)
-  | _ => false
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 
 let put_back = (z, cuts) => {
