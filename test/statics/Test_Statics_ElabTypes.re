@@ -209,7 +209,9 @@ let rec type_of =
       /* A type written on a name is the name's in the type of the whole too,
          though the definition says more. */
       List.iter2_exn(
-        names, bound(Pat.without_types(p), written), ~f=((_, own), (_, whole)) =>
+        names,
+        bound(Pat.without_types(p), written),
+        ~f=((_, own), (_, whole)) =>
         switch (own, whole) {
         | (Some(own), Some(whole)) when !agree(own, whole) =>
           at(e, Types([own, whole]))
