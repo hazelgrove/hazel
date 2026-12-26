@@ -1,0 +1,729 @@
+open Haz3lcore;
+open Language;
+module Fuzz = Test_RoundtripFuzz;
+module Code = Web.CodeWithStatics;
+module Q = PageStatics;
+
+let require = (what, ok) =>
+  if (!ok) {
+    QCheck.Test.fail_report(what);
+  };
+
+let current = (revision, answer) =>
+  switch ((answer: Q.answer(_))) {
+  | Current(r, value) when Int.equal(r, revision) => value
+  | _ => QCheck.Test.fail_report("missing or wrong revision")
+  };
+
+/* Compare answers with the checker and check the group of names from
+   every member. Include ids that are neither binders nor uses. */
+let agreement = (~root, z) => {
+  let s =
+    CachedStatics.init(
+      ~settings=CoreSettings.on,
+      ~root,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      z,
+    );
+  let source = Q.of_cache(s);
+  let map = s.info_map;
+  let p = current(s.revision, Q.problems(source));
+  require(
+    "errors",
+    List.equal(Id.equal, p.errors, Statics.Map.error_ids(map)),
+  );
+  require(
+    "warnings",
+    List.equal(Id.equal, p.warnings, Statics.Map.warning_ids(map)),
+  );
+  let at = id => {
+    let direct = Statics.Map.lookup(id, map);
+    let found = current(s.revision, Q.lookup(id, source));
+    let facts = info => (
+      Info.id_of(info),
+      Info.cls_of(info),
+      Info.sort_of(info),
+      Info.is_error(info),
+      Info.is_warning(info),
+    );
+    require(
+      "term",
+      Poly.equal(Option.map(found, ~f=facts), Option.map(direct, ~f=facts)),
+    );
+    require(
+      "type",
+      Option.equal(
+        Typ.equal_with_annotations,
+        current(s.revision, Q.ty_of(id, source)),
+        Statics.Map.ty_of(id, map),
+      ),
+    );
+    require(
+      "binding",
+      Option.equal(
+        Id.equal,
+        current(s.revision, Q.binding(source, id)),
+        Option.bind(direct, ~f=Statics.Map.binding_site_of(map)),
+      ),
+    );
+    /* Membership is symmetric. Start at a recorded name, since the
+       caret on a projection can be an alias for its label, and a
+       builtin binding can live outside this program. */
+    let others = id => current(s.revision, Q.sites(source, id));
+    let group = id => [id, ...others(id)] |> List.sort(~compare=Id.compare);
+    let peers = others(id);
+    require(
+      "never highlight the indicated id",
+      !List.mem(peers, id, ~equal=Id.equal),
+    );
+    Option.iter(
+      List.find(peers, ~f=Id.Map.mem(map)),
+      ~f=other => {
+        let members = group(other);
+        require(
+          "all the other sites form one group",
+          List.length(members) == List.length(peers)
+          + 1
+          && List.for_all(peers, ~f=peer =>
+               List.mem(members, peer, ~equal=Id.equal)
+             ),
+        );
+        List.iter(members, ~f=site =>
+          if (Id.Map.mem(map, site)) {
+            require(
+              "the same group from every member",
+              List.equal(Id.equal, members, group(site)),
+            );
+          }
+        );
+      },
+    );
+    require(
+      "projection",
+      Option.equal(
+        Exp.fast_equal_with_annotations,
+        current(s.revision, Q.projection(source, id)),
+        Exp.find_by_id(id, s.elaborated),
+      ),
+    );
+  };
+  List.iter(Id.Map.keys(map), ~f=at);
+  at(Id.mk());
+};
+
+let settings = {
+  ...CoreSettings.on,
+  assist: true,
+};
+let calculate = (~is_edited, ~statics_mode, model) =>
+  Code.Update.calculate(
+    ~settings,
+    ~is_edited,
+    ~statics_mode,
+    ~stitch=Fn.id,
+    ~dynamics=Dynamics.Map.empty,
+    ~run=Unsettled,
+    ~is_dynamic_term=false,
+    model,
+  );
+
+/* Only checker problems wait. Holes and local projector errors can be
+   reported from the pieces even before the check. */
+let panel = (~syntax, statics) => {
+  let rows =
+    ProblemCollection.make_problem_context(
+      ~display_warnings=true,
+      ~syntax,
+      ~statics,
+    );
+  List.map(
+    rows.syntax_error_ids @ rows.static_error_ids @ rows.warning_ids,
+    ~f=fst,
+  );
+};
+let shown = (model: Code.Model.t) => {
+  let cursor = Code.Model.get_cursor_info(model);
+  let z = model.editor.state.zipper;
+  require(
+    "drawn segment includes the current suggestion",
+    Poly.compare(model.editor.syntax.segment, Zipper.unselect_and_zip(z))
+    == 0,
+  );
+  let s = Q.of_cache(model.statics);
+  let detail =
+    Option.map(~f=info =>
+      (
+        Info.id_of(info),
+        Info.cls_of(info),
+        Info.is_error(info),
+        Info.is_warning(info),
+      )
+    );
+  let id = Indicated.site(z);
+  (
+    detail(cursor.info),
+    detail(cursor.inspected),
+    detail(cursor.entry_value),
+    cursor.checking,
+    Q.marks(s),
+    panel(~syntax=model.editor.syntax, model.statics),
+    Indicated.binding(z, s),
+    Option.value_map(id, ~default=[], ~f=id => Q.display_sites(s, id)),
+    TyDi.get_unparsed_buffer(z),
+  );
+};
+
+/* A real deferred edit has the old evidence and the new zipper. Changes
+   of probe ids can force an immediate check, so also deliver the old
+   response explicitly against the new request. */
+let delayed = (~root, previous, z) => {
+  let model = Code.Model.mk(~statics=previous, Editor.Model.mk(~root, z));
+  let now = calculate(~is_edited=true, ~statics_mode=Force, model);
+  let waiting = calculate(~is_edited=true, ~statics_mode=Defer, model);
+  let arrived = calculate(~is_edited=false, ~statics_mode=Force, waiting);
+  let late = {
+    ...previous,
+    requested: now.statics.requested,
+  };
+  let blank = (st: CachedStatics.t) => {
+    let source = Q.of_cache(st);
+    let id =
+      Option.value(Indicated.site(z), ~default=Exp.rep_id(previous.term));
+    let hidden = (answer: Q.answer(_)) =>
+      switch (answer) {
+      | Pending(r) => Int.equal(r, st.requested)
+      | Current(_) => false
+      };
+    let cursor =
+      Code.Model.get_cursor_info({
+        ...model,
+        statics: st,
+      });
+    require(
+      "old cursor or marks",
+      Option.is_none(cursor.info)
+      && Option.is_none(cursor.inspected)
+      && Option.is_none(cursor.entry_value)
+      && Option.is_some(cursor.checking)
+      && List.is_empty(Q.marks(source).errors)
+      && List.is_empty(Q.marks(source).warnings)
+      && (
+        Option.is_some(st.touched)
+        || List.is_empty(panel(~syntax=waiting.editor.syntax, st))
+      )
+      && Option.is_none(ImpliedHole.at_caret(~root, ~statics=st, z)),
+    );
+    require(
+      "old answer",
+      hidden(Q.completion(source))
+      && hidden(Q.lookup(id, source))
+      && hidden(Q.sites(source, id))
+      && hidden(Q.binding(source, id))
+      && hidden(Q.problems(source))
+      && hidden(Q.projection(source, id)),
+    );
+  };
+  blank(late);
+  if (CachedStatics.outdated(waiting.statics)) {
+    blank(waiting.statics);
+    ignore(
+      current(
+        waiting.statics.requested,
+        Q.problems(Q.of_cache(arrived.statics)),
+      ),
+    );
+  };
+  if (!Poly.equal(shown(arrived), shown(now))) {
+    QCheck.Test.fail_reportf(
+      "display differs at %s in %S",
+      Sort.show(root),
+      Printer.of_segment(now.editor.syntax.segment),
+    );
+  };
+  Option.iter(
+    Indicated.site(z),
+    ~f=id => {
+      let at = (model: Code.Model.t) => Q.of_cache(model.statics);
+      let projected = m => Q.optional(Q.projection(at(m), id));
+      require(
+        "projection after refresh",
+        Option.equal(Exp.fast_equal, projected(arrived), projected(now)),
+      );
+      require(
+        "type after refresh",
+        Option.equal(
+          Typ.equal,
+          Q.optional(Q.ty_of(id, at(arrived))),
+          Q.optional(Q.ty_of(id, at(now))),
+        ),
+      );
+    },
+  );
+  now.statics;
+};
+
+let cases =
+  Fuzz.edits(
+    ~steps=QuickAndSlow.is_quick_run ? 1 : 5,
+    QCheck.int_bound(Array.length(Fuzz.item_programs(~root=Exp)) - 1),
+  );
+let through_edits = (check, inputs) => {
+  List.iter(
+    [Sort.Exp, Mod],
+    ~f=root => {
+      let observe = check(~root);
+      ignore(
+        Fuzz.edited(
+          ~root,
+          ~load=Test_IncrementalLaw.load,
+          ~observe=(_, z) => observe(z),
+          Fuzz.item_programs(~root),
+          ~edit=n => [Fuzz.wide_action_of(n)],
+          inputs,
+        ),
+      );
+    },
+  );
+  true;
+};
+
+/* The selection can survive a change of typing context. Both contexts
+   have a completion for "le", but only one offers "length". */
+let tab = () => {
+  let offer = label => {
+    let z =
+      Test_Editing.parse_zipper("let m = (" ++ label ++ "=1,x=2) in m.le¦");
+    calculate(
+      ~is_edited=true,
+      ~statics_mode=Force,
+      Code.Model.mk(Editor.Model.mk(~root=Exp, z)),
+    );
+  };
+  let old = offer("length");
+  let fresh = offer("lemon");
+  let z = fresh.editor.state.zipper;
+  let stale = {
+    ...z,
+    selection: old.editor.state.zipper.selection,
+  };
+  let accept = zipper =>
+    Perform.go(
+      ~root=Exp,
+      ~settings,
+      ~statics=fresh.statics,
+      ~syntax=fresh.editor.syntax,
+      Buffer(Accept),
+      {
+        zipper,
+        col_target: None,
+      },
+    );
+  Alcotest.(
+    check(
+      option(string),
+      "old offer",
+      Some("ngth"),
+      TyDi.get_unparsed_buffer(stale),
+    )
+  );
+  Alcotest.(
+    check(
+      option(string),
+      "new offer",
+      Some("mon"),
+      TyDi.get_unparsed_buffer(z),
+    )
+  );
+  require("current Tab", Result.is_ok(accept(z)));
+  require("stale Tab", Result.is_error(accept(stale)));
+};
+
+/* Tab can arrive in the same burst as the 'e'. It must do what it
+   would have done if the check had finished between the two keys. */
+let fast_tab = () => {
+  let ui = {
+    ...Web.Settings.Model.init,
+    core: settings,
+  };
+  let key = (action, model) =>
+    Web.CodeEditable.Update.update(~settings=ui, action, model).model;
+  let start =
+    Test_Editing.parse_zipper("let m = (length=1,x=2) in m.l¦")
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk
+    |> calculate(~is_edited=true, ~statics_mode=Force);
+  let typed = key(Perform(Insert("e")), start);
+  let commit = mode => {
+    let model = calculate(~is_edited=true, ~statics_mode=mode, typed);
+    let result = key(TAB, model);
+    Printer.of_segment(MakeTerm.semantic_source(result.editor.state.zipper));
+  };
+  let preview = calculate(~is_edited=true, ~statics_mode=Defer, typed);
+  Alcotest.(
+    check(
+      option(string),
+      "visible before Tab",
+      Some("ngth"),
+      TyDi.get_unparsed_buffer(preview.editor.state.zipper),
+    )
+  );
+  let immediate = commit(Force);
+  require(
+    "accepted length",
+    String.is_suffix(immediate, ~suffix="m.length"),
+  );
+  Alcotest.(check(string, "Tab during debounce", immediate, commit(Defer)));
+};
+
+/* The check comes without a key: the suggestion that it allows has to come
+   with it. */
+let late_offer = () => {
+  let offered = (model: Code.Model.t) =>
+    TyDi.get_unparsed_buffer(model.editor.state.zipper);
+  let waiting =
+    Test_Editing.parse_zipper("let m = (length=1,x=2) in m.le¦")
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk(
+         ~statics={
+           ...CachedStatics.empty,
+           requested: CachedStatics.fresh_revision(),
+         },
+       )
+    |> calculate(~is_edited=true, ~statics_mode=Defer);
+  Alcotest.(check(option(string), "while waiting", None, offered(waiting)));
+  let arrived = calculate(~is_edited=false, ~statics_mode=Force, waiting);
+  Alcotest.(
+    check(option(string), "with the check", Some("ngth"), offered(arrived))
+  );
+};
+
+/* The result of a run can arrive when an edit is waiting for its check. If
+   the edit means nothing, as a space does, no other run follows: what the
+   result brings must be complete. */
+let theorem_context = () => {
+  module Live = Test_Evaluator_ProbeFocus.Live;
+  let autoprobe_mode = AutoProbe.Off;
+  let has_a = (t: Live.t) =>
+    switch (Id.Map.data(t.cell.result.theorems.thm_map)) {
+    | [{ ctx, _ }] =>
+      Option.is_some(
+        Ctx.lookup_var(Util.Calc.get_saved(Ctx.empty, ctx), "a"),
+      )
+    | _ => Alcotest.fail("expected one theorem")
+    };
+  let t =
+    Live.load(~autoprobe_mode, "let a = 1 in\ntheorem t = a == a in\na + 2");
+  Alcotest.(check(bool, "at first", true, has_a(t)));
+  let t =
+    t
+    |> Live.caret_to(2, 5)
+    |> Live.act(~autoprobe_mode, Insert("3"))
+    |> Live.act(~autoprobe_mode, ~statics_mode=Defer, Insert(" "))
+    |> Live.finish(~autoprobe_mode);
+  Alcotest.(check(bool, "while the check waits", true, has_a(t)));
+  let t =
+    Live.calculate(~autoprobe_mode, ~statics_mode=Force, ~is_edited=false, t);
+  Alcotest.(check(bool, "after the check", true, has_a(t)));
+};
+
+let awaiting_edit = code => {
+  let start =
+    Test_Editing.parse_zipper(code)
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk
+    |> calculate(~is_edited=true, ~statics_mode=Force);
+  let edit = (m: Code.Model.t) =>
+    Web.CodeEditable.Update.update(
+      ~settings={
+        ...Web.Settings.Model.init,
+        core: settings,
+      },
+      Perform(Insert("a")),
+      m,
+    ).
+      model
+    |> calculate(~is_edited=true, ~statics_mode=Defer);
+  (start, edit(edit(start)));
+};
+let calm_marks = () => {
+  let (start, waiting) =
+    awaiting_edit("let y : Int = true in let b : Int = false¦ in b + y");
+  let source = Q.of_cache(waiting.statics);
+  let marks = Q.display_marks(source);
+  require(
+    "two errors originally",
+    List.length(start.statics.error_ids) == 2,
+  );
+  require(
+    "only the untouched definition stays marked",
+    Q.pending(source)
+    && List.length(marks.errors) == 1
+    && List.equal(
+         Id.equal,
+         panel(~syntax=waiting.editor.syntax, waiting.statics),
+         marks.errors,
+       )
+    && List.is_empty(Q.marks(source).errors),
+  );
+};
+/* A module's header and each member have independent decoration. */
+let module_marks = () => {
+  let (start, waiting) =
+    awaiting_edit("module M¦ = { let x : Int = true; let y = 2 } in M.y");
+  let id = Option.value_exn(Indicated.site(start.editor.state.zipper));
+  let source = Q.of_cache(waiting.statics);
+  require(
+    "module originally highlighted",
+    !List.is_empty(Q.display_sites(Q.of_cache(start.statics), id)),
+  );
+  require(
+    "hide changed module name",
+    List.is_empty(Q.display_sites(source, id)),
+  );
+  require(
+    "keep its member's error",
+    List.length(Q.display_marks(source).errors) == 1,
+  );
+};
+let moved_offer = () => {
+  let ui = {
+    ...Web.Settings.Model.init,
+    core: settings,
+  };
+  let key = (action, m) =>
+    Web.CodeEditable.Update.update(~settings=ui, action, m).model;
+  let moved =
+    Test_Editing.parse_zipper("let length = 1 in le + 2¦ + ?")
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk
+    |> calculate(~is_edited=true, ~statics_mode=Force)
+    |> key(Perform(Insert("3")))
+    |> calculate(~is_edited=true, ~statics_mode=Defer)
+    |> key(Perform(Test_Editing.move_point(~col=20, ())))
+    |> calculate(~is_edited=false, ~statics_mode=Defer);
+  let arrived = calculate(~is_edited=false, ~statics_mode=Force, moved);
+  Alcotest.(
+    check(
+      option(string),
+      "no offer after moving",
+      None,
+      TyDi.get_unparsed_buffer(arrived.editor.state.zipper),
+    )
+  );
+  let tabbed = key(TAB, moved);
+  let text = (m: Code.Model.t) =>
+    Printer.of_segment(MakeTerm.semantic_source(m.editor.state.zipper));
+  Alcotest.(
+    check(string, "no invisible acceptance", text(moved), text(tabbed))
+  );
+};
+let pending_inspector = () => {
+  let check = (code, expected) => {
+    let m =
+      Test_Editing.parse_zipper(code)
+      |> Editor.Model.mk(~root=Exp)
+      |> Code.Model.mk
+      |> calculate(~is_edited=true, ~statics_mode=Defer);
+    let cursor =
+      Code.Model.get_cursor_info(m) |> Web.Cursor.map(_ => assert(false));
+    let shown =
+      Web.CursorInspector.view(
+        ~globals=
+          Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+        cursor,
+      )
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.inner_text;
+    require(
+      shown,
+      String.is_substring(shown, ~substring=expected)
+      && !String.is_substring(shown, ~substring="Whitespace"),
+    );
+  };
+  check("let x = 1 in x¦", "Variable reference");
+  check("123¦", "Number literal");
+  check("let m = (length=1,x=2) in m.le¦", "Label");
+};
+/* One evaluation is already in flight when a new edit defers checking.
+   Run the same edit both ways. Deliver the result before or after a move
+   to another word, and sometimes move back. */
+let tails =
+  QuickAndSlow.is_quick_run ? [|""|] : Fuzz.item_programs(~root=Exp);
+let interleaved = {
+  module Live = Test_Evaluator_ProbeFocus.Live;
+  let act = Live.act(~autoprobe_mode=Off);
+  let finish = Live.finish(~autoprobe_mode=Off);
+  let code = tail => {
+    let views = "(^^probe_drawer(length), ^^table([(x=1,y=2)]), ^^livelit(^slider(50)))";
+    "let length = 1 in\nlet miss = le in\n"
+    ++ (
+      String.is_empty(tail)
+        ? views : "let views = " ++ views ++ " in\n" ++ tail
+    );
+  };
+  let point = (row, col) => Action.Move(Point(Live.point(row, col), None));
+  let started =
+    Array.map(tails, ~f=tail =>
+      lazy(
+        Live.load(
+          ~autoprobe_mode=Off,
+          ~parse=
+            PersistentZipper.parse_text(~root=Exp, ~source="delayed check"),
+          code(tail),
+        )
+        |> act(point(0, 14))
+        |> act(Insert("2"))
+      )
+    );
+  ((i, (digit, moves, deliver_first))) => {
+    let start = Lazy.force(started[i]);
+    let before = {
+      ...start,
+      queued: ref(start.queued^),
+    };
+    let syntax = (t: Live.t) => t.cell.editor.editor.syntax;
+    let same_layout = (a, b) =>
+      Id.Map.equal(Poly.equal, syntax(a).shape_map, syntax(b).shape_map)
+      && Id.Map.equal(
+           Int.equal,
+           syntax(a).refractor_rows,
+           syntax(b).refractor_rows,
+         );
+    let marks = (t: Live.t) =>
+      Q.display_marks(Q.of_cache(t.cell.editor.statics));
+    require("open drawer", !Id.Map.is_empty(syntax(before).refractor_rows));
+    require(
+      "table and livelit",
+      Id.Map.length(syntax(before).shape_map) >= 2,
+    );
+    require("marked definitions", !List.is_empty(marks(before).errors));
+    require("result in flight", !List.is_empty(before.queued^));
+    let edit = (t: Live.t, mode) =>
+      act(~statics_mode=mode, Insert(Int.to_string(digit)), t);
+    let move = t =>
+      switch (moves) {
+      | 0 => t
+      | 1 => act(point(1, 13), t)
+      | _ => t |> act(point(1, 13)) |> act(point(0, 16))
+      };
+    let immediate =
+      edit(
+        {
+          ...before,
+          queued: ref([]),
+        },
+        Force,
+      )
+      |> move;
+    let stable = (t: Live.t) => {
+      let q = Q.of_cache(t.cell.editor.statics);
+      require("pending", Q.pending(q));
+      require("layout while waiting", same_layout(before, t));
+      require("untouched marks", Poly.equal(marks(before), marks(t)));
+      List.iter(marks(t).errors, ~f=id =>
+        require(
+          "no command evidence",
+          Option.is_none(Q.optional(Q.lookup(id, q)))
+          && Option.is_none(Q.optional(Q.binding(q, id))),
+        )
+      );
+      t;
+    };
+    let waiting = edit(before, Defer) |> stable;
+    /* A run without samples (for example an interrupted run) can also
+       arrive while waiting. Do not collapse the drawer in that frame. */
+    ignore(
+      Live.time_out(
+        ~autoprobe_mode=Off,
+        {
+          ...waiting,
+          queued: ref(waiting.queued^),
+        },
+      )
+      |> stable,
+    );
+    let waiting =
+      deliver_first
+        ? waiting |> finish |> stable |> move |> stable
+        : waiting |> move |> stable |> finish |> stable;
+    let arrived =
+      Live.calculate(
+        ~autoprobe_mode=Off,
+        ~is_edited=false,
+        ~statics_mode=Force,
+        waiting,
+      );
+    require("same layout after arrival", same_layout(arrived, immediate));
+    require(
+      "arrival after a move or result",
+      Poly.equal(shown(arrived.cell.editor), shown(immediate.cell.editor)),
+    );
+    true;
+  };
+};
+
+let tests = (
+  "PageStatics",
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "answers agree with direct reads at both roots",
+    cases,
+    through_edits((~root, z) => agreement(~root, z)),
+  )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "commands wait and the display catches up after an edit",
+      cases,
+      through_edits((~root) => {
+        let before = ref(None);
+        z =>
+          before :=
+            Some(
+              switch (before^) {
+              | None =>
+                CachedStatics.init(
+                  ~settings,
+                  ~root,
+                  ~stitch=Fn.id,
+                  ~is_dynamic_term=false,
+                  z,
+                )
+              | Some(previous) => delayed(~root, previous, z)
+              },
+            );
+      }),
+    )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=36,
+      "edits with moves and arriving results",
+      QCheck.(
+        pair(
+          int_bound(Array.length(tails) - 1),
+          triple(int_bound(9), int_bound(2), bool),
+        )
+      ),
+      interleaved,
+    )
+  @ [
+    Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),
+    Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
+    Alcotest.test_case("module and member marks", `Quick, module_marks),
+    Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
+    Alcotest.test_case("no completion on moving away", `Quick, moved_offer),
+    Alcotest.test_case("Tab during debounce", `Quick, fast_tab),
+    Alcotest.test_case(
+      "the suggestion comes with the check",
+      `Quick,
+      late_offer,
+    ),
+    Alcotest.test_case(
+      "a result during debounce keeps the theorem's context",
+      `Quick,
+      theorem_context,
+    ),
+  ],
+);

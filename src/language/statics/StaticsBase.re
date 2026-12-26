@@ -185,13 +185,10 @@ module Map = {
 
   /* As own_binding_site_of, where a projected type (`M.T`) has the binding site
      of its label: at the label, the caret indicates the projection. */
-  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+  let indicated_name = (m: t, info: Info.t): option(Info.t) =>
     switch (info) {
     | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
-      Option.bind(
-        lookup(Label.rep_id(label), m),
-        ~f=own_binding_site_of(m),
-      )
+      lookup(Label.rep_id(label), m)
     | InfoTyp(_)
     | InfoExp(_)
     | InfoPat(_)
@@ -201,8 +198,10 @@ module Map = {
     | InfoSig(_)
     | InfoMPat(_)
     | InfoLabel(_)
-    | Secondary(_) => own_binding_site_of(m, info)
+    | Secondary(_) => Some(info)
     };
+  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    Option.bind(indicated_name(m, info), ~f=own_binding_site_of(m));
 
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
      itself. Of a projected type only the label is one, not the projection.
@@ -219,38 +218,45 @@ module Map = {
     );
 
   /* IDs to highlight for a variable/type/constructor reference:
-   * all infos that resolve to the same binding site id, plus the binding id. */
+   * other uses and the binding, excluding the indicated name. */
   let var_highlight_ids = (m: t, ci: Info.t): list(Id.t) => {
-    let binding_id =
-      switch (binding_site_of(m, ci)) {
-      | Some(_) as b => b
-      | None =>
-        switch (ci) {
-        | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoTyp({
-            user_term: { term: Var(_), _ },
-            expects:
-              TypExpectation.ConstructorExpected(_, _) |
-              TypExpectation.VariantExpected(_),
-            _,
-          }) =>
-          Some(Info.id_of(ci))
-        | InfoDrv(_)
-        | InfoExp(_)
-        | InfoPat(_)
-        | InfoTyp(_)
-        | InfoTPat(_)
-        | InfoMod(_)
-        | InfoSig(_)
-        | InfoMPat(_)
-        | InfoLabel(_)
-        | Secondary(_) => None
-        }
-      };
-    Option.value_map(binding_id, ~default=[], ~f=binding_id =>
-      Id.Set.to_list(ids_referencing_binding(m, binding_id))
+    Option.value_map(
+      indicated_name(m, ci),
+      ~default=[],
+      ~f=ci => {
+        let binding_id =
+          switch (own_binding_site_of(m, ci)) {
+          | Some(_) as b => b
+          | None =>
+            switch (ci) {
+            | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
+            | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
+            | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
+            | Info.InfoTyp({
+                user_term: { term: Var(_), _ },
+                expects:
+                  TypExpectation.ConstructorExpected(_, _) |
+                  TypExpectation.VariantExpected(_),
+                _,
+              }) =>
+              Some(Info.id_of(ci))
+            | InfoDrv(_)
+            | InfoExp(_)
+            | InfoPat(_)
+            | InfoTyp(_)
+            | InfoTPat(_)
+            | InfoMod(_)
+            | InfoSig(_)
+            | InfoMPat(_)
+            | InfoLabel(_)
+            | Secondary(_) => None
+            }
+          };
+        Option.value_map(binding_id, ~default=[], ~f=binding_id =>
+          Id.Set.to_list(ids_referencing_binding(m, binding_id))
+          |> List.filter(~f=id => !Id.equal(id, Info.id_of(ci)))
+        );
+      },
     );
   };
 

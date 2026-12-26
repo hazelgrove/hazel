@@ -46,7 +46,7 @@ let mk_data =
       ~refractors: Zipper.Refractor.Map.t,
       ~syntax: CachedSyntax.t,
       ~indicated: option(Indicated.piece),
-      ~statics: Language.Statics.Map.t,
+      ~statics: PageStatics.t,
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
@@ -73,13 +73,14 @@ let mk_data =
        let info =
          /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~terms=syntax.terms,
            ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,
            ~statics,
            ~dynamics,
-           ~elaborated=None,
          );
+       let decoration = PageStatics.display_info(Decoration, id, statics);
        ProjectorView.Model.{
          owner,
          p,
@@ -99,15 +100,13 @@ let mk_data =
              ~read_only,
              ~indicated,
              ~selection_ids,
-             ~error=Option.exists(info.statics, ~f=Language.Info.is_error),
-             ~warning=
-               Option.exists(info.statics, ~f=Language.Info.is_warning),
+             ~error=Option.exists(decoration, ~f=Language.Info.is_error),
+             ~warning=Option.exists(decoration, ~f=Language.Info.is_warning),
              ~id,
            ),
          statics_map: statics,
          dynamics_map: dynamics,
          sample_focus,
-         elaborated: None,
        };
      });
 };

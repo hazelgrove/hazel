@@ -634,6 +634,9 @@ let tests = (
         (0, 9, [69690, 855680, 799342]),
       )
     ),
+    test_case("fold just after an unfinished module member", `Quick, ()
+      /* Wide edit 1 folds the indicated x. */
+      => replay(~root=Mod, [|"let b = (1\nx"|], (0, 0, [1]))),
     test_case("deadlines while a check is in progress", `Quick, checking),
     test_case("one repair and cold restart", `Quick, repair),
     test_case(

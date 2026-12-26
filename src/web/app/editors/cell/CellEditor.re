@@ -167,7 +167,8 @@ module Update = {
   /* The run that the result's dynamics come from, for the program as it now
      is. While an edit's statics are deferred, so is the re-run with them. */
   let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
-    editor.statics.outdated ? Unsettled : EvalResult.Model.run(result);
+    Haz3lcore.CachedStatics.outdated(editor.statics)
+      ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =
       (
@@ -184,7 +185,7 @@ module Update = {
     /* First pass: calculate editor with current dynamics. These may be from
        before an edit, or lack a probe that this very pass adds, and only the
        result's calculation below can tell: this pass settles nothing. */
-    let was_outdated = editor.statics.outdated;
+    let was_outdated = Haz3lcore.CachedStatics.outdated(editor.statics);
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -231,7 +232,8 @@ module Update = {
       });
     /* While statics are left behind by an edit no run counts, and catching up
        may start none: the last one is then of this program after all. */
-    let statics_caught_up = was_outdated && !editor.statics.outdated;
+    let statics_caught_up =
+      was_outdated && !Haz3lcore.CachedStatics.outdated(editor.statics);
     /* Second pass: if there is something that this run settles, dynamics changed
        since the first pass, a result has just arrived, or it counts only now */
     let needs_second_pass =
@@ -240,7 +242,7 @@ module Update = {
         ~autoprobe_mode,
         ~dynamics=EvalResult.Model.dynamics(result),
         ~syntax=editor.editor.syntax,
-        ~info_map=editor.statics.info_map,
+        ~info_map=PageStatics.of_cache(editor.statics),
         editor.editor.state.zipper,
       )
       || dynamics_changed

@@ -1,12 +1,16 @@
+/* The model that placement would use, also for menu eligibility. */
+let init_model:
+  (ProjectorCore.Kind.t, Language.Any.t, ~elaborated: PageStatics.t) =>
+  option(string);
 let init:
-  (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) =>
+  (ProjectorCore.Kind.t, Base.segment, ~elaborated: PageStatics.t) =>
   option(ProjectorBase.syntax);
 let can_newline_in_string: ZipperBase.t => bool;
 let insert_text_in_string:
-  (ZipperBase.t, string, ~elaborated: Language.TermBase.exp_t) =>
+  (ZipperBase.t, string, ~elaborated: PageStatics.t) =>
   option((ZipperBase.t, Uuidm.t, int));
 let newline_in_string:
-  (ZipperBase.t, ~elaborated: Language.TermBase.exp_t) =>
+  (ZipperBase.t, ~elaborated: PageStatics.t) =>
   option((ZipperBase.t, Uuidm.t, int));
 /* One action updates the string, removes the projector, and restores its
  * inner caret, so joining is a single undo step. Resolve by projector ID even
@@ -33,14 +37,14 @@ let go:
     Zipper.t,
     list(Util.Id.t),
     list(Util.Id.t),
-    ~elaborated: Language.Exp.t,
+    ~elaborated: PageStatics.t,
     ~root: Language.Sort.t
   ) =>
   Core.result(ZipperBase.t, Action.Failure.t);
 let try_place_syntax_projector:
   (
     ~term_data: TermData.t,
-    ~elaborated: Language.Exp.t,
+    ~elaborated: PageStatics.t,
     Util.Id.t,
     ProjectorCore.Kind.t,
     Zipper.t
@@ -49,7 +53,7 @@ let try_place_syntax_projector:
 let try_toggle_syntax_projector:
   (
     ~term_data: TermData.t,
-    ~elaborated: Language.Exp.t,
+    ~elaborated: PageStatics.t,
     Util.Id.t,
     ProjectorCore.Kind.t,
     Zipper.t

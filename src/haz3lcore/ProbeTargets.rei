@@ -1,9 +1,7 @@
-let entry_to_value: (Language.Id.t, Language.Statics.Map.t) => Language.Id.t;
-let indicated:
-  (~info_map: Language.Statics.Map.t, Zipper.t) => option(Language.Id.t);
+let entry_to_value: (Language.Id.t, PageStatics.t) => Language.Id.t;
+let indicated: (~info_map: PageStatics.t, Zipper.t) => option(Language.Id.t);
 let target_subterm_ids:
-  (~drill_let: bool=?, Language.Id.t, Language.Statics.Map.t) =>
-  list(Util.Id.t);
+  (~drill_let: bool=?, Language.Id.t, PageStatics.t) => list(Util.Id.t);
 type probe_status =
   | Manual(list(Language.Id.t))
   | Statics(list(Language.Id.t))
@@ -12,13 +10,9 @@ type probe_status =
   | Suppressed(list(Language.Id.t))
   | Non;
 let probe_status:
-  (Language.Id.t, Language.Statics.Map.t, Zipper.Refractor.t) => probe_status;
+  (Language.Id.t, PageStatics.t, Zipper.Refractor.t) => probe_status;
 let ids_from_term:
-  (
-    ~syntax: CachedSyntax.t,
-    ~info_map: Language.Statics.Map.t,
-    Language.Id.t
-  ) =>
+  (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, Language.Id.t) =>
   list(Language.Id.t);
 let sort_ids_lexically:
   (~syntax: CachedSyntax.t, list(Language.Id.t)) => list(Language.Id.t);

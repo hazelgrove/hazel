@@ -546,9 +546,8 @@ let probe_action =
       ~show_implicit_quantifiers=false,
       p,
       ~sample_focus=focus_of(model),
-      ~statics=Language.Statics.Map.empty,
+      ~statics=Haz3lcore.PageStatics.empty,
       ~dynamics=Language.Dynamics.Map.empty,
-      ~elaborated=None,
     );
   let action =
     Haz3lcore.ProbeProj.sexp_of_action(a) |> Sexplib.Sexp.to_string;

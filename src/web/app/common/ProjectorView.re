@@ -48,14 +48,10 @@ module Model = {
     measurement: Measured.measurement,
     offside_base: int,
     status,
-    /* Map refs for view cache identity comparison. `elaborated` is the whole-
-     * editor elaborated Exp.t that P.view() may consume via info.elaborated;
-     * it must participate in the cache key since info.elaborated is derived
-     * from it. Refractors pass None. */
-    statics_map: Language.Statics.Map.t,
+    /* The query source includes the elaboration used for shapes. */
+    statics_map: PageStatics.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
   };
 
   type t = list(projector_data);
@@ -106,14 +102,11 @@ module Model = {
         ~owner,
         ~syntax: CachedSyntax.t,
         ~indicated: option(Indicated.piece),
-        ~statics: Language.Statics.Map.t,
+        ~statics: PageStatics.t,
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
         ~read_only: bool,
-        ~elaborated: option(Language.Exp.t),
-        ~error_ids: list(Id.t),
-        ~warning_ids: list(Id.t),
       ) => {
     let { projectors, measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
     /* Where the editor shows each error and warning. A projector hides its
@@ -128,8 +121,9 @@ module Model = {
             | None => shown
             }
           );
-    let errors_shown_at = shown_at(error_ids);
-    let warnings_shown_at = shown_at(warning_ids);
+    let marks = PageStatics.display_marks(statics);
+    let errors_shown_at = shown_at(marks.errors);
+    let warnings_shown_at = shown_at(marks.warnings);
     List.filter_map(
       ~f=
         ((id, _)) => {
@@ -138,13 +132,13 @@ module Model = {
           let info =
             /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~terms=syntax.terms,
               ~show_implicit_quantifiers=
                 syntax.shape_show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
               ~dynamics,
-              ~elaborated,
             );
           {
             owner,
@@ -168,7 +162,6 @@ module Model = {
             statics_map: statics,
             dynamics_map: dynamics,
             sample_focus,
-            elaborated,
           };
         },
       Id.Map.to_alist(projectors),
@@ -255,7 +248,7 @@ let send = (~activate=false, outlet: outlet, id, action) =>
 
 module ViewCache = {
   type entry = {
-    sources: ProbeProj.sources(string),
+    sources: ProbeProj.sources(string, PageStatics.t),
     syntax: Segment.t,
     status: Model.status,
     font_metrics: FontMetrics.t,
@@ -286,6 +279,7 @@ module ViewCache = {
         core_settings,
       ) =>
     ProbeProj.same_sources(
+      ~same_statics=PageStatics.same,
       ~same_models=String.equal,
       ~any_open=true,
       e.sources,
@@ -551,6 +545,12 @@ let mk_view =
   let key = (owner, p.id, refractor);
   /* A checkbox needs a fresh hook at every patch. */
   let cacheable = p.kind != Checkbox;
+  /* A retained view can keep its dimensions, but its callbacks must
+     not use the previous context to change syntax or select a type. */
+  let read_only =
+    status.read_only
+    || Option.is_some(info.checking)
+    && (p.kind == Livelit || p.kind == Statics || p.kind == Probe);
   let current = {
     inject,
     make_active,
@@ -562,7 +562,6 @@ let mk_view =
       ~statics=data.statics_map,
       ~dynamics=data.dynamics_map,
       ~focus=data.sample_focus,
-      ~elaborated=data.elaborated,
     );
   switch (Swept.find_opt(ViewCache.cache, key)) {
   | Some(e)
@@ -583,12 +582,12 @@ let mk_view =
         info,
         /* In a read-only cell even a local update can have effects. */
         local: a =>
-          status.read_only
+          read_only
             ? Effect.Ignore
             : send(outlet^, p.id, idx => local_action(idx, p, info, a)),
         parent: a =>
           switch (a) {
-          | _ when status.read_only => Effect.Ignore
+          | _ when read_only => Effect.Ignore
           | FocusById(id) =>
             send(~activate=true, outlet^, id, idx =>
               Project(Focus(idx, Probe, None))

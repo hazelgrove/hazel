@@ -142,7 +142,7 @@ let recalculate = (~root, z, old: CachedSyntax.t) =>
     ~root,
     ~show_implicit_quantifiers=old.shape_show_implicit_quantifiers,
     z,
-    Id.Map.empty,
+    PageStatics.empty,
     Id.Map.empty,
     CachedSyntax.mark_old(old),
   );
@@ -314,7 +314,10 @@ let presentation =
         let measured = M.program(~root, seg, shape_map, refractor_rows);
         let sources = {
           ...original.sources,
-          statics: Id.Map.singleton(projector, Test_ProbeDrawer.statics),
+          statics:
+            PageStatics.local(
+              Id.Map.singleton(projector, Test_ProbeDrawer.statics),
+            ),
         };
         let syntax =
           recalculate(
@@ -457,9 +460,8 @@ let history = {
       CachedSyntax.mk(
         ~root,
         ~show_implicit_quantifiers=settings.core.show_implicit_quantifiers,
-        ~info_map,
+        ~info_map=PageStatics.of_cache(statics),
         ~dyn_map=dynamics,
-        ~elaborated=Some(statics.elaborated),
         z,
       );
     require(
@@ -477,8 +479,13 @@ let history = {
     check(~root, ~settings, ~info_map, z, editor.syntax);
     m;
   };
+  /* History restores every source id. A provisional TyDi suffix belongs
+     to the check and can disappear while the restored text is pending.
+     [check] above still compares every displayed piece, suffix included. */
   let segment = (m: Web.History.Model.t) =>
-    Web.Page.Update.get_editor(m.current).editor.syntax.segment;
+    MakeTerm.semantic_source(
+      Web.Page.Update.get_editor(m.current).editor.state.zipper,
+    );
   let step = (~refresh=false, m, action) => {
     let updated = H.update(m, action);
     calculate(~refresh, ~is_edited=updated.is_edit, updated.model);

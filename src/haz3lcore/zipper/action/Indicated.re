@@ -166,11 +166,13 @@ let indicated =
   };
 };
 
+/* Before the projection borrows its label's indication. */
+let for_syntax = z => indicated(~no_ws=true, ~ign=Piece.is_secondary, z);
+
 /* For visual decoration (caret side, arms, projector/refractor highlighting).
    Ignores secondary. Used by CaretDec, Arms, CodeEditable. */
 let for_decoration = (z: ZipperBase.t): option(piece) =>
-  indicated(~no_ws=true, ~ign=Piece.is_secondary, z)
-  |> Option.map(~f=label_to_dot(z));
+  for_syntax(z) |> Option.map(~f=label_to_dot(z));
 
 /* For identity/direction queries that always need an answer, even in
    whitespace. Ignores secondary but returns them as fallback. */
@@ -184,15 +186,22 @@ let direction = (z: ZipperBase.t): option(Direction.t) =>
 let index = (z: ZipperBase.t): option(Id.t) =>
   Option.map(for_index(z), ~f=({ piece, _ }) => Piece.id(piece));
 
-let ci_of =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
-    : option(Language.Statics.Info.t) =>
+/* Secondary notation borrows context for the inspector, never a binding. */
+let site = z =>
+  Option.map(for_decoration(z), ~f=({ piece, _ }) => Piece.id(piece));
+
+let binding = (z, source) =>
+  Option.bind(site(z), ~f=id =>
+    PageStatics.optional(PageStatics.binding(source, id))
+  );
+
+let ci_using = (z: ZipperBase.t, lookup): option(Language.Statics.Info.t) =>
   /* First try the decoration indication function. If it succeeds,
    * look up the piece's info. If not (e.g. only secondary neighbors),
    * create a 'virtual' info map entry for the secondary notation,
    * borrowing semantic context from a nearby 'proxy' term. */
-  switch (for_decoration(z)) {
-  | Some({ piece, _ }) => Id.Map.find(info_map, Piece.id(piece))
+  switch (site(z)) {
+  | Some(id) => lookup(id)
   | None =>
     let sibs = ZipperBase.sibs_with_sel(z);
     let* cls =
@@ -214,7 +223,7 @@ let ci_of =
       | (Some(p), _) => Some(Piece.id(p))
       | _ => None
       };
-    let+ ci = Id.Map.find(info_map, proxy_id);
+    let+ ci = lookup(proxy_id);
     Language.Statics.Info.Secondary({
       id: proxy_id,
       cls: Secondary(cls),
@@ -223,12 +232,15 @@ let ci_of =
     });
   };
 
+let ci_of = (z, info_map) =>
+  ci_using(z, id => PageStatics.optional(PageStatics.lookup(id, info_map)));
+
 /* The ci of what the indicated term presents: its own, except that the
    parentheses around a tuple present the tuple, as they are part of its
    syntax, and a projection presents its label where that is in error or not
    written yet. */
 let presented_ci =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    (z: ZipperBase.t, info_map: PageStatics.t)
     : option(Language.Statics.Info.t) =>
   switch (ci_of(z, info_map)) {
   | Some(
@@ -237,12 +249,18 @@ let presented_ci =
         _,
       }),
     ) =>
-    Id.Map.find(info_map, Language.Exp.rep_id(tuple))
+    PageStatics.optional(
+      PageStatics.lookup(Language.Exp.rep_id(tuple), info_map),
+    )
   | Some(
       InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
       InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
     ) as ci =>
-    switch (Id.Map.find(info_map, Language.Label.rep_id(label))) {
+    switch (
+      PageStatics.optional(
+        PageStatics.lookup(Language.Label.rep_id(label), info_map),
+      )
+    ) {
     | Some(InfoLabel({ marks, _ })) as label_ci
         when
           !List.is_empty(marks)
@@ -272,27 +290,36 @@ let presented_ci =
 
 /* The ci of the value of the entry whose label is indicated */
 let entry_value =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    (z: ZipperBase.t, info_map: PageStatics.t)
     : option(Language.Statics.Info.t) => {
   let* id = index(z);
-  let* entries = Language.Statics.Map.parent_term_of(info_map, id);
-  let* value = Language.Any.value_at_label(id, entries);
-  Id.Map.find(info_map, Language.Any.rep_id(value));
+  let* value = PageStatics.optional(PageStatics.entry_value(info_map, id));
+  PageStatics.optional(
+    PageStatics.lookup(Language.Any.rep_id(value), info_map),
+  );
 };
 
 /* For type-directed completion (TyDi): returns the ci of the
  * left neighbor tile, which is the token being completed.
  * Falls back to ci_of when no suitable left neighbor exists. */
 let ci_for_completion =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
-    : option(Language.Statics.Info.t) =>
+    (~preview=false, z: ZipperBase.t, info_map: PageStatics.t)
+    : option(Language.Statics.Info.t) => {
+  let lookup = id =>
+    preview
+      ? PageStatics.display_info(Suggestion, id, info_map)
+      : PageStatics.optional(PageStatics.lookup(id, info_map));
+  /* A witness supplied while waiting is not part of the term. In
+     particular it must not change the fallback indication at "=". */
+  let z = Zipper.clear_unparsed_buffer(z);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
-    switch (Id.Map.find(info_map, Piece.id(p))) {
+    switch (lookup(Piece.id(p))) {
     | Some(_) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */
-    | None => ci_of(z, info_map)
+    | None => ci_using(z, lookup)
     }
-  | _ => ci_of(z, info_map)
+  | _ => ci_using(z, lookup)
   };
+};

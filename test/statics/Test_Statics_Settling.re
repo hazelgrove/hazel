@@ -406,7 +406,10 @@ let parens_enclose = (name, program, ~tuple) =>
         option(string),
         "enclosing parentheses",
         Some(Id.to_string(parens)),
-        Haz3lcore.ErrorSites.enclosing_parens(~info_map=map, inner)
+        Haz3lcore.ErrorSites.enclosing_parens(
+          ~info_map=Haz3lcore.PageStatics.local(map),
+          inner,
+        )
         |> Option.map(~f=Id.to_string),
       );
     },
@@ -487,7 +490,7 @@ let tests = (
             );
           Haz3lcore.MultiProbe.has_function_type(
             Exp.rep_id(f.user_term),
-            map,
+            Haz3lcore.PageStatics.local(map),
           );
         };
         check(
@@ -733,7 +736,7 @@ let tests = (
             "drawn with its parentheses",
             true,
             Haz3lcore.ErrorSites.enclosing_parens(
-              ~info_map=map,
+              ~info_map=Haz3lcore.PageStatics.local(map),
               Typ.rep_id(tuple),
             )
             |> Option.bind(~f=parens => Statics.Map.lookup(parens, map))

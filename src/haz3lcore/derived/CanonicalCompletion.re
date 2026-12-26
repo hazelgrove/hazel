@@ -189,6 +189,11 @@ type completion_result = {
   insertions: list(insertion) /* For visualization: where and what to insert */
 };
 
+/* Anything but space, comments and holes: a projector stands for the term it
+   folds away, so it is content as a tile is. */
+let has_content: Segment.t => bool =
+  List.exists(~f=p => !Segment.skip_secondary_and_grout(p));
+
 /* One record per (anchor, side): sequential passes emit separate
    insertion records that would render as stacked markers — merge
    them, delimiters kept in trace order */
@@ -440,13 +445,6 @@ let middle_split_plan =
     | None => None
     | Some(child) =>
       let (l_nib, r_nib) = Mold.nibs(~index=m, Tile.mold(t));
-      let has_content =
-        List.exists(
-          ~f=
-            fun
-            | Piece.Tile(_) => true
-            | _ => false,
-        );
       let legal = (j: int): option((Segment.t, Segment.t)) => {
         let (left, rest) = ListUtil.split_n(j, child);
         let right = List.tl_exn(rest);
@@ -857,13 +855,6 @@ let opener_schedule =
         | Concave(_) =>
           let slice = (a, b) =>
             ListUtil.split_n(b, subseg) |> fst |> ListUtil.split_n(a) |> snd;
-          let has_content =
-            List.exists(
-              ~f=
-                fun
-                | Piece.Tile(_) => true
-                | _ => false,
-            );
           let candidates =
             List.init(max(idx - at, 0), ~f=k => at + k)
             |> List.filter(~f=j =>
@@ -1518,13 +1509,6 @@ let find_trailing_site =
     };
   let slice = (a, b, sg) =>
     ListUtil.split_n(b, sg) |> fst |> ListUtil.split_n(a) |> snd;
-  let has_content =
-    List.exists(
-      ~f=
-        fun
-        | Piece.Tile(_) => true
-        | _ => false,
-    );
   let shard_text = Tile.token(t, i);
   /* region includes the frontier piece: an eligible symbolic token
      fires the frontier at its own position */
@@ -2169,14 +2153,6 @@ let rec complete_segment =
       |> Option.map(~f=((_, _, t)) => t);
     /* per partition: ONE tile (or the wraps) per pass; remaining
      * tiles complete in later passes against the materialized result */
-    let has_content = sg =>
-      List.exists(
-        ~f=
-          fun
-          | Piece.Tile(_) => true
-          | _ => false,
-        sg,
-      );
     let completed_parts =
       partitioned
       |> List.mapi(~f=(pi, (subseg, incomplete, wraps)) => {
@@ -2991,7 +2967,9 @@ let deriving_grout = (phase, item, f) =>
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) =>
-  if (List.exists(item, ~f=p => Option.is_some(Piece.is_tile(p)))) {
+  /* Closing a preceding member with a semicolon can leave a redundant
+     junction in front of a projector too. */
+  if (has_content(item)) {
     Some(
       deriving_grout("remold", item, () =>
         Segment.regrout(

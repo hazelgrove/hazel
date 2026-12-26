@@ -154,9 +154,8 @@ let type_annotation_data =
   };
 
 let jump_to_binding_data =
-    (info_map: Language.Statics.Map.t, ci: option(Language.Info.t))
-    : list(Menu.item(command)) =>
-  switch (Option.bind(ci, ~f=Language.Statics.Map.binding_site_of(info_map))) {
+    (info_map: PageStatics.t, z: Zipper.t): list(Menu.item(command)) =>
+  switch (Indicated.binding(z, info_map)) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -169,43 +168,15 @@ let jump_to_binding_data =
 
 let introduce_data =
     (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (ci) {
-  | Some(
-      Language.Info.InfoExp({
-        cls: Exp(EmptyHole),
-        message: Language.Message.Exp(Common(Ana(Consistent({ ana, _ })))),
-        ctx,
-        _,
-      }),
-    )
-      when
-        Introduce.can_introduce_exp_type(Introduce.introduced_type(ctx, ana)) => [
+  Introduce.can_introduce(ci)
+    ? [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
         Action.Introduce,
       ),
     ]
-  | Some(
-      Language.Info.InfoPat({
-        cls: Pat(EmptyHole),
-        message: Language.Message.Pat(Common(Ana(Consistent({ ana, _ })))),
-        ctx,
-        _,
-      }),
-    )
-      when
-        Introduce.can_introduce_pat_type(Language.MatchedTyp.head(ctx, ana)) => [
-      action_item(
-        ~shortcut=Shortcuts.introduce(),
-        "Introduce",
-        Action.Introduce,
-      ),
-    ]
-  /* As in Introduce.introduce: only these holes have an expected type to go
-     by. */
-  | _ => []
-  };
+    : [];
 
 /* Cut/Copy/Paste rows. Dispatch goes through CodeEditable's
  * clipboard-aware inject: Copy/Cut write the system clipboard before the
@@ -247,7 +218,7 @@ let select_current_term_data = (): list(Menu.item(command)) => [
 ];
 
 module Projectors = {
-  let target_term = (z: Zipper.t, info_map: Language.Statics.Map.t) =>
+  let target_term = (z: Zipper.t, info_map: PageStatics.t) =>
     switch (z.selection.content) {
     | [] =>
       switch (Indicated.for_index(z)) {
@@ -263,34 +234,11 @@ module Projectors = {
     };
 
   let is_applicable =
-      (
-        z: Zipper.t,
-        info_map: Language.Statics.Map.t,
-        ~elaborated: Language.Exp.t,
-        kind: ProjectorCore.Kind.t,
-      )
+      (z: Zipper.t, info_map: PageStatics.t, kind: ProjectorCore.Kind.t)
       : option(ProjectorCore.Kind.t) => {
-    let (module P) = ProjectorInit.to_module(kind);
     let* term = target_term(z, info_map);
-    switch (P.init(term)) {
-    | Some(_) => Some(kind)
-    | None =>
-      if (P.elaborate_syntax) {
-        switch (term) {
-        | Exp(exp) =>
-          let term_id = Language.Exp.rep_id(exp);
-          switch (Language.Exp.find_by_id(term_id, elaborated)) {
-          | Some(elab_exp) =>
-            let+ _ = P.init(Exp(elab_exp));
-            kind;
-          | None => None
-          };
-        | _ => None
-        };
-      } else {
-        None;
-      }
-    };
+    let+ _ = ProjectorPerform.init_model(kind, term, ~elaborated=info_map);
+    kind;
   };
 
   let indicated_kind = (z: Zipper.t): option(ProjectorCore.Kind.t) => {
@@ -332,31 +280,20 @@ module Projectors = {
     };
 
   let applicable_kinds =
-      (
-        z: Zipper.t,
-        info_map: Language.Statics.Map.t,
-        ~elaborated: Language.Exp.t,
-      )
-      : list(ProjectorCore.Kind.t) => {
-    let fold_applicable =
-      is_applicable(z, info_map, ~elaborated, Fold) |> Option.to_list;
+      (z: Zipper.t, info_map: PageStatics.t): list(ProjectorCore.Kind.t) => {
+    let fold_applicable = is_applicable(z, info_map, Fold) |> Option.to_list;
     let livelit_applicable =
       List.filter_map(
-        ~f=is_applicable(z, info_map, ~elaborated),
+        ~f=is_applicable(z, info_map),
         ProjectorCore.Kind.livelit_projectors,
       );
     ListUtil.dedup(fold_applicable @ livelit_applicable);
   };
 
   let actions_data =
-      (
-        z: Zipper.t,
-        info_map: Language.Statics.Map.t,
-        ~elaborated: Language.Exp.t,
-      )
-      : list(Menu.item(command)) => {
+      (z: Zipper.t, info_map: PageStatics.t): list(Menu.item(command)) => {
     let current_kind = indicated_kind(z);
-    let applicable = applicable_kinds(z, info_map, ~elaborated);
+    let applicable = applicable_kinds(z, info_map);
     let kinds =
       switch (current_kind) {
       | Some(k) when !List.mem(applicable, k, ~equal=Poly.equal) =>
@@ -396,11 +333,7 @@ module Projectors = {
 };
 
 let refractor_actions_data =
-    (
-      ~ci: option(Language.Info.t),
-      info_map: Language.Statics.Map.t,
-      z: Zipper.t,
-    )
+    (~ci: option(Language.Info.t), info_map: PageStatics.t, z: Zipper.t)
     : list(Menu.item(command)) => {
   let id = Indicated.index(z) |> Option.value(~default=Id.invalid);
   let probe_status = ProbeTargets.probe_status(id, info_map, z.refractors);
@@ -421,17 +354,12 @@ let refractor_actions_data =
 
 /* [takes] says which rows the editor offers: the others are left out. */
 let get_sections =
-    (
-      ~takes: command => bool,
-      ~info_map: Language.Statics.Map.t,
-      ~elaborated: Language.Exp.t,
-      z: Zipper.t,
-    )
+    (~takes: command => bool, ~info_map: PageStatics.t, z: Zipper.t)
     : list(list(Menu.item(command))) => {
   let ci = Indicated.ci_of(z, info_map);
   [
     /* Section 1: Navigation & Selection */
-    jump_to_binding_data(info_map, ci) @ select_current_term_data(),
+    jump_to_binding_data(info_map, z) @ select_current_term_data(),
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
@@ -439,7 +367,7 @@ let get_sections =
     /* Section 4: Probes/Statics (refractors) */
     refractor_actions_data(~ci, info_map, z),
     /* Section 5: Projectors (fold, livelits) */
-    Projectors.actions_data(z, info_map, ~elaborated),
+    Projectors.actions_data(z, info_map),
   ]
   |> List.map(
        ~f=
@@ -463,14 +391,9 @@ let flatten_sections =
   |> List.concat;
 
 let get_all_items =
-    (
-      ~takes: command => bool,
-      ~info_map: Language.Statics.Map.t,
-      ~elaborated: Language.Exp.t,
-      z: Zipper.t,
-    )
+    (~takes: command => bool, ~info_map: PageStatics.t, z: Zipper.t)
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~takes, ~info_map, ~elaborated, z));
+  flatten_sections(get_sections(~takes, ~info_map, z));
 
 /* ============================================================
  * Update + keyboard
@@ -481,8 +404,7 @@ module WithContext = {
    * params remain in the signature to avoid churning call sites. */
   let update =
       (
-        ~info_map as _: Language.Statics.Map.t,
-        ~elaborated as _: Language.Exp.t,
+        ~info_map as _: PageStatics.t,
         ~zipper as _: Zipper.t,
         action: Menu.action,
         state: Menu.t,
@@ -495,8 +417,7 @@ module WithContext = {
   let handle_listener_key =
       (
         ~takes: command => bool,
-        ~info_map: Language.Statics.Map.t,
-        ~elaborated: Language.Exp.t,
+        ~info_map: PageStatics.t,
         ~zipper: Zipper.t,
         ~dispatch_menu: Menu.action => Ui_effect.t(unit),
         ~dispatch_action: command => Ui_effect.t(unit),
@@ -504,7 +425,7 @@ module WithContext = {
         key_str: string,
       )
       : option(Ui_effect.t(unit)) => {
-    let items = get_all_items(~takes, ~info_map, ~elaborated, zipper);
+    let items = get_all_items(~takes, ~info_map, zipper);
     Menu.key_dispatcher(
       ~items,
       ~dispatch_menu,
@@ -528,15 +449,14 @@ let view =
       ~inject: command => Ui_effect.t(unit),
       ~inject_menu: Menu.action => Ui_effect.t(unit),
       ~syntax: Haz3lcore.CachedSyntax.t,
-      ~info_map: Language.Statics.Map.t,
-      ~elaborated: Language.Exp.t,
+      ~info_map: PageStatics.t,
       ~font_metrics: FontMetrics.t,
       ~model: Menu.t,
       z: Haz3lcore.Zipper.t,
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~takes, ~info_map, ~elaborated, z);
+  let items = get_all_items(~takes, ~info_map, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,

@@ -353,6 +353,7 @@ let rec go =
           { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
+  let source = PageStatics.of_cache(statics);
   let maybe_reassoc = Reassociate.go;
   /* Paste is a rare bulk edit that can leave incomplete delimiter forms
      anywhere in the pasted region, so it gets the thorough (full-relatives)
@@ -366,9 +367,7 @@ let rec go =
       ~case_rules=false,
       z,
     )
-    |> Option.bind(
-         ~f=Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
-       )
+    |> Option.bind(~f=Introduce.introduce(Indicated.ci_of(z, source)))
     |> return(CantIntroduce)
   /* A linebreak never splits a string or label: an expression string
      becomes a text projector; anything else refuses the edit. */
@@ -376,12 +375,11 @@ let rec go =
       when
         String.contains(clipboard, '\n') && Zipper.within_string_or_label(z) =>
     String.substr_replace_all(clipboard, ~pattern="\r\n", ~with_="\n")
-    |> text_in_string(~elaborated=statics.elaborated, z)
+    |> text_in_string(~elaborated=source, z)
     |> return(CantPaste)
   | Insert(char)
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
-    text_in_string(~elaborated=statics.elaborated, z, char)
-    |> return(Cant_insert)
+    text_in_string(~elaborated=source, z, char) |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     /* A char-level selection (one starting or ending inside a token) holds
@@ -521,7 +519,7 @@ let rec go =
       Buffer.go(
         ~root,
         ~seg=?CachedSyntax.semantic_source(z, syntax),
-        ~ci=Indicated.ci_for_completion(z, statics.info_map),
+        ~ci=Indicated.ci_for_completion(z, source),
         a,
         z,
       )
@@ -533,7 +531,7 @@ let rec go =
       z,
       syntax.projector_list,
       ProjectorPerform.refractor_list(z),
-      ~elaborated=statics.elaborated,
+      ~elaborated=source,
       ~root,
     )
   | AdjustIndent(d, gate) =>
@@ -556,7 +554,7 @@ let rec go =
     }
   | Move(d) =>
     Move.go(
-      ~statics=statics.info_map,
+      ~statics=source,
       /* Only NextProblem consumes this sequence. Even finding its holes
          walks the entire segment, including inside every definition. */
       ~problem_ids=
@@ -566,10 +564,13 @@ let rec go =
               /* A mark on syntax a projector folds away is reached at the
                  projector. */
               Sequence.filter_map(
-                Sequence.of_list(statics.error_ids @ statics.warning_ids),
+                {
+                  let marks = PageStatics.marks(source);
+                  Sequence.of_list(marks.errors @ marks.warnings);
+                },
                 ~f=
                   ErrorSites.located(
-                    ~info_map=statics.info_map,
+                    ~info_map=source,
                     ~measured=syntax.measured,
                   ),
               ),
@@ -651,15 +652,10 @@ let rec go =
        )
     |> return(Cant_select)
   | Select(Term(Current)) =>
-    Select.select_enclosing_term(
-      syntax.term_data,
-      syntax.measured,
-      statics.info_map,
-      z,
-    )
+    Select.select_enclosing_term(syntax.term_data, syntax.measured, source, z)
     |> return(Cant_select)
   | Select(Smart(clicks, side)) =>
-    Select.smart(syntax.term_data, statics.info_map, ~side, clicks, z)
+    Select.smart(syntax.term_data, source, ~side, clicks, z)
     |> return(Cant_select)
   | Select(Term(Id(id, d))) =>
     switch (
@@ -769,7 +765,7 @@ let rec go =
   | Insert(char) =>
     LocalReformat.around(~root, ~enabled=settings.auto_reindent, z, z =>
       z
-      |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
+      |> Insert.go(char, ~ci=Indicated.ci_of(z, source), ~root)
       |> Option.map(~f=maybe_reassoc)
     )
     |> return(Cant_insert)
@@ -862,7 +858,7 @@ let rec go =
       |> Option.map(~f=maybe_reassoc)
     )
     |> return(Cant_put_down)
-  | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
+  | Probe(a) => Ok(ProbePerform.go(~statics=source, ~syntax, a, z))
   | Format(Indent) => Ok(reindent_zipper(~root, z))
   | ToggleLineComment =>
     /* uncommenting can restore delimiters that complete enclosing
@@ -877,7 +873,8 @@ let rec go =
        program's statics are computed once and offered to the editor */
     let run =
       switch (CachedStatics.for_zipper(~settings, z, statics)) {
-      | Some(initial) when initial.info_map != Language.Id.Map.empty =>
+      | Some(initial)
+          when PageStatics.count(PageStatics.of_cache(initial)) > 0 =>
         CompositionGo.Public.go_with_editor_statics(~settings, ~initial)
       | _ => CompositionGo.Public.go
       };

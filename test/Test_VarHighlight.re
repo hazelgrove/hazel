@@ -1138,7 +1138,12 @@ let test_sig_module_binder_highlights_projection_label =
         )
         |> Option.value_exn;
       let ids = highlight_ids(info_map, mpat_info);
-      check(bool, "highlights module M binder", true, has_id(ids, mpat_id));
+      check(
+        bool,
+        "omits module M binder at caret",
+        false,
+        has_id(ids, mpat_id),
+      );
       check(bool, "highlights S.M.T label M", true, has_id(ids, label_id));
     },
   );
@@ -1240,13 +1245,12 @@ let test_sig_module_highlight =
           | _ => false
           }
         );
-      let both = [Info.id_of(binder), Info.id_of(root)];
-      List.iter([binder, root], ~f=at =>
+      List.iter([(binder, root), (root, binder)], ~f=((at, other)) =>
         check(
-          bool,
-          "each highlights both",
-          true,
-          List.for_all(both, ~f=has_id(highlight_ids(info_map, at))),
+          list(testable(Id.pp, Id.equal)),
+          "each highlights the other",
+          [Info.id_of(other)],
+          highlight_ids(info_map, at),
         )
       );
     },
@@ -1324,7 +1328,7 @@ let tests = (
             Web.VarHighlight.view(
               ~measured=syntax.measured,
               ~font_metrics=Web.FontMetrics.init,
-              ~info_map,
+              ~info_map=Haz3lcore.PageStatics.local(info_map),
               z_on_l,
             )
             |> H.unsafe_convert_exn

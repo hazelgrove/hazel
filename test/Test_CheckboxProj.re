@@ -17,6 +17,7 @@ let info = (b: bool): ProjectorBase.info => {
   syntax: ProjectorInfo.utility_shown.exp_to_seg(~inline=true, literal(b)),
   statics: None,
   dynamics: None,
+  checking: None,
   elaborated: None,
   utility: ProjectorInfo.utility_shown,
 };
@@ -62,7 +63,7 @@ let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
 /* The checkbox as an editor renders it, through the projector view cache */
 let editor_view = (): (unit => Node.t) => {
   let info = info(false);
-  let statics_map = Statics.Map.empty;
+  let statics_map = PageStatics.empty;
   let dynamics_map = Dynamics.Map.empty;
   let data: Web.ProjectorView.Model.projector_data = {
     owner: 0,
@@ -88,7 +89,6 @@ let editor_view = (): (unit => Node.t) => {
     statics_map,
     dynamics_map,
     sample_focus: Sample.Focus.init,
-    elaborated: None,
   };
   () =>
     fst(

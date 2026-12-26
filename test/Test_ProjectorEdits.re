@@ -11,9 +11,8 @@ let info = p =>
     ~show_implicit_quantifiers=false,
     p,
     ~sample_focus=Sample.Focus.init,
-    ~statics=Statics.Map.empty,
+    ~statics=PageStatics.empty,
     ~dynamics=Dynamics.Map.empty,
-    ~elaborated=None,
   );
 
 let state = testable(Fmt.of_to_string(show_state), Poly.equal);
@@ -48,7 +47,7 @@ let edit_card = (~idx, z, update) => {
       z,
       parsed.projector_list,
       [],
-      ~elaborated=parsed.term,
+      ~elaborated=PageStatics.local(~elaborated=parsed.term, Id.Map.empty),
       ~root=Exp,
     )
     |> Result.ok
@@ -89,7 +88,8 @@ let resyntax_case = (name, kind, source, inner, expected) =>
           z,
           parsed.projector_list,
           refractor_list,
-          ~elaborated=parsed.term,
+          ~elaborated=
+            PageStatics.local(~elaborated=parsed.term, Id.Map.empty),
           ~root=Exp,
         )
         |> Result.ok
@@ -134,7 +134,8 @@ let probe_edit_case = (~times=1, name, source, put, expected) =>
           z,
           parsed.projector_list,
           List.map(~f=fst, refractors),
-          ~elaborated=parsed.term,
+          ~elaborated=
+            PageStatics.local(~elaborated=parsed.term, Id.Map.empty),
           ~root=Exp,
         )
         |> Result.ok

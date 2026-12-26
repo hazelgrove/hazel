@@ -8,7 +8,9 @@ open Virtual_dom.Vdom;
 
 /* What the type probe shows on the last use of [x] in [code], or on its binder,
    with its syntax views written as text. */
-let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => {
+let shown_on =
+    (~checking=None, ~utility, ~on_binder=false, x: string, code: string)
+    : string => {
   let last_use =
     Id.Map.fold(
       statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
@@ -39,6 +41,7 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
           syntax: [],
           statics: Some(info),
           dynamics: None,
+          checking,
           elaborated: None,
           utility,
         },
@@ -95,6 +98,19 @@ let shows_on_binder = (~utility, code: string, expected: string) =>
 let tests = (
   "TypeProj",
   [
+    test_case("checking is distinct from unavailable", `Quick, () =>
+      check(
+        string,
+        "waiting",
+        "Number literal · Checking…",
+        shown_on(
+          ~checking=Some("Number literal · Checking…"),
+          ~utility=ProjectorInfo.utility_shown,
+          "q",
+          "let q = 1 in q",
+        ),
+      )
+    ),
     /* A type leaving the scope of its alias is an applied type function,
        which is shown applied, as the cursor inspector shows it. */
     shows(

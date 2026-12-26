@@ -16,8 +16,7 @@ let is_read_only: (~takes: command => bool) => bool;
 let get_all_items:
   (
     ~takes: command => bool,
-    ~info_map: Language.Statics.Map.t,
-    ~elaborated: Language.TermBase.exp_t,
+    ~info_map: Haz3lcore.PageStatics.t,
     Haz3lcore.ZipperBase.t
   ) =>
   list(Util.Menu.item(command));
@@ -25,8 +24,7 @@ let get_all_items:
 module WithContext: {
   let update:
     (
-      ~info_map: Language.Statics.Map.t,
-      ~elaborated: Language.TermBase.exp_t,
+      ~info_map: Haz3lcore.PageStatics.t,
       ~zipper: Haz3lcore.ZipperBase.t,
       Model.action,
       Util.Menu.t
@@ -36,8 +34,7 @@ module WithContext: {
   let handle_listener_key:
     (
       ~takes: command => bool,
-      ~info_map: Language.Statics.Map.t,
-      ~elaborated: Language.TermBase.exp_t,
+      ~info_map: Haz3lcore.PageStatics.t,
       ~zipper: Haz3lcore.ZipperBase.t,
       ~dispatch_menu: Model.action => Ui_effect.t(unit),
       ~dispatch_action: command => Ui_effect.t(unit),
@@ -56,8 +53,7 @@ let view:
     ~inject: command => Ui_effect.t(unit),
     ~inject_menu: Model.action => Ui_effect.t(unit),
     ~syntax: Haz3lcore.CachedSyntax.t,
-    ~info_map: Language.Statics.Map.t,
-    ~elaborated: Language.TermBase.exp_t,
+    ~info_map: Haz3lcore.PageStatics.t,
     ~font_metrics: FontMetrics.t,
     ~model: Util.Menu.t,
     Haz3lcore.ZipperBase.t

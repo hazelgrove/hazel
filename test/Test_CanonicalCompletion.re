@@ -1634,7 +1634,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
       ~is_dynamic_term=true,
       term,
     );
-  let ci = Indicated.ci_for_completion(z, statics.info_map);
+  let ci = Indicated.ci_for_completion(z, PageStatics.of_cache(statics));
   let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
     switch (ci) {
@@ -2173,7 +2173,53 @@ let depth_count_tests = [
   ),
 ];
 
+/* A fold stands for the term in it, so a program is completed the same with
+   it as without. Each operand between two @ is folded. */
+let folded_operand_tests =
+  List.map(
+    [
+      "if @a@ @b@ else c",
+      "if @a@ @b@",
+      "let x = @a@ @b@",
+      "let x @a@ in b",
+      "fun x @a@",
+      "let f = fun x -> (@a@\n@b@",
+    ],
+    ~f=marked => {
+      let parts = String.split(marked, ~on='@');
+      let plain = String.concat(parts);
+      let folded =
+        List.mapi(parts, ~f=(i, part) =>
+          i % 2 == 1 ? "^^fold(" ++ part ++ ")" : part
+        )
+        |> String.concat;
+      let completed = program => {
+        let z = Parser.to_zipper(~root=Exp, program) |> Option.value_exn;
+        CanonicalCompletion.for_editor(~root=Exp, Zipper.unselect_and_zip(z)).
+          completed_seg
+        |> Printer.of_segment(~holes="?");
+      };
+      let unfold = text =>
+        List.fold(["a", "b"], ~init=text, ~f=(text, name) =>
+          String.substr_replace_all(
+            text,
+            ~pattern="^^fold(" ++ name ++ ")",
+            ~with_=name,
+          )
+        );
+      test_case(plain, `Quick, () =>
+        check(
+          string_testable,
+          "with the operands folded",
+          completed(plain),
+          unfold(completed(folded)),
+        )
+      );
+    },
+  );
+
 let tests: list((string, list(Alcotest.test_case(unit)))) = [
+  ("CanonicalCompletion: folded-operands", folded_operand_tests),
   (
     "CanonicalCompletion: depth",
     run_completion_tests(depth_tests) @ depth_count_tests,

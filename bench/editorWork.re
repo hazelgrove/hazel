@@ -76,9 +76,8 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
   CachedSyntax.mk(
     ~root=Exp,
     ~show_implicit_quantifiers=false,
-    ~info_map=st.info_map,
+    ~info_map=PageStatics.of_cache(st),
     ~dyn_map=Id.Map.empty,
-    ~elaborated=Some(st.elaborated),
     z,
   );
 

@@ -3,7 +3,7 @@ type selection_env = {
   terms: TermMap.t,
   data: TermData.t,
   measured: Measured.t,
-  info_map: Language.Statics.Map.t,
+  info_map: PageStatics.t,
 };
 type row_context = {
   row_index: int,
@@ -12,6 +12,6 @@ type row_context = {
 };
 let compare_by_col_desc: ((Util.Id.t, int), (Util.Id.t, int)) => int;
 let ids_to_multiprobe:
-  (Util.Id.t, TermData.t, TermMap.t, Measured.t, Language.Statics.Map.t) =>
+  (Util.Id.t, TermData.t, TermMap.t, Measured.t, PageStatics.t) =>
   option(list(option(Util.Id.t)));
-let has_function_type: (Util.Id.t, Language.Statics.Map.t) => bool;
+let has_function_type: (Util.Id.t, PageStatics.t) => bool;

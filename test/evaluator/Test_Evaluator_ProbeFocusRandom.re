@@ -692,7 +692,7 @@ let check_step = (s: session, step: step, before: state) => {
   let caret_line =
     Haz3lcore.ProbePerform.caret_line(
       ~syntax=ed.syntax,
-      ~info_map=ed.info_map,
+      ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
       ed.z,
     );
   let none = {
@@ -823,7 +823,7 @@ let check_step = (s: session, step: step, before: state) => {
 
   /* Statics: every edit's refresh comes, and nothing else defers them */
   let outdated = (cell: Web.CellEditor.Model.t) =>
-    cell.editor.statics.outdated;
+    Haz3lcore.CachedStatics.outdated(cell.editor.statics);
   if (outdated(s.now.cell)) {
     promise("a refresh waits for statics left behind", Live.refresh_waits^);
     promise(
@@ -1094,7 +1094,7 @@ let check_step = (s: session, step: step, before: state) => {
         ~autoprobe_mode=s.mode,
         ~dynamics=ed.dynamics,
         ~syntax=ed.syntax,
-        ~info_map=ed.info_map,
+        ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
         ed.z,
       ),
   );
@@ -1945,7 +1945,14 @@ let step = (s: session) => {
       phys_equal(
         ed.z,
         Haz3lcore.ProbePerform.go(
-          ~statics=s.now.cell.editor.statics,
+          /* Like the action, ask about the program after the edit. */
+          ~statics=
+            Haz3lcore.PageStatics.of_cache(
+              Haz3lcore.CachedStatics.up_to_date(
+                ed.z,
+                s.now.cell.editor.statics,
+              ),
+            ),
           ~syntax=ed.syntax,
           Live.step_action(sample),
           ed.z,

@@ -280,11 +280,11 @@ let check_cells = (page, ~seen, ~settled) => {
   List.iter(
     cells(page),
     ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
-      let { elaborated, info_map, targets, outdated, _ }: Haz3lcore.CachedStatics.t =
+      let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
         editor.statics;
       switch (EvalResult.Model.get_value(result)) {
       /* the statics' debounce holds back the run as well */
-      | Some(_) when outdated => ()
+      | Some(_) when Haz3lcore.CachedStatics.outdated(editor.statics) => ()
       | Some(_) when !evaluates =>
         fail(key ++ " has a value, but evaluation is off")
       | Some(value)

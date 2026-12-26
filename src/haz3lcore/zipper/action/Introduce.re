@@ -343,7 +343,8 @@ module Make =
   };
 };
 
-let introduce = (ci: option(Info.t), z: Zipper.t) => {
+/* The menu and the action use the very same expectation. */
+let expected = (ci: option(Info.t)) =>
   switch (ci) {
   | None => None
   | Some(
@@ -354,8 +355,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
         _,
       }),
     ) =>
-    module IE = Make(IntroduceExp);
-    IE.introduce(z, introduced_type(ctx, ana));
+    Some(`Exp(introduced_type(ctx, ana)))
 
   | Some(
       InfoPat({
@@ -365,10 +365,26 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
         _,
       }),
     ) =>
-    module IP = Make(IntroducePat);
-    IP.introduce(z, MatchedTyp.head(ctx, ana));
+    Some(`Pat(MatchedTyp.head(ctx, ana)))
   /* What is introduced follows from the type that is expected, and only a
      hole for an expression or a pattern has one. */
   | _ => None
   };
-};
+
+let can_introduce = ci =>
+  switch (expected(ci)) {
+  | Some(`Exp(ty)) => can_introduce_exp_type(ty)
+  | Some(`Pat(ty)) => can_introduce_pat_type(ty)
+  | None => false
+  };
+
+let introduce = (ci: option(Info.t), z: Zipper.t) =>
+  switch (expected(ci)) {
+  | Some(`Exp(ty)) =>
+    module IE = Make(IntroduceExp);
+    IE.introduce(z, ty);
+  | Some(`Pat(ty)) =>
+    module IP = Make(IntroducePat);
+    IP.introduce(z, ty);
+  | None => None
+  };

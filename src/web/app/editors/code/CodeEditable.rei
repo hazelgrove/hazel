@@ -148,7 +148,7 @@ module View: {
       ~expand_selection: bool=?,
       ~root: Haz3lcore.Sort.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
-      ~info_map: Language.Statics.Map.t,
+      ~info_map: Haz3lcore.PageStatics.t,
       ~globals: Globals.t,
       ~on_apply: option(Util.Id.t => Ui_effect.t(unit))=?,
       Haz3lcore.Zipper.t

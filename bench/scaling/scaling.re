@@ -377,6 +377,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
 
       let caret = point_after(~sub=family.edit_after(n), text);
       let model: Editor.Model.t = {
+        awaiting_offer: false,
         root: Exp,
         state: {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),

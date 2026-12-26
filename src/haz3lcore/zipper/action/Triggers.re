@@ -100,11 +100,7 @@ let invoked_projector = (name: string, syntax: Segment.t): option(Piece.t) => {
    * elaborated expression. This means elaborate_syntax projectors
    * will fall back to the raw syntax path, which is correct —
    * elaboration happens on the next statics cycle after init. */
-  ProjectorPerform.init(
-    kind,
-    syntax,
-    ~elaborated=CachedStatics.empty.elaborated,
-  );
+  ProjectorPerform.init(kind, syntax, ~elaborated=PageStatics.empty);
 };
 
 /* Re-pin the refractor triggers a ~collect_refractors parse consumed from
@@ -239,11 +235,7 @@ let expand_livelit = (~ctx, z: t): option(t) =>
     /* No statics available at trigger time; empty elaborated is fine
      * since Livelit has elaborate_syntax=false. */
     let+ pr =
-      ProjectorPerform.init(
-        Livelit,
-        seg,
-        ~elaborated=CachedStatics.empty.elaborated,
-      );
+      ProjectorPerform.init(Livelit, seg, ~elaborated=PageStatics.empty);
     Zipper.update_siblings(((_, r)) => (l @ [pr], r), z);
   | _ => None
   };

@@ -11,11 +11,18 @@ type t = {
   probe_ids: Util.Id.Map.t(unit),
   probe_all: bool,
   catch_up: option(Zipper.t => t),
-  /* The program has been edited since, and the recompute deferred: a run of
-     these statics is not one of the program as it now is. */
-  outdated: bool,
+  /* The checked program and the program now in the editor. They differ
+     only while an edit is waiting for statics. Ids can survive edits. */
+  revision: int,
+  requested: int,
+  touched: option(Util.Id.Map.t(unit)),
 };
+let fresh_revision: unit => int;
+let outdated: t => bool;
 let empty: t;
+/* Run the deferred check now for the very program that requested it.
+   The callback must compute it synchronously in the current context. */
+let finish: (t, unit => t) => t;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (
