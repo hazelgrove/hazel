@@ -4038,6 +4038,7 @@ and uexp_to_info_map_core =
           let go_rest = (~ctx, ~siblings, m) =>
             go_items(~ctx, ~siblings, rest, m);
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
+          let item = Mod.token_as_exp(item);
           switch (item.term) {
           | ModLet(p, def) =>
             let (binder, def) = SugaredLet.desugar(p, def);
