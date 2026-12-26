@@ -5543,15 +5543,30 @@ let finish =
    tile legitimately split across pieces (distinct shard indices) is never
    touched; only true duplicates are freshened. */
 let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
-  let seen: Hash_set.t((Id.t, int)) = Hash_set.Poly.create();
+  /* Most tiles are complete. Hash the id just once for all their shards. */
+  let seen = Hashtbl.create((module Id.Key));
   let rec go_seg = (seg: Segment.t): Segment.t => List.map(~f=go_piece, seg)
   and go_piece = (p: Piece.t): Piece.t =>
     switch (p) {
     | Tile(t) =>
-      let dup =
-        List.exists(~f=i => Hash_set.mem(seen, (t.id, i)), t.shards);
-      let id = dup ? Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk() : t.id;
-      List.iter(~f=i => Hash_set.add(seen, (id, i)), t.shards);
+      let id =
+        switch (Hashtbl.add(seen, ~key=t.id, ~data=t.shards)) {
+        | `Ok => t.id
+        | `Duplicate =>
+          let previous = Hashtbl.find_exn(seen, t.id);
+          if (List.exists(t.shards, ~f=List.mem(previous, ~equal=Int.equal))) {
+            let id = Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk();
+            Hashtbl.set(seen, ~key=id, ~data=t.shards);
+            id;
+          } else {
+            Hashtbl.set(
+              seen,
+              ~key=t.id,
+              ~data=List.append(t.shards, previous),
+            );
+            t.id;
+          };
+        };
       Tile({
         ...t,
         id,
@@ -5567,6 +5582,40 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
     };
   go_seg(seg);
 };
+
+/* A probe may try several short prefixes. Complete data has no binders to
+   rename, types to cut, wrappers to hide, missing shards or grout to repair.
+   Inspect it once instead of rebuilding the tree in each of those passes.
+   Always let the regular printer parenthesize it and assign distinct ids. */
+let rec complete_data = (e: Exp.t) =>
+  List.is_empty(e.annotation.incomplete)
+  && (
+    switch (e.term) {
+    | Atom(_)
+    | Var(_)
+    | Constructor(_, None) => true
+    | Ap(Forward, f, x) => complete_data(f) && complete_data(x)
+    | Parens(x) => complete_data(x)
+    | ListLit((xs, { term: Unknown(_), annotation })) =>
+      List.is_empty(annotation.incomplete)
+      && List.for_all(xs, ~f=complete_data)
+    | Tuple(xs) =>
+      List.for_all(
+        xs,
+        ~f=
+          fun
+          | Grammar.Unlabeled(x) => complete_data(x)
+          | Labeled(eq, { term: Label(_), annotation }, x) =>
+            List.is_empty(eq.incomplete)
+            && List.is_empty(annotation.incomplete)
+            && complete_data(x)
+          /* Other labels can contain holes or pieces. */
+          | Labeled(_) => false,
+      )
+    /* All other syntax goes through the full preparation and repair. */
+    | _ => false
+    }
+  );
 
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
@@ -5656,15 +5705,28 @@ let any_to_segment =
     | EmptyHole
     | MultiHole(_) => continue(item)
     };
+  let ready =
+    switch (any) {
+    | Exp(x)
+        when
+          settings.inline
+          && settings.secondary == AutoFormat
+          && !settings.project_tables =>
+      complete_data(x)
+    /* Only closed data expressions get the shortcut. */
+    | _ => false
+    };
   let any =
-    settings.show_implicit_quantifiers
+    ready || settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
   let written =
     /* Cut before anything else goes through the term, as all of that does so
        place by place. */
-    (settings.cut_types ? Any.with_types_cut(any) : any)
-    |> Any.written_apart
-    |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+    ready
+      ? any
+      : (settings.cut_types ? Any.with_types_cut(any) : any)
+        |> Any.written_apart
+        |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,
@@ -5673,11 +5735,10 @@ let any_to_segment =
       ~show_ascriptions=settings.show_ascriptions,
       written,
     );
-  let p = any_to_pretty(~settings, any);
-  p
-  |> PrettySegment.select
-  |> finish(~settings, ~written, any)
-  |> uniquify_repeated_tiles;
+  let seg = any_to_pretty(~settings, any) |> PrettySegment.select;
+  uniquify_repeated_tiles(
+    ready ? seg : finish(~settings, ~written, any, seg),
+  );
 };
 
 let exp_to_segment =
