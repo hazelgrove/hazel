@@ -252,8 +252,7 @@ let rec splice_id = (e: Exp.t): option(Id.t) =>
 
    A rewrite of the argument, not a rule about splices: a splice anywhere
    else is transparent, as a table's cells are. */
-let expose_splice_refs =
-    (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
+let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
   let mk_ref = (id: Id.t, code: Exp.t): Exp.t =>
     F.Exp.ap(
       Operators.Forward,
@@ -306,7 +305,8 @@ let expose_splice_refs =
                       ~default=at(i),
                     );
                   Grammar.Labeled(ann, l, expose(t, e));
-                | Grammar.Unlabeled(e) => Grammar.Unlabeled(expose(at(i), e))
+                | Grammar.Unlabeled(e) =>
+                  Grammar.Unlabeled(expose(at(i), e))
                 }
               ),
             ),
@@ -354,7 +354,9 @@ let splice_code = (model: Exp.t, id: string): option(Exp.t) => {
   let found = ref(None);
   let names = (code: Exp.t) =>
     String.equal(
-      Id.to_string(Option.value(splice_id(code), ~default=Exp.rep_id(code))),
+      Id.to_string(
+        Option.value(splice_id(code), ~default=Exp.rep_id(code)),
+      ),
       id,
     );
   let _ =
