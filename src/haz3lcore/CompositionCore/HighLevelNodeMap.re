@@ -76,6 +76,7 @@ module Utils = {
       switch (start_point) {
       | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
+        | Module(_) => Some(start_point)
         | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
         | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
         | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
@@ -127,6 +128,9 @@ module Utils = {
               } else {
                 nominee;
               };
+            /* A scratch slide starts at a module with no enclosing
+               binding. The module already records all of its members. */
+            | Module(_) => Some(candidate)
             | ModuleExp(mp, def, body) =>
               let mp_id = MPat.rep_id(mp);
               let def_id = Exp.rep_id(def);
