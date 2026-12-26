@@ -35,24 +35,31 @@ let default_settings = {
 /* An action reads its pre-state's statics. They are built anew each time:
  * their ids are the state's own, and two parses of one text differ in ids. */
 let statics_of =
-    (~settings: Language.CoreSettings.t, z: Zipper.t): CachedStatics.t =>
+    (~root=Language.Sort.Exp, ~settings: Language.CoreSettings.t, z: Zipper.t)
+    : CachedStatics.t =>
   CachedStatics.init_from_term(
     ~settings,
     ~is_dynamic_term=true,
-    MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    MakeTerm.from_zip_for_sem(z, ~root).term,
   );
 
-let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
+let perform_one =
+    (
+      ~root=Language.Sort.Exp,
+      ~settings=default_settings,
+      a: Action.t,
+      z: Zipper.t,
+    ) =>
   Perform.go(
     ~settings,
-    ~statics=statics_of(~settings, z),
+    ~statics=statics_of(~root, ~settings, z),
     ~syntax=CachedSyntax.init(z),
     a,
     {
       zipper: z,
       col_target: None,
     },
-    ~root=Exp,
+    ~root,
   );
 
 let perform =
@@ -3483,6 +3490,22 @@ let shard_theft_tests = [
       @ [Destruct(Local(Right, ByChar))]
       @ [Insert("l")],
     ~goal={|l¦et x = 1 in x|},
+  ),
+  /* The form that keeps its opener is complete, and the orphaned closer is
+   * inside it: both closers must be matched again. */
+  test_complete(
+    ~name="Delete an inner bracket and type it before the outer one",
+    ~acts=
+      mk({|(¦(1))|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("(")],
+    ~goal={|(¦(1))|},
+  ),
+  test_complete(
+    ~name="Delete an inner list bracket and type it before the outer one",
+    ~acts=
+      mk({|[¦[1], 2]|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("[")],
+    ~goal={|[¦[1], 2]|},
   ),
   /* Type identifier before complete let — guard blocks merge,
    * identifier stays separate. Grout (~) inserted between y and let. */

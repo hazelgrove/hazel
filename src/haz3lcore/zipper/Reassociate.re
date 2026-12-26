@@ -178,7 +178,7 @@ let rec has_incomplete_multi_deep = (seg: Segment.t): bool =>
     seg,
   );
 
-let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t =>
+let rec flatten_tiles_with_incomplete = (~cracked, seg: Segment.t): Segment.t =>
   List.concat_map(
     ~f=
       fun
@@ -186,26 +186,31 @@ let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t =>
           when
             Tile.is_complete(tile)
             && Tile.is_multidelimiter(tile)
-            && List.exists(~f=has_incomplete_multi_deep, tile.children) =>
-        Aba.mk(
-          shard_pieces(tile),
-          List.map(~f=flatten_tiles_with_incomplete, tile.children),
-        )
-        |> Aba.join(piece => [piece], Fn.id)
-        |> List.concat
+            && List.exists(~f=has_incomplete_multi_deep, tile.children) => {
+          cracked := Id.Set.add(cracked^, tile.id);
+          Aba.mk(
+            shard_pieces(tile),
+            List.map(
+              ~f=flatten_tiles_with_incomplete(~cracked),
+              tile.children,
+            ),
+          )
+          |> Aba.join(piece => [piece], Fn.id)
+          |> List.concat;
+        }
       | Piece.Tile(tile) => [
           Piece.Tile({
             ...tile,
             children:
-              List.map(~f=flatten_tiles_with_incomplete, tile.children),
+              List.map(
+                ~f=flatten_tiles_with_incomplete(~cracked),
+                tile.children,
+              ),
           }),
         ]
       | piece => [piece],
     seg,
   );
-
-let crack_siblings = ((pre, suf): Siblings.t): Siblings.t =>
-  Tuple2.map((pre, suf), ~f=flatten_tiles_with_incomplete);
 
 /* Repair-scope crack: also explode incomplete multi-delimiter tiles
    into shard singletons (children interleaved) — rescan only matches
@@ -237,56 +242,42 @@ let rec explode_incomplete = (seg: Segment.t): Segment.t =>
     seg,
   );
 
-/* Give fresh IDs to ancestor shard pieces on the right side.
-   This prevents duplicate (id, shard_index) after rescan converts
-   a newly-inserted delimiter to the ancestor's ID. The left-side
-   shards keep their original IDs (first-seen in L-to-R order).
-   Returns (freshened_segment, updated_fresh_map). */
-let freshen_ancestor_shards =
-    (
-      ancestor_id: Id.t,
-      fresh_map: Id.Map.t((Id.t, list(int))),
-      seg: Segment.t,
-    )
-    : (Segment.t, Id.Map.t((Id.t, list(int)))) =>
-  List.fold_right(
-    ~f=
-      (piece, (acc_seg, acc_map)) =>
-        switch (piece) {
-        | Piece.Tile(tile) when tile.id == ancestor_id =>
-          let fresh_id = Id.mk();
-          (
-            [
-              Piece.Tile({
-                ...tile,
-                id: fresh_id,
-              }),
-              ...acc_seg,
-            ],
-            Id.Map.set(
-              acc_map,
-              ~key=fresh_id,
-              ~data=(ancestor_id, tile.shards),
-            ),
-          );
-        | _ => ([piece, ...acc_seg], acc_map)
-        },
-    ~init=([], fresh_map),
-    seg,
+/* A later shard of a form we have taken apart can now be replaced by a
+   nearer one. Give it a fresh id for rescan. repair_fresh_ids restores the
+   old one if the shard still fits. This applies both to ancestors opened
+   around the caret and to complete siblings cracked for the same rescan. */
+let freshen_shards = (~matches, fresh_map, seg) =>
+  List.fold_map(seg, ~init=fresh_map, ~f=(m, p: Piece.t) =>
+    switch (p) {
+    | Tile(tile) when matches(tile) =>
+      let id = Id.mk();
+      (
+        Id.Map.set(m, ~key=id, ~data=tile.id),
+        Piece.Tile({
+          ...tile,
+          id,
+        }),
+      );
+    | _ => (m, p)
+    }
   );
 
 /* Flatten one ancestor generation into the sibling scope, freshening the
-   generation's right-side shard ids (see freshen_ancestor_shards). */
+   generation's right-side shard ids (see freshen_shards). */
 let flatten_generation =
     (
       (ancestor, parent_sibs): Ancestors.generation,
       siblings: Siblings.t,
-      fresh_map: Id.Map.t((Id.t, list(int))),
+      fresh_map: Id.Map.t(Id.t),
     )
-    : (Siblings.t, Id.Map.t((Id.t, list(int)))) => {
+    : (Siblings.t, Id.Map.t(Id.t)) => {
   let (left_dis, right_dis) = Ancestor.disassemble(ancestor);
-  let (right_dis, fresh_map) =
-    freshen_ancestor_shards(ancestor.id, fresh_map, right_dis);
+  let (fresh_map, right_dis) =
+    freshen_shards(
+      ~matches=t => Id.equal(t.id, ancestor.id),
+      fresh_map,
+      right_dis,
+    );
   (
     Siblings.concat([siblings, (left_dis, right_dis), parent_sibs]),
     fresh_map,
@@ -303,7 +294,7 @@ let rec expand_scope =
           siblings: Siblings.t,
           affected_rev: Ancestors.t,
           ancestors: Ancestors.t,
-          fresh_map: Id.Map.t((Id.t, list(int))),
+          fresh_map: Id.Map.t(Id.t),
         ) =>
   switch (ancestors) {
   | [] => (siblings, List.rev(affected_rev), [], fresh_map)
@@ -339,8 +330,7 @@ let rec expand_scope =
    `if 1 of_alfa_exp a else a end`: which of them has the other's shard inside
    it would then depend on where the caret is. */
 let repair_fresh_ids =
-    (fresh_map: Id.Map.t((Id.t, list(int))), (pre, suf): Siblings.t)
-    : Siblings.t =>
+    (fresh_map: Id.Map.t(Id.t), (pre, suf): Siblings.t): Siblings.t =>
   if (Id.Map.is_empty(fresh_map)) {
     (pre, suf);
   } else {
@@ -380,7 +370,7 @@ let repair_fresh_ids =
       switch (p) {
       | Tile(t) =>
         switch (Id.Map.find(fresh_map, t.id)) {
-        | Some((id, _)) =>
+        | Some(id) =>
           scope[i] =
             Tile({
               ...t,
@@ -404,14 +394,39 @@ let repair_fresh_ids =
    re-associate delimiters left-to-right, then restore any freshened ids that
    rescan did not actually displace. */
 let crack_rescan_repair =
-    (~explode=false, ~fresh_map=Id.Map.empty, siblings: Siblings.t)
+    (
+      ~if_cracked=false,
+      ~explode=false,
+      ~fresh_map=Id.Map.empty,
+      siblings: Siblings.t,
+    )
     : Siblings.t => {
-  let cracked = crack_siblings(siblings);
+  let ids = ref(Id.Set.empty);
+  let cracked =
+    Tuple2.map(siblings, ~f=flatten_tiles_with_incomplete(~cracked=ids));
   let cracked =
     explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
-  Siblings.rescan(cracked)
-  |> Option.value(~default=cracked)
-  |> repair_fresh_ids(fresh_map);
+  let (fresh_map, cracked) =
+    if (Id.Set.is_empty(ids^)) {
+      (fresh_map, cracked);
+    } else {
+      /* In (1)) the first ) can close the inner ( when another ( is
+         typed at the start. Only freshen shards exposed at this level. */
+      let matches = (t: Tile.t) =>
+        Id.Set.mem(ids^, t.id) && !Tile.has_end(Left, t);
+      let (fresh_map, pre) =
+        freshen_shards(~matches, fresh_map, fst(cracked));
+      let (fresh_map, suf) =
+        freshen_shards(~matches, fresh_map, snd(cracked));
+      (fresh_map, (pre, suf));
+    };
+  if (if_cracked && Id.Set.is_empty(ids^)) {
+    siblings;
+  } else {
+    Siblings.rescan(cracked)
+    |> Option.value(~default=cracked)
+    |> repair_fresh_ids(fresh_map);
+  };
 };
 
 /* Acceptance */
@@ -552,7 +567,7 @@ let siblings_have_orphaned_trailing_shard = ((pre, suf): Siblings.t): bool =>
   has_orphaned_trailing_shard(pre) || has_orphaned_trailing_shard(suf);
 
 /* Flatten the first `depth` ancestor generations into one flat sibling scope,
-   freshening right-side ancestor shard ids (see freshen_ancestor_shards).
+   freshening right-side ancestor shard ids (see freshen_shards).
    Returns the flattened siblings, the flattened (affected) generations, the
    remaining (outer, untouched) generations, and the fresh-id map. `~fresh_map`
    lets a caller continue flattening from an earlier stage's id map. */
@@ -563,7 +578,7 @@ let flatten_to_depth =
       siblings: Siblings.t,
       ancestors: Ancestors.t,
     )
-    : (Siblings.t, Ancestors.t, Ancestors.t, Id.Map.t((Id.t, list(int)))) => {
+    : (Siblings.t, Ancestors.t, Ancestors.t, Id.Map.t(Id.t)) => {
   let rec go = (i, siblings, affected_rev, ancestors, fresh_map) =>
     if (i >= depth) {
       (siblings, List.rev(affected_rev), ancestors, fresh_map);
@@ -629,12 +644,11 @@ let go_request = (~root, z: t): t =>
         z,
       );
     } else {
-      let cracked = crack_siblings(z.relatives.siblings);
-      if (cracked == z.relatives.siblings) {
+      let siblings =
+        crack_rescan_repair(~if_cracked=true, z.relatives.siblings);
+      if (siblings == z.relatives.siblings) {
         z;
       } else {
-        let siblings =
-          Option.value(Siblings.rescan(cracked), ~default=cracked);
         let base_scope = {
           Relatives.siblings: z.relatives.siblings,
           ancestors: [],
