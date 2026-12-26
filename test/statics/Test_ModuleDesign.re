@@ -44,7 +44,7 @@ let without_tags = (text: string): string =>
 
 let value_of = (exp: Exp.t): string =>
   Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
-  |> Haz3lcore.ExpToSegment.exp_to_segment(
+  |> Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
        ~settings={
          ...
            Haz3lcore.ExpToSegment.Settings.of_core(

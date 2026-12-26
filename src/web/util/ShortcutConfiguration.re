@@ -50,7 +50,7 @@ let source = {
       Exp.(let_(Pat.var("shortcuts"), shortcut_theme(), var("shortcuts")))
     );
 
-  ExpToSegment.exp_to_segment(
+  ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
     ~settings=ExpToSegment.Settings.editable(~inline=false),
     exp,
   )

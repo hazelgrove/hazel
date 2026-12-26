@@ -669,7 +669,7 @@ f@<Bool>(3)|},
             ]),
             None,
           )
-          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, ~settings)
           |> EditingPrelude.print_seg,
         );
       },

@@ -5587,7 +5587,7 @@ let any_to_segment =
     (
       ~already_paren=false,
       ~settings: Settings.t,
-      ~ctx=in_scope_everywhere,
+      ~ctx: Ctx.t,
       any: Any.t,
     )
     : Segment.t => {
@@ -5732,7 +5732,7 @@ let exp_to_segment =
     (
       ~already_paren=false,
       ~settings: Settings.t,
-      ~ctx=in_scope_everywhere,
+      ~ctx: Ctx.t,
       exp: Exp.t,
     )
     : Segment.t =>

@@ -114,13 +114,13 @@ let uniquify_repeated_tiles: Segment.t => Segment.t;
 let in_scope_everywhere: Language.Ctx.t;
 
 /* [ctx], what is in scope where the term is shown, says what the types in it
-   that were written out are called there (Naming); by default, only what is in
-   scope everywhere. */
+   that were written out are called there (Naming). It has no default, so that
+   who knows of a scope does not forget it. */
 let exp_to_segment:
   (
     ~already_paren: bool=?,
     ~settings: Settings.t,
-    ~ctx: Language.Ctx.t=?,
+    ~ctx: Language.Ctx.t,
     Language.Exp.t
   ) =>
   Segment.t;
@@ -128,7 +128,7 @@ let any_to_segment:
   (
     ~already_paren: bool=?,
     ~settings: Settings.t,
-    ~ctx: Language.Ctx.t=?,
+    ~ctx: Language.Ctx.t,
     Language.Any.t
   ) =>
   Segment.t;

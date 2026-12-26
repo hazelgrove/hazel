@@ -1241,7 +1241,7 @@ let printed_programs =
       let same = Test_Printed.Law.same_reading;
       let reads_back = (~inline, e) => {
         let print =
-          ExpToSegment.exp_to_segment(
+          ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
             ~settings=ExpToSegment.Settings.editable(~inline),
           );
         let printed = print(e);

@@ -7987,7 +7987,7 @@ let hole_parens_tests = {
         let term =
           term_of(mk("x:a b(c)¦") @ [Destruct(Local(Left, ByChar))]);
         let printed =
-          ExpToSegment.exp_to_segment(
+          ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
             ~settings=ExpToSegment.Settings.editable(~inline=true),
             term,
           )

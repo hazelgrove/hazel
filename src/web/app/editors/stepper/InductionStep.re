@@ -48,7 +48,7 @@ let init = (~exp: option(Exp.t)=?, ()) => {
       CodeEditable.Model.mk(
         Editor.Model.mk(
           Zipper.unzip(
-            ExpToSegment.exp_to_segment(
+            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               e,
             ),

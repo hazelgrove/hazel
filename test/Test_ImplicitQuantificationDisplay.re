@@ -1529,7 +1529,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
                 ~show_implicit_quantifiers=true,
                 (),
               ),
-            ExpToSegment.exp_to_segment(
+            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, on_fn_settings),
               stepped,

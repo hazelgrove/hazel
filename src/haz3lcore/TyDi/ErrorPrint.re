@@ -40,7 +40,7 @@ module Print = {
       show_ascriptions: true,
       parenthesization: Structural,
     };
-    term |> ExpToSegment.any_to_segment(~settings) |> seg(~holes="");
+    term |> ExpToSegment.any_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings) |> seg(~holes="");
   };
 
   /* [ty], shown among other types as [show] says (see Naming.show): a

@@ -11,7 +11,7 @@ open EditingPrelude;
 let exp_to_segment_settings = ExpToSegment.Settings.editable(~inline=true);
 
 let exp_to_segment =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+  ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings=exp_to_segment_settings);
 
 let defensive_print = (exp: Exp.t): string =>
   print_seg(exp_to_segment(exp));

@@ -205,7 +205,7 @@ let sole_hole_cases = [
  * apples-to-apples. */
 let render_exp_as_text = (exp: Language.Exp.t): string =>
   exp
-  |> ExpToSegment.exp_to_segment(
+  |> ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )

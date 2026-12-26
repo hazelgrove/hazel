@@ -382,7 +382,7 @@ let qcheck_menhir_serialized_equivalent_tests =
         Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), unit_exp)
         |> unmark_fields;
       let segment =
-        Haz3lcore.ExpToSegment.exp_to_segment(
+        Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
           ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
           core_exp,
         );
@@ -958,7 +958,7 @@ let menhir_ast_roundtrip_test = (name: string, exp: AST.exp) =>
       let serialized =
         Haz3lcore.Printer.of_segment(
           ~holes="?",
-          Haz3lcore.ExpToSegment.exp_to_segment(
+          Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
             ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
             core,
           ),

@@ -34,7 +34,7 @@ let open_paren_before_newline = text => {
    form has the same extent when the editor reads it again. */
 let unfinished_reads_back = (typed, term) => {
   let printed =
-    ExpToSegment.exp_to_segment(
+    ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
       ~settings=ExpToSegment.Settings.editable(~inline=false),
       term,
     )
@@ -82,7 +82,7 @@ let typed_invalid_forms =
 let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
   | Some(term) =>
-    ExpToSegment.exp_to_segment(
+    ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
       ~settings=ExpToSegment.Settings.editable(~inline=true),
       term,
     )

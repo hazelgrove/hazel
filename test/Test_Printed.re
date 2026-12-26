@@ -203,7 +203,7 @@ module Law = {
      space there, `x (1, 2)` would read as an application. */
   let show = (e: Language.Exp.t): string =>
     e
-    |> Haz3lcore.ExpToSegment.exp_to_segment(
+    |> Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
          ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
          _,
        )
