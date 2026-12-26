@@ -134,6 +134,68 @@ let edits = (m: History.Model.t, n: int): History.Model.t =>
 let repeat = (m: History.Model.t, action: Page.Update.t, n: int) =>
   List.fold(List.init(n, ~f=Fn.id), ~init=m, ~f=(m, _) => apply(m, action));
 
+/* Inspect the cells independently of map_editors, through the Problems
+   sidebar. Restore without an edit: marking the source changed could mask
+   a cache that calculate doesn't know it must rebuild. */
+let check_rebuild = (page: Page.Model.t) => {
+  let visible = p =>
+    Page.Update.get_problem_editors(p) |> List.concat_map(~f=snd);
+  let settings = page.globals.settings;
+  let settings = {
+    ...settings,
+    core: {
+      ...settings.core,
+      show_implicit_quantifiers: true,
+    },
+  };
+  let page = {
+    ...page,
+    globals: {
+      ...page.globals,
+      settings,
+    },
+  };
+  let stored = History.slim(~drop_results=true, page);
+  let cells = visible(stored);
+  check(bool, "has visible editors", false, List.is_empty(cells));
+  List.iter(cells, ~f=(c: CodeEditable.Model.t) =>
+    check(
+      bool,
+      "no syntax or statics in the entry",
+      true,
+      phys_equal(
+        c.editor.syntax,
+        Lazy.force(CodeWithStatics.Model.stale_syntax),
+      )
+      && phys_equal(c.statics, Haz3lcore.CachedStatics.empty),
+    )
+  );
+  let restored =
+    Page.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=false,
+      ~dynamics=false,
+      stored,
+    );
+  let text = p => List.map(visible(p), ~f=CodeEditable.Model.to_string);
+  check(list(string), "same programs", text(page), text(restored));
+  List.iter(
+    visible(restored),
+    ~f=(c: CodeEditable.Model.t) => {
+      let syntax = c.editor.syntax;
+      check(
+        bool,
+        "fresh syntax with this cell's type information",
+        true,
+        !syntax.old
+        && !Language.Id.Map.is_empty(c.statics.info_map)
+        && phys_equal(syntax.shape_info_map, c.statics.info_map)
+        && syntax.shape_show_implicit_quantifiers,
+      );
+    },
+  );
+};
+
 /* Pins */
 
 let focus_action = (a: Haz3lcore.Action.sample_focus): Page.Update.t =>
@@ -361,6 +423,12 @@ let tests = (
       `Quick,
       () => {
         let m0 = mk_model();
+        check_rebuild(m0.current);
+        let scratch = in_mode(~scratch=Fn.id, m0.current.editors);
+        check_rebuild({
+          ...m0.current,
+          editors: Documentation(scratch),
+        });
         let m1 = apply(m0, insert("1"));
         let entry = List.hd_exn(m1.undo_stack).model.state;
         check(
@@ -377,6 +445,36 @@ let tests = (
           "which calculate rebuilds",
           true,
           Page.Update.get_editor(entry).editor.syntax.old,
+        );
+      },
+    ),
+    test_case(
+      "an old result releases the incremental cache and evaluates to the same value",
+      `Quick,
+      () => {
+        let term = Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x");
+        let evaluate = result => Test_EvalResult.calculate(result, term);
+        let cached = (result: EvalResult.Model.t) =>
+          !
+            Language.IncrEval.is_empty(
+              Util.Calc.get_saved(Language.IncrEval.empty, result.incr_eval),
+            );
+        let value = result =>
+          EvalResult.Model.get_value(result) |> Option.value_exn;
+        let before = evaluate(EvalResult.Model.init);
+        check(bool, "evaluation filled the cache", true, cached(before));
+        let stored = EvalResult.Model.drop_results(before);
+        check(bool, "released the cache", false, cached(stored));
+        let restored = evaluate(stored);
+        check(bool, "rebuilt the cache", true, cached(restored));
+        check(
+          bool,
+          "same value",
+          true,
+          Language.Exp.fast_equal_with_annotations(
+            value(before),
+            value(restored),
+          ),
         );
       },
     ),
@@ -454,6 +552,7 @@ let tests = (
           selection: Editors.Selection.default_selection(editors),
         };
         let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
+        check_rebuild(page);
         let lessons =
           in_mode(~tutorial=m => m.exercises, History.slim(page).editors);
         let ex = Lazy.force(List.hd_exn(lessons).model);
@@ -588,6 +687,7 @@ let tests = (
           editors,
           selection: Editors.Selection.default_selection(editors),
         };
+        check_rebuild(page);
         let config_cell = (p: Page.Model.t) =>
           in_mode(~config=m => snd(List.hd_exn(m.configs)), p.editors);
         let kept = config_cell(History.slim(page));
@@ -677,6 +777,16 @@ let tests = (
             editors,
             selection: Editors.Selection.default_selection(editors),
           });
+        List.iter(exercises, ~f=exercise =>
+          check_rebuild({
+            ...page,
+            editors:
+              Exercises({
+                current: 0,
+                exercises: [exercise],
+              }),
+          })
+        );
         let check_exercises = (~drop_results: bool) => {
           let slimmed = History.slim(~drop_results, page);
           let saw_code = ref(false);
@@ -911,6 +1021,7 @@ let tests = (
               selection:
                 Scratch(Drv(InCell(DerivationExercise.Setup, MainEditor))),
             });
+          check_rebuild(page);
           let extract_drv = (p: Page.Model.t) => {
             let drv = (m: ScratchMode.Model.t) =>
               switch (List.hd_exn(m.scratchpads).kind) {
