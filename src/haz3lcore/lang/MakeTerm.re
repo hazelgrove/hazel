@@ -3686,7 +3686,8 @@ let from_source = (~root, ~previous=?, source) => {
 let of_semantic_source =
   ProgramMemo.hinted(
     ~is_large=(_, (is_large, _)) => is_large,
-    (previous, (seg, sort)) => (is_large_seg(seg), from_source(~root=sort, ~previous?, seg)),
+    (previous, (seg, sort)) =>
+      (is_large_seg(seg), from_source(~root=sort, ~previous?, seg)),
   );
 
 /* Keyed on the zipper and the sort. Memoizing the curried function on the
