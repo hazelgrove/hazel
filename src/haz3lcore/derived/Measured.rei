@@ -34,6 +34,9 @@ type t = {
 };
 let empty: t;
 let total_rows: t => int;
+/* Each row's line number, from the top. None for a row that a projector
+   above it runs on into: it takes no number. */
+let line_numbers: t => list(option(int));
 let find_shards: (~msg: string=?, Tile.t, t) => Shards.t;
 let find_w: (~msg: string=?, Secondary.t, t) => measurement;
 let find_g: (~msg: string=?, Grout.t, t) => measurement;

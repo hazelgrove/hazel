@@ -56,6 +56,8 @@ setup.log
 
 # unit tests
 *.xml
+junit_tests.times
+test-times.json
 
 # Backup of opam lock file
 hazel.opam.locked.old

@@ -11,50 +11,10 @@ module Utils = {
     Id.Map.find_exn(info_map, e);
   };
 
-  let exp_to_exp = (term: Exp.t, info_map: Id.Map.t(Info.t)): Info.exp => {
-    switch (exp_to_info(term, info_map)) {
-    | InfoExp(exp_info) => exp_info
-    | _ => raise(Failure("No exp info found"))
-    };
-  };
-
-  let pat_to_info = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    // Helper function
-    let e = Pat.rep_id(term);
-    Id.Map.find_exn(info_map, e);
-  };
-
-  let pat_to_pat = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.pat => {
-    switch (pat_to_info(term, info_map)) {
-    | InfoPat(pat_info) => pat_info
-    | _ => raise(Failure("No pat info found"))
-    };
-  };
-
-  let tpat_to_info = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    // Helper function
-    let e = TPat.rep_id(term);
-    Id.Map.find_exn(info_map, e);
-  };
-
-  let tpat_to_tpat = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.tpat => {
-    switch (tpat_to_info(term, info_map)) {
-    | InfoTPat(tpat_info) => tpat_info
-    | _ => raise(Failure("No tpat info found"))
-    };
-  };
-
   let typ_to_info = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.t => {
     // Helper function
     let e = Typ.rep_id(term);
     Id.Map.find_exn(info_map, e);
-  };
-
-  let typ_to_typ = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.typ => {
-    switch (typ_to_info(term, info_map)) {
-    | InfoTyp(typ_info) => typ_info
-    | _ => raise(Failure("No typ info found"))
-    };
   };
 
   let child_expressions_of_exp = (term: TermBase.exp_t): list(TermBase.exp_t) => {
@@ -254,10 +214,16 @@ module Namer = {
     };
   };
 
-  let mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
+  let rec mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
     switch (tpat.term) {
     | Var(name) => TyVar.written(name)
     | Invalid(name) => name
+    | Param(head, _) => mk_name_from_tpat(head)
+    | Tuple(tps) =>
+      "("
+      ++ String.concat(~sep=", ", List.map(~f=mk_name_from_tpat, tps))
+      ++ ")"
+    | Parens(inner) => mk_name_from_tpat(inner)
     | EmptyHole => "{empty type pattern hole}"
     | MultiHole(_) => "{multi type pattern hole}"
     };
@@ -287,42 +253,32 @@ module Namer = {
   };
 };
 
-module MoveOffWhitespaceHelper = {
-  /*
-   Ad-hoc methods to help move the cursor off whitespace and to the nearest
-   non-whitespace term.
-   */
-
-  let is_on_whitespace = (z: Zipper.t): bool => {
-    // Use for_index which only ignores secondary pieces, not grout pieces
-    switch (Indicated.for_index(z)) {
-    | Some({ piece, _ }) =>
-      Piece.is_secondary(piece)
-      || Piece.is_grout(piece)
-      || Piece.is_convex(piece)
-    | None => false
+/* The info of the nearest form that has parts, such as a `let` or an operator,
+   from the caret to the left and else to the right. Both pieces at the caret
+   count, as the indicated one is the operand at an operator without spaces. */
+let rec nearest_form =
+        (z: Zipper.t, info_map: Id.Map.t(Info.t), d: Direction.t)
+        : option(Info.t) => {
+  let has_parts = (p: Piece.t): bool =>
+    !Piece.is_secondary(p) && !Piece.is_grout(p) && !Piece.is_convex(p);
+  let indicated =
+    Indicated.for_index(z)
+    |> Option.map(~f=(i: Indicated.piece) => i.piece)
+    |> Option.to_list;
+  let touching =
+    switch (Siblings.neighbors(z.relatives.siblings)) {
+    | (Some(l), Some(r)) => [l, r]
+    | (None, _)
+    | (_, None) => []
     };
-  };
-
-  let rec move_to_non_whitespace =
-          (z: Zipper.t, d: Direction.t): option(Zipper.t) => {
-    /*
-     Iteratively move the cursor to the left.
-     If moving left becomes stagnant, try and move right.
-     */
-    is_on_whitespace(z)
-      ? {
-        switch (Move.by_char(d, z)) {
-        | Some(z') => move_to_non_whitespace(z', d)
-        | None =>
-          if (d == Left) {
-            move_to_non_whitespace(z, Right);
-          } else {
-            None;
-          }
-        };
-      }
-      : Some(z);
+  switch (List.find(indicated @ touching, ~f=has_parts)) {
+  | Some(p) => Id.Map.find(info_map, Piece.id(p))
+  | None =>
+    switch (Move.by_char(d, z), d) {
+    | (Some(z), _) => nearest_form(z, info_map, d)
+    | (None, Left) => nearest_form(z, info_map, Right)
+    | (None, Right) => None
+    }
   };
 };
 
@@ -886,13 +842,7 @@ let path_to_node = (node_map: t, path: string): node => {
 
 let node_of_cursor =
     (node_map: t, z: Zipper.t, info_map: Id.Map.t(Info.t)): node => {
-  switch (
-    {
-      let* valid_zipper =
-        MoveOffWhitespaceHelper.move_to_non_whitespace(z, Left);
-      Indicated.ci_of(valid_zipper, info_map);
-    }
-  ) {
+  switch (nearest_form(z, info_map, Left)) {
   | None =>
     raise(
       Failure(
@@ -911,9 +861,7 @@ let build = (zipper: Zipper.t, info_map: Id.Map.t(Info.t)): option(t) => {
   // Move to a valid, non-secondary, non-grout, non-convex term
   switch (
     {
-      let* valid_zipper =
-        MoveOffWhitespaceHelper.move_to_non_whitespace(zipper, Left);
-      let* current_term = Indicated.ci_of(valid_zipper, info_map);
+      let* current_term = nearest_form(zipper, info_map, Left);
       Utils.top_level_term_of(~start_point=current_term, ~info_map);
     }
   ) {
