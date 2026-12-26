@@ -640,6 +640,6 @@ let member_line_sort =
       let (_, first) = member_at(~line, ~floor=from, arr, j);
       indent <= first ? Some(sort) : None;
     | None => None
-    };
+    }
   };
 };
