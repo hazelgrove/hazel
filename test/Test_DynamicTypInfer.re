@@ -2,53 +2,13 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Pipeline: parse code with probes → statics → elaborate → evaluate → get samples.
-   Returns (samples_by_probe_id, info_map) so tests can exercise
-   DynamicTypInfer.dynamic_typ_of_samples with the real program context. */
-let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
-  switch (PersistentZipper.parse_text(~source="probe test", ~root=Exp, code)) {
-  | None => failf("did not parse: %s", code)
-  | Some(z) =>
-    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    let probe_ids =
-      Id.Map.merge_skewed(
-        Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
-        Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
-        ~combine=(~key as _, _, _) =>
-        ()
-      );
-    let (info_map, elaborated) =
-      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-    let targets: Sample.targets =
-      Id.Map.fold(
-        probe_ids,
-        ~init=Id.Map.empty,
-        ~f=(~key as id, ~data as (), acc) => {
-          let refs =
-            switch (Statics.Map.lookup(id, info_map)) {
-            | Some(InfoExp(_)) => Statics.Map.refs_in(info_map, id)
-            | Some(InfoPat(_)) => Statics.Map.bound_in(info_map, id)
-            | _ => []
-            };
-          Id.Map.set(acc, ~key=id, ~data=Sample.{ refs: refs });
-        },
-      );
-    let (_, state) =
-      Evaluator.evaluate(
-        ~eval_info=EvalInfo.of_targets(targets),
-        ~env=Builtins.env_init,
-        elaborated,
-      );
-    (EvaluatorState.get_probes(state), info_map);
-  };
-};
-
 /* The samples the first probe in [code] recorded, and the context it was
    sampled in. Both are assertions: a program that stopped parsing or stopped
    carrying a probe would otherwise report no samples, and a type met from no
    samples passes the tests that expect None. */
 let first_probe_samples_and_ctx = (code: string): (list(Sample.t), Ctx.t) => {
-  let (probes, info_map) = evaluate_probes(code);
+  let (probes, info_map) =
+    Test_Evaluator_Prelude.evaluate_probes(AtOnce.zipper(code));
   switch (Id.Map.to_alist(probes)) {
   | [] => failf("no probe recorded anything in: %s", code)
   | [(probe_id, samples), ..._] =>

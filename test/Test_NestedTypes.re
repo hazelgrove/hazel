@@ -888,7 +888,7 @@ let walks = [
       let part =
         tuple(
           List.concat(
-            List.init(2, ~f=_ =>
+            List.init(QuickAndSlow.is_quick_run ? 2 : 6, ~f=_ =>
               [
                 t(List(int_ty())),
                 t(TypParamAp(var("Option"), var("Unbound"))),

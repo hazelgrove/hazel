@@ -24,3 +24,10 @@ let exp = (text: string): Language.Exp.t =>
     | None => Alcotest.fail("Failed to parse expression: " ++ text)
     }
   };
+
+/* Keep the zipper, including the probes, as it is loaded for a slide. */
+let zipper = (text: string): Zipper.t =>
+  switch (PersistentZipper.parse_text(~source="test", ~root=Exp, text)) {
+  | Some(z) => z
+  | None => Alcotest.fail("Failed to parse expression: " ++ text)
+  };

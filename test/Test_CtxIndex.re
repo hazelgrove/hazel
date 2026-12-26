@@ -589,14 +589,28 @@ let tests = (
       )
     ),
     /* User bindings that shadow builtin names, of each kind. */
-    test_case("shadowed builtin names", `Slow, () =>
-      check_ctxs(
-        "shadowing",
-        ctxs_of(
+    test_case(
+      "shadowed builtin names",
+      `Quick,
+      () => {
+        let ctxs =
+          ctxs_of(
+            "shadowing",
+            "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in module Attr = { type T = Int } in let concat = 2 in Some(concat)",
+          );
+        /* The innermost scope has all the shadows. The full run also
+           checks every intermediate scope as the bindings are added. */
+        let depth = (ctx: Ctx.t) => List.length(ctx.entries);
+        check_ctxs(
           "shadowing",
-          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in module Attr = { type T = Int } in let concat = 2 in Some(concat)",
-        ),
-      )
+          QuickAndSlow.is_quick_run
+            ? List.max_elt(ctxs, ~compare=(a, b) =>
+                Int.compare(depth(a), depth(b))
+              )
+              |> Option.to_list
+            : ctxs,
+        );
+      },
     ),
   ]
   @ added_bindings_tests,

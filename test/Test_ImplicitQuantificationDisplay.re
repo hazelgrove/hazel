@@ -99,43 +99,8 @@ let find_exp_info = (code: string, ~f: Info.exp => bool): Info.exp =>
   };
 
 let probe_text_value = (code: string): string => {
-  let z =
-    switch (
-      PersistentZipper.parse_text(
-        ~source="implicit quantifiers",
-        ~root=Exp,
-        code,
-      )
-    ) {
-    | Some(z) => z
-    | None => failf("did not parse: %s", code)
-    };
-  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-  let probe_ids =
-    Id.Map.merge_skewed(
-      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
-      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
-      ~combine=(~key as _, (), ()) =>
-      ()
-    );
-  let (info_map, elaborated) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let targets: Sample.targets =
-    Id.Map.fold(
-      probe_ids, ~init=Id.Map.empty, ~f=(~key as id, ~data as (), acc) =>
-      Id.Map.set(
-        acc,
-        ~key=id,
-        ~data=Sample.{ refs: Statics.Map.refs_in(info_map, id) },
-      )
-    );
-  let (_, state) =
-    Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
-      elaborated,
-    );
-  let probe_map = EvaluatorState.get_probes(state);
+  let z = AtOnce.zipper(code);
+  let (probe_map, _) = Test_Evaluator_Prelude.evaluate_probes(z);
   let rendered = ProbeText.of_zipper(~probe_map, z);
   switch (String.substr_index(rendered, ~pattern=" ≡ ")) {
   | Some(i) => String.drop_prefix(rendered, i + String.length(" ≡ "))
@@ -159,17 +124,7 @@ let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
   |> u.seg_to_string;
 
 let cached_statics_of = (code: string): CachedStatics.t => {
-  let z =
-    switch (
-      PersistentZipper.parse_text(
-        ~source="implicit quantifiers",
-        ~root=Exp,
-        code,
-      )
-    ) {
-    | Some(z) => z
-    | None => failf("did not parse: %s", code)
-    };
+  let z = AtOnce.zipper(code);
   CachedStatics.init(
     ~settings=CoreSettings.on,
     ~stitch=Fun.id,

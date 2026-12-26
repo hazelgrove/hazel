@@ -142,7 +142,9 @@ let tests = (
     items_in_any_order(
       ~speed=`Quick,
       "Items of a signature, each with its `;`",
-      ["let y:Int;", "module N:{};"],
+      QuickAndSlow.is_quick_run
+        ? ["let y:Int;", "module N:{};"]
+        : [" let y : Int;", " module N : { let x : Int };"],
     ),
     items_in_any_order(
       ~speed=`Slow,
