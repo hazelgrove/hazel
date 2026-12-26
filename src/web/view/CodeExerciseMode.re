@@ -570,13 +570,16 @@ module View = {
       CodeExercise.stitched('a) =
       model.cells;
 
-    /* While a cell is ResultPending, dynamics can reflect a partial stream
-       collector — do not treat those as settled grades (same gate as
-       TutorialMode's ResultPending checkmark). */
-    let settled_test_results =
-        (cell_editor: CellEditor.Model.t): option(Language.TestResults.t) =>
-      EvalResult.Model.eval_is_pending(cell_editor.result)
-        ? None : EvalResult.Model.test_results(cell_editor.result);
+    /* A fast worker can finish the placeholder before the first statics
+       of the exercise run. As for probes, wait for this program's answer. */
+    let pending = cell =>
+      switch (CellEditor.Update.run(cell)) {
+      | Unsettled => true
+      | Stopped
+      | Finished(_) => false
+      };
+    let settled_test_results = (cell): option(Language.TestResults.t) =>
+      pending(cell) ? None : EvalResult.Model.test_results(cell.result);
 
     let stitched_tests =
       CodeExercise.map_stitched(
@@ -586,18 +589,13 @@ module View = {
 
     let grading_report = CodeGrading.GradingReport.mk(eds, ~stitched_tests);
 
-    let grading_pending =
-      EvalResult.Model.eval_is_pending(test_validation.result)
-      || EvalResult.Model.eval_is_pending(hidden_tests.result)
-      || List.exists(
-           ~f=
-             (cell: CellEditor.Model.t) =>
-               EvalResult.Model.eval_is_pending(cell.result),
-           hidden_bugs,
-         );
+    let validation_pending = pending(test_validation);
+    let mutation_pending =
+      validation_pending || List.exists(hidden_bugs, ~f=pending);
+    let hidden_pending = pending(hidden_tests);
 
     let score_view =
-      grading_pending
+      mutation_pending || hidden_pending
         ? Grading.pending_score_view()
         : CodeGrading.GradingReport.view_overall_score(grading_report);
 
@@ -779,8 +777,7 @@ module View = {
               (x, y) => inject(Instructor(UpdateTestValRep(x, y))),
             ~signal_textbox_active=signal(MakeActive(TextBox)),
             ~editing_test_val_rep=editing_flags.editing_test_val_rep,
-            ~eval_pending=
-              EvalResult.Model.eval_is_pending(test_validation.result),
+            ~eval_pending=validation_pending,
             grading_report.test_validation_report,
             grading_report.point_distribution.test_validation,
             eds.your_tests.required,
@@ -797,14 +794,7 @@ module View = {
         ~inject_update_mut_test_rep=
           (x, y) => inject(Instructor(UpdateMutTestRep(x, y))),
         ~select_textbox=signal(MakeActive(TextBox)),
-        ~eval_pending=
-          EvalResult.Model.eval_is_pending(test_validation.result)
-          || List.exists(
-               ~f=
-                 (cell: CellEditor.Model.t) =>
-                   EvalResult.Model.eval_is_pending(cell.result),
-               hidden_bugs,
-             ),
+        ~eval_pending=mutation_pending,
         grading_report.mutation_testing_report,
         grading_report.point_distribution.mutation_testing,
       );
@@ -864,7 +854,7 @@ module View = {
           (x, y) => inject(Instructor(UpdateImplGrdRep(x, y))),
         ~select_textbox=signal(MakeActive(TextBox)),
         ~editing_impl_grd_rep=editing_flags.editing_impl_grd_rep,
-        ~eval_pending=EvalResult.Model.eval_is_pending(hidden_tests.result),
+        ~eval_pending=hidden_pending,
         ~report=grading_report.impl_grading_report,
         ~syntax_report=grading_report.syntax_report,
         ~max_points=grading_report.point_distribution.impl_grading,

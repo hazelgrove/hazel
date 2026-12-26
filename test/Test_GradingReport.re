@@ -10,8 +10,7 @@ let score =
     ((e1, m1), (e2, m2)) => approx_eq(e1, e2) && approx_eq(m1, m2),
   );
 
-let max_points_code = () => {
-  let spec: Web.CodeExercise.spec =
+let code_spec = () =>
     Web.CodeExercise.blank_spec(
       ~title="test",
       ~module_name="test",
@@ -24,6 +23,9 @@ let max_points_code = () => {
       ~provided_tests=0,
       ~num_wrong_impls=0,
     );
+
+let max_points_code = () => {
+  let spec = code_spec();
   check(
     int,
     "code max_points",
@@ -163,6 +165,40 @@ let thm_blank_grading = () => {
   check(float(0.01), "theorem earned is 0 (manual grading)", 0.0, earned);
 };
 
+/* A fast answer on opening an exercise can precede its first statics.
+   Until then the answer is for the placeholder, even though it is final. */
+let wait_for_exercise = () => {
+  open Web;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let settings = Settings.Model.init;
+  let spec = CodeExercise.put_main_editor(
+    ~selection=HiddenTests, code_spec(),
+    Parser.to_zipper("test true end; ()", ~root=Exp) |> Option.value_exn,
+  );
+  let model = CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode=false, spec);
+  let ignore = _ => Ui_effect.Ignore;
+  let pending = statics_mode => {
+    let cells = CodeExercise.map_stitched((_, cell) =>
+      CellEditor.Update.calculate(
+        ~settings=settings.core, ~is_edited=true, ~statics_mode,
+        ~queue_worker=None, ~stitch=Fun.id, cell),
+      model.cells);
+    CodeExerciseMode.View.view(
+      ~globals=Globals.Model.init(~settings, ()),
+      ~signal=ignore, ~inject=ignore, ~inject_explainthis=ignore,
+      ~selection=None, {...model, cells})
+    |> Virtual_dom.Vdom.Node.div
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".test-percent.pending")
+    |> List.length;
+  };
+  /* A queued refresh keeps the cell's second pass from catching up. */
+  Ref.set_temporarily(CodeWithStatics.StaticsDebounce.force_on_next, true, ~f=() =>
+    check(int, "overall, validation, mutants and hidden", 4, pending(Defer))
+  );
+  check(int, "graded after statics", 0, pending(Force));
+};
+
 /* Stands in for the <input> holding [typed], which the browser reads as
    [number] and accepts or refuses. */
 let number_box =
@@ -195,7 +231,7 @@ let grading_box_reads_browser_number = () => {
   check_read(Some(1), "1.0", 1.0);
   check_read(Some(100), "1e2", 1e2);
   check_read(Some(3), "2.99999999", 2.99999999);
-  check_read(Some(Int.max_value), "2147483647", 2147483647.);
+  check_read(Some(Int.max_value), string_of_int(Int.max_value), Float.of_int(Int.max_value));
   check_read(~accepted=false, None, "1.5", 1.5);
 };
 
@@ -216,7 +252,7 @@ let grading_box_has_largest_number = () => {
     | Text(_)
     | Widget => None
     };
-  check(option(string), "max", Some("2147483647"), max);
+  check(option(string), "max", Some(string_of_int(Int.max_value)), max);
 };
 
 /* All three point editors can be open at once, and Confirm looks its box up
@@ -317,6 +353,7 @@ let tests = (
       `Quick,
       grading_boxes_have_distinct_ids,
     ),
+    test_case("scores wait for the exercise's first statics", `Quick, wait_for_exercise),
     test_case("max_points_of Code", `Quick, max_points_code),
     test_case("max_points_of Derivation", `Quick, max_points_derivation),
     test_case("max_points_of Theorem", `Quick, max_points_theorem),
