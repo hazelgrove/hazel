@@ -1596,6 +1596,7 @@ let gen_flat_tuples = (~ill, rs): src => {
         literal(~omit=false, ()),
         same(" in "),
       ])
+    /* Only the function and variable draws need a definition here. */
     | _ => same("")
     },
     same(source == 2 ? "let answer : " ++ list_ty ++ " = " : "let answer = "),
@@ -1722,6 +1723,7 @@ let gen_nested = (~mixed=false, rs) => {
           ++ ")) in o",
         ),
       ])
+    /* All remaining draws exercise an ordinary list literal. */
     | _ => call(list(ty), together(a, b))
     };
   };

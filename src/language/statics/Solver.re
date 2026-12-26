@@ -147,7 +147,7 @@ let taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) => {
     List.filter(Typ.free_vars(ty), ~f=x => !is_bound(outer, x));
   switch (left(ty)) {
   | [] => Some(ty)
-  | _ =>
+  | [_, ..._] =>
     /* Like a module exporting a type, but with no siblings to refer to.
        An abstract variable, even one exposed by expansion, cannot leave. */
     let ty =
@@ -317,7 +317,7 @@ let solve =
                       List.is_empty(path)
                         ? Some(offer(id, path, PartOfUnknown, given)) : None
                     )
-                  /* Neither side here is an unknown. */
+                  /* Only unknowns can receive an offer here. */
                   | _ => []
                   }
                 };
