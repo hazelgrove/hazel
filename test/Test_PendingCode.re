@@ -237,16 +237,17 @@ let calculate =
     ~dynamics=false,
   );
 
-/* A scratchpad before and during evaluation, with automatic probes off. */
+/* The same program before and during evaluation, with automatic probes off.
+   Test_LivePage gives the two slides different heights. */
 let scratch_pages = () => {
   let editor =
     Web.CodeEditable.Model.mk(
       Editor.Editor.Model.mk(~root=Sort.Exp, EditorWork.zipper_of("1")),
     );
   let page = (result: Web.EvalResult.Model.t): Web.Page.Model.t => {
-    let scratchpad =
+    let scratchpad = name =>
       Web.ScratchMode.Scratchpad.mk_code(
-        ~name="test",
+        ~name,
         ~editor=
           Web.CellEditor.Model.{
             editor,
@@ -257,7 +258,7 @@ let scratch_pages = () => {
     let editors: Web.Editors.Model.t =
       Scratch({
         current: 0,
-        scratchpads: [scratchpad],
+        scratchpads: [scratchpad("long"), scratchpad("short")],
       });
     {
       globals: Web.Globals.Model.init(),
@@ -270,7 +271,7 @@ let scratch_pages = () => {
   /* the same with code that waits; only a result calculated once keeps it */
   let waits =
     switch (idle.editors) {
-    | Scratch({ scratchpads: [{ kind: Code({ editor, _ }), _ }], _ }) =>
+    | Scratch({ scratchpads: [{ kind: Code({ editor, _ }), _ }, _], _ }) =>
       page({
         ...editor.result,
         pending_eval_ids: Id.Map.singleton(Id.mk(), ()),
@@ -281,9 +282,7 @@ let scratch_pages = () => {
   (idle, waits);
 };
 
-/* The visible rows are state (globals.live.visible_rows), which the page keeps in
-   step with the screen while code waits, though automatic probes are off. */
-let rows_followed = () => {
+let with_screen = f => {
   open Js_of_ocaml;
   /* the code, 200 rows of 20 px, in a box 600 px high */
   let screen =
@@ -301,6 +300,21 @@ let rows_followed = () => {
     );
   let set = (prop, n: int) =>
     Js.Unsafe.set(Js.Unsafe.get(screen, "box"), prop, n);
+  let style =
+    Js.wrap_callback(_ => Js.Unsafe.eval_string("({overflowY: 'auto'})"));
+  let code = Js.wrap_callback(_ => Js.Unsafe.get(screen, "code"));
+  FakePage.with_props(
+    FakePage.document(), [("querySelector", Js.Unsafe.inject(code))], () =>
+    FakePage.with_props(
+      FakePage.window, [("getComputedStyle", Js.Unsafe.inject(style))], () =>
+      f(set)
+    )
+  );
+};
+
+/* The visible rows are state (globals.live.visible_rows), which the page keeps in
+   step with the screen while code waits, though automatic probes are off. */
+let rows_followed = () => {
   let font_metrics =
     Web.FontMetrics.{
       row_height: 20.,
@@ -319,74 +333,64 @@ let rows_followed = () => {
   let waits = with_rows(None, waits);
   let followed = page =>
     switch (Web.Page.View.follow_rows(page)) {
-    | Some(Globals(UpdateVisibleRows({ first, last }))) =>
+    | Some(Globals(UpdateVisibleRows(Some({ first, last })))) =>
       Some((first, last))
     | None => None
-    /* it has only this one to give */
+    /* This screen always scrolls, so no range should be cleared. */
     | Some(_) => fail("another action")
     };
   let rows = option(pair(int, int));
-  let style =
-    Js.wrap_callback(_ => Js.Unsafe.eval_string("({overflowY: 'auto'})"));
-  let code = Js.wrap_callback(_ => Js.Unsafe.get(screen, "code"));
-  FakePage.with_props(
-    FakePage.document(), [("querySelector", Js.Unsafe.inject(code))], () =>
-    FakePage.with_props(
-      FakePage.window,
-      [("getComputedStyle", Js.Unsafe.inject(style))],
-      () => {
-        check(rows, "nothing waits", None, followed(idle));
-        check(rows, "at first", Some((0, 40)), followed(waits));
-        let waits =
-          with_rows(
-            Some({
-              first: 0,
-              last: 40,
-            }),
-            waits,
-          );
-        check(rows, "up to date", None, followed(waits));
-        check(
-          rows,
-          "back at the top, two rows from there",
-          Some((0, 40)),
-          followed(
-            with_rows(
-              Some({
-                first: 2,
-                last: 42,
-              }),
-              waits,
-            ),
-          ),
-        );
-        set("scrolled", 120);
-        check(rows, "a row further", None, followed(waits));
-        set("scrolled", 500);
-        check(rows, "scrolled", Some((20, 60)), followed(waits));
-        set("scrolled", 0);
-        set("clientHeight", 800);
-        check(rows, "a higher window", Some((0, 50)), followed(waits));
-        let calculated = page =>
-          calculate(page).globals.live.visible_rows
-          |> Option.map(~f=({ first, last }: Web.Globals.VisibleRows.t) =>
-               (first, last)
-             );
-        check(
-          rows,
-          "known from the first view",
-          Some((0, 50)),
-          calculated(with_rows(None, waits)),
-        );
-        check(
-          rows,
-          "none when nothing waits any more",
-          None,
-          calculated(with_rows(waits.globals.live.visible_rows, idle)),
-        );
-      },
-    )
-  );
+  with_screen(set => {
+    check(rows, "nothing waits", None, followed(idle));
+    check(rows, "at first", Some((0, 40)), followed(waits));
+    let waits =
+      with_rows(
+        Some({
+          first: 0,
+          last: 40,
+        }),
+        waits,
+      );
+    check(rows, "up to date", None, followed(waits));
+    check(
+      rows,
+      "back at the top, two rows from there",
+      Some((0, 40)),
+      followed(
+        with_rows(
+          Some({
+            first: 2,
+            last: 42,
+          }),
+          waits,
+        ),
+      ),
+    );
+    set("scrolled", 120);
+    check(rows, "a row further", None, followed(waits));
+    set("scrolled", 500);
+    check(rows, "scrolled", Some((20, 60)), followed(waits));
+    set("scrolled", 0);
+    set("clientHeight", 800);
+    check(rows, "a higher window", Some((0, 50)), followed(waits));
+    let calculated = page =>
+      calculate(page).globals.live.visible_rows
+      |> Option.map(~f=({ first, last }: Web.Globals.VisibleRows.t) =>
+           (first, last)
+         );
+    check(
+      rows,
+      "known from the first view",
+      Some((0, 50)),
+      calculated(with_rows(None, waits)),
+    );
+    check(
+      rows,
+      "none when nothing waits any more",
+      None,
+      calculated(with_rows(waits.globals.live.visible_rows, idle)),
+    );
+  });
 };
 
 let tests = (

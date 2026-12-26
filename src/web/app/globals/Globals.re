@@ -65,10 +65,12 @@ module VisibleRows = {
 
   /* Check if visible_rows changed significantly (threshold of 2 rows). At the
      top there are no extra rows above, so there every change counts. */
-  let changed = (old: option(t), new_rows: t): bool =>
-    switch (old) {
-    | None => true
-    | Some(old) =>
+  let changed = (old: option(t), measured: option(t)): bool =>
+    switch (old, measured) {
+    | (None, None) => false
+    | (None, Some(_))
+    | (Some(_), None) => true
+    | (Some(old), Some(new_rows)) =>
       abs(old.first - new_rows.first) > 2
       || new_rows.first == 0
       && old.first > 0
@@ -124,7 +126,7 @@ module Action = {
     | Log(log)
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
-    | UpdateVisibleRows(VisibleRows.t)
+    | UpdateVisibleRows(option(VisibleRows.t))
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException

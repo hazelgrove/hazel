@@ -367,7 +367,7 @@ module Update = {
       model
       |> Model.with_live({
            ...model.globals.live,
-           visible_rows: Some(visible_rows),
+           visible_rows,
          })
       |> return_quiet
     | Redraw =>
@@ -1065,15 +1065,18 @@ module View = {
       ],
     );
 
-  /* Keeps the visible rows in step with the screen, while they are tracked */
+  /* Calculate can still see the previous slide. Once the view is drawn,
+     a missing scroll container means the whole editor fits, so clear any
+     previous range, even if the editor key stayed the same. */
   let follow_rows = ({ globals, editors, _ }: Model.t): option(Update.t) =>
-    Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)
-      ? Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics)
-        |> Option.filter(
-             ~f=Globals.VisibleRows.changed(globals.live.visible_rows),
-           )
-        |> Option.map(~f=rows => Update.Globals(UpdateVisibleRows(rows)))
-      : None;
+    if (Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)) {
+      let rows =
+        Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics);
+      Globals.VisibleRows.changed(globals.live.visible_rows, rows)
+        ? Some(Update.Globals(UpdateVisibleRows(rows))) : None;
+    } else {
+      None;
+    };
 
   let main_view =
       (

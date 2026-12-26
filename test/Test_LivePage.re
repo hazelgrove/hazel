@@ -38,6 +38,8 @@ type step =
   | Act(Page.Update.t)
   /* the page's view reports the rows only while they are tracked */
   | Scroll(Globals.VisibleRows.t)
+  | OtherSlide
+  | EnlargeWindow
   /* Import All, of settings with this auto-probe mode */
   | Import(Haz3lcore.AutoProbe.t)
   | ImportLog
@@ -95,6 +97,8 @@ let gen_steps = (~log_imports: bool): QCheck.Gen.t(list(step)) => {
   let gen_other =
     oneof_weighted([
       (2, return(globals(ActiveEditor(Insert("1"))))),
+      (4, return(OtherSlide)),
+      (2, return(EnlargeWindow)),
       (6, return(globals(Undo))),
       (3, return(globals(Redo))),
       (5, map(mode => globals(Set(SetAutoprobe(mode))), gen_autoprobe)),
@@ -200,20 +204,27 @@ let tracks = (m: CrashHandling.Model.t) => {
   );
 };
 
+let calculate =
+  CrashHandling.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited=false,
+    ~dynamics=false,
+  );
+
 let run = (step: step, m: CrashHandling.Model.t): CrashHandling.Model.t =>
   switch (step) {
   /* A change of setting takes effect on the range in calculate. */
-  | Act(Globals(Set(_)) as action) =>
-    CrashHandling.Update.calculate(
-      ~schedule_action=_ => (),
-      ~is_edited=false,
-      ~dynamics=false,
-      m,
-      update(action, m),
-    )
+  | Act(Globals(Set(_)) as action) => calculate(m, update(action, m))
   | Act(action) => update(action, m)
+  | OtherSlide =>
+    switch (page_of(m).editors) {
+    | Scratch({ current, scratchpads: [_, _] }) =>
+      update(Editors(Scratch(SwitchSlide(1 - current))), m)
+    | _ => m
+    }
+  | EnlargeWindow => m
   | Scroll(rows) =>
-    tracks(m) ? update(Globals(UpdateVisibleRows(rows)), m) : m
+    tracks(m) ? update(Globals(UpdateVisibleRows(Some(rows))), m) : m
   | Import(mode) =>
     update(Globals(FinishImportAll(Some(export_of(mode)))), m)
   | ImportLog =>
@@ -267,6 +278,8 @@ let expected =
         meta_down: false,
       }
     | Act(_)
+    | OtherSlide
+    | EnlargeWindow
     | Draw => live
     };
   switch (step) {
@@ -281,6 +294,54 @@ let expected =
       visible_rows: None,
     }
   };
+};
+
+/* The view still shows the outgoing slide during calculate. Once the new
+   layout is on screen, its visible text must be drawn even if it all fits. */
+let follow = (step, before, after) => {
+  let height = m =>
+    switch (page_of(m).editors) {
+    | Scratch({ current: 0, _ }) => 200
+    | _ => 10
+    };
+  Test_PendingCode.with_screen(set => {
+    let show = (m, ~window, ~top) => {
+      let px = int_of_float(live_of(m).font_metrics.row_height);
+      set("scrollHeight", max(window, height(m)) * px);
+      set("clientHeight", window * px);
+      set("scrolled", top * px);
+    };
+    let top =
+      switch (live_of(before).visible_rows) {
+      | Some(rows) when height(before) > 30 => rows.first
+      | _ => 0
+      };
+    show(before, ~window=30, ~top);
+    let calculated = calculate(before, after);
+    let window =
+      switch (step) {
+      | EnlargeWindow => 250
+      | _ => 30
+      };
+    show(calculated, ~window, ~top=0);
+    let followed =
+      switch (Page.View.follow_rows(page_of(calculated))) {
+      | None => calculated
+      | Some(action) => calculate(calculated, update(action, calculated))
+      };
+    let last = min(window, height(calculated)) - 1;
+    switch (live_of(followed).visible_rows) {
+    | Some(rows) when rows.first > 0 || rows.last < last =>
+      QCheck.Test.fail_reportf(
+        "after %s, rows %d..%d hide part of 0..%d",
+        show_step(step),
+        rows.first,
+        rows.last,
+        last,
+      )
+    | _ => followed
+    };
+  });
 };
 
 let live_state_outlives_the_page = {
@@ -314,6 +375,15 @@ let live_state_outlives_the_page = {
             Globals.Live.show(live_of(after)),
           );
         };
+        let after =
+          switch (step, page_of(after).editors) {
+          | (
+              OtherSlide | EnlargeWindow | Act(Globals(Undo | Redo)),
+              Scratch({ scratchpads: [_, _], _ }),
+            ) =>
+            follow(step, before, after)
+          | _ => after
+          };
         (
           after,
           switch (step) {
