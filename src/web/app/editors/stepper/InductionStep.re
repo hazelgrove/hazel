@@ -377,6 +377,7 @@ module F =
     let scrut_editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           fun
           | MakeActive => take_focus(Scrut()),

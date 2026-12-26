@@ -31,8 +31,8 @@ in fib(%d)|},
 
 /* N sequential probed lets with a probed recursion at the bottom:
  * exercises eval_5 segment nesting — each top-level node's completion
- * appends (copies) its accumulated obs_trace into the parent, so the
- * bottom computation's events are re-copied ~N times. fib alone cannot
+ * hands its samples and events to the parent, which may not copy the bottom
+ * computation's events again at each of the N levels. fib alone cannot
  * see this path (single definition = single segment). */
 let let_chain = (n: int): string => {
   let buf = Buffer.create(1024);

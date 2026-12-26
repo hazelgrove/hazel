@@ -154,12 +154,11 @@ statics and elaboration before timing starts. Both use
 `Evaluator.start_yielding_evaluation` and `Evaluator.run_yielding_slice`
 with the same streaming bookkeeping as the eval worker.
 
-- The from-scratch run starts with an empty cache and reuse plan.
-- The incremental run starts with the original program's cache. Its time
-  includes `ReusePass.reuse_pass`, which the harness also times separately.
-  The evaluator receives that plan through `~reuse_stream`, as in
-  `WorkerServer`. The benchmark exercises both paths regardless of the
-  worker's size threshold (`WorkerServer.wants_incremental`).
+- The from-scratch run starts with an empty cache.
+- The incremental run starts with the original program's cache.
+
+The benchmark exercises both paths regardless of the worker's size threshold
+(`WorkerServer.wants_incremental`).
 
 After both timers stop, the harness compares the final expressions with
 `Equality.semantic.exp` (counting a `nan` on both sides at the same place
@@ -168,7 +167,9 @@ counts as finished when it is a value in substitution mode, the form the
 evaluator returns it in.
 Disagreement produces a `mismatch` status naming the differing result.
 Indeterminate results (including dynamic error holes) or unfinished tests
-produce `indet`. Matching failed assertions produce `failed-test`. These
+produce `indet`. A program with a test that fails as written produces
+`failed-test`. A test that fails only after the edit (the last literal is
+often what a test expects) does not, as long as both runs agree. These
 programs are excluded from the timing comparison. Separate untimed
 evaluations count trampoline steps on the prepared inputs.
 
@@ -184,9 +185,9 @@ sides uses the same programs, requiring a successful measurement and a
 positive median from-scratch time in every round. Over the programs
 measured on both sides the report also shows how often incremental
 evaluation is slower (by more than `TIME_PCT` percent), the median step
-ratio, the median share of time in the pre-pass and the ratio of summed
-times. It lists changes in counts. The job summary adds the full table
-and the programs that crossed into or out of being slower.
+ratio and the ratio of summed times. It lists changes in counts. The job
+summary adds the full table and the programs that crossed into or out of
+being slower.
 
 *Significant:* a program's incremental step count moves by the work
 counts' rule; a program measured on the base is not on the head; the head's
@@ -263,10 +264,17 @@ copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
 `bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
 and in the head; both sides run on the head's programs.
 
+So the base may be given a program it cannot read, for instance one in syntax
+that the PR adds. It then evaluates whatever it recovers, which may stop early
+or go wrong. Both harnesses record each program's number of static errors, and
+where the base has more than the head, its result is shown as `static-errors`
+and not compared.
+
 If the head's harness does not compile against the base, typically because
 the PR changes an API the harness calls and updates the harness to match, the
 base is built with its own harness instead, and the report says so (the two
-harnesses may then differ in what they measure). If that does not build
+harnesses may then differ in what they measure, and an older base harness
+without `static_errors` leaves the guard above off). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
 measurement is reported as not compared, and the rest of the report still runs.
 Only the first of these two turns the check red.
@@ -283,9 +291,10 @@ checks` and has to fix it in the same PR. The three bundles themselves are not
 part of `dune build`'s default target (nor of `make watch-test`), so nothing
 but the report, or asking for them by name, links them.
 
-The comparison and rendering (`bench/perf_report.py`) and the sticky comment
-(`bench/perf_comment.js`, run by the workflow's comment jobs) have tests,
-standard library only, which the workflow runs before measuring:
+The comparison and rendering (`bench/perf_report.py`), the sticky comment
+(`bench/perf_comment.js`, run by the workflow's comment jobs) and the builds in
+`bench/perf-compare.sh` (`bench/test_perf_compare.py`, which compiles nothing)
+have tests, standard library only, which the workflow runs before measuring:
 
 ```sh
 python3 -m unittest discover -s bench -p 'test_*.py'
@@ -354,7 +363,7 @@ benchmark as JSON the same way.
   iterate on that one benchmark with `hazel_bench`'s `--filter`.
 - **Incremental steps went up:** the cache reuses less after an edit than
   it did. The table shows the reused nodes next to the steps; compare the
-  program's reuse plan before and after (`ReusePass.reuse_pass`).
+  program's `IncrEval.reused` before and after.
 - **Something got faster:** good. If it is a budget program, lower the budget
   (`Test_PerfBudgets` will insist).
 
@@ -404,11 +413,12 @@ is the first slice of
 
 `bench/scaling/families.re` holds the program **families**, each a generator of
 programs of size `n`. For each, `bench/scaling/scaling.re` doubles `n` up to the
-family's largest size and counts the work of six stages: `parse` (text to
+family's largest size and counts the work of seven stages: `parse` (text to
 zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
-`eval` (cold), and `edit`, a digit typed into the middle of a program that is
-already open, through `Editor.Update` with the previous state. A family whose
-programs the fast parser cannot read may count only statics (`statics_only`).
+`eval` (cold), `edit`, a digit typed into the middle of a program that is
+already open, through `Editor.Update` with the previous state, and `re-eval`, the
+evaluation after that edit with the cache of the first. A family whose programs
+the fast parser cannot read may count only statics (`statics_only`).
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).
@@ -456,7 +466,8 @@ improvement and keeps it.
 
 1. Add an entry to `Families.all` in `bench/scaling/families.re`: a name; `text`,
    the program of size `n`; `edit_after`, a piece of that text about halfway
-   through, after which the edit types a digit; and `largest`, a power of two.
+   through, after which the edit types a digit; `largest`, a power of two; and
+   `probed`, whether to evaluate with everything probed.
    If `bench/` or a test already has a generator for it, use that one.
 2. Vary one thing. A program that gets both longer and deeper does not say which
    of the two costs too much.
