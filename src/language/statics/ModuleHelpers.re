@@ -226,9 +226,7 @@ let missing_items =
   ana_items
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(TypeManifest(t, _)) =>
-         Option.is_none(Sig.find_type_def(have, t))
+       | Some(member) => !Sig.contains(have, member)
        | None => false
        }
      );
@@ -241,9 +239,7 @@ let declared_items =
   have
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(TypeManifest(t, _)) =>
-         Option.is_some(Sig.find_type_def(want, t))
+       | Some(member) => Sig.contains(want, member)
        | None => false
        }
      );
@@ -398,8 +394,7 @@ let sealed =
         Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
       | None => item
       }
-    | Some(TypeManifest(name, _))
-        when Set.mem(mismatched_types, name) =>
+    | Some(TypeManifest(name, _)) when Set.mem(mismatched_types, name) =>
       switch (Sig.find_type_def(expected, name)) {
       | Some(expected) => Sig.map_typ(_ => expected, item)
       | None => item

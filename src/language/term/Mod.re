@@ -368,11 +368,13 @@ let value_bindings =
 
 /* The first binding, as in an association list. Evaluated modules normally
    have only one per name: in_front has dropped shadowed bindings. */
-let bindings_by_name = ObjectTable.memo_list(bindings =>
-  String.Map.of_alist_reduce(bindings, ~f=(first, _) => first)
-);
+let bindings_by_name =
+  ObjectTable.memo_list(bindings =>
+    String.Map.of_alist_reduce(bindings, ~f=(first, _) => first)
+  );
 
-let find_binding = (bindings, name) => Map.find(bindings_by_name(bindings), name);
+let find_binding = (bindings, name) =>
+  Map.find(bindings_by_name(bindings), name);
 
 /* The bindings of two module values paired by name, with the name: None unless both are
    values binding the same names, and neither has a hole item, which could bind
@@ -385,8 +387,7 @@ let paired_bindings =
   | (Some(b1), Some(b2)) when List.length(b1) == List.length(b2) =>
     b1
     |> List.map(~f=((x, v1)) =>
-         find_binding(b2, x)
-         |> Option.map(~f=v2 => (x, (v1, v2)))
+         find_binding(b2, x) |> Option.map(~f=v2 => (x, (v1, v2)))
        )
     |> Option.all
   | (Some(_) | None, Some(_) | None) => None
@@ -395,18 +396,19 @@ let paired_bindings =
 /* Member [name] of a module, which may be stuck on an item: its value, if an
    evaluated item binds it and no item from the stuck one on binds it again. */
 let member = {
-  let available = ObjectTable.memo_list(items => {
-    let (evaluated, pending) = split_pending(items);
-    /* Everything before the first pending item is a value. */
-    let bindings = value_bindings(evaluated) |> Option.value_exn;
-    let rebound =
-      switch (pending) {
-      | None => String.Set.empty
-      | Some((item, rest)) =>
-        List.concat_map([item, ...rest], ~f=labels) |> String.Set.of_list
-      };
-    (bindings, rebound);
-  });
+  let available =
+    ObjectTable.memo_list(items => {
+      let (evaluated, pending) = split_pending(items);
+      /* Everything before the first pending item is a value. */
+      let bindings = value_bindings(evaluated) |> Option.value_exn;
+      let rebound =
+        switch (pending) {
+        | None => String.Set.empty
+        | Some((item, rest)) =>
+          List.concat_map([item, ...rest], ~f=labels) |> String.Set.of_list
+        };
+      (bindings, rebound);
+    });
   (items, name) => {
     let (bindings, rebound) = available(items);
     Set.mem(rebound, name) ? None : find_binding(bindings, name);
@@ -416,11 +418,12 @@ let member = {
 /* The same of a module that went through `?`, where a hole item can be an item
    of any name: a member that an item after all of those binds. */
 let member_through_unknown = {
-  let after_holes = ObjectTable.memo_list(items =>
-    List.rev(items)
-    |> List.take_while(~f=item => !is_hole_item(item))
-    |> List.rev
-  );
+  let after_holes =
+    ObjectTable.memo_list(items =>
+      List.rev(items)
+      |> List.take_while(~f=item => !is_hole_item(item))
+      |> List.rev
+    );
   (items, name) => member(after_holes(items), name);
 };
 

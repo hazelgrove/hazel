@@ -81,6 +81,19 @@ let type_names: list(member) => list(string);
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
 let same_kind: (member, member) => bool;
+/* Each member with the scope of its preceding siblings. */
+type scope;
+type binding =
+  pri {
+    ty: TermBase.Typ.t,
+    before: scope,
+  };
+let empty_scope: scope;
+let bind: (scope, member) => scope;
+let by_name: list(member) => scope;
+let lookup: (scope, Grammar.member_root) => option(binding);
+let find_member:
+  (list(member), Grammar.member_root) => option(TermBase.Typ.t);
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
 let contains: (list(member), member) => bool;

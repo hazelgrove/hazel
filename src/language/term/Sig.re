@@ -216,30 +216,37 @@ let declared_value = (item: t): option((Var.t, Id.t)) =>
 
 /* All candidate sites in order. In a path only a module can be an
    intermediate value, which depends on the context at the use. */
-let value_sites = ObjectTable.memo_list(items =>
-  List.filter_map(items, ~f=item =>
-    Option.map(declared_value(item), ~f=((x, id)) => (x, (item, id)))
-  )
-  |> String.Map.of_alist_multi
-);
+let value_sites =
+  ObjectTable.memo_list(items =>
+    List.filter_map(items, ~f=item =>
+      Option.map(declared_value(item), ~f=((x, id)) => (x, (item, id)))
+    )
+    |> String.Map.of_alist_multi
+  );
 
 let value_name_id = (~accept=_ => true, items: list(t), name: Var.t) =>
   Map.find_multi(value_sites(items), name)
   |> List.find_map(~f=((item, id)) => accept(item) ? Some(id) : None);
 
-let type_sites = ObjectTable.memo_list(items =>
-  List.filter_map(items, ~f=(item: t) =>
-    switch (item.term) {
-    | SigType(tp, _) =>
-      TermBase.TPat.head_name_of(tp)
-      |> Option.map(~f=x => (TyVar.written(x), IdTagged.rep_id(tp)))
-    | SigLet(_) | SigModule(_) | Invalid(_) | EmptyHole | MultiHole(_) => None
-    }
-  )
-  |> String.Map.of_alist_multi
-);
+let type_sites =
+  ObjectTable.memo_list(items =>
+    List.filter_map(items, ~f=(item: t) =>
+      switch (item.term) {
+      | SigType(tp, _) =>
+        TermBase.TPat.head_name_of(tp)
+        |> Option.map(~f=x => (TyVar.written(x), IdTagged.rep_id(tp)))
+      | SigLet(_)
+      | SigModule(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => None
+      }
+    )
+    |> String.Map.of_alist_multi
+  );
 
-let type_name_id = (items, name) => List.hd(Map.find_multi(type_sites(items), name));
+let type_name_id = (items, name) =>
+  List.hd(Map.find_multi(type_sites(items), name));
 
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,
@@ -371,7 +378,8 @@ let declares_type = (item: t) =>
   };
 
 let declarations = (items: list(t)): list((t, option((string, TyVar.t)))) =>
-  List.folding_map(items, ~init=(String.Set.empty, String.Set.empty), ~f=(seen, item) =>
+  List.folding_map(
+    items, ~init=(String.Set.empty, String.Set.empty), ~f=(seen, item) =>
     switch (declared_by(item)) {
     | Some((written, _) as declares) =>
       let (types, values) = seen;
@@ -381,21 +389,34 @@ let declarations = (items: list(t)): list((t, option((string, TyVar.t)))) =>
         (seen, (item, None));
       } else {
         let names = Set.add(names, written);
-        (type_ ? (names, values) : (types, names), (item, Some(declares)));
+        (
+          type_ ? (names, values) : (types, names),
+          (item, Some(declares)),
+        );
       };
     | None => (seen, (item, None))
     }
   );
 
-let value_names = ObjectTable.memo_list(List.filter_map(~f=fun
-  | Val(x, _) => Some(x)
-  | TypeManifest(_) => None
-));
+let value_names =
+  ObjectTable.memo_list(
+    List.filter_map(
+      ~f=
+        fun
+        | Val(x, _) => Some(x)
+        | TypeManifest(_) => None,
+    ),
+  );
 
-let type_names = ObjectTable.memo_list(List.filter_map(~f=fun
-  | TypeManifest(x, _) => Some(x)
-  | Val(_) => None
-));
+let type_names =
+  ObjectTable.memo_list(
+    List.filter_map(
+      ~f=
+        fun
+        | TypeManifest(x, _) => Some(x)
+        | Val(_) => None,
+    ),
+  );
 
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
@@ -407,32 +428,92 @@ let same_kind = (a: member, b: member) =>
   | (TypeManifest(_), Val(_)) => false
   };
 
-/* The first member of each name and kind wins. As in Ctx.names_of,
-   extending a list shares the index of its tail: resolved_items looks up
-   siblings in successively longer lists, newest first. */
-let by_name = {
-  let table = ObjectTable.create();
-  let rec index = ms =>
-    switch (ms) {
-    | [] => (String.Map.empty, String.Map.empty)
-    | [m, ...rest] =>
-      ObjectTable.find_or_add(table, ms, () => {
-        let (values, types) = index(rest);
-        switch (m) {
-        | Val(key, data) => (Map.set(values, ~key, ~data), types)
-        | TypeManifest(key, data) => (values, Map.set(types, ~key, ~data))
-        };
-      })
-    };
-  index;
+/* A scope of members, extended by one as each item is read. */
+type scope = {
+  values: String.Map.t(binding),
+  types: String.Map.t(binding),
+}
+and binding = {
+  ty: TermBase.Typ.t,
+  before: scope,
 };
 
-let find_value = (ms, name) => Map.find(fst(by_name(ms)), name);
+let empty_scope = {
+  values: String.Map.empty,
+  types: String.Map.empty,
+};
 
-let find_type_def = (ms, name) => Map.find(snd(by_name(ms)), name);
+let extend = (scope, ~before, m) =>
+  switch (m) {
+  | Val(key, ty) => {
+      ...scope,
+      values:
+        Map.set(
+          scope.values,
+          ~key,
+          ~data={
+            ty,
+            before,
+          },
+        ),
+    }
+  | TypeManifest(key, ty) => {
+      ...scope,
+      types:
+        Map.set(
+          scope.types,
+          ~key,
+          ~data={
+            ty,
+            before,
+          },
+        ),
+    }
+  };
 
-let contains = (ms, m) =>
-  Option.is_some(switch (m) {
-  | Val(x, _) => find_value(ms, x)
-  | TypeManifest(x, _) => find_type_def(ms, x)
-  });
+let bind = (scope, m) => extend(scope, ~before=scope, m);
+
+let lookup = (scope, root: Grammar.member_root) =>
+  switch (root) {
+  | ValueRoot(name) => Map.find(scope.values, name)
+  | TypeRoot(name) => Map.find(scope.types, name)
+  };
+
+let has = (scope, m) =>
+  switch (m) {
+  | Val(x, _) => Map.mem(scope.values, x)
+  | TypeManifest(x, _) => Map.mem(scope.types, x)
+  };
+
+/* The first member of each name and kind wins. Remember the scope just
+   before it as well: a path through a hidden sibling needs that scope.
+   Until the first duplicate, the two scopes are one. */
+let by_name =
+  ObjectTable.memo_list(ms =>
+    List.fold(
+      ms,
+      ~init=(empty_scope, empty_scope),
+      ~f=((first, before), m) => {
+        let next = bind(before, m);
+        let first =
+          if (has(first, m)) {
+            first;
+          } else if (phys_equal(first, before)) {
+            next;
+          } else {
+            extend(first, ~before, m);
+          };
+        (first, next);
+      },
+    )
+    |> fst
+  );
+
+let find_member = (ms, root) =>
+  lookup(by_name(ms), root) |> Option.map(~f=b => b.ty);
+
+let find_value = (ms, name) => find_member(ms, ValueRoot(name));
+
+let find_type_def = (ms, name) => find_member(ms, TypeRoot(name));
+
+let contains = (ms, m) => has(by_name(ms), m);

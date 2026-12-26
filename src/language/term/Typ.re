@@ -1185,14 +1185,6 @@ let rec members_seen = (ty: t): members_seen =>
   | TypeMember(_) => NotSeen
   };
 
-/* A path from outside finds even later members. A module hides a type
-   of the same name on the way to a further label (project_named). */
-let through_path = (all, self, { root, path, _ }: Grammar.member_ref) =>
-  switch (root, path) {
-  | (TypeRoot(name), [_, ..._]) when Option.is_some(Sig.find_value(all, name)) => None
-  | (TypeRoot(name) | ValueRoot(name), _) => Some(project(self, [name, ...path]))
-  };
-
 /* VALID for good. Reading without a path depends only on the items.
    Even different types enclosing the same items share that reading. */
 let read_signatures = ObjectTable.create();
@@ -1201,14 +1193,16 @@ let read_signatures = ObjectTable.create();
    (`this.T`, `this.I.T`) is replaced by what it refers to, the member's
    definition or, given the module path [self] the signature is read through, the
    member of that path (`self.T`, `self.I.T`). */
-let resolved_items =
-    (~self: option(t)=?, s: Grammar.signature(IdTagged.IdTag.t))
-    : list(Sig.t) => {
+let (resolved_items, sig_member) = {
   let rec go = (~self: option(t), s): list(Sig.t) => {
     let items = ClosedSig.items(Sig.closed(s));
     switch (self, items) {
-    | (None, [_, ..._]) => ObjectTable.find_or_add(read_signatures, items, () => read(~self, items))
-    | (Some(_), _) | (None, []) => read(~self, items)
+    | (None, [_, ..._]) =>
+      ObjectTable.find_or_add(read_signatures, items, () =>
+        read(~self, items)
+      )
+    | (Some(_), _)
+    | (None, []) => read(~self, items)
     };
   }
   and read = (~self, items) => {
@@ -1217,42 +1211,56 @@ let resolved_items =
       List.fold_left(
         ~f=
           ((members, acc), item: Sig.t) => {
-            let item =
-              Sig.map_typ(
-                map_member_refs(~f=(member, _) =>
-                  switch (Option.bind(self, ~f=self => through_path(all, self, member))) {
-                  | Some(ty) => ty
-                  /* A path to nothing is unknown, as any is. */
-                  | None =>
-                    member_of(members, member)
-                    |> Option.value(~default=Unknown(Internal) |> temp)
-                  }
-                ),
-                item,
-              );
+            let item = Sig.map_typ(resolve(~self, all, members), item);
             let members =
-              switch (Sig.member_of_item(item)) {
-              | Some(member) => [member, ...members]
-              | None => members
-              };
+              lazy(
+                switch (Sig.member_of_item(item)) {
+                | Some(member) => Sig.bind(Lazy.force(members), member)
+                | None => Lazy.force(members)
+                }
+              );
             (members, [item, ...acc]);
           },
-        ~init=([], []),
+        ~init=(lazy(Sig.empty_scope), []),
         items,
       );
     List.rev(rev);
   }
-  /* What a reference leads to among [members], each already read on its own. */
-  and member_of =
-      (members: list(Sig.member), { root, path, _ }: Grammar.member_ref)
-      : option(t) =>
-    (
-      switch (root) {
-      | ValueRoot(name) => Sig.find_value(members, name)
-      | TypeRoot(name) => Sig.find_type_def(members, name)
-      }
+  /* A path from outside finds even later members. A value hides a type
+     of the same name on the way to a further label (project_named).
+     For a single lookup [before] holds the original types, for a whole
+     reading they have already been resolved. */
+  and resolve = (~self, ~single=false, all, before, ty) =>
+    map_member_refs(
+      ~f=
+        ({ root, path, _ }, _) => {
+          let hidden =
+            Option.is_some(self)
+            && (
+              switch (root, path) {
+              | (TypeRoot(name), [_, ..._]) =>
+                Option.is_some(Sig.find_value(all, name))
+              | (TypeRoot(_), [])
+              | (ValueRoot(_), _) => false
+              }
+            );
+          switch (self) {
+          | Some(self) when !hidden =>
+            let (ValueRoot(name) | TypeRoot(name)): Grammar.member_root = root;
+            project(self, [name, ...path]);
+          | Some(_)
+          | None =>
+            switch (Sig.lookup(Lazy.force(before), root)) {
+            | None => Unknown(Internal) |> temp
+            | Some({ ty, before }) =>
+              let ty =
+                single ? resolve(~self, ~single, all, lazy(before), ty) : ty;
+              member_in(ty, path);
+            }
+          };
+        },
+      ty,
     )
-    |> Option.map(~f=ty => member_in(ty, path))
   /* The type [path] leads to from [ty]. Where it goes on through a label that is
      both a value's and a type's, it is the module's if that is one, as in
      project_named. */
@@ -1280,35 +1288,23 @@ let resolved_items =
       };
     Option.value(through, ~default=project(ty, path));
   };
-  go(~self, s);
+  /* Through a path only the selected type needs reading. Without one,
+     share the reading of the whole signature, including nested paths. */
+  let sig_member = (~self=?, s, root) =>
+    switch (self) {
+    | None => Sig.find_member(Sig.members(go(~self, s)), root)
+    | Some(_) =>
+      let all = Sig.members(ClosedSig.items(Sig.closed(s)));
+      Sig.lookup(Sig.by_name(all), root)
+      |> Option.map(~f=({ ty, before }: Sig.binding) =>
+           resolve(~self, ~single=true, all, lazy(before), ty)
+         );
+    };
+  ((~self=?, s) => go(~self, s), sig_member);
 };
 
 let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
   Sig.members(resolved_items(~self?, s));
-
-/* Read only the selected type through this path. If a sibling is hidden
-   from outside, its definition must instead be read in the scope of the
-   earlier items, exactly as in the whole-signature reading. */
-let sig_member = (~self=?, s, root: Grammar.member_root) => {
-  let find = ms =>
-    switch (root) {
-    | ValueRoot(name) => Sig.find_value(ms, name)
-    | TypeRoot(name) => Sig.find_type_def(ms, name)
-    };
-  switch (self) {
-  | None => find(sig_members(s))
-  | Some(self) =>
-    let all = Sig.members(ClosedSig.items(Sig.closed(s)));
-    With_return.with_return(exit =>
-      Option.map(find(all), ~f=map_member_refs(~f=(member, _) =>
-        switch (through_path(all, self, member)) {
-        | Some(ty) => ty
-        | None => exit.return(find(sig_members(~self, s)))
-        }
-      ))
-    );
-  };
-};
 
 /* Whether `name` is bound in ctx: as a type, or as a value, which roots
    paths (`m` in `m.T`). Written types enter statics through
@@ -5117,26 +5113,32 @@ let leave_scope =
     go(ty);
   };
 
+let continues = (ctx, ~through_tuple, ty) =>
+  switch (term_of(head_type(ctx, ty))) {
+  | Sig(_)
+  | Unknown(_) => true
+  | Prod(_) => through_tuple
+  /* Nothing else has members or entries. */
+  | _ => false
+  };
+
+let sig_module_member = (ctx, items, name) => {
+  let members = Sig.members(items);
+  Option.exists(
+    Sig.find_value(members, name),
+    ~f=continues(ctx, ~through_tuple=false),
+  )
+  || Option.exists(
+       Sig.find_type_def(members, name),
+       ~f=continues(ctx, ~through_tuple=true),
+     );
+};
+
 let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
   let members = Sig.members(items);
-  let continues = (~through_tuple, ty) =>
-    switch (term_of(head_type(ctx, ty))) {
-    | Sig(_)
-    | Unknown(_) => true
-    | Prod(_) => through_tuple
-    /* Nothing else has members or entries. */
-    | _ => false
-    };
   let continuing = (~through_tuple, names, find) =>
-    List.filter(
-      ~f=
-        x =>
-          Option.value_map(
-            find(members, x),
-            ~default=false,
-            ~f=continues(~through_tuple),
-          ),
-      names,
+    List.filter(names, ~f=x =>
+      Option.exists(find(members, x), ~f=continues(ctx, ~through_tuple))
     );
   continuing(~through_tuple=false, Sig.value_names(members), Sig.find_value)
   @ continuing(
@@ -6984,8 +6986,7 @@ and meet_terms =
     let read1 = resolved_items(Closed(xs));
     let members1 = Sig.members(read1);
     let members2 = sig_members(Closed(ys));
-    let lacks = members =>
-      List.filter(~f=m => !Sig.contains(members, m));
+    let lacks = members => List.filter(~f=m => !Sig.contains(members, m));
     let only1 = lacks(members2, members1);
     let only2 = lacks(members1, members2);
     if (!List.is_empty(only1)

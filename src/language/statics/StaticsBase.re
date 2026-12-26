@@ -129,7 +129,8 @@ module Map = {
         let is_module_item = (item: Sig.t) =>
           Option.exists(Sig.typ_of_item(item), ~f=Typ.is_module(ctx));
         Option.first_some(
-          goes_on ? Sig.value_name_id(~accept=is_module_item, resolved, name) : None,
+          goes_on
+            ? Sig.value_name_id(~accept=is_module_item, resolved, name) : None,
           Sig.type_name_id(resolved, name),
         );
       | None =>

@@ -166,9 +166,12 @@ let module_values = n =>
 
 let module_uses = (~nested, n) => {
   let (body, path) =
-    nested ? ("module N = { " ++ module_values(n) ++ " }", "M.N")
-    : (module_values(n), "M");
-  "module M = { " ++ body ++ " } in\n"
+    nested
+      ? ("module N = { " ++ module_values(n) ++ " }", "M.N")
+      : (module_values(n), "M");
+  "module M = { "
+  ++ body
+  ++ " } in\n"
   ++ repeat(n, i => Printf.sprintf("let y%d = %s.x%d in\n", i, path, i))
   ++ "0";
 };
@@ -182,7 +185,9 @@ let module_checked = n =>
 
 /* The definition that every annotation needs is at the end. */
 let module_type_uses = n =>
-  "module M = { " ++ module_values(n) ++ "; type T = Int } in\n"
+  "module M = { "
+  ++ module_values(n)
+  ++ "; type T = Int } in\n"
   ++ repeat(n, i => Printf.sprintf("let y%d : M.T = 0 in\n", i))
   ++ "0";
 

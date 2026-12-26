@@ -6516,12 +6516,13 @@ and resolved_utyp_to_info_map_once =
       | Some(items) =>
         let items = ClosedSig.items(items);
         let members = path_members(items);
+        let has = name =>
+          path_is_module
+            ? Typ.sig_module_member(ctx, items, name)
+            : Option.is_some(Sig.find_type_def(Sig.members(items), name));
         let marks =
           switch (label.term) {
-          | Label(name)
-              when
-                !Sig.has_hole_item(items)
-                && !List.mem(members, name, ~equal=String.equal) => [
+          | Label(name) when !Sig.has_hole_item(items) && !has(name) => [
               Mark.ModuleTypeMemberNotFound(
                 path_member,
                 {

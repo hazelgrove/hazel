@@ -668,7 +668,8 @@ let sig_members:
 
 /* One member, with the same reading as [sig_members]. */
 let sig_member:
-  (~self: t=?, Grammar.signature(IdTagged.IdTag.t), Grammar.member_root) => option(t);
+  (~self: t=?, Grammar.signature(IdTagged.IdTag.t), Grammar.member_root) =>
+  option(t);
 
 /* [ty], the type of an item of a signature, with [f] of each reference to another
    member of that signature in its place, given the reference itself as a type. */
@@ -751,6 +752,7 @@ let spell_out: (~def: TyVar.t => option(t), t) => t;
    (`M.P.T`), as a path is read: value members whose type is a
    signature, type members defined as a signature or a labeled tuple, and
    either kind when its type is unknown. */
+let sig_module_member: (Ctx.t, list(Sig.t), Var.t) => bool;
 let sig_module_member_names: (Ctx.t, list(Sig.t)) => list(Var.t);
 
 /* A function inside a type: its type, and the signature members it is
