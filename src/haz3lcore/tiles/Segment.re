@@ -1440,20 +1440,31 @@ let split_space_run = (seg: t): (list(Piece.t), t) => {
   go([], seg);
 };
 
+/* Sharing check: the same list, or the same objects element for element. */
+let ptr_eq = (a: t, b: t): bool =>
+  phys_equal(a, b)
+  || List.length(a) == List.length(b)
+  && List.for_all2_exn(a, b, ~f=phys_equal);
+
 /* Apply a segment-level transform top-down, recursing into the tile
-   children of the transformed result */
-let rec map_deep = (f: t => t, seg: t): t =>
-  f(seg)
-  |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) =>
-         Piece.Tile({
-           ...t,
-           children: List.map(~f=map_deep(f), t.children),
-         })
-       | p => p
-       }
-     );
+   children of the transformed result. Identity-preserving: a tile whose
+   children all come back as the same objects is kept, and so is a segment
+   whose pieces all do (see ZipperBase.MapPiece). */
+let rec map_deep = (f: t => t, seg: t): t => {
+  let out =
+    f(seg)
+    |> List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) =>
+           let t' = Tile.map_children(map_deep(f), t);
+           phys_equal(t', t) ? p : Piece.Tile(t');
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => p
+         }
+       );
+  ptr_eq(out, seg) ? seg : out;
+};
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
    Stack-safe along the segment, like [fold_right]. */
@@ -1546,37 +1557,47 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
-  /* Assign new ids for every piece in segment */
-  let rec replace = (seg: t): t => List.map(~f=replace_piece, seg)
-  and replace_piece = (~id=?, p: Piece.t): Piece.t => {
-    let id = Option.value(~default=Id.mk(), id);
-    switch (p) {
-    | Tile(t) =>
-      Tile({
-        ...t,
-        children: List.map(~f=replace, t.children),
-        id,
-      })
-    | Grout(grout) =>
-      Grout({
-        ...grout,
-        id,
-      })
-    | Secondary(w) =>
-      Secondary({
-        ...w,
-        id,
-      })
-    | Projector(p) =>
-      /* Need to keep projector and contained piece id in-sync */
-      let id = Id.mk();
-      let syntax = replace_piece(~id, p.syntax);
-      Projector({
-        ...p,
-        syntax,
-        id,
-      });
-    };
+  /* Assign new ids for every piece in segment, one new id for each old one:
+     pieces that shared an id (the shards of an unfinished form, a projector
+     and its syntax) still do. Also returns the renaming. */
+  let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
+    let renaming = ref(Id.Map.empty);
+    let fresh = id =>
+      switch (Id.Map.find(renaming^, id)) {
+      | Some(id) => id
+      | None =>
+        let new_id = Id.mk();
+        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+        new_id;
+      };
+    let rec segment = (seg: t): t => List.map(~f=piece, seg)
+    and piece = (p: Piece.t): Piece.t =>
+      switch (p) {
+      | Tile(t) =>
+        Tile({
+          ...t,
+          children: List.map(~f=segment, t.children),
+          id: fresh(t.id),
+        })
+      | Grout(grout) =>
+        Grout({
+          ...grout,
+          id: fresh(grout.id),
+        })
+      | Secondary(w) =>
+        Secondary({
+          ...w,
+          id: fresh(w.id),
+        })
+      | Projector(p) =>
+        Projector({
+          ...p,
+          syntax: piece(p.syntax),
+          id: fresh(p.id),
+        })
+      };
+    let seg = segment(seg);
+    (seg, renaming^);
   };
 
   /* Get all piece ids in the segment */
@@ -1739,9 +1760,3 @@ module SecondaryCollection = {
     | Skel.Nonconvex_segment => Id.Map.empty
     };
 };
-
-/* Sharing check used by scoped structural cleanup. */
-let ptr_eq = (a: t, b: t): bool =>
-  phys_equal(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=phys_equal);

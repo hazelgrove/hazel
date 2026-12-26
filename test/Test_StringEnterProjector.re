@@ -81,23 +81,7 @@ let join_roundtrip = (name, source) =>
   );
 
 /* One action, reporting failure rather than failing the test. */
-let attempt = (a: Action.t, z: Zipper.t) => {
-  let settings = Test_Editing.default_settings;
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let statics =
-    CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-  Perform.go(
-    ~settings,
-    ~statics,
-    ~syntax=CachedSyntax.init(z),
-    a,
-    {
-      zipper: z,
-      col_target: None,
-    },
-    ~root=Exp,
-  );
-};
+let attempt = (a: Action.t, z: Zipper.t) => Test_Editing.perform_one(a, z);
 
 /* Two-character selection ending at the caret. */
 let select_left = source =>

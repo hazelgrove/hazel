@@ -67,12 +67,11 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode: bool) =>
-    CodeExercise.persist({ eds: exercise.editors }, ~instructor_mode);
+  let persist = (exercise: t) =>
+    CodeExercise.persist({ eds: exercise.editors }, ~spec=exercise.spec);
 
-  let unpersist = (~instructor_mode, spec, persistent) => {
-    let editors =
-      CodeExercise.unpersist(~spec, ~instructor_mode, persistent).eds;
+  let unpersist = (spec, persistent) => {
+    let editors = CodeExercise.unpersist(~spec, persistent).eds;
     let term_item_to_cell =
         (item: CodeExercise.TermItem.t): CellEditor.Model.t => {
       CellEditor.Model.mk(item.editor);
@@ -731,6 +730,7 @@ module View = {
               },
             ~inject=a => inject(Editor(this_pos, a)),
             ~result_kind=result_kind(),
+            ~lines=true,
             ~caption=
               switch (this_pos) {
               | HiddenBugs(n) =>
@@ -742,7 +742,6 @@ module View = {
                 )
               | _ => CellCommon.caption(caption, ~rest=?subcaption)
               },
-            ~lines=true,
             cell,
           ),
         ]

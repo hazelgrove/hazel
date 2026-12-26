@@ -390,6 +390,7 @@ module F =
     let scrut_editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           fun
           | MakeActive => take_focus(Scrut()),
@@ -405,6 +406,7 @@ module F =
               | None => None
               },
           }),
+        ~lines=false,
         ~dynamics=Dynamics.Map.empty,
         model.scrut,
       );

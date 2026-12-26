@@ -6,6 +6,7 @@ let annotation_trace: TermBase.Any.t => list(IdTagged.annotation_entry);
 let is_exp: t => option(TermBase.Exp.t);
 let is_pat: t => option(TermBase.Pat.t);
 let is_typ: t => option(TermBase.Typ.t);
+let is_tpat: t => option(TermBase.TPat.t);
 let is_drv_exp: t => option(DrvTermBase.Exp.t);
 let drv_hole: list(TermBase.Any.t) => DrvTermBase.type_hole;
 let is_mod: t => option(TermBase.Mod.t);
@@ -26,4 +27,6 @@ let value_at_eq: (Id.t, t) => option(t);
 /* The value of the entry whose label has the id, if it is an entry of this
    term. */
 let value_at_label: (Id.t, t) => option(t);
+/* The term with each type in it as it is shown to somebody (Typ.cut_to_show). */
+let with_types_cut: t => t;
 let written_apart: t => t;

@@ -52,6 +52,13 @@ type ordered('a) = t('a);
 
 let equal_ordered = eq => List.equal(equal_constructor(eq));
 
+/* Whether a sum type was written with a leading plus. Only the number of its
+   ids says so: that parse has one for each variant, a bare `A + B` one for each
+   separator, and an evaluated sum a single one. One variant alone always has
+   the plus. */
+let has_leading_plus = (~ids: list(Id.t), m: t('a)): bool =>
+  List.length(m) <= 1 || List.length(ids) >= List.length(m);
+
 let is_empty = (x: t('a)): bool =>
   List.for_all(
     ~f=
@@ -94,9 +101,9 @@ let free_variables = (f, m) =>
     m,
     ~f=
       fun
-      | Variant(_, _, Some(value)) => f(value)
-      | Variant(_, _, None)
-      | BadEntry(_) => [],
+      | Variant(_, _, Some(value))
+      | BadEntry(value) => f(value)
+      | Variant(_, _, None) => [],
   );
 
 /* computes all three regions of a venn diagram of two sets represented as lists */
@@ -141,8 +148,43 @@ let meet_entry =
   | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => None
   };
 
+let has_payload = ((x, _): (variant('a), variant('a))): bool =>
+  switch (x) {
+  | Variant(_, _, Some(_)) => true
+  | Variant(_, _, None)
+  | BadEntry(_) => false
+  };
+
+/* The pairs that two sums share, each with its place, in an order that does not
+   depend on theirs: those with the smallest payloads first. */
+let smallest_first = (~size: 'a => int, pairs) => {
+  let placed = List.mapi(pairs, ~f=(place, pair) => (place, pair));
+  if (List.count(pairs, ~f=has_payload) < 2) {
+    placed;
+  } else {
+    let key = entry =>
+      switch (entry) {
+      | Variant(ctr, _, Some(payload)) => (size(payload), ctr)
+      | Variant(ctr, _, None) => (0, ctr)
+      | BadEntry(_) => (0, "")
+      };
+    List.map(
+      placed,
+      ~f=((_, (x, y)) as pair) => {
+        let (size, ctr) = key(x);
+        ((size + fst(key(y)), ctr), pair);
+      },
+    )
+    |> List.stable_sort(~compare=((a, _), (b, _)) =>
+         Tuple2.compare(~cmp1=Int.compare, ~cmp2=String.compare, a, b)
+       )
+    |> List.map(~f=snd);
+  };
+};
+
 let meet =
     (
+      ~size: 'a => int,
       eq: ('a, 'a) => bool,
       meet: ('a, 'a) => option('a),
       m1: t('a),
@@ -150,24 +192,39 @@ let meet =
     )
     : option(t('a)) => {
   let (inter, left, right) = venn_regions(same_constructor(eq), m1, m2);
-  let meet_entries = List.filter_map(~f=meet_entry(meet), inter);
-  if (List.length(meet_entries) == List.length(inter)) {
+  /* The constructors are compared before any payload: they decide most
+     mismatches, and to meet the payloads of two recursive types is to
+     unfold them. First, that each has a payload on both sides or on
+     neither; then the entries only one side has. */
+  let* _ = OptUtil.traverse(meet_entry((value, _) => Some(value)), inter);
+  let* unmatched =
     switch (
       has_good_entry(left),
       has_bad_entry(m1),
       has_good_entry(right),
       has_bad_entry(m2),
     ) {
-    | (_, true, _, true) => Some(meet_entries @ left @ right)
-    | (false, true, _, _) => Some(meet_entries @ right)
-    | (_, _, false, true) => Some(meet_entries @ left)
-    | _ when List.is_empty(left) && List.is_empty(right) =>
-      Some(meet_entries)
+    | (_, true, _, true) => Some(left @ right)
+    | (false, true, _, _) => Some(right)
+    | (_, _, false, true) => Some(left)
+    | _ when List.is_empty(left) && List.is_empty(right) => Some([])
     | _ => None
     };
-  } else {
-    None;
-  };
+  /* Then the payloads, up to the first without a meet. A small one tells soon
+     what a recursive one may tell only after many calls, or not before the meet
+     gives up. */
+  let+ entries =
+    OptUtil.fold_left_opt(
+      (entries, (place, pair)) => {
+        let+ entry = meet_entry(meet, pair);
+        [(place, entry), ...entries];
+      },
+      smallest_first(~size, inter),
+      [],
+    );
+  let in_place =
+    List.sort(entries, ~compare=((a, _), (b, _)) => Int.compare(a, b));
+  List.map(in_place, ~f=snd) @ unmatched;
 };
 
 let match_synswitch =
@@ -215,16 +272,6 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
     )
   | _ => false
   };
-};
-
-let map = (type a, f: option(a) => option(a), m: t(a)): t(a) => {
-  List.map(
-    ~f=
-      fun
-      | Variant(ctr, args, value) => Variant(ctr, args, f(value))
-      | BadEntry(value) => BadEntry(value),
-    m,
-  );
 };
 
 let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {

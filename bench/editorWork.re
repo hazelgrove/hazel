@@ -58,14 +58,15 @@ let zipper_of = (text: string): Zipper.t =>
    pipeline is keyed on syntax that includes ids, so this is a program
    none of them has seen, without clearing anything. */
 let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => [Segment.IDs.replace_piece(p)], z);
+  ZipperBase.MapPiece.go(p => fst(Segment.IDs.replace([p])), z);
 
 /* --- The pipeline --- */
 
-let statics = (z: Zipper.t): CachedStatics.t =>
+let statics =
+    (~settings=settings, ~is_dynamic_term=true, z: Zipper.t): CachedStatics.t =>
   CachedStatics.init(
     ~settings,
-    ~is_dynamic_term=true,
+    ~is_dynamic_term,
     ~stitch=Fun.id,
     ~root=Exp,
     z,
@@ -73,6 +74,7 @@ let statics = (z: Zipper.t): CachedStatics.t =>
 
 let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
   CachedSyntax.mk(
+    ~show_implicit_quantifiers=false,
     ~info_map=st.info_map,
     ~dyn_map=Id.Map.empty,
     ~elaborated=Some(st.elaborated),

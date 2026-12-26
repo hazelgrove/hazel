@@ -65,6 +65,9 @@ module Store: {
     (Haz3lcore.Id.t, ~default: unit => TutorialMode.Model.persistent) =>
     TutorialMode.Model.persistent;
   let save: Model.t => unit;
+  /* Saves what went off screen or changed there when `from` became the
+     given model. */
+  let save_left: (~from: Model.t, Model.t) => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load: unit => Model.persistent;
@@ -88,7 +91,6 @@ module Update: {
     | ExportSubmission
     | ExportTransitionary;
   let export_exercise_module: Model.t => unit;
-  let export_submission: (~globals: Globals.t) => unit;
   let export_transitionary: Model.t => unit;
   let update:
     (~globals: Globals.t, ~schedule_action: 'a, t, Model.t) =>

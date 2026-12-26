@@ -68,7 +68,7 @@ module View: {
         ]
           =?,
       ~locked: bool=?,
-      ~lines: bool=?,
+      ~lines: bool,
       ~cull: bool=?,
       ~scroll_code: bool=?,
       Model.t

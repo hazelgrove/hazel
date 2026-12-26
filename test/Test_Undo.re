@@ -186,6 +186,7 @@ let probe_updated =
     });
   let info =
     Haz3lcore.ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=false,
       Haz3lcore.ProjectorCore.mk(~id, Probe, syntax, entry.model),
       ~sample_focus=z.refractors.sample_focus,
       ~statics=Language.Statics.Map.empty,
@@ -240,7 +241,7 @@ let calculate_stepper =
       input(
         Language.SemanticCtx.of_ctx_and_env(
           Language.Builtins.ctx_init(None),
-          Language.Builtins.closure_env,
+          Language.Builtins.env_init,
         ),
       ),
     input(exp),
@@ -497,18 +498,18 @@ let tests = (
             ~instructor_mode=false,
             Lazy.force(List.hd_exn(TutorialSettings.lessons).spec),
           );
-        let test_map: Language.TestMap.t = [
-          (
-            marker_id,
-            [
+        let test_map: Language.TestMap.t =
+          Language.TestMap.extend(
+            (
+              marker_id,
               {
                 exp: Language.Exp.fresh(EmptyHole),
                 status: Pass,
                 hint: None,
               },
-            ],
-          ),
-        ];
+            ),
+            Language.TestMap.empty,
+          );
         let hidden_tests: CellEditor.Model.t = {
           ...lesson.cells.hidden_tests,
           result: {

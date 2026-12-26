@@ -41,7 +41,9 @@ module Store: {
   let load_config: (~settings: 'a) => ConfigurationMode.Model.t;
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
-  let save: (~instructor_mode: bool, Model.t) => unit;
+  let save: (~autosave: bool=?, Model.t) => unit;
+  /* Saves what left the screen when `from` became the given model. */
+  let save_left: (~from: Model.t, Model.t) => unit;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };

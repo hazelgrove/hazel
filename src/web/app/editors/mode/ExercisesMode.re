@@ -35,12 +35,10 @@ module Model = {
     exercise_data: list((Haz3lcore.Id.t, persistent_exercise)),
   };
 
-  let persist_exercise =
-      (~instructor_mode, exercise: exercise): persistent_exercise =>
+  let persist_exercise = (exercise: exercise): persistent_exercise =>
     switch (exercise) {
-    | Code(e) => PCode(CodeExerciseMode.Model.persist(~instructor_mode, e))
-    | Derivation(e) =>
-      PDerivation(DerivationExerciseMode.Model.persist(~instructor_mode, e))
+    | Code(e) => PCode(CodeExerciseMode.Model.persist(e))
+    | Derivation(e) => PDerivation(DerivationExerciseMode.Model.persist(e))
     | Theorem(e) => PTheorem(TheoremExerciseMode.Model.persist(e))
     };
 
@@ -67,8 +65,7 @@ module Model = {
       )
       : exercise =>
     switch (spec, persistent) {
-    | (Code(s), PCode(p)) =>
-      Code(CodeExerciseMode.Model.unpersist(~instructor_mode, s, p))
+    | (Code(s), PCode(p)) => Code(CodeExerciseMode.Model.unpersist(s, p))
     | (Code(s), _) =>
       Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
     | (Derivation(s), PDerivation(p)) =>
@@ -216,9 +213,9 @@ module StoreExerciseKey =
   });
 
 module Store = {
-  let save_exercise = (exercise: Model.exercise, ~instructor_mode) => {
+  let save_exercise = (exercise: Model.exercise) => {
     let key = Model.get_exercise_id(exercise);
-    let value = Model.persist_exercise(exercise, ~instructor_mode);
+    let value = Model.persist_exercise(exercise);
     module S =
       Store.F({
         [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -232,7 +229,7 @@ module Store = {
   let init_exercise = (~settings, spec, ~instructor_mode) => {
     let key = Model.id_of_spec(spec);
     let exercise = Model.exercise_of_spec(spec, ~settings, ~instructor_mode);
-    save_exercise(exercise, ~instructor_mode);
+    save_exercise(exercise);
     StoreExerciseKey.save(key);
     exercise;
   };
@@ -246,18 +243,25 @@ module Store = {
         let default = () =>
           spec
           |> Model.exercise_of_spec(~settings, ~instructor_mode)
-          |> Model.persist_exercise(~instructor_mode);
+          |> Model.persist_exercise;
         let key = Store.Exercise(key);
       });
     S.load();
   };
 
-  let save = (model: Model.t, ~instructor_mode) => {
+  let save = (model: Model.t) => {
     let exercise = List.nth_exn(model.exercises, model.current);
     let key = Model.get_exercise_id(exercise);
-    save_exercise(exercise, ~instructor_mode);
+    save_exercise(exercise);
     StoreExerciseKey.save(key);
   };
+
+  let save_left = (~from: Model.t, to_: Model.t) =>
+    Store.off_screen_unsaved(
+      ~from=(from.current, from.exercises),
+      (to_.current, to_.exercises),
+    )
+    |> List.iter(~f=save_exercise);
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
@@ -279,7 +283,26 @@ module Store = {
     };
   };
 
-  let export = (~settings, ~instructor_mode) =>
+  let export = (~settings, ~instructor_mode) => {
+    let exported =
+        (spec: Model.exercise_spec, saved: Model.persistent_exercise)
+        : Model.persistent_exercise =>
+      switch (spec, saved) {
+      | _ when instructor_mode => saved
+      | (Code(spec), PCode(saved)) =>
+        PCode(CodeExercise.students_part(~spec, saved))
+      | (Derivation(spec), PDerivation(saved)) =>
+        PDerivation(DerivationExerciseMode.Model.students_part(~spec, saved))
+      /* no instructor's edits to a theorem are saved */
+      | (Theorem(_), PTheorem(_)) => saved
+      /* saved work of another kind than the exercise's */
+      | (
+          Code(_) | Derivation(_) | Theorem(_),
+          PCode(_) | PDerivation(_) | PTheorem(_),
+        ) =>
+        Model.exercise_of_spec(~settings, ~instructor_mode, spec)
+        |> Model.persist_exercise
+      };
     {
       cur_exercise: StoreExerciseKey.load(),
       exercise_data:
@@ -287,13 +310,18 @@ module Store = {
           ~f=
             spec => {
               let key = Model.id_of_spec(spec);
-              (key, load_exercise(~settings, key, spec, ~instructor_mode));
+              (
+                key,
+                load_exercise(~settings, key, spec, ~instructor_mode)
+                |> exported(spec),
+              );
             },
           ExerciseSettings.exercises,
         ),
     }
     |> sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
+  };
 
   let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
     let exercise_export =
@@ -312,7 +340,6 @@ module Store = {
           save_exercise(
             value
             |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-            ~instructor_mode,
           );
         },
       exercise_export.exercise_data,
@@ -357,17 +384,6 @@ module Update = {
     let contents = Model.export_exercise_module(exercise);
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
-
-  let export_submission = (~globals: Globals.t) =>
-    globals.get_log_and(log => {
-      let data =
-        globals.export_all(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-          ~log,
-        );
-      JsUtil.download_json(ExerciseSettings.filename, data);
-    });
 
   let export_transitionary = (exercises: Model.t) => {
     let exercise = Model.get_current(exercises);
@@ -466,15 +482,14 @@ module Update = {
       }
       |> return(~historic=false);
     | (_, ExportModule) =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_exercise_module(model);
       model |> return_quiet;
     | (_, ExportSubmission) =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
-      export_submission(~globals);
+      globals.export_submission(~filename=ExerciseSettings.filename);
       model |> return_quiet;
     | (_, ExportTransitionary) =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_transitionary(model);
       model |> return_quiet;
     };
