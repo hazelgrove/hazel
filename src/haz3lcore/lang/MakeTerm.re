@@ -2529,8 +2529,18 @@ let of_semantic_source =
       let parsed =
         switch (sort) {
         | Mod => go_mod_root_impl(~masks, completed)
-        /* What completion found complete, go reads alike, and keeps once. */
-        | _ =>
+        /* What completion found complete, go reads alike, and keeps once.
+           Segment.root_sort gives no sort but Mod and Exp. */
+        | Exp
+        | Drv(_)
+        | Any
+        | Pat
+        | Typ
+        | TPat
+        | Rul
+        | Sig
+        | MPat
+        | Label =>
           Id.Map.is_empty(masks)
             ? go(completed) : go_impl(~masks, completed)
         };

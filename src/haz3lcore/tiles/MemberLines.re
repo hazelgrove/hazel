@@ -32,7 +32,9 @@ let is_member_label = (label: FormLabel.t): bool =>
 let is_member_head = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => is_member_label(Tile.label(t))
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* ---- line levels ---- */
@@ -381,10 +383,12 @@ let continues = (head: Piece.t): bool =>
     || (
       switch (Tile.shapes(t)) {
       | (Concave(_), _) => true
-      | _ => false
+      | (Convex, _) => false
       }
     )
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* a member level's separators: a `;`, or a concave grout (a missing `;`) */
@@ -392,7 +396,9 @@ let is_member_sep = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => Tile.is_semi(t)
   | Grout({ shape: Concave, _ }) => true
-  | _ => false
+  | Grout({ shape: Convex, _ })
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* the member holding piece [i] of a member level, which starts at or
