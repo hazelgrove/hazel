@@ -84,22 +84,49 @@ let of_piece = (t, id) => {
   up([], id);
 };
 
-let at_caret = (t, z) => {
+let at_caret = (~jumped=?, t, z: Zipper.t) => {
   let path = id =>
     switch (of_piece(t, id)) {
     | [] => None
     | entries => Some(entries)
     };
-  switch (
-    Option.bind(Indicated.at_caret(z), ~f=i => path(Piece.id(i.piece)))
-  ) {
+  /* A one-character operator between two terms cannot be indicated.
+     Move.jump_to_tile lands just after it, at the same position as a
+     jump to the term on the right. Honour that choice at this boundary. */
+  let indicated =
+    switch (jumped, z.caret) {
+    | (Some(id), Outer)
+        when
+          Option.exists(List.last(fst(Zipper.sibs_with_sel(z))), ~f=p =>
+            Id.equal(Piece.id(p), id)
+          ) =>
+      Some(id)
+    | _ => Option.map(Indicated.at_caret(z), ~f=i => Piece.id(i.piece))
+    };
+  switch (Option.bind(indicated, ~f=path)) {
   | Some(entries) => entries
   | None =>
     /* Between definitions or in a comment, try the closest content
        before falling back to the surrounding tile. */
-    let (l, r) =
-      Siblings.neighbors(Siblings.trim_secondary(Zipper.sibs_with_sel(z)));
-    let nearby = List.filter_map([r, l], ~f=Option.map(~f=Piece.id));
+    let (left, _) as sibs = Zipper.sibs_with_sel(z);
+    let (l, r) = Siblings.neighbors(Siblings.trim_secondary(sibs));
+    /* Separators aren't in an item's core. Just after typing a
+       semicolon, stay on the item the user has finished. */
+    let finished =
+      switch (List.last(left)) {
+      | Some(p) when Piece.is_semi(p) =>
+        Option.map(
+          Segment.prev_content(
+            ~skip=Piece.is_secondary,
+            left,
+            List.length(left) - 1,
+          ),
+          ~f=snd,
+        )
+      | _ => None
+      };
+    let nearby =
+      List.filter_map([finished, r, l], ~f=Option.map(~f=Piece.id));
     let above =
       List.map(z.relatives.ancestors, ~f=((a: Ancestor.t, _)) => a.id);
     Option.value(List.find_map(nearby @ above, ~f=path), ~default=[]);

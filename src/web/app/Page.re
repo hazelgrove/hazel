@@ -858,7 +858,7 @@ module View = {
               Effect.Stop_propagation,
               effect,
             ])
-          | None => Effect.Ignore
+          | None => handle_key_event(key)
           }
         | _ => handle_key_event(key)
         }
@@ -1022,6 +1022,29 @@ module View = {
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
       export_all: Export.export_all,
     };
+    /* Both panels use the same collection for the current slide. */
+    let problem_collection =
+      Haz3lcore.ProblemCollection.make(
+        ~display_warnings=globals.settings.core.display_warnings,
+        List.map(
+          ~f=
+            ((label, editors: list(CodeWithStatics.Model.t))) =>
+              Haz3lcore.ProblemCollection.{
+                label,
+                sources:
+                  List.map(
+                    ~f=
+                      (e: CodeWithStatics.Model.t) =>
+                        Haz3lcore.ProblemCollection.{
+                          statics: e.statics,
+                          syntax: e.editor.syntax,
+                        },
+                    editors,
+                  ),
+              },
+          Update.get_problem_editors(model),
+        ),
+      );
     let outline =
       switch (editors) {
       | Scratch(m)
@@ -1030,6 +1053,7 @@ module View = {
         | Code({ editor, outline, _ }) =>
           OutlineControl.view(
             ~globals,
+            ~problems=problem_collection,
             ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
             editor,
             outline,
@@ -1052,7 +1076,7 @@ module View = {
         ~editors,
         ~selection=model.selection,
         ~editor=Update.get_editor(model),
-        ~problem_editors=Update.get_problem_editors(model),
+        ~problem_collection,
         ~signal=
           fun
           | MakeActive(s: Selection.t) => inject(MakeActive(s)),

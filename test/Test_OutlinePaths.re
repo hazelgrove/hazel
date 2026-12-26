@@ -11,7 +11,7 @@ let examples = () => {
   );
   expect(
     "module M = { module N = { type T = Int; let f(n) = n; test f(1) == 1 end }; let a = N.f(0) } in M.a",
-    "module M [module N [type T, fn f, test], let a], result",
+    "module M [module N [type T, fn f, test f(1) == 1], let a], result",
   );
   expect(
     "let f = fun x -> let y = x in y in let g(x) = let z = x in z in g(f(1))",
@@ -40,6 +40,14 @@ let examples = () => {
   expect(
     "{ hide x in module X = x in 0; last }",
     "result [statement hide x, module X, result, statement]",
+  );
+  expect(
+    "test\n  a == 1\nend; test b == 2 end; 0",
+    "test a == 1, test b == 2, result",
+  );
+  expect(
+    "{ test true end + test false end; last }",
+    "result [statement [test true, test false], statement]",
   );
   expect("{ 1 2; last }", "result [statement, statement, statement]");
   expect("let a = 1 in\nlet b =", "let a, let b");
@@ -165,17 +173,8 @@ let kept =
         | None => CorpusUtil.seg_of(edits[start])
         };
       let cache = create();
-      let steps = List.map(ns, ~f=Test_RoundtripFuzz.wide_action_of);
-      let rec position = (z, n) =>
-        n == 0
-          ? z
-          : (
-            switch (Move.by_token(Left, z)) {
-            | Some(next) => position(next, n - 1)
-            | None => z
-            }
-          );
-      let initial = position(Zipper.unzip(program), left);
+      let steps = List.concat_map(ns, ~f=Test_RoundtripFuzz.wide_edit);
+      let initial = Test_RoundtripFuzz.position(Zipper.unzip(program), left);
       let seg = MakeTerm.semantic_source(initial);
       let rows = build(cache, seg);
       let rec check_steps = (zip, paths, prev, steps) =>
@@ -233,6 +232,56 @@ let kept =
     },
   );
 
+/* All the delimiters of a member's let are present at the '='.
+   Completion still has to close its slot before the next member. */
+let unfinished = () => {
+  let source =
+    CorpusUtil.seg_of("module M = {\n  let a = 1;\n  let c = 3\n} in M.c");
+  let cache = create();
+  let a = List.nth_exn(flatten(build(cache, source)), 1);
+  let z = Option.value_exn(Move.jump_to_tile(Zipper.unzip(source), a.id));
+  let z =
+    List.fold(
+      Test_RoundtripFuzz.start_member("let b ="),
+      ~init=z,
+      ~f=Test_RoundtripFuzz.apply,
+    );
+  let syntax = CachedSyntax.init(z);
+  check(
+    bool,
+    "no missing shards",
+    true,
+    List.is_empty(syntax.missing_shards),
+  );
+  check(
+    string,
+    "c remains a sibling",
+    "module M [let a, let b, let c], result",
+    show(build(~terms=syntax.terms, cache, syntax.segment)),
+  );
+  check(
+    bool,
+    "the parser and jumps agree",
+    true,
+    check_locations(syntax.segment),
+  );
+  let z =
+    List.fold(
+      [Action.Insert("2"), Insert(";")],
+      ~init=z,
+      ~f=Test_RoundtripFuzz.apply,
+    );
+  let rows = build(cache, MakeTerm.semantic_source(z));
+  let marked =
+    EntryPath.at_caret(EntryPath.update(EntryPath.empty, rows), z);
+  check(
+    list(string),
+    "just after the member's semicolon",
+    ["M", "b"],
+    List.map(marked, ~f=row => row.label),
+  );
+};
+
 let tests = (
   "Outline",
   [
@@ -248,5 +297,6 @@ let tests = (
     ),
     test_case("typing a digit leaves other items alone", `Quick, typed),
   ]
-  @ kept,
+  @ kept
+  @ [test_case("unfinished member", `Quick, unfinished)],
 );

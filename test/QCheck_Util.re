@@ -202,6 +202,17 @@ let arb_typ = (~minimal_idents: bool, size: int) =>
 
 let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
 
+/* Dynamic errors have no spelling in editable syntax. Parenthesizing
+   normally discards them but does not visit every position, e.g. the
+   hint of a test. Strip them everywhere before printing a program. */
+let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
+  /* Every other form is kept, with the stripping done inside it: also right
+     for a form added later. */
+  | _ => continue(e)
+  };
+
 /* [arb_exp_full] draws every form, but rarely a long chain with members
    before and after a local binding. Put its expressions in those positions
    too, including statements in member position. Keep the unwrapped cases,
@@ -224,6 +235,7 @@ let arb_program = () => {
     );
   };
   let program = ((shape, e)) => {
+    let e = Exp.map_term(~f_exp=strip_error_hole, e);
     let rec module_ = (depth, def) =>
       depth == 0
         ? def

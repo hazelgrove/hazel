@@ -28,20 +28,22 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
   /* The first child spells a use path, or a pattern. A pattern without
      a bound variable (e.g. _, [] or an unfinished name) can still be
      quite informative. */
-  let written = () =>
-    switch (tile.children) {
-    | [] => "?"
-    | [first, ..._] =>
-      Printer.of_segment(~holes="?", first)
+  let written = child =>
+    switch (child) {
+    | None => "?"
+    | Some(seg) =>
+      Printer.of_segment(~holes="?", seg)
       |> String.split_lines
       |> List.map(~f=String.strip)
       |> String.concat(~sep=" ")
+      |> String.strip
     };
+  let first = () => written(List.hd(tile.children));
   let names = (pat, kind) => {
     let names = Pat.bound_vars(pat);
     let label =
       switch (names) {
-      | [] => written()
+      | [] => first()
       | _ => String.concat(~sep=", ", names)
       };
     Some((kind, label));
@@ -71,14 +73,20 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     | Theorem(p, _, _) => names(p, Theorem)
     | ModuleExp(p, _, _) => module_name(p)
     | TyAlias(p, _, _) => alias(p)
-    | Use(_) => Some((Use, "use " ++ written()))
+    | Use(_) => Some((Use, "use " ++ first()))
     | Filter(_) =>
-      Some((Statement, List.hd_exn(Tile.label(tile)) ++ " " ++ written()))
+      Some((Statement, List.hd_exn(Tile.label(tile)) ++ " " ++ first()))
     | HintedTest(_, { term: Atom(String(hint)), _ })
         when !String.is_empty(hint) =>
       Some((Test, hint))
     | Test(_)
-    | HintedTest(_) => Some((Test, "test"))
+    | HintedTest(_) =>
+      /* A run of checks without hints still has distinct destinations. */
+      let body = written(List.last(tile.children));
+      Some((
+        Test,
+        String.is_empty(body) || String.equal(body, "?") ? "test" : body,
+      ));
     | _ => None
     };
   switch (Id.Map.find(terms, tile.id)) {
@@ -116,11 +124,13 @@ type cached = {
 };
 type cache = {
   items: Swept.t(Id.t, cached),
+  closed: Swept.t(Id.t, Tile.t),
   mutable count: int,
   mutable last: option((Segment.t, t)),
 };
 let create = () => {
   items: Swept.mk(),
+  closed: Swept.mk(),
   count: 0,
   last: None,
 };
@@ -143,19 +153,42 @@ let collect = f => {
   };
 };
 
+/* Even with every delimiter present, completion can end an empty
+   member before the next one. At the outer Exp level each open end
+   (including a rule outside its case) is in a single piece. Inside a
+   module the neighbours matter, so check that whole piece together.
+   Only remember pieces known to have no open ends. */
+let no_open_ends = (cache, source) => {
+  Swept.next_pass(cache.closed);
+  List.for_all(
+    source,
+    ~f=
+      fun
+      | Piece.Tile(tile) as p =>
+        switch (Swept.find_opt(cache.closed, tile.id)) {
+        | Some(old) when phys_equal(old, tile) => true
+        | _ when CanonicalCompletion.has_open_end(~sort=Exp, [p]) => false
+        | _ =>
+          Swept.replace(cache.closed, tile.id, tile);
+          true;
+        }
+      | _ => true,
+  );
+};
+
 let build = (~terms=?, cache, source: Segment.t): t =>
   switch (cache.last) {
   | Some((prev, rows)) when Segment.ptr_eq(prev, source) => rows
   | _ =>
     Swept.next_pass(cache.items);
-    /* Use this edition's pieces. On Backspace the parser can return a
-       previous edition equal down to the ids, with different pointers. */
     let (terms, program) =
       switch (terms) {
-      | Some(terms) => (terms, source)
-      | None =>
+      | Some(terms) when no_open_ends(cache, source) => (terms, source)
+      | _ =>
         let (parse, completion) =
           MakeTerm.from_segment_for_sem(source, ~root=Exp);
+        /* A hit can return a previous edition equal down to the ids.
+           Keep the current pointers when completion changed nothing. */
         (
           parse.terms,
           phys_equal(completion.completed, completion.source)
@@ -191,13 +224,22 @@ let build = (~terms=?, cache, source: Segment.t): t =>
         kind,
         label,
         children: inside.rows,
-        owned: [id, ...inside.outside],
+        owned: inside.outside,
       };
       {
         rows: [entry],
         outside: [],
       };
     };
+    let named = (id, d, inside) =>
+      row(
+        id,
+        d,
+        {
+          ...inside,
+          outside: [id, ...inside.outside],
+        },
+      );
     let rec level = (~result, lv: S.level) =>
       collect((add, _) =>
         Array.iteri(
@@ -252,41 +294,46 @@ let build = (~terms=?, cache, source: Segment.t): t =>
       )
     and item = (lv: S.level, k, pieces, show_result) => {
       let below = S.children(lv, k);
-      switch (below, List.drop_while(pieces, ~f=Piece.is_secondary)) {
+      switch (below, lv.spans[k].kind) {
       | (Some({ owner: Chain(_), _ } as chain), _) =>
         level(~result=true, chain)
-      | (_, [p, ...rest]) =>
-        let label =
+      | (_, (Stmt | Tail) as kind) =>
+        /* In an expression a test is one operand. The tests to either
+           side of a + are siblings. Neither owns the operation. */
+        expression(below, pieces, kind, show_result)
+      | (_, Def | Use) =>
+        switch (List.drop_while(pieces, ~f=Piece.is_secondary)) {
+        | [] => scan(below, pieces)
+        | [p, ...rest] =>
           switch (description(p)) {
-          | Some(_) as d => d
-          | None when Piece.is_grout(p) && List.is_empty(rest) => None
-          | None when show_result => Some((Result, "result"))
-          | None when Poly.equal(lv.spans[k].kind, Stmt) =>
-            Some((Statement, "statement"))
-          | None => None
-          };
-        switch (label) {
-        | None => scan(below, pieces)
-        | Some((kind, _) as d) =>
-          let inside =
-            collect((add, _) => {
-              add(under(below, p));
-              /* A member's definition follows the head on its own level. */
-              add(
-                switch (kind) {
-                | Statement
-                | Result => scan(below, rest)
-                | _ => nested(below, rest)
-                },
-              );
-            });
-          row(Piece.id(p), d, inside);
-        };
-      | (_, []) => {
-          rows: [],
-          outside: [],
+          | None => scan(below, pieces)
+          | Some(d) =>
+            let inside =
+              collect((add, _) => {
+                add(under(below, p));
+                /* A member's definition follows its head on this level. */
+                add(nested(below, rest));
+              });
+            named(Piece.id(p), d, inside);
+          }
         }
       };
+    }
+    and expression = (below, pieces, kind, show_result) => {
+      let block = scan(below, pieces);
+      /* Ignore a leading hole. Completion can have supplied it,
+         so there need not be a place to jump to, as in "type T *". */
+      let destination = p =>
+        !Segment.skip_secondary_and_grout(p)
+        && List.mem(block.outside, Piece.id(p), ~equal=Id.equal);
+      let wrap = d =>
+        switch (List.find(pieces, ~f=destination)) {
+        | Some(p) => row(Piece.id(p), d, block)
+        | None => block
+        };
+      show_result
+        ? wrap((Result, "result"))
+        : Poly.equal(kind, Stmt) ? wrap((Statement, "statement")) : block;
     }
     /* Inside a definition, descend through ordinary expressions too.
        A branch of a case or an argument can itself contain a binding. */
@@ -301,7 +348,7 @@ let build = (~terms=?, cache, source: Segment.t): t =>
           ~f=p => {
             let inside = under(below, p);
             switch (description(p)) {
-            | Some(d) => add(row(Piece.id(p), d, inside))
+            | Some(d) => add(named(Piece.id(p), d, inside))
             | None =>
               own(Piece.id(p));
               add(inside);

@@ -8,12 +8,14 @@ open Js_of_ocaml;
 type t = {
   outline: Outline.cache,
   mutable paths: EntryPath.t,
+  mutable jumped: option(Id.t),
   mutable marks: OutlineTree.t,
   panel: OutlineSidebar.cache,
 };
 let create = (~folded, ()) => {
   outline: Outline.create(),
   paths: EntryPath.empty,
+  jumped: None,
   marks: OutlineTree.empty,
   panel: OutlineSidebar.create(~folded, ()),
 };
@@ -25,7 +27,7 @@ let folded = control =>
        !List.is_empty(EntryPath.of_piece(control.paths, id))
      );
 
-let body = (~inject, ~toggle, cell: CellEditor.Model.t, control) => {
+let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
   let editor = cell.editor.editor;
   let syntax = editor.syntax;
   let terms =
@@ -36,14 +38,25 @@ let body = (~inject, ~toggle, cell: CellEditor.Model.t, control) => {
     OutlineTree.request(
       ~syntax,
       ~paths=control.paths,
+      ~problems,
       ~statics=cell.editor.statics,
       ~evaluation=cell.result,
       control.marks,
     );
+  let jumped = control.jumped;
+  let path = EntryPath.at_caret(~jumped?, control.paths, editor.state.zipper);
+  control.jumped =
+    Option.filter(control.jumped, ~f=id =>
+      Option.exists(List.last(path), ~f=e => Id.equal(e.id, id))
+    );
   OutlineSidebar.view(
-    ~inject,
+    ~jump=
+      id => {
+        control.jumped = Some(id);
+        inject(Globals.Action.JumpToTile(id));
+      },
     ~toggle,
-    ~path=EntryPath.at_caret(control.paths, editor.state.zipper),
+    ~path,
     ~marks=control.marks,
     control.panel,
     entries,
@@ -114,7 +127,7 @@ let resize = (~inject: Globals.Action.t => Effect.t(unit), width) => {
   );
 };
 
-let view = (~globals: Globals.t, ~toggle, cell, control) => {
+let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
   let inject = globals.inject_global;
   let visible =
     switch (globals.settings.outline_visible) {
@@ -155,7 +168,7 @@ let view = (~globals: Globals.t, ~toggle, cell, control) => {
     visible
       ? [
         button,
-        body(~inject, ~toggle, cell, Lazy.force(control)),
+        body(~inject, ~toggle, ~problems, cell, Lazy.force(control)),
         resize(~inject, width),
       ]
       : [button],

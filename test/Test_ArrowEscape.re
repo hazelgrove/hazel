@@ -88,8 +88,9 @@ let programs = [|
 |];
 
 let selection_law =
+  /* A wide edit can now type a whole member header key by key. */
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=8,
     ~count=300,
     "with a selection, an arrow or end of line only collapses it",
     QCheck.pair(
@@ -98,9 +99,7 @@ let selection_law =
     ),
     (((start, _, _) as case, last)) => {
       let (actions, z) =
-        Test_RoundtripFuzz.(
-          edited(programs, ~edit=n => [wide_action_of(n)], case)
-        );
+        Test_RoundtripFuzz.(edited(programs, ~edit=wide_edit, case));
       /* The selection that the edits left, or else a new one. */
       let select =
         Selection.is_empty(z.selection)

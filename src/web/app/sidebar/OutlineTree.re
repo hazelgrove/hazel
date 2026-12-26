@@ -7,7 +7,8 @@ type t = {
   error_ids: option(list(Id.t)),
   results: option(TestResults.t),
   complete: bool,
-  counts: Id.Map.t(int),
+  checked_counts: Id.Map.t(int),
+  structural_counts: Id.Map.t(int),
   statuses: Id.Map.t(TestStatus.t),
 };
 let empty = {
@@ -15,37 +16,67 @@ let empty = {
   error_ids: None,
   results: None,
   complete: false,
-  counts: Id.Map.empty,
+  checked_counts: Id.Map.empty,
+  structural_counts: Id.Map.empty,
   statuses: Id.Map.empty,
 };
 
 let same_signs = (a, b) =>
   phys_equal(a, b)
-  || Id.Map.equal(Int.equal, a.counts, b.counts)
+  || Id.Map.equal(Int.equal, a.checked_counts, b.checked_counts)
+  && Id.Map.equal(Int.equal, a.structural_counts, b.structural_counts)
   && Id.Map.equal(Poly.equal, a.statuses, b.statuses);
 
 let owner = (paths, id) => List.last(EntryPath.of_piece(paths, id));
 
-/* Use the editor's own error site, including for a term a projector
-   folds away. Multiple errors can land at the same visible piece. */
-let count = (~measured, ~info_map, paths, ids) =>
-  List.fold(ids, ~init=Id.Map.empty, ~f=(counts, id) =>
-    switch (
-      Option.bind(
-        ErrorSites.located(~info_map, ~measured, id),
-        ~f=owner(paths),
-      )
-    ) {
+/* Share the Problems panel's error sites and its de-duplication.
+   A missing operator or delimiter belongs to the current pieces even
+   while we are still waiting for a check. Only checker marks can come from an earlier edition. */
+let count =
+    (
+      ~checked,
+      paths,
+      problems: ProblemCollection.problem_collection,
+      retained,
+    ) => {
+  let add = (counts, id) =>
+    switch (owner(paths, id)) {
     | None => counts
     | Some(entry) =>
       Id.Map.update(counts, entry.id, ~f=n => 1 + Option.value(n, ~default=0))
-    }
+    };
+  let on_error =
+      ((counts, structural) as acc, site: ProblemCollection.located_problem) => {
+    let id = site.problem.id;
+    switch (site.problem.source) {
+    | Structural(_) => (counts, add(structural, id))
+    | FromInfo(_) when checked =>
+      Option.value_map(site.nearest_measured_id(id), ~default=acc, ~f=shown =>
+        (add(counts, shown), structural)
+      )
+    | FromInfo(_)
+    | FromProjector(_) => acc
+    };
+  };
+  List.fold(problems.groups, ~init=(retained, Id.Map.empty), ~f=(acc, group) =>
+    List.fold(
+      group.problems_by_category, ~init=acc, ~f=(acc, (cat, problems)) =>
+      switch (cat) {
+      | Syntax
+      | Static => List.fold(problems, ~init=acc, ~f=on_error)
+      | Hole
+      | Warning
+      | Projector => acc
+      }
+    )
   );
+};
 
 let request =
     (
       ~syntax: CachedSyntax.t,
       ~paths,
+      ~problems,
       ~statics: CachedStatics.t,
       ~evaluation: EvalResult.Model.t,
       old,
@@ -110,17 +141,10 @@ let request =
             | _ => false
             }
           );
-    let counts =
-      switch (error_ids) {
-      | None => retain(old.counts)
-      | Some(ids) =>
-        count(
-          ~measured=syntax.measured,
-          ~info_map=statics.info_map,
-          paths,
-          ids,
-        )
-      };
+    let retained =
+      Option.is_none(error_ids) ? retain(old.checked_counts) : Id.Map.empty;
+    let (checked_counts, structural_counts) =
+      count(~checked, paths, problems, retained);
     let statuses = complete ? Id.Map.empty : retain(old.statuses);
     let statuses =
       switch (results) {
@@ -137,14 +161,17 @@ let request =
       error_ids,
       results,
       complete,
-      counts,
+      checked_counts,
+      structural_counts,
       statuses,
     };
   };
 };
 
 let rec errors = (t, ~folded, entry: Outline.entry) => {
-  let here = Option.value(Id.Map.find(t.counts, entry.id), ~default=0);
+  let at_row = counts =>
+    Option.value(Id.Map.find(counts, entry.id), ~default=0);
+  let here = at_row(t.checked_counts) + at_row(t.structural_counts);
   folded
     ? List.fold(entry.children, ~init=here, ~f=(n, child) =>
         n + errors(t, ~folded, child)

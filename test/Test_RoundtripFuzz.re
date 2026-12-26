@@ -123,6 +123,20 @@ let wide_action_of = (n: int): Action.t => {
   };
 };
 
+/* Random single characters rarely finish a keyword. Also try the
+   whole edit of starting a new member after a line, including the
+   open slot before the user types its value. */
+let start_member = text =>
+  [Action.Move(Line(Right)), Insert(Token.linebreak)]
+  @ List.map(String.to_list(text), ~f=c => Action.Insert(String.of_char(c)));
+
+let wide_edit = n =>
+  switch (n mod 32) {
+  | 16 => start_member("let b =")
+  | 17 => start_member("type T =")
+  | _ => [wide_action_of(n)]
+  };
+
 /* Edits of one of these programs: which, how many tokens from its end the
    caret starts, and what each edit is drawn from. */
 let edits_of = (programs: array(string)) =>
@@ -133,14 +147,28 @@ let edits_of = (programs: array(string)) =>
       list_size(Gen.int_range(1, 8), int_bound(1000000)),
     )
   );
+
+/* Choose the starting caret with the same token move as Move.go.
+   No selection or edit yet. Going through [apply] here would compute
+   statics and layout up to 24 times before the first key. */
+let rec position = (z, n) =>
+  n == 0
+    ? z
+    : (
+      switch (Move.by_token(Left, z)) {
+      | Some(next) => position(next, n - 1)
+      | None => z
+      }
+    );
+
 let edited =
     (programs, ~edit: int => list(Action.t), (start, left, ns))
     : (list(Action.t), Zipper.t) => {
-  let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-    @ List.concat_map(ns, ~f=edit);
+  let steps = List.concat_map(ns, ~f=edit);
   let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
-  (actions, List.fold_left(~f=apply, ~init=z, actions));
+  let actions =
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))) @ steps;
+  (actions, List.fold_left(~f=apply, ~init=position(z, left), steps));
 };
 
 let print_g =

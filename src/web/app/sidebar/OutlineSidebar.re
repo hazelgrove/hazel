@@ -26,14 +26,14 @@ type display = {
 
 let row =
     (
-      ~inject: Globals.Action.t => Effect.t(unit),
+      ~jump: Id.t => Effect.t(unit),
       ~toggle,
       { depth, parent, expanded, current, errors, status },
       entry,
     ) => {
   let (glyph, kind) = sign(entry.kind);
   let id = entry.id;
-  let jump = () => inject(JumpToTile(id));
+  let jump = () => jump(id);
   let arrow =
     switch (expanded) {
     | None => Node.none
@@ -168,14 +168,7 @@ let rec same_rows = (xs, ys) =>
      );
 
 let view =
-    (
-      ~inject: Globals.Action.t => Effect.t(unit),
-      ~toggle,
-      ~path,
-      ~marks,
-      cache,
-      entries,
-    ) => {
+    (~jump: Id.t => Effect.t(unit), ~toggle, ~path, ~marks, cache, entries) => {
   let rec visible = (path: t): option(Id.t) =>
     switch (path) {
     | [] => None
@@ -239,7 +232,7 @@ let view =
                 prev.row
               | _ =>
                 cache.built = cache.built + 1;
-                row(~inject, ~toggle=() => toggle(entry.id), display, entry);
+                row(~jump, ~toggle=() => toggle(entry.id), display, entry);
               };
             let tree =
               switch (display.expanded) {

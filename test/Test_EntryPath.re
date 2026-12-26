@@ -6,7 +6,12 @@ open OutlineHarness;
 let after_dot = () => {
   let seg = CorpusUtil.seg_of("x.test true end");
   let rows = Outline.build(Outline.create(), seg);
-  check(string, "a test at a missing label", "result [test]", show(rows));
+  check(
+    string,
+    "a test at a missing label",
+    "result [test true]",
+    show(rows),
+  );
   check(bool, "jump", true, check_locations(seg));
 };
 
@@ -28,6 +33,33 @@ let stranded = () => {
     );
   let source = MakeTerm.semantic_source(changed);
   check(bool, "both lets are reachable", true, check_locations(source));
+};
+
+/* Completion inserts a hole before the star. It has no position
+   in the source. The result row should take us to the star. */
+let leading_hole = () => {
+  let seg = CorpusUtil.seg_of("type T *");
+  check(
+    string,
+    "a partial expression",
+    "type T, result",
+    show(Outline.build(Outline.create(), seg)),
+  );
+  check(bool, "the result has a destination", true, check_locations(seg));
+  /* At +let both sides of the + indicate its operands. The caret
+     after the + can also be the destination of the let. */
+  check(
+    bool,
+    "a real leading hole",
+    true,
+    check_locations(CorpusUtil.seg_of("+let y = 2 in y")),
+  );
+  check(
+    bool,
+    "tests touching an operator",
+    true,
+    check_locations(CorpusUtil.seg_of("test true end+test false end")),
+  );
 };
 
 let locations =
@@ -72,6 +104,48 @@ let statics = source =>
     Zipper.unzip(source),
   );
 
+let request = (~syntax, ~paths, ~statics, ~evaluation, old) => {
+  let problems =
+    ProblemCollection.make(
+      ~display_warnings=false,
+      [
+        {
+          label: None,
+          sources: [
+            {
+              statics,
+              syntax,
+            },
+          ],
+        },
+      ],
+    );
+  Tree.request(~syntax, ~paths, ~problems, ~statics, ~evaluation, old);
+};
+
+let structural = () => {
+  let check_source = text => {
+    let source = CorpusUtil.seg_of(text);
+    let syntax = CachedSyntax.init(Zipper.unzip(source));
+    let rows = Outline.build(Outline.create(), source);
+    let paths = EntryPath.update(EntryPath.empty, rows);
+    let draw = (statics, old) =>
+      request(~syntax, ~paths, ~statics, ~evaluation=Eval.Model.init, old);
+    let pending = draw(CachedStatics.empty, Tree.empty);
+    let fresh = draw(statics(source), pending);
+    List.iter([pending, fresh, draw(CachedStatics.empty, fresh)], ~f=marks =>
+      check(
+        list(int),
+        text,
+        [1, 0],
+        List.map(rows, ~f=Tree.errors(marks, ~folded=true)),
+      )
+    );
+  };
+  check_source("type T *");
+  check_source("let x = 2 3 in x");
+};
+
 let projector = () => {
   let seg =
     CorpusUtil.seg_of(
@@ -85,7 +159,7 @@ let projector = () => {
   );
   let rows = Outline.build(Outline.create(), seg);
   let marks =
-    Tree.request(
+    request(
       ~syntax=CachedSyntax.init(Zipper.unzip(seg)),
       ~paths=EntryPath.update(EntryPath.empty, rows),
       ~statics=statics(seg),
@@ -133,7 +207,7 @@ let check_errors = e => {
   let regions = Id.Map.map(parsed_items(checked.term), ~f=extent);
   let verify = (expected, ids) => {
     let marks =
-      Tree.request(
+      request(
         ~syntax,
         ~paths,
         ~statics={
@@ -182,7 +256,28 @@ let check_errors = e => {
   verify(0, [Id.mk()]);
   List.iter(checked.error_ids, ~f=id => verify(1, [id]));
   verify(List.length(checked.error_ids), checked.error_ids);
-  true;
+  /* Stop just before the outer `in`. The generated expression is
+     still complete. While waiting for a first check there should be
+     exactly one syntax error, on the unfinished definition. */
+  let (prefix, _) = Piece.pop_r(List.hd_exn(source));
+  let unfinished = Segment.reassemble(prefix);
+  let rows = Outline.build(Outline.create(), unfinished);
+  let pending =
+    request(
+      ~syntax=CachedSyntax.init(Zipper.unzip(unfinished)),
+      ~paths=EntryPath.update(EntryPath.empty, rows),
+      ~statics=CachedStatics.empty,
+      ~evaluation=Eval.Model.init,
+      Tree.empty,
+    );
+  let first = List.hd_exn(rows);
+  Tree.errors(pending, ~folded=false, first) == 1
+  && Tree.errors(pending, ~folded=true, first) == 1
+  || QCheck.Test.fail_reportf(
+       "missing in after %s in %s",
+       CorpusUtil.text_of(unfinished),
+       show(rows),
+     );
 };
 let errors =
   QuickAndSlow.law(
@@ -219,13 +314,7 @@ let late = () => {
     Option.value_exn(Move.jump_to_tile(Zipper.unzip(before), member.id));
   let syntax = CachedSyntax.init(moved);
   let marks =
-    Tree.request(
-      ~syntax,
-      ~paths,
-      ~statics=checked,
-      ~evaluation=done_,
-      Tree.empty,
-    );
+    request(~syntax, ~paths, ~statics=checked, ~evaluation=done_, Tree.empty);
   let edit = (seg, needle, repl) => {
     let (edited, found) =
       CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
@@ -240,7 +329,7 @@ let late = () => {
   let syntax = CachedSyntax.init(Zipper.unzip(after));
   let paths = EntryPath.update(paths, changed);
   let reduced =
-    Tree.request(~syntax, ~paths, ~statics=checked, ~evaluation=done_, marks);
+    request(~syntax, ~paths, ~statics=checked, ~evaluation=done_, marks);
   let fresh = statics(after);
   let pending =
     Eval.Update.calculate(
@@ -251,15 +340,9 @@ let late = () => {
       done_,
     );
   let waiting =
-    Tree.request(
-      ~syntax,
-      ~paths,
-      ~statics=fresh,
-      ~evaluation=pending,
-      reduced,
-    );
+    request(~syntax, ~paths, ~statics=fresh, ~evaluation=pending, reduced);
   let current =
-    Tree.request(
+    request(
       ~syntax,
       ~paths,
       ~statics=fresh,
@@ -322,7 +405,7 @@ let late = () => {
         statics,
         done_,
       );
-    Tree.request(~syntax, ~paths, ~statics, ~evaluation, current);
+    request(~syntax, ~paths, ~statics, ~evaluation, current);
   };
   let off = {
     ...CoreSettings.on,
@@ -362,15 +445,15 @@ let folding = () => {
   let rows = Outline.build(cache, source);
   let a = List.nth_exn(flatten(rows), 1);
   let actions = ref([]);
-  let inject = action => {
-    actions := [action, ...actions^];
+  let jump = id => {
+    actions := [id, ...actions^];
     Ui_effect.Ignore;
   };
   let view = (slide, source) => {
     let rows = Outline.build(cache, source);
     let paths = EntryPath.update(EntryPath.empty, rows);
     let marks =
-      Tree.request(
+      request(
         ~syntax=CachedSyntax.init(Zipper.unzip(source)),
         ~paths,
         ~statics=statics(source),
@@ -378,7 +461,7 @@ let folding = () => {
         Tree.empty,
       );
     Web.OutlineSidebar.view(
-      ~inject,
+      ~jump,
       ~toggle=
         id => {
           Web.OutlineSidebar.toggle(slide, id);
@@ -427,7 +510,7 @@ let folding = () => {
     bool,
     "the marked row jumps to a",
     true,
-    Poly.equal(actions^, [Web.Globals.Action.JumpToTile(a.id)]),
+    Poly.equal(actions^, [a.id]),
   );
   let before = Web.OutlineSidebar.built(slide);
   let (edited, _) =
@@ -465,7 +548,7 @@ let large_edit = () => {
     let index = EntryPath.update(index, rows);
     ignore(
       Web.OutlineSidebar.view(
-        ~inject=_ => Ui_effect.Ignore,
+        ~jump=_ => Ui_effect.Ignore,
         ~toggle=_ => Ui_effect.Ignore,
         ~marks=Tree.empty,
         ~path=EntryPath.at_caret(index, z),
@@ -514,5 +597,7 @@ let tests = (
     ),
     test_case("a definition inside a fold projector", `Quick, projector),
     test_case("an unmatched let in a pattern", `Quick, stranded),
+    test_case("leading hole after an incomplete type", `Quick, leading_hole),
+    test_case("syntax errors while a check is pending", `Quick, structural),
   ],
 );

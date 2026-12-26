@@ -115,7 +115,7 @@ let check_locations = seg => {
   let jumps = (r: Outline.entry) =>
     switch (Move.jump_to_tile(z, r.id)) {
     | Some(z) =>
-      let marked = List.last(EntryPath.at_caret(paths, z));
+      let marked = List.last(EntryPath.at_caret(~jumped=r.id, paths, z));
       let (left, right) = Zipper.generalized_neighbors(z);
       List.exists(
         [left, right],

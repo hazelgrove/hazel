@@ -6,6 +6,7 @@ let toggle: (t, Util.Id.t) => unit;
 let view:
   (
     ~globals: Globals.t,
+    ~problems: Haz3lcore.ProblemCollection.problem_collection,
     ~toggle: Util.Id.t => Ui_effect.t(unit),
     CellEditor.Model.t,
     Lazy.t(t)

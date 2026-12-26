@@ -1,6 +1,6 @@
 /* The outline of a program, in source order. Neither a type check nor
    evaluation is needed. The id is a place to put the caret, including
-   for a statement (its first piece, not its semicolon). */
+   for a statement (the first piece of its own). */
 type kind =
   | Module
   | Function
@@ -27,8 +27,8 @@ type t = list(entry);
    module. A new cache gives a cold build. */
 type cache;
 let create: unit => cache;
-/* An editor with no missing shards can supply its existing term map.
-   Otherwise use the parser's canonical completion for the names. */
+/* With no missing shards the editor can supply its term map. Use it
+   only where the parser has no open ends to complete either. */
 let build: (~terms: TermMap.t=?, cache, Segment.t) => t;
 /* How many entries the cache has made, for locality tests. */
 let built: cache => int;
