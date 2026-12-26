@@ -190,4 +190,62 @@ let selecting =
     },
   );
 
-let tests = ("Program cells", partition @ selecting @ editing @ elsewhere);
+/* [join] gives the same program whichever cell has the caret, so the laws
+   above say nothing about which one it is. */
+let at_boundary = () => {
+  let seg = CorpusUtil.seg_of("let a = 1 in\nlet b = 2 in\na + b");
+  let ids = z =>
+    List.map(
+      Program.cells(Program.divide(~root=Exp, Program.whole(z))), ~f=c =>
+      c.id
+    );
+  let (first, second) =
+    switch (ids(Zipper.unzip(seg))) {
+    | [first, second, _] => (first, second)
+    | cells =>
+      Alcotest.failf("expected three cells, got %d", List.length(cells))
+    };
+  /* after the first definition's "in" */
+  let z = Zipper.add_manual(first, Probe, Zipper.unzip(seg));
+  let z =
+    switch (Move.jump_to_side_of_id(Right, z, first)) {
+    | Some(z) => z
+    | None => Alcotest.fail("no such definition")
+    };
+  let active = (~prefer=?, ()) =>
+    Option.map(
+      Program.active(Program.divide(~root=Exp, ~prefer?, Program.whole(z))),
+      ~f=c =>
+      Id.to_string(c.id)
+    );
+  let owner = Alcotest.(check(option(string)));
+  owner("the cell before", Some(Id.to_string(first)), active());
+  owner(
+    "the cell asked for",
+    Some(Id.to_string(second)),
+    active(~prefer=second, ()),
+  );
+  let p = Program.divide(~root=Exp, Program.whole(z));
+  List.iter(Program.cells(p), ~f=c =>
+    Alcotest.(check(bool))(
+      "an edit in any cell keeps the probes",
+      true,
+      Poly.equal(
+        Option.map(Program.place(c, p), ~f=z => z.refractors),
+        Some(z.refractors),
+      ),
+    )
+  );
+};
+let boundary = [
+  Alcotest.test_case(
+    "the caret between two cells, and probes in every cell",
+    `Quick,
+    at_boundary,
+  ),
+];
+
+let tests = (
+  "Program cells",
+  partition @ selecting @ boundary @ editing @ elsewhere,
+);
