@@ -397,9 +397,6 @@ let examples = [
   (id ++ "id(?)", "?"),
   ("let one : [a] -> Int = fun _ -> 1 in one(?)", "1"),
   (id ++ "id(fun x -> x + 1)(1)", "2"),
-  /* a value that is lifted into a tuple of one label, */
-  (id ++ "let (l=x) : (l=Int) = id(1) in x", "1"),
-  (id ++ "let (l=f) : (l=(Int -> Int)) = id in f(1)", "1"),
   (id ++ "id(fun (x, y) -> [x, y])(1, 2)", "[1, 2]"),
   (id ++ "let h : (Int -> Int) -> Int = fun f -> f(1) in h(id)", "1"),
   ("(typfun a -> fun (x : a) -> x)(1)", "1"),
@@ -409,6 +406,9 @@ let examples = [
   ),
   ("let fst : (a, b) -> a = fun (x, y) -> x in fst(_, 2)(true)", "true"),
   ("module M = { let id : a -> a = fun x -> x } in M.id(1)", "1"),
+  /* A value that is lifted into a tuple of one label. */
+  (id ++ "let (l=x) : (l=Int) = id(1) in x", "1"),
+  (id ++ "let (l=f) : (l=(Int -> Int)) = id in f(1)", "1"),
   /* What a function takes says what its parameter is, */
   (ap ++ "ap(fun x -> x + 1, 3)", "4"),
   (ap ++ "ap(fun r -> r.l, (l=1, m=true))", "1"),
