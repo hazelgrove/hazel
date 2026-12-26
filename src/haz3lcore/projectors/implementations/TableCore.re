@@ -96,15 +96,29 @@ let numeric_attrs = (numeric: list(bool), i: int): list(Attr.t) =>
 
 /* --- Table Assembly --- */
 
+/* Table cells: [splice_cell] may claim a cell (e.g. rendering an
+ * editable sub-editor for its splice); unclaimed cells render as
+ * read-only abbreviated values. */
 let row_cells =
-    (~numeric: list(bool)=[], utility: utility, view_seg, row: list(Exp.t))
+    (
+      ~numeric: list(bool)=[],
+      utility: utility,
+      view_seg,
+      ~splice_cell: Exp.t => option(Node.t)=_ => None,
+      row: list(Exp.t),
+    )
     : list(Node.t) =>
   List.mapi(
     ~f=
       (i, e) =>
         Node.td(
           ~attrs=numeric_attrs(numeric, i),
-          [value_view(utility, view_seg, e)],
+          [
+            switch (splice_cell(e)) {
+            | Some(cell) => cell
+            | None => value_view(utility, view_seg, e)
+            },
+          ],
         ),
     row,
   );
@@ -221,6 +235,171 @@ let table_preview =
       ),
     ],
   );
+};
+
+/* --- Splice Cells ---
+ *
+ * Piece-level transformation wrapping each cell value of a table
+ * literal in a splice, so the table projector can host an editable
+ * sub-editor per cell. This works on the raw syntax (rather than
+ * going through a term round-trip like VListProj) so the user's
+ * formatting and piece ids are preserved exactly, and so it applies
+ * even when table shape can only be validated against the elaborated
+ * form (auto-labeled tuples). Splices are transparent at
+ * term-construction and elaboration time, so headers can still be
+ * inferred from the elaborated form and each elaborated cell carries
+ * its splice wrapper (and id) along, even when elaboration reorders
+ * labeled entries. */
+
+/* Split a segment into (leading secondary, core, trailing secondary). */
+let split_outer_secondary =
+    (seg: Base.segment): (Base.segment, Base.segment, Base.segment) => {
+  let (lead, rest) = Segment.take_while_secondary(seg);
+  let (rev_trail, rev_core) = Segment.take_while_secondary(List.rev(rest));
+  (lead, List.rev(rev_core), List.rev(rev_trail));
+};
+
+/* Split a cell segment at a top-level tuple-label separator
+ * (TupleLabeled* infix "="), returning the prefix through the "="
+ * tile and the value pieces after it. */
+let split_at_label_sep =
+    (cell: Base.segment): option((Base.segment, Base.segment)) => {
+  let rec go = (prefix, ps: Base.segment) =>
+    switch (ps) {
+    | [] => None
+    | [Base.Tile(t) as eq, ...rest] when Tile.label(t) == ["="] =>
+      Some((List.rev([eq, ...prefix]), rest))
+    | [p, ...rest] => go([p, ...prefix], rest)
+    };
+  go([], cell);
+};
+
+/* Wrap the value part of one cell segment in a splice, leaving any
+ * `label =` prefix and surrounding secondary outside the splice.
+ * Idempotent: an already-spliced value is left as-is, so re-running
+ * on spliced syntax (projector re-init) is a no-op.
+ *
+ * Splicing inverts printing: a splice is printed in parentheses exactly
+ * when Segment.splice_needs_parens holds for its content, so a
+ * parenthesized value whose inside needs them is spliced without them
+ * (the splice supplies the grouping). Otherwise a cell like `1, 5` would
+ * gain a pair of parentheses on every trip through text. From #2415
+ * (2415/F17, 2415/F20). */
+let wrap_cell_value = (cell: Base.segment): Base.segment => {
+  let (label_prefix, value) =
+    switch (split_at_label_sep(cell)) {
+    | Some((prefix, value)) => (prefix, value)
+    | None => ([], cell)
+    };
+  let (lead, core, trail) = split_outer_secondary(value);
+  switch (core) {
+  | []
+  | [Splice(_)] => cell
+  | [p] =>
+    /* The inside's outer secondary moves out beside the splice, as in
+     * the multi-piece case, so `( 1, 5 )` and `(1, 5)` give the same
+     * cell; comments are kept, just outside the cell. */
+    let (ilead, inner, itrail) =
+      split_outer_secondary(Piece.unparenthesize(p));
+    Segment.splice_needs_parens(inner)
+      ? label_prefix
+        @ lead
+        @ ilead
+        @ [Piece.mk_splice(inner)]
+        @ itrail
+        @ trail
+      : label_prefix @ lead @ [Piece.mk_splice(core)] @ trail;
+  | [_, _, ..._] => label_prefix @ lead @ [Piece.mk_splice(core)] @ trail
+  };
+};
+
+let map_comma_groups =
+    (f: Base.segment => Base.segment, seg: Base.segment): Base.segment =>
+  Segment.split_at_commas(seg)
+  |> Aba.map_a(f)
+  |> Aba.join(Fn.id, p => [p])
+  |> List.concat;
+
+/* Wrap each cell value of one row — a parenthesized tuple — in a
+ * splice. Returns None if the row isn't syntactically a tuple. */
+let wrap_row_cells = (row: Base.segment): option(Base.segment) => {
+  let (lead, core, trail) = split_outer_secondary(row);
+  switch (core) {
+  | [Tile({ children: [tuple_child], _ } as t)]
+      when Tile.label(t) == ["(", ")"] =>
+    let tuple_child = map_comma_groups(wrap_cell_value, tuple_child);
+    Some(
+      lead
+      @ [
+        Base.Tile({
+          ...t,
+          children: [tuple_child],
+        }),
+      ]
+      @ trail,
+    );
+  | _ => None
+  };
+};
+
+/* Wrap every cell value of a table literal segment in a splice.
+ * Returns None if the syntax isn't a list literal of parenthesized
+ * tuples — callers should fall back to a read-only rendering. */
+let rec splice_table_cells = (seg: Base.segment): option(Base.segment) => {
+  open Util.OptUtil.Syntax;
+  let (lead, core, trail) = split_outer_secondary(seg);
+  switch (core) {
+  | [Tile({ children: [child], _ } as t)]
+      when Tile.label(t) == ["(", ")"] =>
+    let+ child = splice_table_cells(child);
+    lead
+    @ [
+      Base.Tile({
+        ...t,
+        children: [child],
+      }),
+    ]
+    @ trail;
+  | [Tile({ children: [items], _ } as t)]
+      when Tile.label(t) == ["[", "]"] =>
+    let (rows, commas) = Segment.split_at_commas(items);
+    let+ rows = Util.OptUtil.traverse(wrap_row_cells, rows);
+    let items =
+      Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat;
+    lead
+    @ [
+      Base.Tile({
+        ...t,
+        children: [items],
+      }),
+    ]
+    @ trail;
+  | _ => None
+  };
+};
+
+/* The id of the outermost splice term in a cell expression, if any.
+ * Elaboration preserves splice wrappers (and their ids), so this maps
+ * an elaborated cell back to the splice piece in the projector's
+ * syntax even when elaboration reorders or relabels entries. */
+let first_splice_id = (e: Exp.t): option(Id.t) => {
+  module M = {
+    exception Found(Id.t);
+  };
+  switch (
+    Exp.map_term(
+      ~f_exp=
+        (cont, e) =>
+          switch (e.term) {
+          | Splice(_) => raise(M.Found(Exp.rep_id(e)))
+          | _ => cont(e)
+          },
+      e,
+    )
+  ) {
+  | exception (M.Found(id)) => Some(id)
+  | _ => None
+  };
 };
 
 /* --- Table Parsing --- */

@@ -24,14 +24,37 @@ let get =
   | None => Option.bind(info.syntax |> info.utility.seg_to_term, ~f=table_of)
   };
 
+/* Map a cell expression to the splice hosting it in the projector's
+ * syntax, if any. [splices] are this projector's own splice children;
+ * checking membership guards against stale elaborated forms and
+ * against splices belonging to a projector nested inside a cell. From
+ * #2415. */
+let cell_splice_id = (splices: list(Base.splice), e: Exp.t): option(Id.t) =>
+  switch (first_splice_id(e)) {
+  | Some(id)
+      when List.exists(splices, ~f=(s: Base.splice) => Id.equal(s.id, id)) =>
+    Some(id)
+  | _ => None
+  };
+
 let table =
     (
       info,
       ~parent as _: external_action => Ui_effect.t(unit),
       (headers, rows): (list(LabeledTuple.label), list(list(Exp.t))),
       ~view_seg: (Sort.t, Segment.t) => Node.t,
+      ~splice_view: View.splice_view,
+      ~splices: list(Base.splice),
     ) => {
   let numeric = numeric_columns(rows);
+  let splice_cell = (e: Exp.t) =>
+    cell_splice_id(splices, e)
+    |> Option.map(~f=id =>
+         Node.div(
+           ~attrs=[Attr.classes(["cell-splice"])],
+           [splice_view(id)],
+         )
+       );
   table_view(
     ~header_cells=
       List.mapi(
@@ -43,7 +66,11 @@ let table =
             ),
         headers,
       ),
-    ~rows=List.map(~f=row_cells(~numeric, info.utility, view_seg), rows),
+    ~rows=
+      List.map(
+        ~f=row_cells(~numeric, info.utility, view_seg, ~splice_cell),
+        rows,
+      ),
   );
 };
 
@@ -53,8 +80,19 @@ module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
-  let init = (any: Any.t, _: Base.segment) =>
-    Option.map(table_of(any), ~f=_ => ((), None));
+  let init = (any: Any.t, seg: Base.segment) =>
+    switch (table_of(any)) {
+    | None => None
+    | Some(_) =>
+      /* Editable cells: wrap each cell value of the (raw) selected
+       * syntax in a splice. Splices are transparent to statics, so
+       * headers can still be inferred from the elaborated form. If the
+       * syntax isn't literally a list of tuples, keep it unchanged and
+       * render read-only as before. From #2415. */
+      let override =
+        splice_table_cells(seg) |> Option.map(~f=seg => Syntax(seg));
+      Some(((), override));
+    };
 
   let focusable =
     Focusable.{
@@ -62,11 +100,45 @@ module M: Projector = {
       keyboard: None,
     };
   let elaborate_syntax = true;
-  /* Draws no splices. */
-  let splice_rows = (_, _, _) => Util.Id.Map.empty;
-  /* Has no splices to give a context menu items for. */
+  /* The size of one cell, on the character grid: a splice cell is as big
+   * as its sub-editor's content, with room for the sub-editor's margin;
+   * another as its abbreviated value. Shared by [placeholder] and
+   * [splice_rows], so the space left and the splices' rows agree. */
+  let cell_size =
+      (splices, splice_size: View.splice_size, e: Exp.t): Util.Size.t =>
+    switch (cell_splice_id(splices, e)) {
+    | Some(id) =>
+      let size = splice_size(id);
+      {
+        width: size.width + 2,
+        height: max(1, size.height),
+      };
+    | None => {
+        width:
+          snd(Abbreviate.abbreviate_exp(~available=max_column_length, e)),
+        height: 1,
+      }
+    };
+  let row_heights_of = (sizes: list(list(Util.Size.t))): list(int) =>
+    List.map(sizes, ~f=row =>
+      List.fold(row, ~init=1, ~f=(h, s: Util.Size.t) => max(h, s.height))
+    );
+  /* Beyond this row count the table switches to scrolled mode with
+   * sticky headers — see proj-table.css's `:has(tbody tr:nth-child(10))`
+   * selector. Must stay in sync with that threshold. */
+  let scroll_threshold_rows = 10;
+  /* The rows the block leaves for the data rows: one-line rows scroll past
+   * the threshold, as the style sheet does; content of many lines in a
+   * splice makes the table taller. */
+  let block_height = (row_heights: list(int)): int => {
+    let total_rows = List.sum((module Int), row_heights, ~f=Fn.id);
+    let num_rows = List.length(row_heights);
+    total_rows == num_rows
+      ? min(num_rows, scroll_threshold_rows) : total_rows;
+  };
+  /* Has no context menu items for its splices yet. */
   let context_actions = (_, _, ~splice as _) => [];
-  let placeholder = (_, info, _) =>
+  let placeholder = (_, info, splice_size: View.splice_size) =>
     switch (get(info)) {
     | None =>
       let s = info.utility.seg_to_string(info.syntax);
@@ -88,43 +160,71 @@ module M: Projector = {
        * cell by 1.6ch on each side, and draws both in a font a little smaller
        * than the editor's. */
       let per_column_padding_chars = 3;
-      /* Beyond this row count the table switches to scrolled mode with
-       * sticky headers — see proj-table.css's `:has(tbody tr:nth-child(10))`
-       * selector. Must stay in sync with that threshold. */
-      let scroll_threshold_rows = 10;
+      let splices = Segment.direct_splices(info.syntax);
+      let sizes =
+        List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size)));
 
       /* The browser makes each column as wide as its widest cell, which may
        * be in a different row for each. */
       let content_chars =
         List.fold(
-          rows,
+          sizes,
           ~init=List.map(~f=heading_width(info.utility), header),
           ~f=(widths, row) =>
           List.mapi(widths, ~f=(i, width) =>
             switch (List.nth(row, i)) {
-            | Some(e) =>
-              max(
-                width,
-                snd(
-                  Abbreviate.abbreviate_exp(~available=max_column_length, e),
-                ),
-              )
+            | Some((size: Util.Size.t)) => max(width, size.width)
             | None => width
             }
           )
         )
         |> List.sum((module Int), ~f=Fn.id);
 
-      let num_rows = List.length(rows);
       let num_cols = List.length(header);
       ProjectorCore.Shape.{
-        vertical: Block(min(num_rows, scroll_threshold_rows)),
+        vertical: Block(block_height(row_heights_of(sizes))),
         horizontal:
           outer_padding_chars
           + content_chars
           + num_cols
           * per_column_padding_chars,
       };
+    };
+  /* The row of each cell splice in the block: one for the header, and
+   * the heights of the data rows above it. The block leaves out the
+   * header (see placeholder), so the last row's lands one past the block,
+   * as the drawn table is one header taller than its block. Scrolled, a
+   * cell's row depends on the scroll, so rows are kept in the block as a
+   * best guess. From #2415. */
+  let splice_rows = (_, info, splice_size: View.splice_size) =>
+    switch (get(info)) {
+    | None => Id.Map.empty
+    | Some((_, rows)) =>
+      let splices = Segment.direct_splices(info.syntax);
+      let sizes =
+        List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size)));
+      let heights = row_heights_of(sizes);
+      let scrolled =
+        block_height(heights) < List.sum((module Int), heights, ~f=Fn.id);
+      let clamp = offset =>
+        scrolled ? min(offset, max(0, block_height(heights) - 1)) : offset;
+      let (_, map) =
+        List.fold2_exn(
+          rows,
+          heights,
+          ~init=(1, Id.Map.empty),
+          ~f=((offset, map), row, height) => {
+            let map =
+              List.fold(row, ~init=map, ~f=(map, e: Exp.t) =>
+                switch (cell_splice_id(splices, e)) {
+                | Some(id) => Id.Map.set(map, ~key=id, ~data=clamp(offset))
+                | None => map
+                }
+              );
+            (offset + height, map);
+          },
+        );
+      map;
     };
   let update = (model, _, _) => model;
   let error = (_, info) =>
@@ -134,7 +234,11 @@ module M: Projector = {
     };
 
   let view =
-      ({ info, parent, view_seg, _ }: View.args(model, action)): View.t =>
+      (
+        { info, parent, view_seg, splice_view, splices, _ }:
+          View.args(model, action),
+      )
+      : View.t =>
     switch (get(info)) {
     | None =>
       let seg = Segment.unparenthesize(info.syntax);
@@ -155,7 +259,7 @@ module M: Projector = {
       View.mk(
         Node.div(
           ~attrs=[Attr.classes(["table-inner"])],
-          [table(info, ~view_seg, ~parent, data)],
+          [table(info, ~view_seg, ~splice_view, ~splices, ~parent, data)],
         ),
       )
     };

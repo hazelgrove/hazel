@@ -59,6 +59,8 @@ let rescan: t => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
+let take_while_secondary: t => (t, t);
+let split_at_commas: t => Util.Aba.t(t, Piece.t);
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
 /* Every splice in a segment, nested ones too: in tile children, projector
@@ -79,6 +81,9 @@ let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 /* Each splice's code as it must be written where its borders do not show:
    in parentheses where it would run into the code beside it. */
 let close_splices: t => t;
+/* Whether a splice's code would run into the code beside it where the
+   splice's borders do not show, so close_splices writes it in parentheses. */
+let splice_needs_parens: t => bool;
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));

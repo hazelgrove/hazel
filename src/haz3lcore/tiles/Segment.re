@@ -1777,6 +1777,29 @@ let trim_secondary: (Direction.t, t) => t = (d, ps) => {
   trim_f(trim_l, d, ps);
 };
 
+/* The secondary pieces a segment starts with, and the rest */
+let rec take_while_secondary = (seg: t): (t, t) =>
+  switch (seg) {
+  | [] => ([], [])
+  | [Piece.Secondary(_) as p, ...rest] =>
+    let (taken, remaining) = take_while_secondary(rest);
+    ([p, ...taken], remaining);
+  | rest => ([], rest)
+  };
+
+/* The groups between a segment's top-level commas, and the commas */
+let split_at_commas = (seg: t): Aba.t(t, Piece.t) =>
+  fold_right(
+    (p: Piece.t, (gs, cs)) =>
+      switch (p, gs) {
+      | (Tile(t), _) when Tile.is_comma(t) => ([[], ...gs], [p, ...cs])
+      | (_, [g, ...gs]) => ([[p, ...g], ...gs], cs)
+      | (_, []) => ([[p]], cs)
+      },
+    seg,
+    ([[]], []),
+  );
+
 let edge_shape_of = (d: Direction.t, ps: t): option(Nib.Shape.t) => {
   let trimmed = trim_secondary(d, ps);
   switch (d, List.hd(trimmed), List.last(trimmed)) {
@@ -1901,21 +1924,9 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
-/* The code of each splice as it must be written where the splice's borders do
-   not show, as in text: in parentheses if beside other code it would run into
-   it, as `1, 2` or an unfinished `let` in a table's cell. */
-let rec close_splices = (seg: t): t => {
-  let alone =
-    List.for_all(
-      seg,
-      ~f=
-        fun
-        | Splice(_)
-        | Secondary(_) => true
-        | Tile(_)
-        | Projector(_)
-        | Grout(_) => false,
-    );
+/* Whether a splice's code, beside other code where the splice's borders do not
+   show, would run into it, as `1, 2` or an unfinished `let` would. */
+let splice_needs_parens = (content: t): bool => {
   let runs_on = (p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
@@ -1931,6 +1942,24 @@ let rec close_splices = (seg: t): t => {
     | Grout(_)
     | Secondary(_) => false
     };
+  List.exists(content, ~f=runs_on);
+};
+
+/* The code of each splice as it must be written where the splice's borders do
+   not show, as in text: in parentheses if beside other code it would run into
+   it, as `1, 2` or an unfinished `let` in a table's cell. */
+let rec close_splices = (seg: t): t => {
+  let alone =
+    List.for_all(
+      seg,
+      ~f=
+        fun
+        | Splice(_)
+        | Secondary(_) => true
+        | Tile(_)
+        | Projector(_)
+        | Grout(_) => false,
+    );
   List.map(seg, ~f=(p: Piece.t) =>
     switch (p) {
     | Splice(s) =>
@@ -1938,7 +1967,7 @@ let rec close_splices = (seg: t): t => {
       Piece.Splice({
         ...s,
         content:
-          !alone && List.exists(s.content, ~f=runs_on)
+          !alone && splice_needs_parens(s.content)
             ? [
               parenthesize(
                 ~sort=
