@@ -40,7 +40,7 @@ module Print = {
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
 
-  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
+  /* [ty], shown among other types as [show] says (see Naming.show): a
      type variable's tag follows its name, as `T~3f2` or `T'`. Types in
      messages go through the editor's own type printer (parenthesized
      tuples, etc.); an unknown type or type hole is shown as "?". */
@@ -73,9 +73,8 @@ module Print = {
     |> seg(~holes="?");
   };
 
-  let typ_in = (ctx: Ctx.t, ty: Typ.t): string =>
-    typ_among(Typ.show_vars_in(~ctx, [ty]), ty);
-  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
+  let typ = (~ctx: Ctx.t, ty: Typ.t): string =>
+    typ_among(Naming.show(~ctx, [ty]), ty);
 };
 
 let prn = sprintf;
@@ -111,9 +110,9 @@ type part =
   | Member(string)
   | Type(Typ.t);
 
-let string_of_parts = (~ctx=Ctx.empty, parts: list(part)): string => {
+let string_of_parts = (~ctx: Ctx.t, parts: list(part)): string => {
   let shown =
-    Typ.show_vars_in(
+    Naming.show(
       ~ctx,
       List.filter_map(
         parts,
@@ -289,8 +288,8 @@ let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) =>
     }
   );
 
-let member_not_found_string = (what, not_found) =>
-  string_of_parts(member_not_found_parts(what, not_found));
+let member_not_found_string = (~ctx, what, not_found) =>
+  string_of_parts(~ctx, member_not_found_parts(what, not_found));
 
 let type_member_mismatch_string = (~ctx, name, ~expected, ~actual) =>
   string_of_parts(
@@ -312,7 +311,7 @@ let expectation_message =
   ) {
   | Some(parts) => string_of_label_parts(parts)
   | None =>
-    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
+    let shown = Naming.show(~ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
       Print.typ_among(shown, ana),
@@ -363,7 +362,7 @@ let core_mark_string =
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),
-      List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+      List.map(~f=Print.typ_among(Naming.show(~ctx, tys)), tys)
       |> String.concat(~sep=", "),
     )
     |> with_hidden_label(ctx, tys);
@@ -433,7 +432,8 @@ let drv_error: DrvInfo.error => string =
     prn(
       "Expecting variable to have a derivation sort %s but got %s",
       DrvSort.to_string(expect),
-      Print.typ(actual),
+      /* The type of a derivation's variable is a builtin sort. */
+      Print.typ(~ctx=Ctx.empty, actual),
     )
   | DrvInfo.NoJoin(expect, actuals) =>
     prn(
@@ -468,25 +468,25 @@ let exp_mark_to_string =
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
       "All entries in the argument must have labels, but some were not provided: %s",
-      Print.typ_in(ctx, ty),
+      Print.typ(~ctx, ty),
     )
   | BuiltinError(AtLeast2Arguments) => "Must have 2 or more direct arguments"
   | BuiltinError(Exactly2Arguments) => "Must have exactly 2 direct arguments"
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
-    prn("Pivot column must be a string, but got: %s", Print.typ_in(ctx, ty))
+    prn("Pivot column must be a string, but got: %s", Print.typ(~ctx, ty))
   | InvalidUseMode({ bad_typ, _ }) =>
     prn(
       "Cannot use type %s for number operators and literals.",
-      Print.typ_in(ctx, bad_typ),
+      Print.typ(~ctx, bad_typ),
     )
   | BadTrivAp(ty) =>
     prn(
       "Function argument type \"%s\" inconsistent with ()",
-      Print.typ_in(ctx, ty),
+      Print.typ(~ctx, ty),
     )
   | DotOperatorRequiresTuple =>
-    string_of_parts(dot_requires_module_or_tuple_parts)
+    string_of_parts(~ctx, dot_requires_module_or_tuple_parts)
   | ExpectedStringLiteral => "Expected a string literal"
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
@@ -494,16 +494,16 @@ let exp_mark_to_string =
   | BadTheorem(typ) =>
     prn(
       "Theorem pattern is not of the form p : t, got %s",
-      Print.typ_in(ctx, typ),
+      Print.typ(~ctx, typ),
     )
   | LabelNotFound(name, labels) =>
-    string_of_parts(label_not_found_parts(name, labels))
+    string_of_parts(~ctx, label_not_found_parts(name, labels))
   | ModuleMissingMembers(names) =>
-    string_of_parts(module_missing_members_parts(names))
+    string_of_parts(~ctx, module_missing_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
-    member_not_found_string("member", not_found)
+    member_not_found_string(~ctx, "member", not_found)
   | ModuleMemberIsType(name) =>
-    string_of_parts(module_member_is_type_parts(name))
+    string_of_parts(~ctx, module_member_is_type_parts(name))
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     type_member_mismatch_string(~ctx, name, ~expected, ~actual)
   | IsLivelitName({ name, _ }) =>
@@ -603,7 +603,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
-    prn("Expected a constructor, found type %s", Print.typ_in(ctx, ty))
+    prn("Expected a constructor, found type %s", Print.typ(~ctx, ty))
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
@@ -611,12 +611,14 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | TypWantProduct(ty) => string_of_parts(~ctx, want_product_parts(ty))
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
+      ~ctx,
       TypExpectation.module_member_to_string(member),
       not_found,
     )
   | TypWantModule({ name, typ }) =>
     string_of_parts(~ctx, want_module_parts(name, typ))
-  | TypFreePathRoot(name) => string_of_parts(free_path_root_parts(name))
+  | TypFreePathRoot(name) =>
+    string_of_parts(~ctx, free_path_root_parts(name))
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     type_member_mismatch_string(~ctx, name, ~expected, ~actual)
   | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>

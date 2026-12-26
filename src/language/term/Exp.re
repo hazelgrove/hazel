@@ -65,11 +65,8 @@ let fast_equal_eq =
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-let annotation_trace = (e: t): IdTagged.annotation_trace =>
-  Equality.annotation_trace(Exp(e));
-
-/* fast_equal plus annotation_trace. Recompute/caching gates must use this
-   variant or Equality.syntactic_with_annotations, or lexeme-only and
+/* fast_equal plus Equality.same_annotations. Recompute/caching gates must use
+   this variant or Equality.syntactic_with_annotations, or lexeme-only and
    completion-only edits serve stale results (cf. IncrEval.reuse_check). */
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
@@ -699,7 +696,7 @@ let rec get_num_of_functions = (e: t) =>
 
 let (replace_all_ids, replace_all_ids_typ) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
-     keep the lexeme (hole flavor, unknown-op tokens)
+     keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
@@ -713,6 +710,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     {
       ...IdTagged.IdTag.mk_internal([id]),
       lexeme: tag.lexeme,
+      called: tag.called,
     };
   };
   let f

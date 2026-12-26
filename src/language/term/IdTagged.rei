@@ -22,6 +22,12 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
+    called: list(called),
+  }
+  /* A name a type was written by, and the arguments given to it. */
+  and called = {
+    name: Grammar.typ_t(t),
+    args: list(Grammar.typ_t(t)),
   };
   let fresh: unit => t;
   let temp: unit => t;
@@ -82,25 +88,24 @@ let replace_temp: t('a) => t('a);
 
 /* Whether a term has the temporary id, so is nowhere in the program. */
 let is_temp: t('a) => bool;
+let called: t('a) => list(IdTag.called);
+let with_called: (list(IdTag.called), t('a)) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
+type annotation_entry = IdTag.annotation_entry;
 /* What the nodes of a term are annotated with, in the order of a traversal.
    `annotated` has those with a lexeme, a mask or a leading plus, the latest
    first, each with
    the number of nodes before it. */
 type annotation_trace = {
   nodes: int,
-  annotated: list((int, IdTag.annotation_entry)),
+  annotated: list((int, annotation_entry)),
 };
 let equal_annotation_trace: (annotation_trace, annotation_trace) => bool;
 let no_annotations: annotation_trace;
 /* leading_plus: ConstructorMap.has_leading_plus, for a sum type */
 let trace_node:
   (~leading_plus: bool, annotation_trace, t('a)) => annotation_trace;
-/* The trace of what comes first, then of what comes after it. */
-let append_trace: (annotation_trace, annotation_trace) => annotation_trace;
 let same_annotation_entry: (t('a), t('a)) => bool;
-let with_annotation_trace:
-  (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, 'a, 'a) => bool;
 module FreshGrammar: {
   type exp = Grammar.exp_t(IdTag.t);
   type pat = Grammar.pat_t(IdTag.t);

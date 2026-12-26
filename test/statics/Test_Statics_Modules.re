@@ -1585,20 +1585,15 @@ let test_type_member_mismatch_mark =
     | _ => false,
   );
 
-/* The signature's `x : T` means Int: a value member is checked against the
-   signature's definition of a type member, not the module's. */
+/* What T is comes from the signature or from the module, and only the
+   difference is an error: `true` fits the module's T. */
 let test_type_member_mismatch_on_the_definition =
   Alcotest.test_case(
-    "A differing type member is marked on its definition type, and the member declared through it against the signature's definition",
+    "A differing type member is marked on its definition type, and the member declared through it is not",
     `Quick,
     () => {
       let src = {|module M : { type T = Int; let x : T } = { type T = Bool; let x = true } in M|};
-      Alcotest.(check(int))("two marks", 2, List.length(marks_of(src)));
-      Alcotest.(check(bool))(
-        "true marked against Int",
-        true,
-        List.exists(~f=is_int_vs(Bool), marks_of(src)),
-      );
+      Alcotest.(check(int))("one mark", 1, List.length(marks_of(src)));
       Alcotest.(check(bool))(
         "Bool marked",
         true,
@@ -2629,8 +2624,9 @@ let test_member_before_type_member_mismatch =
     {|type T = Bool in module M : { let x : T; type T = Int } = { type T = Int; let x = 1 } in M.x|},
     fun
     | ExpectationMismatch({ ana, syn, _ }) =>
+      /* The outer `T`, by its name. */
       switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
-      | (Atom(Bool), Atom(Int)) => true
+      | (Var(t), Atom(Int)) => String.equal(Language.TyVar.written(t), "T")
       | _ => false
       }
     | _ => false,
@@ -4186,15 +4182,15 @@ let test_sig_items_carry_their_members =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoSig({ member: Some(TypeManifest(name, ty)), _ }) =>
-               Some(("type " ++ name, ty))
-             | InfoSig({ member: Some(Val(name, ty)), _ }) =>
-               Some(("let " ++ name, ty))
+             | InfoSig({ member: Some(TypeManifest(name, ty)), ctx, _ }) =>
+               Some(("type " ++ name, ctx, ty))
+             | InfoSig({ member: Some(Val(name, ty)), ctx, _ }) =>
+               Some(("let " ++ name, ctx, ty))
              | _ => None
              }
            )
-        |> List.map(~f=((name, ty)) =>
-             (name, Haz3lcore.ErrorPrint.Print.typ(ty))
+        |> List.map(~f=((name, ctx, ty)) =>
+             (name, Haz3lcore.ErrorPrint.Print.typ(~ctx, ty))
            )
         |> List.dedup_and_sort(~compare=((a, _), (b, _)) =>
              String.compare(a, b)

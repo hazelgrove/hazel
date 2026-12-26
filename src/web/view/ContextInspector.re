@@ -12,12 +12,14 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-/* [ctx]: the context that the panel shows, which [entry] is in. */
+/* [ctx]: the context that the panel shows, which [entry] is in: it
+   says what the types in it are called. */
 let context_entry_view =
     (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
-  let view_type = (~ctx=ctx, ~of_constructor=false, ty) =>
+  let view_type = (~ctx, ~of_constructor=false, ty) =>
     CodeViewable.view_typ(
       ~globals,
+      ~ctx,
       ~settings={
         secondary: AutoFormat,
         parenthesization: Defensive,
@@ -35,7 +37,6 @@ let context_entry_view =
         cut_types: true,
         project_tables: false,
       },
-      ~ctx,
       ~of_constructor,
       ty,
     );
@@ -58,6 +59,7 @@ let context_entry_view =
       ({ name: tvar, id, kind, typ_kind, _ }: Language.Ctx.tvar_entry)
       : list(Node.t) => {
     let name = Language.TyVar.written(tvar);
+    let ctx = Language.Naming.defining(ctx, tvar);
     switch (kind) {
     | Abstract
     | Called(_) => [
@@ -111,7 +113,7 @@ let context_entry_view =
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
           div_c("seperator", [text("=")]),
-          view_type(unwrapped),
+          view_type(~ctx, unwrapped),
         ]
       };
     };
@@ -135,7 +137,7 @@ let context_entry_view =
       [
         div_name([text(Language.TyVar.written(name))]),
         div_c("seperator", [text(":")]),
-        view_type(~of_constructor, typ),
+        view_type(~ctx, ~of_constructor, typ),
       ],
     );
   | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
@@ -150,7 +152,7 @@ let context_entry_view =
       [
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
-        view_type(expansion_t),
+        view_type(~ctx, expansion_t),
       ],
     )
   };

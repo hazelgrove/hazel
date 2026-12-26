@@ -20,11 +20,12 @@ let seg_settings =
 
 /* Gather utility functions/values to be passed to the projector.
  * See ProjectorBase.utility definition for more information */
-let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
+let utility_in =
+    (~show_implicit_quantifiers: bool, ctx: Ctx.t): ProjectorBase.utility => {
   let seg_settings = seg_settings(~show_implicit_quantifiers);
   let seg_to_term = MakeTerm.for_projection;
   let term_to_seg = (inline, any) =>
-    ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
+    ExpToSegment.any_to_segment(~settings=seg_settings(~inline), ~ctx, any);
   /* The same for syntax that goes into the program. */
   let term_to_syntax = (inline, any) =>
     ExpToSegment.any_to_segment(
@@ -32,6 +33,7 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
         ...seg_settings(~inline),
         cut_types: false,
       },
+      ~ctx,
       any,
     );
   let typ_to_seg = (inline, ctx, typ) =>
@@ -82,9 +84,17 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
   };
 };
 
-/* built once each: mk_info runs for every projector on every frame */
-let utility_shown = mk_utility(~show_implicit_quantifiers=true);
-let utility_hidden = mk_utility(~show_implicit_quantifiers=false);
+let utility_shown =
+  utility_in(
+    ~show_implicit_quantifiers=true,
+    ExpToSegment.in_scope_everywhere,
+  );
+let utility_hidden =
+  utility_in(
+    ~show_implicit_quantifiers=false,
+    ExpToSegment.in_scope_everywhere,
+  );
+
 /* The pinned span's step interval, when a sample resolves it. */
 let pinned_interval =
     (~sample_focus: Sample.Focus.t, dynamics: Dynamics.Map.t)
@@ -108,35 +118,43 @@ let mk_info =
       ~elaborated: option(Exp.t),
     )
     : ProjectorBase.info => {
-  id: p.id,
-  syntax: Piece.unparenthesize(p.syntax),
-  statics: Statics.Map.lookup(p.id, statics),
-  dynamics:
-    switch (Dynamics.Map.lookup(p.id, dynamics)) {
-    | Some(samples) =>
-      Some({
-        samples,
-        sample_focus,
-        pinned_interval: pinned_interval(~sample_focus, dynamics),
-      })
-    | None => None
+  let info = Statics.Map.lookup(p.id, statics);
+  {
+    id: p.id,
+    syntax: Piece.unparenthesize(p.syntax),
+    statics: info,
+    dynamics:
+      switch (Dynamics.Map.lookup(p.id, dynamics)) {
+      | Some(samples) =>
+        Some({
+          samples,
+          sample_focus,
+          pinned_interval: pinned_interval(~sample_focus, dynamics),
+        })
+      | None => None
+      },
+    elaborated: {
+      let (module P) = ProjectorInit.to_module(p.kind);
+      if (P.elaborate_syntax) {
+        let seg = Piece.unparenthesize(p.syntax);
+        let inner_id =
+          try(Some(Segment.root_id(Segment.skel(seg), seg))) {
+          | _ => None
+          };
+        Option.bind(inner_id, ~f=id =>
+          Option.bind(elaborated, ~f=Exp.find_by_id(id))
+        );
+      } else {
+        None;
+      };
     },
-  elaborated: {
-    let (module P) = ProjectorInit.to_module(p.kind);
-    if (P.elaborate_syntax) {
-      let seg = Piece.unparenthesize(p.syntax);
-      let inner_id =
-        try(Some(Segment.root_id(Segment.skel(seg), seg))) {
-        | _ => None
-        };
-      Option.bind(inner_id, ~f=id =>
-        Option.bind(elaborated, ~f=Exp.find_by_id(id))
-      );
-    } else {
-      None;
-    };
-  },
-  utility: show_implicit_quantifiers ? utility_shown : utility_hidden,
+    utility:
+      switch (info) {
+      | Some(info) =>
+        utility_in(~show_implicit_quantifiers, Info.ctx_of(info))
+      | None => show_implicit_quantifiers ? utility_shown : utility_hidden
+      },
+  };
 };
 
 module ShapeMapSemantics = {

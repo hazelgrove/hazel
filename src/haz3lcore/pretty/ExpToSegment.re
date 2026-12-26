@@ -4162,6 +4162,8 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+let in_scope_everywhere = Builtins.ctx_init(Some(Int));
+
 /* Without the casts of constructors that say nothing new, as one to its own type
    (StaticsBase.ascribe_constructor) does. The types are compared before they are
    called by the names in scope. */
@@ -4176,7 +4178,13 @@ let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
   settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
 
 let any_to_segment =
-    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+    (
+      ~already_paren=false,
+      ~settings: Settings.t,
+      ~ctx=in_scope_everywhere,
+      any: Any.t,
+    )
+    : Segment.t => {
   let any =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
@@ -4185,6 +4193,7 @@ let any_to_segment =
        place. */
     any
     |> any_without_idle_casts(~settings)
+    |> Naming.any(ctx)
     |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
     |> Any.written_apart
     |> parenthesize_any(
@@ -4201,5 +4210,11 @@ let any_to_segment =
 };
 
 let exp_to_segment =
-    (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t =>
-  any_to_segment(~already_paren, ~settings, Exp(exp));
+    (
+      ~already_paren=false,
+      ~settings: Settings.t,
+      ~ctx=in_scope_everywhere,
+      exp: Exp.t,
+    )
+    : Segment.t =>
+  any_to_segment(~already_paren, ~settings, ~ctx, Exp(exp));

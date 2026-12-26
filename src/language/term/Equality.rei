@@ -59,7 +59,9 @@ let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
 let ignoring_ascriptions: equality;
-let annotation_trace: Any.t => IdTagged.annotation_trace;
+/* Whether two equal terms are also shown alike, by the same lexemes and the
+   same names of types. */
+let same_annotations: (Any.t, Any.t) => bool;
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
 /* The same, but each two expressions or types are compared only once, also as

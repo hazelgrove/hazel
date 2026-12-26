@@ -904,7 +904,7 @@ let g = fun (y : T) -> y in
              `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int))",
+            "Some:Int -> Option(Int):Bool -> Option(Int)",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",

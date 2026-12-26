@@ -21,34 +21,6 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
-/* An outer alias written like a type member of a signature, spelled out in the
-   type [ty] of an item, as its name would read as the member's there. [siblings]
-   are the members declared before the item, whose names stay. */
-let without_lookalikes =
-    (
-      ctx: Ctx.t,
-      ~members: list(string),
-      ~siblings: list((TyVar.t, Grammar.member_root)),
-      ty: Typ.t,
-    )
-    : Typ.t => {
-  let rec go = (ty: Typ.t): Typ.t => {
-    let lookalike =
-      List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(members, TyVar.written(x), ~equal=String.equal)
-        && !List.Assoc.mem(siblings, x, ~equal=TyVar.equal)
-        && Ctx.is_alias(ctx, x)
-          ? Ctx.lookup_alias(ctx, x) |> Option.map(~f=def => (x, def)) : None
-      );
-    switch (lookalike) {
-    /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => go(Typ.subst(def, Var(x) |> TPat.fresh, ty))
-    | None => ty
-    };
-  };
-  go(ty);
-};
-
 type sig_item_closed =
   | Item(Sig.t)
   | Duplicate(Sig.member)
@@ -199,28 +171,11 @@ and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
    them by where they are ([refer]). */
 and sig_item_scopes =
     (~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
-  let declarations = Sig.declarations(items);
-  let members =
-    List.filter_map(declarations, ~f=((item: Sig.t, declares)) =>
-      switch (item.term) {
-      | SigType(_) =>
-        Option.bind(declares, ~f=((name, _)) =>
-          Ctx.is_base_typ(TyVar.of_written(name)) ? None : Some(name)
-        )
-      | SigLet(_)
-      | SigModule(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => None
-      }
-    );
   List.folding_map(
-    declarations,
+    Sig.declarations(items),
     ~init=(ctx, []),
     ~f=((ctx, siblings), (written, declares)) => {
-      let refer = ty =>
-        without_lookalikes(ctx, ~members, ~siblings, ty)
-        |> Typ.to_member_refs(~siblings);
+      let refer = Typ.to_member_refs(~siblings);
       /* The bindings for the items after this one. */
       let after = ctx =>
         switch (declares) {

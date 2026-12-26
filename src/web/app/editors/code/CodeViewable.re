@@ -62,7 +62,7 @@ let view_typ_shown =
   let (segment, vars) =
     TypToSegment.typ_to_segment_shown(
       ~settings,
-      ~show=Language.Typ.show_vars_in(~ctx, together),
+      ~show=Language.Naming.show(~ctx, together),
       typ,
     );
   let after_tag = tag => [

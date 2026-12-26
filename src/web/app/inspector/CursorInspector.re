@@ -214,7 +214,7 @@ let view_any = (~globals, any: Any.t) =>
   |> code_box_container;
 
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Each type
+   [together] (by default just itself; see Naming.show). Each type
    variable the program binds is a link to where it is bound.
    [~show_implicit]: for a type in an error message, where an outermost implicit
    `poly` shows with the setting off too; [~of_constructor]: for a
@@ -657,6 +657,8 @@ let underdetermined_typ_view =
 
 let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
   let { ctx, cls, _ }: Info.typ = info;
+  let view_definition = (name, ty) =>
+    view_type(~globals, ~ctx=Naming.defining(ctx, name), ty);
   let view_type = view_type(~globals, ~ctx);
   switch (ok) {
   | Default => []
@@ -710,7 +712,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
   | TypeAlias(name, ty_lookup) => [
       view_type(Var(name) |> Typ.fresh),
       text("is equal to"),
-      view_type(ty_lookup),
+      view_definition(name, ty_lookup),
     ]
   | WHNormalizedTo({ unnormalized, whnormalized }) => [
       view_type(unnormalized),
@@ -810,7 +812,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("Only type functions take type arguments"),
     ]
   | TypParamApplyArityMismatch({ callee, expected, actual, _ }) => [
-      code(Typ.pretty_print(callee)),
+      view_type(callee),
       text(" expects "),
       code(string_of_int(expected)),
       text(" argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
