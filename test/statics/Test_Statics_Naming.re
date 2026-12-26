@@ -947,6 +947,17 @@ let together_tests = [
     ["if true then q else p", "case 1 | 1 => q | _ => p end"],
     "+ X(Int) + Y(Bool)",
   ),
+  together(
+    "In a pattern of a list",
+    ~said=age_or_size,
+    ages,
+    [
+      "fun ((x : Age) :: (y : [Size])) -> true",
+      "fun ((x : Size) :: (y : [Age])) -> true",
+      "fun ([(x : Age), (y : Size)]) -> true",
+    ],
+    "[Int] -> Bool",
+  ),
   test("Under a binder", () =>
     List.iter(
       ["[f, g]", "[g, f]"],

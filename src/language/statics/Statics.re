@@ -5287,7 +5287,14 @@ and upat_to_info_map =
         ~typ_co_ctx=
           CoCtx.union([hd.typ_co_ctx, CoCtx.mk(ctx, hd.ctx, tl.typ_co_ctx)]),
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
-        ~rule_ty=List(hd.ty) |> Typ.temp,
+        /* Of the names of the head's type, those that the tail has on its own too:
+           it was analyzed against the head's. */
+        ~rule_ty=
+          List(
+            MatchedTyp.list_tolerant(ctx, tl.syn_ty)
+            |> Typ.called_as(ctx, hd.ty),
+          )
+          |> Typ.temp,
         ~syn_ty=
           List(
             meet_syn_types(
