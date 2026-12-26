@@ -95,6 +95,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
            recursive let is no exception: its definition is elaborated to a
            FixF, which binds the name itself. */
         | Let(p, e1, e2) =>
+          let (p, e1) = SugaredLet.desugar(p, e1);
           let (env', p') = in_pat(avoid, env, env, p);
           Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
         | Match(e, cases) =>
@@ -235,35 +236,12 @@ and in_pat =
   };
 }
 
+/* Only an expression in the type has anything to substitute for. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(
     ~f_exp=_ => go(avoid, env),
     ~f_pat=
       (_, _) =>
         failwith("patterns should be handled separately in substitution"),
-    ~f_typ=
-      (cont, t) => {
-        let (term, _rewrap) = Typ.unwrap(t);
-        switch (term) {
-        // Cases without patterns: recurse
-        | Unknown(_)
-        | Atom(_)
-        | Var(_)
-        | List(_)
-        | Arrow(_, _)
-        | Sum(_)
-        | Prod(_)
-        | Label(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_, _)
-        | Poly(_, _)
-        | ProdProjection(_, _)
-        | ProdExtension(_, _)
-        | ProofOf(_)
-        | Sig(_)
-        | DrvQuoteTy(_) => cont(t)
-        };
-      },
     typ,
   );
