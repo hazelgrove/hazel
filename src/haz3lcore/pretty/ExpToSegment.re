@@ -2297,7 +2297,17 @@ and parenthesize_label =
       term:
         MultiHole(
           switch (parenthesization, kids) {
-          | (Defensive, [kid]) when external_precedence(kid) >= beside => [
+          /* Only the side facing the dot or equals sign competes with it.
+             In x.a !!! -1 the minus on the far side cannot take the dot. */
+          | (Defensive, [kid])
+              when
+                Option.exists(
+                  sides(kid).open_at(
+                    beside == Precedence.lab ? Right : Left,
+                  ),
+                  ~f=p =>
+                  p >= beside
+                ) => [
               enclose(kid),
             ]
           | (Defensive | Structural, _) => kids
@@ -3635,8 +3645,6 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Let(p, e1, e2) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    // This step undoes the adding of fixpoints that happens in elaboration.
-    let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e1 = go(e1)
     and+ e2 = go(e2);
@@ -5180,6 +5188,18 @@ let any_to_segment =
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, _) when hidden_asc => x
+    /* The fixpoint added by elaboration binds the same pattern, possibly
+       with a cast inserted by cast_param. Compare before adding parens. */
+    | Let(p, { term: FixF(bound, def, _), _ }, body)
+        when
+          settings.hide_fixpoints
+          && Pat.fast_equal(
+               StaticsBase.without_inserted_casts(p),
+               StaticsBase.without_inserted_casts(bound),
+             ) => {
+        ...e,
+        term: Let(p, def, body),
+      }
     | Asc(_)
     | Filter(Filter(_), _)
     | Invalid(_)
