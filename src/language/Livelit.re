@@ -32,7 +32,9 @@ module HtmlValue = {
   let set_model_typ = (arg: Typ.t): Typ.t =>
     (Arrow(arg, Unknown(Internal) |> Typ.fresh): Typ.term) |> Typ.fresh;
   /* SetModel(arg), with arg of type arg_typ. Every livelit's action and
-     the range input's handler build it here, so each is a value. */
+     the range input's handler build it here, so each is a value. A
+     livelit's SetModel carries its model, so each passes hazel_model_t,
+     the same type its hazel_action_t declares. */
   let set_model = (arg_typ: Typ.t, arg: DHExp.t): DHExp.t =>
     ap(
       Forward,
@@ -107,17 +109,14 @@ module Slider: BuiltinLivelit = {
       Variant(
         "SetModel",
         ConstructorMap.mk_variant_ann(~ids=[], ()),
-        Some(Atom(Int) |> Typ.fresh),
+        Some(hazel_model_t),
       ),
     ])
     |> Typ.fresh;
   let action_to_hazel: action_t => action_exp = (action: action_t) =>
     switch (action) {
     | SetModel(n) =>
-      HtmlValue.set_model(
-        Typ.fresh(Atom(Int)),
-        DHExp.fresh(Atom(Int(n))),
-      )
+      HtmlValue.set_model(hazel_model_t, DHExp.fresh(Atom(Int(n))))
     };
   let action_from_hazel: action_exp => option(action_t) =
       (action: action_exp) => {
@@ -202,7 +201,7 @@ module Emotion: BuiltinLivelit = {
       Variant(
         "SetModel",
         ConstructorMap.mk_variant_ann(~ids=[], ()),
-        Some(Atom(Int) |> Typ.fresh),
+        Some(hazel_model_t),
       ),
     ])
     |> Typ.fresh;
@@ -210,10 +209,7 @@ module Emotion: BuiltinLivelit = {
   let action_to_hazel: action_t => action_exp = (action: action_t) =>
     switch (action) {
     | SetModel(n) =>
-      HtmlValue.set_model(
-        Typ.fresh(Atom(Int)),
-        DHExp.fresh(Atom(Int(n))),
-      )
+      HtmlValue.set_model(hazel_model_t, DHExp.fresh(Atom(Int(n))))
     };
 
   let action_from_hazel: action_exp => option(action_t) =
@@ -354,13 +350,7 @@ module Js: BuiltinLivelit = {
       Variant(
         "SetModel",
         ConstructorMap.mk_variant_ann(~ids=[], ()),
-        Some(
-          Prod([
-            Unlabeled(Typ.temp(Atom(String))),
-            Unlabeled(Typ.temp(Atom(String))),
-          ])
-          |> Typ.fresh,
-        ),
+        Some(hazel_model_t),
       ),
     ])
     |> Typ.fresh;
@@ -374,14 +364,7 @@ module Js: BuiltinLivelit = {
       let tuple_expr =
         DHExp.fresh(Tuple([Unlabeled(code_expr), Unlabeled(result_expr)]));
 
-      HtmlValue.set_model(
-        Prod([
-          Unlabeled(Typ.temp(Atom(String))),
-          Unlabeled(Typ.temp(Atom(String))),
-        ])
-        |> Typ.fresh,
-        tuple_expr,
-      );
+      HtmlValue.set_model(hazel_model_t, tuple_expr);
     };
 
   /* Convert Hazel expression -> action. */
