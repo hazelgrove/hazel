@@ -544,7 +544,7 @@ let long_requests = () => {
     );
   let rest =
     List.init(3999 - List.length(prefix), ~f=i =>
-      "let x" ++ Int.to_string(i) ++ rhs
+      "let x" ++ Int.to_string(i) ++ " = 1 in"
     );
   let segment =
     CorpusUtil.seg_of(String.concat(~sep="\n", prefix @ rest @ ["1"]));
