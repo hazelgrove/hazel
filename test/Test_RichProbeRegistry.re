@@ -215,6 +215,7 @@ let registry_tests = [
         syntax: [],
         statics: None,
         dynamics: None,
+        statics_at: _ => None,
         elaborated: None,
         utility: ProjectorInfo.utility_shown,
       };

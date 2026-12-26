@@ -307,8 +307,19 @@ module Projectors = {
     switch (kind) {
     | Fold => Some(Shortcuts.fold())
     | Statics => Some(Shortcuts.type_annotation())
-    | _ when chosen_livelit == Some(kind) => Some(Shortcuts.livelit())
-    | _ => None
+    | Probe
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | Livelit
+    | TextArea
+    | Table
+    | Csv
+    | HTML
+    | Keybinding
+    | Color =>
+      chosen_livelit == Some(kind) ? Some(Shortcuts.livelit()) : None
     };
 
   let display_name = (kind: ProjectorCore.Kind.t): string =>
@@ -323,6 +334,7 @@ module Projectors = {
     | Csv => "CSV"
     | Table => "Table"
     | Livelit => "Livelit"
+    | HTML => "HTML"
     | Keybinding => "Keybinding"
     | Color => "Color"
     | Probe => "Probe" /* shouldn't appear in menu */

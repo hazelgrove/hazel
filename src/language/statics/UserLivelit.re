@@ -129,22 +129,31 @@ let expansion = (~name: string, model: Exp.t): Exp.t =>
     model,
   );
 
+/* What the mark on such a def says, in words and then the code they end
+   with: the statics' message (ErrorPrint) and the box at a use that can't
+   be drawn (LivelitProj) both say it. */
+let not_module_message = (
+  "Expected a module expression: a livelit is defined by ",
+  "{ ... }",
+);
+
 /* `let ^x = def` where def is not a module expression: marked at def, unless
    it is a hole, which is not yet written at all. */
 let not_module = (def: Exp.t): list(Mark.t) =>
   Exp.equal_cls(Exp.cls_of_term(Exp.strip_wrappers(def).term), EmptyHole)
     ? [] : [Mark.LivelitDefNotModule];
 
-/* The livelit `let ^name = def` binds, where [livelit_sig] is the signature
-   [signature] gave the definition. Its types are those the signature
-   declares, which the definition was checked against. A definition that is
-   not a module expression has none: its types are unknown, so its uses are
-   not marked again for what is marked at the definition. */
+/* The livelit `let ^name = def` binds, where [def] is the signature
+   [signature] gave the definition and def elaborated, if it gave one. Its
+   types are those the signature declares, which the definition was checked
+   against. A definition that is not a module expression has none: its types
+   are unknown, so its uses are not marked again for what is marked at the
+   definition, and it has no members for the editor to run. */
 let entry =
-    (ctx: Ctx.t, ~name: string, ~id: Id.t, livelit_sig: option(Typ.t))
+    (ctx: Ctx.t, ~name: string, ~id: Id.t, def: option((Typ.t, Exp.t)))
     : LivelitCtx.raw_livelit => {
   let members =
-    switch (Option.bind(livelit_sig, ~f=Typ.head_sig(ctx))) {
+    switch (Option.bind(def, ~f=((s, _)) => Typ.head_sig(ctx, s))) {
     | Some(s) => Typ.sig_members(s)
     /* Not a module expression; [signature] makes any other a signature. */
     | None => []
@@ -164,7 +173,7 @@ let entry =
       ProjectorShape.horizontal: 24,
       vertical: Inline,
     },
-    impl: LivelitCtx.Defined,
+    impl: LivelitCtx.Defined(Option.map(def, ~f=snd)),
   };
 };
 

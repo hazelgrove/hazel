@@ -29,10 +29,11 @@ type impl =
       update: (action_exp, model_exp) => model_exp,
       view: (model_exp, send_action) => view,
     })
-  /* Defined in the program, `let ^name = { ... }` (UserLivelit). Its init,
-     update and view are the definition's members, which only the program
-     runs, so the editor does not project its uses yet. */
-  | Defined;
+  /* Defined in the program, `let ^name = def` (UserLivelit): def,
+     elaborated. Its members init, update and view are Hazel functions,
+     which the editor evaluates (UserLivelitEval). None when def is not a
+     module expression, which is marked at def: it has no members to run. */
+  | Defined(option(TermBase.Exp.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,

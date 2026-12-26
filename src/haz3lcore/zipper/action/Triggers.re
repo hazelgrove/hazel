@@ -47,6 +47,7 @@ let refractor_model_of_opt =
   | TextArea
   | Table
   | Csv
+  | HTML
   | Keybinding
   | Color => None
   };
@@ -65,6 +66,7 @@ let refractor_opt_of_model =
   | TextArea
   | Table
   | Csv
+  | HTML
   | Keybinding
   | Color => None
   };
@@ -213,6 +215,7 @@ let refractor_to_invoke_text =
   | TextArea
   | Table
   | Csv
+  | HTML
   | Keybinding
   | Color => refractor_to_invoke(kind, seg)
   };
@@ -220,7 +223,7 @@ let refractor_to_invoke_text =
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
   refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
 
-let expand_livelit = (~ctx, z: t): option(t) =>
+let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
@@ -229,16 +232,26 @@ let expand_livelit = (~ctx, z: t): option(t) =>
         && String.equal(w, Token.space) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
-    let* model_default =
+    /* A new use's model: a built-in's default, or what a defined livelit's
+       init answers. If init can't run, `^name` stays as typed. */
+    let* model =
       switch (ll.impl) {
       | Language.LivelitCtx.Builtin({ model_default, _ }) =>
         Some(model_default)
-      /* The editor does not project a defined livelit's uses yet. */
-      | Defined => None
+      | Defined(Some(def)) =>
+        Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
+        |> Result.bind(~f=Language.UserLivelitEval.init)
+        |> Result.ok
+      /* Not a module expression: no init to run. */
+      | Defined(None) => None
       };
-    let seg = exp_to_seg(model_default);
+    let seg = exp_to_seg(model);
+    /* The model goes between the parentheses of the use, `^name(model)`,
+       which delimit any expression. A tuple is the argument list itself,
+       `^name(a, b)`, so its own parentheses go; any other form, whatever a
+       defined livelit's init answers, is written as exp_to_seg writes it. */
     let seg =
-      switch (model_default) {
+      switch (model) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
       | _ => seg
       };
@@ -262,14 +275,20 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t): t => {
+let insert =
+    (
+      ~ci: option(Language.Info.t),
+      ~statics_at: Id.t => option(Language.Info.t),
+      z: t,
+    )
+    : t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector, expand_livelit(~ctx)];
+  let triggers = [expand_projector, expand_livelit(~ctx, ~statics_at)];
   List.fold_left(
     ~f=(z, f) => Option.value(f(z), ~default=z),
     ~init=z,
@@ -300,6 +319,7 @@ let destruct = (z: t): option(t) =>
       | (TextArea, _)
       | (Table, _)
       | (Csv, _)
+      | (HTML, _)
       | (Keybinding, _)
       | (Color, _) => Piece.unparenthesize(syntax)
       };

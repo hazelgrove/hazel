@@ -3531,7 +3531,7 @@ and uexp_to_info_map_core =
                 ctx,
                 ~name,
                 ~id=Pat.rep_id(binder),
-                livelit_sig,
+                Option.map(livelit_sig, ~f=s => (s, b.def_elab)),
               ),
             ),
           )

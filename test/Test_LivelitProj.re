@@ -108,7 +108,9 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 
 /* The projector's view at the first projector in [source], reporting each
    segment it sends the editor to [on_syntax]. */
-let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
+let projector_view =
+    (~on_syntax, info: ProjectorBase.info, p: Piece.projector)
+    : ProjectorBase.View.t => {
   let model =
     LivelitProj.M.init(Exp(exp_info(info).user_term)) |> Option.value_exn;
   LivelitProj.M.view({
@@ -147,10 +149,12 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       warning: false,
     },
     core_settings: CoreSettings.on,
-  }).
-    inline
-  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+  });
 };
+
+let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) =>
+  projector_view(~on_syntax, info, p).inline
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
 
 let tests = (
   "LivelitProj",

@@ -886,7 +886,12 @@ let settle =
     )
     : Zipper.t => {
   let trigger = z =>
-    Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
+    Settle.trigger(
+      ~ci=Indicated.ci_of(was, statics.info_map),
+      ~statics_at=id => Language.Statics.Map.lookup(id, statics.info_map),
+      z,
+      ~root,
+    );
   switch (a) {
   /* Settled there already, to compute its statics */
   | Structural(_) => z

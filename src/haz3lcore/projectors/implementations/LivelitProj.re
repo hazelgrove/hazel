@@ -136,12 +136,6 @@ module M: Projector = {
     | None => None
     };
 
-  let get_model = (info: info) =>
-    switch (exp_info(info)) {
-    | Some({ user_term, _ }) => livelit_app(user_term)
-    | None => None
-    };
-
   let init = (any: Language.Any.t) =>
     switch (any) {
     | Exp(e) =>
@@ -161,21 +155,99 @@ module M: Projector = {
     | Any () => None
     };
 
-  let placeholder = (_model, info) => {
-    let livelit =
-      switch (exp_info(info)) {
-      | Some({ ctx, user_term, _ }) =>
-        switch (livelit_app(user_term)) {
-        | Some((llname, _)) => Ctx.lookup_livelit(ctx, llname)
-        | None => None
-        }
-      | None => None
-      };
-    switch (livelit) {
-    | Some(ll) => ll.size
+  /* A defined livelit's use (LivelitCtx.Defined): the definition's value,
+     the model as the statics elaborated it (as its expansion is given it),
+     and the HTML view answers for that model (UserLivelitEval); or why the
+     use can't be drawn. */
+  let defined_drawing =
+      (
+        info: info,
+        ~binder: Id.t,
+        ~elab_term: Exp.t,
+        def: option(Exp.t),
+        model: Exp.t,
+      )
+      : result((Exp.t, Exp.t, Exp.t), string) =>
+    switch (def) {
+    /* The statics' own message for the definition: it gives no members to
+       run. */
     | None =>
-      /* Default size */
-      ProjectorCore.Shape.inline(32)
+      let (words, code) = UserLivelit.not_module_message;
+      Error(words ++ code);
+    | Some(def) =>
+      switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
+      | Some(model_elab) =>
+        let view = UserLivelitEval.view(~use=info.id);
+        Result.bind(
+          UserLivelitEval.definition(
+            ~statics_at=info.statics_at,
+            ~binder,
+            def,
+          ),
+          ~f=value =>
+          Result.map(view(value, model_elab), ~f=html =>
+            (value, model_elab, html)
+          )
+        );
+      /* The statics elaborate every use's model in place. */
+      | None => Error("No elaborated model")
+      }
+    };
+
+  /* The widest a box saying why a use can't be drawn gets, in columns,
+     before its message wraps. */
+  let error_columns = 60;
+
+  /* A box that holds err whole: as wide as its words need, up to
+     error_columns, with a column of padding each side, and as many rows as
+     they fill at that width, wrapped at spaces as its CSS wraps them. A
+     word wider than the box is broken across rows. */
+  let error_shape = (err: string): ProjectorCore.Shape.t => {
+    let lines =
+      List.fold(
+        String.split(err, ~on=' '),
+        ~init=[],
+        ~f=(lines, word) => {
+          let width = Unicode.Width.columns_of_string(word);
+          switch (lines) {
+          | [line, ...rest] when line + 1 + width <= error_columns => [
+              line + 1 + width,
+              ...rest,
+            ]
+          | _ => [width, ...lines]
+          };
+        },
+      );
+    let rows =
+      List.sum((module Int), lines, ~f=line =>
+        max(1, (line + error_columns - 1) / error_columns)
+      );
+    let widest = min(error_columns, List.fold(lines, ~init=0, ~f=Int.max));
+    ProjectorCore.Shape.{
+      horizontal: widest + 2,
+      vertical: rows <= 1 ? Inline : Block(rows - 1),
+    };
+  };
+
+  let placeholder = (_model, info): ProjectorCore.Shape.t => {
+    /* Default size */
+    let default = ProjectorCore.Shape.inline(32);
+    switch (exp_info(info)) {
+    | None => default
+    | Some({ ctx, user_term, elab_term, _ }) =>
+      switch (livelit_app(user_term)) {
+      | None => default
+      | Some((llname, model)) =>
+        switch (Ctx.lookup_livelit(ctx, llname)) {
+        | None => default
+        | Some({ impl: LivelitCtx.Builtin(_), size, _ }) => size
+        | Some({ impl: LivelitCtx.Defined(def), id: binder, size, _ }) =>
+          switch (defined_drawing(info, ~binder, ~elab_term, def, model)) {
+          | Ok(_) => size
+          | Error(err) => error_shape(err)
+          }
+        }
+      }
     };
   };
 
@@ -193,64 +265,94 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({ info, parent, _ }: View.args(model, action)) => {
-    let ctx =
-      switch (exp_info(info)) {
-      | Some(exp) => exp.ctx
-      | None => Ctx.empty
-      };
+  let error_view = (err: string): Node.t =>
+    Node.div(
+      ~attrs=[Attr.classes(["livelit-error"]), Attr.title(err)],
+      [Node.text(err)],
+    );
 
-    let node =
-      switch (get_model(info)) {
+  let view = ({ info, parent, _ }: View.args(model, action)): View.t =>
+    switch (exp_info(info)) {
+    | None => View.mk(Node.text("No livelit found"))
+    | Some({ ctx, user_term, elab_term, _ }) =>
+      switch (livelit_app(user_term)) {
+      | None => View.mk(Node.text("No livelit found"))
       | Some((ll_name, model)) =>
-        let ll = Ctx.lookup_livelit(ctx, ll_name);
-
-        switch (ll) {
-        /* The editor does not project a defined livelit's uses yet. */
-        | Some({ impl: LivelitCtx.Defined, _ }) => Node.text("^" ++ ll_name)
-        | Some({ impl: LivelitCtx.Builtin({ update, view, _ }), _ }) =>
-          let action_callback = (action: LivelitCtx.action_exp) => {
-            let new_model = update(action, model);
-
-            let updated_segment =
-              info.utility.lift_syntax(
-                ~inline=true,
-                replace_model_term(new_model),
-                info.syntax,
-              );
-
-            switch (updated_segment) {
-            | Some(s) => parent(SetSyntax(s))
-            | None =>
-              print_endline("Warning - LivelitProj.view: lift_syntax failed");
-              Ui_effect.Ignore;
-            };
+        /* Writes a new model into the program in place of the use's. */
+        let write = (new_model: Exp.t) =>
+          switch (
+            info.utility.lift_syntax(
+              ~inline=true,
+              replace_model_term(new_model),
+              info.syntax,
+            )
+          ) {
+          | Some(s) => parent(SetSyntax(s))
+          | None =>
+            print_endline("Warning - LivelitProj.view: lift_syntax failed");
+            Ui_effect.Ignore;
           };
-
-          let list_contents =
-            switch (view(model, action_callback)) {
-            | LivelitCtx.Vdom(node) => node
+        /* What the box draws, and its class: a built-in's name, which its
+           CSS styles, but never a defined livelit's, as a name chosen in a
+           program could be any class of the page. */
+        let drawn =
+          switch (Ctx.lookup_livelit(ctx, ll_name)) {
+          | None => Ok((ll_name, Node.text("No livelit found")))
+          | Some({ impl: LivelitCtx.Builtin({ update, view, _ }), _ }) =>
+            let send = action => write(update(action, model));
+            switch (view(model, send)) {
+            | LivelitCtx.Vdom(node) => Ok((ll_name, node))
             /* An HTML value's handlers make actions. */
             | LivelitCtx.Html(html) =>
-              HazelDOM.render({ HazelDOM.inject: action_callback }, html)
+              Ok((
+                ll_name,
+                HazelDOM.render(
+                  {
+                    HazelDOM.inject: send,
+                    /* on_payload has logged why. */
+                    no_msg: (_, _) => Effect.Ignore,
+                  },
+                  html,
+                ),
+              ))
             };
-          Node.div(
-            ~attrs=[
-              Attr.class_(ll_name),
-              Attr.id(Id.cls(info.id)),
-              HazelDOM.keep_keys,
-            ],
-            [list_contents],
-          );
-        | None =>
-          print_endline("Warning - LivelitProj.view: not found in context");
-          Node.text("No livelit found");
+          | Some({ impl: LivelitCtx.Defined(def), id: binder, _ }) =>
+            defined_drawing(info, ~binder, ~elab_term, def, model)
+            |> Result.map(~f=((value, model_elab, html)) => {
+                 let inject = action =>
+                   switch (UserLivelitEval.update(value, model_elab, action)) {
+                   | Ok(new_model) => write(new_model)
+                   | Error(err) =>
+                     prerr_endline("LivelitProj: " ++ err);
+                     Ui_effect.Ignore;
+                   };
+                 (
+                   "defined-livelit",
+                   HazelDOM.render(
+                     {
+                       HazelDOM.inject,
+                       /* on_payload has logged why. */
+                       no_msg: (_, _) => Effect.Ignore,
+                     },
+                     html,
+                   ),
+                 );
+               })
+          };
+        switch (drawn) {
+        | Ok((cls, node)) =>
+          View.mk(
+            Node.div(
+              ~attrs=[
+                Attr.class_(cls),
+                Attr.id(Id.cls(info.id)),
+                HazelDOM.keep_keys,
+              ],
+              [node],
+            ),
+          )
+        | Error(err) => View.mk(~error=true, error_view(err))
         };
-      | None =>
-        print_endline("Warning - LivelitProj.view: get is empty");
-        Node.text("No livelit found");
-      };
-
-    View.mk(node);
-  };
+      }
+    };
 };

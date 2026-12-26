@@ -3,13 +3,21 @@ open Language;
 
 /* Renders a value of type HTML (BuiltinsADT.HTML) to the page. */
 
-/* Where a fired handler's msg goes. */
-type t = {inject: DHExp.t => Ui_effect.t(unit)};
+/* Where a fired handler's msg goes, and what a payload handler that
+   makes no msg (msg_of's error) does, given the handler and why. */
+type t = {
+  inject: DHExp.t => Ui_effect.t(unit),
+  no_msg: (DHExp.t, string) => Ui_effect.t(unit),
+};
 
 /* The msg a payload event makes: the handler applied to the payload,
    evaluated; an error if evaluation raises, runs past a step limit, or
    ends in something other than a value (a hole, an error hole). */
 let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
+
+/* Which constructor a value is, and its argument, if it is a constructor
+   alone or applied. */
+let constructor_of: DHExp.t => option((string, option(DHExp.t)));
 
 /* The constructors drawn, by name: those of BuiltinsADT.HTML.t and
    BuiltinsADT.HTML.attr. */
@@ -32,6 +40,10 @@ let kids_namespace: (namespace, string) => namespace;
 
 /* Anything that is not a value of type HTML draws as a marked hole. */
 let render: (t, DHExp.t) => Node.t;
+
+/* What render draws, or None where it draws only the marked hole: the
+   whole value is not of type HTML. */
+let read: (t, DHExp.t) => option(Node.t);
 
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after

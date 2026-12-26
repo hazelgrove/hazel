@@ -1,0 +1,626 @@
+open Alcotest;
+open Haz3lcore;
+open Language;
+
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* Livelits defined in the program, drawn by the livelit projector: a use's
+   box draws what the definition's view answers for its model, an event in
+   the box writes the model update answers into the program, and a new use
+   starts from the model init answers (UserLivelitEval). */
+
+/* A definition of ^name with Action = Int and these members, and a body. */
+let def =
+    (
+      ~name,
+      ~model="Int",
+      ~init="Pure(0)",
+      ~update="fun m -> fun a -> Pure(m + a)",
+      ~view,
+      ~expand="fun m -> m",
+      body,
+    ) =>
+  Printf.sprintf(
+    "let ^%s = { type Model = %s; type Action = Int; type Expansion = Int; let init = %s; let update = %s; let view = %s; let expand = %s } in %s",
+    name,
+    model,
+    init,
+    update,
+    view,
+    expand,
+    body,
+  );
+
+/* A counter: its button adds 1 to the model. */
+let counter =
+  def(
+    ~name="ctr",
+    ~view=
+      {|fun m -> Pure(Div([], [Text(string_of_int(m)), Button([OnClick(1)], [Text("+")])]))|},
+  );
+
+/* A slider, as on the Livelits reference slide. */
+let slider =
+  def(
+    ~name="pct",
+    ~init="Pure(50)",
+    ~update="fun _ -> fun a -> Pure(a)",
+    ~view=
+      {|fun m -> Pure(Div([], [Input([Type("range"), Min("0"), Max("100"), Value(string_of_int(m)), OnInput(fun s -> int_of_string(s))]), Text(string_of_int(m) ++ "%")]))|},
+  );
+
+/* A pair for a model: the projector gives the definition the model the
+   statics elaborated, and writes back a tuple. */
+let pair =
+  def(
+    ~name="pair",
+    ~model="(Int, Int)",
+    ~init="Pure((0, 0))",
+    ~update="fun m -> fun a -> case m | (x, y) => Pure((y, x + a)) end",
+    ~view=
+      {|fun m -> case m | (x, y) => Pure(Button([OnClick(1)], [Text(string_of_int(x) ++ "," ++ string_of_int(y))])) end|},
+    ~expand="fun m -> case m | (x, y) => x + y end",
+  );
+
+/* A definition that uses k, bound by the program around it: it starts at
+   k, adds k at a click, and draws its model times k. */
+let uses_k = (~lets, body) =>
+  lets
+  ++ " "
+  ++ def(
+       ~name="dbl",
+       ~init="Pure(k)",
+       ~update="fun m -> fun a -> Pure(m + k)",
+       ~view=
+         {|fun m -> Pure(Button([OnClick(1)], [Text(string_of_int(m * k))]))|},
+       body,
+     );
+
+/* k bound by a let just around the definition. */
+let outside = uses_k(~lets="let k = 2 in");
+
+/* A function that loops, for definitions that use it and that don't. */
+let loop = "let loop = fun x -> loop(x) in";
+
+/* The first use's box in src, and the program text of each SetSyntax it
+   sends, latest first. */
+let boxed = (src: string): (ProjectorBase.View.t, ref(list(string))) => {
+  let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+  let sent = ref([]);
+  let to_string = ProjectorInfo.utility_shown.seg_to_string;
+  let view =
+    Test_LivelitProj.projector_view(
+      ~on_syntax=seg => sent := [to_string(seg), ...sent^],
+      info,
+      p,
+    );
+  (view, sent);
+};
+
+let inline = (src: string): H.t =>
+  H.unsafe_convert_exn(fst(boxed(src)).inline);
+
+/* What the box draws inside it. */
+let drawn = (src: string): H.t =>
+  switch (inline(src)) {
+  | Element({ children: [node], _ }) => node
+  /* The box holds exactly what HazelDOM draws. */
+  | Element(_)
+  | Text(_)
+  | Widget => fail("expected the livelit's box around one drawing")
+  };
+
+/* Uses, and what their boxes draw. */
+let draw_table: list((string, string, string)) = [
+  (
+    "a counter draws its model",
+    counter("^^livelit(^ctr(3))"),
+    "div('3' button('+'))",
+  ),
+  (
+    "a slider draws a range input and its model",
+    slider("^^livelit(^pct(25))"),
+    "div(input[max=100,min=0,type=range]{value=25} '25%')",
+  ),
+  (
+    "a pair draws both parts",
+    pair("^^livelit(^pair(1, 2))"),
+    "button('1,2')",
+  ),
+  (
+    "a definition that uses a let around it draws with its value",
+    outside("^^livelit(^dbl(1))"),
+    "button('2')",
+  ),
+  (
+    "a let a dependency uses is run too",
+    uses_k(~lets="let j = 3 in let k = j + 1 in", "^^livelit(^dbl(1))"),
+    "button('4')",
+  ),
+  (
+    "a name is the binding where it stands, not a later one",
+    uses_k(
+      ~lets="let k = 1 in let j = k in let k = 10 + j in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('11')",
+  ),
+  (
+    "a pattern that binds two names goes in once",
+    uses_k(
+      ~lets="let (a, b) = (1, 2) in let k = a + b in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('3')",
+  ),
+  (
+    "a let that shadows a builtin's name is the program's, not the builtin",
+    uses_k(
+      ~lets="let string_of_int = fun n -> \"k\" in let k = 2 in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('k')",
+  ),
+  (
+    "a let the definition doesn't use can loop",
+    uses_k(
+      ~lets=loop ++ " let bad = loop(1) in let k = 2 in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('2')",
+  ),
+  /* The statics write out the types an elaboration uses, so a closed term
+     needs no type definition from the program around it. */
+  (
+    "a definition whose model is a sum type defined outside draws",
+    "type Dir = + Up + Down in "
+    ++ def(
+         ~name="dir",
+         ~model="Dir",
+         ~init="Pure(Up)",
+         ~update="fun m -> fun a -> Pure(m)",
+         ~view=
+           {|fun m -> Pure(Button([OnClick(1)], [Text(case m | Up => "up" | Down => "down" end)]))|},
+         ~expand="fun m -> 0",
+         "^^livelit(^dir(Down))",
+       ),
+    "button('down')",
+  ),
+  (
+    "a definition that uses an alias defined outside draws",
+    "type Count = Int in "
+    ++ def(
+         ~name="ctr",
+         ~model="Count",
+         ~view={|fun m -> Pure(Button([], [Text(string_of_int(m))]))|},
+         "^^livelit(^ctr(3))",
+       ),
+    "button('3')",
+  ),
+  (
+    "a use inside an expression is drawn the same",
+    counter("1 + ^^livelit(^ctr(7))"),
+    "div('7' button('+'))",
+  ),
+];
+
+let draw_tests =
+  List.map(draw_table, ~f=((name, src, expected)) =>
+    test_case(name, `Quick, () =>
+      check(string, "drawn", expected, Test_HazelDOM.shape(drawn(src)))
+    )
+  );
+
+/* Fires an event at the first element `selector` picks in the drawing,
+   and returns the program text of each SetSyntax sent, in order. */
+let fire = (src: string, selector: string, act: H.t => unit): list(string) => {
+  let (view, sent) = boxed(src);
+  act(H.select_first_exn(H.unsafe_convert_exn(view.inline), ~selector));
+  List.rev(sent^);
+};
+
+let click = (src: string): list(string) =>
+  fire(src, "button", node => H.User_actions.click_on(node));
+
+/* Uses, an event in their boxes, and the use written back. */
+let event_table: list((string, list(string), string)) = [
+  (
+    "a click adds 1 to the counter",
+    click(counter("^^livelit(^ctr(3))")),
+    "^ctr(4)",
+  ),
+  (
+    "dragging the slider writes the value it is dragged to",
+    fire(slider("^^livelit(^pct(25))"), "input", node =>
+      H.User_actions.input_text(node, ~text="60")
+    ),
+    "^pct(60)",
+  ),
+  (
+    "a click on the pair writes a tuple",
+    click(pair("^^livelit(^pair(1, 2))")),
+    "^pair(2, 2)",
+  ),
+  (
+    "a click adds the let's k",
+    click(outside("^^livelit(^dbl(1))")),
+    "^dbl(3)",
+  ),
+];
+
+let event_tests =
+  List.map(event_table, ~f=((name, sent, expected)) =>
+    test_case(name, `Quick, () =>
+      switch (sent) {
+      | [after] =>
+        check(
+          bool,
+          expected ++ " in " ++ after,
+          true,
+          String.is_substring(after, ~substring=expected),
+        )
+      | _ =>
+        fail(
+          "expected one rewrite, got " ++ string_of_int(List.length(sent)),
+        )
+      }
+    )
+  );
+
+let parameter_k = "Variable k is a function's parameter, which has a value only when the function is applied";
+
+/* The statics' message at such a definition, as ErrorPrint prints it. */
+let not_module = "Expected a module expression: a livelit is defined by { ... }";
+
+let error_tests = [
+  test_case(
+    "a definition that uses a function's parameter is not drawn",
+    `Quick,
+    () => {
+      let src =
+        "let f = fun k -> "
+        ++ uses_k(~lets="", "^^livelit(^dbl(1))")
+        ++ " in f(2)";
+      check(bool, "an error box", true, fst(boxed(src)).error);
+      check(
+        string,
+        "what it says",
+        "div[class=livelit-error,title="
+        ++ parameter_k
+        ++ "]('"
+        ++ parameter_k
+        ++ "')",
+        Test_HazelDOM.shape(inline(src)),
+      );
+    },
+  ),
+  test_case(
+    "a use of a livelit whose definition is not written out is not drawn",
+    `Quick,
+    () => {
+      let src = "let ^dbl = 1 in ^^livelit(^dbl(1))";
+      /* The box says what the statics say at the definition. */
+      check(
+        bool,
+        "the statics' message",
+        true,
+        List.exists(
+          ErrorPrint.all(
+            Test_Statics_Prelude.statics(
+              Test_Statics_Prelude.parse_exp(src),
+            ),
+          ),
+          ~f=String.is_substring(~substring=not_module),
+        ),
+      );
+      let (view, _) = boxed(src);
+      check(bool, "an error box", true, view.error);
+      check(
+        string,
+        "what it says",
+        "div[class=livelit-error,title="
+        ++ not_module
+        ++ "]('"
+        ++ not_module
+        ++ "')",
+        Test_HazelDOM.shape(H.unsafe_convert_exn(view.inline)),
+      );
+    },
+  ),
+  test_case(
+    "a dependency that loops stops at the step limit, in the box",
+    `Quick,
+    () => {
+      /* Drawn once: the loop runs to the limit each time. */
+      let (view, _) =
+        boxed(
+          uses_k(~lets=loop ++ " let k = loop(1) in", "^^livelit(^dbl(1))"),
+        );
+      check(bool, "an error box", true, view.error);
+      check(
+        bool,
+        "says so",
+        true,
+        String.is_substring(
+          Test_HazelDOM.shape(H.unsafe_convert_exn(view.inline)),
+          ~substring="too long to run in the editor",
+        ),
+      );
+    },
+  ),
+  test_case("a drawn use is not an error", `Quick, () =>
+    check(
+      bool,
+      "an error box",
+      false,
+      fst(boxed(counter("^^livelit(^ctr(3))"))).error,
+    )
+  ),
+];
+
+/* The box's shape: a use that is drawn keeps its livelit's size, and one
+   that can't be drawn is sized to show its whole message. */
+let shape = (src: string): ProjectorCore.Shape.t => {
+  let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+  let (module P) = ProjectorInit.to_module(p.kind);
+  P.placeholder(p.model, info);
+};
+
+let rows = (shape: ProjectorCore.Shape.t): int =>
+  switch (shape.vertical) {
+  | Inline => 1
+  | Block(n) => n + 1
+  | Tab(_) => fail("a livelit's box is never a Tab")
+  };
+
+let too_long = "The definition and the lets it uses took more than 100000 steps, too long to run in the editor";
+
+/* Uses that can't be drawn, and what their boxes say. */
+let error_shape_table: list((string, string, string)) = [
+  (
+    "a function's parameter",
+    "let f = fun k -> "
+    ++ uses_k(~lets="", "^^livelit(^dbl(1))")
+    ++ " in f(2)",
+    parameter_k,
+  ),
+  (
+    "a definition not written out",
+    "let ^dbl = 1 in ^^livelit(^dbl(1))",
+    not_module,
+  ),
+  (
+    "a dependency that loops",
+    uses_k(~lets=loop ++ " let k = loop(1) in", "^^livelit(^dbl(1))"),
+    too_long,
+  ),
+];
+
+let shape_tests =
+  List.map(error_shape_table, ~f=((name, src, message)) =>
+    test_case(
+      "the box holds the whole message: " ++ name,
+      `Quick,
+      () => {
+        let shape = shape(src);
+        /* A column of padding each side. */
+        let columns = shape.horizontal - 2;
+        check(bool, "at most 60 columns of text", true, columns <= 60);
+        check(
+          bool,
+          Printf.sprintf(
+            "%d columns by %d rows hold %d characters",
+            columns,
+            rows(shape),
+            String.length(message),
+          ),
+          true,
+          columns * rows(shape) >= String.length(message),
+        );
+      },
+    )
+  )
+  @ [
+    test_case("a drawn use keeps its livelit's size", `Quick, () =>
+      List.iter(
+        [counter("^^livelit(^ctr(3))"), slider("^^livelit(^pct(25))")],
+        ~f=src => {
+          let shape = shape(src);
+          check(int, "columns", 24, shape.horizontal);
+          check(int, "rows", 1, rows(shape));
+        },
+      )
+    ),
+  ];
+
+/* Undo must reach the editor after a drag, while the slider has focus. */
+let key_tests =
+  List.map(
+    [
+      ("a plain key stays in the box", false, true),
+      ("Ctrl+Z on the slider reaches the editor", true, false),
+    ],
+    ~f=((name, ctrl, stays)) =>
+    test_case(name, `Quick, () =>
+      check(
+        bool,
+        "stays in the box",
+        stays,
+        Test_HTMLProj.key_stopped_on(
+          inline(slider("^^livelit(^pct(25))")),
+          ~ctrl,
+        ),
+      )
+    )
+  );
+
+/* Typing `^name` and a space makes a use whose model init answers. */
+let init_tests = {
+  let started = (program: string, name: string): string => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+    /* The statics at a use, whose ctx has the livelit. */
+    let typed = Test_Editing.parse_with_caret("^" ++ name ++ " ¦");
+    Printer.of_zipper(
+      ~holes="?",
+      Triggers.insert(~ci=info.statics, ~statics_at=info.statics_at, typed),
+    );
+  };
+  [
+    test_case(
+      "a new slider starts at init's 50",
+      `Quick,
+      () => {
+        let text = started(slider("^^livelit(^pct(25))"), "pct");
+        check(
+          bool,
+          "^pct(50) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="^pct(50)"),
+        );
+      },
+    ),
+    test_case(
+      "a new pair starts at init's tuple",
+      `Quick,
+      () => {
+        let text = started(pair("^^livelit(^pair(1, 2))"), "pair");
+        check(
+          bool,
+          "^pair(0, 0) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="^pair(0, 0)"),
+        );
+      },
+    ),
+    test_case(
+      "a new use starts at init's k, from the let",
+      `Quick,
+      () => {
+        let text = started(outside("^^livelit(^dbl(1))"), "dbl");
+        check(
+          bool,
+          "^dbl(2) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="^dbl(2)"),
+        );
+      },
+    ),
+    test_case("init that can't run here leaves the name as typed", `Quick, () =>
+      check(
+        string,
+        "typed",
+        "^dbl",
+        String.strip(
+          started(
+            uses_k(~lets=loop ++ " let k = loop(1) in", "^^livelit(^dbl(1))"),
+            "dbl",
+          ),
+        ),
+      )
+    ),
+  ];
+};
+
+/* The definition's value is kept while the definition and the lets it uses
+   read the same, and run again when one changes. */
+let cache_tests = {
+  /* The statics, the binder's id and def elaborated for the livelit dbl
+     in src. */
+  let defined = (src: string) => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(src);
+    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "dbl")) {
+    | Some({ impl: Defined(Some(def)), id, _ }) => (
+        info.statics_at,
+        id,
+        def,
+      )
+    | Some({ impl: Defined(None) | Builtin(_), _ })
+    | None => fail("no defined livelit dbl in " ++ src)
+    };
+  };
+  let value = (~statics_at, ~binder, def) =>
+    switch (UserLivelitEval.definition(~statics_at, ~binder, def)) {
+    | Ok(value) => value
+    | Error(err) => fail(err)
+    };
+  let started_at = value =>
+    switch (UserLivelitEval.init(value)) {
+    | Ok(model) =>
+      ProjectorInfo.utility_shown.seg_to_string(
+        ProjectorInfo.utility_shown.exp_to_seg(~inline=true, model),
+      )
+    | Error(err) => fail(err)
+    };
+  [
+    test_case(
+      "an unchanged definition is not run again",
+      `Quick,
+      () => {
+        let (statics_at, binder, def) =
+          defined(outside("^^livelit(^dbl(1))"));
+        let first = value(~statics_at, ~binder, def);
+        check(
+          bool,
+          "the same value",
+          true,
+          phys_equal(first, value(~statics_at, ~binder, def)),
+        );
+      },
+    ),
+    test_case(
+      "a use's view runs once for a model that reads the same",
+      `Quick,
+      () => {
+        let (statics_at, binder, def) =
+          defined(outside("^^livelit(^dbl(1))"));
+        let value = value(~statics_at, ~binder, def);
+        let use = Id.mk();
+        let view = model =>
+          UserLivelitEval.view(
+            ~use,
+            value,
+            IdTagged.FreshGrammar.Exp.int(model),
+          );
+        let first = view(1);
+        check(bool, "the same answer", true, phys_equal(first, view(1)));
+        check(bool, "another model's", false, phys_equal(first, view(2)));
+      },
+    ),
+    test_case(
+      "a changed let the definition uses runs it again",
+      `Quick,
+      () => {
+        let (statics_at, binder, def) =
+          defined(outside("^^livelit(^dbl(1))"));
+        check(
+          string,
+          "k is 2",
+          "2",
+          started_at(value(~statics_at, ~binder, def)),
+        );
+        /* The same livelit, by its binder's id, with k now 5. */
+        let (statics_at5, binder5, def5) =
+          defined(uses_k(~lets="let k = 5 in", "^^livelit(^dbl(1))"));
+        let statics_at = id =>
+          Id.equal(id, binder) ? statics_at5(binder5) : statics_at5(id);
+        check(
+          string,
+          "k is 5",
+          "5",
+          started_at(value(~statics_at, ~binder, def5)),
+        );
+      },
+    ),
+  ];
+};
+
+let tests = (
+  "UserLivelitProj",
+  draw_tests
+  @ event_tests
+  @ error_tests
+  @ shape_tests
+  @ key_tests
+  @ init_tests
+  @ cache_tests,
+);

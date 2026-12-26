@@ -30,3 +30,26 @@
     display: flex;
     flex-direction: column;
 }
+/* A livelit defined in the program draws its own HTML. */
+.livelit > .defined-livelit {
+    font-size: 0.8em;
+    overflow: hidden;
+}
+.livelit > .defined-livelit input[type="range"] {
+    margin: 0;
+    filter: sepia(1);
+    cursor: pointer;
+    outline: none;
+}
+
+/* Why a defined livelit's use can't be drawn. The box is sized to hold the
+   whole message (LivelitProj.error_shape): a column of padding each side,
+   and the words wrapped at spaces, as many rows as they fill. */
+.livelit > .livelit-error {
+    display: block;
+    box-sizing: border-box;
+    padding: 0 1ch;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+}

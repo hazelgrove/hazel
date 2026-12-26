@@ -164,6 +164,7 @@ let rec shape = (node: H.t): string => {
 
 let ignore_msgs: HazelDOM.t = {
   HazelDOM.inject: _ => Virtual_dom.Vdom.Effect.Ignore,
+  no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
 };
 
 let draw = (html: DHExp.t): string =>
@@ -378,12 +379,12 @@ let builtin = (name: string): LivelitCtx.raw_livelit =>
 let builtin_view = (name: string) =>
   switch (builtin(name).impl) {
   | LivelitCtx.Builtin({ view, _ }) => view
-  | Defined => fail(name ++ " is not built in")
+  | Defined(_) => fail(name ++ " is not built in")
   };
 let builtin_update = (name: string) =>
   switch (builtin(name).impl) {
   | LivelitCtx.Builtin({ update, _ }) => update
-  | Defined => fail(name ++ " is not built in")
+  | Defined(_) => fail(name ++ " is not built in")
   };
 
 let html_view = (name: string, model: DHExp.t): DHExp.t =>
@@ -406,6 +407,7 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
           sent := [msg, ...sent^];
           Virtual_dom.Vdom.Effect.Ignore;
         },
+        no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
       },
       html,
     )

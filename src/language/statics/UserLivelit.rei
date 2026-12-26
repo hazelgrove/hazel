@@ -9,13 +9,17 @@ let binder_name: Pat.t => option(string);
    definition is not a module literal. */
 let signature: (Ctx.t, Exp.t) => option(Typ.t);
 
+/* What that mark says: its words, and the code they end with. */
+let not_module_message: (string, string);
+
 /* The marks on [def] in `let ^x = def` when [signature] gives it none. */
 let not_module: Exp.t => list(Mark.t);
 
 /* The livelit `let ^name = def` binds, given the signature [signature] gave
-   [def], if any: with none, its types are unknown. */
+   [def] and def elaborated, whose members the editor runs, if it gave one.
+   With none, its types are unknown. */
 let entry:
-  (Ctx.t, ~name: string, ~id: Util.Id.t, option(Typ.t)) =>
+  (Ctx.t, ~name: string, ~id: Util.Id.t, option((Typ.t, Exp.t))) =>
   LivelitCtx.raw_livelit;
 
 /* Where a pattern stands, for what `^x` in it binds. */
