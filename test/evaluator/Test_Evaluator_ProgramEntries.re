@@ -6,10 +6,11 @@
 let random_law = (~quick, ~count, name, programs) => {
   let changed = QuickAndSlow.aim("elaborated to another expression");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
+  let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[changed, left_out],
+    ~aims=[changed, left_out, no_rules],
     "An entry is of the program's expression: " ++ name,
     programs,
     exp => {
@@ -20,6 +21,9 @@ let random_law = (~quick, ~count, name, programs) => {
       };
       if (Test_ImplicitQuantificationLaws.inserts(elab)) {
         QuickAndSlow.reach(left_out);
+      };
+      if (Programs.has_empty_case(exp)) {
+        QuickAndSlow.reach(no_rules);
       };
       true;
     },

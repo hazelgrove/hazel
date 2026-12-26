@@ -752,16 +752,47 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* Both runs evaluate the same edited term, so a test has the same site id.
-   Keep the order of sites and of every execution at each site. */
-let test_reports = exp => {
+/* Checks that two runs of `term` have the same reports of tests: at each test,
+   in the order of the tests, the same from every execution, in the same order.
+   The tests whose id `term` does not have (see `written_ids`) are compared as
+   one, in any order: of a test that ran twice, the first report may be a reused
+   one, at another id than the second. */
+let check_same_tests =
+    (
+      ~testable: testable(Exp.t),
+      msg: string,
+      term: Exp.t,
+      expected: TestMap.t,
+      received: TestMap.t,
+    )
+    : unit => {
+  let ids = written_ids(term);
   let instance =
-    testable(TestMap.pp_instance_report, (a, b) =>
+    Alcotest.testable(TestMap.pp_instance_report, (a, b) =>
       a.status == b.status
       && a.hint == b.hint
-      && Alcotest.equal(exp, a.exp, b.exp)
+      && Alcotest.equal(testable, a.exp, b.exp)
     );
-  list(pair(testable(Id.pp, Id.equal), list(instance)));
+  let split = (tests: TestMap.t) => {
+    let (written, others) =
+      List.partition_tf(tests, ~f=((id, _)) => Id.Set.mem(ids, id));
+    let others =
+      List.concat_map(others, ~f=snd)
+      |> List.sort(
+           ~compare=
+             Comparable.lift(String.compare, ~f=TestMap.show_instance_report),
+         );
+    (written, others);
+  };
+  check(
+    pair(
+      list(pair(Alcotest.testable(Id.pp, Id.equal), list(instance))),
+      list(instance),
+    ),
+    msg ++ " (test reports)",
+    split(expected),
+    split(received),
+  );
 };
 
 /* Runs the programs in turn, each with the cache of the run before it, and
@@ -781,8 +812,8 @@ let check_incremental_runs =
          it are not run. */
       ~may_diverge=false,
       ~check_entries=true,
-      /* Called after a run that took a result from the cache */
-      ~on_reuse: unit => unit=ignore,
+      /* Called with what each run with a cache left, once it is compared */
+      ~on_compared: EvaluatorState.t => unit=ignore,
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -832,11 +863,12 @@ let check_incremental_runs =
             Some(LimitedCompleted((e_incr, state_incr))),
           ) =>
           Option.iter(compared, ~f=incr);
-          check(
-            test_reports(testable),
-            msg ++ " (test reports)",
-            state_fresh.tests,
-            state_incr.tests,
+          check_same_tests(
+            ~testable,
+            msg,
+            exp,
+            EvaluatorState.get_tests(state_fresh),
+            EvaluatorState.get_tests(state_incr),
           );
           check(testable, msg, e_fresh, e_incr);
           check_same_samples(
@@ -846,9 +878,7 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
-          if (!Id.Map.is_empty(state_incr.incr_eval.reused)) {
-            on_reuse();
-          };
+          on_compared(state_incr);
           go(~prev=Some(state_incr.incr_eval), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>

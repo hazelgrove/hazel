@@ -14,6 +14,9 @@ open Language;
    - modules with a signature or without, in modules, read by `M.x` or by their
      labels; aliases of aliases, a recursive type, fields of a tuple as written,
      folds,
+   - tests, with a hint or without, that run once or several times: in a
+     function, or for each entry of a list,
+   - functions from Void, the most of them a `case` without rules,
    - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
    - functions and modules that leave their quantifiers out, those of
      Test_ImplicitQuantificationLaws, used with `@<...>`, mostly at two types,
@@ -32,8 +35,9 @@ type options = {
   shadows: bool,
   /* parts that never get a value: holes, unbound names, divisions by zero and
      casts that fail. Unbound names are static errors. Without this there is a
-     hole only as a value of a type function's parameter, or of the recursive
-     type where modules hide its constructors. */
+     hole only as a value of a type function's parameter, of the recursive
+     type where modules hide its constructors, or of Void in a function that is
+     never called. */
   stuck: bool,
   /* derivation terms */
   quotations: bool,
@@ -82,6 +86,9 @@ let gen_typed: options => QCheck.Gen.t(typed);
    any expression. */
 let shrink: QCheck.Shrink.t(Exp.t);
 let show: Exp.t => string;
+
+/* Whether a `case` without rules is in it, for the aims of laws */
+let has_empty_case: Exp.t => bool;
 
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
