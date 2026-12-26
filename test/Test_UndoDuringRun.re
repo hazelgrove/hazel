@@ -527,6 +527,10 @@ let history_posts =
             };
             cache := last^;
           };
+          /* Start as the page does, with a calculated blank cell. */
+          refresh(page);
+          finish();
+          cache := last^;
           enter("1");
           settle_run();
           List.iter(

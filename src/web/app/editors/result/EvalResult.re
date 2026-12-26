@@ -145,15 +145,11 @@ module Model = {
   let takes_answer = (request_id: int, model: t): bool =>
     Option.equal(Int.equal, Some(request_id), model.asked);
 
-  /* Undo can restore a pending request we abandoned. A request deferred
-     with statics has no number yet, even if the new elaboration is equal. */
+  /* It waits for a request that will not be answered, as a state that undo
+     restores can. */
   let must_ask_again = (model: t): bool =>
     eval_is_pending(model)
-    && Option.value_map(
-         model.asked,
-         ~default=true,
-         ~f=WorkerClient.is_abandoned,
-       );
+    && Option.exists(model.asked, ~f=WorkerClient.is_abandoned);
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -302,15 +298,13 @@ module Update = {
           theorems,
         } as model: Model.t,
       ) => {
-    let ready =
-      settings.dynamics && (!statics.outdated || Option.is_none(queue_worker));
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (ready && Model.must_ask_again(model) ? Calc.make_new : Fn.id);
+      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -361,10 +355,8 @@ module Update = {
         and.calc _ = targets
         and.calc _ = pinned;
         switch (queue_worker) {
-        /* While statics are deferred there is no completion snapshot.
-           Posting the old term as a stitched program would also discard
-           the source that the next real edit needs. */
-        | _ when !ready =>
+        // Dynamics is off:
+        | _ when !settings.dynamics =>
           asked := None;
           ProgramResult.awaiting_worker_ack;
         // Using the webworker:

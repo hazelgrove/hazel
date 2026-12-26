@@ -7,7 +7,8 @@ probe sample somewhere the page cannot find.
 The page owns the zipper, history and the types used for drawing and editing.
 For each cell `WorkerProgram` keeps the last posted source on both sides.
 The first request sends the source from the page's completion snapshot.
-While that snapshot is out of date, evaluation waits for its refresh.
+A deferred refresh keeps the old snapshot with its term. A restored
+request can use that pair while the inspector waits for fresh types.
 Later requests send `EditIdentity.between` from the last post, including
 all changes since then. The worker completes, parses, checks and elaborates
 with the same functions as the page. Source, completion and parsed ids
@@ -17,7 +18,8 @@ types in constructor schemas can have fresh ids.
 Each request includes the settings, root sort for source, expected type,
 probe ids and pinned call. Each side supplies its own builtins and livelit
 functions. A cell stitched from several editors needs the combined
-unelaborated term instead of a single segment.
+unelaborated term instead of a single segment. A new cell without a
+first snapshot can also send its initial placeholder term.
 
 A batch number versions every cell it updates. Each change names its base.
 A mismatch rejects the batch. The page resends the current batch in full

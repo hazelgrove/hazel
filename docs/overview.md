@@ -184,7 +184,7 @@ flowchart TD
    zipper's segment with `MakeTerm` and runs `Statics.mk` on it, giving the
    info map (types, errors) and the elaborated expression. This is debounced
    while typing (`CodeWithStatics.StaticsDebounce`): an edit returns
-   `StaticsMode.Defer` and keeps the previous statics (minus completion) until
+   `StaticsMode.Defer` and keeps the previous statics and snapshot until
    a 225 ms timer forces a refresh, so types can lag the text briefly.
    Projector commits and changes to the set of probed ids refresh at once.
    When the AI assistant's tool path has already computed statics for the

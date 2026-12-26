@@ -100,42 +100,37 @@ module Update = {
     editors: Editors.Model.without_chats(state.editors),
   };
 
-  /* The viewport's editor key also distinguishes slides. Removing a
-     slide can put its neighbour at the same index. Within a slide only
-     the variable groups of stitched cells can gain or lose keys. */
+  /* The viewport key distinguishes slides, except when a neighbour
+     takes the same index. View ids survive ordinary edits and renaming
+     a slide. Compare them at each position that can gain or lose a cell. */
   let same_cells = (a, b) => {
+    let view = (cell: CellEditor.Model.t) => cell.editor.view_id;
     let tree = (m: DerivationExerciseMode.Model.t) =>
-      DerivationExercise.map_stitched((pos, _) => pos, m.cells);
-    let scratch = (m: ScratchMode.Model.t) => {
-      let pad = List.nth_exn(m.scratchpads, m.current);
-      (
-        pad.name,
-        switch (pad.kind) {
-        | Code(_) => None
-        | Drv(m) => Some(tree(m))
-        },
+      `Drv(
+        DerivationExercise.map_stitched((_, cell) => view(cell), m.cells),
       );
-    };
-    let exercise = m =>
-      switch (ExercisesMode.Model.get_current(m)) {
-      | Code(m) => `Code(List.length(m.cells.hidden_bugs))
-      | Derivation(m) => `Drv(tree(m))
-      | Theorem(_) => `Theorem
+    let cells = (editors: Editors.Model.t) =>
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth_exn(m.scratchpads, m.current).kind) {
+        | Code({ editor, _ }) => `Code(view(editor))
+        | Drv(m) => tree(m)
+        }
+      | Exercises(m) =>
+        switch (ExercisesMode.Model.get_current(m)) {
+        | Code(m) =>
+          `Exercise(
+            CodeExercise.map_stitched((_, cell) => view(cell), m.cells),
+          )
+        | Derivation(m) => tree(m)
+        | Theorem(_) => `Fixed
+        }
+      | Tutorial(_)
+      | Config(_) => `Fixed
       };
     String.equal(Editors.Model.editor_key(a), Editors.Model.editor_key(b))
-    && (
-      switch (a, b) {
-      | (Scratch(a), Scratch(b))
-      | (Documentation(a), Documentation(b)) =>
-        Poly.equal(scratch(a), scratch(b))
-      | (Exercises(a), Exercises(b)) =>
-        Poly.equal(exercise(a), exercise(b))
-      | (Tutorial(_), Tutorial(_))
-      | (Config(_), Config(_)) => true
-      /* Different modes already have different editor keys. */
-      | _ => false
-      }
-    );
+    && Poly.equal(cells(a), cells(b));
   };
 
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
