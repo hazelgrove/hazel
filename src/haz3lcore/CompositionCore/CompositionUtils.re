@@ -35,6 +35,9 @@ module Local = {
       EditTools.delete_body,
       EditTools.insert_after,
       EditTools.insert_before,
+      EditTools.add_test,
+      EditTools.update_test,
+      EditTools.delete_test,
       WorkbenchTools.create_new_task,
       WorkbenchTools.set_active_task,
       WorkbenchTools.unset_active_task,
@@ -185,6 +188,16 @@ module Local = {
               EditorAction(Delete(BindingClause, get_string(args, "path")))
             | "delete_body" =>
               EditorAction(Delete(Body, get_string(args, "path")))
+            | "add_test" => EditorAction(AddTest(get_string(args, "code")))
+            | "update_test" =>
+              EditorAction(
+                UpdateTest(
+                  get_string(args, "match"),
+                  get_string(args, "code"),
+                ),
+              )
+            | "delete_test" =>
+              EditorAction(DeleteTest(get_string(args, "match")))
             | "create_new_task" =>
               WorkbenchAction(
                 CreateNewTask(

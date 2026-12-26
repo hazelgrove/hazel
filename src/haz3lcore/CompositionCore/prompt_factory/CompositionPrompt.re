@@ -187,6 +187,7 @@ let program_model = [
 
 let toolkit = [
   "## Structure-based editing toolkit",
+  "Use add_test(code) for a test or predicate. Use update_test(match, code) or delete_test(match) with a unique fragment of the current test.",
   "",
   "### Overview",
   "",

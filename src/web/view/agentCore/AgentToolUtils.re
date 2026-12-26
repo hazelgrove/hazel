@@ -76,6 +76,9 @@ let registry: list((string, entry)) = {
         "delete_body",
         "insert_after",
         "insert_before",
+        "add_test",
+        "update_test",
+        "delete_test",
       ],
     )
   @ entries(
