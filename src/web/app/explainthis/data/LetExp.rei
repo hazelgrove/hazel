@@ -20,6 +20,8 @@ let lets_emptyhole:
   (~def_id: Haz3lcore.Id.t, ~pat_id: Haz3lcore.Id.t) => ExplainThisForm.group;
 let lets_multihole:
   (~def_id: Haz3lcore.Id.t, ~pat_id: Haz3lcore.Id.t) => ExplainThisForm.group;
+let lets_base:
+  (~def_id: Haz3lcore.Id.t, ~pat_id: Haz3lcore.Id.t) => ExplainThisForm.group;
 let lets_wild:
   (
     ~def_id: Haz3lcore.Id.t,

@@ -1,42 +1,22 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
+module Fuzz = Test_RoundtripFuzz;
 
-/* The explainer's highlighting with the caret on a term. A projector draws in
-   the place of its syntax, so the terms inside it have no place on screen,
-   while the explainer may still ask to color them. */
+/* What the explainer says, and what it asks to color, with the caret on or
+   around a projector. A projector draws in the place of its syntax, so with
+   the caret on one that covers its code the explainer describes the projector,
+   and the terms inside have no place on screen to color. */
 
 let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
 
-/* The first projector drawn in a segment */
-let rec shown_projector = (segment: Segment.t): option(Id.t) =>
-  List.find_map(segment, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Projector(pr) => Some(pr.id)
-    | Tile(t) => List.find_map(t.children, ~f=shown_projector)
-    | Grout(_)
-    | Secondary(_) => None
-    }
-  );
+type editor = {
+  z: Zipper.t,
+  info_map: Statics.Map.t,
+  syntax: CachedSyntax.t,
+};
 
-/* The first tile of a segment that is written with `token` */
-let tile = (token: string, segment: Segment.t): option(Id.t) =>
-  List.find_map(segment, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile(t) when String.equal(Tile.token(t, 0), token) => Some(t.id)
-    | Tile(_)
-    | Projector(_)
-    | Grout(_)
-    | Secondary(_) => None
-    }
-  );
-
-/* Each term the explainer asks to color, printed, and whether it got any
-   color */
-let explain = (~caret_on=shown_projector, source: string) => {
-  let z =
-    PersistentZipper.parse_text(~source="highlight test", ~root=Exp, source)
-    |> Option.value_exn;
+let editor_of = (z: Zipper.t): editor => {
   let statics =
     CachedStatics.init(
       ~settings=CoreSettings.on,
@@ -45,36 +25,100 @@ let explain = (~caret_on=shown_projector, source: string) => {
       ~root=Exp,
       z,
     );
-  let syntax =
-    CachedSyntax.mk(
-      ~info_map=statics.info_map,
-      ~dyn_map=Dynamics.Map.empty,
-      ~show_implicit_quantifiers=false,
-      z,
+  {
+    z,
+    info_map: statics.info_map,
+    syntax:
+      CachedSyntax.mk(
+        ~info_map=statics.info_map,
+        ~dyn_map=Dynamics.Map.empty,
+        ~show_implicit_quantifiers=false,
+        z,
+      ),
+  };
+};
+
+let parse = (source: string): Zipper.t =>
+  PersistentZipper.parse_text(~source="highlight test", ~root=Exp, source)
+  |> Option.value_exn;
+
+let caret_at = (side: Util.Direction.t, z: Zipper.t, p: Piece.t): Zipper.t =>
+  Option.value_exn(Move.jump_to_side_of_id(side, z, Piece.id(p)));
+
+/* As the sidebar asks, with the caret of `z` */
+let decide = ({ info_map, _ }: editor, z: Zipper.t): Web.ExplainThis.decision =>
+  Web.ExplainThis.decide(
+    ~docs=Web.ExplainThisModel.init,
+    ~indicated=Indicated.index(z),
+    ~projector=
+      Web.Cursor.indicated_projector({
+        ...Web.Cursor.empty,
+        indicated_piece:
+          Indicated.for_decoration(z)
+          |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+      }),
+    Indicated.ci_of(z, info_map),
+  );
+
+let asked = (decision): list(Id.t) =>
+  Id.Map.keys(fst(Web.ExplainThis.color_map_of(~globals, decision)));
+
+let is_colored = ({ syntax, _ }: editor, id: Id.t): bool =>
+  !
+    List.is_empty(
+      Web.Highlight.color(
+        ~syntax,
+        ~font_metrics=Web.FontMetrics.init,
+        ["highlight"],
+        id,
+      ),
     );
-  let id = Option.value_exn(caret_on(syntax.segment));
-  let z = Option.value_exn(Move.jump_to_side_of_id(Left, z, id));
-  let decision =
-    Web.ExplainThis.decide(
-      ~docs=Web.ExplainThisModel.init,
-      ~indicated=Indicated.index(z),
-      Indicated.ci_of(z, statics.info_map),
-    );
-  fst(Web.ExplainThis.color_map_of(~globals, decision))
-  |> Id.Map.keys
+
+/* The pieces of terms that are on screen, and the projectors among them */
+let rec shown = (segment: Segment.t): list(Piece.t) =>
+  List.concat_map(segment, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => [p, ...List.concat_map(t.children, ~f=shown)]
+    | Projector(_)
+    | Grout(_) => [p]
+    | Secondary(_) => []
+    }
+  );
+let projectors = (segment: Segment.t): list(Base.projector) =>
+  List.filter_map(shown(segment), ~f=(p: Piece.t) =>
+    switch (p) {
+    | Projector(pr) => Some(pr)
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_) => None
+    }
+  );
+let code_of = (pr: Base.projector): option(Any.t) =>
+  MakeTerm.for_projection(Piece.unparenthesize(pr.syntax));
+
+/* === Fixed programs: the terms asked to be colored, and whether they are === */
+
+let shown_projector = (segment: Segment.t): option(Piece.t) =>
+  List.hd(projectors(segment)) |> Option.map(~f=pr => Piece.Projector(pr));
+
+/* The first tile that is written with `token` */
+let tile = (token: string, segment: Segment.t): option(Piece.t) =>
+  List.find(shown(segment), ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => String.equal(Tile.token(t, 0), token)
+    | Projector(_)
+    | Grout(_)
+    | Secondary(_) => false
+    }
+  );
+
+let explain = (~caret_on=shown_projector, source: string) => {
+  let e = editor_of(parse(source));
+  let p = Option.value_exn(caret_on(e.syntax.segment));
+  decide(e, caret_at(Left, e.z, p))
+  |> asked
   |> List.map(~f=id =>
-       (
-         Test_ExplainThis.canonical_id(statics.info_map, id),
-         !
-           List.is_empty(
-             Web.Highlight.color(
-               ~syntax,
-               ~font_metrics=Web.FontMetrics.init,
-               ["highlight"],
-               id,
-             ),
-           ),
-       )
+       (Test_ExplainThis.canonical_id(e.info_map, id), is_colored(e, id))
      )
   |> List.sort(~compare=Poly.compare);
 };
@@ -90,38 +134,357 @@ let case = (name, ~caret_on=?, source, expected) =>
   );
 
 let hidden = List.map(~f=term => (term, false));
-let shown = List.map(~f=term => (term, true));
+let colored = List.map(~f=term => (term, true));
+
+let fixed = [
+  case("fold", "let x = ^^fold(1 + 2) in x", []),
+  case("nested fold", "let x = ^^fold(^^fold(1 + 2) + 3) in x", []),
+  case("fold over holes", "^^fold(? + ?)", []),
+  case("pattern under a fold", "^^fold(fun (a, b) -> a)", []),
+  case("type under a fold", "^^fold(type T = Int in 1)", []),
+  case("livelit", "^^livelit(^slider(50))", []),
+  case("probe under a fold", "^^fold(^^probe(1) + 2)", []),
+  case(
+    "parentheses around a fold",
+    ~caret_on=tile("("),
+    "(^^fold(1 + 2))",
+    [],
+  ),
+  /* A probe leaves its syntax on screen */
+  case("probe", ~caret_on=tile("+"), "^^probe(1 + 2)", colored(["1", "2"])),
+  /* A fold is colored like any other term */
+  case(
+    "fold seen from outside",
+    ~caret_on=tile("let"),
+    "let x = ^^fold(1 + 2) in x",
+    colored(["^^fold(1 + 2)", "x", "x"]),
+  ),
+  case(
+    "folded pattern seen from outside",
+    ~caret_on=tile("fun"),
+    "fun ^^fold((a, b)) -> 1",
+    colored(["1", "^^fold((a, b))"]),
+  ),
+  case(
+    "definition of a folded pattern",
+    ~caret_on=tile("let"),
+    "let ^^fold((a, b)) = ? in 1",
+    colored(["?", "^^fold((a, b))"]),
+  ),
+  case(
+    "invalid pattern",
+    ~caret_on=tile("fun"),
+    "fun 1x -> 1",
+    colored(["1", "1x"]),
+  ),
+  /* The form around a folded type pattern still asks: see Highlight.color */
+  case(
+    "folded type pattern seen from outside",
+    ~caret_on=tile("typfun"),
+    "typfun ^^fold((a, b)) -> 1",
+    colored(["1"]) @ hidden(["a", "b"]),
+  ),
+];
+
+/* === Every kind on every sort of term that can have it === */
+
+let covering =
+  List.filter(ProjectorKind.all, ~f=k => !ProjectorKind.is_refractor(k));
+
+/* The refractors, and what puts them on a term */
+let toggles: list((ProjectorKind.t, Action.probe)) = [
+  (Probe, ToggleManual),
+  (Statics, ToggleStatics),
+];
+
+/* A kind, the sort of a term that can have it, a program with one, and the
+   first token of a tile of it */
+let places: list((ProjectorKind.t, string, string, string)) = [
+  (Fold, "Exp", "fun (a, b) -> a", "fun"),
+  (Fold, "Pat", "fun (a, b) -> a", "("),
+  (Fold, "Typ", "let x : Int = ? in x", "Int"),
+  (Fold, "TPat", "type T(a, b) = Int in ?", "("),
+  (Fold, "Mod", "{ let x = 1 }", "let"),
+  (Fold, "Sig", "type S = { let x : Int } in ?", "let"),
+  (Fold, "MPat", "module M = ? in ?", "M"),
+  (Fold, "Drv", "of_alfa_exp 1 end", "1"),
+  (Checkbox, "Exp", "true", "true"),
+  (Slider, "Exp", "1", "1"),
+  (SliderF, "Exp", "1.5", "1.5"),
+  (Card, "Exp", "(Spades, Jack)", "("),
+  (Card, "Pat", "fun (Spades, _) -> 1", "("),
+  (Livelit, "Exp", "^slider(50)", "("),
+  (TextArea, "Exp", "\"a\"", "\"a\""),
+  (Table, "Exp", "[(a=1)]", "["),
+  (Csv, "Exp", "[]", "[]"),
+  (Keybinding, "Exp", "Unbound", "Unbound"),
+  (Color, "Exp", "Oklch(1.0, 0.1, 0.2)", "("),
+];
+
+let sort_name = (code: option(Any.t)): string =>
+  switch (code) {
+  | Some(Exp(_)) => "Exp"
+  | Some(Pat(_)) => "Pat"
+  | Some(Typ(_)) => "Typ"
+  | Some(TPat(_)) => "TPat"
+  | Some(Mod(_)) => "Mod"
+  | Some(Sig(_)) => "Sig"
+  | Some(MPat(_)) => "MPat"
+  | Some(Drv(_)) => "Drv"
+  | Some(Rul(_)) => "Rul"
+  | Some(Label(_)) => "Label"
+  | Some(Any(_))
+  | None => "none"
+  };
+
+/* Puts a projector on the term at `p`, if it can go there. An application has
+   the caret behind its parentheses, as before them it is on the function. */
+let project = (kind: ProjectorKind.t, z: Zipper.t, p: Piece.t) =>
+  List.find_map(
+    [Util.Direction.Left, Right],
+    ~f=side => {
+      let z =
+        Fuzz.apply(
+          caret_at(side, z, p),
+          Project(SetIndicated(Specific(kind))),
+        );
+      List.hd(projectors(Zipper.unselect_and_zip(z)))
+      |> Option.map(~f=pr => (z, pr));
+    },
+  );
+
+/* The projector is explained, and nothing is asked to be colored */
+let check_explained = (kind, (z, pr: Base.projector)) => {
+  let at = EditingPrelude.print_seg([Projector(pr)]);
+  let decision = decide(editor_of(z), caret_at(Left, z, Projector(pr)));
+  switch (decision) {
+  | Projected(of_, text) =>
+    check(string, at, ProjectorKind.show(kind), ProjectorKind.show(of_));
+    check(bool, at ++ " has a text", false, String.is_empty(text));
+  | NoDoc
+  | Prose(_)
+  | Markdown(_)
+  | DrvSyntax(_)
+  | Doc(_) => fail(at ++ ": the projector is not explained")
+  };
+  check(int, at ++ " asks for colors", 0, List.length(asked(decision)));
+};
+
+let every_kind =
+  test_case(
+    "caret on every kind",
+    `Quick,
+    () => {
+      check(
+        list(string),
+        "each kind has a place or a toggle",
+        List.map(ProjectorKind.all, ~f=ProjectorKind.show)
+        |> List.sort(~compare=String.compare),
+        List.map(places, ~f=((kind, _, _, _)) => kind)
+        @ List.map(toggles, ~f=fst)
+        |> List.map(~f=ProjectorKind.show)
+        |> List.dedup_and_sort(~compare=String.compare),
+      );
+      List.iter(
+        places,
+        ~f=((kind, sort, source, token)) => {
+          let z = parse(source);
+          let p = Option.value_exn(tile(token, Zipper.unselect_and_zip(z)));
+          switch (project(kind, z, p)) {
+          | None => fail(source ++ ": no " ++ ProjectorKind.show(kind))
+          | Some((_, pr) as projected) =>
+            check(string, source, sort, sort_name(code_of(pr)));
+            check_explained(kind, projected);
+          };
+        },
+      );
+    },
+  );
+
+/* No other sort can have a kind than `places` says */
+let everywhere =
+  test_case("every kind on every term of these programs", `Slow, () =>
+    List.iter(
+      covering,
+      ~f=kind => {
+        let sorts_of = f =>
+          List.concat_map(places, ~f)
+          |> List.dedup_and_sort(~compare=String.compare);
+        let found =
+          sorts_of(((_, _, source, _)) => {
+            let z = parse(source);
+            shown(Zipper.unselect_and_zip(z))
+            |> List.filter_map(~f=project(kind, z))
+            |> List.map(~f=((_, pr) as projected) => {
+                 check_explained(kind, projected);
+                 sort_name(code_of(pr));
+               });
+          });
+        let listed =
+          sorts_of(((k, sort, _, _)) =>
+            ProjectorKind.equal(k, kind) ? [sort] : []
+          );
+        check(list(string), ProjectorKind.show(kind), listed, found);
+      },
+    )
+  );
+
+/* What is said of a term, and what is colored for it */
+let said = (decision: Web.ExplainThis.decision): (string, list(Id.t)) => (
+  switch (decision) {
+  | NoDoc => "nothing"
+  | Prose(text)
+  | Markdown(text)
+  | DrvSyntax(_, text) => text
+  | Doc({ explanation, _ }) => explanation
+  | Projected(kind, _) => ProjectorKind.label(kind)
+  },
+  asked(decision),
+);
+
+/* The code under a refractor stays on screen: it is explained as without it */
+let every_refractor = ((kind, toggle)) =>
+  test_case("caret on every " ++ ProjectorKind.name(kind), `Quick, () =>
+    List.iter(
+      ["fun (a, b) -> a", "[1 + 2, 3]"],
+      ~f=source => {
+        let z = parse(source);
+        let before = editor_of(z);
+        shown(before.syntax.segment)
+        |> List.iter(~f=p => {
+             let z = caret_at(Left, z, p);
+             let after = Fuzz.apply(z, Probe(toggle));
+             check(
+               bool,
+               "a refractor on " ++ EditingPrelude.print_seg([p]),
+               true,
+               !List.is_empty(after.refractors.manuals),
+             );
+             check(
+               bool,
+               "the same is said of " ++ EditingPrelude.print_seg([p]),
+               true,
+               Poly.equal(
+                 said(decide(before, z)),
+                 said(decide(editor_of(after), after)),
+               ),
+             );
+           });
+      },
+    )
+  );
+
+/* === Random programs === */
+
+/* Each kind occurs in one, on top of the folds that the edits add */
+let programs = [|
+  "let (a, b) = (^^check(true), ^^slider(4)) in ^^fold(fun (x, y) -> x)(a)",
+  "let ^^fold((a, b)) : ^^fold((Int, Int)) = ? in ^^sliderf(1.5) +. 2.0",
+  "case ^^card((Spades, Jack)) | ^^card((Spades, _)) => ^^text(\"a\") | x => ? end",
+  "let t = ^^table([(a=1, b=2)]) in let c = ^^csv([]) in t",
+  "(^^keybinding(Unbound), ^^color(Oklch(1.0, 0.1, 0.2)), ^^livelit(^slider(50)))",
+  "type T(a, b) = (a, b) in let f : poly a -> a -> a = typfun a -> fun x : a -> x in f",
+  "let m = { let x = 1; type T = Int; let y = x } in m.y",
+  "type ^^fold(P(a, b)) = a in typfun ^^fold((a, b)) -> fun x : a -> x",
+  "module M : { let x : Int } = { let x = ^^probe(1) } in M.x",
+|];
+
+/* Any edit of the editor's laws, and often a fold */
+let edit = (n: int): list(Action.t) => {
+  let k = n / 3;
+  switch (n mod 3) {
+  | 0 => [
+      Unselect,
+      Move(Local(k mod 2 == 0 ? Left : Right, ByToken)),
+      Project(SetIndicated(Specific(Fold))),
+    ]
+  | _ => [Fuzz.wide_action_of(k)]
+  };
+};
+
+let rec ids_within = (pr: Base.projector): list(Id.t) =>
+  Segment.ids([pr.syntax])
+  @ List.concat_map(
+      projectors(Piece.unparenthesize(pr.syntax)),
+      ~f=ids_within,
+    );
+
+/* What is wrong with the caret on some piece */
+let faults = (e: editor): option((Piece.t, string)) => {
+  let mem = List.mem(~equal=Id.equal);
+  let pieces = shown(e.syntax.segment);
+  let on_screen = List.map(pieces, ~f=Piece.id);
+  let within =
+    List.map(projectors(e.syntax.segment), ~f=pr => (pr, ids_within(pr)));
+  let is_wrong = id => {
+    /* Whatever is asked is colored without raising */
+    let colored = is_colored(e, id);
+    let holders = List.filter(within, ~f=((_, ids)) => mem(ids, id));
+    /* The form around a folded type pattern asks: see Highlight.color */
+    let in_tpat =
+      List.exists(holders, ~f=((pr, _)) =>
+        String.equal(sort_name(code_of(pr)), "TPat")
+      );
+    !mem(on_screen, id) && !List.is_empty(holders) && (colored || !in_tpat);
+  };
+  let fault = p => {
+    let z = caret_at(Left, e.z, p);
+    let decision = decide(e, z);
+    let on = Indicated.for_decoration(z);
+    let explained =
+      switch (decision, on) {
+      | (Projected(kind, _), Some({ piece: Projector(pr), _ })) =>
+        ProjectorKind.equal(kind, pr.kind)
+          ? None : Some("another projector's text")
+      | (
+          NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_),
+          Some({ piece: Projector(_), _ }),
+        ) =>
+        Some("not the projector's text")
+      /* The tokens of an unfinished form can have no info */
+      | (NoDoc, Some({ piece: Tile(_) | Grout(_) | Secondary(_), _ }) | None) =>
+        Option.is_some(Indicated.ci_of(z, e.info_map))
+          ? Some("no explanation") : None
+      | (
+          Projected(_) | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_),
+          Some({ piece: Tile(_) | Grout(_) | Secondary(_), _ }) | None,
+        ) =>
+        None
+      };
+    List.exists(asked(decision), ~f=is_wrong)
+      ? Some("a hidden term is to be colored") : explained;
+  };
+  List.find_map(pieces, ~f=p => Option.map(fault(p), ~f=what => (p, what)));
+};
+
+let random =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=400,
+    "every term is explained, and nothing hidden is colored",
+    Fuzz.edits_of(programs),
+    ((start, _, _) as case) => {
+      let (actions, z) = Fuzz.edited(programs, ~edit, case);
+      let e = editor_of(Zipper.unselect(z));
+      switch (faults(e)) {
+      | None => true
+      | Some((p, what)) =>
+        QCheck.Test.fail_reportf(
+          "%s, after %s, is `%s`; at `%s`: %s",
+          programs[start],
+          Fuzz.show_actions(actions),
+          EditingPrelude.print_seg(e.syntax.segment),
+          EditingPrelude.print_seg([p]),
+          what,
+        )
+      };
+    },
+  );
 
 let tests = (
   "HighlightProjector",
-  [
-    case("fold", "let x = ^^fold(1 + 2) in x", hidden(["1", "2"])),
-    case(
-      "nested fold",
-      "let x = ^^fold(^^fold(1 + 2) + 3) in x",
-      hidden(["3", "^^fold(1 + 2)"]),
-    ),
-    case("fold over holes", "^^fold(? + ?)", hidden(["?", "?"])),
-    case(
-      "pattern under a fold",
-      "^^fold(fun (a, b) -> a)",
-      hidden(["a", "a", "b"]),
-    ),
-    case(
-      "type under a fold",
-      "^^fold(type T = Int in 1)",
-      hidden(["Int", "T"]),
-    ),
-    case("livelit", "^^livelit(^slider(50))", hidden(["50", "^slider"])),
-    case("probe under a fold", "^^fold(^^probe(1) + 2)", hidden(["1", "2"])),
-    /* A probe leaves its syntax on screen */
-    case("probe", ~caret_on=tile("+"), "^^probe(1 + 2)", shown(["1", "2"])),
-    /* A fold is colored like any other term */
-    case(
-      "fold seen from outside",
-      ~caret_on=tile("let"),
-      "let x = ^^fold(1 + 2) in x",
-      shown(["^^fold(1 + 2)", "x", "x"]),
-    ),
-  ],
+  fixed
+  @ [every_kind, everywhere]
+  @ List.map(toggles, ~f=every_refractor)
+  @ random,
 );

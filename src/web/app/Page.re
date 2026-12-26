@@ -680,6 +680,7 @@ module Update = {
               ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               ~indicated=Cursor.indicated_id(cursor_info),
+              ~projector=Cursor.indicated_projector(cursor_info),
               cursor_info.info,
             )
           }
