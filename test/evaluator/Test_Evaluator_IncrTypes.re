@@ -84,11 +84,6 @@ let samples_except = (exp: Exp.t, elab: Exp.t): Id.Set.t => {
     };
 };
 
-/* Whether a sampled function always has the values that it reads. Not until the
-   fault "a probed function that is the body of a let is sampled without its
-   closure", pinned below, is repaired. */
-let functions_sampled_closed = false;
-
 /* As the laws compare, without the known faults */
 let check_runs =
     (
@@ -102,7 +97,6 @@ let check_runs =
     ~step_limit=100_000,
     ~testable=testable_as_shown,
     ~samples_except,
-    ~samples_may_lack_closure=!functions_sampled_closed,
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
@@ -361,12 +355,10 @@ let probed_module_is_labeled = () => {
 };
 
 /* The body of a `let` is evaluated directly under a closure, which gives a
-   function there its values, so it gets none of its own. The entry in the cache
-   has the closure (`omitted_closure` in the evaluator), but the sample at the
-   function was recorded before that, without: it does not say what `x` is. The
-   edit puts the function there; from scratch its sample then lacks the closure,
-   and the one that is reused has it. */
-let sampled_function_has_closure = () => {
+   function there its values, so it gets none of its own. The sample at the
+   function has the closure all the same (`omitted_closure` in the evaluator), or
+   it would not say what `x` is. The edit puts the function there. */
+let test_sampled_function_has_closure = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
     own: [],
@@ -386,20 +378,29 @@ let sampled_function_has_closure = () => {
           },
       exp,
     );
-  let runs = [(probes, exp), (probes, edited)];
-  /* What the laws leave out has to be all that differs. */
-  check_runs(~require_comparison=true, ~may_diverge=false, runs);
-  switch (
-    Test_Evaluator_Properties.check_incremental_runs(
-      ~testable=testable_as_shown,
-      ~msg="known fault",
-      ~require_comparison=true,
-      runs,
-    )
-  ) {
-  | () => true
-  | exception _ => false
-  };
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [(probes, exp), (probes, edited)],
+  );
+  let (info_map, elab) =
+    Test_Evaluator_Prelude.statics_with_probes(probes, edited);
+  let eval_info =
+    Test_Evaluator_Prelude.eval_info_with_probes(probes, edited, info_map);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let samples = Id.Map.data(EvaluatorState.get_probes(state)) |> List.concat;
+  let is_bare_function = (s: Sample.t) =>
+    switch (s.value.term) {
+    | Fun(_) => true
+    /* Any other value is no function, or has its closure. */
+    | _ => false
+    };
+  Alcotest.(check(bool))(
+    "a function without its closure",
+    false,
+    List.exists(samples, ~f=is_bare_function),
+  );
 };
 
 /* The function that is given to the other has ascriptions of its own type, which
@@ -597,9 +598,10 @@ let tests = (
       "a probed module that gets a label has a sample too many",
       probed_module_is_labeled,
     ),
-    Test_Evaluator_Prelude.known_fault(
-      "a probed function that is the body of a let is sampled without its closure",
-      sampled_function_has_closure,
+    Alcotest.test_case(
+      "A probed function that is the body of a let is sampled with its closure",
+      `Quick,
+      test_sampled_function_has_closure,
     ),
   ],
 );

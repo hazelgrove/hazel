@@ -793,8 +793,6 @@ let check_incremental_runs =
       ~testable: testable(Exp.t),
       /* The ids at which no samples are, of a program and its elaboration */
       ~samples_except: (Exp.t, Exp.t) => Id.Set.t=(_, _) => Id.Set.empty,
-      /* See check_same_samples */
-      ~samples_may_lack_closure=?,
       ~msg: string,
       ~require_comparison: bool,
       /* The programs are random. If the first takes more steps than the limit,
@@ -864,7 +862,6 @@ let check_incremental_runs =
           check(testable, msg, e_fresh, e_incr);
           check_same_samples(
             ~except=samples_except(exp, elab),
-            ~may_lack_closure=?samples_may_lack_closure,
             msg,
             exp,
             EvaluatorState.get_probes(state_fresh),

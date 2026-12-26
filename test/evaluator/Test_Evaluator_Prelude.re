@@ -307,13 +307,10 @@ let value_comparison = (): value_comparison => {
    same values from the same calls with the same bindings, in the same order.
    Not the times and the numbers of steps, which tell runs apart. Nor the id
    of a call or of a binding that `term` does not have, see `written_ids`. None
-   are compared at the ids `except`. With `may_lack_closure`, one of two values
-   may be without the closure that is around all of the other: what it reads is
-   then not compared. */
+   are compared at the ids `except`. */
 let check_same_samples =
     (
       ~except: Id.Set.t=Id.Set.empty,
-      ~may_lack_closure=false,
       msg: string,
       term: Exp.t,
       expected: Sample.Map.t,
@@ -340,24 +337,12 @@ let check_same_samples =
     && !Id.Set.mem(ids, b2.id);
   let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
     equal_binding(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
-  let equal_sampled = (e1: Exp.t, e2: Exp.t) =>
-    equal_exp(e1, e2)
-    || may_lack_closure
-    && (
-      switch (e1.term, e2.term) {
-      | (Closure(_), Closure(_)) => false
-      | (Closure(_, body), _) => equal_exp(body, e2)
-      | (_, Closure(_, body)) => equal_exp(e1, body)
-      /* Neither has one. */
-      | _ => false
-      }
-    );
   /* What of two samples is not the same */
   let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
     List.filter_map(
       [
         ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
-        ("value", equal_sampled(s1.value, s2.value)),
+        ("value", equal_exp(s1.value, s2.value)),
         ("argument", Option.equal(equal_value, s1.args, s2.args)),
         ("bindings", List.equal(equal_entry, s1.env, s2.env)),
       ],
