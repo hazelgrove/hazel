@@ -284,7 +284,7 @@ let weave =
       !Language.ProjectorKind.is_refractor(kind)
     );
   /* Consume tokens left to right, stacking only nested segments. Even a
-     flat paste can have more pieces than the Wasm stack has frames. */
+     flat paste can have more pieces than a browser's stack has frames. */
   let rec weave_seg = (seg: Segment.t, acc: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) => weave_seg(rest, List.rev_append(head, acc))
