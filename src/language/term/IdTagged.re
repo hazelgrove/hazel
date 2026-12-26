@@ -276,6 +276,15 @@ type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of = (t: t(_)): annotation_entry =>
   IdTag.annotation_entry_of(t.annotation);
 
+/* Per-node comparison of display-significant annotations (lexemes and
+   shard-provenance masks), polymorphic over any IdTagged sort. Usable
+   directly inside single-walk equalities (e.g. hashed/memoized walkers). */
+let equal_display_annotations = (a: t(_), b: t(_)): bool =>
+  IdTag.equal_annotation_entry(
+    IdTag.annotation_entry_of(a.annotation),
+    IdTag.annotation_entry_of(b.annotation),
+  );
+
 /* Pair a structural equality with an in-order annotation trace check so
    lexeme-only and tile-completion-only edits invalidate caches/reuse.
    A term is asked about itself first: the walks below are as long as the

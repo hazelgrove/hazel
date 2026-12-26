@@ -2075,6 +2075,268 @@ let lexeme_edit_test =
     },
   );
 
+/* The reuse check compares annotations in the same walk as structure
+ * (Exp.fast_equal_hashed_with_annotations); it must agree with the trace
+ * comparison it replaced (Exp.fast_equal_with_annotations): equal for the same
+ * term with new ids, unequal for a lexeme-only edit or a real change. */
+let one_walk_lexemes_test =
+  test_case(
+    "one-walk lexeme check agrees with the trace check",
+    `Quick,
+    () => {
+      let parse = text =>
+        switch (Haz3lcore.Parser.to_segment(text, ~root=Exp)) {
+        | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+        | None => Alcotest.fail("parse failed")
+        };
+      let relex = (from: string, to_: string, e: Exp.t): Exp.t =>
+        Exp.map_term(
+          ~f_exp=
+            (continue, t: Exp.t) =>
+              continue(
+                Option.equal(String.equal, t.annotation.lexeme, Some(from))
+                  ? {
+                    ...t,
+                    annotation: {
+                      ...t.annotation,
+                      lexeme: Some(to_),
+                    },
+                  }
+                  : t,
+              ),
+          e,
+        );
+      let e = parse("let y = 1 @@ 2 in let z = (y, [y, 3]) in z");
+      let cases = [
+        ("the same term with new ids", Exp.replace_all_ids(e), true),
+        ("a lexeme-only edit", relex("@@", "@@@", e), false),
+        (
+          "a real change",
+          parse("let y = 1 @@ 2 in let z = (y, [y, 4]) in z"),
+          false,
+        ),
+      ];
+      List.iter(
+        ~f=
+          ((name, e2, expected)) => {
+            check(
+              bool,
+              name ++ ": the trace check",
+              expected,
+              Exp.fast_equal_with_annotations(e, e2),
+            );
+            check(
+              bool,
+              name ++ ": the one-walk check",
+              expected,
+              Exp.fast_equal_hashed_with_annotations(e, e2),
+            );
+          },
+        cases,
+      );
+    },
+  );
+
+/* Where the one-walk check and the trace check it replaced once disagreed:
+ * wrapped literals under new ids (once stricter), and (e) against e (once
+ * laxer, which reused a stale closure whose body kept its parentheses).
+ * Both checks now agree on every case. Pinned so that a change to either
+ * check is noticed. */
+let one_walk_corners_test =
+  test_case(
+    "where the one-walk check and the trace check once disagreed",
+    `Quick,
+    () => {
+      let parse = text =>
+        switch (Haz3lcore.Parser.to_segment(text, ~root=Exp)) {
+        | Some(seg) => Haz3lcore.MakeTerm.go(seg).term
+        | None => Alcotest.fail("parse failed")
+        };
+      /* A wrapper the walk unwraps, its literal under new ids: once a
+         corner (the one-walk check said unequal, and every enclosing let
+         lost its reuse), now both checks agree */
+      let new_ids = text => {
+        let e = parse(text);
+        (e, Exp.replace_all_ids(e));
+      };
+      let wrapped = (name, text) => {
+        let (e1, e2) = new_ids(text);
+        (name, e1, e2, true, true);
+      };
+      let cases = [
+        wrapped("a parenthesized literal under new ids", "let z = (1) in z"),
+        wrapped("a parenthesized float under new ids", "let z = (1.5) in z"),
+        wrapped("a parenthesized hole under new ids", "let z = (?) in z"),
+        wrapped(
+          "a parenthesized pattern under new ids",
+          "let ((a)) = 1 in a",
+        ),
+        wrapped(
+          "a parenthesized type hole under new ids",
+          "let z : (?) = 1 in z",
+        ),
+        (
+          "(e) against e",
+          parse("let y = 1 in (y)"),
+          parse("let y = 1 in y"),
+          false,
+          false,
+        ),
+        (
+          "a function body's parentheses deleted",
+          parse("let f = fun x -> (x + 1) in f"),
+          parse("let f = fun x -> x + 1 in f"),
+          false,
+          false,
+        ),
+      ];
+      List.iter(
+        ~f=
+          ((name, e1, e2, trace, one_walk)) => {
+            check(
+              bool,
+              name ++ ": the trace check",
+              trace,
+              Exp.fast_equal_with_annotations(e1, e2),
+            );
+            check(
+              bool,
+              name ++ ": the one-walk check",
+              one_walk,
+              Exp.fast_equal_hashed_with_annotations(e1, e2),
+            );
+          },
+        cases,
+      );
+    },
+  );
+
+/* A slider (a projector) around a let's literal, with the let's
+ * definition under new ids, as when a livelit's cell is elaborated again:
+ * elaboration keeps the projector, and the reuse check must see through it
+ * (its lexeme included) for the root let to be reused. */
+let slider_new_ids_test =
+  test_case(
+    "a slider around a literal under new ids keeps the root let's reuse",
+    `Quick,
+    () => {
+      let slider = (e: Exp.t): Exp.t => {
+        term:
+          Grammar.Projector(
+            {
+              kind: ProjectorKind.Slider,
+              model: "",
+            },
+            e,
+          ),
+        annotation: IdTagged.IdTag.fresh(),
+      };
+      let with_def = (f, e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Let(p, def, body) => {
+            ...e,
+            term: Let(p, f(def), body),
+          }
+        | _ => Alcotest.fail("not a let")
+        };
+      let prog =
+        with_def(slider, parse_exp("let s = 5 in let t = s + 1 in t"));
+      let (r1, _, prev) = eval_incr(prog);
+      let edited = with_def(Exp.replace_all_ids, prog);
+      let (_, elab) = statics_and_elab(edited);
+      let (r2, _, _, plan) = eval_incr_with_plan(~prev, edited);
+      check(dhexp_typ, "the same result", r1, r2);
+      check(
+        bool,
+        "the root let is reused",
+        true,
+        directly_reused(Exp.rep_id(elab), plan),
+      );
+    },
+  );
+
+/* A sum type that repeats a constructor (malformed, and marked so):
+ * ConstructorMap.equal pairs only the first entry of each constructor, so an
+ * edit to the annotations inside the second `A`'s payload once read as
+ * unchanged to the one-walk check (2673/F26). The let's ascription carries
+ * the alias's definition into the elaboration, where the trace check sees
+ * the edit too, so the program must be re-evaluated. */
+let repeated_constructor_edit_test =
+  test_case(
+    "an edit inside a repeated constructor's second payload invalidates reuse",
+    `Quick,
+    () => {
+      let relex = (arg: Typ.t): Typ.t => {
+        ...arg,
+        annotation: {
+          ...arg.annotation,
+          lexeme: Some("Int"),
+        },
+      };
+      /* A lexeme on the second entry's payload: an edit to its annotations
+         only, every id kept. */
+      let relex_second = (e: Exp.t): Exp.t =>
+        Exp.map_term(
+          ~f_typ=
+            (continue, t: Typ.t) =>
+              switch (t.term) {
+              | Sum([a, Variant(c, ann, Some(arg)), ...rest]) =>
+                let b = ConstructorMap.Variant(c, ann, Some(relex(arg)));
+                continue({
+                  ...t,
+                  term: Sum([a, b, ...rest]),
+                });
+              | _ => continue(t)
+              },
+          e,
+        );
+      let src = "type T = A(Int) + A(Int) in let x : T = A(1) in x";
+      let exp1 = parse_exp(src);
+      let exp2 = relex_second(exp1);
+      check(
+        bool,
+        "the trace check sees the edit",
+        false,
+        Exp.fast_equal_with_annotations(exp1, exp2),
+      );
+      check(
+        bool,
+        "the one-walk check sees the edit",
+        false,
+        Exp.fast_equal_hashed_with_annotations(exp1, exp2),
+      );
+      let renewed = Exp.replace_all_ids(exp1);
+      check(
+        bool,
+        "the same term with new ids: the one-walk check",
+        true,
+        Exp.fast_equal_hashed_with_annotations(exp1, renewed),
+      );
+      let (_, elab1) = statics_and_elab(exp1);
+      let (_, elab2) = statics_and_elab(exp2);
+      check(
+        bool,
+        "the elaboration keeps the edit",
+        false,
+        Exp.fast_equal_with_annotations(elab1, elab2),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(elab1);
+      check(
+        bool,
+        "the unchanged program reuses the root",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      check(
+        bool,
+        "the edited program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
 let parse_completed = (src: string): Exp.t =>
   switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
   | Some(seg) =>
@@ -2086,27 +2348,23 @@ let parse_completed = (src: string): Exp.t =>
   };
 
 /* Clear the masks of the first node that has any (`~only_first`) or of
- * every node, simulating typing the missing closer(s). */
+ * every node, of every sort, simulating typing the missing closer(s). */
 let clear_masks = (~only_first: bool, e: Exp.t): Exp.t => {
   let cleared = ref(false);
-  Exp.map_term(
-    ~f_exp=
-      (continue, t: Exp.t) =>
-        if (!List.is_empty(t.annotation.incomplete)
-            && !(only_first && cleared^)) {
-          cleared := true;
-          continue({
-            ...t,
-            annotation: {
-              ...t.annotation,
-              incomplete: [],
-            },
-          });
-        } else {
-          continue(t);
+  let f = (continue, t: IdTagged.t(_)) =>
+    if (!List.is_empty(t.annotation.incomplete) && !(only_first && cleared^)) {
+      cleared := true;
+      continue({
+        ...t,
+        annotation: {
+          ...t.annotation,
+          incomplete: [],
         },
-    e,
-  );
+      });
+    } else {
+      continue(t);
+    };
+  Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, e);
 };
 
 /* Typing the `)` of `Water(5` completes the existing tile: structure,
@@ -2142,6 +2400,76 @@ let completion_edit_test =
         "completed program is re-evaluated",
         false,
         directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+    },
+  );
+
+/* Typing the `)` of a parenthesis the reuse check unwraps (it ignores
+ * parentheses) completes the tile all the same: the masks on the Parens
+ * node of an expression, a type or a pattern must still be compared.
+ * Where the elaboration keeps the parenthesis (`kept`), the program is
+ * re-evaluated; where it drops it (a cast to Int is erased), the result
+ * cannot show it and reuse is right. Either way reuse agrees with the
+ * trace check on the elaborations. */
+let paren_completion_edit_test =
+  test_case(
+    "completing a parenthesis invalidates reuse",
+    `Quick,
+    () => {
+      let has_masks = (e: Exp.t) =>
+        !Id.Map.is_empty(ExpToSegment.collect_shard_masks(Exp(e)));
+      List.iter(
+        ~f=
+          ((src, kept)) => {
+            let exp1 = parse_completed(src);
+            let exp2 = clear_masks(~only_first=false, exp1);
+            check(
+              bool,
+              src ++ ": source carries a mask",
+              true,
+              has_masks(exp1),
+            );
+            check(
+              bool,
+              src ++ ": the trace check sees the edit",
+              false,
+              Exp.fast_equal_with_annotations(exp1, exp2),
+            );
+            check(
+              bool,
+              src ++ ": the one-walk check sees the edit",
+              false,
+              Exp.fast_equal_hashed_with_annotations(exp1, exp2),
+            );
+            let (_, elab1) = statics_and_elab(exp1);
+            let (_, elab2) = statics_and_elab(exp2);
+            check(
+              bool,
+              src ++ ": the elaboration keeps the edit",
+              kept,
+              !Exp.fast_equal_with_annotations(elab1, elab2),
+            );
+            let (_, _, incr1) = eval_incr(exp1);
+            check(
+              bool,
+              src ++ ": completed program is re-evaluated",
+              kept,
+              !
+                directly_reused(
+                  Exp.rep_id(elab1),
+                  reuse_plan(~prev=incr1, exp2),
+                ),
+            );
+          },
+        [
+          ("let y = (5 in y", true),
+          ("let y = (1 + ? in y", true),
+          ("let f = fun x -> (x + 1 in f", true),
+          ("1 : (Int", false),
+          ("let y = 1 : (Int in y", false),
+          ("let y = ? : (Int in y", false),
+          ("let (a = 1 in a", true),
+        ],
       );
     },
   );
@@ -2447,6 +2775,10 @@ let tests = (
       test_edit_type_application,
     ),
     lexeme_edit_test,
+    one_walk_lexemes_test,
+    one_walk_corners_test,
+    slider_new_ids_test,
+    repeated_constructor_edit_test,
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),
     float_literal_edit_test(~from=-0.0, ~to_=0.0),
@@ -2454,6 +2786,7 @@ let tests = (
     signed_zero_pattern_edit_test(~from=-0.0, ~to_=0.0),
     nan_edit_test,
     completion_edit_test,
+    paren_completion_edit_test,
     partial_completion_edit_test,
     test_case(
       "Top-level cast call: incremental reuse preserves result",

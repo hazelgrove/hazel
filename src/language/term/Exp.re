@@ -49,14 +49,15 @@ type cls =
 
 include TermBase.Exp;
 
-let fast_equal_eq =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_parens: true,
-      ignore_projectors: true,
-    })
-  );
+/* What fast_equal ignores, bound once: the plain comparison and the hashed
+   one below must decide alike, so both take their settings from here. */
+let fast_equal_settings: Equality.settings =
+  Equality.{
+    ...syntactic_settings,
+    ignore_parens: true,
+    ignore_projectors: true,
+  };
+let fast_equal_eq = Equality.equality(fast_equal_settings);
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
@@ -70,6 +71,23 @@ let annotation_trace = (e: t): list(annotation_entry) =>
    (cf. IncrEval.reuse_check). */
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
+
+/* fast_equal_with_annotations in one walk, with Equality's hash shortcut and
+   memo: for comparing a term with a near-copy, as the eval worker's reuse
+   check does for every node. Two terms that differ only by ids then cost
+   one visit per node in all, instead of an annotation trace of each
+   subterm every time it is asked about.
+   The memo is made once, here, and lives as long as the program (the eval
+   worker): an answer stays right because terms are immutable, but each
+   remembered pair holds its right term strongly, so a cached elaboration
+   keeps alive the last term it was compared with. */
+let fast_equal_hashed_with_annotations =
+  Equality.equality(
+    ~hash_shortcut=true,
+    ~annotations=true,
+    fast_equal_settings,
+  ).
+    exp;
 
 let temp: term => t = term => {
   term,

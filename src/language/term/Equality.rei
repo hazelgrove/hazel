@@ -50,7 +50,8 @@ type settings = {
   env1: option(Environment.t(Exp.t)),
   env2: option(Environment.t(Exp.t)),
 };
-let equality: settings => equality;
+let equality:
+  (~hash_shortcut: bool=?, ~annotations: bool=?, settings) => equality;
 let syntactic_settings: settings;
 let syntactic: equality;
 let semantic_settings: settings;

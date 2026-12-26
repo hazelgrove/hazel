@@ -120,8 +120,29 @@ type settings = {
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
 
+/* Whether every renaming in scope maps a name to itself, as when a term
+   is compared with a copy of itself: then two identical subterms are
+   equal. Under a real renaming (x to y) they may not be. */
+let identity_alphas = (~equal: ('a, 'a) => bool, alphas: Alphas.t('a)): bool =>
+  List.for_all(alphas, ~f=((a, b)) => equal(a, b));
+
+/* ~hash_shortcut: two subterms built the same way, by their Merkle hashes
+   (Util.ValueHash), are equal without being walked, and the answer for a
+   pair of subterms is remembered, under identity renamings. A comparison
+   of a term with a near-copy then visits only the paths to what changed,
+   and asking again about any pair of subterms already compared is one
+   lookup. For comparisons that are mostly of near-copies and repeat on
+   subterms, like the eval worker's reuse check, which compares every
+   node's elaboration with the cached one. Off when the settings carry
+   environments, a free-variable handler or expression wildcards.
+   Identical terms are equal under the walk too, since float literals
+   compare by their bits with every NaN alike (FloatUtil.same), and
+   ValueHash hashes numbers the same way, so 0.0 and -0.0 never share a
+   hash. */
 let equality =
     (
+      ~hash_shortcut=false,
+      ~annotations=false,
       {
         type_alpha,
         exp_alpha,
@@ -150,6 +171,54 @@ let equality =
   } else {
     ();
   };
+  /* Identical terms are equal only when both sides are read alike: no
+     environments to look free variables up in, no handler deciding them,
+     and no wildcards (a matcher, not an equality). */
+  let hash_shortcut =
+    hash_shortcut
+    && Option.is_none(env1)
+    && Option.is_none(env2)
+    && Option.is_none(free_var_handler)
+    && Option.is_none(use_expr_wildcards);
+  /* Without alpha-equivalence, renamings only ever pair a name with
+     itself, so there is nothing to check. */
+  let identity = (alphas_exp, alphas_typ) =>
+    (!exp_alpha || identity_alphas(~equal=String.equal, alphas_exp))
+    && (!type_alpha || identity_alphas(~equal=TyVar.equal, alphas_typ));
+  let memo = hash_shortcut ? Some(Util.ValueHash.Pairs.create()) : None;
+  /* ~annotations: two nodes are also equal only if their display
+     annotations are (IdTagged.equal_display_annotations: the lexeme and the
+     tile-completion masks), at every node of every sort, as
+     Exp.fast_equal_with_annotations compares them, so a lexeme-only or
+     completion-only edit tells them apart. Checked here, in the one walk and
+     through its hash shortcut and memo, a comparison of two near-copies
+     that differ only by ids costs one visit per node, instead of an
+     annotation trace of each subterm every time it is asked about (the eval
+     worker's reuse check asks about every enclosing let). */
+  let lex = (a: IdTagged.t(_), b: IdTagged.t(_)): bool =>
+    !annotations || IdTagged.equal_display_annotations(a, b);
+  /* Unwrapping a wrapper on one side only pairs (e) with e. Under
+     ~annotations they differ, as in the trace check
+     (Exp.fast_equal_with_annotations): a closure's body keeps its
+     parentheses, so reusing (x + 1) for x + 1 would leave them in the
+     result. Same-kind wrappers are still unwrapped together. */
+  let one_sided = !annotations;
+  let shortcut = (walk, alphas_exp, alphas_typ, a, b): bool =>
+    switch (memo) {
+    | Some(memo) when identity(alphas_exp, alphas_typ) =>
+      Util.ValueHash.same(a, b)
+      || (
+        switch (Util.ValueHash.Pairs.find(memo, a, b)) {
+        | Some(r) => r
+        | None =>
+          let r = walk(alphas_exp, alphas_typ, a, b);
+          Util.ValueHash.Pairs.add(memo, a, b, r);
+          r;
+        }
+      )
+    | Some(_)
+    | None => walk(alphas_exp, alphas_typ, a, b)
+    };
 
   let rec exp =
           (
@@ -157,24 +226,113 @@ let equality =
             alphas_typ: Alphas.t(TyVar.t),
             e1: Exp.t,
             e2: Exp.t,
-          ) => {
+          ) =>
+    shortcut(exp_lex, alphas_exp, alphas_typ, e1, e2)
+  /* A node the walk is about to unwrap has its annotations checked by the
+     unwrapping arm, not here: two wrappers of the same kind are unwrapped
+     together and compared with each other (lex), so completing a `(` is
+     seen; a wrapper on one side only is unwrapped only without
+     ~annotations. Comparing here instead would pair a wrapped literal (a
+     parenthesized 1, or a slider's 5) with the other side's wrapper, and
+     every enclosing let would lose its reuse. These lists match the
+     unwrapping arms at the top of each walk. */
+  and unwraps_exp = (e: Exp.t): bool =>
+    switch (e |> Annotated.term_of) {
+    | DynamicErrorHole(_) => ignore_dynamic_errors
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | Asc(_) => ignore_ascriptions
+    | Filter(_) => ignore_filters
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => false
+    }
+  and exp_lex =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        e1: Exp.t,
+        e2: Exp.t,
+      ) =>
+    (unwraps_exp(e1) || unwraps_exp(e2) || lex(e1, e2))
+    && exp_walk(alphas_exp, alphas_typ, e1, e2)
+  and exp_walk =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        e1: Exp.t,
+        e2: Exp.t,
+      ) => {
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
-    // Wrappers when ignored: unwrap. These cases must come first.
-    | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
-    | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
-    | (Parens(x), _) when ignore_parens => exp'(x, e2)
-    | (_, Parens(x)) when ignore_parens => exp'(e1, x)
-    | (Projector(_, x), _) when ignore_projectors => exp'(x, e2)
-    | (_, Projector(_, x)) when ignore_projectors => exp'(e1, x)
-    | (Asc(x, _), _) when ignore_ascriptions => exp'(x, e2)
-    | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
-    | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
-    | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
+    /* Wrappers when ignored: unwrap, both sides together when they are
+       the same wrapper (comparing their annotations), else one side (only
+       without ~annotations). These cases must come first. */
+    | (DynamicErrorHole(x, _), DynamicErrorHole(y, _))
+        when ignore_dynamic_errors =>
+      lex(e1, e2) && exp'(x, y)
+    | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors =>
+      one_sided && exp'(x, e2)
+    | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors =>
+      one_sided && exp'(e1, x)
+    | (Parens(x), Parens(y)) when ignore_parens => lex(e1, e2) && exp'(x, y)
+    | (Parens(x), _) when ignore_parens => one_sided && exp'(x, e2)
+    | (_, Parens(x)) when ignore_parens => one_sided && exp'(e1, x)
+    | (Projector(_, x), Projector(_, y)) when ignore_projectors =>
+      lex(e1, e2) && exp'(x, y)
+    | (Projector(_, x), _) when ignore_projectors =>
+      one_sided && exp'(x, e2)
+    | (_, Projector(_, x)) when ignore_projectors =>
+      one_sided && exp'(e1, x)
+    | (Asc(x, _), Asc(y, _)) when ignore_ascriptions =>
+      lex(e1, e2) && exp'(x, y)
+    | (Asc(x, _), _) when ignore_ascriptions => one_sided && exp'(x, e2)
+    | (_, Asc(x, _)) when ignore_ascriptions => one_sided && exp'(e1, x)
+    | (Filter(_, x), Filter(_, y)) when ignore_filters =>
+      lex(e1, e2) && exp'(x, y)
+    | (Filter(_, x), _) when ignore_filters => one_sided && exp'(x, e2)
+    | (_, Filter(_, x)) when ignore_filters => one_sided && exp'(e1, x)
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -482,10 +640,14 @@ let equality =
       : option(Alphas.t(TyVar.t)) => {
     let rec head = (tp1: TPat.t, tp2: TPat.t) =>
       switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
-      | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
-      | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
-      | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
-      | (Param(name1, ps1), Param(name2, ps2)) =>
+      /* As in tpat: under ~annotations, a head's own nodes are compared
+         too, and a wrapper is unwrapped on one side only without them. */
+      | (Parens(x), Parens(y)) when ignore_parens =>
+        lex(tp1, tp2) ? head(x, y) : None
+      | (Parens(x), _) when ignore_parens => one_sided ? head(x, tp2) : None
+      | (_, Parens(y)) when ignore_parens => one_sided ? head(tp1, y) : None
+      | (Parens(x), Parens(y)) => lex(tp1, tp2) ? head(x, y) : None
+      | (Param(name1, ps1), Param(name2, ps2)) when lex(tp1, tp2) =>
         open OptUtil.Syntax;
         let* name = tpat(~type_alpha=name_alpha, name1, name2);
         let+ params = tpats(~type_alpha, ps1, ps2);
@@ -531,6 +693,15 @@ let equality =
      The names an item binds are the module's labels as well as binders, so
      they compare literally, and are paired with themselves. */
   and mod_item =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        m1: TermBase.Mod.t,
+        m2: TermBase.Mod.t,
+      )
+      : option((Alphas.t(string), Alphas.t(TyVar.t))) =>
+    lex(m1, m2) ? mod_item_walk(alphas_exp, alphas_typ, m1, m2) : None
+  and mod_item_walk =
       (
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -590,8 +761,37 @@ let equality =
       )
       : option(Alphas.t(string)) =>
     pat_with(~exp_alpha, alphas_exp, alphas_typ, p1, p2)
+  and unwraps_pat = (p: Pat.t): bool =>
+    switch (p |> Annotated.term_of) {
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | Asc(_) => ignore_ascriptions
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Ap(_) => false
+    }
   /* `pat`, with alpha-renaming of variables on or off. */
   and pat_with =
+      (
+        ~exp_alpha: bool,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        p1: Pat.t,
+        p2: Pat.t,
+      )
+      : option(Alphas.t(string)) =>
+    unwraps_pat(p1) || unwraps_pat(p2) || lex(p1, p2)
+      ? pat_walk(~exp_alpha, alphas_exp, alphas_typ, p1, p2) : None
+  and pat_walk =
       (
         ~exp_alpha: bool,
         alphas_exp: Alphas.t(string),
@@ -604,13 +804,25 @@ let equality =
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
-    // Wrappers when ignored: unwrap.
-    | (Parens(x), _) when ignore_parens => pat'(x, p2)
-    | (_, Parens(x)) when ignore_parens => pat'(p1, x)
-    | (Projector(_, x), _) when ignore_projectors => pat'(x, p2)
-    | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
-    | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
-    | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
+    /* Wrappers when ignored: unwrap, both sides together when they are
+       the same wrapper (comparing their annotations), else one side (only
+       without ~annotations). */
+    | (Parens(x), Parens(y)) when ignore_parens =>
+      lex(p1, p2) ? pat'(x, y) : None
+    | (Parens(x), _) when ignore_parens => one_sided ? pat'(x, p2) : None
+    | (_, Parens(x)) when ignore_parens => one_sided ? pat'(p1, x) : None
+    | (Projector(_, x), Projector(_, y)) when ignore_projectors =>
+      lex(p1, p2) ? pat'(x, y) : None
+    | (Projector(_, x), _) when ignore_projectors =>
+      one_sided ? pat'(x, p2) : None
+    | (_, Projector(_, x)) when ignore_projectors =>
+      one_sided ? pat'(p1, x) : None
+    | (Asc(x, _), Asc(y, _)) when ignore_ascriptions =>
+      lex(p1, p2) ? pat'(x, y) : None
+    | (Asc(x, _), _) when ignore_ascriptions =>
+      one_sided ? pat'(x, p2) : None
+    | (_, Asc(x, _)) when ignore_ascriptions =>
+      one_sided ? pat'(p1, x) : None
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => pat'(x, y)
@@ -719,6 +931,53 @@ let equality =
         t2: Typ.t,
       )
       : bool =>
+    shortcut(typ_lex(equal_to), alphas_exp, alphas_typ, t1, t2)
+  and typ_lex =
+      (
+        equal_to: TypWalk.visits(list(Typ.t)),
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        t1: Typ.t,
+        t2: Typ.t,
+      ) =>
+    (unwraps_typ(t1) || unwraps_typ(t2) || lex(t1, t2))
+    && typ_tabled(equal_to, alphas_exp, alphas_typ, t1, t2)
+  and unwraps_typ = (t: Typ.t): bool =>
+    switch (t |> Annotated.term_of) {
+    | Parens(_) => ignore_parens
+    | Projector(_) => ignore_projectors
+    | TypParamAp(_, a) =>
+      expand_deferred_type_args && TypDeferral.has_deferral(a)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => false
+    }
+  /* [typ_among] past the hash shortcut and the annotations: the table of
+     what each object was found equal to. */
+  and typ_tabled =
+      (
+        equal_to: TypWalk.visits(list(Typ.t)),
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        t1: Typ.t,
+        t2: Typ.t,
+      )
+      : bool =>
     if (TypWalk.is_long(equal_to) && !List.is_empty(TypWalk.parts(t1))) {
       let table = TypWalk.table_for([t1, t2], equal_to);
       let equal_to_t1 =
@@ -765,11 +1024,18 @@ let equality =
     | (_, TypParamAp(_, a2))
         when expand_deferred_type_args && TypDeferral.has_deferral(a2) =>
       typ'(t1, expanded(t2))
-    // Wrappers when ignored: unwrap.
-    | (Parens(x), _) when ignore_parens => typ'(x, t2)
-    | (_, Parens(x)) when ignore_parens => typ'(t1, x)
-    | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
-    | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
+    /* Wrappers when ignored: unwrap, both sides together when they are
+       the same wrapper (comparing their annotations), else one side (only
+       without ~annotations). */
+    | (Parens(x), Parens(y)) when ignore_parens => lex(t1, t2) && typ'(x, y)
+    | (Parens(x), _) when ignore_parens => one_sided && typ'(x, t2)
+    | (_, Parens(x)) when ignore_parens => one_sided && typ'(t1, x)
+    | (Projector(_, x), Projector(_, y)) when ignore_projectors =>
+      lex(t1, t2) && typ'(x, y)
+    | (Projector(_, x), _) when ignore_projectors =>
+      one_sided && typ'(x, t2)
+    | (_, Projector(_, x)) when ignore_projectors =>
+      one_sided && typ'(t1, x)
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => typ'(x, y)
@@ -856,8 +1122,17 @@ let equality =
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)
     | (Arrow(_, _), _) => false
+    /* Sums: does not normalize the types. ConstructorMap.equal compares
+       two sums as sets of variants and pairs only the first entry of each
+       constructor, so in a sum that repeats one (malformed, as
+       `A(Int) + A(Bool)`) it never compares the later payloads. Under
+       ~annotations the entries are compared as written, in order and
+       repeats included, as the annotation trace visits every payload: an
+       edit inside the second `A`'s payload is seen. Entries equal in
+       order are equal as sets too. */
+    | (Sum(variants1), Sum(variants2)) when annotations =>
+      ConstructorMap.equal_ordered(typ', variants1, variants2)
     | (Sum(variants1), Sum(variants2)) =>
-      /* Does not normalize the types. */
       ConstructorMap.equal(typ', variants1, variants2)
     | (Sum(_), _) => false
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
@@ -902,6 +1177,15 @@ let equality =
         s1: TermBase.Sig.t,
         s2: TermBase.Sig.t,
       )
+      : option(Alphas.t(TyVar.t)) =>
+    lex(s1, s2) ? sig_item_walk(alphas_exp, alphas_typ, s1, s2) : None
+  and sig_item_walk =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        s1: TermBase.Sig.t,
+        s2: TermBase.Sig.t,
+      )
       : option(Alphas.t(TyVar.t)) => {
     let any' = any(alphas_exp, alphas_typ);
     let binds_nothing = equal => equal ? Some(alphas_typ) : None;
@@ -937,6 +1221,17 @@ let equality =
         mp1: TermBase.MPat.t,
         mp2: TermBase.MPat.t,
       )
+      : option(Alphas.t(string)) =>
+    lex(mp1, mp2)
+      ? mpat_walk(~exp_alpha, alphas_exp, alphas_typ, mp1, mp2) : None
+  and mpat_walk =
+      (
+        ~exp_alpha: bool,
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        mp1: TermBase.MPat.t,
+        mp2: TermBase.MPat.t,
+      )
       : option(Alphas.t(string)) => {
     let any' = any(alphas_exp, alphas_typ);
     switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
@@ -964,7 +1259,10 @@ let equality =
     | (Asc(_, _), _) => None
     };
   }
-  /* With ignore_explicit_unlabelling, `_ = e` equals plain `e` */
+  /* With ignore_explicit_unlabelling, `_ = e` equals plain `e`, but not
+     under ~annotations: as with a wrapper on one side only, the `_` would
+     be left in what is reused, and the trace check sees its label on one
+     side only. */
   and tuple_entry
       :
           'e.
@@ -981,7 +1279,7 @@ let equality =
     let normalize =
       fun
       | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, v)
-          when ignore_explicit_unlabelling =>
+          when ignore_explicit_unlabelling && one_sided =>
         Grammar.Unlabeled(v)
       | Labeled(
           _,
@@ -1002,7 +1300,18 @@ let equality =
     | (Unlabeled(_), _) => false
     };
   }
+  /* A label is a node of its own sort: annotation_trace visits it, so
+     ~annotations compares its annotations too. */
   and label =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        l1: TermBase.Label.t,
+        l2: TermBase.Label.t,
+      )
+      : bool =>
+    lex(l1, l2) && label_walk(alphas_exp, alphas_typ, l1, l2)
+  and label_walk =
       (
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -1046,11 +1355,31 @@ let equality =
       : None
   and tpat =
       (~type_alpha: bool, tp1: TPat.t, tp2: TPat.t)
+      : option(Alphas.t(TyVar.t)) =>
+    unwraps_tpat(tp1) || unwraps_tpat(tp2) || lex(tp1, tp2)
+      ? tpat_walk(~type_alpha, tp1, tp2) : None
+  and unwraps_tpat = (tp: TPat.t): bool =>
+    switch (tp |> Annotated.term_of) {
+    | Parens(_) => ignore_parens
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Var(_)
+    | Param(_)
+    | Tuple(_) => false
+    }
+  and tpat_walk =
+      (~type_alpha: bool, tp1: TPat.t, tp2: TPat.t)
       : option(Alphas.t(TyVar.t)) => {
     let tpat' = tpat(~type_alpha);
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
-    | (Parens(t1), _) when ignore_parens => tpat'(t1, tp2)
-    | (_, Parens(t2)) when ignore_parens => tpat'(tp1, t2)
+    /* Wrappers when ignored: unwrap, both sides together when they are
+       the same wrapper (comparing their annotations), else one side (only
+       without ~annotations). */
+    | (Parens(t1), Parens(t2)) when ignore_parens =>
+      lex(tp1, tp2) ? tpat'(t1, t2) : None
+    | (Parens(t1), _) when ignore_parens => one_sided ? tpat'(t1, tp2) : None
+    | (_, Parens(t2)) when ignore_parens => one_sided ? tpat'(tp1, t2) : None
     | (Parens(t1), Parens(t2)) => tpat'(t1, t2)
     /* Parentheses that are not ignored match only parentheses. */
     | (Parens(_), _) => None
@@ -1084,15 +1413,26 @@ let equality =
     | (Invalid(s1), Invalid(s2)) when String.equal(s1, s2) =>
       Some(Alphas.empty)
     | (Invalid(_), _) => None
+    /* A malformed type pattern's pieces are compared, not only counted:
+       `type A B = ...` and `type A C = ...` differ. */
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
-          && List.equal((_, _) => true, xs1, xs2) =>
+          && List.equal(any(Alphas.empty, Alphas.empty), xs1, xs2) =>
       Some(Alphas.empty)
     | (MultiHole(_), _) => None
     };
   }
   and rul =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        r1: Rul.t,
+        r2: Rul.t,
+      )
+      : bool =>
+    lex(r1, r2) && rul_walk(alphas_exp, alphas_typ, r1, r2)
+  and rul_walk =
       (
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -1121,10 +1461,11 @@ let equality =
       true
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
     | (Invalid(_), _) => false
+    /* As for type patterns: compare a malformed rule's pieces. */
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
-          && List.equal((_, _) => true, xs1, xs2) =>
+          && List.equal(any(alphas_exp, alphas_typ), xs1, xs2) =>
       true
     | (MultiHole(_), _) => false
     };
