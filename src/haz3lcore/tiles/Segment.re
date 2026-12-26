@@ -1130,7 +1130,11 @@ module Trim = {
     List.map(secondaries(trim), ~f=Piece.secondary);
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = (trim: t): t => Aba.mk([secondaries(trim)], []);
+  let strip_grout = (trim: t): t =>
+    switch (trim) {
+    | (_, []) => trim
+    | _ => Aba.mk([secondaries(trim)], [])
+    };
 
   // postcond: result is either <ws> or <ws,g,ws'>
   let merge = ((wss, gs) as trim: t): t => {
@@ -1172,10 +1176,16 @@ module Trim = {
       };
     };
 
+  /* Between most pairs of tiles there is no grout. The trim is already
+     one run of secondary, with no spaces to redeem or runs to join. */
   let to_seg = (trim: t) =>
-    trim
-    |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-    |> List.concat;
+    switch (trim) {
+    | ([ws], []) => List.map(ws, ~f=Piece.secondary)
+    | _ =>
+      trim
+      |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
+      |> List.concat
+    };
 };
 
 let rec regrout = ((l, r), seg) => {
