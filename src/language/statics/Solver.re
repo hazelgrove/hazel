@@ -5,11 +5,19 @@ type unknown = {
   ctx: Ctx.t,
 };
 
+/* The type of a tuple literal may still change when it is checked again.
+   A list or a branch gives the meet of its parts, which may include one. */
+type source =
+  | Literal(Id.t)
+  | Together
+  | Value;
+
 type fact =
   | Fits({
       ctx: Ctx.t,
       expected: Typ.t,
       given: Typ.t,
+      source,
     })
   | Alike(Ctx.t, Typ.t, Typ.t);
 
@@ -246,32 +254,106 @@ let solve =
       ~f=
         fun
         | Alike(_) => []
-        | Fits({ ctx, expected, given }) =>
-          List.concat_map(
-            parts(ctx, expected, given), ~f=((ctx, expected: Typ.t, given)) =>
-            switch (expected.term) {
-            | Unknown(Open(id, [])) => [(id, (ctx, false, given))]
-            /* A type that has it is expected of an expression of unknown type. */
-            | _ when Typ.is_unknown(given) =>
-              List.filter_map(opens(expected), ~f=((id, path)) =>
-                List.is_empty(path) ? Some((id, (ctx, true, given))) : None
-              )
-            /* Neither is an unknown here. */
-            | _ => []
-            }
-          ),
+        | Fits({ ctx, expected, given, source }) => {
+            let direct = Typ.is_unknown(MatchedTyp.head(ctx, expected));
+            List.concat_map(
+              parts(ctx, expected, given),
+              ~f=((ctx, expected: Typ.t, given)) =>
+              switch (expected.term) {
+              /* The entries were each checked against their own field. Counting
+                 them again here would lose which ones were literals. */
+              | Unknown(Open(_, []))
+                  when !direct && !Poly.equal(source, Value) =>
+                []
+              | Unknown(Open(id, [])) => [
+                  (id, (ctx, false, given, source, direct)),
+                ]
+              /* A type among the elements of a list says what the list is,
+                 even when the elements as written have no meet. */
+              | Unknown(Open(id, [Element, ..._] as path))
+                  when
+                    Poly.equal(source, Value)
+                    && List.for_all(path, ~f=p =>
+                         Poly.equal(p, Grammar.Element)
+                       )
+                    && Option.is_some(
+                         LabeledTupleStaticsHelpers.labels_of_ana(ctx, given),
+                       ) =>
+                let ty =
+                  List.fold(path, ~init=given, ~f=(ty, _) =>
+                    Typ.temp(List(ty))
+                  );
+                [(id, (ctx, false, ty, source, direct))];
+              /* A type that has it is expected of an expression of unknown type. */
+              | _
+                  when
+                    Typ.is_unknown(given)
+                    && (!Typ.is_open(given) || Typ.is_open(expected)) =>
+                List.filter_map(opens(expected), ~f=((id, path)) =>
+                  List.is_empty(path)
+                    ? Some((id, (ctx, true, given, Value, direct))) : None
+                )
+              /* Neither is an unknown here. */
+              | _ =>
+                switch (given.term) {
+                | Unknown(Open(id, []))
+                    when
+                      LabeledTupleStaticsHelpers.asks_for_labels(
+                        ctx,
+                        expected,
+                      ) => [
+                    (id, (ctx, false, expected, Together, false)),
+                  ]
+                | _ => []
+                }
+              }
+            );
+          },
     )
     |> Id.Map.of_alist_multi;
   /* A use may be given what another one makes, `pair(id(1), true)`. That one is
      what its own arguments say, and an error if they do not agree with what is
      beside is that of the use around. So it is found before. */
+  /* A type says how a literal is to be read. Where it is a single
+     field even a variable may be lifted into it. Leave both decisions to
+     the rule that checks the expression, in the next walk. */
+  let preferred = givens => {
+    let (types, literals) =
+      List.partition_tf(givens, ~f=((_, _, _, source, _)) =>
+        Poly.equal(source, Value)
+      );
+    let singles =
+      List.filter(types, ~f=((ctx, _, ty, _, direct)) =>
+        !direct
+        && Option.is_some(
+             LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
+           )
+      );
+    if (!List.is_empty(singles)) {
+      List.filter(types, ~f=((_, _, _, _, direct)) => !direct);
+    } else if (!List.is_empty(types)) {
+      types;
+    } else {
+      let expected =
+        List.filter(literals, ~f=((_, _, _, _, direct)) => !direct);
+      let joined =
+        List.filter(literals, ~f=((_, _, _, source, _)) =>
+          Poly.equal(source, Together)
+        );
+      if (!List.is_empty(expected)) {
+        expected;
+      } else {
+        List.is_empty(joined) ? literals : joined;
+      };
+    };
+  };
   let visited = ref(Id.Map.empty);
   let rec give = (id: Id.t): unit =>
     if (Id.Map.mem(cells^, id) && !Id.Map.mem(visited^, id)) {
       visited := Id.Map.set(visited^, ~key=id, ~data=());
       List.iter(
-        Id.Map.find_multi(given_to, id),
-        ~f=((ctx, is_part, given)) => {
+        preferred(Id.Map.find_multi(given_to, id)),
+        ~f=((ctx, is_part, given, _, _)) => {
           List.iter(opens(given), ~f=((other, _)) => give(other));
           let given = replace_opens(known, given);
           switch (find(id), given.term) {
@@ -386,12 +468,19 @@ let solve =
     ~f=fact => {
       let (ctx, ty1, ty2) =
         switch (fact) {
-        | Fits({ ctx, expected, given }) => (ctx, expected, given)
+        | Fits({ ctx, expected, given, _ }) => (ctx, expected, given)
         | Alike(ctx, ty1, ty2) => (ctx, ty1, ty2)
         };
       List.iter(parts(ctx, ty1, ty2), ~f=((ctx, part1, part2)) =>
         if (!is_unsought(part1) && !is_unsought(part2)) {
-          agree(ctx, part1, part2);
+          switch (fact, part1.term) {
+          | (
+              Fits({ source: Literal(_) | Together, _ }),
+              Unknown(Open(_, [])),
+            ) =>
+            ()
+          | _ => agree(ctx, part1, part2)
+          };
         }
       );
     },

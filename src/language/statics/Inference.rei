@@ -45,7 +45,7 @@ let apply: (~user_term: Exp.t, Exp.t, list(list(Typ.t))) => Exp.t;
 
 /* What statics compares, for the solver: an expression of type [given] where
    [expected] is, and parts that are to have one type. */
-let fits: (t, Ctx.t, ~expected: Typ.t, ~given: Typ.t) => unit;
+let fits: (t, Ctx.t, Exp.t, ~expected: Typ.t, ~given: Typ.t) => unit;
 let alike: (t, Ctx.t, list(Typ.t)) => unit;
 
 /* Whether a part of an expression can say something of an unknown, so that it

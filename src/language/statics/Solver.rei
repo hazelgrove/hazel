@@ -15,12 +15,20 @@ type unknown = {
   ctx: Ctx.t,
 };
 
+/* The type of a tuple literal may still change when it is checked again.
+   A list or a branch gives the meet of its parts, which may include one. */
+type source =
+  | Literal(Id.t)
+  | Together
+  | Value;
+
 type fact =
   /* An expression of type [given] stands where [expected] is expected. */
   | Fits({
       ctx: Ctx.t,
       expected: Typ.t,
       given: Typ.t,
+      source,
     })
   /* Of two parts written side by side, as the elements of a list. */
   | Alike(Ctx.t, Typ.t, Typ.t);

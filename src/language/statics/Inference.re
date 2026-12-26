@@ -58,16 +58,36 @@ let scope = (t, e) =>
 let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
-let fits = (t, ctx, ~expected, ~given) =>
+let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
   if (is_looking(t) && (Typ.is_open(expected) || Typ.is_open(given))) {
-    t.facts = [
-      Fits({
-        ctx,
-        expected,
-        given,
-      }),
-      ...t.facts,
-    ];
+    let source: Solver.source =
+      switch (e.term) {
+      | Tuple(_) => Literal(Exp.rep_id(e))
+      | ListLit(([_, ..._], _))
+      | If(_)
+      | Match(_) => Together
+      | _ => Value
+      };
+    /* A wrapper and what gives it its value have the same expectation. */
+    if (!(
+          Typ.is_open(expected)
+          && (
+            switch (LabeledTupleStaticsHelpers.value_positions(e)) {
+            | [_] => true
+            | _ => false
+            }
+          )
+        )) {
+      t.facts = [
+        Fits({
+          source,
+          ctx,
+          expected,
+          given,
+        }),
+        ...t.facts,
+      ];
+    };
   };
 
 let alike = (t, ctx, tys) =>

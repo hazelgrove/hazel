@@ -188,6 +188,62 @@ let cast_in_program =
   (casted, phys_equal(casted, d) ? m : record_program(changed(casted), m));
 };
 
+/* If two tuple literals meet, a parameter used as an entry has that
+   entry's type. The tuple info already says which place it has. Only a
+   successful meet says this, never a neighboring literal's labels. */
+let joined_parameter = (ctx, m, co_ctx, p, ana) =>
+  switch (Pat.strip_wrappers(p).term) {
+  | Var(name) when Typ.is_syn_switch(ana) =>
+    let entry = ({ id, _ }: CoCtx.entry) => {
+      open Util.OptUtil.Syntax;
+      let rec above = id =>
+        switch (Map.parent_ci_of(m, id)) {
+        | Some(
+            InfoExp({ user_term: { term: Parens(_) | Projector(_), _ }, _ }) as wrapper,
+          ) =>
+          above(Info.id_of(wrapper))
+        | parent => parent
+        };
+      let* parent = above(id);
+      switch (parent) {
+      | InfoExp({
+          label_inference: Some(MultiLabelInference({ matched, _ })),
+          marks: [],
+          _,
+        }) =>
+        let* (i, _) =
+          List.findi(matched, ~f=(_, child) => Id.equal(child, id));
+        let* whole = above(Info.id_of(parent));
+        switch (whole) {
+        | InfoExp({ user_term, elab_syn_ty, marks: [], typ_ctx, _ }) =>
+          let* ty =
+            switch (user_term.term) {
+            | ListLit(_) => MatchedTyp.list_strict(typ_ctx, elab_syn_ty)
+            | If(_)
+            | Match(_) => Some(elab_syn_ty)
+            | _ => None
+            };
+          switch (MatchedTyp.head(typ_ctx, ty).term) {
+          | Prod(fields) =>
+            let+ field = List.nth(fields, i);
+            Typ.leave_scope(
+              ~inner=typ_ctx,
+              ~outer=ctx,
+              TupleEntry.value(field),
+            );
+          | _ => None
+          };
+        | _ => None
+        };
+      | _ => None
+      };
+    };
+    let uses = VarMap.lookup(co_ctx, name) |> Option.value(~default=[]);
+    Typ.meet_all(~empty=ana, ctx, List.filter_map(uses, ~f=entry))
+    |> Option.value(~default=ana);
+  | _ => ana
+  };
+
 /* Whether every variable `p` binds is under an ascription, which alone then
    says the variable's type: what the pattern is matched with does not refine
    it, also where the ascription has a `?` in it. Nor does that reorder a
@@ -756,7 +812,13 @@ and uexp_to_info_map_core =
       | Some((NotFound(_), _))
       | None => (program_term, elab_syn_ty, syn_ty, met)
       };
-    Inference.fits(definition, ctx, ~expected=ana, ~given=elab_syn_ty);
+    Inference.fits(
+      definition,
+      ctx,
+      user_term,
+      ~expected=ana,
+      ~given=elab_syn_ty,
+    );
     let coerced =
       leaves_out && Option.is_none(met)
         ? ModuleHelpers.at_written_signature(ctx, ~ana, elab_syn_ty) : None;
@@ -1916,8 +1978,14 @@ and uexp_to_info_map_core =
           ~elab_term=ListLit((ds, unknown)) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty=list_syn_ty,
+          /* At [?] nothing tells literals with different labels how to
+             agree. There is no error at an element to say this instead. */
           ~marks=
             should_emit_nomeet_mark(ctx, ana, syn_no_meet)
+            || Typ.is_unknown(inner_ana_ty)
+            && List.exists(es, ~f=(e: Info.exp) =>
+                 LabeledTupleStaticsHelpers.gives_labeled_literal(e.user_term)
+               )
               ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
           ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es)),
           ~probe_targets=
@@ -3446,6 +3514,7 @@ and uexp_to_info_map_core =
         Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
       let p' = binder_info(~is_param=true, ~ana=mode_pat, p);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
+      let mode_pat = joined_parameter(ctx, m, e.co_ctx, p, mode_pat);
       /* Second pass: re-analyze the pattern to attach the body's co_ctx, at
          what the first pass knew of the argument, as a `let`, a `case` and a
          `fix` do: what the pattern itself says more, its variables cast to. */
