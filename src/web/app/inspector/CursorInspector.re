@@ -521,7 +521,7 @@ let common_ok_view =
   let view_syn = syn =>
     switch (unsaid) {
     | Some(declared) => view_type(~of_constructor=true, declared)
-    | None => view_type(syn)
+    | None => view_type(~of_constructor=Poly.equal(cls,Cls.Exp(Constructor)),syn)
     };
   (
     switch (cls, ok) {

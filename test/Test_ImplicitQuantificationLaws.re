@@ -1585,8 +1585,14 @@ let gen_constructor_tuple = (~ill, rs) => {
   let payload = tuple((i, l) => l ++ "=" ++ value(i, l));
   let bare = tuple((i, l) => i == 0 && ill ? "true" : value(i, l));
   let pair = (a, b) => Gen.bool(rs) ? (a, b) : (b, a);
-  let (x, y) = pair("p", "Some@<" ++ typ ++ ">(" ++ bare ++ ")");
-  let term = Gen.bool(rs) ? x ++ " == " ++ y : "[" ++ x ++ "," ++ y ++ "]";
+  let some = "Some@<" ++ typ ++ ">(" ++ bare ++ ")";
+  let (x, y) = pair("p", some);
+  let term = if (Gen.bool(rs)) {
+    x ++ " == " ++ y;
+  } else {
+    let zs = Gen.oneof_list([[],[some],["None@<" ++ typ ++ ">"]],rs);
+    "[" ++ String.concat(~sep=",", Gen.shuffle_list([x,y,...zs],rs)) ++ "]";
+  };
   with_constructors(
     option_decl
     ++ "let p : Option("
@@ -1608,22 +1614,25 @@ let gen_tuples = (~ill, rs) =>
    constructor can get all of them from its neighbors. */
 let gen_constructors = rs => {
   let n = Int.to_string(Gen.int_bound(20, rs));
-  let (prefix, a, b) =
+  let (prefix, typ, a, b) =
     Gen.oneof_list(
       [
-        (option_decl, "Some@<Int>(" ++ n ++ ")", "None@<Int>"),
+        (option_decl, "Option(Int)", "Some@<Int>(" ++ n ++ ")", "None@<Int>"),
         (
           option_decl,
+          "(x=Option(Int),y=Option(Bool))",
           "(x=Some@<Int>(" ++ n ++ "),y=None@<Bool>)",
           "(x=None@<Int>,y=Some@<Bool>(true))",
         ),
         (
           "type Either(a,b) = + L(a) + R(b) in ",
+          "Either(Int,Bool)",
           "L@<Int,Bool>(" ++ n ++ ")",
           "R@<Int,Bool>(true)",
         ),
         (
           "type Chain(a) = + Nil + Cons(a, Chain(a)) in ",
+          "Chain(Int)",
           "Cons@<Int>(" ++ n ++ ",Nil@<Int>)",
           "Nil@<Int>",
         ),
@@ -1635,6 +1644,7 @@ let gen_constructors = rs => {
     Gen.oneof_list(
       [
         "[" ++ x ++ "," ++ y ++ "]",
+        "identity@<[" ++ typ ++ "]>([" ++ x ++ "," ++ y ++ "])",
         "if true then " ++ x ++ " else " ++ y,
         "case true | true => " ++ x ++ " | false => " ++ y ++ " end",
         x ++ " == " ++ y,

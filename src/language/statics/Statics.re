@@ -673,6 +673,10 @@ and uexp_to_info_map =
     : (Info.exp, Exp.t, Map.t) => {
   let scope = ImplicitQuantification.enter(scope, uexp);
   let walk = definition => {
+    let ana = switch (Inference.requested(definition,uexp)) {
+      | Some(Some(ty)) when Typ.is_unknown(ana) => ty
+      | _ => ana
+    };
     let go =
       uexp_to_info_map_core(
         ~definition,
@@ -805,7 +809,7 @@ and uexp_to_info_map_core =
       mark_mismatch
       && (
         Option.is_none(met)
-        || Inference.requested(definition, ctx, user_term, elab_syn_ty)
+        || Option.is_some(Inference.requested(definition,user_term))
       )
         ? Inference.instantiate(
             definition,
@@ -3063,7 +3067,7 @@ and uexp_to_info_map_core =
       /* Whatever else is marked, the name is a constructor. */
       | (_, Some(Constructor(_)) | None) =>
         /* Keep the schema on the constructor. Both a type supplied by
-           the expected sum and one found by inference are applied by add. */
+           the expected sum and one found by inference use apply_instance. */
         let (schema, instance_args, syn_ty) =
           switch (
             Option.is_none(ty)

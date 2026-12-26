@@ -60,7 +60,9 @@ let meet_all:
     list(Typ.t)
   ) =>
   option(Typ.t);
-let requested: (t, Ctx.t, Exp.t, Typ.t) => bool;
+/* None for a value that can stand on its own. Some(None) if the
+   other side is still open and will say its type through the solver. */
+let requested: (t, Exp.t) => option(option(Typ.t));
 
 /* Whether a part of an expression can say something of an unknown, so that it
    is walked also where only the type of the whole is asked for. */

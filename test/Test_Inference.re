@@ -687,6 +687,7 @@ let tuple_examples = {
   let keep = "let keep : [a] -> [a] = fun xs -> xs in ";
   let mixed = "id@<[?]>";
   [
+    (id ++ "id@<[Option(Int)]>([None@<Int>,Some@<Int>(1)])", Ok("[None@<Int>,Some@<Int>(1)]")),
     (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
     (map_def ++ sub ++ over_points ++ "([(10,3)],sub)", Ok("[7]")),
     (
@@ -1044,6 +1045,8 @@ let constructors = {
     (shared ++ "let x : First(Int) = Shared@<Int>(1) in x", Shadowed),
     ("Some@<?>(?)", Same),
     ("[None@<Int>,?,Some@<Int>(3)]", Same),
+    (point ++ "[Some@<(a=Int,b=Int)>(1,2),Some@<(a=Int,b=Int)>(1,2),p]",Same),
+    ("type A(k) = + X(A(k)) + E in let a : A(Int) = E@<Int> in if true then a else E@<Int>",Same),
     ("let p : Option((x=Int)) = Some(x=1) in Some@<(x=Int)>(1) == p", Same),
     (
       "[(x=Some@<Int>(1),y=None@<Bool>),(x=None@<Int>,y=Some@<Bool>(true))]",
@@ -1164,6 +1167,7 @@ let list_order = p => {
          Statics.Map.lookup_exp(id, m')
          |> Option.exists(~f=other =>
               Poly.equal(labels(info), labels(other))
+              && Typ.equal_up_to_aliases(info.typ_ctx, info.syn_ty, other.syn_ty)
             )
        | _ => true
        }

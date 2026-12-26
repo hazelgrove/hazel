@@ -52,6 +52,33 @@ at `id(x)`. A use that is given a part that is not known yet waits for the next 
 A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expected
 `?` says nothing.
 
+## Constructors and joins
+
+`Some(3)` means `Some@<Int>(3)`. An expected sum still selects the
+declaration, even if another type has a constructor with the same name.
+If it names the owning type applied to arguments, those are the
+constructor's arguments. This includes a written `Option(?)`.
+Otherwise the constructor has its declared type, and the same rule that
+instantiates `id` instantiates `Some`. A bare polymorphic value can stay
+polymorphic. For example `let f : ? = Some in f@<Int>(3)` returns `Some(3)`.
+
+A use must determine every parameter. For `Either(a,b)`, `L(1)` gives
+`Int` for `a` and reports that `b` is missing. In `[L(1), R(true)]` each
+element supplies the other's missing argument.
+
+In `[None, Some(3)]`, the elements initially have no meet. The list needs
+an instance of the polymorphic value `None` to go with the monomorphic
+`Some(3)`. This can also happen at a branch, at equality, or in matching
+fields of tuples. Statics repeats the walk with that use known, so an
+enclosing call like `id([None, Some(3)])` never learns the failed meet.
+Where the other side is still open, the solver gets their ordinary
+agreement on the next walk. Where it is known, it supplies the expected
+type. A labeled type beside a payload can give it its labels, as in
+`p == Some((1,2))` for `p : Option((a=Int,b=Int))`.
+
+See [the constructor programs](constructor-inference.md) for the written
+versions, errors and values.
+
 ## A definition
 
 Each of these is solved by itself, with nothing left open at its end:
@@ -107,12 +134,9 @@ solve only the definition that changed. The rule above is what this needs.
 ## What it does not do
 
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
-  `map([1], id)`, nor for one that only stands beside others, in a list or in the
-  branches of an `if` or a `case`: `[id, fun (x : Int) -> x]`.
+  `map([1], id)` or `map([1], Some)` with the current builtin type.
 - A parameter without an annotation, in a function whose type is what is looked for,
   keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
   `id@<? -> Int>`, as the function alone is a `? -> Int`.
 - The patterns of a `case` say nothing of its scrutinee.
-- A constructor's type arguments are still found by
-  `ConstructorStaticsHelpers.instantiation_args_for`, from the type that is expected.
 - A definition without an annotation is not made polymorphic.
