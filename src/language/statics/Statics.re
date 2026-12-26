@@ -110,6 +110,16 @@ type let_binding = {
   own_ty: Typ.t,
 };
 
+/* Of the members, by their items, that may be of the module's own type or of
+   the signature's where the two define a type differently: whether each is of
+   either. What is found on the first pass over a module goes for the modules in
+   it too, so that a second pass, for its errors, is the only other one over any
+   part, however deep (see binding_item). */
+type settling =
+  | Unsettled
+  | Trying(ref(Id.Map.t(bool)))
+  | Settled(Id.Map.t(bool));
+
 /* A binding completed once its scope is analyzed: see `let_finish`. */
 type let_finished = {
   p_ana: Info.pat,
@@ -579,6 +589,7 @@ and uexp_to_info_map =
       /* Whether ana is written at UEXP, as S is in `(UEXP : S)`. Then a module
          may have more members than S (ModuleHelpers.at_written_signature). */
       ~ana_written=false,
+      ~settling=Unsettled,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       /* What the let that [uexp] is the definition of quantifies it over, and
@@ -596,6 +607,7 @@ and uexp_to_info_map =
     uexp_to_info_map_core(
       ~is_in_filter,
       ~ana_written,
+      ~settling,
       ~only_type,
       ~ancestors,
       ~probe_ids,
@@ -664,6 +676,7 @@ and uexp_to_info_map_core =
       ~ctx: Ctx.t,
       ~ana,
       ~ana_written=false,
+      ~settling,
       ~is_in_filter,
       ~is_ap_head=false,
       ~only_type: bool,
@@ -858,6 +871,7 @@ and uexp_to_info_map_core =
         ~is_ap_head=false,
         ~only_type=only_type,
         ~ana_written=false,
+        ~settling=settling,
         ~ancestors=ancestors_inclusive,
         ~own_tvars=[],
         ~scope=scope,
@@ -875,6 +889,7 @@ and uexp_to_info_map_core =
           ~is_ap_head,
           ~only_type,
           ~ana_written,
+          ~settling,
           ~ancestors,
           ~probe_ids,
           ~own_tvars,
@@ -938,6 +953,7 @@ and uexp_to_info_map_core =
         ~ctx,
         ~ancestors=ancestors_inclusive,
         ~ana_pat: option(Typ.t)=None,
+        ~settling=settling,
         p: Pat.t,
         def: Exp.t,
         m,
@@ -951,7 +967,12 @@ and uexp_to_info_map_core =
       };
     /* A signature that is written at a module is written at those in it. */
     let around_is_written = ana_written && Option.is_some(ana_pat);
-    let go = go(~ancestors, ~ana_written=is_ascribed || around_is_written);
+    let go =
+      go(
+        ~ancestors,
+        ~settling,
+        ~ana_written=is_ascribed || around_is_written,
+      );
     /* `let x : a -> a = …` quantifies the annotation over `a`, and
        `let f = fun (x : a) -> …` the definition. */
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
@@ -3970,10 +3991,15 @@ and uexp_to_info_map_core =
           )
           |> ModuleHelpers.expected_pat_type(~ctx, _, p);
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
-        let bind = (expectation: option(ModuleHelpers.pat_expectation)) =>
+        let bind =
+            (
+              ~settling=settling,
+              expectation: option(ModuleHelpers.pat_expectation),
+            ) =>
           let_binding(
             ~ctx,
             ~ancestors,
+            ~settling,
             ~ana_pat=Option.map(~f=e => e.ty, expectation),
             p,
             def,
@@ -3988,13 +4014,45 @@ and uexp_to_info_map_core =
                to be of either. So it is unknown to the member, which is bound
                at the declared type only if it fits neither. */
             let as_ = as_ => expectation_of(expected_with(~as_, redefined));
-            let (b, m) = bind(as_(_ => Unknown(Internal) |> Typ.temp));
-            let fits =
-              Option.for_all(~f=(e: ModuleHelpers.pat_expectation) =>
-                Typ.is_consistent(ctx, e.ty, b.own_ty)
+            let of_either = as_(_ => Unknown(Internal) |> Typ.temp);
+            let id = Mod.rep_id(item);
+            let try_ = found => {
+              let (b, m) = bind(~settling=Trying(found), of_either);
+              let fits =
+                Option.for_all(~f=(e: ModuleHelpers.pat_expectation) =>
+                  Typ.is_consistent(ctx, e.ty, b.own_ty)
+                );
+              let is_of_either =
+                !b.is_checked || fits(expectation) || fits(as_(Fn.id));
+              found := Id.Map.set(found^, ~key=id, ~data=is_of_either);
+              /* One of neither is for the others what it was declared as. */
+              let ana = Option.map(~f=e => e.ty, expectation);
+              let ctx_scope =
+                is_of_either
+                  ? b.ctx_scope : binder_info(~ctx, ~ancestors, ~ana?, p).ctx;
+              (
+                {
+                  ...b,
+                  ctx_scope,
+                },
+                m,
               );
-            !b.is_checked || fits(expectation) || fits(as_(Fn.id))
-              ? (b, m) : bind(expectation);
+            };
+            let settle = found =>
+              bind(
+                ~settling=Settled(found),
+                Id.Map.find_exn(found, id) ? of_either : expectation,
+              );
+            switch (settling) {
+            | Trying(found) => try_(found)
+            | Settled(found) when Id.Map.mem(found, id) => settle(found)
+            | Settled(_)
+            | Unsettled =>
+              let found = ref(Id.Map.empty);
+              let tried = try_(found);
+              only_type || Id.Map.for_all(found^, ~f=Fn.id)
+                ? tried : settle(found^);
+            };
           };
         let checked =
           expectation
@@ -4494,6 +4552,7 @@ and uexp_to_info_map_core =
         );
       let (expanded_info, expanded_elab, m) =
         uexp_to_info_map_core(
+          ~settling,
           ~ctx,
           ~ana,
           ~is_in_filter,
@@ -7489,7 +7548,11 @@ and label_to_info_map =
 
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let uexp_to_info_map =
-  uexp_to_info_map(~is_ap_head=false, ~ana_written=false);
+  uexp_to_info_map(
+    ~is_ap_head=false,
+    ~ana_written=false,
+    ~settling=Unsettled,
+  );
 
 /* Outside of a let's passes, every info is wanted. The other arguments say
    where in a rule a pattern stands: outside, it stands on its own. */
