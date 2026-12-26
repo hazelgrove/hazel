@@ -88,20 +88,8 @@ let program_benches = (label: string, z: Zipper.t): list(bench) => [
   ),
 ];
 
-let rich =
-  "module Numbers = {let answer = 42} in\n"
-  ++ "let identity = typfun A -> fun x : A -> x in\n"
-  ++ "type Choice = +Empty +Full(Int) in\n"
-  ++ "let get = fun c : Choice -> case c | Empty => 0 | Full(n) => identity@<Int>(n) end in\n"
-  ++ String.concat(
-       "",
-       List.init(12, i =>
-         Printf.sprintf("let value%d = get(Full(Numbers.answer)) in\n", i)
-       ),
-     );
-
 let rich_benches = () => {
-  let complete = zipper_of(rich ++ "value11");
+  let complete = rich_complete();
   let partial = zipper_of(rich ++ "Numbers.an");
   [
     pipeline_bench("rich/cold", () => fresh_copy(complete)),

@@ -235,14 +235,17 @@ class PerfWorkEditor(unittest.TestCase):
 
     def test_editor_counts(self):
         first, second = self.calls(), self.calls()
-        names = {f"let{n}/{a}" for n in (100, 500) for a in ("move", "edit")}
+        phases = ("cold/statics", "cold/syntax")
+        actions = ("move", "edit", *phases)
+        names = {f"let{n}/{a}" for n in (100, 500) for a in actions}
+        names.update(f"rich/{phase}" for phase in phases)
         self.assertEqual(set(first), names)
         self.assertEqual(set(second), names)
         for name in names:
             # every binding is visited at least once
-            self.assertGreater(first[name], int(name[3:6]), name)
+            self.assertGreater(first[name], int(name[3:6]) if name.startswith("let") else 12, name)
             self.assertLess(abs(second[name] - first[name]), first[name] / 100, name)
-        for action in ("move", "edit"):
+        for action in actions:
             # a chain five times as long: counts follow the program's size
             self.assertGreater(first[f"let500/{action}"], 3 * first[f"let100/{action}"])
 

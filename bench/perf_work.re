@@ -123,25 +123,39 @@ let write_json = (out: option(string), json: Yojson.Safe.t): unit =>
 
 let editor_calls = () =>
   EditorWork.(
-    List.concat_map(
-      n => {
-        let z = zipper_of(let_chain(n));
-        List.map(
-          ((label, actions)) => {
+    let count = (name, run) => {
+      /* so that a crash or hang names the pass */
+      Printf.eprintf("editor calls: %s\n%!", name);
+      (name, `Int(function_calls(run)));
+    };
+    /* Count the two phases separately on one unseen copy, just as
+       timed_pass feeds the result of statics into syntax. */
+    let cold = (label, program) => {
+      let z = fresh_copy(program);
+      let st = ref(CachedStatics.empty);
+      let cold_statics =
+        count(label ++ "/cold/statics", () => st := statics(z));
+      let cold_syntax =
+        count(label ++ "/cold/syntax", () => ignore(syntax(z, st^)));
+      [cold_statics, cold_syntax];
+    };
+    let chains =
+      List.concat_map(
+        n => {
+          let z = zipper_of(let_chain(n));
+          let label = "let" ++ string_of_int(n);
+          let primed = ((action, actions)) => {
             let copy = fresh_copy(z);
             prime(copy);
             let changed = perform(copy, actions);
-            let name = Printf.sprintf("let%d/%s", n, label);
-            /* so that a crash or hang names the pass */
-            Printf.eprintf("editor calls: %s\n%!", name);
-            let calls = function_calls(() => prime(changed));
-            (name, `Int(calls));
-          },
-          [("move", move), ("edit", edit)],
-        );
-      },
-      [100, 500],
-    )
+            count(label ++ "/" ++ action, () => prime(changed));
+          };
+          cold(label, z)
+          @ List.map(primed, [("move", move), ("edit", edit)]);
+        },
+        [100, 500],
+      );
+    chains @ cold("rich", rich_complete())
   );
 
 let () = {

@@ -536,7 +536,7 @@ def skip_key(skipped, name):
     return None
 
 
-def compare_timings(base, head, rounds, reps):
+def compare_timings(base, head, rounds, reps, *, counted=()):
     if base["status"] != "ok" or head["status"] != "ok":
         return not_made(base, head)
     rows = []
@@ -594,7 +594,8 @@ def compare_timings(base, head, rounds, reps):
             "base_skipped_rounds": b_skips,
             "head_skipped_rounds": h_skips,
             "significant": ((h_skips > 0 and b_skips == 0) or (
-                flaggable and not is_sum and abs(pct) > TIME_PCT
+                flaggable and not is_sum and name not in counted
+                and abs(pct) > TIME_PCT
                 and abs(mh - mb) >= TIME_MIN_MS and disjoint)),
         })
     # Skipped on both sides: no row above, but still worth a line.
@@ -733,7 +734,7 @@ def render_editor(editor, lines, harness):
     note = harness_note(harness)
     if note:
         lines.extend([note, ""])
-    lines.extend([f"Primed statics and syntax passes. Changes of at least "
+    lines.extend([f"Cold and primed editor passes. Changes of at least "
                   f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
                   "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
     for r in editor["passes"]:
@@ -1013,7 +1014,8 @@ def render_timings(timings, lines, harness):
         f"their range (min–max). Wall time on a shared runner is noisy, so a "
         f"change is significant only when it exceeds {TIME_PCT:g}% and "
         f"{TIME_MIN_MS:g} ms **and** the two ranges do not overlap; a `total` "
-        f"is never flagged on its own. `letN` is a chain of N `let`s through "
+        f"is never flagged on its own. Where the same row appears in editor work, "
+        f"only its call count triggers a change alert. `letN` is a chain of N `let`s through "
         f"the editor's `CachedStatics` and `CachedSyntax` passes: `cold` a "
         f"program no cache has seen, `move` and `edit` one action after priming (whole passes, not the editor's "
         f"incremental update path). `eval-bench` is `bench/eval-bench.hz` "
@@ -1278,7 +1280,9 @@ def main():
     else:
         sides = {s: {"status": "ok" if time_js[s] else "unbuilt", "samples": {},
                      "skipped": {}, "rounds": 0} for s in dirs}
-    timings = compare_timings(sides["base"], sides["head"], args.rounds, args.reps)
+    counted = {r["name"] for r in editor.get("passes", [])}
+    timings = compare_timings(sides["base"], sides["head"], args.rounds, args.reps,
+                              counted=counted)
 
     report = {
         "base_label": args.base_label,

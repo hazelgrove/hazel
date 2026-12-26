@@ -4,6 +4,8 @@ let let_chain: int => string;
 let items: (string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
 let zipper_of: string => Zipper.t;
+let rich: string;
+let rich_complete: unit => Zipper.t;
 let fresh_copy: Zipper.t => Zipper.t;
 let statics:
   (~settings: Language.CoreSettings.t=?, ~is_dynamic_term: bool=?, Zipper.t) =>

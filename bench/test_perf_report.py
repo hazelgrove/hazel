@@ -543,6 +543,14 @@ class CompareTimings(unittest.TestCase):
                                5, 5)
         self.assertTrue(t["significant"])
 
+    def test_counted_pass_uses_calls_even_when_time_ranges_are_apart(self):
+        name = "let100/cold/statics"
+        base, head = time_side({name: [20] * 5}), time_side({name: [30] * 5})
+        self.assertTrue(pr.compare_timings(base, head, 5, 1)["significant"])
+        timing = pr.compare_timings(base, head, 5, 1, counted={name})
+        self.assertFalse(timing["significant"])
+        self.assertEqual(timing["benchmarks"][0]["pct"], 50)
+
     def test_few_rounds_never_flag(self):
         base, head = {"x/statics": [10.0] * 2}, {"x/statics": [12.0] * 2}
         t = pr.compare_timings(time_side(base), time_side(head), 2, 5)
