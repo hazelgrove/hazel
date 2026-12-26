@@ -12,12 +12,15 @@ let member_not_found_parts:
   (string, Language.Mark.member_not_found) => list(part);
 let type_member_mismatch_parts:
   (string, ~expected: Language.Typ.t, ~actual: Language.Typ.t) => list(part);
+/* For a polymorphic value whose type arguments are left out and not found. */
+let type_arguments_not_found_parts:
+  (~ctx: Language.Ctx.t, Language.Exp.t, Language.Mark.type_arguments) =>
+  list(part);
 let module_missing_members_parts: list(string) => list(part);
-/* Whether a module of type [syn] fits [ana] once that is written at it, and what
-   an error then adds to say so. */
-let fits_at_written_signature:
-  (Language.Ctx.t, ~ana: Language.Typ.t, ~syn: Language.Typ.t) => bool;
-let write_signature: string;
+/* What an error adds for a value of type [syn] that would fit [ana] with a type
+   written at it; or nothing. */
+let what_helps:
+  (Language.Ctx.t, ~ana: Language.Typ.t, ~syn: Language.Typ.t) => string;
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 /* The first few of [names], and how many more there are. */
 let some_of:

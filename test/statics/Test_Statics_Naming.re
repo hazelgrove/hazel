@@ -1121,7 +1121,7 @@ let types_said =
   let text =
     List.fold(
       [
-        "; apply it to type arguments, e.g. ",
+        "; a function is polymorphic only where",
         "; missing label",
         "; unexpected label",
       ],

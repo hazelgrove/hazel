@@ -511,7 +511,7 @@ let rec sides = (piece: Any.t): sides => {
     | Rec(_)
     | Poly(_)
     | TypAbs(_) => prefix(Precedence.fun_)
-    | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+    | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch | Open(_))
     | Deferral
     | TypeMember(_)
     | Var(_)
@@ -737,7 +737,7 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
   | Prod(ts) => List.exists(ts, ~f=t => go(TupleEntry.value(t)))
   /* A sum's entries print as they are. */
   | Sum(_)
-  | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+  | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch | Open(_))
   | TypeMember(_)
   | Var(_)
   | Atom(_)
@@ -1774,7 +1774,7 @@ and parenthesize_typ =
   | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
-  | Unknown(Internal)
+  | Unknown(Internal | Open(_))
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
   | Atom(_)
@@ -4413,7 +4413,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
-  | Unknown(Internal)
+  | Unknown(Internal | Open(_))
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole)) =>
     wrap(
@@ -4553,6 +4553,19 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     and+ t2 = go(t2);
     wrap(typ, t1 @ [mk_form(Ap, id, [t2])]);
   | TypTuple([]) => wrap(typ, [])
+  /* Without a comma, that they are inserted (Inference.apply) shows at the one
+     there is. */
+  | TypTuple([t])
+      when ImplicitQuantification.has_implicit_id(IdTagged.ids(typ)) =>
+    let+ t =
+      go({
+        ...t,
+        annotation: {
+          ...t.annotation,
+          ids: IdTagged.ids(typ),
+        },
+      });
+    wrap(typ, t);
   | TypTuple([t, ...ts]) =>
     /* The bare argument list of `T(a, b)`: its parens are the enclosing
        application's. */

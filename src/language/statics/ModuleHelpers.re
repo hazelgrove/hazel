@@ -219,6 +219,20 @@ let rec expected_pat_type =
   };
 };
 
+type settling =
+  | Unsettled
+  | Trying(ref(Id.Map.t(bool)))
+  | Settled(Id.Map.t(bool));
+
+let is_same_settling = (settling1: settling, settling2: settling): bool =>
+  switch (settling1, settling2) {
+  | (Unsettled, Unsettled) => true
+  | (Trying(found1), Trying(found2)) => phys_equal(found1, found2)
+  | (Settled(found1), Settled(found2)) =>
+    Id.Map.equal(Bool.equal, found1, found2)
+  | (Unsettled | Trying(_) | Settled(_), _) => false
+  };
+
 /* The analyzed signature's items the module does not define. */
 let missing_items =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {

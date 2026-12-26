@@ -489,23 +489,27 @@ let tests = (
       },
     ),
     test_case(
-      "inspector says how to apply a polymorphic value to types", `Quick, () =>
-      check(
-        bool,
-        "id(1)",
-        true,
-        inspect_exp(
-          ~show_implicit_quantifiers=false,
-          find_exp_info(
-            "let id : a -> a = fun x -> x in id(1)",
-            ~f=is_var("id"),
-          ),
-        )
-        |> H.inner_text
-        |> String.is_substring(
-             ~substring="apply it to type arguments, e.g. id@<Int>",
-           ),
-      )
+      "inspector says how to apply a polymorphic value to types",
+      `Quick,
+      () => {
+        let src = "let mk : a -> [b] = fun _ -> [] in mk(true)";
+        let expected = "Type argument b is not determined by this use ; apply it to type arguments, e.g. mk@<Bool, Int>";
+        check(
+          string,
+          src,
+          expected,
+          inspect_exp(
+            ~show_implicit_quantifiers=false,
+            find_exp_info(src, ~f=is_var("mk")),
+          )
+          |> H.inner_text
+          /* The code view ends a line with a zero-width space. */
+          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+          |> String.split(~on=' ')
+          |> List.filter(~f=word => !String.is_empty(word))
+          |> String.concat(~sep=" "),
+        );
+      },
     ),
     test_case(
       "inspector shows the type that a `_` argument expects", `Quick, () =>
@@ -592,6 +596,8 @@ let tests = (
               ": poly a -> a -> a",
             ),
             ("f", "let f : Int -> Int = fun x -> x in f(3)", ": Int -> Int"),
+            /* at the instance found, where the type arguments are left out */
+            ("id", "let id : a -> a = fun x -> x in id(1)", ": Int -> Int"),
             (
               "f",
               "let f : Int -> Int = fun x -> x in 3 |> f",
@@ -713,7 +719,10 @@ let g : b -> a -> ? = f in g|},
           list(string),
           "inconsistent with the expected type, where it is the reason",
           ["poly a ->"],
-          texts("id", {|let id : a -> a = fun x -> x in id(1)|}),
+          texts(
+            "id",
+            {|let id : a -> a = fun x -> x in let n : Int = id in n|},
+          ),
         );
         /* The context panel, of `id` where the program names it */
         let panel = src => {
@@ -1804,6 +1813,41 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           {|let x : Option(Int) = Some@<Int>(1) in x|},
         );
       },
+    ),
+    test_case(
+      "the type arguments that are found show with the setting only",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("(? : (poly a -> a -> a))(1)", "@< Int >"),
+          ("(? : (poly a, b -> a -> b -> a))(1)(true)", "@< Int , Bool >"),
+          (
+            "(? : (poly a -> a -> a))(fun (x : Int) -> true)",
+            "@< Int -> Bool >",
+          ),
+        ],
+        ~f=((src, args)) => {
+          let node = (~show_implicit_quantifiers) => {
+            let (globals, _, stepper) =
+              stepper_of(~show_implicit_quantifiers, src);
+            render_stepper_model(~globals, stepper);
+          };
+          let dimmed = node => {
+            let texts = implicit_quantifier_texts(node);
+            List.filter(texts, ~f=String.is_prefix(~prefix="@<"));
+          };
+          let on = node(~show_implicit_quantifiers=true);
+          check(list(string), src, [args], dimmed(on));
+          let off = node(~show_implicit_quantifiers=false);
+          check(
+            bool,
+            src ++ ", hidden",
+            false,
+            String.is_substring(H.inner_text(off), ~substring="@<"),
+          );
+        },
+      )
     ),
     /* Regression (2955/F7): StepperEditor.View.deco must preserve original
        step indices when filtering out ids missing from syntax.term_data, so

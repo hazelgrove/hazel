@@ -689,24 +689,6 @@ let constructor_tests = [
       });
     },
   ),
-  test_case(
-    "a type application on a constructor bundles its arguments",
-    `Quick,
-    () => {
-      let ctor = exp(Constructor("C", None));
-      let wrap = args =>
-        ConstructorStaticsHelpers.wrap_typ_param_aps(ctor, args).term;
-      check(bool, "none", true, Stdlib.(wrap([]) == ctor.term));
-      switch (wrap([int_()]), wrap([int_(), bool_()])) {
-      | (TypAp(_, one), TypAp(_, { term: TypTuple(two), _ })) =>
-        same("one", int_(), one);
-        check(int, "two", 2, List.length(two));
-      /* A wildcard on purpose: any shape but the two applications means the
-         arguments were not bundled as expected. */
-      | _ => fail("expected type applications")
-      };
-    },
-  ),
 ];
 
 let shape_tests = [

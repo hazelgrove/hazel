@@ -44,6 +44,18 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
+/* Of the members, by their items, that may be of the module's own type or of
+   the signature's where the two define a type differently: whether each is of
+   either. What is found on the first pass over a module goes for the modules in
+   it too, so that a second pass, for its errors, is the only other one over any
+   part, however deep (see binding_item in Statics). */
+type settling =
+  | Unsettled
+  | Trying(ref(Id.Map.t(bool)))
+  | Settled(Id.Map.t(bool));
+/* Whether a pass with either finds the same, and leaves it in the same place. */
+let is_same_settling: (settling, settling) => bool;
+
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* A module may have more members than the signature it is checked against in two
    cases, and the others are then left out, values and types alike: one that is

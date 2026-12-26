@@ -105,22 +105,6 @@ let schema_arity = (ty: Typ.t): int => {
   go(ty, 0);
 };
 
-/* Build a `TypAp` around `ctor` that supplies `args` as a single
-   tuple-argument bundle (`TypAp(ctor, arg)` for one arg, else
-   `TypAp(ctor, TypTuple(args))`). The outer node uses `rewrap` so it
-   preserves the source constructor's id for probes (opening the probe span
-   before specialization and closing with the specialized `Constructor`).
-   Callers inserting an implicit instantiation give the inner `ctor` an
-   implicit id so `ImplicitQuantification.is_implicit_typap` recognizes it. */
-let wrap_typ_param_aps =
-    (~rewrap: Exp.term => Exp.t=Exp.fresh, ctor: Exp.t, args: list(Typ.t))
-    : Exp.t =>
-  switch (args) {
-  | [] => ctor
-  | [arg] => TypAp(ctor, arg) |> rewrap
-  | [_, _, ..._] => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
-  };
-
 /* Weak-head reduce [ty] until its head is [Var(owner)] (or a
    `TypParamAp` spine whose head is [Var(owner)]) or no further
    non-owner alias/projection/beta/unrolling step applies. Unlike
@@ -325,45 +309,60 @@ let is_poly = (ty: Typ.t): bool =>
   | Sig(_) => false
   };
 
+/* What [ty], or its result after [arrows] arrows, has where [owner] has its
+   parameters, if it is [owner] applied. The meet of two such types is written
+   out, and says by its names that it is one. */
+let args_of_owner =
+    (~arrows=0, ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t): option(list(Typ.t)) => {
+  let result =
+    unfold_to_owner(ctx, ~owner, ty)
+    |> result_of_arrow_to_owner(ctx, ~owner, ~arrows);
+  let (head, args) = Typ.head_and_args(result);
+  let is_owner = ty =>
+    Option.exists(Typ.var_of(ty), ~f=name => TyVar.equal(name, owner));
+  let args =
+    is_owner(head)
+      ? Some(args)
+      : List.find_map(Typ.names_of(result), ~f=({ name, args }) =>
+          is_owner(name) ? Some(args) : None
+        );
+  /* `T(a, b)` and `T(a)(b)` give the same. */
+  Option.map(args, ~f=List.concat_map(~f=TypDeferral.slots));
+};
+
 /* Instantiation args for a polymorphic constructor whose schema arity
    is `n` and whose result-type's surface form names an owning alias.
    Returns `[]` for monomorphic constructors and for the `Poly(_, _)`
    analysis case (the surrounding `Statics.TypAp` will instantiate
    explicitly). When the analysis target reduces to the owning alias's
    `TypParamAp` spine with matching arity, returns those arguments;
-   otherwise falls back to `Unknown(Internal)` for each argument without
-   stealing arguments from unrelated expected types. */
+   otherwise falls back to an unknown for each argument, a part of what is
+   expected if that is one that is looked for, without stealing arguments from
+   unrelated expected types. */
 let instantiation_args_for =
     (~allow_poly=true, ctx: Ctx.t, name: Constructor.t, ana: Typ.t)
     : list(Typ.t) =>
   switch (lookup_ctr_for_ana(ctx, name, ana)) {
   | Some({ typ, _ }) when schema_arity(typ) > 0 =>
     let arity = schema_arity(typ);
-    let fallback = () =>
-      List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
+    let unknowns = (of_: int => Typ.t) => List.init(arity, ~f=of_);
+    let unsaid = _ => Unknown(Internal) |> Typ.temp;
     switch (Ctx.result_head_name_of(typ)) {
     | None =>
-      allow_poly && is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
+      allow_poly && is_poly(Typ.strip_wrappers(ana)) ? [] : unknowns(unsaid)
     | Some(owner) =>
       let ana_head = unfold_to_owner(ctx, ~owner, ana);
       if (allow_poly && is_poly(ana_head)) {
         [];
       } else {
-        let target =
-          result_of_arrow_to_owner(
-            ctx,
-            ~owner,
-            ~arrows=schema_arrows(typ),
-            ana_head,
-          );
-        let (head, args) = Typ.head_and_args(target);
-        /* `T(a, b)` and `T(a)(b)` give the same. */
-        let args = List.concat_map(args, ~f=TypDeferral.slots);
-        switch (Typ.var_of(head)) {
-        | Some(head_name)
-            when TyVar.equal(head_name, owner) && List.length(args) == arity => args
-        | Some(_)
-        | None => fallback()
+        let arrows = schema_arrows(typ);
+        switch (args_of_owner(~arrows, ctx, ~owner, ana_head)) {
+        | Some(args) when List.length(args) == arity => args
+        | Some(_) => unknowns(unsaid)
+        | None =>
+          let result =
+            result_of_arrow_to_owner(ctx, ~owner, ~arrows, ana_head);
+          unknowns(i => Typ.part_of_unknown(Argument(owner, i), result));
         };
       };
     };

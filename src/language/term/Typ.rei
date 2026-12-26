@@ -268,6 +268,9 @@ let is_bound: (Ctx.t, TyVar.t) => bool;
    application of a type with names is that of each name. */
 let names_of: t => list(IdTagged.IdTag.called);
 
+/* [ty] with [f] of the arguments of the names it was written by. */
+let map_names: (~f: t => t, t) => t;
+
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
@@ -847,6 +850,20 @@ let is_own_head: t => bool;
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;
+/* The [meet] of two types, if they have one, and the parts of them that are a `?`
+   in at least one, side by side, each with the ctx it is read in, in the order
+   that the meet comes to them. */
+let meet_parts: (Ctx.t, t, t) => option((t, list((Ctx.t, t, t))));
+/* Those parts alone, also of two types that have no meet: what does not agree is
+   left out, so `(?, Int)` and `(Bool, Bool)` still have the `?` beside the first
+   Bool. Of two that do not agree it does not look under a binder. */
+let unknown_parts: (Ctx.t, t, t) => list((Ctx.t, t, t));
+/* Whether a type argument that is looked for is in it (Unknown(Open(_))). */
+let is_open: t => bool;
+/* What stands for this part of a type that is `?`: of one that is looked for,
+   the part of that. */
+let part_of_unknown: (Grammar.type_part, t) => t;
+
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
 let is_unknown: t => bool;

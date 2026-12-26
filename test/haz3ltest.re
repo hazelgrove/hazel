@@ -180,6 +180,7 @@ let suites =
       Test_ExplainThis.tests,
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
+      Test_Inference.tests,
       Test_RefractorShift.tests,
     ],
   );

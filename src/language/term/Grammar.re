@@ -265,6 +265,22 @@ and type_provenance('a) =
   | SynSwitch
   | Hole(type_hole('a))
   | Internal
+  /* A type argument that was left out, while statics looks for it (Inference):
+     the unknown, and the way to the part of it that this is. In no type that
+     statics gives. */
+  | Open(Id.t, list(type_part))
+/* What a rule takes from a type (MatchedTyp, ConstructorStaticsHelpers). */
+and type_part =
+  | Param
+  | Result
+  | Element
+  /* At this place of so many, none with a label. */
+  | Entry(int, int)
+  | Field(string)
+  /* Of the type constructor of this name, the argument at this place. */
+  | Argument(TyVar.t, int)
+  /* What it is depends on more than the type. */
+  | Other
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
@@ -669,6 +685,7 @@ and map_type_provenance_annotation
   | SynSwitch => SynSwitch
   | Hole(h) => Hole(map_type_hole_annotation(f, h))
   | Internal => Internal
+  | Open(id, part) => Open(id, part)
   };
 }
 and map_type_hole_annotation

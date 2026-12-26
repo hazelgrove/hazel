@@ -39,6 +39,34 @@ type compare_fun = {
   found: Typ.fun_in,
 };
 
+/* Why a type argument that is left out is not found: nothing says it, two
+   arguments say otherwise, it would have itself in it, it has a type variable in
+   it that is not in scope where it is used, or it waits for too many others. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type missing =
+  | Unsaid
+  | SaidTwice(Typ.t, Typ.t)
+  | InItself
+  | OutOfScope(Typ.t)
+  | NotReached;
+
+/* A type argument of a use that leaves them out, by the name of the variable. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type type_argument = {
+  name: string,
+  found: option(Typ.t),
+  missing: option(missing),
+};
+
+/* [syn] where [ana] is expected would be right with type arguments, one list for
+   each of its `poly`s. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type type_arguments = {
+  ana: Typ.t,
+  syn: Typ.t,
+  arguments: list(list(type_argument)),
+};
+
 /* A member a module path names that the module lacks, and the members of
    that sort it has. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -84,6 +112,7 @@ type t =
          syn leaves out those that repeat a label. */
       written_size: option(int),
     })
+  | TypeArgumentsNotFound(type_arguments)
   | ModuleTypeMemberMismatch({
       name: Var.t,
       expected: Typ.t,
