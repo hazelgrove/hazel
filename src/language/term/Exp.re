@@ -66,8 +66,8 @@ let annotation_trace = (e: t): list(annotation_entry) =>
   Equality.annotation_trace(Exp(e));
 
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
-   variant, or lexeme-only and completion-only edits serve stale results
-   (cf. IncrEval.reuse_check). */
+   variant or Equality.syntactic_with_annotations, or lexeme-only and
+   completion-only edits serve stale results (cf. IncrEval.reuse_check). */
 let fast_equal_with_annotations =
   Equality.with_annotations(fast_equal_eq).exp;
 
@@ -603,7 +603,7 @@ let number_deferrals =
           (e: t) =>
             {
               ...e,
-              term: Grammar.Deferral(InApNth(n)),
+              term: (Deferral(InApNth(n)): term),
             },
           arg,
         ),
@@ -673,13 +673,22 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
-  /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
+  /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
+     keep the lexeme (hole flavor, unknown-op tokens)
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
   let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...IdTagged.IdTag.mk_internal([Id.mk()]),
-    lexeme: tag.lexeme,
+    let id =
+      switch (tag.ids) {
+      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+      | [_, ..._]
+      | [] => Id.mk()
+      };
+    {
+      ...IdTagged.IdTag.mk_internal([id]),
+      lexeme: tag.lexeme,
+    };
   };
   let f
       :
@@ -693,25 +702,30 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
+  /* A type object gets new ids once, wherever it is. */
   (
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_label=f,
-      ~f_eq=fresh,
-    ),
-    Typ.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_label=f,
-      ~f_eq=fresh,
-    ),
+    e =>
+      map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=TypWalk.once(f),
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_label=f,
+        ~f_eq=fresh,
+        e,
+      ),
+    ty =>
+      Typ.map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=TypWalk.once(f),
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_label=f,
+        ~f_eq=fresh,
+        ty,
+      ),
   );
 };
 
@@ -727,58 +741,71 @@ let unfix = (e: t, p: Pat.t) => {
   };
 };
 
-let rec get_fn_name = (e: t) => {
-  switch (e.term) {
-  | Fun(_, _, _, n) => n
-  | TypFun(_, _, n) => n
-  | FixF(_, e, _)
-  | Parens(e)
-  | Projector(_, e)
-  | Asc(e, _) => get_fn_name(e)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Module(_)
-  | ModuleExp(_) => None
-  };
-};
+/* `e` and the expressions inside it that its value comes from as it is, but for
+   a cast: through FixF, Parens, Projector and Asc. Outermost first. */
+let rec value_path = (e: t): list(t) => [
+  e,
+  ...switch (e.term) {
+     | FixF(_, e, _)
+     | Parens(e)
+     | Projector(_, e)
+     | Asc(e, _) => value_path(e)
+     | Fun(_)
+     | TypFun(_)
+     | Invalid(_)
+     | EmptyHole
+     | MultiHole(_)
+     | DynamicErrorHole(_)
+     | Deferral(_)
+     | Undefined
+     | Atom(_)
+     | DrvQuote(_)
+     | ListLit(_)
+     | Constructor(_)
+     | Tuple(_)
+     | LabelLit(_)
+     | Dot(_)
+     | LivelitName(_)
+     | Var(_)
+     | Let(_)
+     | Theorem(_)
+     | ProofObject(_)
+     | Forall(_)
+     | TyAlias(_)
+     | Use(_)
+     | Ap(_)
+     | TypAp(_)
+     | DeferredAp(_)
+     | If(_)
+     | Seq(_)
+     | Test(_)
+     | HintedTest(_)
+     | Filter(_)
+     | Closure(_)
+     | Cons(_)
+     | ListConcat(_)
+     | UnOp(_)
+     | BinOp(_)
+     | BuiltinFun(_)
+     | Match(_)
+     | TupleExtension(_)
+     | Module(_)
+     | ModuleExp(_) => []
+     },
+];
+
+let get_fn_name = (e: t): option(Var.t) =>
+  List.find_map(value_path(e), ~f=e =>
+    switch (e.term) {
+    | Fun(_, _, _, name)
+    | TypFun(_, _, name) => name
+    /* value_path ends at the function */
+    | _ => None
+    }
+  );
 
 /* Rewrite the name of the Fun or TypFun that `e` denotes, looking through
-   FixF, Parens, Projector and Asc (as get_fn_name does), so that
+   what value_path does, so that
    `let f = (fun x -> x) in ...` names its function too. */
 let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   let (term, rewrap) = unwrap(e);
@@ -830,18 +857,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | ModuleExp(_) => e
   };
 };
-
-/* Get the definition-site ID of a function expression.
- * Used to enable jump-to-definition from the closure cursor bar
- * even when the app_id comes from built-in internal code. */
-let rec get_fn_def_id = (e: t) =>
-  switch (e.term) {
-  | Fun(_)
-  | TypFun(_) => Some(rep_id(e))
-  | FixF(_, e, _)
-  | Parens(e) => get_fn_def_id(e)
-  | _ => None
-  };
 
 let to_tuple = (es: list(TupleEntry.t(t))): t =>
   switch (es) {

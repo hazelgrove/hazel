@@ -19,12 +19,16 @@ type t('a) = list(variant('a));
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ordered('a) = t('a);
 let equal_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
+let has_leading_plus: (~ids: list(Util.Id.t), t('a)) => bool;
 let is_empty: t('a) => bool;
 let same_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
 let free_variables: ('a => list('b), list(variant('a))) => list('b);
 let venn_regions:
   (('a, 'a) => bool, list('a), list('a)) =>
   (list(('a, 'a)), list('a), list('a));
+/* Whether the sum has a hole in it, for entries not said. */
+let has_bad_entry: t('a) => bool;
+
 let meet:
   (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
   option(t('a));
@@ -36,6 +40,6 @@ let refine: (('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)) => t('a);
 let match_synswitch:
   (('a, 'a) => 'a, ('a, 'a) => bool, t('a), t('a)) => t('a);
 let equal: (('a, 'a) => bool, t('a), t('a)) => bool;
-let map: (option('a) => option('a), t('a)) => t('a);
+/* Every type in the sum, those of its bad entries too. */
 let map_preserving: ('a => 'b, t('a)) => t('b);
 let get_entry: (string, list(variant('a))) => option(option('a));

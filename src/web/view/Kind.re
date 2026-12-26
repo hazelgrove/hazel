@@ -2,7 +2,9 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 
-let view = (~globals, kind: Language.Ctx.kind): Node.t =>
+let view =
+    (~globals, ~ctx, ~typ_kind: Language.TypKind.t, kind: Language.Ctx.kind)
+    : Node.t =>
   switch (kind) {
   | Singleton(ty) =>
     div_c(
@@ -23,11 +25,15 @@ let view = (~globals, kind: Language.Ctx.kind): Node.t =>
             show_unknown_as_hole: true,
             use_literal_lexemes: false,
             hole_tiles: false,
+            show_implicit_quantifiers: true,
             project_tables: false,
           },
+          ~ctx,
           ty,
         ),
       ],
     )
-  | Abstract => div_c("kind-view", [text("Type")])
+  | Abstract =>
+    div_c("kind-view", [text(Language.TypKind.to_string(typ_kind))])
+  | Called(name) => div_c("kind-view", [text("called " ++ name)])
   };

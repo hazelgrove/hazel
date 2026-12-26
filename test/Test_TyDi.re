@@ -205,6 +205,12 @@ let constructor_tests = (
       ~code="fun x : +None +Some(Int) -> case x | No¦",
       ~expect=Some("ne"),
     ),
+    tydi_test(
+      ~name="Constructor of a module's sum given a local name",
+      ~code=
+        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = App¦",
+      ~expect=Some("le"),
+    ),
   ],
 );
 
@@ -267,6 +273,55 @@ let leading_form_tests = (
       ~name="of_alfa_exp suggested in unknown context",
       ~code="of_alfa_e¦",
       ~expect=Some("xp "),
+    ),
+  ],
+);
+
+/* Where a `poly` is expected, an introduction form gets an implicit `typfun`
+   (ImplicitQuantification), so it fits by the type under the `poly`. */
+let implicit_typfun_tests = (
+  "TyDi.ImplicitTypfun",
+  [
+    tydi_test(
+      ~name="fun, at a quantified annotation",
+      ~code="let id : a -> a = fu¦",
+      ~expect=Some("n "),
+    ),
+    tydi_test(
+      ~name="fun, at a written poly",
+      ~code="let id : poly a -> a -> a = fu¦",
+      ~expect=Some("n "),
+    ),
+    tydi_test(
+      ~name="a constructor without an argument",
+      ~code="type Color = + Red + Blue in let c : poly a -> Color = Re¦",
+      ~expect=Some("d"),
+    ),
+    tydi_test(
+      ~name="a constructor applied",
+      ~code="let o : Option(a) = Som¦",
+      ~expect=Some("e("),
+    ),
+    tydi_test(
+      ~name="the head of a list",
+      ~code="type Color = + Red + Blue in let c : poly a -> [Color] = Re¦",
+      ~expect=Some("d::"),
+    ),
+    tydi_test(
+      ~name="the first entry of a tuple",
+      ~code=
+        "type Color = + Red + Blue in let c : poly a -> (Color, Int) = Re¦",
+      ~expect=Some("d,"),
+    ),
+    tydi_test(
+      ~name="not a variable, which gets no typfun",
+      ~code="let number = 1 in let n : poly a -> Int = numb¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="not a form of another type",
+      ~code="let id : a -> a = tru¦",
+      ~expect=None,
     ),
   ],
 );
@@ -574,6 +629,125 @@ let type_tests = (
       ~name="Qualified type: dot label no match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.Z¦",
       ~expect=None,
+    ),
+    tydi_test(
+      ~name="A module's type function is offered with its parenthesis",
+      ~code=
+        "module M = { type ListM(a) = (a, a) } in let x : M.Li¦ = (1, 1) in x",
+      ~expect=Some("stM("),
+    ),
+    tydi_accept_test(
+      ~name="Accept: a module's type function takes its arguments",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : M.Li¦",
+      ~expect=
+        Some("module M = { type ListM(a) = (a, a) } in let x : M.ListM(¦?"),
+    ),
+    tydi_test(
+      ~name="Another name for a module's type function",
+      ~code=
+        "module M = { type ListM(a) = (a, a); type Other = ListM } in let x : M.Ot¦",
+      ~expect=Some("her("),
+    ),
+    tydi_test(
+      ~name="A module's type function as an argument",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : Option(M.Li¦",
+      ~expect=Some("stM("),
+    ),
+    tydi_test(
+      ~name="A module's type function stands alone where any kind fits",
+      ~code="module M = { type ListM(a) = (a, a) } in type T = M.Li¦",
+      ~expect=Some("stM"),
+    ),
+    tydi_test(
+      ~name="A module's type function that has its arguments already",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : M.Li¦(Int)",
+      ~expect=Some("stM"),
+    ),
+    tydi_test(
+      ~name="A module's type of kind Type stands alone",
+      ~code=
+        "module M = { type ListM(a) = (a, a); type Single = Int } in let x : M.Si¦",
+      ~expect=Some("ngle"),
+    ),
+    tydi_test(
+      ~name="A type function is offered with its parenthesis",
+      ~code="let x : Opti¦",
+      ~expect=Some("on("),
+    ),
+    tydi_test(
+      ~name="A curried type function is offered with its parenthesis",
+      ~code="type Curried = abs a -> abs b -> (a, b) in let x : Curr¦",
+      ~expect=Some("ied("),
+    ),
+    tydi_test(
+      ~name="A type function as an argument is offered with its parenthesis",
+      ~code="let x : Option(Eith¦",
+      ~expect=Some("er("),
+    ),
+    tydi_test(
+      ~name="A type function stands alone where any kind fits",
+      ~code="type Maybe = Opti¦",
+      ~expect=Some("on"),
+    ),
+    tydi_test(
+      ~name="An alias of a type is offered as it is",
+      ~code="type Pair = (Int, Int) in let x : Pa¦",
+      ~expect=Some("ir"),
+    ),
+    tydi_test(
+      ~name="A parameter of the type being defined",
+      ~code="type Tree(elem) = + Leaf + Node(el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="The type being defined, with its parenthesis",
+      ~code="type Tree(elem) = + Leaf + Node(Tr¦",
+      ~expect=Some("ee("),
+    ),
+    tydi_test(
+      ~name="A recursive type without parameters",
+      ~code="type Nested = + Leaf + Node(Nes¦",
+      ~expect=Some("ted"),
+    ),
+    tydi_test(
+      ~name="A type variable bound by typfun",
+      ~code="typfun elem -> fun x : el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="A variable that the definition calls otherwise is not offered",
+      ~code="let f : poly elem -> elem -> elem = typfun b -> fun x : el¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="A variable of the annotation is offered in the definition",
+      ~code="let f : poly elem -> elem -> elem = fun x : el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="No type is offered as a constructor's name",
+      ~code="type Shape = + Opti¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="No base type is offered as a constructor's name",
+      ~code="type Shape = + In¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="No type keyword is offered as a constructor's name",
+      ~code="type Shape = + ab¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="abs is not offered where a proper type is expected",
+      ~code="let x : ab¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="abs is offered where any kind fits",
+      ~code="type Alias = ab¦",
+      ~expect=Some("s "),
     ),
   ],
 );
@@ -893,6 +1067,7 @@ let tests = [
   operand_tests,
   leading_form_tests,
   operator_tests,
+  implicit_typfun_tests,
   golden_infix_tests,
   golden_const_mono_tests,
   golden_leading_tests,

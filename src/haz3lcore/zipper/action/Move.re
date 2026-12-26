@@ -518,7 +518,7 @@ let move_dispatch =
   | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
-    let* binding_id = Language.Info.get_binding_site(ci);
+    let* binding_id = Language.Statics.Map.binding_site_of(statics, ci);
     jump_to_tile(z, binding_id);
   };
 
@@ -546,6 +546,12 @@ let pre_unselect = (a: Action.move, z: t): t => {
   let z = Zipper.directional_unselect(d, z);
   canonicalize_inner_unselect(~locator, ~target_caret, z);
 };
+
+/* Drop the selection, caret at its focus, which may be inside a token. */
+let unselect_at_focus = (z: t): t =>
+  Selection.is_empty(z.selection)
+    ? z : pre_unselect(Local(z.selection.focus, ByChar), z);
+
 let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
   if (fuel <= 0 || !in_skippable_indent(z)) {
     z;
