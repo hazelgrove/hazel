@@ -300,7 +300,23 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         )
       | ContextMenu(_) => navigate()
       /* Edits, probes and non-local navigation see the whole document. */
-      | Perform(_)
+      | Perform(
+          Move(Goal(_)) | Reparse | Buffer(_) | Paste(_) | Copy | Cut |
+          Destruct(_) |
+          Insert(_) |
+          Put_down |
+          ApplyCompletion(_) |
+          Introduce |
+          Probe(_) |
+          Format(_) |
+          AdjustIndent(_) |
+          ToggleLineComment |
+          Structural(_) |
+          Project(
+            SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
+            NewlineInString,
+          ),
+        )
       | TAB
       | DebugConsole(_) =>
         let* whole =
