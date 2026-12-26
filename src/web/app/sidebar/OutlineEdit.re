@@ -22,7 +22,6 @@ type t = {
   mutable context: option(context),
   mutable drag: list(Id.t),
   mutable mark: option(element),
-  mutable checked: option((place, Core.result(option(Id.t), string))),
   mutable anchor: option(Id.t),
   mutable menu_row: option(Id.t),
 };
@@ -30,23 +29,12 @@ let create = () => {
   context: None,
   drag: [],
   mark: None,
-  checked: None,
   anchor: None,
   menu_row: None,
 };
 /* Cached row handlers must consult today's source even when no label
    or diagnostic changed. */
-let update = (t, context) => {
-  switch (t.context, context) {
-  | (Some(old), Some(next))
-      when
-        phys_equal(old.program, next.program)
-        && Haz3lcore.Sort.equal(old.root, next.root) =>
-    ()
-  | _ => t.checked = None /* new edition, even in the same drop zone */
-  };
-  t.context = context;
-};
+let update = (t, context) => t.context = context;
 let attr = (el: element, key) =>
   Js.Opt.to_option(el##getAttribute(Js.string(key)))
   |> Option.map(~f=Js.to_string);
@@ -265,7 +253,6 @@ let unmark = t => {
 let stop = t => {
   unmark(t);
   t.drag = [];
-  t.checked = None;
 };
 /* The branch encloses its row and the subtree below it. */
 let branch = el =>
@@ -289,16 +276,8 @@ let landing = (t, target, y) => {
             ~fraction,
             i,
           );
-        let destination =
-          switch (t.checked) {
-          | Some((p, result)) when equal_place(p, place) => result
-          | None
-          | Some(_) =>
-            let result = check(t, from, Move(place));
-            t.checked = Some((place, result));
-            result;
-          };
-        switch (destination) {
+        /* EntryEdit.preview remembers the answer while the pointer rests. */
+        switch (check(t, from, Move(place))) {
         | Ok(target) =>
           /* For an expanded branch, After is below its children. */
           let marker = String.equal(mark, "after") ? branch(el) : el;
