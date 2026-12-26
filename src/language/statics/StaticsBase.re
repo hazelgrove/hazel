@@ -215,7 +215,11 @@ module Map = {
       let* (name, head, _) = TPat.alias_head(tp);
       Some(((true, TyVar.written(name)), TPat.rep_id(head)));
     /* Sig.declared_value handles incomplete and non-name patterns. */
-    | _ =>
+    | SigLet(_)
+    | SigModule(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) =>
       Option.map(Sig.declared_value(item), ~f=((name, id)) =>
         ((false, name), id)
       )
@@ -251,21 +255,26 @@ module Map = {
       switch (info) {
       | InfoExp({ typ_ctx, ana, elab_syn_ty, user_term, _ })
           when Id.equal(id, Exp.rep_id(user_term)) =>
-        switch (ana.term) {
-        | Unknown(_) => edges
         /* A written expectation can itself be an alias or a path. */
-        | _ =>
-          switch (
-            Typ.head_sig(typ_ctx, ana),
-            Typ.head_sig(typ_ctx, elab_syn_ty),
-          ) {
-          | (Some(expected), Some(actual)) => pair(edges, actual, expected)
-          | (None, _)
-          | (_, None) => edges
-          }
+        switch (Typ.head_sig(typ_ctx, ana)) {
+        | None => edges
+        | Some(expected) =>
+          Typ.head_sig(typ_ctx, elab_syn_ty)
+          |> Option.value_map(~default=edges, ~f=actual =>
+               pair(edges, actual, expected)
+             )
         }
       /* Only the representative of a checked expression can connect members. */
-      | _ => edges
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoDrv(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => edges
       }
     );
   };

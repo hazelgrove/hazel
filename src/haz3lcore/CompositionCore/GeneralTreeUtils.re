@@ -223,20 +223,26 @@ let member_collision =
   let members = (item: Mod.t) =>
     Mod.pat(item)
     |> Option.bind(~f=p => Statics.Map.lookup(Any.rep_id(p), m))
-    |> Option.value_map(~default=[], ~f=info =>
-         switch (info) {
-         | InfoTPat(_)
-         | InfoPat(_) =>
-           let is_type =
-             switch (info) {
-             | InfoTPat(_) => true
-             /* Value and module names share one namespace. */
-             | _ => false
-             };
-           List.map(binders_of(~params=false, info), ~f=x => (is_type, x));
-         /* An unfinished item need not have a binding. */
-         | _ => []
-         }
+    |> Option.value_map(
+         ~default=[],
+         ~f=info => {
+           let named = is_type =>
+             List.map(binders_of(~params=false, info), ~f=x => (is_type, x));
+           switch (info) {
+           | InfoTPat(_) => named(true)
+           /* Value and module names share one namespace. */
+           | InfoPat(_) => named(false)
+           /* An unfinished item need not have a binding. */
+           | InfoExp(_)
+           | InfoTyp(_)
+           | InfoMod(_)
+           | InfoSig(_)
+           | InfoMPat(_)
+           | InfoLabel(_)
+           | InfoDrv(_)
+           | Secondary(_) => []
+           };
+         },
        );
   Id.Set.to_list(sites)
   |> List.concat_map(~f=site => Statics.Map.ancestors_of(site, m))
