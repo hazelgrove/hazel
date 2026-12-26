@@ -3552,7 +3552,9 @@ and uexp_to_info_map_core =
           ~ana=
             ImplicitQuantification.resolve_written(
               ctx,
-              Typ.fresh(ProofOf(e1)),
+              /* Quote the proposition as written, even when rechecking
+                 the elaboration that checks it against Bool. */
+              Typ.fresh(ProofOf(without_inserted_ascription(e1))),
             ),
           p,
         );
@@ -3623,7 +3625,10 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
         ~elab_syn_ty=
-          ImplicitQuantification.resolve_written(ctx, Typ.temp(ProofOf(e))),
+          ImplicitQuantification.resolve_written(
+            ctx,
+            Typ.temp(ProofOf(without_inserted_ascription(e))),
+          ),
         ~marks=[],
         /* Evaluation records the theorem with its variables' values. */
         ~co_ctx=info.co_ctx,
