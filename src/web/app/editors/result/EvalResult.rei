@@ -7,8 +7,7 @@ module Model: {
     | Stepper(StepperView.Model.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type settled = {
-    failed: option(Language.ProgramResult.error),
-    value: option(Language.Exp.t),
+    outcome: Util.Result.t(Language.Exp.t, Language.ProgramResult.error),
     targets: Language.Sample.targets,
     probes: Language.Sample.Map.t,
   };
@@ -30,6 +29,7 @@ module Model: {
     pending_eval_ids: list(Language.Id.t),
     asked: option(int),
     settled: option(settled),
+    kept_tail: option((Language.Id.t, Language.Sample.Map.t)),
     display,
     theorems: Theorems.Model.t,
     probe_steps: option(ProbeSteps.t),
@@ -96,6 +96,7 @@ module Update: {
       ~is_edited: bool,
       ~pinned: option(list(Language.Id.t)),
       ~result_row: bool=?,
+      ~tail: option(Language.Id.t)=?,
       ~stepping: option(Language.Sample.span_ref)=?,
       Haz3lcore.CachedStatics.t,
       Model.t
@@ -135,12 +136,7 @@ module View: {
     ) =>
     Virtual_dom.Vdom.Node.t;
   let dynamics:
-    (
-      ~tail: bool=?,
-      ~toggle_tail: Ui_effect.t(unit)=?,
-      ~stopped: bool=?,
-      Model.t
-    ) =>
+    (~tail: bool=?, ~toggle_tail: Ui_effect.t(unit)=?, Model.t) =>
     Virtual_dom.Vdom.Node.t;
   let stopped_view:
     (~globals: Globals.t, Model.stop) => Virtual_dom.Vdom.Node.t;

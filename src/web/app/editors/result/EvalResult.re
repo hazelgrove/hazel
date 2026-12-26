@@ -18,10 +18,7 @@ module Model = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type settled = {
-    failed: option(ProgramResult.error),
-    /* the program's value, when it ran */
-    value: option(Exp.t),
-    /* what the run was to sample: it says nothing of other terms */
+    outcome: Util.Result.t(Exp.t, ProgramResult.error),
     targets: Sample.targets,
     probes: Sample.Map.t,
   };
@@ -43,6 +40,7 @@ module Model = {
        to be evaluated */
     asked: option(int),
     settled: option(settled),
+    kept_tail: option((Id.t, Sample.Map.t)),
     display,
     theorems: Theorems.Model.t,
     probe_steps: option(ProbeSteps.t),
@@ -68,6 +66,7 @@ module Model = {
     pending_eval_ids: [],
     asked: None,
     settled: None,
+    kept_tail: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
     probe_steps: None,
@@ -86,15 +85,13 @@ module Model = {
     switch (r) {
     | ResultOk(value) =>
       Some({
-        failed: None,
-        value: Some(value),
+        outcome: Ok(value),
         targets,
         probes,
       })
     | ResultFail(err) =>
       Some({
-        failed: Some(err),
-        value: None,
+        outcome: Error(err),
         targets,
         probes,
       })
@@ -114,21 +111,8 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
-        cached_settings: Calc.Pending,
-        elab: Calc.Pending,
-        cached_targets: Calc.Pending,
-        cached_pinned: None,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        dynamics: Calc.Pending,
-        incr_eval: Calc.Pending,
-        streaming_outbox: Calc.Pending,
-        streaming_state: Calc.Pending,
-        pending_eval_ids: [],
-        asked: None,
-        settled: None,
+        ...init,
         display: Stepper(StepperView.Model.unpersist(stepper)),
-        probe_steps: None,
-        measured_drawers: Id.Map.empty,
         theorems,
       }
     | None => {
@@ -154,34 +138,33 @@ module Model = {
     | _ => false
     };
 
-  /* memoised so views cached on the map's identity stay cached */
-  let kept_tail_memo:
-    ref(option((Id.t, Sample.Map.t, Sample.Map.t, Sample.Map.t))) =
-    ref(None);
-
-  /* the ⇓ probe ([tail]) gets its value last: until this run has it,
-     it keeps the last finished run's */
-  let dynamics = (~tail: option(Id.t)=None, model: t): Dynamics.Map.t => {
-    let probes =
-      probe_results(model) |> Option.value(~default=Sample.Map.empty);
-    switch (tail, model.settled) {
+  /* During streaming only the last expression keeps its old samples.
+     Reuse that map on unchanged passes, independently in each cell. */
+  let keep_tail = (~tail, ~settled, ~probes, model: t) =>
+    switch (tail, settled) {
     | (Some(id), Some({ probes: last, _ }))
         when !has_samples(id, probes) && has_samples(id, last) =>
-      switch (kept_tail_memo^) {
-      | Some((id', probes', last', kept))
+      switch (model.kept_tail) {
+      | Some((old, _))
           when
-            Id.equal(id, id')
-            && phys_equal(probes, probes')
-            && phys_equal(last, last') => kept
+            Id.equal(id, old)
+            && phys_equal(settled, model.settled)
+            && Option.exists(probe_results(model), ~f=phys_equal(probes)) =>
+        model.kept_tail
       | _ =>
-        let kept =
-          Id.Map.set(probes, ~key=id, ~data=Id.Map.find_exn(last, id));
-        kept_tail_memo := Some((id, probes, last, kept));
-        kept;
+        Some((
+          id,
+          Id.Map.set(probes, ~key=id, ~data=Id.Map.find_exn(last, id)),
+        ))
       }
-    | _ => Dynamics.Map.mk(probes)
+    | _ => None
     };
-  };
+
+  let dynamics = (~tail: option(Id.t)=None, model: t): Dynamics.Map.t =>
+    switch (tail, model.kept_tail) {
+    | (Some(id), Some((old, kept))) when Id.equal(id, old) => kept
+    | _ => probe_results(model) |> Option.value(~default=Sample.Map.empty)
+    };
 
   /* a finished run that never reached the program's last line: the ⇓
      probe ([tail]) got no value, so its drawer shows how far the program
@@ -205,10 +188,9 @@ module Model = {
                  probe_results(model)
                  |> Option.value(~default=Sample.Map.empty),
                ) =>
-      switch (s.failed, s.value) {
-      | (Some(err), _) => Some(Failed(err))
-      | (None, Some(exp)) => Some(Stuck(exp))
-      | (None, None) => None
+      switch (s.outcome) {
+      | Error(err) => Some(Failed(err))
+      | Ok(exp) => Some(Stuck(exp))
       }
     | _ => None
     };
@@ -418,6 +400,7 @@ module Update = {
         ~is_edited: bool,
         ~pinned: option(list(Id.t)),
         ~result_row=true,
+        ~tail: option(Language.Id.t)=None,
         ~stepping: option(Language.Sample.span_ref)=None,
         statics: Haz3lcore.CachedStatics.t,
         {
@@ -433,6 +416,7 @@ module Update = {
           pending_eval_ids,
           asked,
           settled,
+          kept_tail: _,
           probe_steps,
           measured_drawers,
           display,
@@ -699,6 +683,11 @@ module Update = {
           |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
         : theorems;
 
+    let probes =
+      Calc.get_value(dynamics)
+      |> Option.value_map(~default=Sample.Map.empty, ~f=(d: Dynamics.t) =>
+           d.probe_map
+         );
     /* only a new result of the program settles (not of the stand-in
        elaboration a load can briefly run) */
     let settled' =
@@ -713,10 +702,7 @@ module Update = {
           | ResultPending(phase) => ResultPending(phase)
           },
           ~targets=Calc.get_value(targets),
-          Calc.get_value(dynamics)
-          |> Option.value_map(~default=Sample.Map.empty, ~f=(d: Dynamics.t) =>
-               d.probe_map
-             ),
+          probes,
         )
       | NewValue(_)
       | OldValue(_) => settled
@@ -735,17 +721,13 @@ module Update = {
         pending_eval_ids,
         asked: asked^,
         settled: settled',
+        kept_tail: Model.keep_tail(~tail, ~settled=settled', ~probes, model),
         measured_drawers,
         probe_steps:
           ProbeSteps.calculate(
             ~settings,
             ~info_map=Calc.get_value(statics).info_map,
-            ~dynamics=
-              Calc.get_value(dynamics)
-              |> Option.value_map(
-                   ~default=Dynamics.Map.empty, ~f=(d: Dynamics.t) =>
-                   d.probe_map
-                 ),
+            ~dynamics=probes,
             ~stepping,
             probe_steps,
           ),
@@ -953,25 +935,20 @@ module View = {
      way keeps the last finished one, dimmed */
   let dynamics =
       /* the ⇓ toggle: the last expression's value in a drawer below it */
-      (
-        ~tail=false,
-        ~toggle_tail=Effect.Ignore,
-        /* the run ended before the program's last line */
-        ~stopped=false,
-        model: Model.t,
-      )
-      : Node.t => {
+      (~tail=false, ~toggle_tail=Effect.Ignore, model: Model.t): Node.t => {
     let result = Calc.get_value(model.result);
     let (mark, msg, outcome) =
       switch (model.settled) {
       | None => ("", {js|Running…|js}, "pending")
-      | Some({ failed: None, _ }) when stopped => (
+      /* A residual binding still has its continuation. The run never
+         reached it, regardless of whether it was sampled. */
+      | Some({ outcome: Ok(e), _ }) when Option.is_some(Exp.value_rest(e)) => (
           "!",
           "Stopped early",
           "stuck",
         )
-      | Some({ failed: None, _ }) => ({js|✓|js}, "Ran", "ok")
-      | Some({ failed: Some(err), _ }) => (
+      | Some({ outcome: Ok(_), _ }) => ({js|✓|js}, "Ran", "ok")
+      | Some({ outcome: Error(err), _ }) => (
           {js|✗|js},
           error_msg(err),
           "fail",

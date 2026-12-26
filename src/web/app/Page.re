@@ -1046,16 +1046,6 @@ module View = {
           Some(
             EvalResult.View.dynamics(
               ~tail,
-              ~stopped=
-                tail
-                && Option.is_some(
-                     EvalResult.Model.stopped(
-                       ~tail=
-                         editor.editor.editor.state.zipper.refractors.
-                           tail_target,
-                       editor.result,
-                     ),
-                   ),
               ~toggle_tail=inject(Globals(Set(TailProbe))),
               editor.result,
             ),

@@ -12,24 +12,18 @@ let settles = () => {
   let fail: ProgramResult.t(Exp.t) = ResultFail(Timeout);
   let pending: ProgramResult.t(Exp.t) = ProgramResult.evaluating;
   let probes = Sample.Map.empty;
-  let failed = (s: option(M.settled)) =>
-    Option.map(s, ~f=(s: M.settled) => s.failed);
+  let outcome = (s: option(M.settled)) =>
+    Option.map(s, ~f=(s: M.settled) => s.outcome);
   check(bool, "before any run", true, settle(None, pending, probes) == None);
   let s = settle(None, ok, probes);
-  check(bool, "a run", true, failed(s) == Some(None));
-  check(
-    bool,
-    "its value",
-    true,
-    Option.bind(s, ~f=(s: M.settled) => s.value) == Some(v),
-  );
+  check(bool, "its value", true, outcome(s) == Some(Ok(v)));
   check(bool, "kept while one runs", true, settle(s, pending, probes) == s);
   let s = settle(s, fail, probes);
   check(
     bool,
     "a failure",
     true,
-    failed(s) == Some(Some(ProgramResult.Timeout)),
+    outcome(s) == Some(Error(ProgramResult.Timeout)),
   );
   check(bool, "kept while one runs", true, settle(s, pending, probes) == s);
 };
@@ -139,9 +133,75 @@ let stops = () => {
   });
 };
 
+let bar = (~running=false, msg, result: M.t) =>
+  List.iter(
+    [true, false],
+    ~f=tail => {
+      let html =
+        Web.EvalResult.View.dynamics(~tail, result) |> Test_ProjectorView.html;
+      check(
+        bool,
+        msg ++ " in " ++ html,
+        true,
+        String.is_substring(html, ~substring=msg),
+      );
+      check(
+        bool,
+        "dimmed",
+        running,
+        String.is_substring(html, ~substring="running"),
+      );
+    },
+  );
 let tests = (
   "ResultLine",
   [
+    test_case("ran", `Quick, () =>
+      bar("Ran", Test_ProofDrawers.cell("1 + 2").result)
+    ),
+    test_case("stopped with either switch position", `Quick, () =>
+      bar(
+        "Stopped early",
+        Test_ProofDrawers.cell("let (a, b) = ? in a").result,
+      )
+    ),
+    test_case(
+      "failed",
+      `Quick,
+      () => {
+        let error = ProgramResult.UnknownException("worker failed");
+        bar(
+          "worker failed",
+          {
+            ...M.init,
+            result: OldValue(ResultFail(error)),
+            settled:
+              M.settle(
+                None,
+                ResultFail(error),
+                ~targets=Sample.no_targets,
+                Sample.Map.empty,
+              ),
+          },
+        );
+      },
+    ),
+    test_case(
+      "pending and retaining the previous outcome",
+      `Quick,
+      () => {
+        bar(~running=true, "Running", M.init);
+        let previous = Test_ProofDrawers.cell("let (a, b) = ? in a").result;
+        bar(
+          ~running=true,
+          "Stopped early",
+          {
+            ...previous,
+            result: OldValue(ProgramResult.evaluating),
+          },
+        );
+      },
+    ),
     test_case("stopping early", `Quick, stops),
     test_case("restoring a stepper", `Quick, restored),
     test_case("the last finished run", `Quick, settles),

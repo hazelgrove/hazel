@@ -223,6 +223,7 @@ module Update = {
         ~queue_worker,
         ~is_edited,
         ~pinned=editor.editor.state.zipper.refractors.sample_focus.pinned,
+        ~tail=editor.editor.state.zipper.refractors.tail_target,
         ~stepping=editor.editor.state.zipper.refractors.stepping,
         editor |> CodeEditable.Model.get_statics,
         result,
