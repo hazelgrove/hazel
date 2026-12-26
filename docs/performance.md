@@ -277,8 +277,12 @@ to avoid hundreds of forced collections. Treat individual incremental
 times as diagnostic and use the step counts for regression detection.
 Standalone runs can still force collections with `--expose-gc`.
 
-Each round runs every benchmark `--reps` times after an untimed run and keeps
-the median. The report runs `--rounds` rounds per side (both default to
+Each round starts a fresh Node process. It runs each benchmark once to warm
+up, then `--reps` times and keeps the median. The first benchmark,
+`let100/cold`, can still be getting faster as V8 compiles the passes. In
+one run its first three statics passes took 33, 23 and 18 ms, settling
+near 17 ms. With the PR defaults only the second pass counted.
+The report runs `--rounds` rounds per side (both default to
 `perf_report.py`'s argument defaults), alternating base and head (base, head,
 head, base, ...) on the same runner, so drift lands on both. A benchmark that
 raises (say, `bench/eval-bench.hz` does not parse on one side) is left out of
