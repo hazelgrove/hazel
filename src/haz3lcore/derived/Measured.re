@@ -126,6 +126,24 @@ let add_pr = (p: Base.projector, m, map) => {
   projectors: map.projectors |> Id.Map.set(~key=p.id, ~data=m),
 };
 
+/* Merge the measurements of the pieces inside a splice, each in the
+ * splice's own frame (origin 0,0), into [outer]. Piece ids are unique, so
+ * they do not collide with outer entries; [rows] and [piece_rows] stay
+ * [outer]'s, as the inner ones belong to the splice's frame. Which frame
+ * a piece belongs to is CachedSyntax.splice_frames. */
+let merge_inner = (inner: t, outer: t): t => {
+  let join = (a, b) =>
+    Id.Map.merge_skewed(a, b, ~combine=(~key as _, _, v2) => v2);
+  {
+    tiles: join(outer.tiles, inner.tiles),
+    grout: join(outer.grout, inner.grout),
+    secondary: join(outer.secondary, inner.secondary),
+    projectors: join(outer.projectors, inner.projectors),
+    rows: outer.rows,
+    piece_rows: outer.piece_rows,
+  };
+};
+
 let add_row = (row: int, shape: Rows.shape, map) => {
   ...map,
   rows: Rows.add(row, shape, map.rows),
@@ -331,13 +349,13 @@ module MkDeferredLinebreaks = () => {
   let of_secondary = (): int => 1 + consume();
 };
 
-let of_segment_inner =
-    (
-      seg: Segment.t,
-      shape_map: Id.Map.t(ProjectorCore.Shape.t),
-      refractor_rows: Id.Map.t(int),
-    )
-    : t => {
+let rec of_segment_inner =
+        (
+          seg: Segment.t,
+          shape_map: Id.Map.t(ProjectorCore.Shape.t),
+          refractor_rows: Id.Map.t(int),
+        )
+        : t => {
   module DeferredLinebreaks = MkDeferredLinebreaks();
 
   let shardify = (t: Tile.t, idx: int): Tile.t => {
@@ -521,9 +539,19 @@ let of_segment_inner =
     switch (p) {
     | Secondary(w) => add_secondary(acc, w)
     | Grout(g) => add_grout(acc, g)
-    | Projector(p) => add_projector(acc, p)
-    /* A splice outside a projector takes no width where it sits. */
-    | Splice(_) => acc
+    | Projector(p) =>
+      let acc = add_projector(acc, p);
+      {
+        ...acc,
+        map: measure_splices_in(p.syntax, acc.map),
+      };
+    /* A splice outside a projector takes no width where it sits, but its
+     * content is measured, in its own frame, so a click inside it has a
+     * target. */
+    | Splice(s) => {
+        ...acc,
+        map: measure_splice(s, acc.map),
+      }
     | Tile(t) =>
       /* Fold before updating the counter: a refractor's deferred rows
        * belong at the linebreak after the tile's last shard, not at any
@@ -541,7 +569,27 @@ let of_segment_inner =
       | None => ()
       };
       acc;
-    };
+    }
+  /* A splice's content, measured in its own frame (origin 0,0), its pieces
+   * merged into [outer]. */
+  and measure_splice = (s: Base.splice, outer: t): t =>
+    merge_inner(of_segment_inner(s.content, shape_map, Id.Map.empty), outer)
+  /* The splices in a projector's syntax, which may sit in tile children (a
+   * list literal whose items are splices). The syntax's other pieces are
+   * not drawn inline, so they are not measured. */
+  and measure_splices_in = (syntax: Segment.t, map: t): t =>
+    List.fold(syntax, ~init=map, ~f=(map, p: Piece.t) =>
+      switch (p) {
+      | Splice(s) => measure_splice(s, map)
+      | Projector(pr) => measure_splices_in(pr.syntax, map)
+      | Tile(t) =>
+        List.fold(t.children, ~init=map, ~f=(map, child) =>
+          measure_splices_in(child, map)
+        )
+      | Grout(_)
+      | Secondary(_) => map
+      }
+    );
   let initial_acc = {
     seg: [],
     pos: Point.zero,
@@ -605,6 +653,49 @@ let of_program_segment =
     )
     : t =>
   of_program_memo((seg, shape_map, refractor_rows));
+
+/* The bounding box of a segment measured from (0,0): its height is the
+ * number of rows it spans (1 for one line, or none) and its width the
+ * widest of all its rows -- a segment ending in a short line is as wide as
+ * its longest. A splice's size, whatever its projector does with it.
+ * [shape_map] gives the shapes of the projectors in the segment; without
+ * it they measure as if inline. */
+let segment_bbox =
+    (~shape_map=ProjectorCore.Shape.Map.empty, seg: Segment.t): Size.t => {
+  let rows = Rows.bindings(of_segment(seg, shape_map, Id.Map.empty).rows);
+  {
+    height: 1 + List.fold(rows, ~init=0, ~f=(r, (k, _)) => max(r, k)),
+    width:
+      List.fold(rows, ~init=0, ~f=(w, (_, shape: Rows.shape)) =>
+        max(w, shape.max_col)
+      ),
+  };
+};
+
+/* The size of every splice in [seg], by its id: in tile children, in
+ * projector syntax and in other splices' content. For a projector that
+ * sizes itself around its splices before the whole program is measured. */
+let rec splice_sizes = (seg: Segment.t): Id.Map.t(Size.t) => {
+  let join = (a, b) =>
+    Id.Map.merge_skewed(a, b, ~combine=(~key as _, _, v2) => v2);
+  List.fold(seg, ~init=Id.Map.empty, ~f=(acc, p: Piece.t) =>
+    switch (p) {
+    | Splice(s) =>
+      let acc = Id.Map.set(acc, ~key=s.id, ~data=segment_bbox(s.content));
+      join(acc, splice_sizes(s.content));
+    | Projector(pr) => join(acc, splice_sizes(pr.syntax))
+    | Tile(t) =>
+      List.fold(t.children, ~init=acc, ~f=(acc, child) =>
+        join(acc, splice_sizes(child))
+      )
+    | Grout(_)
+    | Secondary(_) => acc
+    }
+  );
+};
+
+let splice_size_of = (sizes: Id.Map.t(Size.t), id: Id.t): Size.t =>
+  Option.value(Id.Map.find(sizes, id), ~default=Size.zero);
 
 /* Width in characters of row at measurement.origin */
 let start_row_width = (measurement: measurement, measured: t): int =>

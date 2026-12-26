@@ -39,6 +39,9 @@ let find_w: (~msg: string=?, Secondary.t, t) => measurement;
 let find_g: (~msg: string=?, Grout.t, t) => measurement;
 let find_pr: (~msg: string=?, Base.projector, t) => measurement;
 let find_pr_opt: (Base.projector, t) => option(measurement);
+/* Where a splice sits in its parent's frame: nowhere wide, as the
+   projector that holds it decides where it is drawn. */
+let find_splice_placeholder: (Base.splice, t) => measurement;
 let find_p: (~msg: string=?, Piece.t, t) => measurement;
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
@@ -69,6 +72,13 @@ let of_segment:
 let of_program_segment:
   (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
 let start_row_width: (measurement, t) => int;
+/* A segment's size measured on its own, as a splice's content is. */
+let segment_bbox:
+  (~shape_map: Util.Id.Map.t(ProjectorCore.Shape.t)=?, Segment.t) =>
+  Util.Size.t;
+/* The size of every splice in a segment, nested ones too, by its id. */
+let splice_sizes: Segment.t => Util.Id.Map.t(Util.Size.t);
+let splice_size_of: (Util.Id.Map.t(Util.Size.t), Util.Id.t) => Util.Size.t;
 
 /* Internal comment newlines reset the column, unlike Point.add. Deferred
    projector rows belong at the first newline and are included in m.last. */

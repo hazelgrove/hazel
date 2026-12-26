@@ -1542,6 +1542,35 @@ let rec holes = (segment: t): list(Grout.t) =>
     segment,
   );
 
+/* All splices in the segment, including those nested inside tile
+ * children, projector syntax, and other splices' content. */
+let rec splices = (segment: t): list(Base.splice) =>
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Secondary(_)
+      | Grout(_) => []
+      | Splice(s) => [s, ...splices(s.content)]
+      | Projector(pr) => splices(pr.syntax)
+      | Tile(t) => List.concat_map(~f=splices, t.children),
+    segment,
+  );
+
+/* Projectors visible in this segment's own frame: those in the segment or
+ * inside tile children, but not across splice or projector boundaries
+ * (those belong to other frames). */
+let rec frame_projector_ids = (segment: t): list(Id.t) =>
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Projector(pr) => [pr.id]
+      | Tile(t) => List.concat_map(~f=frame_projector_ids, t.children)
+      | Splice(_)
+      | Grout(_)
+      | Secondary(_) => [],
+    segment,
+  );
+
 let rec ids = (s: t): list(Id.t) => List.concat_map(~f=ids_of_piece, s)
 and ids_of_piece = (p: Piece.t): list(Id.t) =>
   switch (p) {

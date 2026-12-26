@@ -1,7 +1,16 @@
+/* What a splice's sub-editor draws from: the splice's content, measured in
+   its own frame, and the projectors that frame draws. */
+type splice = {
+  segment: Segment.t,
+  measured: Measured.t,
+  projector_list: list(Id.t),
+};
 type t = {
   old: bool,
   segment: Segment.t,
   measured: Measured.t,
+  splices: Id.Map.t(splice),
+  splice_frames: Id.Map.t(Id.t),
   selection_ids: list(Id.t),
   term_data: TermData.t,
   terms: TermMap.t,
@@ -22,7 +31,7 @@ let t_of_sexp: Sexplib.Sexp.t => t;
 let yojson_of_t: t => Yojson.Safe.t;
 let t_of_yojson: Yojson.Safe.t => t;
 /* A refractor's syntax as its renderers see it, in the storage wrapper that
-   ProjectorInfo.mk_info removes. */
+   Refractors.to_projector removes. */
 let refractor_syntax_piece: (Id.t, TermData.t) => Base.piece;
 let mk:
   (
@@ -45,3 +54,9 @@ let calculate:
     t
   ) =>
   t;
+let splice_opt: (Id.t, t) => option(splice);
+/* The innermost splice whose content holds an id, and its cache entry. */
+let splice_containing_id: (Id.t, t) => option((Id.t, splice));
+/* Whether a frame (None, the root editor; Some(sid), a splice's sub-editor)
+   is the one that places an id on screen. */
+let frame_owns_id: (option(Id.t), Id.t, t) => bool;

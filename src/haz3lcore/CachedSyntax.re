@@ -1,7 +1,22 @@
+/* What a splice's sub-editor draws from: the splice's content, measured in
+ * its own frame, and the projectors that frame draws. */
+type splice = {
+  segment: Segment.t,
+  measured: Measured.t,
+  projector_list: list(Id.t),
+};
+
 type t = {
   old: bool,
   segment: Segment.t,
   measured: Measured.t,
+  /* Every splice in the segment, nested ones and those in projector syntax
+   * too, by its id, so that a sub-editor can be handed its splice and work
+   * from that alone. */
+  splices: Id.Map.t(splice),
+  /* Piece id to the id of the innermost splice whose frame positions it
+   * (see mk_splice_frames); ids in the root frame are absent. */
+  splice_frames: Id.Map.t(Id.t),
   selection_ids: list(Id.t),
   /* May differ from the term used for semantics: with shards missing,
    * that term is built from the canonically COMPLETED segment
@@ -47,6 +62,55 @@ let sexp_of_t = _ => failwith("Editor.Meta.sexp_of_t");
 let t_of_sexp = _ => failwith("Editor.Meta.t_of_sexp");
 let yojson_of_t = _ => failwith("Editor.Meta.yojson_of_t");
 let t_of_yojson = _ => failwith("Editor.Meta.t_of_yojson");
+
+let mk_splice_map =
+    (segment: Segment.t, shape_map: ProjectorCore.Shape.Map.t)
+    : Id.Map.t(splice) => {
+  let entry = (s: Base.splice): splice => {
+    segment: s.content,
+    measured: Measured.of_segment(s.content, shape_map, Id.Map.empty),
+    projector_list: Segment.frame_projector_ids(s.content),
+  };
+  Segment.splices(segment)
+  |> List.fold(~init=Id.Map.empty, ~f=(acc, s: Base.splice) =>
+       Id.Map.set(acc, ~key=s.id, ~data=entry(s))
+     );
+};
+
+/* Each piece id inside a splice, to its innermost splice: the frame whose
+ * measured map positions it. As in Measured, a projector's syntax is not
+ * measured but for the splices in it, so its other pieces are in no frame.
+ * Built once per segment, so that asking for an id's frame need not scan
+ * every splice's measured map. */
+let mk_splice_frames = (segment: Segment.t): Id.Map.t(Id.t) => {
+  let add = (frame: option(Id.t), id: Id.t, acc) =>
+    switch (frame) {
+    | None => acc
+    | Some(sid) => Id.Map.set(acc, ~key=id, ~data=sid)
+    };
+  let rec go = (frame, acc, seg: Segment.t) =>
+    List.fold(seg, ~init=acc, ~f=piece(frame))
+  and piece = (frame, acc, p: Base.piece) =>
+    switch (p) {
+    | Tile(t) =>
+      List.fold(t.children, ~init=add(frame, t.id, acc), ~f=go(frame))
+    | Grout(g) => add(frame, g.id, acc)
+    | Secondary(w) => add(frame, w.id, acc)
+    | Projector(pr) => in_projector(add(frame, pr.id, acc), pr.syntax)
+    | Splice(s) => go(Some(s.id), acc, s.content)
+    }
+  and in_projector = (acc, seg: Segment.t) =>
+    List.fold(seg, ~init=acc, ~f=(acc, p: Base.piece) =>
+      switch (p) {
+      | Splice(s) => go(Some(s.id), acc, s.content)
+      | Projector(pr) => in_projector(acc, pr.syntax)
+      | Tile(t) => List.fold(t.children, ~init=acc, ~f=in_projector)
+      | Grout(_)
+      | Secondary(_) => acc
+      }
+    );
+  go(None, Id.Map.empty, segment);
+};
 
 /* The refractor's syntax in the storage wrapper that Refractors.to_projector
  * removes. The term keeps its own parens: unwrapping them as well would
@@ -129,6 +193,8 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
     segment,
     term_data,
     measured,
+    splices: mk_splice_map(segment, projector_shapes),
+    splice_frames: mk_splice_frames(segment),
     selection_ids: Selection.selection_ids(z.selection),
     terms,
     projectors,
@@ -178,6 +244,7 @@ let refresh_shapes =
     refractor_rows,
     projector_errors,
     measured,
+    splices: mk_splice_map(old.segment, shape_map),
     cached_manuals: z.refractors.manuals,
     cached_ephemerals: z.refractors.multis.ephemerals,
     shape_info_map: info_map,
@@ -217,3 +284,28 @@ let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
       };
   };
 };
+
+let splice_opt = (id: Id.t, syntax: t): option(splice) =>
+  Id.Map.find(syntax.splices, id);
+
+/* The splice whose content holds the piece or term [id], if any. A
+ * splice's inside is measured in its own frame, so a decoration of the
+ * root frame must not place itself by such an id. */
+let splice_containing_id = (id: Id.t, syntax: t): option((Id.t, splice)) => {
+  open Util.OptUtil.Syntax;
+  let* sid = Id.Map.find(syntax.splice_frames, id);
+  let+ s = splice_opt(sid, syntax);
+  (sid, s);
+};
+
+/* Whether the frame [frame] (None for the root editor, Some(sid) for splice
+ * sid's sub-editor) owns the place of [id] on screen: an id inside a splice
+ * has its place only in that splice's frame, so other frames draw nothing
+ * anchored on it. */
+let frame_owns_id = (frame: option(Id.t), id: Id.t, syntax: t): bool =>
+  switch (frame, splice_containing_id(id, syntax)) {
+  | (None, None) => true
+  | (Some(frame_sid), Some((sid, _))) => Id.equal(frame_sid, sid)
+  | (None, Some(_))
+  | (Some(_), None) => false
+  };

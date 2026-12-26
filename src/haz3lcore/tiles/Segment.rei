@@ -51,6 +51,12 @@ let rescan: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
+/* Every splice in a segment, nested ones too: in tile children, projector
+   syntax and other splices' content. */
+let splices: Base.segment => list(Base.splice);
+/* The projectors a segment's own frame draws: not those in a splice or in
+   another projector's syntax, which other frames draw. */
+let frame_projector_ids: Base.segment => list(Util.Id.t);
 let ids: t => list(Util.Id.t);
 let first_string: list(Piece.piece) => Token.t;
 let last_string: list(Piece.piece) => Language.Token.t;
