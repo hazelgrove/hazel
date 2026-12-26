@@ -261,6 +261,7 @@ let item_programs = (~root): array(string) => {
     "module M = {\n  let x = 1;\n  let y = (2",
     "let m = (length=1, x=2)" ++ sep ++ "\nm.le",
     option_program(~root),
+    outer("  type T = Int", "let x : M.T = 1" ++ sep ++ "\nx + x"),
   |];
 };
 

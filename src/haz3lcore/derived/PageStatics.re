@@ -158,26 +158,7 @@ let other_sites = (s, id) =>
   Option.value_map(
     Statics.Map.lookup(id, s.info_map),
     ~default=[],
-    ~f=ci => {
-      /* A projected type is indicated at the dot but its reference is the label. */
-      let current_id =
-        switch ((ci: Info.t)) {
-        | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
-          Label.rep_id(label)
-        | InfoTyp(_)
-        | InfoExp(_)
-        | InfoPat(_)
-        | InfoTPat(_)
-        | InfoDrv(_)
-        | InfoMod(_)
-        | InfoSig(_)
-        | InfoMPat(_)
-        | InfoLabel(_)
-        | Secondary(_) => Info.id_of(ci)
-        };
-      Statics.Map.var_highlight_ids(s.info_map, ci)
-      |> List.filter(~f=id => !Id.equal(id, current_id));
-    },
+    ~f=Statics.Map.var_highlight_ids(s.info_map),
   );
 
 let sites = (s, id) => ask(s, s => other_sites(s, id));

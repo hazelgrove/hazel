@@ -67,32 +67,37 @@ let agreement = (~root, z) => {
         Option.bind(direct, ~f=Statics.Map.binding_site_of(map)),
       ),
     );
-    let expected =
-      Option.value_map(
-        direct,
-        ~default=[],
-        ~f=info => {
-          let indicated =
-            switch (info) {
-            | InfoTyp({
-                user_term: { term: ProdProjection(_, label), _ },
-                _,
-              }) =>
-              Label.rep_id(label)
-            | _ => Info.id_of(info)
-            };
-          List.filter(Statics.Map.var_highlight_ids(map, info), ~f=other =>
-            !Id.equal(other, indicated)
-          );
-        },
-      );
+    /* Membership is symmetric. Start at a recorded name, since the
+       caret on a projection can be an alias for its label, and a
+       builtin binding can live outside this program. */
+    let others = id => current(s.revision, Q.sites(source, id));
+    let group = id => [id, ...others(id)] |> List.sort(~compare=Id.compare);
+    let peers = others(id);
     require(
-      "other sites",
-      List.equal(
-        Id.equal,
-        current(s.revision, Q.sites(source, id)),
-        expected,
-      ),
+      "never highlight the indicated id",
+      !List.mem(peers, id, ~equal=Id.equal),
+    );
+    Option.iter(
+      List.find(peers, ~f=Id.Map.mem(map)),
+      ~f=other => {
+        let members = group(other);
+        require(
+          "all the other sites form one group",
+          List.length(members) == List.length(peers)
+          + 1
+          && List.for_all(peers, ~f=peer =>
+               List.mem(members, peer, ~equal=Id.equal)
+             ),
+        );
+        List.iter(members, ~f=site =>
+          if (Id.Map.mem(map, site)) {
+            require(
+              "the same group from every member",
+              List.equal(Id.equal, members, group(site)),
+            );
+          }
+        );
+      },
     );
     require(
       "projection",
