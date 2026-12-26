@@ -107,6 +107,30 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "completions of a page's unfinished editors outlive a pass over them",
+      `Quick,
+      () => {
+        let segs =
+          List.init(12, ~f=i =>
+            parse_segment("let x = (" ++ string_of_int(i) ++ " in x")
+          );
+        let pass = () => List.map(segs, ~f=CanonicalCompletion.for_editor);
+        let (first, second) = (pass(), pass());
+        check(
+          bool,
+          "each is completed",
+          true,
+          List.for_all(first, ~f=r => !List.is_empty(r.insertions)),
+        );
+        check(
+          bool,
+          "CanonicalCompletion.for_editor",
+          true,
+          List.equal(phys_equal, first, second),
+        );
+      },
+    ),
     /* The bound has to be above the number of projectors on a slide: the color
        slide has 147, and they are asked for in turn (2628/F25). */
     test_case(
