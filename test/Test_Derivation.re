@@ -724,9 +724,10 @@ type copy_source =
   | Completing(Selection.buffer);
 
 let prop_refresh_ids =
-  QCheck.Test.make(
-    ~name="a copy: same text, fresh ids, same probes, no completion",
+  QuickAndSlow.law(
+    ~quick=30,
     ~count=300,
+    "a copy: same text, fresh ids, same probes, no completion",
     QCheck.(
       quad(
         oneof_list(Sort.[Exp, Drv(Exp)]),
@@ -1503,7 +1504,9 @@ let tests = (
       `Quick,
       test_push_premise_fresh_ids,
     ),
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, prop_refresh_ids),
+  ]
+  @ prop_refresh_ids
+  @ [
     test_case(
       "stitch_term memo is bounded",
       `Quick,
