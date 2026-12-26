@@ -61,7 +61,8 @@ let restore = ((z, path, left, selected): context, whole): Zipper.t => {
         | [Piece.Tile(t), ...suf] =>
           let (seg, a) = Ancestor.unzip(child, t);
           (seg, [(a, (pre, suf)), ...ancestors]);
-        | _ => failwith("missing ancestor")
+        | [Grout(_) | Secondary(_) | Projector(_), ..._]
+        | [] => failwith("missing ancestor")
         };
       },
     );
