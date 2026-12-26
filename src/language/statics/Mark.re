@@ -71,6 +71,14 @@ type hidden_error =
   | Dependent(string,string)
   | Compare(string,string)
   | SeparateViews(string,string)
+  | ExpectedSum
+  | PatternOnly(string,string,string,option(string))
+  | PrivateMember(string,string)
+  | PrivateDeclared(string)
+  | ExposedReadonly(string)
+  | MisplacedPrivate
+  | PrivateInSignature
+  | MisplacedReadonly
   | ExtraMember(string);
 
 [@deriving (show({with_path:false}),sexp,yojson,variants)]

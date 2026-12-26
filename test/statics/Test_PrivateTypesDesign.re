@@ -572,7 +572,20 @@ let tests = (
         Test_Menhir.alco_check(source, term, Test_Menhir.menhir_parse(Test_Menhir.print_exp(term)));
       })
     ),
-    ...List.filter(rows, ~f=((_, { as_shown, _ })) => as_shown)
-       |> List.map(~f=case(~as_read=shown)),
+    ...List.filter_map(rows,~f=((name,row) as named) =>
+      if(String.is_substring(row.program,~substring=": { readonly type")){
+        switch(row.gives){
+        | Gives({ty,_}) => Some(Alcotest.test_case(name,`Quick,()=>{
+             let e=read(row.program);
+             let info=Test_Statics_Prelude.statics(e);
+             Alcotest.(check(list(string)))(row.program,[], Haz3lcore.ErrorPrint.all(info));
+             Alcotest.(check(option(string)))(row.program,Some(ty), Test_Statics_Prelude.synthesized_type(info,e) |> Option.map(~f=Language.Typ.pretty_print));
+           }))
+        | Errors([msg]) when String.is_substring(msg,~substring="can only be used") || String.is_substring(msg,~substring="is readonly in") =>
+          Some(Alcotest.test_case(name,`Quick,()=>Alcotest.(check(bool))(row.program,true,!List.is_empty(errors_by_term(row.program)))))
+        | Errors(_) => Some(case(~as_read=Fn.id,named))
+        }
+      }else{None;}
+    ),
   ],
 );

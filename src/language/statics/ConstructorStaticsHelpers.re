@@ -11,13 +11,13 @@ let syn_marks_match =
   };
 
 let ctr_ana_typ =
-    (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
+    (~pattern=false,ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
   Util.OptUtil.Syntax.(
     /* Normalize the head so an alias for an arrow (or a parenthesized
        arrow) is recognized as one. */
     switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
     | Arrow(_, ty_out) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
+      let* ctrs = Typ.get_sum_constructors(~pattern,ctx, ty_out);
       let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
       let+ ty_in = ty_entry;
       Arrow(ty_in, ty_out) |> Typ.temp;
@@ -42,7 +42,7 @@ let ctr_ana_typ =
     | TypTuple(_)
     | TypeMember(_)
     | Sig(_) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
+      let* ctrs = Typ.get_sum_constructors(~pattern,ctx, ty_ana);
       let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
       switch (ty_entry) {
       | None => ty_ana
@@ -72,7 +72,7 @@ let lookup_ctr_for_ana =
   };
 
 let syn_marks_ctr =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
+    (~pattern=false,ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
     : (Typ.t, list(Mark.t)) =>
   switch (ty) {
   /* The type elaboration recorded, its names read where the constructor now
@@ -80,7 +80,7 @@ let syn_marks_ctr =
   | Some(Some(ty)) => (Typ.resolve_vars(ctx, ty), [])
   | Some(None) => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
   | None =>
-    switch (ctr_ana_typ(ctx, ana, name)) {
+    switch (ctr_ana_typ(~pattern,ctx, ana, name)) {
     | Some(ty) => (ty, [])
     | None =>
       switch (lookup_ctr_for_ana(ctx, name, ana)) {
@@ -429,7 +429,7 @@ let pat_typ =
       ty: option(option(Typ.t)),
     )
     : (Typ.t, list(Mark.t)) => {
-  let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
+  let (syn, marks) = syn_marks_ctr(~pattern=true,ctx, name, ana, ty);
   /* When the expected type says nothing about a polymorphic constructor's
      type arguments (`case o | Some(n) => …` with `o` unannotated), it is
      used at unknown ones, as in expressions, rather than as its `poly`

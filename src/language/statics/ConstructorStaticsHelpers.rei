@@ -1,9 +1,9 @@
 include (module type of StaticsBase);
 let syn_marks_match:
   (Ctx.t, list(Typ.t), list(Id.t)) => (Typ.t, list(Mark.t));
-let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
+let ctr_ana_typ: (~pattern:bool=?, Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
 let syn_marks_ctr:
-  (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (~pattern:bool=?, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
 /* The constructor entry named [name] that the expected type [ana]
    selects: the one [ana]'s sum declares (None if that declaration is not

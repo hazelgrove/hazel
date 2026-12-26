@@ -373,7 +373,7 @@ let rec type_of =
               env,
               switch (TPat.tyvar_of_utpat(tp)) {
               | Some(name) => [
-                  Some(Sig.Type(TyVar.written(name), [], Some(ty))),
+                  Some(Sig.Type(TyVar.written(name), Visible(ty))),
                   ...members,
                 ]
               | None => [None, ...members]

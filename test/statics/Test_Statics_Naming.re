@@ -1381,7 +1381,7 @@ let has_type_member = (ty: Typ.t, name: string): bool => {
       ~f_sig=
         (continue, item) => {
           switch (Sig.member_of_item(item)) {
-          | Some(Type(label, _, _)) when String.equal(label, name) =>
+          | Some(Type(label, _)) when String.equal(label, name) =>
             found := true
           | Some(Type(_) | Val(_))
           | None => ()

@@ -849,7 +849,9 @@ let unfold_recursive: (Ctx.t, t) => option(t);
    tuple, which can have duplicate labels to remove. */
 let is_own_head: t => bool;
 
-let get_sum_constructors: (Ctx.t, t) => option(sum_map);
+let pattern_head: (Ctx.t,t) => t;
+let readonly_definition: (Ctx.t,t) => option(t);
+let get_sum_constructors: (~pattern:bool=?, Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */

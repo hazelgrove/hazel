@@ -77,8 +77,8 @@ let definitions_in =
         |> List.concat_map(~f=(member: Sig.member) => {
              let at = label => Typ.project(path, [label]);
              switch (member) {
-             | Type(_,_,None) => []
-             | Type(label, _, Some(def)) => [(at(label), def)]
+             | Type(_, Hidden(_, _)) => []
+             | Type(label, Visible(def)) => [(at(label), def)]
              | Val(label, typ) =>
                members_of(~depth=depth - 1, at(label), typ)
              };

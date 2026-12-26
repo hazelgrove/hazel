@@ -5000,6 +5000,30 @@ let hidden_path = (ctx:Ctx.t,ty:t) =>
 
 /* Paths are compared by their names, not by the definition of a member.
    A new path form only has to say which names it has here. */
+let readonly_definition = (ctx,head) =>
+  Util.OptUtil.Syntax.({
+    let* (path,name,_) = hidden_path(ctx,head);
+    let* module_type = path_type(ctx,path);
+    let* s = head_sig(ctx,module_type);
+    Sig.patterns(sig_members(~self=path,s),name);
+  });
+
+/* Only pattern consumers open a readonly sum. Its recursive occurrences
+   refer to the path, including when the sum is a family. */
+let pattern_head = (ctx,ty) => {
+  let ty = weak_head_normalize(ctx,ty);
+  let (head,args) = head_and_args(ty);
+  switch(readonly_definition(ctx,head)){
+  | None => ty
+  | Some(def) =>
+    let applied = List.fold(args,~init=def,~f=(fn,arg)=>temp(TypParamAp(fn,arg)));
+    switch(recursive_spine(applied)){
+    | Some(spine) => by_definition(~self=head,spine)
+    | None => applied
+    }
+  };
+};
+
 let same_hidden = (ctx,a,b) =>
   Option.is_some(hidden_path(ctx,a)) &&
   List.exists(called_by(ctx,a),~f=left =>
@@ -5317,7 +5341,7 @@ let fun_in = (~on_hidden=ignore, ~on_visit=ignore, ctx: Ctx.t, ty: t): option(fu
     | ProdExtension(_) =>
       let reduced=weak_head_normalize(ctx,ty);
       if(phys_equal(reduced,ty)){
-        Option.iter(hidden_path(ctx,ty),~f=((owner,_,_))=>on_hidden((ty,owner)));
+        if(Option.is_none(readonly_definition(ctx,ty))){Option.iter(hidden_path(ctx,ty),~f=((owner,_,_))=>on_hidden((ty,owner)));};
         None;
       }else {visit(reduced);};
     | Unknown(_)
@@ -5433,8 +5457,8 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
                  | Val(x, t1) =>
                    Sig.find_value(my, x)
                    |> Option.value_map(~default=false, ~f=go(ctx, t1))
-                 | Type(n,ps,None) => Option.exists(Sig.hidden_params(my,n),~f=qs=>List.length(ps)==List.length(qs))
-                 | Type(n, _, Some(t1)) =>
+                 | Type(n, Hidden(ps, sum)) => Option.exists(Sig.find_hidden(my,n),~f=((qs,other))=>List.length(ps)==List.length(qs) && Option.equal(go(ctx),sum,other))
+                 | Type(n, Visible(t1)) =>
                    Sig.find_type_def(my, n)
                    |> Option.value_map(~default=false, ~f=go(ctx, t1))
                  },
@@ -7021,14 +7045,19 @@ and meet_terms =
         switch (Sig.member_of_item(item)) {
         | None => Some((written, item, None))
         | Some(Val(x, ty)) => compared(ty, Sig.find_value(members2, x))
-        | Some(Type(x,ps,None)) =>
-          switch(Sig.hidden_params(members2,x)){
-          | Some(qs) when List.length(ps)!=List.length(qs) => None
+        | Some(Type(x, Hidden(ps, sum))) =>
+          switch(Sig.find_hidden(members2,x)){
+          | Some((qs,_)) when List.length(ps)!=List.length(qs) => None
+          | Some((_,other)) => switch(sum,other){
+            | (Some(a),Some(b)) => compared(a,Some(b))
+            | (None,None) => Some((written,item,None))
+            | _ => None
+            }
           | None when Sig.has_type(members2,x) => None
-          | None | Some(_) => Some((written,item,None))
+          | None => Some((written,item,None))
           }
-        | Some(Type(x, _, Some(_))) when Option.is_some(Sig.hidden_params(members2,x)) => None
-        | Some(Type(x, _, Some(ty))) =>
+        | Some(Type(x, Visible(_))) when Option.is_some(Sig.hidden_params(members2,x)) => None
+        | Some(Type(x, Visible(ty))) =>
           compared(ty, Sig.find_type_def(members2, x))
         };
       };
@@ -7638,13 +7667,14 @@ let is_own_head = (ty: t): bool =>
    `Done(3)` at `M.Res(Int)`, which lacks an argument, is no unknown name:
    `M`'s constructors are found by the expected type alone. Only once, as
    `type T(a) = T(a, a)` holds itself. */
-let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
+let get_sum_constructors = (~pattern=false,ctx: Ctx.t, ty: t): option(sum_map) => {
   let held = (ty: t): t =>
     switch (term_of(ty)) {
     | Unknown(Hole(MultiHole([Typ(ty)]))) => ty
     /* Every other form is the type itself. */
     | _ => ty
     };
+  let ty = pattern ? pattern_head(ctx,ty) : ty;
   let unfolded =
     Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
       unfold_recursive(ctx, held(ty))
@@ -7923,8 +7953,8 @@ let rec print_written = (ty: t): string =>
           | _ => "?"
           }
         )
-      | SigType(_, tp, t) =>
-        "type " ++ pretty_print_tvar(tp) ++ Option.value_map(t,~default="",~f=t=>" = " ++ print_written(t))
+      | SigType(q, tp, t) =>
+        (Grammar.equal_modifier(q,Readonly) ? "readonly type " : "type ") ++ pretty_print_tvar(tp) ++ Option.value_map(t,~default="",~f=t=>" = " ++ print_written(t))
       | SigModule(_, mp) => "module " ++ mpat_pretty_print(mp)
       | EmptyHole => "?"
       | Invalid(s) => s

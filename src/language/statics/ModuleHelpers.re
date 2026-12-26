@@ -291,7 +291,7 @@ let missing_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(Type(t, _, _)) =>
+       | Some(Type(t, _)) =>
          !Sig.has_type(have,t)
        | None => false
        }
@@ -306,7 +306,7 @@ let declared_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(Type(t, _, _)) =>
+       | Some(Type(t, _)) =>
          Sig.has_type(want,t)
        | None => false
        }
@@ -359,12 +359,12 @@ let without_extra_members =
 /* Open only the members this signature hides. The ordinary signature
    comparison checks the resulting types, including every value that uses
    the representation. An already abstract member remains abstract. */
-let define_hidden = (~by, items) =>
+let define_hidden = (~open_patterns=true,~by, items) =>
   List.map(items,~f=item =>
     switch(Sig.member_of_item(item)){
-    | Some(Type(name,params,None)) =>
-      switch(by(name,params)){
-      | Some(def) => Sig.item_of_member(Type(name,[],Some(def)))
+    | Some(Type(name, Hidden(params, patterns))) =>
+      switch(open_patterns ? Option.first_some(patterns,by(name,params)) : by(name,params)){
+      | Some(def) => Sig.item_of_member(Type(name, Visible(def)))
       | None => item
       }
     | _ => item
@@ -380,7 +380,7 @@ let at_written_signature =
       let written = ClosedSig.items(Sig.closed(ana_sig));
       let source = ClosedSig.items(Sig.closed(ty_sig));
       let ty_items = switch(self){
-      | Some(path) => define_hidden(~by=(name,_) => Some(Typ.project(path,[name])),source)
+      | Some(path) => define_hidden(~open_patterns=false,~by=(name,_) => Some(Typ.project(path,[name])),source)
       | None => source
       };
       let own = Typ.sig_members(Closed(ClosedSig.of_items(ty_items)));
@@ -420,7 +420,7 @@ let at_written_signature =
            );
       let signature = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
       let kept = signature(items);
-      List.exists(written,~f=item => switch(item.term){ | SigType(_, _,None)=>true | _=>false })
+      List.exists(written,~f=item => switch(item.term){ | SigType(Readonly,_,_) | SigType(_, _,None)=>true | _=>false })
       && Typ.is_consistent(ctx,signature(filled),kept) ? ana : kept;
     | (None, _)
     | (_, None) => ty
@@ -499,7 +499,7 @@ let sealed =
         Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
       | None => item
       }
-    | Some(Type(name, _, _))
+    | Some(Type(name, _))
         when List.exists(~f=String.equal(name), mismatched_types) =>
       switch (Sig.find_type_def(expected, name)) {
       | Some(expected) => Sig.map_typ(_ => expected, item)

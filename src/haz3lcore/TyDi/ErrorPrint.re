@@ -229,7 +229,7 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
          |> Sig.members
          |> List.filter_map(~f=(member: Sig.member) =>
               switch (member) {
-              | Type(t, _, _) => Some(name ++ "." ++ t)
+              | Type(t, _) => Some(name ++ "." ++ t)
               | Val(_) => None
               }
             );
@@ -333,6 +333,16 @@ let hidden_error: Mark.hidden_error => string =
   | Dependent(path,root) => "Type " ++ path ++ " is hidden, and " ++ root ++ " is not in scope outside"
   | Compare(path,owner) => "Values of type " ++ path ++ " cannot be compared: " ++ owner ++ " hides what the type is"
   | SeparateViews(name,owner) => "These signatures hide " ++ name ++ " separately; write type " ++ name ++ " = " ++ owner ++ "." ++ name ++ " or make the type a parameter of the signature"
+  | ExpectedSum => "Expected a sum type after readonly; type T without a definition hides it"
+  | PatternOnly(ctr,owner,name,maker) =>
+    "Constructor " ++ ctr ++ " of " ++ owner ++ "." ++ name ++ " can only be used in patterns outside of " ++ owner
+    ++ Option.value_map(maker,~default="",~f=x=>"; " ++ owner ++ "." ++ x ++ " makes one")
+  | PrivateMember(name,owner) => "Member " ++ name ++ " is private to " ++ owner
+  | PrivateDeclared(name) => "Member " ++ name ++ " is private but its signature declares it"
+  | ExposedReadonly(name) => "Type member " ++ name ++ " is readonly but its signature shows it"
+  | MisplacedPrivate => "private can only precede let"
+  | PrivateInSignature => "A signature cannot declare private members"
+  | MisplacedReadonly => "readonly must precede a type with a sum definition"
   | ExtraMember(name) => "Module has members its signature does not declare: " ++ name;
 
 let core_mark_string =
@@ -705,7 +715,7 @@ let sig_mark_string: Mark.t => string =
       let (kind, name) =
         switch (member) {
         | Val(name, _) => ("Member", name)
-        | Type(name, _, _) => ("Type member", name)
+        | Type(name, _) => ("Type member", name)
         };
       prn("%s %s is declared more than once in this signature", kind, name);
     }

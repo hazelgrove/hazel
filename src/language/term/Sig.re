@@ -59,11 +59,16 @@ let temp: term => t = term => {
    members share a name and kind. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type exposure =
+  | Visible(TermBase.Typ.t)
+  /* The optional sum describes the patterns available through the path.
+     It never defines the member for type comparison or normalization. */
+  | Hidden(list(TermBase.TPat.t), option(TermBase.Typ.t));
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  /* A definition includes its type abstractions. Only a declaration without
-     a definition carries the parameter patterns separately. */
-  | Type(Var.t, list(TermBase.TPat.t), option(TermBase.Typ.t));
+  | Type(Var.t, exposure);
 
 /* What a written item declares. */
 [@deriving show({ with_path: false })]
@@ -111,13 +116,29 @@ let read_mpat = (mp: TermBase.MPat.t): reading =>
   | MultiHole(_) => Incomplete
   };
 
+let rec is_sum = (ty:TermBase.Typ.t) => switch(ty.term){
+| Rec(_,body) | TypAbs(_,body) | Parens(body) | Projector(_,body) => is_sum(body)
+| Sum(_) | Unknown(_) => true
+| _ => false
+};
+let hidden_sum = (ty:TermBase.Typ.t) => {
+  let rec parameters = (ty:TermBase.Typ.t) => switch(ty.term){
+  | Rec(_,body) => parameters(body)
+  | TypAbs(tp,_) => TermBase.TPat.binders_of(tp)
+  | _ => []
+  };
+  Hidden(parameters(ty),Some(ty));
+};
+
 let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(_, p) => read_pat(p)
   | SigModule(_, mp) => read_mpat(mp)
+  | SigType(Readonly, {term: Var(name),_}, Some(ty)) =>
+    Member(Type(TyVar.written(name), hidden_sum(ty)))
   | SigType(_, { term: Var(name), _ }, Some(ty)) =>
-    Member(Type(TyVar.written(name), [], Some(ty)))
-  | SigType(_, tp,None) => switch(TermBase.TPat.alias_head(tp)) { | Some((name,_,params)) => Member(Type(TyVar.written(name),params,None)) | None => Incomplete}
+    Member(Type(TyVar.written(name), Visible(ty)))
+  | SigType(_, tp,None) => switch(TermBase.TPat.alias_head(tp)) { | Some((name,_,params)) => Member(Type(TyVar.written(name), Hidden(params, None))) | None => Incomplete}
   | SigType(_, _, _)
   | Invalid(_)
   | EmptyHole
@@ -171,8 +192,9 @@ let closed = (s: TermBase.signature): ClosedSig.t(t) =>
 let item_of_member = (m: member): t =>
   switch (m) {
   | Val(x, ty) => Build.Sig.sig_let(Build.Pat.asc(Build.Pat.var(x), ty))
-  | Type(name,params,None) => let head=Build.TPat.var(name); temp(SigType(Plain, List.is_empty(params) ? head : Build.TPat.param(head, params),None));
-  | Type(name, _, Some(ty)) => Build.Sig.sig_type(Build.TPat.var(name), ty)
+  | Type(name,Hidden(_,Some(ty))) => temp(SigType(Readonly,Build.TPat.var(name),Some(ty)))
+  | Type(name, Hidden(params, None)) => let head=Build.TPat.var(name); temp(SigType(Plain, List.is_empty(params) ? head : Build.TPat.param(head, params),None));
+  | Type(name, Visible(ty)) => Build.Sig.sig_type(Build.TPat.var(name), ty)
   };
 
 let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
@@ -379,7 +401,7 @@ let type_names = (ms: list(member)): list(Var.t) =>
   List.filter_map(
     ~f=
       fun
-      | Type(x, _, _) => Some(x)
+      | Type(x, _) => Some(x)
       | Val(_) => None,
     ms,
   );
@@ -389,7 +411,7 @@ let type_names = (ms: list(member)): list(Var.t) =>
 let same_kind = (a: member, b: member) =>
   switch (a, b) {
   | (Val(x, _), Val(y, _))
-  | (Type(x, _, _), Type(y, _, _)) => String.equal(x, y)
+  | (Type(x, _), Type(y, _)) => String.equal(x, y)
   | (Val(_), Type(_))
   | (Type(_), Val(_)) => false
   };
@@ -408,16 +430,17 @@ let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
   List.find_map(
     ~f=
       fun
-      | Type(x, _, Some(ty)) when String.equal(x, name) => Some(ty)
+      | Type(x, Visible(ty)) when String.equal(x, name) => Some(ty)
       | Val(_)
       | Type(_) => None,
     ms,
   );
 
-let hidden_params = (ms:list(member),name) =>
+let find_hidden = (ms:list(member),name) =>
   List.find_map(ms,~f=fun
-  | Type(x,params,None) when String.equal(x,name) => Some(params)
+  | Type(x,Hidden(params,patterns)) when String.equal(x,name) => Some((params,patterns))
   | Type(_) | Val(_) => None);
-
+let hidden_params = (ms,name) => Option.map(find_hidden(ms,name),~f=fst);
+let patterns = (ms,name) => Option.bind(find_hidden(ms,name),~f=snd);
 let hidden_kind = params => TypKind.arrows(List.map(params, ~f=_=>TypKind.Type), Type);
-let has_type = (ms,name) => List.exists(ms,~f=fun | Type(x,_,_) => String.equal(x,name) | Val(_) => false);
+let has_type = (ms,name) => List.exists(ms,~f=fun | Type(x, _) => String.equal(x,name) | Val(_) => false);

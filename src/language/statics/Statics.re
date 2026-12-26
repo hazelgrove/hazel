@@ -1334,7 +1334,7 @@ and uexp_to_info_map_core =
         [];
       } else {
         let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-          Coverage.check(
+          Coverage.check(~ctx,
             [p_constraint],
             Typ.normalize(p_ana.ctx, p_ana.ty),
           );
@@ -3437,7 +3437,7 @@ and uexp_to_info_map_core =
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], param_ty);
+            Coverage.check(~ctx,[p_constraint], param_ty);
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -3777,7 +3777,7 @@ and uexp_to_info_map_core =
 
       let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
       let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
-        Coverage.check(constraints, normalized_scrut_ty);
+        Coverage.check(~ctx,constraints, normalized_scrut_ty);
 
       let marks_match' =
         switch (exhaustiveness) {
@@ -4028,7 +4028,7 @@ and uexp_to_info_map_core =
         Option.value_map(declared_items, ~default=[], ~f=items =>
           List.map(ModuleHelpers.define_hidden(~by,items), ~f=(item: Sig.t) =>
             switch (Sig.member_of_item(item)) {
-            | Some(Type(label, _, _))
+            | Some(Type(label, _))
                 when List.mem(redefined, label, ~equal=String.equal) =>
               Sig.map_typ(_ => Unknown(Internal) |> Typ.temp, item)
             | Some(Type(_) | Val(_))
@@ -5664,7 +5664,7 @@ and upat_to_info_map =
         switch (ctr) {
         | Some(name) =>
           switch (
-            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
+            ConstructorStaticsHelpers.ctr_ana_typ(~pattern=true,ctx, ana, name)
             |> Option.bind(~f=MatchedTyp.arrow(ctx))
           ) {
           | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
@@ -5698,7 +5698,7 @@ and upat_to_info_map =
         cast_variables
         || Option.bind(
              ctr,
-             ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana),
+             ~f=ConstructorStaticsHelpers.ctr_ana_typ(~pattern=true,ctx, ana),
            )
         |> Option.is_none;
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, ~cast_variables, arg, m);
@@ -7399,6 +7399,8 @@ and sig_to_info_map =
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
   let own_marks: list(Mark.t) =
     switch (s_term.term) {
+    | SigLet(Private,_) | SigType(Private,_,_) | SigModule(Private,_) => [HiddenType(PrivateInSignature)]
+    | SigLet(Readonly,_) | SigType(Readonly,_,None) | SigModule(Readonly,_) => [HiddenType(MisplacedReadonly)]
     | Invalid(token) => [BadToken(token)]
     | MultiHole(_) => [IsMulti]
     | EmptyHole
@@ -7451,9 +7453,14 @@ and sig_to_info_map =
       );
     (p.typ_co_ctx, Sig(s_term), add_sig_info(m));
   | SigType(_, tp,None) => let (head,m) = utpat_to_info_map(~only_type,~ctx,~ancestors,~at_alias_head=true,~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),tp,m); (head.co_ctx,Sig(s_term),add_sig_info(m));
-  | SigType(_, tp, Some(t)) =>
+  | SigType(q, tp, Some(t)) =>
     let (co_ctx, m) =
       type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
+    let m = switch(q,member){
+    | (Readonly,Some(Type(_,Hidden(_,Some(ty))))) when !Sig.is_sum(ty) =>
+      append_mark_any(m,Typ(t),[HiddenType(ExpectedSum)])
+    | _ => m
+    };
     (co_ctx, Sig(s_term), add_sig_info(m));
   | SigModule(_, mp) =>
     let (co_ctx, _, m) =
