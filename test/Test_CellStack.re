@@ -179,6 +179,26 @@ let undo_view = () =>
     assert_ids("undo opens nothing", [], ids(step(joined, Globals(Undo))));
   });
 
+let logged = () =>
+  with_slide("let x = 1 in\nlet y = x in\ny", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let both = step(step(m, act(Open(y))), act(Open(x)));
+    let is_logged = (m, a) =>
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        act(a),
+        m,
+      ).
+        logged;
+    check(bool, "open", true, is_logged(m, Open(x)));
+    check(bool, "leave", true, is_logged(both, Leave(x, Right)));
+    check(bool, "close", true, is_logged(both, Close(x)));
+    check(bool, "whole program", true, is_logged(both, Join));
+  });
+
 let page = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -314,6 +334,7 @@ let tests = (
     test_case("an action closes the context menu", `Quick, menu),
     test_case("an unfinished in closes no editor", `Quick, swallowed),
     test_case("undo leaves open what is open", `Quick, undo_view),
+    test_case("the log has what opens and closes", `Quick, logged),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
   ],

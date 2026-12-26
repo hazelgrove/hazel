@@ -134,7 +134,13 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   let stay = () => return_quiet((s, whole));
   let focus = (s, whole) => {
     FocusEffect.schedule_cell();
-    return_quiet(~recalculate=true, ~scroll=Always, (s, whole));
+    /* Logged, or a replay would have no editor for the edits in it. */
+    return_quiet(
+      ~recalculate=true,
+      ~scroll=Always,
+      ~logged=true,
+      (s, whole),
+    );
   };
   let move = id => {
     let result =
