@@ -436,8 +436,9 @@ let seal =
       s: TermBase.signature,
     )
     : option(DHExp.t) => {
+  let signature = Typ.sig_members(s);
   let members =
-    Typ.sig_members(s)
+    signature
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(x, ty) => Some((x, ty))
@@ -456,12 +457,7 @@ let seal =
      mentions no type it does not bind, and a member of the same name
      placed first cannot capture a mention. */
   let is_type_member = name =>
-    List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
-      switch (m) {
-      | TypeManifest(member, _) => String.equal(member, name)
-      | Val(_) => false
-      }
-    );
+    Option.is_some(Sig.find_type_def(signature, name));
   let type_name = (item: Mod.t) =>
     switch (item.term) {
     | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
@@ -475,13 +471,25 @@ let seal =
     | ModuleMod(_)
     | ModVal(_) => None
     };
+  /* The definition of each type member, by its last item. */
+  let own_types =
+    List.foldi(items, ~init=String.Map.empty, ~f=(i, types, item) =>
+      switch (item.term, type_name(item)) {
+      | (ModType(_, ty), Some(name)) =>
+        Map.set(types, ~key=name, ~data=(i, ty))
+      | (ModType(_), None)
+      | (
+          Invalid(_) | EmptyHole | MultiHole(_) | ModLet(_) | ModVal(_) |
+          ModRenamed(_) |
+          ModExp(_) |
+          ModuleMod(_),
+          _,
+        ) => types
+      }
+    );
   let is_last_of_name = (i, name) =>
-    !
-      List.existsi(items, ~f=(j, later) =>
-        j > i && Option.equal(String.equal, type_name(later), Some(name))
-      );
-  let is_declared = x =>
-    List.exists(members, ~f=((y, _)) => String.equal(x, y));
+    Option.exists(Map.find(own_types, name), ~f=((j, _)) => i == j);
+  let is_declared = x => Option.is_some(Sig.find_value(signature, x));
   /* A member that the signature does not declare but keeps, and that a hole
      item after it may bind again. The module then stays in a cast to `{ ? }`,
      where such a member is not taken to be known, and the declared ones before
@@ -573,22 +581,6 @@ let seal =
     )
     |> fst
     |> List.rev;
-  /* The definition of each type member, by its last item. */
-  let own_types =
-    List.foldi(items, ~init=String.Map.empty, ~f=(i, types, item) =>
-      switch (item.term, type_name(item)) {
-      | (ModType(_, ty), Some(name)) =>
-        Map.set(types, ~key=name, ~data=(i, ty))
-      | (ModType(_), None)
-      | (
-          Invalid(_) | EmptyHole | MultiHole(_) | ModLet(_) | ModVal(_) |
-          ModRenamed(_) |
-          ModExp(_) |
-          ModuleMod(_),
-          _,
-        ) => types
-      }
-    );
   let type_member = (name, ty) =>
     switch (Map.find(own_types, name)) {
     | Some((_, own)) => meet_for_good(own, ty)
@@ -605,7 +597,7 @@ let seal =
       );
     let is_known = in_items =>
       through_unknown && has_hole ? Lazy.force(in_items) : true;
-    List.for_all(Typ.sig_members(s), ~f=(m: Sig.member) =>
+    List.for_all(signature, ~f=(m: Sig.member) =>
       switch (m) {
       | Val(x, _) =>
         (has_hole || Set.mem(names, x))
@@ -636,9 +628,7 @@ let seal =
              members
              |> List.map(~f=((x, ty: Typ.t)) => {
                   let d =
-                    switch (
-                      Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
-                    ) {
+                    switch (Mod.find_binding(bindings, x)) {
                     /* A cast that only leaves out other members
                        (ModuleHelpers.leave_out). */
                     | Some(v) when Typ.is_syn_switch(ty) => v
@@ -654,7 +644,7 @@ let seal =
                  |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
                : [];
            let type_members =
-             Typ.sig_members(s)
+             signature
              |> List.filter_map(~f=(m: Sig.member) =>
                   switch (m) {
                   | TypeManifest(name, ty) =>
