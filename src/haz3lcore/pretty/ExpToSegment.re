@@ -4988,14 +4988,14 @@ let append_spaced =
   };
 
 /* Parentheses the printer put around a part that turns out to lack a first or
-   last delimiter, its own or one of a form inside it, come off again: they
+   last delimiter come off again: they
    would pair with the delimiter that is there (`(1 : (a > b, c)` closes the
    type and not the tuple, `(module M = { let x = 1 in x); 2 }` crosses the
    braces). [written] are the ids of the term as it was before any were added. */
 let rec drop_crossed_parens =
         (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
         : Segment.t => {
-  let rec is_open = (p: Piece.t) =>
+  let is_open = (p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
       !Tile.has_end(Left, t)
@@ -5004,7 +5004,9 @@ let rec drop_crossed_parens =
          cannot take the closing paren. */
       || !Tile.has_end(Right, t)
       && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1)
-      || List.exists(t.children, ~f=List.exists(~f=is_open))
+    /* What a tile's children lack is no matter: they are between two of its
+       delimiters, and nothing outside pairs with a delimiter in there. In
+       `(1 + [2 + (3]) * 4` the last `)` closes the first `(`. */
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
