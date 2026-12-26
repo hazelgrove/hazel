@@ -1074,6 +1074,35 @@ let tests = (
         check(bool, "shown", true, shows_fix(printed(false)));
       },
     ),
+    test_case(
+      "A constructor's cast is hidden only if its own type says it all",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let shows_cast = (own, cast) =>
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...exp_to_segment_settings,
+              show_ascriptions: true,
+            },
+            Exp.asc(Exp.constructor("A", Some(Some(own))), cast),
+          )
+          |> print_seg
+          |> String.is_substring(~substring=":");
+        let to_t = arg => Typ.arrow(arg, Typ.var("T"));
+        let unknown = Typ.unknown(Hole(EmptyHole));
+        let int = Typ.int();
+        check(bool, "same type", false, shows_cast(to_t(int), to_t(int)));
+        check(bool, "less", false, shows_cast(to_t(int), to_t(unknown)));
+        check(bool, "more", true, shows_cast(to_t(unknown), to_t(int)));
+        check(
+          bool,
+          "another",
+          true,
+          shows_cast(to_t(int), to_t(Typ.bool())),
+        );
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
