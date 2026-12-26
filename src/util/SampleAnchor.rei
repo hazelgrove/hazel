@@ -1,6 +1,7 @@
 /* Gesture-keyed one-shot horizontal scroll for Left/Right sample navigation:
    `capture` records the target sample at keydown, and `consume` after the
-   next render scrolls it into a comfort band. It never fires on unrelated
+   next render requests a scroll after the displays have been placed and
+   before the menu anchors are read. It never fires on unrelated
    re-renders. Vertical shifts are RefractorShift's.
 
    Without `~scope`, the target is the sample beside the caret. Probe-level

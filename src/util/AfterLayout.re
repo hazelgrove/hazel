@@ -1,26 +1,25 @@
 open Js_of_ocaml;
 
-/* Reading layout without forcing it. A ResizeObserver reports after the
-   browser lays a frame out and before it paints, so reads there cost no
-   layout of their own. One observer serves every hook. Scrolling needs
-   layout but does not invalidate it, and changes where anchors appear.
-   Scroll first, then measure changed elements and run requested reads.
-   Only then may the writes change the layout. Schedule and watch from
-   outside a pass (after_display or an event). Doing so inside a pass
-   would deliver a frame late. An idle frame leaves the observer alone. */
+/* One ResizeObserver for all clients. Its callback runs after layout
+   and before paint. See AfterLayout.rei for the order within the pass.
+   An idle frame leaves the observer alone. */
 
 type write = unit => unit;
 type read = unit => write;
+type change =
+  | Place
+  | Compensate;
 
 /* gets the elements it watches whose border box changed size (each first
    once watched, unless 0×0); it reads, as part of a pass */
 type watcher = list(Js.t(Dom_html.element)) => write;
 
 type request =
+  | Prepare(change, read)
   | Scroll(unit => unit)
   | Read(read);
 let pending: ref(list(request)) = ref([]);
-let watchers: ref(array(watcher)) = ref([||]);
+let watchers: ref(array((change, watcher))) = ref([||]);
 
 let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
   try(f()) {
@@ -61,16 +60,15 @@ let pass =
       },
     );
   };
-  let (scrolls, reads) =
-    List.partition_map(
-      List.rev(pending^),
-      ~f=
-        fun
-        | Scroll(f) => Either.First(f)
-        | Read(f) => Either.Second(f),
+  let (placements, scrolls, reads) =
+    List.fold(pending^, ~init=([], [], []), ~f=((p, s, r), request) =>
+      switch (request) {
+      | Prepare(kind, f) => ([(kind, f), ...p], s, r)
+      | Scroll(f) => (p, [f, ...s], r)
+      | Read(f) => (p, s, [f, ...r])
+      }
     );
   pending := [];
-  List.iter(scrolls, ~f=f => guard("scroll", f, ()));
   let watched =
     List.filter_map(
       ~f=
@@ -78,13 +76,29 @@ let pass =
           switch (changed[w]) {
           | [] => None
           | [_, ..._] as els =>
-            Some(guard("watcher", () => (watchers^[w])(els), () => ()))
+            let (kind, f) = watchers^[w];
+            Some((kind, (() => f(els))));
           },
       List.init(Array.length(changed), ~f=Fun.id),
     );
-  let writes =
-    watched @ List.map(~f=read => guard("read", read, () => ()), reads);
-  List.iter(~f=write => guard("write", write, ()), writes);
+  let batch = reads => {
+    let writes = List.map(reads, ~f=f => guard("read", f, () => ()));
+    List.iter(writes, ~f=f => guard("write", f, ()));
+  };
+  let (moves, corrections) =
+    List.partition_map(
+      watched @ placements,
+      ~f=
+        fun
+        | (Place, f) => Either.First(f)
+        | (Compensate, f) => Either.Second(f),
+    );
+  batch(moves);
+  /* Both corrections see the new box sizes and neither sees the
+     other's scroll. A change of size can itself clamp a scroll. */
+  batch(corrections);
+  List.iter(scrolls, ~f=f => guard("scroll", f, ()));
+  batch(reads);
 };
 
 /* made on first use: there is no ResizeObserver outside a browser */
@@ -127,12 +141,14 @@ let coalesce = (queue, f) => {
     };
 };
 
+let prepare = (kind, read) =>
+  coalesce(f => enqueue(Prepare(kind, f)), read);
 let once = (read: read) => coalesce(schedule, read);
 let scroll = f => coalesce(f => enqueue(Scroll(f)), f);
 
 /* registers a watcher, for [watch] */
-let watcher = (f: watcher): int => {
-  watchers := Array.append(watchers^, [|f|]);
+let watcher = (kind, f: watcher): int => {
+  watchers := Array.append(watchers^, [|(kind, f)|]);
   Array.length(watchers^) - 1;
 };
 

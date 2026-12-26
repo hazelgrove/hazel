@@ -104,6 +104,8 @@ module View: {
       ~editors: Editors.Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;
+  let request_visible_rows:
+    (~inject: Update.t => Ui_effect.t(unit), Model.t) => unit;
   let main_view:
     (
       ~get_log_and: (string => unit) => unit,
