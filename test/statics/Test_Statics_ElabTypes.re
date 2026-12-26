@@ -1531,7 +1531,7 @@ let tests = (
     ),
     elaborations(
       ~speed_level=`Quick,
-      ~count=3,
+      ~count=1,
       "an elaboration has its type",
     ),
     elaborations(

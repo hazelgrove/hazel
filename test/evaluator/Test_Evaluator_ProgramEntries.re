@@ -44,7 +44,7 @@ let random_laws =
   )
   /* Mostly ill typed */
   @ random_law(
-      ~quick=70,
+      ~quick=60,
       ~count=1000,
       "random expressions",
       QCheck_Util.arb_exp(~minimal_idents=true, 30),

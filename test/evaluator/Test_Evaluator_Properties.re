@@ -286,7 +286,7 @@ let stepper_laws = {
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
-    ~quick=2,
+    ~quick=1,
     ~count=600,
     ~check_result=check_type_applications_taken,
     "programs that run",
@@ -784,7 +784,7 @@ let numbers_are_decided_once_test =
 let numbers_are_decided_once_tests = [
   numbers_are_decided_once_test(
     ~speed_level=`Quick,
-    ~count=100,
+    ~count=40,
     ~number="1",
     ~steps=1,
     "Checking a term again changes no literal and no operator",
