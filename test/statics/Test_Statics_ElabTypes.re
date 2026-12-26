@@ -97,6 +97,47 @@ and element = (ty: found): found =>
   | _ => None
   };
 
+/* The type that the pattern of a function that takes a [ty] casts what it binds
+   to. What binds nothing needs no cast. */
+let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
+  switch (p.term) {
+  | Asc(_, ty) => ty
+  | _ when List.is_empty(Pat.bindings(p)) => ty
+  | Parens(p)
+  | Projector(_, p) => cast_by(p, ty)
+  | Tuple(ps) =>
+    let tys =
+      switch (head(ty)) {
+      | Prod(tys) when List.length(tys) == List.length(ps) =>
+        List.map(tys, ~f=TupleEntry.value)
+      /* Only a tuple of as many entries says what each of these is. */
+      | _ => List.map(ps, ~f=_ => unknown)
+      };
+    Prod(
+      TupleEntry.with_values(
+        ps,
+        List.map2_exn(ps, tys, ~f=(p, ty) =>
+          cast_by(TupleEntry.value(p), ty)
+        ),
+      ),
+    )
+    |> temp;
+  | Ap(fn, p) =>
+    switch (head(ty), Pat.ctr_name(fn)) {
+    | (Sum(entries), Some(c)) =>
+      switch (ConstructorMap.get_entry(c, entries)) {
+      | Some(Some(payload)) when at_least(cast_by(p, payload), payload) => ty
+      | Some(Some(_))
+      | Some(None)
+      | None => unknown
+      }
+    /* Only a sum says what a constructor holds. */
+    | _ => unknown
+    }
+  /* No other pattern casts what it takes. */
+  | _ => unknown
+  };
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -134,19 +175,19 @@ let rec type_of =
           List.map(entries, ~f=entry => go(TupleEntry.value(entry))),
         );
       Prod(TupleEntry.with_values(entries, tys)) |> temp;
-    | ListLit([]) => Some(List(unknown) |> temp)
-    | ListLit(es) =>
-      let+ ty = one(List.map(es, ~f=go));
+    /* It carries the type its elements were cast to. */
+    | ListLit((es, ty)) =>
+      let+ ty = one([Some(ty), ...List.map(es, ~f=go)]);
       List(ty) |> temp;
-    | Cons(e1, e2) =>
+    | Cons(e1, e2, ty) =>
       let hd = go(e1);
       let tl = go(e2);
       let list = Option.map(hd, ~f=ty => List(ty) |> temp);
-      one([list, tl]);
-    | ListConcat(e1, e2) =>
+      one([Some(List(ty) |> temp), list, tl]);
+    | ListConcat(e1, e2, ty) =>
       let ty1 = go(e1);
       let ty2 = go(e2);
-      one([ty1, ty2]);
+      one([Some(List(ty) |> temp), ty1, ty2]);
     | If(e0, e1, e2) =>
       ignore(go(e0));
       let ty1 = go(e1);
@@ -169,6 +210,13 @@ let rec type_of =
         | _ => None
         };
       type_of(~at, bound(p, written) @ env, def);
+    /* It says what its parameter is, and has to cast its argument to that if
+       it takes something of it. */
+    | Fun(p, _, Some(ty), _)
+        when
+          !List.is_empty(Pat.bindings(p)) && !at_least(cast_by(p, ty), ty) =>
+      at(e, Types([cast_by(p, ty), ty]));
+      None;
     | Fun(p, body, Some(ty), _) =>
       let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
       Arrow(ty, out) |> temp;
@@ -412,7 +460,7 @@ let rec ill_held = (v: Exp.t): option(string) => {
     | (Asc(_), _) => true
     | (Parens(v), _) => is_of(v, ty)
     | (Atom(a), Atom(c)) => Atom.equal_cls(Atom.cls_of_t(a), c)
-    | (ListLit(vs), List(ty)) => List.for_all(vs, ~f=is_of(_, ty))
+    | (ListLit((vs, _)), List(ty)) => List.for_all(vs, ~f=is_of(_, ty))
     | (Tuple(vs), Prod(tys)) =>
       List.length(vs) == List.length(tys)
       && List.for_all2_exn(vs, tys, ~f=(v, ty) =>
@@ -449,9 +497,9 @@ let rec ill_held = (v: Exp.t): option(string) => {
     }
   | Asc(v, _)
   | Parens(v) => ill_held(v)
-  | ListLit(vs) => all(vs)
+  | ListLit((vs, _)) => all(vs)
   | Tuple(entries) => all(List.map(entries, ~f=TupleEntry.value))
-  | Cons(v1, v2)
+  | Cons(v1, v2, _)
   | BinOp(_, v1, v2)
   | Ap(_, v1, v2) => all([v1, v2])
   | _ => None
@@ -1262,9 +1310,32 @@ let label_not_known_yet =
     )
   );
 
+/* A cast is only for what a pattern binds, so where it binds nothing the
+   elaboration has none, and none is missing. */
+let parameter_binding_nothing =
+  Alcotest.(
+    test_case("a parameter with a part that binds nothing", `Quick, () =>
+      List.iter(
+        [
+          "fun (x, 1) -> x",
+          "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
+          "type S = + A + B in let f : (Int, S) -> Int = fun (x, A) -> x in f(2, A)",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
+    parameter_binding_nothing,
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
