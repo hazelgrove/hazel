@@ -1,9 +1,9 @@
 /* A program's items by piece structure alone. A level is the program's top
-   level, a module literal's member list or a member that is a let chain; its
-   spans are its items, whose slices partition it. Split down to definitions,
-   never inside one. A signature's body is not a level: what is per item takes
-   the item it is in whole. Pure: no parse, no statics. Levels are memoized on
-   their pieces.
+   level, a module literal's members or a let chain. Its spans partition
+   that level. A definition can contain another level. Lists and cases
+   have their own grouping in the parser, so [collection] locates their
+   contents without partitioning them. A signature stays in its item.
+   Levels are memoized on their pieces and require no parse or statics.
 
    Completion cuts the top level finer than this (Segment.top_items). Here an
    unfinished `let x =` holds all that follows it, as it does in the parse;
@@ -101,6 +101,15 @@ type site =
 let brace_of: (array(Piece.t), site) => option((int, Tile.t));
 /* the span's definition body, if it is a definition */
 let site_of: (level, int) => option(site);
+/* A complete list or case and its contents. */
+let collection_child: Piece.t => option((Tile.t, Segment.t));
+/* A list or case in the item, and the path of tiles whose last
+   children lead to its interior. */
+type interior = {
+  path: list((int, Tile.t)),
+  content: Segment.t,
+};
+let collection: (level, int) => option(interior);
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);
 /* levels built, cumulative: observability for tests */

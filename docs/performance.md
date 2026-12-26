@@ -439,6 +439,70 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
   "let chain" "nested lets"
 ```
 
+For a digit inside **one large definition**, use the same bundle and
+counter directly. Choose `module`, `list`, `table`, `case`, `chain`,
+`member-chain` or `chain-case` and a positive size (members, elements,
+rows, rules or local bindings). Compare `chain` with `member-chain` to
+edit the same function alone and inside a module. For collections in
+local bindings use `local-table`, `local-list` or `local-case`.
+`member-local-table` puts the table inside a second function in a
+member. In `inline-local-table` the member shares both brace lines.
+
+```sh
+node --stack-size=8192 -r ./bench/scaling/count_work.js \
+  _build/default/bench/scaling/scaling.bc.js --definition table 500
+```
+
+This prints edits at the first, middle and last number. Each starts from
+the original text with fresh IDs and its own warm measurement cache.
+The four work counts are the action, the editor calculation
+with the old statics, the semantic read and the fresh statics. This separates
+the path to the next draw from work the browser can defer. It excludes the
+draw itself. The last columns count chunks measured anew, items parsed
+and total chunks. These diagnostic sizes do not run in CI.
+
+CI edits a number in the middle of each 64-line shape. A single rebuilt
+chunk can be the entire definition, so the budgets count lines measured
+again. For a list of numbers the parser keeps the grouping. For a table
+or a case it also keeps the terms of unchanged rows or patterns.
+
+A function with local definitions can keep the very same terms and still
+copy every binding back into the program maps. The chain budget therefore
+also counts the term bindings contributed by changed items. Each enclosing
+`let` needs its new body. Only the edited definition needs a new pattern
+or value. A separate budget checks a table in a function with just one
+or two local definitions. Counting skeleton builds also catches a second
+read of the rows during collection of a member's whitespace.
+
+To time **keydown to the changed token** in Chromium, build each version
+with `dune build --profile release src/web/www` and serve the two sites on
+localhost. Use a machine with Chromium and Node's `playwright-core`
+available. Set `CHROMIUM` if the executable is outside `/usr/bin`.
+Use the scaling bundle from the new checkout for both sites.
+
+```sh
+dune build --profile release bench/scaling/scaling.bc.js
+ulimit -s 32768
+node bench/scaling/typing.js _build/default/bench/scaling/scaling.bc.js \
+  "$BASE_URL" "$HEAD_URL" 2000 table list case chain member-chain local-table
+```
+
+This alternates five times, with one fresh headless browser per turn.
+It pastes the generated program into Scratch, waits for the result,
+clicks after the middle number and types ten ones. One JSON line per
+turn gives the starting one-minute load average, the chunk count and
+ten pairs of times in milliseconds. Both start at keydown. `total` ends
+at the mutation containing the edited token and `next` at the following
+animation frame callback. Neither measures physical display latency.
+Keep the first keys when computing the median and report the range of
+the five turn medians. Compare the first key with keys six through ten
+to see whether warming up matters.
+
+The scaling harness also checks two smaller comparisons on startup.
+Replacing a list must stay within 88% of reading it once, and restoring
+unchanged siblings must take at most twice the work of scanning them.
+Both use the block counter.
+
 ### When it fails
 
 The message gives the family, the stage, the work at each size and the factor

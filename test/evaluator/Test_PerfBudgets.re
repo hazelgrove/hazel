@@ -743,9 +743,183 @@ let drawer_test = () => {
   within_budget("drawer, 200 runs", ~what=Nodes, ~budget=123, nodes^);
 };
 
+let change_number = (~root, name, n, seg) => {
+  open Haz3lcore;
+  let (edited, found) =
+    CorpusUtil.edit_token(
+      ~keep_id=true,
+      ~needle=EditorWork.literal(n / 2),
+      ~repl="77777",
+      seg,
+    );
+  check(bool, name ++ " edit", true, found);
+  let before = MakeTerm.program(~root, seg);
+  (before, edited);
+};
+
+let count_retained =
+    (before: Haz3lcore.MakeTerm.t, after: Haz3lcore.MakeTerm.t) =>
+  Id.Map.fold(after.terms, ~init=0, ~f=(~key, ~data, count) =>
+    Option.exists(Id.Map.find(before.terms, key), ~f=phys_equal(data))
+      ? count + 1 : count
+  );
+
+/* One local binding can own a table. The rows must still be separate
+   contributions to the program maps. */
+let short_chain = locals => {
+  open Haz3lcore;
+  let n = 16;
+  let table = EditorWork.definition(Rows, n);
+  let source =
+    "let f = fun x -> "
+    ++ (locals == 2 ? "let y = x in " : "")
+    ++ table
+    ++ " in 1";
+  let seg = CorpusUtil.seg_of(source);
+  let (before, edited) = change_number(~root=Exp, "local table", n, seg);
+  let after = MakeTerm.program(~root=Exp, ~previous=seg, edited);
+  let retained = count_retained(before, after);
+  Printf.printf("PERF %d locals: %d terms retained\n", locals, retained);
+  check(bool, "unchanged local rows", true, retained >= 7 * (n - 1));
+};
+
+/* Rebuilding a single chunk can still mean redrawing the entire file.
+   Count the lines actually measured and the retained operands too. */
+let definition_test = (~root: Sort.t=Exp, shape) => {
+  open Haz3lcore;
+  let n = 64;
+
+  let name = EditorWork.name(shape);
+  let seg =
+    CorpusUtil.seg_of(
+      ~root,
+      Sort.equal(root, Mod)
+        ? EditorWork.member_function(n) : EditorWork.definition(shape, n),
+    );
+  let (before, edited) = change_number(~root, name, n, seg);
+  let added = MakeTerm.Incr.terms_added^;
+  let kept = MakeTerm.Incr.skels_kept^;
+  let built = Segment.skels_built^;
+  let after = MakeTerm.program(~root, ~previous=seg, edited);
+  /* The row, the local item and its enclosing frames. Collecting
+     comments on the member must not group any of them a second time. */
+  let limit =
+    switch (shape) {
+    | EditorWork.Rows => Some(4)
+    | LocalRows => Some(7)
+    | MemberLocalRows => Some(13)
+    | InlineLocalRows => Some(10)
+    | MemberBindings => Some(8)
+    | Bindings
+    | BindingsToRules
+    | Rules
+    | Members
+    | Elements
+    | LocalRules
+    | LocalElements => None
+    };
+  Option.iter(
+    limit,
+    ~f=max => {
+      let count = Segment.skels_built^ - built;
+      Printf.printf("PERF %s: %d skeletons built\n", name, count);
+      check(bool, name ++ " groups each segment once", true, count <= max);
+    },
+  );
+  check(
+    int,
+    name ++ " program and definition skeletons",
+    switch (shape) {
+    | EditorWork.MemberLocalRows => 5
+    | InlineLocalRows => 4
+    | MemberBindings
+    | LocalRows
+    | LocalElements
+    | LocalRules => 3
+    | Bindings
+    | BindingsToRules
+    | Elements
+    | Rows
+    | Rules
+    | Members => 2
+    },
+    MakeTerm.Incr.skels_kept^ - kept,
+  );
+  if (Poly.equal(shape, EditorWork.Bindings)) {
+    /* Each let on the path gets a new body. Its untouched pattern
+       and value must already be in the union. */
+    let written = MakeTerm.Incr.terms_added^ - added;
+    Printf.printf("PERF %s: %d terms added\n", name, written);
+    check(
+      bool,
+      name ++ " only the frame and changed item added",
+      true,
+      written <= n + 8,
+    );
+  };
+  let retained = count_retained(before, after);
+  Printf.printf("PERF %s: %d terms retained\n", name, retained);
+  /* A list keeps its grouping and lines. Only a closed segment
+     (a row or a pattern) or an item also keeps its terms. */
+  let per_line =
+    switch (shape) {
+    | Members => 3
+    | LocalElements
+    | Elements => 0
+    | MemberLocalRows
+    | InlineLocalRows
+    | LocalRows
+    | Rows => 7
+    | LocalRules
+    | Rules => 1
+    | MemberBindings
+    | Bindings
+    | BindingsToRules => 2
+    };
+  if (per_line > 0) {
+    check(
+      bool,
+      name ++ " retained terms from untouched lines",
+      true,
+      retained >= per_line * (n - 1),
+    );
+  };
+  let empty = Id.Map.empty;
+  let old = Measured.program(~root, seg, empty, empty);
+  let current =
+    Measured.program(
+      ~root,
+      ~previous=(seg, empty, empty),
+      edited,
+      empty,
+      empty,
+    );
+  let lines =
+    Array.foldi(current.chunks, ~init=0, ~f=(i, lines, c) =>
+      phys_equal(c.c_flat, old.chunks[i].c_flat) ? lines : lines + c.c_height
+    );
+  check(int, name ++ " lines remeasured", 1, lines);
+};
+
 let tests = (
   "PerfBudgets",
-  [
+  List.map(EditorWork.definitions, ~f=shape =>
+    test_case("One changed line in a " ++ EditorWork.name(shape), `Quick, () =>
+      definition_test(shape)
+    )
+  )
+  @ [
+    test_case("One changed local definition at Mod", `Quick, () =>
+      definition_test(~root=Mod, Bindings)
+    ),
+    test_case(
+      "Tables in short chains",
+      `Quick,
+      () => {
+        short_chain(1);
+        short_chain(2);
+      },
+    ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),

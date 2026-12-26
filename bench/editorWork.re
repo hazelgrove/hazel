@@ -45,6 +45,107 @@ let nested_functions = (~name: int => string, n: int): string => {
   );
 };
 
+/* One definition, each line with a distinct number for the caret. Share the
+   programs between block counts, the edit generators and the work budgets. */
+type definition =
+  | Members
+  | Elements
+  | Rows
+  | Rules
+  | Bindings
+  | MemberBindings
+  | BindingsToRules
+  | LocalRows
+  | LocalElements
+  | LocalRules
+  | MemberLocalRows
+  | InlineLocalRows;
+let definitions = [
+  Members,
+  Elements,
+  Rows,
+  Rules,
+  Bindings,
+  MemberBindings,
+  BindingsToRules,
+  LocalRows,
+  LocalElements,
+  LocalRules,
+  MemberLocalRows,
+  InlineLocalRows,
+];
+let name =
+  fun
+  | Members => "module"
+  | Elements => "list"
+  | Rows => "table"
+  | Rules => "case"
+  | Bindings => "chain"
+  | MemberBindings => "member-chain"
+  | BindingsToRules => "chain-case"
+  | LocalRows => "local-table"
+  | LocalElements => "local-list"
+  | LocalRules => "local-case"
+  | MemberLocalRows => "member-local-table"
+  | InlineLocalRows => "inline-local-table";
+let literal = i => string_of_int(10000 + i);
+let local_body = n =>
+  String.concat(
+    "\n  ",
+    List.init(n, i => Printf.sprintf("let x%d = %s in", i, literal(i))),
+  )
+  ++ "\n  x";
+let member_function = n => "let f = fun x ->\n  " ++ local_body(n);
+let definition = (shape, n) => {
+  let lines = (sep, f) =>
+    String.concat(sep, List.init(n, i => f(i, literal(i))));
+  switch (shape) {
+  | Members =>
+    "module M = {\n"
+    ++ lines(";\n", Printf.sprintf("  let x%d = %s"))
+    ++ "\n} in 0"
+  | Elements =>
+    "let xs = [\n" ++ lines(",\n", (_, s) => "  " ++ s) ++ "\n] in 0"
+  | Rows =>
+    "let xs = [\n"
+    ++ lines(",\n", Printf.sprintf("  (x=%d, y=%s)"))
+    ++ "\n] in 0"
+  | Rules =>
+    "let f = fun x -> case x\n"
+    ++ lines("\n", Printf.sprintf("| %d => %s"))
+    ++ "\n| _ => 0\nend in 0"
+  | LocalRows
+  | InlineLocalRows
+  | MemberLocalRows =>
+    let table =
+      "let prices = [\n"
+      ++ lines(",\n", Printf.sprintf("    (cost=%d, count=%s)"))
+      ++ "\n  ] in\n  x";
+    shape == LocalRows
+      ? "let f = fun x ->\n  " ++ table ++ "\nin 0"
+      : shape == InlineLocalRows
+          ? "module M = { let f = fun x -> " ++ table ++ " } in 0"
+          : "module M = {\nlet f = fun x -> let g = fun y -> "
+            ++ table
+            ++ " in g;\nlet z = 1\n} in 0";
+  | LocalElements =>
+    "let f = fun x -> let xs = [\n"
+    ++ lines(",\n", (_, s) => "  " ++ s)
+    ++ "\n] in x in 0"
+  | LocalRules =>
+    "let f = fun x ->\n  let y = case x\n"
+    ++ lines("\n", Printf.sprintf("  | %d => %s"))
+    ++ "\n  | _ => 0\n  end in\n  [\n    y\n  ] in 0"
+  | Bindings => member_function(n) ++ " in 0"
+  | MemberBindings =>
+    "module M = {\n" ++ member_function(n) ++ ";\nlet g = 1\n} in 0"
+  | BindingsToRules =>
+    "let f = fun x ->\n"
+    ++ lines("\n", Printf.sprintf("  let x%d = %s in"))
+    ++ "\n  case x\n  | 1 => 2\n  | _ => 0\n  end in 0"
+  };
+};
+
 /* A zipper with the caret after the whole program, as if just typed. */
 let zipper_of = (text: string): Zipper.t =>
   switch (FastParse.of_text(~root=Exp, text)) {

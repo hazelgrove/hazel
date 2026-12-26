@@ -203,7 +203,7 @@ let item_programs = (~root): array(string) => {
       ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
       : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
   let sep = Sort.equal(root, Mod) ? ";" : " in";
-  [|
+  let programs = [|
     "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
     "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
     "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
@@ -212,6 +212,11 @@ let item_programs = (~root): array(string) => {
     "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
     outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
     outer("  let a = 1;\n  let b = ", "M.a"),
+    outer(
+      "module N = {\nlet f = fun x ->\nlet a = ^^slider(4) in\nlet b = in\nlet c = 3 in\n(a, b, c)\n}",
+      "M.N.f",
+    ),
+    "let f = fun x ->\nlet y = 1 in\nlet z = 2 in\nx" ++ sep ++ "\nlet g = 2",
     outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
     outer("  let a = 1\n  let b = 2", "M.b"),
     outer(
@@ -235,6 +240,27 @@ let item_programs = (~root): array(string) => {
       "M.f",
     ),
   |];
+  if (Sort.equal(root, Exp)) {
+    Array.append(
+      programs,
+      Array.of_list(
+        List.map(EditorWork.definitions, ~f=shape =>
+          EditorWork.definition(shape, 3)
+        )
+        /* What the regular shapes leave out: a projector in a row or for
+           one, patterns that take over ids, an operator before the list,
+           and a chain with an unfinished definition. */
+        @ [
+          "let xs = [\n  (x=1, y=^^slider(5)),\n  ^^fold((1, 2)),\n  (3, (4, 5))\n] in xs",
+          "let f = fun x -> case x\n| -1 => 1\n| (a=y, b=2) => y\n| [1, z] => z\nend in f",
+          "let xs = 1 :: [\n(1, 2),\n(3, 4)\n] in xs",
+          "let f = fun x ->\n  let a = 1 in\n  let b = in\n  let c = (3 in\n  [a,\n b] in f",
+        ],
+      ),
+    );
+  } else {
+    programs;
+  };
 };
 
 /* A closer can take earlier members into its operand. Keep at least

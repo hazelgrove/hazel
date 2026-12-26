@@ -59,6 +59,8 @@ module Incr: {
   type cache;
   /* Work counters and forced fallback for tests. */
   let full_analyzed: ref(int);
+  /* Size of the term maps contributed by changed items, including frames. */
+  let terms_added: ref(int);
   let fell_back: ref(int);
   let refuse_join: ref(option(Language.Sort.t));
   let skels_kept: ref(int);

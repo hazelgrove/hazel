@@ -327,19 +327,20 @@ let level_of = (seg: Segment.t): level => {
   };
 };
 
+let has_concave_grout =
+  Array.exists(~f=(p: Piece.t) =>
+    switch (p) {
+    | Grout({ shape: Concave, _ }) => true
+    | Grout({ shape: Convex, _ })
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
 /* Segment.skel(~sort, level.seg). The collected skeleton is at sort Exp, and
  * only Mod and Sig read a segment differently: at a concave grout. */
 let skel_of = (~sort: Sort.t, level: level): Skel.t => {
-  let has_concave_grout =
-    Array.exists(~f=(p: Piece.t) =>
-      switch (p) {
-      | Grout({ shape: Concave, _ }) => true
-      | Grout({ shape: Convex, _ })
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => false
-      }
-    );
   switch (level.skel) {
   | Some(skel)
       when
@@ -387,8 +388,20 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
   | [] => IdTagged.IdTag.empty_secondary
   };
 
-/* A module shell can be read around an already parsed member list. */
-let body_hooks: ref(Id.Map.t((Any.t, list(Id.t)))) = ref(Id.Map.empty);
+/* A child may already have been read in full, or just grouped by
+   its skeleton. The exact child matters: a let also has a pattern. */
+type supplied =
+  | Parsed(Any.t, list(Id.t))
+  | Grouped(Skel.t);
+type hook = {
+  source: Segment.t,
+  supplied,
+};
+let body_hooks: ref(Id.Map.t(hook)) = ref(Id.Map.empty);
+let hook_for = (id, seg) =>
+  Option.filter(Id.Map.find(body_hooks^, id), ~f=h =>
+    phys_equal(h.source, seg)
+  );
 
 /* Shard provenance from canonical completion: tile id -> shard mask
  * (physically present indices + partially-typed prefixes). Empty
@@ -899,7 +912,7 @@ let binary_operands = (visit, left, l, right, r) => {
 };
 
 let rec go_s = (~outer=?, s: Sort.t, skel: Skel.t, level: level): Any.t => {
-  let unsorted = unsorted(~outer?);
+  let unsorted = unsorted_in(~outer?);
   switch (s) {
   | Drv(drv) =>
     let (sort, read) = derivation(drv);
@@ -2218,7 +2231,8 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (~outer=?, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
+and unsorted_in =
+    (~outer=?, ~operand=?, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) => {
@@ -2277,17 +2291,22 @@ and unsorted = (~outer=?, sort: Sort.t, skel: Skel.t, level: level): unsorted =>
         | Any(_) => inner
         };
       [wrapped];
-    | Tile({ id, _ }) when Id.Map.mem(body_hooks^, id) =>
-      let (members, plist) = Id.Map.find_exn(body_hooks^, id);
-      projector_log := List.map(~f=id => (outer, id), plist) @ projector_log^;
-      [members];
-    | Tile({ shards, children, _ } as t) =>
+    | Tile({ id, shards, children, _ } as t) =>
       Aba.aba_triples(Aba.mk(shards, children))
-      |> List.map(~f=((l, kid, r)) => {
-           let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
-           let level = level_of(kid);
-           go_s(~outer, s, skel_of(~sort=s, level), level);
-         })
+      |> List.map(~f=((l, kid, r)) =>
+           switch (hook_for(id, kid)) {
+           | Some({ supplied: Parsed(value, plist), _ }) =>
+             projector_log :=
+               List.map(~f=id => (outer, id), plist) @ projector_log^;
+             value;
+           | Some({ supplied: Grouped(_), _ })
+           | None =>
+             let s =
+               l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
+             let level = level_of(kid);
+             go_s(~outer, s, skel_of(~sort=s, level), level);
+           }
+         )
     };
   };
   let visit = (s, skel) => go_s(~outer?, s, skel, level);
@@ -2310,7 +2329,11 @@ and unsorted = (~outer=?, sort: Sort.t, skel: Skel.t, level: level): unsorted =>
   let (l_sort, r_sort) = sides(root);
   switch (skel) {
   | Op(_) => Op(tiles)
-  | Pre(_, r) => Pre(tiles, visit(r_sort, r))
+  | Pre(_, r) =>
+    Pre(
+      tiles,
+      Option.value_or_thunk(operand, ~default=() => visit(r_sort, r)),
+    )
   | Post(l, _) => Post(visit(l_sort, l), tiles)
   | Bin(l, _, r) =>
     let (l, r) = binary_operands(visit, l_sort, l, r_sort, r);
@@ -2319,7 +2342,7 @@ and unsorted = (~outer=?, sort: Sort.t, skel: Skel.t, level: level): unsorted =>
 };
 
 let unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted =>
-  unsorted(sort, skel, level_of(seg));
+  unsorted_in(sort, skel, level_of(seg));
 
 /* Consolidate term_data for adopted IDs (see adopted_ids comment above).
  * Updates each adopted ID's term_data entry to match the rep_id's entry,
@@ -2378,13 +2401,21 @@ let reset = (~masks=Id.Map.empty, ()) => {
 /* Start a whole or an item parse. The outer call resets all the
    accumulators again when the caller has read the maps, including on
    failure. A hook supplies a member level the caller has already read. */
-let fresh = (~masks, ~hooks=Id.Map.empty, ~skel=?, seg, read) => {
+let fresh =
+    (~masks, ~hooks=Id.Map.empty, ~parsed_operand=?, ~skel=?, seg, read) => {
   reset(~masks, ());
   body_hooks := hooks;
   secondary_map :=
     Segment.SecondaryCollection.collect(
       ~levels=levels^,
-      ~skip=id => Id.Map.mem(hooks, id),
+      ~parsed_operand?,
+      ~child_read=
+        (id, seg) =>
+          switch (hook_for(id, seg)) {
+          | None => Read
+          | Some({ supplied: Parsed(_), _ }) => Skip
+          | Some({ supplied: Grouped(sk), _ }) => Known(sk)
+          },
       ~skel?,
       seg,
     );
@@ -2548,12 +2579,13 @@ module Incr = {
 
   /* Count reads where they begin, including an unsuccessful attempt. */
   let full_analyzed = ref(0);
+  let terms_added = ref(0);
 
   /* At a cut after in or ; the right operand belongs to the next
      item. Supply the stand-in before building the skeleton. Trying
      without it first would throw once per definition on a paste.
      As with an affix at the caret, trailing trivia has no shape. */
-  let read_item = (~masks, ~hooks, pieces: Segment.t, read) => {
+  let read_item = (~masks, ~hooks, ~parsed_operand=?, pieces: Segment.t, read) => {
     let (ps, hole) =
       switch (Segment.shape_affix(Left, pieces, Nib.Shape.concave())) {
       | Convex => (pieces, None)
@@ -2576,7 +2608,12 @@ module Incr = {
       };
     incr(full_analyzed);
     switch (Segment.skel(ps)) {
-    | skel => (fresh(~masks, ~hooks, ~skel, ps, () => read(ps, skel)), hole)
+    | skel => (
+        fresh(~masks, ~hooks, ~parsed_operand?, ~skel, ps, () =>
+          read(ps, skel)
+        ),
+        hole,
+      )
     | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
       raise(Unparseable_item("item won't parse alone"))
     };
@@ -2633,6 +2670,7 @@ module Incr = {
       (
         ~masks=Id.Map.empty,
         ~hooks=Id.Map.empty,
+        ~run,
         ~after_sep,
         pieces: Segment.t,
       ) => {
@@ -2660,10 +2698,14 @@ module Incr = {
       read_item(
         ~masks,
         ~hooks,
+        /* Like a parsed child, the run has already collected its own
+           secondary. If [read] cannot use it we reject this whole read. */
+        ~parsed_operand=?Option.map(run, ~f=((anchor, _, _)) => anchor),
         pieces,
         (ps, _) => {
           let level = level_of(ps);
           let piece = i => level.pieces[i];
+          let pending = ref(run);
           let rec read = (follows, sort, sk: Skel.t, rest) =>
             switch (sk) {
             | Bin(l, root, r) when separators(level.pieces, root) =>
@@ -2685,12 +2727,31 @@ module Incr = {
               let id = Piece.id(piece(i));
               posts := [(id, get_secondary([id])), ...posts^];
               read(true, Mod, l, rest);
+            | Pre(([i], []), r) when Option.is_some(pending^) =>
+              /* A member has its expression on the right, in this very
+                 segment. Supply it only if the ordinary skeleton agrees
+                 on both ends. A stray closer can move the cut. */
+              let (anchor, last, operand) = Option.value_exn(pending^);
+              if (!Id.equal(Piece.id(piece(i)), anchor)
+                  || !Id.equal(Piece.id(piece(snd(Skel.range(r)))), last)
+                  || !(follows || Sort.equal(sort, Mod))) {
+                raise(Recompose);
+              };
+              pending := None;
+              [
+                (Mod(mod_(unsorted_in(~operand, Mod, sk, level))): Any.t),
+                ...rest,
+              ];
             | Op(_)
             | Pre(_)
             | Post(_)
             | Bin(_) => [go_s(follows ? Mod : sort, sk, level), ...rest]
             };
-          read(after_sep, Mod, skel_of(~sort=Mod, level), []);
+          let result = read(after_sep, Mod, skel_of(~sort=Mod, level), []);
+          if (Option.is_some(pending^)) {
+            raise(Recompose);
+          };
+          result;
         },
       );
     let stands_in = (id, leaf) =>
@@ -2783,17 +2844,26 @@ module Incr = {
     };
   };
 
-  /* one item's parse. Its maps hold its own bindings: a module literal's
-     leave out its members' (their entries hold them), and a member's
+  type bindings = {
+    f_map: TermMap.t,
+    f_td: TermData.t,
+    f_proj: Id.Map.t(Base.projector),
+  };
+  type child = {
+    piece: Piece.t,
+    hook,
+    bindings,
+  };
+  /* one item's parse. Its maps hold its own bindings: a definition's
+     leave out the items inside it (their entries hold them), and an item's
      leave out what its level supplies, its `;`'s term (the module's, once
      composed) and its top pieces' TermData (the level's frame) */
   type entry_full = {
     f_pieces: Segment.t,
     f_exp: expression,
     f_operands: list(Any.t), /* Mod mode; [] in Exp mode */
-    f_map: TermMap.t,
-    f_td: TermData.t,
-    f_proj: Id.Map.t(Base.projector),
+    bindings,
+    children: list(child),
     /* Its projectors, including those in members, by enclosing piece. */
     f_plist: list((Id.t, Id.t)),
     /* ids adopted by a term whose rep is one of the item's top pieces,
@@ -2802,35 +2872,18 @@ module Incr = {
     /* The level supplies the separator and crossing closer terms. */
     f_seps: list(Id.t),
     f_posts: list((Id.t, IdTagged.IdTag.secondary_runs)),
-    f_body: option(member_level),
+    f_level: option(nested_level),
+    f_collection: option((Segment.t, Skel.t)),
   }
-  and member_level = {
-    brace: Id.t,
+  and nested_level = {
+    anchor: Id.t,
+    sort: Sort.t,
     kids: list((Id.t, entry_full)),
     level: (Segment.t, Skel.t),
     /* After a failed join the shell owns the whole body's map. Keep
        the individual members for the next edit, outside that union. */
     joined: bool,
   };
-
-  /* what a level's union loses and gains: entries, each by its own
-     bindings */
-  type delta = {
-    gone: list(entry_full),
-    come: list(entry_full),
-  };
-
-  let rec subtree = (e: entry_full): list(entry_full) => [
-    e,
-    ...kids_subtree(e),
-  ]
-  and kids_subtree = (e: entry_full): list(entry_full) =>
-    switch (e.f_body) {
-    | Some({ joined: true, kids, _ }) =>
-      List.concat_map(~f=((_, k)) => subtree(k), kids)
-    | Some({ joined: false, _ })
-    | None => []
-    };
 
   /* Kept only in the bounded program memo. Each union contains the
      entries' own bindings, before the fixups for the enclosing level. */
@@ -2843,6 +2896,28 @@ module Incr = {
     pieces: Segment.t,
     skel: Skel.t,
   };
+
+  /* what a level's union loses and gains: entries, each by its own
+     bindings */
+  type delta = {
+    gone: list(bindings),
+    come: list(bindings),
+  };
+
+  let rec subtree = (e: entry_full): list(bindings) => [
+    e.bindings,
+    ...List.rev_append(
+         List.map(e.children, ~f=(c: child) => c.bindings),
+         kids_subtree(e),
+       ),
+  ]
+  and kids_subtree = (e: entry_full): list(bindings) =>
+    switch (e.f_level) {
+    | Some({ joined: true, kids, _ }) =>
+      List.concat_map(~f=((_, k)) => subtree(k), kids)
+    | Some({ joined: false, _ })
+    | None => []
+    };
 
   /* go_incr: go's full record composed per item. per-item parses differ
      from go only in the frames of the levels cut into items, which
@@ -2861,13 +2936,18 @@ module Incr = {
   /* Level skeletons retained across edits, counted for tests. */
   let skels_kept = ref(0);
 
+  let keep_skel = (~prev, seg) =>
+    Option.map(
+      Skel.reuse(~prev, seg),
+      ~f=sk => {
+        incr(skels_kept);
+        sk;
+      },
+    );
   let reskel = (~sort, ~prev, seg) =>
-    switch (Skel.reuse(~prev, seg)) {
-    | Some(sk) =>
-      incr(skels_kept);
-      sk;
-    | None => Segment.skel(~sort, seg)
-    };
+    Option.value_or_thunk(keep_skel(~prev, seg), ~default=() =>
+      Segment.skel(~sort, seg)
+    );
 
   let frame_level = (~skel, lv: ItemSpans.level): level => {
     seg: lv.seg,
@@ -3095,7 +3175,7 @@ module Incr = {
   };
 
   /* an item's adopted ids whose rep is one of its top pieces, with their
-     own TermData; at a member level, its maps without what the level
+     own TermData; its maps without what the level
      supplies (its separators' terms and its top pieces' TermData), and
      those separators */
   let localize =
@@ -3141,30 +3221,26 @@ module Incr = {
             },
         adopted,
       );
-    if (member) {
-      let seps = ItemSpans.separators(ps);
-      /* Like the separators, an absorbed root can change owner when
-         another item arrives, without a change in this item. */
-      let m =
-        List.fold(operands, ~init=m, ~f=(m, child) =>
-          Option.value_map(Any.is_mod(child), ~default=m, ~f=body =>
-            List.fold(module_body_ids(body), ~init=m, ~f=Id.Map.remove)
-          )
-        );
-      let td =
-        Core.Set.Tree.fold(tops, ~init=td, ~f=(td, id) =>
-          Id.Map.remove(td, id)
-        );
-      let td =
-        List.fold_left(
-          ~f=(td, (id, _, _)) => Id.Map.remove(td, id),
-          ~init=td,
-          top_adopted,
-        );
-      (m, td, top_adopted, seps);
-    } else {
-      (m, td, top_adopted, []);
-    };
+    let seps = member ? ItemSpans.separators(ps) : [];
+    /* Like the separators, an absorbed root can change owner when
+       another item arrives, without a change in this item. */
+    let m =
+      List.fold(operands, ~init=m, ~f=(m, child) =>
+        Option.value_map(Any.is_mod(child), ~default=m, ~f=body =>
+          List.fold(module_body_ids(body), ~init=m, ~f=Id.Map.remove)
+        )
+      );
+    let td =
+      Core.Set.Tree.fold(tops, ~init=td, ~f=(td, id) =>
+        Id.Map.remove(td, id)
+      );
+    let td =
+      List.fold_left(
+        ~f=(td, (id, _, _)) => Id.Map.remove(td, id),
+        ~init=td,
+        top_adopted,
+      );
+    (m, td, top_adopted, seps);
   };
 
   /* A written cut may fall within a left operand. For example, in
@@ -3214,72 +3290,29 @@ module Incr = {
       loop(0, keyed, []);
     };
 
-  /* Keep each unchanged item by its anchor. A changed module can
-     still keep its unchanged members. Their enclosing frame supplies
-     the separator terms and the top pieces' TermData. */
-  let rec parse_level =
-          (
-            ~skel: Skel.t,
-            ~root: Sort.t,
-            ~member: bool,
-            ~masks,
-            ~prev: list((Id.t, entry_full)),
-            lv: ItemSpans.level,
-          )
-          : (list((Id.t, entry_full)), delta) => {
-    let table = (es: list((Id.t, entry_full))) => {
-      let t = Stdlib.Hashtbl.create(List.length(es) + 1);
-      List.iter(~f=((k, e)) => Stdlib.Hashtbl.replace(t, k, e), es);
-      t;
-    };
-    let prev_tbl = table(prev);
-    /* Only the first operand after a cut gets its sort from the
-       preceding separator. A change of first member can alter this. */
-    let was_first = key =>
-      switch (prev) {
-      | [(k, _), ..._] => Id.equal(key, k)
-      | [] => false
-      };
+  /* Each level matches by anchor and contributes only the bindings
+     of changed or vanished parts to the program maps. */
+  let changes = (~prev, ~map, ~discard, ~reuse, ~read) => {
+    let prev_tbl = Stdlib.Hashtbl.create(List.length(prev) + 1);
+    List.iter(prev, ~f=((k, e)) => Stdlib.Hashtbl.replace(prev_tbl, k, e));
     let gone = ref([]);
     let come = ref([]);
     let entries =
-      map_items(
-        ~skel,
-        lv,
-        ~f=
-          (k, (key, ps)) => {
-            let p = Stdlib.Hashtbl.find_opt(prev_tbl, key);
-            Stdlib.Hashtbl.remove(prev_tbl, key);
-            switch (p) {
-            | Some(e)
-                when
-                  (!member || Bool.equal(k == 0, was_first(key)))
-                  && same_item(e.f_pieces, ps)
-                  && (
-                    Id.Map.is_empty(masks)
-                    || !
-                         List.exists(Segment.ids(ps), ~f=id =>
-                           Id.Map.mem(masks, id)
-                         )
-                  ) => (
-                key,
-                e,
-              )
-            | Some(_)
-            | None =>
-              let (e, d) =
-                parse_item_full(~root, ~member, ~masks, ~prev=p, lv, k, ps);
-              gone := d.gone @ gone^;
-              come := d.come @ come^;
-              (key, e);
-            };
-          },
-        ItemSpans.keyed(lv),
-      );
-    /* Only vanished entries remain. The same table supplies both the
-       previous item lookup and the removals for the persistent maps. */
+      map((k, (key, ps)) => {
+        let p = Stdlib.Hashtbl.find_opt(prev_tbl, key);
+        Stdlib.Hashtbl.remove(prev_tbl, key);
+        switch (p) {
+        | Some(e) when reuse(k, key, e, ps) => (key, e)
+        | Some(_)
+        | None =>
+          let (e, d) = read(k, p, ps);
+          gone := d.gone @ gone^;
+          come := d.come @ come^;
+          (key, e);
+        };
+      });
     let vanished =
-      Stdlib.Hashtbl.fold((_, e, gone) => subtree(e) @ gone, prev_tbl, []);
+      Stdlib.Hashtbl.fold((_, e, gone) => discard(e) @ gone, prev_tbl, []);
     (
       entries,
       {
@@ -3287,13 +3320,208 @@ module Incr = {
         come: come^,
       },
     );
+  };
+
+  /* The contents of a parenthesized row or rule pattern are a closed
+     segment. Its own skeleton and secondary runs do not depend on the
+     commas or rules around it. Leave their grouping, ranges, absorption
+     and the order of projector visits to the ordinary enclosing read. */
+  let read_children = (~masks, ~prev, collection: option(ItemSpans.interior)) => {
+    let parts =
+      switch (collection) {
+      | Some({ content, _ }) when Id.Map.is_empty(masks) =>
+        List.filter_map(content, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(
+              { form: Compound(Parens | Rule), children: [kid], _ } as t,
+            )
+              when Tile.is_complete(t) =>
+            Some((t.id, (p, t, kid)))
+          /* Forms are open data, so they cannot all be listed. None is
+             always right: the enclosing read then reads the tile too. */
+          | Tile(_)
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => None
+          }
+        )
+      | Some(_)
+      | None => []
+      };
+    let discard = (c: child) => [c.bindings];
+    let previous =
+      Option.value_map(prev, ~default=[], ~f=(p: entry_full) =>
+        List.map(p.children, ~f=(c: child) => (Piece.id(c.piece), c))
+      );
+    let (entries, d) =
+      changes(
+        ~prev=previous,
+        ~map=f => List.mapi(parts, ~f),
+        ~discard,
+        ~reuse=(_, _, c, (p, _, _)) => phys_equal(c.piece, p),
+        ~read=
+          (_, old, (piece, t: Tile.t, kid)) => {
+            let sort = List.hd_exn(Tile.mold(t).in_);
+            let value =
+              fresh(
+                ~masks,
+                kid,
+                () => {
+                  let level = level_of(kid);
+                  go_s(sort, skel_of(~sort, level), level);
+                },
+              );
+            consolidate_adopted();
+            let bindings = {
+              f_map: map^,
+              f_td: term_data^,
+              f_proj: projectors^,
+            };
+            let hook = {
+              source: kid,
+              supplied: Parsed(value, projector_ids()),
+            };
+            (
+              {
+                piece,
+                hook,
+                bindings,
+              },
+              {
+                gone: Option.value_map(old, ~default=[], ~f=discard),
+                come: [bindings],
+              },
+            );
+          },
+      );
+    (List.map(entries, ~f=snd), d);
+  };
+
+  /* A program and a definition body have the same two joins. The
+     enclosing item owns only this frame. The items below it contribute
+     their own bindings directly to the program union. */
+  let join_level =
+      (
+        ~in_place=false,
+        ~masks,
+        ~skel,
+        lv: ItemSpans.level,
+        entries,
+        terms,
+        td,
+      ) => {
+    let (term, terms) =
+      if (Sort.equal(lv.sort, Mod)) {
+        let (members, below) = compose_members(~masks, ~skel, lv, entries);
+        (
+          members,
+          Id.Map.merge_skewed(below, terms, ~combine=(~key as _, a, _) => a),
+        );
+      } else {
+        let (term, terms) = compose_exp(entries, terms);
+        (Exp(term): Any.t, terms);
+      };
+    if (in_place) {
+      (
+        /* A run's top pieces are also the enclosing level's top pieces.
+           That frame gives them their ranges and projector order. */
+        term,
+        terms,
+        td,
+        [],
+      );
+    } else {
+      let (td, plist) = record_top_frame(~skel, ~entries, td, lv);
+      let td =
+        refix(List.concat_map(~f=((_, e)) => e.f_adopted, entries), td);
+      (term, terms, td, plist);
+    };
+  };
+
+  let nested = (lv: ItemSpans.level, k) =>
+    if (k >= Array.length(lv.spans)) {
+      None;
+    } else {
+      switch (lv.spans[k].body) {
+      | Some(brace) =>
+        Option.map(~f=ml => (brace, ml, false), ItemSpans.members(lv, k))
+      | None =>
+        switch (ItemSpans.site_of(lv, k)) {
+        | Some(Kid(_, t))
+            when
+              t.form == Compound(Let)
+              && Sort.equal(List.last_exn(Tile.mold(t).in_), Exp) =>
+          let kid = List.last_exn(t.children);
+          List.exists(kid, ~f=Segment.is_in_tile)
+            ? Some((t.id, ItemSpans.top(~root=Exp, kid), false)) : None;
+        | Some(Run(h, lo, hi)) =>
+          switch (lv.pieces[h]) {
+          | Tile({ form: Compound(ModLet), id, _ }) =>
+            let rec chain = i =>
+              i < hi && (Segment.is_in_tile(lv.pieces[i]) || chain(i + 1));
+            if (chain(lo)) {
+              /* Include trailing whitespace owned by the last operand. */
+              let sp = lv.spans[k];
+              let stop = Option.value(sp.sep, ~default=sp.hi);
+              let seg =
+                Array.to_list(Array.sub(lv.pieces, ~pos=lo, ~len=stop - lo));
+              /* The member and its right operand share a skeleton.
+                 A missing operator binds differently at Mod and Exp,
+                 so leave that run to the member parser. */
+              let inner = ItemSpans.top(~root=Exp, seg);
+              has_concave_grout(inner.pieces)
+                ? None : Some((id, inner, true));
+            } else {
+              None;
+            };
+          /* Only a member let supplies an expression to the right. */
+          | Tile(_)
+          | Grout(_)
+          | Projector(_)
+          | Secondary(_) => None
+          }
+        | Some(Kid(_))
+        | None => None
+        }
+      };
+    };
+
+  let rec parse_level =
+          (
+            ~skel: Skel.t,
+            ~member: bool,
+            ~masks,
+            ~prev: list((Id.t, entry_full)),
+            lv: ItemSpans.level,
+          )
+          : (list((Id.t, entry_full)), delta) => {
+    /* Only the first operand after a cut gets its sort from the
+       preceding separator. A change of first member can alter this. */
+    let was_first = key =>
+      switch (prev) {
+      | [(k, _), ..._] => Id.equal(key, k)
+      | [] => false
+      };
+    changes(
+      ~prev,
+      ~map=f => map_items(~skel, lv, ~f, ItemSpans.keyed(lv)),
+      ~discard=subtree,
+      ~reuse=
+        (k, key, e, ps) =>
+          (!member || Bool.equal(k == 0, was_first(key)))
+          && same_item(e.f_pieces, ps)
+          && (
+            Id.Map.is_empty(masks)
+            || !List.exists(Segment.ids(ps), ~f=id => Id.Map.mem(masks, id))
+          ),
+      ~read=
+        (k, p, ps) => parse_item_full(~member, ~masks, ~prev=p, lv, k, ps),
+    );
   }
 
-  /* Parse a module literal's shell around the members already read.
-     A member stays one item even when it contains a chain of lets. */
+  /* Parse the shell around the nested level already read. */
   and parse_item_full =
       (
-        ~root: Sort.t,
         ~member: bool,
         ~masks,
         ~prev: option(entry_full),
@@ -3302,30 +3530,27 @@ module Incr = {
         ps: Segment.t,
       )
       : (entry_full, delta) => {
-    let body =
-      k < Array.length(lv.spans)
-        ? Option.bind(lv.spans[k].body, ~f=brace =>
-            Option.map(~f=ml => (brace, ml), ItemSpans.members(lv, k))
-          )
-        : None;
-    let (f_body, frame, changes) =
+    let body = nested(lv, k);
+    let (f_level, frame, changes) =
       switch (body) {
       | None => (None, None, None)
-      | Some((brace, ml)) =>
+      | Some((anchor, inner, in_place)) =>
+        let sort = inner.sort;
         let old =
           Option.bind(prev, ~f=e =>
-            Option.filter(e.f_body, ~f=b => Id.equal(b.brace, brace))
+            Option.filter(e.f_level, ~f=b =>
+              Sort.equal(b.sort, sort) && Id.equal(b.anchor, anchor)
+            )
           );
         let skel =
-          reskel(~sort=Mod, ~prev=Option.map(old, ~f=b => b.level), ml.seg);
+          reskel(~sort, ~prev=Option.map(old, ~f=b => b.level), inner.seg);
         switch (
           parse_level(
             ~skel,
-            ~root=Mod,
-            ~member=true,
+            ~member=Sort.equal(sort, Mod),
             ~masks,
             ~prev=Option.value_map(old, ~default=[], ~f=b => b.kids),
-            ml,
+            inner,
           )
         ) {
         | exception (Recompose | Unparseable_item(_)) =>
@@ -3333,17 +3558,35 @@ module Incr = {
           (None, None, None);
         | (kids, kd) =>
           let frame =
-            switch (compose_members(~masks, ~skel, ml, kids)) {
-            | (term, terms) =>
-              let (td, plist) =
-                record_top_frame(~skel, ~entries=kids, Id.Map.empty, ml);
-              let td =
-                refix(
-                  List.concat_map(~f=((_, e)) => e.f_adopted, kids),
+            switch (
+              join_level(
+                ~in_place,
+                ~masks,
+                ~skel,
+                inner,
+                kids,
+                Id.Map.empty,
+                Id.Map.empty,
+              )
+            ) {
+            | (term, terms, td, plist) =>
+              if (in_place) {
+                let last = Piece.id(inner.pieces[snd(Skel.range(skel))]);
+                Some((
+                  Id.Map.empty,
+                  Some((anchor, last, term)),
+                  kids,
                   td,
-                );
-              Some((brace, term, plist, td, terms));
-            | exception Recompose =>
+                  terms,
+                ));
+              } else {
+                let hook = {
+                  source: inner.seg,
+                  supplied: Parsed(term, plist),
+                };
+                Some((Id.Map.singleton(anchor, hook), None, [], td, terms));
+              }
+            | exception (Recompose | Unparseable_item(_)) =>
               incr(fell_back);
               None;
             };
@@ -3356,9 +3599,10 @@ module Incr = {
             };
           (
             Some({
-              brace,
+              anchor,
+              sort,
               kids,
-              level: (ml.seg, skel),
+              level: (inner.seg, skel),
               joined,
             }),
             frame,
@@ -3366,16 +3610,54 @@ module Incr = {
           );
         };
       };
-    let hooks =
+    let (hooks, run, inline) =
       switch (frame) {
-      | Some((brace, term, plist, _, _)) =>
-        Id.Map.singleton(brace, (term, plist))
-      | None => Id.Map.empty
+      | Some((hooks, run, inline, _, _)) => (hooks, run, inline)
+      | None => (Id.Map.empty, None, [])
+      };
+    let (children, hooks, changes, collection) =
+      switch (frame, body) {
+      | (None, None) =>
+        let collection = ItemSpans.collection(lv, k);
+        let (children, d) = read_children(~masks, ~prev, collection);
+        /* The commas and rules are absorbed by the enclosing term.
+           Their TermData therefore names a different level. Keep the
+           original skeleton from secondary collection beside this item. */
+        let hooks =
+          switch (collection) {
+          | None => hooks
+          | Some({ content, path }) =>
+            let prev = Option.bind(prev, ~f=e => e.f_collection);
+            switch (keep_skel(~prev, content)) {
+            | None => hooks
+            | Some(sk) =>
+              let (_, tile) = List.last_exn(path);
+              Id.Map.set(
+                hooks,
+                ~key=tile.id,
+                ~data={
+                  source: content,
+                  supplied: Grouped(sk),
+                },
+              );
+            };
+          };
+        let hooks =
+          List.fold(children, ~init=hooks, ~f=(hooks, c: child) =>
+            Id.Map.set(hooks, ~key=Piece.id(c.piece), ~data=c.hook)
+          );
+        let changes =
+          Option.bind(prev, ~f=(p: entry_full) =>
+            Option.is_none(p.f_level) ? Some((p, d)) : None
+          );
+        (children, hooks, changes, collection);
+      | (Some(_), _)
+      | (None, Some(_)) => ([], hooks, changes, None)
       };
     let (f_exp, f_operands, grouts, f_posts) =
-      if (Sort.equal(root, Sort.Mod)) {
+      if (member) {
         let (items, grouts, posts) =
-          parse_item_mod(~masks, ~hooks, ~after_sep=k > 0, ps);
+          parse_item_mod(~masks, ~hooks, ~run, ~after_sep=k > 0, ps);
         (Member, items, grouts, posts);
       } else {
         let (u, hole) =
@@ -3406,20 +3688,29 @@ module Incr = {
       f_pieces: ps,
       f_exp,
       f_operands,
-      f_map,
-      f_td,
-      f_proj: projectors^,
-      f_plist: projector_log^,
-      f_adopted,
+      bindings: {
+        f_map,
+        f_td,
+        f_proj: projectors^,
+      },
+      children,
+      f_plist:
+        List.concat_map(inline, ~f=((_, e)) => e.f_plist) @ projector_log^,
+      f_adopted:
+        List.concat_map(inline, ~f=((_, e)) => e.f_adopted) @ f_adopted,
       f_seps,
       f_posts,
-      f_body,
+      f_level,
+      f_collection:
+        Option.bind(collection, ~f=({ content, _ }: ItemSpans.interior) =>
+          Option.map(level_of(content).skel, ~f=sk => (content, sk))
+        ),
     };
     let delta =
       switch (changes) {
       | Some((p, kd)) => {
-          gone: [p, ...kd.gone],
-          come: [e, ...kd.come],
+          gone: [p.bindings, ...kd.gone],
+          come: [e.bindings, ...kd.come],
         }
       /* When a body starts or stops contributing separate entries,
          replace the old bindings as a unit, including unchanged kids. */
@@ -3450,17 +3741,33 @@ module Incr = {
     let lv = ItemSpans.top(~ends=Written, ~root, seg);
     let member = Sort.equal(root, Sort.Mod);
     let skel = reskel(~sort=root, ~prev=prev_skel, seg);
-    let (entries, d) = parse_level(~skel, ~root, ~member, ~masks, ~prev, lv);
-    /* the pre-fixup unions: drop the bindings of entries gone, add those
-       of entries come */
+    let (entries, d) = parse_level(~skel, ~member, ~masks, ~prev, lv);
+    /* When one definition owns most of a map, add the other bindings
+       to its tree. On the next edit the two trees still share most of
+       their branches. The difference skips those and keeps just the
+       other bindings. Values play no role in removal. */
     let drop = (m, keys) =>
-      Id.Map.fold(keys, ~init=m, ~f=(~key as id, ~data as _, m) =>
-        Id.Map.remove(m, id)
-      );
+      if (Id.Map.length(keys) * 2 > Id.Map.length(m)) {
+        Id.Map.fold_symmetric_diff(
+          m,
+          keys,
+          ~data_equal=(_, _) => true,
+          ~init=Id.Map.empty,
+          ~f=
+            (rest, (key, diff)) =>
+              switch (diff) {
+              | `Left(data) => Id.Map.set(rest, ~key, ~data)
+              | `Right(_)
+              | `Unequal(_) => rest
+              },
+        );
+      } else {
+        Id.Map.fold(keys, ~init=m, ~f=(~key as id, ~data as _, m) =>
+          Id.Map.remove(m, id)
+        );
+      };
     let add = (m, kvs) =>
-      Id.Map.fold(kvs, ~init=m, ~f=(~key, ~data, m) =>
-        Id.Map.set(m, ~key, ~data)
-      );
+      Id.Map.merge_skewed(m, kvs, ~combine=(~key as _, _, data) => data);
     let (m_map, m_td, m_proj) =
       List.fold_left(
         ~f=
@@ -3476,14 +3783,18 @@ module Incr = {
     let (m_map, m_td, m_proj) =
       List.fold_left(
         ~f=
-          ((m_map, m_td, m_proj), e) =>
+          ((m_map, m_td, m_proj), e) => {
+            terms_added := terms_added^ + Id.Map.length(e.f_map);
             (
               add(m_map, e.f_map),
               add(m_td, e.f_td),
               add(m_proj, e.f_proj),
-            ),
+            );
+          },
         ~init=(m_map, m_td, m_proj),
-        d.come,
+        /* Entries precede their descendants in the delta. Install the
+           frame last so grafted terms replace the stand-ins under a fun. */
+        List.rev(d.come),
       );
     let next = {
       root,
@@ -3499,7 +3810,6 @@ module Incr = {
 
   let join = (~masks, lv, next: cache): t => {
     let {
-      root,
       entries,
       terms: m_map,
       term_data: m_td,
@@ -3507,32 +3817,19 @@ module Incr = {
       skel,
       _,
     } = next;
+    let (value, terms, term_data, projector_list) =
+      join_level(~masks, ~skel, lv, entries, m_map, m_td);
     let (term, terms) =
-      if (Sort.equal(root, Mod)) {
-        /* A document of members has the same separator tree and term
-           map as the body of a module. Its outer wrapper has its own id. */
-        let (members, below) = compose_members(~masks, ~skel, lv, entries);
-        let terms =
-          Id.Map.merge_skewed(below, m_map, ~combine=(~key as _, a, _) => a);
-        switch (members) {
-        | Mod(m) => (
-            wrap_module(flatten_mod(m)),
-            TermMap.set_all(m.annotation.ids, members, terms),
-          )
-        /* as in compose_members: read as a whole instead */
-        | _ => raise(Recompose)
-        };
-      } else {
-        compose_exp(entries, m_map);
+      switch (value) {
+      | Exp(term) => (term, terms)
+      | Mod(m) => (
+          wrap_module(flatten_mod(m)),
+          TermMap.set_all(m.annotation.ids, value, terms),
+        )
+      /* The document must be an expression or a list of members. */
+      | _ => raise(Recompose)
       };
     let terms = TermMap.set_all(term.annotation.ids, Exp(term), terms);
-    let (term_data, projector_list) =
-      record_top_frame(~skel, ~entries, m_td, lv);
-    let term_data =
-      refix(
-        List.concat_map(~f=((_, e)) => e.f_adopted, entries),
-        term_data,
-      );
     {
       term,
       terms,

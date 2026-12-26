@@ -577,6 +577,250 @@ let history = {
   );
 };
 
+/* The general edit generator starts at most 24 tokens from the end.
+   Jump directly into the definition, then check every frame, including
+   one that needs completion. */
+let after_token = (z, needle) => {
+  let tile =
+    EditingPrelude.find_tiles(
+      t => Tile.has_label(t, [needle]),
+      Zipper.zip(z),
+    )
+    |> List.hd_exn;
+  Move.jump_to_side_of_id(Right, z, tile.id) |> Option.value_exn;
+};
+
+let draw_edits = (~previous=?, z, actions) => {
+  let root = Sort.Exp;
+  let before =
+    Option.value_or_thunk(previous, ~default=() =>
+      CachedSyntax.init(~root, z)
+    );
+  check(~root, z, before);
+  List.fold(
+    actions,
+    ~init=(z, before),
+    ~f=((z, old), action) => {
+      let z = EditorWork.perform(z, [action]);
+      let syntax = recalculate(~root, z, old);
+      switch ((action: Action.t)) {
+      | Select(_) => ()
+      /* All other actions drawn here must change the program. */
+      | _ =>
+        require(
+          "edit changed the definition",
+          !same(old.segment, syntax.segment),
+        )
+      };
+      check(~root, z, syntax);
+      check_normalization(~root, Left, z);
+      List.iter(
+        Test_CompletionLaw.completion(~root, MakeTerm.semantic_source(z)),
+        ~f=why =>
+        QCheck.Test.fail_report(why)
+      );
+      (z, syntax);
+    },
+  );
+};
+
+let inside = (shape, n, slow, (index, digit)) => {
+  let root = Sort.Exp;
+  let source = EditorWork.definition(shape, n);
+  let z = load(~root, source);
+  let needle = EditorWork.literal(index);
+  let z = after_token(z, needle);
+  let more: list(Action.t) =
+    /* Pasting against the numeral can join the let to it and leave
+       a bare in among the pieces of the case. */
+    if (Poly.equal(shape, EditorWork.LocalRules) && !slow) {
+      [Paste("let y = 2 in\ny")];
+    } else {
+      slow ? [Destruct(Local(Left, ByChar)), Insert("(")] : [];
+    };
+  ignore(draw_edits(z, [Action.Insert(string_of_int(digit)), ...more]));
+  true;
+};
+
+let definitions =
+  List.concat_map(
+    EditorWork.definitions,
+    ~f=shape => {
+      let law = (speed_level, n, count) =>
+        QCheck_alcotest.to_alcotest(
+          ~speed_level,
+          QCheck.Test.make(
+            ~count,
+            ~name=
+              Printf.sprintf(
+                "edit inside one %s of %d lines",
+                EditorWork.name(shape),
+                n,
+              ),
+            QCheck.(pair(int_bound(n - 1), int_bound(9))),
+            inside(shape, n, Poly.equal(speed_level, `Slow)),
+          ),
+        );
+      [law(`Quick, 3, 1), law(`Slow, 160, 1)];
+    },
+  );
+
+/* Keep both module anchors and the member head across the edits.
+   The general walk from the end rarely reaches a local binding here. */
+type local_edit =
+  | Head
+  | Unfinished
+  | Broken
+  | ClosingComment
+  | Replace;
+let local_edits = (edit, n, (index, digit)) => {
+  let root = Sort.Exp;
+  let member = EditorWork.member_function(n);
+  let source =
+    "module M = {\nmodule N = {\n" ++ member ++ ";\nlet g = 1\n}\n} in 0";
+  let z = load(~root, source);
+  let digit = string_of_int(digit);
+  let number = EditorWork.literal(index);
+  let contains = (z, token) =>
+    !
+      List.is_empty(
+        EditingPrelude.find_tiles(
+          t => Tile.has_label(t, [token]),
+          Zipper.zip(z),
+        ),
+      );
+  let at = (row, col) =>
+    EditorWork.perform(
+      z,
+      [
+        Move(
+          Point(
+            {
+              row,
+              col,
+            },
+            None,
+          ),
+        ),
+      ],
+    );
+  switch (edit) {
+  | ClosingComment =>
+    /* The last member's trailing comment can share the brace's line. */
+    ignore(draw_edits(at(n + 5, 0), [Insert("#"), Insert(digit)]))
+  | Head =>
+    let name = "x" ++ string_of_int(index);
+    let (z, _) = draw_edits(after_token(z, name), [Insert(digit)]);
+    require("edited a local head", contains(z, name ++ digit));
+  | Unfinished =>
+    let (z, _) =
+      draw_edits(
+        after_token(z, number),
+        [Destruct(Local(Left, ByToken))],
+      );
+    require("deleted a local value", !contains(z, number));
+  | Broken =>
+    /* Changing "in" into a name leaves a missing operator in the
+       member, where the enclosing module determines its precedence. */
+    let row = n + 2;
+    let col = String.length(List.nth_exn(String.split_lines(source), row));
+    let (z, _) = draw_edits(at(row, col), [Insert(digit)]);
+    require("changed the last in", contains(z, "in" ++ digit));
+  | Replace =>
+    let select = (row, col) =>
+      Action.Select(
+        PointToPoint((
+          {
+            row: 3,
+            col: 2,
+          },
+          {
+            row,
+            col,
+          },
+        )),
+      );
+    let (single, previous) =
+      draw_edits(z, [select(n + 3, 3), Insert(digit)]);
+    require("removed all locals", !contains(single, number));
+    let body = EditorWork.local_body(n);
+    let (again, _) =
+      draw_edits(~previous, single, [select(3, 3), Paste(body)]);
+    require("restored the local bindings", contains(again, number));
+  };
+  true;
+};
+
+let nested_edits =
+  List.concat_map(
+    [
+      (Head, "edit a local head"),
+      (Unfinished, "leave a local definition unfinished"),
+      (Replace, "replace a chain and restore it"),
+      (Broken, "turn the last in into a name"),
+      (ClosingComment, "comment on the closing line"),
+    ],
+    ~f=((edit, description)) => {
+      let law = (speed_level, n) =>
+        QCheck_alcotest.to_alcotest(
+          ~speed_level,
+          QCheck.Test.make(
+            ~count=1,
+            ~name=
+              Printf.sprintf(
+                "%s inside two modules (%d locals)",
+                description,
+                n,
+              ),
+            QCheck.(pair(int_bound(n - 1), int_bound(9))),
+            local_edits(edit, n),
+          ),
+        );
+      [law(`Quick, 3), law(`Slow, 160)];
+    },
+  );
+
+/* Wrapping just "let" leaves "=" and "in" as two pieces of one tile,
+   on either side of the lines between them. */
+let wrap_let = shape => {
+  let root = Sort.Exp;
+  let z = load(~root, EditorWork.definition(shape, 3));
+  let start: Action.t =
+    Move(
+      Point(
+        {
+          row: 0,
+          col: 0,
+        },
+        None,
+      ),
+    );
+  let z = EditorWork.perform(z, [start]);
+  let edits: list(Action.t) = [
+    Select(Resize(Local(Right, ByToken))),
+    Insert("("),
+  ];
+  ignore(
+    List.fold(
+      edits,
+      ~init=(z, CachedSyntax.init(~root, z)),
+      ~f=((z, old), action) => {
+        let z = EditorWork.perform(z, [action]);
+        let syntax = recalculate(~root, z, old);
+        check(~root, z, syntax);
+        (z, syntax);
+      },
+    ),
+  );
+};
+let wrapped_lets =
+  List.map(EditorWork.definitions, ~f=shape =>
+    Alcotest.test_case(
+      "wrap the let of one " ++ EditorWork.name(shape), `Quick, () =>
+      wrap_let(shape)
+    )
+  );
+
 let tests = (
   "IncrementalLaw",
   after_edits(~root=Exp)
@@ -587,5 +831,8 @@ let tests = (
   @ stray_closer(~root=Exp)
   @ stray_closer(~root=Mod)
   @ history
+  @ definitions
+  @ nested_edits
+  @ wrapped_lets
   @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
 );

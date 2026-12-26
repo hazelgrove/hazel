@@ -13,3 +13,23 @@ let prime: Zipper.t => unit;
 let perform: (Zipper.t, list(Action.t)) => Zipper.t;
 let move: list(Action.t);
 let edit: list(Action.t);
+
+type definition =
+  | Members
+  | Elements
+  | Rows
+  | Rules
+  | Bindings
+  | MemberBindings
+  | BindingsToRules
+  | LocalRows
+  | LocalElements
+  | LocalRules
+  | MemberLocalRows
+  | InlineLocalRows;
+let definitions: list(definition);
+let name: definition => string;
+let literal: int => string;
+let local_body: int => string;
+let member_function: int => string;
+let definition: (definition, int) => string;

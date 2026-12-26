@@ -662,15 +662,154 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+let definition_named = name =>
+  List.find(s => EditorWork.name(s) == name, EditorWork.definitions);
+
+/* Split the normal digit edit at the points where the editor can yield.
+   Like the UI with deferred statics, draw with the old information first.
+   Prime completion on the original program so all three positions
+   have a warm source. */
+let definition_counts = (n, name) => {
+  let shape = definition_named(name);
+  /* The first insert initializes completion's examples. Include that
+     cost in none of the positions, even if the first literal is in an
+     expression and the program ends at a different sort. */
+  let warmup: Families.t = {
+    name: "warmup",
+    text: EditorWork.definition(Elements),
+    edit_after: n => EditorWork.literal(n / 2),
+    probed: false,
+    largest: 4,
+  };
+  ignore(measure(warmup, 4));
+  let text = EditorWork.definition(shape, n);
+  let settings = EditorWork.settings;
+  let z =
+    PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
+    |> Option.get;
+  print_endline(
+    "shape size index action syntax semantics statics chunks_built items_read chunks",
+  );
+  List.iter(
+    i => {
+      /* The working chunk cache follows the last edit, even if its
+         original snapshot is still available. Give each position its
+         own program so no sample also has to undo the preceding edit. */
+      let z = EditorWork.fresh_copy(z);
+      let cached = EditorWork.statics(~settings, ~is_dynamic_term=false, z);
+      let syntax = EditorWork.syntax(z, cached);
+      let point = point_after(~sub=EditorWork.literal(i), text);
+      let model: Editor.Model.t = {
+        root: Exp,
+        syntax,
+        state: {
+          zipper: with_caret_at(point, syntax.measured, z),
+          col_target: None,
+        },
+      };
+      let model = calculate(~settings, ~is_edited=false, cached, model);
+      let prev = Measured.Incr.built^;
+      let items = MakeTerm.Incr.full_analyzed^;
+      skip_uncounted();
+      let (m, act) =
+        count(() => update(~settings, Insert("1"), cached, model));
+      let (m, calc) =
+        count(() => calculate(~settings, ~is_edited=true, cached, m));
+      let (_, sem) =
+        count(() => MakeTerm.from_zip_for_sem(m.state.zipper, ~root=Exp));
+      let (_, st) =
+        count(() =>
+          EditorWork.statics(
+            ~settings,
+            ~is_dynamic_term=false,
+            m.state.zipper,
+          )
+        );
+      Printf.printf(
+        "%s %d %d %d %d %d %d %d %d %d\n%!",
+        name,
+        n,
+        i,
+        act,
+        calc,
+        sem,
+        st,
+        Measured.Incr.built^ - prev,
+        MakeTerm.Incr.full_analyzed^ - items,
+        Array.length(m.syntax.measured.chunks),
+      );
+    },
+    [0, n / 2, n - 1],
+  );
+};
+/* The work of combining item maps is invisible to the node budget:
+   copying one binding constructs no syntax. Replacing nearly the
+   entire program must cost less than reading it once. Removing each
+   binding on its own costs 104% of a cold read. */
+let large_item_budget = () => {
+  let n = 128;
+  let text = EditorWork.definition(Elements, n);
+  let z = EditorWork.zipper_of(text);
+  let old = CachedSyntax.init(~root=Exp, z);
+  let point = point_after(~sub=EditorWork.literal(n / 2), text);
+  let z = with_caret_at(point, old.measured, z);
+  let edited = EditorWork.perform(z, [Insert("1")]);
+  let cold = EditorWork.fresh_copy(edited) |> Zipper.unselect_and_zip;
+  let changed = Zipper.unselect_and_zip(edited);
+  skip_uncounted();
+  let (_, read) = count(() => MakeTerm.program(~root=Exp, cold));
+  let (_, patch) =
+    count(() => MakeTerm.program(~root=Exp, ~previous=old.segment, changed));
+  if (patch * 100 > 88 * read) {
+    Printf.eprintf(
+      "scaling: replacing one large item costs %d blocks, more than 88%% of reading it (%d)\n",
+      patch,
+      read,
+    );
+    exit(1);
+  };
+};
+
+/* A remold often returns the same pieces in a fresh list. Giving
+   that sibling run back should take one comparison pass. */
+let siblings_budget = () => {
+  let old =
+    EditorWork.let_chain(128)
+    |> EditorWork.zipper_of
+    |> Zipper.unselect_and_zip;
+  let copy = List.rev(List.rev(old));
+  skip_uncounted();
+  let (_, scan) = count(() => Segment.same_pieces(old, copy));
+  let (_, restore) = count(() => Segment.restore_identity_dirty(old, copy));
+  if (restore > 2 * scan) {
+    Printf.eprintf(
+      "scaling: restoring unchanged siblings takes %d blocks, over twice one scan (%d)\n",
+      restore,
+      scan,
+    );
+    exit(1);
+  };
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--typing", shape, n] =>
+    /* First the token for the caret, then the clipboard text. */
+    let n = int_of_string(n);
+    print_endline(EditorWork.literal(n / 2));
+    print_string(EditorWork.definition(definition_named(shape), n));
+  | ["--definition", shape, n] => definition_counts(int_of_string(n), shape)
   | ["--list"] =>
     self_test();
+    large_item_budget();
+    siblings_budget();
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
   | []
   | [_, _, ..._] =>
-    prerr_endline("usage: scaling.bc.js --list | [--verbose] FAMILY");
+    prerr_endline(
+      "usage: scaling.bc.js --list | --definition SHAPE SIZE | --typing SHAPE SIZE | [--verbose] FAMILY",
+    );
     exit(2);
   };

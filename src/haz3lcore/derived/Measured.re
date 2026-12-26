@@ -844,11 +844,12 @@ let start_row_width = (measurement: measurement, measured: t): int =>
   | Some(row) => row.max_col
   };
 
-/* the layout's chunks: items' line
-   slots (ItemSpans, Read), merged where items share a line, with the trivia
+/* the layout's chunks: items' line slots (ItemSpans, Read), merged where
+   items share a line, with the trivia
    between slots a chunk of its own. A module literal whose members start
    on their own lines splits into a head, its members' chunks and a foot;
-   a member that is a let chain, into its items' chunks. Every cut follows
+   a member that is a let chain, into its items' chunks. A multiline
+   collection or definition body can split at its own linebreaks. Every cut follows
    a linebreak: deferred linebreaks and the piece-row flush there, and
    nothing else carries across rows (indentation is plain whitespace), so a
    chunk measured alone matches the monolithic measurement */
@@ -870,7 +871,7 @@ module Partition = {
     mutable splits: list((Id.t, (Id.t, Id.t))),
   };
 
-  /* a module item's head and foot anchors by its anchor: Id.derive
+  /* a split item's head and foot anchors by its anchor: Id.derive
      hashes, and every partition names every split item */
   let names: Swept.t(Id.t, (Id.t, Id.t)) = Swept.mk();
   let names_of = (anchor: Id.t): (Id.t, Id.t) =>
@@ -955,21 +956,90 @@ module Partition = {
     );
   };
 
-  /* a module literal: its definition's site, its brace and where the
-     brace sits there, its members, and their first and last cuts */
-  type literal = {
-    site: S.site,
-    at: int,
-    brace: Tile.t,
-    members: S.level,
-    first: int,
-    last: int,
-  };
+  /* From the item to its interior, each enclosing tile splits at
+     its last child. Its earlier delimiters all stay on the head. */
+  type frame = (int, Tile.t);
+  type interior =
+    | Members(S.level, int, int)
+    | Lines(list((Tile.t, interior)));
 
   type split =
-    | Module(literal)
-    /* a member that is a let chain: its items */
-    | Chain(S.level);
+    | Body(list(frame), interior)
+    | Chain(S.level)
+    | RunLines(int, int, list((Tile.t, interior)));
+
+  /* A complete list or case has one child containing its elements
+     or rules. A local let chain is directly in the definition's last
+     child. These need only the same line boundary as [cuts], without
+     deciding whether an unfinished operand belongs to the next line. */
+  let can_cut = (p: Piece.t) =>
+    /* An incomplete tile may have shards on both sides of a cut.
+       Code also tracks implicit constructors across whitespace. */
+    switch (p) {
+    | Tile(t) => Tile.is_complete(t) && !Id.is_implicit(t.id)
+    | Secondary(_)
+    | Grout(_)
+    | Projector(_) => true
+    };
+  /* Plan only the tiles that actually straddle lines. A local let can
+     put all its newlines in its last child, even several lets down.
+     Decide from the inside out so we needn't rescan the same subtree
+     for every enclosing let. */
+  let rec lines = (seg: Segment.t) => {
+    let inside = List.filter_map(seg, ~f=child);
+    if ((!List.is_empty(inside) || List.exists(seg, ~f=Piece.is_linebreak))
+        && List.for_all(seg, ~f=can_cut)) {
+      Some(Lines(inside));
+    } else {
+      None;
+    };
+  }
+  and child = (p: Piece.t) =>
+    switch (p) {
+    /* A bare in can end an operand without having a body to open. */
+    | Tile({ children: [_, ..._], _ } as t)
+        when Segment.is_in_tile(p) && Tile.is_complete(t) =>
+      Option.map(lines(List.last_exn(t.children)), ~f=l => (t, l))
+    | Tile(_)
+    | Secondary(_)
+    | Grout(_)
+    | Projector(_) =>
+      Option.bind(S.collection_child(p), ~f=((t, content)) =>
+        Option.map(lines(content), ~f=l => (t, l))
+      )
+    };
+
+  let written_lines = (lv: S.level, k) => {
+    let (a, z) = lv.spans[k].core;
+    let rec safe = i => i >= z || can_cut(lv.pieces[i]) && safe(i + 1);
+    switch (S.site_of(lv, k)) {
+    | Some(Kid(h, t)) =>
+      Option.bind(lines(List.last_exn(t.children)), ~f=l =>
+        safe(a) ? Some(Body([(h, t)], l)) : None
+      )
+    | Some(Run(_, lo, hi)) =>
+      let rec plan = (i, newline, inside) =>
+        if (i < lo) {
+          (newline || !List.is_empty(inside)) && safe(a)
+            ? Some(RunLines(lo, hi, inside)) : None;
+        } else {
+          let p = lv.pieces[i];
+          let inside =
+            switch (child(p)) {
+            | Some(c) => [c, ...inside]
+            | None => inside
+            };
+          plan(i - 1, newline || Piece.is_linebreak(p), inside);
+        };
+      plan(hi - 1, false, []);
+    | None =>
+      Option.bind(S.collection(lv, k), ~f=({ path, content }) =>
+        Option.bind(lines(content), ~f=l =>
+          safe(a) ? Some(Body(path, l)) : None
+        )
+      )
+    };
+  };
 
   /* where a module body's head ends and its foot starts: after the `{`
      line and at the `}` line, unless a member shares the line; then at
@@ -994,6 +1064,43 @@ module Partition = {
     };
   };
 
+  /* An opening or closing delimiter can share its line with those of
+     other tiles. Record the actual chunk at each end, including when
+     a nested split has already closed the line we started on. */
+  let through_tile = (b, t: Tile.t, emit) => {
+    let opens = Option.value_exn(b.name);
+    let (earlier, last) = ListUtil.split_last(t.children);
+    List.iteri(
+      earlier,
+      ~f=(j, kid) => {
+        push_shard(b, t, j);
+        List.iter(kid, ~f=p => push(b, Whole(p)));
+      },
+    );
+    let j = List.length(earlier);
+    push_shard(b, t, j);
+    emit(last);
+    push_shard(b, t, j + 1);
+    b.splits = [(t.id, (opens, Option.value_exn(b.name))), ...b.splits];
+  };
+
+  let rec push_line = (b, inside, p: Piece.t) =>
+    switch (inside, p) {
+    | ([(t, Lines(kids)), ...rest], Tile(tile)) when phys_equal(t, tile) =>
+      through_tile(b, t, seg =>
+        ignore(List.fold(seg, ~init=kids, ~f=push_line(b)))
+      );
+      rest;
+    | (_, Tile(_) | Secondary(_) | Grout(_) | Projector(_)) =>
+      push(b, Whole(p));
+      if (Piece.is_linebreak(p)) {
+        close(b);
+        /* Unlike the first piece on a line, its preceding newline
+           can never be a shard of another line's tile. */
+        b.name = Some(Piece.id(p));
+      };
+      inside;
+    };
   /* [lv]'s pieces [a, z), cut at its cut points between; the caller
      closes at [z] */
   let rec level = (b: builder, lv: S.level, a: int, z: int) => {
@@ -1032,19 +1139,22 @@ module Partition = {
       | Some(site) =>
         switch (S.brace_of(lv.pieces, site)) {
         | Some((at, brace)) =>
-          Option.map(
-            ~f=
-              ((first, last)) =>
-                Module({
-                  site,
-                  at,
-                  brace,
-                  members,
-                  first,
-                  last,
-                }),
-            edges(members),
-          )
+          /* A member may share both brace lines, leaving no member
+             slot to cut at. Its local definitions can still span lines. */
+          let body =
+            switch (edges(members)) {
+            | Some((first, last)) => Some(Members(members, first, last))
+            | None => lines(members.seg)
+            };
+          Option.map(body, ~f=body =>
+            Body(
+              switch (site) {
+              | Run(_) => [(at, brace)]
+              | Kid(h, t) => [(h, t), (at, brace)]
+              },
+              body,
+            )
+          );
         | None => None
         }
       | None => None
@@ -1053,17 +1163,29 @@ module Partition = {
       switch (S.chain(lv, k)) {
       | Some(cl) when cuts(cl, 0, Array.length(cl.pieces)) != [] =>
         Some(Chain(cl))
-      | _ => None
+      | Some(_)
+      | None => written_lines(lv, k)
       }
     }
-  /* pieces [r0, r1) of [lv], holding items [ks]: a lone item splits if
-     it can */
+  /* pieces [r0, r1) of [lv], holding items [ks]. The first can split even
+     when another item shares the line of its closing delimiter */
   and region = (b: builder, lv: S.level, r0: int, r1: int, ks: list(int)) =>
     switch (ks) {
-    | [k] =>
+    | [k, ...rest] =>
       switch (split_of(lv, k)) {
-      | Some(Module(lit)) => literal(b, lv, k, r0, r1, lit)
-      | Some(Chain(cl)) =>
+      | Some(Body(path, body)) => split_item(b, lv, k, r0, r1, path, body)
+      | Some(RunLines(lo, hi, inside)) =>
+        name(b, lv.spans[k].anchor);
+        push_range(b, lv.pieces, r0, lo);
+        /* A comment at the end of the last member can belong to the
+           closing brace's line, which the foot emits separately. */
+        let rec emit = (i, rest) =>
+          if (i < min(hi, r1)) {
+            emit(i + 1, push_line(b, rest, lv.pieces[i]));
+          };
+        emit(lo, inside);
+        push_range(b, lv.pieces, hi, r1);
+      | Some(Chain(cl)) when List.is_empty(rest) =>
         /* the chain owns the trivia around it, which can start above
            [r0]: a blank line cuts there, and what is above it is in a
            chunk already */
@@ -1071,61 +1193,45 @@ module Partition = {
         push_range(b, lv.pieces, r0, start);
         level(b, cl, max(0, r0 - start), min(r1, end_) - start);
         push_range(b, lv.pieces, end_, r1);
-      | None =>
+      | None
+      | Some(Chain(_)) =>
         name(b, lv.spans[k].anchor);
         push_range(b, lv.pieces, r0, r1);
       }
-    | [k, ..._] =>
-      name(b, lv.spans[k].anchor);
-      push_range(b, lv.pieces, r0, r1);
     | [] => push_range(b, lv.pieces, r0, r1)
     }
-  /* the head runs through the brace's `{` to the first member cut, and the
-     foot from the last member cut through the `}` and the item's end; the
-     tiles around the members are split between them */
-  and literal =
-      (b: builder, lv: S.level, k: int, r0: int, r1: int, lit: literal) => {
+  /* the item in its head, what is inside in chunks of its own, and its
+     foot; the tiles on the way there are split between the two */
+  and split_item = (b: builder, lv: S.level, k, r0, r1, path, body) => {
     let (head, foot) = names_of(lv.spans[k].anchor);
     b.name = Some(head);
-    switch (lit.site) {
-    | Run(_) =>
-      push_range(b, lv.pieces, r0, lit.at);
-      push_shard(b, lit.brace, 0);
-    | Kid(h, t) =>
-      push_range(b, lv.pieces, r0, h);
-      let last_kid = List.length(t.children) - 1;
-      List.iteri(
-        ~f=
-          (j, kid) => {
-            push_shard(b, t, j);
-            if (j < last_kid) {
-              List.iter(~f=p => push(b, Whole(p)), kid);
-            } else {
-              push_range(b, Array.of_list(kid), 0, lit.at);
-              push_shard(b, lit.brace, 0);
-            };
-          },
-        t.children,
-      );
-      b.splits = [(t.id, (head, foot)), ...b.splits];
-    };
-    let members = lit.members.pieces;
-    push_range(b, members, 0, lit.first);
-    close(b);
-    level(b, lit.members, lit.first, lit.last);
-    close(b);
-    b.name = Some(foot);
-    push_range(b, members, lit.last, Array.length(members));
-    push_shard(b, lit.brace, 1);
-    switch (lit.site) {
-    | Run(_) => push_range(b, lv.pieces, lit.at + 1, r1)
-    | Kid(h, t) =>
-      let kid = Array.of_list(List.last_exn(t.children));
-      push_range(b, kid, lit.at + 1, Array.length(kid));
-      push_shard(b, t, List.length(t.children));
-      push_range(b, lv.pieces, h + 1, r1);
-    };
-    b.splits = [(lit.brace.id, (head, foot)), ...b.splits];
+    let emit = seg =>
+      switch (body) {
+      | Members(ml, first, last) =>
+        push_range(b, ml.pieces, 0, first);
+        close(b);
+        level(b, ml, first, last);
+        close(b);
+        b.name = Some(foot);
+        push_range(b, ml.pieces, last, Array.length(ml.pieces));
+      | Lines(inside) =>
+        ignore(List.fold(seg, ~init=inside, ~f=push_line(b)))
+      };
+    let rec through = (pieces, lo, hi, path: list(frame)) =>
+      switch (path) {
+      | [] => assert(false)
+      | [(at, t), ...path] =>
+        push_range(b, pieces, lo, at);
+        through_tile(b, t, last =>
+          switch (path) {
+          | [] => emit(last)
+          | [_, ..._] =>
+            through(Array.of_list(last), 0, List.length(last), path)
+          }
+        );
+        push_range(b, pieces, at + 1, hi);
+      };
+    through(lv.pieces, r0, r1, path);
   };
 
   /* the program's chunks in order, the last final; and its split tiles */
@@ -1368,12 +1474,15 @@ module Incr = {
       chunks,
     );
     cache.prev = Some((chunk_of_id, new_entries));
-    /* the same splits hold the same ids and named pairs */
+    /* the same splits hold the same ids */
     let rec same = (a, b) =>
       switch (a, b) {
       | ([], []) => true
       | ([(i, hf), ...a], [(j, hf'), ...b]) =>
-        phys_equal(i, j) && phys_equal(hf, hf') && same(a, b)
+        phys_equal(i, j)
+        && phys_equal(fst(hf), fst(hf'))
+        && phys_equal(snd(hf), snd(hf'))
+        && same(a, b)
       | _ => false
       };
     if (!same(fst(cache.split), splits)) {

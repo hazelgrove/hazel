@@ -27,14 +27,14 @@ module Shards: {
 /* the measurement of one chunk, rows counted from its own top */
 type flat;
 /* what a chunk holds, in order: whole pieces, and single shards of the
-   tiles a module item splits between its head and foot */
+   tiles an item splits between its head and foot */
 type token =
   | Whole(Piece.t)
   | Shard(Tile.t, int);
 let token_eq: (token, token) => bool;
 type chunk = {
-  /* its item's anchor (ItemSpans), derived for a module's head and foot:
-     the chunk's stable identity */
+  /* the item anchor, a head or foot derived from it, or the newline
+     before a line in a split body */
   c_anchor: Util.Id.t,
   c_start: int, /* absolute starting row */
   c_height: int,
@@ -47,7 +47,7 @@ type t = {
   chunks: array(chunk),
   /* piece id -> owning chunk's anchor; a split tile maps to its foot */
   chunk_of_id: Util.Id.Map.t(Util.Id.t),
-  /* a tile split between a module's head and foot -> (head, foot) */
+  /* a tile split between an item's head and foot -> (head, foot) */
   split: Util.Id.Map.t((Util.Id.t, Util.Id.t)),
   /* anchor -> index in [chunks] */
   anchor_index: IdTbl.t(int),

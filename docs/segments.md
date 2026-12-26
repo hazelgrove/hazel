@@ -318,6 +318,30 @@ Text -> Segment -> Skeleton -> Term
 2. **Segment to Skeleton**: `Skel.mk` builds precedence structure
 3. **Skeleton + Segment to Term**: `MakeTerm.go` produces the AST
 
+### Editing inside a definition
+
+When the second row of a table changes, the first row's parentheses
+still enclose the same segment. `ItemSpans.collection` locates the
+list. `MakeTerm.Incr` keeps the parse of each closed row with the
+definition in the bounded program cache. It matches by tile ID and
+checks the piece itself before reusing the parse. The enclosing read
+still assigns whitespace, combines the rows and gives the commas to
+the list. A `case` works the same way for its patterns. A function
+with a chain of local bindings can use the ordinary expression parser
+one level down.
+
+A term and its location have different lifetimes. After changing a
+number, a neighboring number with the same whitespace can keep its
+term, but its range still needs the current segment. `Skel.reuse`
+checks whether the old grouping still applies and adjusts indices
+when whitespace moves.
+
+Layout follows the same path to the list. It cuts after written
+line breaks so a row can span more than one chunk and a chunk can
+hold several elements. `Measured` splits the enclosing tiles between
+the head and foot chunks. The editor can then reuse the measurements
+and rendered nodes of unchanged lines.
+
 ## Key Files
 
 | File | Purpose |
