@@ -140,7 +140,9 @@ let block = (lv: S.level, finish) => {
         };
         let rec trim = j =>
           j > h && Piece.is_secondary(arr[j - 1]) ? trim(j - 1) : j;
-        let end_ = trim(b);
+        /* A comment before the separator is the item's own: the separator
+           may be dropped or stay behind when the item moves. */
+        let end_ = Option.is_some(sp.sep) ? b : trim(b);
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
         /* ItemSpans may count this comment in the following slice. */
         let through =

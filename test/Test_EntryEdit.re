@@ -76,6 +76,29 @@ let x = 1 in
 x|js},
   );
 };
+/* A comment before a `;` goes where its item goes */
+let comment_before_end = () => {
+  let src = "module M = { let x = 1 # c #; let y = 2 } in 0";
+  expect(src, [2], _ => E.Delete, "module M = { let x = 1 # c # } in 0");
+  expect(
+    src,
+    [1],
+    at => E.Move(After(at(2))),
+    "module M = { let y = 2; let x = 1 # c # } in 0",
+  );
+  expect(
+    src,
+    [1],
+    at => E.Move(After(at(0))),
+    "module M = { let y = 2 } in let x = 1 # c # in 0",
+  );
+  expect(
+    "module M = { let y = 2 } in\ntest true end # c #;\n0",
+    [2],
+    at => E.Move(Into(at(0))),
+    "module M = { let y = 2; test true end # c # } in\n0",
+  );
+};
 let open_end = () => {
   let seg = read("let x = 1 in\nlet y =");
   let y = id(seg, 1);
@@ -446,6 +469,7 @@ let tests = (
   "EntryEdit",
   [
     test_case("move and delete", `Quick, examples),
+    test_case("comment before the end", `Quick, comment_before_end),
     test_case("open end", `Quick, open_end),
     test_case("nested end", `Quick, nested_end),
     test_case("open middle", `Quick, open_middle),
