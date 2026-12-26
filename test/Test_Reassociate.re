@@ -1103,6 +1103,18 @@ let every_caret = () => {
     );
     Option.iter(Zipper.move(Right, z), ~f=visit);
   };
+  /* Join separately read pieces so that a closer really is unmatched
+     until the full rule runs. A complete parse alone can miss a shortcut
+     that always returns its input. */
+  let parts = CorpusUtil.seg_of("(") @ CorpusUtil.seg_of("1)");
+  let pending = Zipper.unzip(~direction=Left, parts);
+  check(
+    bool,
+    "a repair is required",
+    true,
+    !phys_equal(pending, Reassociate.go_with(~thorough=false, pending)),
+  );
+  visit(pending);
   Array.iter(Test_RoundtripFuzz.item_programs(~root=Exp), ~f=src =>
     visit(Zipper.unzip(~direction=Left, CorpusUtil.seg_of(src)))
   );
