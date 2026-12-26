@@ -268,6 +268,8 @@ let is_bound: (Ctx.t, TyVar.t) => bool;
 /* What a type was written by before it was written out (IdTagged.called): an
    application of a type with names is that of each name. */
 let names_of: t => list(IdTagged.IdTag.called);
+/* A name and its arguments, as a type. */
+let applied_name: IdTagged.IdTag.called => t;
 
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps

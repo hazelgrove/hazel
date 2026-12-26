@@ -56,6 +56,10 @@ let reassemble: t => t;
 let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
+
+/* Before a signature's equals, change a bare type to its opening shard.
+   Takes and returns the preceding pieces in reverse order. */
+let upgrade_bare_sig_type: t => option((Tile.t, t));
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;

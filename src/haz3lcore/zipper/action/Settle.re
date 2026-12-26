@@ -8,6 +8,9 @@ let at_form_delimiter = (z: Zipper.t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
   | None
   | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+  /* Restoring a letter inside `type` can put it before an existing
+     equals. Segment.rescan recognizes the manifest form there. */
+  | Some(Tile({ form: Compound(SigTypeAbstract), _ })) => true
   | Some(Tile(t)) =>
     switch (Tile.label(t)) {
     | [] => false

@@ -1176,6 +1176,28 @@ let tests = [
     @ [
       labeled_singleton_ids_emitted,
       malformed_label_test,
+      test_case(
+        "an inferred modified signature colours both keywords",
+        `Quick,
+        () => {
+          let dynamic_typ =
+            Typ.map_term(
+              ~f_sig=(cont, item) => cont(Sig.fresh(item.term)),
+              typ("{ readonly type T = + C }"),
+            );
+          let { tiles, dynamic_ids, _ } =
+            dynamic_ids_and_printed(
+              ~static_typ=Typ.fresh(Unknown(Internal)),
+              ~dynamic_typ,
+            );
+          check(
+            bool,
+            "all tiles",
+            true,
+            Id.Set.is_subset(tiles, ~of_=dynamic_ids),
+          );
+        },
+      ),
       labeled_singleton_sum_entry_ids_emitted,
     ]
     @ qcheck_dynamic_ids_are_emitted

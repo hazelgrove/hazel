@@ -116,8 +116,32 @@ let pad_variant_ann =
   | BadEntry(_) => v
   };
 
+/* Modified items need one tile for each of their two keywords, even
+   when the signature was inferred and the item has only one source id. */
+let item_ids = (q: Grammar.modifier, ids) =>
+  switch (q) {
+  | Plain => ids
+  | Private
+  | Readonly => pad_ids(2, ids)
+  };
+
 let pad_typ_ids: Typ.t => Typ.t =
   Typ.map_term(
+    ~f_sig=
+      (cont, item) =>
+        switch (item.term) {
+        | SigType(q, _, _)
+        | SigLet(q, _)
+        | SigModule(q, _) =>
+          cont({
+            ...item,
+            annotation: {
+              ...item.annotation,
+              ids: item_ids(q, item.annotation.ids),
+            },
+          })
+        | _ => cont(item)
+        },
     ~f_typ=
       (cont, ty) => {
         let current_ids = ty.annotation.ids;

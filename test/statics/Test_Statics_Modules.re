@@ -4996,6 +4996,14 @@ let test_dependent_tuple_pattern_path_does_not_escape =
         true,
         has_embedded_int,
       );
+      /* statics also checks that every synthesized type names only
+         bindings still in scope. A proof cannot supply a type member. */
+      Alcotest.(check(bool))(
+        "a projection on a proof is diagnosed within its scope",
+        true,
+        !List.is_empty(marks_of("theorem x = true in (1 : x.T)")),
+      );
+      ignore(marks_of("module y : (rec y -> y.x) = () in ()"));
       let theorem_prog = "let t = (theorem (m : { type T = Int }) = true in (1 : m.T)) in let b : Bool = t in b";
       Alcotest.(check(bool))(
         "Theorem body path leaves scope so mismatch against Bool is reported",

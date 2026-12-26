@@ -21,6 +21,9 @@ let pad_ids:
    preparing ids for it cannot disagree. */
 let necessary_ids: Typ.t => int;
 
+/* A separate tile id for the modifier of a declaration. */
+let item_ids: (Grammar.modifier, list(Id.t)) => list(Id.t);
+
 /* Give every node the ids printing it consumes, so the printer uses these
    rather than minting its own. */
 let pad_typ_ids: Typ.t => Typ.t;

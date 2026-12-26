@@ -1072,6 +1072,10 @@ let rec path_of = (~labels=[], ty: t): option((TyVar.t, list(string))) =>
   /* No other form is a path. */
   | _ => None
   };
+/* A name and its arguments, as a type. */
+let applied_name = ({ name, args }: IdTagged.IdTag.called): t =>
+  List.fold(args, ~init=name, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
+
 /* [ty], the type of an item of a signature, with each mention of a member in
    [siblings], given as the name it is bound as and what it is called, made a
    reference to the member by where it is: the type `T` is `this.T`, and the
@@ -1094,7 +1098,8 @@ let to_member_refs =
     );
   };
   let mentions_one = ty =>
-    List.exists(mentioned_vars(ty), ~f=Ctx.TyVarMap.mem(siblings));
+    List.exists(mentioned_vars(ty), ~f=Ctx.TyVarMap.mem(siblings))
+    || has_names(ty);
   let visits_at = visits_by_depth();
   let rec at_depth = (~up: int): (t => t) => {
     let visits = visits_at(up);
@@ -1107,42 +1112,64 @@ let to_member_refs =
               ty,
               () => {
                 let ty = map_names(~f=go, ty);
-                let (term, rewrap) = unwrap(ty);
-                switch (term) {
-                | Var(_)
-                | ProdProjection(_) =>
-                  switch (reference(~up, ty)) {
-                  | Some(ty) => ty
-                  | None => continue(ty)
-                  }
-                | Sig(Closed(items)) =>
-                  let inside = at_depth(~up=up + 1);
-                  Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
-                  |> rewrap;
-                /* A constructor is no type variable, though map_term walks it as
-                   one. */
-                | Sum(sm) =>
-                  Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
-                | ProofOf(_) => ty
-                | Sig(Open(_))
-                | Path(_)
-                | TypeMember(_)
-                | Unknown(_)
-                | Atom(_)
-                | DrvQuoteTy(_)
-                | Deferral
-                | Label(_)
-                | Parens(_)
-                | List(_)
-                | Projector(_)
-                | Arrow(_)
-                | Prod(_)
-                | Rec(_)
-                | Poly(_)
-                | TypAbs(_)
-                | TypParamAp(_)
-                | TypTuple(_)
-                | ProdExtension(_) => continue(ty)
+                /* A retained definition has already been normalized for
+                   evaluation. Recover a sibling only by the binding site
+                   recorded on that normal form, never by resemblance to
+                   the representation of a readonly type. */
+                let named =
+                  List.find_map(IdTagged.called(ty), ~f=({ name, args }) =>
+                    switch (path_of(name)) {
+                    | Some((x, _)) when Option.is_some(TyVar.site(x)) =>
+                      reference(~up, name)
+                      |> Option.map(~f=name =>
+                           applied_name({
+                             name,
+                             args,
+                           })
+                         )
+                    | _ => None
+                    }
+                  );
+                switch (named) {
+                | Some(ref_ty) => ref_ty
+                | None =>
+                  let (term, rewrap) = unwrap(ty);
+                  switch (term) {
+                  | Var(_)
+                  | ProdProjection(_) =>
+                    switch (reference(~up, ty)) {
+                    | Some(ty) => ty
+                    | None => continue(ty)
+                    }
+                  | Sig(Closed(items)) =>
+                    let inside = at_depth(~up=up + 1);
+                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
+                    |> rewrap;
+                  /* A constructor is no type variable, though map_term walks it as
+                     one. */
+                  | Sum(sm) =>
+                    Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
+                  | ProofOf(_) => ty
+                  | Sig(Open(_))
+                  | Path(_)
+                  | TypeMember(_)
+                  | Unknown(_)
+                  | Atom(_)
+                  | DrvQuoteTy(_)
+                  | Deferral
+                  | Label(_)
+                  | Parens(_)
+                  | List(_)
+                  | Projector(_)
+                  | Arrow(_)
+                  | Prod(_)
+                  | Rec(_)
+                  | Poly(_)
+                  | TypAbs(_)
+                  | TypParamAp(_)
+                  | TypTuple(_)
+                  | ProdExtension(_) => continue(ty)
+                  };
                 };
               },
             ),
@@ -2244,7 +2271,17 @@ let value_root = (ctx, t) =>
 
 let may_be_value_call = (ctx, ty) =>
   switch (term_of(ty)) {
-  | TypParamAp(fn, _) => Option.is_some(value_root(ctx, fn))
+  | TypParamAp(fn, _) =>
+    /* A bound type in T(Int) can share its spelling with a value.
+       Reading it as a call would make renaming a type binder observable. */
+    switch (path_root(fn)) {
+    | Some({ name, _ })
+        when
+          Option.is_some(Ctx.lookup_in_term(ctx, name))
+          || Option.is_some(Ctx.lookup_tvar(ctx, name)) =>
+      false
+    | _ => Option.is_some(value_root(ctx, fn))
+    }
   | Path(Instantiate(_)) => true
   | _ => false
   };
@@ -2340,8 +2377,8 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
     | _ => p
     };
   };
-  let under = (tp, body) => {
-    let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
+  let under = (~site=false, tp, body) => {
+    let (ctx, tp) = bind_tpat_abstract(~site, ctx, tp);
     (tp, resolve_vars(~on_line, ctx, body));
   };
   map_term(
@@ -2376,7 +2413,9 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           let (tp, body) = under(tp, body);
           TypAbs(tp, body) |> rewrap;
         | Rec(tp, body) =>
-          let (tp, body) = under(tp, body);
+          /* The recursive name can root a projection. A later value
+             of the same spelling must not capture it on recheck. */
+          let (tp, body) = under(~site=true, tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(Open(items)) =>
           Sig(Open(resolve_vars_in_items(~on_line, ctx, items))) |> rewrap
@@ -5344,15 +5383,20 @@ let leave_scope =
       | (None, Some({ id, kind: Singleton(_), _ })) => Some(id)
       | (None, Some({ kind: Abstract | Called(_), _ }) | None) => None
       };
+    /* Only a path can lose its owner. In (x=T, y=Bool).x inside
+       rec T, opening T here would unfold the same projection forever.
+       Visit the entries normally, leaving substitution to the binder. */
     let escaping_name = path =>
-      List.find(
-        free_vars(path),
-        ~f=root => {
-          let bound = bound_in(inner, root);
-          Option.is_some(bound)
-          && !Option.equal(Id.equal, bound, bound_in(outer, root))
-          && !keep(root);
-        },
+      Option.bind(long_path_root(path), ~f=_ =>
+        List.find(
+          free_vars(path),
+          ~f=root => {
+            let bound = bound_in(inner, root);
+            Option.is_some(bound)
+            && !Option.equal(Id.equal, bound, bound_in(outer, root))
+            && !keep(root);
+          },
+        )
       );
     let escapes = path => Option.is_some(escaping_name(path));
     let leaves = path =>

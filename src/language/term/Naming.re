@@ -1,11 +1,5 @@
 open Core;
 
-/* A name and its arguments, as a type. */
-let applied = ({ name, args }: IdTagged.IdTag.called): Typ.t =>
-  List.fold(args, ~init=name, ~f=(fn, arg) =>
-    TypParamAp(fn, arg) |> Typ.temp
-  );
-
 /* Whether the written name of [x] means it where ctx is in scope: as a type's,
    or as the start of a path. */
 let is_readable = (~as_root: bool, ctx: Ctx.t, x: TyVar.t): bool =>
@@ -291,7 +285,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
           | _ => false
           }) {
         Some(
-          applied({
+          Typ.applied_name({
             ...called,
             args: List.map(args, ~f=go),
           }),
@@ -309,9 +303,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
               )
             ),
         };
-        same_type(ctx, applied(by), ty)
+        same_type(ctx, Typ.applied_name(by), ty)
           ? Some(
-              applied({
+              Typ.applied_name({
                 name,
                 args: List.map(by.args, ~f=go),
               }),

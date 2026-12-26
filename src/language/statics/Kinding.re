@@ -290,8 +290,19 @@ and as_proper = (scope, ctx, { kind, typ }): Typ.t =>
     /* The judged type and not the written one, as what the `?` holds is
        normalized with it. */
     | Arrow(_) => at_unknown_args(scope, ctx, Lazy.force(typ))
-    | Type
-    | Unknown => Lazy.force(typ)
+    | Type => Lazy.force(typ)
+    | Unknown =>
+      /* A deferred application can still expand to an abstraction,
+         even when the callee has unknown kind, as in (rec T -> ?)(_).
+         In a proper type position treat it as the same hole we would
+         get from checking that abstraction. Keep the unknown kind for
+         diagnostics and for further applications. */
+      let ty = Lazy.force(typ);
+      switch (Typ.term_of(Typ.strip_wrappers(ty))) {
+      | TypParamAp(_, arg) when TypDeferral.has_deferral(arg) =>
+        at_unknown_args(scope, ctx, ty)
+      | _ => ty
+      };
     };
   }
 /* The kind of a type that has been judged: only that is reduced to find it. */

@@ -1165,6 +1165,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       d;
     };
   let cast_part = (d, t) => cast_with(~recursive, recur, d, t);
+  /* Mod.member_value treats an internal ? on a finished binding as
+     display evidence for a hidden type. Finish an actual cast to that
+     type before storing it, even in the stepper. A module containing
+     holes still needs the usual step through ?. */
+  let cast_member = (d, t) =>
+    switch (Typ.term_of(t)) {
+    | Unknown(Internal) => cast(d, t)
+    | _ => cast_part(d, t)
+    };
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
@@ -1181,7 +1190,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       switch (Typ.term_of(t_unrolled)) {
       | Unknown(_) => Some(e)
       | Sig(_) when Typ.is_any_module(t_unrolled) => Some(e)
-      | Sig(s) => seal(~cast_part, ~through_unknown=true, e, items, s)
+      | Sig(s) =>
+        seal(~cast_part=cast_member, ~through_unknown=true, e, items, s)
       | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
@@ -1265,7 +1275,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Module(items), Sig(_)) when Typ.is_any_module(t_unrolled) =>
       Mod.has_hole_item(items) ? None : Some(e)
     | (Module(items), Sig(s)) =>
-      seal(~cast_part, ~through_unknown=false, e, items, s)
+      seal(~cast_part=cast_member, ~through_unknown=false, e, items, s)
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
          does. So does a label not known yet: filling it in could make them
@@ -1568,17 +1578,16 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   /* This is the step of an ascription; no other form is one. */
   | _ => None
   };
-};
-
-let rec transition_multiple = (d: DHExp.t): DHExp.t => {
+}
+and transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
   };
-};
+}
 
 /* The value `d`, cast to `t`. */
-let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
+and cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
   cast_with(~recursive=true, transition_multiple, d, t);
 
 /* The elements `ds` of a list that carries `from`, cast to `ty`. */

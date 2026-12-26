@@ -3578,7 +3578,7 @@ let item_forms =
   | Plain => wrap(declaration(List.hd_exn(ids)))
   | Private
   | Readonly =>
-    let ids = PadIds.pad_ids(2, ids);
+    let ids = PadIds.item_ids(q, ids);
     wrap([form(q == Private ? Private : Readonly, List.hd_exn(ids), [])])
     @ declaration(List.last_exn(ids));
   };

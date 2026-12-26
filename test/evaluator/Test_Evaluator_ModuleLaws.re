@@ -1666,6 +1666,21 @@ let tests = (
   "Evaluator.ModuleLaws",
   List.concat([
     [test_running_is_linear, ...declarations_reported],
+    [
+      Alcotest.test_case(
+        "a cast on the sibling of a nested module",
+        `Quick,
+        () => {
+          let src = "({ module M = { let x = 2 }; let x = 2 } : ?)";
+          check(
+            Alcotest.option(string),
+            src,
+            Some("{ module M = { let x = 2 }; let x = 2 }"),
+            result_of(src),
+          );
+        },
+      ),
+    ],
     QuickAndSlow.law(
       ~quick=1,
       ~count=100,

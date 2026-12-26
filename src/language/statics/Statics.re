@@ -3779,65 +3779,49 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([f.probe_targets, body.probe_targets]),
         m,
       );
-    | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' =
-        binder_info(
-          ~ana=
-            ImplicitQuantification.resolve_written(
-              ctx,
-              Typ.fresh(ProofOf(e1)),
-            ),
-          p,
-        );
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=p'.ty,
-          p,
-          m,
-        );
-      add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~marks=[],
-        ~co_ctx=
-          CoCtx.union([
-            p.typ_co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-          ]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
-        m,
-      );
     | Theorem(p, e1, e2) =>
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' = binder_info(~ana=syn, p);
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
+      /* Even a proof name can be the root of a malformed projection.
+         Both kinds of binder must close the body's types on exit. */
+      let named =
+        switch (p.term) {
+        | Var(_) => true
+        | _ => false
+        };
+      /* The evaluator records the proposition with its cast to Bool
+         if it needed one. Keep a well-typed proposition as written. */
+      let proposition = List.is_empty(e1'.program.inserted) ? e1 : e1_elab;
+      let expected =
+        named
+          ? ImplicitQuantification.resolve_written(
+              ctx,
+              Typ.fresh(ProofOf(proposition)),
+            )
+          : syn;
+      let p' = binder_info(~ana=expected, p);
+      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, ~result, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
           ~warn_unused=false,
           ~co_ctx=e2.co_ctx,
-          ~ana=syn,
+          ~ana=named ? p'.ty : syn,
           p,
           m,
         );
-      let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
-      let elab_syn_ty = leave(e2.elab_syn_ty);
+      let (elab_syn_ty, m, _) =
+        leaving(
+          ~inner=p'.ctx,
+          ~final=result,
+          ~body=e2.user_term,
+          e2.elab_syn_ty,
+          m,
+        );
       add(
         ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty,
-        ~syn_ty=leave(e2.syn_ty),
-        ~marks=[BadTheorem(elab_syn_ty)],
+        ~syn_ty=Typ.leave_scope(~inner=p'.ctx, ~outer=ctx, e2.syn_ty),
+        ~marks=named ? [] : [BadTheorem(elab_syn_ty)],
         ~co_ctx=
           CoCtx.union([
             p.typ_co_ctx,
@@ -4562,7 +4546,7 @@ and uexp_to_info_map_core =
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           let item = Mod.token_as_exp(item);
           switch (item.term) {
-          | ModLet(_, p, def) =>
+          | ModLet(q, p, def) =>
             let (f, c, m) =
               binding_item(
                 ~ctx,
@@ -4577,7 +4561,7 @@ and uexp_to_info_map_core =
                 def,
                 m,
               );
-            (with_item(c, item, ModLet(Plain, f.p_elab, f.def_elab)), m);
+            (with_item(c, item, ModLet(q, f.p_elab, f.def_elab)), m);
           | ModRenamed(labels, p, def) =>
             let (f, c, m) =
               binding_item(
@@ -4742,7 +4726,9 @@ and uexp_to_info_map_core =
                   c,
                   item,
                   ModType(
-                    Plain,
+                    /* Keep the inferred interface on recheck. A written
+                       signature supplies its own view at the cast. */
+                    readonly ? Readonly : Plain,
                     TPat.to_written(decl.binder),
                     embedded_typ(ctx, decl.typ),
                   ),

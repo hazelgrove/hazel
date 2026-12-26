@@ -464,7 +464,14 @@ let constructor = (scope): choice(string) =>
    Uppercase T stays free, so it can still meet a later binder of its name. */
 let unbound = (sort, scope): choice(names) =>
   rs => {
-    let seen = seen(sort, scope);
+    /* T can be the function in T(Int). A free name at the head of
+       an application must be free in both namespaces on both sides. */
+    let seen =
+      switch (sort) {
+      | Type(_) => List.filter(scope, ~f=in_typ)
+      | Value(_)
+      | Ctor => seen(sort, scope)
+      };
     let available = (side, n) =>
       !List.exists(seen, ~f=b => String.equal(on(side, b.names), n));
     switch (sort) {
@@ -1101,6 +1108,28 @@ let tests = (
   "Statics.AlphaRenaming",
   [
     signature_root_renaming,
+    Alcotest.test_case(
+      "a recursive type application beside a value of the same name",
+      `Quick,
+      () => {
+        let program = name => {
+          let t = "rec " ++ name ++ " -> (" ++ name ++ "(Int))";
+          parse_exp(
+            "let x : (("
+            ++ t
+            ++ ") -> Int) = fun (x : ("
+            ++ t
+            ++ ")) -> 1 in 1",
+          );
+        };
+        Alcotest.check(
+          Alcotest.list(Alcotest.string),
+          "same errors",
+          errors(program("T")),
+          errors(program("x")),
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
     ...qcheck_renaming_keeps_equality,
   ],

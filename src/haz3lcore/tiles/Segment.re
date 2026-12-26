@@ -1582,18 +1582,67 @@ let take_back = (seg: t): t => {
   taken ? reassemble(seg') : seg;
 };
 
+/* An equals sign can be inserted after the name, or already present
+   when an edit restores the keyword. In either order the same prefix
+   starts a manifest declaration. The name may still have its old sort. */
+let upgrade_bare_sig_type = (rev: t): option((Tile.t, t)) => {
+  let is_bare_operand = (t: Tile.t) =>
+    switch (Tile.label(t), t.shards) {
+    | ([token], [0]) =>
+      let out = Tile.mold(t).out;
+      out == Sort.TPat
+      || out == Any
+      || Token.is_var(token)
+      || Token.is_ctr(token);
+    | _ => false
+    };
+  let are_params = (t: Tile.t) =>
+    switch (Tile.label(t), t.shards) {
+    | (["(", ")"], [0, 1]) => true
+    | _ => false
+    };
+  /* What may still stand between `type` and the caret, right to left. */
+  let rec find = (~params, ~operand, acc, rev) =>
+    switch (rev) {
+    | [(Piece.Secondary(_) | Grout(_)) as p, ...rest] =>
+      find(~params, ~operand, [p, ...acc], rest)
+    | [Tile(t) as p, ...rest] when params && are_params(t) =>
+      find(~params=false, ~operand, [p, ...acc], rest)
+    | [Tile(t) as p, ...rest] when operand && is_bare_operand(t) =>
+      find(~params=false, ~operand=false, [p, ...acc], rest)
+    | [Tile({ form: Compound(SigTypeAbstract), _ } as t), ...rest]
+        when Tile.mold(t).out == Sig =>
+      Some((rest, t, acc))
+    | _ => None
+    };
+  switch (find(~params=true, ~operand=true, [], rev)) {
+  | None => None
+  | Some((prefix, t, operand)) =>
+    let t' =
+      Tile.{
+        ...t,
+        form: Compound(ModType),
+        sort: Sig,
+        shards: [0],
+        children: [],
+      };
+    Some((t', List.rev_append(operand, [Piece.Tile(t'), ...prefix])));
+  };
+};
+
 let rescan = (seg: t): t => {
-  let has_incomplete =
+  let needs_rescan =
     List.exists(
       ~f=
         p =>
           switch (p) {
+          | Piece.Tile({ form: Compound(SigTypeAbstract), _ }) => true
           | Piece.Tile(t) => !Tile.is_complete(t)
           | _ => false
           },
       seg,
     );
-  if (!has_incomplete) {
+  if (!needs_rescan) {
     seg;
   } else {
     /* Walk left to right with the forms that wait for a delimiter after them,
@@ -1664,6 +1713,15 @@ let rescan = (seg: t): t => {
       | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
         go(waiting, [p, ...acc], tl)
       | [Tile(t), ...tl] =>
+        let (waiting, acc) =
+          switch (t.shards) {
+          | [_] when Tile.effective_label(t) == ["="] =>
+            switch (upgrade_bare_sig_type(acc)) {
+            | Some((prefix, acc)) => (pass(prefix, waiting), acc)
+            | None => (waiting, acc)
+            }
+          | _ => (waiting, acc)
+          };
         let t = match_(waiting, t, tl) |> Option.value(~default=t);
         go(pass(t, waiting), [Tile(t), ...acc], tl);
       };

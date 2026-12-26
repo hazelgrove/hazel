@@ -77,7 +77,14 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
       switch (Option.map(ty, ~f=head), Pat.ctr_name(fn)) {
       | (Some(Sum(entries)), Some(c)) =>
         Option.join(ConstructorMap.get_entry(c, entries))
-      | (Some(Unknown(_)), _) => Some(unknown)
+      | (Some(Unknown(_)), _) =>
+        /* A readonly sum is erased at the boundary. The elaborated
+           pattern still carries the type of the constructor's argument. */
+        switch (fn.term) {
+        | Constructor(_, Some(Some({ term: Arrow(input, _), _ }))) =>
+          Some(input)
+        | _ => Some(unknown)
+        }
       | _ => None
       };
     bound(p, payload);
@@ -360,7 +367,12 @@ let rec type_of =
       let* ty = go(e);
       switch (head(ty), l.term) {
       | (Prod(tys), Label(l)) => Typ.project_type(tys, l)
-      | (Sig(s), Label(l)) => Sig.find_value(Typ.sig_members(s), l)
+      | (Sig(s), Label(l)) =>
+        /* sig_members resolves visible definitions. The remaining
+           sibling references are hidden. Outside the seal there is
+           no name for them in the evaluator's environment. */
+        Sig.find_value(Typ.sig_members(s), l)
+        |> Option.map(~f=Typ.map_member_refs(~f=(_, _) => unknown))
       | (Unknown(_), _) => Some(unknown)
       | _ => None
       };
@@ -374,14 +386,14 @@ let rec type_of =
               env,
               switch (TPat.tyvar_of_utpat(tp)) {
               | Some(name) => [
-                  Some(Sig.Type(TyVar.written(name), Visible(ty))),
+                  Some((true, Sig.Type(TyVar.written(name), Visible(ty)))),
                   ...members,
                 ]
               | None => [None, ...members]
               },
             )
-          | ModLet(_, _, def)
-          | ModuleMod(_, _, def) =>
+          | ModLet(q, _, def)
+          | ModuleMod(q, _, def) =>
             let def = type_of(~at, env, def);
             let vars =
               Option.value_map(
@@ -392,7 +404,9 @@ let rec type_of =
             (
               vars @ env,
               List.map(vars, ~f=((x, ty)) =>
-                Option.map(ty, ~f=ty => Sig.Val(x, ty))
+                Option.map(ty, ~f=ty =>
+                  (!Poly.equal(q, Grammar.Private), Sig.Val(x, ty))
+                )
               )
               @ members,
             );
@@ -410,9 +424,12 @@ let rec type_of =
         );
       let+ members = Option.all(members);
       let last =
-        List.fold(members, ~init=[], ~f=(later, m) =>
-          List.exists(later, ~f=Sig.same_kind(m)) ? later : [m, ...later]
-        );
+        List.fold(members, ~init=[], ~f=(later, (public, m)) =>
+          List.exists(later, ~f=((_, other)) => Sig.same_kind(m, other))
+            ? later : [(public, m), ...later]
+        )
+        /* A private binding hides the earlier one too. */
+        |> List.filter_map(~f=((public, m)) => Option.some_if(public, m));
       Sig(
         Closed(ClosedSig.of_items(List.map(last, ~f=Sig.item_of_member))),
       )
@@ -464,6 +481,17 @@ let text = (e: Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
+/* At a module boundary compare the representations that a value
+   holds. A readonly declaration supplies a sum to open. Abstract
+   declarations still hide their representation from this check. */
+let representation = (ty: Typ.t) =>
+  switch (ty.term) {
+  | Sig(s) =>
+    let items = Typ.define_hidden(~by=(_, _) => None, Sig.items(s));
+    Sig(Closed(ClosedSig.of_items(items))) |> temp;
+  | _ => ty
+  };
+
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
 let differing =
@@ -500,7 +528,8 @@ let differing =
     ~f=
       fun
       | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) => {
-          let recorded = Typ.normalize(ctx, elab_syn_ty);
+          let recorded =
+            Typ.normalize(ctx, elab_syn_ty) |> Typ.erase_hidden(ctx);
           let differ = (e, types) =>
             differences :=
               [
@@ -522,10 +551,11 @@ let differing =
              put under it, and then the node is not as recorded, nor needs to
              be. */
           | Some((e, Type(ty))) =>
-            if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
+            let compare = exactly ? agree : at_least;
+            if (!compare(representation(ty), representation(recorded))
                 && Exp.fast_equal(e, elab_term)) {
               differ(e, [ty]);
-            }
+            };
           };
         }
       | InfoDrv(_)
@@ -1582,6 +1612,32 @@ let tests = (
   "Statics.ElabTypes",
   [
     parameter_binding_nothing,
+    Alcotest.test_case(
+      "a recursive sum projected from a tuple leaves scope", `Quick, () =>
+      Alcotest.(check(bool))(
+        "the elaboration agrees",
+        true,
+        holds(
+          "type T = + N + C((? -> (x=T, y=Bool).x)) + D(Bool) in let x : (x=T,y=Bool).x = N in x",
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "a hidden type in a projected function argument",
+      `Quick,
+      () => {
+        let exp =
+          AtOnce.exp(
+            "module A : {type T; let x : T; let read : T -> Int} = {type T = Int; let x = 1; let read(x) = x} in let n : A.T = A.x in A.read(n)",
+          );
+        let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+        Alcotest.(check(list(string)))(
+          "the application",
+          [],
+          differing(~exactly=false, info_map, elab),
+        );
+      },
+    ),
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,

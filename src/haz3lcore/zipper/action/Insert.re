@@ -77,50 +77,16 @@ let insert_shard_core =
    are touched. */
 let upgrade_bare_sig_type = (z: t): option(t) => {
   let (l, r) = z.relatives.siblings;
-  let is_bare_operand = (t: Tile.t) =>
-    switch (Tile.label(t), t.shards) {
-    | ([_], [0]) =>
-      let out = Tile.mold(t).out;
-      out == Sort.TPat || out == Any;
-    | _ => false
-    };
-  let are_params = (t: Tile.t) =>
-    switch (Tile.label(t), t.shards) {
-    | (["(", ")"], [0, 1]) => true
-    | _ => false
-    };
-  /* What may still stand between `type` and the caret, right to left. */
-  let rec find = (~params, ~operand, acc, rev) =>
-    switch (rev) {
-    | [(Piece.Secondary(_) | Grout(_)) as p, ...rest] =>
-      find(~params, ~operand, [p, ...acc], rest)
-    | [Tile(t) as p, ...rest] when params && are_params(t) =>
-      find(~params=false, ~operand, [p, ...acc], rest)
-    | [Tile(t) as p, ...rest] when operand && is_bare_operand(t) =>
-      find(~params=false, ~operand=false, [p, ...acc], rest)
-    | [Tile({ form: Compound(SigTypeAbstract), _ } as t), ...rest]
-        when Tile.mold(t).out == Sig =>
-      Some((List.rev(rest), t, acc))
-    | _ => None
-    };
-  switch (find(~params=true, ~operand=true, [], List.rev(l))) {
+  switch (Segment.upgrade_bare_sig_type(List.rev(l))) {
   | None => None
-  | Some((prefix, t, operand)) =>
-    let t' =
-      Tile.{
-        ...t,
-        form: Compound(ModType),
-        sort: Sig,
-        shards: [0],
-        children: [],
-      };
+  | Some((_, rev)) =>
     Some({
       ...z,
       relatives: {
         ...z.relatives,
-        siblings: (prefix @ [Piece.Tile(t'), ...operand], r),
+        siblings: (List.rev(rev), r),
       },
-    });
+    })
   };
 };
 

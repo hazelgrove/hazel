@@ -519,6 +519,31 @@ let analytic_expectation_regressions =
     )
   });
 
+let modified_member_recheck =
+  Alcotest.test_case(
+    "rechecking members, signatures and proof bindings preserves their types",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "{ readonly type T = + C }",
+        "{ readonly type T = + C; type U(a) = T }",
+        "{ readonly type T(a) = + C(a); type U = T(Int) }",
+        "{ readonly type T(a) = + C(a) }",
+        "{ private let k = 1; let a = k }",
+        "() : (rec y -> ?)({}, _)",
+        "theorem x = () in x",
+      ],
+      ~f=code =>
+      check_no_violations(
+        ~violations=differing_subs,
+        ~show=show_syn_disagreement,
+        ~msg=code,
+        parse_exp(code),
+      )
+    )
+  );
+
 let recursive_member_recheck =
   Alcotest.test_case(
     "rechecking a retained recursive type member preserves its type",
@@ -801,6 +826,7 @@ let tests = (
     module_interface_preservation,
     multihole_type_exclusion,
     analytic_expectation_regressions,
+    modified_member_recheck,
     recursive_member_recheck,
     recursive_equality_checks,
     /* `fix` types itself from its binder, so the fixpoint a recursive
