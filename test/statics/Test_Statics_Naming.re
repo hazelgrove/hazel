@@ -931,6 +931,22 @@ let together_tests = [
     ["[p, b]", "[b, p]"],
     "[(Int, Int)]",
   ),
+  together(
+    "The same constructors in another order",
+    ~said="P and Q",
+    ages
+    ++ " type P = + X(Age) + Y(Int) in type Q = + Y(Int) + X(Age) in let p : P = ? in let q : Q = ? in",
+    ["if true then q else p", "case 1 | 1 => q | _ => p end"],
+    "+ X(Age) + Y(Int)",
+  ),
+  together(
+    "Two names of what one constructor holds, in another order",
+    ~said="P and Q; Age and Size",
+    ages
+    ++ " type P = + X(Age) + Y(Bool) in type Q = + Y(Bool) + X(Size) in let p : P = ? in let q : Q = ? in",
+    ["if true then q else p", "case 1 | 1 => q | _ => p end"],
+    "+ X(Int) + Y(Bool)",
+  ),
   test("Under a binder", () =>
     List.iter(
       ["[f, g]", "[g, f]"],

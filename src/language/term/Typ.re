@@ -7943,6 +7943,27 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         };
       | None => a
       };
+    /* By constructor: two sums that meet can have them in another order. */
+    | (Sum(xs), Sum(ys)) =>
+      let (_, rewrap) = unwrap(a);
+      let entry = (x: ConstructorMap.variant(t)) =>
+        switch (
+          x,
+          List.find(ys, ~f=ConstructorMap.same_constructor(fast_equal, x)),
+        ) {
+        | (Variant(c, ann, Some(x)), Some(Variant(_, _, Some(y)))) =>
+          ConstructorMap.Variant(
+            c,
+            ann,
+            Some(together(~visits, ~args, ctx, x, y)),
+          )
+        | (
+            Variant(_, _, Some(_)),
+            Some(Variant(_, _, None) | BadEntry(_)) | None,
+          )
+        | (Variant(_, _, None) | BadEntry(_), _) => x
+        };
+      Sum(List.map(xs, ~f=entry)) |> rewrap;
     /* In any other form by order; shared_names_with finds what does not fit. */
     | _ =>
       let others = ref(parts(b));
