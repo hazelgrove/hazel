@@ -27,8 +27,19 @@ let as_matched =
   | None => None
   };
 
+/* The expression whose value leaves this block. */
+let rec result_of = (e:Exp.t) => switch(e.term){
+  | Parens(inner) =>
+    let result=result_of(inner);
+    phys_equal(result,inner) ? e : result
+  | Projector(_,e) | Let(_,_,e) | TyAlias(_,_,e)
+  | ModuleExp(_,_,e) | Theorem(_,_,e) | Use(_,e) | Filter(_,e) | Seq(_,e) => result_of(e)
+  | _ => e
+};
+
 /* [m] has what the parts of [e] were found to be. */
 let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
+  let e=result_of(e);
   let analyzed =
     switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
     | Some(InfoExp(info)) => Some(info)
@@ -46,16 +57,7 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
      Some({ctx,elab_term,marks:[],_})) =>
     Option.value_map(ModuleHelpers.path_of(ctx,elab_term),~default=Nothing,
       ~f=p=>Module(Typ.canonical_path(ctx,p)))
-  | (
-      Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |
-      ModuleExp(_, _, e) |
-      Theorem(_, _, e) |
-      Use(_, e) |
-      Filter(_, e) |
-      Seq(_, e),
-      _,
-    ) =>
-    named_by(m, e)
+  | (Parens(inner),_) => named_by(m,inner)
   | (Module(items),_) =>
     /* Read the definitions at their own scopes. Only the last binding of
        each label is exported. A signature on a member breaks an alias. */
@@ -82,7 +84,7 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     | (Some(_) | None, _) => Nothing
     }
   | (
-      Var(_) | Constructor(_) | Dot(_) | Tuple(_) | Asc(_) | Ap(_) |
+      Projector(_) | Let(_) | TyAlias(_) | ModuleExp(_) | Theorem(_) | Use(_) | Filter(_) | Seq(_) | Var(_) | Constructor(_) | Dot(_) | Tuple(_) | Asc(_) | Ap(_) |
       DeferredAp(_) |
       TypAp(_) |
       If(_) |
@@ -202,11 +204,17 @@ let note =
     List.for_all(Typ.free_vars(path),~f=Typ.is_bound(ctx));
   /* A module before those in it, `P` before `P.A`, whatever the order they are
      bound in: they are named by it. */
+  let named = named_by(m_def,def);
+  let seals = switch (pat.term,named){
+    | (Asc({term:Var(x),_} as p,_),Module(path)) when is_bound(path) =>
+      [(TyVar.at(x,Binder(Pat.rep_id(p))),None,Some(path),[])]
+    | _ => []
+    };
   let all =
-    paths_of_vars(m_pat, pat, named_by(m_def, def))
+    paths_of_vars(m_pat, pat, named)
     |> List.filter(~f=Fn.non(is_declared));
   let members = List.filter_map(all,~f=fun
-    | (x,Members(paths)) => Some((x,None,List.filter(paths,~f=((_,p))=>is_bound(p))))
+    | (x,Members(paths)) => Some((x,None,None,List.filter(paths,~f=((_,p))=>is_bound(p))))
     | _ => None);
   let paths = List.filter_map(all,~f=fun | (x,Module(path))=>Some((x,path)) | _=>None)
     |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
@@ -215,13 +223,13 @@ let note =
   /* [own]: the paths of modules that are gone, each with the first name bound
      to it here, which is that of a module of its own. */
   let (_, notes) =
-    List.fold(paths, ~init=([], members), ~f=((own, notes), (x, path)) =>
+    List.fold(paths, ~init=([], seals @ members), ~f=((own, notes), (x, path)) =>
       switch (Ctx.lookup_var_named(scope, x)) {
       | None => (own, notes)
       | Some({ name, _ }) =>
         let named = by_name(own, path);
         is_bound(named) || !Typ.equal(named, path)
-          ? (own, [(name, Some(named), []), ...notes])
+          ? (own, [(name, Some(named),None, []), ...notes])
           : ([(path, Var(name) |> Typ.temp), ...own], notes);
       }
     );

@@ -368,6 +368,7 @@ let core_mark_err_view =
 
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
     | DuplicateLabel(name, _) => duplicate_label_view(name)
+    | HiddenType(problem) => [text(Haz3lcore.ErrorPrint.hidden_error(problem))]
     | CompareFun(c) =>
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
     | ExpectationMismatch({ ana, syn, written_size }) =>
@@ -845,6 +846,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | TypParseFailure => [text("Parse failure")]
   | TypWantProduct(ty) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_product_parts(ty))
+  | HiddenType(problem) => [text(Haz3lcore.ErrorPrint.hidden_error(problem))]
   | ModuleTypeMemberNotFound(member, not_found) =>
     parts_view(
       ~view_type,
@@ -1015,7 +1017,7 @@ let exp_mark_err_view =
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
-          ModuleMissingMembers(_) |
+          HiddenType(_) | ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
           SigDuplicateMember(_) |
@@ -1172,6 +1174,7 @@ let exp_mark_err_view =
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
+  | HiddenType(problem) => div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | ModuleMissingMembers(names) =>
     div_err(
       parts_view(
@@ -1561,7 +1564,7 @@ let mod_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleMissingMembers(_) |
+      HiddenType(_) | ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
@@ -1767,7 +1770,7 @@ let tpat_view =
       | ExpectedConstructor
       | ExpectedStringLiteral
       | IsMulti
-      | ModuleMissingMembers(_)
+      | HiddenType(_) | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)
@@ -1848,6 +1851,7 @@ let label_info_view =
         Haz3lcore.ErrorPrint.member_not_found_parts("member", not_found),
       ),
     )
+  | Some(HiddenType(problem)) => div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | Some(ModuleMemberIsType(name)) =>
     div_err(
       parts_view(Haz3lcore.ErrorPrint.module_member_is_type_parts(name)),
@@ -1959,7 +1963,7 @@ let sig_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleMissingMembers(_) |
+      HiddenType(_) | ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       BadOperator(_) |
@@ -2024,7 +2028,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
-      ModuleMissingMembers(_) |
+      HiddenType(_) | ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |

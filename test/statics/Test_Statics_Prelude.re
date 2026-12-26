@@ -104,6 +104,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
     String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
+  | (HiddenType(a),HiddenType(b)) => Mark.equal_hidden_error(a,b)
   | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
     List.equal(String.equal, ns1, ns2)
   | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
@@ -188,7 +189,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleMissingMembers(_) |
+      HiddenType(_) | ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
@@ -337,6 +338,20 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
            List.exists(free, ~f=x =>
              Option.is_none(Ctx.lookup_tvar(ctx, x))
              && Option.is_none(Ctx.lookup_var_named(ctx, x))
+             /* A hidden path may name the module that just went out of
+                scope. Require the exact binding site and the hidden member,
+                even for an erroneous escape and the program result. */
+             && !(switch(TyVar.site(x)){
+             | Some(Binder(id)) =>
+               switch(Id.Map.find(map,id)){
+               | Some(InfoPat(p)) =>
+                 TypWalk.somewhere(t =>
+                   Option.exists(Typ.long_path_root(t),~f=TyVar.equal(x))
+                   && Option.is_some(Typ.hidden_path(p.ctx,t)),ty)
+               | _ => false
+               }
+             | _ => false
+             })
            )
            || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
            && !has_unbound(ty);
