@@ -369,7 +369,12 @@ let at_written_signature =
       | None => source
       };
       let own = Typ.sig_members(Closed(ClosedSig.of_items(ty_items)));
-      let filled = Typ.define_hidden(~by=(name,_)=>Sig.find_type_def(own,name),written);
+      /* Opening a declaration with a definition of another kind would
+         lose the arity the signature promised, even for an unused type. */
+      let filled = Typ.define_hidden(~by=(name,params) =>
+        Sig.find_type_def(own,name) |> Option.filter(~f=def =>
+          TypKind.consistent(Sig.hidden_kind(params), Kinding.kind_of_typ(ctx,def))
+        ),written);
       let ana_items = Typ.resolved_items(Closed(ClosedSig.of_items(filled)));
       let expected = Sig.members(ana_items);
       let narrowed =

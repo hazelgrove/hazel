@@ -419,5 +419,5 @@ let hidden_params = (ms:list(member),name) =>
   | Type(x,params,None) when String.equal(x,name) => Some(params)
   | Type(_) | Val(_) => None);
 
-let hidden_kind = params => TypKind.arrows(List.map(params, ~f=_=>TypKind.Type), Type);
+let hidden_kind = params => TypKind.of_param_count(List.length(params));
 let has_type = (ms,name) => List.exists(ms,~f=fun | Type(x,_,_) => String.equal(x,name) | Val(_) => false);

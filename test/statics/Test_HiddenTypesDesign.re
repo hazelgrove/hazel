@@ -746,4 +746,31 @@ let laws = {
   });
 };
 
-let law_tests = ("Statics.HiddenTypeLaws",laws);
+/* A declaration promises its arity even when no later item uses the
+   type. A value before its definition is checked once the definition
+   becomes available. Vary the ordering as for other module programs. */
+let shape_laws = {
+  open QCheck.Gen;
+  let law = (name,draw,holds)=> QuickAndSlow.law(~quick=6,~count=100,name,QCheck.make(draw,~print=Fn.id),holds);
+  let head = n => List.nth_exn(["T","T(a)","T(a, b)"],n);
+  let arity = {
+    let+ arity=int_range(0,2)
+    and+ delta=int_range(1,2)
+    and+ bound=bool;
+    let body="{ type " ++ head((arity+delta) mod 3) ++ " = Int }";
+    (bound ? "module N = " ++ body ++ " in " : "")
+    ++ "module M : { type " ++ head(arity) ++ " } = " ++ (bound ? "N" : body) ++ " in 0";
+  };
+  let wrong_value = {
+    let+ order = gen_order
+    and+ t=bool;
+    let items = ["type T = " ++ (t ? "Int" : "Bool"),"let x = " ++ (t ? "true" : "1")];
+    let items=List.hd_exn(order) mod 2 == 0 ? items : List.rev(items);
+    "module M : { type T; let x : T } = { " ++ String.concat(~sep="; ",items) ++ " } in 0";
+  };
+  let rejected = program => List.length(Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(read(program)))) == 1;
+  law("A hidden type requires the declared number of parameters",arity,rejected)
+  @ law("A hidden member is checked in either declaration order",wrong_value,rejected);
+};
+
+let law_tests = ("Statics.HiddenTypeLaws",laws @ shape_laws);
