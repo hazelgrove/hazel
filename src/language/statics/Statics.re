@@ -3091,7 +3091,7 @@ and uexp_to_info_map_core =
           /* At an application the expected arrow came from unrolling
              this very sum. Once it has given its arguments, keep the
              schema's named payload for the next constructor. */
-          ~refined_by_ana=(!is_ap_head || List.is_empty(instance_args)),
+          ~refined_by_ana=!is_ap_head || List.is_empty(instance_args),
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
           m,

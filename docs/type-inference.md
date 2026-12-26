@@ -64,7 +64,15 @@ polymorphic. For example `let f : ? = Some in f@<Int>(3)` returns `Some(3)`.
 
 A use must determine every parameter. For `Either(a,b)`, `L(1)` gives
 `Int` for `a` and reports that `b` is missing. In `[L(1), R(true)]` each
-element supplies the other's missing argument.
+element supplies the other's missing argument. A parameter may occur
+nowhere in the body of a type. Structural comparison then learns nothing
+about it. In `type P(a) = + E(Int) in let w : P(Int) = E(1) in [w,E(2)]`
+the solver can still read `Int` from the name `P(Int)` beside `E(2)`.
+
+A recursive payload keeps the family's name and arguments. For example,
+in `type T = rec R -> abs a -> rec S -> + Leaf + One(R(a)) + Two(S)`,
+`R` stands for `T` and `S` for `T(a)`. This lets `Two(Leaf)` at `T(Int)`
+give the same argument to both constructors.
 
 In `[None, Some(3)]`, the elements initially have no meet. The list needs
 an instance of the polymorphic value `None` to go with the monomorphic
