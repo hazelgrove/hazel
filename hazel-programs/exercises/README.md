@@ -1,122 +1,125 @@
-# Exercises-mode exercises (authored as text)
+# Writing an exercise
 
-These `.hzt` files ARE the bundled **code** and **theorem** exercises of
-Exercises mode. They are embedded at compile time (ppx_blob, listed in
-`src/web/exercises/settings/ExerciseSettings_base.re`) and parsed lazily on
-first use by `src/web/exercises/ExerciseText.re` (sharing section syntax with
-the tutorial lessons in `../tutorial/`). Editing an exercise means editing its
-file and rebuilding.
+Each code or theorem exercise is one UTF-8 `.hzt` file in this directory.
+Hazel embeds these files at build time and reads them the first time
+something asks for exercises. Derivations still use OCaml modules.
 
-Exercise order is the order of the `sources` list in
-`ExerciseSettings_base.re`, so **adding, removing or renaming** an exercise
-means updating that list too: one `[%blob]` line per file.
+## Try a code exercise
 
-Derivation exercises (`src/web/exercises/examples/Ex_EvaluationDerivation.ml`,
-and the derivation slides of `src/web/derivation/examples/`) have no text
-form yet: their proof trees are not a sequence of sections.
-
-## Example
+Save this as `double-it.hzt`. Generate a fresh UUID for each new exercise
+with `python3 -c 'import uuid; print(uuid.uuid4())'`. Keep that ID through
+edits and renames. It identifies the exercise in saved work and submissions.
 
 ```
 @title
-Oddly Recursive
+Double It
 
 @flags
-id=3335e34d-d211-4332-91e2-815e9e183885 required_tests=6 provided_tests=2
+id=920b3312-3898-4a43-9ad3-41cd7cfc5447 required_tests=1 provided_tests=0
 
 @points
 test_validation=1 mutation_testing=1 impl_grading=2
 
 @prompt
-Write a recursive function that determines whether the given integer is odd.
+Write a function that doubles an integer.
+@@test introduces the hidden tests in the exercise file.
 
 @prelude
-let not : Bool -> Bool =
-  fun x ->
-    if x then false else true
-in ¿
+¿
 
 @code
-let odd: Int -> Bool =
-  fun n ->
-    ¿
-in ¿
+let twice = fun n -> ¿ in ¿
 
 @your-tests
-test not(false) end;
 ¿
 
 @solution
-let odd: Int -> Bool =
-  fun x -> ...
-in ¿
+let twice = fun n -> n + n in ¿
 
-@bug always returns false
-let odd: Int -> Bool =
-  fun x -> false
-in ¿
+@bug adds one
+let twice = fun n -> n + 1 in ¿
 
 @test
-test not(odd(0)) end;
-test odd(1) end
+test twice(3) == 6 end
 
 @hints
-zero
-
-@syntax odd is recursive
-(IsRecursive odd)
+try three
 ```
 
-## Sections
+Add a line to `sources` in
+`src/web/exercises/settings/ExerciseSettings_base.re` at the position
+where the exercise should appear.
 
-A marker line at column 0 — `@name` (or `@name <hint>` for `@bug` and
-`@syntax`) — opens a section that runs to the next marker line. The syntax is
-the tutorial lessons' (`HztText.re`); the blank lines around a program are
-not part of it, its indentation is. Sections may come in any order, except
-that `@bug`s and `@syntax`es keep theirs. Text before the first marker is
-ignored.
+```reason
+("double-it.hzt", [%blob "../../double-it.hzt"]),
+```
 
-| marker | code exercise field | notes |
-|---|---|---|
-| `@title` | `title` | required |
-| `@flags` | `id`, `module_name`, `your_tests.required`, `your_tests.provided` | `id=<uuid>` (required), `module=<Name>`, `required_tests=N`, `provided_tests=N` |
-| `@points` | `point_distribution` | `test_validation=N mutation_testing=N impl_grading=N` |
-| `@prompt` | `prompt` | markdown |
-| `@prelude` | `prelude` | shown read-only above the student's cells |
-| `@code` | `your_impl` | the student's starting implementation (as in a tutorial lesson) |
-| `@your-tests` | `your_tests.tests` | the student's starting tests; `provided_tests` counts the ones given |
-| `@solution` | `correct_impl` | instructor-only (as in a tutorial lesson) |
-| `@bug <hint>` | one of `hidden_bugs` | instructor-only; one section per bug, the hint on the marker line |
-| `@test` | `hidden_tests.tests` | instructor-only (as in a tutorial lesson) |
-| `@hints` | `hidden_tests.hints` | one hint per line, in test order (blank lines leave an earlier test unhinted; trailing blank lines are ignored) |
-| `@syntax <hint>` | one of `syntax_tests` | the predicate as an s-expression: `(IsRecursive f)`, `(IsNotRecursive f)`, `(IsTailRecursive f)`, `(VarApplied f)` |
+Update that list for each addition, rename or removal. Run `make dev`
+and then `make serve` from the repository root. Open
+<http://localhost:8000>, choose **Exercises** and use the arrows to
+reach **Double It**. To try for four points, enter `test twice(3) == 6 end`
+in the test cell and `n + n` in the first implementation hole. The test
+passes against the solution and catches the bug.
 
-A file with `@lemmas` or `@theorem` is a **theorem** exercise instead:
-`@title`, `@flags` (`id=`, `module=`), `@points` (`max=N`), `@prompt`,
-`@prelude`, `@lemmas`, `@theorem`.
+## File format
 
-- Programs are Hazel text as the editor prints it: holes are `¿` (see
-  `../tutorial/README.md`), and the trailing `in ¿` of a prelude or
-  implementation is where the next cell is stitched in.
-- **The `id` keys the student's saved progress** (and the instructor's
-  edits) in browser storage and in exported submissions. Never change it;
-  give a new exercise a fresh one (`uuidgen | tr A-Z a-z`).
-- `module=` is only needed when the module name (the name an instructor
-  export is saved under) is not the one the filename gives:
-  `oddly-recursive.hzt` is `Ex_OddlyRecursive`.
-- A source that is malformed (no `id=`, an unknown flag, a bad number or
-  predicate) fails when exercises are loaded; the tests load every bundled
-  exercise.
+Write markers at column zero. For a literal line starting with `@` in
+any body, double the first `@`. For example, `@@test` in a prompt
+displays as `@test`, and `@@ [2]` in code reads as `@ [2]`.
+An indented line needs no escape.
 
-## Authoring in the app
+One empty line immediately before the next marker separates sections.
+That separator is optional. Extra empty lines, including empty lines at
+the end of the file, belong to the body. End the last line with a newline.
+Keep indentation as you want it in the editor.
 
-In an instructor build (`make dev`), Exercises mode's File menu has
-**Export Exercise Module**, which downloads the current exercise, with any
-edits made in instructor mode, as a `.hzt` file in this format. Drop it in
-here (and add it to `ExerciseSettings_base.re` if it is new).
+Sections can appear in any order. Only `@bug` and `@syntax` can repeat.
+Their order within each group matters. Put each setting in its section
+once, separated by spaces, tabs or line breaks. Counts and points are
+nonnegative decimal integers and default to zero.
 
-## Tests
+Both kinds need a nonempty **@title** and **@flags** with `id=<uuid>`.
+Both allow a Markdown `@prompt` and a Hazel `@prelude`. The optional
+`module=Name` flag overrides the name derived from the filename,
+for example `Ex_DoubleIt` from `double-it.hzt`. It determines the export
+filename.
 
-`test/Test_ExerciseText.re` checks that every file here loads and prints
-back to itself, that the solution earns every point and the hidden tests
-catch every hidden bug, and that the format round-trips.
+### Code
+
+Include **@code**, **@solution** and **@test**, even while drafting.
+A section may have an empty body. Use `¿` for a hole and `⧖` for a
+missing operator. The trailing `in ¿` in a prelude or implementation
+leaves room for the next cell. Define the same names in the starter,
+solution and bugs.
+
+| Section | Contents |
+|---|---|
+| `@flags` | In addition to the shared flags, `required_tests=N` counts all required tests, including the `provided_tests=N` given in `@your-tests`. |
+| `@points` | `test_validation=N mutation_testing=N impl_grading=N` |
+| `@code` | Starting implementation |
+| `@your-tests` | Starting tests |
+| `@solution` | Correct implementation |
+| `@bug <hint>` | One incorrect implementation, with an optional one-line hint on the marker line |
+| `@test` | Hidden tests of the submitted implementation |
+| `@hints` | One line per hidden test, in order. Leave a blank line to skip a hint. |
+| `@syntax <hint>` | One predicate, such as `(IsRecursive f)`, `(IsNotRecursive f)`, `(IsTailRecursive f)` or `(VarApplied f)` |
+
+### Theorem
+
+Use **@theorem** in place of the code sections. You can include
+`@lemmas` and give `@points` a single `max=N` setting. See
+[Reverse! Reverse!](reverse-reverse.hzt). A file containing `@lemmas`
+also requires `@theorem`. The CLI leaves theorem grading to the instructor.
+
+## Review and export
+
+Run `make test` to check that every registered exercise prints back
+byte for byte. For code exercises, the tests also submit the solution
+with the hidden tests for full credit and check that the tests catch
+each bug. A malformed file reports its name and line when loaded.
+
+In an instructor build use 🎓, then hover over the Hazel nut and choose
+**File → Export Exercise Module**. This downloads the current exercise
+as `.hzt`, including edits. Review the diff before replacing the source.
+For submissions and command-line grading see
+[INSTRUCTORS.md](../../INSTRUCTORS.md).
