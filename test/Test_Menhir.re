@@ -3173,6 +3173,14 @@ let shrink_and_convert_group = {
             menhir_matches(expected, text);
             alco_check(text, expected, make_term_read(text));
             check(typ, name, TypVar(name), of_core(t));
+            /* In a sum such a name is a bad entry, not a constructor. */
+            List.iter(
+              [name, name ++ "(Int)"],
+              ~f=entry => {
+                let text = "type t = + " ++ entry ++ " + B in 1";
+                menhir_matches(make_term_read(text), text);
+              },
+            );
           },
         )
       ),
