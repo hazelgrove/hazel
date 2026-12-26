@@ -66,6 +66,7 @@ Layout instead distributes repair across Insert and Destruct, uses `Zipper.remol
 These are comparisons on generated or enumerated inputs. Each has its own meaning of “same”.
 
 * `Test_RoundtripFuzz.fuzz_roundtrip` checks reachable edits. Completion must leave every tile complete. Printing the term back through `ExpToSegment` must recover the text with grout hidden and pass `Segment.equiv_mod_grout(~mold_sorts=false)`. That checks tile ids, labels, shards, children and secondary ids and content. It allows mold differences and ignores grout. For `1)` the added opener must disappear again. `fuzz_labels` checks that labels such as `a` in `(a = 1)` agree with a fresh remold and are read as labels. Layout skips unmatched closers there.
+* I found a limit on both versions by calling `Test_RoundtripFuzz.roundtrips` directly. Type `{let=1 2`. The zipper holds `{let?=1 ~2¦`. Completion adds the closing brace. The term has a module definition and a second member. Printing the term replaces `~` with a literal semicolon. Both the text and structure checks fail. The same happens in `{let x=1 2}`. The random action alphabet omits braces.
 * Layout's `Test_CompletionLaw.law` and `one_edit_law` compare completion by items with whole completion after damage. They compare terms and original shard records, with exceptions including bare rules and synthesized member separators. `kept_law` compares reuse with starting fresh. `Test_IncrementalLaw.check` also compares cached syntax and layout with fresh reads of the same pieces, including ids. Moving Right over the hole in `1+` changes the caret alone.
 * Layout's `loaded_law` compares terms from keywise parsing and successful fast parsing on its generator. Type `!!`. Both editors hold one unknown token between operand holes. Load those two characters as slide text through `PersistentZipper`. Layout reads two unary operators on one hole. The row rejects that token split and falls back to the typing parser.
 * The row's `Test_TypingOrder.any_order` (“reads as the text read whole”) enters parts in different orders and deletes and retypes a character. It compares text, segment and term after normalizing hole position among spaces, space debts and ids. `known_exceptions` excuses specific segment differences. Type `a|b`, Left three times, then `case `. Both versions keep a plain bar and read a multi-hole inside the case. Typing `case a|b` straight gives a Rule awaiting its arrow.
@@ -104,3 +105,22 @@ I read each diff from its merge base with dev, or with quiver-assist for #2406. 
 **#2695 Operator splitting** (`b3c054aba6`, clean merge). Today `1+-2` has one `+-` token. `FormId.is_potential_token` keeps known operator prefixes but allows a new unary minus here. It also separates commas and semicolons. Unknown runs can stay whole. Entry order can still matter around type application. The row already rejects incompatible fast parses. The merged draft fails `@check` at `Destruct.re:82` on the removed `Token.is_potential_token`.
 
 **#3208 Pending delimiters** (`0c32e46da3`, 7 files, 23 regions). Type `(`, Enter, `1`, Enter. Both editors return to column zero before `)`. The draft keeps the line inside until the delimiter is typed. `LeadingDelimiter` moves the line when the leading delimiter appears or disappears. A rule bar waits for its arrow. This changes indentation during editing. Layout already adjusts member lines. Neither makes indentation a general substitute for delimiters.
+
+## 6. Where layout matters
+
+Here ↵ means Enter. Each · means an extra Space. These traces use `Test_Editing.perform_one` at Exp with its default settings. Enter inserts real space pieces via `Indentation.level_of`. The following keys see them.
+
+**Completion.** Type `(1↵2`. The copy reads `(1) ~ 2`. Type `(1↵··2`. It reads `(1 ~ 2)`. The same operator hole is outside the parentheses in the first and inside in the second. A blank line can end a partition. A line no deeper than the first unfinished tile can also end it. Continuations include a rule, an expected delimiter prefix and a left operand still needed. In `let x = 1↵+ 2` the sum stays in the definition. The row uses `CanonicalCompletion.partition_segment`. Layout shares this decision through `MemberLines`.
+
+**Members.** Type `{let x = 1↵let y = 2}`. On layout, Enter inserts two spaces. `MemberLines.member_line_sort` lets `Insert.member_head_sort` recognize the second head at the member level. There is concave grout between two ModLet members. With two more spaces the second let becomes an expression awaiting `in`. On the row Enter inserts no spaces here and the second let already reads as an expression. With a written semicolon before Enter both versions give two ModLet members.
+
+An unfinished member adds another decision. Type `{let x = (1↵let y = 2}`. Layout's `member_ends` recognizes the next member line. `CanonicalCompletion.seal` can supply a semicolon. Here the copy adds `);` after 1. On the row the copy adds `)` and leaves the operator hole.
+
+**Format and reuse.** Type `let x =↵1↵··in x`. `Format(Indent)` returns `in` to column zero. `Indentation.level_map` keys indentation by linebreak id. It counts convex grout as content and skips concave grout. `reindent_segment` rewrites spaces. Layout's `format_law` compares member indentation with and without separators. `MakeTerm.Incr` takes `ItemSpans` with Written ends. `Measured.Partition` uses Read ends and joins items sharing a line. `Measured.Incr` reuses measurements by anchor. `Code.re` draws the chunks. `IncrementalCheck.check_drawn` compares against a whole draw.
+
+For a layout notation, four decisions remain open.
+
+1. **Form.** Which line starts would count as delimiters without a token?
+2. **Mold.** How far would changing indentation revise member, expression and rule sorts?
+3. **Grout.** Does a boundary fill an operator hole or leave it editable?
+4. **Completion.** Which inferred ends are part of the program, and which can Format or another key move?
