@@ -304,6 +304,8 @@ let tests = (
           /* No parentheses: an entry of a tuple type that is a hole may still
              have a label, and one in parentheses has none */
           ("1 : (Int poly t -> ?, a)", "1:(Int  poly t -> ?, a)"),
+          /* An operator no form has binds tighter than the dot */
+          ("b.c !!! 1", "b.c !!! 1"),
           ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
@@ -355,6 +357,34 @@ let tests = (
       },
     ),
     test_case(
+      "A float spelled as a name keeps its parentheses after a dot", `Quick, () =>
+      List.iter(
+        [
+          ("t. (infinity)", Float.infinity),
+          ("t. (nan)", Float.nan),
+          ("t. (neg_infinity)", Float.neg_infinity),
+          ("t. 1.5", 1.5),
+        ],
+        ~f=((expected, f)) =>
+        IdTagged.FreshGrammar.(
+          check(
+            string,
+            expected,
+            expected,
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~settings=ExpToSegment.Settings.editable(~inline=true),
+                Exp.dot(
+                  Exp.var("t"),
+                  Label.multi_hole([Exp(Exp.float(f))]),
+                ),
+              ),
+            ),
+          )
+        )
+      )
+    ),
+    test_case(
       "A chain of arrows is printed in linear time",
       `Quick,
       () => {
@@ -384,6 +414,46 @@ let tests = (
           short > 0 && long <= 3 * short,
         );
       },
+    ),
+    test_case(
+      "Module items, and binders in odd places, print whole and bare",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((show_ascriptions, text)) => {
+            let e =
+              MakeTerm.go(
+                Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+              ).
+                term;
+            check(
+              Alcotest.string,
+              text,
+              text,
+              ExpToSegment.exp_to_segment(
+                ~settings={
+                  ...ExpToSegment.Settings.editable(~inline=true),
+                  show_ascriptions,
+                },
+                e,
+              )
+              |> Printer.of_segment(~holes="?", ~refractors=[]),
+            );
+          },
+        [
+          (true, "1:{ type T = A + B(Int); let x:T }"),
+          (true, "{ type T = A + B(Int); let x = 1 }"),
+          (true, "1:{ let f:Int -> Int; let x:? }"),
+          (true, "module M:S = 1 in M"),
+          (true, "module M:Void = 1 in M"),
+          (true, "type t(a) + u = Int in 1"),
+          (true, "type t(a, b) + u = Int in 1"),
+          (true, "1:(rec (a, b) -> Int)"),
+          (true, "module M:{ let x:Int } = 1 in M"),
+          (false, "type S = { let x:Int; type T = Bool } in 1"),
+        ],
+      )
     ),
     test_case(
       "Malformed signature items parenthesize their pieces",
@@ -873,6 +943,98 @@ let tests = (
     test_case("Labels in  patterns with single quotes", `Quick, () => {
       equivalent_to_make_term({|fun (``=a, ab=_) -> 3|})
     }),
+    /* A name after `.` that isn't a label keeps its parens, and the `let`
+       elaboration makes of a module binding prints as one. */
+    test_case(
+      "Names after a dot keep parentheses unless they are labels",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        module Label = IdTagged.FreshGrammar.Label;
+        let project = rhs => dot(var("t"), rhs);
+        let check_rhs = (rhs, text, parsed_rhs) => {
+          let printed = print_seg(exp_to_segment(project(rhs)));
+          check(Alcotest.string, text, text, printed);
+          let expected = project(parsed_rhs);
+          check(
+            option(testable(Exp.pp, Exp.fast_equal)),
+            printed,
+            Some(expected),
+            Parser.to_term(printed, ~root=Exp),
+          );
+          Test_Menhir.menhir_matches(expected, printed);
+        };
+        let no_label = e => Label.multi_hole([Exp(e)]);
+        let enclosed = e => no_label(parens(e));
+        check_rhs(no_label(var("x")), "t. (x)", enclosed(var("x")));
+        let c = constructor("C", None);
+        check_rhs(no_label(c), "t. (C)", enclosed(c));
+        /* Built-ins read back as variables until evaluation resolves them. */
+        check_rhs(
+          no_label(builtin_fun("float_mod")),
+          "t. (float_mod)",
+          enclosed(var("float_mod")),
+        );
+        check_rhs(Label.label("C"), "t.C", Label.label("C"));
+        check(
+          Alcotest.string,
+          "a name in parentheses is no entry's label either",
+          "((x)=1)",
+          print_seg(
+            exp_to_segment(
+              tuple_entries([labeled'(no_label(var("x")), int(1))]),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "An elaborated module binding prints as one",
+      `Quick,
+      () => {
+        let printed =
+          print_seg(
+            exp_to_segment(
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("module M = 1 in M"))
+              ),
+            ),
+          );
+        check(string, "whole binding", "module M = 1 in M", printed);
+        Test_Menhir.alco_check(
+          "the binder, definition and body read back",
+          IdTagged.FreshGrammar.(
+            Exp.module_exp(
+              MPat.var("M"),
+              Exp.int(1),
+              Exp.constructor("M", None),
+            )
+          ),
+          Test_Evaluator_Prelude.parse_exp(printed),
+        );
+      },
+    ),
+    test_case(
+      "An elaborated recursive module binding hides its fix",
+      `Quick,
+      () => {
+        let printed = hide_fixpoints =>
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                hide_fixpoints,
+              },
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("{ module M = fun x -> M(x) }"))
+              ),
+            ),
+          );
+        let shows_fix = String.is_substring(~substring="fix ");
+        check(bool, "hidden", false, shows_fix(printed(true)));
+        check(bool, "shown", true, shows_fix(printed(false)));
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
@@ -3816,6 +3978,14 @@ let hole_operator_tests = (
     reads_back_test("fun A(x) !!! y -> 1", "fun A(x) !!! y -> 1"),
     reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
     reads_back_test("1 : { x, y, z }", "1:{ x, y, z }"),
+    reads_back_test(
+      ~settings={
+        ...exp_to_segment_settings,
+        show_ascriptions: false,
+      },
+      "type t = { let x : Int } in 1",
+      "type t = { let x:Int } in 1",
+    ),
     reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
     reads_back_test("fun a !!! -2 -> 1", "fun a !!! -2 -> 1"),
     reads_back_test("fun - 007 -> 1", "fun -007 -> 1"),
