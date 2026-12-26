@@ -46,6 +46,7 @@ type stage =
   | Reeval
   | SelectAll
   | Pending
+  | Indent
   | Stream
   /* an edit with a `(`, which leaves an item unfinished: the action, then
      the term, for which that item is completed */
@@ -62,6 +63,7 @@ let stage_name = (stage: stage): string =>
   | Reeval => "re-eval"
   | SelectAll => "select all"
   | Pending => "pending"
+  | Indent => "indent"
   | Stream => "stream"
   | Unfinished => "unfinished"
   };
@@ -75,6 +77,7 @@ let expected = (stage: stage): float =>
   | Syntax
   | SelectAll
   | Pending
+  | Indent
   | Stream
   | Eval => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
@@ -399,6 +402,15 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
             );
           let (ids, pending) =
             count(() => EvalWorklist.pending_ids(cached.info_map));
+          /* Enough lines for the work at line breaks to stand out from
+             walking inside the tiles. Use the same pass as PrettySegment. */
+          let lines =
+            EditorWork.let_chain(4 * n) |> EditorWork.zipper_of |> Zipper.zip;
+          skip_uncounted();
+          let (_, indent) =
+            count(() =>
+              Indentation.fix_indentation_in_segment(Id.Map.empty, lines)
+            );
           let (_, stream) =
             count(() =>
               EvalWorklist.remove_streamed_ids(
@@ -409,7 +421,12 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
                 ids,
               )
             );
-          [(SelectAll, select_all), (Pending, pending), (Stream, stream)];
+          [
+            (SelectAll, select_all),
+            (Pending, pending),
+            (Indent, indent),
+            (Stream, stream),
+          ];
         } else {
           [];
         };
