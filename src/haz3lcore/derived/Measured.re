@@ -844,8 +844,8 @@ let start_row_width = (measurement: measurement, measured: t): int =>
   | Some(row) => row.max_col
   };
 
-/* the layout's chunks: items' line
-   slots (ItemSpans, Read), merged where items share a line, with the trivia
+/* the layout's chunks: items' line slots (ItemSpans, Read), merged where
+   items share a line, with the trivia
    between slots a chunk of its own. A module literal whose members start
    on their own lines splits into a head, its members' chunks and a foot;
    a member that is a let chain, into its items' chunks. A multiline
@@ -871,7 +871,7 @@ module Partition = {
     mutable splits: list((Id.t, (Id.t, Id.t))),
   };
 
-  /* a module item's head and foot anchors by its anchor: Id.derive
+  /* a split item's head and foot anchors by its anchor: Id.derive
      hashes, and every partition names every split item */
   let names: Swept.t(Id.t, (Id.t, Id.t)) = Swept.mk();
   let names_of = (anchor: Id.t): (Id.t, Id.t) =>
@@ -1090,7 +1090,7 @@ module Partition = {
     switch (ks) {
     | [k, ...rest] =>
       switch (split_of(lv, k)) {
-      | Some(Body(path, body)) => literal(b, lv, k, r0, r1, path, body)
+      | Some(Body(path, body)) => split_item(b, lv, k, r0, r1, path, body)
       | Some(Chain(cl)) when List.is_empty(rest) =>
         /* the chain owns the trivia around it, which can start above
            [r0]: a blank line cuts there, and what is above it is in a
@@ -1106,7 +1106,9 @@ module Partition = {
       }
     | [] => push_range(b, lv.pieces, r0, r1)
     }
-  and literal = (b: builder, lv: S.level, k, r0, r1, path, body) => {
+  /* the item in its head, what is inside in chunks of its own, and its
+     foot; the tiles on the way there are split between the two */
+  and split_item = (b: builder, lv: S.level, k, r0, r1, path, body) => {
     let (head, foot) = names_of(lv.spans[k].anchor);
     b.name = Some(head);
     let push_line = p => {
