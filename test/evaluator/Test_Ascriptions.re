@@ -372,12 +372,23 @@ let key_tests = [
             false,
             Ascriptions.known_to_have(d, t),
           );
-          Ascriptions.remember_has(Obj.repr(DHExp.term_of(d)), hash_of(t));
+          check(
+            bool,
+            name ++ ": new when told",
+            true,
+            Ascriptions.remember_has(Obj.repr(DHExp.term_of(d)), hash_of(t)),
+          );
           check(
             bool,
             name ++ ": known once told",
             true,
             Ascriptions.known_to_have(d, t),
+          );
+          check(
+            bool,
+            name ++ ": not new when told again",
+            false,
+            Ascriptions.remember_has(Obj.repr(DHExp.term_of(d)), hash_of(t)),
           );
           check(
             bool,
@@ -388,9 +399,14 @@ let key_tests = [
         },
       );
       let one = parse_exp("1");
-      Ascriptions.remember_has(
-        Obj.repr(DHExp.term_of(Exp.fresh(Seq(one, one)))),
-        hash_of(t),
+      check(
+        bool,
+        "a term made anew is new when told",
+        true,
+        Ascriptions.remember_has(
+          Obj.repr(DHExp.term_of(Exp.fresh(Seq(one, one)))),
+          hash_of(t),
+        ),
       );
       check(
         bool,
@@ -530,7 +546,12 @@ let tests = (
         Ascriptions.forget_known_types();
         let t = typ("[Int]");
         let tail = cells(parse_and_evaluate({|["a"]|}));
-        Ascriptions.remember_has(Obj.repr(tail), hash_of(t));
+        check(
+          bool,
+          "the tail is new when told",
+          true,
+          Ascriptions.remember_has(Obj.repr(tail), hash_of(t)),
+        );
         let v = ListLit([parse_and_evaluate("1"), ...tail]) |> DHExp.fresh;
         check(bool, "given back", true, phys_equal(push(v, t), v));
         check(bool, "and known", true, Ascriptions.known_to_have(v, t));
