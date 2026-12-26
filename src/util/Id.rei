@@ -28,8 +28,6 @@ let derive_implicit: (~salt: string, t) => t;
 let is_implicit: t => bool;
 /* A fresh implicit id, for re-iding an implicit node. */
 let mk_implicit: unit => t;
-/* A new id, implicit exactly when the old one was. */
-let fresh_like: t => t;
 
 let compare: (t, t) => int;
 let equal: (t, t) => bool;

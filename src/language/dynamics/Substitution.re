@@ -232,14 +232,9 @@ and in_pat =
   | Asc(p1, t) =>
     let t' = in_typ(avoid, env_outer, t);
     let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
-    /* The binding of an elaborated fixpoint carries an implicit cast.
-       As in Exp.replace_all_ids, keep it implicit when freshening it. */
     (
       env',
-      IdTagged.mk_internal(
-        [Id.fresh_like(Pat.rep_id(p))],
-        Asc(p1', t'): Pat.term,
-      ),
+      Asc(p1', t') |> Pat.fresh |> Pat.keep_inserted_cast(~original=p),
     );
   };
 }

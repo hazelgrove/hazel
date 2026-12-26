@@ -694,7 +694,8 @@ let (replace_all_ids, replace_all_ids_typ) = {
   let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
     let id =
       switch (tag.ids) {
-      | [id, ..._] => Id.fresh_like(id)
+      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+      | [_, ..._]
       | [] => Id.mk()
       };
     {
@@ -714,12 +715,14 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
+  let fresh_pat = (continue, original) =>
+    Pat.keep_inserted_cast(~original, f(continue, original));
   /* A type object gets new ids once, wherever it is. */
   (
     e =>
       map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
@@ -730,7 +733,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ty =>
       Typ.map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,

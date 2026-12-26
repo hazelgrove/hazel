@@ -1184,8 +1184,6 @@ let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
   };
 };
 
-let elab_ascription_salt = "elab-ascription";
-
 /* Whether a value of the one type needs no cast to the other. Settles the common
    case before resolving anything: comparing normalized forms expands every alias
    on both sides first. */
@@ -1205,11 +1203,7 @@ let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
     if (is_same_typ(ctx, ty, t)) {
       d;
     } else {
-      IdTagged.derived(
-        ~salt=elab_ascription_salt,
-        Exp.rep_id(d),
-        Asc(d, Lazy.force(expanded)): Exp.term,
-      );
+      IdTagged.elab_ascription(d, Asc(d, Lazy.force(expanded)): Exp.term);
     };
 };
 
@@ -1330,11 +1324,8 @@ let ascribe_constructor = (d: Exp.t): Exp.t =>
 
 /* A pattern `p` whose value is first cast to [ty]. */
 let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
-  /* Like the signature's implicit pattern annotations (modlet_pat),
-     this one must remain recognizable when evaluation gives the result
-     fresh ids. Exp.replace_all_ids preserves implicitness. */
-  IdTagged.mk_internal(
-    [Id.derive_implicit(~salt=elab_ascription_salt, Pat.rep_id(p))],
+  IdTagged.elab_ascription(
+    p,
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
   );
 
@@ -1402,16 +1393,10 @@ let add_cast =
   phys_equal(after, before) ? casts : [after, ...casts];
 };
 
-/* Whether an ascription with id `id`, of a term with id `inner`, was inserted
-   by elaboration. */
-let is_inserted = (id: Id.t, ~inner: Id.t): bool =>
-  Id.equal(id, Id.derive(~salt=elab_ascription_salt, inner));
-
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
-  | Asc(inner, _) when is_inserted(Exp.rep_id(d), ~inner=Exp.rep_id(inner)) =>
-    Some(inner)
+  | Asc(inner, _) when IdTagged.is_elab_ascription(d, inner) => Some(inner)
   | _ => None
   };
 
@@ -1419,7 +1404,8 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
 let without_inserted_casts: Pat.t => Pat.t =
   Pat.map_term(~f_pat=(continue, p) =>
     switch (p.term) {
-    | Asc(inner, _) when Id.is_implicit(Pat.rep_id(p)) => continue(inner)
+    | Asc(inner, _) when IdTagged.is_elab_ascription(p, inner) =>
+      continue(inner)
     /* Any other pattern is not such an ascription. */
     | _ => continue(p)
     }

@@ -333,7 +333,7 @@ let typed_regressions = (
     typed_case("A missing operator before a stray closer", "{let=1 2)"),
     typed_case("Expressions in a signature before an unclosed list", ":{f["),
     typed_case("Expressions in a signature with an orphan closer", ":)?}l)"),
-    typed_case("A gap in a signature before a semicolon", ":{x y;z}"),
+    typed_case("A gap after a signature item", ":{x; y z}"),
     typed_case("An item inside an implied opener", "{let=1)"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
