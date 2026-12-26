@@ -179,6 +179,7 @@ module View: {
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
+      ~keys_on_focus: bool=?,
       /* The code is a result, not a program: see CutTypes. */
       ~shown: bool,
       Model.t
