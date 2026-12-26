@@ -923,11 +923,17 @@ let tests = (
               ),
             ),
           );
-        check(
-          bool,
-          printed,
-          true,
-          String.is_prefix(printed, ~prefix="module M"),
+        check(string, "whole binding", "module M = 1 in M", printed);
+        Test_Menhir.alco_check(
+          "the binder, definition and body read back",
+          IdTagged.FreshGrammar.(
+            Exp.module_exp(
+              MPat.var("M"),
+              Exp.int(1),
+              Exp.constructor("M", None),
+            )
+          ),
+          Test_Evaluator_Prelude.parse_exp(printed),
         );
       },
     ),
