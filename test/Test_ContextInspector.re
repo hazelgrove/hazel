@@ -24,13 +24,7 @@ let rec text = (node: H.t): string =>
    columns (name, separator, type), each trimmed, a space apart. */
 let render = (entry: Ctx.entry): string =>
   switch (
-    Web.ContextInspector.ctx_view(
-      ~globals,
-      {
-        use_mode: None,
-        entries: [entry],
-      },
-    )
+    Web.ContextInspector.ctx_view(~globals, Ctx.of_entries([entry]))
     |> H.unsafe_convert_exn
   ) {
   | Element({ children: [Element({ children: columns, _ })], _ }) =>
@@ -99,10 +93,11 @@ let types_at =
   let ctx = Info.ctx_of(info);
   /* The builtins, which are many, are the outermost, and are left out. */
   let builtins = List.length(Builtins.ctx_init(Some(Int)).entries);
-  let own: Ctx.t = {
-    ...ctx,
-    entries: List.take(ctx.entries, List.length(ctx.entries) - builtins),
-  };
+  let own =
+    Ctx.of_entries(
+      ~use_mode=ctx.use_mode,
+      List.take(ctx.entries, List.length(ctx.entries) - builtins),
+    );
   let globals =
     Web.Globals.Model.init(
       ~settings={
