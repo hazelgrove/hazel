@@ -113,7 +113,7 @@ let agrees = ((slide, expression)) => {
 let tests = (
   "ScratchProgram",
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=100,
     "A slide agrees with in",
     QCheck.make(~print=fst, programs),

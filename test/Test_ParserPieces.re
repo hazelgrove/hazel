@@ -118,6 +118,7 @@ let arb_body_text =
    of them are cut, as it would then say little about cuts. */
 let law =
     (
+      ~speed_level=`Quick,
       ~name,
       ~count,
       ~min_segment_size=?,
@@ -129,7 +130,7 @@ let law =
   let (total, cut) = (ref(0), ref(0));
   let (name, speed, run) =
     QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
+      ~speed_level,
       QCheck.Test.make(
         ~name,
         ~count,
@@ -321,6 +322,9 @@ let tests = (
       exp_text,
     ),
     law(
+      /* Typing a generated body in one piece is quadratic. Keep all
+         draws in the full run and a short cut across each prefix below. */
+      ~speed_level=`Slow,
       ~name="module bodies, cut everywhere",
       ~count=20,
       ~min_segment_size=1,
@@ -328,6 +332,12 @@ let tests = (
       ~root=Mod,
       arb_body_text,
       body_text,
+    ),
+    same(
+      "scope extends across a cut between items",
+      ~min_segment_size=1,
+      ~root=Mod,
+      "use Nat; theorem p = true; pause 1; let n = 1",
     ),
     law(
       ~name="long texts, default pieces",

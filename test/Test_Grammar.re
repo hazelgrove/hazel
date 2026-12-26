@@ -485,7 +485,7 @@ let tests = (
   [
     test_case(
       "The full expression generator reaches every constructor",
-      `Quick,
+      `Slow,
       full_exp_coverage,
     ),
     test_case(
