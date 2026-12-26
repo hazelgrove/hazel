@@ -13,8 +13,8 @@ let qcheck_statics_does_not_crash =
     }
   });
 
-let safe_statics = (~ctx=Builtins.ctx_init(Some(Int)), exp) => {
-  switch (Statics.mk(CoreSettings.on, ctx, exp)) {
+let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
+  switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
   };
@@ -293,6 +293,47 @@ let qcheck_elab_term_ids_in_user_term_disabled =
     }
   });
 
+/* Each program under two type aliases of the names it uses, an expression also
+   in a `proof_of` type, checked against a type from outside. */
+let qcheck_types_resolved = (~name, ~count) =>
+  QCheck.Test.make(
+    ~name,
+    ~count,
+    QCheck.pair(
+      QCheck_Util.arb_exp(~minimal_idents=true, 40),
+      QCheck_Util.arb_exp(~minimal_idents=true, 10),
+    ),
+    ((exp, prop)) => {
+      let alias = (name, body) =>
+        Exp.fresh(
+          TyAlias(
+            IdTagged.FreshGrammar.TPat.var(name),
+            IdTagged.FreshGrammar.Typ.int(),
+            body,
+          ),
+        );
+      let program =
+        alias(
+          "x",
+          alias("A", Exp.fresh(Asc(exp, Typ.fresh(ProofOf(prop))))),
+        );
+      switch (
+        safe_statics(
+          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
+          program,
+        )
+      ) {
+      | `Skip => true
+      | `Ok(info_map, _) =>
+        switch (unresolved_types(info_map)) {
+        | [] => true
+        | unresolved =>
+          QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
+        }
+      };
+    },
+  );
+
 /* Property: a constructor that nothing declares is marked where it stands,
    whatever is expected there. Declared are the constructors of the sums written
    anywhere in the program, and what the context has at the place itself: the
@@ -376,6 +417,20 @@ let qcheck_undeclared_constructors_are_marked =
 let tests = (
   "Statics.Properties",
   [
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_types_resolved(
+        ~name="Statics resolves every type to the bindings it names",
+        ~count=60,
+      ),
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      qcheck_types_resolved(
+        ~name="Statics resolves every type to the bindings it names, more",
+        ~count=3000,
+      ),
+    ),
     /* `fix` types itself from its binder, so the fixpoint a recursive
        `let` elaborates to must carry the function's type there. */
     Alcotest.test_case(
