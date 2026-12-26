@@ -151,6 +151,34 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   };
 };
 
+let remold_levels = ({ siblings, ancestors }: t, root: Sort.t): t => {
+  let around = ((a, (pre, suf)): Ancestors.generation, outer) => {
+    let level = pre @ [Piece.Tile(Ancestor.zip([], a)), ...suf];
+    let level = Segment.remold(level, Ancestors.sort(root, outer));
+    switch (List.split_n(level, List.length(pre))) {
+    | (pre, [Tile({ form, sort, children, _ }), ...suf]) =>
+      let (before, rest) =
+        List.split_n(children, List.length(fst(a.children)));
+      let a = {
+        ...a,
+        form,
+        sort,
+        children: (before, List.drop(rest, 1)),
+      };
+      [(a, (pre, suf)), ...outer];
+    /* Molding keeps every piece in its place. */
+    | _ => failwith("remold_levels: the ancestor is gone")
+    };
+  };
+  remold(
+    {
+      siblings,
+      ancestors: List.fold_right(~f=around, ~init=[], ancestors),
+    },
+    root,
+  );
+};
+
 let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 

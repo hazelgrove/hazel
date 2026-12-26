@@ -1111,6 +1111,12 @@ let edits = [
     (2, 1),
     List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar))),
   ),
+  (
+    "a member's `=` deleted, so that it takes that of the `let` after it",
+    "let a = let y = 1;\n  1 in\n  2;",
+    (0, 10),
+    List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+  ),
 ];
 let edit_case = ((name, program, (row, col), keys)) =>
   test_case(

@@ -10,6 +10,9 @@ let zip: (~sel: Segment.t=?, t) => Segment.t;
 let local_missing_shards: t => list(Tile.t);
 let parent: (~sel: list(Base.piece)=?, t) => option(Piece.t);
 let sort: (~root: Sort.t, t) => Sort.t;
+/* at the caret's own level */
 let remold: (t, Sort.t) => t;
+/* and at every level around it */
+let remold_levels: (t, Sort.t) => t;
 let regrout: (Util.Direction.t, t) => t;
 let reassemble: t => t;
