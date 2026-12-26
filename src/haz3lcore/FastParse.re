@@ -41,7 +41,7 @@ type lexed = {
   toks: list(tok),
   trailing_gap: string,
   /* the same tokens as Menhir reads them */
-  for_menhir: list((MenhirParser.Parser.token, Lexing.position)),
+  for_menhir: list(MenhirParser.Interface.located_token),
 };
 
 /* Tokenize once, with Menhir's lexer, for the weave and the Menhir parse, so
@@ -54,7 +54,8 @@ let lex_with_gaps = (src: string): option(lexed) => {
   let prev_end = ref(0);
   let next = () => {
     let token = MenhirParser.Lexer.token(lexbuf);
-    for_menhir := [(token, lexbuf.lex_curr_p), ...for_menhir^];
+    for_menhir :=
+      [(token, lexbuf.lex_start_p, lexbuf.lex_curr_p), ...for_menhir^];
     token;
   };
   let rec go = () => {

@@ -28,14 +28,18 @@ let parse_program = s => {
   parse(Parser.program, Lexer.token, Lexing.from_string(s));
 };
 
-let parse_lexed_program = tokens => {
+type located_token = (Parser.token, Lexing.position, Lexing.position);
+
+let parse_lexed_program = (tokens: list(located_token)) => {
   let rest = ref(tokens);
-  /* The parser reads the buffer only for the place of an error. */
+  /* The grammar reads start offsets for concave holes and both offsets
+     for numeric labels. Errors report the end position. */
   let token = lexbuf =>
     switch (rest^) {
     | [] => Parser.EOF
-    | [(token, stop), ...tl] =>
+    | [(token, start, stop), ...tl] =>
       rest := tl;
+      lexbuf.lex_start_p = start;
       lexbuf.lex_curr_p = stop;
       token;
     };

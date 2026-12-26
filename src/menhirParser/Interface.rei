@@ -1,4 +1,5 @@
 let parse_program: string => AST.exp;
-/* As parse_program, of a text's tokens as Lexer.token gives them, EOF
-   included, each with the place where it ends (the buffer's lex_curr_p). */
-let parse_lexed_program: list((Parser.token, Lexing.position)) => AST.exp;
+type located_token = (Parser.token, Lexing.position, Lexing.position);
+/* As parse_program, given every token from Lexer.token including EOF,
+   with its start and end positions. */
+let parse_lexed_program: list(located_token) => AST.exp;

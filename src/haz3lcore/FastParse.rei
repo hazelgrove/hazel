@@ -8,7 +8,7 @@ type lexed = {
   toks: list(tok),
   trailing_gap: string,
   /* the same tokens as Menhir reads them */
-  for_menhir: list((MenhirParser.Parser.token, Lexing.position)),
+  for_menhir: list(MenhirParser.Interface.located_token),
 };
 /* A program's tokens as Menhir's lexer cuts them, each with the space and
    comments before it, and what follows the last. None if it can't lex it. */

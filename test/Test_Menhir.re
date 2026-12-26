@@ -4101,25 +4101,19 @@ let lexed_once =
         "let x = 1 in",
         "[1,\n 2,\n # c # +]\n",
         "(1, 2",
+        "(1=1)",
       ],
       ~f=text => {
-        let read = parse =>
-          switch (parse()) {
-          | ast => AST.show_exp(ast)
-          | exception (Failure(why)) => why
-          };
-        switch (Haz3lcore.FastParse.lex_with_gaps(text)) {
-        | None => fail("cannot lex " ++ text)
-        | Some({ for_menhir, _ }) =>
-          check(
-            string,
-            text,
-            read(() => Interface.parse_program(text)),
-            read(() => Interface.parse_lexed_program(for_menhir)),
-          )
-        };
-      },
-    )
+      switch (Haz3lcore.FastParse.lex_with_gaps(text)) {
+      | None => fail("cannot lex " ++ text)
+      | Some({ for_menhir, _ }) =>
+        Test_ParserAgreement.check_lexed(
+          text,
+          Test_ParserAgreement.parse(() => Interface.parse_program(text)),
+          for_menhir,
+        )
+      }
+    })
   );
 
 let tests = [
