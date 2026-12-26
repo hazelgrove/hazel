@@ -98,10 +98,17 @@ let built: ref(int);
 /* the top level of a program rooted at [root] (Mod, else Exp); its member
    levels end their items as it does */
 let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;
+/* The brace of a module literal, whose child holds members.
+   A signature has the same delimiters but is not a module literal. */
+let module_body: Piece.t => option(Tile.t);
 /* the span's member level, if it is a module literal */
 let members: (level, int) => option(level);
 /* the span's let chain, if it is a module member that is one */
 let chain: (level, int) => option(level);
+/* The level under the span, either its members or its let chain. */
+let children: (level, int) => option(level);
+/* The item without edge whitespace or its separator. */
+let core: (level, int) => Segment.t;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
 /* a lone module literal item: its member slices, the item with a new

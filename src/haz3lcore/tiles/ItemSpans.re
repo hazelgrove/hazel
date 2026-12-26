@@ -930,6 +930,20 @@ let chain = (lv: level, k: int): option(level) => {
   };
 };
 
+/* the level under span [k]: a module literal's members, or the items of a
+   member that is a let chain */
+let children = (lv: level, k: int): option(level) =>
+  switch (members(lv, k)) {
+  | Some(_) as members => members
+  | None => chain(lv, k)
+  };
+
+/* span [k]'s core: the item without edge whitespace or its separator */
+let core = (lv: level, k: int): Segment.t => {
+  let (lo, hi) = lv.spans[k].core;
+  Array.to_list(Array.sub(lv.pieces, ~pos=lo, ~len=hi - lo));
+};
+
 /* span [k]'s pieces [lo, hi) */
 let slice = (lv: level, k: int): Segment.t => {
   let sp = lv.spans[k];

@@ -201,3 +201,51 @@ let arb_typ = (~minimal_idents: bool, size: int) =>
   core_typs(AST.arb_typ(~minimal_idents, size));
 
 let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
+
+/* [arb_exp_full] draws every form, but rarely a long chain with members
+   before and after a local binding. Put its expressions in those positions
+   too. Keep the unwrapped cases, including bindings far inside expressions. */
+let arb_program = () => {
+  let program = ((depth, e)) => {
+    let rec module_ = (depth, def) =>
+      depth == 0
+        ? def
+        : Exp.fresh(
+            Module([
+              Mod.fresh(
+                ModType(
+                  TPat.fresh(Var(TyVar.of_written("T"))),
+                  Typ.fresh_atom(Int),
+                ),
+              ),
+              Mod.fresh(
+                ModLet(Pat.fresh(Var("x")), module_(depth - 1, def)),
+              ),
+              Mod.fresh(ModExp(Exp.fresh(Test(Exp.fresh(Var("x")))))),
+            ]),
+          );
+    depth == 0
+      ? e
+      : Exp.fresh(
+          ModuleExp(
+            MPat.fresh(Var("M")),
+            module_(depth, e),
+            Exp.fresh(
+              Theorem(
+                Pat.fresh(Var("a")),
+                Exp.fresh(Atom(Bool(true))),
+                Exp.fresh(
+                  Let(
+                    Pat.fresh(Var("y")),
+                    Exp.fresh(Var("x")),
+                    Exp.fresh(Var("y")),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+  };
+  map(program, pair(int_bound(3), arb_exp_full(~size=10, ~fuel=2, ())))
+  |> set_print(show_core_exp);
+};

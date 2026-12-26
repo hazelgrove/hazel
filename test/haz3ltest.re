@@ -54,6 +54,8 @@ let suites =
       Test_Menhir.concave_marker_group,
       Test_MegaCorpus.tests,
       Test_ItemSpans.tests,
+      Test_OutlinePaths.tests,
+      Test_EntryPath.tests,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,

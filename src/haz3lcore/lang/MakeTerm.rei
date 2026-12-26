@@ -71,6 +71,10 @@ let semantic_segment:
   (~root: Language.Sort.t, Segment.t) =>
   (Segment.t, Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask));
 let semantic_source: Zipper.t => Segment.t;
+/* The same memoized parse and completion as from_zip_for_sem_with_completion
+   for a caller that already has the caret-free segment. */
+let from_segment_for_sem:
+  (Segment.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;
