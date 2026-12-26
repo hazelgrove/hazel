@@ -60,10 +60,18 @@ let of_statics:
   ) =>
   prepared;
 
+/* What one side remembers of the other: per cell the last source, with the
+   request that brought it, and the caches of finished evaluations. The page
+   and the worker each hold one, and keep them in step by the functions below. */
 type copies;
 let empty: copies;
+/* The page's step: each source as an edit of the last one posted, or whole if
+   there is none. */
 let post: (copies, t) => (copies, posted);
+/* The worker's step. None if an edit was made against a source that this side
+   does not have: nothing is taken then, and the page is to post in full. */
 let receive: (copies, posted) => option((copies, t));
+/* The step of both sides when the request with this number has its results. */
 let finished:
   (
     copies,
