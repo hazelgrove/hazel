@@ -47,6 +47,7 @@ type stage =
   | SelectAll
   | Pending
   | Indent
+  | Caret
   | Stream
   /* an edit with a `(`, which leaves an item unfinished: the action, then
      the term, for which that item is completed */
@@ -64,6 +65,7 @@ let stage_name = (stage: stage): string =>
   | SelectAll => "select all"
   | Pending => "pending"
   | Indent => "indent"
+  | Caret => "local moves"
   | Stream => "stream"
   | Unfinished => "unfinished"
   };
@@ -78,6 +80,7 @@ let expected = (stage: stage): float =>
   | SelectAll
   | Pending
   | Indent
+  | Caret
   | Stream
   | Eval => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
@@ -411,6 +414,21 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
             count(() =>
               Indentation.fix_indentation_in_segment(Id.Map.empty, lines)
             );
+          /* Stay within one definition. A local step should not have
+             to read the other definitions to find holes to jump to. */
+          let (_, caret) =
+            count(() => {
+              for (_i in 1 to n) {
+                ignore(
+                  update(
+                    ~settings,
+                    Move(Local(Left, ByChar)),
+                    cached,
+                    model,
+                  ),
+                );
+              }
+            });
           let (_, stream) =
             count(() =>
               EvalWorklist.remove_streamed_ids(
@@ -425,6 +443,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
             (SelectAll, select_all),
             (Pending, pending),
             (Indent, indent),
+            (Caret, caret),
             (Stream, stream),
           ];
         } else {

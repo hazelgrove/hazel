@@ -557,21 +557,28 @@ let rec go =
   | Move(d) =>
     Move.go(
       ~statics=statics.info_map,
+      /* Only NextProblem consumes this sequence. Even finding its holes
+         walks the entire segment, including inside every definition. */
       ~problem_ids=
-        Sequence.append(
-          /* A mark on syntax a projector folds away is reached at the
-             projector. */
-          Sequence.filter_map(
-            Sequence.of_list(statics.error_ids @ statics.warning_ids),
-            ~f=
-              ErrorSites.located(
-                ~info_map=statics.info_map,
-                ~measured=syntax.measured,
+        Sequence.of_lazy(
+          lazy(
+            Sequence.append(
+              /* A mark on syntax a projector folds away is reached at the
+                 projector. */
+              Sequence.filter_map(
+                Sequence.of_list(statics.error_ids @ statics.warning_ids),
+                ~f=
+                  ErrorSites.located(
+                    ~info_map=statics.info_map,
+                    ~measured=syntax.measured,
+                  ),
               ),
-          ),
-          Sequence.filter_map(
-            Sequence.of_list(Segment.holes(syntax.segment)), ~f=(g: Grout.t) =>
-            g.shape == Convex ? Some(g.id) : None
+              Sequence.filter_map(
+                Sequence.of_list(Segment.holes(syntax.segment)),
+                ~f=(g: Grout.t) =>
+                g.shape == Convex ? Some(g.id) : None
+              ),
+            )
           ),
         ),
       ~col_target=Option.value(col_target, ~default=0),
