@@ -27,10 +27,7 @@ let fuses_empty = (left: Segment.t, text: string): bool =>
    the same pieces and share CanonicalCompletion's memo. A fresh zip
    rebuilds the caret's ancestors, whose items then miss. */
 let engine_seg = (~syntax: CachedSyntax.t, z: Zipper.t): Segment.t =>
-  switch (CachedSyntax.semantic_source(z, syntax)) {
-  | Some(seg) => seg
-  | None => Zipper.unselect_and_zip(~erase_buffer=true, z)
-  };
+  Zipper.completion_source(~seg=?CachedSyntax.semantic_source(z, syntax), z);
 
 /* Every obligation whose insertion zone contains the caret, in ENGINE
    order — landing-site order in the completed program, which is both
@@ -52,10 +49,7 @@ let chips_at_caret =
   | Outer =>
     /* ~seg: the caller's already-zipped engine segment (the view
        zips once per frame); the memoized completion is shared */
-    let seg =
-      Option.value_or_thunk(seg, ~default=() =>
-        Zipper.unselect_and_zip(~erase_buffer=true, z)
-      );
+    let seg = Zipper.completion_source(~seg?, z);
     let result = CanonicalCompletion.for_editor(~root, seg);
     let indexed = List.mapi(~f=(i, ins) => (i, ins), result.insertions);
     /* a witness in progress (typed prefix of a delimiter): its Tab
@@ -240,11 +234,7 @@ let chip_at_caret =
    Closers with convex right nibs consume trailing grout instead. */
 let accepts_right_hole =
     (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t): bool => {
-  let seg =
-    switch (seg) {
-    | Some(seg) => seg
-    | None => Zipper.unselect_and_zip(~erase_buffer=true, z)
-    };
+  let seg = Zipper.completion_source(~seg?, z);
   switch (chip_at_caret(~root, ~seg, z)) {
   | Some({ delimiters: [{ of_shard: Some((id, shard)), _ }, ..._], _ }) =>
     let result = CanonicalCompletion.for_editor(~root, seg);
