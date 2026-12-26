@@ -46,13 +46,22 @@ let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
   );
 
 /* LEVEL(i, inner) is the i-th let of DEPTH, holding INNER, and the last holds
-   `x`. Each is read alone and then put into the one around it: read as one text,
-   those with a proof type or a derivation, which AtOnce has to type, took ten
-   times as long to read as to check. */
+   `x`. Parse one level and give each copy fresh ids. Proof types and derivations
+   have to be typed, and typing even one level per function took longer
+   than checking the entire program. */
 let nested = (~depth, level): Exp.t => {
   /* No type, wherever it stands, as a name in `Int (inner)` would be. */
   let inner = "let inner = 1 in 1";
-  let put = (outer, held) => {
+  /* Level 1 names its functions f1 and g1. A reference to the outermost
+     function f0 must stay f0, even when it is inside another definition. */
+  let template = AtOnce.exp(level(1, inner));
+  let put = (i, held) => {
+    let rename = name =>
+      switch (name) {
+      | "f1" => "f" ++ Int.to_string(i)
+      | "g1" => "g" ++ Int.to_string(i)
+      | _ => name
+      };
     let places = ref(0);
     let exp =
       Language.Exp.map_term(
@@ -62,19 +71,24 @@ let nested = (~depth, level): Exp.t => {
             | Let({ term: Var("inner"), _ }, _, _) =>
               places := places^ + 1;
               held;
+            | Var(x) => {...e, term: Var(rename(x))}
             /* Any other expression may have it inside. */
             | _ => continue(e)
             },
-        AtOnce.exp(outer),
+        ~f_pat=(continue, p) =>
+          switch (p.term) {
+          | Var(x) => {...p, term: Var(rename(x))}
+          | _ => continue(p)
+          },
+        Language.Exp.replace_all_ids(template),
       );
     Alcotest.(check(int, "places for the inner let", 1, places^));
     exp;
   };
-  put(
-    "let x = 1 in " ++ inner,
-    List.init(depth - 1, ~f=i => level(i, inner))
-    |> List.fold_right(~init=AtOnce.exp(level(depth - 1, "x")), ~f=put),
-  );
+  let body =
+    List.range(0, depth - 1)
+    |> List.fold_right(~init=AtOnce.exp(level(depth - 1, "x")), ~f=put);
+  IdTagged.FreshGrammar.(Exp.let_(Pat.var("x"), Exp.int(1), body));
 };
 
 /* The same for functions that call themselves, which took 3^n passes: over
