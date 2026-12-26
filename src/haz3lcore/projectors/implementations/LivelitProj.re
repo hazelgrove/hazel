@@ -156,10 +156,83 @@ module M: Projector = {
     | Any () => None
     };
 
+  module F = IdTagged.FreshGrammar;
+
+  /* The value a splice's code has in the run: the latest sample of it, if
+     it is probed, or else its code run as a definition is, with the lets
+     it depends on (UserLivelitEval.splice_value). None if it has none. */
+  let splice_value = (info: info, id: string, code: Exp.t): option(Exp.t) =>
+    switch (Id.of_string(id)) {
+    | None => None
+    | Some(splice) =>
+      let sampled =
+        Option.bind(info.dynamics_at(splice), ~f=samples =>
+          List.max_elt(samples, ~compare=(a: Sample.t, b: Sample.t) =>
+            Int.compare(a.seq, b.seq)
+          )
+        );
+      switch (sampled) {
+      | Some(s) => Some(s.value)
+      | None =>
+        UserLivelitEval.splice_value(
+          ~statics_at=info.statics_at,
+          ~splice,
+          code,
+        )
+        |> Result.ok
+      };
+    };
+
+  /* A model whose refs hold their splices' values in the run, or holes, as
+     a view is given it. */
+  let with_splice_values = (info: info, model: Exp.t): Exp.t =>
+    SpliceStore.map_refs(
+      (id, code) =>
+        Option.value(splice_value(info, id, code), ~default=F.Exp.empty_hole()),
+      model,
+    );
+
+  /* How a view's splice commands are answered (Sec. 3.2.3). A ref holds the
+     value its splice had in the run, or a hole where it has none: editor
+     draws the splice in its sub-editor (HTML Splice, which HazelDOM draws
+     through the box's splice_view), result_view the value, and
+     eval_splice gives the value. */
+  let view_handlers: UserLivelitEval.view_handlers = {
+    let ctr = (name, arg) =>
+      F.Exp.ap(Operators.Forward, F.Exp.constructor(name, None), arg);
+    let none = F.Exp.constructor("None", None);
+    let value_of = r =>
+      switch (UserLivelitEval.of_splice_ref(r)) {
+      | Some((_, value)) =>
+        switch (DHExp.strip_value_wrappers(value).term) {
+        | EmptyHole => None
+        | _ => Some(value)
+        }
+      | None => None
+      };
+    let is_ref = r => Option.is_some(UserLivelitEval.of_splice_ref(r));
+    let expects = name => Error(name ++ " expects a SpliceRef");
+    {
+      eval_splice: r =>
+        switch (is_ref(r), value_of(r)) {
+        | (false, _) => expects("eval_splice")
+        | (true, Some(v)) => Ok(ctr("Some", ctr("Val", v)))
+        | (true, None) => Ok(none)
+        },
+      editor: (r, _) => is_ref(r) ? Ok(ctr("Splice", r)) : expects("editor"),
+      result_view: (r, _) =>
+        switch (is_ref(r), value_of(r)) {
+        | (false, _) => expects("result_view")
+        | (true, Some(_)) => Ok(ctr("Some", ctr("SpliceResult", r)))
+        | (true, None) => Ok(none)
+        },
+    };
+  };
+
   /* A defined livelit's use (LivelitCtx.Defined): the definition's value,
      the model as the statics elaborated it (as its expansion is given it),
-     and the HTML view answers for that model (UserLivelitEval); or why the
-     use can't be drawn. */
+     and the HTML view answers for that model with its splices' values
+     (UserLivelitEval); or why the use can't be drawn. */
   let defined_drawing =
       (
         info: info,
@@ -178,7 +251,8 @@ module M: Projector = {
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
-        let view = UserLivelitEval.view(~use=info.id);
+        let view = UserLivelitEval.view(~handlers=view_handlers, ~use=info.id);
+        let viewed = with_splice_values(info, model_elab);
         Result.bind(
           UserLivelitEval.definition(
             ~statics_at=info.statics_at,
@@ -186,7 +260,7 @@ module M: Projector = {
             def,
           ),
           ~f=value =>
-          Result.map(view(value, model_elab), ~f=html =>
+          Result.map(view(value, viewed), ~f=html =>
             (value, model_elab, html)
           )
         );
@@ -230,7 +304,8 @@ module M: Projector = {
     };
   };
 
-  /* Draws no splices. */
+  /* Says no rows for its splices, which its view draws where it puts
+     them. */
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
   /* Has no splices to give a context menu items for. */
   let context_actions = (_, _, ~splice as _) => [];
@@ -276,7 +351,12 @@ module M: Projector = {
       [Node.text(err)],
     );
 
-  let view = ({ info, parent, _ }: View.args(model, action)): View.t =>
+  let view =
+      (
+        { info, parent, view_seg, splice_view, splices, _ }:
+          View.args(model, action),
+      )
+      : View.t =>
     switch (exp_info(info)) {
     | None => View.mk(Node.text("No livelit found"))
     | Some({ ctx, user_term, elab_term, _ }) =>
@@ -297,6 +377,29 @@ module M: Projector = {
             print_endline("Warning - LivelitProj.view: lift_syntax failed");
             Ui_effect.Ignore;
           };
+        /* Writes a new model into the use as a term, which keeps the code of
+           each splice the use already has (SetTerm). */
+        let write_term = (new_model: Exp.t) =>
+          switch (info.utility.seg_to_term(info.syntax)) {
+          | Some(term) =>
+            parent(SetTerm(replace_model_term(new_model, term), true))
+          | None =>
+            print_endline("Warning - LivelitProj.view: seg_to_term failed");
+            Ui_effect.Ignore;
+          };
+        /* A splice of this use, by the id its ref names: its sub-editor, or
+           the value it had, drawn as the projector draws a term. */
+        let render_splice = (id: string, value: option(Exp.t)) =>
+          switch (value) {
+          | Some(v) =>
+            let seg = info.utility.exp_to_seg(~inline=true, v);
+            Some(view_seg(Sort.Exp, seg));
+          | None =>
+            List.find(splices, ~f=(s: Base.splice) =>
+              String.equal(Id.to_string(s.id), id)
+            )
+            |> Option.map(~f=(s: Base.splice) => splice_view(s.id))
+          };
         /* What the box draws, and its class: a built-in's name, which its
            CSS styles, but never a defined livelit's, as a name chosen in a
            program could be any class of the page. */
@@ -316,6 +419,7 @@ module M: Projector = {
                     HazelDOM.inject: send,
                     /* on_payload has logged why. */
                     no_msg: (_, _) => Effect.Ignore,
+                    splice_view: HazelDOM.no_splices,
                   },
                   html,
                 ),
@@ -324,9 +428,25 @@ module M: Projector = {
           | Some({ impl: LivelitCtx.Defined(def), id: binder, _ }) =>
             defined_drawing(info, ~binder, ~elab_term, def, model)
             |> Result.map(~f=((value, model_elab, html)) => {
+                 /* The model an update answers, with the splices it makes
+                    or sets written into the use (SpliceStore). */
                  let inject = action =>
-                   switch (UserLivelitEval.update(value, model_elab, action)) {
-                   | Ok(new_model) => write(new_model)
+                   switch (
+                     UserLivelitEval.update_effects(
+                       value,
+                       SpliceStore.blank_refs(model_elab),
+                       action,
+                     )
+                   ) {
+                   | Ok((new_model, effects)) =>
+                     write_term(
+                       SpliceStore.write_model(
+                         ~parse=info.utility.string_to_exp,
+                         ~effects,
+                         ~existing=SpliceStore.splice_ids(model),
+                         new_model,
+                       ),
+                     )
                    | Error(err) =>
                      prerr_endline("LivelitProj: " ++ err);
                      Ui_effect.Ignore;
@@ -338,6 +458,7 @@ module M: Projector = {
                        HazelDOM.inject,
                        /* on_payload has logged why. */
                        no_msg: (_, _) => Effect.Ignore,
+                       splice_view: render_splice,
                      },
                      html,
                    ),

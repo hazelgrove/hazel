@@ -236,14 +236,23 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
     /* A new use's model: a built-in's default, or what a defined livelit's
-       init answers. If init can't run, `^name` stays as typed. */
+       init answers, with the splices it makes written in (SpliceStore). If
+       init can't run, `^name` stays as typed. */
     let* model =
       switch (ll.impl) {
       | Language.LivelitCtx.Builtin({ model_default, _ }) =>
         Some(model_default)
       | Defined(Some(def)) =>
         Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
-        |> Result.bind(~f=Language.UserLivelitEval.init)
+        |> Result.bind(~f=Language.UserLivelitEval.init_effects)
+        |> Result.map(~f=((model, effects)) =>
+             SpliceStore.write_model(
+               ~parse=SpliceStore.parse^,
+               ~effects,
+               ~existing=[],
+               model,
+             )
+           )
         |> Result.ok
       /* Not a module expression: no init to run. */
       | Defined(None) => None

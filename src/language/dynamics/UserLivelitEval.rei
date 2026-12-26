@@ -10,6 +10,14 @@ let definition:
   (~statics_at: Util.Id.t => option(Info.t), ~binder: Util.Id.t, Exp.t) =>
   result(Exp.t, string);
 
+/* A splice's code, as its use's model holds it elaborated, run as a
+   definition is: with the lets it depends on, found from the ctx statics
+   checked the splice in, by its id. The last run per splice is kept while
+   that term reads the same. */
+let splice_value:
+  (~statics_at: Util.Id.t => option(Info.t), ~splice: Util.Id.t, Exp.t) =>
+  result(Exp.t, string);
+
 /* What an update asks of the editor: a new splice, by its id, holding the
    code given as text or a hole; or a splice's code replaced. */
 [@deriving (show({ with_path: false }), sexp, yojson)]

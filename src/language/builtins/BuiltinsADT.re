@@ -296,6 +296,10 @@ module HTML = {
   let elem_body = () => prod([list(var("Attr")), list(var("HTML"))]);
   /* Elements with attributes only: List(Attr) */
   let attrs_only = () => list(var("Attr"));
+  /* The builtin SpliceRef, which a program's own type of that name does not
+     change. */
+  let splice_ref = (): Typ.t =>
+    Var(TyVar.at("SpliceRef", TyVar.Builtin)) |> Typ.fresh;
 
   let t: Typ.t =
     rec_(
@@ -354,6 +358,10 @@ module HTML = {
            namespace from an svg down, but not inside a foreignObject, as
            the browser's parser makes it (HazelDOM.namespace_of). */
         ("Node", Some(prod([string(), attrs_only(), list(var("HTML"))]))),
+        /* A livelit's splice, by its ref: the client's code in a sub-editor
+           (editor), and the value it had in the run (result_view). */
+        ("Splice", Some(splice_ref())),
+        ("SpliceResult", Some(splice_ref())),
       ]),
     );
 

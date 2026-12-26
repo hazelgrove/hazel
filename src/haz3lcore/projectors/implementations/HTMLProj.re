@@ -191,6 +191,7 @@ module M: Projector = {
       let dom = {
         HazelDOM.inject,
         no_msg: (handler, err) => refuse(failure(handler, err)),
+        splice_view: HazelDOM.no_splices,
       };
       switch (HazelDOM.read(dom, html)) {
       | Some(drawn) =>

@@ -169,38 +169,56 @@ let remember = (cache: Stdlib.Hashtbl.t(Id.t, 'a), key, data) => {
 let ran: Stdlib.Hashtbl.t(Id.t, (Exp.t, result(Exp.t, string))) =
   Stdlib.Hashtbl.create(8);
 
-let definition =
-    (~statics_at: Id.t => option(Info.t), ~binder: Id.t, def: Exp.t)
+/* term run with the lets it depends on, from ctx, where it was checked,
+   and the last run kept by key while the closed term reads the same. */
+let run_closed =
+    (~statics_at: Id.t => option(Info.t), ~key: Id.t, ctx: Ctx.t, term: Exp.t)
     : result(Exp.t, string) => {
+  /* Innermost first, so each let wraps those inside it. */
   let closed =
-    switch (statics_at(binder)) {
-    | Some(InfoPat({ ctx, _ })) =>
-      dependencies(~statics_at, ctx, def, [])
-      |> Result.map(~f=deps
-           /* Innermost first, so each let wraps those inside it. */
-           =>
-             List.sort(deps, ~compare=(a: binding, b: binding) =>
-               Int.compare(b.depth, a.depth)
-             )
-             |> List.fold(~init=def, ~f=(body, d: binding) =>
-                  F.Exp.let_(d.pat, d.def, body)
-                )
-           )
-    /* The binder is the `let ^name` pattern, which statics analyzes. */
-    | Some(_)
-    | None => Error("The livelit's definition has no statics")
-    };
+    dependencies(~statics_at, ctx, term, [])
+    |> Result.map(~f=deps =>
+         List.sort(deps, ~compare=(a: binding, b: binding) =>
+           Int.compare(b.depth, a.depth)
+         )
+         |> List.fold(~init=term, ~f=(body, d: binding) =>
+              F.Exp.let_(d.pat, d.def, body)
+            )
+       );
   Result.bind(closed, ~f=closed =>
-    switch (Stdlib.Hashtbl.find_opt(ran, binder)) {
+    switch (Stdlib.Hashtbl.find_opt(ran, key)) {
     | Some((last, result)) when Exp.fast_equal(last, closed) => result
     | Some(_)
     | None =>
       let result = evaluate(closed);
-      remember(ran, binder, (closed, result));
+      remember(ran, key, (closed, result));
       result;
     }
   );
 };
+
+let definition =
+    (~statics_at: Id.t => option(Info.t), ~binder: Id.t, def: Exp.t)
+    : result(Exp.t, string) =>
+  switch (statics_at(binder)) {
+  | Some(InfoPat({ ctx, _ })) =>
+    run_closed(~statics_at, ~key=binder, ctx, def)
+  /* The binder is the `let ^name` pattern, which statics analyzes. */
+  | Some(_)
+  | None => Error("The livelit's definition has no statics")
+  };
+
+/* A splice's code runs as a definition does, in the ctx statics checked
+   the splice in, which the splice's id finds. */
+let splice_value =
+    (~statics_at: Id.t => option(Info.t), ~splice: Id.t, code: Exp.t)
+    : result(Exp.t, string) =>
+  switch (statics_at(splice)) {
+  | Some(InfoExp({ ctx, _ })) =>
+    run_closed(~statics_at, ~key=splice, ctx, code)
+  | Some(_)
+  | None => Error("The splice has no statics")
+  };
 
 /* Running a command (BuiltinsADT.LivelitCmd). A command is a tree: Pure(x)
    answers x, and every other arm carries a continuation from its own answer

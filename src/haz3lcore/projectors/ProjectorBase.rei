@@ -28,6 +28,7 @@ type utility = {
     ) =>
     (Base.segment, Language.Id.Set.t),
   seg_to_string: Base.segment => string,
+  string_to_exp: string => option(Language.Exp.t),
   lift_syntax:
     (~inline: bool, Language.Any.t => Language.Any.t, Base.segment) =>
     option(Base.segment),
@@ -51,6 +52,7 @@ type info = {
   statics: option(Language.Statics.Info.t),
   statics_at: Language.Id.t => option(Language.Statics.Info.t),
   dynamics: option(Language.Dynamics.Info.t),
+  dynamics_at: Language.Id.t => option(list(Language.Sample.t)),
   elaborated: option(Language.Exp.t),
   utility,
 };

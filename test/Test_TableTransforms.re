@@ -511,6 +511,7 @@ let mk_info = (elaborated: option(Exp.t)): ProjectorBase.info => {
   syntax: [],
   statics: None,
   statics_at: _ => None,
+  dynamics_at: _ => None,
   dynamics: None,
   elaborated,
   utility: ProjectorInfo.utility_shown,

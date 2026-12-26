@@ -8,7 +8,14 @@ open Language;
 type t = {
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
+  /* A livelit's splice, by the id its ref names: with None, the splice's
+     code in its sub-editor; with Some(value), that value. None where the
+     host has no such splice, which draws a marked hole. */
+  splice_view: (string, option(DHExp.t)) => option(Node.t),
 };
+
+/* A host with no splices. */
+let no_splices: (string, option(DHExp.t)) => option(Node.t);
 
 /* The msg a payload event makes: the handler applied to the payload,
    evaluated; an error if evaluation raises, runs past a step limit, or

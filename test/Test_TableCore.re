@@ -565,6 +565,7 @@ let tests = (
           statics: None,
           dynamics: None,
           statics_at: _ => None,
+          dynamics_at: _ => None,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,
         };
@@ -624,6 +625,7 @@ let tests = (
           syntax: [],
           statics: None,
           statics_at: _ => None,
+          dynamics_at: _ => None,
           dynamics: None,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,

@@ -123,6 +123,7 @@ let view_args =
       statics: None,
       dynamics: None,
       statics_at: _ => None,
+      dynamics_at: _ => None,
       elaborated: None,
       utility,
     },

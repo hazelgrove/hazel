@@ -57,6 +57,8 @@ type utility = {
     (~inline: bool, ~ctx: Ctx.t, ~against: Typ.t, Typ.t) =>
     (Base.segment, Id.Set.t),
   seg_to_string: Base.segment => string,
+  /* Code as text, parsed as an expression: None if it does not parse. */
+  string_to_exp: string => option(Language.Exp.t),
   /* Lifts term->term functions to syntax->syntax. This will
    * proactively attempt to parenthesize resulting non-single
    * piece terms. As such, sorts that do not have parentheses
@@ -117,6 +119,9 @@ type info = {
    * disabled by the user; this case (None) must be
    * handled by projector authors */
   dynamics: option(Language.Dynamics.Info.t),
+  /* The samples of any probed term in the program, by its id: for a
+   * livelit's view, which reads the values its splices had in the run. */
+  dynamics_at: Id.t => option(list(Language.Sample.t)),
   /* The elaborated sub-expression at this projector's ID.
    * Available when statics/elaboration is enabled. The elaborated
    * form has labels inserted/rearranged by the elaborator. */

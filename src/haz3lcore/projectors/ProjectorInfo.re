@@ -18,6 +18,20 @@ let seg_settings =
   project_tables: false,
 };
 
+/* Code as text, parsed as an expression. */
+let string_to_exp = (text: string): option(Exp.t) =>
+  switch (FastParse.of_text(~root=Exp, String.strip(text))) {
+  | None => None
+  | Some(seg) =>
+    switch (MakeTerm.for_projection(seg)) {
+    | Some(Exp(e)) => Some(e)
+    | Some(_)
+    | None => None
+    }
+  };
+
+SpliceStore.parse := string_to_exp;
+
 /* Gather utility functions/values to be passed to the projector.
  * See ProjectorBase.utility definition for more information */
 let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
@@ -79,6 +93,7 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
     seg_to_term,
     lift_syntax: (~inline) => lift_syntax(inline),
     seg_to_string,
+    string_to_exp,
   };
 };
 
@@ -122,6 +137,7 @@ let mk_info =
       })
     | None => None
     },
+  dynamics_at: id => Dynamics.Map.lookup(id, dynamics),
   elaborated: {
     let (module P) = ProjectorInit.to_module(p.kind);
     if (P.elaborate_syntax) {
