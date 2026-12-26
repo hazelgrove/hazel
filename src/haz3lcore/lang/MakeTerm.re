@@ -1980,8 +1980,9 @@ and mod_term: unsorted => TermBase.Mod.term = {
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
     ret(ModType(tp, ty))
   /* Expression-level structures (binary ops, prefix, postfix) - wrap as ModExp */
-  /* A projection's right side is a label. */
-  | Bin(Exp(_), _, Exp(_) | Label(_)) as tm => ret(ModExp(exp(tm)))
+  /* A projection's right side and a labeled entry's left side are labels. */
+  | (Bin(Exp(_), _, Exp(_) | Label(_)) | Bin(Label(_), _, Exp(_))) as tm =>
+    ret(ModExp(exp(tm)))
   | Pre(_, Exp(_)) as tm => ret(ModExp(exp(tm)))
   | Post(Exp(_), _) as tm => ret(ModExp(exp(tm)))
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
@@ -2478,8 +2479,7 @@ let of_semantic_source =
   memo_by_size(
     ~is_large=(_, (is_large, _)) => is_large,
     (seg: Segment.t) => {
-      let result =
-        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      let result = CanonicalCompletion.for_make_term(seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
       /* complete_segment_deep rebuilds tiles even when nothing changed. Keeping
          the original seg when structurally equal preserves physical sharing

@@ -7,12 +7,11 @@ open MenhirParser;
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
-/* [to_zipper]'s segment, finished as [to_segment] finishes its last piece. */
+/* [to_zipper]'s segment, regrouted as [to_segment]'s pieces are together */
 let typed_segment = (text, ~root) =>
   Haz3lcore.Parser.to_zipper(text, ~root)
   |> Option.map(~f=z =>
-       Zipper.remold_regrout(Left, z, ~root)
-       |> Zipper.unselect_and_zip(~erase_buffer=true)
+       Zipper.unselect_and_zip(~erase_buffer=true, z)
        |> Segment.regrout(Nib.Shape.(concave(), concave()))
      );
 
@@ -22,7 +21,8 @@ let reads_as_whole = (~min_segment_size=?, text, ~root) => {
   let whole = typed_segment(text, ~root);
   let show =
     Option.value_map(~default="no parse", ~f=EditingPrelude.print_seg);
-  Option.equal(EditingPrelude.equal_segment, in_pieces, whole)
+  Option.is_some(whole)
+  && Option.equal(EditingPrelude.equal_segment, in_pieces, whole)
   || QCheck.Test.fail_reportf(
        "text:      %S\nin pieces: %S\nwhole:     %S",
        text,
@@ -118,12 +118,15 @@ let arb_body_text = (~fuel=?, ()) =>
 
 /* The law over texts that are cut: any other is read in one piece, which says
    nothing. So each case is drawn again until it is cut, which takes three draws
-   or so, and fails if it never is. Typing a text whole is quadratic, and a few
+   or so, and fails if it never is. From 500 draws up also check how often
+   a raw draw is cut. On shorter runs that share varies too much by seed.
+   Typing a text whole is quadratic, and a few
    long ones take nearly all of the time: the quick tests try [quick] of
    [cases], and the full ones [count] of [slow_cases], if these are longer. */
 let law =
     (
       ~name,
+      ~min_cut_percent,
       ~quick,
       ~count,
       ~slow_cases=?,
@@ -132,10 +135,13 @@ let law =
       cases,
       to_text,
     ) => {
+  let (total, cut) = (ref(0), ref(0));
   let that_are_cut = cases => {
     let rec draw = (tries, rand) => {
+      Int.incr(total);
       let case = QCheck.gen(cases, rand);
       if (is_cut(~min_segment_size?, to_text(case), ~root)) {
+        Int.incr(cut);
         case;
       } else if (tries > 1) {
         draw(tries - 1, rand);
@@ -153,7 +159,32 @@ let law =
     that_are_cut(cases),
     case =>
     reads_as_whole(~min_segment_size?, to_text(case), ~root)
-  );
+  )
+  |> List.map(~f=((name, speed, run)) =>
+       Alcotest.test_case(
+         name,
+         speed,
+         args => {
+           total := 0;
+           cut := 0;
+           run(args);
+           Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
+           if (total^ >= 500) {
+             Alcotest.(check(bool))(
+               "enough texts were cut",
+               true,
+               cut^ * 100 >= total^ * min_cut_percent,
+             );
+           } else {
+             Alcotest.(check(bool))(
+               "at least one text was cut",
+               true,
+               cut^ > 0,
+             );
+           };
+         },
+       )
+     );
 };
 
 /* The program repeated with [;] between, until one [;] is past the default
@@ -182,6 +213,11 @@ let arb_tokens_with = (~often) => {
     ",",
     ":",
     "...",
+    "^w^",
+    "@<",
+    ">",
+    "rec",
+    "of_alfa_exp",
     "?",
     "|",
     "(",
@@ -231,6 +267,7 @@ let arb_tokens_with = (~often) => {
     |> set_print(tokens_text)
   );
 };
+
 let arb_tokens = arb_tokens_with(~often=[]);
 
 let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
@@ -264,6 +301,16 @@ let tests = (
     same("a label after a comma", ~min_segment_size=1, "a = 1 , b = 2 , c "),
     same("no label after an operator", ~min_segment_size=1, "1 + a = 2 , b "),
     same("no label after a minus sign", ~min_segment_size=1, "- a\n= "),
+    same(
+      "no label after a minus sign before a refractor on =",
+      ~min_segment_size=1,
+      "- a ^^probe( = ) ",
+    ),
+    same(
+      "no label after a minus sign on a refractor before =",
+      ~min_segment_size=1,
+      "- ^^probe( a ) = 1 ",
+    ),
     same("no label after an operand", ~min_segment_size=1, "a b = 1 "),
     same("a label after a dot", ~min_segment_size=1, "a . b = 1 + c . d "),
     Alcotest.test_case("a long sum of names is cut", `Quick, () =>
@@ -273,10 +320,78 @@ let tests = (
         is_cut(~min_segment_size=1, "a + b + c ", ~root=Exp),
       )
     ),
+    /* 2888: where a run of another sort goes on, or an unknown operator is in
+       it. */
+    same("rules", ~min_segment_size=1, "| a => 1 + b | c => d + e | f => g "),
+    same(
+      "rules in a case",
+      ~min_segment_size=1,
+      "1 + case a | a => 1 + b | c => d + e end + 2 ",
+    ),
+    same(
+      "an unknown operator in a type",
+      ~min_segment_size=1,
+      "1 + a : ^w^ rec t -> t + 1 !!! 2 ; 3 ",
+    ),
+    same(
+      "types that end at an operator",
+      ~min_segment_size=1,
+      "a : Int - 2 ; b : (A + B) + 1 : Int + 3 ",
+    ),
+    same(
+      "derivations",
+      ~min_segment_size=1,
+      "a ; of_alfa_exp 1 : Int - 2 end + b ; of_alfa_typ 1 -> 1 end ; c ",
+    ),
+    same(
+      "a derivation without its end",
+      ~min_segment_size=1,
+      "a ; of_alfa_exp 1 : Int - 2 ; let x = 1 in x ",
+    ),
+    same(
+      "expressions in a module",
+      ~root=Mod,
+      ~min_segment_size=1,
+      "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) -> x ; type T = A + B ; 2 ",
+    ),
+    same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
+    same(
+      "an unfinished form inside another that has its end",
+      ~min_segment_size=1,
+      "let (x in a + b ) ; c ",
+    ),
+    Alcotest.test_case(
+      "cut after an unfinished form that has its end",
+      `Quick,
+      () => {
+        let rest =
+          String.concat(
+            List.init(3, ~f=i => Printf.sprintf("let x%d = %d in ", i, i)),
+          )
+          ++ "x0";
+        List.iter(
+          ["let x in ", "if a else b ; ", "type T in ", ") ; "],
+          ~f=first => {
+            let text = first ++ rest;
+            Alcotest.(check(bool))(
+              first,
+              true,
+              is_cut(~min_segment_size=1, text, ~root=Exp),
+            );
+            Alcotest.(check(bool))(
+              first,
+              true,
+              reads_as_whole(~min_segment_size=1, text, ~root=Exp),
+            );
+          },
+        );
+      },
+    ),
   ]
   @ law(
       ~name="any tokens, cut everywhere",
-      ~quick=20,
+      ~min_cut_percent=20,
+      ~quick=4,
       ~count=150,
       ~min_segment_size=1,
       ~root=Exp,
@@ -294,7 +409,8 @@ let tests = (
   ]
   @ law(
       ~name="any tokens in a derivation, cut everywhere",
-      ~quick=20,
+      ~min_cut_percent=10,
+      ~quick=4,
       ~count=100,
       ~min_segment_size=1,
       ~root=Drv(Exp),
@@ -303,7 +419,8 @@ let tests = (
     )
   @ law(
       ~name="any tokens in a module body, cut everywhere",
-      ~quick=20,
+      ~min_cut_percent=5,
+      ~quick=4,
       ~count=100,
       ~min_segment_size=1,
       ~root=Mod,
@@ -313,7 +430,8 @@ let tests = (
     )
   @ law(
       ~name="Exp programs, cut everywhere",
-      ~quick=12,
+      ~min_cut_percent=40,
+      ~quick=3,
       ~count=20,
       ~slow_cases=arb_exp_text(),
       ~min_segment_size=1,
@@ -323,7 +441,8 @@ let tests = (
     )
   @ law(
       ~name="module bodies, cut everywhere",
-      ~quick=6,
+      ~min_cut_percent=90,
+      ~quick=1,
       ~count=20,
       ~slow_cases=arb_body_text(),
       ~min_segment_size=1,
@@ -333,7 +452,8 @@ let tests = (
     )
   @ law(
       ~name="long texts, default pieces",
-      ~quick=3,
+      ~min_cut_percent=60,
+      ~quick=1,
       ~count=5,
       ~slow_cases=arb_exp_text(),
       ~root=Exp,

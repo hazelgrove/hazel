@@ -42,11 +42,7 @@ let of_text = (text: string): t => {
    editor no longer computes it at layout), so a committed .hz file keeps
    its indentation; only line endings are normalized */
 let of_slide_text = (text: string): t =>
-  of_text(
-    text
-    |> StringUtil.replace(StringUtil.regexp("\r\n"), _, "\n")
-    |> StringUtil.replace(StringUtil.regexp("\r"), _, "\n"),
-  );
+  of_text(StringUtil.unix_linebreaks(text));
 
 /* The note a slow parse logs. It goes to stderr, on one line: the CLI
    prints programs to stdout, where a note quoting a multi-line program's

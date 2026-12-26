@@ -379,11 +379,7 @@ let weave =
       gap_pieces(gap)
       @ [
         String.equal(tok, implicit_hole)
-          ? Piece.Grout({
-              id: t.id,
-              shape: Convex,
-            })
-          : Piece.Tile(t),
+          ? Piece.Grout(Grout.mk(~id=t.id, Convex)) : Piece.Tile(t),
       ];
     | Projector(_) => raise(Mismatch)
     | Tile(t) =>
@@ -524,6 +520,96 @@ let attempt =
     }
   };
 
+/* `seg` as typing its text at `place`, from left to right, would give it, or
+   None if that has other tokens or forms. Typed, a character joins the token
+   before it if the two can be one: `+-` in `1+-2` is one, and two to Menhir.
+   What a token opens is asked of the function that typing asks, so a `let` in a
+   signature opens a signature's; Menhir takes a word that it does not know for a
+   variable, as the derivations' `of_prop`.
+   Nor may there be a token that typing never makes.
+   What a symbol is where, remolding says: Menhir has another `+` in
+   `(1 : A + B)`. */
+let as_typed =
+    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
+  open OptUtil.Syntax;
+  let joins = (before: option(Token.t), t: Token.t) =>
+    Option.exists(before, ~f=before =>
+      Token.is_potential_token(
+        Token.append(before, fst(Token.split_nth(t, 1))),
+      )
+    );
+  /* `before` is the token that the next one would stand against, if any; and
+     `place.local` what comes after the last tile, as in Relatives.sort */
+  let rec go =
+          ((before, place: Form.Expansion.place), seg: Segment.t)
+          : option((option(Token.t), Form.Expansion.place)) =>
+    List.fold(
+      seg,
+      ~init=Some((before, place)),
+      ~f=(state, p) => {
+        let* (before, place) = state;
+        switch (p) {
+        | Piece.Secondary(_)
+        | Grout(_)
+        | Projector(_) => Some((None, place))
+        | Tile(t) =>
+          let mold = Tile.mold(t);
+          let opens_the_same = token => {
+            let (_, label, _) = Form.Expansion.typed(place, token);
+            List.equal(String.equal, label, Tile.label(t));
+          };
+          let shard = (before, i) => {
+            let token = Tile.token(t, i);
+            let is_token =
+              Tile.arity(t) > 1 || Token.is_potential_token(token);
+            joins(before, token)
+            || !is_token
+            || i == 0
+            && !opens_the_same(token)
+              ? None : Some(Some(token));
+          };
+          let inside = i => {
+            ...place,
+            Form.Expansion.local: Mold.child_sort(mold, i),
+            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
+          };
+          let+ (before, _) =
+            Aba.mk(t.shards, t.children)
+            |> Aba.fold_left(
+                 i => {
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+                 (state, child, i) => {
+                   let* (before, last) = state;
+                   let inside = inside(last);
+                   let* (before, _) = go((before, inside), child);
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+               );
+          let (_, after) = Mold.nibs(~index=Tile.r_shard(t), mold);
+          (
+            before,
+            Sort.equal(after.sort, place.local) || Segment.is_unmolded(t)
+              ? place
+              : {
+                ...place,
+                local: after.sort,
+              },
+          );
+        };
+      },
+    );
+  let seg = Segment.settle(~was=[], seg, place.local);
+  switch (go((None, place), seg)) {
+  | Some(_) => Some(seg)
+  | None =>
+    note("typed, it has other tokens");
+    None;
+  };
+};
+
 /* Binding-chain fragments (agent insert convention: "let y = 2 in") are
    not complete programs; complete with a hole, then strip exactly the
    space+grout we appended. */
@@ -549,6 +635,7 @@ let parsed_of_text =
     )
     : result(parsed, string) => {
   bail_note := None;
+  let text = StringUtil.unix_linebreaks(text);
   let attempt = attempt(~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));

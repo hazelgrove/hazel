@@ -630,28 +630,25 @@ module Law = {
 
   /* Reading a malformed program takes long, and the more so the longer it is,
      so the quick tests have few and short ones. */
-  let test = (speed_level, ~sizes, count) =>
-    QCheck_alcotest.to_alcotest(
-      ~speed_level,
-      QCheck.Test.make(
-        ~name=
-          Printf.sprintf(
-            "equal exactly when the prints read back are (%d pairs)",
-            count,
-          ),
-        ~count,
-        QCheck.make(~print, ~shrink, gen(~sizes)),
-        case => {
-          let (a, b) = programs(case);
-          /* A program and its own print read back are such a pair too. */
-          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
-          && Bool.equal(
-               Printed.equal.exp(a, read_back(a)),
-               same_read_back(a, read_back(a)),
-             );
-        },
-      ),
+  let tests = {
+    let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=500,
+      ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
+      "equal exactly when the prints read back are",
+      cases([1, 2, 3]),
+      case => {
+        let (a, b) = programs(case);
+        /* A program and its own print read back are such a pair too. */
+        Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+        && Bool.equal(
+             Printed.equal.exp(a, read_back(a)),
+             same_read_back(a, read_back(a)),
+           );
+      },
     );
+  };
 };
 
 /* A module whose single item is `let <p> = 1`. */
@@ -1405,8 +1402,6 @@ let tests = (
       },
     ),
     print_reads_back_test,
-    Law.test(`Quick, ~sizes=[1, 2, 3], 10),
-    Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
-    ...normal_form_tests,
+    ...Law.tests @ normal_form_tests,
   ],
 );

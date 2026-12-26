@@ -52,7 +52,8 @@ let edit_card = (~idx, z, update) => {
       ~root=Exp,
     )
     |> Result.ok
-    |> Option.value_exn;
+    |> Option.value_exn
+    |> Settle.go(~was=z, ~root=Exp);
   let (after_id, actual) = read(z, idx);
   check(projector_id, "projector identity retained", id, after_id);
   check(state, "chosen card remains readable", expected, actual);
@@ -93,7 +94,8 @@ let resyntax_case = (name, kind, source, inner, expected) =>
           ~root=Exp,
         )
         |> Result.ok
-        |> Option.value_exn;
+        |> Option.value_exn
+        |> Settle.go(~was=z, ~root=Exp);
       check(
         string,
         "program text after SetSyntax",
@@ -138,7 +140,8 @@ let probe_edit_case = (~times=1, name, source, put, expected) =>
           ~root=Exp,
         )
         |> Result.ok
-        |> Option.value_exn;
+        |> Option.value_exn
+        |> Settle.go(~was=z, ~root=Exp);
       };
       check(
         string,

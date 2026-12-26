@@ -125,7 +125,7 @@ let programs_parse_right = () =>
       let typed =
         Haz3lcore.Zipper.unselect_and_zip(
           ~erase_buffer=true,
-          Test_RoundtripFuzz.type_string(s),
+          Test_RoundtripFuzz.type_string("typed: " ++ s, s),
         );
       let (masks, completed) = Test_RoundtripFuzz.complete(typed);
       check(
@@ -434,6 +434,20 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "An unknown operator starts an expression item",
+        `Quick,
+        () => {
+          exp_check(
+            parse_exp("{ ? !!! type e = ?; 1 }"),
+            "{ !!! type e = ?; 1 }",
+          );
+          exp_check(
+            parse_exp("1 : { let x; ? !!! let y }"),
+            "1 : { let x; !!! let y }",
+          );
+        },
+      ),
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
       /* Text over 100 characters is parsed in pieces split at whitespace; a
          split must not separate a type's `...` from its operand. */
@@ -509,6 +523,111 @@ let tests =
         exp_check(float(2.000000), "2.000000")
       ),
       test_case("Empty Hole", `Quick, () => exp_check(empty_hole(), "?")),
+      /* A token no sort reads ends no run: the items around it keep an
+       * expression's sorts, and `;` inside parens stays a sequence. */
+      test_case(
+        "Unknown token starts a module item: applied to a type", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(int(1)),
+            Mod.mod_exp(parse_exp({|^w^ @< (^_^) >|})),
+            Mod.mod_exp(int(2)),
+          ]),
+          {|{ 1; ^w^ @< (^_^) >; 2 }|},
+        )
+      ),
+      test_case("Parenthesized sequence as a module item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),
+          {|{ (9; 8) }|},
+        )
+      ),
+      /* An expression item reads as it does anywhere else: what follows its
+       * first tile is remolded at the sort that tile leads into, so a binder
+       * is a pattern. */
+      test_case("Module item: function over a pair", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(parse_exp({|fun (x, y) -> x + y|})),
+            Mod.mod_exp(int(3)),
+          ]),
+          {|{ fun (x, y) -> x + y; 3 }|},
+        )
+      ),
+      test_case("Module item: function with a typed binder", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(parse_exp({|fun x : Int -> x|})),
+            Mod.mod_exp(int(3)),
+          ]),
+          {|{ fun x : Int -> x; 3 }|},
+        )
+      ),
+      /* A missing type is a hole, and `-` after it subtracts, as `+` adds. */
+      test_case("Subtraction after a missing type", `Quick, () =>
+        exp_check(parse_exp("1 : ? - 2"), "1 : - 2")
+      ),
+      /* An operator none of whose molds fits, for want of an operand before
+       * it, is still the one it is after a written hole. */
+      test_case("Operator after a missing type or pattern", `Quick, () =>
+        List.iter(
+          ~f=((bare, written)) => exp_check(parse_exp(written), bare),
+          [("1 : .a", "1 : ?.a"), ("fun (=a) -> 1", "fun (?=a) -> 1")],
+        )
+      ),
+      /* A form keeps the sorts it has on its own where it was molded as
+       * something else while being typed: in the pattern of an unfinished
+       * `fun`, or as an item of a signature. */
+      test_case(
+        "A form in an odd place reads as on its own",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let read = text =>
+            Option.value_exn(Parser.to_segment(text, ~root=Exp));
+          let rec holds = (form: Piece.t, seg: Segment.t): bool =>
+            List.exists(seg, ~f=(p: Piece.t) =>
+              EditingPrelude.equal_piece(form, p)
+              || (
+                switch (p) {
+                | Tile(t) => List.exists(t.children, ~f=holds(form))
+                | Grout(_)
+                | Secondary(_)
+                | Projector(_) => false
+                }
+              )
+            );
+          List.iter(
+            ~f=
+              ((form, text)) =>
+                Alcotest.(check(bool))(
+                  form ++ " in " ++ text,
+                  true,
+                  holds(List.hd_exn(read(form)), read(text)),
+                ),
+            [
+              ("case x | y => z end", "fun case x | y => z end"),
+              ("(9; 8)", "1 : { (9; 8) }"),
+            ],
+          );
+        },
+      ),
+      /* What follows a delimiter no rule reads fits its right side: `(x)`
+       * after `->` is an operand, with no hole before it. */
+      test_case(
+        "Parens after a stray arrow in a case",
+        `Quick,
+        () => {
+          let text = "case 1 -> (x) end";
+          let seg =
+            Option.value_exn(Haz3lcore.Parser.to_segment(text, ~root=Exp));
+          Alcotest.(check(string))(
+            "no hole",
+            text,
+            Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[], seg),
+          );
+        },
+      ),
       test_case("Free Variable", `Quick, () => exp_check(var("x"), "x")),
       test_case("Variable with prime", `Quick, () =>
         exp_check(var("x'"), "x'")
@@ -851,6 +970,30 @@ x",
           ]),
           {|{ let x = 1; x.a }|},
         )
+      ),
+      /* The left side of a labeled entry's `=` is a label, not an expression. */
+      test_case(
+        "Module with a lone labeled entry as a member",
+        `Quick,
+        () => {
+          exp_check(
+            module_([
+              Mod.mod_exp(
+                tuple_entries([labeled'(Label.label("a"), int(1))]),
+              ),
+            ]),
+            {|{ a = 1 }|},
+          );
+          exp_check(
+            module_([
+              Mod.mod_let(Pat.var("x"), int(1)),
+              Mod.mod_exp(
+                tuple_entries([labeled'(Label.label("a"), int(2))]),
+              ),
+            ]),
+            {|{ let x = 1; a = 2 }|},
+          );
+        },
       ),
       test_case("Module with multiple bindings", `Quick, () =>
         exp_check(
