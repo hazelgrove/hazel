@@ -1296,6 +1296,7 @@ let callback = rs => {
     oneof_list(
       [
         ("let f = typfun a -> Some@<a> in ", atom),
+        ("let f : poly a -> a -> Option(a) = Some in ", atom),
         ("let f : a -> a = fun x -> x in ", atom),
         ("let f : [a] -> [a] = fun xs -> xs in ", "[" ++ atom ++ "]"),
         ("let f : (a,b) -> b = fun (_,y) -> y in ", "(1," ++ atom ++ ")"),

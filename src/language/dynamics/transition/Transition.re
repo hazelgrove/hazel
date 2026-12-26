@@ -1163,10 +1163,7 @@ module Transition = (EV: EV_MODE) => {
              a function. Supply one group of unknowns and let TypAp do
              the substitution, including in the closure. As for a cast
              above, keep the call's id and avoid probing the value twice. */
-          let args =
-            List.map(TPat.binders_of(tp), ~f=_ =>
-              Typ.temp(Unknown(Internal))
-            );
+          let args = DHExp.unknown_arguments(tp);
           let fn =
             generated(
               TypAp(fast_copy(Id.mk(), d1'), Typ.temp(TypTuple(args))),
