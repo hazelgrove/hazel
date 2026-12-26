@@ -349,7 +349,7 @@ module Edits = {
      otherwise stay hidden until its old name is taken. Fresh body ids
      differ, but the number of reachable bodies must be the same. */
   let footprint = () =>
-    Util.Maps.StringMap.keys(HazelDB.cache^)
+    HazelDB.kv_keys()
     |> List.filter_map(~f=k =>
          if (String.is_prefix(k, ~prefix=SlideStore.slide_key(Scratch, ""))) {
            Some(k);

@@ -322,9 +322,9 @@ let db_name_for_branch: string => string;
 /* Puts and removals in one batch land in one IndexedDB transaction,
    all or none. Reads see preceding changes immediately. Nested calls
    join the outer batch. If its callback raises the cache rolls back and
-   nothing is queued. Failed transactions are retried on the next save.
-   During kv_journal, a batch and any outstanding batches are recorded
-   together and replayed only against a whole matching database snapshot.
+   nothing is queued. A single save or removal is a batch too.
+   Failed writes retry with later saves of the same keys. Independent saves
+   have separate transactions and journal entries, even during replay.
    kv_clear is a separate operation, outside a batch. */
 let kv_batch: (unit => unit) => unit;
 let kv_remove: string => unit;
@@ -339,32 +339,17 @@ let kv_save:
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 let kv_load_all: (list((string, string)) => unit) => unit;
-/* Runs `save` (which calls kv_save) with its writes going to the journal,
-   after those still on their way to the database. */
+/* During a hide or close, record pending and final changes synchronously.
+   Replay a patch only on a whole match with a state it follows. Hiding the
+   page changes neither the cache nor the editor's last-saved version. */
 let kv_journal: (unit => unit) => unit;
-/* The in-memory key-value cache; exposed so tests can reset it. */
-let cache: ref(Util.Maps.StringMap.t(string));
-/* What the database holds, as far as this tab knows; exposed so tests can
-   reset it. */
-let committed: ref(Util.Maps.StringMap.t(string));
-/* Writes queued but not yet committed or aborted, by key, and clears. */
-let pending: ref(Util.Maps.StringMap.t(int));
-let pending_clears: ref(int);
-/* Set by clear_all, which every caller follows with a reload. */
-let saves_suspended: ref(bool);
-/* The unload journal: localStorage entries, scoped to this build's
-   database, for saves made while the page unloads. */
-let journal_prefix: string;
-let journaling: ref(bool);
-/* Journaled values by key */
-let journaled: ref(Util.Maps.StringMap.t(string));
-let journal_entry: (~base: option(string), string) => string;
-/* A write of `key` committed: rebase or drop its journal entry. */
-let kv_committed: (string, string) => unit;
-/* A clear committed: rebase journaled entries onto the empty store. */
-let kv_cleared: unit => unit;
-/* Moves a previous page's journal into the cache and the database. */
-let recover_journal: unit => unit;
+let journaling: unit => bool;
+
+/* Browser state, exposed so tests can switch tabs on one database. */
+type tab;
+let tab: ref(tab);
+let new_tab: unit => tab;
+let kv_keys: unit => list(string);
 let log_add: (string, string) => unit;
 let log_get_all: (list(string) => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;

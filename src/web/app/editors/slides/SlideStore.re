@@ -122,7 +122,7 @@ let previous = (table, key) =>
   };
 
 let remember = (table, key, state) =>
-  if (! HazelDB.journaling^) {
+  if (!HazelDB.journaling()) {
     Option.iter(HazelDB.kv_get(key), ~f=raw =>
       Hashtbl.set(table, ~key, ~data=(raw, state))
     );
@@ -279,7 +279,7 @@ let save_slide = (~autosave: bool, mode: mode, sp: Slide.t): unit =>
     if (!unchanged && !(autosave && busy && recently && Option.is_some(last))) {
       save_agent(mode, sp.name, Agent.Persistent.persist(agent));
       remember(last_saved_agent, agent_key_str, agent);
-      if (! HazelDB.journaling^) {
+      if (!HazelDB.journaling()) {
         Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
       };
     };
