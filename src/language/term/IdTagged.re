@@ -277,6 +277,20 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
+let own_ids = (ids: list(Id.t)): list(Id.t) =>
+  switch (ids) {
+  | [id, _, ..._] when Id.is_implicit(id) => [id]
+  | []
+  | [_, ..._] => ids
+  };
+
+let place = ({ annotation: { ids, _ }, _ }: t('a)): Id.t =>
+  switch (ids) {
+  | [id, place, ..._] when Id.is_implicit(id) => place
+  | []
+  | [_, ..._] => List.hd_exn(ids)
+  };
+
 let is_temp = ({ annotation, _ }: t('a)): bool =>
   IdTag.is_temp(annotation);
 

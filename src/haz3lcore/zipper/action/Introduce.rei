@@ -25,7 +25,6 @@ module IntroduceExp: {
 module Make:
   (Introducable) =>
    {
-    let introduce:
-      (Zipper.t, Language.Typ.t, Language.Ctx.t) => option(Zipper.t);
+    let introduce: (Zipper.t, Language.Typ.t) => option(Zipper.t);
   };
 let introduce: (option(Language.Info.t), Zipper.t) => option(Zipper.t);
