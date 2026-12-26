@@ -524,6 +524,32 @@ let corpus = () => {
   check(int, "diffs", 0, List.length(t.diffs));
 };
 
+/* Pasting a new right-hand side can keep the same outer tile. Its
+   last line determines the indentation of the following item, and a
+   module literal introduces a new brace even for the same text. */
+let replacement = () => {
+  switch (CorpusUtil.seg_of("let x = 1 in let y = 2 in y")) {
+  | [Tile({ children: [pat, _], _ } as head), ...rest] =>
+    List.iter(
+      ["1", "1;\n    2", "1", "{ let z = 0 }", "{ let z = 0 }"],
+      ~f=src => {
+        let body = CorpusUtil.seg_of(src);
+        let seg = [
+          Piece.Tile({
+            ...head,
+            children: [pat, body],
+          }),
+          ...rest,
+        ];
+        let kept = S.top(~ends=Read, ~root=Exp, seg);
+        let cold = S.build_top(~ends=Read, ~root=Exp, seg);
+        check(bool, src, true, Poly.equal(kept, cold));
+      },
+    )
+  | _ => fail("missing let")
+  };
+};
+
 /* a level is rebuilt only when its pieces change: an edit inside one
    module's member rebuilds the top level and that module's members */
 let memo = () => {
@@ -645,6 +671,7 @@ let tests = (
     test_case("spans, cores and lines", `Quick, direct),
     test_case("incomplete programs", `Quick, incomplete),
     test_case("memoized on pieces", `Quick, memo),
+    test_case("replace a right-hand side", `Quick, replacement),
     test_case("corpus", `Slow, corpus),
     test_case("Read: a finished program as written", `Slow, read_finished),
   ]

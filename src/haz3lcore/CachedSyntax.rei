@@ -3,6 +3,9 @@ type t = {
   segment: Segment.t,
   measured: Measured.t,
   selection_ids: list(Id.t),
+  /* The root returned with [terms]. For complete programs it can be
+     shared with statics even when the zipper reassembled the pieces. */
+  term: Language.Exp.t,
   term_data: TermData.t,
   terms: TermMap.t,
   projector_list: list(Id.t),

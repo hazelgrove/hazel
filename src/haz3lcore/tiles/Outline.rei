@@ -27,6 +27,8 @@ type t = list(entry);
    module. A new cache gives a cold build. */
 type cache;
 let create: unit => cache;
-let build: (cache, Segment.t) => t;
+/* An editor with no missing shards can supply its existing term map.
+   Otherwise use the parser's canonical completion for the names. */
+let build: (~terms: TermMap.t=?, cache, Segment.t) => t;
 /* How many entries the cache has made, for locality tests. */
 let built: cache => int;

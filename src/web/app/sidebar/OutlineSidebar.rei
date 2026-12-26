@@ -1,5 +1,7 @@
 type cache;
 let create: (~folded: list(Util.Id.t)=?, unit) => cache;
+/* Number of individual row views made so far. */
+let built: cache => int;
 let folded: cache => list(Util.Id.t);
 let toggle: (cache, Util.Id.t) => unit;
 let view:

@@ -204,9 +204,26 @@ let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
 
 /* [arb_exp_full] draws every form, but rarely a long chain with members
    before and after a local binding. Put its expressions in those positions
-   too. Keep the unwrapped cases, including bindings far inside expressions. */
+   too, including statements in member position. Keep the unwrapped cases,
+   and some behind a fold, where the enclosing item owns their errors. */
 let arb_program = () => {
-  let program = ((depth, e)) => {
+  let fold = e => {
+    let model =
+      FoldProj.M.init(Exp(e))
+      |> Option.value_exn
+      |> FoldProj.M.sexp_of_model
+      |> Sexplib.Sexp.to_string;
+    Exp.fresh(
+      Projector(
+        {
+          kind: Fold,
+          model,
+        },
+        e,
+      ),
+    );
+  };
+  let program = ((shape, e)) => {
     let rec module_ = (depth, def) =>
       depth == 0
         ? def
@@ -224,28 +241,47 @@ let arb_program = () => {
               Mod.fresh(ModExp(Exp.fresh(Test(Exp.fresh(Var("x")))))),
             ]),
           );
-    depth == 0
-      ? e
-      : Exp.fresh(
-          ModuleExp(
-            MPat.fresh(Var("M")),
-            module_(depth, e),
-            Exp.fresh(
-              Theorem(
-                Pat.fresh(Var("a")),
-                Exp.fresh(Atom(Bool(true))),
-                Exp.fresh(
-                  Let(
-                    Pat.fresh(Var("y")),
-                    Exp.fresh(Var("x")),
-                    Exp.fresh(Var("y")),
-                  ),
+    switch (shape) {
+    | `Plain => e
+    | `Fold => fold(module_(1, e))
+    | `Statements =>
+      Exp.fresh(
+        Module([
+          Mod.fresh(ModExp(e)),
+          Mod.fresh(ModExp(Exp.fresh(Var("last")))),
+        ]),
+      )
+    | `Members(depth) =>
+      Exp.fresh(
+        ModuleExp(
+          MPat.fresh(Var("M")),
+          module_(depth, e),
+          Exp.fresh(
+            Theorem(
+              Pat.fresh(Var("a")),
+              Exp.fresh(Atom(Bool(true))),
+              Exp.fresh(
+                Let(
+                  Pat.fresh(Var("y")),
+                  Exp.fresh(Var("x")),
+                  Exp.fresh(Var("y")),
                 ),
               ),
             ),
           ),
-        );
+        ),
+      )
+    };
   };
-  map(program, pair(int_bound(3), arb_exp_full(~size=10, ~fuel=2, ())))
+  let shapes =
+    oneof_list([
+      `Plain,
+      `Members(1),
+      `Members(2),
+      `Members(3),
+      `Fold,
+      `Statements,
+    ]);
+  map(program, pair(shapes, arb_exp_full(~size=10, ~fuel=2, ())))
   |> set_print(show_core_exp);
 };

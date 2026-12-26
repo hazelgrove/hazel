@@ -3,88 +3,31 @@ open Haz3lcore;
 open Language;
 open OutlineHarness;
 
-/* Read definitions from the parser's term, independently of item spans
-   and the outline's lookup of a head in the tile map. The order of
-   visiting siblings in map_term is unspecified, so take source order
-   from the pieces. */
-let parsed_items = term => {
-  let items = ref(Id.Map.empty);
-  let add = (key, data) => items := Id.Map.set(items^, ~key, ~data);
-  let f_exp = (go, e: Exp.t) => {
-    switch (e.term) {
-    | Let(_, _, body)
-    | TyAlias(_, _, body)
-    | ModuleExp(_, _, body)
-    | Theorem(_, _, body)
-    | Use(_, body) => add(Exp.rep_id(e), (e, Some(body)))
-    | Test(_)
-    | HintedTest(_) => add(Exp.rep_id(e), (e, None))
-    | _ => ()
-    };
-    go(e);
-  };
-  let f_mod = (go, m: Mod.t) => {
-    switch (m.term) {
-    | ModLet(_)
-    | ModType(_)
-    | ModuleMod(_) => add(Mod.rep_id(m), (Exp.temp(Module([m])), None))
-    | _ => ()
-    };
-    go(m);
-  };
-  ignore(Exp.map_term(~f_exp, ~f_mod, term));
-  items^;
-};
-
-let check_locations = seg => {
-  let rows = Outline.build(Outline.create(), seg);
-  let entries = flatten(rows);
-  let paths = EntryPath.update(EntryPath.empty, rows);
-  let items = parsed_items(MakeTerm.go(seg).term);
-  let expected = List.filter(Segment.ids(seg), ~f=Id.Map.mem(items));
-  let actual =
-    List.filter_map(entries, ~f=(r: Outline.entry) =>
-      switch (r.kind) {
-      | Statement
-      | Result => None
-      | _ => Some(r.id)
-      }
-    );
-  let z = Zipper.unzip(seg);
-  let jumps = (r: Outline.entry) =>
-    switch (Move.jump_to_tile(z, r.id)) {
-    | Some(z) =>
-      let marked = List.last(EntryPath.at_caret(paths, z));
-      let (left, right) = Zipper.generalized_neighbors(z);
-      List.exists(
-        [left, right],
-        ~f=Option.exists(~f=p => Id.equal(Piece.id(p), r.id)),
-      )
-      && Option.exists(marked, ~f=m => Id.equal(m.id, r.id));
-    | None => false
-    };
-  if (!List.equal(Id.equal, expected, actual)) {
-    let ids = xs => String.concat(~sep=", ", List.map(xs, ~f=Id.str8));
-    QCheck.Test.fail_reportf(
-      "parsed %s\nrows %s\n%s",
-      ids(expected),
-      ids(actual),
-      show(rows),
-    );
-  } else {
-    switch (List.find(entries, ~f=r => !jumps(r))) {
-    | None => true
-    | Some(r) =>
-      QCheck.Test.fail_reportf("cannot reach %s in %s", r.label, show(rows))
-    };
-  };
-};
-
 let after_dot = () => {
   let seg = CorpusUtil.seg_of("x.test true end");
   let rows = Outline.build(Outline.create(), seg);
   check(string, "a test at a missing label", "result [test]", show(rows));
   check(bool, "jump", true, check_locations(seg));
+};
+
+/* Selecting `= x in y` and typing ( leaves the right-hand shards of
+   the let inside a pattern. A fresh text parse doesn't reach this state. */
+let stranded = () => {
+  let z = Zipper.unzip(CorpusUtil.seg_of("let y = x in y"));
+  let before_equals =
+    Fn.apply_n_times(
+      ~n=7,
+      z => Option.value_exn(Move.by_token(Left, z)),
+      z,
+    );
+  let changed =
+    List.fold(
+      [Action.Select(Resize(Line(Right))), Insert("(")],
+      ~init=before_equals,
+      ~f=Test_RoundtripFuzz.apply,
+    );
+  let source = MakeTerm.semantic_source(changed);
+  check(bool, "both lets are reachable", true, check_locations(source));
 };
 
 let locations =
@@ -129,6 +72,34 @@ let statics = source =>
     Zipper.unzip(source),
   );
 
+let projector = () => {
+  let seg =
+    CorpusUtil.seg_of(
+      "let a = ^^fold(module M = {let x = missing; let y = 2} in M.y) in a",
+    );
+  check(
+    bool,
+    "all rows are reachable at a projector",
+    true,
+    check_locations(seg),
+  );
+  let rows = Outline.build(Outline.create(), seg);
+  let marks =
+    Tree.request(
+      ~syntax=CachedSyntax.init(Zipper.unzip(seg)),
+      ~paths=EntryPath.update(EntryPath.empty, rows),
+      ~statics=statics(seg),
+      ~evaluation=Eval.Model.init,
+      Tree.empty,
+    );
+  check(
+    list(int),
+    "the error lands where the fold is shown",
+    [1, 0],
+    List.map(rows, ~f=Tree.errors(marks, ~folded=false)),
+  );
+};
+
 /* Parsing puts the continuation of a let under the let. It isn't part of
    that definition. Subtract it to get each definition's own extent.
    A folded row must hold exactly the errors in that extent. Opening the
@@ -158,11 +129,12 @@ let check_errors = e => {
   let rows = Outline.build(Outline.create(), source);
   let paths = EntryPath.update(EntryPath.empty, rows);
   let checked = statics(source);
+  let syntax = CachedSyntax.init(Zipper.unzip(source));
   let regions = Id.Map.map(parsed_items(checked.term), ~f=extent);
   let verify = (expected, ids) => {
     let marks =
       Tree.request(
-        ~source,
+        ~syntax,
         ~paths,
         ~statics={
           ...checked,
@@ -245,10 +217,10 @@ let late = () => {
   let member = List.nth_exn(flatten(rows), 1);
   let moved =
     Option.value_exn(Move.jump_to_tile(Zipper.unzip(before), member.id));
-  let source = Zipper.unselect_and_zip(moved);
+  let syntax = CachedSyntax.init(moved);
   let marks =
     Tree.request(
-      ~source,
+      ~syntax,
       ~paths,
       ~statics=checked,
       ~evaluation=done_,
@@ -260,17 +232,15 @@ let late = () => {
     check(bool, needle, true, found);
     edited;
   };
-  let after = edit(edit(before, "bad", "1"), "true", "false");
+  /* Restoring from history can give even the unchanged parts fresh
+     records with the original ids. */
+  let restored = Segment.t_of_sexp(Segment.sexp_of_t(before));
+  let after = edit(edit(restored, "bad", "1"), "true", "false");
   let changed = Outline.build(cache, after);
+  let syntax = CachedSyntax.init(Zipper.unzip(after));
   let paths = EntryPath.update(paths, changed);
   let reduced =
-    Tree.request(
-      ~source=after,
-      ~paths,
-      ~statics=checked,
-      ~evaluation=done_,
-      marks,
-    );
+    Tree.request(~syntax, ~paths, ~statics=checked, ~evaluation=done_, marks);
   let fresh = statics(after);
   let pending =
     Eval.Update.calculate(
@@ -282,7 +252,7 @@ let late = () => {
     );
   let waiting =
     Tree.request(
-      ~source=after,
+      ~syntax,
       ~paths,
       ~statics=fresh,
       ~evaluation=pending,
@@ -290,7 +260,7 @@ let late = () => {
     );
   let current =
     Tree.request(
-      ~source=after,
+      ~syntax,
       ~paths,
       ~statics=fresh,
       ~evaluation=run(fresh, Eval.Model.init),
@@ -341,6 +311,43 @@ let late = () => {
     [0, 0, 1, 0, 0, 0],
     [Some("Fail"), Some("Fail")],
   );
+  /* Turning off checking or evaluation is different from waiting for
+     a worker. EvalResult deliberately preserves its previous dynamics. */
+  let disabled = (settings, statics) => {
+    let evaluation =
+      Eval.Update.calculate(
+        ~settings,
+        ~queue_worker=None,
+        ~is_edited=true,
+        statics,
+        done_,
+      );
+    Tree.request(~syntax, ~paths, ~statics, ~evaluation, current);
+  };
+  let off = {
+    ...CoreSettings.on,
+    dynamics: false,
+  };
+  expect(
+    "evaluation disabled",
+    changed,
+    disabled(off, fresh),
+    [0, 0, 1, 0, 0, 0],
+    [None, None],
+  );
+  expect(
+    "checking disabled",
+    changed,
+    disabled(
+      {
+        ...off,
+        statics: false,
+      },
+      CachedStatics.empty,
+    ),
+    [0, 0, 0, 0, 0, 0],
+    [None, None],
+  );
 };
 
 module H = Virtual_dom_test_helpers.Node_helpers;
@@ -364,7 +371,7 @@ let folding = () => {
     let paths = EntryPath.update(EntryPath.empty, rows);
     let marks =
       Tree.request(
-        ~source,
+        ~syntax=CachedSyntax.init(Zipper.unzip(source)),
         ~paths,
         ~statics=statics(source),
         ~evaluation=Eval.Model.init,
@@ -422,8 +429,18 @@ let folding = () => {
     true,
     Poly.equal(actions^, [Web.Globals.Action.JumpToTile(a.id)]),
   );
+  let before = Web.OutlineSidebar.built(slide);
+  let (edited, _) =
+    CorpusUtil.edit_token(~keep_id=true, ~needle="x", ~repl="z", source);
+  let open_ = view(slide, edited);
+  verify(open_, "a", ["1", "1"]);
+  check(
+    int,
+    "only x got a new row view",
+    1,
+    Web.OutlineSidebar.built(slide) - before,
+  );
   fold(open_);
-  let (edited, _) = CorpusUtil.edit_token(~needle="4", ~repl="5", source);
   let closed = view(slide, edited);
   verify(closed, "M", ["2"]);
   let saved = Web.OutlineSidebar.folded(slide);
@@ -435,6 +452,44 @@ let folding = () => {
   verify(view(Web.OutlineSidebar.create(), edited), "a", ["1", "1"]);
   fold(closed);
   verify(view(slide, edited), "a", ["1", "1"]);
+};
+
+/* Replay one real key on the repository's 4k-line program. This counts
+   work, independently of the speed of the machine running the test. */
+let large_edit = () => {
+  let tree = Outline.create();
+  let panel = Web.OutlineSidebar.create();
+  let show = (index, z) => {
+    let seg = MakeTerm.semantic_source(z);
+    let rows = Outline.build(~terms=MakeTerm.go(seg).terms, tree, seg);
+    let index = EntryPath.update(index, rows);
+    ignore(
+      Web.OutlineSidebar.view(
+        ~inject=_ => Ui_effect.Ignore,
+        ~toggle=_ => Ui_effect.Ignore,
+        ~marks=Tree.empty,
+        ~path=EntryPath.at_caret(index, z),
+        panel,
+        rows,
+      ),
+    );
+    index;
+  };
+  let z = Zipper.unzip(CorpusUtil.mega_seg("mega-4k.hz"));
+  let before = show(EntryPath.empty, z);
+  let entries = Outline.built(tree);
+  let views = Web.OutlineSidebar.built(panel);
+  check(bool, "hundreds of rows", true, entries > 200);
+  check(int, "one view per row", entries, views);
+  let changed = Option.value_exn(Insert.go("1", z, ~root=Exp));
+  ignore(show(before, changed));
+  check(int, "the final expression alone", 1, Outline.built(tree) - entries);
+  check(
+    int,
+    "the label is unchanged, no new view",
+    0,
+    Web.OutlineSidebar.built(panel) - views,
+  );
 };
 
 let tests = (
@@ -452,5 +507,12 @@ let tests = (
       `Quick,
       folding,
     ),
+    test_case(
+      "a key on mega-4k rebuilds one entry and keeps its view",
+      `Slow,
+      large_edit,
+    ),
+    test_case("a definition inside a fold projector", `Quick, projector),
+    test_case("an unmatched let in a pattern", `Quick, stranded),
   ],
 );

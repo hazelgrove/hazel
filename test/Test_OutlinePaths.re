@@ -37,6 +37,11 @@ let examples = () => {
     "module M = { let f = let p = 1 in p; let a = 2 } in M.a",
     "module M [let f [let p], let a], result",
   );
+  expect(
+    "{ hide x in module X = x in 0; last }",
+    "result [statement hide x, module X, result, statement]",
+  );
+  expect("{ 1 2; last }", "result [statement, statement, statement]");
   expect("let a = 1 in\nlet b =", "let a, let b");
 };
 
@@ -68,6 +73,67 @@ let locality = () => {
         phys_equal(a, b),
         !List.mem(["M", "b"], a.label, ~equal=String.equal),
       )
+    ),
+  );
+};
+
+/* Exercise the real remold/regrout path, including Backspace hitting a
+   cached parse with the same ids and different physical pieces. */
+let typed = () => {
+  let source =
+    CorpusUtil.seg_of(
+      "let x = 1 in\nmodule M = {\n  let a = 2;\n  let b = 3\n} in\n33334",
+    );
+  let cache = create();
+  let step = (z, a) => {
+    let before = built(cache);
+    let previous =
+      ItemSpans.top(~ends=Read, ~root=Exp, MakeTerm.semantic_source(z));
+    let z1 = Test_RoundtripFuzz.apply(z, a);
+    let seg = MakeTerm.semantic_source(z1);
+    check(bool, "the key changed the program", false, phys_equal(z, z1));
+    check(
+      bool,
+      "typing at the end preserves earlier records",
+      true,
+      Segment.ptr_eq(
+        List.drop_last_exn(MakeTerm.semantic_source(z)),
+        List.drop_last_exn(seg),
+      ),
+    );
+    ignore(build(cache, seg));
+    let current = ItemSpans.top(~ends=Read, ~root=Exp, seg);
+    check(
+      bool,
+      "the item boundaries have not changed",
+      true,
+      phys_equal(previous.spans, current.spans),
+    );
+    check(int, Action.show(a), 1, built(cache) - before);
+    z1;
+  };
+  let rows = build(cache, source);
+  let count = built(cache);
+  let copy = Segment.t_of_sexp(Segment.sexp_of_t(source));
+  let z = Option.value_exn(Move.by_char(Left, Zipper.unzip(copy)));
+  let copied = build(cache, MakeTerm.semantic_source(z));
+  check(
+    int,
+    "restored editor with the same pieces and ids",
+    0,
+    built(cache) - count,
+  );
+  check(
+    bool,
+    "same owners while waiting for a worker answer",
+    true,
+    List.equal(phys_equal, rows, copied),
+  );
+  ignore(
+    List.fold(
+      [Action.Insert("7"), Destruct(Local(Left, ByChar)), Insert("8")],
+      ~init=z,
+      ~f=step,
     ),
   );
 };
@@ -114,11 +180,24 @@ let kept =
       let rows = build(cache, seg);
       let rec check_steps = (zip, paths, prev, steps) =>
         switch (steps) {
-        | [] => true
+        /* Also exercise jumps in the final, possibly unfinished source. */
+        | [] => check_locations(prev)
         | [action, ...rest] =>
           let zip = Test_RoundtripFuzz.apply(zip, action);
           let seg = MakeTerm.semantic_source(zip);
-          let kept = build(cache, seg);
+          let terms =
+            List.is_empty(Segment.global_missing_shards(seg))
+              ? Some(MakeTerm.go(seg).terms) : None;
+          let level = ItemSpans.top(~ends=Read, ~root=Exp, seg);
+          let rebuilt = ItemSpans.build_top(~ends=Read, ~root=Exp, seg);
+          if (!Poly.equal(level, rebuilt)) {
+            QCheck.Test.fail_reportf(
+              "item boundaries after %s in %s",
+              Action.show(action),
+              CorpusUtil.text_of(seg),
+            );
+          };
+          let kept = build(~terms?, cache, seg);
           let cold = build(create(), seg);
           let paths = EntryPath.update(paths, kept);
           let fresh = EntryPath.update(EntryPath.empty, cold);
@@ -167,6 +246,7 @@ let tests = (
       `Quick,
       locality,
     ),
+    test_case("typing a digit leaves other items alone", `Quick, typed),
   ]
   @ kept,
 );

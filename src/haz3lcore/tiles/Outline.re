@@ -72,6 +72,8 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     | ModuleExp(p, _, _) => module_name(p)
     | TyAlias(p, _, _) => alias(p)
     | Use(_) => Some((Use, "use " ++ written()))
+    | Filter(_) =>
+      Some((Statement, List.hd_exn(Tile.label(tile)) ++ " " ++ written()))
     | HintedTest(_, { term: Atom(String(hint)), _ })
         when !String.is_empty(hint) =>
       Some((Test, hint))
@@ -81,6 +83,15 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     };
   switch (Id.Map.find(terms, tile.id)) {
   | Some(Exp(e)) => exp(e)
+  /* MakeTerm.hosted_exp preserves an expression stranded in a pattern,
+     type or signature. The outer hole has the same tile id. */
+  | Some(
+      Pat({ term: MultiHole([Exp(e)]), _ }) |
+      Typ({ term: Unknown(Hole(MultiHole([Exp(e)]))), _ }) |
+      Sig({ term: MultiHole([Exp(e)]), _ }),
+    )
+      when Id.equal(Exp.rep_id(e), tile.id) =>
+    exp(e)
   | Some(Mod({ term: ModExp(e), _ })) => exp(e)
   | Some(Mod({ term: ModLet(p, d), _ })) => binding(p, d)
   | Some(Mod({ term: ModuleMod(p, _), _ })) => module_name(p)
@@ -132,14 +143,25 @@ let collect = f => {
   };
 };
 
-let build = (cache, source: Segment.t): t =>
+let build = (~terms=?, cache, source: Segment.t): t =>
   switch (cache.last) {
   | Some((prev, rows)) when Segment.ptr_eq(prev, source) => rows
   | _ =>
     Swept.next_pass(cache.items);
-    /* Share the editor's parse even while a delimiter is missing. */
-    let (parse, completion) =
-      MakeTerm.from_segment_for_sem(source, ~root=Exp);
+    /* Use this edition's pieces. On Backspace the parser can return a
+       previous edition equal down to the ids, with different pointers. */
+    let (terms, program) =
+      switch (terms) {
+      | Some(terms) => (terms, source)
+      | None =>
+        let (parse, completion) =
+          MakeTerm.from_segment_for_sem(source, ~root=Exp);
+        (
+          parse.terms,
+          phys_equal(completion.completed, completion.source)
+            ? source : completion.completed,
+        );
+      };
     let description = (p: Piece.t) =>
       switch (p) {
       | Tile(
@@ -150,12 +172,16 @@ let build = (cache, source: Segment.t): t =>
                 ModuleMod |
                 Test |
                 HintedTest |
+                FilterHide |
+                FilterEval |
+                FilterPause |
+                FilterDebug |
                 Use,
               ),
             _,
           } as tile,
         ) =>
-        title(parse.terms, tile)
+        title(terms, tile)
       | _ => None
       };
     let row = (id, (kind, label), inside) => {
@@ -188,17 +214,25 @@ let build = (cache, source: Segment.t): t =>
             };
             let show_result = result && Poly.equal(sp.kind, Tail);
             let pieces = S.core(lv, k);
+            let previous =
+              Option.filter(Swept.find_opt(cache.items, sp.anchor), ~f=old =>
+                Sort.equal(old.sort, lv.sort)
+                && Poly.equal(old.kind, sp.kind)
+                && Bool.equal(old.show_result, show_result)
+              );
             let block =
-              switch (Swept.find_opt(cache.items, sp.anchor)) {
-              | Some(old)
-                  when
-                    Sort.equal(old.sort, lv.sort)
-                    && Poly.equal(old.kind, sp.kind)
-                    && Bool.equal(old.show_result, show_result)
-                    && Segment.ptr_eq(old.pieces, pieces) =>
-                old.block
+              switch (previous) {
+              | Some(old) when Segment.ptr_eq(old.pieces, pieces) => old.block
               | _ =>
-                let block = item(lv, k, pieces, show_result);
+                /* An editor restored from history can have fresh records
+                   for unchanged pieces. Check all fields including ids
+                   once, then remember the current pointers. */
+                let block =
+                  switch (previous) {
+                  | Some(old) when Poly.compare(old.pieces, pieces) == 0 =>
+                    old.block
+                  | _ => item(lv, k, pieces, show_result)
+                  };
                 Swept.replace(
                   cache.items,
                   sp.anchor,
@@ -295,7 +329,9 @@ let build = (cache, source: Segment.t): t =>
         collect((add, _) =>
           List.iter(t.children, ~f=kid => add(nested(below, kid)))
         )
-      | Projector(pr) => nested(below, [pr.syntax])
+      /* A projector is a single editable piece. Its hidden syntax has
+         no caret positions (Segment.ids makes the same distinction). */
+      | Projector(_)
       | Grout(_)
       | Secondary(_) => {
           rows: [],
@@ -303,8 +339,7 @@ let build = (cache, source: Segment.t): t =>
         }
       };
     let rows =
-      level(~result=true, S.top(~ends=Read, ~root=Exp, completion.completed)).
-        rows;
+      level(~result=true, S.top(~ends=Read, ~root=Exp, program)).rows;
     cache.last = Some((source, rows));
     rows;
   };

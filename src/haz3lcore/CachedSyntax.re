@@ -3,10 +3,10 @@ type t = {
   segment: Segment.t,
   measured: Measured.t,
   selection_ids: list(Id.t),
-  /* May differ from the term used for semantics: with shards missing,
-   * that term is built from the canonically COMPLETED segment
-   * (CanonicalCompletion.complete_items), so ids may be present/absent
-   * between the two views. */
+  /* The root returned with [terms]. Statics can share the same parse
+     even if the zipper reassembled some pieces. With missing shards
+     semantics uses the completed program, whose ids can differ. */
+  term: Language.Exp.t,
   term_data: TermData.t,
   terms: TermMap.t,
   /* A list of projector IDs in the order they appear in the segment
@@ -117,7 +117,7 @@ let mk_refractor_rows =
 let mk =
     (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
+  let MakeTerm.{ term, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
@@ -142,6 +142,7 @@ let mk =
   {
     old: false,
     segment,
+    term,
     term_data,
     measured,
     selection_ids: Selection.selection_ids(z.selection),

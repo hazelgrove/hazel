@@ -45,8 +45,8 @@ let escape =
 
 let row_id = id => "outline-" ++ Id.to_string(id);
 
-/* A flat tree with aria-level: adjacent siblings in the DOM are exactly
-   the visible rows. Home and End work even for a very long outline. */
+/* The tree only mounts visible rows. Query them when browsing instead
+   of maintaining another ordered list on every edit. */
 let keys = (~parent, ~expanded, ~toggle, ~jump) =>
   Attr.on_keydown_js_of_ocaml(evt => {
     let move = el => {
@@ -54,17 +54,33 @@ let keys = (~parent, ~expanded, ~toggle, ~jump) =>
       Effect.Ignore;
     };
     let handle = (key, target: Js.t(Dom_html.element)) => {
-      let list = Js.Opt.get(target##.parentElement, () => assert(false));
+      let step = key => {
+        let rows =
+          Dom_html.document##querySelectorAll(Js.string(".outline-row"));
+        let rec index = i =>
+          switch (Js.Opt.to_option(rows##item(i))) {
+          | Some(row) when !phys_equal(row, target) => index(i + 1)
+          | _ => i
+          };
+        let i =
+          switch (key) {
+          | "Home" => 0
+          | "End" => rows##.length - 1
+          | "ArrowUp" => index(0) - 1
+          | _ => index(0) + 1
+          };
+        move(rows##item(i));
+      };
       switch (key) {
-      | "ArrowUp" => Some(move(target##.previousElementSibling))
-      | "ArrowDown" => Some(move(target##.nextElementSibling))
-      | "Home" => Some(move(list##.firstElementChild))
-      | "End" => Some(move(list##.lastElementChild))
+      | "ArrowUp"
+      | "ArrowDown"
+      | "Home"
+      | "End" => Some(step(key))
       | "ArrowRight" =>
         Some(
           switch (expanded) {
           | Some(false) => toggle()
-          | Some(true) => move(target##.nextElementSibling)
+          | Some(true) => step(key)
           | None => Effect.Ignore
           },
         )

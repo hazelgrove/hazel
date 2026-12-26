@@ -1,6 +1,8 @@
 include (module type of Base);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = piece;
+/* Physical identity of the enclosed piece record. */
+let ptr_eq: (t, t) => bool;
 let secondary: Secondary.t => piece;
 let get:
   (Secondary.t => 'a, Grout.t => 'a, tile => 'a, projector => 'a, t) => 'a;

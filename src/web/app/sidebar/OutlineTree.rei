@@ -3,9 +3,11 @@
    It never initiates either. */
 type t;
 let empty: t;
+/* The next request can have a different source but the same signs. */
+let same_signs: (t, t) => bool;
 let request:
   (
-    ~source: Haz3lcore.Segment.t,
+    ~syntax: Haz3lcore.CachedSyntax.t,
     ~paths: Haz3lcore.EntryPath.t,
     ~statics: Haz3lcore.CachedStatics.t,
     ~evaluation: EvalResult.Model.t,

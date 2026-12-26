@@ -3,3 +3,8 @@ let flatten: Outline.t => Outline.t;
 let show: Outline.t => string;
 let of_text: string => Outline.t;
 let of_exp: Language.Exp.t => Segment.t;
+/* Check the parse, source order and actual zipper destinations. */
+let parsed_items:
+  (~term_data: TermData.t=?, Language.Exp.t) =>
+  Id.Map.t((Language.Exp.t, option(Language.Exp.t)));
+let check_locations: Segment.t => bool;

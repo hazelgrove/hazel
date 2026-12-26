@@ -20,8 +20,14 @@ let concat = (sibss: list(t)): t =>
   |> Tuple2.map_fst(~f=List.concat)
   |> Tuple2.map_snd(~f=List.concat);
 
-let remold = (~owed, (pre, _) as sibs: t, s: Sort.t): t =>
-  Segment.remold(~owed, zip(sibs), s) |> unzip(List.length(pre));
+let remold = (~owed, (pre, _) as sibs: t, s: Sort.t): t => {
+  /* Remolding rewraps even an unchanged tile. Keep the old pieces
+     so the item caches can recognize the unaffected siblings. */
+  let before = zip(sibs);
+  Segment.remold(~owed, before, s)
+  |> Segment.restore_identity(before)
+  |> unzip(List.length(pre));
+};
 
 let shapes = ((pre, suf): t) => {
   let s = Nib.Shape.concave();

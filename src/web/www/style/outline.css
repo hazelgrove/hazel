@@ -89,6 +89,11 @@
 }
 
 .outline-body {
+  /* The panel sets the size of this scroll area. Its rows need no
+     layout when an unrelated part of the editor changes. */
+  flex: 1;
+  min-height: 0;
+  contain: strict;
   overflow: auto;
   scrollbar-width: thin;
   overscroll-behavior: contain;

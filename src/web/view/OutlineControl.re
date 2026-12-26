@@ -27,11 +27,14 @@ let folded = control =>
 
 let body = (~inject, ~toggle, cell: CellEditor.Model.t, control) => {
   let editor = cell.editor.editor;
-  let entries = Outline.build(control.outline, editor.syntax.segment);
+  let syntax = editor.syntax;
+  let terms =
+    List.is_empty(syntax.missing_shards) ? Some(syntax.terms) : None;
+  let entries = Outline.build(~terms?, control.outline, syntax.segment);
   control.paths = EntryPath.update(control.paths, entries);
   control.marks =
     OutlineTree.request(
-      ~source=editor.syntax.segment,
+      ~syntax,
       ~paths=control.paths,
       ~statics=cell.editor.statics,
       ~evaluation=cell.result,

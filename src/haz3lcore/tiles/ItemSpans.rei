@@ -14,9 +14,9 @@
    once, in Segment.is_in_tile. Below the top level completion divides by
    [module_item] and [chain_item].
 
-   The rest (levels from [top] down, [Read], [separators]) is what the parse and
-   the layout by items call, the next part of this work (#2937); until then only
-   tests read it. */
+   Outline reads the levels from [top] down at [Read] boundaries so a
+   member stays in its module as the user types. The same levels are
+   intended for the parse and layout by items (#2937). */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
@@ -54,11 +54,10 @@ type span = {
 };
 
 /* where a member level's items end. Written: at its member `;`s that no
-   open form before takes. Read: also where an unfinished member meets its
-   member line (MemberLines, where completion ends it), so an open form
-   stays in its member. The parse and the layout divide by Read; cells,
-   outline edits and completion by Written. They differ only at a member
-   level holding an unfinished member */
+   open form before takes. Read also ends an unfinished member on its
+   member line (MemberLines, where completion ends it) and recognizes
+   a missing semicolon's grout when the parser reads it as a separator.
+   Completion uses Written, the outline uses Read. */
 [@deriving eq]
 type ends =
   | Written
@@ -95,6 +94,9 @@ type level = {
 let separators: Segment.t => list(Util.Id.t);
 /* levels built, cumulative: observability for tests */
 let built: ref(int);
+/* The same top level as [top], built from scratch without using or
+   updating cached spans. */
+let build_top: (~ends: ends, ~root: Sort.t, Segment.t) => level;
 /* the top level of a program rooted at [root] (Mod, else Exp); its member
    levels end their items as it does */
 let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;

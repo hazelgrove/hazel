@@ -1305,10 +1305,14 @@ module Trim = {
     |> List.concat;
 };
 
+let ptr_eq = (a: t, b: t): bool =>
+  phys_equal(a, b) || List.equal(Piece.ptr_eq, a, b);
+
 let rec regrout = ((l, r), seg) => {
   let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
-  Trim.to_seg(trim) @ tl;
+  let after = Trim.to_seg(trim) @ tl;
+  ptr_eq(seg, after) ? seg : after;
 }
 and regrout_affix =
     (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
@@ -1329,10 +1333,12 @@ and regrout_affix =
               [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
             );
           let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+            List.equal(phys_equal, t.children, children)
+              ? p
+              : Piece.Tile({
+                  ...t,
+                  children,
+                });
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1725,18 +1731,6 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
   go(0, seg);
 };
 
-/* pointer-elementwise equality: caret moves rebuild the top-level list
-   but reuse its pieces, so this cheaply tells moved from edited */
-let ptr_eq = (a: t, b: t): bool => {
-  let rec go = (xs, ys) =>
-    switch (xs, ys) {
-    | ([], []) => true
-    | ([x, ...xs], [y, ...ys]) => phys_equal(x, y) && go(xs, ys)
-    | _ => false
-    };
-  phys_equal(a, b) || go(a, b);
-};
-
 /* whether remolding [a] into [b] changed nothing: it keeps an unchanged
    tile's record, under a new piece, and every piece that is no tile */
 let same_tiles = (a: t, b: t): bool => {
@@ -1901,20 +1895,36 @@ let top_items = (seg: t): list(t) => {
    equal to [old]'s same-id piece becomes that old object. remold/regrout
    re-mint every piece, which would make pointer-keyed incremental layers
    O(program) */
-let restore_identity = (old: t, neu: t): t =>
+let restore_identity = (old: t, neu: t): t => {
+  /* As in EditIdentity.restore, include the ids and stop at shared
+     children. Poly.equal descends even into identical child segments. */
+  let keep = (a, b) =>
+    Piece.ptr_eq(a, b) || Poly.compare(a, b) == 0 ? a : b;
   if (phys_equal(old, neu)) {
     neu;
+  } else if (List.equal(
+               (a, b) =>
+                 phys_equal(a, b) || Id.equal(Piece.id(a), Piece.id(b)),
+               old,
+               neu,
+             )) {
+    /* Remolding a level generally keeps the pieces in order. */
+    List.map2_exn(
+      old,
+      neu,
+      ~f=keep,
+    );
   } else {
     let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
     List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
     List.map(neu, ~f=p =>
       switch (Hashtbl.find(tbl, Piece.id(p))) {
-      | Some(o) when Poly.equal(o, p) => o
-      | Some(_)
+      | Some(o) => keep(o, p)
       | None => p
       }
     );
   };
+};
 
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */

@@ -57,7 +57,7 @@ let row =
   let title =
     switch (entry.kind) {
     | Use => entry.label
-    | Statement
+    | Statement when String.equal(entry.label, "statement") => kind
     | Result => kind
     | Test when String.equal(entry.label, "test") => kind
     | _ => kind ++ " " ++ entry.label
@@ -109,18 +109,33 @@ let row =
   );
 };
 
-/* The VDOM differ can skip a row entirely if its node is unchanged. */
+/* Keep a whole branch as one VDOM node. While the folds and signs
+   have the same revision, only a changed entry or a different marked
+   descendant can require another walk down that branch. */
+type branch = {
+  entry,
+  display,
+  revision: int,
+  marked: option(Id.t),
+  row: Node.t,
+  tree: Node.t,
+};
 type cache = {
   mutable folded: Id.Map.t(unit),
-  nodes: Swept.t(Id.t, (entry, display, Node.t)),
+  nodes: Swept.t(Id.t, branch),
+  mutable revision: int,
+  mutable built: int,
   mutable last: option((t, option(Id.t), OutlineTree.t, Node.t)),
 };
 let create = (~folded=[], ()) => {
   folded: Id.Map.of_list(List.map(folded, ~f=id => (id, ()))),
   nodes: Swept.mk(),
   last: None,
+  revision: 0,
+  built: 0,
 };
 
+let built = cache => cache.built;
 let folded = cache => Id.Map.keys(cache.folded);
 let toggle = (cache, id) => {
   cache.folded =
@@ -134,6 +149,23 @@ let toggle = (cache, id) => {
     );
   cache.last = None;
 };
+
+/* Most keys change a definition's contents without changing anything
+   displayed in the outline. Unchanged subtrees compare by identity. */
+let same_title = (a: entry, b: entry) =>
+  Id.equal(a.id, b.id)
+  && Poly.equal(a.kind, b.kind)
+  && String.equal(a.label, b.label);
+let rec same_rows = (xs, ys) =>
+  phys_equal(xs, ys)
+  || List.equal(
+       (x, y) =>
+         phys_equal(x, y)
+         || same_title(x, y)
+         && same_rows(x.children, y.children),
+       xs,
+       ys,
+     );
 
 let view =
     (
@@ -152,42 +184,90 @@ let view =
     | [_, ...rest] => visible(rest)
     };
   let marked = visible(path);
+  let same_signs =
+    Option.exists(cache.last, ~f=((_, _, previous, _)) =>
+      OutlineTree.same_signs(previous, marks)
+    );
   switch (cache.last) {
-  | Some((previous, old_mark, old_marks, node))
+  | Some((previous, old_mark, _, node))
       when
-        phys_equal(previous, entries)
-        && phys_equal(old_marks, marks)
-        && Option.equal(Id.equal, old_mark, marked) => node
+        same_signs
+        && Option.equal(Id.equal, old_mark, marked)
+        && same_rows(previous, entries) =>
+    cache.last = Some((entries, marked, marks, node));
+    node;
   | _ =>
+    if (!same_signs) {
+      cache.revision = cache.revision + 1;
+    };
     Swept.next_pass(cache.nodes);
     let rec rows = (parent, depth, entries) =>
-      List.concat_map(
+      List.map(
         entries,
         ~f=entry => {
-          let folded = Id.Map.mem(cache.folded, entry.id);
-          let display = {
-            parent,
-            depth,
-            expanded: List.is_empty(entry.children) ? None : Some(!folded),
-            current: Option.exists(marked, ~f=Id.equal(entry.id)),
-            errors: OutlineTree.errors(marks, ~folded, entry),
-            status:
-              Poly.equal(entry.kind, Test)
-                ? OutlineTree.test(marks, entry.id) : None,
-          };
-          let node =
-            switch (Swept.find_opt(cache.nodes, entry.id)) {
-            | Some((e, prev, node))
-                when phys_equal(e, entry) && Poly.equal(prev, display) => node
-            | _ =>
-              let node =
-                row(~inject, ~toggle=() => toggle(entry.id), display, entry);
-              Swept.replace(cache.nodes, entry.id, (entry, display, node));
-              node;
+          let old = Swept.find_opt(cache.nodes, entry.id);
+          let current =
+            List.exists(path, ~f=e => Id.equal(e.id, entry.id))
+              ? marked : None;
+          switch (old) {
+          | Some(prev)
+              when
+                phys_equal(prev.entry, entry)
+                && prev.revision == cache.revision
+                && prev.display.depth == depth
+                && Option.equal(Id.equal, prev.display.parent, parent)
+                && Option.equal(Id.equal, current, prev.marked) =>
+            prev.tree
+          | _ =>
+            let folded = Id.Map.mem(cache.folded, entry.id);
+            let display = {
+              parent,
+              depth,
+              expanded: List.is_empty(entry.children) ? None : Some(!folded),
+              current: Option.exists(marked, ~f=Id.equal(entry.id)),
+              errors: OutlineTree.errors(marks, ~folded, entry),
+              status:
+                Poly.equal(entry.kind, Test)
+                  ? OutlineTree.test(marks, entry.id) : None,
             };
-          folded || List.is_empty(entry.children)
-            ? [node]
-            : [node, ...rows(Some(entry.id), depth + 1, entry.children)];
+            let node =
+              switch (old) {
+              | Some(prev)
+                  when
+                    same_title(prev.entry, entry)
+                    && Poly.equal(prev.display, display) =>
+                prev.row
+              | _ =>
+                cache.built = cache.built + 1;
+                row(~inject, ~toggle=() => toggle(entry.id), display, entry);
+              };
+            let tree =
+              switch (display.expanded) {
+              | None => node
+              | Some(open_) =>
+                let children =
+                  open_
+                    ? rows(Some(entry.id), depth + 1, entry.children) : [];
+                div(
+                  ~key=Id.to_string(entry.id),
+                  ~attrs=[Attr.create("role", "none")],
+                  [node, ...children],
+                );
+              };
+            Swept.replace(
+              cache.nodes,
+              entry.id,
+              {
+                entry,
+                display,
+                revision: cache.revision,
+                marked: current,
+                row: node,
+                tree,
+              },
+            );
+            tree;
+          };
         },
       );
     let body =

@@ -63,7 +63,7 @@ let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
-/* the same pieces, by pointer */
+/* The same pieces, by pointer to each piece record. */
 let ptr_eq: (t, t) => bool;
 /* a tile ending in an item's `in` */
 let is_in_tile: Piece.t => bool;

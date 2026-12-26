@@ -19,7 +19,29 @@ let update = (old, roots) =>
     let add = ref([]);
     let remove = e =>
       List.iter(e.owned, ~f=id => index := Id.Map.remove(index^, id));
-    let rec diff = (parent, before, after) => {
+    let rec diff = (parent, before, after) =>
+      switch (before, after) {
+      | ([], []) => ()
+      | ([p, ...ps], [e, ...es]) when phys_equal(p, e) =>
+        diff(parent, ps, es)
+      | ([p, ...ps], [e, ...es]) when Id.equal(p.id, e.id) =>
+        replace(parent, Some(p), e);
+        diff(parent, ps, es);
+      | _ =>
+        /* An insertion, removal or move displaced siblings. Match just
+           that remaining part by id. */
+        realign(parent, before, after)
+      }
+    and replace = (parent, prev, e) => {
+      Option.iter(prev, ~f=remove);
+      add := [(e, parent), ...add^];
+      diff(
+        Some(e.id),
+        Option.value_map(prev, ~f=p => p.children, ~default=[]),
+        e.children,
+      );
+    }
+    and realign = (parent, before, after) => {
       let previous = Stdlib.Hashtbl.create(List.length(before));
       List.iter(before, ~f=e => Stdlib.Hashtbl.replace(previous, e.id, e));
       List.iter(
@@ -28,13 +50,7 @@ let update = (old, roots) =>
           let prev = Stdlib.Hashtbl.find_opt(previous, e.id);
           Stdlib.Hashtbl.remove(previous, e.id);
           if (!Option.exists(prev, ~f=phys_equal(e))) {
-            Option.iter(prev, ~f=remove);
-            add := [(e, parent), ...add^];
-            diff(
-              Some(e.id),
-              Option.value_map(prev, ~f=p => p.children, ~default=[]),
-              e.children,
-            );
+            replace(parent, prev, e);
           };
         },
       );

@@ -19,11 +19,23 @@ let empty = {
   statuses: Id.Map.empty,
 };
 
+let same_signs = (a, b) =>
+  phys_equal(a, b)
+  || Id.Map.equal(Int.equal, a.counts, b.counts)
+  && Id.Map.equal(Poly.equal, a.statuses, b.statuses);
+
 let owner = (paths, id) => List.last(EntryPath.of_piece(paths, id));
 
-let count = (paths, ids) =>
+/* Use the editor's own error site, including for a term a projector
+   folds away. Multiple errors can land at the same visible piece. */
+let count = (~measured, ~info_map, paths, ids) =>
   List.fold(ids, ~init=Id.Map.empty, ~f=(counts, id) =>
-    switch (owner(paths, id)) {
+    switch (
+      Option.bind(
+        ErrorSites.located(~info_map, ~measured, id),
+        ~f=owner(paths),
+      )
+    ) {
     | None => counts
     | Some(entry) =>
       Id.Map.update(counts, entry.id, ~f=n => 1 + Option.value(n, ~default=0))
@@ -32,29 +44,40 @@ let count = (paths, ids) =>
 
 let request =
     (
-      ~source,
+      ~syntax: CachedSyntax.t,
       ~paths,
       ~statics: CachedStatics.t,
       ~evaluation: EvalResult.Model.t,
       old,
     ) => {
+  /* EvalResult records the settings of the current request even as
+     it keeps the previous run. A disabled check or run is final. */
+  let settings = Calc.get_saved(CoreSettings.on, evaluation.cached_settings);
   /* While statics are deferred the old error ids survive, but completion
      is absent. A worker may also supply the answer for an older source. */
-  /* Unzipping at a member and zipping again reconstructs its ancestors.
-     Compare full syntax including ids, as CachedStatics.for_zipper does. */
+  /* Compare the roots the parser already gave us. On Backspace it can
+     return an earlier parse even though the pieces were reassembled.
+     With an unfinished program (different parses) or a copied answer,
+     compare full syntax including ids as CachedStatics.for_zipper does. */
   let checked =
-    Option.exists(statics.completion, ~f=c =>
-      phys_equal(c.source, source) || Poly.compare(c.source, source) == 0
-    );
-  let error_ids = checked ? Some(statics.error_ids) : None;
+    settings.statics
+    && Option.exists(statics.completion, ~f=c =>
+         phys_equal(statics.term, syntax.term)
+         || phys_equal(c.source, syntax.segment)
+         || Poly.compare(c.source, syntax.segment) == 0
+       );
+  let error_ids =
+    !settings.statics ? Some([]) : checked ? Some(statics.error_ids) : None;
   /* EvalResult keeps the previous dynamics until the first batch arrives,
      and on failure. A partial run replaces just the tests it has reached. */
   let (complete, results) =
-    if (checked
-        && Option.exists(
-             EvalResult.Model.get_elaboration(evaluation),
-             ~f=phys_equal(statics.elaborated),
-           )) {
+    if (!settings.statics || !settings.dynamics) {
+      (true, None);
+    } else if (checked
+               && Option.exists(
+                    EvalResult.Model.get_elaboration(evaluation),
+                    ~f=phys_equal(statics.elaborated),
+                  )) {
       switch (Calc.get_value(evaluation.result)) {
       | ResultOk(_) => (true, EvalResult.Model.test_results(evaluation))
       | ResultPending(_)
@@ -90,7 +113,13 @@ let request =
     let counts =
       switch (error_ids) {
       | None => retain(old.counts)
-      | Some(ids) => count(paths, ids)
+      | Some(ids) =>
+        count(
+          ~measured=syntax.measured,
+          ~info_map=statics.info_map,
+          paths,
+          ids,
+        )
       };
     let statuses = complete ? Id.Map.empty : retain(old.statuses);
     let statuses =
