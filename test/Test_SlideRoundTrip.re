@@ -142,7 +142,7 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
     ...Settings.Model.init,
     line_numbers,
   };
-  let prefix = documentation ? "doc" : "scratch";
+  let mode: SlideStore.mode = documentation ? Documentation : Scratch;
   let samples = [first, ...rest];
   let make_slide = make_slide(~settings=settings.core);
   let slides =
@@ -194,7 +194,7 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
         let opened =
           SlideStore.hydrate_current(
             ~settings=settings.core,
-            prefix,
+            mode,
             {
               ...loaded,
               current: i,
@@ -224,7 +224,7 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
   };
   /* Export from the store with all but the selected slide still dormant. */
   let data =
-    SlideStore.export_all(prefix, ~default_current=0, ~default_names=[]);
+    SlideStore.export_all(mode, ~default_current=0, ~default_names=[]);
   HazelDB.kv_clear();
   /* The import replaces another deck, which may have slides of these names. */
   save({
@@ -236,10 +236,10 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
          ),
     ],
   });
-  SlideStore.import_all(prefix, data);
+  SlideStore.import_all(mode, data);
   check(
     SlideStore.load_all(
-      prefix,
+      mode,
       ~settings=settings.core,
       ~default_current=0,
       ~default_names=[],

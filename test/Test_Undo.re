@@ -12,7 +12,7 @@ let mk_model = (): History.Model.t => {
   let default_names = List.map(~f=fst, slides);
   let scratch =
     SlideStore.load_all(
-      "scratch",
+      Scratch,
       ~settings=globals.settings.core,
       ~default_names,
       ~default_current,
@@ -246,7 +246,7 @@ let import_json = (settings: Settings.t): string => {
     explainThisModel: ExplainThisModel.Store.serialize(ExplainThisModel.init),
     scratch:
       SlideStore.export_all(
-        "scratch",
+        Scratch,
         ~default_current=0,
         ~default_names=["Scratch"],
       ),

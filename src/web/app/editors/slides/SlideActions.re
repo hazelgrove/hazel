@@ -21,7 +21,7 @@ let add_shared =
   let shared = CellEditor.Model.to_string(editor);
   let holds_shared = (sp: Slide.t) => {
     let sp =
-      sp.dormant ? SlideStore.load_slide(~settings, "scratch", sp.name) : sp;
+      sp.dormant ? SlideStore.load_slide(~settings, Scratch, sp.name) : sp;
     switch (sp.kind) {
     | Code({ editor, _ }) =>
       String.equal(CellEditor.Model.to_string(editor), shared)
@@ -41,12 +41,12 @@ let add_shared =
         String.equal(sp.name, candidate)
       )
     ) {
-    | None when SlideStore.keys_are_free("scratch", ~names, candidate) =>
+    | None when SlideStore.keys_are_free(Scratch, ~names, candidate) =>
       SlideDeck.append(model, Slide.mk_code(~name=candidate, ~editor, ()))
     | Some((current, sp)) when holds_shared(sp) =>
       SlideStore.hydrate_current(
         ~settings,
-        "scratch",
+        Scratch,
         {
           ...model,
           current,
@@ -130,7 +130,8 @@ let encode_current = (model: SlideDeck.t): unit =>
        JsUtil.QueryParams.set_param(name, value)
      );
 
-let key_prefix = (~is_documentation) => is_documentation ? "doc" : "scratch";
+let mode = (~is_documentation): SlideStore.mode =>
+  is_documentation ? Documentation : Scratch;
 
 let rec prompt_slide_name =
         (~error: option(string)=?, ~is_free: string => bool, default: string)
@@ -182,7 +183,7 @@ let add_new_slide =
   let add_empty_slide = name => SlideDeck.append(model, blank(name));
   let is_free =
     SlideStore.keys_are_free(
-      key_prefix(~is_documentation),
+      mode(~is_documentation),
       ~names=SlideDeck.names(model),
     );
   switch (is_documentation) {
@@ -301,7 +302,7 @@ let update =
     let* current = switch_to(i);
     SlideStore.hydrate_current(
       ~settings=settings.core,
-      key_prefix(~is_documentation),
+      mode(~is_documentation),
       {
         ...model,
         current,
@@ -315,7 +316,7 @@ let update =
       prompt_slide_name(
         ~is_free=
           SlideStore.keys_are_free(
-            key_prefix(~is_documentation),
+            mode(~is_documentation),
             ~names=
               SlideDeck.names(model)
               |> List.filteri(~f=(i, _) => i != model.current),
@@ -361,7 +362,7 @@ let update =
             )
           : SlideStore.hydrate_current(
               ~settings=settings.core,
-              key_prefix(~is_documentation),
+              mode(~is_documentation),
               {
                 slides: remaining,
                 current: max(model.current - 1, 0),

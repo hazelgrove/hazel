@@ -19,8 +19,10 @@ let import = (all: Export.all) =>
   );
 
 let doc_names = (documentation: string): list(string) => {
-  SlideStore.import_all("doc", documentation);
-  SlideStore.load_meta("doc") |> Option.value_exn |> (meta => meta.names);
+  SlideStore.import_all(Documentation, documentation);
+  SlideStore.load_meta(Documentation)
+  |> Option.value_exn
+  |> (meta => meta.names);
 };
 
 let derivation_doc_slides_exported = () => {
@@ -52,7 +54,7 @@ let derivation_doc_slides_round_trip = () => {
          List.mem(drv_names, sp.name, ~equal=String.equal)
        )
     |> List.map(~f=(sp: Slide.t) =>
-         SlideStore.load_slide(~settings, "doc", sp.name)
+         SlideStore.load_slide(~settings, Documentation, sp.name)
        );
   List.iter(
     ~f=
@@ -311,7 +313,11 @@ let share_params_need_text = () => {
          List.mem(drv_names, sp.name, ~equal=String.equal)
        );
   let load = (slides: list(Slide.t)) =>
-    SlideStore.load_slide(~settings, "doc", List.hd_exn(slides).name);
+    SlideStore.load_slide(
+      ~settings,
+      Documentation,
+      List.hd_exn(slides).name,
+    );
   let is_drv = (sp: Slide.t) =>
     switch (sp.kind) {
     | Drv(_) => true

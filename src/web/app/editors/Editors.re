@@ -42,7 +42,7 @@ module Model = {
         | Exercises(_)
         | Config(_) => None
         };
-      Scratch(SlideStore.with_present_chats("scratch", ~live, m));
+      Scratch(SlideStore.with_present_chats(Scratch, ~live, m));
     | Documentation(m) =>
       let live =
         switch (from) {
@@ -52,7 +52,7 @@ module Model = {
         | Exercises(_)
         | Config(_) => None
         };
-      Documentation(SlideStore.with_present_chats("doc", ~live, m));
+      Documentation(SlideStore.with_present_chats(Documentation, ~live, m));
     | Tutorial(_)
     | Exercises(_)
     | Config(_) => model
@@ -220,18 +220,18 @@ module Store = {
 
   let load_scratch = (~settings) => {
     let (default_current, default_names) = scratch_defaults();
-    SlideStore.load_all(
-      "scratch",
-      ~settings,
-      ~default_names,
-      ~default_current,
-    )
+    SlideStore.load_all(Scratch, ~settings, ~default_names, ~default_current)
     |> SlideActions.integrate_share(~settings);
   };
 
   let load_documentation = (~settings) => {
     let (default_current, default_names) = doc_defaults();
-    SlideStore.load_all("doc", ~settings, ~default_names, ~default_current);
+    SlideStore.load_all(
+      Documentation,
+      ~settings,
+      ~default_names,
+      ~default_current,
+    );
   };
 
   let load_config = (~settings) =>
@@ -269,10 +269,10 @@ module Store = {
     switch (model) {
     | Model.Scratch(m) =>
       StoreMode.save(Scratch);
-      SlideStore.save_current(~autosave, "scratch", m);
+      SlideStore.save_current(~autosave, Scratch, m);
     | Model.Documentation(m) =>
       StoreMode.save(Documentation);
-      SlideStore.save_current(~autosave, "doc", m);
+      SlideStore.save_current(~autosave, Documentation, m);
     | Model.Tutorial(m) =>
       StoreMode.save(Tutorial);
       TutorialsMode.Store.save(m);
@@ -292,9 +292,9 @@ module Store = {
     if (!phys_equal(from, to_)) {
       switch (from, to_) {
       | (Scratch(from), Scratch(to_)) =>
-        SlideStore.save_left("scratch", ~from, to_)
+        SlideStore.save_left(Scratch, ~from, to_)
       | (Documentation(from), Documentation(to_)) =>
-        SlideStore.save_left("doc", ~from, to_)
+        SlideStore.save_left(Documentation, ~from, to_)
       | (Tutorial(from), Tutorial(to_)) =>
         TutorialsMode.Store.save_left(~from, to_)
       | (Exercises(from), Exercises(to_)) =>

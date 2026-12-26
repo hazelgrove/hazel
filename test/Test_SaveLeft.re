@@ -138,7 +138,7 @@ let undo_past_opening =
   with_clean_store(() => {
     let name = List.nth_exn(snd(Editors.Store.doc_defaults()), 1);
     let stored = () =>
-      SlideStore.slide_key("doc", name)
+      SlideStore.slide_key(Documentation, name)
       |> HazelDB.kv_get
       |> Option.exists(~f=marked);
     let m =
@@ -170,7 +170,7 @@ let undo_of_a_mode_switch =
    does not change is not saved again. */
 let undo_saves_only_what_changed =
   with_clean_store(() => {
-    let key = SlideStore.slide_key("scratch", "Scratchpad 1");
+    let key = SlideStore.slide_key(Scratch, "Scratchpad 1");
     let m =
       run_all(open_in(Scratch), [Editors(Scratch(AddSlide)), paste]);
     HazelDB.kv_save(key, mark);
@@ -483,11 +483,11 @@ let share_link_keeps_the_scratchpad =
       let loaded =
         Editors.Store.load_scratch(~settings)
         |> SlideActions.add_shared(~settings, ~name=mine, ~text);
-      SlideStore.save_current(~autosave=false, "scratch", loaded);
+      SlideStore.save_current(~autosave=false, Scratch, loaded);
       (SlideDeck.current(loaded).name, SlideDeck.names(loaded));
     };
     let stored = name =>
-      HazelDB.kv_get(SlideStore.slide_key("scratch", name))
+      HazelDB.kv_get(SlideStore.slide_key(Scratch, name))
       |> Option.value(~default="");
     let (first, names) = follow("1 + 2");
     check(string, "a name of its own", mine ++ " (shared)", first);
@@ -543,18 +543,17 @@ let share_link_keeps_the_text_at_its_conversation_key =
                   : sp
               ),
           };
-          SlideStore.save_current(~autosave=false, "scratch", renamed);
+          SlideStore.save_current(~autosave=false, Scratch, renamed);
           renamed;
         }
       );
-    let stored = () =>
-      HazelDB.kv_get(SlideStore.slide_key("scratch", other));
+    let stored = () => HazelDB.kv_get(SlideStore.slide_key(Scratch, other));
     let before = stored();
     check(bool, "stored", true, Option.is_some(before));
     let loaded =
       Editors.Store.load_scratch(~settings)
       |> SlideActions.add_shared(~settings, ~name, ~text="3 + 4");
-    SlideStore.save_current(~autosave=false, "scratch", loaded);
+    SlideStore.save_current(~autosave=false, Scratch, loaded);
     check(option(string), "the text is kept", before, stored());
     check(
       string,
@@ -611,7 +610,7 @@ let last_slide_stays_without_a_new_name =
   with_clean_store(() => {
     let name = List.hd_exn(snd(Editors.Store.doc_defaults()));
     SlideStore.save_meta(
-      "doc",
+      Documentation,
       {
         current: 0,
         names: [name],
@@ -739,7 +738,7 @@ let busy = (m: History.Model.t): History.Model.t => {
 let leaving_a_busy_conversation =
   with_clean_store(() => {
     let stored = () =>
-      HazelDB.kv_get(SlideStore.agent_key("scratch", "Scratchpad 1"))
+      HazelDB.kv_get(SlideStore.agent_key(Scratch, "Scratchpad 1"))
       |> Option.exists(~f=marked);
     let m = open_in(Scratch) |> busy;
     Page.Store.save(m.current);
@@ -792,7 +791,7 @@ let mode_menu_follows_undo =
    as they are. */
 module Law = {
   type place =
-    | Slide(string, string) // by key prefix and name
+    | Slide(SlideStore.mode, string) // by mode and name
     | Lesson(int)
     | Exercise(int);
 
@@ -875,7 +874,7 @@ module Law = {
 
   let key = place =>
     switch (place) {
-    | Slide(prefix, name) => SlideStore.slide_key(prefix, name)
+    | Slide(mode, name) => SlideStore.slide_key(mode, name)
     | Lesson(i) =>
       Store.key_to_string(
         Tutorial(List.nth_exn(TutorialSettings.lessons, i).id),
@@ -908,8 +907,8 @@ module Law = {
 
   let load = place =>
     switch (place) {
-    | Slide(prefix, name) =>
-      SlideStore.load_slide(~settings, prefix, name) |> slide_text
+    | Slide(mode, name) =>
+      SlideStore.load_slide(~settings, mode, name) |> slide_text
     | Lesson(i) =>
       let lesson = List.nth_exn(TutorialSettings.lessons, i);
       TutorialsMode.Store.load_exercise(lesson.id, ~default=() => [])
@@ -941,14 +940,14 @@ module Law = {
     );
   };
 
-  let slide_on_screen = (prefix, { slides, current }: ScratchMode.Model.t) => {
+  let slide_on_screen = (mode, { slides, current }: ScratchMode.Model.t) => {
     let slide = List.nth_exn(slides, current);
-    (Slide(prefix, slide.name), slide_text(slide));
+    (Slide(mode, slide.name), slide_text(slide));
   };
   let on_screen = (m: History.Model.t): (place, string) =>
     switch (m.current.editors) {
-    | Scratch(m) => slide_on_screen("scratch", m)
-    | Documentation(m) => slide_on_screen("doc", m)
+    | Scratch(m) => slide_on_screen(Scratch, m)
+    | Documentation(m) => slide_on_screen(Documentation, m)
     | Tutorial(m) => (
         Lesson(m.current),
         lesson_text(TutorialsMode.Model.get_current(m)),
@@ -1006,15 +1005,15 @@ module Law = {
     HazelDB.kv_clear();
     let documentation = List.take(snd(Editors.Store.doc_defaults()), 3);
     SlideStore.save_meta(
-      "doc",
+      Documentation,
       {
         current: 0,
         names: documentation,
       },
     );
     let places =
-      [Slide("scratch", "Scratchpad 1")]
-      @ List.map(documentation, ~f=name => Slide("doc", name))
+      [Slide(Scratch, "Scratchpad 1")]
+      @ List.map(documentation, ~f=name => Slide(Documentation, name))
       @ List.init(3, ~f=i => Lesson(i))
       @ List.map(Lazy.force(exercises), ~f=i => Exercise(i));
     let page = open_in(Documentation);
@@ -1142,14 +1141,14 @@ module Law = {
       }
     | Rename(name) =>
       switch (t.now.here) {
-      | Slide(prefix, _)
-          when !List.exists(t.now.seen, ~f=is_at(Slide(prefix, name))) =>
+      | Slide(mode, _)
+          when !List.exists(t.now.seen, ~f=is_at(Slide(mode, name))) =>
         let known =
           List.map(~f=s =>
             is_at(t.now.here, s)
               ? {
                 ...s,
-                place: Slide(prefix, name),
+                place: Slide(mode, name),
               }
               : s
           );
@@ -1197,18 +1196,18 @@ module Law = {
     };
 
   /* The conversation one would find on returning to a slide, or has there */
-  let chat = (page, ~is_here, prefix, name): string =>
+  let chat = (page, ~is_here, mode, name): string =>
     (
       is_here
         ? Some(Agent.Persistent.persist(conversation(page)))
-        : SlideStore.load_agent(prefix, name)
+        : SlideStore.load_agent(mode, name)
     )
     |> Option.value_map(~default="", ~f=conversation_text);
 
-  let slides_seen = (prefix, seen) =>
+  let slides_seen = (mode, seen) =>
     List.filter_map(seen, ~f=({ place, _ }) =>
       switch (place) {
-      | Slide(p, name) when String.equal(p, prefix) => Some(name)
+      | Slide(p, name) when Poly.equal(p, mode) => Some(name)
       | Slide(_)
       | Lesson(_)
       | Exercise(_) => None
@@ -1221,14 +1220,14 @@ module Law = {
       QCheck.Test.fail_reportf("at %s and not %s", key(on_page), key(here));
     };
     switch (here) {
-    | Slide(prefix, _) =>
+    | Slide(mode, _) =>
       let sorted = List.sort(~compare=String.compare);
       let names = SlideDeck.names(deck(page));
       if (!
             List.equal(
               String.equal,
               sorted(names),
-              sorted(slides_seen(prefix, seen)),
+              sorted(slides_seen(mode, seen)),
             )) {
         QCheck.Test.fail_reportf(
           "the slides are %s",
@@ -1256,8 +1255,8 @@ module Law = {
             slide == number ? Some(reply) : None
           );
         switch (place) {
-        | Slide(prefix, name) when !List.is_empty(replies) =>
-          let chat = chat(page, ~is_here, prefix, name);
+        | Slide(mode, name) when !List.is_empty(replies) =>
+          let chat = chat(page, ~is_here, mode, name);
           List.iter(replies, ~f=substring =>
             if (!String.is_substring(chat, ~substring)) {
               QCheck.Test.fail_reportf("%s lost %s", key(place), substring);

@@ -162,7 +162,7 @@ let doc_drv_reset_test = () => {
       ~f=
         () =>
           SlideStore.load_all(
-            "doc",
+            Documentation,
             ~settings=globals.settings.core,
             ~default_names=[name],
             ~default_current=0,

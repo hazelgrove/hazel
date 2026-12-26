@@ -27,7 +27,7 @@ let tests = (
           List.map(~f=fst, snd(Lazy.force(Init.startup).documentation));
         let m =
           SlideStore.load_all(
-            "doc",
+            Documentation,
             ~settings,
             ~default_names=names,
             ~default_current=0,
@@ -53,7 +53,7 @@ let tests = (
         let m2 =
           SlideStore.hydrate_current(
             ~settings,
-            "doc",
+            Documentation,
             {
               ...m,
               current: 5,
@@ -72,7 +72,7 @@ let tests = (
           zip_len(List.nth_exn(m2.slides, 5)) > 10,
         );
         /* idempotent: hydrating again is a no-op */
-        let m3 = SlideStore.hydrate_current(~settings, "doc", m2);
+        let m3 = SlideStore.hydrate_current(~settings, Documentation, m2);
         check(bool, "second hydration is a no-op", true, m3 == m2);
       },
     ),
