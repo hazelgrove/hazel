@@ -225,6 +225,19 @@ build just leaves the PR link off), but it's also handy for working with PRs
   The worker determines the range of `SInt`. Try `(min_sint, max_sint)`
   with and without the flag. `Int` and `Nat` keep their arbitrary precision.
 
+  To try the experimental Wasm editor, build the whole site with
+
+  ```sh
+  dune build --profile release @src/web/www/wasm-page
+  ```
+
+  Serve the same directory, including both `.assets` directories. Use
+  `?wasm=page` for the Wasm editor and worker together. Use `?wasm` to
+  compare the JavaScript editor with the same Wasm worker. Both editors
+  use the same saved scratchpads. If either Wasm component fails to start
+  in the first configuration, Hazel reloads the page in JavaScript to
+  keep the editor and worker in agreement about the range of `SInt`.
+
   For the same startup and evaluation check as CI, use a Node with Wasm GC
   and run
 
