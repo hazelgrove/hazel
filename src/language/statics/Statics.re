@@ -159,6 +159,8 @@ let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t): Typ.t => {
       | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
       | None => any_fn
       }
+    | None when Option.is_none(Ctx.lookup_ctr(ctx,name)) && Option.is_some(Typ.readonly_definition(ctx,Typ.callee(Typ.weak_head_normalize(ctx,ana)))) =>
+      Arrow(syn,ana) |> Typ.temp
     | None => any_fn
     }
   | Some(_)
@@ -743,7 +745,16 @@ and uexp_to_info_map_core =
           let+ original=entry.sealed_from;
           (original,name,entry.typ);
         };
+        let exposed = Util.OptUtil.Syntax.({
+          let* wanted=Typ.head_sig(ctx,ana);
+          let* actual=Typ.head_sig(ctx,elab_syn_ty);
+          let have=Sig.members(Sig.items(actual));
+          List.find_map(Sig.members(Sig.items(wanted)),~f=fun
+            | Type(name,Visible(_)) when Option.is_some(Sig.patterns(have,name)) => Some(name)
+            | _ => None)
+        });
         switch (view(ana),view(elab_syn_ty)){
+        | _ when Option.is_some(exposed) => [Mark.HiddenType(ExposedReadonly(Option.value_exn(exposed))),...marks]
         | (Some((source,name,a)),Some((other,label,b))) when String.equal(name,label) && Typ.fast_equal(source,other) && !Typ.equal_up_to_aliases(ctx,a,b) =>
           [Mark.HiddenType(SeparateViews(name,Typ.pretty_print(source))),...marks]
         | _ => marks @ [m]
@@ -2859,7 +2870,15 @@ and uexp_to_info_map_core =
         | Some(None)
         | None => Ctx.lookup_value(ctx, ctr)
         };
+      let blocked = switch(stands_for,marks_res) {
+      | (None,[FreeConstructor(_)]) => ConstructorStaticsHelpers.pattern_only(ctx,ctr,ana)
+      | (Some(Variable({typ,_})),_) when is_ap_head && Typ.is_module(ctx,typ) => ConstructorStaticsHelpers.pattern_only(ctx,ctr,ana)
+      | _ => None
+      };
       switch (marks_res, stands_for) {
+      | _ when Option.is_some(blocked) =>
+        add(~elab_term=Constructor(ctr,Some(None)) |> rewrap,
+          ~elab_syn_ty=syn_res,~marks=[Option.value_exn(blocked)],~mark_mismatch=false,~co_ctx=CoCtx.empty,m)
       /* A module, whose name is written as a constructor's is */
       | (_, Some(Variable({ typ, _ }))) =>
         let name = ctr;
@@ -4052,7 +4071,7 @@ and uexp_to_info_map_core =
       let exported_by = (item: Mod.t): ModuleHelpers.exported =>
         Id.Map.find(exports, Mod.rep_id(item))
         |> Option.value(~default=ModuleHelpers.exports_nothing);
-      let export = (~siblings, inner, ty) => {
+      let export = (~on_hidden=?,~siblings, inner, ty) => {
         /* A returned module may give a local path another name.
            Close references through that member while it is still in scope. */
         let siblings = List.concat_map(siblings,~f=((x,root) as sibling) =>
@@ -4060,7 +4079,7 @@ and uexp_to_info_map_core =
           | Some({stands_for:Some({term:Var(other),_}),_}) => [sibling,(other,root)]
           | _ => [sibling]
           });
-        ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);};
+        ModuleHelpers.exported_type(~on_hidden?,~inner, ~outer=ctx, ~siblings, ty);};
       let add_item =
           (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
         add_info(
@@ -4191,6 +4210,7 @@ and uexp_to_info_map_core =
         | ModuleMod(Private,_,_) => append_mark_any(m,Pat(p),[HiddenType(MisplacedPrivate)])
         | _ => m
         };
+        let escaped = ref(None);
         let members =
           List.filter_map(labels, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
@@ -4198,10 +4218,18 @@ and uexp_to_info_map_core =
                  member(
                    ~label,
                    entry,
-                   export(~siblings, b.ctx_scope, entry.typ),
+                   export(~on_hidden=ty=>escaped:=Some(ty),~siblings, b.ctx_scope, entry.typ),
                  )
                )
           );
+        let m = switch(escaped^){
+        | Some(path) when !List.is_empty(public_exports) =>
+          switch(Typ.long_path_root(path)){
+          | Some(root) => append_mark_exp(m,ModuleNames.result_of(def),[HiddenType(Escapes(Typ.pretty_print(path),TyVar.written(root)))])
+          | None => m
+          }
+        | _ => m
+        };
         let m =
           add_item(
             ~ctx,

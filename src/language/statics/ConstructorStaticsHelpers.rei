@@ -43,3 +43,5 @@ let exp_typ_of_syn:
 let pat_typ:
   (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
+
+let pattern_only: (Ctx.t,Constructor.t,Typ.t) => option(Mark.t);

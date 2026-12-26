@@ -126,6 +126,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
 
 let exported_type =
     (
+      ~on_hidden=?,
       ~inner: Ctx.t,
       ~outer: Ctx.t,
       ~siblings: list((TyVar.t, Grammar.member_root)),
@@ -134,7 +135,7 @@ let exported_type =
     : Typ.t => {
   let keep = List.map(siblings, ~f=fst);
   let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
+    let ty = Typ.leave_scope(~on_hidden?,~keep, ~inner, ~outer, ty);
     let local =
       List.find_map(Typ.free_vars(ty), ~f=x =>
         List.mem(keep, x, ~equal=TyVar.equal)
