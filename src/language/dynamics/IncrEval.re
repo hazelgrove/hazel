@@ -161,38 +161,31 @@ let copy_descendant_entries =
     (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
     : t('state) => {
   let acc = ref(incr);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    let sub_id = Exp.rep_id(e);
-    if (!Id.equal(sub_id, root_id)) {
-      switch (Id.Map.find(prev.entries, sub_id)) {
-      | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
-      | None => ()
+  Exp.iter_ids(
+    root,
+    ~f=ids => {
+      let sub_id = List.hd_exn(ids);
+      if (!Id.equal(sub_id, root_id)) {
+        switch (Id.Map.find(prev.entries, sub_id)) {
+        | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
+        | None => ()
+        };
       };
-    };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, root);
+    },
+  );
   acc^;
 };
 
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_program_term rather than using only the map keys. */
+ * so expand via prev_program_term rather than using only the map keys. Module
+ * items carry surface ids of their own. */
 let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
-  let collect_subtree = (root: Exp.t): unit => {
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      acc := [Exp.rep_id(e), ...acc^];
-      continue(e);
-    };
-    /* Module items carry surface ids of their own. */
-    let f_mod = (continue, item: Mod.t): Mod.t => {
-      acc := [Mod.rep_id(item), ...acc^];
-      continue(item);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, ~f_mod, root);
-    ();
-  };
-  Id.Map.iter(entries, ~f=entry => collect_subtree(entry.prev_program_term));
+  Id.Map.iter(entries, ~f=entry =>
+    Exp.iter_ids(entry.prev_program_term, ~f=ids =>
+      acc := [List.hd_exn(ids), ...acc^]
+    )
+  );
   acc^;
 };
 

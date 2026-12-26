@@ -101,6 +101,44 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
+/* [f] on the ids of each expression and module item in [root], outermost
+   first, and with [~patterns] on those of each pattern too.
+
+   A program is as deep as it is long: the rest of it is the body of a `let`.
+   A frame for each on the way down is more than a browser's stack has at a
+   thousand of them, so what map_term would go into next waits in a list. */
+let iter_ids = (~patterns=false, ~f: list(Id.t) => unit, root: t): unit => {
+  let inside = ref([]);
+  let later = (continue, tagged) => {
+    let visit = () => {
+      f(IdTagged.ids(tagged));
+      ignore(continue(tagged));
+    };
+    inside := [visit, ...inside^];
+    tagged;
+  };
+  let now = (continue, tagged) => {
+    if (patterns) {
+      f(IdTagged.ids(tagged));
+    };
+    continue(tagged);
+  };
+  let rec go = waiting =>
+    switch (waiting) {
+    | [] => ()
+    | [visit, ...waiting] =>
+      inside := [];
+      visit();
+      go(List.rev_append(inside^, waiting));
+    };
+  go([
+    () =>
+      ignore(
+        map_term(~f_exp=later, ~f_mod=later, ~f_pat=now, ~f_mpat=now, root),
+      ),
+  ]);
+};
+
 /* A probe strips ascriptions before projectors. Do both in one walk.
    As in strip_projectors, remove one projector at a position. Ascriptions
    can be nested on either side of it and on patterns. */

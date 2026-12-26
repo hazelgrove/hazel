@@ -159,7 +159,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
-- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
+- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and three small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, `runner_standin.re`, for the test of the runner (below), and `small_stack.re`, for long programs (`Test_SmallStack.re`). That one runs with the stack of a browser's worker, `--stack-size=500`, where a page has 984 (as Chromium 158 measures against node). Both suites include it; `dune build @test/test-small-stack` runs it alone. The `Makefile` targets invoke these aliases.
 - **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
@@ -176,7 +176,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   `test/dune`; otherwise a change to that file alone does not rerun the suite.
 - Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
   (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
-  only what `haz3ltest.re` or `perf_budgets.re` reaches. Both `@runtest` and
+  only what `haz3ltest.re`, `perf_budgets.re` or `small_stack.re` reaches. Both `@runtest` and
   `@test-quick` use `ocamldep -modules` to check for unreachable tests. Run the check and its
   regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
