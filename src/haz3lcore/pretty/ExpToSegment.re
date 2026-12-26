@@ -342,13 +342,17 @@ let atom_lexeme =
    postfix (`f(…)`). */
 /* Inspect only the edge a neighbour needs. The last operand also
    determines whether more text would be taken into an ascription. */
+type ending =
+  | InType
+  | ClosingAngle
+  | OtherEnd;
 type sides = {
   open_at: Direction.t => option(Precedence.t),
-  ends_in_type: unit => bool,
+  last_token: unit => ending,
 };
 let closed = {
   open_at: _ => None,
-  ends_in_type: () => false,
+  last_token: () => OtherEnd,
 };
 let infix = p => {
   ...closed,
@@ -382,10 +386,10 @@ let types_searched = ref(0);
 let rec sides = (piece: Any.t): sides => {
   let ending = (last: Any.t, edges) => {
     ...edges,
-    ends_in_type: () =>
+    last_token: () =>
       switch (last) {
-      | Typ(_) => true
-      | _ => sides(last).ends_in_type()
+      | Typ(_) => InType
+      | _ => sides(last).last_token()
       },
   };
   switch (piece) {
@@ -420,8 +424,11 @@ let rec sides = (piece: Any.t): sides => {
         Exp(TupleEntry.value(List.last_exn(es))),
         infix(List.length(es) == 1 ? Precedence.lab : Precedence.comma),
       )
+    | TypAp(_) => {
+        ...postfix(Precedence.ap),
+        last_token: () => ClosingAngle,
+      }
     | Ap(Forward, _, _)
-    | TypAp(_)
     | DeferredAp(_) => postfix(Precedence.ap)
 
     | UnOp(Bool(Not), r) => ending(Exp(r), prefix(Precedence.not_))
@@ -578,15 +585,15 @@ and hole_sides =
     | (_, [_, ..._], Right) =>
       looser(own, Lazy.force(last).open_at(Right))
     };
-  let ends_in_type = () =>
+  let last_token = () =>
     switch (sort, List.last(pieces)) {
-    | (Exp | Pat, Some(Typ(_))) => true
-    | (Exp | Pat, Some(Exp(_) | Pat(_))) => Lazy.force(last).ends_in_type()
-    | _ => false
+    | (Exp | Pat, Some(Typ(_))) => InType
+    | (Exp | Pat, Some(Exp(_) | Pat(_))) => Lazy.force(last).last_token()
+    | _ => OtherEnd
     };
   {
     open_at,
-    ends_in_type,
+    last_token,
   };
 };
 
@@ -928,7 +935,7 @@ let paren_juxtaposed =
        term's hole only where it follows a type (the `y` of
        `fun x : Int  y -> 1`): parens would give it a term to follow. */
     | [(piece, edges), (next, _) as pair, ...rest] => [
-        edges.ends_in_type() && !starts_in_type(next)
+        edges.last_token() == InType && !starts_in_type(next)
           ? enclose(piece) : piece,
         ...close_types([pair, ...rest]),
       ]
@@ -1327,24 +1334,34 @@ let rec parenthesize =
   | UnOp((Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
     UnOp(op, parenthesize(e) |> paren_at(Precedence.neg)) |> rewrap
   | BinOp(op, e1, e2) =>
+    /* Dot and extension already enclose type applications by precedence.
+       Equality also needs the boundary: dropping a space would make >=. */
+    let left = parenthesize(e1);
+    let left =
+      switch (parenthesization, op) {
+      | (Defensive, Poly(Equals) | Float(Equals))
+          when sides(Exp(left)).last_token() == ClosingAngle =>
+        Exp.fresh(Parens(left))
+      | _ => left
+      };
     (
       switch (Precedence.of_bin_op(op) |> Precedence.associativity) {
       | Some(Left)
       | None =>
         BinOp(
           op,
-          parenthesize(e1) |> paren_assoc_at(Precedence.of_bin_op(op)),
+          left |> paren_assoc_at(Precedence.of_bin_op(op)),
           parenthesize(e2) |> paren_at(Precedence.of_bin_op(op)),
         )
       | Some(Right) =>
         BinOp(
           op,
-          parenthesize(e1) |> paren_at(Precedence.of_bin_op(op)),
+          left |> paren_at(Precedence.of_bin_op(op)),
           parenthesize(e2) |> paren_assoc_at(Precedence.of_bin_op(op)),
         )
       }
     )
-    |> rewrap
+    |> rewrap;
   | Match(e, rs) =>
     Match(
       parenthesize(e) |> paren_at(Precedence.min),
@@ -2344,7 +2361,8 @@ and parenthesize_label =
         MultiHole(
           switch (parenthesization, kids) {
           | (Defensive, [kid]) =>
-            let open_at = sides(kid).open_at;
+            let edges = sides(kid);
+            let open_at = edges.open_at;
             switch (open_at(Left), open_at(Right), kid) {
             /* A literal spelled as a name would become a label. A negative
                literal after a dot needs its minus inside the parentheses. */
@@ -2373,6 +2391,8 @@ and parenthesize_label =
             | (left, right, _) =>
               let facing = beside == Precedence.lab ? right : left;
               Option.exists(facing, ~f=p => p >= beside)
+              || beside == Precedence.lab
+              && edges.last_token() == ClosingAngle
                 ? [enclose(kid)] : kids;
             };
           | (Defensive | Structural, _) => kids
@@ -2538,10 +2558,15 @@ let var_to_pretty = (id, sort, name): pretty =>
 
 /* Invalid tokens reprint with the (form, sort) the editor leaves on
    them: sort-matched if defined, else the token's first base candidate
-   (a wrong-sort literal keeps it), else the undefined-token fallback. */
-let invalid_to_pretty = (id, sort, str): pretty => {
+   (a wrong-sort literal keeps it), else the undefined-token fallback.
+   A token that can't be a label is remolded with what is around the label
+   (Segment.remold_label_uni), so it has its form at [around] first. */
+let invalid_to_pretty = (~around=?, id, sort, str): pretty => {
+  let candidates = Form.remold_candidates([str]);
   let (form, sort) =
-    switch (Form.remold_candidates([str], sort)) {
+    switch (
+      candidates(sort) @ Option.value_map(around, ~default=[], ~f=candidates)
+    ) {
     | [fs, ..._] => fs
     | [] =>
       switch (Form.base_candidates([str])) {
@@ -3722,7 +3747,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let* e = go(e);
     wrap(
       exp,
-      e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
+      e
+      @ [mk_form(Dot, exp |> Exp.rep_id, [])]
+      @ label_to_seg(~settings, ~around=Sort.Exp, l),
     );
   /* Elaboration turns `module M = e in body` into a `let` binding the
      variable `M`, which `let M` can't write: it reads as a constructor. */
@@ -4145,7 +4172,7 @@ and tuple_entry_to_pretty
         ~secondary=settings.secondary,
         sort,
         IdTagged.IdTag.rep_id(eq),
-        label_to_seg(~settings, l),
+        label_to_seg(~settings, ~around=sort, l),
         v,
       ),
     );
@@ -4457,7 +4484,9 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ t = go(t);
     wrap(
       typ,
-      t @ [mk_form(Dot, typ |> Typ.rep_id, [])] @ label_to_seg(~settings, l),
+      t
+      @ [mk_form(Dot, typ |> Typ.rep_id, [])]
+      @ label_to_seg(~settings, ~around=Sort.Typ, l),
     );
   | ProdExtension(t1, t2) =>
     let+ t1 = go(t1)
@@ -4766,7 +4795,9 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
   p_just(mpat_to_seg(~settings, mp));
 }
-and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
+/* [around] is the sort of what the label is part of. */
+and label_to_seg =
+    (~settings: Settings.t, ~around: option(Sort.t)=?, l: Label.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let id = l |> Label.rep_id;
   let content =
@@ -4788,7 +4819,7 @@ and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
         id,
       )
     | ExplicitNonlabel => text_to_pretty(id, Sort.Label, Token.wild)
-    | Invalid(t) => invalid_to_pretty(id, Sort.Label, t)
+    | Invalid(t) => invalid_to_pretty(~around?, id, Sort.Label, t)
     | EmptyHole =>
       switch (hole_lexeme(l.annotation)) {
       | Some(tok) => text_to_pretty(id, Sort.Label, tok)

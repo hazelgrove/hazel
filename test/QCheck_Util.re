@@ -216,3 +216,57 @@ let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
     list_size(int_bound(steps), step),
   );
 };
+
+/* Replace the i-th whitespace run according to choices[i mod len]:
+   0 → single space, 1 → double space, 2 → newline, 3 → newline+indent,
+   4 → space, newline, space, 5 → a comment. String literals and quoted labels are left
+   untouched. */
+let fuzz_whitespace = (choices: array(int), s: string): string => {
+  let buf = Core.Buffer.create(String.length(s) + 32);
+  let n = String.length(s);
+  let n_choices = Array.length(choices);
+  let is_quote = c => Char.equal(c, '"') || Char.equal(c, '`');
+  let rec go = (i: int, run_idx: int, quote: option(char)) =>
+    if (i >= n) {
+      ();
+    } else {
+      let c = s.[i];
+      if (Option.is_some(quote)) {
+        Core.Buffer.add_char(buf, c);
+        switch (c) {
+        | c when Option.equal(Char.equal, quote, Some(c)) =>
+          go(i + 1, run_idx, None)
+        | _ => go(i + 1, run_idx, quote)
+        };
+      } else if (Char.equal(c, ' ')
+                 || Char.equal(c, '\n')
+                 || Char.equal(c, '\t')) {
+        /* consume the whole run */
+        let j = ref(i);
+        while (j^ < n
+               && (
+                 Char.equal(s.[j^], ' ')
+                 || Char.equal(s.[j^], '\n')
+                 || Char.equal(s.[j^], '\t')
+               )) {
+          incr(j);
+        };
+        let replacement =
+          switch (n_choices == 0 ? 0 : choices[run_idx mod n_choices]) {
+          | 0 => " "
+          | 1 => "  "
+          | 2 => "\n"
+          | 3 => "\n  "
+          | 5 => " #comment# "
+          | _ => " \n "
+          };
+        Core.Buffer.add_string(buf, replacement);
+        go(j^, run_idx + 1, None);
+      } else {
+        Core.Buffer.add_char(buf, c);
+        go(i + 1, run_idx, is_quote(c) ? Some(c) : None);
+      };
+    };
+  go(0, 0, None);
+  Core.Buffer.contents(buf);
+};
