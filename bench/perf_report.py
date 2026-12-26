@@ -733,7 +733,7 @@ def render_editor(editor, lines, harness):
     note = harness_note(harness)
     if note:
         lines.extend([note, ""])
-    lines.extend([f"Primed statics and syntax passes. Changes of at least "
+    lines.extend([f"Cold passes counted separately, primed passes together. Changes of at least "
                   f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
                   "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
     for r in editor["passes"]:

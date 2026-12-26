@@ -126,16 +126,27 @@ let editor_calls = () =>
     List.concat_map(
       n => {
         let z = zipper_of(let_chain(n));
-        List.map(
+        let count = (label, run) => {
+          let name = Printf.sprintf("let%d/%s", n, label);
+          /* so that a crash or hang names the pass */
+          Printf.eprintf("editor calls: %s\n%!", name);
+          (name, `Int(function_calls(run)));
+        };
+        let cold =
+          if (n == 100) {
+            let copy = fresh_copy(z);
+            let st = ref(CachedStatics.empty);
+            let calls = count("cold/statics", () => st := statics(copy));
+            [calls, count("cold/syntax", () => ignore(syntax(copy, st^)))];
+          } else {
+            [];
+          };
+        cold @ List.map(
           ((label, actions)) => {
             let copy = fresh_copy(z);
             prime(copy);
             let changed = perform(copy, actions);
-            let name = Printf.sprintf("let%d/%s", n, label);
-            /* so that a crash or hang names the pass */
-            Printf.eprintf("editor calls: %s\n%!", name);
-            let calls = function_calls(() => prime(changed));
-            (name, `Int(calls));
+            count(label, () => prime(changed));
           },
           [("move", move), ("edit", edit)],
         );

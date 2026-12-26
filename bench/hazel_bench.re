@@ -68,25 +68,27 @@ let pipeline_bench = (name: string, setup: unit => Zipper.t): bench => {
 /* cold: a program no memo table has seen, as when one is loaded. move and
    edit: a whole pass after one action on a primed program, so most of it
    is a memo hit; a regression in the memo tables shows there. */
-let program_benches = (label: string, z: Zipper.t): list(bench) => [
-  pipeline_bench(label ++ "/cold", () => fresh_copy(z)),
-  pipeline_bench(
-    label ++ "/move",
-    () => {
-      let z = fresh_copy(z);
-      prime(z);
-      perform(z, move);
-    },
-  ),
-  pipeline_bench(
-    label ++ "/edit",
-    () => {
-      let z = fresh_copy(z);
-      prime(z);
-      perform(z, edit);
-    },
-  ),
-];
+let program_benches = (label: string, z: Zipper.t): list(bench) =>
+  /* V8 is still compiling the first cold pass. perf_work counts it. */
+  (label == "let100" ? [] : [pipeline_bench(label ++ "/cold", () => fresh_copy(z))])
+  @ [
+      pipeline_bench(
+        label ++ "/move",
+        () => {
+          let z = fresh_copy(z);
+          prime(z);
+          perform(z, move);
+        },
+      ),
+      pipeline_bench(
+        label ++ "/edit",
+        () => {
+          let z = fresh_copy(z);
+          prime(z);
+          perform(z, edit);
+        },
+      ),
+    ];
 
 let rich =
   "module Numbers = {let answer = 42} in\n"
