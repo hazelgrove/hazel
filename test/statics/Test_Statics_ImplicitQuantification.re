@@ -1360,6 +1360,20 @@ y@<Int>|},
             "module N = { module M = fun (x : a) -> x } in N",
           ],
         );
+        /* Nor of a signature's line for a module. */
+        let line = (ty, rest) =>
+          stack
+          ++ "module N : { module M : "
+          ++ ty
+          ++ " } = { module M = { let empty = []; let push = fun x -> fun s -> x::s } } in "
+          ++ rest;
+        free_a(line("Stack(a)", "N"));
+        no_errors(
+          line(
+            "poly a -> Stack(a)",
+            "(N.M@<Int>).push(1)((N.M@<Int>).empty)",
+          ),
+        );
         List.iter(
           ~f=no_errors,
           [
@@ -1370,6 +1384,7 @@ y@<Int>|},
             stack ++ "module M : Stack(Int)" ++ def ++ "M.push(1)(M.empty)",
             "module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)",
             "module N = { module M : { let id : a -> a } = { let id = fun x -> x } } in N.M.id@<Int>(1)",
+            "module N : { module M : { let id : a -> a } } = { module M = { let id = fun x -> x } } in N.M.id@<Int>(1)",
             "module M = { let id : a -> a = fun x -> x } in M.id@<Int>(1)",
             stack ++ "let m : Stack(a)" ++ def ++ "(m@<Int>).empty",
           ],

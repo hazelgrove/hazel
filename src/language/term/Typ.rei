@@ -277,9 +277,8 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    ([bind_tpat_abstract]); a signature's type members keep their names, which
    are its labels. A name ctx does not bind is left as written, as is one that
    the expression of a ProofOf type binds itself. [on_line] is first given each
-   `let` line of a signature, and each `module` line as if it were one, where the ctx is in scope that it is read in: a
-   type that the user wrote is resolved by
-   ImplicitQuantification.resolve_written. [quantify], [on_line] if it is not
+   `let` line of a signature, where the ctx is in scope that it is read in: a type
+   that the user wrote is resolved by ImplicitQuantification.resolve_written. [quantify], [on_line] if it is not
    given, does the same for the annotated definitions in an expression, only to
    tell which of their names are types (module_types). */
 let resolve_vars:
@@ -569,6 +568,9 @@ let normal_form: (~forms: normal_forms, Ctx.t, t) => t;
    function when it has parameters). Nothing outside signatures changes, so
    use this instead of normalize to keep Parens wrappers. */
 let desugar_sig: (Ctx.t, t) => t;
+/* The field that a `let` item of a signature declares: its name, and its type if
+   one is written. MPat.parts has those of a `module` item. */
+let sig_let_field: Pat.t => option((Var.t, option(t)));
 
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
    instead of pre-normalizing the whole type. Rec binders shadow their
