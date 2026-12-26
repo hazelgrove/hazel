@@ -2507,13 +2507,13 @@ let y : O.I.T = ? in y|},
       () => {
         let m = "module M : { let id : a -> a } = { let id = fun x -> x; let y = 1 } in ";
         let ids = m ++ "(M.id@<Int>(1), M.id@<Bool>(true))";
-        check(
-          list(testable_issue),
-          ids,
-          [Marks([ModuleExtraMembers(["y"])])],
-          List.map(~f=m => Marks([m]), marks(ids)),
-        );
+        no_errors(ids);
         check(string, ids, "(Int, Bool)", typ_of(ids));
+        has_error(m ++ "M.y");
+        /* also under the `poly` of an annotation, which adds a `typfun` */
+        no_errors(
+          "module M : poly a -> { let x : [a] } = { let x = []; let y = 1 } in (M@<Int>).x",
+        );
       },
     ),
     test_case(

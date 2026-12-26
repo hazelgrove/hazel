@@ -75,8 +75,8 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
      a generic problem-row from cls/marks/message like the cases above. */
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
   | InfoLabel(info) => CursorInspector.label_info_view(~globals, info)
-  | InfoMPat({ cls, user_term, marks, ctx, _ }) =>
-    CursorInspector.mpat_view(~globals, ~ctx, cls, user_term, marks)
+  | InfoMPat({ cls, user_term, marks, _ }) =>
+    CursorInspector.mpat_view(cls, user_term, marks)
   | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
     CursorInspector.mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty)
   | InfoSig({ cls, marks, member, ctx, _ }) =>

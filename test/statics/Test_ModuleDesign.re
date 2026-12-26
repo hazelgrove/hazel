@@ -453,29 +453,576 @@ let paths =
        ]
      );
 
-let wide =
+/* A module that is written out may have members that the signature does not
+   list, wherever it is checked against one. */
+let wide_literals =
   [
     (
-      "wide var",
-      "let greet = fun (m : { let x : Int }) -> m.x in\nlet w = { let x = 1; let y = 2 } in\ngreet(w)",
-      [
-        "w: Expecting type { let x:Int } but got inconsistent type { let x:Int; let y:Int }",
-      ],
-    ),
-    (
-      "wide literal",
+      "an argument",
       "let greet = fun (m : { let x : Int }) -> m.x in\ngreet({ let x = 1; let y = 2 })",
-      ["y: Module has members its signature does not declare: y"],
+      Runs("1"),
     ),
     (
-      "wide list",
+      "an element of a list",
       "let l : [{ let x : Int }] = [{ let x = 1; let y = 2 }] in l",
-      ["y: Module has members its signature does not declare: y"],
+      Runs("[{ let x = 1 }]"),
+    ),
+    (
+      "an entry of a tuple",
+      "let (a : { let x : Int }, b) = ({ let h = 1; let x = h }, 2) in (a, b)",
+      Runs("({ let x = 1 }, 2)"),
+    ),
+    (
+      "a branch",
+      "let f = fun (b : Bool) -> ((if b then { let x = 1; let y = 2 } else { let z = 3; let x = 4 }) : { let x : Int }) in (f(true), f(false))",
+      Runs("({ let x = 1 }, { let x = 4 })"),
+    ),
+    (
+      "a function's result",
+      "let f : Int -> { let x : Int } = fun n -> { let h = n + 1; let x = h } in f(1)",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "a constructor's argument",
+      "type Box = + Box({ let x : Int }) in let b : Box = Box({ let x = 1; let y = 2 }) in case b | Box(m) => m end",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "a labeled entry",
+      "let f = fun (t : (m={ let x : Int })) -> t.m in f((m={ let x = 1; let y = 2 }))",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "in parentheses",
+      "let a : { let x : Int } = (({ let h = 1; let x = h })) in a",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "a use of a member left out",
+      "let a : { let x : Int } = { let h = 1; let x = h } in a.h",
+      Errors(["h: Module has no member h; its members are x"]),
+    ),
+    (
+      "an error in a member left out",
+      "let a : { let x : Int } = { let h = 1 + true; let x = 1 } in a.x",
+      Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+    ),
+    (
+      "a member typed by a type left out",
+      "let a : { let x : Int } = { type T = Int; let x : T = 1 } in a",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "a member typed by a type of a module left out",
+      "let a : { let x : Int } = { module I = { type T = Int }; let x : I.T = 1 } in a.x + 1",
+      Runs("2"),
+    ),
+    (
+      "a signature that names a type it does not list",
+      "let a : { let x : T } = { type T = Int; let x : T = 1 } in 1",
+      Errors(["T: Type variable T is not bound"]),
+    ),
+    (
+      "two items of a name, the last is the member",
+      "let a : { let x : Int } = { let x = true; let h = x; let x = 1 } in a",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "two items of a name, the last has the wrong type",
+      "let a : { let x : Int } = { let x = 1; let h = x; let x = true } in 1",
+      Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+    ),
+    (
+      "a value and a type of one name",
+      "module A : { let t : Int } = { type t = Bool; let t = 1 } in A",
+      Runs("{ let t = 1 }"),
+    ),
+    (
+      "a module in it",
+      "module A : { module I : { let x : Int } } = { module I = { let h = 1; let x = h }; let y = 2 } in A",
+      Runs("{ module I = { let x = 1 } }"),
     ),
   ]
-  |> List.map(~f=((name, program, errors)) =>
-       line(~until=Hidden_types, name, program, Errors(errors))
+  |> List.map(~f=((name, program, expected)) =>
+       line("more members than listed, " ++ name, program, expected)
      );
+
+/* Any other module may have more members only where the signature is written at
+   it. */
+let wide_modules = {
+  let w = "let w = { type T = Int; let h = 1; let x : T = 2 } in ";
+  let p = "module P = { module I = { let h = 1; let x = 2 }; let y = 3 } in ";
+  let help = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+  let wide = "{ type T = Int; let h:Int; let x:T }";
+  let refused = (~found=wide, at) => [
+    at
+    ++ ": Expecting type { let x:Int } but got inconsistent type "
+    ++ found
+    ++ help,
+  ];
+  [
+    /* Written */
+    ("let", w ++ "let a : { let x : Int } = w in a", Runs("{ let x = 2 }")),
+    (
+      "let, by name",
+      "type S = { let x : Int } in " ++ w ++ "let a : S = w in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "module",
+      w ++ "module A : { let x : Int } = w in A",
+      Runs("{ let x = 2 }"),
+    ),
+    ("an ascription", w ++ "(w : { let x : Int }).x", Runs("2")),
+    (
+      "in parentheses",
+      w ++ "let a : { let x : Int } = ((w)) in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "the first keeps its own",
+      w ++ "let a : { let x : Int } = w in (a, w.h, w.x)",
+      Runs("({ let x = 2 }, 1, 2)"),
+    ),
+    (
+      "a use of a member left out",
+      w ++ "let a : { let x : Int } = w in a.h",
+      Errors(["h: Module has no member h; its members are x"]),
+    ),
+    (
+      "a use of a type left out",
+      w ++ "let a : { let x : Int } = w in let y : a.T = 1 in y",
+      Errors(["T: Module has no type member T"]),
+    ),
+    (
+      "a path",
+      p ++ "let a : { let x : Int } = P.I in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "a call",
+      "let f = fun n -> { let h = n; let x = n + 1 } in let a : { let x : Int } = f(1) in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "a module of another written signature",
+      w ++ "let a : { let x : Int } = (w : { let h : Int; let x : Int }) in a",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "an item",
+      w ++ "{ module A : { let x : Int } = w; let b : { let x : Int } = w }",
+      Runs("{ module A = { let x = 2 }; let b = { let x = 2 } }"),
+    ),
+    (
+      "an argument with it",
+      w
+      ++ "let f = fun (m : { let x : Int }) -> m.x in f((w : { let x : Int }))",
+      Runs("2"),
+    ),
+    (
+      "a function's result with it",
+      w ++ "let f(n : Int) : { let x : Int } = w in f(1)",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "the modules inside",
+      p ++ "let a : { module I : { let x : Int } } = P in a",
+      Runs("{ module I = { let x = 2 } }"),
+    ),
+    (
+      "a variable inside a module that is written out",
+      w ++ "module A : { module I : { let x : Int } } = { module I = w } in A",
+      Runs("{ module I = { let x = 2 } }"),
+    ),
+    (
+      "a module inside, with a wider signature",
+      "module A : { module I : { let x : Int }; let y : Int } = { module I : { let h : Int; let x : Int } = { let g = 1; let h = g; let x = 2 }; let y = I.h } in A",
+      Runs("{ module I = { let x = 2 }; let y = 1 }"),
+    ),
+    (
+      "a use in the body of what a module inside leaves out",
+      "module A : { module I : { let x : Int }; let y : Int } = { module I = { let h = 1; let x = 2 }; let y = I.h } in A",
+      Errors(["h: Module has no member h; its members are x"]),
+    ),
+    (
+      "a signature that names itself",
+      "type S = { let x : Int; let next : S -> Int } in type W = { let x : Int; let h : Int; let next : S -> Int } in let f = fun w : W -> (w : S).x in f({ let x = 1; let h = 2; let next = fun s -> s.x })",
+      Runs("1"),
+    ),
+    (
+      "a member of the wrong type",
+      "let w = { let h = 1; let x = true } in let a : { let x : Int } = w in 1",
+      Errors([
+        "w: Expecting type { let x:Int } but got inconsistent type { let h:Int; let x:Bool }",
+      ]),
+    ),
+    (
+      "a member that is missing",
+      "let w = { let h = 1 } in let a : { let x : Int } = w in 1",
+      Errors([
+        "w: Expecting type { let x:Int } but got inconsistent type { let h:Int }",
+      ]),
+    ),
+    /* A hole item may be any member. */
+    (
+      "a hole item in the module",
+      "let m = { let h = 1; ?; let x = 2 } in let a : { let x : Int } = m in a.x",
+      Runs("2"),
+    ),
+    (
+      "a hole item in a module that is written out",
+      "let a : { let x : Int; let y : Int } = { let h = 1; let x = 2; ? } in a",
+      Runs("{ let x = 2; let y = ?:Int }"),
+    ),
+    (
+      "a hole item with a missing member typed by an incomplete type member",
+      "module M : { module N : { type T = Int; let y : T }; let z : ? } = { module N = { let h = 1; type T = ?; ? }; let z = N.y } in M.z",
+      Runs("?:Int"),
+    ),
+    (
+      "a hole item in the module's signature",
+      "let m : { let h : Int; let x : Int; ? } = { let h = 1; let x = 2; ? } in (m : { let x : Int; let y : Int })",
+      Runs_around_a_hole("{ let x = 2; let y = ?:Int }"),
+    ),
+    (
+      "a hole item in the module's signature, at a let",
+      "let m : { let h : Int; let x : Int; ? } = { let h = 1; let x = 2; ? } in let a : { let x : Int; let y : Int } = m in a",
+      Runs_around_a_hole("{ let x = 2; let y = ?:Int }"),
+    ),
+    (
+      "a hole item in a nested module's signature",
+      "let m : { module N : { let h : Int; let x : Int; ? } } = { module N = { let h = 1; let x = 2; ? } } in (m : { module N : { let x : Int; let y : Int } })",
+      Runs_around_a_hole("{ module N = { let x = 2; let y = ?:Int } }"),
+    ),
+    (
+      "a name that is a hole",
+      "let a : { let x : Int } = { let h = 1; let ? = 2 } in a.x",
+      Runs("({ let h = 1; let ? = 2 }:{ let x:Int }).x"),
+    ),
+    (
+      "a name that is a hole, and nothing left out",
+      "let a : { let x : Int } = { let ? = 2 } in a.x",
+      Runs("({ let ? = 2 }:{ let x:Int }).x"),
+    ),
+    (
+      "a module inside with a wider signature, in an argument",
+      "let f = fun (a : { module I : { let x : Int }; let y : Int }) -> a in f({ module I : { let h : Int; let x : Int } = { let g = 1; let h = g; let x = 2 }; let y = I.h })",
+      Runs("{ module I = { let x = 2 }; let y = 1 }"),
+    ),
+    (
+      "a module inside with a wider signature, in an element of a list",
+      "let l : [{ module I : { let x : Int } }] = [{ module I : { let h : Int; let x : Int } = { let h = 1; let x = 2 } }] in l",
+      Runs("[{ module I = { let x = 2 } }]"),
+    ),
+    (
+      "a variable inside at a wider signature, in an argument",
+      w
+      ++ "let f = fun (m : { module I : { let x : Int } }) -> m.I in f({ module I : { let h : Int; let x : Int } = w })",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "a recursive signature inside, with a wider one written",
+      "type S = { let x : Int; let self : S -> Int } in type W = { let x : Int; let h : Int; let self : S -> Int } in let w : W = { let h = 1; let x = 2; let self = fun s -> s.x } in module M : { module P : S } = { module P : W = w } in M",
+      Errors(["W: Expecting type S but got inconsistent type W"]),
+    ),
+    /* A type member that stays keeps its name. */
+    (
+      "the name of a type member, beside a member left out",
+      "module Outer : { module M : { type T = Bool; let x : ? } } = { module M = { type T = Bool; let h = 1; let x : T = true }; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+    ),
+    (
+      "the name of a type member that is defined by one left out",
+      "module Outer : { module M : { type U = ?; let x : U } } = { module M = { type T = Bool; type U = T; let x : U = true }; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.U"]),
+    ),
+    (
+      "the name of a type member of a variable",
+      "let m = { type T = Bool; let h = 1; let x : T = true } in module Outer : { module M : { type T = Bool; let x : ? } } = { module M = m; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+    ),
+    (
+      "a type that mentions one left out is written out as a whole",
+      "module Outer : { module M : { type Box(a) = (a, a); let x : ? } } = { module M = { type H = Int; type Box(a) = (a, a); let x : Box(H) = (1, 2) }; let y : Bool = M.x } in Outer",
+      Errors([
+        "M.x: Expecting type Bool but got inconsistent type (Int, Int)",
+      ]),
+    ),
+    (
+      "a type of a module inside that leaves it out",
+      "let m = { module P = { type H = Bool; let a : H = true }; let y : P.H = P.a } in module Outer : { module M : { module P : { let a : Bool }; let y : ? } } = { module M = m; let z : Int = M.y } in Outer",
+      Errors(["M.y: Expecting type Int but got inconsistent type Bool"]),
+    ),
+    /* Not written */
+    (
+      "an argument",
+      w ++ "let f = fun (m : { let x : Int }) -> m.x in f(w)",
+      Errors(refused("w")),
+    ),
+    (
+      "a path as an argument",
+      p ++ "let f = fun (m : { let x : Int }) -> m.x in f(P.I)",
+      Errors(refused(~found="{ let h:Int; let x:Int }", "P.I")),
+    ),
+    (
+      "an element of a list",
+      w ++ "let l : [{ let x : Int }] = [w] in 1",
+      Errors(refused("w")),
+    ),
+    (
+      "a branch",
+      w ++ "let a : { let x : Int } = if true then w else { let x = 1 } in 1",
+      Errors(refused("w")),
+    ),
+    (
+      "a function's result",
+      w ++ "let f : Int -> { let x : Int } = fun n -> w in 1",
+      Errors(refused("w")),
+    ),
+    (
+      "the body of a let",
+      w ++ "let a : { let x : Int } = (let n = w in n) in 1",
+      Errors(refused("n")),
+    ),
+    (
+      "an entry of a tuple",
+      w ++ "let (a : { let x : Int }, b) = (w, 1) in 1",
+      Errors(refused("w")),
+    ),
+    (
+      "a variable inside a module that is an argument",
+      w
+      ++ "let f = fun (m : { module I : { let x : Int } }) -> m.I.x in f({ module I = w })",
+      Errors(refused("w")),
+    ),
+    (
+      "a function of a module with fewer members",
+      "let f = fun (m : { let x : Int }) -> m.x in let g : { let h : Int; let x : Int } -> Int = f in 1",
+      Errors([
+        "f: Expecting type { let h:Int; let x:Int } -> Int but got inconsistent type { let x:Int } -> Int",
+      ]),
+    ),
+  ]
+  |> List.map(~f=((name, program, expected)) =>
+       line("a signature at a wider module, " ++ name, program, expected)
+     );
+};
+
+/* A module with a hole in it, beside a member `$` that is left out, gives what it
+   gives without that: the cast that leaves it out does not say that the module has
+   no other members than those known, so what waits for the hole still waits. */
+let beside_left_out =
+  Alcotest.test_case("a hole beside a member that is left out", `Quick, () =>
+    List.iter(
+      [
+        "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : ? } = m in (a.P : { let x : Int }).x",
+        "let m = { module P = { let h = 1; let x = 2; ? }$ } in ((m : { module P : ? }).P : { let x : Int }).x",
+        "let a : { module P : { let x : Int; ? } } = { module P = { let h = 1; let x = 2; ? }$ } in a.P.h",
+        "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : { let x : Int; ? } } = m in a.P.h",
+        "(fun (a : { module P : { let x : Int; ? } }) -> a.P.h)({ module P = { let h = 1; let x = 2; ? }$ })",
+        "let m = { let f = fun n : Int -> { let x = n; ? }$ } in let a : { let f : Int -> ? } = m in (a.f(1) : { let x : Int }).x",
+        "let m = { let xs = [{ let x = 1; ? }]$ } in let a : { let xs : [?] } = m in case a.xs | [p] => (p : { let x : Int }).x | _ => 0 end",
+        "let m = { let p = ({ let x = 1; ? }, 1)$ } in let a : { let p : (?, Int) } = m in let (q, _) = a.p in (q : { let x : Int }).x",
+        "let a : { module Q : { let z : Int }; module P : { let x : Int; ? } } = { module Q = { let z = 1$ }; module P = { let h = 1; let x = 2; ? } } in a.P.h",
+      ],
+      ~f=program => {
+        let value = beside =>
+          value_of(
+            Test_Statics_Prelude.parse_exp(
+              String.substr_replace_all(program, ~pattern="$", ~with_=beside),
+            ),
+          );
+        let without = value("");
+        Alcotest.(
+          check(bool, "waits: " ++ without, true, String.mem(without, '?'))
+        );
+        Alcotest.(check(string, program, without, value("; let k = 3")));
+      },
+    )
+  );
+
+/* Livelits of Matthew Hammer (#3443), as plain modules at the signature that a
+   livelit has: each has helpers that this does not list. A command is only its
+   answer, `Pure(x)`, and a use of a livelit is its `expand`. */
+let livelits = {
+  let prelude = {hz|type SpliceRef = + SpliceRef(String, ?) in
+type Exp = + Quoted(?) in
+type LivelitShape = + Inline(Int) + Block(Int, Int) + Tab(Int, Int) in
+type UpdateCmd(a) = + Pure(a) in
+type ViewCmd(a) = + Pure(a) in
+module Attr = {
+  type T = + Of(String, String) + Style([(String, String)]) + OnInput(String -> ?) + At((Int, Int) -> ?);
+  let create : (String, String) -> T = Of;
+  let type_ = fun s -> create("type", s);
+  let min = fun s -> create("min", s);
+  let max = fun s -> create("max", s);
+  let value = fun s -> create("value", s);
+  let width = fun s -> create("width", s);
+  let height = fun s -> create("height", s);
+  let style : [(String, String)] -> T = Style;
+  let on_input : (String -> ?) -> T = OnInput;
+  let on_mouse_down_at : ((Int, Int) -> ?) -> T = At;
+  let on_mouse_move_at : ((Int, Int) -> ?) -> T = At;
+  let on_mouse_up_at : ((Int, Int) -> ?) -> T = At
+} in
+module Html = {
+  type T = + Text(String) + Node(String, [Attr.T], [T]);
+  let text : String -> T = Text;
+  let node : (String, [Attr.T], [T]) -> T = Node;
+  let div : ([Attr.T], [T]) -> T = fun (attrs, children) -> node("div", attrs, children);
+  let input : [Attr.T] -> T = fun attrs -> node("input", attrs, [])
+} in
+|hz};
+  [
+    (
+      "a slider",
+      {hz|let pct : {type Model = Int; type Action = Int; type Expansion = Int; let init : UpdateCmd(Model); let update : Model -> Action -> UpdateCmd(Model); let view : Model -> ViewCmd(Html.T); let expand : + Functional(Model -> Expansion) + Macro(Model -> (Exp, [SpliceRef]))} =
+  {
+  type Model = Int;
+  type Action = Int;
+  type Expansion = Int;
+  let init = Pure(50);
+  let update = fun _m : Model -> fun a : Action -> Pure(a);
+  let view = fun m : Model -> Pure(
+    Html.div(
+      [Attr.style([("display", "flex"), ("gap", "0.5em"),
+              ("align-items", "center"),
+              ("font-family", "var(--code-font)"),
+              ("font-size", "0.8em")])],
+      [
+        Html.input([
+          Attr.type_("range"), Attr.min("0"), Attr.max("100"),
+          Attr.value(string_of_int(m)),
+          Attr.on_input(fun s -> int_of_string(s))
+        ]),
+        Html.text(string_of_int(m) ++ "%")
+      ]
+    ));
+  let expand = Functional(fun m : Model -> m);
+  let shape = Inline(20)
+} in
+(let u_ = pct in case u_.expand | Functional(f_) => f_(25) | Macro(_) => (? : u_.Expansion) end) + (let u_ = pct in case u_.expand | Functional(f_) => f_(75) | Macro(_) => (? : u_.Expansion) end)|hz},
+      "100",
+    ),
+    (
+      "a function to a slider",
+      {hz|let slider : (? -> {type Model = Int; type Action = Int; type Expansion = Int; let init : UpdateCmd(Model); let update : Model -> Action -> UpdateCmd(Model); let view : Model -> ViewCmd(Html.T); let expand : + Functional(Model -> Expansion) + Macro(Model -> (Exp, [SpliceRef]))}) =
+  fun (lo, hi) : (Int, Int) -> {
+  type Model = Int;
+  type Action = Int;
+  type Expansion = Int;
+  let init = Pure((lo + hi) / 2);
+  let update = fun _m : Model -> fun a : Action -> Pure(a);
+  let view = fun m : Model -> Pure(
+    Html.div(
+      [Attr.style([("display", "flex"), ("gap", "0.5em"),
+              ("align-items", "center"),
+              ("font-family", "var(--code-font)"),
+              ("font-size", "0.8em")])],
+      [
+        Html.text(string_of_int(lo)),
+        Html.input([
+          Attr.type_("range"),
+          Attr.min(string_of_int(lo)), Attr.max(string_of_int(hi)),
+          Attr.value(string_of_int(m)),
+          Attr.on_input(fun s -> int_of_string(s))
+        ]),
+        Html.text(string_of_int(hi) ++ ": " ++ string_of_int(m))
+      ]
+    ));
+  let expand = Functional(fun m : Model -> m);
+  let shape = Inline(28)
+} in
+let percent = slider(0, 100) in
+let die = slider(1, 6) in
+(let u_ = percent in case u_.expand | Functional(f_) => f_(25) | Macro(_) => (? : u_.Expansion) end) + (let u_ = die in case u_.expand | Functional(f_) => f_(3) | Macro(_) => (? : u_.Expansion) end)|hz},
+      "28",
+    ),
+    (
+      "a mood",
+      {hz|type Drag = + Idle + Held(Int, Int) in
+type MoodIntensity = + Somewhat + Very in
+type Mood = + Happy(MoodIntensity) + Sad(MoodIntensity) + Neutral in
+type Params = Int in
+let mood : {type Model = (Int, Drag); type Action = + Down(Int) + MoveTo(Int) + Up; type Expansion = Mood; let init : UpdateCmd(Model); let update : Model -> Action -> UpdateCmd(Model); let view : Model -> ViewCmd(Html.T); let expand : + Functional(Model -> Expansion) + Macro(Model -> (Exp, [SpliceRef]))} =
+  {
+  type Model = (Int, Drag);
+  type Action = + Down(Int) + MoveTo(Int) + Up;
+  type Expansion = Mood;
+  let init = Pure((50, Idle));
+  let clamp = fun n -> if n < 0 then 0 else if n > 100 then 100 else n;
+  type Params = Int;
+  let params_from_model = fun (v, _drag) : Model -> v;
+  let init_from_params = fun (p, _old) : (Params, Model) -> (clamp(p), Idle);
+  let update = fun (v, drag) : Model -> fun a : Action -> Pure(
+    case a
+    | Down(y) => (v, Held(v, y))
+    | MoveTo(y) =>
+      case drag
+      | Idle => (v, drag)
+      | Held(v0, y0) => (clamp(v0 + 2 * (y - y0)), drag)
+      end
+    | Up => (v, Idle)
+    end);
+  let mood = fun (v, _drag) : Model ->
+    if v < 20 then Sad(Very)
+    else if v < 40 then Sad(Somewhat)
+    else if v < 60 then Neutral
+    else if v < 80 then Happy(Somewhat)
+    else Happy(Very);
+  let mouth = fun v ->
+    "M60 130 Q100 " ++ string_of_int(90 + 4 * v / 5) ++ " 140 130";
+  let view = fun (v, _drag) : Model -> Pure(
+    Html.div(
+      [Attr.create("data-hint", "drag up/down"),
+       Attr.style([("cursor", "ns-resize")])],
+      [
+        Html.node("svg",
+          [Attr.create("viewBox", "0 0 200 200"),
+           Attr.width("92"), Attr.height("92"),
+           Attr.on_mouse_down_at(fun (_x, y) -> Down(y)),
+           Attr.on_mouse_move_at(fun (_x, y) -> MoveTo(y)),
+           Attr.on_mouse_up_at(fun _p -> Up)],
+          [
+            Html.node("circle",
+              [Attr.create("cx", "100"), Attr.create("cy", "100"), Attr.create("r", "90"),
+               Attr.create("fill", "gold"), Attr.create("stroke", "black")], []),
+            Html.node("circle",
+              [Attr.create("cx", "65"), Attr.create("cy", "80"), Attr.create("r", "10")], []),
+            Html.node("circle",
+              [Attr.create("cx", "135"), Attr.create("cy", "80"), Attr.create("r", "10")], []),
+            Html.node("path",
+              [Attr.create("d", mouth(v)), Attr.create("stroke", "black"),
+               Attr.create("fill", "transparent"), Attr.create("stroke-width", "5")], [])
+          ])
+      ]
+    ));
+  let expand = Functional(fun m : Model -> mood(m));
+  let shape = Tab(10, 4)
+} in
+let greeting = fun m : Mood ->
+  case m
+  | Happy(Very) => "What a day!"
+  | Happy(Somewhat) => "Not bad at all."
+  | Neutral => "Steady on."
+  | Sad(Somewhat) => "Hang in there."
+  | Sad(Very) => "Sorry it's rough."
+  end in
+greeting(let (mood) = (let u_ = mood in case u_.expand | Functional(f_) => f_(85, Idle) | Macro(_) => (? : u_.Expansion) end) in mood)|hz},
+      "\"What a day!\"",
+    ),
+  ]
+  |> List.map(~f=((name, program, value)) =>
+       Alcotest.test_case("a livelit with helpers, " ++ name, `Quick, () =>
+         Alcotest.(check(list(string)))(
+           program,
+           ["no error", value],
+           show_outcome(gives(~expected=Runs(value), prelude ++ program)),
+         )
+       )
+     );
+};
 
 /* The type of the member is known where the module is checked: the error is to
    say that an Int is expected, at `true`. */
@@ -519,7 +1066,6 @@ let at_signatures = [
         "a missing member",
         "{ let z = 1 }",
         Errors([
-          "z: Module has members its signature does not declare: z",
           "{ let z = 1 }: Module is missing members required by its signature: x",
         ]),
       ),
@@ -531,20 +1077,12 @@ let at_signatures = [
           "{}: Module is missing members required by its signature: x",
         ]),
       ),
-      (
-        None,
-        "a member too many",
-        "{ let x = 1; let y = 2 }",
-        Errors(["y: Module has members its signature does not declare: y"]),
-      ),
+      (None, "a member too many", "{ let x = 1; let y = 2 }", Runs("1")),
       (
         None,
         "a function too many, and a member of the wrong type",
         "{ let g(n) = n; let x = true }",
-        Errors([
-          "g: Module has members its signature does not declare: g",
-          "true: Expecting type Int but got inconsistent type Bool",
-        ]),
+        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
         None,
@@ -556,14 +1094,13 @@ let at_signatures = [
         None,
         "a member too many in a branch",
         "(if true then { let x = 1 } else { let x = 2; let y = 3 })",
-        Errors(["y: Module has members its signature does not declare: y"]),
+        Runs("1"),
       ),
       (
         None,
         "a type for a value",
         "{ type x = Int }",
         Errors([
-          "x: Module has members its signature does not declare: x",
           "{ type x = Int }: Module is missing members required by its signature: x",
         ]),
       ),
@@ -642,14 +1179,13 @@ let at_signatures = [
         None,
         "a member too many, in the other order",
         "{ let z = 2; let y = true; let x = 1 }",
-        Errors(["z: Module has members its signature does not declare: z"]),
+        Runs("1"),
       ),
       (
         None,
         "a member too many for one that is missing",
         "{ let y = true; let z = 1 }",
         Errors([
-          "z: Module has members its signature does not declare: z",
           "{ let y = true; let z = 1 }: Module is missing members required by its signature: x",
         ]),
       ),
@@ -672,7 +1208,6 @@ let at_signatures = [
         "a type for a value",
         "{ type x = Int; let y = true }",
         Errors([
-          "x: Module has members its signature does not declare: x",
           "{ type x = Int; let y = true }: Module is missing members required by its signature: x",
         ]),
       ),
@@ -705,10 +1240,7 @@ let at_signatures = [
         None,
         "a member too many in it, and one beside it",
         "{ let w = 1; let z = 2; let n = { let x = 1; let v = 1; let y = true } }",
-        Errors([
-          "v: Module has members its signature does not declare: v",
-          "w: Module has members its signature does not declare: w",
-        ]),
+        Runs("1"),
       ),
       (
         None,
@@ -755,10 +1287,7 @@ let at_signatures = [
         None,
         "a member too many in it, and one beside it",
         "{ let w = 1; let z = 2; module n = { let x = 1; let v = 1; let y = true } }",
-        Errors([
-          "v: Module has members its signature does not declare: v",
-          "w: Module has members its signature does not declare: w",
-        ]),
+        Runs("1"),
       ),
       (
         None,
@@ -793,7 +1322,6 @@ let at_signatures = [
         "a type of its name",
         "{ type n = Int; let z = 2 }",
         Errors([
-          "n: Module has members its signature does not declare: n",
           "{ type n = Int; let z = 2 }: Module is missing members required by its signature: n",
         ]),
       ),
@@ -816,8 +1344,6 @@ let at_signatures = [
         "the members of its module by themselves",
         "{ let x = 1; let y = 2 }",
         Errors([
-          "x: Module has members its signature does not declare: x",
-          "y: Module has members its signature does not declare: y",
           "{ let x = 1; let y = 2 }: Module is missing members required by its signature: n",
         ]),
       ),
@@ -825,13 +1351,13 @@ let at_signatures = [
         None,
         "a member too many",
         "{ module n = { let x = 1; let z = 3; let y = 2 } }",
-        Errors(["z: Module has members its signature does not declare: z"]),
+        Runs("1"),
       ),
       (
         None,
         "a module too many",
         "{ module o = { let x = 1 }; module n = { let x = 1; let y = 2 } }",
-        Errors(["o: Module has members its signature does not declare: o"]),
+        Runs("1"),
       ),
     ],
   },
@@ -846,7 +1372,6 @@ let at_signatures = [
         "the member of its module by itself",
         "{ let x = 1 }",
         Errors([
-          "x: Module has members its signature does not declare: x",
           "{ let x = 1 }: Module is missing members required by its signature: n",
         ]),
       ),
@@ -854,7 +1379,7 @@ let at_signatures = [
         None,
         "a member too many",
         "{ module n = { let x = 1; let y = 2 } }",
-        Errors(["y: Module has members its signature does not declare: y"]),
+        Runs("1"),
       ),
     ],
   },
@@ -1131,7 +1656,6 @@ let module_for_a_value =
       "of another member",
       "let t : { let m : Int } = { let n = 1 } in t",
       [
-        "n: Module has members its signature does not declare: n",
         "{ let n = 1 }: Module is missing members required by its signature: m",
       ],
     ),
@@ -1702,9 +2226,8 @@ and is_unknown_at = (scope, path) =>
     is_unknown_at(before, path)
   };
 
-/* What a module's faults are to give, each once: a member too many at its name,
-   one of the wrong type at its definition, and those that are missing at the
-   module. [around]: the members before the module, the nearest first. */
+/* What a module's faults are to give, each once: a member of the wrong type at
+   its definition, and those that are missing at the module. [around]: the members before the module, the nearest first. */
 let rec errors_of_faults =
         (~around: list(member)=[], members: list(member)): list(string) => {
   let is_missing =
@@ -1724,11 +2247,10 @@ let rec errors_of_faults =
       ~f=(i, member) => {
         let scope = List.rev(List.take(members, i)) @ around;
         switch (member) {
-        /* One of a wrong kind is a type of its name. */
-        | Value({ name: x, _ }, _, Too_many | Wrong_kind)
-        | Module({ name: x, _ }, _, Too_many | Wrong_kind) => [
-            x ++ ": ModuleExtraMembers",
-          ]
+        /* One that the signature does not list is left out, as is one of a
+           wrong kind, a type of its name. */
+        | Value(_, _, Too_many | Wrong_kind)
+        | Module(_, _, Too_many | Wrong_kind) => []
         /* Nothing is asked of its type. */
         | Value({ typed: false, _ }, _, _)
         | Module({ typed: false, _ }, _, _) => []
@@ -1982,8 +2504,10 @@ let tests = (
   "Statics.ModuleDesign",
   design
   @ paths
-  @ wide
-  @ [hidden_member]
+  @ wide_literals
+  @ wide_modules
+  @ livelits
+  @ [hidden_member, beside_left_out]
   @ checked_at
   @ one_value
   @ module_for_a_value
