@@ -1269,8 +1269,9 @@ let mixed = {
     draw,
     ((i,n,ops)) => {
       let src = n mod 2 == 0 ? F.two_modules(~root=Exp) : programs[i];
-      let trace = ref("start");
-      try(with_slide(~typed=n mod 2 == 1,src, (step, initial, _) => {
+      /* The corpus includes unfinished programs which need the typing
+         parser. Also draw compact brace pairs as pasted. */
+      with_slide(~typed=n mod 2 == 1,src, (step, initial, _) => {
         let rows = m =>
           Outline.build(Outline.create(),editor(m).editor.syntax.segment)
           |> OutlineHarness.flatten;
@@ -1282,7 +1283,6 @@ let mixed = {
           switch (ops) {
           | [] => ()
           | [op,...rest] =>
-            trace := "at " ++ Int.to_string(k) ++ " on " ++ U.text_of(m);
             let fail = reason =>
               QCheck.Test.fail_reportf("%s at step %d (draw %d) of %s\ncells %s\nslide %s", reason,k,op,src,U.text_of(m),U.text_of(w));
             let before = rows(m);
@@ -1333,7 +1333,14 @@ let mixed = {
                 | 14 => Move(After(d))
                 | _ => Move(Before(d))
                 };
-                attempt(m,edit_rows([get(target).id],op));
+                let ids =
+                  if (choice mod 3 == 1 && List.length(paired) > 1) {
+                    /* Adjacent choices, including refused cuts across levels. */
+                    [get(target).id, get(pick(paired,choice+1)).id];
+                  } else {
+                    [get(target).id];
+                  };
+                attempt(m,edit_rows(ids,op));
               })
             }) {
             | exn => fail(Exn.to_string(exn))
@@ -1342,17 +1349,25 @@ let mixed = {
               QCheck.Test.fail_reportf("step %d, draw %d in %s gives %s instead of %s",k,op,src,U.text_of(changed),U.text_of(control));
             };
             let source = editor(changed).editor.syntax.segment;
-            List.iter(stack(changed).panes,~f=((id,local)) =>
+            List.iter(stack(changed).panes,~f=((id,local)) => {
+              /* Check the entire visible slice at its own ids against
+                 the source, independently of how Program divided it. */
+              let shown = local.editor.syntax.segment;
+              let shown = Program.has_padding(id,shown) ? List.drop_last_exn(shown) : shown;
               switch (Segment.find_ctx(source,id)) {
               | None => fail("missing cell")
-              | Some((_,_,p)) when !inside(id,changed) =>
-                switch (Segment.find_ctx(local.editor.syntax.segment,id)) {
-                | Some((_,_,q)) when Piece.identical(p,q) => ()
-                | _ => fail("stale cell")
+              | Some((_,_,Tile(t))) when inside(id,changed) =>
+                if (!Segment.same_pieces(List.concat(t.children),shown)) {
+                  fail("stale module");
                 }
-              | Some(_) => ()
+              | Some((seg,pos,_)) =>
+                let at = List.findi_exn(shown,~f=(_,p) => Id.equal(Piece.id(p),id)) |> fst;
+                if (pos < at || !Segment.same_pieces(
+                  List.take(List.drop(seg,pos-at),List.length(shown)),shown)) {
+                  fail("stale cell");
+                }
               }
-            );
+            });
             if (!List.mem([1,6,7,8], op mod 16, ~equal=Int.equal)) {
               Option.iter(stack(m).zoom,~f=id =>
                 if (List.exists(rows(changed),~f=e => Option.exists(e.body,~f=Id.equal(id))) && !inside(id,changed)) {
@@ -1367,7 +1382,7 @@ let mixed = {
         /* Mount both editors before a first rename asks for binding info. */
         let initial = step(initial,main(Perform(Move(Start))));
         walk(initial,initial,1,ops);
-      })) { | Skel.Nonconvex_segment => QCheck.Test.fail_report("nonconvex " ++ trace^ ++ " from " ++ src) };
+      });
       true;
     },
   );

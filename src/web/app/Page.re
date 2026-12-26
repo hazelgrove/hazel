@@ -1083,23 +1083,19 @@ module View = {
       switch (Model.outline_of(editors)) {
       | None => Node.none
       | Some((editor, outline)) =>
+        /* The selection can still point into a result or the previous
+           mode. Give the slide's editor both the action and the focus. */
+        let on_program = action =>
+          Ui_effect.Many([
+            inject(MakeActive(Scratch(Cell(MainEditor)))),
+            inject(Editors(Scratch(action))),
+          ]);
         OutlineControl.view(
           ~globals,
           ~problems=problem_collection,
-          ~zoom=id => inject(Editors(Scratch(Stack(Zoom(id))))),
-          ~open_cell=id => inject(Editors(Scratch(Stack(Open(id))))),
-          /* The last selection may still belong to another mode or
-             a result. This outline always edits the slide's program. */
-          ~edit=
-            action =>
-              Ui_effect.Many([
-                inject(MakeActive(Scratch(Cell(MainEditor)))),
-                inject(
-                  Editors(
-                    Scratch(CellAction(MainEditor(action))),
-                  ),
-                ),
-              ]),
+          ~zoom=id => on_program(Stack(Zoom(id))),
+          ~open_cell=id => on_program(Stack(Open(id))),
+          ~edit=a => on_program(CellAction(MainEditor(a))),
           ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
           editor,
           outline,

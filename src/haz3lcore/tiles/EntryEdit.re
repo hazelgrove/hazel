@@ -519,6 +519,8 @@ let compute = (~root, program, ids, op) =>
     let completed =
       CanonicalCompletion.for_editor(~root, source).completed_seg;
     let program =
+      /* A jump into a cell rebuilds its ancestors. A memoized completion
+         with the original pointers still denotes the written pieces. */
       if (Segment.same_pieces(source, completed)
           || in_closed_prefix(~root, source, ids, op)) {
         source;
