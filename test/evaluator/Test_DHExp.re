@@ -1340,7 +1340,7 @@ let explicit_nonlabel_value_tests = [
     "probe samples show no _= on evaluated multi-entry tuples",
     `Quick,
     () => {
-      let utility = Haz3lcore.ProjectorInfo.utility;
+      let utility = Haz3lcore.ProjectorInfo.utility_shown;
       let s =
         eval_probe_sample("let p : (a=Int, Int) = (1, _=2) in ^^probe(p)");
       check(
