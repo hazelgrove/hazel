@@ -1446,7 +1446,7 @@ let slides = (~speed_level, name, of_slides) =>
           of_slides(name)
         ),
         ~f=((name, slide: Haz3lcore.PersistentZipper.t)) => {
-          let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
+          let exp = ParsedCorpus.reference(slide.backup_text);
           let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
           check(
             list(string),

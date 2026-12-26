@@ -10,7 +10,7 @@ module Count = {
 
   let make(n : Int) : T =
     Count(if n < floor then floor else n)
-} in
+};
 
 # Inside Count, make can use the constructor and the private floor. #
 # Outside, a pattern can open a Count.T to read the number. #
@@ -19,7 +19,7 @@ let read(c : Count.T) =
   case c
   | Count(n) => n
   end
-in
+;
 
 test read(Count.make(-1)) == 0 end;
 

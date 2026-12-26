@@ -99,18 +99,18 @@ type error = {
   text: string,
 };
 
-let errors_of = (src: string): list(error) => {
+let errors_of = (~root, src: string): list(error) => {
   /* as the slide registries and the scratch editor load it */
   let editor =
     PersistentZipper.of_slide_text(src)
-    |> PersistentZipper.unpersist(~root=Exp)
-    |> Editor.Model.mk(~root=Exp);
+    |> PersistentZipper.unpersist(~root)
+    |> Editor.Model.mk(~root);
   let statics =
     CachedStatics.init(
       ~settings=Language.CoreSettings.on,
       ~is_dynamic_term=false,
       ~stitch=Fn.id,
-      ~root=Exp,
+      ~root,
       editor.state.zipper,
     );
   let collection =
@@ -193,7 +193,8 @@ let complaint = (~meant: meant, src: string): option(string) => {
       }
     );
   let (outside, inside) =
-    List.partition_tf(errors_of(src), ~f=e =>
+    List.partition_tf(
+      errors_of(~root=ParsedCorpus.root_for(meant.slide), src), ~f=e =>
       Option.exists(part_line, ~f=start => e.line < start)
     );
   let list =

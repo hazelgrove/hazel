@@ -71,7 +71,7 @@ let check_file = (path: string) => {
   let text = Stdlib.In_channel.(with_open_bin(path, input_all));
   ProgramEntries.check(
     ~what=path,
-    AtOnce.exp(ParsedCorpus.normalize(text)),
+    ParsedCorpus.term(~root=ParsedCorpus.root_for(path), text),
   );
 };
 

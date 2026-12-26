@@ -12,25 +12,25 @@
 # A. TYPE ABSTRACTION AND INSTANTIATION #
 
 # 1. typfun a -> e has the poly type poly a -> T #
-let id : poly a -> a -> a = typfun a -> fun x -> x in
+let id : poly a -> a -> a = typfun a -> fun x -> x;
 
 # 2. Instantiate with @<Type> in expression position #
 test id@<Int>(1) == 1 end;
 test id@<String>("hi") == "hi" end;
 
 # 3. Instantiation gives an ordinary value; id(1) without it is an error #
-let id_int : Int -> Int = id@<Int> in
+let id_int : Int -> Int = id@<Int>;
 
 # 4. Write the type parameter where the call supplies its type. #
 # This means let id2 = typfun a -> fun x : a -> x #
-let id2@<a>(x : a) = x in # id2 : poly a -> a -> a #
+let id2@<a>(x : a) = x; # id2 : poly a -> a -> a #
 test id2@<Bool>(true) end;
 
 # 5. Inside typfun a, a is abstract: x : a supports no Int or String #
 # operations (fun x : a -> x + 1 is an error), only passing x around #
 
 # 6. Poly types are equal up to renaming of bound type variables #
-let id3 : poly b -> b -> b = id in
+let id3 : poly b -> b -> b = id;
 
 
 # B. SEVERAL TYPE PARAMETERS #
@@ -38,31 +38,31 @@ let id3 : poly b -> b -> b = id in
 # 7. One binder group takes all its type arguments at once. #
 # @<...> must supply exactly that many: const@<Int> is an error #
 let const : poly a, b -> (a, b) -> a =
-  typfun a, b -> fun (x, _) -> x in
+  typfun a, b -> fun (x, _) -> x;
 test const@<Int, String>(2, "hi") == 2 end;
 
 # 8. Curried poly takes one type at a time, so it can be partially instantiated #
 let swap : poly a -> poly b -> (a, b) -> (b, a) =
-  typfun a -> typfun b -> fun (x, y) -> (y, x) in
+  typfun a -> typfun b -> fun (x, y) -> (y, x);
 test swap@<Int>@<Bool>(1, true) == (true, 1) end;
-let swap_int = swap@<Int> in # swap_int : poly b -> (Int, b) -> (b, Int) #
+let swap_int = swap@<Int>; # swap_int : poly b -> (Int, b) -> (b, Int) #
 test swap_int@<String>(1, "s") == ("s", 1) end;
 
 
 # C. POLYMORPHIC VALUES #
 
 # 9. Any value can be polymorphic, not just functions #
-let empty : poly a -> [a] = typfun a -> [] in
+let empty : poly a -> [a] = typfun a -> [];
 test empty@<Int> == [] end;
 test 1 :: empty@<Int> == [1] end;
 
 # 10. Instantiate before matching: patterns do not match poly values #
-let nothing : poly a -> Option(a) = typfun a -> None in
+let nothing : poly a -> Option(a) = typfun a -> None;
 let is_none =
   case nothing@<Int>
   | None => true
   | Some(_) => false
-  end in
+  end;
 test is_none end;
 
 
@@ -75,7 +75,7 @@ let length : poly a -> [a] -> Int =
     case xs
     | [] => 0
     | _ :: tl => 1 + length@<a>(tl)
-    end in
+    end;
 test length@<String>(["a", "b"]) == 2 end;
 
 # 12. With several binders, pass them all along: map@<a, b> #
@@ -84,7 +84,7 @@ let map : poly a, b -> ([a], a -> b) -> [b] =
     case xs
     | [] => []
     | hd :: tl => f(hd) :: map@<a, b>(tl, f)
-    end in
+    end;
 test map@<Int, String>([1, 2, 3], string_of_int) == ["1", "2", "3"] end;
 
 
@@ -99,30 +99,30 @@ let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
     case o
     | None => None
     | Some(x) => Some(f(x))
-    end in
+    end;
 test map_option@<Int, String>(Some(1), string_of_int) == Some("1") end;
 
 # 14. And over user-defined ones #
 type Result(err, ok) =
   + Error(err)
-  + Ok(ok) in
+  + Ok(ok);
 let ok_or : poly e, a -> (Result(e, a), a) -> a =
   typfun e, a -> fun (r, default) ->
     case r
     | Ok(x) => x
     | Error(_) => default
-    end in
+    end;
 test ok_or@<String, Int>(Error("no"), 0) == 0 end;
 
 type Tree(a) =
   + Leaf
-  + Node(Tree(a), a, Tree(a)) in
+  + Node(Tree(a), a, Tree(a));
 let size : poly a -> Tree(a) -> Int =
   typfun a -> fun t ->
     case t
     | Leaf => 0
     | Node(l, _, r) => size@<a>(l) + 1 + size@<a>(r)
-    end in
+    end;
 test size@<Bool>(Node(Leaf, true, Node(Leaf, false, Leaf))) == 2 end;
 
 # 15. Constructors are polymorphic: Ok : poly err, ok -> ok -> Result(err, ok). #
@@ -134,16 +134,16 @@ test Some@<Int>(1) == Some(1) end;
 
 # 16. A parameter can be polymorphic and used at several types #
 let apply_both : poly a, b -> (poly c -> c -> c, a, b) -> (a, b) =
-  typfun a, b -> fun (f, x, y) -> (f@<a>(x), f@<b>(y)) in
+  typfun a, b -> fun (f, x, y) -> (f@<a>(x), f@<b>(y));
 test apply_both@<Int, String>(id, 3, "hi") == (3, "hi") end;
 
 # 17. Functions can return polymorphic values #
 let pick : Bool -> poly a -> (a, a) -> a =
-  fun first -> typfun a -> fun (x, y) -> if first then x else y in
+  fun first -> typfun a -> fun (x, y) -> if first then x else y;
 test pick(false)@<Int>(1, 2) == 2 end;
 
 # 18. Tuples and labeled tuples can hold them #
-let fns = (ident = id, k = const) in
+let fns = (ident = id, k = const);
 test fns.ident@<Bool>(true) end;
 test fns.k@<Int, Bool>(1, false) == 1 end;
 
@@ -154,7 +154,7 @@ test fns.k@<Int, Bool>(1, false) == 1 end;
 module Pairs = {
   let dup : poly a -> a -> (a, a) = typfun a -> fun x -> (x, x);
   let swap = swap
-} in
+};
 test Pairs.dup@<Int>(1) == (1, 1) end;
 test Pairs.swap@<Int>@<Bool>(1, true) == (true, 1) end;
 
@@ -163,16 +163,16 @@ test Pairs.swap@<Int>@<Bool>(1, true) == (true, 1) end;
 
 # 20. A lowercase type variable that nothing binds is quantified by the #
 # let it is written in: this is poly a -> a -> a. Uses still need @<...> #
-let same : a -> a = fun x -> x in
+let same : a -> a = fun x -> x;
 test same@<Int>(1) == 1 end;
 
 # 21. Without an annotation on the name, those of the parameters and of the #
 # result count, in the order they are written: poly a, b -> (a, b) -> a #
-let first((x, y) : (a, b)) : a = x in
+let first((x, y) : (a, b)) : a = x;
 test first@<Int, Bool>(1, true) == 1 end;
 
 # 22. typfun can be left out wherever the type is a poly #
-let nil : poly a -> [a] = [] in
+let nil : poly a -> [a] = [];
 test nil@<Int> == [] end;
 
 # 23. a is in scope in the definition. A recursive call needs @<...>, too #
@@ -180,7 +180,7 @@ let len : [a] -> Int = fun xs ->
   case xs
   | [] => 0
   | _ :: tl => 1 + len@<a>(tl)
-  end in
+  end;
 test len@<Bool>([true, false]) == 2 end;
 
 # 24. In a signature, each line has type variables of its own #
@@ -190,7 +190,7 @@ module Fns : {
 } = {
   let id = fun x -> x;
   let pair = fun x -> fun y -> (x, y)
-} in
+};
 test Fns.id@<Int>(1) == 1 end;
 test Fns.pair@<Int, Bool>(1)(true) == (1, true) end;
 
@@ -204,14 +204,14 @@ test Fns.pair@<Int, Bool>(1)(true) == (1, true) end;
 # I. NAMING AND SCOPING #
 
 # 26. Type variables are lowercase by convention; capitalized names work too #
-let id4 : poly A -> A -> A = typfun A -> fun x -> x in
+let id4 : poly A -> A -> A = typfun A -> fun x -> x;
 test id4@<Int>(4) == 4 end;
 
 # 27. A binder shadows an outer type alias or type variable of the same name #
-type a = Int in
-let f : poly a -> a -> a = typfun a -> fun x -> x in
+type a = Int;
+let f : poly a -> a -> a = typfun a -> fun x -> x;
 test f@<Bool>(true) end;
-let g : poly a -> poly a -> a -> a = typfun a -> typfun a -> fun x -> x in
+let g : poly a -> poly a -> a -> a = typfun a -> typfun a -> fun x -> x;
 test g@<Int>@<String>("s") == "s" end; # the inner a wins #
 
 # 28. poly vs abs: poly a -> T is the type of polymorphic values. #

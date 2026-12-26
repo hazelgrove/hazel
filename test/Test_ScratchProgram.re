@@ -1,0 +1,194 @@
+open Alcotest;
+open Haz3lcore;
+open Language;
+open Test_Evaluator_Prelude;
+module Laws = Test_Evaluator_ModuleLaws;
+let root = ScratchProgram.root;
+let load = text => PersistentZipper.from_backup_text(text, ~root);
+let typed = text => Parser.to_zipper(~root, text) |> Option.value_exn;
+let observe = (term, own) => {
+  let probes = {
+    all: false,
+    own,
+  };
+  let (map, elab) = statics_with_probes(~check_entries=false, probes, term);
+  let eval_info = eval_info_with_probes(probes, term, map);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let values =
+    List.map(
+      own,
+      ~f=id => {
+        let info = Statics.Map.lookup_exp(id, map) |> Option.value_exn;
+        let ty =
+          Typ.normalize(info.ctx, info.elab_syn_ty) |> Typ.all_ids_temp;
+        let samples =
+          Id.Map.find(state.probes, id) |> Option.value(~default=[]);
+        (
+          ty,
+          List.map(samples, ~f=(s: Sample.t) =>
+            printed_with_ascriptions(s.value)
+          ),
+        );
+      },
+    );
+  let tests =
+    TestMap.to_list(state.tests)
+    |> List.map(~f=((_, rs)) => TestStatus.show(TestMap.joint_status(rs)));
+  (ErrorPrint.all(map), tests, values);
+};
+let run = z => {
+  let term = MakeTerm.from_zip_for_sem(z, ~root).term;
+  observe(term, ScratchProgram.result_probes(~root, term));
+};
+[@deriving sexp]
+type observations = (list(string), list(string), list(list(string)));
+let snapshot = ((errors, tests, values)) =>
+  sexp_of_observations((
+    List.sort(errors, ~compare=String.compare),
+    tests,
+    List.map(values, ~f=snd),
+  ))
+  |> Sexplib.Sexp.to_string_hum;
+let reference = () => {
+  let dir =
+    List.find_exn(
+      ["hazel-programs/docs/reference", "../hazel-programs/docs/reference"],
+      ~f=Stdlib.Sys.file_exists,
+    );
+  let golden =
+    List.find_exn(
+      ["test/goldens/reference", "goldens/reference"],
+      ~f=Stdlib.Sys.file_exists,
+    );
+  ParsedCorpus.find_hz(dir)
+  |> List.iter(~f=path => {
+       let name = Filename.basename(path);
+       let text = In_channel.read_all(path);
+       let z = load(text);
+       check(
+         string,
+         name,
+         Util.StringUtil.strip_final_newline(text),
+         MarkerParse.to_text(z),
+       );
+       let expected =
+         In_channel.read_all(Filename.concat(golden, name ++ ".sexp"));
+       check(string, name, expected, snapshot(run(z)) ++ "\n");
+     });
+};
+let programs = {
+  open QCheck.Gen;
+  let* (defs, scope) = Laws.gen_items(~depth=0, []);
+  let* (leaf, _) = Laws.gen_use(scope);
+  let* test = oneof_list(["true", "false", "1"]);
+  let+ result = oneof_list([leaf, "z + 2", "(let n = 2 in n + z)"]);
+  let prefix = "let z = 7; let g = string_length; " ++ defs;
+  let body = "test " ++ test ++ " end; " ++ result;
+  (
+    prefix ++ "; " ++ body,
+    String.substr_replace_all(prefix, ~pattern="; ", ~with_=" in ")
+    ++ " in "
+    ++ body,
+  );
+};
+let agrees = ((slide, expression)) => {
+  let (ty, errors, tests, _, v) = Laws.observations(expression);
+  let (errors', tests', values) = run(load(slide));
+  check(list(string), slide, errors, errors');
+  check(list(string), "test results", tests, tests');
+  check(
+    list(
+      pair(
+        testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal),
+        list(string),
+      ),
+    ),
+    "expression probes",
+    [(ty, [v])],
+    values,
+  );
+  true;
+};
+let tests = (
+  "ScratchProgram",
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=100,
+    "A slide agrees with in",
+    QCheck.make(~print=fst, programs),
+    agrees,
+  )
+  @ [
+    test_case(
+      "Reference slides keep their errors, tests and expression values",
+      `Slow,
+      reference,
+    ),
+    test_case(
+      "Typing, saving and loading preserve each expression result",
+      `Quick,
+      () => {
+        let text = "let x = 1; let y = x + 1; test y == 2 end; y; x + y";
+        let z = typed(text);
+        let persisted = PersistentZipper.persist(z);
+        List.iter(
+          [z, PersistentZipper.unpersist(persisted, ~root), load(text)],
+          ~f=z => {
+            let (errors, tests, values) = run(z);
+            check(list(string), "errors", [], errors);
+            check(int, "one test", 1, List.length(tests));
+            check(
+              list(list(string)),
+              "values",
+              [["2"], ["3"]],
+              List.map(values, ~f=snd),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Structural edits retain the slide root",
+      `Quick,
+      () => {
+        let z = load("let x = 1; let y = x + 1; y");
+        let syntax = CachedSyntax.init(~root, z);
+        let updated =
+          switch (
+            CompositionGo.Public.go(
+              ~syntax,
+              ~z,
+              ~a=Update(Definition, "x", "2"),
+            )
+          ) {
+          | Ok(z) => z
+          | Error(e) => fail(Action.Failure.show(e))
+          };
+        let (errors, _, values) = run(updated);
+        check(list(string), "errors", [], errors);
+        check(
+          list(list(string)),
+          "updated use",
+          [["3"]],
+          List.map(values, ~f=snd),
+        );
+      },
+    ),
+    test_case("One expression is a slide", `Quick, () =>
+      List.iter(
+        ["1 + 2", "(fun x -> x)(3)", "let x = 1 in x + 2"],
+        ~f=text => {
+          let (errors, _, values) = run(typed(text));
+          check(list(string), text, [], errors);
+          check(
+            list(list(string)),
+            text,
+            [["3"]],
+            List.map(values, ~f=snd),
+          );
+        },
+      )
+    ),
+  ],
+);

@@ -30,10 +30,11 @@ let tests = (
               In_channel.read_all(path)
               |> Util.StringUtil.trim_leading
               |> Util.StringUtil.strip_final_newline;
-            switch (FastParse.of_text(~root=Exp, src)) {
+            let root = ParsedCorpus.root_for(path);
+            switch (FastParse.of_text(~root, src)) {
             | None => ()
             | Some(seg) =>
-              let exp = MakeTerm.go(seg).term;
+              let exp = MakeTerm.go_at((root, seg)).term;
               for (literal_index in 0 to edits_per_program - 1) {
                 Test_Evaluator_Properties.check_incremental_against_fresh_after_edit(
                   ~step_limit=200000,

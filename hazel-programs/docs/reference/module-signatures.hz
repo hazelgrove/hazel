@@ -10,10 +10,10 @@
 # A signature can also hide a definition. See Hidden Types. #
 
 # 12. Module matching its signature #
-module M : {let x : Int} = {let x = 42} in
+module M : {let x : Int} = {let x = 42};
 
 # 13. Empty signature #
-module M : {} = {} in
+module M : {} = {};
 
 # 14. Type members in a signature are checked #
 module M : {
@@ -22,7 +22,7 @@ module M : {
 } = {
   type T = Int;
   let x = 4
-} in
+};
 
 # 15. Nested module declared in a signature #
 module Outer : {
@@ -31,21 +31,21 @@ module Outer : {
 } = {
   module Inner = {let x = 1};
   let y = 2
-} in
-let v = Outer.Inner.x + Outer.y in
+};
+let v = Outer.Inner.x + Outer.y;
 
 # 16. Lowercase nested module in a signature #
-let outer : {let inner : {let x : Int}} = {let inner = {let x = 1}} in
+let outer : {let inner : {let x : Int}} = {let inner = {let x = 1}};
 
 # 17. Signature bound to a type alias #
-type MT = {let x : Int} in
-let m : MT = {let x = 4} in
+type MT = {let x : Int};
+let m : MT = {let x = 4};
 
 
 # D. SIGNATURE ERRORS #
 
 # 18. Error: member type doesn't match signature #
-module M : {let x : Int} = {let x = true} in
+module M : {let x : Int} = {let x = true};
 
 # 19. Error: one matching, one non-matching member #
 module M : {
@@ -54,7 +54,7 @@ module M : {
 } = {
   let x = 1;
   let y = 2
-} in
+};
 
 # 20. Error: module is missing a required member #
 module M : {
@@ -64,24 +64,24 @@ module M : {
 } = {
   let x = 1;
   let y = true
-} in
+};
 
 # 20a. Error: a nested module missing a member #
 module Outer : {module Inner : {let x : Int; let y : Int}} = {
   module Inner = {let x = 1}
-} in
+};
 
 # 20b. Error: a destructured member with the wrong type #
-module P : {let a : Int; let b : Int} = {let (a, b) = (1, "s")} in
+module P : {let a : Int; let b : Int} = {let (a, b) = (1, "s")};
 
 # 20c. A hole binder may still bind the missing member: nothing is reported #
-module M : {let x : Int; let y : Int} = {let x = 1; let ? = 2} in
+module M : {let x : Int; let y : Int} = {let x = 1; let ? = 2};
 
 # 21. Error: empty module missing all members #
 module M : {
   let x : Int;
   let y : Bool
-} = {} in
+} = {};
 
 # 22. Error: type member differs from the signature's #
 module M : {
@@ -90,22 +90,22 @@ module M : {
 } = {
   type T = Bool;
   let x = true
-} in
+};
 
 # 23. Error: a member declared twice in a signature #
-let d : {let x : Int; let x : Bool} = {let x = 1} in
+let d : {let x : Int; let x : Bool} = {let x = 1};
 
 # 24. Error: a signature declares a member by name #
-let e : {let (a, b) : (Int, Int)} = {} in
+let e : {let (a, b) : (Int, Int)} = {};
 
 # 25. Error: a hole-typed member is still required #
-let m : {let x : ?} = {let y = 1} in
+let m : {let x : ?} = {let y = 1};
 
 # 26. A type variable passed into a signature that declares a type member #
 # of the same name keeps its meaning: the member does not capture it. #
 let f : poly a -> {type X = Int; let v : a -> Int} =
-  typfun a -> {type X = Int; let v = fun x -> 1} in
-let g = typfun X -> f@<X> in
+  typfun a -> {type X = Int; let v = fun x -> 1};
+let g = typfun X -> f@<X>;
 
 
 # E. MEMBERS A SIGNATURE DOES NOT LIST #
@@ -121,26 +121,26 @@ module Stack : {
   let empty = [];
   let push = fun (x, s) -> x :: s;
   let top = fun s -> case s | h :: _ => h | [] => default end
-} in
-let t = Stack.top(Stack.push(1, Stack.empty)) in
+};
+let t = Stack.top(Stack.push(1, Stack.empty));
 
 # 28. Error: a member that is left out is not in the module #
-let hidden = Stack.default in
+let hidden = Stack.default;
 
 # 29. So may one that is written out as an argument #
-let greet = fun (m : {let name : String}) -> "hello " ++ m.name in
-let g1 = greet({let first = "Ada"; let name = first ++ "!"}) in
+let greet = fun (m : {let name : String}) -> "hello " ++ m.name;
+let g1 = greet({let first = "Ada"; let name = first ++ "!"});
 
 # 30. Error: a variable must have exactly the members, so that none is #
 # dropped unseen #
-module Bob = {let name = "Bob"; let email = "bob@example.com"} in
-let g2 = greet(Bob) in
+module Bob = {let name = "Bob"; let email = "bob@example.com"};
+let g2 = greet(Bob);
 
 # 31. Writing the signature at the module leaves out the others #
-let g3 = greet((Bob : {let name : String})) in
-module Named : {let name : String} = Bob in
-let g4 = greet(Named) in
+let g3 = greet((Bob : {let name : String}));
+module Named : {let name : String} = Bob;
+let g4 = greet(Named);
 
 # 32. Bob keeps all of its own #
-let e = Bob.email in
+let e = Bob.email;
 ¿

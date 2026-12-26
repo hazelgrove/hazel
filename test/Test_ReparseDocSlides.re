@@ -21,7 +21,8 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
          anyway — projector MODELS embed freshly-minted ids per
          materialization. The meaningful contract is text-level. */
       let text = slide.editor.zipper.backup_text;
-      let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+      let z =
+        PersistentZipper.from_backup_text(text, ~root=slide.editor.root);
       check(
         string,
         name ++ ": load path reproduces the committed text",
@@ -32,10 +33,10 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
         FastParse.of_text(
           ~materialize=Triggers.invoked_projector,
           ~collect_refractors=true,
-          ~root=Exp,
+          ~root=slide.editor.root,
           String.strip(text),
         ),
-        ParsedCorpus.to_segment(~root=Exp, text),
+        ParsedCorpus.to_segment(~root=slide.editor.root, text),
       ) {
       | (None, _) => () /* fallback slide (menhir gap): fidelity checked above */
       | (Some(_), None) =>
@@ -52,8 +53,8 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
             }).
               exp
           )(
-            MakeTerm.go(fast_segment).term,
-            MakeTerm.go(reparsed_segment).term,
+            MakeTerm.go_at((slide.editor.root, fast_segment)).term,
+            MakeTerm.go_at((slide.editor.root, reparsed_segment)).term,
           ),
         )
       };

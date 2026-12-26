@@ -24,36 +24,36 @@ let fold = ^^fold((
       )
     )
   )
-)) in
+));
 
 # B. Projectors applying to specific data literals.  #
 #    These can be applied using alt/option-l.        #
 #    Three base types literals use inline views:     #
 
-let guard: Bool = ^^check(true) in
-let phase: Int = ^^slider(44) in
-let float: Float = ^^sliderf(79.00) in
+let guard: Bool = ^^check(true);
+let phase: Int = ^^slider(44);
+let float: Float = ^^sliderf(79.00);
 
 #    One ADT uses a tab-style two-line view.         #
 #    See the `Cards` slide for more information.     #
-let card: (+Spades, +Jack) = ^^card((Spades, Jack)) in
+let card: (+Spades, +Jack) = ^^card((Spades, Jack));
 
 # Inline error decorations (same as for tokens)      #
 
-let (a:Int, f: Bool) = ^^check(true), ^^slider(28) in
+let (a:Int, f: Bool) = ^^check(true), ^^slider(28);
 
 # The String base type get a multiline view:         #
 
-let _ = ^^text("") in
-let __ = ^^text("\n") in
-let ___ = ^^text("a") in
-let ____ =^^text("shift\n")in
-let _____ =^^text("\nmalicious") in
-let ______ = ^^text("a\n shift\n   malicious")in
+let _ = ^^text("");
+let __ = ^^text("\n");
+let ___ = ^^text("a");
+let ____ =^^text("shift\n");
+let _____ =^^text("\nmalicious");
+let ______ = ^^text("a\n shift\n   malicious");
 
 # Multiline error decorations #
 
-let box: Int = ^^text("\nmalicious") in
+let box: Int = ^^text("\nmalicious");
 
 # The bottom toggle or backspace removes projectors. #
 # Projectors are preserved on in-editor copy/paste   #

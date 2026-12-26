@@ -1,11 +1,11 @@
 # Hazel Language Quick Reference #
 
 # Empty holes stand for missing expressions, patterns, or types #
-let empty_hole = ¿ in
+let empty_hole = ¿;
 
 # Non-empty holes are the red boxes around type errors #
 # (you can still run programs with non-empty holes) #
-let non_empty_hole : Int = true in
+let non_empty_hole : Int = true;
 
 let warnings = (
   # Warnings are orange boxes around unused variables #
@@ -14,55 +14,55 @@ let warnings = (
   (let _x = 0 in 1),
   # ...and so does the presence of an empty hole in the unused variable's scope #
   (let x = 0 in ¿)
-) in
+);
 
 # Booleans #
-let bool: Bool = true in
-let operators = !true && false || true in
+let bool: Bool = true;
+let operators = !true && false || true;
 
-let conditional = if !true then 1 else 2 in
+let conditional = if !true then 1 else 2;
 
 # Integers #
-let num = 1 : Int in 
-let arithmetic = -num*1 + 2/3 - 4**5 in
+let num = 1 : Int;
+let arithmetic = -num*1 + 2/3 - 4**5;
 let comparison =
   (0 == 0, 0 < 1, 1 <= 1, 2 > 1, 1 >= 1 )
-in
+;
 
 # Integers are unlimited by default #
-let big_num: Int = 10000000000000000000000000 in
+let big_num: Int = 10000000000000000000000000;
 # Use SInt for fixed-width system integers: a number too large for one is an error #
-let bad_num: SInt = 1000000000000000000000000 in
+let bad_num: SInt = 1000000000000000000000000;
 # Use Nat for non-negative integers #
-let nat : Nat = 5 in
+let nat : Nat = 5;
 
 # Floating Point Numbers #
-let float: Float = 0.1 in
-let arithmetic = 0. *. 1. +. 2. /. 3. -. 4. **. 5. in
+let float: Float = 0.1;
+let arithmetic = 0. *. 1. +. 2. /. 3. -. 4. **. 5.;
 let comparison =
   (0. ==. 0., 0. <. 1., 1. <=. 1., 2. >. 1., 1. >=. 1.)
-in
+;
 
 # "use" lets you set the default number format #
 # for literals and operators. #
 let natural = 
   use Nat in 
   1 + 2 * 5 
-in
+;
 
 # Strings #
-let string = "Hello, world!" in 
-let concatenation  = string ++ " Goodbye." in
-let comparison = string == "Hello, world!" in
+let string = "Hello, world!";
+let concatenation  = string ++ " Goodbye.";
+let comparison = string == "Hello, world!";
 
 # Tuples (Destructured with let expressions) #
 let tuple : (Int, Bool, (Bool, Int)) =
-  (1, true, (false, 3)) in
-let (a, b, (c, d)) = tuple in
+  (1, true, (false, 3));
+let (a, b, (c, d)) = tuple;
 
 # Functions (Take a single argument which can be a tuple) #
 let y : (Int, Int, Int) -> Int =
-  fun (m, x, b) -> m * x + b in
+  fun (m, x, b) -> m * x + b;
 
 # Recursive Functions (Arrow type annotation required) #
 let double_recursively : Int -> Int =
@@ -70,26 +70,26 @@ let double_recursively : Int -> Int =
     if n == 0
     then 0
     else double_recursively(n - 1) + 2
-in
+;
 
 # Mutual Recursion (bind tuples of functions) #
 let (even : Int -> Bool, odd : Int -> Bool) = (
   fun n -> if n == 0 then true else odd(n - 1),
   fun n -> if n == 0 then false else even(n - 1)
 )
-in
+;
 
 # Lists #
-let empty_list : [Int] = [] in
-let non_empty_list : [Int] = 1::2::3::[] in
-let list_literals : [Int] = [1, 2, 3] in
+let empty_list : [Int] = [];
+let non_empty_list : [Int] = 1::2::3::[];
+let list_literals : [Int] = [1, 2, 3];
 let length : [Int] -> Int =
   fun xs ->
     case xs
     | [] => 0
     | _hd::tl => 1 + length(tl)
     end
-in
+;
 let has_at_least_two_elements : [Int] -> Bool =
   fun xs ->
     case xs
@@ -97,13 +97,13 @@ let has_at_least_two_elements : [Int] -> Bool =
     | _::[] => false
     | _::_::_ => true
     end 
-in
+;
 
 # Algebraic Data Types #
 type Exp =
   + Var(String)
   + Lam(String, Exp)
-  + Ap(Exp, Exp) in
+  + Ap(Exp, Exp);
 let exp_equal: (Exp, Exp) -> Bool =
   fun es ->
     case es
@@ -114,33 +114,33 @@ let exp_equal: (Exp, Exp) -> Bool =
       exp_equal(e1, e3) && exp_equal(e2, e4)
     | _ => false
     end
-in
+;
 
 # Void is the built-in empty sum -- a type with no inhabitants. #
 # Eliminating a Void value is "absurd": it can stand in for any type. #
 let absurd : Void -> Int =
   fun v -> case v end
-in
+;
 
 # Parameterized Types #
 # (see the ADTs docs for more on these) #
 type Option(a) =
   + None
-  + Some(a) in
-let x : Option(Bool) = Some(true) in
+  + Some(a);
+let x : Option(Bool) = Some(true);
 
 # Polymorphic Functions #
 # (see the polymorphism docs for more on these) #
 let poly_id: poly a -> a -> a =
   typfun a -> fun x: a -> x
-in
+;
 let map : poly a, b -> ([a], a -> b) -> [b] =
   typfun a, b -> fun (xs, f) ->
     case xs
     | [] => []
     | hd::tl => f(hd)::map@<a, b>(tl, f)
     end
-in
+;
 
 # Tests, separated by semicolons #
 test 2 + 2 == 4 end;

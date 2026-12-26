@@ -39,6 +39,7 @@ let tests =
     Test_Evaluator_Performance.tests,
     Test_Evaluator_Modules.tests,
     Test_Evaluator_ModuleLaws.tests,
+    Test_ScratchProgram.tests,
     Test_Evaluator_Incremental.tests,
     Test_TypesInTerms.tests,
     Test_Evaluator_IncrCorpus.tests,

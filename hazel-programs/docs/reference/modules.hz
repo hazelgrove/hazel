@@ -14,47 +14,47 @@ module Geometry = {
   let origin : Point = (0, 0);
   let manhattan =
     fun (x, y) : Point -> x + y
-} in
+};
 
-let pt : Geometry.Point = (3, 4) in
-let dist : Geometry.Distance = Geometry.manhattan(pt) in
+let pt : Geometry.Point = (3, 4);
+let dist : Geometry.Distance = Geometry.manhattan(pt);
 
 # 2. Empty module #
-module Empty = {} in
+module Empty = {};
 
 # 3. Lowercase `let` works too #
 let colors = {
   let red = 1;
   let green = 2;
   let blue = 3
-} in
-let r = colors.red in
+};
+let r = colors.red;
 
 # 4. Later bindings can reference earlier ones #
 module Counter = {
   let start = 0;
   let next = start + 1;
   let after = next + 1
-} in
+};
 
 # 5. Shadowing: last binding wins #
 module M = {
   let x = 1;
   let x = "hello"
-} in
+};
 
 # 6. Test assertion inside a module #
 module M = {
   test 1 + 1 == 2 end;
   let result = 99
-} in
+};
 
 
 # 6a. Give a module a type and a module that uses it. #
 # The first argument chooses the type of both values in the pair. #
-type Source(a) = { let value : a } in
-module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
-module One = { let value = 1 } in
+type Source(a) = { let value : a };
+module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) };
+module One = { let value = 1 };
 test Twice@<Int>(One).pair == (1, 1) end;
 
 # B. QUALIFIED TYPE ACCESS #
@@ -63,9 +63,9 @@ test Twice@<Int>(One).pair == (1, 1) end;
 module Units = {
   type Meters = Int;
   type Seconds = Int
-} in
-let height : Units.Meters = 170 in
-let duration : Units.Seconds = 60 in
+};
+let height : Units.Meters = 170;
+let duration : Units.Seconds = 60;
 
 # 8. Nested modules and nested type access #
 module Outer = {
@@ -73,43 +73,43 @@ module Outer = {
     type T = Bool;
     let value = true
   }
-} in
-let b : Outer.Inner.T = Outer.Inner.value in
+};
+let b : Outer.Inner.T = Outer.Inner.value;
 
 # 9. Module aliasing propagates type exports #
 module Base = {
   type Id = Int
-} in
+};
 module App = {
   module Db = Base;
   type UserId = Db.Id
-} in
-let uid : App.Db.Id = 42 in
-let uid2 : App.UserId = uid in
+};
+let uid : App.Db.Id = 42;
+let uid2 : App.UserId = uid;
 
 # 10. Variable aliasing propagates type exports too #
 module M = {
   type T = Int
-} in
-let n = M in
-let x : n.T = 5 in
+};
+let n = M;
+let x : n.T = 5;
 
 # 11. Error: nonexistent type member #
 module M = {
   type Real = Int
-} in
-let bad : M.Fake = 1 in
+};
+let bad : M.Fake = 1;
 
 # 11a. Error: a type member is not a value #
-let bad2 = M.Real in
+let bad2 = M.Real;
 
 # 11b. Error: this module has no type members #
-let bad3 : Empty.T = 1 in
+let bad3 : Empty.T = 1;
 
 # 11c. Error: only modules and tuples have members #
-let n = 1 in
-let bad4 = n.x in
+let n = 1;
+let bad4 = n.x;
 
 # 11d. Error: a value that is not a module cannot start a type path #
-let bad5 : n.T = 1 in
+let bad5 : n.T = 1;
 ¿

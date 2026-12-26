@@ -66,7 +66,7 @@ let slide_test_results = (name: string): TestResults.t => {
       name,
       ~equal=String.equal,
     );
-  let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
+  let exp = ParsedCorpus.reference(slide.backup_text);
   let (_, elab) =
     Statics.mk(
       CoreSettings.on,

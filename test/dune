@@ -5,7 +5,7 @@
 ; they share modules.
 
 (executables
- (names haz3ltest perf_budgets runner_standin)
+ (names haz3ltest perf_budgets runner_standin convert_slides)
  (flags
   (:standard -open Core))
  (libraries
@@ -36,6 +36,7 @@
 (alias
  (name files-tests-read)
  (deps
+  (source_tree goldens/reference)
   goldens/colors.tsv
   ../src/web/www/index.html
   ../src/web/www/prebundle.js

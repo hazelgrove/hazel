@@ -1,5 +1,5 @@
 # Tuples can have labels, including ones with special characters or spaces using backticks ` #
-let labeled_tuple = (a=1, b=2.0, c=true, `the-answer`=42, `multi word`="yes") in
+let labeled_tuple = (a=1, b=2.0, c=true, `the-answer`=42, `multi word`="yes");
 
 # These labels can be projected #
 test labeled_tuple.a == 1 end;
@@ -8,96 +8,96 @@ test labeled_tuple.`the-answer` == 42 end;
 test labeled_tuple.`multi word` == "yes" end;
 
 # These can be encoded in the types #
-let typed_lt : (a=Int, b=Float, c=Bool, `the-answer`=Int, `multi word`=String) = labeled_tuple in
+let typed_lt : (a=Int, b=Float, c=Bool, `the-answer`=Int, `multi word`=String) = labeled_tuple;
 
 # Labels are optional and can be interspersed throughout a tuple #
-let mixed_labels : (Int, a=String, Float, flag=Bool) = (1, a="String Value", 2.5, flag=true) in
+let mixed_labels : (Int, a=String, Float, flag=Bool) = (1, a="String Value", 2.5, flag=true);
 
-type Person = (String, age=Int, favorite_color=String) in
+type Person = (String, age=Int, favorite_color=String);
 
 # In a tuple that is written out, labels that are left out are filled in from the type expectation #
-let alice : Person = ("Alice", 22, "Blue") in
+let alice : Person = ("Alice", 22, "Blue");
 test alice.age == 22 end;
 
 # Where a tuple with a single label is expected, a value without that label is put into one #
-let origin = (x=0, y=0) in
-let start : (point=(x=Int, y=Int)) = origin in
+let origin = (x=0, y=0);
+let start : (point=(x=Int, y=Int)) = origin;
 test start.point.x == 0 end;
 
 # But a tuple written there with labels of its own must have the expected label: #
 # (x=0, y=0) in place of origin is an error, as the label point is missing #
-let end_point : (point=(x=Int, y=Int)) = (point=(x=3, y=4)) in
+let end_point : (point=(x=Int, y=Int)) = (point=(x=3, y=4));
 # So labels are inferred for tuples as they are written, where a type is expected. #
 # Giving such a tuple a name can change whether it is accepted. #
 # The same is true of the constructors of a sum type. #
 
 # Explicitly Labeled elements are automatically reordered #
-let bob : Person = (age=25, favorite_color="Red", "Bob") in
+let bob : Person = (age=25, favorite_color="Red", "Bob");
 
 # Destructuring #
-let (bobs_name, age=bobs_age, favorite_color=bobs_favorite_color) = bob in
+let (bobs_name, age=bobs_age, favorite_color=bobs_favorite_color) = bob;
 
 # As Labeled Function Arguments #
-let make_person = fun name=n, age=a -> (n, age=a, favorite_color="red") in
-let consistent_variable_arg = (name="Valid", age=1) in
+let make_person = fun name=n, age=a -> (n, age=a, favorite_color="red");
+let consistent_variable_arg = (name="Valid", age=1);
 let more_people : [Person] = [
   make_person("Bob", 25),                # Labels Elided #
   make_person(name="Alice", age=22),     # Labels Present #
   make_person(age=23, "Mallory"),        # Labels Rearranging #
   make_person(consistent_variable_arg)   # Variables with labels #
-] in
+];
 
 # The arguments left by a partial application are given in the order of the `_`s, or by label #
-let make_aged = make_person(age=_, name=_) in
+let make_aged = make_person(age=_, name=_);
 let same_people : [Person] = [
   make_aged(23, "Mallory"),
   make_aged(name="Mallory", age=23)
-] in
+];
 
 # A single argument left keeps its label too, unless a function of an argument without a label is expected #
-let named_eve = make_person(name="Eve", age=_) in
-let eve : Person = named_eve(age=30) in
-let eve_of_age : Int -> Person = make_person(name="Eve", age=_) in
-let eves : [Person] = map([30, 31], eve_of_age) in
+let named_eve = make_person(name="Eve", age=_);
+let eve : Person = named_eve(age=30);
+let eve_of_age : Int -> Person = make_person(name="Eve", age=_);
+let eves : [Person] = map([30, 31], eve_of_age);
 
 # Labeled args can also be inferred from the type signature #
-let make_name : (first=String, last=String) -> String = fun f, b -> f ++ " " ++ b in
+let make_name : (first=String, last=String) -> String = fun f, b -> f ++ " " ++ b;
 test string_compare(make_name(first="Hay", last="Zul"), "Hay Zul") == Eq end;
 
 # Args can also be used like a tuple and projected #
-let make_name : (first=String, last=String) -> String = fun args -> args.first ++ " " ++ args.last in  
+let make_name : (first=String, last=String) -> String = fun args -> args.first ++ " " ++ args.last;
 
 # Projection over Lists of Labeled Tuples #
 let people : [(name=String, age=Int)] = [
   (name="Alice", age=30),
   (name="Bob", age=25),
   (name="Charlie", age=28)
-] in
-^^probe(people.age);  
+];
+^^probe(people.age);
 ^^probe(people.name);
 # --- Type-level operators for projection and extension --- #
 
 # Type-level projection mirrors expression-level projection #
-let name_only : Person.favorite_color = "Red" in
-let age_only : Person.age = 30 in
+let name_only : Person.favorite_color = "Red";
+let age_only : Person.age = 30;
 
 # Type-level extension mirrors expression-level extension #
-type Base = (a=Int, b=Int, Int) in
-type Extended = Base ... (b=String, c=Int) in
+type Base = (a=Int, b=Int, Int);
+type Extended = Base ... (b=String, c=Int);
 # Extended is (a=Int, b=String, Int, c=Int) #
-let e : Extended = (a=1, b="", 1, c=2) in
+let e : Extended = (a=1, b="", 1, c=2);
 
 # `to_lvs`: Convert a labeled tuple into a list of (label, value) entries #
 # Example: Character attributes as key-value pairs #
-let ^^statics(attributes) = (strength=10, agility=8, intelligence=7, `magic bonus`=2) in       
+let ^^statics(attributes) = (strength=10, agility=8, intelligence=7, `magic bonus`=2);
 let ^^probe(lvs) =   
   ^^statics(to_lvs(attributes)) 
-in  
+;
 
 # `from_lvs`: Convert a list of (label, value) pairs back into a labeled tuple #
 # This is the inverse of `to_lvs` when applied to labeled-only tuples #
-let entries : [(label=String, value=Int)] = [("strength", 10), ("agility", 8), ("intelligence", 7)] in
-let reconstructed = from_lvs(entries) in
+let entries : [(label=String, value=Int)] = [("strength", 10), ("agility", 8), ("intelligence", 7)];
+let reconstructed = from_lvs(entries);
 ^^probe(reconstructed);
 # Edge case: duplicate labels in from_lvs (projection is stuck) #
 ^^fold((
@@ -109,28 +109,28 @@ let reconstructed = from_lvs(entries) in
 # Tuple Extension using `...` #
 # This expression merges two tuples, updating existing labels and appending new ones or unlabeled values to the end #
 # Example: combining experimental measurements with sensor metadata #
-let ^^statics(reading) =(1618033, temperature=22.5,humidity=0.55) in
-let ^^statics(metadata) =(sensor_id="A17",humidity=0.52) in
-let ^^statics(enriched_reading) = reading ... metadata in
+let ^^statics(reading) =(1618033, temperature=22.5,humidity=0.55);
+let ^^statics(metadata) =(sensor_id="A17",humidity=0.52);
+let ^^statics(enriched_reading) = reading ... metadata;
 ^^probe(enriched_reading);
 
 # Singleton unlabeled tuples #
 # Write a single unlabeled field using an underscore #
-let single = (_=1) in
-let typed_single : (_=Int) = (_=42) in
+let single = (_=1);
+let typed_single : (_=Int) = (_=42);
 
 # Useful for extension with just one field #
-let base = (name="Alice", age=30) in
-let ^^probe(extended) = base ... (_="Engineer") in
+let base = (name="Alice", age=30);
+let ^^probe(extended) = base ... (_="Engineer");
 
 # Label Selection and Projection #
-let tup = (a=1,b=2,3,c=4) in        
+let tup = (a=1,b=2,3,c=4);
 # select_labels keeps selected labels and preserves them #   
 ^^probe(select_labels(tup, `a`, `b`));
 # project_labels keeps selected labels but drops label names #
 ^^probe(project_labels(tup, `a`, `b`));
 # omit_labels removes the given labels from the tuple #
-^^probe(omit_labels(tup, `a`, `b`)); 
+^^probe(omit_labels(tup, `a`, `b`));
 # Edge case: project_labels, omit_labels resulting in singleton unlabeled tuple #
 ^^fold((
   let tup = (a=1, b=2, c=3, 4) in
@@ -139,12 +139,12 @@ let tup = (a=1,b=2,3,c=4) in
 ));
 
 # omit_all_labels removes all labels from a tuple #
-let ^^statics(dropped) = omit_all_labels(a=1, b="str", true, c=4) in
-^^probe(dropped); 
+let ^^statics(dropped) = omit_all_labels(a=1, b="str", true, c=4);
+^^probe(dropped);
 
 # Edge case: dropping label of singleton labeled tuple gives a singleton unlabeled tuple #
 let ^^statics(i) = 
-  omit_all_labels((a=1)) in
+  omit_all_labels((a=1));
 ^^probe(i);
 
 # Only a tuple that is written out gets labels from a type. #
