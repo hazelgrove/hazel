@@ -6,7 +6,8 @@ open Haz3lcore;
    probes in the first run and in the others. An edit is of a type (a type
    argument, an annotation, an ascription or an alias, also only from the name of
    a module's type to what that stands for), of a label, of a number,
-   of the patterns: a name is erased, which leaves a hole, or a hole is filled,
+   of the patterns: a name is erased, which leaves a hole, a hole is filled, or a
+   number is changed,
    or of the definitions: one is renamed, added, deleted or swapped with the
    next. What it does not touch keeps its ids, as when a person edits. The
    programs are generated as text, well typed, small, and dense in the forms
@@ -1318,6 +1319,25 @@ let fill_hole = (~index: int, ~wild: bool, exp: Exp.t): option(Exp.t) => {
   );
 };
 
+/* A number in a pattern becomes `n`, by which its branch may come to match a
+   value that it did not, or no longer match one. Whether a hole in a branch
+   before it decides anything depends on that. */
+let edit_pattern_number = (~index: int, ~n: int, exp: Exp.t): option(Exp.t) =>
+  change_one_pattern(
+    ~index,
+    p =>
+      switch (p.term) {
+      | Atom(Int(_)) =>
+        Some({
+          ...p,
+          term: Atom(Int(Bigint.of_int(n))),
+        })
+      /* Only an int literal is edited. */
+      | _ => None
+      },
+    exp,
+  );
+
 /* If `e` is a definition with what follows it: how to put something else after
    the definition, and what follows. */
 let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
@@ -1500,6 +1520,8 @@ type edit =
   | Erase(int)
   /* and whether with `_` */
   | Fill(int, bool)
+  /* and what it becomes */
+  | Pattern_number(int, int)
   /* and whether it can shadow another */
   | Add(int, bool)
   | Delete(int)
@@ -1520,6 +1542,8 @@ let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
   | Erase(index) => erase_name(~index, exp) |> Option.value(~default=exp)
   | Fill(index, wild) =>
     fill_hole(~index, ~wild, exp) |> Option.value(~default=exp)
+  | Pattern_number(index, n) =>
+    edit_pattern_number(~index, ~n, exp) |> Option.value(~default=exp)
   | Add(index, shadows) =>
     add_definition(~index, ~shadows, exp) |> Option.value(~default=exp)
   | Delete(index) =>
@@ -1566,6 +1590,8 @@ let show_edit =
       index,
       wild ? "_" : "a name",
     )
+  | Pattern_number(index, n) =>
+    Printf.sprintf("number %d in a pattern becomes %d", index, n)
   | Add(index, shadows) =>
     Printf.sprintf(
       "a definition added after %d%s",
@@ -1592,9 +1618,10 @@ let show_probing = ({ all, own }: probing): string =>
 let gen_edit = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 7, st)) {
+    switch (QCheck.Gen.int_range(0, 8, st)) {
     | 6 => Erase(index)
     | 7 => Fill(index, percent(30, st))
+    | 8 => Pattern_number(index, QCheck.Gen.int_range(0, 9, st))
     | 0 => Rename(index, percent(70, st))
     | 1 => Add(index, percent(60, st))
     | 2 => Delete(index)
@@ -1774,6 +1801,31 @@ let test_erase_and_fill = () =>
     },
   );
 
+/* A branch after one with a hole comes to match the value, by which the `case`
+   waits, and then no longer does. */
+let test_later_branch_edited = () =>
+  List.iter(
+    [
+      "case 2 + 3 | ? => 1 + 1 | 6 => 2 end",
+      "let f = fun x -> case x | ? => 1 + 1 | 6 => 2 end in f(5) + f(4)",
+      "case (5, 2 * 3) | (?, y) => y + 1 | (6, _) => 2 end",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let becomes = n => apply_edit(Pattern_number(0, n), exp);
+      let probes: Test_Evaluator_Prelude.probes = {
+        all: true,
+        own: [],
+      };
+      Test_Evaluator_Properties.check_incremental_runs(
+        ~same=Alcotest.equal(testable_as_shown),
+        ~msg=src,
+        ~require_comparison=true,
+        List.map([exp, becomes(5), exp], ~f=exp => (probes, exp)),
+      );
+    },
+  );
+
 /* A probe on a module captures the variables that the module reads from around
    it, not its members. */
 let test_module_probe_captures = () => {
@@ -1820,6 +1872,11 @@ let tests = (
       "A name erased where it is bound, and written again",
       `Quick,
       test_erase_and_fill,
+    ),
+    Alcotest.test_case(
+      "A later branch comes to match, and no longer does",
+      `Quick,
+      test_later_branch_edited,
     ),
     Alcotest.test_case(
       "Ids at which the program has another term",
