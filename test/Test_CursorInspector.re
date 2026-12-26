@@ -116,8 +116,8 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
           Web.CursorInspector.label_info_view(~globals, info)
         | InfoPat({ cls, message, _ } as ip) =>
           Web.CursorInspector.pat_view(~globals, cls, message, ip)
-        | InfoMPat({ cls, user_term, marks, ctx, _ }) =>
-          Web.CursorInspector.mpat_view(~globals, ~ctx, cls, user_term, marks)
+        | InfoMPat({ cls, user_term, marks, _ }) =>
+          Web.CursorInspector.mpat_view(cls, user_term, marks)
         | InfoDrv(_)
         | Secondary(_) =>
           fail("the inspector's type views show types and binders")
@@ -674,7 +674,7 @@ let tests = (
   ]
   @ [
     test_case(
-      "a module says what it lacks, and a member too many is named at its name",
+      "a module says what it lacks, and one with members too many what helps",
       `Quick,
       () => {
         let shows = (program, ~is_at, substrings) => {
@@ -699,15 +699,6 @@ let tests = (
           fun
           | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
           | _ => false;
-        let at_name = (name, info: Info.t) =>
-          switch (info) {
-          | InfoPat({ user_term: { term: Var(x), _ }, _ })
-          | InfoMPat({ user_term: { term: Var(x), _ }, _ }) =>
-            String.equal(x, name)
-          | InfoTPat({ user_term: { term: Var(x), _ }, _ }) =>
-            String.equal(TyVar.written(x), name)
-          | _ => false
-          };
         shows(
           "let m : { let x : Int; let y : Int } = { let x = 1 } in m",
           ~is_at=at_module,
@@ -720,13 +711,21 @@ let tests = (
           ~is_at=at_module,
           ["signature: y ;", "inconsistent with expected type"],
         );
-        let too_many = "let m : { let x : Int } = { let x = 1; let z = 2; module N = {}; type U = Int } in m";
-        List.iter(["z", "N", "U"], ~f=name =>
-          shows(
-            too_many,
-            ~is_at=at_name(name),
-            ["does not declare: " ++ name],
-          )
+        shows(
+          "let w = { let x = 1; let z = 2 } in let f = fun (m : { let x : Int }) -> m.x in f(w)",
+          ~is_at=
+            info =>
+              Info.is_error(info)
+              && (
+                switch (info) {
+                | InfoExp({ user_term: { term: Var("w"), _ }, _ }) => true
+                | _ => false
+                }
+              ),
+          [
+            "inconsistent with expected type",
+            "to leave out its other members, write the signature at the module",
+          ],
         );
       },
     ),

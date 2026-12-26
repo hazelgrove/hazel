@@ -41,8 +41,6 @@ let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */
 let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
-/* The same for the pattern, module name or type name of an id */
-let append_mark_at: (Map.t, Id.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for a type; None if it has no info of its own */
 let append_mark_typ: (Map.t, Typ.t, list(Mark.t)) => option(Map.t);
 let map_m:
@@ -75,6 +73,9 @@ let expectation_mismatch_mark:
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
+/* Whether [holds] is true of a type, or of what a name in it stands for. */
+let holds_of_definitions: (Ctx.t, ~holds: Typ.t => bool, Typ.t) => bool;
+
 let put_exp: (Id.t, Info.exp, Map.t) => Map.t;
 let record_program:
   (
@@ -134,6 +135,13 @@ let fold_patterns_with_modes:
     list(Info.pat),
     list(Pat.t),
   );
+/* Whether a module's members that the expected signature does not list are left
+   out ([ModuleHelpers.narrowed]). */
+type leaves_out =
+  | Nothing
+  | At_signature
+  | If_written_out({has_hole: bool});
+
 module type ExpressionStatics = {
   let uexp_to_info_map:
     (
@@ -166,6 +174,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~leaves_out: leaves_out=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

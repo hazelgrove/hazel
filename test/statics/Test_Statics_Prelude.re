@@ -120,8 +120,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     ) =>
     String.equal(n1, n2) && typ_equal(t1, t2)
   | (TypFreePathRoot(n1), TypFreePathRoot(n2)) => String.equal(n1, n2)
-  | (ModuleExtraMembers(ns1), ModuleExtraMembers(ns2)) =>
-    List.equal(String.equal, ns1, ns2)
   | (
       ModuleTypeMemberMismatch({ name: n1, expected: e1, actual: a1 }),
       ModuleTypeMemberMismatch({ name: n2, expected: e2, actual: a2 }),
@@ -191,7 +189,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
-      ModuleExtraMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |

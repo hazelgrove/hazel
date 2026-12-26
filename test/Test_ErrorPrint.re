@@ -309,7 +309,7 @@ let hint_tests = (
     ),
     hint_case(
       "a second name of a module where a type goes",
-      "module M : { type T = Int } = { type T = Int } in module N = M in let y : N = ? in y",
+      "module M : { type T = Int } = { type T = Int; type U = T } in module N = M in let y : N = ? in y",
       [error_on("N", "N is a module, not a type; its types are N.T")],
     ),
     hint_case(
@@ -840,38 +840,39 @@ let tests = [
   (
     "ErrorPrint.Modules",
     [
-      /* A member that doesn't fit is reported beside the missing ones, which
-         come first, and the extra ones, each at its name (2493/F17). */
       test_case(
-        "a mismatched member is reported beside an extra one", `Quick, () =>
-        List.iter(
-          ~f=
-            check_has(
-              "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
-            ),
-          [
-            "Nature of error: Expecting type { let x:Bool }",
-            "Error in term:\n  z\nNature of error: Module has members its signature does not declare: z",
-          ],
+        "a mismatched member is reported, and one that is left out is not",
+        `Quick,
+        () =>
+        reports(
+          "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+          "Nature of error: Expecting type { let x:Bool } but got inconsistent type { let x:Int }",
         )
       ),
+      test_case(
+        "where writing the signature at a module helps, the error says so",
+        `Quick,
+        () => {
+          let help = "; to leave out its other members, write the signature at the module, e\\.g\\. (m : S)";
+          reports(
+            "type S = { let x : Int } in let w = { let h = 1; let x = 2 } in (fun (m : S) -> 0)(w)",
+            "Expecting type S but got inconsistent type { let h:Int; let x:Int }"
+            ++ help,
+          );
+          /* It would lack a member all the same. */
+          reports(
+            "type S = { let x : Int } in let w = { let h = 1 } in (fun (m : S) -> 0)(w)",
+            "Expecting type S but got inconsistent type { let h:Int }$",
+          );
+        },
+      ),
+      /* A member that doesn't fit is reported beside the missing ones, which
+         come first (2493/F17). */
       test_case(
         "a mismatched member is reported beside a missing one", `Quick, () =>
         check_has(
           "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m",
           "Module is missing members required by its signature: y; Expecting type { let x:Bool; let y:Int }",
-        )
-      ),
-      test_case("extra members are reported beside missing ones", `Quick, () =>
-        List.iter(
-          ~f=
-            check_has(
-              "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
-            ),
-          [
-            "Nature of error: Module is missing members required by its signature: y",
-            "Error in term:\n  z\nNature of error: Module has members its signature does not declare: z",
-          ],
         )
       ),
       test_case(

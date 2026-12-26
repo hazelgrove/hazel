@@ -203,8 +203,13 @@ let known: list(exception_) = {
 /* Families of which only the statics is measured. The fast parser reads no
    type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+   goes into a type hole. The last is there for statics; nesting is measured at
+   the other stages by the other nested families. */
+let statics_only = [
+  "nested type holes",
+  "nested proof types with types",
+  "nested mismatched members",
+];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */

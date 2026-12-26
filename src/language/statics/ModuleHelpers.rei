@@ -41,22 +41,29 @@ let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
-/* The items of the list the analyzed signature declares. */
-let declared_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
-/* The values and the types that a module exports and the analyzed signature
-   does not declare: none when a hole item in the signature could declare them. */
-let extra_members:
-  (~ana_items: list(Sig.t), list(Sig.t)) => (list(Var.t), list(Var.t));
-/* Gives each of them its error at its name in the items. The marks returned are
-   of those without a name there, for the module. */
-let mark_extra_members:
-  (
-    ~exported_by: Mod.t => exported,
-    list(Mod.t),
-    (list(Var.t), list(Var.t)),
-    StaticsBase.Map.t
-  ) =>
-  (list(Mark.t), StaticsBase.Map.t);
+/* A module may have more members than the signature it is checked against in two
+   cases, and the others are then left out, values and types alike: one that is
+   written out, as nothing else can use them, and any module at which the
+   signature is written: `(m : S)`, `let a : S = m`, `module M : S = m`.
+
+   The type [ty] of a module without the members that the signature [ana] does not
+   list, and without those of the modules in it. One with a hole item that is left
+   out, or that is written out with one ([~has_hole]), is assumed to have those
+   that it lacks. [~is_inside]: as a module in another is asked about, whose
+   recursive type is not unfolded. */
+let narrowed:
+  (~is_inside: bool=?, ~has_hole: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => Typ.t;
+/* The same if it then fits the signature. */
+let at_written_signature:
+  (~is_inside: bool=?, ~has_hole: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) =>
+  option(Typ.t);
+
+/* An expression of type [ty] cast to [kept], which is [ty] without some members.
+   The cast says nothing new of a member that stays as it is. One with a module in
+   it has the type Unknown(SynSwitch) there, at which `seal` leaves it alone: at its
+   own type a hole item would be gone, which that type does not tell of, and with it
+   what the hole may still become. */
+let leave_out: (Ctx.t, ~kept: Typ.t, Exp.t, Typ.t) => Exp.t;
 
 /* Use the expected type for disagreements already reported on an item. */
 let sealed:

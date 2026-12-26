@@ -602,22 +602,6 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
   | Any(_) => m
   };
 
-let append_mark_at = (m: Map.t, id: Id.t, extra: list(Mark.t)): Map.t =>
-  switch (Map.lookup(id, m)) {
-  | Some(InfoPat({ user_term, _ })) =>
-    append_mark_any(m, Pat(user_term), extra)
-  | Some(InfoMPat({ user_term, _ })) =>
-    append_mark_any(m, MPat(user_term), extra)
-  | Some(InfoTPat({ user_term, _ })) =>
-    append_mark_any(m, TPat(user_term), extra)
-  | Some(
-      InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoMod(_) |
-      InfoSig(_) |
-      Secondary(_),
-    )
-  | None => m
-  };
-
 let map_m = (f, xs, m: Map.t) =>
   List.fold_map(xs, ~init=m, ~f=(m, x) => Tuple2.swap(f(x, m)))
   |> Tuple2.swap;
@@ -1472,34 +1456,13 @@ let at_unknown =
         : None;
     | (Sig(s), Sig(ana)) =>
       let anas = Typ.sig_members(ana);
-      let items =
-        List.map(Typ.resolved_items(s), ~f=item =>
-          (
-            item,
-            switch (Sig.member_of_item(item)) {
-            | Some(Val(x, ty)) =>
-              Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
-            | Some(TypeManifest(_))
-            | None => None
-            },
-          )
+      let items = Typ.resolved_items(s);
+      let changed =
+        Sig.map_values(items, ~f=(x, ty) =>
+          Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
         );
-      List.exists(items, ~f=((_, ty)) => Option.is_some(ty))
-        ? Some(
-            Sig(
-              Closed(
-                ClosedSig.of_items(
-                  List.map(items, ~f=((item, ty)) =>
-                    Option.value_map(ty, ~default=item, ~f=ty =>
-                      Sig.map_typ(_ => ty, item)
-                    )
-                  ),
-                ),
-              ),
-            )
-            |> Typ.temp,
-          )
-        : None;
+      List.equal(phys_equal, items, changed)
+        ? None : Some(Sig(Closed(ClosedSig.of_items(changed))) |> Typ.temp);
     | (Poly(tp, ty), Poly(tp', ana)) =>
       switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
       | Some((tp, ty, ana)) =>
@@ -1875,6 +1838,13 @@ let fold_patterns_with_modes =
     modes,
   );
 
+/* Whether a module's members that the expected signature does not list are left
+   out ([ModuleHelpers.narrowed]). */
+type leaves_out =
+  | Nothing
+  | At_signature
+  | If_written_out({has_hole: bool});
+
 module type ExpressionStatics = {
   let uexp_to_info_map:
     (
@@ -1907,6 +1877,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~leaves_out: leaves_out=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

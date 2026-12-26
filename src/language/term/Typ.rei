@@ -596,6 +596,10 @@ let weak_head_normalize:
 let sig_members:
   (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
 
+/* [ty], the type of an item of a signature, with [f] of each reference to another
+   member of that signature in its place, given the reference itself as a type. */
+let map_member_refs: (~f: (Grammar.member_ref, t) => t, t) => t;
+
 /* The items of a closed signature, each so read. */
 let resolved_items:
   (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.t);
