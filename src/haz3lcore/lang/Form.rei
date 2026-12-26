@@ -39,6 +39,12 @@ module Expansion: {
   let sorted_expansions: sorted_expansions;
   let try_get: (Sort.t, Token.t) => option((FormLabel.t, Util.Direction.t));
   let get: (Sort.t, Token.t) => (FormLabel.t, Util.Direction.t);
+  type place = {
+    local: Sort.t,
+    parent: Sort.t,
+    in_case: Lazy.t(bool),
+  };
+  let typed: (place, Token.t) => (Sort.t, FormLabel.t, Util.Direction.t);
   let is_leading: Token.t => bool;
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
@@ -48,6 +54,7 @@ let remembered_tokens: unit => int;
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
+let is_compound: (FormLabel.t, Sort.t) => bool;
 let classify_label: (Sort.t, FormLabel.t) => (t, Sort.t);
 let parens_form: Sort.t => (t, Sort.t);
 let remold_candidates: (FormLabel.t, Sort.t) => list((t, Sort.t));

@@ -82,37 +82,30 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
   );
 };
 
-/* Quick, as they are light, and the first is the one test that takes every
-   form of term through `form`. */
-let normal_form_tests = [
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the form of a term is a normal form",
-      ~count=300,
-      QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
-      ((e, seed)) =>
-      is_normal_form(Exp(e))
-      && is_normal_form(Exp(with_shadowing(e, seed)))
-    ),
-  ),
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the form of a type with shadowing is a normal form",
+/* The first is the one test meant to take every form of term through `form`.
+   Its 300 deep terms, in the full run, reach nearly all; the 80 shallow ones of
+   the quick run miss some more, mostly arithmetic operators, and which ones
+   depends on the seed. */
+let normal_form_tests =
+  QuickAndSlow.law(
+    ~quick=80,
+    ~count=300,
+    ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    "the form of a term is a normal form",
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ()), QCheck.int),
+    ((e, seed)) =>
+    is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
+  )
+  @ QuickAndSlow.law(
+      ~quick=300,
       ~count=1000,
+      "the form of a type with shadowing is a normal form",
       QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
       ty =>
       is_normal_form(Typ(ty))
-    ),
-  ),
-];
+    );
 
-let read = (text: string): Language.Exp.t =>
-  switch (Haz3lcore.Parser.to_term(text, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("parse failed: " ++ text)
-  };
+let read = AtOnce.exp;
 
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
@@ -622,7 +615,7 @@ module Law = {
     );
   };
 
-  let gen =
+  let gen = (~sizes) =>
     map3(
       (tokens, changes, seeds) =>
         {
@@ -630,34 +623,32 @@ module Law = {
           changes,
           seeds,
         },
-      oneof_list([1, 2, 3, 4, 4, 8]) >>= exp,
+      oneof_list(sizes) >>= exp,
       list_size(oneof_list([0, 1, 1, 2]), change),
       pair(int_bound(1000), int_bound(1000)),
     );
 
-  /* Reading a malformed program takes long, so the quick tests have few. */
-  let test = (speed_level, count) =>
-    QCheck_alcotest.to_alcotest(
-      ~speed_level,
-      QCheck.Test.make(
-        ~name=
-          Printf.sprintf(
-            "equal exactly when the prints read back are (%d pairs)",
-            count,
-          ),
-        ~count,
-        QCheck.make(~print, ~shrink, gen),
-        case => {
-          let (a, b) = programs(case);
-          /* A program and its own print read back are such a pair too. */
-          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
-          && Bool.equal(
-               Printed.equal.exp(a, read_back(a)),
-               same_read_back(a, read_back(a)),
-             );
-        },
-      ),
+  /* Reading a malformed program takes long, and the more so the longer it is,
+     so the quick tests have few and short ones. */
+  let tests = {
+    let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=500,
+      ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
+      "equal exactly when the prints read back are",
+      cases([1, 2, 3]),
+      case => {
+        let (a, b) = programs(case);
+        /* A program and its own print read back are such a pair too. */
+        Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+        && Bool.equal(
+             Printed.equal.exp(a, read_back(a)),
+             same_read_back(a, read_back(a)),
+           );
+      },
     );
+  };
 };
 
 /* A module whose single item is `let <p> = 1`. */
@@ -1411,8 +1402,6 @@ let tests = (
       },
     ),
     print_reads_back_test,
-    Law.test(`Quick, 40),
-    Law.test(`Slow, 500),
-    ...normal_form_tests,
+    ...Law.tests @ normal_form_tests,
   ],
 );
