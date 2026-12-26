@@ -90,6 +90,9 @@ solve only the definition that changed. The rule above is what this needs.
 
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
   `map([1], id)`.
+- A parameter without an annotation, in a function whose type is what is looked for,
+  keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
+  `id@<? -> Int>`, as the function alone is a `? -> Int`.
 - The patterns of a `case` say nothing of its scrutinee.
 - A constructor's type arguments are still found by
   `ConstructorStaticsHelpers.instantiation_args_for`, from the type that is expected.

@@ -1778,6 +1778,41 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         );
       },
     ),
+    test_case(
+      "the type arguments that are found show with the setting only",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("(? : (poly a -> a -> a))(1)", "@< Int >"),
+          ("(? : (poly a, b -> a -> b -> a))(1)(true)", "@< Int , Bool >"),
+          (
+            "(? : (poly a -> a -> a))(fun (x : Int) -> true)",
+            "@< Int -> Bool >",
+          ),
+        ],
+        ~f=((src, args)) => {
+          let node = (~show_implicit_quantifiers) => {
+            let (globals, _, stepper) =
+              stepper_of(~show_implicit_quantifiers, src);
+            render_stepper_model(~globals, stepper);
+          };
+          let dimmed = node => {
+            let texts = implicit_quantifier_texts(node);
+            List.filter(texts, ~f=String.is_prefix(~prefix="@<"));
+          };
+          let on = node(~show_implicit_quantifiers=true);
+          check(list(string), src, [args], dimmed(on));
+          let off = node(~show_implicit_quantifiers=false);
+          check(
+            bool,
+            src ++ ", hidden",
+            false,
+            String.is_substring(H.inner_text(off), ~substring="@<"),
+          );
+        },
+      )
+    ),
     /* Regression (2955/F7): StepperEditor.View.deco must preserve original
        step indices when filtering out ids missing from syntax.term_data, so
        clicking a sibling .step-next tile dispatches its true index. */

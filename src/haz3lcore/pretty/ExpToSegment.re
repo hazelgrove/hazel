@@ -2810,9 +2810,6 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e)
     and+ tp = typ_to_pretty(~settings: Settings.t, t);
-    let id =
-      ImplicitQuantification.has_implicit_id(IdTagged.ids(t))
-        ? Id.derive_implicit(~salt="implicit-typap", Typ.rep_id(t)) : id;
     wrap(exp, e @ [mk_form(ApExpTyp, id, [tp])]);
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
@@ -3492,6 +3489,19 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     and+ t2 = go(t2);
     wrap(typ, t1 @ [mk_form(Ap, id, [t2])]);
   | TypTuple([]) => wrap(typ, [])
+  /* Without a comma, that they are inserted (Inference.apply) shows at the one
+     there is. */
+  | TypTuple([t])
+      when ImplicitQuantification.has_implicit_id(IdTagged.ids(typ)) =>
+    let+ t =
+      go({
+        ...t,
+        annotation: {
+          ...t.annotation,
+          ids: IdTagged.ids(typ),
+        },
+      });
+    wrap(typ, t);
   | TypTuple([t, ...ts]) =>
     /* The bare argument list of `T(a, b)`: its parens are the enclosing
        application's. */

@@ -254,7 +254,8 @@ type form =
 
 /* A definition's parameters and result, over the type variables [names] and
    [outer]. One parameter is of each of [names], so that they have values, or an
-   alias drops the name there, and nothing else has it. */
+   alias drops the name there. The result can be a list of such a one, which is
+   the empty list. */
 let gen_signature = (~aliases, names, outer, fuel, rs): (list(typ), typ) => {
   let (dropped, names) =
     List.partition_tf(names, ~f=_ => Gen.int_bound(4, rs) == 0);
@@ -266,7 +267,36 @@ let gen_signature = (~aliases, names, outer, fuel, rs): (list(typ), typ) => {
       @ List.map(dropped, ~f=a => const(aliases, Int, Var(a))),
       rs,
     );
-  (params, gen_typ(~aliases, ~first_order=true, names @ outer, fuel, rs));
+  let result = gen_typ(~aliases, ~first_order=true, names @ outer, fuel, rs);
+  (
+    params,
+    switch (dropped) {
+    | [a, ..._] when Gen.bool(rs) =>
+      Gen.bool(rs) ? List(Var(a)) : Pair(result, List(Var(a)))
+    | []
+    | [_, ..._] => result
+    },
+  );
+};
+
+/* This signature with a result that is of type [want] at some type arguments, and
+   the one that says so; or None if it has no variable for that. */
+let at_result =
+    ((params, result): (list(typ), typ), names, want: typ)
+    : option(((list(typ), typ), (string, typ))) => {
+  let given =
+    List.find(names, ~f=a =>
+      List.exists(params, ~f=t => Poly.equal(t, Var(a)))
+    );
+  switch (given, result, want) {
+  | (_, List(Var(a)), List(t))
+      when
+        List.mem(names, a, ~equal=String.equal)
+        && !List.exists(params, ~f=t => Poly.equal(t, Var(a))) =>
+    Some(((params, result), (a, t)))
+  | (Some(a), _, _) => Some(((params, Var(a)), (a, want)))
+  | (None, _, _) => None
+  };
 };
 
 let arrows = (params, result: typ): typ =>
@@ -280,6 +310,12 @@ let gen_typ_args = (~aliases, names, fuel, rs): list((string, typ)) =>
 
 let print_typ_args = (args: list((string, typ))): string =>
   String.concat(List.map(args, ~f=((_, t)) => print(t)), ~sep=", ");
+
+/* Whether each type variable of [t] has a value in scope. */
+let has_values = (env, t: typ): bool =>
+  List.for_all(vars(expand(t)), ~f=a =>
+    List.exists(env.values, ~f=((_, t)) => Poly.equal(t, Var(a)))
+  );
 
 /* [ill]: some literals have the wrong type, the same ones on both sides. */
 let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
@@ -307,14 +343,14 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       | None => failf("no value of type %s", a)
       }
     | List(t) =>
-      switch (fuel <= 1 ? 0 : Gen.int_bound(2, rs)) {
+      switch (fuel <= 1 || !has_values(env, t) ? 0 : Gen.int_bound(2, rs)) {
       | 0 => same("[]")
       | 1 => cat([same("["), gen(t, rs), same("]")])
       /* 2 */
       | _ => cat([same("("), gen(t, rs), same(" :: [])")])
       }
     | Option(t) =>
-      fuel <= 1 || Gen.bool(rs)
+      fuel <= 1 || !has_values(env, t) || Gen.bool(rs)
         ? same("None") : cat([same("Some("), gen(t, rs), same(")")])
     | Pair(t1, t2) =>
       let e1 = gen(t1, rs);
@@ -336,22 +372,40 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
     | Alias(_, _, t) => gen(t, rs)
     };
   let with_definition = () => {
+    let is_closed = List.is_empty(vars(t));
     let (definition, use, result) =
-      gen_definition(~ill, counter, env, fuel / 2, rs);
-    let y = fresh(counter, "y");
-    let env = {
-      ...env,
-      values: [(y, result), ...env.values],
+      gen_definition(
+        ~want=?is_closed ? Some(t) : None,
+        ~ill,
+        counter,
+        env,
+        fuel / 2,
+        rs,
+      );
+    if (is_closed && Poly.equal(result, t) && Gen.bool(rs)) {
+      /* The use stands where [t] is expected, or beside others. */
+      cat([
+        same("("),
+        definition,
+        use,
+        same(")"),
+      ]);
+    } else {
+      let y = fresh(counter, "y");
+      let env = {
+        ...env,
+        values: [(y, result), ...env.values],
+      };
+      cat([
+        same("("),
+        definition,
+        same("let " ++ y ++ " = "),
+        use,
+        same(" in "),
+        gen(~env, t, rs),
+        same(")"),
+      ]);
     };
-    cat([
-      same("("),
-      definition,
-      same("let " ++ y ++ " = "),
-      use,
-      same(" in "),
-      gen(~env, t, rs),
-      same(")"),
-    ]);
   };
   switch (fuel <= 1 ? 9 : Gen.int_bound(9, rs)) {
   | 0 => cat([same("("), gen(t, rs), same(")")])
@@ -386,8 +440,8 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
 }
 
 /* A definition, up to its `in`, a use of what it defines, and the type of
-   the use. */
-and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
+   the use, which is [want] if that can be. */
+and gen_definition = (~want=?, ~ill, counter, env, fuel, rs): (src, src, typ) => {
   let form =
     Gen.oneof_list(
       [Annotated, PolyAnnotated, Half, Sugar, Literal, Aliased],
@@ -402,6 +456,11 @@ and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
       fuel,
       rs,
     );
+  let (signature, wanted) =
+    switch (Option.bind(want, ~f=at_result(signature, new_names))) {
+    | Some((signature, arg)) => (signature, [arg])
+    | None => (signature, [])
+    };
   let (params, result) = signature;
   let quantified = quantified_in(new_names, signature);
   let form =
@@ -436,7 +495,15 @@ and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
     !is_half && Gen.int_bound(2, rs) == 0
       ? gen_copy(~ill, counter, env, fuel, (f, quantified, signature), rs)
       : (same(""), f);
-  let args = gen_typ_args(~aliases=env.aliases, quantified, fuel, rs);
+  let args =
+    gen_typ_args(~aliases=env.aliases, quantified, fuel, rs)
+    |> List.map(~f=((a, t)) =>
+         (
+           a,
+           List.Assoc.find(wanted, a, ~equal=String.equal)
+           |> Option.value(~default=t),
+         )
+       );
   let groups = is_half ? List.map(args, ~f=arg => [arg]) : [args];
   let use = (env, rs) =>
     cat(

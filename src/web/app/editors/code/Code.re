@@ -106,15 +106,26 @@ let is_implicit_ctor_tile = (t: Tile.t): bool =>
     }
   );
 
+/* Whether type arguments were inserted: see their TypTuple in ExpToSegment. */
+let has_implicit_args = (t: Tile.t): bool =>
+  List.exists(List.concat(t.children), ~f=(piece: Piece.t) =>
+    switch (piece) {
+    | Tile(t) => Id.is_implicit(t.id)
+    | Grout(_)
+    | Projector(_)
+    | Secondary(_) => false
+    }
+  );
+
 let is_implicit_quantifier_tile =
     (~show_implicit_poly: bool, ~after_implicit_ctor: bool, t: Tile.t): bool =>
-  /* Its own id is the constructor's (ImplicitQuantification.is_implicit_typap) */
+  /* Its own id is that of the value (ImplicitQuantification.is_implicit_typap),
+     so that a step on it is found. */
   t.form == Form.Compound(ApExpTyp)
-  && after_implicit_ctor
+  && (after_implicit_ctor || has_implicit_args(t))
   || Id.is_implicit(t.id)
   && (
     t.form == Form.Compound(TypFun)
-    || t.form == Form.Compound(ApExpTyp)
     || show_implicit_poly
     && t.form == Form.Compound(Poly)
   );

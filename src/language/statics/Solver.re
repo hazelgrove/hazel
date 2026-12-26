@@ -113,10 +113,11 @@ let solve =
       Some((id, cell))
     | None => None
     };
-  /* Whether [id] is in what [ty] is, as far as that is known. */
+  /* Whether [id] is in what [ty] is, as far as that is known. A part of it can
+     be: `id(fun x -> true)` is given a function that takes what [id] takes. */
   let rec is_in = (id: Id.t, ty: Typ.t): bool =>
-    List.exists(opens(ty), ~f=((other, _)) =>
-      switch (find(other)) {
+    List.exists(opens(ty), ~f=((other, path)) =>
+      switch (List.is_empty(path) ? find(other) : None) {
       | None => false
       | Some((other, cell)) =>
         Id.equal(id, other)

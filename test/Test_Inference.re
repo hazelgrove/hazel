@@ -384,6 +384,10 @@ let examples = [
   (id ++ "(id)(1)", "1"),
   (id ++ "id(id)(1)", "1"),
   (id ++ "id(id(id(1)))", "1"),
+  (id ++ "id(?)", "?"),
+  ("let one : [a] -> Int = fun _ -> 1 in one(?)", "1"),
+  (id ++ "id(fun x -> x + 1)(1)", "2"),
+  (id ++ "id(fun (x, y) -> [x, y])(1, 2)", "[1, 2]"),
   (id ++ "let h : (Int -> Int) -> Int = fun f -> f(1) in h(id)", "1"),
   ("(typfun a -> fun (x : a) -> x)(1)", "1"),
   (
@@ -445,7 +449,29 @@ let errors = [
     ++ "let twice : (a -> a, a) -> a = fun (f, x) -> f(f(x)) in twice(fun x -> [x], 1)",
     ["Type argument a would contain itself" ++ at_types ++ "twice@<Int>"],
   ),
-  (id ++ "id(type T = + A in A)", []),
+  (
+    "let poke : ((a -> Int) -> Int) -> Int = fun _ -> 1 in poke(fun k -> (let g : b -> Int = fun y -> k(y) in 1))",
+    [
+      "Type argument a would be b, which is not in scope here"
+      ++ at_types
+      ++ "poke@<Int>",
+    ],
+  ),
+  /* What comes after a definition says nothing of what is in it. */
+  (
+    mk ++ "let l = mk(1) in l :: [[2]]",
+    [
+      "Type argument b is not determined by this use"
+      ++ at_types
+      ++ "mk@<Int, Int>",
+    ],
+  ),
+  /* The passes for the type alone find it, too. */
+  (
+    id
+    ++ "let g = fun n -> if n < 1 then id(1) else g(n - 1) in let b : Bool = g(1) in b",
+    ["Expecting type Bool but got inconsistent type Int"],
+  ),
   /* As with `@<Int>`: what is given counts, and not what is expected. */
   (
     id ++ "let b : Bool = id(1) in b",
