@@ -5227,7 +5227,7 @@ let hidden_path = (ctx: Ctx.t, ty: t) =>
 
 /* Paths are compared by their names, not by the definition of a member.
    A new path form only has to say which names it has here. */
-let same_hidden = (~same_type, ctx, a, b) => {
+let same_path = (~same_type, a, b) => {
   let rec same = (a, b) =>
     switch (term_of(a), term_of(b)) {
     | (ProdProjection(p, l), ProdProjection(q, r)) =>
@@ -5237,10 +5237,14 @@ let same_hidden = (~same_type, ctx, a, b) => {
       same(f, g) && same_type(x, y)
     | _ => fast_equal(a, b)
     };
+  same(a, b);
+};
+
+let same_hidden = (~same_type, ctx, a, b) => {
   Option.is_some(hidden_path(ctx, a))
   && List.exists(called_by(ctx, a), ~f=left =>
        List.exists(called_by(ctx, b), ~f=right =>
-         same(left.name, right.name)
+         same_path(~same_type, left.name, right.name)
        )
      );
 };

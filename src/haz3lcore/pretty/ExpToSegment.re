@@ -3413,7 +3413,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(Narrow(p, t)) =>
     let+ p = go(p)
     and+ t = go(t);
-    wrap(typ, p @ [mk_form(TypeAsc, Typ.rep_id(typ), [])] @ t);
+    wrap(typ, p @ [mk_form(~sort=Exp, TypeAsc, Typ.rep_id(typ), [])] @ t);
   | TypeMember(r) =>
     go(
       IdTagged.fast_copy(

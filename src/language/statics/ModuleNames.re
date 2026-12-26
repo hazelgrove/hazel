@@ -183,20 +183,21 @@ let rec paths_of_vars =
 
 /* [path] by the first of [names], a path and the name for it, that it goes
    through. */
-let rec by_name = (names: list((Typ.t, Typ.t)), path: Typ.t): Typ.t =>
-  switch (List.Assoc.find(names, path, ~equal=Typ.equal)) {
-  | Some(name) => name
-  | None =>
-    switch (Typ.term_of(path)) {
-    | ProdProjection(left, label) =>
-      ProdProjection(by_name(names, left), label) |> Typ.temp
-    /* Nothing is left to go through at a path's root. */
-    | _ => path
-    }
+let rec by_name = (ctx, names: list((Typ.t, Typ.t)), path: Typ.t): Typ.t =>
+  switch (names) {
+  | [] => path
+  | _ =>
+    let equal = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
+    switch (List.Assoc.find(names, path, ~equal)) {
+    | Some(name) => name
+    | None => TypWalk.map_parts(by_name(ctx, names), path)
+    };
   };
 
 let rec depth = (path: Typ.t): int =>
   switch (Typ.term_of(path)) {
+  | TypParamAp(f, x) => 1 + Int.max(depth(f), depth(x))
+  | Path(Instantiate(left, _))
   | ProdProjection(left, _) => 1 + depth(left)
   /* A path's root. */
   | _ => 0
@@ -250,8 +251,8 @@ let note =
   /* The first name for a module that has gone out of scope owns it.
      This works equally for a variable and a member exported as P.I. */
   let name_path = (own, path, destination) => {
-    let named = by_name(own, path);
-    is_bound(named) || !Typ.equal(named, path)
+    let named = by_name(ctx, own, path);
+    List.for_all(Typ.free_vars(named), ~f=Typ.is_bound(scope))
       ? (own, Some(named)) : ([(path, destination()), ...own], None);
   };
   let paths =

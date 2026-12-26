@@ -771,7 +771,7 @@ let second_names_left_out = {
       ++ "module N : "
       ++ s
       ++ " = M in\nmodule K = N in\nlet y = K.x in\nmodule K = {} in\nmodule N = {} in\n(y : Bool)",
-      not_bool("y", "(Int, Int)"),
+      not_bool("y", "M.T"),
     ),
     (
       "of what a signature is written at, one hidden",
@@ -779,7 +779,7 @@ let second_names_left_out = {
       ++ "module N : "
       ++ s
       ++ " = M in\nmodule K = N in\nlet y = N.x in\nmodule N = {} in\n(y : Bool)",
-      not_bool("y", "K.T"),
+      not_bool("y", "M.T"),
     ),
     (
       "among the members left out",

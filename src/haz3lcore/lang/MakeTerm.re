@@ -2206,7 +2206,14 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
   | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
   | Bin(l, _, r) =>
-    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level))
+    /* In a path argument (A : S) the left operand is itself a path.
+       Keep the ordinary ascription mold for expressions and binders. */
+    let l_sort =
+      switch (sort, tiles) {
+      | (Typ, ([(_, (F(Compound(TypeAsc)), []))], [])) => Sort.Typ
+      | _ => l_sort
+      };
+    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level));
   };
 };
 

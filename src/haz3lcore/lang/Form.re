@@ -152,7 +152,6 @@ let rows_of: family => list(row) =
       mk(L, Mold.mk_bin'(P.cons, Drv(Exp), Drv(Exp), [], Drv(Exp))),
     ]
   | TypeAsc => [
-      mk_infix(Typ, P.asc),
       mk_infix(Pat, ~l=Pat, ~r=Typ, P.asc),
       mk_infix(Exp, ~l=Exp, ~r=Typ, P.asc),
       /* derivation HasType judgment */
@@ -549,25 +548,22 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
       [op(Exp), op(Pat), op(Typ), op(TPat), op(Label)],
     )
   | Wild => (Token.is_wild, [op(Pat), op(Typ), op(Drv(Exp)), op(Label)])
-  | String => (Token.is_string, [op(Exp), op(Pat), op(Typ)])
+  | String => (Token.is_string, [op(Exp), op(Pat)])
   | QuotedLabel => (
       Token.is_quoted_label,
       [op(Exp), op(Pat), op(Typ), op(Label)],
     )
   | IntLit => (
       Token.is_int,
-      [op(Exp), op(Pat), op(Typ), op(Drv(Exp)), op(Drv(Typ))],
+      [op(Exp), op(Pat), op(Drv(Exp)), op(Drv(Typ))],
     )
-  | FloatLit => (Token.is_float, [op(Exp), op(Pat), op(Typ)])
+  | FloatLit => (Token.is_float, [op(Exp), op(Pat)])
   | LivelitName => (Token.is_livelit, [op(Exp), op(Pat)])
   | ProjectorInvoke => (
       Token.is_projector_invoke,
       [op(Exp), op(Pat), op(Typ), op(TPat)],
     )
-  | BoolLit => (
-      Token.is_bool,
-      [op(Exp), op(Pat), op(Typ), op(Drv(Exp))],
-    )
+  | BoolLit => (Token.is_bool, [op(Exp), op(Pat), op(Drv(Exp))])
   | UndefinedLit => (Token.is_undefined, [op(Exp), op(Pat)])
   | EmptyList => (Token.is_empty_list, [op(Exp), op(Pat), op(Drv(Exp))])
   | EmptyTuple => (

@@ -452,6 +452,8 @@ let long_path_root: t => option(TyVar.t);
    `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
    module are one path then. */
 let canonical_path: (Ctx.t, t) => t;
+/* Compare canonical paths, with the caller's equality on type arguments. */
+let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */

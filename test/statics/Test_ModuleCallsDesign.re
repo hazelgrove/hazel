@@ -944,6 +944,30 @@ let call_paths = {
       },
     ),
     check(
+      "an argument returned beside the result of calling on it",
+      "let (s,q) = (module C = { let n = 1 } in (f@<Int>(C),C)) in f@<Int>(q).read(s.v)",
+      true,
+    ),
+    check(
+      "a local maker with two spellings of a type argument",
+      "type Age = Int in let (s,t) = (let local : poly a -> Arg -> S = typfun a -> fun m -> f@<a>(m) in (local@<Age>(A),local@<Int>(A))) in s.read(t.v)",
+      true,
+    ),
+    Alcotest.test_case(
+      "different arguments after the maker has gone",
+      `Quick,
+      () => {
+        let program =
+          setup
+          ++ "let (s,t) = (let local = fun (m : Arg) -> f@<Int>(m) in (local(A),local(B))) in s.read(t.v)";
+        Alcotest.(check(list(string)))(
+          program,
+          ["t.v: Expecting type s.T but got inconsistent type t.T"],
+          show(given(program)),
+        );
+      },
+    ),
+    check(
       "a call returning a value with no type members",
       "let g = fun (i:Int) -> i in let x : g(1).T = ? in 0",
       false,
@@ -1020,6 +1044,7 @@ let gen_call = {
   let* poly = bool;
   let* narrowed = bool;
   let* fn = oneof_list(["f", "g"]);
+  let* local = bool;
   let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
   let signature = "{ let n : Int }";
   let ty = boxed ? "[Int]" : "Int";
@@ -1031,19 +1056,24 @@ let gen_call = {
     ++ " in module D = "
     ++ arg
     ++ " in type N = Int in "
-    ++ Test_ModuleDesign.with_names(names,"Arg",arg,(a,b) => {
-             let x =
-               switch (which) {
-               | `Self => a
-               | `Alias => b
-               | `Other => "D"
-               };
-             let x = narrowed ? "(" ++ x ++ " : Arg)" : x;
-             let rec more = (i, x) =>
-               i == 0 ? x : "s.next(" ++ more(i - 1, x) ++ ")";
-             "type S = { type T"
-             ++ (shown ? " = " ++ ty : "")
-             ++ "; let v : T; let read : T -> Int; let next : T -> T } in let f : "
+    ++ Test_ModuleDesign.with_names(
+         names,
+         "Arg",
+         arg,
+         (a, b) => {
+           let x =
+             switch (which) {
+             | `Self => a
+             | `Alias => b
+             | `Other => "D"
+             };
+           let x = narrowed ? "(" ++ x ++ " : Arg)" : x;
+           let rec more = (i, x) =>
+             i == 0 ? x : "s.next(" ++ more(i - 1, x) ++ ")";
+           let first = (poly ? "f@<Int>" : "f") ++ "(" ++ a ++ ")";
+           let second = fn ++ (poly ? "@<N>" : "") ++ "(" ++ x ++ ")";
+           let maker =
+             "let f : "
              ++ (poly ? "poly a -> " : "")
              ++ "Arg -> S = "
              ++ (poly ? "typfun a -> " : "")
@@ -1053,28 +1083,36 @@ let gen_call = {
              ++ v
              ++ "; let read = fun x -> "
              ++ read
-             ++ "; let next = fun x -> x } in let g = f in "
-             ++ "let s = "
-             ++ (poly ? "f@<Int>" : "f")
-             ++ "("
-             ++ a
-             ++ ") in "
-             ++ "let t = "
-             ++ fn
-             ++ (poly ? "@<N>" : "")
-             ++ "("
-             ++ x
-             ++ ") in "
-             ++ "let v : "
-             ++ fn
-             ++ (poly ? "@<N>" : "")
-             ++ "("
-             ++ b
-             ++ ").T = s.v in "
-             ++ "s.read("
-             ++ more(count, "t.v")
-             ++ ")";
-           });
+             ++ "; let next = fun x -> x } in let g = f in ";
+           "type S = { type T"
+           ++ (shown ? " = " ++ ty : "")
+           ++ "; let v : T; let read : T -> Int; let next : T -> T } in "
+           ++ (
+             local
+               ? "let (s,t) = ("
+                 ++ maker
+                 ++ "("
+                 ++ first
+                 ++ ","
+                 ++ second
+                 ++ ")) in "
+               : maker
+                 ++ "let s = "
+                 ++ first
+                 ++ " in let t = "
+                 ++ second
+                 ++ " in let v : "
+                 ++ fn
+                 ++ (poly ? "@<N>" : "")
+                 ++ "("
+                 ++ b
+                 ++ ").T = s.v in "
+           )
+           ++ "s.read("
+           ++ more(count, "t.v")
+           ++ ")";
+         },
+       );
   return((program, Int.to_string(n)));
 };
 
@@ -1123,6 +1161,8 @@ let tests = (
           "1.0 >. 0.0",
           "x : M@<Int>.Inner.T",
           "x : Make@<Int>(A).T",
+          "x : f((A : S)).T",
+          "x : f(1).T",
         ],
         ~f=s =>
         Alcotest.(check(bool))(

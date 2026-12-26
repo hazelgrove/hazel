@@ -738,7 +738,7 @@ and uexp_to_info_map_core =
       : (Info.exp, Exp.t, Map.t) => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
     let (elab_syn_ty, syn_ty, met) =
-      if (argument && Option.is_none(met)) {
+      if (Option.is_none(met) && !leaves_out) {
         switch (ModuleHelpers.argument_type(ctx, m, user_term, elab_syn_ty)) {
         | Some(named) => (named, named, Typ.meet(ctx, ana, named))
         | None => (elab_syn_ty, syn_ty, met)
@@ -2446,12 +2446,7 @@ and uexp_to_info_map_core =
           ~init=([], [], m),
           ~f=((infos, elabs, m), ana, (inferred_label, entry)) => {
             let (value_info, value_elab, m) =
-              go(
-                ~argument,
-                ~ana=TupleEntry.value(ana),
-                TupleEntry.value(entry),
-                m,
-              );
+              go(~ana=TupleEntry.value(ana), TupleEntry.value(entry), m);
             let (value_info, m) =
               LabeledTupleStaticsHelpers.apply_inferred_label_exp(
                 ~inferred_label,
