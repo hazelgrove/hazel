@@ -180,10 +180,11 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
 
 /* What follows the binding structure of a term that is not elaborated sees
    the sugar as the `fun` it stands for. */
-let qcheck_sugar_binds_as_fun =
-  QCheck.Test.make(
-    ~name="function sugar binds as the fun it stands for",
+let sugar_binds_as_fun =
+  QuickAndSlow.law(
+    ~quick=25,
     ~count=100,
+    "function sugar binds as the fun it stands for",
     QCheck.make(
       ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
       QCheck.Gen.(int_range(1, 3) >>= gen_sugar_and_fun),
@@ -237,8 +238,9 @@ let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
     },
   );
 
-let binding_tests = [
-  QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_sugar_binds_as_fun),
+let binding_tests =
+  sugar_binds_as_fun
+  @ [
   proof_types_agree(
     "a proof type may name the parameter of function sugar otherwise",
     ~errors=0,
