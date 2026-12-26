@@ -137,6 +137,9 @@ let definition: ((head, list(Any.t))) => option(Exp.t => Exp.term) =
   | (F(Compound(Use)), [Typ(t)]) => Some(b => Use(t, b))
   | (F(Compound(TypeAlias)), [TPat(p), Typ(t)]) =>
     Some(b => TyAlias(p, t, b))
+  /* Forms are open data, so they cannot all be listed. None is always
+     right: the form is then read by its own case, or as a hole, and its
+     item is parsed with its body. */
   | _ => None;
 
 /* Flatten a module term into a list of module items.
@@ -2586,7 +2589,12 @@ module Incr = {
       | [p, ...ps] when Piece.is_secondary(p) => go([p, ...trivia], ps)
       | [Grout({ shape: Concave, _ }) as sep, ...ps] =>
         Some((List.rev(trivia), sep, ps))
-      | _ => None
+      | []
+      | [
+          Tile(_) | Projector(_) | Secondary(_) | Grout({ shape: Convex, _ }),
+          ..._,
+        ] =>
+        None
       };
     go([], ps);
   };
@@ -2599,7 +2607,9 @@ module Incr = {
     switch (p) {
     | Tile(t) => Tile.is_semi(t) && Sort.equal(t.sort, Sort.Mod)
     | Grout({ shape: Concave, _ }) => true
-    | _ => false
+    | Grout({ shape: Convex, _ })
+    | Projector(_)
+    | Secondary(_) => false
     };
   let at_separator = (m: Mod.t) =>
     Option.exists(
@@ -2742,6 +2752,8 @@ module Incr = {
         Definition(body, b => finish(bind(b)));
       | None => parse()
       }
+    /* Any item can be parsed with its stand-in and grafted later. The case
+       above only saves that walk. */
     | _ => parse()
     };
   };
@@ -2934,7 +2946,10 @@ module Incr = {
   let closes_module = (p: Piece.t) =>
     switch (p) {
     | Tile({ form: Compound(ModBody), sort: Exp, shards: [1], _ }) => true
-    | _ => false
+    | Tile(_)
+    | Grout(_)
+    | Projector(_)
+    | Secondary(_) => false
     };
 
   let compose_members =
@@ -3031,13 +3046,17 @@ module Incr = {
               ...e,
               term: MultiHole([operand(inner)]),
             })
+          /* What this join does not know is read as a whole instead. */
           | _ => raise(Recompose)
           };
         if (!top) {
           below := TermMap.set_all([id], post, below^);
         };
         post;
-      | _ =>
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) =>
         let m = take();
         let first = piece(Aba.first_a(Skel.root(sk)));
         switch (sort, fst(Piece.sort(first)), m.term) {
@@ -3049,6 +3068,7 @@ module Incr = {
           };
           leaf;
         | (_, Exp | Any, ModExp(e)) => Exp(e)
+        /* as above: read as a whole instead */
         | _ => raise(Recompose)
         };
       };
@@ -3123,7 +3143,16 @@ module Incr = {
                   ~f=closes_module,
                 ) =>
             Id.Map.remove(m, Mod.rep_id(child))
-          | _ => List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
+          | ModExp(_)
+          | ModLet(_, _)
+          | ModType(_, _)
+          | ModuleMod(_, _)
+          | ModRenamed(_, _, _)
+          | ModVal(_, _)
+          | MultiHole(_)
+          | EmptyHole
+          | Invalid(_) =>
+            List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
           }
         );
       let td =
@@ -3466,6 +3495,7 @@ module Incr = {
             wrap_module(flatten_mod(m)),
             TermMap.set_all(m.annotation.ids, members, terms),
           )
+        /* as in compose_members: read as a whole instead */
         | _ => raise(Recompose)
         };
       } else {
