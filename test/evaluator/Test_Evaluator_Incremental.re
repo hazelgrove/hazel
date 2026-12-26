@@ -4281,6 +4281,50 @@ module Waiting = {
       },
     );
 
+  /* ProgramEntries requires every runnable occurrence at a cached id to
+     match its one program_term. Inserted casts get derived ids. Build the
+     overlap by hand: the let wraps the cached body under the body's id.
+     Only the outer entry covers the definition. */
+  let wrapped_body = () => {
+    let program = parse_exp("let x = 1 in 2");
+    let (def, body) =
+      switch (program.term) {
+      | Let(_, def, body) => (def, body)
+      | _ => fail("expected a let")
+      };
+    let (_, _, incr) = eval_incr(program);
+    let wrapped = {
+      ...program,
+      annotation: body.annotation,
+    };
+    let outer: Exp.t = {
+      ...program,
+      term: Parens(wrapped),
+    };
+    let completed = (term, stream) => {
+      let id = Exp.rep_id(term);
+      let entry = Id.Map.find_exn(incr.entries, id);
+      IncrEval.add_outbox_entry(
+        id,
+        {
+          ...entry,
+          prev_program_term: term,
+        },
+        stream,
+      );
+    };
+    let stream =
+      IncrEval.empty_outbox |> completed(outer) |> completed(body);
+    check(
+      bool,
+      "the definition is no longer pending",
+      true,
+      List.is_empty(
+        EvalWorklist.remove_streamed_ids(stream, [Exp.rep_id(def)]),
+      ),
+    );
+  };
+
   /* A batch clears the same pending marks as its entries arriving
      separately, including when a reused entry subsumes a module. */
   let batching_law =
@@ -4851,5 +4895,12 @@ let tests = (
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_equality_with_annotations_agrees
   @ Waiting.law
-  @ Waiting.batching_law,
+  @ Waiting.batching_law
+  @ [
+    test_case(
+      "a let sharing its cached body's id still clears its definition",
+      `Quick,
+      Waiting.wrapped_body,
+    ),
+  ],
 );
