@@ -566,10 +566,16 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* A type that is found has no parentheses that it does not need. */
+  (
+    id
+    ++ "let one : a -> [a] = fun x -> [x] in let n : Int = one((id(true), 3)) in n",
+    ["Expecting type Int but got inconsistent type [(Bool, Int)]"],
+  ),
   (
     id ++ pair ++ "pair((1, 2), (id(true), 3))",
     [
-      "Type argument a would be both (Int, Int) and ((Bool), Int)"
+      "Type argument a would be both (Int, Int) and (Bool, Int)"
       ++ at_types
       ++ "pair@<(Int, Int)>",
     ],
