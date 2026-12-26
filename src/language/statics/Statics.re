@@ -1871,40 +1871,33 @@ and uexp_to_info_map_core =
          keeps its names; the term holds it expanded (embedded_typ), one object
          for all the cells of a list. A term elaborated before has its element
          type already, as a list literal does. */
-      let recorded = carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]);
       let elem_ty =
-        Option.value_or_thunk(recorded, ~default=() =>
+        Option.value_or_thunk(
+          carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]), ~default=() =>
           Typ.all_ids_temp(hd.elab_syn_ty)
         );
       let tail_ana_ty = Typ.match_synswitch(ana, List(elem_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
-      /* Of the names of the head's type, those that the tail's has too. */
-      let inner_elab_syn_ty =
-        Option.value_or_thunk(recorded, ~default=() =>
-          MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty)
-          |> Typ.called_as(ctx, elem_ty)
-          |> Typ.all_ids_temp
-        );
       let elab_term =
         Cons(
-          ascribe(ctx, Some(inner_elab_syn_ty), hd_elab, hd.elab_syn_ty),
+          ascribe(ctx, Some(elem_ty), hd_elab, hd.elab_syn_ty),
           ascribe(
             ctx,
-            Some(List(inner_elab_syn_ty) |> Typ.temp),
+            Some(List(elem_ty) |> Typ.temp),
             tl_elab,
             tl.elab_syn_ty,
           ),
-          embedded_typ(ctx, inner_elab_syn_ty) |> Typ.all_ids_temp,
+          embedded_typ(ctx, elem_ty) |> Typ.all_ids_temp,
         )
         |> rewrap;
       add(
         ~elab_term,
-        ~elab_syn_ty=List(inner_elab_syn_ty) |> Typ.temp,
+        ~elab_syn_ty=List(elem_ty) |> Typ.temp,
         ~syn_ty=
           List(
             meet_syn_types(
               ctx,
-              ~settled=inner_elab_syn_ty,
+              ~settled=elem_ty,
               [hd.syn_ty, MatchedTyp.list_tolerant(ctx, tl.syn_ty)],
             ),
           )
@@ -2547,7 +2540,12 @@ and uexp_to_info_map_core =
            member stands alone. No type path reaches a module inside a labeled
            tuple (`p.a`), so there it does too. */
         let self =
-          ModuleHelpers.path_of(ctx, e1_elab)
+          ModuleHelpers.path_of(e1_elab, ~root=e =>
+            ModuleHelpers.path_root(ctx, e)
+            |> Option.map(~f=({ name, _ }: Ctx.var_entry) =>
+                 Var(name) |> Typ.temp
+               )
+          )
           |> Option.filter(~f=path =>
                Option.is_some(Typ.path_sig(ctx, path))
              );

@@ -38,16 +38,9 @@ let map_parts = (f: t => t, ty: t): t => {
     | Rec(tp, ty) => Rec(tp, f(ty))
     | Poly(tp, ty) => Poly(tp, f(ty))
     | TypAbs(tp, ty) => TypAbs(tp, f(ty))
-    /* In the order of [parts]. */
-    | TypParamAp(t1, t2) =>
-      let t1 = f(t1);
-      TypParamAp(t1, f(t2));
-    | ProdExtension(t1, t2) =>
-      let t1 = f(t1);
-      ProdExtension(t1, f(t2));
-    | Arrow(t1, t2) =>
-      let t1 = f(t1);
-      Arrow(t1, f(t2));
+    | TypParamAp(t1, t2) => TypParamAp(f(t1), f(t2))
+    | ProdExtension(t1, t2) => ProdExtension(f(t1), f(t2))
+    | Arrow(t1, t2) => Arrow(f(t1), f(t2))
     | TypTuple(tys) => TypTuple(List.map(tys, ~f))
     | Prod(entries) => Prod(List.map(entries, ~f=TupleEntry.map_type(f)))
     | Sum(sm) =>

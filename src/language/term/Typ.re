@@ -4595,20 +4595,7 @@ and normalize_term =
     Prod(ts) |> rewrap;
   /* One that an application blocks comes back as it is. */
   | ProdProjection(tuple, label) =>
-    /* By the names the module has it by: `M.T` where `type U = T`. */
-    let definition =
-      switch (Label.name(label), projected_from(~apply, ctx, tuple)) {
-      | (Some(name), Projected({ term: Sig(s), _ } as ty)) =>
-        let written = Sig.find_type_def(sig_members(~self=tuple, s), name);
-        /* Any other is taken from where it is one object each time. */
-        Option.exists(written, ~f=ty => Option.is_some(name_of(ty)))
-          ? written : Sig.find_type_def(members_of(ty), name);
-      | (_, Projected(_) | Blocked | Nothing) => None
-      };
-    let reduct =
-      Option.value_or_thunk(definition, ~default=() =>
-        weak_head_normalize(~apply, ~forms=?shared, ctx, ty)
-      );
+    let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
     phys_equal(reduct, ty)
       ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
       : normalize(ctx, reduct) |> named(~by=by_itself());
@@ -5184,10 +5171,9 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     | Arrow(_)
     | Poly(_)
     | ProofOf(_) =>
-      /* By what it is, as where a name is unfolded. */
       Some({
         members: [],
-        ty: IdTagged.with_called([], ty),
+        ty,
       })
     | Rec(tp, t)
     | TypAbs(tp, t) =>
@@ -7420,117 +7406,9 @@ and match_within = (~filled, t1, t2) => {
 let match_synswitch = (t1: t, t2: t): t =>
   match_with(~filled=TypWalk.visits(), t1, t2);
 
-/* [met], the meet of [a] and [b], by the names that both were written by. [args]:
-   what the arguments of names have been found to share, as those of a name are
-   in its type again, with names of their own. */
-let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
-  /* Without how a token was spelled, which `::` does not keep. */
-  let written = ty => all_ids_temp(strip_wrappers(ty));
-  if (is_unknown(a)
-      || is_unknown(b)
-      || equal_with_annotations(written(a), written(b))) {
-    met;
-  } else {
-    /* A normal form has the names of all its parts. */
-    let (a, b) = (normalize(ctx, a), normalize(ctx, b));
-    let ty = together(~visits=TypWalk.visits(), ~args, ctx, a, b);
-    /* A recursive type can be unfolded further in one, its parts elsewhere. */
-    equal_up_to_aliases(ctx, ty, met)
-      ? ty : with_shared(~args, ctx, a, b, normalize(ctx, met));
-  };
-}
-/* Two normal forms, part by part. */
-and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
-  let (a, b) = (strip_wrappers(a), strip_wrappers(b));
-  let find = () =>
-    switch (term_of(a), term_of(b)) {
-    | (Unknown(_), _) => b
-    | (_, Unknown(_)) => a
-    | (Rec(tp, x) | Poly(tp, x), Rec(tp', y) | Poly(tp', y)) =>
-      let xs = TPat.tyvars_of(tp);
-      switch (shared_binders(ctx, tp', y, tp, x)) {
-      | Some((tp, y, x))
-          when List.equal(TyVar.equal, xs, TPat.tyvars_of(tp)) =>
-        let visits = TypWalk.under(xs, visits);
-        let args = TypWalk.under(xs, args);
-        let body = together(~visits, ~args, bind_apart(ctx, tp), x, y);
-        TypWalk.map_parts(_ => body, a);
-      | Some(_)
-      | None => a
-      };
-    /* In any other form by order; shared_names_with finds what does not fit. */
-    | _ =>
-      let others = ref(parts(b));
-      let part = x =>
-        switch (others^) {
-        | [y, ...rest] =>
-          others := rest;
-          together(~visits, ~args, ctx, x, y);
-        | [] => x
-        };
-      TypWalk.map_parts(part, a);
-    };
-  let named = () => with_shared(~args, ctx, a, b, find());
-  phys_equal(a, b) ? a : TypWalk.visit_pair(visits, a, b, named);
-}
-/* [ty] by the names in the lists of both, or in the only list; if none is in
-   both, by a `?` with two that disagree: of the last of each list, which stay
-   however many types meet, the first two by where their paths start. */
-and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
-  let called = (name, args): IdTagged.IdTag.called => {
-    name,
-    args,
-  };
-  let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
-    let arg = (x, y) =>
-      TypWalk.visit_pair(args, x, y, () =>
-        meet(ctx, x, y)
-        |> Option.map(~f=met => shared_names_with(~args, ctx, ~met, x, y))
-      );
-    switch (List.map2(x.args, y.args, ~f=arg)) {
-    | Ok(args) when !is_unknown(x.name) && fast_equal(x.name, y.name) =>
-      Option.all(args) |> Option.map(~f=called(x.name))
-    | Ok(_)
-    | Unequal_lengths => None
-    };
-  };
-  let last = (names): list(t) => {
-    let { name, args }: IdTagged.IdTag.called = List.last_exn(names);
-    is_unknown(name) ? args : [name];
-  };
-  let key = path => (
-    Option.map(long_path_root(path), ~f=TyVar.written),
-    TypHash.hash(path),
-  );
-  let compare = (x, y) => Poly.compare(key(x), key(y));
-  let names =
-    switch (IdTagged.called(a), IdTagged.called(b)) {
-    | ([], names)
-    | (names, []) => names
-    | (xs, ys) =>
-      switch (
-        List.filter_map(xs, ~f=x => List.find_map(ys, ~f=same_name(x)))
-      ) {
-      | [_, ..._] as both => both
-      | [] =>
-        let names = List.dedup_and_sort(last(xs) @ last(ys), ~compare);
-        [called(Unknown(Internal) |> temp, List.take(names, 2))];
-      }
-    };
-  IdTagged.with_called(names, ty);
-};
-
-let shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t =>
-  shared_names_with(~args=TypWalk.visits(), ctx, ~met, a, b);
-
 let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
   List.fold_left(
-    ~f=
-      (acc, ty) => {
-        let* acc = acc;
-        let+ met = meet(ctx, ty, acc);
-        shared_names(ctx, ~met, ty, acc);
-      },
+    ~f=(acc, ty) => Option.bind(acc, ~f=meet(ctx, ty)),
     ~init=Some(empty),
     ts,
   );
@@ -7543,9 +7421,6 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   found_meet(ctx, ty1, ty2)
   |> Option.exists(~f=({ is1, _ }: met) => Lazy.force(is1));
-
-let called_as = (ctx: Ctx.t, a: t, b: t): t =>
-  is_more_precise(ctx, a, b) ? shared_names(ctx, ~met=a, a, b) : a;
 
 /* Whether [ty] is its own head whatever the ctx: unfold_recursive and
    weak_head_normalize leave it as it is. */

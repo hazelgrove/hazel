@@ -106,15 +106,6 @@ let sum_type_values = (n: int): string =>
   ++ "] in\nxs";
 
 /* ((0 + 1000) + 1001) ... */
-/* Values of two names for one type, in turn, put together two at a time. */
-let names_that_meet = (n: int): string =>
-  "type A = (Int, Int) in type B = (Int, Int) in "
-  ++ "let a : A = (1, 2) in let b : B = (3, 4) in "
-  ++ repeat(n, i =>
-       Printf.sprintf("%s :: (%s, 1) :: ", i mod 2 == 0 ? "a" : "b", lit(i))
-     )
-  ++ "[]";
-
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
   ++ "0"
@@ -433,13 +424,6 @@ let all: list(t) = [
     text: growing_tree,
     edit_after: _ => "n - 1",
     largest: 16,
-    probed: false,
-  },
-  {
-    name: "names that meet",
-    text: names_that_meet,
-    edit_after: middle_lit,
-    largest: 32,
     probed: false,
   },
   {

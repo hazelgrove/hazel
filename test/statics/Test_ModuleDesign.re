@@ -582,54 +582,6 @@ let m = "module M = { type T = Int; type L(a) = [a]; let x : T = 1; let l : L(T)
 let second_names_shown =
   [
     (
-      "either way",
-      m ++ "module N = M in\n((N.x : M.T), (M.x : N.T))",
-      Runs("(1, 1)"),
-    ),
-    (
-      "a family, either way",
-      m ++ "module N = M in\n((N.l : M.L(N.T)), (M.l : N.L(M.T)))",
-      Runs("([2], [2])"),
-    ),
-    (
-      "through three names",
-      m
-      ++ "module N = M in\nlet k = N in\n((k.x : M.T), (M.x : k.T), (N.x : k.T))",
-      Runs("(1, 1, 1)"),
-    ),
-    (
-      "in a signature",
-      m
-      ++ "module N = M in\nmodule P : { let y : M.T; let z : N.T } = { let y = N.x; let z = M.x } in\n(P.y : N.T)",
-      Runs("1"),
-    ),
-    (
-      "as a sub-module, at a signature that names the first",
-      "module M = { type T = Int; let x : T = 1 } in\nmodule N = M in\nmodule P : { module I : { type T = M.T; let x : T } } = { module I = N } in\n(P.I.x : N.T)",
-      Runs("1"),
-    ),
-    (
-      "as an argument",
-      m
-      ++ "module N = M in\nlet f = fun (y : M.T) -> y in\nlet g = fun (y : N.T) -> y in\n(f(N.x), g(M.x))",
-      Runs("(1, 1)"),
-    ),
-    (
-      "the module as an argument",
-      a
-      ++ "module B = A in\nlet f = fun (m : Counter) -> (m.start : B.T) in\n(f(B) : A.T)"
-      |> written_out(~signature=given),
-      Runs("0"),
-    ),
-    (
-      "a value of the wrong type",
-      m ++ "module N = M in\n(true : N.T, true : M.T)",
-      Errors([
-        "true: Expecting type M.T but got inconsistent type Bool",
-        "true: Expecting type N.T but got inconsistent type Bool",
-      ]),
-    ),
-    (
       "the second name hidden",
       m
       ++ "module N = M in\nlet y = N.x in\nmodule N = { type T = Bool } in\n(y : Bool)",
@@ -2422,8 +2374,9 @@ let gen_members: QCheck.Gen.t(list(member)) = {
 };
 
 /* The value of a program, and its errors, each as its term and its kind: a
-   message shows a signature by its name where it has one. */
-let value_and_errors = (program: string): list(string) => {
+   message shows a signature by its name where it has one. Without [by_term], the
+   kinds alone. */
+let value_and_errors = (~by_term=true, program: string): list(string) => {
   let exp = read(program);
   let errors =
     Id.Map.fold(
@@ -2431,8 +2384,11 @@ let value_and_errors = (program: string): list(string) => {
       ~init=[],
       ~f=(~key as _, ~data as info: Info.t, acc) =>
       List.map(Info.marks_of(info), ~f=mark =>
-        on_one_line(Haz3lcore.ErrorPrint.term_string_of(info))
-        ++ ": "
+        (
+          by_term
+            ? on_one_line(Haz3lcore.ErrorPrint.term_string_of(info)) ++ ": "
+            : ""
+        )
         ++ Mark.Variants.to_name(mark)
       )
       @ acc
@@ -2630,20 +2586,6 @@ let named_signature =
     },
   );
 
-/* The value of a program, and the kind of each of its errors. */
-let value_and_kinds = (program: string): list(string) => {
-  let exp = read(program);
-  let kinds =
-    Id.Map.fold(
-      Test_Statics_Prelude.statics(exp),
-      ~init=[],
-      ~f=(~key as _, ~data as info: Info.t, acc) =>
-      List.map(Info.marks_of(info), ~f=Mark.Variants.to_name) @ acc
-    )
-    |> List.sort(~compare=String.compare);
-  [value_of(exp), ...kinds];
-};
-
 let rec without_faults = (members: list(member)): list(member) =>
   List.map(
     members,
@@ -2739,8 +2681,33 @@ let by_names =
   );
 };
 
+/* What is said of the member [x], taken by the second name or by the first, where
+   the second name is hidden. */
+let type_shown =
+    ({ members, x, bind, binders: (second, _), _ }, ~by_second): outcome =>
+  bind(
+    signature_text(members),
+    module_text([], members),
+    name => {
+      let bound = List.last_exn(String.split(second, ~on=' '));
+      Printf.sprintf(
+        "%s = %s in let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
+        second,
+        name,
+        by_second ? bound : name,
+        x,
+        second,
+      );
+    },
+  )
+  |> read
+  |> outcome_of(~around_a_hole=false);
+
 /* `module B = A` and `let b = A` make no new module, nor does a third name: a
-   value by one name is of a type by another as it is by one name for both. */
+   value by one name is of a type by another as it is by one name for both. That
+   the types are known would do for this; that the name is one for `A`
+   (Ctx.var_entry's stands_for) shows where it is hidden, as its types go by `A`
+   then. */
 let second_names =
   QuickAndSlow.law(
     ~quick=5,
@@ -2750,12 +2717,19 @@ let second_names =
     drawn => {
       QCheck.assume(names_no_type_in_itself(drawn.members));
       QCheck.assume(declares_types_once(drawn.members));
-      let expected = value_and_kinds(by_names(drawn, ~at=0, ~value=0));
+      let by_first = type_shown(drawn, ~by_second=false);
+      let by_second = type_shown(drawn, ~by_second=true);
+      Alcotest.(check(list(string)))(
+        "hidden, " ++ by_names(drawn, ~at=0, ~value=1),
+        show_outcome(by_first),
+        show_outcome(by_second),
+      );
+      let expected = value_and_errors(~by_term=false, by_names(drawn, ~at=0, ~value=0));
       List.for_all(
         List.cartesian_product([0, 1, 2], [0, 1, 2]),
         ~f=((at, value)) => {
           let program = by_names(drawn, ~at, ~value);
-          let found = value_and_kinds(program);
+          let found = value_and_errors(~by_term=false, program);
           List.equal(String.equal, expected, found)
           || QCheck.Test.fail_report(
                String.concat(

@@ -385,41 +385,28 @@ let result = (source: string): option(Exp.term) => {
     : None;
 };
 
-/* [holds] of a binding, and how many programs it was about: not too few. */
-let law = (~count, ~at_least, name, holds) => {
-  let programs = ref(0);
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name,
-        ~count,
-        QCheck.make(
-          ~print=binding => definitions ++ in_binding(binding, ".."),
-          gen_binding,
-        ),
-        holds(~programs),
-      ),
-    );
-  (
+let law = (~quick, ~count, ~enough, name, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~enough,
     name,
-    speed,
-    arg => {
-      run(arg);
-      if (programs^ < at_least) {
-        Alcotest.failf("only about %d programs", programs^);
-      };
-    },
+    QCheck.make(
+      ~print=binding => definitions ++ in_binding(binding, ".."),
+      gen_binding,
+    ),
+    holds,
   );
-};
 
-let laws = [
+let laws = List.concat([
   /* A name bound to a module stands for it if it has one here, and for none
      otherwise. */
   law(
+    ~quick=10,
     ~count=300,
-    ~at_least=30,
+    ~enough=30,
     "What a name stands for is what it is bound to",
-    (~programs, binding) => {
+    binding => {
       let source = body => definitions ++ in_binding(binding, body);
       let map = statics_unchecked(parse(source("\"here\"")));
       if (List.is_empty(errors(map))) {
@@ -448,7 +435,7 @@ let laws = [
         if (List.is_empty(is_right)) {
           true;
         } else {
-          incr(programs);
+          QuickAndSlow.say();
           let source = source(String.concat(~sep=" && ", is_right));
           switch (result(source)) {
           | Some(Atom(Bool(true))) => true
@@ -461,10 +448,11 @@ let laws = [
     },
   ),
   law(
+    ~quick=5,
     ~count=100,
-    ~at_least=30,
+    ~enough=30,
     "A type of a module from a tuple is never taken for another",
-    (~programs, binding) =>
+    binding =>
     List.for_all(binding.names, ~f=x =>
       List.for_all(
         [
@@ -487,7 +475,7 @@ let laws = [
           switch (result(source)) {
           | None => true
           | Some(Atom(Int(_) | String(_))) =>
-            incr(programs);
+            QuickAndSlow.say();
             true;
           | Some(_) => QCheck.Test.fail_reportf("sticks: %s", source)
           };
@@ -495,6 +483,6 @@ let laws = [
       )
     )
   ),
-];
+]);
 
 let tests = ("Statics.ModuleNames", note_tests @ canonical_tests @ laws);
