@@ -232,7 +232,9 @@ module Model = {
      <prefix>:_meta         → slide_meta (current_index, names)
      <prefix>:<name>        → CellEditor.Model.persistent
      <prefix>:<name>:agent  → Agent.Persistent.t
-     outline:<prefix>:<name> → ids of folded rows */
+     outline:<prefix>:<name> → ids of folded rows
+     cells:<prefix>:<name>  → ids of open cells
+     zoom:<prefix>:<name>   → id of the zoomed module's brace, if any */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slide_meta = {
