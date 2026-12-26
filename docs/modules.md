@@ -148,6 +148,10 @@ result**:
 let m : { let x : Int } = { let x = 1; ? } in m.x   -- 1: nothing goes through ?
 ```
 
+A `let` or `module` item that binds a hole does not run, as its value may not match,
+and the items after it wait for it, as after `let ? = 0 in`. So the second program
+above waits with `let ? = 0` in the place of its `?`, but not with `type ? = Int`.
+
 A module without a hole never waits, and neither does one that goes where the type
 has no `?`, whatever else in it is `?`.
 

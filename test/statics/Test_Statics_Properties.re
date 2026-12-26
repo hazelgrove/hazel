@@ -223,13 +223,15 @@ let has_duplicate_sum_constructor = (info_map: Statics.Map.t): bool =>
        )
   );
 
-/* Whether the elaboration has `(x=e) : ?`. Values of different types where
+/* Whether the elaboration has `(x=e) : ?` or `(typfun a -> e) : ?`. Values of different types where
    `x=?` is expected are lifted, then ascribed `?` since they do not meet:
    `[(), ""]` at `[(x=?)]` is `[(x=()) : ?, (x="") : ?]`, of type `[?]`.
    Rechecked, the ascriptions are lifted once more, and the type is `[(x=?)]`.
+   So it is with a `typfun` that is put around the values where `poly a -> ?` is
+   expected: `[1.5, ()]` is `[(typfun a -> 1.5) : ?, (typfun a -> ()) : ?]`.
    Only a recheck of an elaborated term does this, no program: such terms are
    outside of the law. */
-let has_one_label_tuple_at_unknown =
+let has_lifted_value_at_unknown =
     (info_map: Statics.Map.t, exp: Language.Exp.t): bool => {
   let found = ref(false);
   let look = elab =>
@@ -240,7 +242,8 @@ let has_one_label_tuple_at_unknown =
             switch (e.term) {
             | Asc(d, { term: Unknown(_), _ }) =>
               switch (Exp.strip_wrappers(d).term) {
-              | Tuple([Labeled(_)]) => found := true
+              | Tuple([Labeled(_)])
+              | TypFun(_) => found := true
               | _ => ()
               }
             | _ => ()
@@ -260,7 +263,7 @@ let has_one_label_tuple_at_unknown =
    Discard whole programs with this diagnostic, not other static errors. */
 let differing_subs_in_domain = (info_map, exp) => {
   QCheck.assume(!has_duplicate_sum_constructor(info_map));
-  QCheck.assume(!has_one_label_tuple_at_unknown(info_map, exp));
+  QCheck.assume(!has_lifted_value_at_unknown(info_map, exp));
   differing_subs(info_map, exp);
 };
 
