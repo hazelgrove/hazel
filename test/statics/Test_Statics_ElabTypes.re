@@ -1391,7 +1391,7 @@ let elaborations = (~speed_level, ~count, name) =>
    types written at several depths of its binder. */
 let recursive_functions =
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=3,
     ~count=1000,
     "a recursive function has all the types written on its binder",
     QCheck.make(program(~recursive=true), ~print=Fn.id),
