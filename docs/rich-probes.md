@@ -21,6 +21,20 @@ and where to look when something doesn't render.
 | `src/haz3lcore/projectors/implementations/TableRenderer.rei` | Mandatory interface file (see "Why a `.rei`" below) |
 | `src/haz3lcore/projectors/implementations/ProbeProj.re` | Probe projector — owns `active_renderer`, drives `ToggleRenderer` / `RendererAction`, places the view in the sample chip or the drawer, and renders the sample-context-menu entries |
 
+## Showing a value in a fixed number of columns
+
+Use `ProbeUtil.abbreviated_seg_of(utility, columns, value)` for the default
+inline display or a cell. It returns the segment to draw and its width in
+Unicode columns. Use the same utility for measuring and drawing so the
+implicit quantifier setting agrees.
+
+`src/haz3lcore/pretty/Abbreviate.re` chooses which parts to keep. It asks
+the inline printer to render candidates in context. For example, replacing
+an argument with a hole can also change the space before it. This is why
+adding child widths cannot tell you whether the result fits. For a table,
+`TableCore.column_widths` takes the maximum of the measured widths in each
+column and skips further measurements once a column reaches its limit.
+
 ## The `RichProbe` module signature
 
 The full, authoritative signature is in `RichProbe.re` — read it

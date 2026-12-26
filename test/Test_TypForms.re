@@ -1328,37 +1328,38 @@ let member_patterns = (): list(TPat.t) => [
 
 /* Sources for expressions of each shape a projection or an abbreviated
    module item can hold. */
-let shapes = [
-  "?",
-  "undefined",
-  "fun x -> x",
-  "typfun a -> 1",
-  "fix f -> f",
-  "let x = 1 in x",
-  "if true then 1 else 2",
-  "1; 2",
-  "1 :: []",
-  "[1] @ [2]",
-  "-1",
-  "1 + 2",
-  "(1 : Int)",
-  "x.a",
-  "case 1 | _ => 2 end",
-  "test true end",
-  "type T = Int in 1",
-  "f@<Int>",
-  "f(_, 1)",
-  "f(a)",
-  "x |> f",
-  "(1, 2)",
-  "()",
-  "[1, 2]",
-  "true",
-  "1.5",
-  "\"text\"",
-  "Abc",
-  "_",
-];
+/* Quick covers folding, ascription, projection, a tuple and an operator.
+   The full sweep puts every shape under both parents at every width. */
+let quick_shapes = ["fun x -> x", "(1 : Int)", "x.a", "(1, 2)", "[1] @ [2]"];
+
+let shapes =
+  quick_shapes
+  @ [
+    "?",
+    "undefined",
+    "typfun a -> 1",
+    "fix f -> f",
+    "let x = 1 in x",
+    "if true then 1 else 2",
+    "1; 2",
+    "1 :: []",
+    "-1",
+    "1 + 2",
+    "case 1 | _ => 2 end",
+    "test true end",
+    "type T = Int in 1",
+    "f@<Int>",
+    "f(_, 1)",
+    "f(a)",
+    "x |> f",
+    "()",
+    "[1, 2]",
+    "true",
+    "1.5",
+    "\"text\"",
+    "Abc",
+    "_",
+  ];
 
 let show_any = (any: Any.t): string =>
   Haz3lcore.(
@@ -1537,11 +1538,10 @@ let coverage_tests =
       )
     ),
   ]
-  @ at_budgets(
-      "projections and module items of each shape abbreviate", (~every) => {
+  @ at_budgets("projections and module items abbreviate", (~every) => {
       let sweep_exp = sweep_exp(~every);
       List.iter(
-        shapes,
+        every == 1 ? shapes : quick_shapes,
         ~f=source => {
           let e = AtOnce.exp(source);
           sweep_exp(exp(Dot(e, label_of(Label("abc")))));

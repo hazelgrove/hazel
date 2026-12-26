@@ -162,9 +162,9 @@ let rec exp_contains_flat_ellipses = (exp: Exp.t): bool =>
 
 /* ===== Monotonicity tests ===== */
 
-/* Keep the ten-element sweep in quick tests. The longer one crosses
-   the same digit boundary and tries every width up to the full list. */
-let sweep_speed = src => String.length(src) > 60 ? `Slow : `Quick;
+/* Keep a short record and the ten-element list in quick tests. A sweep
+   over all widths of a longer source prints hundreds of candidates. */
+let sweep_speed = src => String.length(src) > 40 ? `Slow : `Quick;
 
 let monotonicity_tests =
   List.map(
@@ -201,7 +201,11 @@ let monotonicity_tests =
         "long list 20",
         "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]",
       ),
-      ("list of record", "[(crop=Moonmelon, quality=Bronze, quantity=2)]"),
+      ("list of record", "[(a=A, b=B, c=2)]"),
+      (
+        "list of record with long names",
+        "[(crop=Moonmelon, quality=Bronze, quantity=2)]",
+      ),
       ("nested labeled tuple", "(inner=(a=1, b=2), outer=3)"),
       ("labeled tuple with list", "(items=[1, 2, 3], total=6)"),
     ],
@@ -431,7 +435,11 @@ let hard_cap_tests =
         "long list 20",
         "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]",
       ),
-      ("list of record", "[(crop=Moonmelon, quality=Bronze, quantity=2)]"),
+      ("list of record", "[(a=A, b=B, c=2)]"),
+      (
+        "list of record with long names",
+        "[(crop=Moonmelon, quality=Bronze, quantity=2)]",
+      ),
       ("nested labeled tuple", "(inner=(a=1, b=2), outer=3)"),
       ("labeled tuple with list", "(items=[1, 2, 3], total=6)"),
     ],
@@ -439,9 +447,7 @@ let hard_cap_tests =
 
 /* ===== Grouped type argument tests ===== */
 
-/* The arguments of `F(a, b, …)` share one budget: each kept argument and
-   each ", " between them is charged, so a type application in a probed
-   value never renders wider than its budget. */
+/* Check the entire application, including the printer's separators. */
 let type_argument_tests = {
   /* `F(Int, Int, Int, Int)`: 21 columns in full. */
   let typ = (): Typ.t =>

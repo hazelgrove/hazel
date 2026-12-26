@@ -406,7 +406,7 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `src/language/statics/Info.re`          | `sort_of` returns Mod for InfoExp with Mod cls                     |
 | `src/language/term/Typ.re`              | `desugar_sig` function                                             |
 | `src/haz3lcore/pretty/ExpToSegment.re`  | Module and Sig pretty-printing to segments                         |
-| `src/haz3lcore/pretty/Abbreviate.re`       | Module abbreviation for probe display                              |
+| `src/haz3lcore/pretty/Abbreviate.re`    | Probe display of modules and signatures                            |
 | `src/web/app/editors/decoration/Arms.re` | Module semicolon decoration                                       |
 
 ### CSS
@@ -429,7 +429,7 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `test/Test_Elaboration.re`                 | 4 module elaboration tests (module → labeled tuple)                       |
 | `test/Test_ExpToSegment.re`                | 6 module/sig roundtrip tests + 1 skipped (empty module structural diff)   |
 | `test/Test_Editing.re`                     | 4 module editing tests (brace insertion, let inside module)               |
-| `test/Test_Abbreviate.re`                  | 2 module abbreviation tests                                               |
+| `test/Test_Abbreviate.re`                  | Field names in abbreviated module values                                  |
 | `test/Test_TyDi.re`                        | Dot-label, qualified, type-level dot completion and suppression tests     |
 | `test/Test_Menhir.re`                      | 73 tests including module keyword, sig annotations, QCheck round-trips    |
 | `test/Test_Equality.re`                    | Module alpha-equivalence tests (ModLet, MPat, ModuleMod)                  |
