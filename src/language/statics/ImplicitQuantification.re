@@ -24,9 +24,11 @@ let is_implicit_tpat = (tp: TPat.t): bool =>
 
 /* An inserted instantiation of a polymorphic constructor keeps the source
    constructor's id on the `TypAp`, so that probes observe the specialized
-   value, and has an implicit id on the `Constructor` inside it. */
+   value, and has an implicit id on the `Constructor` inside it. That of any
+   other value has one on its type arguments (Inference.apply). */
 let is_implicit_typap = (e: Exp.t): bool =>
   switch (e.term) {
+  | TypAp(_, args) when has_implicit_id(args.annotation.ids) => true
   | TypAp(fn, _) =>
     switch (fn.term) {
     | Constructor(_, _) => has_implicit_id(fn.annotation.ids)
@@ -834,8 +836,14 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
   go(empty_chain, ctx, ana);
 };
 
-let example_instantiation =
-    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+let written_instance =
+    (
+      ctx: Ctx.t,
+      e: Exp.t,
+      ~show: Typ.t => string,
+      groups: list(list(Mark.type_argument)),
+    )
+    : string => {
   /* What the user can write for [name] there: a type variable of that name, or
      what a `typfun` calls it. */
   let rec example_for = (name: string): string =>
@@ -849,26 +857,12 @@ let example_instantiation =
     | Some({ kind: Abstract | Singleton(_), _ })
     | None => "Int"
     };
-  let rec arguments = (syn: Typ.t): option(string) =>
-    switch (Typ.weak_head_normalize(ctx, syn).term) {
-    | Poly(tp, _) when TPat.binds_any_number(tp) => None
-    | Poly(tp, body) =>
-      let binders = TPat.binders_of(tp);
-      let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
-      let examples =
-        List.map(binders, ~f=binder =>
-          switch (TPat.tyvars_of(binder)) {
-          | [name] => example_for(TyVar.written(name))
-          /* A binder has one name, or none where it is a hole. */
-          | _ => "Int"
-          }
-        );
-      let body = Typ.subst_many(unknown, binders, body);
-      let here = "@<" ++ String.concat(~sep=", ", examples) ++ ">";
-      Typ.is_consistent(ctx, body, ana)
-        ? Some(here) : Option.map(arguments(body), ~f=rest => here ++ rest);
-    /* Only a `poly` takes type arguments. */
-    | _ => None
+  let argument = ({ name, found, missing }: Mark.type_argument) =>
+    switch (found, missing) {
+    | (Some(ty), _)
+    | (None, Some(SaidTwice(ty, _))) => show(ty)
+    | (None, Some(Unsaid | InItself | OutOfScope(_)) | None) =>
+      example_for(name)
     };
   let rec path = (e: Exp.t): option(string) =>
     switch (e.term) {
@@ -924,12 +918,10 @@ let example_instantiation =
     | Module(_)
     | ModuleExp(_) => None
     };
-  let name = Option.value(path(e), ~default="e");
-  switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Poly(_) => None
-  /* Any other type is one that an instance can have. */
-  | _ => Option.map(arguments(syn), ~f=arguments => name ++ arguments)
-  };
+  let applied = group =>
+    "@<" ++ String.concat(List.map(group, ~f=argument), ~sep=", ") ++ ">";
+  Option.value(path(e), ~default="e")
+  ++ String.concat(List.map(groups, ~f=applied));
 };
 
 /* What the annotation of the innermost definition around a place lets it name:

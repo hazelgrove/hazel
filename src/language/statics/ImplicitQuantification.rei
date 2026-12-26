@@ -126,7 +126,7 @@ let has_implicit_id: list(Id.t) => bool;
 let is_implicit_tpat: TPat.t => bool;
 
 /* Whether a type application was inserted by elaboration, to instantiate a
-   polymorphic constructor. */
+   polymorphic value. */
 let is_implicit_typap: Exp.t => bool;
 
 /* An implicit `poly` that is outermost in a type: its binders and body. */
@@ -156,13 +156,13 @@ let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
 let strip_any: Any.t => Any.t;
 
-/* How to write [e], a polymorphic value of type [syn], where [ana] is expected
-   and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
-   write only the user knows, so Int stands for each, but a variable that has
-   its name in scope for itself, as a recursive call needs it. None if no type arguments
-   can make it fit, or if another `poly` is expected. */
-let example_instantiation:
-  (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+/* How to write [e], a polymorphic value, with its type arguments: `id@<Int>`
+   for `id`. Each is what was found for it. For one that was not, which only the
+   user knows, Int stands, but for a variable that has its name in scope for
+   itself. */
+let written_instance:
+  (Ctx.t, Exp.t, ~show: Typ.t => string, list(list(Mark.type_argument))) =>
+  string;
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */
 let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);

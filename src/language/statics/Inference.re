@@ -1,0 +1,390 @@
+open Util;
+
+/* What is known of the unknowns of a definition, and the uses that have been
+   refused, by the id of the expression. */
+type known = {
+  types: Id.Map.t(Typ.t),
+  refused: Id.Map.t(list((Id.t, Mark.missing))),
+};
+let nothing_known = {
+  types: Id.Map.empty,
+  refused: Id.Map.empty,
+};
+
+/* A use whose arguments are not all known. */
+type use = {
+  site: Id.t,
+  ctx: Ctx.t,
+  unknowns: list(Id.t),
+};
+
+type t = {
+  root: Id.t,
+  around: option(t),
+  known,
+  mutable uses: list(use), /* the latest first */
+  mutable facts: list(Solver.fact), /* the latest first */
+  solved,
+}
+/* The definitions inside that were solved, by their ids, each with what its
+   solution depends on: the type expected of it, and those of the variables it
+   uses. Else a definition in others would be solved again at each walk over
+   each of them. */
+and solved = ref(Id.Map.t(list(solution)))
+and solution = {
+  depends_on: list(Typ.t),
+  known,
+  inside: solved,
+};
+
+type place =
+  | Within(t)
+  | Alone(option(t));
+
+type instance =
+  | At(list(list(Typ.t)))
+  | NotFound(Mark.type_arguments);
+
+/* Around a `let` that is a definition itself, nothing is looked for in it but
+   what its own definition and scope look for. */
+let around = (t: t, e: Exp.t): option(t) =>
+  Id.equal(t.root, Exp.rep_id(e)) ? t.around : Some(t);
+let definition = (t, e) => Alone(around(t, e));
+let scope = (t, e) =>
+  Id.equal(t.root, Exp.rep_id(e)) ? Alone(t.around) : Within(t);
+
+let rec is_looking = (t: t): bool =>
+  !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
+
+let fits = (t, ctx, ~expected, ~given) =>
+  if (is_looking(t) && (Typ.is_open(expected) || Typ.is_open(given))) {
+    t.facts = [
+      Fits({
+        ctx,
+        expected,
+        given,
+      }),
+      ...t.facts,
+    ];
+  };
+
+let alike = (t, ctx, tys) =>
+  if (is_looking(t) && List.exists(tys, ~f=Typ.is_open)) {
+    switch (tys) {
+    | [] => ()
+    | [ty, ...tys] =>
+      let _: Typ.t =
+        List.fold(
+          tys,
+          ~init=ty,
+          ~f=(before, ty) => {
+            t.facts = [Alike(ctx, before, ty), ...t.facts];
+            Typ.meet(ctx, before, ty) |> Option.value(~default=before);
+          },
+        );
+      ();
+    };
+  };
+
+/* The types of the variables that [e] uses. */
+let types_used = (ctx: Ctx.t, e: Exp.t): list(Typ.t) =>
+  List.filter_map(Exp.free_vars(e), ~f=x =>
+    Ctx.lookup_var(ctx, x)
+    |> Option.map(~f=({ typ, _ }: Ctx.var_entry) => typ)
+  );
+
+let is_needed = (t, ctx, ~ana, e) =>
+  is_looking(t)
+  && (Typ.is_open(ana) || List.exists(types_used(ctx, e), ~f=Typ.is_open));
+
+let unknown_id = (site: Id.t, i: int): Id.t =>
+  Id.derive(~salt="type-argument-" ++ Int.to_string(i), site);
+
+/* Every walk but the last finds an argument or refuses a use, and an expression
+   has one use. But a type argument can be a `poly`, which is a use again: this
+   many walks end that. */
+let max_walks = 100;
+
+/* What the next walk knows more than [t] did. */
+let next = (~walks: int, t: t): known => {
+  let uses = List.rev(t.uses);
+  let ask = (~settle) => {
+    let unknowns =
+      List.concat_map(uses, ~f=({ unknowns, ctx, _ }) =>
+        List.map(unknowns, ~f=(id): Solver.unknown =>
+          {
+            id,
+            ctx,
+          }
+        )
+      );
+    Solver.solve(~settle, unknowns, List.rev(t.facts))
+    |> List.zip_exn(List.map(unknowns, ~f=({ id, _ }: Solver.unknown) => id));
+  };
+  /* [refuses]: whether a use is refused for an answer that is no error yet. */
+  let learn = (~refuses: Solver.answer => bool, answers): known => {
+    let types =
+      List.fold(answers, ~init=t.known.types, ~f=(types, (id, answer)) =>
+        switch ((answer: Solver.answer)) {
+        | Found(ty) => Id.Map.set(types, ~key=id, ~data=ty)
+        | Waits
+        | Nothing
+        | Clash(_)
+        | Endless
+        | OutOfScope(_) => types
+        }
+      );
+    let missing = id =>
+      switch ((List.Assoc.find_exn(answers, id, ~equal=Id.equal): Solver.answer)) {
+      | Found(_) => None
+      | (Waits | Nothing) as answer =>
+        refuses(answer) ? Some((id, Mark.Unsaid)) : None
+      | Clash(ty1, ty2) => Some((id, Mark.SaidTwice(ty1, ty2)))
+      | Endless => Some((id, Mark.InItself))
+      | OutOfScope(ty) => Some((id, Mark.OutOfScope(ty)))
+      };
+    let refused =
+      List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
+        switch (List.filter_map(use.unknowns, ~f=missing)) {
+        | [] => refused
+        | missing => Id.Map.set(refused, ~key=use.site, ~data=missing)
+        }
+      );
+    {
+      types,
+      refused,
+    };
+  };
+  let is_news = (known: known) =>
+    Id.Map.length(known.types) > Id.Map.length(t.known.types)
+    || Id.Map.length(known.refused) > Id.Map.length(t.known.refused);
+  let is_nothing = (answer: Solver.answer) =>
+    switch (answer) {
+    | Nothing => true
+    | Found(_)
+    | Waits
+    | Clash(_)
+    | Endless
+    | OutOfScope(_) => false
+    };
+  let answers = ask(~settle=false);
+  let known = learn(~refuses=_ => false, answers);
+  if (walks >= max_walks) {
+    learn(~refuses=_ => true, answers);
+  } else if (is_news(known)) {
+    known;
+  } else if (List.exists(answers, ~f=((_, answer)) => is_nothing(answer))) {
+    /* What waits may wait for one of these. */
+    learn(~refuses=is_nothing, answers);
+  } else {
+    learn(~refuses=_ => true, ask(~settle=true));
+  };
+};
+
+let solve = (~around, ~ctx, ~ana, e, walk) => {
+  let root = Exp.rep_id(e);
+  let depends_on = lazy([ana, ...types_used(ctx, e)]);
+  let before =
+    Option.bind(around, ~f=(t: t) =>
+      Id.Map.find(t.solved^, root)
+      |> Option.bind(
+           ~f=
+             List.find(~f=solution =>
+               List.equal(
+                 Equality.syntactic.typ,
+                 solution.depends_on,
+                 Lazy.force(depends_on),
+               )
+             ),
+         )
+    );
+  let (known, solved) =
+    switch (before) {
+    | Some({ known, inside, _ }) => (known, inside)
+    | None => (nothing_known, ref(Id.Map.empty))
+    };
+  let rec go = (walks, known) => {
+    let t = {
+      root,
+      around,
+      known,
+      uses: [],
+      facts: [],
+      solved,
+    };
+    let result = walk(t);
+    switch (t.uses) {
+    | [] =>
+      Option.iter(around, ~f=(around: t) => {
+        around.facts = t.facts @ around.facts;
+        if (Option.is_none(before) && !phys_equal(known, nothing_known)) {
+          around.solved :=
+            Id.Map.add_multi(
+              around.solved^,
+              ~key=root,
+              ~data={
+                depends_on: Lazy.force(depends_on),
+                known,
+                inside: solved,
+              },
+            );
+        };
+      });
+      result;
+    | [_, ..._] => go(walks + 1, next(~walks, t))
+    };
+  };
+  go(1, known);
+};
+
+/* The outermost `poly`s of [ty], each instantiated by [args_of], which is given
+   its binders and the number of those before. */
+let instantiate_polys =
+    (ctx: Ctx.t, ty: Typ.t, ~args_of: (int, list(TPat.t)) => list(Typ.t))
+    : (list(list(Typ.t)), Typ.t) => {
+  let rec go = (i, groups, ty) =>
+    switch (Typ.weak_head_normalize(ctx, ty).term) {
+    /* It has no variables to find an argument for. */
+    | Poly(tp, _) when TPat.binds_any_number(tp) => (List.rev(groups), ty)
+    | Poly(tp, body) =>
+      let binders = TPat.binders_of(tp);
+      let args = args_of(i, binders);
+      go(
+        i + List.length(binders),
+        [args, ...groups],
+        Typ.subst_many(args, binders, body),
+      );
+    /* Only a `poly` takes type arguments. */
+    | _ => (List.rev(groups), ty)
+    };
+  go(0, [], ty);
+};
+
+let at = (ctx, ty, groups) => {
+  let args = List.concat(groups);
+  snd(
+    instantiate_polys(ctx, ty, ~args_of=(i, binders) =>
+      List.mapi(binders, ~f=(j, _) =>
+        List.nth(args, i + j)
+        |> Option.value(~default=Unknown(Internal) |> Typ.temp)
+      )
+    ),
+  );
+};
+
+let is_poly = (ctx, ty) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Poly(_) => true
+  /* Only a `poly` takes type arguments. */
+  | _ => false
+  };
+
+let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
+  if (!is_poly(ctx, syn) || is_poly(ctx, ana)) {
+    None;
+  } else {
+    let site = Exp.rep_id(e);
+    let unknowns = ref([]);
+    let (groups, ty) =
+      instantiate_polys(ctx, syn, ~args_of=(i, binders) =>
+        List.mapi(
+          binders,
+          ~f=(j, binder) => {
+            let id = unknown_id(site, i + j);
+            let found = Id.Map.find(t.known.types, id);
+            unknowns := [(id, binder, found), ...unknowns^];
+            Option.value_or_thunk(found, ~default=() =>
+              Unknown(Open(id, [])) |> Typ.temp
+            );
+          },
+        )
+      );
+    let unknowns = List.rev(unknowns^);
+    if (List.is_empty(groups)) {
+      None;
+    } else {
+      switch (Id.Map.find(t.known.refused, site)) {
+      | Some(missing) =>
+        let argument = ((id, binder, found)): Mark.type_argument => {
+          name:
+            switch (TPat.tyvars_of(binder)) {
+            | [name] => TyVar.written(name)
+            /* A binder has one name, or none where it is a hole. */
+            | _ => "?"
+            },
+          found,
+          missing: List.Assoc.find(missing, id, ~equal=Id.equal),
+        };
+        let (_, arguments) =
+          List.fold_map(groups, ~init=unknowns, ~f=(unknowns, group) => {
+            let (these, rest) = List.split_n(unknowns, List.length(group));
+            (rest, List.map(these, ~f=argument));
+          });
+        Some((
+          NotFound({
+            ana,
+            syn,
+            arguments,
+          }),
+          syn,
+        ));
+      | None =>
+        /* No arguments make it fit. */
+        if (!Typ.is_consistent(ctx, ana, ty)) {
+          None;
+        } else {
+          let looked_for =
+            List.filter_map(unknowns, ~f=((id, _, found)) =>
+              Option.is_none(found) ? Some(id) : None
+            );
+          if (!List.is_empty(looked_for)) {
+            t.uses = [
+              {
+                site,
+                ctx,
+                unknowns: looked_for,
+              },
+              ...t.uses,
+            ];
+          };
+          Some((At(groups), ty));
+        }
+      };
+    };
+  };
+
+/* The outermost application has the id of the expression, so that a probe there
+   sees the instance. What is inserted has an implicit id at its type arguments,
+   which substitution goes under and does not replace, as it does a variable
+   that they are applied to (ImplicitQuantification.is_implicit_typap). */
+let apply = (~user_term: Exp.t, e: Exp.t, groups) => {
+  let site = Exp.rep_id(user_term);
+  let count = List.length(groups);
+  let inner = i =>
+    IdTagged.mk_internal([
+      Id.derive_implicit(~salt="instance-" ++ Int.to_string(i), site),
+    ]);
+  List.foldi(
+    groups,
+    ~init=inner(0, e.term),
+    ~f=(i, fn, args) => {
+      let args: Typ.t =
+        IdTagged.mk_internal(
+          [
+            Id.derive_implicit(
+              ~salt="type-arguments-" ++ Int.to_string(i),
+              site,
+            ),
+          ],
+          TypTuple(args): Typ.term,
+        );
+      let applied: Exp.term = TypAp(fn, args);
+      i + 1 == count
+        ? {
+          ...e,
+          term: applied,
+        }
+        : inner(i + 1, applied);
+    },
+  );
+};

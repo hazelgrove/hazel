@@ -375,7 +375,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   switch (Typ.term_of(tp)) {
   // Indivisible forms never need parentheses around them
   | Unknown(Hole(Invalid(_)))
-  | Unknown(Internal)
+  | Unknown(Internal | Open(_))
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
   | TypeMember(_)
@@ -1099,7 +1099,7 @@ and parenthesize_typ =
   | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
-  | Unknown(Internal)
+  | Unknown(Internal | Open(_))
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
   | Atom(_)
@@ -2810,6 +2810,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e)
     and+ tp = typ_to_pretty(~settings: Settings.t, t);
+    let id =
+      ImplicitQuantification.has_implicit_id(IdTagged.ids(t))
+        ? Id.derive_implicit(~salt="implicit-typap", Typ.rep_id(t)) : id;
     wrap(exp, e @ [mk_form(ApExpTyp, id, [tp])]);
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
@@ -3322,7 +3325,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
-  | Unknown(Internal)
+  | Unknown(Internal | Open(_))
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole)) =>
     wrap(

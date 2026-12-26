@@ -12,6 +12,10 @@ let member_not_found_parts:
   (string, Language.Mark.member_not_found) => list(part);
 let type_member_mismatch_parts:
   (string, ~expected: Language.Typ.t, ~actual: Language.Typ.t) => list(part);
+/* For a polymorphic value whose type arguments are left out and not found. */
+let type_arguments_not_found_parts:
+  (~ctx: Language.Ctx.t, Language.Exp.t, Language.Mark.type_arguments) =>
+  list(part);
 let module_missing_members_parts: list(string) => list(part);
 /* Whether a module of type [syn] fits [ana] once that is written at it, and what
    an error then adds to say so. */

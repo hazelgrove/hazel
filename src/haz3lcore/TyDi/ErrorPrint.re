@@ -185,6 +185,53 @@ let type_member_mismatch_parts = (name, ~expected, ~actual): list(part) => [
   Type(expected),
 ];
 
+let type_arguments_not_found_parts =
+    (~ctx: Ctx.t, term: Exp.t, { arguments, _ }: Mark.type_arguments)
+    : list(part) => {
+  let why = ({ name, missing, _ }: Mark.type_argument) =>
+    switch (missing) {
+    | None => []
+    | Some(missing) =>
+      [Text("Type argument "), Code(name)]
+      @ (
+        switch (missing) {
+        | Unsaid => [Text(" is not determined by this use")]
+        | SaidTwice(ty1, ty2) => [
+            Text(" would be both "),
+            Type(ty1),
+            Text(" and "),
+            Type(ty2),
+          ]
+        | InItself => [Text(" would contain itself")]
+        | OutOfScope(ty) => [
+            Text(" would be "),
+            Type(ty),
+            Text(", which is not in scope here"),
+          ]
+        }
+      )
+    };
+  let example =
+    ImplicitQuantification.written_instance(
+      ctx,
+      term,
+      ~show=Print.typ(~ctx),
+      arguments,
+    );
+  List.intersperse(
+    List.filter(List.map(List.concat(arguments), ~f=why), ~f=parts =>
+      !List.is_empty(parts)
+    ),
+    ~sep=[Text("; ")],
+  )
+  |> List.concat
+  |> (
+    parts =>
+      parts
+      @ [Text("; apply it to type arguments, e.g. "), Code(example)]
+  );
+};
+
 let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   Text("Module is missing members required by its signature: "),
   ...codes(names),
@@ -417,6 +464,7 @@ let core_mark_string =
   | TypWantConstructorFoundAp
   | TypParseFailure
   | IsDeferral(_)
+  | TypeArgumentsNotFound(_)
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral => "(static error)"
@@ -549,19 +597,17 @@ let exp_mark_to_string =
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
   | NoMeet(_)
-  | CompareFun(_) => common_from_core()
-  | ExpectationMismatch({ ana, syn, _ }) =>
-    let example =
-      Option.bind(term, ~f=term =>
-        ImplicitQuantification.example_instantiation(ctx, term, ~ana, ~syn)
-      );
-    common_from_core()
-    ++ (
-      switch (example) {
-      | Some(example) => "; apply it to type arguments, e.g. " ++ example
-      | None => ""
-      }
-    );
+  | CompareFun(_)
+  | ExpectationMismatch(_) => common_from_core()
+  | TypeArgumentsNotFound(arguments) =>
+    switch (term) {
+    | Some(term) =>
+      string_of_parts(
+        ~ctx,
+        type_arguments_not_found_parts(~ctx, term, arguments),
+      )
+    | None => "(internal)"
+    }
   };
 };
 
@@ -646,6 +692,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | BadLabel(_) => "Invalid label"
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */
+  | TypeArgumentsNotFound(_)
   | InvalidLabel(_)
   | DuplicateLabel(_)
   | BuiltinError(_)
@@ -716,6 +763,7 @@ let sig_mark_string: Mark.t => string =
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
+  | TypeArgumentsNotFound(_)
   | ModuleTypeMemberMismatch(_)
   | BadLabel(_)
   | InvalidLabel(_)
@@ -783,6 +831,7 @@ let tpat_mark_string: Mark.t => string =
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
+  | TypeArgumentsNotFound(_)
   | BadToken(_)
   | BadLabel(_)
   | InvalidLabel(_)

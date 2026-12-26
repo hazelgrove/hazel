@@ -56,6 +56,23 @@ let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   | _ => false
   };
 
+let equal_type_argument = (a: Mark.type_argument, b: Mark.type_argument) =>
+  String.equal(a.name, b.name)
+  && Option.equal(typ_equal, a.found, b.found)
+  && Option.equal(
+       (a: Mark.missing, b: Mark.missing) =>
+         switch (a, b) {
+         | (Unsaid, Unsaid)
+         | (InItself, InItself) => true
+         | (SaidTwice(a1, a2), SaidTwice(b1, b2)) =>
+           typ_equal(a1, b1) && typ_equal(a2, b2)
+         | (OutOfScope(a), OutOfScope(b)) => typ_equal(a, b)
+         | (Unsaid | InItself | SaidTwice(_) | OutOfScope(_), _) => false
+         },
+       a.missing,
+       b.missing,
+     );
+
 let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   switch (a, b) {
   | (NoMeet(j1, s1), NoMeet(j2, s2)) =>
@@ -162,6 +179,14 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypFunApplyArityMismatch({ expected: e2, actual: a2 }),
     ) =>
     e1 == e2 && a1 == a2
+  | (TypeArgumentsNotFound(a), TypeArgumentsNotFound(b)) =>
+    typ_equal(a.ana, b.ana)
+    && typ_equal(a.syn, b.syn)
+    && List.equal(
+         List.equal(equal_type_argument),
+         a.arguments,
+         b.arguments,
+       )
   | (
       TypParamApplyArityMismatch({
         callee: c1,
@@ -198,6 +223,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
+      TypeArgumentsNotFound(_) |
       ModuleTypeMemberMismatch(_) |
       BadToken(_) |
       BadLabel(_) |

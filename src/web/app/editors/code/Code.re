@@ -114,6 +114,7 @@ let is_implicit_quantifier_tile =
   || Id.is_implicit(t.id)
   && (
     t.form == Form.Compound(TypFun)
+    || t.form == Form.Compound(ApExpTyp)
     || show_implicit_poly
     && t.form == Form.Compound(Poly)
   );
