@@ -2341,17 +2341,34 @@ let go_impl =
 /* An entry holds a program and its parse, and every edit makes a new program,
    so only a few large ones are kept. Many small ones are asked for at once:
    the code blocks of a lesson at every draw, an exercise's cells at every key.
-   Every table of whole programs is made here, so all obey the same bounds.
-   [is_large] is asked of a new entry's key and value, never on a hit. */
-let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
+   The three tables of parses are made here, so all obey the same bounds.
+   [is_large] is asked of a new entry's key and value, never on a hit.
+   [hash], as cheap as the default and equal for equal keys, is for keys of
+   which the default sees too little. */
+let memo_by_size =
+    (
+      ~hash: 'a => int=Stdlib.Hashtbl.hash,
+      ~is_large: ('a, 'b) => bool,
+      f: 'a => 'b,
+    )
+    : ('a => 'b) => {
   open Core.Hash_queue;
-  /* Far more buckets than entries, so that a program shares its bucket only
-     with its own versions. They always share one: the polymorphic hash reads
-     just the first few ids. In a bucket of their own the version added last
-     is found without comparing it with the others, each from end to end; an
-     unrelated program in there (with 16 buckets, the default, every 16th, as
-     ids are random) can put an old version in front of it. */
-  let table = () => create(~size=16384, Core.Hashtbl.Hashable.poly);
+  /* Far more buckets than entries, so that unrelated programs practically
+     never share one (with 16, the default, every 16th pair does, as ids are
+     random). A bucket is a search tree, and each key passed on the way to the
+     one looked up is compared with it. That is long between two versions
+     of a program, and they do share a bucket of the tables of segments: the
+     default hash reads just the first few ids. Of two versions alone in a
+     bucket the later is the root; an unrelated program, or a third version,
+     can put an old one before it. */
+  let table = () =>
+    create(
+      ~size=16384,
+      {
+        ...Core.Hashtbl.Hashable.poly,
+        hash,
+      },
+    );
   let (small, large) = (table(), table());
   key =>
     switch (lookup_and_move_to_back(small, key)) {
@@ -2517,8 +2534,20 @@ let of_semantic_source =
    (caret-independent, provenance-recorded), always at Exp, so ~root goes
    unused. */
 let from_zip_for_sem_with_completion = {
+  /* The default hash of a zipper stops before the first id, and so is the
+     same for unrelated programs. An edit is made at the caret, so what is
+     beside it tells programs, their versions and carets apart. */
+  let hash = (z: Zipper.t) =>
+    Stdlib.Hashtbl.(
+      hash((
+        z.caret,
+        hash(Siblings.neighbor(Left, z.relatives.siblings)),
+        hash(Siblings.neighbor(Right, z.relatives.siblings)),
+      ))
+    );
   let of_zipper =
     memo_by_size(
+      ~hash,
       ~is_large=(_, (is_large, _)) => is_large,
       z => of_semantic_source(semantic_source(z)),
     );
