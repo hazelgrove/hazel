@@ -69,6 +69,17 @@ QCHECK_SEED=42 TEST_JS="$PWD/_build/default/test/haz3ltest.bc.wasm.js" \
   bash test/run_node.sh test "$filter"
 ```
 
+Each of these runs agrees only with itself. `Test_WasmWorker.re` sends the
+same programs to the page's evaluator and to the real worker, and compares
+values, tests, samples and steps. It is skipped unless it is told where the
+worker is:
+
+```sh
+dune build test/haz3ltest.bc.js test/idb_stub.js @src/web/www/wasm-worker
+HAZEL_WASM_WORKER="$PWD/_build/default/src/web/www/worker.bc.wasm.js" \
+  bash test/run_node.sh test '^WasmWorker$'
+```
+
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running
