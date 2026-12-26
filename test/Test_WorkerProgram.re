@@ -692,7 +692,27 @@ let many_problems = (n, rhs) => {
     let q = PageReply.question(Editor.Model.mk(~root=Exp, z));
     (check, PageReply.answer(q, check));
   };
-  let (first, base) = run(~last=CachedStatics.empty, z);
+  let (first, opened) =
+    run(~last=CachedStatics.empty, Zipper.unzip(~direction=Left, source));
+  /* The slide opens before the user moves to the first binder. This
+     check-only answer is the actual base for the first edit. */
+  let moved =
+    PageReply.answer(
+      ~base=opened,
+      {
+        ...PageReply.question(Editor.Model.mk(~root=Exp, z)),
+        previous: Some(0),
+        check_only: true,
+      },
+      first,
+    );
+  let base =
+    Option.value_exn(
+      PageReply.expand(
+        Some((0, opened)),
+        PageReply.difference((0, opened), moved),
+      ),
+    );
   let (last, after) = run(~last=first, step(z, Insert("a")));
   let message =
     WorkerServer.Active.encode_response(

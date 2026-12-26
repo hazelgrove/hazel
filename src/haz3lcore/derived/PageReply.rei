@@ -22,7 +22,10 @@ let display: question;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t;
 let install_forms: t => unit;
-let answer: (~include_forms: bool=?, question, CachedStatics.t) => t;
+/* When making a difference, pass the same base here. A check-only
+   question can then retain the last waiting list for compression. */
+let answer:
+  (~base: t=?, ~include_forms: bool=?, question, CachedStatics.t) => t;
 let difference: ((int, t), t) => t;
 let expand: (option((int, t)), t) => option(t);
 let receive: (~request_id: int, t, CachedStatics.t) => CachedStatics.t;
