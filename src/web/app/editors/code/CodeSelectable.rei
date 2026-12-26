@@ -52,6 +52,7 @@ module View: {
       ~cull: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~drawer: Util.Id.t => option(Virtual_dom.Vdom.Node.t)=?,
+      ~proofs: list((Util.Id.t, Virtual_dom.Vdom.Node.t))=?,
       ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,

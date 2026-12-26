@@ -597,14 +597,8 @@ let drawers = {
           | Some((id, old)) => (id, recalculate(~root, z, old))
           };
         let change = (old, h) => {
-          let drawer_rows = h == 0 ? Id.Map.empty : Id.Map.singleton(id, h);
-          let z =
-            Zipper.update_refractors(z, r =>
-              {
-                ...r,
-                drawer_rows,
-              }
-            );
+          let live = h == 0 ? [] : [(CachedSyntax.Proofs([id]), h)];
+          let drawers = CachedSyntax.live_drawers(live, syntax.drawers);
           let next =
             CachedSyntax.calculate(
               ~root,
@@ -613,8 +607,11 @@ let drawers = {
               Id.Map.empty,
               Id.Map.empty,
               old,
-            );
-          let fresh = CachedSyntax.init(~root, z);
+            )
+            |> CachedSyntax.with_drawers(z, drawers);
+          let fresh =
+            CachedSyntax.init(~root, z)
+            |> CachedSyntax.with_drawers(z, drawers);
           require(
             "live drawers",
             Id.Map.equal(

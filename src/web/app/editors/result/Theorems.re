@@ -281,8 +281,8 @@ module Focus = {
 /* A line reserves the maximum of the heights deferred to its end.
    Put proofs that share it in one drawer, in evaluation order. The
    extra rows change row numbers but never which tiles share a line. */
-type group = list(Id.t);
-let groups = (~measured, model: Model.t) =>
+let drawers = (~measured, ~settings, model: Model.t) => {
+  let settings = proof_core(settings);
   Calc.get_saved([], model.thms)
   |> List.filter_map(~f=id =>
        Haz3lcore.Measured.find_opt_by_id(id, measured)
@@ -290,31 +290,21 @@ let groups = (~measured, model: Model.t) =>
             (m.last.row, id)
           )
      )
+  |> List.stable_sort(~compare=((a, _), (b, _)) => Int.compare(a, b))
   |> List.group(~break=((r, _), (s, _)) => r != s)
-  |> List.map(~f=g => (snd(List.hd_exn(g)), List.map(g, ~f=snd)));
-
-let rows =
-    (~measured, ~settings: CoreSettings.t, model: Model.t): Id.Map.t(int) =>
-  groups(~measured, model)
-  |> List.fold(
-       ~init=Id.Map.empty,
-       ~f=(rows, (key, proofs)) => {
-         let data =
-           List.sum(
-             (module Int),
-             proofs,
-             ~f=id => {
-               let thm = Id.Map.find_exn(model.thm_map, id);
-               1
-               + StepperView.rows(
-                   ~settings=proof_core(settings),
-                   thm.stepper_view,
-                 );
-             },
-           );
-         Id.Map.set(rows, ~key, ~data);
-       },
-     );
+  |> List.map(~f=group => {
+       let ids = List.map(group, ~f=snd);
+       let rows =
+         List.sum((module Int), ids, ~f=id =>
+           1
+           + StepperView.rows(
+               ~settings,
+               Id.Map.find_exn(model.thm_map, id).stepper_view,
+             )
+         );
+       (Haz3lcore.CachedSyntax.Proofs(ids), rows);
+     });
+};
 
 module View = {
   open WebUtil;

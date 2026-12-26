@@ -400,13 +400,16 @@ let below_wrapper =
       font_metrics: FontMetrics.t,
       origin_col: int,
       ~program_value,
+      ~shared=false,
       ~rows: option(int),
       v: Node.t,
     ) =>
   div(
     ~attrs=[
       Attr.classes(
-        ["below-wrapper"] @ (program_value ? ["program-value"] : []),
+        ["below-wrapper"]
+        @ (program_value ? ["program-value"] : [])
+        @ (shared ? ["shared-line"] : []),
       ),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
       Attr.on_scroll_js_of_ocaml(evt => {
@@ -645,6 +648,7 @@ let split_views =
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       ~drawer: Id.t => option(Node.t)=_ => None,
+      ~share_with_proof: int => bool=_ => false,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -705,15 +709,18 @@ let split_views =
       |> Option.to_list;
     let below_view =
       views.below
-      |> Option.map(
-           ~f=
-             below_wrapper(
-               font_metrics,
-               measurement.origin.col,
-               ~program_value=projector_data.info.program_value,
-               ~rows=views.below_rows,
-             ),
-         )
+      |> Option.map(~f=node => {
+           let program_value = projector_data.info.program_value;
+           below_wrapper(
+             font_metrics,
+             measurement.origin.col,
+             ~program_value,
+             ~shared=
+               !program_value && share_with_proof(measurement.origin.row),
+             ~rows=views.below_rows,
+             node,
+           );
+         })
       |> Option.to_list;
     wrapper(
       (skip_inline ? [] : [views.inline])

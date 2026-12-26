@@ -147,10 +147,36 @@ let all =
       make_active,
       font_metrics: FontMetrics.t,
       ~drawer: Id.t => option(Node.t)=_ => None,
+      ~proofs=[],
+      ~measured,
       ~core_settings: Language.CoreSettings.t,
       refractor_data: list(ProjectorView.Model.projector_data),
       refractor_list: list(Id.t),
     ) => {
+  /* A proof and an open probe can share a line. Only a probe with
+     actual below content needs a column. The program value is always
+     after the last line. */
+  let proofs =
+    List.filter_map(proofs, ~f=((id, node)) =>
+      Measured.find_opt_by_id(id, measured)
+      |> Option.map(~f=(m: Measured.measurement) =>
+           (id, m.last, node, ref(false))
+         )
+    );
+  let by_row =
+    List.fold(
+      proofs,
+      ~init=Util.IntMap.empty,
+      ~f=(map, (_, pt: Util.Point.t, _, shared)) =>
+      Util.IntMap.add(pt.row, shared, map)
+    );
+  let share_with_proof = row =>
+    switch (Util.IntMap.find_opt(row, by_row)) {
+    | Some(shared) =>
+      shared := true;
+      true;
+    | None => false
+    };
   let (base_views, overlay_views) =
     refractor_data
     |> List.sort(~compare=ProjectorView.by_measurement)
@@ -161,54 +187,49 @@ let all =
            font_metrics,
            ~core_settings,
            ~drawer,
+           ~share_with_proof,
            ~skip_inline=true,
            data,
            refractor_list,
          )
        )
     |> List.unzip;
-  let overlay_views = List.filter_opt(overlay_views);
-  [
-    div_c(
-      "refractors",
-      [div_c("base", base_views), div_c("overlays", overlay_views)],
-    ),
-  ];
-};
-
-/* A proof has no probe, selection or syntax replacement. Its attachment
-   point is the theorem tile itself, including the closing shard. */
-let proofs = (~font_metrics, ~syntax: CachedSyntax.t, ~groups, ~view) => {
-  let nodes =
-    List.filter_map(
-      groups,
-      ~f=((id, group)) => {
-        open Util.OptUtil.Syntax;
-        let* m = Measured.find_opt_by_id(id, syntax.measured);
-        let+ node = view(id, group);
-        let at =
-          Measured.{
-            origin: m.last,
-            last: m.last,
-          };
-        Virtual_dom.Vdom.Node.div(
+  let proof_views =
+    List.map(proofs, ~f=((id, last: Util.Point.t, node, shared)) =>
+      Virtual_dom.Vdom.(
+        Node.div(
           ~key="proof-" ++ Id.to_string(id),
           ~attrs=[
-            Virtual_dom.Vdom.Attr.classes(["projector", "proof"]),
-            DecUtil.abs_style(at, ~font_metrics),
+            Attr.classes(["projector", "proof"]),
+            DecUtil.abs_style(
+              Measured.{
+                origin: last,
+                last,
+              },
+              ~font_metrics,
+            ),
           ],
           [
             ProjectorView.below_wrapper(
               font_metrics,
-              m.last.col,
+              last.col,
               ~program_value=false,
+              ~shared=shared^,
               ~rows=None,
               node,
             ),
           ],
-        );
-      },
+        )
+      )
     );
-  List.is_empty(nodes)
-    ? [] : [div_c("refractors", [div_c("base", nodes)])];
+  let overlay_views = List.filter_opt(overlay_views);
+  [
+    div_c(
+      "refractors",
+      [
+        div_c("base", base_views @ proof_views),
+        div_c("overlays", overlay_views),
+      ],
+    ),
+  ];
 };

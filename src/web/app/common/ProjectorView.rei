@@ -90,6 +90,7 @@ let split_views:
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
     ~drawer: Util.Id.t => option(Virtual_dom.Vdom.Node.t)=?,
+    ~share_with_proof: int => bool=?,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)
@@ -116,6 +117,7 @@ let below_wrapper:
     FontMetrics.t,
     int,
     ~program_value: bool,
+    ~shared: bool=?,
     ~rows: option(int),
     Util.WebUtil.Node.t
   ) =>

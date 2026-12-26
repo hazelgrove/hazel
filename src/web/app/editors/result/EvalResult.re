@@ -44,7 +44,6 @@ module Model = {
     display,
     theorems: Theorems.Model.t,
     probe_steps: option(ProbeSteps.t),
-    measured_drawers: Util.Id.Map.t(int),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -70,7 +69,6 @@ module Model = {
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
     probe_steps: None,
-    measured_drawers: Id.Map.empty,
   };
 
   /* a finished run replaces the last one; a pending one keeps it */
@@ -262,7 +260,6 @@ module Update = {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | ProbeStepperAction(StepperView.Update.t)
-    | DrawerRows(Util.Id.t, int)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
     /* The worker has taken the request. It has sent nothing yet, so the
@@ -284,7 +281,6 @@ module Update = {
     | ToggleStepper
     | StepperAction(_)
     | ProbeStepperAction(_)
-    | DrawerRows(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
     };
@@ -318,13 +314,6 @@ module Update = {
         probe_steps: Some(ps),
       };
     | (ProbeStepperAction(_), _) => model |> Updated.raise_invalid_action
-    | (DrawerRows(id, n), _) =>
-      {
-        ...model,
-        measured_drawers:
-          Id.Map.set(model.measured_drawers, ~key=id, ~data=n),
-      }
-      |> Updated.return_quiet(~recalculate=true)
     | (
         EvalEditorAction(a),
         { display: Evaluation(Calculated(Some((exp, editor)))), _ },
@@ -405,7 +394,6 @@ module Update = {
           settled,
           kept_tail: _,
           probe_steps,
-          measured_drawers,
           display,
           theorems,
         } as model: Model.t,
@@ -709,7 +697,6 @@ module Update = {
         asked: asked^,
         settled: settled',
         kept_tail: Model.keep_tail(~tail, ~settled=settled', ~probes, model),
-        measured_drawers,
         probe_steps:
           ProbeSteps.calculate(
             ~settings,

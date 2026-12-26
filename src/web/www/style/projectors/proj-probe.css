@@ -1362,6 +1362,25 @@ body.sample-resizing * {
   box-shadow: inset 0 -1px 0 var(--probe-drawer-edge);
 }
 
+/* Two drawers on a line use the same vertical space. Each half scrolls
+   independently for a long expression or a narrow window. */
+.below-wrapper.shared-line {
+  width: calc(var(--code-box-stripe-width, 100vw) / 2);
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+/* The proof controls hang below the step that opens them. */
+.below-wrapper.shared-line:has(.proof-context-box) {
+  overflow: visible;
+}
+
+.projector.proof > .below-wrapper.shared-line {
+  transform: translateX(100%);
+  border-left: 1px solid var(--probe-drawer-edge);
+}
+
 /* a stepper or proof drawer covers the whole stripe, gutter included,
    so no click falls through to the editor (ProbeProj.keep_clicks) */
 .below-wrapper :is(.steps-drawer, .proof-drawer) {
@@ -1372,7 +1391,7 @@ body.sample-resizing * {
 }
 
 /* each step is its code's rows and nothing more, so the drawer's
-   reserved rows (ProbeSteps.rows, Theorems.rows) fit the stepper */
+   reserved rows (ProbeSteps.rows, Theorems.drawers) fit the stepper */
 .below-wrapper :is(.steps-drawer, .proof-drawer) .stepper {
   background: none;
   padding: 0;
@@ -1544,7 +1563,7 @@ body.sample-resizing * {
 
 /* --- A theorem's proof (Theorems.View.view_one) --- */
 
-/* a header row, then one code block per step (Theorems.rows) */
+/* a header row, then one code block per step (Theorems.drawers) */
 /* the drawer is the proof's one surface: no card inside it */
 .below-wrapper .proof-drawer .theorem {
   border: none;

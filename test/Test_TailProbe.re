@@ -406,10 +406,18 @@ let rows_shared_end = () => {
               stack: [],
               opened: None,
             }),
-          drawer_rows: Id.Map.singleton(stepped, 7),
         }
       );
-    Id.Map.find(reserved(z), last);
+    let (_, _, s) = with_samples(z);
+    let drawers =
+      CachedSyntax.live_drawers(
+        [(Steps(Option.get(z.refractors.stepping)), 7)],
+        s.drawers,
+      );
+    Id.Map.find(
+      CachedSyntax.with_drawers(z, drawers, s).refractor_rows,
+      last,
+    );
   };
   check(option(int), "the whole's", Some(7), rows(whole));
   check(option(int), "its last operand's", Some(7), rows(last));
@@ -427,7 +435,7 @@ let agrees = src => {
 let tests = (
   "TailProbe",
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=80,
     "the tail sample is the evaluated program",
     Test_RoundtripFuzz.drawer_programs,

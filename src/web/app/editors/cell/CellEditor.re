@@ -56,12 +56,14 @@ module Model = {
 };
 
 module Update = {
+  open Util;
   open Updated;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | MainEditor(CodeEditable.Update.t)
-    | ResultAction(EvalResult.Update.t);
+    | ResultAction(EvalResult.Update.t)
+    | DrawerRows(Haz3lcore.CachedSyntax.content, int);
 
   let has_pending_cursor = (editor: CodeEditable.Model.t): bool =>
     Option.is_some(
@@ -84,7 +86,6 @@ module Update = {
       | ToggleStepper
       | StepperAction(_)
       | ProbeStepperAction(_)
-      | DrawerRows(_)
       | EvalEditorAction(_)
       | UpdateResult(_)
       | StartStreamingEval
@@ -103,12 +104,34 @@ module Update = {
     | ProveOnly => CodeSelectable.Update.takes_command(command)
     };
 
+  let place = (editor: CodeEditable.Model.t, drawers) => {
+    let ed = editor.editor;
+    let syntax =
+      CachedSyntax.with_drawers(ed.state.zipper, drawers, ed.syntax);
+    phys_equal(syntax, ed.syntax)
+      ? editor
+      : {
+        ...editor,
+        editor: {
+          ...ed,
+          syntax,
+        },
+      };
+  };
   /* A cell that is not [Editable] takes only selection actions (see
      CodeSelectable) on its main editor. What a cell does not take is quietly
      ignored. An action on the main editor runs against the cell's calculated
      statics, so statics-driven moves (go to definition, next problem) work. */
   let update = (~settings, ~mode, action, model: Model.t): Updated.t(Model.t) => {
     switch (action) {
+    | DrawerRows(key, n) =>
+      /* A queued resize can arrive after the drawer has gone. */
+      let drawers =
+        CachedSyntax.resize(key, n, model.editor.editor.syntax.drawers);
+      Updated.return_quiet({
+        ...model,
+        editor: place(model.editor, drawers),
+      });
     | MainEditor(action) =>
       let* editor =
         switch (mode) {
@@ -227,65 +250,6 @@ module Update = {
         editor |> CodeEditable.Model.get_statics,
         result,
       );
-    /* A trace has a known minimum height before its first paint. A
-       rendered panel may need more. Only live drawers own space. */
-    let proofs =
-      drawers && settings.dynamics
-        ? Theorems.rows(
-            ~measured=editor.editor.syntax.measured,
-            ~settings,
-            result.theorems,
-          )
-        : Id.Map.empty;
-    let counted =
-      switch (result.probe_steps) {
-      /* until its sample is there, the drawer of samples stays */
-      | Some({ exp: None, _ })
-      | None => proofs
-      | Some({ exp: Some(_), _ } as ps) =>
-        Id.Map.set(
-          proofs,
-          ~key=ps.span.probe_id,
-          ~data=ProbeSteps.rows(~settings, ps),
-        )
-      };
-    let measured_drawers =
-      Id.Map.filteri(result.measured_drawers, ~f=(~key, ~data as _) =>
-        Id.Map.mem(counted, key)
-      );
-    let result = {
-      ...result,
-      measured_drawers,
-    };
-    let rows =
-      Id.Map.merge_skewed(
-        counted, measured_drawers, ~combine=(~key as _, a, b) =>
-        max(a, b)
-      );
-    let z = editor.editor.state.zipper;
-    let resized = !Id.Map.equal(Int.equal, rows, z.refractors.drawer_rows);
-    let editor =
-      if (!resized) {
-        editor;
-      } else {
-        let zipper =
-          Zipper.update_refractors(z, r =>
-            {
-              ...r,
-              drawer_rows: rows,
-            }
-          );
-        {
-          ...editor,
-          editor: {
-            ...editor.editor,
-            state: {
-              ...editor.editor.state,
-              zipper,
-            },
-          },
-        };
-      };
     /* Detect if dynamics changed (ensures cursor aligns with render-time dynamics).
      * Compare inner maps, not Option wrappers (Option.map creates new Some each call) */
     let probes_after = EvalResult.Model.probe_results(result);
@@ -318,7 +282,6 @@ module Update = {
         ~info_map=editor.statics.info_map,
         editor.editor.state.zipper,
       )
-      || resized
       || dynamics_changed
       || result_arrived
       || statics_caught_up;
@@ -344,8 +307,33 @@ module Update = {
       } else {
         editor;
       };
+    /* Only now are auto-probes and the run's samples known. Both the
+       layout and the view take this list. Keep a measurement precisely
+       while the drawer that produced it is present. */
+    let syntax = editor.editor.syntax;
+    let proofs =
+      drawers && settings.dynamics
+        ? Theorems.drawers(
+            ~measured=syntax.measured,
+            ~settings,
+            result.theorems,
+          )
+        : [];
+    let live =
+      switch (
+        editor.editor.state.zipper.refractors.stepping,
+        result.probe_steps,
+      ) {
+      | (Some(span), Some({ exp: Some(_), _ } as ps))
+          when Language.Sample.equal_span_ref(span, ps.span) => [
+          (CachedSyntax.Steps(span), ProbeSteps.rows(~settings, ps)),
+          ...proofs,
+        ]
+      | _ => proofs
+      };
+    let drawers = CachedSyntax.live_drawers(live, syntax.drawers);
     {
-      editor,
+      editor: place(editor, drawers),
       result,
     };
   };
@@ -459,10 +447,12 @@ module View = {
           : None
       );
     let steps_inject = a => inject(ResultAction(a));
-    let drawer = id => {
-      let steps =
-        switch (model.result.probe_steps) {
-        | Some(ps) when Id.equal(ps.span.probe_id, id) =>
+    let syntax = model.editor.editor.syntax;
+    let drawer = id =>
+      switch (syntax.drawers.steps, model.result.probe_steps) {
+      | (Some({ content: span, _ }), Some(ps))
+          when Id.equal(span.probe_id, id) =>
+        let node =
           ProbeSteps.view(
             ~globals,
             ~inject=a => steps_inject(ProbeStepperAction(a)),
@@ -494,71 +484,50 @@ module View = {
               | None => ""
               },
             ps,
-          )
-        | _ => None
-        };
-      switch (steps) {
-      | None => stopped(id)
-      | Some(node) =>
+          );
         Some(
           Drawer.view(
             ~globals,
-            ~report=n => steps_inject(DrawerRows(id, n)),
+            ~report=n => inject(DrawerRows(Steps(span), n)),
             ~cls="steps-drawer",
             node,
           ),
-        )
+        );
+      | _ => stopped(id)
       };
-    };
-    let proof_views =
-      switch (result_kind) {
-      | Some(`StatusLine) when globals.settings.core.dynamics =>
-        RefractorView.proofs(
-          ~font_metrics=globals.font_metrics,
-          ~syntax=model.editor.editor.syntax,
-          ~groups=
-            Theorems.groups(
-              ~measured=model.editor.editor.syntax.measured,
-              model.result.theorems,
-            ),
-          ~view=(id, group) => {
-            let views =
-              List.filter_map(
-                group,
-                ~f=
-                  Theorems.View.view_one(
-                    ~globals,
-                    ~inject=a => steps_inject(TheoremsAction(a)),
-                    ~take_focus=
-                      f => signal(MakeActive(Result(Theorems(f)))),
-                    ~selected=
-                      switch (selected) {
-                      | Some(Result(Theorems(f))) => Some(f)
-                      | _ => None
-                      },
-                    model.result.theorems,
-                  ),
-              );
-            List.is_empty(views)
-              ? None
-              : Some(
-                  Drawer.view(
-                    ~globals,
-                    ~report=n => steps_inject(DrawerRows(id, n)),
-                    ~cls="proof-drawer",
-                    Virtual_dom.Vdom.Node.div(views),
-                  ),
-                );
-          },
-        )
-      | Some(
-          `StatusLine | `EvalResults | `JustTheorems | `NoTheorems | `NoResults |
-          `TestResults |
-          `TestSigilsOnly |
-          `Custom(_),
-        )
-      | None => []
-      };
+    let proofs =
+      Id.Map.to_alist(syntax.drawers.proofs)
+      |> List.filter_map(
+           ~f=((id, { content: group, _ }: CachedSyntax.drawer(_))) => {
+           let views =
+             List.filter_map(
+               group,
+               ~f=
+                 Theorems.View.view_one(
+                   ~globals,
+                   ~inject=a => steps_inject(TheoremsAction(a)),
+                   ~take_focus=
+                     f => signal(MakeActive(Result(Theorems(f)))),
+                   ~selected=
+                     switch (selected) {
+                     | Some(Result(Theorems(f))) => Some(f)
+                     | _ => None
+                     },
+                   model.result.theorems,
+                 ),
+             );
+           List.is_empty(views)
+             ? None
+             : Some((
+                 id,
+                 Drawer.view(
+                   ~globals,
+                   ~report=n => inject(DrawerRows(Proofs(group), n)),
+                   ~cls="proof-drawer",
+                   Virtual_dom.Vdom.Node.div(views),
+                 ),
+               ));
+         });
     let editor =
       CodeEditable.View.view(
         ~drawer,
@@ -579,7 +548,8 @@ module View = {
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
         ~takes=Update.takes(mode),
-        ~overlays=overlays(model.editor.editor) @ proof_views,
+        ~overlays=overlays(model.editor.editor),
+        ~proofs,
         ~lines,
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(~tail, model.result),

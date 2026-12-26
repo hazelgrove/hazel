@@ -45,16 +45,13 @@ module Focus: {
     (~inject: Update.t => Ui_effect.t(unit), ~focus: t, Model.t) =>
     Cursor.cursor(Update.t);
 };
-type group = list(Language.Id.t);
-let groups:
-  (~measured: Haz3lcore.Measured.t, Model.t) => list((Language.Id.t, group));
-let rows:
+let drawers:
   (
     ~measured: Haz3lcore.Measured.t,
     ~settings: Language.CoreSettings.t,
     Model.t
   ) =>
-  Language.Id.Map.t(int);
+  list((Haz3lcore.CachedSyntax.content, int));
 module View: {
   /* One theorem's proof, for its drawer. */
   let view_one:

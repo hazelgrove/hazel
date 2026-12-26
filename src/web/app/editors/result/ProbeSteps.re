@@ -238,77 +238,72 @@ let view =
       ~stepped: string,
       ps: t,
     )
-    : option(Virtual_dom.Vdom.Node.t) =>
-  switch (ps.exp) {
-  | None => None
-  | Some(_) =>
-    open Virtual_dom.Vdom;
-    open Node;
-    let evaluation = globals.settings.core.evaluation;
-    let set = s => globals.inject_global(Set(Evaluation(s)));
-    let title_bar =
-      Drawer.bar(
-        ~label="Stepper",
-        ~name=stepped,
-        ~title=stepped,
-        ~undo=Option.map(StepperView.Update.undo(ps.stepper), ~f=inject),
-        [
-          Widgets.button(~tooltip="Stepper settings", Icons.gear, _ =>
-            set(ShowSettings)
-          ),
-          span(~attrs=[Attr.classes(["steps-bar-sep"])], []),
-          div(
-            ~attrs=[
-              Attr.classes(["steps-bar-history"]),
-              Attr.title("Keep every step (off: show only the current one)"),
-              Attr.on_mousedown_js_of_ocaml(_ => set(ShowRecord)),
-            ],
-            [
-              Widgets.toggle("", evaluation.stepper_history, _ =>
-                Ui_effect.Ignore
-              ),
-              text("History"),
-            ],
-          ),
-          span(~attrs=[Attr.classes(["steps-bar-sep"])], []),
-          span(
-            ~attrs=[
-              Attr.classes(["steps-bar-close"]),
-              Attr.title("Close the stepper"),
-              Attr.on_click_js_of_ocaml(_ => close),
-            ],
-            [text("×")],
-          ),
-        ],
-      );
-    Some(
-      div(
-        ~attrs=[Attr.classes(["probe-stepper-frame"])],
-        [title_bar]
-        @ (
-          evaluation.show_settings
-            ? SettingsModal.view(
-                ~inject=u => globals.inject_global(Set(u)),
-                evaluation,
-              )
-            : []
-        )
-        @ [
-          WebUtil.div_c(
-            "probe-stepper",
-            StepperView.View.view(
-              ~globals,
-              ~signal=
-                fun
-                | HideStepper => close
-                | MakeActive(f) => take_focus(f),
-              ~inject,
-              ~selected,
-              ~is_toplevel=false,
-              ps.stepper,
+    : Virtual_dom.Vdom.Node.t => {
+  open Virtual_dom.Vdom;
+  open Node;
+  let evaluation = globals.settings.core.evaluation;
+  let set = s => globals.inject_global(Set(Evaluation(s)));
+  let title_bar =
+    Drawer.bar(
+      ~label="Stepper",
+      ~name=stepped,
+      ~title=stepped,
+      ~undo=Option.map(StepperView.Update.undo(ps.stepper), ~f=inject),
+      [
+        Widgets.button(~tooltip="Stepper settings", Icons.gear, _ =>
+          set(ShowSettings)
+        ),
+        span(~attrs=[Attr.classes(["steps-bar-sep"])], []),
+        div(
+          ~attrs=[
+            Attr.classes(["steps-bar-history"]),
+            Attr.title("Keep every step (off: show only the current one)"),
+            Attr.on_mousedown_js_of_ocaml(_ => set(ShowRecord)),
+          ],
+          [
+            Widgets.toggle("", evaluation.stepper_history, _ =>
+              Ui_effect.Ignore
             ),
-          ),
-        ],
-      ),
+            text("History"),
+          ],
+        ),
+        span(~attrs=[Attr.classes(["steps-bar-sep"])], []),
+        span(
+          ~attrs=[
+            Attr.classes(["steps-bar-close"]),
+            Attr.title("Close the stepper"),
+            Attr.on_click_js_of_ocaml(_ => close),
+          ],
+          [text("×")],
+        ),
+      ],
     );
-  };
+  div(
+    ~attrs=[Attr.classes(["probe-stepper-frame"])],
+    [title_bar]
+    @ (
+      evaluation.show_settings
+        ? SettingsModal.view(
+            ~inject=u => globals.inject_global(Set(u)),
+            evaluation,
+          )
+        : []
+    )
+    @ [
+      WebUtil.div_c(
+        "probe-stepper",
+        StepperView.View.view(
+          ~globals,
+          ~signal=
+            fun
+            | HideStepper => close
+            | MakeActive(f) => take_focus(f),
+          ~inject,
+          ~selected,
+          ~is_toplevel=false,
+          ps.stepper,
+        ),
+      ),
+    ],
+  );
+};

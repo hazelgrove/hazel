@@ -33,7 +33,6 @@ module Model: {
     display,
     theorems: Theorems.Model.t,
     probe_steps: option(ProbeSteps.t),
-    measured_drawers: Util.Id.Map.t(int),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
@@ -77,7 +76,6 @@ module Update: {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | ProbeStepperAction(StepperView.Update.t)
-    | DrawerRows(Util.Id.t, int)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
     | StartStreamingEval

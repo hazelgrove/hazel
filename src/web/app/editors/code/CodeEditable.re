@@ -820,6 +820,7 @@ module View = {
         ~cull: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
         ~drawer: Id.t => option(Node.t)=_ => None,
+        ~proofs=[],
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
         ~show_active_eval: bool=false,
@@ -1002,6 +1003,8 @@ module View = {
     let refractors_model =
       RefractorView.all(
         ~drawer,
+        ~proofs,
+        ~measured=model.editor.syntax.measured,
         x => inject(Perform(x)),
         signal(MakeActive),
         globals.font_metrics,

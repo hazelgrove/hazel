@@ -95,9 +95,6 @@ type t = {
   tail_target: option(Id.t),
   [@sexp.option]
   stepping: option(Language.Sample.span_ref),
-  /* the zippers saved in our own exercises lack this field */
-  [@sexp.default Id.Map.empty]
-  drawer_rows: Id.Map.t(int),
   pending_probe_cursor: option(pending_probe_cursor),
   /* The last action edited the program, and has not yet requested the focus
      for the line it edited: the next pass, which has the program after the
@@ -115,7 +112,6 @@ let init = {
   autoprobe_target: [],
   tail_target: None,
   stepping: None,
-  drawer_rows: Id.Map.empty,
   autoprobe_all: false,
   pending_probe_cursor: None,
   line_edited: false,

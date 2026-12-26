@@ -46,4 +46,4 @@ let view:
     ~stepped: string,
     t
   ) =>
-  option(Virtual_dom.Vdom.Node.t);
+  Virtual_dom.Vdom.Node.t;

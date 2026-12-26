@@ -21,17 +21,10 @@ let all:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~drawer: Util.Id.t => option(Virtual_dom.Vdom.Node.t)=?,
+    ~proofs: list((Util.Id.t, Virtual_dom.Vdom.Node.t))=?,
+    ~measured: Haz3lcore.Measured.t,
     ~core_settings: Language.CoreSettings.t,
     list(ProjectorView.Model.projector_data),
     list(Haz3lcore.Id.t)
-  ) =>
-  list(Util.WebUtil.Node.t);
-
-let proofs:
-  (
-    ~font_metrics: FontMetrics.t,
-    ~syntax: Haz3lcore.CachedSyntax.t,
-    ~groups: list((Util.Id.t, 'a)),
-    ~view: (Util.Id.t, 'a) => option(Util.WebUtil.Node.t)
   ) =>
   list(Util.WebUtil.Node.t);
