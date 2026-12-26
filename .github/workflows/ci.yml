@@ -12,7 +12,8 @@ on:
       - "gh-readonly-queue/**"
       # Working branches: no run, so a pull request whose head is one of these
       # (in this repository) would never get its required checks. Keep the list
-      # in step with deploy.yml.
+      # in step with deploy.yml, which also ignores mm/queue/**: those are
+      # merges on trial, pushed to be checked here.
       - "finish/**"
       - "**.partial-*"
       - "mm/suggested/**"
