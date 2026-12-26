@@ -52,15 +52,17 @@ type definition =
   | Elements
   | Rows
   | Rules
-  | Bindings;
-let definitions = [Members, Elements, Rows, Rules, Bindings];
+  | Bindings
+  | BindingsToRules;
+let definitions = [Members, Elements, Rows, Rules, Bindings, BindingsToRules];
 let name =
   fun
   | Members => "module"
   | Elements => "list"
   | Rows => "table"
   | Rules => "case"
-  | Bindings => "chain";
+  | Bindings => "chain"
+  | BindingsToRules => "chain-case";
 let literal = i => string_of_int(10000 + i);
 let definition = (shape, n) => {
   let lines = (sep, f) =>
@@ -84,6 +86,10 @@ let definition = (shape, n) => {
     "let f = fun x ->\n"
     ++ lines("\n", Printf.sprintf("  let x%d = %s in"))
     ++ "\n  x in 0"
+  | BindingsToRules =>
+    "let f = fun x ->\n"
+    ++ lines("\n", Printf.sprintf("  let x%d = %s in"))
+    ++ "\n  case x\n  | 1 => 2\n  | _ => 0\n  end in 0"
   };
 };
 

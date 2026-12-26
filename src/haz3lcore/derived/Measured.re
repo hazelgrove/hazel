@@ -971,30 +971,33 @@ module Partition = {
      or rules. A local let chain is directly in the definition's last
      child. These need only the same line boundary as [cuts], without
      deciding whether an unfinished operand belongs to the next line. */
-  let written_lines = (lv: S.level, k) => {
-    let lines = (path, seg) =>
-      /* An incomplete tile may have shards on both sides of a cut.
-         Code also tracks implicit constructors across whitespace. */
-      List.exists(seg, ~f=Piece.is_linebreak)
-      && List.for_all(seg, ~f=(p: Piece.t) =>
-           switch (p) {
-           | Tile(t) => Tile.is_complete(t) && !Id.is_implicit(t.id)
-           | Secondary(_)
-           | Grout(_)
-           | Projector(_) => true
-           }
-         )
-        ? Some(Body(path, Lines(seg))) : None;
+  let has_lines = (seg: Segment.t) =>
+    /* An incomplete tile may have shards on both sides of a cut.
+       Code also tracks implicit constructors across whitespace. */
+    List.exists(seg, ~f=Piece.is_linebreak)
+    && List.for_all(seg, ~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) => Tile.is_complete(t) && !Id.is_implicit(t.id)
+         | Secondary(_)
+         | Grout(_)
+         | Projector(_) => true
+         }
+       );
+  let written_lines = (lv: S.level, k) =>
     switch (S.collection(lv, k)) {
-    | Some({ path, content }) => lines(path, content)
+    | Some({ path, content }) when has_lines(content) =>
+      Some(Body(path, Lines(content)))
+    /* A list on one line can end a chain that has many. */
+    | Some(_)
     | None =>
       switch (S.site_of(lv, k)) {
-      | Some(Kid(h, t)) => lines([(h, t)], List.last_exn(t.children))
+      | Some(Kid(h, t)) =>
+        let kid = List.last_exn(t.children);
+        has_lines(kid) ? Some(Body([(h, t)], Lines(kid))) : None;
       | Some(Run(_))
       | None => None
       }
     };
-  };
 
   /* where a module body's head ends and its foot starts: after the `{`
      line and at the `}` line, unless a member shares the line; then at
@@ -1106,6 +1109,15 @@ module Partition = {
   and literal = (b: builder, lv: S.level, k, r0, r1, path, body) => {
     let (head, foot) = names_of(lv.spans[k].anchor);
     b.name = Some(head);
+    let push_line = p => {
+      push(b, Whole(p));
+      if (Piece.is_linebreak(p)) {
+        close(b);
+        /* Unlike the first piece on a line, its preceding newline
+           can never be a shard of another line's tile. */
+        b.name = Some(Piece.id(p));
+      };
+    };
     let emit = () =>
       switch (body) {
       | Members(ml, first, last) =>
@@ -1116,25 +1128,23 @@ module Partition = {
         b.name = Some(foot);
         push_range(b, ml.pieces, last, Array.length(ml.pieces));
       | Lines(seg) =>
-        List.iter(
-          seg,
-          ~f=p => {
-            push(b, Whole(p));
-            if (Piece.is_linebreak(p)) {
-              close(b);
-              /* Unlike the first piece on a line, its preceding newline
-                 can never be a shard of another line's tile. */
-              b.name = Some(Piece.id(p));
-            };
-          },
-        );
+        List.iter(seg, ~f=push_line);
         b.name = Some(foot);
       };
-    let rec through = (pieces, lo, hi, path: list(frame)) =>
+    let rec through = (~cut=false, pieces, lo, hi, path: list(frame)) =>
       switch (path) {
       | [] => emit()
       | [(at, t), ...path] =>
-        push_range(b, pieces, lo, at);
+        /* The local definitions before a list or case have lines of
+           their own. The last of these also has its opening shards. */
+        if (cut) {
+          for (i in lo to at - 1) {
+            push_line(pieces[i]);
+          };
+        } else {
+          push_range(b, pieces, lo, at);
+        };
+        let opens = Option.value(b.name, ~default=head);
         let (earlier, last) = ListUtil.split_last(t.children);
         List.iteri(
           earlier,
@@ -1148,10 +1158,15 @@ module Partition = {
         switch (path) {
         | [] => emit()
         | [_, ..._] =>
-          through(Array.of_list(last), 0, List.length(last), path)
+          let cut =
+            switch (body) {
+            | Lines(_) => has_lines(last)
+            | Members(_) => false
+            };
+          through(~cut, Array.of_list(last), 0, List.length(last), path);
         };
         push_shard(b, t, j + 1);
-        b.splits = [(t.id, (head, foot)), ...b.splits];
+        b.splits = [(t.id, (opens, foot)), ...b.splits];
         push_range(b, pieces, at + 1, hi);
       };
     through(lv.pieces, r0, r1, path);
@@ -1397,12 +1412,15 @@ module Incr = {
       chunks,
     );
     cache.prev = Some((chunk_of_id, new_entries));
-    /* the same splits hold the same ids and named pairs */
+    /* the same splits hold the same ids */
     let rec same = (a, b) =>
       switch (a, b) {
       | ([], []) => true
       | ([(i, hf), ...a], [(j, hf'), ...b]) =>
-        phys_equal(i, j) && phys_equal(hf, hf') && same(a, b)
+        phys_equal(i, j)
+        && phys_equal(fst(hf), fst(hf'))
+        && phys_equal(snd(hf), snd(hf'))
+        && same(a, b)
       | _ => false
       };
     if (!same(fst(cache.split), splits)) {

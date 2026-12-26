@@ -19,7 +19,8 @@ type definition =
   | Elements
   | Rows
   | Rules
-  | Bindings;
+  | Bindings
+  | BindingsToRules;
 let definitions: list(definition);
 let name: definition => string;
 let literal: int => string;

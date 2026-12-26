@@ -440,8 +440,9 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
 ```
 
 For a digit inside **one large definition**, use the same bundle and
-counter directly. Choose `module`, `list`, `table`, `case` or `chain` and a
-size of at least three (members, elements, rows, rules or local bindings).
+counter directly. Choose `module`, `list`, `table`, `case`, `chain` or
+`chain-case` and a size of at least three (members, elements, rows, rules
+or local bindings).
 
 ```sh
 node --stack-size=8192 -r ./bench/scaling/count_work.js \
