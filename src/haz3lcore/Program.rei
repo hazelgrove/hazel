@@ -1,6 +1,7 @@
 /* A cell owns a slice including its trivia. Its zipper is local, even
    when the caret is within a tile several levels below the slice. */
 type cell = {
+  root: Sort.t,
   id: Id.t,
   zipper: Zipper.t,
 };
@@ -14,9 +15,9 @@ let place: (cell, t) => option(Zipper.t);
 /* Use the local zipper in place of the cell at [id]. The edit sees
    its real neighbours, including shards it may need to reassemble.
    Recut afterwards so it can change item boundaries. */
-let edit: (~root: Sort.t, cell, Zipper.t => Zipper.t, t) => t;
+let edit: (cell, Zipper.t => Zipper.t, t) => t;
 /* Local movement and layout require a convex segment. Put the
    temporary end hole on the copy and take it off before an edit. */
 let for_editor: cell => Zipper.t;
-let from_editor: (cell, Zipper.t) => cell;
+let from_editor: cell => cell;
 let has_padding: (Id.t, Segment.t) => bool;

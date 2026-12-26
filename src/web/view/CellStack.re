@@ -49,7 +49,7 @@ let refresh = (s, whole: CellEditor.Model.t) =>
           if (!List.mem(wanted.ids, c.id, ~equal=Id.equal)) {
             None;
           } else {
-            let root = w.editor.root;
+            let root = c.root;
             let zipper = Program.for_editor(c);
             let prev = pane(s, c.id);
             let local =
@@ -146,13 +146,11 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
     let p = divide(s, w);
     let zipper = local.editor.state.zipper;
     let cell =
-      Program.from_editor(
-        {
-          id,
-          zipper,
-        },
+      Program.from_editor({
+        root: local.editor.root,
+        id,
         zipper,
-      );
+      });
     Option.map(Program.place(cell, p), ~f=zipper =>
       CellEditor.Model.with_editor(
         {

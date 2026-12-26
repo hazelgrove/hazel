@@ -6,7 +6,13 @@ let check = (z, program) => {
   let source = Zipper.zip(z);
   let copies =
     List.concat_map(Program.cells(program), ~f=c =>
-      Zipper.zip(Program.from_editor(c, Program.for_editor(c)).zipper)
+      Zipper.zip(
+        Program.from_editor({
+          ...c,
+          zipper: Program.for_editor(c),
+        }).
+          zipper,
+      )
     );
   if (!Segment.same_pieces(source, copies)) {
     QCheck.Test.fail_report(
@@ -45,47 +51,58 @@ let partition =
     "a cut owns each piece once, even with missing delimiters",
   );
 
-let programs = F.item_programs(~root=Exp);
+let expressions = F.item_programs(~root=Exp);
+let members = F.item_programs(~root=Mod);
 let editing =
   QuickAndSlow.law(
     ~quick=1,
     ~count=300,
     "cell edits commute with join, and undo restores each zipper",
-    F.edits_of(programs),
+    F.edits_of(expressions),
     ((start, left, ns)) => {
-      let z =
-        F.position(CorpusUtil.seg_of(programs[start]) |> Zipper.unzip, left);
-      let rec steps = (z, p, actions) => {
-        check(z, p);
-        switch (actions, Program.active(p)) {
-        | ([], _) => ()
-        | ([_, ..._], None) => QCheck.Test.fail_report("no active cell")
-        | ([a, ...rest], Some(cell)) =>
-          /* Compare the input to the whole edit exactly, then run it once:
-             two executions would give the inserted pieces unrelated ids. */
-          let expected = ref(None);
-          let next =
-            Program.edit(
-              ~root=Exp,
-              cell,
-              joined => {
-                if (!Poly.equal(z, joined)) {
-                  QCheck.Test.fail_report("different edit site");
-                };
-                let result = F.apply(joined, a);
-                expected := Some(result);
-                result;
-              },
-              p,
+      List.iter(
+        [(Sort.Exp, expressions), (Mod, members)],
+        ~f=((root, programs)) => {
+          let z =
+            F.position(
+              CorpusUtil.seg_of(~root, programs[start]) |> Zipper.unzip,
+              left,
             );
-          steps(Option.value_exn(expected^), next, rest);
-          check(z, p);
-        };
-      };
-      steps(
-        z,
-        Program.divide(~root=Exp, Program.whole(z)),
-        List.concat_map(ns, ~f=F.wide_edit),
+          let rec steps = (z, p, actions) => {
+            check(z, p);
+            switch (actions, Program.active(p)) {
+            | ([], _) => ()
+            | ([_, ..._], None) => QCheck.Test.fail_report("no active cell")
+            | ([a, ...rest], Some(cell)) =>
+              if (!Sort.equal(cell.root, root)) {
+                QCheck.Test.fail_report("wrong cell root");
+              };
+              /* Compare the input to the whole edit exactly, then run it once:
+                 two executions would give the inserted pieces unrelated ids. */
+              let expected = ref(None);
+              let next =
+                Program.edit(
+                  cell,
+                  joined => {
+                    if (!Poly.equal(z, joined)) {
+                      QCheck.Test.fail_report("different edit site");
+                    };
+                    let result = F.apply_at(~root, joined, a);
+                    expected := Some(result);
+                    result;
+                  },
+                  p,
+                );
+              steps(Option.value_exn(expected^), next, rest);
+              check(z, p);
+            };
+          };
+          steps(
+            z,
+            Program.divide(~root, Program.whole(z)),
+            List.concat_map(ns, ~f=F.wide_edit),
+          );
+        },
       );
       true;
     },
@@ -118,7 +135,7 @@ let elsewhere =
           ),
         );
       let local = Zipper.caret_to_start(Program.for_editor(c));
-      let measured = CachedSyntax.init(~root=Exp, local).measured;
+      let measured = CachedSyntax.init(~root=c.root, local).measured;
       let local =
         Option.value_exn(
           Move.to_point(
@@ -133,8 +150,10 @@ let elsewhere =
       let action = Action.Insert(Int.to_string(digit));
       let next =
         Program.edit(
-          ~root=Exp,
-          Program.from_editor(c, local),
+          Program.from_editor({
+            ...c,
+            zipper: local,
+          }),
           z => F.apply(z, action),
           p,
         );

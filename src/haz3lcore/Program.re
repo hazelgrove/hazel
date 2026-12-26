@@ -1,4 +1,5 @@
 type cell = {
+  root: Sort.t,
   id: Id.t,
   zipper: Zipper.t,
 };
@@ -65,6 +66,7 @@ let divide = (~root, ~prefer=?, program) => {
   let stop = List.length(source) - List.length(right);
   let slices = ItemSpans.keyed(ItemSpans.top(~ends=Read, ~root, source));
   let copy = ((id, seg)) => {
+    root,
     id,
     zipper: {
       ...Zipper.unzip(seg),
@@ -99,6 +101,7 @@ let divide = (~root, ~prefer=?, program) => {
         Divided(
           List.rev(before),
           {
+            root,
             id,
             zipper,
           },
@@ -118,10 +121,10 @@ let place = (cell, program) => {
   };
 };
 
-let edit = (~root, cell, change, program) =>
+let edit = (cell, change, program) =>
   switch (place(cell, program)) {
   | None => program
-  | Some(z) => divide(~root, ~prefer=cell.id, Whole(change(z)))
+  | Some(z) => divide(~root=cell.root, ~prefer=cell.id, Whole(change(z)))
   };
 
 /* A let ending in "in" (likewise a semicolon) needs an operand for
@@ -143,10 +146,13 @@ let for_editor = c => {
   };
 };
 
-let from_editor = (c, z) => {
+let from_editor = c => {
   let id = padding(c.id);
   let zipper =
-    Zipper.map_segments(List.filter(~f=p => !Id.equal(Piece.id(p), id)), z);
+    Zipper.map_segments(
+      List.filter(~f=p => !Id.equal(Piece.id(p), id)),
+      c.zipper,
+    );
   {
     ...c,
     zipper,
