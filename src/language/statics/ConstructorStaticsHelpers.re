@@ -40,6 +40,7 @@ let ctr_ana_typ =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Path(_)
     | TypeMember(_)
     | Sig(_) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
@@ -185,6 +186,7 @@ let rec unfold_to_owner =
         | Projector(_)
         | Rec(_)
         | Poly(_)
+        | Path(_)
         | TypeMember(_)
         | ProofOf(_)
         | ProdProjection(_)
@@ -226,6 +228,7 @@ let rec unfold_to_owner =
     | Deferral
     | Label(_)
     | Poly(_)
+    | Path(_)
     | TypeMember(_)
     | ProofOf(_)
     | Sig(_) => ty
@@ -254,6 +257,7 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | Parens(_)
   | Projector(_)
   | Rec(_)
+  | Path(_)
   | TypeMember(_)
   | ProofOf(_)
   | ProdProjection(_)
@@ -292,6 +296,7 @@ let rec result_of_arrow_to_owner =
   | Projector(_)
   | Rec(_)
   | Poly(_)
+  | Path(_)
   | TypeMember(_)
   | ProofOf(_)
   | ProdProjection(_)
@@ -318,6 +323,7 @@ let is_poly = (ty: Typ.t): bool =>
   | Parens(_)
   | Projector(_)
   | Rec(_)
+  | Path(_)
   | TypeMember(_)
   | ProofOf(_)
   | ProdProjection(_)

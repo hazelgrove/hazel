@@ -230,6 +230,7 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_) => []
   };
 
@@ -465,6 +466,7 @@ let suggest_lookahead_variable =
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)
+    | Path(_)
     | TypeMember(_) => []
     };
   | InfoPat({ ana, co_ctx, _ }) =>
@@ -502,6 +504,7 @@ let suggest_lookahead_variable =
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)
+    | Path(_)
     | TypeMember(_) => []
     };
   | InfoTyp(_)

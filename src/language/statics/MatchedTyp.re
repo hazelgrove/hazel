@@ -149,6 +149,7 @@ let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl =
     | Projector(_)
     | Rec(_)
     | Poly(_)
+    | Path(_)
     | TypeMember(_)
     | ProofOf(_)
     | ProdProjection(_)

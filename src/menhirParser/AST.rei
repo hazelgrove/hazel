@@ -113,6 +113,9 @@ type typ =
   | TupleType(list(typ))
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  | PathLiteral(Language.Atom.t)
+  | PathInst(typ, typ)
+  | PathAsc(typ, typ)
   | TypParamAp(typ, typ)
   | TypTuple(list(typ))
   | BinHoleTyp(typ, typ)
@@ -224,6 +227,7 @@ let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat);
 let gen_string_literal: QCheck.Gen.t(string);
 let gen_float_literal: QCheck.Gen.t(float);
 let gen_exp_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(exp);
+let gen_module_path: QCheck.Gen.t(typ);
 let gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ);
 let gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat);
 /* A generated name is one character, so it shrinks only to "x". */

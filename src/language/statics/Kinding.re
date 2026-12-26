@@ -116,6 +116,7 @@ and judge_form = (scope, ctx, ty) => {
   switch (ty.term) {
   | Unknown(_)
   /* Only its signature says what it refers to. */
+  | Path(_)
   | TypeMember(_) => as_written(Unknown)
   | Atom(_)
   | DrvQuoteTy(_)

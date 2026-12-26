@@ -125,6 +125,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
           | ProdProjection(_)
           | ProdExtension(_)
           | Sig(_)
+          | Path(_)
           | TypeMember(_) => None
           }
         )
@@ -259,6 +260,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_)
+        | Path(_)
         | TypeMember(_) => None
         }
       )

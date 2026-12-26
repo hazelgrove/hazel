@@ -857,6 +857,9 @@ and Typ: {
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
+    | PathLiteral(a) => {term: Path(Literal(a)), annotation: false}
+    | PathInst(p,t) => {term: Path(Instantiate(of_menhir_ast(p),of_menhir_ast(t))), annotation: false}
+    | PathAsc(p,t) => parens({term: Path(Narrow(of_menhir_ast(p),of_menhir_ast(t))), annotation: false})
     | TypParamAp(t1, t2) =>
       typ_param_ap(of_menhir_ast(t1), typ_args(~slot=param_slot, t2))
     | TypTuple(_) => typ_args(~slot=of_menhir_ast, typ)
@@ -949,6 +952,7 @@ and Typ: {
     | BinHoleTyp(_)
     | TypVar(_)
     | InvalidTyp(_)
+    | PathLiteral(_) | PathAsc(_) | PathInst(_)
     | TypParamAp(_)
     | TypTuple(_)
     | PolyType(_)
@@ -997,6 +1001,7 @@ and Typ: {
     | TupleType(_)
     | ArrayType(_)
     | ArrowType(_)
+    | PathLiteral(_) | PathAsc(_) | PathInst(_)
     | TypParamAp(_)
     | TypTuple(_)
     | PolyType(_)
@@ -1013,6 +1018,9 @@ and Typ: {
 
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
     switch (typ.term) {
+    | Path(Literal(a)) => PathLiteral(a)
+    | Path(Instantiate(p,t)) => PathInst(of_core(p),of_core(t))
+    | Path(Narrow(p,t)) => PathAsc(of_core(p),of_core(t))
     | Atom(Int) => IntType
     | Atom(SInt) => SIntType
     | Atom(Float) => FloatType

@@ -36,6 +36,7 @@ type cls =
   | ProdProjection
   | ProdExtension
   | Sig
+  | ModulePath
   | TypeMember;
 
 include TermBase.Typ;
@@ -172,6 +173,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | Path(_)
     | TypeMember(_)
     | Sig(_) => cont(node')
     };
@@ -223,6 +225,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | ProdProjection(_) => ProdProjection
   | ProdExtension(_) => ProdExtension
   | Sig(_) => Sig
+  | Path(_) => ModulePath
   | TypeMember(_) => TypeMember;
 
 let show_cls: cls => string =
@@ -256,6 +259,7 @@ let show_cls: cls => string =
   | ProdProjection => "Tuple projection"
   | ProdExtension => "Tuple extension"
   | Sig => "Signature type"
+  | ModulePath => "Module path"
   | TypeMember => "Type member";
 
 let rec is_arrow = (~under_polys=false, typ: t) => {
@@ -281,6 +285,7 @@ let rec is_arrow = (~under_polys=false, typ: t) => {
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => false
   };
 };
@@ -309,6 +314,7 @@ let is_sig = (typ: t): bool =>
   | Arrow(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_) => false
   };
 
@@ -392,6 +398,7 @@ let rec strip_wrappers = (ty: t): t =>
   | TypParamAp(_)
   | TypTuple(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => ty
   };
 
@@ -439,6 +446,7 @@ let rec path_root = (left: t): option(path_root) => {
   | TypParamAp(_)
   | TypTuple(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => None
   };
 };
@@ -511,6 +519,7 @@ let tuple_type = (ty: t): tuple_type =>
   | TypTuple(_)
   | Deferral
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => NoTuple
   };
 
@@ -585,6 +594,7 @@ let info_ids = (ty: t): list(Id.t) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_)
   | Sig(_) => IdTagged.ids(ty)
   };
@@ -855,6 +865,7 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
                   | TypParamAp(_)
                   | TypTuple(_)
                   | ProdProjection(_)
+                  | Path(_)
                   | ProdExtension(_) => continue(ty)
                   };
                 },
@@ -933,6 +944,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Sig(Closed(_))
           when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
       | Atom(_)
+      | Path(Literal(_))
       | TypeMember(_) => ty
       | Label(name) => Grammar.Label(name) |> rewrap
       | Deferral => ty
@@ -940,6 +952,8 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         Unknown(Hole(MultiHole([Typ(go(ty))]))) |> rewrap
       | Unknown(prov) => Unknown(prov) |> rewrap
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
+      | Path(Instantiate(l,r)) => Path(Instantiate(go(l), go(r))) |> rewrap
+      | Path(Narrow(l,r)) => Path(Narrow(go(l), go(r))) |> rewrap
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
       | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
@@ -1108,6 +1122,7 @@ let to_member_refs =
                   Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
                 | ProofOf(_) => ty
                 | Sig(Open(_))
+                | Path(_)
                 | TypeMember(_)
                 | Unknown(_)
                 | Atom(_)
@@ -1177,6 +1192,7 @@ let rec members_seen = (ty: t): members_seen =>
   | TypParamAp(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_) => NotSeen
   };
 
@@ -1336,6 +1352,7 @@ let forget_tokens = (ty: t): t =>
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_)
+        | Path(_)
         | TypeMember(_) => continue(ty)
         }
       ),
@@ -1904,6 +1921,7 @@ let rec is_syn = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_)
   | Sig(_) => false
   };
@@ -2155,6 +2173,7 @@ let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
   | TypParamAp(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -2259,6 +2278,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
         | Atom(_)
         | DrvQuoteTy(_)
         | Label(_)
+        | Path(_)
         | TypeMember(_) => ty
         /* A multihole may hold types. */
         | Unknown(_)
@@ -2517,6 +2537,7 @@ let members_as_vars =
                   | TypParamAp(_)
                   | TypTuple(_)
                   | ProdProjection(_)
+                  | Path(_)
                   | ProdExtension(_) => continue(ty)
                   };
                 },
@@ -2616,6 +2637,7 @@ let show_vars_in_applied =
         },
       ]
     /* Only inside its signature is a reference to a sibling one. */
+    | Path(_)
     | TypeMember(_)
     | Unknown(_)
     | Atom(_)
@@ -2870,6 +2892,7 @@ let show_vars_in_applied =
 let var_of = (ty: t): option(TyVar.t) =>
   switch (term_of(ty)) {
   | Var(x) => Some(x)
+  | Path(_)
   | TypeMember(_)
   | Unknown(_)
   | Atom(_)
@@ -2921,6 +2944,7 @@ let rec past_ctrs =
           );
         Sum(ConstructorMap.map_preserving(walk, sm)) |> rewrap;
       | Var(_)
+      | Path(_)
       | TypeMember(_)
       | Unknown(_)
       | Atom(_)
@@ -3068,6 +3092,7 @@ let written_apart_by =
         }
       )
     | Var(_)
+    | Path(_)
     | TypeMember(_)
     | Unknown(_)
     | Atom(_)
@@ -3329,6 +3354,7 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) =>
     TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), fn, arg)
   };
@@ -3357,6 +3383,7 @@ let rec headed_by_abs = (ty: t): bool =>
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => false
   };
 
@@ -3434,6 +3461,7 @@ and apply_written_abs_in = (ty: t): t =>
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_)
+        | Path(_)
         | TypeMember(_) => continue(ty)
         };
       }),
@@ -3451,6 +3479,7 @@ let is_arg_bundle = (ty: t): bool =>
   switch (term_of(ty)) {
   | TypTuple(_) => true
   | Unknown(_)
+  | Path(_)
   | TypeMember(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -3633,6 +3662,7 @@ let head_and_args = (ty: t): (t, list(t)) => {
     | TypAbs(_)
     | TypTuple(_)
     | Sig(_)
+    | Path(_)
     | TypeMember(_) => (ty, args)
     };
   go(ty, []);
@@ -3859,6 +3889,7 @@ let may_project: t => bool =
     | TypTuple(_)
     | ProofOf(_)
     | Sig(_)
+    | Path(_)
     | TypeMember(_) => false
     }
   );
@@ -4038,6 +4069,7 @@ let rec weak_head_normalize =
       | ProdProjection(_)
       | ProdExtension(_)
       | Sig(_)
+      | Path(_)
       | TypeMember(_) =>
         TypDeferral.expand(~annotation=ty.annotation, fn, arg)
       };
@@ -4129,6 +4161,7 @@ let rec weak_head_normalize =
   | TypTuple(_)
   | ProofOf(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => ty
   };
 }
@@ -4414,6 +4447,7 @@ and normalize =
   | Parens(_)
   | Projector(_)
   | ProofOf(_)
+  | Path(_)
   | TypeMember(_) =>
     normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
@@ -4479,6 +4513,7 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_)
   | Sig(_) => normalize_arg(arg)
   };
@@ -4565,6 +4600,7 @@ and normalize_term =
   | DrvQuoteTy(_)
   | Deferral
   | Label(_)
+  | Path(_)
   | TypeMember(_) => ty
   | Parens(t)
   | Projector(_, t) => normalize(ctx, t)
@@ -4775,6 +4811,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
           | Projector(_)
           | TypTuple(_)
           | ProofOf(_)
+          | Path(_)
           | TypeMember(_)
           | Sig(_) => TypWalk.map_parts(go, ty)
           }
@@ -4842,6 +4879,7 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)
+    | Path(_)
     | TypeMember(_) => None
     };
   };
@@ -5030,6 +5068,7 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | TypAbs(_)
   | TypTuple(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => None
   };
 
@@ -5115,6 +5154,7 @@ let leave_scope =
                 | ProofOf(_)
                 | ProdExtension(_)
                 | Sig(_)
+                | Path(_)
                 | TypeMember(_) => continue(ty)
                 };
               },
@@ -5293,6 +5333,7 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
       | TypAbs(_)
       | TypTuple(_)
       | Sig(_)
+      | Path(_)
       | TypeMember(_) => visit(app)
       };
     | TypTuple(tys) => List.find_map(tys, ~f=visit)
@@ -5315,6 +5356,7 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
+    | Path(_)
     | TypeMember(_)
     | Deferral => None
     | Sig(_) =>
@@ -5758,6 +5800,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         | TypTuple(_)
         | ProofOf(_)
         | Sig(_)
+        | Path(_)
         | TypeMember(_) => here(reduct)
         };
       } else {
@@ -5782,6 +5825,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
       all(List.filter_map(resolved_items(s), ~f=Sig.typ_of_item))
     | Sig(Open(_)) => raise(Sig.OpenSignature)
     /* Items are read on their own, with none. */
+    | Path(_)
     | TypeMember(_) => none
     /* Substitution leaves a proof's expression alone. */
     | ProofOf(_)
@@ -5971,6 +6015,7 @@ let with_unknown =
     | TypAbs(_)
     | TypTuple(_)
     | ProofOf(_)
+    | Path(_)
     | TypeMember(_)
     | Sig(_) => no
     };
@@ -6906,6 +6951,7 @@ and meet_terms =
     | ProofOf(_)
     /* And so are its members. */
     | Sig(_)
+    | Path(_)
     | TypeMember(_) => (ty, false)
     };
   /* [ty] without what only wraps a type. */
@@ -7248,7 +7294,8 @@ and meet_terms =
     | (Sig(_), _) => None
     /* Signatures meet by their members read on their own, so a reference to a
        sibling meets only itself. */
-    | (TypeMember(_), _) => None
+    | (Path(_), _)
+  | (TypeMember(_), _) => None
     };
   is_unknown(ty1) || is_unknown(ty2)
     ? answer() : settle(hashes => Meet(hashes), (ty1, ty2), answer);
@@ -7455,6 +7502,7 @@ and match_within = (~filled, t1, t2) => {
   // HACK[Matt]: The only possible poly is `Poly Syn -> Syn`
   | (Poly(_), Poly(_)) => t2
   | (Poly(_), _) => t1
+  | (Path(_), _)
   | (TypeMember(_), _)
   | (Sig(_), _) => t1
   };
@@ -7613,6 +7661,7 @@ let is_own_head = (ty: t): bool =>
   | TypTuple(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_)
   | Sig(_) => false
   };
@@ -7663,6 +7712,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)
+    | Path(_)
     | TypeMember(_) => None
     }
   );
@@ -7692,6 +7742,7 @@ let is_syn_switch = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_)
   | Sig(_) => false
   };
@@ -7719,6 +7770,7 @@ let rec is_syn_plus = (ty: t): bool =>
   | Sum(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_)
   | Sig(_) => false
   };
@@ -7746,6 +7798,7 @@ let rec is_arrow_like = (ty: t): bool =>
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => false
   };
 
@@ -7776,6 +7829,7 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => None
   };
 
@@ -7809,6 +7863,7 @@ let rec needs_parens = (ty: t): bool =>
   | List(_) /* is already wrapped in [] */
   | ProofOf(_)
   | Var(_)
+  | Path(_)
   | TypeMember(_) => false
   | ProdProjection(_, _)
   | ProdExtension(_, _)
@@ -7863,6 +7918,9 @@ let rec print_written = (ty: t): string =>
        arguments have none, `T(a, b)`. */
     print_head(t1) ++ "(" ++ print_written(t2) ++ ")"
   | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
+  | Path(Literal(a)) => Atom.to_literal(a)
+  | Path(Instantiate(p,t)) => print_head(p) ++ "@<" ++ print_written(t) ++ ">"
+  | Path(Narrow(p,t)) => "(" ++ print_written(p) ++ " : " ++ print_written(t) ++ ")"
   | TypeMember(member) => print_written(member_as_written(member))
   | List(t) => "[" ++ print_written(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)
@@ -7954,6 +8012,7 @@ and print_head = (ty: t): string =>
   | Projector(_, ty) => print_head(ty)
   | TypParamAp(_)
   | ProdProjection(_)
+  | Path(_)
   | Prod(_) => print_written(ty)
   | Unknown(_)
   | Atom(_)
@@ -8057,6 +8116,7 @@ let all_ids = (ty: t): list(Id.t) => {
     | Deferral
     | Label(_)
     | Var(_)
+    | Path(_)
     | TypeMember(_)
     | ProofOf(_) => ()
     /* Syntactic, not `Sig.members`: an item whose name is a hole still
@@ -8101,6 +8161,7 @@ let rec diff =
     let ty = strip_wrappers(ty);
     switch (term_of(ty)) {
     | Unknown(_)
+    | Path(_)
     | TypeMember(_) => true
     | Var(name) =>
       if (List.mem(seen, name, ~equal=TyVar.equal)) {
@@ -8166,6 +8227,7 @@ let rec diff =
         && Grammar.equal_member_root(r1.root, r2.root)
         && List.equal(String.equal, r1.path, r2.path) =>
     []
+  | (Path(_), _)
   | (TypeMember(_), _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
   /* What is cut is made of parts. Whether it differs from a compound type, an

@@ -174,6 +174,9 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let* hp = tpat(p);
     let+ ht = hash(t);
     combine(18, [hp, ht]);
+  | Path(Literal(a)) => Some(combine(34,[of_string(Atom.to_literal(a))]))
+  | Path(Instantiate(p,t)) => all(35,[p,t])
+  | Path(Narrow(p,t)) => all(36,[p,t])
   | TypParamAp(a, b) => all(19, [a, b])
   | TypTuple(ts) => all(20, ts)
   | Deferral => Some(tag(30))

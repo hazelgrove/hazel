@@ -254,6 +254,7 @@ let has_names: Typ.t => bool =
   TypWalk.somewhere((ty: Typ.t) =>
     switch (ty.term) {
     | Var(_)
+    | Path(_)
     | TypeMember(_)
     | Poly(_)
     | TypAbs(_)
@@ -760,6 +761,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
             | Rec(_)
             | Poly(_)
             | ProdProjection(_)
+            | Path(_)
             | TypeMember(_)
             | TypAbs(_)
             | TypParamAp(_)

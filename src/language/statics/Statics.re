@@ -2664,6 +2664,7 @@ and uexp_to_info_map_core =
           | ProofOf(_)
           | ProdProjection(_)
           | ProdExtension(_)
+          | Path(_)
           | TypeMember(_)
           | Sig(_) => not_a_tuple()
           }
@@ -2687,6 +2688,7 @@ and uexp_to_info_map_core =
         | ProofOf(_)
         | ProdProjection(_)
         | ProdExtension(_)
+        | Path(_)
         | TypeMember(_)
         | Sig(_) => not_a_tuple()
         };
@@ -3913,6 +3915,7 @@ and uexp_to_info_map_core =
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_)
+        | Path(_)
         | TypeMember(_) => None
         };
       let ctx' =
@@ -5931,6 +5934,7 @@ and resolved_utyp_to_info_map_once =
       | ProofOf(_)
       | ProdExtension(_)
       | Sig(_)
+      | Path(_)
       | TypeMember(_) => false
       }
     };
@@ -6149,6 +6153,7 @@ and resolved_utyp_to_info_map_once =
         | ProofOf(_)
         | ProdProjection(_)
         | ProdExtension(_)
+        | Path(_)
         | TypeMember(_)
         | Sig(_) =>
           err(
@@ -6476,6 +6481,7 @@ and resolved_utyp_to_info_map_once =
   | Atom(_)
   | Label(_)
   /* Names are resolved in this function's status rules */
+  | Path(_)
   | TypeMember(_) => leaf(~ty=utyp, m)
   | Var(name) =>
     /* Only the root of a path can name a value. */

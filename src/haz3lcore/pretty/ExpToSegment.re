@@ -378,6 +378,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Unknown(Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
+  | Path(Literal(_) | Narrow(_))
   | TypeMember(_)
   | Var(_)
   | Atom(_)
@@ -386,7 +387,8 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Label(_) => Precedence.max
   | ProdProjection(_) => Precedence.type_dot
   | ProdExtension(_) => Precedence.ap
-  | TypParamAp(_) => Precedence.type_sum_ap
+  | Path(Instantiate(_))
+  | TypParamAp(_) => Precedence.type_dot
   | TypTuple(_) => Precedence.comma
   // Same goes for forms which are already surrounded
   | Parens(_)
@@ -1096,6 +1098,9 @@ and parenthesize_typ =
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
+  | Path(Instantiate(p,t)) => Path(Instantiate(parenthesize_typ(p),parenthesize_typ(t))) |> rewrap
+  | Path(Narrow(p,t)) => Path(Narrow(parenthesize_typ(p),parenthesize_typ(t))) |> rewrap
+  | Path(Literal(_))
   | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
@@ -3384,6 +3389,13 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
   /* A sibling member reads as its path in the signature. */
+  | Path(Literal(a)) => wrap(typ,text_to_pretty(Typ.rep_id(typ),Sort.Typ,Atom.to_literal(a)))
+  | Path(Instantiate(p,t)) =>
+    let+ p = go(p) and+ t = go(t);
+    wrap(typ,p @ [mk_form(ApExpTyp,Typ.rep_id(typ),[t])]);
+  | Path(Narrow(p,t)) =>
+    let+ p = go(p) and+ t = go(t);
+    wrap(typ,p @ [mk_form(TypeAsc,Typ.rep_id(typ),[])] @ t);
   | TypeMember(r) =>
     go(
       IdTagged.fast_copy(

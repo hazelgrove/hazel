@@ -1634,6 +1634,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => Unknown(Hole(Invalid("_")))
         | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
+        | (_, (F(Tok(t)), [])) when Token.is_bool(t) || Token.is_int(t) || Token.is_float(t) || Token.is_string(t) =>
+          switch (fst(exp_term(tm))) {
+          | Atom(a) => Path(Literal(a))
+          | _ => hole(tm)
+          }
         | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) =>
           Var(TyVar.of_written(t))
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
@@ -1659,6 +1664,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     }
   | Post(l, tiles) as tm =>
     switch (tiles) {
+    | ([(_, (F(Compound(ApExpTyp)), [Typ(arg)]))], []) =>
+      switch(l) {
+      | Typ(p) => ret(Path(Instantiate(p,typ_args(arg))))
+      | _ => ret(hole(tm))
+      }
     /* `T(a)` / `T(a, b)`: type-level application. In a sum,
        `parse_sum_term` reads a constructor-headed application back as
        a variant with a payload. */
@@ -1738,6 +1748,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
     /* as in exp_term */
     ret(Prod([Labeled(IdTagged.IdTag.mk_internal([id]), l, r)]))
+  | Bin(Typ(p), ([(_, (F(Compound(TypeAsc)), []))], []), Typ(t)) => ret(Path(Narrow(p,t)))
   | Bin(Typ(l), ([(_id, (F(Compound(Dot)), []))], []), Label(r)) =>
     ret(ProdProjection(l, r))
   | Bin(Typ(t1), tiles, Typ(t2)) as tm

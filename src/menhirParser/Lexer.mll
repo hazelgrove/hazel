@@ -173,7 +173,7 @@ rule token =
     | "**" {POWER}
     | "<" { LESS_THAN}
     | "<=" { LESS_THAN_EQUAL }
-    | ">" { GREATER_THAN }
+    | ">" { (match !delim_stack with '<' :: _ -> pop_delim () | _ -> ()); GREATER_THAN }
     | ">=" { GREATER_THAN_EQUAL }
     (* Float ops *)
     | "+." { PLUS_FLOAT }
@@ -183,7 +183,16 @@ rule token =
     | "**." {POWER_FLOAT}
     | "<." { LESS_THAN_FLOAT}
     | "<=." { LESS_THAN_EQUAL_FLOAT }
-    | ">." { GREATER_THAN_FLOAT }
+    | ">." {
+        match !delim_stack with
+        | '<' :: _ ->
+          (* Leave the projection dot for the next token. *)
+          pop_delim ();
+          lexbuf.lex_curr_pos <- lexbuf.lex_curr_pos - 1;
+          let pos = lexbuf.lex_curr_p in
+          lexbuf.lex_curr_p <- { pos with pos_cnum = pos.pos_cnum - 1 };
+          GREATER_THAN
+        | _ -> GREATER_THAN_FLOAT }
     | ">=." { GREATER_THAN_EQUAL_FLOAT }
     | "==." { DOUBLE_EQUAL_FLOAT }
     | "!=." { NOT_EQUAL_FLOAT }
@@ -219,7 +228,7 @@ rule token =
     | "hint" {HINT}
     | "|>" { PIPELINE }
     | "::" { CONS }
-    | "@<" {TYP_AP_SYMBOL}
+    | "@<" { push_delim '<'; TYP_AP_SYMBOL }
     | "@" {AT_SYMBOL}
     | "?" {QUESTION}
     | "\xc2\xbf" {QUESTION} (* ¿ implicit-hole marker (TextRoundtrip) *)

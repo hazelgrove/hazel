@@ -26,6 +26,7 @@ let map_parts = (f: t => t, ty: t): t => {
     | Label(_)
     | Deferral
     | ProofOf(_)
+    | Path(Literal(_))
     | TypeMember(_)
     | Var(_) => term
     | Sig(Open(items)) => Sig(Open(List.map(items, ~f=Sig.map_typ(f))))
@@ -39,6 +40,8 @@ let map_parts = (f: t => t, ty: t): t => {
     | Poly(tp, ty) => Poly(tp, f(ty))
     | TypAbs(tp, ty) => TypAbs(tp, f(ty))
     /* In the order of [parts]. */
+    | Path(Instantiate(l,r)) => Path(Instantiate(f(l), f(r)))
+    | Path(Narrow(l,r)) => Path(Narrow(f(l), f(r)))
     | TypParamAp(t1, t2) =>
       let t1 = f(t1);
       TypParamAp(t1, f(t2));
@@ -110,6 +113,7 @@ let rec is_name = (ty: t): bool =>
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => false
   };
 
@@ -141,6 +145,7 @@ let types_in = (ty: t): list(t) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_) => parts(ty)
   };
 
@@ -210,6 +215,7 @@ let free_vars_by =
     | ProofOf(_)
     | ProdProjection(_)
     | Sig(Open(_))
+    | Path(_)
     | TypeMember(_) => of_parts(ty)
     }
   /* Items as written scope sequentially, and a type's name is in scope in its

@@ -347,6 +347,11 @@ let sibling_appendability = (char: string, z: t): appendability =>
   | (Some(t), _)
       when
         Token.is_potential_token(Token.append(t, char))
+        && !(String.equal(char, ".") && String.equal(t, ">")
+             && switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+                | Some(Tile({form: Compound(ApExpTyp), _} as tile)) => Tile.is_complete(tile)
+                | _ => false
+                })
         && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))

@@ -1675,6 +1675,7 @@ let bind_tvar_tests = {
           | TypParamAp(_)
           | TypTuple(_)
           | Sig(_)
+          | Path(_)
           | TypeMember(_) => fail("expected a poly type")
           };
         },
@@ -1926,6 +1927,7 @@ let references = (ty: Typ.t): list(reference) => {
     | TypParamAp(_)
     | TypTuple(_)
     | Sig(_)
+    | Path(_)
     | TypeMember(_) => fail("not generated: " ++ Typ.show(ty))
     };
   };
@@ -4645,6 +4647,7 @@ let binder_property_tests = {
         | None => None
         }
       )
+    | Path(_)
     | TypeMember(_)
     | Unknown(_)
     | Atom(_)
@@ -4734,6 +4737,7 @@ let binder_property_tests = {
         List.map(shrink(body), ~f=body => rewrap(Poly(tp, body)))
       | Rec(tp, body) =>
         List.map(shrink(body), ~f=body => rewrap(Rec(tp, body)))
+      | Path(_)
       | TypeMember(_)
       | Unknown(_)
       | Atom(_)
@@ -4858,6 +4862,7 @@ let binder_property_tests = {
       | TypTuple(_)
       | List(_)
       | Arrow(_)
+      | Path(_)
       | Prod(_) => List.concat_map(children(ty), ~f=go(bound, members))
       };
     go([], [], ty);

@@ -1851,6 +1851,7 @@ let decide =
       )
     | TypeMember({ root: TypeRoot(name), path: [], _ }) =>
       get_message(TerminalTyp.var(~is_variable=false, name))
+    | Path(_)
     | TypeMember(_) => get_message(DotTyp.module_dot)
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")

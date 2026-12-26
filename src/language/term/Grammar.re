@@ -200,6 +200,13 @@ and typ_term('a) =
   /* Inside a closed signature, a type that an item before this one declares.
      Only closing makes it; it is not written, and prints as its path. */
   | TypeMember(member_ref)
+  /* Only within module paths. Ordinary calls share the surface syntax
+     of type application and are resolved by the binding of the head. */
+  | Path(path_step('a))
+and path_step('a) =
+  | Literal(Atom.t)
+  | Instantiate(typ_t('a), typ_t('a))
+  | Narrow(typ_t('a), typ_t('a))
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 /* A signature type as written, its items scoping sequentially (a later item
    may mention an earlier type member), or closed (TypeDecl.close). */
@@ -506,6 +513,9 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
         Sig(Open(List.map(~f=map_sig_annotation(f), items)))
       | Sig(Closed(items)) =>
         Sig(Closed(ClosedSig.map(map_sig_annotation(f), items)))
+      | Path(Literal(a)) => Path(Literal(a))
+      | Path(Instantiate(p, t)) => Path(Instantiate(map_typ_annotation(f,p),map_typ_annotation(f,t)))
+      | Path(Narrow(p, t)) => Path(Narrow(map_typ_annotation(f,p),map_typ_annotation(f,t)))
       | TypeMember(name) => TypeMember(name)
       },
     annotation: new_annotation,

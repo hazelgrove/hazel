@@ -140,6 +140,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Label(_)
   | Deferral
   | ProofOf(_)
+  | Path(Literal(_))
   | TypeMember(_)
   | Var(_) => []
   | Sig(Open(items)) => List.filter_map(items, ~f=typ_of_sig_item)
@@ -152,6 +153,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Rec(_, ty)
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
+  | Path(Instantiate(t1, t2) | Narrow(t1, t2))
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => [t1, t2]
@@ -239,6 +241,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | DrvQuoteTy(_)
     | Label(_)
     | Deferral
+    | Path(_)
     | TypeMember(_)
     | Var(_) => false
     | List(ty)
@@ -1066,10 +1069,13 @@ and Typ: {
         | DrvQuoteTy(_)
         | Label(_)
         | Deferral
+        | Path(Literal(_))
         | TypeMember(_)
         | Var(_) => term
         | List(t) => List(typ_map_term(t))
         | TypAbs(tp, t) => TypAbs(tpat_map_term(tp), typ_map_term(t))
+        | Path(Instantiate(l,r)) => Path(Instantiate(typ_map_term(l), typ_map_term(r)))
+        | Path(Narrow(l,r)) => Path(Narrow(typ_map_term(l), typ_map_term(r)))
         | TypParamAp(t1, t2) =>
           TypParamAp(typ_map_term(t1), typ_map_term(t2))
         | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))

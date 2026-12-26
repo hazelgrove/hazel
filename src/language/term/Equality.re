@@ -1042,7 +1042,11 @@ let equality_with =
       Int.equal(m1.up, m2.up)
       && Grammar.equal_member_root(m1.root, m2.root)
       && List.equal(String.equal, m1.path, m2.path)
-    | (TypeMember(_), _) => false
+    | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a,b)
+    | (Path(Instantiate(p,a)),Path(Instantiate(q,b)))
+    | (Path(Narrow(p,a)),Path(Narrow(q,b))) => typ'(p,q) && typ'(a,b)
+    | (Path(_), _)
+  | (TypeMember(_), _) => false
 
     // Holes: equal if provenance is ignored
     | (Unknown(_), Unknown(_)) when ignore_unknown_provenance => true
@@ -1584,6 +1588,7 @@ let is_of_types = (ty: Typ.t): bool =>
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
+  | Path(_)
   | TypeMember(_)
   | Label(_)
   | Deferral

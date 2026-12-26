@@ -1864,6 +1864,13 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         | `Label(s) => Label(s)
         | `Cut(s) => Var(TyVar.of_written(s))
         }
+      | Path(Literal(a)) => token(Atom.to_literal(a))
+      | Path(Instantiate(p,t)) =>
+        available := available^ - 3;
+        Path(Instantiate(abbreviate_typ(p), abbreviate_typ(t)));
+      | Path(Narrow(p,t)) =>
+        available := available^ - 5;
+        Path(Narrow(abbreviate_typ(p), abbreviate_typ(t)));
       | TypeMember({ up, root, path }) =>
         TypeMember({
           up,

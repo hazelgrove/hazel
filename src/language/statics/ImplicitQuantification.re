@@ -666,6 +666,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Projector(_)
     | ProofOf(_)
     | ProdProjection(_)
+    | Path(_)
     | TypeMember(_)
     | ProdExtension(_) => ignore(continue(t): Typ.t)
     };
@@ -1166,6 +1167,7 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_)
   | Sig(_) => None
   };

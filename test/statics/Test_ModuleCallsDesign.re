@@ -22,19 +22,15 @@ type row = {
   waits_for,
   /* Another answer that is reasonable too, not the one proposed. */
   instead: option(gives),
-  /* It writes a type that has no syntax yet: a constant or a type argument in a
-     path. */
-  unread: bool,
 };
 
 let row =
-    (~waits_for=Nothing, ~instead=?, ~unread=false, name, program, gives) => {
+    (~waits_for=Nothing, ~instead=?, name, program, gives) => {
   name,
   program,
   gives,
   waits_for,
   instead,
-  unread,
 };
 
 let int = value =>
@@ -363,7 +359,6 @@ let programs: list((string, list(row))) = [
       ),
       row(
         ~waits_for=Calls_in_types,
-        ~unread=true,
         "without a name, and in a type",
         boxes
         ++ "let x : box@<A.T>(A).T = box@<A.T>(A).wrap(A.start) in\nA.read(box@<A.T>(A).unwrap(x))",
@@ -468,7 +463,6 @@ let programs: list((string, list(row))) = [
       ),
       row(
         ~waits_for=Calls_in_types,
-        ~unread=true,
         "a call in a type that does not end",
         counter
         ++ "let forever : Int -> Counter = fun n -> forever(n) in\nlet f = fun (x : forever(1).T) -> x in\n1",
@@ -924,7 +918,7 @@ let case = (~as_read, (name, { program, gives, instead, _ })) =>
 let cases = List.map(rows, ~f=case(~as_read=Fn.id)) @ [steps_of_calls];
 
 let can_be_read = (program: string): bool =>
-  switch (read(with_holes(program))) {
+  switch (read(program)) {
   | _ => true
   | exception _ => false
   };
@@ -937,17 +931,37 @@ let waits_for_nothing = ((_, { waits_for, _ })) =>
   | Calls_in_types => false
   };
 
+let printed_paths = {
+  open Language;
+  let cases = QCheck_Util.core_typs(QCheck.make(MenhirParser.AST.gen_module_path));
+  QuickAndSlow.law(~quick=8, ~count=100, "printed paths read back in both parsers", cases, ty => {
+    List.iter([Typ.pretty_print(ty),QCheck_Util.show_core_typ(ty)],~f=text => {
+      let program = "x : " ++ text;
+      let expected = Test_Statics_Prelude.parse_typ(text);
+      Alcotest.(check(string))(text,Typ.pretty_print(ty),Typ.pretty_print(expected));
+      Alcotest.(check(bool))(program,true,Typ.fast_equal(ty,expected));
+      Alcotest.(check(bool))(program,true,Exp.equal(read(program),Test_Statics_Prelude.parse_exp(program)));
+    });
+    true;
+  });
+};
+
 let tests = (
   "Statics.ModuleCallsDesign",
   [
     Alcotest.test_case(
-      "the programs that can be read are those without a new form of type",
+      "type instantiation before a dot and float comparison", `Quick, () =>
+        List.iter(["M@<Int>.push","1.0 >. 0.0","x : M@<Int>.Inner.T","x : Make@<Int>(A).T"],~f=s =>
+          Alcotest.(check(bool))(s,true,Language.Exp.equal(read(s),Test_Statics_Prelude.parse_exp(s)))
+        )),
+    Alcotest.test_case(
+      "all programs can be read",
       `Quick,
       () => {
-        List.iter(rows, ~f=((name, { program, unread, _ })) =>
+        List.iter(rows, ~f=((name, { program, _ })) =>
           Alcotest.(check(bool))(
             name ++ "\n" ++ program,
-            !unread,
+            true,
             can_be_read(program),
           )
         );
@@ -959,6 +973,14 @@ let tests = (
       },
     ),
     ...List.filter(rows, ~f=waits_for_nothing)
-       |> List.map(~f=case(~as_read=with_holes)),
-  ],
+       |> List.map(~f=((_,row) as named) => {
+            /* Until evaluation erases the representation, use the original
+               stand-in only where a value is asked for. */
+            let as_read = switch(row.gives) {
+            | Errors(_) => Fn.id
+            | Gives(_) => Str.global_replace(Str.regexp("type T;"),"type T = ?;")
+            };
+            case(~as_read,named);
+          }),
+  ] @ printed_paths,
 );

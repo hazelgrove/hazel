@@ -205,6 +205,7 @@ module Ctr = {
     | Sig(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | Path(_)
     | TypeMember(_)
     | Var(_) => Infinite
     | Parens(_)
@@ -444,6 +445,7 @@ module UnseenPatternList: UnseenPatternList = {
       | DrvQuoteTy(_)
       | Deferral
       | Sig(_)
+      | Path(_)
       | TypeMember(_)
       | Var(_)
       | Label(_) => hidden
@@ -571,6 +573,7 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Deferral
     | Sig(_)
+    | Path(_)
     | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
@@ -622,6 +625,7 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Deferral
     | Sig(_)
+    | Path(_)
     | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)

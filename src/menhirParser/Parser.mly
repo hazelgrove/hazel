@@ -32,6 +32,8 @@ let rec open_for_colon = function
   | ArrowType (t1, t2)
   | ProdExtension (t1, t2)
   | ProdProjection (t1, t2) -> open_for_colon t1 || open_for_colon t2
+  | PathLiteral _ | PathAsc _ -> false
+  | PathInst (t, _)
   | TypParamAp (t, _) -> open_for_colon t
   | TypTuple _
   | ParenTyp _
@@ -368,6 +370,12 @@ tupTypeEntry:
    MakeTerm.typ_args reads it: one type, a slot that is deferred, a labeled
    argument, which is a tuple of one label, or several of these. *)
 %inline typArgs:
+    | i = INT { PathLiteral (Int i) }
+    | f = FLOAT { PathLiteral (Float f) }
+    | s = STRING { PathLiteral (String s) }
+    | TRUE { PathLiteral (Bool true) }
+    | FALSE { PathLiteral (Bool false) }
+    | OPEN_PAREN; p = typ; COLON; s = typ; CLOSE_PAREN { PathAsc(p,s) }
     | t = typ { t }
     | WILD { ExplicitNonlabelType }
     | l = label; SINGLE_EQUAL; t = typ { TupleType([TupLabelType(typ_label(l), t)]) }
@@ -420,6 +428,7 @@ typ:
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
     | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(typ_label(l), t)])) }
     | t1 = typ; TUPLE_EXTENSION; t2 = typ { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
+    | p = typ; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(p,a) }
     | t1 = typ; DOT; t2 = typ { ProdProjection(t1, t2) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
 
@@ -566,6 +575,7 @@ ascTyp:
     | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(typ_label(l), t)])) }
     (* Type application, as in `typ`: fun x : Option(Int) -> … *)
     | t1 = ascTyp; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(t1, arg) }
+    | p = ascTyp; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(p,a) }
     | t1 = ascTyp; DOT; t2 = ascTyp { ProdProjection(t1, t2) }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }
 

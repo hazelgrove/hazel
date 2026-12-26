@@ -38,6 +38,7 @@ type cls =
   | ProdProjection
   | ProdExtension
   | Sig
+  | ModulePath
   | TypeMember;
 
 include (module type of {

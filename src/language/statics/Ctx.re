@@ -141,6 +141,7 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
   | TypParamAp(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | Path(_)
   | TypeMember(_) => true
   | Atom(_)
   | DrvQuoteTy(_)
@@ -533,6 +534,7 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | ProdExtension(_, _)
   | ProofOf(_)
   | Sig(_)
+  | Path(_)
   | TypeMember(_) => None
   };
 

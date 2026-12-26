@@ -148,6 +148,7 @@ and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Atom(_)
           | DrvQuoteTy(_)
           | Var(_)
+          | Path(_)
           | TypeMember(_)
           | List(_)
           | Arrow(_)
@@ -336,6 +337,7 @@ let constructors =
     | Poly(_)
     | ProofOf(_)
     | Sig(_)
+    | Path(_)
     | TypeMember(_)
     | TypTuple(_)
     /* Not reached for Parens and Projector: normalizing has gone through

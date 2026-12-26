@@ -426,6 +426,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
           unknown(Hole(EmptyHole)),
         )
       | Sig => assert(false) /* Excluded: Sig is surface syntax only */
+      | ModulePath => {term: Path(Instantiate(var("M"), int())),annotation: ()}
       | TypeMember => type_member(TypeRoot("T"))
       }
     )

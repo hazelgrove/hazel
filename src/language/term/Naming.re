@@ -325,6 +325,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     switch (term) {
     | Var(_)
     /* It leads to no member of a signature around the type. */
+    | Path(_)
     | TypeMember(_)
     | Unknown(_)
     | Atom(_)

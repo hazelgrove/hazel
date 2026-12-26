@@ -162,6 +162,7 @@ let rec pad_variant_anns = (ty: Typ.t): Typ.t => {
     | Label(_)
     | Var(_)
     | Deferral
+    | Path(_)
     | TypeMember(_)
     | ProofOf(_) => ty.term
     };

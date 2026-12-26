@@ -436,6 +436,9 @@ type typ =
     )
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  | PathLiteral([@gen gen_ppx_atom] Language.Atom.t)
+  | PathInst(typ, typ)
+  | PathAsc(typ, typ)
   /* An argument can be deferred, `T(String, _)`. */
   | TypParamAp(
       typ,
@@ -858,6 +861,17 @@ let gen_typ_application = (n, gen_fn, gen_typ) =>
  * properties using it print concave grout as whitespace (Printer's
  * default ~concave_holes), which does not reparse as an operator hole.
  */
+let gen_module_path = {
+  open QCheck.Gen;
+  let* head = oneof_list(["make", "M", "Make"]);
+  let* ty = oneof_list([IntType, BoolType, UnknownType(EmptyHole), ArrayType(IntType)]);
+  let* n = int_bound(10);
+  let* arg = oneof_list([PathLiteral(Int(Bigint.of_int(n))),PathLiteral(Bool(n > 4)), PathLiteral(String("abc")),PathLiteral(Float(1.5)),TypVar("A"),PathAsc(TypVar("N"),TypVar("Ord"))]);
+  let f = PathInst(TypVar(head),ty);
+  let+ p = oneof_list([f,ProdProjection(f,TypVar("Inner")),TypParamAp(f,arg),TypParamAp(TypVar(head),arg)]);
+  ProdProjection(p,TypVar("T"));
+};
+
 let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;
   let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
@@ -1215,6 +1229,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               let+ l = gen_label;
               ProdProjection(t1, LabelType(l));
             },
+            gen_module_path,
             {
               let* t1 = self((n - 1) / 2);
               let+ t2 = self((n - 1) / 2);
@@ -1366,6 +1381,8 @@ let rec standalone_typs = (t: typ): list(typ) =>
   switch (t) {
   | TupLabelType(_, inner) => standalone_typs(inner)
   | TypTuple(args) => List.concat_map(args, ~f=standalone_typs)
+  | PathLiteral(_) | PathAsc(_) => []
+  | PathInst(_)
   | ExplicitNonlabelType => []
   | ParenTyp(_)
   | IntType
@@ -2095,6 +2112,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(ArrowType(t1, shrunk2));
           }
+        | PathLiteral(_) | PathAsc(_) | PathInst(_) => Iter.empty
         | TypParamAp(t1, t2) =>
           of_list([t1, ...standalone_typs(t2)])
           <+> {

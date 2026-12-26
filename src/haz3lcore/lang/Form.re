@@ -152,6 +152,7 @@ let rows_of: family => list(row) =
       mk(L, Mold.mk_bin'(P.cons, Drv(Exp), Drv(Exp), [], Drv(Exp))),
     ]
   | TypeAsc => [
+      mk_infix(Typ, P.asc),
       mk_infix(Pat, ~l=Pat, ~r=Typ, P.asc),
       mk_infix(Exp, ~l=Exp, ~r=Typ, P.asc),
       /* derivation HasType judgment */
@@ -222,7 +223,7 @@ let rows_of: family => list(row) =
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
-  | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
+  | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ]), mk_post_c(L, P.type_sum_ap, Typ, [Typ])]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
   | ProofOf => [mk_op_c(L, Typ, [Exp])]
@@ -545,22 +546,22 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
       [op(Exp), op(Pat), op(Typ), op(TPat), op(Label)],
     )
   | Wild => (Token.is_wild, [op(Pat), op(Typ), op(Drv(Exp)), op(Label)])
-  | String => (Token.is_string, [op(Exp), op(Pat)])
+  | String => (Token.is_string, [op(Exp), op(Pat), op(Typ)])
   | QuotedLabel => (
       Token.is_quoted_label,
       [op(Exp), op(Pat), op(Typ), op(Label)],
     )
   | IntLit => (
       Token.is_int,
-      [op(Exp), op(Pat), op(Drv(Exp)), op(Drv(Typ))],
+      [op(Exp), op(Pat), op(Typ), op(Drv(Exp)), op(Drv(Typ))],
     )
-  | FloatLit => (Token.is_float, [op(Exp), op(Pat)])
+  | FloatLit => (Token.is_float, [op(Exp), op(Pat), op(Typ)])
   | LivelitName => (Token.is_livelit, [op(Exp), op(Pat)])
   | ProjectorInvoke => (
       Token.is_projector_invoke,
       [op(Exp), op(Pat), op(Typ), op(TPat)],
     )
-  | BoolLit => (Token.is_bool, [op(Exp), op(Pat), op(Drv(Exp))])
+  | BoolLit => (Token.is_bool, [op(Exp), op(Pat), op(Typ), op(Drv(Exp))])
   | UndefinedLit => (Token.is_undefined, [op(Exp), op(Pat)])
   | EmptyList => (Token.is_empty_list, [op(Exp), op(Pat), op(Drv(Exp))])
   | EmptyTuple => (

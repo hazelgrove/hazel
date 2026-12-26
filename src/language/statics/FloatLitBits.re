@@ -198,6 +198,7 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | Deferral
+  | Path(_)
   | TypeMember(_)
   | Label(_) => acc
   | List(t)

@@ -711,6 +711,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | Path(_)
     | TypeMember(_)
     | Sig(_) => [
         view_type(path),
