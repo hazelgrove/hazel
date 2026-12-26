@@ -5419,7 +5419,7 @@ let fun_in =
       let reduced = weak_head_normalize(ctx, ty);
       if (phys_equal(reduced, ty)) {
         Option.iter(hidden_path(ctx, ty), ~f=((owner, _, _)) =>
-          on_hidden((ty, owner))
+          on_hidden((ty, Some(owner)))
         );
         None;
       } else {
@@ -5429,8 +5429,11 @@ let fun_in =
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
-    | TypeMember(_)
     | Deferral => None
+    | TypeMember(member) =>
+      /* The signature has already substituted all shown definitions. */
+      on_hidden((member_as_written(member), None));
+      None;
     | Sig(_) =>
       List.find_map(members_of(ty), ~f=(member: Sig.member) =>
         switch (member) {

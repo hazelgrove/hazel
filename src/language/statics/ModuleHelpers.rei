@@ -24,6 +24,7 @@ let exported_names: list(Mod.t) => Id.Map.t(exported);
    other name the body binds is spelled out. */
 let exported_type:
   (
+    ~on_hidden: Typ.t => unit,
     ~inner: Ctx.t,
     ~outer: Ctx.t,
     ~siblings: list((TyVar.t, Grammar.member_root)),
@@ -50,6 +51,7 @@ let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
      items without them, the same list if there are none. */
 let without_extra_members:
   (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
+let hides_member: list(Sig.t) => bool;
 /* - any module at which the signature is written: `(m : S)`, `let a : S = m`,
    `module M : S = m`. This is the type [ty] of the module without them, and
    without those of the modules in it, if it then fits the signature [ana].

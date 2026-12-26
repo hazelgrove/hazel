@@ -28,11 +28,9 @@ let as_matched =
   };
 
 /* The expression whose value leaves this block. */
-let rec result_of = (e: Exp.t) =>
+let result_child = (e: Exp.t) =>
   switch (e.term) {
-  | Parens(inner) =>
-    let result = result_of(inner);
-    phys_equal(result, inner) ? e : result;
+  | Parens(e)
   | Projector(_, e)
   | Let(_, _, e)
   | TyAlias(_, _, e)
@@ -40,8 +38,21 @@ let rec result_of = (e: Exp.t) =>
   | Theorem(_, _, e)
   | Use(_, e)
   | Filter(_, e)
-  | Seq(_, e) => result_of(e)
-  | _ => e
+  | Seq(_, e) => Some(e)
+  /* Only transparent blocks pass their last expression through unchanged. */
+  | _ => None
+  };
+
+let rec result_of = e =>
+  switch (result_child(e)) {
+  | None => e
+  | Some(inner) =>
+    let result = result_of(inner);
+    switch (Exp.term_of(e)) {
+    | Parens(_) when phys_equal(result, inner) => e
+    /* Only parentheses need preserving for the source span. */
+    | _ => result
+    };
   };
 
 /* [m] has what the parts of [e] were found to be. */

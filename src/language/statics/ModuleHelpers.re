@@ -126,6 +126,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
 
 let exported_type =
     (
+      ~on_hidden,
       ~inner: Ctx.t,
       ~outer: Ctx.t,
       ~siblings: list((TyVar.t, Grammar.member_root)),
@@ -134,7 +135,7 @@ let exported_type =
     : Typ.t => {
   let keep = List.map(siblings, ~f=fst);
   let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
+    let ty = Typ.leave_scope(~on_hidden, ~keep, ~inner, ~outer, ty);
     let local =
       List.find_map(Typ.free_vars(ty), ~f=x =>
         List.mem(keep, x, ~equal=TyVar.equal)
@@ -354,6 +355,15 @@ let without_extra_members =
   || List.length(declared_items(~ana_items, have)) == List.length(have)
     ? have : left_in(~ana_items, have);
 
+let hides_member = items =>
+  List.exists(items, ~f=item =>
+    switch (Sig.member_of_item(item)) {
+    | Some(Type(_, _, None)) => true
+    | Some(Type(_, _, Some(_)) | Val(_))
+    | None => false
+    }
+  );
+
 let at_written_signature =
     (~self=?, ~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
     : option(Typ.t) => {
@@ -425,12 +435,7 @@ let at_written_signature =
       let signature = items =>
         Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
       let kept = signature(items);
-      List.exists(written, ~f=item =>
-        switch (item.term) {
-        | SigType(_, None) => true
-        | _ => false
-        }
-      )
+      hides_member(written)
       && Typ.is_consistent(ctx, signature(filled), kept)
         ? ana : kept;
     | (None, _)
