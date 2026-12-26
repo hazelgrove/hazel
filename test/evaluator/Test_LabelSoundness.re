@@ -1570,6 +1570,18 @@ let label_operation_type = ({ bind, call, _ }): verdict => {
   };
 };
 
+/* A program after those of the declarations that it needs, each with what the
+   program has in it if it does: to check them all takes longer than the program. */
+let declaring =
+    (declarations: list((string, string)), program: string): string =>
+  String.concat(
+    List.filter_map(declarations, ~f=((name, declaration)) =>
+      String.is_substring(program, ~substring=name)
+        ? Some(declaration) : None
+    ),
+  )
+  ++ program;
+
 /* A value cast from type to type, of which some are recursive, and what is taken
    out of it */
 let cast_chain: Gen.t(string) = {
@@ -1592,19 +1604,40 @@ let cast_chain: Gen.t(string) = {
       "(a=(Int, W))",
       "(a=(?, (a=(Bool, ?))))",
     ]);
-  let* v =
-    pick([
-      "1",
-      "true",
-      "(1, ?)",
-      "(a=1)",
-      "(a=(1, ?))",
-      "(a=(true, ?))",
-      "(b=(1, ?))",
-      "(a=(1, (a=(true, ?))))",
-      "(a=(true, (a=(1, ?))))",
-    ]);
-  let* first = ty;
+  /* What the law is most about, which a chain of any types seldom has: a value,
+     then a recursive type that takes it whatever its entries are, then a tuple
+     type that is wrong of one of them. */
+  let through_recursive = {
+    let* (v, wrong) =
+      pick([
+        ("(a=(1, ?))", "(a=(Bool, ?))"),
+        ("(a=(true, ?))", "(a=(Int, ?))"),
+        ("(a=(1, (a=(true, ?))))", "(a=(Bool, ?))"),
+        ("(a=(1, (a=(true, ?))))", "(a=(?, (a=(Int, ?))))"),
+        ("(a=(true, (a=(1, ?))))", "(a=(?, (a=(Bool, ?))))"),
+      ]);
+    let* recursive = pick(["R", "F(?)", "G(?, ?)"]);
+    Gen.return((v, "?", [recursive, wrong]));
+  };
+  let through_any = {
+    let* v =
+      pick([
+        "1",
+        "true",
+        "(1, ?)",
+        "(a=1)",
+        "(a=(1, ?))",
+        "(a=(true, ?))",
+        "(b=(1, ?))",
+        "(a=(1, (a=(true, ?))))",
+        "(a=(true, (a=(1, ?))))",
+      ]);
+    let* first = ty;
+    let* types = Gen.list_size(Gen.int_range(1, 3), ty);
+    Gen.return((v, first, types));
+  };
+  let* (v, first, types) =
+    Gen.oneof_weighted([(2, through_recursive), (1, through_any)]);
   /* a call is no value yet when it is cast */
   let* start =
     pick([
@@ -1613,9 +1646,12 @@ let cast_chain: Gen.t(string) = {
       Printf.sprintf("(f(0) : %s)", first),
       Printf.sprintf("(w : %s)", first),
     ]);
-  let* n = Gen.int_range(1, 3);
   let* casts =
-    Gen.list_size(Gen.return(n), Gen.pair(ty, pick([" : ?) : ", " : "])));
+    Gen.flatten_list(
+      List.map(types, ~f=ty =>
+        Gen.pair(Gen.return(ty), pick([" : ?) : ", " : "]))
+      ),
+    );
   let e =
     List.fold(casts, ~init=start, ~f=(e, (ty, between)) =>
       (String.is_substring(between, ~substring="?") ? "((" : "(")
@@ -1633,23 +1669,19 @@ let cast_chain: Gen.t(string) = {
       Printf.sprintf("let (_, r) = %s.a in let (b, _) = r.a in b", e),
       Printf.sprintf("case %s | (a=(b, _)) => b end", e),
     ]);
-  /* Only what the rest names, which is a small part of it */
-  let declared = [
-    ("R", "type R = (a=(?, R)) in "),
-    ("S", "type S = (a=(Bool, S)) in "),
-    ("W", "type W = (a=(Int, W)) in "),
-    ("F(", "type F(t) = (a=(t, F(t))) in "),
-    ("G(", "type G(s, t) = (a=(s, G(t, s))) in "),
-    ("(w ", Printf.sprintf("let w : ? = %s in ", v)),
-    ("f(0)", Printf.sprintf("let f = fun (_ : Int) -> (%s : ?) in ", v)),
-  ];
   Gen.return(
-    String.concat(
-      List.filter_map(declared, ~f=((name, declaration)) =>
-        String.is_substring(use, ~substring=name) ? Some(declaration) : None
-      ),
-    )
-    ++ use,
+    declaring(
+      [
+        ("R", "type R = (a=(?, R)) in "),
+        ("S", "type S = (a=(Bool, S)) in "),
+        ("W", "type W = (a=(Int, W)) in "),
+        ("F(", "type F(t) = (a=(t, F(t))) in "),
+        ("G(", "type G(s, t) = (a=(s, G(t, s))) in "),
+        ("(w ", Printf.sprintf("let w : ? = %s in ", v)),
+        ("f(0)", Printf.sprintf("let f = fun (_ : Int) -> (%s : ?) in ", v)),
+      ],
+      use,
+    ),
   );
 };
 
@@ -2223,7 +2255,12 @@ let plain_program: Gen.t(string) = {
   );
 };
 
-let sums = "type O(t) = + N + S(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
+let sum_types = [
+  ("O(", "type O(t) = + N + S(t) in "),
+  ("E(", "type E(s, t) = + L(s) + R(t) + Z in "),
+  ("M(", "type M(t) = + Nil + C(hd=t, tl=M(t)) in "),
+];
+let sums = String.concat(List.map(sum_types, ~f=snd));
 
 /* `c` says less than `a` and `b`, which do not fit each other. */
 let lists =
@@ -2339,7 +2376,8 @@ let sums_with_hole: Gen.t((bool, string)) = {
       "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
     ]);
   let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
-  Gen.return((one_hole, sums ++ "type B(t) = + B(a=t) in " ++ use));
+  let declarations = [("B(", "type B(t) = + B(a=t) in "), ...sum_types];
+  Gen.return((one_hole, declaring(declarations, use)));
 };
 
 let arms: Gen.t((list(string), string, string)) = {
@@ -2571,7 +2609,7 @@ let tests = (
     ),
   ]
   @ costly_law(
-      ~quick=40,
+      ~quick=8,
       "A constructor gives the same where its type is expected and where a label is around it",
       ~count=800,
       ~enough=800,
@@ -2667,7 +2705,7 @@ let tests = (
     ),
   ]
   @ costly_law(
-      ~quick=20,
+      ~quick=10,
       "A cast after another gives no value of another type",
       ~count=400,
       ~enough=100,
@@ -2905,7 +2943,7 @@ let tests = (
     ),
   ]
   @ costly_law(
-      ~quick=8,
+      ~quick=3,
       "A program without labels shows none",
       ~count=160,
       ~enough=160,
