@@ -1,0 +1,699 @@
+open Language;
+open Test_ModuleDesign;
+
+/* Types that a signature hides, `type T` without a definition: programs, and
+   what each is to give. The language has no such types yet, so [cases] is in no
+   suite: the pull request that adds them adds it to [tests] below. Until then
+   [tests] only checks that the programs can be read. */
+
+type gives =
+  | Gives({
+      ty: string,
+      value: string,
+    })
+  /* As in Test_ModuleDesign: each error once, the term and what is said. */
+  | Errors(list(string));
+
+type row = {
+  name: string,
+  program: string,
+  gives,
+  /* What it gives once a function's result can have a type of its parameter,
+     and a call of a module's maker is a path: `makeSet(Up).S`. */
+  later: option(gives),
+  /* Another answer that is reasonable too, not the one proposed. */
+  instead: option(gives),
+};
+
+let row = (~later=?, ~instead=?, name, program, gives) => {
+  name,
+  program,
+  gives,
+  later,
+  instead,
+};
+
+let counter = "type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in\n";
+let a =
+  counter
+  ++ "module A : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in\n";
+let two =
+  a
+  ++ "module O : Counter = { type T = Bool; let start = true; let next(b) = !b; let read(b) = if b then 1 else 0 } in\n";
+let same =
+  a
+  ++ "module B : Counter = { type T = Int; let start = 5; let next(n) = n + 1; let read(n) = n } in\n";
+let make =
+  counter
+  ++ "let make = fun (n : Int) -> ({ type T = Int; let start = n; let next(k) = k + 1; let read(k) = k } : Counter) in\n";
+let local = "module M : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in ";
+let ordering = "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet makeSet = fun (o : Ord) ->\n  module S : { type S; let empty : S; let add : (o.T, S) -> S; let size : S -> Int } =\n    { type S = [o.T]; let empty = []; let add(x, s) = x :: s; let size(s) = case s | [] => 0 | _ :: _ => 1 end } in\n  S in\n";
+let ids = "type Id = { type T; let of_int : Int -> T; let show : T -> Int } in\nmodule Plain = { type T = Int; let of_int = fun (n : Int) -> (n : T); let show = fun (n : T) -> (n : Int) } in\n";
+let stack = "module Stack : { type T(a); let empty : poly a -> T(a); let push : poly a -> (a, T(a)) -> T(a) } =\n  { type T(a) = [a]; let empty = typfun a -> ([] : [a]); let push = typfun a -> fun (x : a, s : [a]) -> x :: s } in\n";
+let bag = "module Bag : { type Elem = Int; type T; let empty : T; let add : (Elem, T) -> T; let sum : T -> Elem } =\n  { type Elem = Int; type T = [Int]; let empty = []; let add(x, b) = x :: b; let sum(b) = case b | [] => 0 | x :: _ => x end } in\n";
+let set = "module Set : { type T; let empty : T; let add : (Int, T) -> T } =\n  { type T = [Int]; let empty = []; let add(x, s) = x :: s } in\n";
+
+let programs: list((string, list(row))) = [
+  (
+    "hiding at all",
+    [
+      row(
+        "a hidden type is not its definition",
+        a ++ "A.start + 1",
+        Errors(["A.start: Expecting type Int but got inconsistent type A.T"]),
+      ),
+      row(
+        "the module lacks the type",
+        "module M : { type T; let x : T } = { let x = 1 } in\nM.x",
+        Errors([
+          "{ let x = 1 }: Module is missing members required by its signature: T",
+        ]),
+      ),
+      row(
+        "a member that does not fit the definition",
+        "module M : { type T; let x : T } = { type T = Int; let x = true } in\n1",
+        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      row(
+        "a member that the signature leaves out",
+        "module M : { let x : Int } = { let x = 1; let y = 2 } in\nM.y",
+        Errors(["y: Module has no member y; its members are x"]),
+      ),
+      row(
+        "a hole hides nothing",
+        "module M : { type T = ?; let x : T } = { type T = Int; let x = 1 } in\nM.x + 1",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+    ],
+  ),
+  (
+    "the module's own functions",
+    [
+      row(
+        "its own functions",
+        a ++ "A.read(A.next(A.start))",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a function of the user",
+        a
+        ++ "let twice = fun (x : A.T) -> A.next(A.next(x)) in\nA.read(twice(A.start))",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+    ],
+  ),
+  (
+    "what an outsider may not do",
+    [
+      row(
+        "a constant for a hidden type",
+        a ++ "let x : A.T = 1 in\nA.read(x)",
+        Errors(["1: Expecting type A.T but got inconsistent type Int"]),
+      ),
+      row(
+        "a constructor of the hidden type",
+        "module M : { type Tree; let x : Tree } = { type Tree = + Leaf + Node(Int); let x = Leaf } in\ncase M.x | Leaf => 0 | Node(n) => n end",
+        Errors([
+          "Leaf: Constructor is not defined",
+          "Node: Constructor is not defined",
+        ]),
+      ),
+      row(
+        "the type by the signature's name",
+        a ++ "let x : Counter.T = A.start in\nA.read(x)",
+        Errors([
+          "T: The signature hides T, so only a module has it; name it through a module of that signature, as M.T",
+        ]),
+      ),
+    ],
+  ),
+  (
+    "two modules with one signature",
+    [
+      row(
+        "with one definition",
+        same ++ "A.read(B.start)",
+        Errors(["B.start: Expecting type A.T but got inconsistent type B.T"]),
+      ),
+      row(
+        "in a list",
+        "type S = { type T; let x : T } in\nmodule A : S = { type T = Int; let x = 1 } in\nmodule O : S = { type T = Bool; let x = true } in\n[A, O]",
+        Gives({
+          ty: "[{ type T; let x : T }]",
+          value: "[{ type T = ?; let x = 1:? }, { type T = ?; let x = true:? }]",
+        }),
+      ),
+    ],
+  ),
+  (
+    "second names",
+    [
+      row(
+        "module B = A",
+        a ++ "module B = A in\nB.read(A.next(B.start))",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "in a module",
+        a ++ "module P = { module Inner = A } in\nA.read(P.Inner.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a signature hides anew",
+        a ++ "module B : Counter = A in\nA.read(B.start)",
+        Errors(["B.start: Expecting type A.T but got inconsistent type B.T"]),
+      ),
+    ],
+  ),
+  (
+    "made in a function, an if, a list",
+    [
+      row(
+        "an if",
+        two ++ "let m = if true then A else O in\nm.read(m.next(m.start))",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "an if is neither module",
+        two ++ "let m = if true then A else O in\nA.read(m.start)",
+        Errors(["m.start: Expecting type A.T but got inconsistent type m.T"]),
+      ),
+      row(
+        "two of a list",
+        two ++ "case [A, O] | [m, n] => m.read(n.start) | _ => 0 end",
+        Errors(["n.start: Expecting type m.T but got inconsistent type n.T"]),
+      ),
+      row(
+        "made by a function",
+        make ++ "let a = make(1) in\na.read(a.next(a.start))",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
+        ~later=
+          Gives({
+            ty: "Int",
+            value: "1",
+          }),
+        "made twice by one call",
+        make ++ "let a = make(1) in\nlet b = make(1) in\na.read(b.start)",
+        Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
+      ),
+      row(
+        ~later=
+          Errors([
+            "make(1).start: Expecting type Int but got inconsistent type make(1).T",
+          ]),
+        "made, and used without a name",
+        make ++ "make(1).start + 1",
+        Errors([
+          "make(1).start: Type T is hidden, and its module has no name; name the module with let first",
+        ]),
+      ),
+    ],
+  ),
+  (
+    "a module as an argument and as a result",
+    [
+      row(
+        "an argument",
+        a ++ "let f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(A)",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "an argument with another member",
+        "let f = fun (m : { let x : Int }) -> m.x in\nmodule W = { let x = 1; let y = 2 } in\nf(W)",
+        Errors([
+          "W: Expecting type { let x:Int } but got inconsistent type { let x:Int; let y:Int }",
+        ]),
+      ),
+      row(
+        "a result is not the argument",
+        a
+        ++ "let id : Counter -> Counter = fun m -> m in\nlet a = id(A) in\nA.read(a.start)",
+        Errors(["a.start: Expecting type A.T but got inconsistent type a.T"]),
+      ),
+      row(
+        ~later=
+          Gives({
+            ty: "Int",
+            value: "0",
+          }),
+        "a result of the argument's type",
+        a ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(A))",
+        Errors([
+          "m.start: Type m.T is hidden, and m is not in scope outside; return it in a module together with m",
+        ]),
+      ),
+      row(
+        ~later=
+          Gives({
+            ty: "Int",
+            value: "1",
+          }),
+        "a set of an ordering's type",
+        ordering ++ "let s = makeSet(Up) in\ns.size(s.add(Up.one, s.empty))",
+        Errors([
+          "S: Type o.T is hidden, and o is not in scope outside; return it in a module together with o",
+        ]),
+      ),
+      row(
+        ~later=
+          Gives({
+            ty: "Up.T",
+            value: "1",
+          }),
+        "arguments of the argument's type",
+        "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet larger = fun (o : Ord, x : o.T, y : o.T) -> if o.less(x, y) then y else x in\nlarger(Up, Up.one, Up.one)",
+        Errors(["o.T: Type o.T is hidden, and o is not in scope outside"]),
+      ),
+    ],
+  ),
+  (
+    "a hidden type that leaves its scope",
+    [
+      row(
+        ~instead=
+          Gives({
+            ty: "Int",
+            value: "1",
+          }),
+        "a value",
+        counter ++ "let x = (" ++ local ++ "M.start) in\n1",
+        Errors([
+          "M.start: Type M.T is hidden, and M is not in scope outside; return it in a module together with M",
+        ]),
+      ),
+      row(
+        ~instead=
+          Gives({
+            ty: "Int",
+            value: "0",
+          }),
+        "a value and the function for it",
+        counter ++ "let (s, r) = (" ++ local ++ "(M.start, M.read)) in\nr(s)",
+        Errors([
+          "(M.start, M.read): Type M.T is hidden, and M is not in scope outside; return it in a module together with M",
+        ]),
+      ),
+      row(
+        "with its module",
+        counter
+        ++ "module P = ("
+        ++ local
+        ++ "{ module I = M; let z = M.start }) in\nP.I.read(P.z)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "another name is left",
+        a ++ "let x = (module B = A in B.start) in\nA.read(x)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        ~instead=
+          Errors([
+            "A.next(A.start): Type A.T is hidden, and A is not in scope outside; return it in a module together with A",
+          ]),
+        "the result of the program",
+        a ++ "A.next(A.start)",
+        Gives({
+          ty: "A.T",
+          value: "1",
+        }),
+      ),
+    ],
+  ),
+  (
+    "inside other types",
+    [
+      row(
+        "a tuple with labels",
+        a ++ "let t : (c=Int, n=Int) = (c=A.start, n=1) in\nt.c",
+        Errors(["A.start: Expecting type Int but got inconsistent type A.T"]),
+      ),
+      row(
+        "a list",
+        a
+        ++ "case [A.start, A.next(A.start)] | _ :: x :: _ => A.read(x) | _ => 9 end",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a hidden type with a parameter",
+        stack
+        ++ "let s : Stack.T(Bool) = Stack.push@<Int>(3, Stack.empty@<Int>) in\n1",
+        Errors([
+          "Stack.push @< Int > (3, Stack.empty @< Int >): Expecting type Stack.T(Bool) but got inconsistent type Stack.T(Int)",
+        ]),
+      ),
+    ],
+  ),
+  (
+    "one type shown and one hidden",
+    [
+      row(
+        "the shown one",
+        bag ++ "Bag.sum(Bag.add(3, Bag.empty)) + 1",
+        Gives({
+          ty: "Int",
+          value: "4",
+        }),
+      ),
+      row(
+        "the hidden one",
+        bag ++ "3 :: Bag.empty",
+        Errors([
+          "Bag.empty: Expecting type [Int] but got inconsistent type Bag.T",
+        ]),
+      ),
+    ],
+  ),
+  (
+    "printing, equality, ?",
+    [
+      row(
+        "a module",
+        "module A : { type T; let start : T } = { type T = Int; let start = 0 } in\nA",
+        Gives({
+          ty: "{ type T; let start : T }",
+          value: "{ type T = ?; let start = 0:? }",
+        }),
+      ),
+      row(
+        ~instead=
+          Gives({
+            ty: "Bool",
+            value: "false",
+          }),
+        "equality",
+        set
+        ++ "Set.add(1, Set.add(2, Set.empty)) == Set.add(2, Set.add(1, Set.empty))",
+        Errors([
+          "Set.add(1, Set.add(2, Set.empty)) == Set.add(2, Set.add(1, Set.empty)): Values of type Set.T cannot be compared: Set hides what the type is",
+        ]),
+      ),
+      row(
+        "through ?",
+        a ++ "(A.start : ?) + 1",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+    ],
+  ),
+  (
+    "to tell two answers apart",
+    [
+      row(
+        "a value of one call and the function of another",
+        counter
+        ++ "let f = fun (n : Int) -> (module M : Counter = { type T = Int; let start = n; let next(k) = k + 1; let read(k) = k } in (M.start, M.read)) in\nlet (s, _) = f(1) in\nlet (_, r) = f(2) in\nr(s)",
+        Errors([
+          "(M.start, M.read): Type M.T is hidden, and M is not in scope outside; return it in a module together with M",
+        ]),
+      ),
+      row(
+        ~later=
+          Errors([
+            "first(O): Expecting type A.T but got inconsistent type O.T",
+          ]),
+        "a result of another argument's type",
+        two ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(O))",
+        Errors([
+          "m.start: Type m.T is hidden, and m is not in scope outside; return it in a module together with m",
+        ]),
+      ),
+      row(
+        ~later=
+          Errors([
+            "true: Expecting type Up.T but got inconsistent type Bool",
+          ]),
+        "a set of an ordering's type, a wrong element",
+        ordering ++ "let s = makeSet(Up) in\ns.size(s.add(true, s.empty))",
+        Errors([
+          "S: Type o.T is hidden, and o is not in scope outside; return it in a module together with o",
+        ]),
+      ),
+      row(
+        ~instead=
+          Gives({
+            ty: "Int",
+            value: "2",
+          }),
+        "made twice by calls that say the same, of no name or constant",
+        make
+        ++ "let a = make(1 + 1) in\nlet b = make(1 + 1) in\na.read(b.start)",
+        Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
+      ),
+      row(
+        "made by two calls",
+        make ++ "let a = make(1) in\nlet b = make(2) in\na.read(b.start)",
+        Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
+      ),
+      row(
+        ~instead=
+          Gives({
+            ty: "Int",
+            value: "7",
+          }),
+        "one module by one signature, twice",
+        ids
+        ++ "module UserId : Id = Plain in\nmodule OrderId : Id = Plain in\nOrderId.show(UserId.of_int(7))",
+        Errors([
+          "UserId.of_int(7): Expecting type OrderId.T but got inconsistent type UserId.T",
+        ]),
+      ),
+      row(
+        "equality of a hidden type that is a function's",
+        "module M : { type T; let x : T } = { type T = Int -> Int; let x = fun n -> n } in\nM.x == M.x",
+        Errors([
+          "M.x == M.x: Values of type M.T cannot be compared: M hides what the type is",
+        ]),
+      ),
+      row(
+        ~instead=
+          Gives({
+            ty: "Int",
+            value: "1",
+          }),
+        "a module written out as an argument, with another member",
+        "let f = fun (m : { let x : Int }) -> m.x in\nf({ let x = 1; let y = 2 })",
+        Errors(["y: Module has members its signature does not declare: y"]),
+      ),
+      row(
+        "a value of unknown type at a hidden type",
+        a ++ "let h : ? = true in\nlet x : A.T = h in\n1",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a value of unknown type, given to the module",
+        a ++ "let h : ? = true in\nA.read(h)",
+        Gives({
+          ty: "Int",
+          value: "true:T",
+        }),
+      ),
+      row(
+        ~instead=
+          Gives({
+            ty: "Int",
+            value: "0",
+          }),
+        "in a tuple with its module",
+        counter ++ "let (m, s) = (" ++ local ++ "(M, M.start)) in\nm.read(s)",
+        Errors([
+          "(M, M.start): Type M.T is hidden, and M is not in scope outside; return it in a module together with M",
+        ]),
+      ),
+      row(
+        ~later=
+          Errors([
+            "true: Expecting type Up.T but got inconsistent type Bool",
+          ]),
+        "arguments of the argument's type, a wrong one",
+        "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet larger = fun (o : Ord, x : o.T, y : o.T) -> if o.less(x, y) then y else x in\nlarger(Up, Up.one, true)",
+        Errors(["o.T: Type o.T is hidden, and o is not in scope outside"]),
+      ),
+    ],
+  ),
+];
+
+let show =
+  fun
+  | Gives({ ty, value }) => [ty, value]
+  | Errors(errors) => errors;
+
+let given = (program: string): gives => {
+  let exp = read(program);
+  switch (outcome_of(~around_a_hole=false, exp)) {
+  | Errors(errors) => Errors(errors)
+  | Runs(value)
+  | Runs_around_a_hole(value) =>
+    Gives({
+      ty:
+        Test_Statics_Prelude.(synthesized_type(statics(exp), exp))
+        |> Option.value_map(~default="no type", ~f=Typ.pretty_print)
+        |> on_one_line,
+      value,
+    })
+  };
+};
+
+/* What the stepper shows with the settings a user starts with, which leave out
+   casts and the steps that only cast. */
+let shown_steps = (program: string): list(string) => {
+  let settings = CoreSettings.on;
+  let show = exp =>
+    Haz3lcore.ExpToSegment.exp_to_segment(
+      ~settings=
+        Haz3lcore.ExpToSegment.Settings.of_core(~inline=true, settings),
+      exp,
+    )
+    |> Haz3lcore.Printer.of_segment(~holes="?")
+    |> on_one_line;
+  let rec go = (fuel, exp) =>
+    switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
+    | AvailableSteps([]) => [show(exp)]
+    | AutoStep(_)
+    | AvailableSteps(_) when fuel == 0 =>
+      Alcotest.fail("Stepping did not finish: " ++ program)
+    | AutoStep(step)
+    | AvailableSteps([step, ..._]) =>
+      let hidden =
+        Transition.should_hide_step_kind(
+          ~settings=settings.evaluation,
+          EvaluatorStep.get_step_kind(step),
+        );
+      let rest =
+        EvaluatorStep.take_step(step)
+        |> Option.value_map(~default=[], ~f=go(fuel - 1));
+      hidden ? rest : [show(exp), ...rest];
+    };
+  go(100, Test_Evaluator_Prelude.elaborate(read(program)));
+};
+
+/* The stepper takes the same steps where a type is hidden as where the signature
+   gives it: a module that is given its signature shows `type T = ?` then. */
+let steps_where_hidden =
+  Alcotest.test_case(
+    "the steps where a type is hidden",
+    `Quick,
+    () => {
+      let program = a ++ "A.read(A.next(A.start))";
+      let with_t = (t, s) =>
+        String.substr_replace_all(s, ~pattern="type T;", ~with_=t);
+      let without_definitions =
+        String.substr_replace_all(
+          ~pattern="type T = Int;",
+          ~with_="type T = ?;",
+        );
+      Alcotest.(check(list(string)))(
+        program,
+        shown_steps(with_t("type T = Int;", program))
+        |> List.map(~f=without_definitions),
+        shown_steps(program) |> List.map(~f=without_definitions),
+      );
+    },
+  );
+
+let cases =
+  List.concat_map(programs, ~f=((group, rows)) =>
+    List.map(rows, ~f=({ name, program, gives, later, instead }) =>
+      Alcotest.test_case(
+        group ++ ": " ++ name,
+        `Quick,
+        () => {
+          let or_else = (what, gives) =>
+            Option.value_map(gives, ~default="", ~f=gives =>
+              Printf.sprintf(
+                "\n(%s: %s)",
+                what,
+                String.concat(~sep="; ", show(gives)),
+              )
+            );
+          Alcotest.(check(list(string)))(
+            program
+            ++ or_else("with functions that depend on modules", later)
+            ++ or_else("the other answer", instead),
+            show(gives),
+            show(given(program)),
+          );
+        },
+      )
+    )
+  )
+  @ [steps_where_hidden];
+
+/* The hidden types of a program with a hole for a definition, which can be read
+   already. */
+let with_holes = (program: string): string =>
+  Str.global_replace(
+    Str.regexp("\\(type [A-Z][A-Za-z]*\\((a)\\)?\\) *\\(;\\|}\\)"),
+    "\\1 = ? \\3",
+    program,
+  );
+
+let tests = (
+  "Statics.HiddenTypesDesign",
+  [
+    Alcotest.test_case(
+      "each program can be read, and has its own name",
+      `Quick,
+      () => {
+        let rows = List.concat_map(programs, ~f=snd);
+        List.iter(rows, ~f=({ name, program, _ }) =>
+          switch (read(with_holes(program))) {
+          | _ => ()
+          | exception e =>
+            Alcotest.fail(
+              name ++ ": " ++ Exn.to_string(e) ++ "\n" ++ program,
+            )
+          }
+        );
+        Alcotest.(check(option(string)))(
+          "a name twice",
+          None,
+          List.find_a_dup(
+            List.map(rows, ~f=({ name, _ }) => name),
+            ~compare=String.compare,
+          ),
+        );
+      },
+    ),
+  ],
+);
