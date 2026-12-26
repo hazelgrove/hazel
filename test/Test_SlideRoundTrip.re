@@ -307,21 +307,245 @@ let print = ({ folder, contents, replaces }) =>
 /* Keep the deck nonempty even when the list shrinks to nothing. */
 let slide = QCheck.make(~print, sample);
 
-let tests = (
-  "SlideRoundTrip",
-  QuickAndSlow.law(
-    ~quick=5,
-    ~count=80,
-    "save, reload and transfer a deck without changing its slides or settings",
-    QCheck.(
-      pair(
-        triple(bool, bool, int_bound(5)),
-        pair(slide, list_size(Gen.int_bound(2), slide)),
+/* Keep all slides live here. This gives us an independent source for the
+   contents of every slide, including one that undo changed off screen.
+   SaveLeft exercises the same actions with dormant placeholders. */
+module Edits = {
+  open Test_SaveLeft;
+  let settings = Language.CoreSettings.on;
+  let save = SlideStore.save_current(~autosave=false, Scratch);
+  let load = () => {
+    let stored =
+      SlideStore.load_all(
+        Scratch,
+        ~settings,
+        ~default_names=[],
+        ~default_current=0,
+      );
+    (
+      stored.current,
+      List.map(SlideDeck.names(stored), ~f=name =>
+        (
+          name,
+          observe(
+            ~built_in=false,
+            SlideStore.load_slide(~settings, Scratch, name),
+          ),
+        )
+      ),
+    );
+  };
+  let check = page => {
+    let live = deck(page);
+    save(live);
+    let actual = load();
+    HazelDB.kv_clear();
+    /* A full save into an empty store, with fresh objects, so even a
+       per-slide identity cache cannot turn it into another incremental save. */
+    let all =
+      List.map(live.slides, ~f=(s: Slide.t) =>
+        switch (s.kind) {
+        | Code({ editor, agent }) =>
+          Slide.mk_code(
+            ~name=s.name,
+            ~editor=CellEditor.Model.(unpersist(persist(editor))),
+            ~agent=Agent.Persistent.(unpersist(persist(agent))),
+            (),
+          )
+        | Drv(_) => s
+        }
+      );
+    List.iteri(all, ~f=(current, _) =>
+      save({
+        current,
+        slides: all,
+      })
+    );
+    save({
+      current: live.current,
+      slides: all,
+    });
+    let expected = load();
+    let original = (
+      live.current,
+      List.map(live.slides, ~f=(s: Slide.t) =>
+        (s.name, observe(~built_in=false, s))
+      ),
+    );
+    if (!Poly.equal(expected, original)) {
+      QCheck.Test.fail_report("the full save changed a slide");
+    };
+    if (!Poly.equal(expected, actual)) {
+      QCheck.Test.fail_report(
+        "incremental reload differs from saving every slide",
+      );
+    };
+  };
+
+  let programs = [|
+    "let a = 1 in\nlet b = 2 in\na + b",
+    "let a = ^^fold(^^slider(3)) in\nlet b = ^^probe(a) in\nb",
+    "let x = 1 ⧖ 2 in\nlet y = (3 + in\nx + y",
+  |];
+  let file = source => {
+    let editor = parse(~source="slide import", ~root=Exp, source);
+    editor
+    |> Editor.Model.mk(~root=Exp)
+    |> CellEditor.Model.mk
+    |> CellEditor.Model.persist
+    |> CellEditor.Model.sexp_of_persistent
+    |> Sexplib.Sexp.to_string;
+  };
+  let perform = (a): Page.Update.t =>
+    Editors(Scratch(CellAction(MainEditor(Perform(a)))));
+  let import = (source): Page.Update.t =>
+    Editors(Scratch(FinishImportScratchpad(Some(file(source)))));
+  let rename = (page, name) =>
+    SlideStore.keys_are_free(
+      Scratch,
+      ~names=SlideDeck.names(deck(page)),
+      name,
+    )
+      ? answering([name], () => run(page, Editors(Scratch(RenameSlide))))
+      : page;
+  let start = source =>
+    run_all(
+      open_in(Scratch),
+      [
+        import(source),
+        perform(
+          Move(
+            Point(
+              {
+                row: 0,
+                col: 9,
+              },
+              None,
+            ),
+          ),
+        ),
+        Save,
+      ],
+    );
+
+  /* RoundtripFuzz's same draws choose an editor action, or an action on
+     the deck, and independently whether the autosave alarm then fires. */
+  let history = ((source, (i, left, ns))) => {
+    /* As on the page, a failed move or edit leaves the program alone. */
+    let try_action = (page, action) =>
+      try(run(page, action)) {
+      | Action.Failure.Exception(_)
+      | Updated.InvalidAction => page
+      };
+    let yes = Js_of_ocaml.Js.(wrap_callback(_ => _true));
+    let take = (page, n) => {
+      let k = n / 32;
+      let page =
+        switch (n mod 16) {
+        | 0 => run(page, Editors(Scratch(AddSlide)))
+        | 1 => run(page, Editors(Scratch(DeleteSlide)))
+        | 2 => rename(page, k mod 2 == 0 ? "A:items:1" : "Scratchpad 1")
+        | 3 => run(page, slide(k mod List.length(deck(page).slides)))
+        | 4
+        | 5 => List.is_empty(page.undo_stack) ? page : run(page, undo)
+        | 6 => List.is_empty(page.redo_stack) ? page : run(page, redo)
+        | 7 => run(page, import(source))
+        | 8 => say(page)
+        | 9 =>
+          /* An assistant replacement has a target. Selecting the program
+             first also lets the suggestion span several definitions. */
+          run_all(
+            page,
+            [
+              perform(Select(All)),
+              perform(Buffer(Set(LLM("let m = 1 in m + 42")))),
+            ],
+          )
+        | _ =>
+          try_action(page, perform(Test_RoundtripFuzz.wide_action_of(k)))
+        };
+      n land 16 == 0 ? page : run(page, Save);
+    };
+    FakePage.with_props(
+      FakePage.window, [("confirm", Js_of_ocaml.Js.Unsafe.inject(yes))], () =>
+      with_clean_store(
+        () => {
+          let page = start(programs[i]);
+          let page =
+            List.fold(
+              List.init(left, ~f=_ => perform(Move(Local(Right, ByToken)))),
+              ~init=page,
+              ~f=try_action,
+            );
+          check(List.fold(ns, ~init=page, ~f=take));
+        },
+        (),
+      )
+    );
+    true;
+  };
+
+  let example = (name, f) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      with_clean_store(() => check(f(start(programs[0])))),
+    );
+  let edit = perform(Insert("9"));
+  let tests = [
+    example("write a changed definition", page => run(page, edit)),
+    example("drop definitions absent from the import", page =>
+      run(page, import("a"))
+    ),
+    example("bring a saved definition back on undo", page =>
+      run_all(page, [edit, Save, undo])
+    ),
+    example("undo a saved rename", page =>
+      run_all(rename(page, "A:items:1"), [Save, undo])
+    ),
+    example("redo after switching slides", page =>
+      run_all(
+        page,
+        [
+          Editors(Scratch(AddSlide)),
+          slide(0),
+          edit,
+          Save,
+          undo,
+          slide(1),
+          redo,
+        ],
       )
     ),
-    sample => {
-      HazelDB.kv_clear();
-      Exn.protect(~f=() => round_trip(sample), ~finally=HazelDB.kv_clear);
-    },
-  ),
+    ...QuickAndSlow.law(
+         ~quick=6,
+         ~count=240,
+         "edits, slide actions and saves reload as a full save into an empty store",
+         QCheck.pair(
+           QCheck_Util.arb_editor_source(2),
+           Test_RoundtripFuzz.edits_of(~max_edits=24, programs),
+         ),
+         history,
+       ),
+  ];
+};
+
+let tests = (
+  "SlideRoundTrip",
+  Edits.tests
+  @ QuickAndSlow.law(
+      ~quick=5,
+      ~count=80,
+      "save, reload and transfer a deck without changing its slides or settings",
+      QCheck.(
+        pair(
+          triple(bool, bool, int_bound(5)),
+          pair(slide, list_size(Gen.int_bound(2), slide)),
+        )
+      ),
+      sample => {
+        HazelDB.kv_clear();
+        Exn.protect(~f=() => round_trip(sample), ~finally=HazelDB.kv_clear);
+      },
+    ),
 );

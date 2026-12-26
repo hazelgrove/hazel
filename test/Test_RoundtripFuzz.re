@@ -137,12 +137,12 @@ let wide_action_of = (n: int): Action.t => {
 
 /* Edits of one of these programs: which, how many tokens from its end the
    caret starts, and what each edit is drawn from. */
-let edits_of = (programs: array(string)) =>
+let edits_of = (~max_edits=8, programs: array(string)) =>
   QCheck.(
     triple(
       int_bound(Array.length(programs) - 1),
       int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      list_size(Gen.int_range(1, max_edits), int_bound(1000000)),
     )
   );
 let edited =
