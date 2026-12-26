@@ -314,7 +314,7 @@ There is a third one, which is what you see near the caret. Type `(  )` and Left
 
 ## 5. The drafts, by the question they answer
 
-I ran each draft except #2888, which is contained in the row. The conflicts are those of a trial merge with layout.
+I ran each draft except #2888, which is contained in the row. They ran with the settings of the tests, in which the editor indents less by itself. The conflicts are those of a trial merge with layout.
 
 |Draft|Question|Files in conflict|Conflicts|
 |---|---|---|---|
