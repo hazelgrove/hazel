@@ -38,19 +38,7 @@ let question = (editor: Editor.t) => {
   let piece_id = Option.map(~f=Piece.id);
   let selection =
     Selection.is_empty(z.selection) || Selection.is_buffer(z.selection)
-      ? None
-      : (
-        try(
-          Some(
-            Segment.root_id(
-              Segment.skel(z.selection.content),
-              z.selection.content,
-            ),
-          )
-        ) {
-        | _ => None
-        }
-      );
+      ? None : Segment.root_id_opt(z.selection.content);
   {
     ...display,
     check_only: false,

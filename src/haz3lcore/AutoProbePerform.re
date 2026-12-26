@@ -236,11 +236,7 @@ let program_root_id = (syntax: CachedSyntax.t): option(Id.t) => {
     let result =
       switch (syntax.segment) {
       | [] => None
-      | seg =>
-        switch (Segment.root_id(Segment.skel(seg), seg)) {
-        | id => Some(id)
-        | exception _ => None
-        }
+      | seg => Segment.root_id_opt(seg)
       };
     root_id_segment := Some(syntax.segment);
     root_id_result := result;
