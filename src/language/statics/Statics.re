@@ -65,6 +65,7 @@ let custom_statics_of_head =
   | Module(_)
   | ModuleExp(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_) => None
   };
 
@@ -1637,6 +1638,17 @@ and uexp_to_info_map =
         ~probe_targets=e.probe_targets,
         m,
       );
+    | Splice(e) =>
+      let (e, e_elab, m) = go(~ana, ~ana_written, ~is_ap_head, e, m);
+      add(
+        ~elab_term=Splice(e_elab) |> rewrap,
+        ~elab_syn_ty=e.elab_syn_ty,
+        ~syn_ty=e.syn_ty,
+        ~marks=[],
+        ~co_ctx=e.co_ctx,
+        ~probe_targets=e.probe_targets,
+        m,
+      );
     | UnOp(op, e) =>
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
       /* Re-kind numeric negation by the analyzed class, else by the
@@ -2162,6 +2174,7 @@ and uexp_to_info_map =
             )
           | Parens(_)
           | Projector(_)
+          | Splice(_)
           | Atom(_)
           | DrvQuoteTy(_)
           | Var(_)
@@ -2186,6 +2199,7 @@ and uexp_to_info_map =
           dot(~cls=TupleProjection, ~label_marks=[], ~labels=[], unknown)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -4934,6 +4948,20 @@ and upat_to_info_map =
         ~constraint_=p.constraint_,
         m,
       );
+    | Splice(p) =>
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
+      add(
+        ~elab_term=Splice(p_elab) |> rewrap,
+        ~rule_ty=p.ty,
+        ~mark_mismatch=false,
+        ~syn_ty=p.syn_ty,
+        ~marks=[],
+        ~ctx=p.ctx,
+        ~probe_targets=p.probe_targets,
+        ~constraint_=p.constraint_,
+        m,
+      );
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, ctr, ana, ty);
@@ -5229,6 +5257,7 @@ and resolved_utyp_to_info_map =
       | Label(_)
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | Rec(_)
       | Poly(_)
       | TypAbs(_)
@@ -5426,6 +5455,7 @@ and resolved_utyp_to_info_map =
         | Label(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Rec(_)
         | Poly(_)
         | TypAbs(_)
@@ -5735,6 +5765,7 @@ and resolved_utyp_to_info_map =
     add(~ty=List(t.ty) |> rewrap, m);
   | Parens(t) => wrapping(t, t => Parens(t), m)
   | Projector(d, t) => wrapping(t, t => Projector(d, t), m)
+  | Splice(t) => wrapping(t, t => Splice(t), m)
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);
     let (t2, m) = go(t2, m);

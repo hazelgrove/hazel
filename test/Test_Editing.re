@@ -3287,6 +3287,7 @@ let shard_theft_tests = [
             | Concave => "concave"
             },
           )
+        | Splice(_)
         | Projector(_) => "Proj"
         };
       let (l0, r0) = z0.relatives.siblings;
@@ -4693,6 +4694,7 @@ and tile_sorts_of_piece = (p: Piece.t): list((string, Sort.t)) =>
     let child_sorts = List.concat_map(~f=tile_sorts_of_seg, t.children);
     label_sorts @ child_sorts;
   | Projector({ syntax, _ }) => tile_sorts_of_seg(syntax)
+  | Splice({ content, _ }) => tile_sorts_of_seg(content)
   | Grout(_)
   | Secondary(_) => []
   };
@@ -7232,6 +7234,7 @@ let rec find_tile = (tok: string, seg: Segment.t): option(Tile.t) =>
     | Tile(t) => List.find_map(t.children, ~f=find_tile(tok))
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => None
     }
   );
@@ -7620,6 +7623,7 @@ let has_fold = (z: Zipper.t): bool =>
       (p: Piece.t) =>
         switch (p) {
         | Projector(pr) => Poly.equal(pr.kind, Fold)
+        | Splice(_)
         | Tile(_)
         | Grout(_)
         | Secondary(_) => false

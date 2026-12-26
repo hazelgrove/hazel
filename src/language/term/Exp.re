@@ -97,6 +97,7 @@ let strip_projectors =
     ~f_exp=
       (continue, exp) =>
         switch (term_of(exp)) {
+        | Splice(e)
         | Projector(_, e) => continue(e)
         | _ => continue(exp)
         },
@@ -121,6 +122,7 @@ let rec split_wrappers = (e: t): (t, t => t) => {
   switch (e.term) {
   | Parens(inner) => under(inner, x => Parens(x))
   | Projector(data, inner) => under(inner, x => Projector(data, x))
+  | Splice(inner) => under(inner, x => Splice(x))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -211,6 +213,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Parens(e) => cls_of_term(e.term)
   // We're bypassing projectors from cls because they're breaking cursor inspector messages.
   // Future work could be to specialize projectors in the cursor inspector.
+  | Splice(e)
   | Projector(_, e) => cls_of_term(e.term)
   | Cons(_) => Cons
   | ListConcat(_) => ListConcat
@@ -302,6 +305,7 @@ let info_ids = (e: t): list(Id.t) =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Fun(_)
   | TypFun(_)
   | Closure(_)
@@ -352,6 +356,7 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Fun(_)
   | TypFun(_)
   | Closure(_)
@@ -388,6 +393,7 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
 let rec is_fun = (e: t) => {
   switch (e.term) {
   | Parens(e)
+  | Splice(e)
   | Projector(_, e) => is_fun(e)
   | Asc(e, _) => is_fun(e)
   | TypFun(_)
@@ -456,6 +462,7 @@ let module_items = (e: t): option(list(Mod.t)) =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Fun(_)
   | TypFun(_)
   | Closure(_)
@@ -495,6 +502,7 @@ let rec is_tuple_of_functions = (e: t) =>
     switch (e.term) {
     | Asc(e, _)
     | Parens(e)
+    | Splice(e)
     | Projector(_, e) => is_tuple_of_functions(e)
     | Tuple(es) =>
       es |> List.for_all(~f=entry => is_fun(TupleEntry.value(entry)))
@@ -546,6 +554,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   switch (e.term) {
   | Constructor(name, _) => Some(name)
   | Parens(e)
+  | Splice(e)
   | Projector(_, e) => ctr_name(e)
   | Invalid(_)
   | EmptyHole
@@ -631,6 +640,7 @@ let rec get_num_of_functions = (e: t) =>
   } else {
     switch (e.term) {
     | Parens(e)
+    | Splice(e)
     | Projector(_, e) => get_num_of_functions(e)
     /* the functions of the projected entry, as is_tuple_of_functions
        looks through it */
@@ -758,6 +768,7 @@ let rec get_fn_name = (e: t) => {
   | TypFun(_, _, n) => n
   | FixF(_, e, _)
   | Parens(e)
+  | Splice(e)
   | Projector(_, e)
   | Asc(e, _) => get_fn_name(e)
   | Invalid(_)
@@ -812,6 +823,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | TypFun(tpat, body, name) => TypFun(tpat, body, f(name)) |> rewrap
   | Parens(e) => Parens(map_fn_name(f, e)) |> rewrap
   | Projector(pr, e) => Projector(pr, map_fn_name(f, e)) |> rewrap
+  | Splice(e) => Splice(map_fn_name(f, e)) |> rewrap
   | Asc(e, ty) => Asc(map_fn_name(f, e), ty) |> rewrap
   | FixF(p, e, env) => FixF(p, map_fn_name(f, e), env) |> rewrap
   | Invalid(_)
@@ -953,6 +965,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Module(_)
   | ModuleExp(_) => None
   };
@@ -1069,6 +1082,7 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
     | Filter(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)

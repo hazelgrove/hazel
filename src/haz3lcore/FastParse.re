@@ -385,6 +385,7 @@ let weave =
             })
           : Piece.Tile(t),
       ];
+    | Splice(_)
     | Projector(_) => raise(Mismatch)
     | Tile(t) =>
       if (!Tile.is_complete(t)) {

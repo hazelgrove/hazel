@@ -160,6 +160,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Filter(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Cons(_)
         | ListConcat(_)
         | UnOp(_)
@@ -331,6 +332,9 @@ and in_pat =
   | Projector(data, p1) =>
     let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     (env', Projector(data, p1') |> Pat.fresh);
+  | Splice(p1) =>
+    let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
+    (env', Splice(p1') |> Pat.fresh);
   | Tuple(l) =>
     let (env', l') =
       List.fold_map(

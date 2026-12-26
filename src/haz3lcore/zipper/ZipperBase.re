@@ -122,6 +122,7 @@ module MapPiece = {
     | Tile(t) => Tile(of_tile(f, t))
     | Grout(_)
     | Projector(_)
+    | Splice(_)
     | Secondary(_) => piece
     };
   }

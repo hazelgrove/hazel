@@ -637,6 +637,7 @@ let syntax_tests = {
         ~f=
           fun
           | Base.Projector(pr) => Some(pr)
+          | Splice(_)
           | Tile(_)
           | Grout(_)
           | Secondary(_) => None,

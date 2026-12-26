@@ -60,6 +60,7 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Var(x) => [(x, ty)]
   | Asc(p, ty) => bound(p, Some(ty))
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => bound(p, ty)
   | Tuple(entries) =>
     let ps = List.map(entries, ~f=TupleEntry.value);
@@ -127,6 +128,7 @@ let rec type_of =
       ignore(go(e));
       Some(ty);
     | Parens(e)
+    | Splice(e)
     | Projector(_, e) => go(e)
     | Tuple(entries) =>
       let+ tys =

@@ -24,6 +24,7 @@ let rec strip_value_wrappers = (d: t): t =>
   | Closure(_, inner)
   | Filter(_, inner)
   | Asc(inner, _)
+  | Splice(inner)
   | Projector(_, inner) => strip_value_wrappers(inner)
   | Invalid(_)
   | EmptyHole
@@ -269,6 +270,7 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | Parens(_)
             | UnOp(_)
             | Projector(_)
+            | Splice(_)
             | Module(_)
             | ModuleExp(_) => continue(exp)
             },
@@ -360,6 +362,7 @@ let rec constructor_type = (d: t): option(Typ.t) =>
     | None => None
     }
   | Parens(d)
+  | Splice(d)
   | Projector(_, d) => constructor_type(d)
   /* Another term. */
   | _ => None
@@ -412,6 +415,8 @@ let rec comparable = (d1: t, d2: t): option(t) => {
   | (_, Parens(d2)) => comparable(d1, d2)
   | (Projector(_, d1), _) => comparable(d1, d2)
   | (_, Projector(_, d2)) => comparable(d1, d2)
+  | (Splice(d1), _) => comparable(d1, d2)
+  | (_, Splice(d2)) => comparable(d1, d2)
   | (Asc(d1, _), _) => comparable(d1, d2)
   | (_, Asc(d2, _)) => comparable(d1, d2)
   | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2) ? Some(d1) : None
@@ -539,6 +544,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (_, Parens(d2)) => poly_equal(d1, d2)
   | (Projector(_, d1), _) => poly_equal(d1, d2)
   | (_, Projector(_, d2)) => poly_equal(d1, d2)
+  | (Splice(d1), _) => poly_equal(d1, d2)
+  | (_, Splice(d2)) => poly_equal(d1, d2)
   | (Asc(d1, _), _) => poly_equal(d1, d2)
   | (_, Asc(d2, _)) => poly_equal(d1, d2)
 

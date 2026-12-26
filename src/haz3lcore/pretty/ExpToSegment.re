@@ -289,6 +289,7 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | ListLit(_)
   | Test(_)
   | HintedTest(_)
@@ -343,6 +344,7 @@ let external_precedence_pat = (dp: Pat.t) =>
   // Same goes for forms which are already surrounded
   | ListLit(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_) => Precedence.max
 
   // Other forms
@@ -376,6 +378,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | ProofOf(_)
   | List(_)
   | Sig(_) => Precedence.max
@@ -517,6 +520,7 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   switch (Exp.term_of(exp)) {
   | Atom(Float(_)) => true
   | Parens(e)
+  | Splice(e)
   | Projector(_, e) => is_float_by_form(e)
   | UnOp(op, _) =>
     switch (Operators.semantics_of_un_op(op)) {
@@ -827,6 +831,8 @@ let rec parenthesize =
     |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
+  | Splice(e) =>
+    Splice(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | Cons(e1, e2) =>
     Cons(
       parenthesize(e1) |> paren_at(Precedence.cons),
@@ -970,6 +976,8 @@ and parenthesize_pat =
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
     |> rewrap
+  | Splice(p) =>
+    Splice(parenthesize_pat(p) |> paren_pat_at(Precedence.min)) |> rewrap
   | Cons(p1, p2) =>
     Cons(
       parenthesize_pat(p1) |> paren_pat_at(Precedence.cons),
@@ -1099,6 +1107,8 @@ and parenthesize_typ =
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
     |> rewrap
+  | Splice(t) =>
+    Splice(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
   | List(t) =>
     List(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
   | Prod([]) => typ
@@ -2791,6 +2801,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
+  | Splice(e) =>
+    let id = exp |> Exp.rep_id;
+    let+ inner_seg = go(e);
+    wrap(exp, [Piece.mk_splice(~id, inner_seg)]);
   | Cons(e1, e2) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -3183,6 +3197,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       pat,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
+  | Splice(p) =>
+    let id = pat |> Pat.rep_id;
+    let+ inner_seg = go(p);
+    wrap(pat, [Piece.mk_splice(~id, inner_seg)]);
   | MultiHole([x]) when Option.is_some(op_lexeme(pat.annotation)) =>
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(pat.annotation));
@@ -3424,6 +3442,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       typ,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
+  | Splice(t) =>
+    let id = typ |> Typ.rep_id;
+    let+ inner_seg = go(t);
+    wrap(typ, [Piece.mk_splice(~id, inner_seg)]);
   | Rec(tp, t) =>
     let id = typ |> Typ.rep_id;
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
@@ -4156,6 +4178,11 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
       Projector({
         ...pr,
         syntax: go_seg(pr.syntax),
+      })
+    | Splice(s) =>
+      Splice({
+        ...s,
+        content: go_seg(s.content),
       })
     | Grout(_)
     | Secondary(_) => p

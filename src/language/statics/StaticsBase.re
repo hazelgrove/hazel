@@ -672,6 +672,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               Label(_) |
               Parens(_) |
               Projector(_) |
+              Splice(_) |
               Rec(_) |
               Poly(_) |
               TypAbs(_) |
@@ -794,6 +795,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   let rec list_parts = (p: Pat.t): (list(Pat.t), option(Pat.t)) =>
     switch (p.term) {
     | Parens(p)
+    | Splice(p)
     | Projector(_, p) => list_parts(p)
     | ListLit(ps) => (ps, None)
     | Cons(hd, tl) =>
@@ -829,7 +831,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     Typ.fast_equal(ty, ana_head) ? ana : ty;
   };
   switch (p.term, ana_head.term) {
-  | (Parens(p) | Projector(_, p), _) => go(ana, p)
+  | (Parens(p) | Projector(_, p) | Splice(p), _) => go(ana, p)
   | (Asc(_), _) =>
     switch (info(p)) {
     /* Where the written type fits what its place expects, it is not what
@@ -893,6 +895,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
       Label(_) |
       Parens(_) |
       Projector(_) |
+      Splice(_) |
       Rec(_) |
       Poly(_) |
       TypAbs(_) |
@@ -1448,6 +1451,8 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Parens(inner) => Parens(without_inserted_ascription(inner)) |> rewrap
     | Projector(data, inner) =>
       Projector(data, without_inserted_ascription(inner)) |> rewrap
+    | Splice(inner) =>
+      Splice(without_inserted_ascription(inner)) |> rewrap
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)

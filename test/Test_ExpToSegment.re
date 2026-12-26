@@ -91,7 +91,8 @@ let tests = (
                 @ List.concat_map(t.children, ~f=marked)
               | Piece.Secondary(_)
               | Piece.Grout(_)
-              | Piece.Projector(_) => [],
+              | Piece.Projector(_)
+              | Piece.Splice(_) => [],
           );
         check(list(string), "only c is highlighted", ["c"], marked(seg));
       },
@@ -1327,6 +1328,7 @@ let rec tile_ids = (seg: Segment.t): list(string) =>
        | Secondary(_)
        | Grout(_) => []
        | Projector(pr) => ["PROJ:" ++ Id.to_string(pr.id)]
+       | Splice(s) => tile_ids(s.content)
        }
      );
 
@@ -1421,6 +1423,7 @@ let roundtrip_tests = (
                 + List.sum((module Int), t.children, ~f=holes)
               | Grout(_)
               | Secondary(_)
+              | Splice(_)
               | Projector(_) => 0,
           );
         check(int, "? tiles", 1, holes(exp_to_segment_roundtrip(term)));

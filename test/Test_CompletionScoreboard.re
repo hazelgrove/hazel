@@ -56,6 +56,7 @@ let rec tokens = (seg: Segment.t): list(string) =>
         switch (p) {
         | Secondary(_)
         | Grout(_)
+        | Splice(_)
         | Projector(_) => []
         | Tile(t) =>
           let rec interleave = (ls, chs) =>

@@ -706,6 +706,18 @@ let revalidate_projectors_in_segment =
       );
     | Grout(_)
     | Secondary(_) => (z, [piece], false)
+    | Splice(s) =>
+      let (z', content, ch) = go_seg(z, s.content);
+      (
+        z',
+        [
+          Splice({
+            ...s,
+            content,
+          }),
+        ],
+        ch,
+      );
     | Projector(pr) =>
       let (z1, inner_seg, inner_ch) = go_seg(z, pr.syntax);
       switch (MakeTerm.for_projection(inner_seg)) {

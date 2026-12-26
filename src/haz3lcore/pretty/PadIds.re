@@ -149,6 +149,7 @@ let rec pad_variant_anns = (ty: Typ.t): Typ.t => {
       TypParamAp(pad_variant_anns(t1), pad_variant_anns(t2))
     | TypTuple(ts) => TypTuple(List.map(~f=pad_variant_anns, ts))
     | Projector(d, t) => Projector(d, pad_variant_anns(t))
+    | Splice(t) => Splice(pad_variant_anns(t))
     | ProdProjection(t, l) => ProdProjection(pad_variant_anns(t), l)
     | ProdExtension(t1, t2) =>
       ProdExtension(pad_variant_anns(t1), pad_variant_anns(t2))

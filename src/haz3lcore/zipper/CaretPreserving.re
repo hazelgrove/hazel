@@ -24,6 +24,7 @@ let endpoint_of = (p: Piece.t): endpoint => {
     | Tile(t) => Some(t.shards)
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => None
     },
 };

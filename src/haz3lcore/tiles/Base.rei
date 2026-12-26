@@ -7,6 +7,7 @@ and piece =
   | Grout(Grout.t)
   | Secondary(Secondary.t)
   | Projector(projector)
+  | Splice(splice)
 and tile = {
   // invariants (arity = length(Form.label_of(form))):
   // - length(shards) <= arity
@@ -20,7 +21,11 @@ and tile = {
   shards: list(int),
   children: list(segment),
 }
-and projector = ProjectorCore.t(segment);
+and projector = ProjectorCore.t(segment)
+and splice = {
+  id: Id.t,
+  content: segment,
+};
 
 let map_piece: (~f_piece: (piece => piece, piece) => piece, piece) => piece;
 

@@ -45,6 +45,7 @@ let rec tiles = (seg: Segment.t): list((string, Id.t)) =>
       ]
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => []
     }
   );

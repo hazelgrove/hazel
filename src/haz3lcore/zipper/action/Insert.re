@@ -278,7 +278,7 @@ let parens_edge_case = (char: string, z: t): bool =>
 let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
   | Some(Tile(t)) => Tile.has_end(Left, t) && List.length(t.shards) > 1
-  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | Some(Grout(_) | Secondary(_) | Projector(_) | Splice(_))
   | None => false
   };
 
@@ -416,10 +416,14 @@ let merge_or_noop = (z: t, ~root): t =>
         Some(lt.id)
       | (Some(Tile(_)), Some(Tile(_))) => None
       | (
-          None | Some(Grout(_) | Secondary(_) | Projector(_)),
-          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
+          None | Some(Grout(_) | Secondary(_) | Projector(_) | Splice(_)),
+          None |
+          Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_) | Splice(_)),
         )
-      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
+      | (
+          Some(Tile(_)),
+          None | Some(Grout(_) | Secondary(_) | Projector(_) | Splice(_)),
+        ) =>
         None
       };
     /* We remove the left manually, and then replace the right */
@@ -589,7 +593,8 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
         | Piece.Tile(t) => !Id.equal(t.id, id)
         | Secondary(_)
         | Grout(_)
-        | Projector(_) => true,
+        | Projector(_)
+        | Splice(_) => true,
     );
   let relatives: Relatives.t =
     switch (after) {

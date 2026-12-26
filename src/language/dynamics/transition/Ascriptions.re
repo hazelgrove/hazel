@@ -284,6 +284,7 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | Filter(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | ListConcat(_)
   | UnOp(_)
   | BinOp(_)
@@ -1055,6 +1056,13 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           Projector(data, Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+        ),
+      )
+    | (Splice(pe), _) =>
+      Some(
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          Splice(Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     // We _could_ do this, but it would be a bit weird

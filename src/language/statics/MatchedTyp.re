@@ -134,6 +134,7 @@ let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl =
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | TypeMember(_)

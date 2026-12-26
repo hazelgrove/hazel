@@ -200,6 +200,7 @@ and equal_piece = (a: Base.piece, b: Base.piece) =>
     ProjectorCore.Kind.equal(p1.kind, p2.kind)
     && String.equal(p1.model, p2.model)
     && equal_segment(p1.syntax, p2.syntax)
+  | (Splice(s1), Splice(s2)) => equal_segment(s1.content, s2.content)
   | _ => false
   };
 

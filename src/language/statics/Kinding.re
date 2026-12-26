@@ -46,6 +46,7 @@ and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
     | None => TypKind.Unknown
     }
   | Parens(t)
+  | Splice(t)
   | Projector(_, t) => kind_of_typ(ctx, t)
   | ProdProjection(operand, label) =>
     /* `M.T` has the kind of what the module's signature says it is, so a
@@ -69,6 +70,7 @@ and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
     | Var(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | List(_)
     | Arrow(_)
     | ProdExtension(_)
@@ -136,6 +138,7 @@ let at_unknown_args = (~forms, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let rec callee = (ty: Typ.t): Typ.t =>
     switch (ty.term) {
     | Parens(ty)
+    | Splice(ty)
     | Projector(_, ty)
     | TypParamAp(ty, _) => callee(ty)
     | Atom(_)
@@ -306,6 +309,7 @@ and judge_within = (~judged, ctx, ty) => {
   | Parens(t) =>
     let (t, kind) = judge(ctx, t);
     (rewrap(Parens(t)), kind);
+  | Splice(t)
   | Projector(_, t) => judge(ctx, t)
   | TypAbs(tp, body) =>
     let (body, kind) =

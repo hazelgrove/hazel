@@ -72,6 +72,7 @@ type reading =
 let rec read_pat = (p: TermBase.Pat.t): reading =>
   switch (p.term) {
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => read_pat(p)
   | Asc(p, ty) =>
     switch (read_pat(p)) {
@@ -211,6 +212,10 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | Projector(d, p') => {
         ...p,
         term: (Projector(d, pat_map(p')): TermBase.Pat.term),
+      }
+    | Splice(p') => {
+        ...p,
+        term: (Splice(pat_map(p')): TermBase.Pat.term),
       }
     | Var(x) =>
       switch (refined()) {

@@ -472,6 +472,7 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | Arrow(_, out) => result_head_name_of(out)
   | TypParamAp(callee, _) => result_head_name_of(callee)
   | Parens(inner)
+  | Splice(inner)
   | Projector(_, inner) => result_head_name_of(inner)
   | Rec(_, body) => result_head_name_of(body)
   | TypAbs(_, body) => result_head_name_of(body)

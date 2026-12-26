@@ -361,12 +361,14 @@ let tests = (
                     ~f=
                       List.exists(~f=q =>
                         switch ((q: Piece.t)) {
+                        | Splice(_)
                         | Projector(_) => true
                         | _ => false
                         }
                       ),
                     children,
                   )
+                | Splice(_)
                 | Projector(_) => true
                 | _ => false
                 },

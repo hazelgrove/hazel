@@ -171,6 +171,9 @@ let equality =
     | (_, Parens(x)) when ignore_parens => exp'(e1, x)
     | (Projector(_, x), _) when ignore_projectors => exp'(x, e2)
     | (_, Projector(_, x)) when ignore_projectors => exp'(e1, x)
+    /* A splice is projector syntax, so it goes where projectors go. */
+    | (Splice(x), _) when ignore_projectors => exp'(x, e2)
+    | (_, Splice(x)) when ignore_projectors => exp'(e1, x)
     | (Asc(x, _), _) when ignore_ascriptions => exp'(x, e2)
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
@@ -256,6 +259,8 @@ let equality =
     | (Projector(d1, x), Projector(d2, y)) =>
       Grammar.equal_projector_data(d1, d2) && exp'(x, y)
     | (Projector(_), _) => false
+    | (Splice(x), Splice(y)) => exp'(x, y)
+    | (Splice(_), _) => false
     | (Asc(x, t1), Asc(y, t2)) => typ'(t1, t2) && exp'(x, y)
     | (Asc(_), _) => false
     | (Filter(f1, x), Filter(f2, y)) => filter'(f1, f2) && exp'(x, y)
@@ -692,6 +697,8 @@ let equality =
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
     | (Projector(_, x), _) when ignore_projectors => pat'(x, p2)
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
+    | (Splice(x), _) when ignore_projectors => pat'(x, p2)
+    | (_, Splice(x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
 
@@ -702,6 +709,8 @@ let equality =
         when Grammar.equal_projector_data(d1, d2) =>
       pat'(x, y)
     | (Projector(_), _) => None
+    | (Splice(x), Splice(y)) => pat'(x, y)
+    | (Splice(_), _) => None
     | (Asc(x, t1), Asc(y, t2)) =>
       if (typ'(t1, t2)) {
         pat'(x, y);
@@ -857,12 +866,16 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
+    | (Splice(x), _) when ignore_projectors => typ'(x, t2)
+    | (_, Splice(x)) when ignore_projectors => typ'(t1, x)
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => typ'(x, y)
     | (Parens(_), _) => false
     | (Projector(d1, x), Projector(d2, y)) => d1 == d2 && typ'(x, y)
     | (Projector(_), _) => false
+    | (Splice(x), Splice(y)) => typ'(x, y)
+    | (Splice(_), _) => false
 
     // Forms with type binders
     | (Rec(tp1, t1), Rec(tp2, t2)) =>

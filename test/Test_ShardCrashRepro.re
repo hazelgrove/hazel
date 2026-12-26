@@ -61,6 +61,7 @@ let rec id_shard_pairs = (seg: Segment.t): list((Id.t, int)) =>
          List.map(~f=i => (t.id, i), t.shards)
          @ List.concat_map(~f=id_shard_pairs, t.children)
        | Projector(pr) => id_shard_pairs(pr.syntax)
+       | Splice(s) => id_shard_pairs(s.content)
        | Grout(_)
        | Secondary(_) => []
        }

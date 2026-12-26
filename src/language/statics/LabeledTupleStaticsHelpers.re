@@ -102,6 +102,7 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -173,6 +174,7 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Deferral
     | ProofOf(_)
     | ProdProjection(_)
@@ -208,6 +210,7 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   | Unknown(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -238,6 +241,7 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -279,6 +283,7 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | If(_, e1, e2) => [e1, e2]
   | Match(_, rules) => List.map(~f=snd, rules)
   | Parens(e)
+  | Splice(e)
   | Projector(_, e)
   | Let(_, _, e)
   | Theorem(_, _, e)
@@ -370,6 +375,7 @@ let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   | Module(_)
   | ModuleExp(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_) => None
   };
 
@@ -412,6 +418,7 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   | Var(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Ap(_)
   | LabelLit(_)
   | Asc(_) => None
@@ -475,6 +482,7 @@ let is_module_literal = (e: Exp.t): bool =>
   | Asc(_)
   | ModuleExp(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_) => false
   };
 
@@ -572,6 +580,7 @@ let shape_mismatch_message =
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
@@ -659,6 +668,7 @@ let repeats_explain_misfit =
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | ProofOf(_)

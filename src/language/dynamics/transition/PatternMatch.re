@@ -112,6 +112,7 @@ let match_pattern =
       }
     };
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => recur(p, d)
   | Asc(p, t1) =>
     recur(p, Ascriptions.transition_multiple(Asc(d, t1) |> DHExp.fresh))

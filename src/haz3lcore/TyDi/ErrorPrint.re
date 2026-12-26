@@ -52,7 +52,7 @@ module Print = {
         | Some({ tag: None, _ })
         | None => [piece]
         }
-      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+      | (Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as piece => [piece];
     segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
   };
 

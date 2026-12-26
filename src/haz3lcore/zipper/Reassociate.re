@@ -353,7 +353,8 @@ let repair_fresh_ids =
             | Piece.Tile(tile) => Set.add(acc, (tile.id, tile.shards))
             | Grout(_)
             | Secondary(_)
-            | Projector(_) => acc
+            | Projector(_)
+            | Splice(_) => acc
             },
         ~init=ShardKeySet.empty,
         fst(siblings) @ snd(siblings),
@@ -372,7 +373,7 @@ let repair_fresh_ids =
               })
             | _ => Piece.Tile(tile)
             }
-          | (Piece.Grout(_) | Secondary(_) | Projector(_)) as piece => piece,
+          | (Piece.Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as piece => piece,
       );
     Tuple2.map(siblings, ~f=repair);
   };

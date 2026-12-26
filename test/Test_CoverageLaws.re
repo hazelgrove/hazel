@@ -154,6 +154,7 @@ let rec of_example = (p: Pat.t): C.t =>
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Asc(_) => failwith("not a form examples have: " ++ Pat.show(p))
   };
 

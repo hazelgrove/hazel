@@ -568,6 +568,7 @@ let typ_precedence = (~in_parens: bool, t: Typ.t): int =>
   | Deferral
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | TypeMember(_)
   | ProofOf(_)
   | List(_)
@@ -624,6 +625,7 @@ let rec exp_atomic = (e: Exp.t): bool =>
   | LivelitName(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | ListLit(_)
   | Test(_)
   | HintedTest(_)
@@ -684,6 +686,7 @@ let rec typ_last_token = (t: Typ.t): option(string) =>
   | Prod([_, ..._])
   | TypParamAp(_) => Some(")")
   | ProofOf(_) => Some("end")
+  | Splice(_)
   | Projector(_) => None
   | TypTuple(ts) =>
     Option.bind(List.last(ts), ~f=t =>
@@ -751,6 +754,7 @@ and pat_last_token = (p: Pat.t): option(string) =>
   | MultiHole(things) => Option.bind(List.last(things), ~f=any_last_token)
   | Atom(_)
   | Projector(_)
+  | Splice(_)
   | Cons(_) => None
   }
 and sig_item_last_token = (item: Sig.t): option(string) =>
@@ -815,6 +819,7 @@ and exp_last_token = (e: Exp.t): option(string) =>
   | DrvQuote(_)
   | BuiltinFun(_)
   | Projector(_)
+  | Splice(_)
   | Filter(_)
   /* Ending in an operand ExpToSegment may parenthesize. */
   | Fun(_)
@@ -864,6 +869,7 @@ let sig_item_collapsed = (item: Sig.t): bool => {
     /* Named by what they wrap; an application by its head. */
     | Asc(p, _)
     | Parens(p)
+    | Splice(p)
     | Projector(_, p)
     | Ap(p, _) => pat_collapsed(p)
     /* Shown whole, or by their shape. */
@@ -1753,6 +1759,7 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
         available := available^ - ellipsis_cost;
         Var(flat_ellipses);
       | Projector(data, e) => Projector(data, abbreviate_exp(e))
+      | Splice(e) => Splice(abbreviate_exp(e))
       | Module(items) =>
         switch (items) {
         | [] =>
@@ -2230,6 +2237,7 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           Parens(abbreviate_pat(p));
         }
       | Projector(data, p) => Projector(data, abbreviate_pat(p))
+      | Splice(p) => Splice(abbreviate_pat(p))
       };
     let result = rewrap(term);
     if (available^ < 0) {
@@ -2694,6 +2702,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           ProofOf(abbreviate_exp(e));
         }
       | Projector(data, t) => Projector(data, abbreviate_typ(t))
+      | Splice(t) => Splice(abbreviate_typ(t))
       | Sig(s) =>
         let with_items = (items): TermBase.signature =>
           switch (s) {

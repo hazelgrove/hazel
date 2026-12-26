@@ -7,6 +7,7 @@ and piece =
   | Grout(Grout.t)
   | Secondary(Secondary.t)
   | Projector(projector)
+  | Splice(splice)
 and tile = {
   // invariants (arity = length(Form.label_of(form))):
   // - length(shards) <= arity
@@ -29,7 +30,13 @@ and tile = {
   [@sexp.default []] [@sexp_drop_default.sexp]
   children: list(segment),
 }
-and projector = ProjectorCore.t(segment);
+and projector = ProjectorCore.t(segment)
+/* Code a projector holds for editing in a sub-editor of its own. */
+and splice = {
+  [@equal (_, _) => true]
+  id: Id.t,
+  content: segment,
+};
 
 let rec map_piece = (~f_piece, x: piece) => {
   let rec_call = (piece: piece) => {
@@ -43,6 +50,11 @@ let rec map_piece = (~f_piece, x: piece) => {
     | Grout(_)
     | Secondary(_)
     | Projector(_) => piece
+    | Splice(s) =>
+      Splice({
+        ...s,
+        content: s.content |> List.map(~f=map_piece(~f_piece)),
+      })
     };
   };
   x |> f_piece(rec_call);
@@ -115,6 +127,15 @@ and piece_to_string =
       ~refractor_seg_to_seg,
       ~projector_to_segment,
       projector_to_segment(p),
+    )
+  | Splice(s) =>
+    segment_to_string(
+      ~holes,
+      ~concave_holes,
+      ~refractors,
+      ~refractor_seg_to_seg,
+      ~projector_to_segment,
+      s.content,
     )
   }
 and tile_to_string =

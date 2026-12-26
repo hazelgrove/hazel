@@ -1512,7 +1512,8 @@ module Transition = (EV: EV_MODE) => {
         at: None,
       });
     /* TODO: May want a distinct RemoveProjector step kind later for stepper clarity */
-    | Projector(_, d') =>
+    | Projector(_, d')
+    | Splice(d') =>
       let. _ = otherwise(env, d);
       Step({
         expr: d',

@@ -463,7 +463,8 @@ let completion_clip =
 
 let term_range = (~syntax: CachedSyntax.t, p: Piece.t) => {
   switch (p) {
-  | Secondary(_) => None
+  | Secondary(_)
+  | Splice(_) => None
   | Grout(_)
   | Projector(_)
   | Tile(_) =>
@@ -617,7 +618,8 @@ module Indicated = {
       : list(Node.t) => {
     switch (p) {
     | Grout(_)
-    | Secondary(_) => []
+    | Secondary(_)
+    | Splice(_) => []
     | Projector(p) =>
       switch (Measured.find_pr_opt(p, syntax.measured)) {
       | Some(measurement) => [
@@ -764,6 +766,7 @@ module Refractors = {
             apply_clip(completion_clip(~syntax, ~completion, rt), last)
           | Grout(_)
           | Projector(_)
+          | Splice(_)
           | Secondary(_) => last
           };
         let range = (first, last);

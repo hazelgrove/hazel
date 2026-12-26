@@ -77,6 +77,7 @@ let graph = ty => {
       | None => put(Leaf(ty))
       }
     | Parens(t)
+    | Splice(t)
     | Projector(_, t) => sub(t)
     | List(t) => put(Shape("list", [sub(t)]))
     | Arrow(a, b) => put(Shape("arrow", [sub(a), sub(b)]))

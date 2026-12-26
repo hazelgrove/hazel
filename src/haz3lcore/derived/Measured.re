@@ -173,6 +173,19 @@ let find_pr = (~msg="", p: Base.projector, map): measurement =>
   };
 let find_pr_opt = (p: Base.projector, map): option(measurement) =>
   Id.Map.find(map.projectors, p.id);
+/* A splice takes no width in its parent's frame: the projector that holds
+ * it decides where it is drawn. */
+let find_splice_placeholder = (s: Base.splice, map): measurement => {
+  let origin =
+    switch (Id.Map.find(map.grout, s.id)) {
+    | Some(m) => m.origin
+    | None => Point.zero
+    };
+  {
+    origin,
+    last: origin,
+  };
+};
 // returns the measurement spanning the whole tile
 let find_t = (t: Tile.t, map): measurement => {
   let shards = find_shards(t, map);
@@ -197,6 +210,7 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
          g => find_g(g, map),
          t => find_t(t, map),
          p => find_pr(p, map),
+         s => find_splice_placeholder(s, map),
        )
   ) {
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
@@ -508,6 +522,8 @@ let of_segment_inner =
     | Secondary(w) => add_secondary(acc, w)
     | Grout(g) => add_grout(acc, g)
     | Projector(p) => add_projector(acc, p)
+    /* A splice outside a projector takes no width where it sits. */
+    | Splice(_) => acc
     | Tile(t) =>
       /* Fold before updating the counter: a refractor's deferred rows
        * belong at the linebreak after the tile's last shard, not at any

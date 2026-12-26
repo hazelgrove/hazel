@@ -405,6 +405,7 @@ module rec Exp: {
         | BuiltinFun(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Asc(_)
         | Atom(_)
         | DrvQuote(_)
@@ -469,6 +470,7 @@ module rec Exp: {
       | BuiltinFun(_)
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | Asc(_)
       | Atom(_)
       | DrvQuote(_)
@@ -734,6 +736,7 @@ module rec Exp: {
        converting core DrvQuote values back to the menhir AST is not
        meaningful. */
     | DrvQuote(_) => raise(Failure("DrvQuote not supported"))
+    | Splice(e)
     | Projector(_, e) => of_core(e)
     | Module(items) => Module(List.map(~f=ModItem.of_core, items))
     | ModuleExp(mp, def, body) =>
@@ -1058,6 +1061,7 @@ and Typ: {
       SumTyp(sumterms);
     /* Same as DrvQuote in the Exp case: no menhir syntax for Drv types. */
     | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
+    | Splice(t)
     | Projector(_, t) => of_core(t)
     | Sig(Open(items)) => Sig(List.map(~f=SigItem.of_core, items))
     | Sig(Closed(items)) =>
@@ -1299,6 +1303,7 @@ and Pat: {
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
     | LabelLit(s) => LabelPat(s)
+    | Splice(p)
     | Projector(_, p) => of_core(p)
     };
   }

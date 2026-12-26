@@ -89,6 +89,7 @@ let form = (any: Any.t): Any.t => {
     };
     switch (e.term) {
     | Parens(x)
+    | Splice(x)
     | Projector(_, x)
     | DynamicErrorHole(x, _)
     | Closure(_, x)
@@ -153,6 +154,7 @@ let form = (any: Any.t): Any.t => {
     };
     switch (p.term) {
     | Parens(x)
+    | Splice(x)
     | Projector(_, x) => pat(continue, x)
     | Tuple([Unlabeled(x)]) =>
       continue(rewrap(Tuple([marked(p.annotation, x)])))
@@ -225,6 +227,7 @@ let form = (any: Any.t): Any.t => {
       };
     switch (t.term) {
     | Parens(x)
+    | Splice(x)
     | Projector(_, x) => typ(continue, x)
     | Prod([Unlabeled(x)]) =>
       continue(rewrap(Prod([marked(t.annotation, x)])))

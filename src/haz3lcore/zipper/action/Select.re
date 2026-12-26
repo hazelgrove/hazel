@@ -408,6 +408,7 @@ let current_term_id = (z: t): option(Id.t) => {
   switch (p) {
   | Secondary(_) => None
   | Grout(_)
+  | Splice(_)
   | Projector(_) => Some(Piece.id(p))
   | Tile(t) =>
     switch (t.form, Zipper.parent(z)) {

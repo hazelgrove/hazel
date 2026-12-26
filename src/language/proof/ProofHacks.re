@@ -79,6 +79,7 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | LabelLit(l) => rewrap(LabelLit(l))
   | Parens(e) => rewrap(Parens(exp_to_pat(e)))
   | Projector(data, e) => rewrap(Projector(data, exp_to_pat(e)))
+  | Splice(e) => rewrap(Splice(exp_to_pat(e)))
   | Ap(_, e1, e2) => rewrap(Ap(exp_to_pat(e1), exp_to_pat(e2)))
   | Asc(e, t1) => rewrap(Asc(exp_to_pat(e), t1))
   | DynamicErrorHole(_)
@@ -133,6 +134,7 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(pat_to_exp), xs)))
   | Parens(e) => rewrap(Parens(pat_to_exp(e)))
   | Projector(data, e) => rewrap(Projector(data, pat_to_exp(e)))
+  | Splice(e) => rewrap(Splice(pat_to_exp(e)))
   | Ap(e1, e2) => rewrap(Ap(Forward, pat_to_exp(e1), pat_to_exp(e2)))
   | Asc(e, t1) => rewrap(Asc(pat_to_exp(e), t1))
   | LabelLit(l) => rewrap(LabelLit(l))
@@ -209,6 +211,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | Invalid(_)
     | MultiHole(_) => Some([])
     | Parens(dhp)
+    | Splice(dhp)
     | Projector(_, dhp) => dhpat_var_entry(dhp, ty)
     | Atom(c) =>
       Typ.equal(ty, Atom(Atom.cls_of_t(c)) |> Typ.temp) ? Some([]) : None
@@ -246,6 +249,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
       xs,
     )
   | Parens(e)
+  | Splice(e)
   | Projector(_, e) => get_inductive_hypotheses_inner(m, t, e)
   | Ap(e1, e2) =>
     get_inductive_hypotheses_inner(m, t, e1)
@@ -265,6 +269,7 @@ and get_inductive_hypotheses_inner = (m, t, pat) =>
      counts as a hypothesis. */
   switch (pat |> Pat.term_of) {
   | Parens(x)
+  | Splice(x)
   | Projector(_, x)
   | Asc(x, _) => get_inductive_hypotheses_inner(m, t, x)
   | Invalid(_)
@@ -471,6 +476,7 @@ let rec replace_exp =
         | Closure(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Cons(_, _)
         | ListConcat(_, _)
         | UnOp(_, _)

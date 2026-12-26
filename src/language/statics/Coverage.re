@@ -208,6 +208,7 @@ module Ctr = {
     | TypeMember(_)
     | Var(_) => Infinite
     | Parens(_)
+    | Splice(_)
     | Projector(_) =>
       failwith(
         "all_ctrs_of_type called with a non-normalized type: " ++ Typ.show(ty),
@@ -449,6 +450,7 @@ module UnseenPatternList: UnseenPatternList = {
       | Label(_) => hidden
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | ProdProjection(_)
       | ProdExtension(_) =>
         failwith(
@@ -576,6 +578,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
       failwith(
@@ -627,6 +630,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
       failwith(

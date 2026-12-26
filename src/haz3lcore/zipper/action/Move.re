@@ -141,6 +141,7 @@ let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
           switch (p) {
           | Tile(t) => List.exists(t.children, ~f=has_id_deep(id))
           | Projector(pr) => has_id_deep(id, pr.syntax)
+          | Splice(s) => has_id_deep(id, s.content)
           | Grout(_)
           | Secondary(_) => false
           }
@@ -254,7 +255,7 @@ let inner_locator_of_piece = (p: option(Piece.t)): option(inner_locator) =>
     | _ => None
     }
   | Some(Secondary(s)) => Some(SecondaryId(s.id))
-  | Some(Grout(_) | Projector(_))
+  | Some(Grout(_) | Projector(_) | Splice(_))
   | None => None
   };
 

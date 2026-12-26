@@ -174,6 +174,7 @@ let regrout_debug_tests = [
                 ++ (Secondary.is_linebreak(s) ? "linebreak" : "other")
                 ++ ")"
               | Piece.Projector(_) => "Projector"
+              | Piece.Splice(_) => "Splice"
               };
             print_endline("  [" ++ string_of_int(i) ++ "]: " ++ desc);
           },

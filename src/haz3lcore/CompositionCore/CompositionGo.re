@@ -241,6 +241,7 @@ module Local = {
         switch (p) {
         | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
         | Grout(_)
+        | Splice(_)
         | Projector(_) => None
         | Tile(t) =>
           let* shard = d == Left ? List.hd(t.shards) : List.last(t.shards);

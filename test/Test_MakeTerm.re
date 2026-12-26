@@ -842,6 +842,7 @@ x",
                     ...List.concat_map(t.children, ~f=collect_tiles),
                   ]
                 | Haz3lcore.Piece.Projector(p) => collect_tiles(p.syntax)
+                | Haz3lcore.Piece.Splice(s) => collect_tiles(s.content)
                 | Haz3lcore.Piece.Grout(_)
                 | Haz3lcore.Piece.Secondary(_) => [],
             );
@@ -880,7 +881,8 @@ x",
               );
             | Haz3lcore.Piece.Grout(_)
             | Haz3lcore.Piece.Secondary(_)
-            | Haz3lcore.Piece.Projector(_) =>
+            | Haz3lcore.Piece.Projector(_)
+            | Haz3lcore.Piece.Splice(_) =>
               Alcotest.fail(name ++ ": expected Tile")
             };
             let remolded =

@@ -28,6 +28,7 @@ module Shape = {
        listed only so the match is exhaustive. */
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)

@@ -25,6 +25,7 @@ open Language;
 type head =
   | F(Form.t) /* tile */
   | ProjWrap /* projector: in-effect acts as a convex wrapping form */
+  | SpliceWrap /* splice: likewise a convex wrapper around its content */
   | Sec; /* secondary: no tokens */
 
 let head: Piece.t => head =
@@ -41,6 +42,7 @@ let head: Piece.t => head =
         },
       ),
     _ => ProjWrap,
+    _ => SpliceWrap,
   );
 
 /* "()" is spelled both by the empty-tuple token (convex position)
@@ -583,6 +585,7 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
       }
     );
   | ProjWrap
+  | SpliceWrap
   | Sec => false
   };
 
@@ -1046,6 +1049,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            strand its shard mask. */
         ret(Parens(IdTagged.mk_internal([Id.mk()], Exp.hole([kid]))))
       | (ProjWrap, [Exp(body)]) => ret(body.term)
+      | (SpliceWrap, [Exp(body)]) => ret(body.term)
       | (F(Compound(ListLit)), [kid]) when !is_exp_kid(kid) =>
         /* Cross-sort list brackets (see the cross-sort parens case) */
         ret(ListLit([IdTagged.mk_internal([Id.mk()], Exp.hole([kid]))]))
@@ -1368,6 +1372,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         /* Cross-sort parens (see the exp case) */
         ret(Parens(IdTagged.mk_internal([Id.mk()], Pat.hole([kid]))))
       | (ProjWrap, [Pat(body)]) => ret(body.term)
+      | (SpliceWrap, [Pat(body)]) => ret(body.term)
       | (F(Compound(ListLit)), [kid]) when !is_pat_kid(kid) =>
         /* Cross-sort list brackets (see the cross-sort parens case) */
         ret(ListLit([IdTagged.mk_internal([Id.mk()], Pat.hole([kid]))]))
@@ -1503,6 +1508,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | LabelLit(_)
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | Ap(_)
       | Asc(_) =>
         set_lexeme("-");
@@ -1578,6 +1584,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
           /* Cross-sort parens (see the exp case) */
           Parens(IdTagged.mk_internal([Id.mk()], Typ.hole([kid])))
         | (_, (ProjWrap, [Typ(body)])) => body.term
+        | (_, (SpliceWrap, [Typ(body)])) => body.term
         | (_, (F(Compound(ListLit)), [Typ(body)])) => List(body)
         | (_, (F(Compound(ListLit)), [kid])) =>
           /* Cross-sort list brackets (see the cross-sort parens case) */
@@ -1759,7 +1766,8 @@ and tpat_term: unsorted => TPat.term = {
           set_lexeme(t);
           hole(tm);
         | (F(Tok(t)), []) => Invalid(t)
-        | (ProjWrap, [TPat(body)]) => body.term
+        | (ProjWrap, [TPat(body)])
+        | (SpliceWrap, [TPat(body)]) => body.term
         /* `Parens` is transparent to the semantics but gives the
            parens tiles their own node in the info map */
         | (F(Compound(Parens)), [TPat(body)]) => Parens(body)
@@ -2028,6 +2036,46 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     switch (p) {
     | Secondary(_)
     | Grout(_) => []
+    | Splice({ id, content }) =>
+      /* A splice is a transparent wrapper: its content becomes the single
+       * kid of the SpliceWrap head, which passes the term straight through. */
+      let skel = Segment.skel(content);
+      let level = level_of(content);
+      let inner = go_s(sort_of(skel, level), skel, level);
+      /* No whitespace here, for the reason given for a projector below. */
+      let annotation =
+        IdTagged.IdTag.mk(
+          ~incomplete=get_incomplete([id]),
+          [id],
+          IdTagged.IdTag.empty_secondary,
+        );
+      let wrapped: Any.t =
+        switch (inner) {
+        | Exp(e) =>
+          Exp({
+            term: Splice(e),
+            annotation,
+          })
+        | Pat(p) =>
+          Pat({
+            term: Splice(p),
+            annotation,
+          })
+        | Typ(t) =>
+          Typ({
+            term: Splice(t),
+            annotation,
+          })
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) => inner
+        };
+      [wrapped];
     | Projector({ id, kind, model, syntax, _ } as pr) =>
       let _ = log_projector(pr);
       let skel = Segment.skel(syntax);

@@ -112,6 +112,7 @@ let is_value = (d: DHExp.t): bool =>
           | Closure(_)
           | Parens(_)
           | Projector(_)
+          | Splice(_)
           | Cons(_)
           | ListConcat(_)
           | UnOp(_)
