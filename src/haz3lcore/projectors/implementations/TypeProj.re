@@ -169,7 +169,10 @@ module M: Projector = {
   let unavailable_view = checking =>
     div(
       ~attrs=[
-        Attr.classes(["type-cell"]),
+        /* Match the checked type's single line and font metrics. */
+        Attr.classes(
+          Option.is_some(checking) ? ["type-cell", "code"] : ["type-cell"],
+        ),
         Attr.title(
           Option.is_some(checking)
             ? "Checking this expression"
