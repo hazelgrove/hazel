@@ -48,6 +48,7 @@ type stage =
   | Pending
   | Indent
   | Format
+  | Parent
   | Caret
   | Stream
   /* an edit with a `(`, which leaves an item unfinished: the action, then
@@ -67,6 +68,7 @@ let stage_name = (stage: stage): string =>
   | Pending => "pending"
   | Indent => "indent"
   | Format => "format"
+  | Parent => "parent shards"
   | Caret => "local moves"
   | Stream => "stream"
   | Unfinished => "unfinished"
@@ -83,6 +85,7 @@ let expected = (stage: stage): float =>
   | Pending
   | Indent
   | Format
+  | Parent
   | Caret
   | Stream
   | Eval => 1.
@@ -457,7 +460,19 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
           skip_uncounted();
           let (_, format) =
             count(() => PrettySegment.prettify(~root=Exp, items));
-          [(Format, format)];
+          /* Each token step tries to rejoin parent shards. The parent
+             already has both brackets, regardless of the list length. */
+          let { siblings, ancestors }: Relatives.t =
+            model.state.zipper.relatives;
+          let parent = Ancestors.parent(ancestors) |> Option.get;
+          skip_uncounted();
+          let (_, parent_work) =
+            count(() => {
+              for (_i in 1 to n) {
+                ignore(Relatives.absorb_shards(siblings, parent));
+              }
+            });
+          [(Format, format), (Parent, parent_work)];
         } else {
           [];
         };

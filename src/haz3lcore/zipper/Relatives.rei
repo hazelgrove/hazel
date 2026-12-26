@@ -25,4 +25,5 @@ let regrout_siblings:
   ) =>
   Siblings.t;
 let regrout: (Util.Direction.t, t) => t;
+let absorb_shards: (Siblings.t, Ancestor.t) => (Siblings.t, Ancestor.t);
 let reassemble: t => t;

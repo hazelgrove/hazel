@@ -266,14 +266,17 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   };
 };
 
-let reassemble_parent = (rs: t): t =>
-  switch (rs.ancestors) {
-  | [] => rs
-  | [(a, sibs), ...ancs] =>
+/* A move reunites shards by id. A rescan may first have given a
+   pasted shard the id of the ancestor it completes. */
+let absorb_shards = (siblings: Siblings.t, a: Ancestor.t) =>
+  /* If the parent already holds all of its shards, none can be
+     among its children. Avoid splitting both sibling lists on every
+     step inside a complete tile. */
+  if (Tile.is_complete(Ancestor.zip([], a))) {
+    (siblings, a);
+  } else {
     let (l, r) =
-      rs.siblings
-      |> Siblings.split_by_matching(a.id)
-      |> Tuple2.map(~f=Aba.trim);
+      siblings |> Siblings.split_by_matching(a.id) |> Tuple2.map(~f=Aba.trim);
     let flatten_match =
       Aba.fold_right(
         (t: Tile.t, kid, (shards, kids)) =>
@@ -282,7 +285,7 @@ let reassemble_parent = (rs: t): t =>
       );
     let (a, l) =
       switch (l) {
-      | None => (a, fst(rs.siblings))
+      | None => (a, fst(siblings))
       | Some((outer_l, match_l, inner_l)) =>
         let (shards_l, kids_l) = flatten_match(match_l);
         let a = {
@@ -298,7 +301,7 @@ let reassemble_parent = (rs: t): t =>
       };
     let (a, r) =
       switch (r) {
-      | None => (a, snd(rs.siblings))
+      | None => (a, snd(siblings))
       | Some((inner_r, match_r, outer_r)) =>
         let (shards_r, kids_r) = flatten_match(match_r);
         let a = {
@@ -312,8 +315,16 @@ let reassemble_parent = (rs: t): t =>
         };
         (a, inner_r);
       };
+    ((l, r), a);
+  };
+
+let reassemble_parent = (rs: t): t =>
+  switch (rs.ancestors) {
+  | [] => rs
+  | [(a, sibs), ...ancs] =>
+    let (siblings, a) = absorb_shards(rs.siblings, a);
     {
-      siblings: (l, r),
+      siblings,
       ancestors: [(a, sibs), ...ancs],
     };
   };
