@@ -181,6 +181,9 @@ type t =
   /* `^x` in a pattern but as a let's whole pattern: only `let ^x = { ... }`
      binds a livelit (UserLivelit). On the variable. */
   | LivelitBinderNotLet
+  /* `let ^x = { ... }` as a module's item: a livelit is not yet defined in a
+     module (UserLivelit). On the variable. */
+  | LivelitInModule
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -273,6 +276,7 @@ let syntax_mark: t => option(syntax_mark) =
   | ExpectedStringLiteral
   | LivelitDefNotModule
   | LivelitBinderNotLet
+  | LivelitInModule
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 

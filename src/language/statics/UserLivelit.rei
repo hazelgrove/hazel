@@ -18,10 +18,21 @@ let entry:
   (Ctx.t, ~name: string, ~id: Util.Id.t, option(Typ.t)) =>
   LivelitCtx.raw_livelit;
 
+/* Where a pattern stands, for what `^x` in it binds. */
+type binder =
+  /* An expression's let's whole pattern, or what one wraps: `^x` binds a
+     livelit. */
+  | ExpLet
+  /* A module item's let's whole pattern: marked, as a livelit is not yet
+     defined in a module. */
+  | ModuleLet
+  /* Anywhere else: marked. */
+  | NotLet;
+
 /* The marks on a pattern variable and the ctx it is bound in, which binds it,
-   with what it adds: `^x` binds a livelit only as a let's whole pattern
-   ([binds_livelit]), and is marked anywhere else, where it shadows the
+   with what it adds: `^x` binds a livelit only as an expression's let's whole
+   pattern ([ExpLet]), and is marked anywhere else, where it shadows the
    livelit ^x with one of unknown types. */
 let pattern_var:
-  (Ctx.t, ~binds_livelit: bool, ~var: string, ~id: Util.Id.t) =>
+  (Ctx.t, ~livelit_binder: binder, ~var: string, ~id: Util.Id.t) =>
   (list(Mark.t), Ctx.t);

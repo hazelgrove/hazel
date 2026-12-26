@@ -168,22 +168,37 @@ let entry =
   };
 };
 
+type binder =
+  | ExpLet
+  | ModuleLet
+  | NotLet;
+
+/* The mark on `^x` standing as [binder] says, where it does not bind a
+   livelit. A module's item is marked as one: a livelit is not yet defined in
+   a module. */
+let misplaced = (binder: binder): option(Mark.t) =>
+  switch (binder) {
+  | ExpLet => None
+  | ModuleLet => Some(Mark.LivelitInModule)
+  | NotLet => Some(Mark.LivelitBinderNotLet)
+  };
+
 /* The marks on the pattern variable [var] and [ctx], where it is bound, with
-   what else it binds. As in PLDI '21, `^x` binds a livelit only as a let's
-   whole pattern ([binds_livelit]). Anywhere else it is marked, and shadows
-   the livelit ^x with one of unknown types: a use in its scope reads this
-   variable, so it is not checked against the livelit ^x names outside. */
+   what else it binds. As in PLDI '21, `^x` binds a livelit only as an
+   expression's let's whole pattern ([ExpLet]). Anywhere else it is marked,
+   and shadows the livelit ^x with one of unknown types: a use in its scope
+   reads this variable, so it is not checked against the livelit ^x names
+   outside. */
 let pattern_var =
-    (ctx: Ctx.t, ~binds_livelit: bool, ~var: string, ~id: Id.t)
+    (ctx: Ctx.t, ~livelit_binder: binder, ~var: string, ~id: Id.t)
     : (list(Mark.t), Ctx.t) =>
-  if (binds_livelit || !Token.is_livelit(var)) {
-    ([], ctx);
-  } else {
-    (
-      [Mark.LivelitBinderNotLet],
+  switch (misplaced(livelit_binder)) {
+  | Some(mark) when Token.is_livelit(var) => (
+      [mark],
       Ctx.extend(
         ctx,
         LivelitEntry(entry(ctx, ~name=Token.parse_livelit(var), ~id, None)),
       ),
-    );
+    )
+  | _ => ([], ctx)
   };
