@@ -159,8 +159,7 @@ let not_module = [
 /* `^x` binds a livelit only as a let's whole pattern. Anywhere else it is
    marked, and shadows the livelit, so a use under it is not checked against
    the livelit outside: else ^dbl("x") would be marked for its model. */
-let misplaced_binder =
-  "^dbl: A livelit name binds only as a let's whole pattern: let ^x = { ... }";
+let misplaced_binder = "^dbl: A livelit name binds only as a let's whole pattern: let ^x = { ... }";
 let misplaced_binders = [
   (
     "a function's parameter",
