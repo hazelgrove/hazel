@@ -61,7 +61,10 @@ let suites =
       Test_Equality.tests,
       Test_Printed.tests,
       Test_Substitution.tests,
+      Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
+      Test_TypWalk.tests,
+      Test_NestedTypes.tests,
       Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
@@ -73,12 +76,14 @@ let suites =
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
     @ Test_Typ.tests
+    @ Test_TypForms.tests
     @ Test_Statics.tests
     @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests
     @ Test_Evaluator.tests
     @ Test_Editing.tests
     @ Test_TypToSegment.tests
+    @ [Test_TypeProj.tests]
     @ Test_Reassociate.tests
     @ Test_MultiProbe.tests
     @ [Test_SampleSelection.tests]
@@ -123,6 +128,7 @@ let suites =
     @ [Test_Move.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
+    @ [Test_Arms.tests]
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
@@ -133,6 +139,7 @@ let suites =
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
+      Test_LabeledFamilies.tests,
       Test_LabeledLiteral.tests,
     ]
     @ [Test_GradingReport.tests]
@@ -148,7 +155,11 @@ let suites =
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
-    @ [Test_CursorInspector.tests, Test_IncrEvalOverlay.tests]
+    @ [
+      Test_CursorInspector.tests,
+      Test_ContextInspector.tests,
+      Test_IncrEvalOverlay.tests,
+    ]
     @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
@@ -160,6 +171,8 @@ let suites =
     @ [
       Test_CodeColors.tests,
       Test_ExplainThis.tests,
+      Test_ImplicitQuantificationDisplay.tests,
+      Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
     ],
   );

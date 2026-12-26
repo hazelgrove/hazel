@@ -154,12 +154,11 @@ statics and elaboration before timing starts. Both use
 `Evaluator.start_yielding_evaluation` and `Evaluator.run_yielding_slice`
 with the same streaming bookkeeping as the eval worker.
 
-- The from-scratch run starts with an empty cache and reuse plan.
-- The incremental run starts with the original program's cache. Its time
-  includes `ReusePass.reuse_pass`, which the harness also times separately.
-  The evaluator receives that plan through `~reuse_stream`, as in
-  `WorkerServer`. The benchmark exercises both paths regardless of the
-  worker's size threshold (`WorkerServer.wants_incremental`).
+- The from-scratch run starts with an empty cache.
+- The incremental run starts with the original program's cache.
+
+The benchmark exercises both paths regardless of the worker's size threshold
+(`WorkerServer.wants_incremental`).
 
 After both timers stop, the harness compares the final expressions with
 `Equality.semantic.exp` (counting a `nan` on both sides at the same place
@@ -184,9 +183,9 @@ sides uses the same programs, requiring a successful measurement and a
 positive median from-scratch time in every round. Over the programs
 measured on both sides the report also shows how often incremental
 evaluation is slower (by more than `TIME_PCT` percent), the median step
-ratio, the median share of time in the pre-pass and the ratio of summed
-times. It lists changes in counts. The job summary adds the full table
-and the programs that crossed into or out of being slower.
+ratio and the ratio of summed times. It lists changes in counts. The job
+summary adds the full table and the programs that crossed into or out of
+being slower.
 
 *Significant:* a program's incremental step count moves by the work
 counts' rule; a program measured on the base is not on the head; the head's
@@ -354,7 +353,7 @@ benchmark as JSON the same way.
   iterate on that one benchmark with `hazel_bench`'s `--filter`.
 - **Incremental steps went up:** the cache reuses less after an edit than
   it did. The table shows the reused nodes next to the steps; compare the
-  program's reuse plan before and after (`ReusePass.reuse_pass`).
+  program's `IncrEval.reused` before and after.
 - **Something got faster:** good. If it is a budget program, lower the budget
   (`Test_PerfBudgets` will insist).
 
@@ -404,10 +403,12 @@ is the first slice of
 
 `bench/scaling/families.re` holds the program **families**, each a generator of
 programs of size `n`. For each, `bench/scaling/scaling.re` doubles `n` up to the
-family's largest size and counts the work of six stages: `parse` (text to
+family's largest size and counts the work of seven stages: `parse` (text to
 zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
-`eval` (cold), and `edit`, a digit typed into the middle of a program that is
-already open, through `Editor.Update` with the previous state.
+`eval` (cold), `edit`, a digit typed into the middle of a program that is
+already open, through `Editor.Update` with the previous state, and `re-eval`, the
+evaluation after that edit with the cache of the first. A family whose programs
+the fast parser cannot read may count only statics (`statics_only`).
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).
@@ -455,7 +456,8 @@ improvement and keeps it.
 
 1. Add an entry to `Families.all` in `bench/scaling/families.re`: a name; `text`,
    the program of size `n`; `edit_after`, a piece of that text about halfway
-   through, after which the edit types a digit; and `largest`, a power of two.
+   through, after which the edit types a digit; `largest`, a power of two; and
+   `probed`, whether to evaluate with everything probed.
    If `bench/` or a test already has a generator for it, use that one.
 2. Vary one thing. A program that gets both longer and deeper does not say which
    of the two costs too much.
