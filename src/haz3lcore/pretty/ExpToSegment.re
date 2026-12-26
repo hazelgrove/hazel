@@ -4952,10 +4952,13 @@ let heeding_grout =
   let stand_in = (p: Piece.t): Piece.t =>
     switch (p) {
     | Grout(g) =>
-      grout := Id.Map.set(grout^, ~key=g.id, ~data=g);
+      /* Elaboration may give several pieces the same id (including
+         Id.invalid). Only the stand-in should turn back into grout. */
+      let id = Id.mk();
+      grout := Id.Map.set(grout^, ~key=id, ~data=g);
       switch (g.shape) {
-      | Convex => Projector(ProjectorCore.mk(~id=g.id, Fold, p, ""))
-      | Concave => op_tile_of(g.id, (Form.Tok("!!!"), Sort.Any))
+      | Convex => Projector(ProjectorCore.mk(~id, Fold, p, ""))
+      | Concave => op_tile_of(id, (Form.Tok("!!!"), Sort.Any))
       };
     | Tile(_)
     | Secondary(_)
