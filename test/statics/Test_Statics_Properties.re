@@ -1,13 +1,5 @@
 open Language;
 open Test_Statics_Prelude;
-open Poly;
-
-let is_known_statics_failure = msg =>
-  List.exists(~f=(==)(msg), ["Recursion limit exceeded in all_ctrs_of_typ"])
-  || String.is_prefix(
-       msg,
-       ~prefix="all_ctrs_of_type called with a non-normalized type:",
-     );
 
 let qcheck_statics_does_not_crash =
   QCheck.Test.make(
@@ -18,12 +10,6 @@ let qcheck_statics_does_not_crash =
     switch (statics(exp)) {
     | _m => true
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    | exception (Failure(f) as e) =>
-      if (is_known_statics_failure(f)) {
-        true;
-      } else {
-        raise(e);
-      }
     }
   });
 
@@ -31,12 +17,6 @@ let safe_statics = (~ctx=Builtins.ctx_init(Some(Int)), exp) => {
   switch (Statics.mk(CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
-  | exception (Failure(f) as e) =>
-    if (is_known_statics_failure(f)) {
-      `Skip;
-    } else {
-      raise(e);
-    }
   };
 };
 
@@ -213,10 +193,10 @@ let qcheck_subexp_synthesis_agrees =
     },
   );
 
-/* Disabled: a negation analyzed against Float keeps an Int `elab_term`, so the
-   two sides disagree -- `(()) +. - []` reports parent Float, fresh Int.
-   Module member types are a second witness class. Fails on ~0.3% of generated
-   programs. */
+/* Disabled: under a type function that it does not write, `() : (poly x -> x)`,
+   the `()` is recorded with the poly and gives its body `x` when checked again.
+   Around a parenthesized type definition the two can differ in parentheses
+   alone, `((?), (?))` and `(?, (?))` (seed 1). */
 let qcheck_subexp_synthesis_agrees_disabled =
   Alcotest.test_case(
     "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
