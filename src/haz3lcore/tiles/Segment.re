@@ -185,6 +185,12 @@ let shape_affix = (d: Direction.t, affix: t, r: Nib.Shape.t): Nib.Shape.t =>
     }
   );
 
+let end_hole = (~id: unit => Id.t, seg: t): option(Piece.t) =>
+  switch (shape_affix(Left, seg, Nib.Shape.concave())) {
+  | Convex => None
+  | Concave(_) => Some(Piece.mk_grout(~id=id(), Convex))
+  };
+
 /* The shape a label takes after this tile, when a label belongs on its right,
    as after `.` or a tuple's `=`. */
 let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>

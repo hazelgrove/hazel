@@ -146,13 +146,11 @@ let edit = (~root, cell, change, program) =>
 let padding = c => Id.derive(~salt="cell-end", c.id);
 
 let for_editor = c => {
-  let shape =
-    Segment.shape_affix(Left, Zipper.zip(c.zipper), Nib.Shape.concave());
-  switch (shape) {
-  | Convex => c.zipper
-  | Concave(_) =>
+  switch (Segment.end_hole(~id=() => padding(c), Zipper.zip(c.zipper))) {
+  | None => c.zipper
+  | Some(hole) =>
     let ((left, right), put) = outer(c.zipper);
-    put((left, right @ [Piece.mk_grout(~id=padding(c), Convex)]));
+    put((left, right @ [hole]));
   };
 };
 
