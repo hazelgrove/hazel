@@ -68,7 +68,9 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
 
 let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
   switch (mp.term) {
-  | Var(name) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Var(name)))
+  | Var(name) =>
+    IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Var(name)))
+    |> ImplicitQuantification.mark_module_name
   | Asc(inner, typ) =>
     IdTagged.fast_copy(
       MPat.rep_id(mp),
@@ -76,7 +78,9 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
     )
   | Invalid(_)
   | EmptyHole
-  | MultiHole(_) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
+  | MultiHole(_) =>
+    IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
+    |> ImplicitQuantification.mark_module_name
   };
 
 let single_bound_var = (p: Pat.t): option(Var.t) =>
@@ -254,13 +258,11 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   };
 
 /* The type the definition of the item `module mp = def` is checked against:
-   [mp]'s signature, quantified as at a let, else its line in the enclosing
-   module's signature, or unknown without either. */
+   [mp]'s signature, else its line in the enclosing module's signature, or
+   unknown without either. */
 let module_ana =
     (ctx: Ctx.t, ~ana_labels: list((Var.t, Typ.t)), mp: MPat.t): Typ.t =>
-  switch (
-    fst(ImplicitQuantification.quantify_pat(~ctx, mpat_to_pat(mp))).term
-  ) {
+  switch (mpat_to_pat(mp).term) {
   | Asc(_, signature) =>
     ImplicitQuantification.resolve_written(ctx, signature)
   | Var(name) =>
