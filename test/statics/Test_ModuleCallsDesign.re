@@ -80,6 +80,26 @@ let showing_and_equal =
 
 let programs: list((string, list(row))) = [
   (
+    "a call with a name in both namespaces",
+    [
+      row(
+        "a value after the type function",
+        "type s(a) = { type T = a } in let s = 1 in let x : s(Int).T = 1 in x",
+        int("1"),
+      ),
+      row(
+        "a type function after the value",
+        "let s = 1 in type s(a) = { type T = a } in let x : s(Int).T = 1 in x",
+        int("1"),
+      ),
+      row(
+        "a parameter",
+        "type s(a) = { type T = a } in let f = fun (s : Int) -> (1 : s(Int).T) in f(2)",
+        int("1"),
+      ),
+    ],
+  ),
+  (
     "a type parameter for what a module is about",
     [
       row(
@@ -1040,11 +1060,15 @@ let call_paths = {
    result's representation contains the number supplied by the argument. */
 let gen_call = {
   open QCheck.Gen;
-  let* (names, n, count, boxed, _) = Test_HiddenTypesDesign.draw;
+  let* (names, n, count, boxed, dependent) = Test_HiddenTypesDesign.draw;
   let* poly = bool;
+  let* anonymous = bool;
+  let param = anonymous ? "?" : "a";
+  let types = x => poly ? "@<" ++ x ++ (anonymous ? ", Bool>" : ">") : "";
   let* narrowed = bool;
   let* fn = oneof_list(["f", "g"]);
   let* local = bool;
+  let extra = dependent ? "; type U = [T]" : "";
   let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
   let signature = "{ let n : Int }";
   let ty = boxed ? "[Int]" : "Int";
@@ -1070,15 +1094,16 @@ let gen_call = {
            let x = narrowed ? "(" ++ x ++ " : Arg)" : x;
            let rec more = (i, x) =>
              i == 0 ? x : "s.next(" ++ more(i - 1, x) ++ ")";
-           let first = (poly ? "f@<Int>" : "f") ++ "(" ++ a ++ ")";
-           let second = fn ++ (poly ? "@<N>" : "") ++ "(" ++ x ++ ")";
+           let first = "f" ++ types("Int") ++ "(" ++ a ++ ")";
+           let second = fn ++ types("N") ++ "(" ++ x ++ ")";
            let maker =
              "let f : "
-             ++ (poly ? "poly a -> " : "")
+             ++ (poly ? "poly " ++ param ++ " -> " : "")
              ++ "Arg -> S = "
-             ++ (poly ? "typfun a -> " : "")
+             ++ (poly ? "typfun " ++ param ++ " -> " : "")
              ++ "fun m -> { type T = "
              ++ ty
+             ++ extra
              ++ "; let v = "
              ++ v
              ++ "; let read = fun x -> "
@@ -1086,6 +1111,7 @@ let gen_call = {
              ++ "; let next = fun x -> x } in let g = f in ";
            "type S = { type T"
            ++ (shown ? " = " ++ ty : "")
+           ++ extra
            ++ "; let v : T; let read : T -> Int; let next : T -> T } in "
            ++ (
              local
@@ -1103,7 +1129,7 @@ let gen_call = {
                  ++ second
                  ++ " in let v : "
                  ++ fn
-                 ++ (poly ? "@<N>" : "")
+                 ++ types("N")
                  ++ "("
                  ++ b
                  ++ ").T = s.v in "
@@ -1119,8 +1145,8 @@ let gen_call = {
 let call_laws = {
   let cases =
     QCheck.make(~print=((p, _)) => p(~shown=false, `Alias), gen_call);
-  let law = (name, holds) =>
-    QuickAndSlow.law(~quick=1, ~count=40, name, cases, holds);
+  let law = (~quick=1, name, holds) =>
+    QuickAndSlow.law(~quick, ~count=40, name, cases, holds);
   let run = program => show(given(program));
   let gives = (program, expected) =>
     Alcotest.(check(list(string)))(
@@ -1143,6 +1169,60 @@ let call_laws = {
       );
       true;
     })
+  @ law(
+      ~quick=4,
+      "Every accepted call path has the type recorded by statics",
+      ((p, _)) => {
+        open Language;
+        let source = p(~shown=false, `Alias);
+        let infos = Test_Statics_Prelude.statics(read(source));
+        let check = (ctx, path, ty) =>
+          switch (Typ.value_path_type(ctx, path)) {
+          | Some(actual) when Typ.equal_up_to_aliases(ctx, actual, ty) => ()
+          | actual =>
+            QCheck.Test.fail_report(
+              source
+              ++ "\n"
+              ++ Typ.pretty_print(path)
+              ++ " expected "
+              ++ Typ.pretty_print(ty)
+              ++ " got "
+              ++ Option.value_map(
+                   actual,
+                   ~f=Typ.pretty_print,
+                   ~default="no type",
+                 ),
+            )
+          };
+        let seen = ref(false);
+        Id.Map.iter(
+          infos,
+          ~f=
+            fun
+            | Info.InfoTyp({
+                ctx,
+                marks: [],
+                message: Some(TypOk(ModulePath({ path, signature }))),
+                _,
+              })
+                when Typ.is_value_call(ctx, path) =>
+              check(ctx, path, signature)
+            | InfoExp({ ctx, marks: [], user_term, elab_syn_ty, _ }) =>
+              Option.iter(
+                ModuleHelpers.path_of(ctx, infos, user_term),
+                ~f=path => {
+                  if (Typ.is_value_call(ctx, path)) {
+                    seen := true;
+                  };
+                  check(ctx, path, elab_syn_ty);
+                },
+              )
+            /* Only successful value paths have a type to compare. */
+            | _ => (),
+        );
+        seen^ && List.is_empty(Haz3lcore.ErrorPrint.all(infos));
+      },
+    )
   @ law("Exposing the representation preserves an accepted call", ((p, n)) => {
       gives(p(~shown=false, `Alias), n);
       gives(p(~shown=true, `Alias), n);

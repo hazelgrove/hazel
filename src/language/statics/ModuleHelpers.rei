@@ -52,7 +52,7 @@ let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
      items without them, the same list if there are none. */
 let without_extra_members:
   (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
-let hides_member: list(Sig.t) => bool;
+let hides_member: (Ctx.t, list(Sig.member)) => bool;
 /* - any module at which the signature is written: `(m : S)`, `let a : S = m`,
    `module M : S = m`. This is the type [ty] of the module without them, and
    without those of the modules in it, if it then fits the signature [ana].

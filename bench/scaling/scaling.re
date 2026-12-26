@@ -191,9 +191,10 @@ let known: list(exception_) = {
 /* Families of which only the statics is measured. The fast parser reads no
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. For wide modules the budget concerns the
-   signature checks, independent of how the module is evaluated. */
+   goes into a type hole. For wide modules and shared call paths the budgets concern
+   checking signatures and comparing paths, independent of evaluation. */
 let statics_only = [
+  "shared call paths",
   "wide hidden signature",
   "nested type holes",
   "nested proof types with types",

@@ -159,7 +159,8 @@ let rec paths_of_vars =
     switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
     | Some({ ty, ctx, marks: [], _ }) when !ModuleHelpers.hides(ctx, ty) =>
       paths_of_vars(m, p, named)
-    | _ => []
+    | Some(_)
+    | None => []
     }
   | (Tuple(entries), Parts(parts)) =>
     let label_inference =

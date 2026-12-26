@@ -2219,13 +2219,6 @@ let value_root = (ctx, t) =>
     }
   );
 
-let may_be_value_call = (ctx, ty) =>
-  switch (term_of(ty)) {
-  | TypParamAp(fn, _) => Option.is_some(value_root(ctx, fn))
-  | Path(Instantiate(_)) => true
-  | _ => false
-  };
-
 /* Whether a path may go on from [ty], or, if [is_value], from a value of that type:
    from a module, or from a type with members or entries. */
 let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
@@ -2272,6 +2265,77 @@ let is_path_root = (ctx: Ctx.t, entry: Ctx.entry): bool =>
   | LivelitEntry(_) => false
   };
 
+let rec is_arrow_like = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | Unknown(_) => true
+  | Arrow(_, _) => true
+  | Poly(_, t) => is_arrow_like(t)
+  | Parens(t)
+  | Projector(_, t) => is_arrow_like(t)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Rec(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_)
+  | Path(_)
+  | TypeMember(_) => false
+  };
+
+/* A bare application needs a callable binding. For a selected
+   function it is the module path that must lead on. As for M.T,
+   lookup_root_in_term considers the latest binding in each namespace. */
+let may_be_value_call = (ctx, ty) => {
+  let rec callable = ty =>
+    switch (term_of(strip_wrappers(ty))) {
+    | Var(x) => Option.exists(Ctx.lookup_alias(ctx, x), ~f=callable)
+    /* All other shapes are decided by the usual arrow test. */
+    | _ => is_arrow_like(ty)
+    };
+  let leads = (entry: Ctx.entry) =>
+    switch (entry) {
+    | VarEntry({ typ, _ }) => callable(typ)
+    | TVarEntry({ typ_kind: Arrow(_), _ }) => true
+    | TVarEntry(_)
+    | ConstructorEntry(_)
+    | LivelitEntry(_) => false
+    };
+  let rec value = fn =>
+    switch (term_of(strip_wrappers(fn))) {
+    | TypParamAp(f, _) => value(f)
+    | Path(Instantiate(_)) => true
+    | Var(x) =>
+      Ctx.lookup_root_in_term(~leads, ctx, x)
+      |> Option.value(~default=x)
+      |> Ctx.newest_tvar_or_var(ctx)
+      |> Option.exists(
+           ~f=
+             fun
+             | `Var(_) => true
+             | `TVar(_) => false,
+         )
+    | ProdProjection(_) => Option.is_some(value_root(ctx, fn))
+    /* Other types cannot name a function. */
+    | _ => false
+    };
+  switch (term_of(ty)) {
+  | TypParamAp(fn, _) => value(fn)
+  | Path(Instantiate(_)) => true
+  /* Only a call or instantiation needs expression checking here. */
+  | _ => false
+  };
+};
+
 /* What an alias of [params] parameters is bound as while names are resolved: it
    is asked only whether a path may start at it (is_path_root), which differs
    between types that lead on for values too (signatures) and those that lead on
@@ -2314,6 +2378,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
       wrap(Path(Narrow(value(f), resolve_vars(~on_line, ctx, t))))
     | Parens(p) => wrap(Parens(value(p)))
     | Projector(d, p) => wrap(Projector(d, value(p)))
+    /* The remaining forms have no value operands to resolve. */
     | _ => p
     };
   };
@@ -4109,6 +4174,38 @@ let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
   );
 };
 
+let arrow_of_head = ty =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
+  | Unknown(SynSwitch) =>
+    Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of an arrow type. */
+  | _ => None
+  };
+
+let poly_of_head = ty =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Poly(t, ty) => Some((Some(t), ty))
+  | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of a polymorphic type. */
+  | _ => None
+  };
+
+/* Both expression checking and value paths instantiate a poly at the
+   written argument group. An unnamed binder accepts any arity. On
+   mismatch only the checker needs the binders, to cast the recovery. */
+let instantiate_poly = (binder, body, arg) =>
+  switch (binder) {
+  | None => Ok(body)
+  | Some(tp) when TPat.binds_any_number(tp) => Ok(body)
+  | Some(tp) =>
+    let binders = TPat.binders_of(tp);
+    let args = TypDeferral.slots(arg);
+    let actual = List.length(args);
+    List.length(binders) == actual
+      ? Ok(subst_many(args, binders, body)) : Error((binders, actual));
+  };
+
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
@@ -4390,8 +4487,8 @@ and projected_from =
    expression checker, and no binding for a value parameter is introduced. */
 and value_path_type = (ctx, p: t): option(t) => {
   let head = f =>
-    Option.map(value_path_type(ctx, f), ~f=ty =>
-      weak_head_normalize(ctx, ty)
+    Option.bind(value_path_type(ctx, f), ~f=ty =>
+      pick_entries(ctx, ~pick=ty => Some(ty), ty)
     );
   switch (term_of(p)) {
   | Var(x) => Option.map(Ctx.lookup_var_named(ctx, x), ~f=v => v.typ)
@@ -4403,19 +4500,17 @@ and value_path_type = (ctx, p: t): option(t) => {
     switch (head(m)) {
     | Some({ term: Sig(s), _ }) =>
       Sig.find_value(sig_members(~self=m, s), l)
-    | _ => None
+    /* Only a signature has module members. */
+    | Some(_)
+    | None => None
     }
   | TypParamAp(f, _) =>
-    switch (head(f)) {
-    | Some({ term: Arrow(_, result), _ }) => Some(result)
-    | _ => None
-    }
+    Option.bind(head(f), ~f=arrow_of_head) |> Option.map(~f=snd)
   | Path(Instantiate(f, arg)) =>
-    switch (head(f)) {
-    | Some({ term: Poly(tp, body), _ }) =>
-      beta(temp(TypAbs(tp, body)), arg)
-    | _ => None
-    }
+    let* ty = head(f);
+    let* (binder, body) = poly_of_head(ty);
+    Result.ok(instantiate_poly(binder, body, arg));
+  /* A type or an unfinished selection cannot name a value. */
   | _ => None
   };
 }
@@ -5184,6 +5279,7 @@ let is_value_call = (ctx, ty) =>
     let (head, _) = head_and_args(ty);
     switch (term_of(head)) {
     | ProdProjection(_) => Option.is_some(value_path_type(ctx, head))
+    /* Only a selection can name a type member of a value. */
     | _ => true
     };
   };
@@ -5231,15 +5327,24 @@ let hidden_path = (ctx: Ctx.t, ty: t) =>
 /* Paths are compared by their names, not by the definition of a member.
    A new path form only has to say which names it has here. */
 let same_path = (~same_type, a, b) => {
+  /* Canonical calls share their arguments. Remember pairs only within
+     this comparison, where same_type has one fixed context. */
+  let compared = ObjectTable.create();
   let rec same = (a, b) =>
-    switch (term_of(a), term_of(b)) {
-    | (ProdProjection(p, l), ProdProjection(q, r)) =>
-      Label.equal(l, r) && same(p, q)
-    | (TypParamAp(f, x), TypParamAp(g, y)) => same(f, g) && same(x, y)
-    | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
-      same(f, g) && same_type(x, y)
-    | _ => fast_equal(a, b)
-    };
+    phys_equal(a, b)
+    || (
+      switch (term_of(a), term_of(b)) {
+      | (ProdProjection(p, l), ProdProjection(q, r)) =>
+        Label.equal(l, r) && same(p, q)
+      | (TypParamAp(f, x), TypParamAp(g, y)) =>
+        let right = ObjectTable.find_or_add(compared, a, ObjectTable.create);
+        ObjectTable.find_or_add(right, b, () => same(f, g) && same(x, y));
+      | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
+        same(f, g) && same_type(x, y)
+      /* Canonical leaves compare structurally. Different forms are unequal. */
+      | _ => fast_equal(a, b)
+      }
+    );
   same(a, b);
 };
 
@@ -8033,33 +8138,6 @@ let rec is_syn_plus = (ty: t): bool =>
   | Path(_)
   | TypeMember(_)
   | Sig(_) => false
-  };
-
-let rec is_arrow_like = (ty: t): bool =>
-  switch (term_of(ty)) {
-  | Unknown(_) => true
-  | Arrow(_, _) => true
-  | Poly(_, t) => is_arrow_like(t)
-  | Parens(t)
-  | Projector(_, t) => is_arrow_like(t)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Deferral
-  | Sum(_)
-  | Prod(_)
-  | Label(_)
-  | Rec(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_)
-  | Path(_)
-  | TypeMember(_) => false
   };
 
 /* The elements of a tuple of two or more. Written bare as an argument, in

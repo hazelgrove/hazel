@@ -444,6 +444,14 @@ let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 
+/* The call rules shared with MatchedTyp. The caller exposes the head
+   before asking for its arrow or poly. */
+let arrow_of_head: t => option((t, t));
+let poly_of_head: t => option((option(TPat.t), t));
+let instantiate_poly:
+  (option(TPat.t), t, t) => result(t, (list(TPat.t), int));
+/* The result of a checked value path, without repeating argument checks. */
+let value_path_type: (Ctx.t, t) => option(t);
 /* Does the application in this path call a value? */
 let is_value_call: (Ctx.t, t) => bool;
 /* The variable a type path (`m.T`, `m.P.T`) is rooted at. */

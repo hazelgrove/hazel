@@ -2,17 +2,29 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* A seal has a fresh identity even when the value underneath is named. */
-let hides_member = items =>
-  List.exists(items, ~f=item =>
-    switch (Sig.member_of_item(item)) {
-    | Some(Type(_, _, None)) => true
-    | Some(Type(_, _, Some(_)) | Val(_))
-    | None => false
+/* Inside a signature do not unfold recursive types. A recursive
+   reference cannot introduce another declaration on the next visit. */
+let sig_inside = (ctx, ty) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Sig(s) => Some(s)
+  /* Only a signature has module members. */
+  | _ => None
+  };
+
+/* A seal has a fresh identity even when only an inner module hides a type. */
+let rec hides_member = (ctx, members) =>
+  List.exists(members, ~f=(member: Sig.member) =>
+    switch (member) {
+    | Type(_, _, None) => true
+    | Val(_, ty) =>
+      Option.exists(sig_inside(ctx, ty), ~f=signature_hides(ctx))
+    | Type(_, _, Some(_)) => false
     }
-  );
+  )
+and signature_hides = (ctx, s) => hides_member(ctx, Typ.sig_members(s));
+
 let hides = (ctx, t) =>
-  Option.exists(Typ.head_sig(ctx, t), ~f=s => hides_member(Sig.items(s)));
+  Option.exists(Typ.head_sig(ctx, t), ~f=signature_hides(ctx));
 
 /* Only a call whose parts all have names can itself be named. */
 
@@ -401,13 +413,14 @@ let named_items = (path, items) =>
 
 let argument_type = (ctx, infos, e, ty) =>
   switch (Typ.head_sig(ctx, ty)) {
-  | Some(s) when hides_member(Sig.items(s)) =>
+  | Some(s) when signature_hides(ctx, s) =>
     Option.map(path_of(ctx, infos, e), ~f=path =>
       Typ.temp(
         Sig(Closed(ClosedSig.of_items(named_items(path, Sig.items(s))))),
       )
     )
-  | _ => None
+  | Some(_)
+  | None => None
   };
 
 let at_written_signature =
@@ -449,7 +462,9 @@ let at_written_signature =
           | Val(x, ty) =>
             Sig.find_value(expected, x)
             |> Option.filter(~f=ana => !Typ.is_consistent(ctx, ana, ty))
-            |> Option.map(~f=ana => (x, go(~sig_of=sig_inside, ana, ty)))
+            |> Option.map(~f=ana =>
+                 (x, go(~sig_of=sig_inside(ctx), ana, ty))
+               )
           | Type(_) => None
           }
         );
@@ -477,20 +492,20 @@ let at_written_signature =
       let signature = items =>
         Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
       let kept = signature(items);
-      hides_member(written)
+      signature_hides(ctx, ana_sig)
       && Typ.is_consistent(ctx, signature(filled), kept)
         ? ana : kept;
     | (None, _)
     | (_, None) => ty
-    }
-  and sig_inside = ty =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    | Sig(s) => Some(s)
-    /* No other type is a signature. */
-    | _ => None
     };
+
   let kept =
-    go(~self?, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+    go(
+      ~self?,
+      ~sig_of=is_inside ? sig_inside(ctx) : Typ.head_sig(ctx),
+      ana,
+      ty,
+    );
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
 };
 

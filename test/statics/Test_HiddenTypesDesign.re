@@ -781,6 +781,7 @@ let program =
       ~other=false,
       ~misuse=false,
       ~rebind=false,
+      ~reseal=false,
       (names: second_names, seed, count, boxed, dependent),
     ) => {
   let base = other ? "Bool" : "Int";
@@ -806,7 +807,19 @@ let program =
         : other ? "if t then 1 else 0" : "t"
     )
     ++ " }";
-  if (rebind) {
+  if (reseal) {
+    let (binder, _) = names.binders;
+    let alias = List.last_exn(String.split(binder, ~on=' '));
+    "type S = "
+    ++ signature
+    ++ " in module P = { module I : S = "
+    ++ body
+    ++ " } in "
+    ++ binder
+    ++ " : { module I : S } = P in P.I.read("
+    ++ alias
+    ++ ".I.x)";
+  } else if (rebind) {
     let item = "module I : " ++ signature ++ " = " ++ body;
     "module P = { "
     ++ item
@@ -845,9 +858,9 @@ let program =
 };
 
 let laws = {
-  let law = (name, holds) =>
+  let law = (~quick=2, name, holds) =>
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick,
       ~count=100,
       name,
       QCheck.make(draw, ~print=d => program(d)),
@@ -861,20 +874,31 @@ let laws = {
         source ++ "\n" ++ String.concat(~sep="\n", errors),
       )
     };
-  law("Changing a private representation preserves outside errors", d => {
-    let errors = other =>
-      switch (given(program(~other, ~misuse=true, d))) {
-      | Errors(es) => es
-      | Gives(_) => []
-      };
-    let a = errors(false);
-    let b = errors(true);
-    !List.is_empty(a)
-    && List.equal(String.equal, a, b)
-    || QCheck.Test.fail_report(
-         String.concat(~sep="\n", ["Int", ...a] @ ["Bool", ...b]),
-       );
-  })
+  law(
+    ~quick=1,
+    "Changing a private representation preserves outside errors",
+    d => {
+      let errors = (reseal, other) =>
+        switch (given(program(~other, ~reseal, ~misuse=true, d))) {
+        | Errors(es) => es
+        | Gives(_) => []
+        };
+      List.for_all(
+        [true, false],
+        ~f=reseal => {
+          let a = errors(reseal, false);
+          let b = errors(reseal, true);
+          !List.is_empty(a)
+          && List.equal(String.equal, a, b)
+          || QCheck.Test.fail_report(
+               program(~reseal, ~misuse=true, d)
+               ++ "\n"
+               ++ String.concat(~sep="\n", ["Int", ...a] @ ["Bool", ...b]),
+             );
+        },
+      );
+    },
+  )
   @ law("Every use of a module without holes has a known type", d => {
       /* Rebinding removes the only path to the first private type.
          Report that escape, even when both representations coincide. */

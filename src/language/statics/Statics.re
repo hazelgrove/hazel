@@ -3245,51 +3245,36 @@ and uexp_to_info_map_core =
          multi-binder `poly a, b -> …` at once. On an arity mismatch the
          result is unknown, so the body's binders don't leak out. */
       let (casts, elab_syn_ty, marks) =
-        switch (option_name) {
-        | None => (casts, ty_body, []) /* invalid name matches with no free type variables. */
-        /* It takes any arguments, and names none in its body. */
-        | Some(name) when TPat.binds_any_number(name) => (
-            casts,
-            ty_body,
-            [],
-          )
-        | Some(name) =>
-          let binders = TPat.binders_of(name);
-          let args = TypDeferral.slots(arg_ty);
-          let (expected, actual) = (
-            List.length(binders),
-            List.length(args),
-          );
-          if (expected == actual) {
-            (casts, Typ.subst_many(args, binders, ty_body), []);
-          } else {
-            /* Evaluation goes on with `?` for each binder (DHExp.type_args), and
-               the type that gives is cast to `?`, so that the mark is the only
-               one. */
-            let ty =
-              Typ.subst_many(
-                List.map(binders, ~f=_ => unknown),
-                binders,
-                ty_body,
-              );
-            (
-              (
-                d =>
-                  add_cast(
-                    cast_unless_equal(ctx, unknown, _, ty),
-                    d,
-                    own_cast(d),
-                  )
-              ),
-              unknown,
-              [
-                Mark.TypFunApplyArityMismatch({
-                  expected,
-                  actual,
-                }),
-              ],
+        switch (Typ.instantiate_poly(option_name, ty_body, arg_ty)) {
+        | Ok(result) => (casts, result, [])
+        | Error((binders, actual)) =>
+          let expected = List.length(binders);
+          /* Evaluation goes on with `?` for each binder (DHExp.type_args), and
+             the type that gives is cast to `?`, so that the mark is the only
+             one. */
+          let ty =
+            Typ.subst_many(
+              List.map(binders, ~f=_ => unknown),
+              binders,
+              ty_body,
             );
-          };
+          (
+            (
+              d =>
+                add_cast(
+                  cast_unless_equal(ctx, unknown, _, ty),
+                  d,
+                  own_cast(d),
+                )
+            ),
+            unknown,
+            [
+              Mark.TypFunApplyArityMismatch({
+                expected,
+                actual,
+              }),
+            ],
+          );
         };
       add(
         ~elab_term,
@@ -4186,8 +4171,7 @@ and uexp_to_info_map_core =
           |> (items => Typ.sig_members(Closed(items)))
         );
       let expected_as_declared = expected_of([]);
-      let hides_types =
-        Option.exists(declared_items, ~f=ModuleHelpers.hides_member);
+      let hides_types = ModuleHelpers.hides_member(ctx, expected_as_declared);
       /* Only a type definition can change these expectations. Share them
          across all following bindings until the next definition. */
       let expected_with = (definitions, redefined) =>
