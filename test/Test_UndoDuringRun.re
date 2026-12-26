@@ -239,7 +239,7 @@ let programs = [
   "test 1 == 1 end; ",
 ];
 
-let sessions = {
+let sessions = (~short=false, ()) => {
   open QCheck.Gen;
   let step =
     oneof_weighted([
@@ -255,7 +255,10 @@ let sessions = {
       (8, map(n => Slide(n), int_bound(2))),
       (4, return(New_slide)),
       /* rare, as an exercise's cells take long */
-      (1, map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises]))),
+      (
+        short ? 0 : 1,
+        map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises])),
+      ),
       (6, return(Finish)),
     ]);
   QCheck.make(
@@ -269,7 +272,10 @@ let sessions = {
     ~shrink=
       ((program, steps), yield) =>
         QCheck.Shrink.list(steps, steps => yield((program, steps))),
-    pair(oneof_list(programs), list_size(int_range(4, 20), step)),
+    pair(
+      short ? return("") : oneof_list(programs),
+      list_size(int_range(4, short ? 5 : 20), step),
+    ),
   );
 };
 
@@ -941,32 +947,37 @@ let retained_walk = () => {
   );
 };
 
+/* Each row starts the page twice, once for immediate checks and once
+   with a worker. The first generated row alone can exceed the quick
+   budget. The quick Undo and silent-worker examples cover both ways a
+   waiting completion can release the keys behind it. */
 let command_rows =
   QCheck.(
     triple(
-      int_bound(QuickAndSlow.is_quick_run ? 5 : 9),
-      list_size(
-        Gen.int_range(1, QuickAndSlow.is_quick_run ? 2 : 4),
-        int_bound(17),
-      ),
+      int_bound(9),
+      list_size(Gen.int_range(1, 4), int_bound(17)),
       int_bound(255),
     )
   );
 
 let tests = (
   "Undo during a run",
-  QuickAndSlow.law(
-    ~quick=1,
-    ~count=60,
-    "commands and following keys keep their order",
-    command_rows,
-    ordered,
-  )
+  [
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      QCheck.Test.make(
+        ~name="commands and following keys keep their order",
+        ~count=60,
+        command_rows,
+        ordered,
+      ),
+    ),
+  ]
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=100,
       "slide answers follow undo, settings and changes of slide",
-      sessions,
+      sessions(~short=QuickAndSlow.is_quick_run, ()),
       inputs => {
         WorkerClient.slides := true;
         Exn.protect(
@@ -1473,7 +1484,7 @@ let tests = (
       ~quick=2,
       ~count=500,
       "However runs are overtaken and undone, a cell gets its own result",
-      sessions,
+      sessions(),
       ends_with_its_own_result,
     ),
 );
