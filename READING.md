@@ -239,9 +239,9 @@ them. `in` slides were linear already, with a smaller factor.
   programs are identical.
 - Repair: let the harness on each side read the slides of its own side.
 
-### 12. Two slow or generated tests fail, but not because of this branch
+### 12. Three slow or generated tests fail, but not because of this branch
 
-Both fail in the same way at 1648ce52d3, at 9c8ecc8f70 and at the head. The
+All three fail in the same way at 1648ce52d3, at 9c8ecc8f70 and at the head. The
 quick run with its fixed seed does not show them.
 
 - Slow test `Statics.ElabTypes` 7, "the elaborations of the documentation have
@@ -251,6 +251,11 @@ quick run with its fixed seed does not show them.
   as it steps", with `QCHECK_SEED=1`:
   `let x = 5 in let y = 6 in ({ let x = 2 + 1; module M = { type U = proof_of y == 1 end; x } } : ?)`.
   The law expects `let x = 3` and receives `let x = 3:?`.
+- Slow test `Statics.ElabTypes` 9, "an elaboration has its type, more" (3,000
+  draws), with `QCHECK_SEED=1`: node ends with a segmentation fault after 2–3
+  minutes, so no draw is reported. It repeats. A recursion deeper than the
+  system's stack is my guess. With the seed 42 it had not finished after 6.5
+  minutes, at 1648ce52d3 and at the head, on a busy machine; I stopped it.
 - Sure: yes, reproduced. I did not look for the causes.
 - Repair: outside these two pull requests, but the first will be red in any full
   run of either.
