@@ -1,15 +1,27 @@
 (include_subdirs unqualified)
 
+; Make every QCheck_alcotest conversion visible to SuiteRunner.
+
+(library
+ (name lawCases)
+ (modules LawCases)
+ (libraries qcheck-alcotest)
+ (preprocess
+  (pps ppx_fuse_fun)))
+
 ; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
 ; (docs/performance.md). runner_standin is for test_run_node.js. One stanza, as
 ; they share modules.
 
 (executables
+ (modules
+  (:standard \ LawCases))
  (names haz3ltest perf_budgets runner_standin)
  (flags
-  (:standard -open Core))
+  (:standard -open Core -open LawCases))
  (libraries
   core
+  lawCases
   editorWork
   web
   buildInfoFixed
@@ -62,6 +74,7 @@
   ; (HAZEL_TEST_SHARDS, DUNE_JOBS) is left out, as it changes no result.
   %{bin:node}
   (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_LAWS)
   (env_var HAZEL_TEST_SHARD)
   (env_var ALCOTEST_QUICK_TESTS)
   (env_var ALCOTEST_TAGS)
@@ -99,6 +112,7 @@
   ; (HAZEL_TEST_SHARDS, DUNE_JOBS) is left out, as it changes no result.
   %{bin:node}
   (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_LAWS)
   (env_var HAZEL_TEST_SHARD)
   (env_var ALCOTEST_QUICK_TESTS)
   (env_var ALCOTEST_TAGS)

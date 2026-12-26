@@ -342,7 +342,7 @@ test('dune reruns the suite when a setting that changes its result does', () => 
   assert.equal(rules.length, 3);
   for (const rule of rules) {
     const suite = rule.includes('(alias test-perf)')
-      ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
+      ? [] : ['HAZEL_TEST_SHARD', 'HAZEL_TEST_LAWS', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
         'QCHECK_LONG_FACTOR'];
     const names = [...suite, 'NODE_OPTIONS', 'ALCOTEST_QUICK_TESTS',
       'ALCOTEST_TAGS', 'ALCOTEST_BAIL', 'HAZEL_TEST_RERUN'];
@@ -547,6 +547,7 @@ function runProgram(js, args, env = {}) {
   const inherited = { ...process.env };
   // These would change which tests run.
   delete inherited.HAZEL_TEST_SHARD;
+  delete inherited.HAZEL_TEST_LAWS;
   delete inherited.ALCOTEST_QUICK_TESTS;
   delete inherited.ALCOTEST_TAGS;
   const report = path.join(cwd, 'junit_tests.xml');
@@ -618,6 +619,14 @@ test('an empty shard fails if Alcotest rejects how it was run', runner, () => {
   expectStatus(REJECTED, ['-q', '-q'], shard);
   expectStatus(REJECTED, ['-q'], { ...shard, ALCOTEST_COLOR: 'bad' });
   expectStatus(1, ['test', 'x'], shard);
+});
+
+test('law selection keeps a quick property and drops a slow example', runner, () => {
+  for (const which of ['all', 'HazelTests.Passes :: quick']) {
+    const { times } = expectStatus(0, [], { HAZEL_TEST_LAWS: which });
+    assert.match(times, /^Passes\tquick\t[0-9.]+\n$/);
+  }
+  expectStatus(3, [], { HAZEL_TEST_LAWS: 'HazelTests.Passes :: slow' });
 });
 
 test('a malformed HAZEL_TEST_SHARD is refused', runner, () => {

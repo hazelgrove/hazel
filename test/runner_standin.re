@@ -6,7 +6,10 @@ SuiteRunner.(
       (
         "Passes",
         [
-          Alcotest.test_case("quick", `Quick, () => ()),
+          QCheck_alcotest.to_alcotest(
+            ~speed_level=`Quick,
+            QCheck.Test.make(~name="quick", ~count=1, QCheck.unit, () => true),
+          ),
           Alcotest.test_case("slow", `Slow, () => ()),
         ],
       ),
