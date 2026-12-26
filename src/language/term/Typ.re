@@ -1283,20 +1283,26 @@ let bind_module_value = (ctx: Ctx.t, name: Var.t, id: Id.t): Ctx.t =>
   );
 
 /* Whether [ty], the annotation of a definition, puts it under a `typfun`. It is
-   read as written, through the names of aliases. */
-let rec annotation_puts_under_typfun = (ctx: Ctx.t, ty: t): bool =>
+   read as written, through the names of aliases. [in_term]: whether its names
+   are the term's (Ctx.lookup_in_term); in an alias's definition they are those
+   of statics. */
+let rec annotation_puts_under_typfun =
+        (~in_term=true, ctx: Ctx.t, ty: t): bool =>
   switch (ty.term) {
   | Parens(ty)
-  | Projector(_, ty) => annotation_puts_under_typfun(ctx, ty)
+  | Projector(_, ty) => annotation_puts_under_typfun(~in_term, ctx, ty)
   | Poly(tp, body) => puts_under_typfun(tp, body)
   | Var(x) =>
+    let x =
+      in_term ? Ctx.lookup_in_term(ctx, x) |> Option.value(~default=x) : x;
     switch (Ctx.lookup_tvar(ctx, x)) {
     /* A name by its definition, which names only earlier ones or itself. */
     | Some(Singleton({ term: Var(y), _ })) when TyVar.equal(x, y) => false
-    | Some(Singleton(ty)) => annotation_puts_under_typfun(ctx, ty)
+    | Some(Singleton(ty)) =>
+      annotation_puts_under_typfun(~in_term=false, ctx, ty)
     | Some(Abstract | Called(_))
     | None => false
-    }
+    };
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
