@@ -106,7 +106,8 @@ let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let has_param: string => bool;
   let get_param: string => option(string);
-  /* `None` removes the param */
+  /* `None` removes the param. Every other param stays, one without a value
+     (`?wasm`) with an empty one (`?wasm=`), and of a repeated one all. */
   let set_param: (string, option(string)) => unit;
 };
 let navigate_probes:

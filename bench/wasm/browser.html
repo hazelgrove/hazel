@@ -7,7 +7,7 @@ const output = document.querySelector("#output");
 const log = value => { output.textContent += JSON.stringify(value) + "\n"; };
 const median = values => [...values].sort((a, b) => a - b)[values.length >> 1];
 const now = () => performance.now();
-const wasm = location.search.includes("wasm");
+const wasm = new URLSearchParams(location.search).has("wasm");
 const load = () => new Promise((resolve, reject) => {
   const start = now();
   const worker = new Worker("../../_build/default/src/web/www/" + (wasm ? "worker.bc.wasm.js" : "worker.js"));

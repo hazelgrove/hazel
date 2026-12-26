@@ -1,6 +1,5 @@
 open Js_of_ocaml;
 open Virtual_dom.Vdom;
-open Js_of_ocaml.Url;
 
 let get_elem_by_id = id => {
   let doc = Dom_html.document;
@@ -620,16 +619,39 @@ let when_browser_ready = (boot: unit => unit): unit => {
   };
 };
 
+class type search_params = {
+  pub get: Js.t(Js.js_string) => Js.meth(Js.opt(Js.t(Js.js_string)));
+  pub set: (Js.t(Js.js_string), Js.t(Js.js_string)) => Js.meth(unit);
+  pub delete: Js.t(Js.js_string) => Js.meth(unit);
+};
+class type url = {
+  pub hash: Js.readonly_prop(Js.t(Js.js_string));
+  pub href: Js.readonly_prop(Js.t(Js.js_string));
+  pub searchParams: Js.readonly_prop(Js.t(search_params));
+};
+
+/* The page's address, read and written in this one way, by the browser's own
+   URL. Js_of_ocaml's Url loses parameters without an equals sign, such as
+   ?wasm. None where there is no page, as in a worker or a test. */
+let address = (): option(Js.t(url)) =>
+  Js.Optdef.test(Js.Unsafe.global##.location)
+    ? Some(
+        Js.Unsafe.new_obj(
+          Js.Unsafe.global##._URL,
+          [|Js.Unsafe.inject(Js.Unsafe.global##.location##.href)|],
+        ),
+      )
+    : None;
+
 module Fragment = {
-  let get_current = () => {
-    let fragment_of_url = (url: Url.url): string =>
-      switch (url) {
-      | Http({ hu_fragment: str, _ })
-      | Https({ hu_fragment: str, _ })
-      | File({ fu_fragment: str, _ }) => str
-      };
-    Url.Current.get() |> Option.map(~f=fragment_of_url);
-  };
+  let get_current = () =>
+    Option.map(
+      address(),
+      ~f=url => {
+        let hash = Js.to_string(url##.hash);
+        Option.value(String.chop_prefix(hash, ~prefix="#"), ~default="");
+      },
+    );
 };
 
 let setPointerCapture = (e: Js.t(Dom_html.element), pointerId: int): unit =>
@@ -868,80 +890,31 @@ let on_page_leave = (f: unit => unit): unit => {
 };
 
 module QueryParams = {
-  /* Url.Current.get drops flags without an equals sign, such as ?wasm. */
-  let has_param = (name: string): bool =>
-    Js.Optdef.test(Js.Unsafe.global##.location)
-    && Js.to_bool(
-         Js.Unsafe.new_obj(
-           Js.Unsafe.global##._URLSearchParams,
-           [|Js.Unsafe.inject(Dom_html.window##.location##.search)|],
-         )##has(
-           Js.string(name),
-         ),
-       );
+  let get_param = (name: string): option(string) =>
+    Option.bind(address(), ~f=url =>
+      url##.searchParams##get(Js.string(name))
+      |> Js.Opt.to_option
+      |> Option.map(~f=Js.to_string)
+    );
 
-  let get_arguments = (url: Url.url): list((string, string)) =>
-    switch (url) {
-    | Http({ hu_arguments, _ }) => hu_arguments
-    | Https({ hu_arguments, _ }) => hu_arguments
-    | File({ fu_arguments, _ }) => fu_arguments
-    };
+  let has_param = (name: string): bool => Option.is_some(get_param(name));
 
-  let set_arguments = (url: Url.url, args: list((string, string))): Url.url =>
-    switch (url) {
-    | Http(u) =>
-      Http({
-        ...u,
-        hu_arguments: args,
-      })
-    | Https(u) =>
-      Https({
-        ...u,
-        hu_arguments: args,
-      })
-    | File(u) =>
-      File({
-        ...u,
-        fu_arguments: args,
-      })
-    };
-
-  let get_param = (name: string): option(string) => {
-    let q_opt =
-      Url.Current.get()
-      |> Option.map(~f=url =>
-           url
-           |> get_arguments
-           |> List.find(~f=((k, _)) => String.equal(k, name))
-         );
-    switch (q_opt) {
-    | Some(Some((_, v))) => Some(v)
-    | _ => None
-    };
-  };
-
-  let set_param = (name: string, value: option(string)) => {
-    Url.Current.get()
-    |> Option.iter(~f=url => {
-         let others =
-           get_arguments(url)
-           |> List.filter(~f=((k, _)) => !String.equal(k, name));
-         let args =
-           switch (value) {
-           | Some(value) => [(name, value), ...others]
-           | None => others
-           };
-
-         let new_url = set_arguments(url, args);
-         let href = Url.string_of_url(new_url);
-
-         Dom_html.window##.history##pushState(
-           Js.null,
-           Js.string(""),
-           Js.some(Js.string(href)),
-         );
-       });
-  };
+  let set_param = (name: string, value: option(string)) =>
+    Option.iter(
+      address(),
+      ~f=url => {
+        switch (value) {
+        | Some(value) =>
+          url##.searchParams##set(Js.string(name), Js.string(value))
+        | None => url##.searchParams##delete(Js.string(name))
+        };
+        Dom_html.window##.history##pushState(
+          Js.null,
+          Js.string(""),
+          Js.some(url##.href),
+        );
+      },
+    );
 };
 
 /* Navigate between the probe elements of a cell in document order.

@@ -90,7 +90,12 @@ module Page = {
       ("make_worker", Js.Unsafe.inject(fn(make))),
       (
         "location",
-        Js.Unsafe.obj([|("search", Js.Unsafe.inject(Js.string(search)))|]),
+        Js.Unsafe.obj([|
+          (
+            "href",
+            Js.Unsafe.inject(Js.string("http://localhost/" ++ search)),
+          ),
+        |]),
       ),
       (
         "setTimeout",
