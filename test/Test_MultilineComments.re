@@ -802,22 +802,29 @@ let tests = (
       let z = delete(text, 1, 10);
       check(string, "just after #", "# a\n## c\n  d #", printed(z));
     }),
-    run("Cmd+Backspace with a selection ending inside a comment", () => {
-      let z = at("1 + # first\nsecond #\n2", 0, 0);
-      let z =
-        Select.to_point(
-          ~measured=measure(z),
-          ~goal=
-            Point.{
-              row: 0,
-              col: 8,
-            },
-          z,
+    run("Cmd+Backspace deletes a selection that ends inside a comment", () => {
+      let selected =
+        at("1 + # first\nsecond #\n2", 0, 0)
+        |> (
+          z =>
+            Select.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 0,
+                  col: 8,
+                },
+              z,
+            )
         )
-        |> Option.value_exn
-        |> perform(_, [Destruct(Line(Left))]);
-      check(string, "from the focus", "1 + #rst\nsecond #\n2", printed(z));
-      check_point(0, 5, z);
+        |> Option.value_exn;
+      let after = by => printed(perform(selected, [Destruct(by)]));
+      check(
+        string,
+        "as Backspace does, not the row up to the focus",
+        after(Local(Left, ByChar)),
+        after(Line(Left)),
+      );
     }),
     run("uncommenting juxtaposed rows adds holes, not spaces", () => {
       /* `a b 1` needs operator holes, which print as spaces. Like typing or

@@ -95,13 +95,32 @@ let rec of_pat = (p: TermBase.Pat.t): option(t) => {
   };
 };
 
+/* What `module` binds is not quantified (ImplicitQuantification). As it is checked
+   as a `let`, the name that it binds is marked by a second id, which is nowhere
+   in the program. */
+let module_name_id = Id.derive_implicit(~salt="module-name");
+let is_module_name = (p: TermBase.Pat.t): bool =>
+  switch (p.annotation.ids) {
+  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
+  | [_]
+  | [] => false
+  };
+
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
 let rec to_pat = (mp: t): TermBase.Pat.t => {
   let at = (term: TermBase.Pat.term) =>
     IdTagged.fast_copy(rep_id(mp), IdTagged.fresh(term));
   switch (mp.term) {
-  | Var(name) => at(Var(name))
+  | Var(name) =>
+    let p = at(Var(name));
+    {
+      ...p,
+      annotation: {
+        ...p.annotation,
+        ids: [rep_id(mp), module_name_id(rep_id(mp))],
+      },
+    };
   | Asc(inner, typ) => at(Asc(to_pat(inner), typ))
   | Invalid(token) => at(Invalid(token))
   | EmptyHole => at(EmptyHole)

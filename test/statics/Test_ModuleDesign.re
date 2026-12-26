@@ -2046,7 +2046,8 @@ and ty =
   | List(ty)
   /* A type declared above, or one of a module above: `x0.T`. */
   | Named(string)
-  /* `a -> a`, for every `a`. */
+  /* `a -> a`, for every `a`; a `module`, which quantifies nothing, writes the
+     `poly`. */
   | Implicit
 and fault =
   | Right
@@ -2076,6 +2077,8 @@ let rec signature_text = (members: list(member)): string => {
            fun
            | Value(_, _, Too_many)
            | Module(_, _, Too_many) => None
+           | Value({ keyword: "module", _ } as l, Implicit, _) =>
+             line(l, "poly a -> " ++ ty_text(Implicit))
            | Value(l, ty, _) => line(l, ty_text(ty))
            | Type(name, ty, _) =>
              Some("type " ++ name ++ " = " ++ ty_text(ty))

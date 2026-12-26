@@ -1917,24 +1917,6 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
     )
   );
 
-/* What [on_line] does to the line `let x : t` of a signature, for the line
-   `module x : t`. */
-let on_module_line =
-    (on_line: Pat.t => Pat.t, mp: TermBase.MPat.t): TermBase.MPat.t =>
-  switch (mp.term, MPat.name(mp)) {
-  | (Asc(inner, t), Some(name)) =>
-    let line = Pat.fresh(Asc(Pat.fresh(Var(name)), t));
-    switch (on_line(line).term) {
-    | Asc(_, t) => {
-        ...mp,
-        term: Asc(inner, t),
-      }
-    | _ => mp
-    };
-  | (Asc(_), None)
-  | (Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _) => mp
-  };
-
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
 type in_exp = {
@@ -2361,10 +2343,7 @@ and resolve_vars_in_items =
                ...item,
                term: SigLet(on_line(ctx, p)),
              }
-           | SigModule(mp) => {
-               ...item,
-               term: SigModule(on_module_line(on_line(ctx), mp)),
-             }
+           | SigModule(_)
            | SigType(_)
            | Invalid(_)
            | EmptyHole
@@ -2708,11 +2687,12 @@ let show_vars_in_applied =
       )
       |> ignore
     );
+  let in_all_types = lazy(List.concat_map(tys, ~f=occurrences(ctx)));
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
   let site_tag = {
     let tagged =
-      List.concat_map(tys, ~f=occurrences(ctx))
+      Lazy.force(in_all_types)
       |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
            switch (bound_at) {
            | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
@@ -2745,6 +2725,27 @@ let show_vars_in_applied =
     let binding = ({ var, bound_at, _ }) => (var, bound_at);
     let same_binding = ((x, id), (x', id')) =>
       TyVar.equal(x, x') && Option.equal(Id.equal, id, id');
+    /* Whether a name, which can have primes of its own, is taken: by a
+       variable in the types shown, or by one in ctx. */
+    let is_taken = (name: string): bool => {
+      let is_name = x => String.equal(TyVar.written(x), name);
+      List.exists(occurrences @ Lazy.force(in_all_types), ~f=({ var, _ }) =>
+        is_name(var)
+      )
+      || List.exists(
+           ctx.entries,
+           ~f=
+             fun
+             | Ctx.TVarEntry({ name, _ }) => is_name(name)
+             | VarEntry(_)
+             | ConstructorEntry(_)
+             | LivelitEntry(_) => false,
+         );
+    };
+    let rec free_tag = (written: string, given: list(string), tag: string) =>
+      is_taken(written ++ tag)
+      || List.mem(given, written ++ tag, ~equal=String.equal)
+        ? free_tag(written, given, tag ++ "'") : tag;
     /* The tag of each shadowed binding with no site. */
     let primes =
       List.fold(occurrences, ~init=[], ~f=(primes, occurrence) =>
@@ -2755,12 +2756,12 @@ let show_vars_in_applied =
           : [
             (
               binding(occurrence),
-              String.make(
-                1
-                + List.count(primes, ~f=(((x, _), _)) =>
-                    same_written(x, occurrence.var)
-                  ),
-                '\'',
+              free_tag(
+                TyVar.written(occurrence.var),
+                List.map(primes, ~f=(((x, _), tag)) =>
+                  TyVar.written(x) ++ tag
+                ),
+                "'",
               ),
             ),
             ...primes,
@@ -4830,9 +4831,10 @@ let unroll = (ctx: Ctx.t, ty: t): option(t) =>
   | None => Some(ty)
   };
 
-/* One step of unfolding, the only one: whatever has to see through a
-   recursive type takes this step, or repeats it (unfold_recursive). Its
-   result is reduced to its head, and may be recursive again. */
+/* One step of looking through a recursive type. [unroll] gives only its
+   definition, as written. Whatever has to see through a recursive type takes
+   this step, or repeats it (unfold_recursive). Its result is reduced to its
+   head, and may be recursive again. */
 type unfolding =
   | Unfolded(t)
   | Loop(t)

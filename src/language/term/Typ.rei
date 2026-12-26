@@ -383,8 +383,7 @@ let bind_member_params: (Ctx.t, TPat.t) => (Ctx.t, TPat.t);
    around it is named by the site that declares the member ([Sig.declarations]);
    the member itself keeps its name, which is its label. A name ctx does not
    bind is left as written, as is one that the expression of a ProofOf type
-   binds itself. [on_line] is first given each `let` line of a signature, and
-   each `module` line as if it were one,
+   binds itself. [on_line] is first given each `let` line of a signature,
    where the ctx is in scope that it is read in: a type that the user wrote is
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
@@ -403,7 +402,7 @@ type shown_var = {
      variable with a site, `~` and the start of the site's id, as much of
      it as tells apart the sites of that name in the types shown together;
      otherwise primes, one more for each such binding of the name in the
-     type. */
+     type, and as many as make a name that nothing there has. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the
@@ -860,6 +859,9 @@ let is_unknown: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
+/* Whether an expected type is only what the form around asks for, and holds
+   nothing that the program says: none, a function (of an application), or what
+   takes types (of a type application). */
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;

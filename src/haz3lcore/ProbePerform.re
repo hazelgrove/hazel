@@ -731,7 +731,7 @@ let toggle_target =
       syntax.term_data,
       syntax.measured,
     )
-    |> Option.map(~f=id => (id, Zipper.unselect(z)))
+    |> Option.map(~f=id => (id, Move.unselect_at_focus(z)))
   };
 
 let go =
