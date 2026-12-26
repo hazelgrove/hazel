@@ -255,30 +255,34 @@ let tests = (
   "ImplicitQuantification.Display",
   [
     test_case(
-      "inspector shows implicit poly in Ana(InternallyInconsistent) with setting off",
+      "the inspector distinguishes an inferred unknown from inconsistent elements",
       `Quick,
       () => {
-        /* `id` has implicit `poly a -> a -> a` and `fun (x : ?) -> x` has
-           `? -> ?`, which have no meet, while `[?]` expects elements
-           consistent with `?`. Even with the setting off, the
-           `Ana(InternallyInconsistent _)` arm must show `poly a ->` so the
-           user can see why the types conflict. */
         let src = {|let id : a -> a = fun x -> x in let xs : [?] = [id, fun (x : ?) -> x] in xs|};
+        let id = find_exp_info(src, ~f=is_var("id"));
+        /* A type hole is drawn by the editor. It has no inner text. */
+        check(string, src, "? -> ?", Typ.pretty_print(id.syn_ty));
+        check(
+          string,
+          src,
+          ": -> equals expected type",
+          inspect_exp(~show_implicit_quantifiers=false, id) |> words,
+        );
+        /* For a genuine conflict show the implicit poly even when hidden. */
+        let src = {|let id : a -> a = fun x -> x in let xs : [?] = [id, 1] in xs|};
         let list_info =
           find_exp_info(src, ~f=info =>
             Poly.equal(info.cls, Cls.Exp(ListLit))
           );
         let id_ty = find_exp_info(src, ~f=is_var("id")).elab_syn_ty;
-        let fn_exp = parse_exp({|fun (x : ?) -> x|});
-        let fn_ty =
-          Option.value_exn(type_of(~static_map=statics(fn_exp), fn_exp));
+        let int_ty = Typ.temp(Atom(Int));
         let message =
           Message.Exp(
             Common(
               Ana(
                 InternallyInconsistent({
                   ana: list_info.ana,
-                  nomeet: [id_ty, fn_ty],
+                  nomeet: [id_ty, int_ty],
                 }),
               ),
             ),
@@ -423,7 +427,7 @@ let tests = (
       },
     ),
     test_case(
-      "a constructor reads as declared where nothing says its type arguments",
+      "the inspector distinguishes bare, partially inferred and specialized constructors",
       `Quick,
       () => {
         let res = "type Res(err, ok) = + Bad(err) + Good(ok) in ";
@@ -442,7 +446,7 @@ let tests = (
         List.iter(
           [
             ("Bad", ": err -> Res ( err , ok )"),
-            ("Good(3)", ": ok -> Res ( err , ok )"),
+            ("Good(3)", ": Int -> Res ( a , Int )"),
             (
               "(Bad : Int -> Res(Int, Bool))",
               ": Int -> Res ( Int , Bool ) equals expected type",

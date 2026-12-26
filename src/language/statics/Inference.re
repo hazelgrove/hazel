@@ -13,6 +13,7 @@ type known = {
   /* A solved argument with no evidence (None) stays distinct from
      one given a ? (Some(?)), also across walks. Both run at ?. */
   types: Id.Map.t(option(Typ.t)),
+  joined: Id.Map.t(option(Typ.t)),
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
@@ -21,6 +22,7 @@ let nothing_known = {
   computed: false,
   display: None,
   variables: [],
+  joined: Id.Map.empty,
   types: Id.Map.empty,
   refused: Id.Map.empty,
 };
@@ -38,10 +40,14 @@ type t = {
   mutable inferred_use: bool,
   mutable parameters: list(Id.t),
   root: Id.t,
+  /* Wrappers matter for scope, but a parenthesized constructor is
+     still the entire definition. */
+  unwrapped_root: Id.t,
   around: option(t),
   known,
   /* Nothing is looked for any more. */
   is_last: bool,
+  mutable joined: Id.Map.t(option(Typ.t)),
   mutable uses: list(use), /* the latest first */
   mutable facts: list(Solver.fact), /* the latest first */
   /* The definitions that were solved, by their ids, each with what its solution
@@ -273,7 +279,10 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
 
 let alike = (t, ctx, tys) =>
   if (is_looking(t) && List.exists(tys, ~f=Typ.is_open)) {
-    switch (tys) {
+    /* Start with the settled types, so a meet of two open types
+       cannot hide which of them still needs labels from a third. */
+    let (open_, closed) = List.partition_tf(tys, ~f=Typ.is_open);
+    switch (closed @ open_) {
     | [] => ()
     | [ty, ...tys] =>
       let _: Typ.t =
@@ -527,6 +536,8 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       inferred_use: false,
       parameters: [],
       root,
+      unwrapped_root: Exp.rep_id(Exp.strip_wrappers(term)),
+      joined: known.joined,
       around,
       known,
       is_last: walks > max_walks,
@@ -553,6 +564,17 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
         ? alternative : (result, t.facts);
     };
     switch (t.uses) {
+    /* The failed meet gave a provisional ? to the surrounding
+       expression. Discard it before solving, e.g. id([id, fun (x : Int) -> x]). */
+    | _ when !phys_equal(known.joined, t.joined) =>
+      go(
+        generalize,
+        walks + 1,
+        {
+          ...known,
+          joined: t.joined,
+        },
+      )
     | _ when introduced && !List.is_empty(known.variables) =>
       /* A use such as x.a can require a dynamic type without giving a
          type to x. Check it as before instead of introducing a mark. */
@@ -663,33 +685,10 @@ let solve = (~around, given, m, walk) =>
     (info, elab, m);
   };
 
-/* The outermost `poly`s of [ty], each instantiated by [args_of], which is given
-   its binders and the number of those before. */
-let instantiate_polys =
-    (ctx: Ctx.t, ty: Typ.t, ~args_of: (int, list(TPat.t)) => list(Typ.t))
-    : (list(list(Typ.t)), Typ.t) => {
-  let rec go = (i, groups, ty) =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    /* It has no variables to find an argument for. */
-    | Poly(tp, _) when TPat.binds_any_number(tp) => (List.rev(groups), ty)
-    | Poly(tp, body) =>
-      let binders = TPat.binders_of(tp);
-      let args = args_of(i, binders);
-      go(
-        i + List.length(binders),
-        [args, ...groups],
-        Typ.subst_many(args, binders, body),
-      );
-    /* Only a `poly` takes type arguments. */
-    | _ => (List.rev(groups), ty)
-    };
-  go(0, [], ty);
-};
-
 let at = (ctx, ty, groups) => {
   let args = List.concat(groups);
   snd(
-    instantiate_polys(ctx, ty, ~args_of=(i, binders) =>
+    MatchedTyp.instantiate_polys(ctx, ty, ~args_of=(i, binders) =>
       List.mapi(binders, ~f=(j, _) =>
         List.nth(args, i + j)
         |> Option.value(~default=Unknown(Internal) |> Typ.temp)
@@ -698,6 +697,22 @@ let at = (ctx, ty, groups) => {
   );
 };
 
+/* A bare constructor is an instance even without an expectation,
+   unless it is the whole definition. A polymorphic sum can also
+   come through a name, as in let n = None in [n]. */
+let nested_use = (t, ctx, e: Exp.t, syn: Typ.t) =>
+  switch (syn.term) {
+  | Poly(_, body)
+      when !Id.equal(t.unwrapped_root, Exp.rep_id(Exp.strip_wrappers(e))) =>
+    switch (e.term) {
+    | Constructor(_, None) => true
+    /* A reference to a nullary value need not be a constructor token. */
+    | _ => Option.is_some(Typ.get_sum_constructors(ctx, body))
+    }
+  /* A monomorphic value needs no instance. */
+  | _ => false
+  };
+
 let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
   if (!is_poly(ctx, syn) || is_poly(ctx, ana)) {
     None;
@@ -705,7 +720,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
     let site = Exp.rep_id(e);
     let unknowns = ref([]);
     let (groups, ty) =
-      instantiate_polys(ctx, syn, ~args_of=(i, binders) =>
+      MatchedTyp.instantiate_polys(ctx, syn, ~args_of=(i, binders) =>
         List.mapi(
           binders,
           ~f=(j, binder) => {
@@ -808,6 +823,114 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
       };
     };
   };
+
+/* A polymorphic function can stand alone. In [id, fun (x : Int) -> x]
+   only the join asks for its instance. Constructors are already uses
+   on the first walk, even in a chain of branches. */
+let rec at_join = (t, ctx, m, sites, tys) => {
+  let poly = is_poly(ctx);
+  if (List.exists(tys, ~f=poly)) {
+    let neighbors =
+      List.filter(tys, ~f=ty => !poly(ty) && !Typ.is_unknown(ty));
+    switch (Typ.meet_all(~empty=Typ.unsettled, ctx, neighbors)) {
+    | Some(ana) when !Typ.is_unknown(ana) =>
+      List.iter2_exn(
+        sites,
+        tys,
+        ~f=(e: Info.exp, syn) => {
+          let id = Exp.rep_id(e.user_term);
+          if (!Id.Map.mem(t.joined, id)) {
+            switch (instantiate(t, e.typ_ctx, e.user_term, ~ana, ~syn)) {
+            | Some((At(_), _)) =>
+              let expected = Typ.is_open(ana) ? None : Some(ana);
+              t.joined = Id.Map.set(t.joined, ~key=id, ~data=expected);
+            | Some((NotFound(_), _))
+            | None => ()
+            };
+          };
+        },
+      )
+    | Some(_)
+    | None => ()
+    };
+  } else {
+    /* The same join inside tuple literals, in the field order that
+       statics recorded. Only fields already lined up may agree. */
+    let entries = (e: Info.exp, ty: Typ.t) => {
+      let id = Exp.rep_id(Exp.strip_wrappers(e.user_term));
+      let e = Option.value(StaticsBase.Map.lookup_exp(id, m), ~default=e);
+      switch (e.label_inference, ty.term) {
+      | (Some(MultiLabelInference({ matched, _ })), Prod(fields))
+          when List.length(matched) == List.length(fields) =>
+        List.map2_exn(matched, fields, ~f=(id, field) =>
+          Option.map(StaticsBase.Map.lookup_exp(id, m), ~f=info =>
+            (info, field)
+          )
+        )
+        |> Option.all
+      /* Only aligned tuple literals supply sites for a fieldwise join. */
+      | _ => None
+      };
+    };
+    switch (
+      List.map2_exn(sites, tys, ~f=entries)
+      |> Option.all
+      |> Option.bind(~f=List.transpose)
+    ) {
+    | None => ()
+    | Some(columns) =>
+      List.iter(
+        columns,
+        ~f=column => {
+          let (es, fields) = List.unzip(column);
+          let same = TupleEntry.labels_agree(List.hd_exn(fields));
+          if (List.for_all(fields, ~f=f => Poly.equal(same(f), Some(true)))) {
+            at_join(t, ctx, m, es, List.map(fields, ~f=TupleEntry.value));
+          };
+        },
+      )
+    };
+  };
+};
+
+/* An inferred instance can supply a type, but where its neighbours
+   already say that type, keep their spelling. */
+let meet_named = (~sites=[], ~empty, ctx, tys) => {
+  let inferred = (e: Info.exp) =>
+    switch (Exp.strip_wrappers(e.program.program_term)) {
+    | { term: Ap(_, fn, _), _ } =>
+      ImplicitQuantification.is_implicit_typap(Exp.strip_wrappers(fn))
+    | e => ImplicitQuantification.is_implicit_typap(e)
+    };
+  let met = Typ.meet_all(~empty, ctx, tys);
+  switch (met) {
+  | Some(ty) when List.exists(sites, ~f=inferred) =>
+    let others =
+      List.filter_map(List.zip_exn(sites, tys), ~f=((e, t)) =>
+        inferred(e) ? None : Some(t)
+      );
+    switch (Typ.meet_all(~empty, ctx, others)) {
+    | Some(name) when Typ.equal_up_to_aliases(ctx, name, ty) => Some(name)
+    | Some(_)
+    | None => met
+    };
+  | Some(_)
+  | None => met
+  };
+};
+
+let meet_all = (t, ctx, m, ~empty, sites, tys) => {
+  let met = meet_named(~sites, ~empty, ctx, tys);
+  alike(t, ctx, tys);
+  if (!t.is_last && Option.is_none(met)) {
+    at_join(t, ctx, m, sites, tys);
+  };
+  met;
+};
+
+let requested = (t: t, e) =>
+  Id.Map.is_empty(t.known.joined)
+    ? None : Id.Map.find(t.known.joined, Exp.rep_id(e));
 
 /* The outermost application has the id of the expression, so that a probe there
    sees the instance. What is inserted has an implicit id at its type arguments,

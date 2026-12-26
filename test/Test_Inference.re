@@ -1,6 +1,6 @@
 /* Laws of the type arguments that a program leaves out (docs/type-inference.md),
    on the programs of Test_ImplicitQuantificationLaws, which writes them out:
-   here they are left out of every function that is applied. The two programs
+   here they are left out of applied functions and constructors. The two programs
    have the same ids, so that they are compared term by term. */
 open Alcotest;
 open Language;
@@ -10,7 +10,8 @@ module Written = Test_ImplicitQuantificationLaws;
 
 /* What each `f@<...>` that was left out was, by the id of `f`, which is now its
    instance. */
-let leave_out = (e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
+let leave_out =
+    (~constructors_only=false, e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
   let left_out = ref(Id.Map.empty);
   let rec bare = (e: Exp.t): Exp.t =>
     switch (e.term) {
@@ -23,7 +24,12 @@ let leave_out = (e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
       ~f_exp=
         (continue, e) =>
           switch (e.term) {
-          | Ap(direction, { term: TypAp(_), _ } as instance, arg) =>
+          | TypAp({ term: Constructor(_), _ } as f, _) =>
+            left_out :=
+              Id.Map.set(left_out^, ~key=Exp.rep_id(f), ~data=Exp.rep_id(e));
+            continue(f);
+          | Ap(direction, { term: TypAp(_), _ } as instance, arg)
+              when !constructors_only =>
             let f = bare(instance);
             left_out :=
               Id.Map.set(
@@ -35,7 +41,7 @@ let leave_out = (e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
               ...e,
               term: Ap(direction, f, arg),
             });
-          /* only what is applied says what its type arguments are */
+          /* Keep other explicit instances used as values. */
           | _ => continue(e)
           },
       e,
@@ -126,7 +132,7 @@ let is_up_to_unknowns = (ctx, ty, ty') =>
 let show_marks = List.map(~f=((_, mark)) => Mark.show(mark));
 
 /* The type arguments that statics found, by the id of what they are for. Those
-   of a constructor it finds by another rule, and can be `?`. */
+   of a constructor are recorded in the same way. */
 let found_in = (elaborated: Exp.t): Id.Map.t(list(Typ.t)) => {
   let found = ref(Id.Map.empty);
   let rec groups = (e: Exp.t): list(Typ.t) =>
@@ -136,18 +142,11 @@ let found_in = (elaborated: Exp.t): Id.Map.t(list(Typ.t)) => {
     /* what they are applied to */
     | _ => []
     };
-  let rec is_of_constructor = (e: Exp.t): bool =>
-    switch (e.term) {
-    | TypAp(f, _) => is_of_constructor(f)
-    | Constructor(_) => true
-    /* a value of another kind */
-    | _ => false
-    };
   let _: Exp.t =
     Exp.map_term(
       ~f_exp=
         (continue, e) => {
-          switch (is_of_constructor(e) ? [] : groups(e)) {
+          switch (groups(e)) {
           | [] => ()
           | [_, ..._] as groups =>
             /* The outermost application comes first, and has the id. */
@@ -448,6 +447,45 @@ let pair = "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in ";
 
 /* What a program without errors is. */
 let examples = [
+  ("length([None, None])", "2"),
+  ("None == None", "true"),
+  ("(None,None) == (Some(1),None)", "false"),
+  ("let f = fun x -> x == None in (f(None), f(Some(1)))", "(true,false)"),
+  (
+    "let f = fun o -> case o | None => true | _ => false end in f(None)",
+    "true",
+  ),
+  ("let f = fun x -> if true then x else None in f(Some(1))", "Some(1)"),
+  ("let f = fun g -> if false then None else g(1) in f(Some)", "Some(1)"),
+  ("let f = fun xs -> case xs | [None] => 1 | _ => 0 end in f([None])", "1"),
+  (
+    "let f = fun p -> case p | (None, n) => n | _ => 100 end in f((None, 1))",
+    "1",
+  ),
+  (
+    "module M = { type T(a) = + Pack(a) + E; let e = E; let mk = fun x -> Pack(x) } in [M.e, M.mk(true)]",
+    "type T(a) = + Pack(a) + E in [E@<?>, Pack@<?>(true)]",
+  ),
+  (
+    "let e = (type T(a) = + Pack(a) + E in E) in let mk = (type T(a) = + Pack(a) + E in fun x -> Pack(x)) in [mk(1),e]",
+    "type T(a) = + Pack(a) + E in [Pack@<?>(1), E@<?>]",
+  ),
+  ("let n = None in case n | None => 0 | Some(x) => x end", "0"),
+  (
+    "let r = (name=\"a\", age=None) in case r.age | None => 0 | Some(x) => x end",
+    "0",
+  ),
+  (
+    "let f = fun (x : Int) -> None in case f(3) | None => 0 | Some(x) => x end",
+    "0",
+  ),
+  ("case (None, Some(1)) | (None, Some(y)) => y | _ => 0 end", "1"),
+  (
+    "type Result(e,a) = + Error(e) + Ok(a) in let fail = fun m -> Error(m) in if false then Ok(1) else fail(\"neg\")",
+    "Error(\"neg\")",
+  ),
+  ("let n = (None) in n@<Int>", "None@<Int>"),
+  ("let f : ? = Some in f@<Int>(3)", "Some@<Int>(3)"),
   (id ++ "id(1)", "1"),
   (id ++ "1 |> id", "1"),
   (id ++ "(id)(1)", "1"),
@@ -692,6 +730,10 @@ let tuple_examples = {
   let keep = "let keep : [a] -> [a] = fun xs -> xs in ";
   let mixed = "id@<[?]>";
   [
+    (
+      id ++ "id@<[Option(Int)]>([None@<Int>,Some@<Int>(1)])",
+      Ok("[None@<Int>,Some@<Int>(1)]"),
+    ),
     (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
     /* Learning the first argument of f moves the error from g to true. */
     (
@@ -915,6 +957,16 @@ let inner_uses = [
 let nested_examples = {
   let f = "let f : [?] -> Int = fun x -> 1 in ";
   [
+    id
+    ++ "let o : Option((a=Int,b=Int)) = id@<Option((a=Int,b=Int))>(Some(b=3,a=1)) in o",
+    id
+    ++ "let o : Option((a=Int,b=Int)) = id@<Option((a=Int,b=Int))>(id@<Option((a=Int,b=Int))>(Some(3,1))) in o",
+    id ++ "id@<[Bool]>([id@<Bool>(false)])",
+    id ++ "id@<[[Int]]>([id@<[Int]>(5 :: [])])",
+    "type T(a) = + E(Int) in let w : T(Int) = E@<Int>(1) in E@<Int>(2) :: [w]",
+    id ++ "id@<[?]>([(a=1,b=2),3])",
+    id ++ "id@<[?]>([(a=1,b=2),id@<Int>(3)])",
+    id ++ "id@<[?]>([id@<Int>(3),true])",
     id ++ "id@<[?]>([1,true])",
     id ++ p ++ "id@<[?]>([p,3])",
     id ++ p ++ "id@<[?]>([p,true])",
@@ -1071,8 +1123,8 @@ let same_program =
   }).
     exp;
 
-let tuples_as_written = (~well_typed=false, p) => {
-  let { written, left_out, instances } = program_of(p);
+let as_written_program =
+    (~well_typed=false, { written, left_out, instances }) => {
   let (m, el) = checked(left_out);
   let (m', el') = checked(written);
   /* When both programs acquire the same spurious error (as at [?]),
@@ -1095,6 +1147,210 @@ let tuples_as_written = (~well_typed=false, p) => {
     !List.is_empty(marks_by_id(m))
     || same_result(Written.result(el), Written.result(el'))
   );
+};
+
+let tuples_as_written = (~well_typed=false, p) =>
+  as_written_program(~well_typed, program_of(p));
+
+/* docs/constructor-inference.md, in order. Use the written program as
+   the reference for every term. Write ? for a parameter without evidence. */
+type outcome =
+  | Same
+  | Mismatch
+  | Schema
+  | Shadowed;
+
+let constructors = {
+  let result = "type Result(e,a) = + Error(e) + Ok(a) in ";
+  let choice = "type Choice(a,b) = + Left(a) + Right(b) in ";
+  let ghost = "type Ghost(a) = + Tag(Int) in ";
+  let chain = "type Chain(a) = + Nil + Cons(a, Chain(a)) in ";
+  let tree = "type Tree(a) = + Leaf + Node(Tree(a),a,Tree(a)) in ";
+  let point = "let p : Option((a=Int,b=Int)) = Some@<(a=Int,b=Int)>(a=1,b=2) in ";
+  let box = "type Pair(a) = + Box(x=a,y=a) in ";
+  let pack = "module M = { type T(a) = + Pack(a) } in type Box = M.T in ";
+  let map = "let map : ([a],a -> b) -> [b] = fun (xs,f) -> case xs | [] => [] | x :: ys => f(x) :: map@<a,b>(ys,f) end in ";
+  let shared = "type First(a) = + Shared(a) + One in type Second(a) = + Shared(a) + Two in ";
+  [
+    ("Some@<Int>(3)", Same),
+    ("Some@<Int>(3) + 1", Mismatch),
+    ("None@<Int>", Schema),
+    ("[None@<Int>, Some@<Int>(3)]", Same),
+    ("[Some@<Int>(3), None@<Int>]", Same),
+    ("if true then None@<Int> else Some@<Int>(3)", Same),
+    ("let f : Option(Int) -> Int = fun _ -> 1 in f(None@<Int>)", Same),
+    ("let x : Option(Int) = None@<Int> in x", Same),
+    ("case None@<Int> | None => 0 | Some(x) => x end", Same),
+    ("case Some@<Int>(3) | None => 0 | Some(x) => x end", Same),
+    (result ++ "Error@<Bool,?>(true)", Same),
+    (result ++ "[Error@<Bool,Int>(true), Ok@<Bool,Int>(1)]", Same),
+    (
+      result ++ "if false then Error@<Bool,Int>(true) else Ok@<Bool,Int>(1)",
+      Same,
+    ),
+    (
+      result
+      ++ "let f : Result(Bool,Int) -> Int = fun _ -> 1 in f(Error@<Bool,Int>(true))",
+      Same,
+    ),
+    (
+      result ++ "let x : Result(Bool,Int) = Error@<Bool,Int>(true) in x",
+      Same,
+    ),
+    (
+      result ++ "case Error@<Bool,?>(true) | Error(b) => b | Ok(_) => false end",
+      Same,
+    ),
+    (choice ++ "Left@<Int,?>(1)", Same),
+    (choice ++ "[Right@<Int,Bool>(true),Left@<Int,Bool>(1)]", Same),
+    (choice ++ "let x : Choice(Int,?) = Left@<Int,?>(1) in x", Same),
+    (ghost ++ "Tag@<?>(1)", Same),
+    (ghost ++ "let x : Ghost(Bool) = Tag@<Bool>(1) in x", Same),
+    (chain ++ "Cons@<Int>(1,Nil@<Int>)", Same),
+    (chain ++ "Cons@<Int>(1,Cons@<Int>(2,Nil@<Int>))", Same),
+    (chain ++ "[Nil@<Int>,Cons@<Int>(1,Nil@<Int>)]", Same),
+    (tree ++ "Node@<Int>(Leaf@<Int>,1,Leaf@<Int>)", Same),
+    (
+      tree ++ "Node@<Int>(Node@<Int>(Leaf@<Int>,2,Leaf@<Int>),1,Leaf@<Int>)",
+      Same,
+    ),
+    (point ++ "p == Some@<(a=Int,b=Int)>((1,2))", Same),
+    (point ++ "Some@<(a=Int,b=Int)>((1,2)) == p", Same),
+    (point ++ "[p,Some@<(a=Int,b=Int)>((1,2))]", Same),
+    (box ++ "Box@<Int>(1,2)", Same),
+    (box ++ "Box@<Int>(y=2,x=1)", Same),
+    (pack ++ "Pack@<Int>(3)", Same),
+    (pack ++ "let x : M.T(Int) = Pack@<Int>(3) in x", Same),
+    ("map([1,2],Some@<?>)", Same),
+    (map ++ "map@<Int,Option(Int)>([1,2],Some@<Int>)", Same),
+    (shared ++ "Shared@<Int>(1)", Same),
+    (shared ++ "let x : First(Int) = Shared@<Int>(1) in x", Shadowed),
+    ("Some@<?>(?)", Same),
+    ("[None@<Int>,?,Some@<Int>(3)]", Same),
+    (
+      point ++ "[Some@<(a=Int,b=Int)>(1,2),Some@<(a=Int,b=Int)>(1,2),p]",
+      Same,
+    ),
+    (
+      "type T = rec R -> rec S -> abs a -> + Leaf + Two(S(a)) in let x : T(Int) = Two@<Int>(Leaf@<Int>) in x",
+      Same,
+    ),
+    (
+      "type T = rec R -> abs a -> rec S -> + Leaf + One(R(a)) + Two(S) in let x : T(Int) = Two@<Int>(Leaf@<Int>) in x",
+      Same,
+    ),
+    (
+      "type P(a) = + E(Int) + F(P((a,a))) in let w : P(Int) = E(1) in [E@<Int>(1),w]",
+      Same,
+    ),
+    ("type P(a) = + E(Int) in let w : P(Int) = E(1) in [w,E@<Int>(1)]", Same),
+    (
+      "type A(k) = + X(A(k)) + E in let a : A(Int) = E@<Int> in if true then a else E@<Int>",
+      Same,
+    ),
+    ("let p : Option((x=Int)) = Some(x=1) in Some@<(x=Int)>(1) == p", Same),
+    (
+      "[(x=Some@<Int>(1),y=None@<Bool>),(x=None@<Int>,y=Some@<Bool>(true))]",
+      Same,
+    ),
+    /* A constructor is a use even when no join can ask for it. */
+    ("None@<Int> :: [Some@<Int>(1)]", Same),
+    ("let xs : [Option(Int)] = [Some@<Int>(1)] in None@<Int> :: xs", Same),
+    ("[Some@<Int>(1)] @ [None@<Int>]", Same),
+    ("[None@<Int>] @ [Some@<Int>(1)]", Same),
+    ("[[None@<Int>], [Some@<Int>(1)], []]", Same),
+    ("if true then [None@<Int>] else [Some@<Int>(1)]", Same),
+    ("[None@<Int>] == [Some@<Int>(1)]", Same),
+    (
+      "[Some@<Option(Int)>(None@<Int>), Some@<Option(Int)>(Some@<Int>(1))]",
+      Same,
+    ),
+    (
+      "Some@<Option(Int)>(None@<Int>) == Some@<Option(Int)>(Some@<Int>(1))",
+      Same,
+    ),
+    (
+      result
+      ++ "[Ok@<String,Option(Int)>(None@<Int>), Error@<String,Option(Int)>(\"x\"), Ok@<String,Option(Int)>(Some@<Int>(1))]",
+      Same,
+    ),
+    (
+      "[Some@<(Option(Int),Int)>((None@<Int>,1)), Some@<(Option(Int),Int)>((Some@<Int>(2),3))]",
+      Same,
+    ),
+    (
+      "let f = if true then fun (x : Int) -> None@<Int> else fun (x : Int) -> Some@<Int>(x) in f(2)",
+      Same,
+    ),
+    (
+      chain
+      ++ "Cons@<Option(Int)>(None@<Int>, Cons@<Option(Int)>(Some@<Int>(1), Nil@<Option(Int)>))",
+      Same,
+    ),
+    (
+      id
+      ++ "let r : (Option(String), Bool) = id(id((None@<String>, false))) in r",
+      Same,
+    ),
+    (
+      "let fold : ([a], b, (b, a) -> b) -> b = fun (xs, z, f) -> case xs | [] => z | x :: r => fold(r, f(z, x), f) end in fold([1, 5, 2], None@<Int>, fun (acc : Option(Int), x : Int) -> Some@<Int>(x))",
+      Same,
+    ),
+    (
+      tree
+      ++ "let get : (Option(a), a) -> a = fun (o, fallback) -> case o | None => fallback | Some(x) => x end in let r : Tree(Bool) = get(Some@<Tree(Bool)>(Node@<Bool>(Leaf@<Bool>,false,Leaf@<Bool>)),Leaf@<Bool>) in r",
+      Same,
+    ),
+  ];
+};
+
+let check_constructor = ((src, expected)) => {
+  let written = AtOnce.exp(src);
+  let (left_out, instances) = leave_out(~constructors_only=true, written);
+  let (m, el) = checked(left_out);
+  switch (expected) {
+  | Same
+  | Mismatch =>
+    check(
+      bool,
+      src,
+      true,
+      as_written_program({
+        written,
+        left_out,
+        instances,
+      }),
+    );
+    switch (expected) {
+    | Same => check(list(string), src, [], messages(m))
+    | _ =>
+      check(
+        list(string),
+        src,
+        ["Expecting type Int but got inconsistent type Option(Int)"],
+        messages(m),
+      )
+    };
+  | Schema =>
+    check(list(string), src, [], messages(m));
+    check(
+      string,
+      src,
+      "poly a -> Option(a)",
+      Typ.pretty_print(
+        snd(Option.value_exn(type_at(m, Exp.rep_id(left_out)))),
+      ),
+    );
+  | Shadowed =>
+    check(list(string), src, [], messages(m));
+    check(int, src, 1, List.length(messages(fst(checked(written)))));
+    check(
+      bool,
+      src,
+      true,
+      same_result(Written.result(el), AtOnce.exp("Shared(1)")),
+    );
+  };
 };
 
 /* The list has the same elements after a permutation. Compare by the ids
@@ -1150,6 +1406,11 @@ let list_order = p => {
          Statics.Map.lookup_exp(id, m')
          |> Option.exists(~f=other =>
               Poly.equal(labels(info), labels(other))
+              && Typ.equal_up_to_aliases(
+                   info.typ_ctx,
+                   info.syn_ty,
+                   other.syn_ty,
+                 )
             )
        /* The permutation moves expressions. Only their labels and
           entry order are compared here. */
@@ -1166,7 +1427,9 @@ let tuple_law = (~quick, name, holds) =>
     QCheck.make(
       rs => {
         let ill = QCheck.Gen.bool(rs);
-        (!ill, Written.gen_tuples(~ill, rs));
+        QCheck.Gen.int_bound(4, rs) == 0
+          ? (true, Written.gen_constructors(rs))
+          : (!ill, Written.gen_tuples(~ill, rs));
       },
       ~print=((_, p: Written.src)) => p.implicit,
     ),
@@ -1547,6 +1810,35 @@ let tests = (
         },
       ),
       test_case(
+        "a ? beside an argument counts after the sum leaves its scope",
+        `Quick,
+        () => {
+          let ctx = Written.ctx;
+          let arg: Solver.unknown = {
+            ctx,
+            id: Id.mk(),
+          };
+          let pack = t =>
+            Typ.temp(
+              Sum([
+                ConstructorMap.Variant(
+                  "Pack",
+                  ConstructorMap.empty_variant_ann,
+                  Some(t),
+                ),
+              ]),
+            );
+          let open_sum = pack(Typ.temp(Unknown(Open(arg.id, []))));
+          let given = pack(Typ.temp(Unknown(Internal)));
+          List.iter([(open_sum, given), (given, open_sum)], ~f=((a, b)) =>
+            switch (Solver.solve(~settle=true, [arg], [Alike(ctx, a, b)])) {
+            | [Found(t)] when Typ.is_unknown(t) => ()
+            | _ => fail("the unknown payload was supplied")
+            }
+          );
+        },
+      ),
+      test_case(
         "filling a shared argument keeps it shared",
         `Quick,
         shared_arguments,
@@ -1754,6 +2046,11 @@ let tests = (
         List.iter(examples, ~f=check_tuple)
       )
     ),
+    List.mapi(List.chunks_of(constructors, ~length=4), ~f=(i, cases) =>
+      test_case("constructor arguments " ++ Int.to_string(i), `Quick, () =>
+        List.iter(cases, ~f=check_constructor)
+      )
+    ),
     [
       test_case(
         "written arguments inside other uses",
@@ -1851,6 +2148,21 @@ let tests = (
       ),
     ],
     QuickAndSlow.law(
+      ~quick=6,
+      ~count=200,
+      "inferring constructor arguments preserves acceptance and value at ?",
+      QCheck.make(Written.gen_unknown_constructor, ~print=Fn.id),
+      src => {
+        let written = AtOnce.exp(src);
+        let (left_out, _) = leave_out(~constructors_only=true, written);
+        let (before, el) = checked(written);
+        let (after, el') = checked(left_out);
+        none("errors at ?", messages(before))
+        && none("errors after inference", messages(after))
+        && same_result(Written.result(el), Written.result(el'));
+      },
+    ),
+    QuickAndSlow.law(
       ~quick=4,
       ~count=100,
       "equal tuple labels join entries",
@@ -1930,5 +2242,66 @@ let tests = (
       ~ill=false,
       elaborated_is_as_written,
     ),
+    [
+      test_case(
+        "a long chain discovers all its constructor uses together",
+        `Slow,
+        () => {
+          let src =
+            String.concat(List.init(120, ~f=_ => "if false then None else "))
+            ++ "Some(1)";
+          let (m, _) = checked(AtOnce.exp(src));
+          check(list(string), src, [], messages(m));
+        },
+      ),
+      test_case(
+        "only the join asks for the instance of a function",
+        `Quick,
+        () => {
+          let src = id ++ "[id, fun (x:Int) -> x]";
+          let (m, _) = checked(AtOnce.exp(src));
+          check(list(string), src, [], messages(m));
+        },
+      ),
+    ],
+    [
+      test_case(
+        "a conflicting branch keeps its error when arguments are written",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            id ++ {|(id(if true then id((3,6)) else ("ill",6)) : (Int,Int))|},
+            id ++ {|(id(if false then ("ill",6) else id((3,6))) : (Int,Int))|},
+          ],
+          ~f=src => {
+            check(
+              list(string),
+              src,
+              ["String literal: ExpectationMismatch"],
+              Written.marks(fst(checked(AtOnce.exp(src)))),
+            );
+            check(bool, src, true, found_can_be_written(Written.same(src)));
+          },
+        )
+      ),
+      test_case(
+        "writing the inferred argument of id preserves the call to f",
+        `Quick,
+        () => {
+          let src = "let id : b -> b = fun x -> x in let f : (a -> Bool) -> a -> Int = fun _ -> fun _ -> 0 in f(id(fun x -> false))((?,1))";
+          let e = AtOnce.exp(src);
+          let (m, elab) = checked(e);
+          let (written, _) = write(found_in(elab), e);
+          check(list(string), src, [], Written.marks(m));
+          check(
+            list(string),
+            "after writing the arguments",
+            [],
+            Written.marks(fst(checked(written))),
+          );
+        },
+      ),
+    ],
   ]),
 );

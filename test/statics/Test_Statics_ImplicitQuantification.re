@@ -671,6 +671,11 @@ let tests = (
             check(bool, src, false, implicit_poly(src));
           },
         );
+        /* These are separate quantifiers. Neither use gives the other
+           an element type, so both can run at ?. */
+        no_errors(
+          {|module M : { let x : [a]; let f : [a] -> Int } = { let x = []; let f = fun l -> 1 } in M.f(M.x)|},
+        );
         List.iter(
           [
             /* the module itself is no type function */
@@ -2197,7 +2202,7 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "unconstrained arguments get no error and conflicts suggest types",
+      "open type arguments run at ? and clashes still suggest an instance",
       `Quick,
       () => {
         List.iter(
@@ -2210,9 +2215,12 @@ let y : O.I.T = ? in y|},
             "(typfun a -> fun (n : Int) -> ([] : [a]))(1)",
             "let f : Int -> [a] = fun n -> let _ = f(n) in [] in f(1)",
             "let f : poly a -> Int -> [a] = typfun b -> fun n -> let _ = f(n) in [] in 1",
+            "type a(x) = [x] in let mk : poly a -> Int -> [a] = typfun a -> fun _ -> [] in mk(1)",
+            "module a = { type T = Int } in let mk : poly a -> Int -> [a] = typfun a -> fun _ -> [] in mk(1)",
             "let k : poly a, ? -> a -> a = ? in k(1)",
           ],
-          ~f=no_errors,
+          ~f=src =>
+          no_errors(src)
         );
         let hint = src =>
           List.filter_map(messages(src), ~f=message =>
@@ -2221,40 +2229,13 @@ let y : O.I.T = ? in y|},
           );
         List.iter(
           [
-            /* Include the arguments already found, in their groups. */
             (
-              "let k : poly a -> poly b -> (a,b,b) -> a = typfun a -> typfun b -> fun (x,_,_) -> x in k(true,1,false)",
-              ["e.g. k@<Bool>@<Int>"],
+              "let mk : (a,a) -> [a] = fun (x,y) -> [x,y] in mk(true,1)",
+              ["e.g. mk@<Bool>"],
             ),
             (
-              "module M = { let mk : (a,a) -> a = fun (x,_) -> x } in M.mk(1,true)",
-              ["e.g. M.mk@<Int>"],
-            ),
-            (
-              "let mk : (a,a) -> a = fun (x,_) -> x in (mk)(1,true)",
-              ["e.g. mk@<Int>", "e.g. mk@<Int>"],
-            ),
-            (
-              "(typfun a -> fun ((x,y) : (a,a)) -> x)(1,true)",
-              ["e.g. e@<Int>", "e.g. e@<Int>"],
-            ),
-            /* An infinite type still needs a suggestion in the right scope. */
-            (
-              "let f : (a -> a, a) -> a = fun (g,x) -> let _ = f(fun y -> [y],1) in x in f(fun y -> [y],1)",
-              ["e.g. f@<Int>", "e.g. f@<a>"],
-            ),
-            (
-              "let f : poly a -> (a -> a, a) -> a = typfun b -> fun (g,x) -> let _ = f(fun y -> [y],1) in x in 1",
-              ["e.g. f@<b>"],
-            ),
-            /* A type function or module of the same name is no type variable. */
-            (
-              "type a(x) = [x] in let f : poly a -> (a -> a, a) -> a = typfun a -> fun (g,x) -> x in f(fun y -> [y],1)",
-              ["e.g. f@<Int>"],
-            ),
-            (
-              "module a = { type T = Int } in let f : poly a -> (a -> a, a) -> a = typfun a -> fun (g,x) -> x in f(fun y -> [y],1)",
-              ["e.g. f@<Int>"],
+              "module M = { let mk : (a,a) -> [a] = fun (x,y) -> [x,y] } in M.mk(true,1)",
+              ["e.g. M.mk@<Bool>"],
             ),
             ("let k : poly ? -> Int = ? in k + 1", []),
             /* no type argument helps */

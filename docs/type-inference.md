@@ -45,6 +45,12 @@ A tuple literal can still take its labels from a type. In
 next walk statics gives the first tuple its labels and puts the second in
 order, just as with that type written. The result is `[7, 1]`.
 
+Labels can reach a literal through another call. In
+`let o : Option((a=Int,b=Int)) = id(Some(b=2,a=1)) in o`, the expected
+type first meets the result of `id`. The solver compares it with the
+option given to `id` while the payload type is still open. The tuple
+can then take its field order from the annotation.
+
 This works at each part of a tuple or list. Suppose `p = (a=1, b=2)` and
 `pair : (a, a) -> [a]`. In `pair(([(10,3)],0), ([p],1))`, the first entry
 of each argument is a list. Its element type comes from `p`, so the result
@@ -82,6 +88,52 @@ at `id(x)`. A use that is given a part that is not known yet waits for the next 
 
 A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expected
 `?` says nothing.
+
+## Constructors and joins
+
+`Some(3)` means `Some@<Int>(3)`. An expected sum still selects the
+declaration, even if another type has a constructor with the same name.
+If it names the owning type applied to arguments, those are the
+constructor's arguments. This includes a written `Option(?)`.
+Otherwise a constructor inside an expression is a use on the first walk.
+This includes a scrutinee, an argument and the body of a function.
+The same rule applies to a polymorphic sum reached through a name,
+as in `let n = None in case n | None => 0 | Some(x) => x end`.
+The use of `x` beside `0` determines the argument of `n`.
+
+The whole of a definition can keep its polymorphic type. So can a constructor
+where a polymorphic type is expected, including the head of an explicit
+type application. For example `let f : ? = Some in f@<Int>(3)` returns `Some(3)`.
+
+For `Either(a,b)`, `L(1)` gives `Int` for `a` and leaves `b` open. It runs as
+`L@<Int,?>(1)`. In `[L(1), R(true)]` each element supplies the other's
+argument. A parameter may occur
+nowhere in the body of a type. Structural comparison then learns nothing
+about it. In `type P(a) = + E(Int) in let w : P(Int) = E(1) in [w,E(2)]`
+the solver can still read `Int` from the name `P(Int)` beside `E(2)`.
+
+A recursive payload keeps the family's name and arguments. For example,
+in `type T = rec R -> abs a -> rec S -> + Leaf + One(R(a)) + Two(S)`,
+`R` stands for `T` and `S` for `T(a)`. This lets `Two(Leaf)` at `T(Int)`
+give the same argument to both constructors.
+
+In `[None, Some(3)]`, the two uses have types `Option(?1)` and
+`Option(?2)` on the first walk. The list relates their arguments, and
+the payload supplies `Int`. This also works through `::`, `@`, branches,
+equality and nested expressions. No branch has to wait for the next one
+to discover the use. A polymorphic function such as `id` can still need
+the join itself to ask for an instance in `[id, fun (x : Int) -> x]`.
+
+A labeled type beside a payload can give it its labels, as in
+`p == Some((1,2))` for `p : Option((a=Int,b=Int))`.
+
+An inferred instance follows the name the other elements give the list
+when they already determine its type. Given `type Found = Option(Int)`
+and `f : Found`, both `[f, None]` and `[Some(1), f]` have type `[Found]`.
+The same holds for `[f, z(1)]` when `z : a -> Option(a)`.
+
+See [the constructor programs](constructor-inference.md) for the written
+versions, errors and values.
 
 ## A definition
 
@@ -148,8 +200,7 @@ they are when reusing the probe for a recursive function.
 ## What it does not do
 
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
-  `map([1], id)`, nor for one that only stands beside others, in a list or in the
-  branches of an `if` or a `case`: `[id, fun (x : Int) -> x]`.
+  `map([1], id)` with the current builtin type.
   A polymorphic value passed through `?` still takes explicit type arguments.
   When it meets a value argument instead, evaluation supplies one `?` per
   type parameter first. So after `let f : ? = id in`, both `f(3)` and
@@ -158,11 +209,6 @@ they are when reusing the probe for a recursive function.
   keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
   `id@<? -> Int>`, as the function alone is a `? -> Int`.
 - The patterns of a `case` say nothing of its scrutinee.
-- A constructor's type arguments are still found by
-  `ConstructorStaticsHelpers.instantiation_args_for`, from the type that is expected.
-  In `id([Some((1,2)), Some(p)])`, neither `Some` gives the other its
-  argument type. Write `id@<[Option((a=Int,b=Int))]>` to give the first
-  tuple those labels.
 - The outer use cannot change what an inner use found from its arguments.
   In `apply(id((10,3)), sub)`, `id` has already chosen `(Int,Int)` when
   `apply` sees the parameter type of `sub`. Write

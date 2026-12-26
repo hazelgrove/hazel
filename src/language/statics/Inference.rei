@@ -62,6 +62,8 @@ type instance =
   | At(list(list(Typ.t)))
   | NotFound(Mark.type_arguments);
 
+/* Is this an instance even without an expectation? */
+let nested_use: (t, Ctx.t, Exp.t, Typ.t) => bool;
 /* The type arguments of [e], of type [syn], where [ana] is expected and [syn]
    alone does not fit, and the type at them; one list for each `poly`. None if
    [syn] is no `poly`, or does not fit at any arguments. */
@@ -76,6 +78,24 @@ let apply: (~user_term: Exp.t, Exp.t, list(list(Typ.t))) => Exp.t;
    [expected] is, and parts that are to have one type. */
 let fits: (t, Ctx.t, Exp.t, ~expected: Typ.t, ~given: Typ.t) => unit;
 let alike: (t, Ctx.t, list(Typ.t)) => unit;
+
+let meet_named:
+  (~sites: list(Info.exp)=?, ~empty: Typ.t, Ctx.t, list(Typ.t)) =>
+  option(Typ.t);
+/* A join can ask for an instance even where the poly alone fits. */
+let meet_all:
+  (
+    t,
+    Ctx.t,
+    StaticsBase.Map.t,
+    ~empty: Typ.t,
+    list(Info.exp),
+    list(Typ.t)
+  ) =>
+  option(Typ.t);
+/* None for a value that can stand on its own. Some(None) if the
+   other side is still open and will say its type through the solver. */
+let requested: (t, Exp.t) => option(option(Typ.t));
 
 /* Whether a part of an expression can say something of an unknown, so that it
    is walked also where only the type of the whole is asked for. */

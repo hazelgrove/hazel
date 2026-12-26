@@ -1165,7 +1165,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        tuple here, inside the closure, where nothing finds the tuple. */
     | (Closure(ce, d), _) =>
       transition(~recursive, Asc(d, t) |> DHExp.fresh)
-      |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
+      |> Option.map(~f=d' =>
+           phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
+         )
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       let p' = add_cast_pat(p, t1);
       let body' = add_cast_exp(body, t2);

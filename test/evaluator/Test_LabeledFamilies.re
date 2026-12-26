@@ -31,7 +31,7 @@ let tests = (
       "and is cast to another order, through ?",
       "(y=true, x=1)",
       opt
-      ++ "let o : ? = S((x=1, y=true)) in let q : O((y=Bool, x=Int)) = o in case q | S(r) => r | N => (y=false, x=0) end",
+      ++ "let o : ? = S@<?>((x=1, y=true)) in let q : O((y=Bool, x=Int)) = o in case q | S(r) => r | N => (y=false, x=0) end",
     ),
     evaluates_to(
       "a poly over a labeled tuple",
@@ -93,7 +93,7 @@ let tests = (
       "a constructor is lifted into a tuple of one label, through ?",
       "1",
       opt
-      ++ "let v : ? = S in let w : (a=(x=Int) -> O((x=Int))) = v in case w.a(1) | S(r) => r.x | N => 0 end",
+      ++ "let v : ? = S@<?> in let w : (a=(x=Int) -> O((x=Int))) = v in case w.a(1) | S(r) => r.x | N => 0 end",
     ),
     evaluates_to(
       "and a builtin",

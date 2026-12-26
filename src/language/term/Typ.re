@@ -3228,6 +3228,25 @@ let written_apart_by =
             scoped := [(x, name), ...scoped^];
           },
         );
+        /* A signature keeps its written heads, but resolve_vars uses
+           their declaration sites for references in later items. Both
+           denote this member, including inside a nested signature. */
+        if (!List.is_empty(members)) {
+          List.iter(binders, ~f=tp =>
+            Option.iter(TPat.alias_head(tp), ~f=((x, head, _)) =>
+              if (List.mem(members, x, ~equal=TyVar.equal)) {
+                scoped :=
+                  [
+                    (
+                      TyVar.named_at(x, IdTagged.rep_id(head)),
+                      TyVar.written(x),
+                    ),
+                    ...scoped^,
+                  ];
+              }
+            )
+          );
+        };
         let walked = walk();
         scoped := outside;
         walked;

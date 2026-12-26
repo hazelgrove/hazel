@@ -176,14 +176,28 @@ let uses_see_binder_types =
         switch (Ctx.lookup_var(use.ctx, x)) {
         | None => true
         | Some({ id, typ, _ }) =>
-          Language.Typ.fast_equal(use.syn_ty, typ)
+          /* The context still records the binder's scheme. A use can
+             have the instance at its inserted type arguments. */
+          let rec instance = (e: Exp.t, groups) =>
+            switch (e.term) {
+            | TypAp(fn, { term: TypTuple(args), _ })
+                when ImplicitQuantification.is_implicit_typap(e) =>
+              instance(fn, [args, ...groups])
+            | _ =>
+              List.is_empty(groups)
+                ? typ : Inference.at(use.typ_ctx, typ, groups)
+            };
+          Language.Typ.fast_equal(
+            use.syn_ty,
+            instance(use.program.program_term, []),
+          )
           && (
             switch (Statics.Map.lookup_pat(id, s)) {
             | Some(binder) => Language.Typ.fast_equal(typ, binder.ty)
             /* a builtin */
             | None => true
             }
-          )
+          );
         };
       let all_agree = ref(true);
       let check_use = (continue, e: Exp.t) => {

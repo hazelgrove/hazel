@@ -231,6 +231,13 @@ let presented_ci =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
     : option(Language.Statics.Info.t) =>
   switch (ci_of(z, info_map)) {
+  /* A duplicate signature member is marked on the item. Show that
+     same problem when the caret is on its module name. */
+  | Some(InfoMPat({ ancestors: [parent, ..._], marks: [], _ })) as ci =>
+    switch (Id.Map.find(info_map, parent)) {
+    | Some(InfoSig({ marks: [_, ..._], _ })) as problem => problem
+    | _ => ci
+    }
   | Some(
       InfoExp({
         user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },

@@ -695,9 +695,11 @@ let tests = [
             "Expecting type Int but got inconsistent type poly a -> a -> a",
           );
           check_has(
-            "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
-            "Expecting elements to have consistent types but got types: poly a -> a -> a, ? -> ?",
+            "let n : Int = None in n",
+            "Expecting type Int but got inconsistent type poly a -> Option(a)",
           );
+          let src = "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]";
+          check(list(string), src, [], errors_of(src));
         },
       ),
     ],
