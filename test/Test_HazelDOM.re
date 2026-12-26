@@ -621,7 +621,7 @@ let livelit_tests = [
               tuple([string("2 + 2"), string("")])
             ),
             builtin_update("js", action, model),
-          )
+          );
         /* none, or more than one */
         | _ => fail("expected one action")
         };

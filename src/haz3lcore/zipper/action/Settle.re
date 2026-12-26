@@ -148,8 +148,7 @@ let go =
     };
   };
 
-let trigger =
-    (~ci=None, ~statics_at=_ => None, z: Zipper.t, ~root): Zipper.t =>
+let trigger = (~ci=None, ~statics_at=_ => None, z: Zipper.t, ~root): Zipper.t =>
   go(~was=z, Triggers.insert(~ci, ~statics_at, z), ~root);
 
 let type_text =
