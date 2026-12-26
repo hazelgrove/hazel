@@ -54,28 +54,39 @@ let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
     }
   );
 
-/* rules outside any `case`, at an expression level of [seg], which is at [sort] */
-let rec has_bare_rules = (~sort: Sort.t, seg: Segment.t): bool =>
+/* rules outside any `case` in a completed [seg], which is at [sort]: at an
+   expression's level, or directly in a member beside a form that was
+   [completed] */
+let rec has_bare_rules =
+        (~completed: list(Id.t), ~sort: Sort.t, seg: Segment.t): bool => {
+  let was_completed = (p: Piece.t) =>
+    List.mem(completed, Piece.id(p), ~equal=Id.equal);
   List.exists(seg, ~f=(p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
-      Sort.equal(sort, Exp)
-      && Tile.is_case_rule(t)
+      Tile.is_case_rule(t)
+      && (
+        Sort.equal(sort, Exp)
+        || Sort.equal(sort, Mod)
+        && List.exists(~f=was_completed, seg)
+      )
       || List.exists(Tile.sorted_children(t), ~f=((sort, child)) =>
-           has_bare_rules(~sort, child)
+           has_bare_rules(~completed, ~sort, child)
          )
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
     }
   );
+};
 
 /* the completion kept per item against the whole segment's: the terms read
    after them, and which shards of which tiles were there. Left open, as the
    term shows neither: the ids of the grout each run mints, and on which side
    of a space or line break a restored word goes. Nor are the two compared where
    the completion of the whole leaves rules without a `case`: a blank line closed
-   the `case` above them, and by items they get one (see late_rules_case) */
+   the `case` above them, and by items they get one (see late_rules_case), or
+   they stand directly in a member (see member_rules_case) */
 let completion = (~root: Sort.t, source: Segment.t): list(string) => {
   let items = CanonicalCompletion.complete_items(~sort=root, source);
   let whole = CanonicalCompletion.complete_segment_deep(~sort=root, source);
@@ -87,7 +98,12 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
     ++ "\nper item:\n"
     ++ text(items.completed_seg),
   ];
-  if (has_bare_rules(~sort=root, whole.completed_seg)) {
+  let completed =
+    List.filter(whole.shard_records, ~f=r =>
+      !is_added_semi(whole.completed_seg, r)
+    )
+    |> List.map(~f=(r: CanonicalCompletion.shard_record) => r.tile_id);
+  if (has_bare_rules(~completed, ~sort=root, whole.completed_seg)) {
     [];
   } else if (!
                Language.Equality.(syntactic.exp)(
@@ -1003,6 +1019,33 @@ let next_gap_case =
     )
   );
 
+/* open: rules directly in a member's definition get no `case`, and the member's
+   `;` is then read as the last rule's. The completion of the whole puts what a
+   form before them lacks behind that `;`; by items it stays in the member */
+let member_rules_case =
+  test_case(
+    "rules without a `case` in a member",
+    `Quick,
+    () => {
+      let seg =
+        typed(~root=Mod, "let b = if x then 1 let y = 2 in 1 | A => 1;");
+      let text = (r: CanonicalCompletion.completion_result) =>
+        Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg);
+      check(
+        string,
+        "by items",
+        "let b = if x then 1 elselet y = 2 in 1 | A => 1;?",
+        text(CanonicalCompletion.complete_items(~sort=Mod, seg)),
+      );
+      check(
+        string,
+        "whole",
+        "let b = if x then 1 ~let y = 2 in 1 | A => 1;?else?",
+        text(CanonicalCompletion.complete_segment_deep(~sort=Mod, seg)),
+      );
+    },
+  );
+
 /* open: a blank line ends what an unfinished form reads, so it closes a `case`
    before its own rules. By items they get a `case` of their own, as rules do;
    the completion of the whole leaves them bare, as it looks for such rules only
@@ -1152,6 +1195,7 @@ let tests = (
     opened_case,
     chain_case,
     next_gap_case,
+    member_rules_case,
     late_rules_case,
     regrouted,
     owed_space,
