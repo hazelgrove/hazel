@@ -855,13 +855,13 @@ let tests = [
         () => {
           let help = "; to leave out its other members, write the signature at the module, e\\.g\\. (m : S)";
           reports(
-            "type S = { let x : Int } in let w = { let h = 1; let x = 2 } in let f = fun (m : S) -> m.x in f(w)",
+            "type S = { let x : Int } in let w = { let h = 1; let x = 2 } in (fun (m : S) -> 0)(w)",
             "Expecting type S but got inconsistent type { let h:Int; let x:Int }"
             ++ help,
           );
           /* It would lack a member all the same. */
           reports(
-            "type S = { let x : Int } in let w = { let h = 1 } in let f = fun (m : S) -> m.x in f(w)",
+            "type S = { let x : Int } in let w = { let h = 1 } in (fun (m : S) -> 0)(w)",
             "Expecting type S but got inconsistent type { let h:Int }$",
           );
         },

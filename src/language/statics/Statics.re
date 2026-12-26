@@ -106,6 +106,8 @@ type let_binding = {
   /* Whether the definition was checked against what a signature around it
      expects. */
   is_checked: bool,
+  /* The type the pattern is ascribed, its open parts the definition's. */
+  own_ty: Typ.t,
 };
 
 /* A binding completed once its scope is analyzed: see `let_finish`. */
@@ -134,6 +136,7 @@ type checked_items = {
   items: list(Mod.t),
   members: list(Sig.t), /* exported, each typed outside the module */
   checked: list(Var.t), /* value members checked against the signature on their item */
+  /* type members defined otherwise than the signature declares */
   mismatched_types: list(Var.t),
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t,
@@ -1268,6 +1271,7 @@ and uexp_to_info_map_core =
         ctx_scope: p_scope.ctx,
         is_rec,
         is_checked: Option.is_some(ana_pat),
+        own_ty: Typ.match_synswitch(p_syn_ty, def_ty),
       },
       m,
     );
@@ -3867,6 +3871,28 @@ and uexp_to_info_map_core =
          that the module's own items could rebind. */
       let ana_items = Typ.as_sig(ctx, ana) |> Option.map(~f=ClosedSig.items);
       let expected = Option.value_map(ana_items, ~default=[], ~f=Sig.members);
+      /* The same with the types that the module defines otherwise, [redefined],
+         as [as_] has them. */
+      let expected_with =
+          (~as_: Typ.t => Typ.t, redefined: list((string, Typ.t))) =>
+        switch (redefined, Typ.head_sig(ctx, ana)) {
+        | ([], _)
+        | (_, None) => expected
+        | ([_, ..._], Some(s)) =>
+          ClosedSig.items(Sig.closed(s))
+          |> List.map(~f=(item: Sig.t) =>
+               switch (Sig.member_of_item(item)) {
+               | Some(TypeManifest(label, _)) =>
+                 List.Assoc.find(redefined, label, ~equal=String.equal)
+                 |> Option.value_map(~default=item, ~f=ty =>
+                      Sig.map_typ(_ => as_(ty), item)
+                    )
+               | Some(Val(_))
+               | None => item
+               }
+             )
+          |> (items => Typ.sig_members(Closed(ClosedSig.of_items(items))))
+        };
       /* What each item exports: the names it binds, values and a type, that no
          later item rebinds. */
       let exports = ModuleHelpers.exported_names(items);
@@ -3911,6 +3937,7 @@ and uexp_to_info_map_core =
           (
             ~ctx,
             ~siblings,
+            ~redefined,
             ~member: (~label: string, Ctx.var_entry, Typ.t) => Sig.t,
             ~go_rest,
             item: Mod.t,
@@ -3928,7 +3955,7 @@ and uexp_to_info_map_core =
           |> List.filter(~f=((_, label)) =>
                List.mem(exported_by(item).values, label, ~equal=String.equal)
              );
-        let expected =
+        let expectation_of = expected =>
           List.concat_map(
             ~f=
               (m: Sig.member) =>
@@ -3940,15 +3967,35 @@ and uexp_to_info_map_core =
                 | TypeManifest(_) => [m]
                 },
             expected,
-          );
+          )
+          |> ModuleHelpers.expected_pat_type(~ctx, _, p);
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
-        let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
-        let ana_pat =
-          Option.map(
-            ~f=(e: ModuleHelpers.pat_expectation) => e.ty,
-            expectation,
+        let bind = (expectation: option(ModuleHelpers.pat_expectation)) =>
+          let_binding(
+            ~ctx,
+            ~ancestors,
+            ~ana_pat=Option.map(~f=e => e.ty, expectation),
+            p,
+            def,
+            m,
           );
-        let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
+        let expectation = expectation_of(expected);
+        let (b, m) =
+          switch (redefined) {
+          | [] => bind(expectation)
+          | [_, ..._] =>
+            /* Such a type is marked at its definition, and a member may be meant
+               to be of either. So it is unknown to the member, which is bound
+               at the declared type only if it fits neither. */
+            let as_ = as_ => expectation_of(expected_with(~as_, redefined));
+            let (b, m) = bind(as_(_ => Unknown(Internal) |> Typ.temp));
+            let fits =
+              Option.for_all(~f=(e: ModuleHelpers.pat_expectation) =>
+                Typ.is_consistent(ctx, e.ty, b.own_ty)
+              );
+            !b.is_checked || fits(expectation) || fits(as_(Fn.id))
+              ? (b, m) : bind(expectation);
+          };
         let checked =
           expectation
           |> Option.filter(~f=_ => b.is_checked)
@@ -4025,6 +4072,9 @@ and uexp_to_info_map_core =
                 /* The members the items before these export: the name each is
                    bound as, and its label. */
                 ~siblings: list((TyVar.t, Grammar.member_root)),
+                /* The type members so far that the signature defines
+                   otherwise, as they are defined. */
+                ~redefined: list((string, Typ.t))=[],
                 items: list(Mod.t),
                 m,
               )
@@ -4042,8 +4092,8 @@ and uexp_to_info_map_core =
             m,
           )
         | [item, ...rest] =>
-          let go_rest = (~ctx, ~siblings, m) =>
-            go_items(~ctx, ~siblings, rest, m);
+          let go_rest = (~redefined=redefined, ~ctx, ~siblings, m) =>
+            go_items(~ctx, ~siblings, ~redefined, rest, m);
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           let item = Mod.token_as_exp(item);
           switch (item.term) {
@@ -4053,10 +4103,11 @@ and uexp_to_info_map_core =
               binding_item(
                 ~ctx,
                 ~siblings,
+                ~redefined,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.val_item(~id=entry.id, label, ty),
-                ~go_rest,
+                ~go_rest=go_rest(~redefined),
                 item,
                 binder,
                 def,
@@ -4069,10 +4120,11 @@ and uexp_to_info_map_core =
               binding_item(
                 ~ctx,
                 ~siblings,
+                ~redefined,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.val_item(~id=entry.id, label, ty),
-                ~go_rest,
+                ~go_rest=go_rest(~redefined),
                 item,
                 p,
                 def,
@@ -4087,10 +4139,11 @@ and uexp_to_info_map_core =
               binding_item(
                 ~ctx,
                 ~siblings,
+                ~redefined,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.module_item(~id=entry.id, label, ty),
-                ~go_rest,
+                ~go_rest=go_rest(~redefined),
                 item,
                 MPat.to_pat(mp),
                 def,
@@ -4114,36 +4167,45 @@ and uexp_to_info_map_core =
               let label = TyVar.written(decl.written);
               let exported = Option.is_some(exported_by(item).type_);
               /* The last declaration of the name is the member the signature
-                 sees. Inconsistent definitions are marked on the definition. */
-              let (mismatched, m) =
-                switch (Sig.find_type_def(expected, label)) {
-                | Some(expected)
-                    when
-                      exported
-                      && !Typ.is_consistent(d.ctx_scope, decl.typ, expected) => (
-                    [label],
-                    add_info(
-                      IdTagged.ids(def),
-                      Info.InfoTyp({
-                        ...d.def_info,
-                        marks: [
-                          ModuleTypeMemberMismatch({
-                            name: label,
-                            expected,
-                            actual: def,
-                          }),
-                          ...d.def_info.marks,
-                        ],
-                        message: None,
-                      }),
-                      m,
-                    ),
+                 sees. */
+              let differs_from = expected =>
+                Sig.find_type_def(expected, label)
+                |> Option.filter(~f=expected =>
+                     exported
+                     && !Typ.is_consistent(d.ctx_scope, decl.typ, expected)
+                   );
+              let differs = differs_from(expected);
+              /* Marked on the definition, unless it fits what the signature
+                 says of the types that the module defines. */
+              let m =
+                switch (differs, differs_from(expected_with(~as_=Fn.id, redefined))) {
+                | (Some(expected), Some(_)) =>
+                  add_info(
+                    IdTagged.ids(def),
+                    Info.InfoTyp({
+                      ...d.def_info,
+                      marks: [
+                        ModuleTypeMemberMismatch({
+                          name: label,
+                          expected,
+                          actual: def,
+                        }),
+                        ...d.def_info.marks,
+                      ],
+                      message: None,
+                    }),
+                    m,
                   )
-                | Some(_)
-                | None => ([], m)
+                | (None, _)
+                | (_, None) => m
                 };
+              let (mismatched, redefined) =
+                Option.is_some(differs)
+                  ? ([label], [(label, decl.typ), ...redefined])
+                  : ([], redefined);
               let (c, m) =
                 go_rest(
+                  ~redefined,
                   ~ctx=d.ctx_scope,
                   ~siblings=
                     exported

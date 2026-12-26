@@ -1298,9 +1298,12 @@ let prints_as_it_reads = ((ds, ds', in_module)) => {
 
 /* A module with members that its signature does not list, the signature, and the
    module that has only those listed. The members left out are used by others, in
-   values and in types, and some modules in it have them as well. */
+   values and in types, and some modules in it have them as well, at times by a
+   signature of their own, [own], that lists them all. A value may be a hole, and
+   so may an item, which is left out with the members. */
 type wide = {
   signature: string,
+  own: string,
   wide: string,
   exact: string,
 };
@@ -1310,14 +1313,15 @@ let gen_wide: Gen.t(wide) = {
   /* Of a scope's values: the text, the type and what it is. Of its types: the
      name and the type. */
   let gen_value = values => {
-    let* (ty, v) = oneof_list([(Int, "1"), (Int, "2"), (Bool, "true")]);
+    let* (ty, v) =
+      oneof_list([(Int, "1"), (Int, "2"), (Bool, "true"), (Int, "?")]);
     oneof_weighted(
       [(1, return((v, ty, v)))]
       @ (List.is_empty(values) ? [] : [(3, oneof_list(values))]),
     );
   };
   let in_braces = items =>
-    switch (List.filter_opt(items)) {
+    switch (items) {
     /* `{ }` has a hole. */
     | [] => "{}"
     | items => "{ " ++ String.concat(~sep="; ", items) ++ " }"
@@ -1332,7 +1336,8 @@ let gen_wide: Gen.t(wide) = {
       } else {
         let name = kind => kind ++ Int.to_string(depth) ++ Int.to_string(i);
         let* is_left_out = i == left_out_at ? return(true) : bool;
-        let listed = text => is_left_out ? None : Some(text);
+        let item = (signature, wide, exact) =>
+          `Member((is_left_out, signature, wide, exact));
         let* kind =
           oneof_weighted([
             (4, return(`Value)),
@@ -1340,6 +1345,7 @@ let gen_wide: Gen.t(wide) = {
             (depth > 0 ? 2 : 0, return(`Module)),
             /* A name bound again: the last counts. */
             (1, return(`Twice)),
+            (i == left_out_at ? 0 : 1, return(`Hole)),
           ]);
         switch (kind) {
         | (`Value | `Twice) as kind =>
@@ -1363,10 +1369,10 @@ let gen_wide: Gen.t(wide) = {
             [(x, ty, v), ...values],
             types,
             [
-              (
-                listed("let " ++ x ++ " : " ++ ty_text(ty)),
-                Some(before ++ "let " ++ x ++ at ++ " = " ++ text),
-                listed("let " ++ x ++ " = " ++ v),
+              item(
+                "let " ++ x ++ " : " ++ ty_text(ty),
+                before ++ "let " ++ x ++ at ++ " = " ++ text,
+                "let " ++ x ++ " = " ++ v,
               ),
               ...own,
             ],
@@ -1379,20 +1385,26 @@ let gen_wide: Gen.t(wide) = {
             i + 1,
             values,
             [(t, ty), ...types],
-            [(listed(text), Some(text), listed(text)), ...own],
+            [item(text, text, text), ...own],
           );
+        | `Hole => go(i + 1, values, types, [`Hole, ...own])
         | `Module =>
           let m = name("M");
           let* (inner: wide) = gen_module(~depth=depth - 1, values, types);
+          let* by_own = bool;
           go(
             i + 1,
             values,
             types,
             [
-              (
-                listed("module " ++ m ++ " : " ++ inner.signature),
-                Some("module " ++ m ++ " = " ++ inner.wide),
-                listed("module " ++ m ++ " = " ++ inner.exact),
+              item(
+                "module " ++ m ++ " : " ++ inner.signature,
+                "module "
+                ++ m
+                ++ (by_own ? " : " ++ inner.own : "")
+                ++ " = "
+                ++ inner.wide,
+                "module " ++ m ++ " = " ++ inner.exact,
               ),
               ...own,
             ],
@@ -1400,10 +1412,30 @@ let gen_wide: Gen.t(wide) = {
         };
       };
     let+ items = go(0, values, types, []);
+    let members =
+      List.filter_map(
+        items,
+        ~f=
+          fun
+          | `Member(member) => Some(member)
+          | `Hole => None,
+      );
+    let listed =
+      List.filter(members, ~f=((is_left_out, _, _, _)) => !is_left_out);
     {
-      signature: in_braces(List.map(items, ~f=((s, _, _)) => s)),
-      wide: in_braces(List.map(items, ~f=((_, w, _)) => w)),
-      exact: in_braces(List.map(items, ~f=((_, _, e)) => e)),
+      signature: in_braces(List.map(listed, ~f=((_, s, _, _)) => s)),
+      own: in_braces(List.map(members, ~f=((_, s, _, _)) => s)),
+      wide:
+        in_braces(
+          List.map(
+            items,
+            ~f=
+              fun
+              | `Member(_, _, w, _) => w
+              | `Hole => "?",
+          ),
+        ),
+      exact: in_braces(List.map(listed, ~f=((_, _, _, e)) => e)),
     };
   };
   gen_module(~depth=1, [], []);
@@ -1468,8 +1500,9 @@ let gen_wide_use = {
 
 /* The types of each module before its values, as a cast that leaves members out puts
    them (Ascriptions.seal). One that leaves out nothing is no cast, and the module
-   keeps its order, in which nothing lies. */
-let types_first =
+   keeps its order, in which nothing lies. A hole that such a cast goes through is
+   at the member's type, which says no more than the signature. */
+let as_the_exact_one =
   Exp.map_term(~f_exp=(cont, e) =>
     switch (e.term) {
     | Module(items) =>
@@ -1491,6 +1524,7 @@ let types_first =
         ...e,
         term: Module(types @ others),
       });
+    | Asc({ term: EmptyHole, _ } as hole, _) => hole
     | _ => cont(e)
     }
   );
@@ -1498,7 +1532,7 @@ let members_left_out = ((wide, literal, written, not_written)) => {
   List.iter(
     [literal, written],
     ~f=program => {
-      let result_of = result_of(~as_shown=types_first);
+      let result_of = result_of(~as_shown=as_the_exact_one);
       let expected = result_of(program(wide.exact));
       check(bool, program(wide.exact), true, Option.is_some(expected));
       QuickAndSlow.say();

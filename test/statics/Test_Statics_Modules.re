@@ -1589,16 +1589,11 @@ let test_type_member_mismatch_mark =
    signature's definition of a type member, not the module's. */
 let test_type_member_mismatch_on_the_definition =
   Alcotest.test_case(
-    "A differing type member is marked on its definition type, and the member declared through it against the signature's definition",
+    "A differing type member is marked on its definition type alone",
     `Quick,
     () => {
       let src = {|module M : { type T = Int; let x : T } = { type T = Bool; let x = true } in M|};
-      Alcotest.(check(int))("two marks", 2, List.length(marks_of(src)));
-      Alcotest.(check(bool))(
-        "true marked against Int",
-        true,
-        List.exists(~f=is_int_vs(Bool), marks_of(src)),
-      );
+      Alcotest.(check(int))("one mark", 1, List.length(marks_of(src)));
       Alcotest.(check(bool))(
         "Bool marked",
         true,
@@ -1773,13 +1768,6 @@ let test_width_narrower_sig =
     "A signature with fewer members than the module leaves out the rest",
     {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = true; let z = "hello" } in annotated|},
     Some(sig_([val_("x", int()), val_("y", bool())])),
-  );
-
-let test_width_extra_type_member =
-  fully_consistent_typecheck(
-    "A type member is left out, and a member it types is kept",
-    {|let m : { let x : Int } = { type T = Int; let x : T = 1 } in m|},
-    Some(sig_([val_("x", int())])),
   );
 
 /* Known bug (#2544): a hole-named member should match `y`, which is left out. */
@@ -5410,7 +5398,6 @@ let tests = (
     /* Members that a signature does not list */
     test_width_empty_sig,
     test_width_narrower_sig,
-    test_width_extra_type_member,
     test_label_mismatch_hole,
     test_hole_named_member_matches_any,
     /* Module keyword tests */
