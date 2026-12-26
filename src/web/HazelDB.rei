@@ -330,8 +330,12 @@ let kv_batch: (unit => unit) => unit;
 let kv_remove: string => unit;
 /* In a batch, a value can name other, immutable values. If another tab
    replaced the old value and collected any of those keys, the transaction
-   restores them from the cache. The list is needed only on a conflict. */
-let kv_save: (~dependencies: unit => list(string)=?, string, string) => unit;
+   restores them from the cache. The list is needed only on a conflict.
+   A guard names another key that must still match to replay the journal,
+   even when the save didn't change that key. */
+let kv_save:
+  (~dependencies: unit => list(string)=?, ~guard: string=?, string, string) =>
+  unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 let kv_load_all: (list((string, string)) => unit) => unit;

@@ -713,15 +713,27 @@ let batch_tests = {
       expect("one", ["two"]);
       check(int, "one entry", 1, DB.entries());
       DB.crash();
-      expect("two", ["one"]);
       check(int, "same transaction as the read", 1, DB.pending());
       DB.abort();
+      expect("one", ["two"]);
       check(int, "kept", 1, DB.entries());
       DB.crash();
       DB.commit();
       check(int, "consumed", 0, DB.entries());
       DB.load();
       expect("two", ["one"]);
+    }),
+    case("failed replay cannot overwrite another tab on the next flush", () => {
+      kv_journal(() => save("two", "one"));
+      DB.crash();
+      DB.abort();
+      DB.js("disk.set('head','other')");
+      kv_batch(() => kv_save("unrelated", "later"));
+      DB.commit();
+      DB.load();
+      check(option(string), "newer list", Some("other"), kv_get("head"));
+      check(option(string), "old body", Some("body one"), kv_get("one"));
+      check(option(string), "no orphan", None, kv_get("two"));
     }),
     case("a newer list rejects the whole journal", () => {
       kv_journal(() => save("two", "one"));

@@ -71,12 +71,17 @@ let keys_are_free = (mode: mode, ~names: list(string), name: string): bool => {
 let read = (key, decode) =>
   Option.bind(HazelDB.kv_get(key), ~f=Store.decode(decode));
 
-let write = (key, encode, value) =>
-  HazelDB.kv_save(key, value |> encode |> Sexplib.Sexp.to_string);
+let write = (~guard=?, key, encode, value) =>
+  HazelDB.kv_save(~guard?, key, value |> encode |> Sexplib.Sexp.to_string);
 
 let load_meta = mode => read(meta_key(mode), slide_meta_of_sexp);
 let save_agent = (mode, name, agent) =>
-  write(agent_key(mode, name), Agent.Persistent.sexp_of_t, agent);
+  write(
+    ~guard=slide_key(mode, name),
+    agent_key(mode, name),
+    Agent.Persistent.sexp_of_t,
+    agent,
+  );
 let load_agent = (mode, name) =>
   read(agent_key(mode, name), Agent.Persistent.t_of_sexp);
 
@@ -136,7 +141,8 @@ let stamp_equal = ((root, result, z): stamp, (root', result', z'): stamp) =>
   );
 
 let content = Hashtbl.create(~size=8, (module String));
-let save_items = (key, ~root, ~result, z) => {
+let save_items = (mode, name, ~root, ~result, z) => {
+  let key = slide_key(mode, name);
   let stamp = (root, result, z);
   let last = previous(content, key);
   if (!Option.exists(last, ~f=((s, _)) => stamp_equal(s, stamp))) {
@@ -153,7 +159,12 @@ let save_items = (key, ~root, ~result, z) => {
       })
       |> sexp_of_kind_persistent(sexp_of_program)
       |> Sexplib.Sexp.to_string;
-    HazelDB.kv_save(~dependencies=() => ItemPersist.keys(items), key, value);
+    HazelDB.kv_save(
+      ~dependencies=() => ItemPersist.keys(items),
+      ~guard=agent_key(mode, name),
+      key,
+      value,
+    );
     remember(content, key, (stamp, saved));
   };
 };
@@ -225,7 +236,8 @@ let save_slide = (~autosave: bool, mode: mode, sp: Slide.t): unit =>
   | (false, Code({ editor, agent })) =>
     let main = editor.editor.editor;
     save_items(
-      slide_key(mode, sp.name),
+      mode,
+      sp.name,
       ~root=main.root,
       ~result=EvalResult.Model.persist(editor.result),
       main.state.zipper,
@@ -544,12 +556,12 @@ let import_all = (mode: mode, data: string): unit =>
       List.iter(slides, ~f=({ name, kind }) =>
         switch (kind) {
         | CodePersist({ editor, agent }) =>
-          let key = slide_key(mode, name);
           switch (editor) {
           | None => ()
           | Some({ editor: { root, zipper }, result }) =>
             save_items(
-              key,
+              mode,
+              name,
               ~root,
               ~result,
               PersistentZipper.unpersist(~root, zipper),

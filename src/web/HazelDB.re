@@ -208,6 +208,7 @@ module KV = Util.Maps.StringMap;
 type change = {
   value: option(string),
   dependencies: option(unit => list(string)),
+  guard: option(string),
 };
 type batch = KV.t(change);
 let writing: ref(batch) = ref(KV.empty);
@@ -224,7 +225,7 @@ let apply = (view, changes) =>
     KV.change(view, key, ~f=_ => data.value)
   );
 
-let rec flush = (~store=?, ~after=() => (), ()) =>
+let rec flush = (~store=?, ~replay=?, ()) =>
   if (KV.is_empty(writing^) && !KV.is_empty(waiting^)) {
     let changes = waiting^;
     let view = cache^;
@@ -232,11 +233,17 @@ let rec flush = (~store=?, ~after=() => (), ()) =>
     waiting := KV.empty;
     let aborted = () =>
       if (phys_equal(writing^, changes)) {
-        let more = !KV.is_empty(waiting^);
-        waiting := overlay(changes, waiting^);
         writing := KV.empty;
-        if (more) {
-          flush();
+        switch (replay) {
+        /* The next startup must recheck the bases. A blind retry
+           could overwrite another tab or refer to items it removed. */
+        | Some(finish) => finish(false)
+        | None =>
+          let more = !KV.is_empty(waiting^);
+          waiting := overlay(changes, waiting^);
+          if (more) {
+            flush();
+          };
         };
       };
     let start = (st: IDBStore.store) => {
@@ -244,7 +251,7 @@ let rec flush = (~store=?, ~after=() => (), ()) =>
         if (phys_equal(writing^, changes)) {
           committed := apply(committed^, changes);
           writing := KV.empty;
-          after();
+          Option.iter(replay, ~f=finish => finish(true));
           flush();
         }
       );
@@ -305,14 +312,20 @@ let drop_batch = () =>
   };
 
 [@deriving sexp]
-type patch = (list(string), list((string, option(string))));
+type patch = (
+  list(string),
+  list(string),
+  list((string, option(string))),
+);
 
 /* A digest of the old values in patch order. The database may have
    committed either outstanding transaction after the page stopped
    running callbacks. Accept only a whole such snapshot, never a mixture
    of bases that match key by key. */
-let fingerprint = (entries, view) =>
-  List.map(entries, ~f=((k, _)) => journal_base(KV.find(view, k)))
+let fingerprint = (guards, entries, view) =>
+  List.map(guards @ List.map(entries, ~f=fst), ~f=k =>
+    journal_base(KV.find(view, k))
+  )
   |> String.concat(~sep=" ")
   |> Stdlib.Digest.string
   |> Stdlib.Digest.to_hex;
@@ -327,13 +340,16 @@ let journal_batch = () => {
       local_storage(),
       ~f=ls => {
         let entries = KV.to_alist(KV.map(changes, ~f=c => c.value));
+        /* Check the other half of the slide even when it didn't change. */
+        let guards = List.filter_map(KV.data(changes), ~f=c => c.guard);
         let base = Int.equal(pending_clears^, 0) ? committed^ : KV.empty;
         let bases =
           List.map(
             [base, apply(base, writing^), cache^],
-            ~f=fingerprint(entries),
+            ~f=fingerprint(guards, entries),
           );
-        let text = Sexplib.Sexp.to_string(sexp_of_patch((bases, entries)));
+        let text =
+          Sexplib.Sexp.to_string(sexp_of_patch((bases, guards, entries)));
         try(
           {
             ls##setItem(Lazy.force(batch_key), Js_of_ocaml.Js.string(text));
@@ -374,7 +390,7 @@ let kv_batch = (f: unit => unit) =>
     };
   };
 
-let change = (~dependencies=?, key, value) =>
+let change = (~dependencies=?, ~guard=?, key, value) =>
   if (!Option.equal(String.equal, KV.find(cache^, key), value)) {
     cache := KV.change(cache^, key, ~f=_ => value);
     staged :=
@@ -385,6 +401,7 @@ let change = (~dependencies=?, key, value) =>
           ~data={
             value,
             dependencies,
+            guard,
           },
         ),
       );
@@ -392,11 +409,11 @@ let change = (~dependencies=?, key, value) =>
 
 let kv_remove = key => kv_batch(() => change(key, None));
 
-let kv_save = (~dependencies=?, key: string, value: string): unit =>
+let kv_save = (~dependencies=?, ~guard=?, key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
   } else if (Option.is_some(staged^)) {
-    change(~dependencies?, key, Some(value));
+    change(~dependencies?, ~guard?, key, Some(value));
   } else if (journaling^) {
     let same = m =>
       Option.equal(
@@ -468,12 +485,13 @@ let journal_items = ls =>
 /* Check the journal against the just-read snapshot. Queue all selected
    batches on the very transaction that took the snapshot. Entries stay
    until commit, including when the browser closes again during startup. */
-let recover = (~store=?, ()) =>
+let recover = (~store=?, ready) =>
   switch (local_storage()) {
-  | None => ()
+  | None => ready()
   | Some(ls) =>
     let n = String.length(journal_prefix);
     let replayed = ref([]);
+    let matched = ref(KV.empty);
     /* A still open tab can have hidden again since the read. */
     let consume = ((jk, text)) =>
       Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), now =>
@@ -483,11 +501,11 @@ let recover = (~store=?, ()) =>
       );
     let batch = (jk, text) =>
       switch (patch_of_sexp(Sexplib.Sexp.of_string(text))) {
-      | (bases, entries)
+      | (bases, guards, entries)
           when
             List.mem(
               bases,
-              fingerprint(entries, cache^),
+              fingerprint(guards, entries, apply(cache^, matched^)),
               ~equal=String.equal,
             ) =>
         let ops =
@@ -496,10 +514,10 @@ let recover = (~store=?, ()) =>
                {
                  value,
                  dependencies: None,
+                 guard: None,
                }
              );
-        waiting := overlay(waiting^, ops);
-        cache := apply(cache^, ops);
+        matched := overlay(matched^, ops);
         replayed := [(jk, text), ...replayed^];
       | exception _
       | _ => consume((jk, text))
@@ -528,10 +546,23 @@ let recover = (~store=?, ()) =>
            },
          );
        });
-    flush(~store?, ~after=() => List.iter(replayed^, ~f=consume), ());
+    if (KV.is_empty(matched^)) {
+      ready();
+    } else {
+      /* Start the editor on the version that actually committed. */
+      let replay = ok => {
+        if (ok) {
+          cache := apply(cache^, matched^);
+          List.iter(replayed^, ~f=consume);
+        };
+        ready();
+      };
+      waiting := matched^;
+      flush(~store?, ~replay, ());
+    };
   };
 
-let recover_journal = () => recover();
+let recover_journal = () => recover(() => ());
 
 let kv_get = (key: string): option(string) =>
   Util.Maps.StringMap.find(cache^, key);
@@ -570,8 +601,7 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
         values => {
           cache := KV.of_list(List.zip_exn(keys, values));
           committed := cache^;
-          recover(~store=st, ());
-          callback(KV.to_alist(cache^));
+          recover(~store=st, () => callback(KV.to_alist(cache^)));
         },
       )
     );

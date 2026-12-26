@@ -673,6 +673,29 @@ module Edits = {
         Test_HazelDB.DB.commit();
         Test_HazelDB.DB.load();
         expect("a clear invalidates the gate", reopened);
+        /* Only the conversation changes in this tab. If a second tab
+           replaces the program, the conversation no longer belongs to it. */
+        let reopened = read();
+        let another_chat =
+          switch (reopened.kind, old.kind) {
+          | (Code({ editor, _ }), Code({ agent, _ })) =>
+            Slide.mk_code(~name, ~editor, ~agent, ())
+          | _ => assert(false)
+          };
+        let chat = SlideStore.agent_key(Scratch, name);
+        let before = HazelDB.kv_get(chat);
+        HazelDB.kv_journal(() => store(another_chat));
+        Test_HazelDB.DB.js("disk.set('scratch:A:B','other')");
+        Test_HazelDB.DB.crash();
+        Test_HazelDB.DB.commit();
+        Alcotest.(
+          check(
+            bool,
+            "no stale conversation",
+            true,
+            Option.equal(String.equal, before, HazelDB.kv_get(chat)),
+          )
+        );
       })
     ),
     ...QuickAndSlow.law(
