@@ -227,6 +227,7 @@ let innermost_type_is_shown =
                 _,
               }) =>
               found := [ty, ...found^]
+            /* Only the places of f are looked for, whatever infos there are. */
             | _ => (),
           statics(parse_exp(code)),
         );
