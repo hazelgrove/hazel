@@ -2103,7 +2103,17 @@ and parenthesize_sig_item =
           ),
         xs,
       )
-      |> paren_juxtaposed(~parenthesization, ~sort=Sort.Sig, item.annotation);
+      |> paren_juxtaposed(~parenthesization, ~sort=Sort.Sig, item.annotation)
+      |> List.map(~f=(piece: Any.t) =>
+           switch (parenthesization, piece) {
+           /* As a module's item does (needs_parens): `1 : { (a  b) }` */
+           | (Defensive, Exp({ term: MultiHole(pieces), annotation }))
+               when reads_as_items(annotation, pieces) =>
+             enclose(piece)
+           /* any other piece is one item */
+           | _ => piece
+           }
+         );
     {
       ...item,
       term: (MultiHole(xs): Sig.term),
@@ -5187,19 +5197,23 @@ let finish =
       };
     };
   let sort = sort_of_any(any);
-  let remolds = has_pieces(any) || !Id.Map.is_empty(masks);
-  /* An operator that does not fit where it stands, such as one that is a whole
-     term, needs grout for MakeTerm to read it, and so do two terms side by side
-     in a definition that lacks its `in` (`let x = 1 x`): what completes that
-     tells where it ends by the grout. Run regrout inside heeding_grout so
-     printed (concave, convex) grout pairs in a hole holding an empty hole or
-     unknown type are not cancelled out. */
-  heeding_grout(
-    seg =>
-      (remolds ? remold_printed(sort, seg) : seg)
-      |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
-    seg,
-  );
+  let regrout = Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()));
+  if (Id.Map.is_empty(masks)) {
+    /* An operator that does not fit where it stands, such as one that is a
+       whole term, needs grout for MakeTerm to read it. Run regrout inside
+       heeding_grout so printed (concave, convex) grout pairs in a hole
+       holding an empty hole or unknown type are not cancelled out. */
+    heeding_grout(
+      seg => (has_pieces(any) ? remold_printed(sort, seg) : seg) |> regrout,
+      seg,
+    );
+  } else {
+    /* An unfinished text has the grout that it has when it is typed. By that
+       CanonicalCompletion tells where a missing delimiter goes: the `in` of
+       `let x = 1 x`. A hole that a completed form had goes with its delimiter
+       (`if 2 then type u = a ; x`). */
+    seg |> heeding_grout(remold_printed(sort)) |> regrout;
+  };
 };
 
 /* Display segments must never contain two tile pieces claiming the same

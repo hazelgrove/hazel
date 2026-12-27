@@ -3876,6 +3876,27 @@ let hole_operator_tests = (
     reads_back_test("type t = Int x", "type t = Int   x"),
     reads_back_test("module M = 1 1", "module M = 1   1"),
     reads_back_test("fun _ 1 : a", "fun _   1:a"),
+    /* A hole of the completed form goes with its delimiter. */
+    test_case(
+      "No hole stays where a missing delimiter was",
+      `Quick,
+      () => {
+        let read = seg =>
+          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+        let e =
+          read(
+            Option.value_exn(
+              Parser.to_segment("if 2 then type u = a ; x", ~root=Exp),
+            ),
+          );
+        check(
+          bool,
+          "the pieces read back",
+          true,
+          Test_Printed.Law.same_reading(e, read(exp_to_segment(e))),
+        );
+      },
+    ),
     /* A number ends a type, and no parentheses put what follows into it. */
     reads_back_test(
       "1 : rec t -> Int -> 2.5 = ?",
@@ -3897,7 +3918,7 @@ let hole_operator_tests = (
     ),
     /* A definition without its `in` in a module, and no parentheses that its
        missing delimiter would cross */
-    reads_back_test("{ let x - let y = ? }", "{ let x - ?   let y = ?   ? }"),
+    reads_back_test("{ let x - let y = ? }", "{ let x -   let y = ?   }"),
     reads_back_test("1 : a > x ) , 2", "1:a > x), 2"),
     /* Menhir reads no bare sum after a binder. */
     reads_back_test("1 : (rec t -> A + Int)", "1:(rec t -> (A + Int))"),

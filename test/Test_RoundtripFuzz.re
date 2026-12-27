@@ -715,6 +715,9 @@ module Written = {
         (["[", "]"], [Typ]),
         (["A(", ")"], [Typ]),
         (["( + A(", ") + a )"], [Typ]),
+        /* Two terms side by side are two items here, too. */
+        (["{ let x : (", ") ; type t = (", ") ; x }"], [Typ, Typ]),
+        (["{ x , (", ") , y ; let y }"], [Typ]),
       |]
     | TPat => [|(["(", ")"], [TPat])|]
     /* as above */
@@ -911,30 +914,22 @@ module Written = {
   let small = QCheck.make(~print=text, ~shrink, boundary);
 };
 
-let rec has_implied_operand = (seg: Segment.t): bool =>
-  List.exists(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Grout({ shape: Convex, _ }) => true
-    | Tile(t) => List.exists(t.children, ~f=has_implied_operand)
-    | Grout({ shape: Concave, _ })
-    | Secondary(_)
-    | Projector(_) => false
-    }
-  );
-
-/* The same program without the parentheses that only group expressions: not
-   those that apply a hole (IdTag.hole_parens), nor those of a label, which
-   is a name without them, nor those around code of another sort, which are what
-   is read at that sort, nor those around a tuple with a `_`, which without them
-   makes a call a partial one (`f((_, 1))`). Other sorts keep theirs: without them some terms have no
-   spelling (`-(1)` in a pattern, `(1  x)` in a type). */
+/* The same program without the parentheses that only group expressions or types: not
+   those that are open or that end something unfinished, nor those that apply a
+   hole (IdTag.hole_parens), nor those of a label, which is a name without them,
+   nor those around code of another sort, which are what is read at that sort,
+   nor those around a tuple with a `_`, which without them makes a call a partial
+   one (`f((_, 1))`). Patterns keep theirs: without them some have no spelling
+   (`-(1)`). */
 let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   open Language;
   let grouping = ref(Id.Set.empty);
   let _: Segment.t =
     Segment.map_deep(
       List.map(~f=(p: Piece.t) => {
-        grouping := Id.Set.add(grouping^, Piece.id(p));
+        if (Segment.deep_tile_complete([p])) {
+          grouping := Id.Set.add(grouping^, Piece.id(p));
+        };
         p;
       }),
       seg,
@@ -960,6 +955,12 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
               ) => e
         | { term: Parens(inner), _ } as e when groups(Exp.rep_id(e)) => inner
         | e => e
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (continue(t)) {
+        | { term: Parens(inner), _ } as t when groups(Typ.rep_id(t)) => inner
+        | t => t
         },
     e,
   );
@@ -1014,43 +1015,6 @@ let rec has_label_after_ascription = (seg: Segment.t): bool => {
      );
 };
 
-/* Whether a hole has a piece of another sort: a term that has left a type, as
-   in `1 : rec t -> t + Int`, or a type after one that has. */
-let has_stray_piece = (e: Language.Exp.t): bool => {
-  open Language;
-  let found = ref(false);
-  let note = (is_own, pieces) =>
-    if (!List.for_all(pieces, ~f=piece => Option.is_some(is_own(piece)))) {
-      found := true;
-    };
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          switch (e.term) {
-          /* A field and an operand in x.a !!! -1 are not a type crossing
-             an ascription. Grouping them must preserve both sorts. */
-          | MultiHole([Label(_), Exp(_)]) => ()
-          | MultiHole(pieces) => note(Any.is_exp, pieces)
-          /* only a hole has pieces */
-          | _ => ()
-          };
-          continue(e);
-        },
-      ~f_typ=
-        (continue, t) => {
-          switch (t.term) {
-          | Unknown(Hole(MultiHole(pieces))) => note(Any.is_typ, pieces)
-          /* as in an expression */
-          | _ => ()
-          };
-          continue(t);
-        },
-      e,
-    );
-  found^;
-};
-
 /* Whether one of a hole's pieces opens with a parenthesis, which after a space
    would read as a call. The unit token () must still survive ordinary text readback. */
 let rec has_marked_hole = (seg: Segment.t): bool =>
@@ -1065,188 +1029,260 @@ let rec has_marked_hole = (seg: Segment.t): bool =>
   | [] => false
   };
 
-/* What the printer makes of a program is the same program, for MakeTerm and
-   as a text, and a second print changes nothing. For editing it adds
-   parentheses by what binds tighter, and may add none that make a piece read
-   differently. An exact print is the text itself.
-
-   Parentheses that the print adds in a program with a stray piece can change
-   what sort that is read at: in `A : poly u -> Int : 2.5 ?`, those around
-   `Int : 2.5` make it a type. Allow a hole to regroup its own tokens in this case.
-   Check the surrounding term and require both readings to agree. */
-let printed_programs =
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=150,
-    ~slow_cases=Written.arb,
-    "a program reads back as itself",
-    Written.small,
-    program => {
-      let zip = z =>
-        Zipper.unselect_and_zip(~erase_buffer=true, Option.value_exn(z));
-      /* Not Parser.to_segment, which starts anew within a long text, also
-         before a `-`: a subtraction there reads as a negation. */
-      let read = text => zip(Parser.to_zipper(text, ~root=Exp));
-      let term = seg => MakeTerm.go(seg).term;
-      let text = (~concave_holes, seg) =>
-        Printer.of_segment(~holes="?", ~concave_holes, ~refractors=[], seg);
-      let seg = read(Written.text(program));
-      /* A dropped operand leaves a hole that prints as an explicit one. */
-      QCheck.assume(
-        Segment.deep_tile_complete(seg) && !has_implied_operand(seg),
-      );
-      let e = term(seg);
-      let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
-      let same = Test_Printed.Law.same_reading;
-      let reads_back = (~inline, e) => {
-        let print =
-          ExpToSegment.exp_to_segment(
-            ~settings=ExpToSegment.Settings.editable(~inline),
-          );
-        let printed = print(e);
-        let direct = term(printed);
-        let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
-        let adds_parens =
-          parens(printed)
-          > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e));
-        let reads =
-          same(e, direct)
-          || {
-            has_stray_piece(e)
-            && adds_parens
-            && same(
-                 PrintedHoles.holes_as_text(e),
-                 PrintedHoles.holes_as_text(direct),
-               );
-          };
-        let again = () =>
-          term(
-            has_marked_hole(printed)
-              ? zip(
-                  MarkerParse.of_text(
-                    ~root=Exp,
-                    MarkerParse.seg_to_text(printed),
-                  ),
-                )
-              : read(text(~concave_holes=" ", printed)),
-          );
-        adds_parens
-        && has_label_after_ascription(seg)
-        || reads
-        && {
-          let again = again();
-          same(direct, again)
-          && String.equal(print_g(printed), print_g(print(again)));
-        };
-      };
-      (
-        has_spaced_entry(seg)
-        || String.equal(print_g(seg), print_g(exact))
-        && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact)
-      )
-      && List.for_all([true, false], ~f=inline =>
-           List.for_all(
-             [e, without_parens(seg, e)],
-             ~f=reads_back(~inline),
-           )
-         );
-    },
-  );
-
-/* A missing closer must not borrow a parenthesis added by the printer.
-   Remove grouping from the input term, so printing has to put back the
-   parentheses for the arithmetic even when a later type is unfinished. */
-let unfinished =
-  QuickAndSlow.law(
-    ~quick=3,
-    ~count=36,
-    "unfinished delimiters preserve grouping",
-    {
-      open QCheck.Gen;
-      let gen = {
-        let* op = oneof_list(["+", "-", "=="]);
-        let* outer = oneof_list(["*", "**", "/"]);
-        let+ tail =
-          oneof_list([
-            "(a > b, c",
-            "[a > b, c",
-            "(a > b -> c",
-            "(a > b !!! c",
-          ]);
-        "(x " ++ op ++ " y) " ++ outer ++ " 1 : " ++ tail;
-      };
-      QCheck.make(~print=Fn.id, gen);
-    },
-    text => {
-      let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
-      let e = read(text);
-      let bare =
-        Exp.map_term(
-          ~f_exp=
-            (continue, e) =>
-              switch (continue(e)) {
-              | { term: Parens({ term: BinOp(_), _ } as inner), _ } => inner
-              | e => e
-              },
-          e,
-        );
-      let printed = Test_ExpToSegment.exp_to_segment(bare);
-      let same = Test_Printed.Law.same_reading(e);
-      same(MakeTerm.from_zip_for_sem(Zipper.unzip(printed), ~root=Exp).term)
-      && same(read(print_g(printed)));
-    },
-  );
-
 /* The text of a print. An operand that is still to be written is left out, as
    the editor shows a hole there and no character. */
 let printed_text = (seg: Segment.t): string =>
   Printer.of_segment(~holes=" ", ~concave_holes=" ", ~refractors=[], seg);
 
-/* The print has the words of the program, in their order. */
-let keeps_words = (text: string, printed: string): bool => {
-  let words = String.filter(~f=c => !String.contains(" ()\n", c));
-  String.equal(words(text), words(printed));
+/* The pieces that a text is, typed from its start to its end. Not
+   Parser.to_segment, which starts anew within a long text, also before a `-`: a
+   subtraction there reads as a negation. */
+let typed = (text: string): Segment.t =>
+  Zipper.unselect_and_zip(
+    ~erase_buffer=true,
+    Option.value_exn(Parser.to_zipper(text, ~root=Exp)),
+  );
+
+/* The program that some pieces are, with what is unfinished in them completed
+   as in the editor. */
+let program_of = (seg: Segment.t): Language.Exp.t =>
+  MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+
+/* What a print promises, one definition for each property. `printed` is what the
+   printer makes for editing of the program `e`, which is written `seg`. */
+module Promise = {
+  let same = Test_Printed.Law.same_reading;
+
+  /* The print has the words of the program, in their order: all but its
+     parentheses, spaces and line breaks. */
+  let keeps_the_words = (seg: Segment.t, printed: Segment.t): bool => {
+    let words = seg =>
+      String.filter(print_g(seg), ~f=c => !String.contains(" ()\n", c));
+    String.equal(words(seg), words(printed));
+  };
+
+  /* As many parentheses are open in the print as in the program: the print
+     adds them only in pairs, and closes none that the user left open. */
+  let keeps_open_parens_open = (seg: Segment.t, printed: Segment.t): bool => {
+    let still_open = seg => {
+      let count = c => String.count(print_g(seg), ~f=Char.equal(c));
+      count('(') - count(')');
+    };
+    still_open(seg) == still_open(printed);
+  };
+
+  /* The printed pieces are the program. */
+  let pieces_are_the_program = (e: Language.Exp.t, printed: Segment.t): bool =>
+    same(e, program_of(printed));
+
+  /* The printed text, typed again, is the program. */
+  let text_is_the_program = (e: Language.Exp.t, printed: Segment.t): bool =>
+    same(e, program_of(typed(printed_text(printed))));
+
+  /* A second print, of the program that the first one is, changes nothing. */
+  let second_print_changes_nothing =
+      (~print: Language.Exp.t => Segment.t, printed: Segment.t): bool =>
+    String.equal(print_g(printed), print_g(print(program_of(printed))));
+
+  /* An exact print is the text itself, and has the pieces that it had. */
+  let exact_print_is_the_text = (seg: Segment.t, exact: Segment.t): bool =>
+    String.equal(print_g(seg), print_g(exact))
+    && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact);
 };
 
-/* As many parentheses are open in the print as in the program: the print adds
-   them only in pairs, and closes none that the user left open. */
-let keeps_open_parens = (text: string, printed: string): bool => {
-  let count = (t, c) => String.count(t, ~f=Char.equal(c));
-  let still_open = t => count(t, '(') - count(t, ')');
-  still_open(text) == still_open(printed);
+/* What the laws below do not ask, and how often. Each is known to fail: see
+   `known_to_fail`. */
+module Excused = {
+  let called =
+    QuickAndSlow.aim(
+      "prints excused for a ( after a missing operator reads as a call",
+    );
+  let labeled =
+    QuickAndSlow.aim(
+      "prints excused for added parentheses before a label's =",
+    );
+  let spaced =
+    QuickAndSlow.aim("exact prints excused for lacking a sum entry's space");
+  let aims = [called, labeled, spaced];
+  let unfinished =
+    QuickAndSlow.aim(~minimum=200, "with something unfinished");
+  let open_binder =
+    QuickAndSlow.aim("left out: a bracket open in a pattern or a binder");
+  let open_definition =
+    QuickAndSlow.aim("left out: a comma after a definition without its in");
+  let uprooted_signature =
+    QuickAndSlow.aim("left out: a signature that completion takes out");
+};
+/* Counts a case that is one, and says so. */
+let counted = (aim: QuickAndSlow.aim, is_one: bool): bool => {
+  if (is_one) {
+    QuickAndSlow.reach(aim);
+  };
+  is_one;
 };
 
-/* The print is the same program, as pieces and as a text. */
-let keeps_reading = (text: string, printed: Segment.t): bool => {
-  let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
-  let same = Test_Printed.Law.same_reading(read(text));
-  same(MakeTerm.from_zip_for_sem(Zipper.unzip(printed), ~root=Exp).term)
-  && same(read(printed_text(printed)));
+/* The first promise that a print of the program breaks, with that print. It is
+   printed for editing, also when the printer has to put back the parentheses
+   that group. A finished program is printed on one line and on several. An
+   unfinished one is printed on one: its line breaks say where what it lacks goes
+   (CanonicalCompletion). */
+let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
+  let excused = (aim, is_excused) => excusing && counted(aim, is_excused);
+  let e = program_of(seg);
+  let is_finished = Segment.deep_tile_complete(seg);
+  let first_broken = (printed, promises) =>
+    List.find_map(promises, ~f=((promise, kept)) =>
+      kept() ? None : Some(promise ++ ", in the print " ++ print_g(printed))
+    );
+  let for_editing = (~inline, e) => {
+    let print =
+      ExpToSegment.exp_to_segment(
+        ~settings=ExpToSegment.Settings.editable(~inline),
+      );
+    let printed = print(e);
+    let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
+    let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
+    let labeled =
+      excused(
+        Excused.labeled,
+        has_label_after_ascription(seg) && parens(printed) > parens(exact),
+      );
+    let called = excused(Excused.called, has_marked_hole(printed));
+    let text = [
+      (
+        "the text is the program",
+        () => Promise.text_is_the_program(e, printed),
+      ),
+    ];
+    let pieces = [
+      (
+        "the pieces are the program",
+        () => Promise.pieces_are_the_program(e, printed),
+      ),
+      (
+        "a second print changes nothing",
+        () => Promise.second_print_changes_nothing(~print, printed),
+      ),
+    ];
+    [
+      ("it keeps the words", () => Promise.keeps_the_words(seg, printed)),
+      (
+        "it keeps open parentheses open",
+        () => Promise.keeps_open_parens_open(seg, printed),
+      ),
+    ]
+    @ (labeled || called ? [] : text)
+    /* What completes an unfinished program reads a call there, too. */
+    @ (labeled || called && !is_finished ? [] : pieces)
+    |> first_broken(printed);
+  };
+  let exactly = () => {
+    let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
+    excused(Excused.spaced, has_spaced_entry(seg))
+      ? None
+      : first_broken(
+          exact,
+          [
+            (
+              "an exact print is the text",
+              () => Promise.exact_print_is_the_text(seg, exact),
+            ),
+          ],
+        );
+  };
+  switch (
+    List.find_map(is_finished ? [true, false] : [true], ~f=inline =>
+      List.find_map([e, without_parens(seg, e)], ~f=for_editing(~inline))
+    )
+  ) {
+  | Some(_) as broken => broken
+  | None => exactly()
+  };
 };
 
-/* Whether only `(` and `[` are unfinished, and none in a type's binder. Known to
-   fail without this: a definition without its `in` before another term,
-   `let x = 1 x`, and `f @< rec (t -> poly t -> a >`. */
-let rec only_brackets_open = (seg: Segment.t): bool =>
-  List.for_all(seg, ~f=(p: Piece.t) =>
+let keeps_promises = (seg: Segment.t): bool =>
+  switch (broken_promise(seg)) {
+  | None => true
+  | Some(promise) => QCheck.Test.fail_reportf("not so: %s", promise)
+  };
+
+let printed_programs =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=150,
+    ~slow_cases=Written.arb,
+    ~aims=Excused.aims,
+    "a finished program keeps its words and its meaning when printed",
+    Written.small,
+    program =>
+    keeps_promises(typed(Written.text(program)))
+  );
+
+/* What the law of unfinished programs leaves out. Each has a named example
+   below that is known to fail. */
+
+/* A bracket is open in a pattern or in a type's binder: `let ( x = ( x.a , b`. */
+let rec is_open_in_binder = (seg: Segment.t): bool =>
+  List.exists(seg, ~f=(p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
-      (
-        Tile.is_complete(t)
-        || List.mem(["(", "["], Tile.token(t, 0), ~equal=String.equal)
-        && !Sort.equal(t.sort, TPat)
-      )
-      && List.for_all(t.children, ~f=only_brackets_open)
+      !Tile.is_complete(t)
+      && (Sort.equal(t.sort, Pat) || Sort.equal(t.sort, TPat))
+      || List.exists(t.children, ~f=is_open_in_binder)
     | Grout(_)
     | Secondary(_)
-    | Projector(_) => true
+    | Projector(_) => false
     }
   );
+
+/* A comma follows a definition that lacks its `in`: `let x = 1 x , 2`. */
+let rec has_comma_after_open_definition = (seg: Segment.t): bool =>
+  switch (seg) {
+  | [] => false
+  | [Tile(t), ...rest] =>
+    Tile.is_definition_form(t)
+    && !Tile.has_end(Right, t)
+    && List.exists(rest, ~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) => Tile.has_label_of(t, Comma)
+         | Grout(_)
+         | Secondary(_)
+         | Projector(_) => false
+         }
+       )
+    || List.exists(t.children, ~f=has_comma_after_open_definition)
+    || has_comma_after_open_definition(rest)
+  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
+    has_comma_after_open_definition(rest)
+  };
+
+/* What completes the program takes a signature out of its type, and its `let`
+   is no signature's there: `type t = ? { let x : a }`. */
+let has_uprooted_signature = (seg: Segment.t): bool => {
+  let rec go = (seg: Segment.t) =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        List.equal(String.equal, Tile.label(t), ["let"])
+        && !Sort.equal(t.sort, Sig)
+        || List.exists(t.children, ~f=go)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
+  go(snd(complete(seg)));
+};
 
 /* A program of [Written] as it is while it is typed: up to one of its words, or
    without one of its closing brackets. */
 let unfinished_text: QCheck.arbitrary(string) = {
   open QCheck.Gen;
+  /* A label cut off within its quotes gets the closing one, which is a word
+     more: it is left out. */
+  let without_cut_label = words =>
+    List.count(words, ~f=String.is_substring(~substring="`")) % 2 == 0
+      ? words : List.drop_last_exn(words);
   let gen = {
     let* program = Written.gen;
     let words = String.split(Written.text(program), ~on=' ');
@@ -1268,7 +1304,7 @@ let unfinished_text: QCheck.arbitrary(string) = {
           );
         oneof([cut, without_closer]);
       };
-    String.concat(~sep=" ", words);
+    String.concat(~sep=" ", without_cut_label(words));
   };
   QCheck.make(~print=Fn.id, gen);
 };
@@ -1277,26 +1313,60 @@ let unfinished_programs =
   QuickAndSlow.law(
     ~quick=5,
     ~count=400,
-    "an unfinished program keeps its words, open parentheses and reading",
+    ~aims=
+      [Excused.unfinished, ...Excused.aims]
+      @ Excused.[open_binder, open_definition, uprooted_signature],
+    "an unfinished program keeps its words and its meaning when printed",
     unfinished_text,
     text => {
-      /* A label cut off within its quotes gets the closing one. */
-      QCheck.assume(String.count(text, ~f=Char.equal('`')) % 2 == 0);
+      let seg = typed(text);
+      let _: bool =
+        counted(Excused.unfinished, !Segment.deep_tile_complete(seg));
       QCheck.assume(
-        only_brackets_open(
-          Option.value_exn(Parser.to_segment(text, ~root=Exp)),
-        ),
+        !counted(Excused.open_binder, is_open_in_binder(seg))
+        && !
+             counted(
+               Excused.open_definition,
+               has_comma_after_open_definition(seg),
+             )
+        && !counted(Excused.uprooted_signature, has_uprooted_signature(seg)),
       );
-      let printed =
-        Test_ExpToSegment.exp_to_segment(
-          Option.value_exn(Parser.to_term(text, ~root=Exp)),
-        );
-      /* Its text would read as a call. */
-      QCheck.assume(!has_marked_hole(printed));
-      keeps_words(text, printed_text(printed))
-      && keeps_open_parens(text, printed_text(printed))
-      && keeps_reading(text, printed);
+      keeps_promises(seg);
     },
+  );
+
+/* Faults that dev has too, each with its text. Such a test passes while a print
+   of the program breaks a promise: once none does, take it out, and with it what
+   the laws excuse or leave out for it. */
+let known_to_fail =
+  List.map(
+    ~f=
+      ((name, text)) =>
+        Alcotest.test_case(
+          "known to fail: " ++ name ++ ", " ++ text, `Quick, () =>
+          Alcotest.(check(bool))(
+            "a promise is broken",
+            true,
+            Option.is_some(broken_promise(~excusing=false, typed(text))),
+          )
+        ),
+    [
+      /* `1` leaves a hole and becomes a label's value. */
+      (
+        "added parentheses before a label's =",
+        "x == y !: fun z -> z : A = 1",
+      ),
+      /* The text of a missing operator is a space. */
+      ("a ( after a missing operator", "x x.a -> x.a"),
+      ("a space in a sum's entry", "1 : (+ A (Int))"),
+      /* The body gets parentheses, which after the definition read as a call. */
+      ("a comma after a definition without its `in`", "let x = 1 x , 2"),
+      ("a bracket open in a pattern", "let ( x = ( x.a , b"),
+      ("a bracket open in a binder", "f @< rec (t -> poly t -> a >"),
+      ("a signature taken out of its type", "type t = ? { let x : a }"),
+      /* The print writes a `;` between them, which another test asks for. */
+      ("two items side by side", "{ let x = 1 y }"),
+    ],
   );
 
 /* An operator no form has a place for is printed as the tile the reader makes
@@ -1346,7 +1416,9 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Printed Programs",
-    [stray_operators, ...unfinished] @ printed_programs @ unfinished_programs,
+    [stray_operators, ...known_to_fail]
+    @ printed_programs
+    @ unfinished_programs,
   ),
   (
     "Round-Trip: Fuzz",
