@@ -4,11 +4,14 @@ open Outline;
    module's entry, but none of its other members need a new link. */
 type t = {
   roots: Outline.t,
-  by_piece: Id.Map.t((entry, option(Id.t))),
+  /* The row can change without any of its pieces changing owners. */
+  by_piece: Id.Map.t(Id.t),
+  by_entry: Id.Map.t((entry, option(Id.t))),
 };
 let empty = {
   roots: [],
   by_piece: Id.Map.empty,
+  by_entry: Id.Map.empty,
 };
 
 let update = (old, roots) =>
@@ -16,6 +19,7 @@ let update = (old, roots) =>
     old;
   } else {
     let index = ref(old.by_piece);
+    let rows = ref(old.by_entry);
     let add = ref([]);
     let remove = e =>
       List.iter(e.owned, ~f=id => index := Id.Map.remove(index^, id));
@@ -33,8 +37,12 @@ let update = (old, roots) =>
         realign(parent, before, after)
       }
     and replace = (parent, prev, e) => {
-      Option.iter(prev, ~f=remove);
-      add := [(e, parent), ...add^];
+      let same =
+        Option.exists(prev, ~f=p => List.equal(Id.equal, p.owned, e.owned));
+      if (!same) {
+        Option.iter(prev, ~f=remove);
+      };
+      add := [(e, parent, same), ...add^];
       diff(
         Some(e.id),
         Option.value_map(prev, ~f=p => p.children, ~default=[]),
@@ -56,6 +64,7 @@ let update = (old, roots) =>
       );
       Stdlib.Hashtbl.iter(
         (_, e) => {
+          rows := Id.Map.remove(rows^, e.id);
           remove(e);
           diff(Some(e.id), e.children, []);
         },
@@ -65,23 +74,32 @@ let update = (old, roots) =>
     diff(None, old.roots, roots);
     /* Changing an item's extent can move pieces between siblings. Apply
        all additions after the removals, whichever sibling came first. */
-    List.iter(add^, ~f=((e, _) as data) =>
-      List.iter(e.owned, ~f=key => index := Id.Map.set(index^, ~key, ~data))
+    List.iter(
+      add^,
+      ~f=((e, parent, same)) => {
+        rows := Id.Map.set(rows^, ~key=e.id, ~data=(e, parent));
+        if (!same) {
+          List.iter(e.owned, ~f=key =>
+            index := Id.Map.set(index^, ~key, ~data=e.id)
+          );
+        };
+      },
     );
     {
       roots,
       by_piece: index^,
+      by_entry: rows^,
     };
   };
 
 let of_piece = (t, id) => {
   let rec up = (path, id) =>
-    switch (Id.Map.find(t.by_piece, id)) {
+    switch (Id.Map.find(t.by_entry, id)) {
     | None => path
     | Some((e, None)) => [e, ...path]
     | Some((e, Some(parent))) => up([e, ...path], parent)
     };
-  up([], id);
+  Option.value_map(Id.Map.find(t.by_piece, id), ~default=[], ~f=up([]));
 };
 
 let at_caret = (~jumped=?, t, z: Zipper.t) => {

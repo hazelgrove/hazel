@@ -768,12 +768,31 @@ let laws = (root: Sort.t) => {
             | Some(next) => Before(next.id)
             | None => Into(m.id)
             };
+          let returned = edit(out, [a.id], Move(place)).program;
           back(
             ~adopt_indent=!uniform && seed mod 2 == 1,
             seed,
             seg,
-            edit(out, [a.id], Move(place)).program,
+            returned,
           );
+          /* A move can add a row under its new parent before the old
+             parent loses it. The same id must lead to its new path. */
+          let paths = EntryPath.update(EntryPath.empty, rows(seg));
+          let follow = (paths, after) => {
+            let r = rows(after);
+            let next = EntryPath.update(paths, r);
+            let fresh = EntryPath.update(EntryPath.empty, r);
+            require(
+              "path of moved member",
+              after,
+              Poly.equal(
+                EntryPath.of_piece(next, a.id),
+                EntryPath.of_piece(fresh, a.id),
+              ),
+            );
+            next;
+          };
+          ignore(follow(follow(paths, out), returned));
         };
         if (seed mod 2 == 1) {
           trip(~uniform=true);
