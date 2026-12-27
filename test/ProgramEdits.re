@@ -771,43 +771,49 @@ let gen_probing = (st): probing => {
 };
 
 let probes_of =
-    (exp: Exp.t, { all, own }: probing): Test_Evaluator_Prelude.probes => {
-  let ids = ref([]);
-  let at_modules = ref([]);
-  let _ =
-    TermBase.Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          ids := [Exp.rep_id(e), ...ids^];
-          switch (e.term) {
-          | Module(_)
-          | Asc(_, { term: ProdProjection(_), _ }) =>
-            at_modules := [Exp.rep_id(e), ...at_modules^]
-          /* Any other form is only among all of them. */
-          | _ => ()
-          };
-          continue(e);
-        },
-      ~f_pat=
-        (continue, p) => {
-          ids := [Pat.rep_id(p), ...ids^];
-          continue(p);
-        },
-      exp,
-    );
-  let nth = (ids, n) => List.nth_exn(ids, n mod List.length(ids));
-  {
-    all,
-    own:
-      List.map(own, ~f=((place, n)) =>
-        switch (place, at_modules^) {
-        | (At_module, [_, ..._] as at_modules) => nth(at_modules, n)
-        | (At_module, [])
-        | (Anywhere, _) => nth(ids^, n)
-        }
-      ),
+    (exp: Exp.t, { all, own }: probing): Test_Evaluator_Prelude.probes =>
+  if (List.is_empty(own)) {
+    {
+      all,
+      own: [],
+    };
+  } else {
+    let ids = ref([]);
+    let at_modules = ref([]);
+    let _ =
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            ids := [Exp.rep_id(e), ...ids^];
+            switch (e.term) {
+            | Module(_)
+            | Asc(_, { term: ProdProjection(_), _ }) =>
+              at_modules := [Exp.rep_id(e), ...at_modules^]
+            /* Any other form is only among all of them. */
+            | _ => ()
+            };
+            continue(e);
+          },
+        ~f_pat=
+          (continue, p) => {
+            ids := [Pat.rep_id(p), ...ids^];
+            continue(p);
+          },
+        exp,
+      );
+    let nth = (ids, n) => List.nth_exn(ids, n mod List.length(ids));
+    {
+      all,
+      own:
+        List.map(own, ~f=((place, n)) =>
+          switch (place, at_modules^) {
+          | (At_module, [_, ..._] as at_modules) => nth(at_modules, n)
+          | (At_module, [])
+          | (Anywhere, _) => nth(ids^, n)
+          }
+        ),
+    };
   };
-};
 
 let show_probing = ({ all, own }: probing): string =>
   (all ? "all probes and " : "probes ")
