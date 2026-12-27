@@ -1947,17 +1947,18 @@ let show_vars_in_tests = {
         },
       ),
       {
-        /* Some that ctx binds, and more that nothing does: of written binders, and
-           of those that nobody wrote. */
-        let (bound, unbound) = List.split_n(shadowing_pool, 2);
+        /* Nothing binds a T: those that have been renamed, those of written binders,
+           and those that nobody wrote. ctx binds the others. */
+        let (unbound, bound) =
+          TyVar_Util.(
+            [renamed("T", 1), renamed("T", 2)],
+            [TyVar.of_written("U"), renamed("U", 1)],
+          );
         let ctx = binding(bound);
         let at = id => TyVar.at("T", Binder(id));
         let written = [at(Id.mk()), at(Id.mk())];
-        let pool =
-          bound
-          @ unbound
-          @ written
-          @ [at(Id.mk_implicit()), at(Id.mk_implicit())];
+        let implicit = [at(Id.mk_implicit()), at(Id.mk_implicit())];
+        let pool = bound @ unbound @ written @ implicit;
         let is_in = List.mem(~equal=TyVar.equal);
         QCheck_alcotest.to_alcotest(
           ~speed_level=`Quick,

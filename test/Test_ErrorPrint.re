@@ -812,31 +812,22 @@ let tests = [
             | (Some(_), said) => Option.is_none(said)
             | (None, None) => false
             | (None, Some(parts)) =>
-              let orders =
-                List.filter_map(
-                  parts,
-                  ~f=
-                    fun
-                    | Message.Code(order) => Some(order)
-                    | Text(_)
-                    | Label(_) => None,
-                );
-              let numbers =
+              /* The orders, or the numbers. */
+              let two =
                 List.concat_map(
                   parts,
                   ~f=
                     fun
-                    | Message.Text(text) =>
-                      String.split_on_chars(text, ~on=[' ', ','])
-                      |> List.filter_map(~f=Int.of_string_opt)
-                    | Code(_)
+                    | Message.Code(order) => [order]
+                    | Text(text) =>
+                      List.filter(
+                        String.split_on_chars(text, ~on=[' ', ',']), ~f=word =>
+                        Option.is_some(Int.of_string_opt(word))
+                      )
                     | Label(_) => [],
                 );
-              switch (orders, numbers) {
-              | ([x, y], []) => !String.equal(x, y)
-              | ([], [m, n]) => m != n
-              | _ => false
-              };
+              List.length(two) == 2
+              && !List.contains_dup(two, ~compare=String.compare);
             };
           },
         ),

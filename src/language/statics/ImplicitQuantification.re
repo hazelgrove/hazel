@@ -1308,18 +1308,18 @@ let look_the_same =
       | (Some(reading), Some(whole)) =>
         Ok([(reading, whole, [r, ...alike]), ...groups])
       | (Some(_), None) =>
-        Error(
+        switch (
           List.find(List.rev(alike), ~f=s =>
             Option.is_none(meet(s.whole, r.whole))
           )
-          |> Option.map(~f=s => (s, r)),
-        )
+        ) {
+        | Some(s) => Error((s, r))
+        | None => Ok([group, ...groups])
+        }
       }
     };
-  switch (List.fold_result(readings, ~init=[], ~f=(gs, r) => put(r, gs))) {
-  | Ok(_) => None
-  | Error(found) => found
-  };
+  List.fold_result(readings, ~init=[], ~f=(groups, r) => put(r, groups))
+  |> Result.error;
 };
 
 /* How many type arguments a type takes, by each of its outermost `poly`s. */
