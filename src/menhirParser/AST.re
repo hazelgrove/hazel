@@ -1113,6 +1113,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
     let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
     let gen_tpat = gen_tpat(~minimal_idents);
     let gen_tpat_binder = gen_tpat_binder(~minimal_idents);
+    let gen_tpat_alias = gen_tpat_alias(~minimal_idents);
     let leaf_nodes =
       oneof([
         return(StringType),
@@ -1239,7 +1240,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                             SigItemLet(AscPat(VarPat(x), t));
                           },
                           {
-                            let* tp = gen_tpat_binder;
+                            let* tp = gen_tpat_alias;
                             let+ t = self(size);
                             SigItemType(tp, t);
                           },
