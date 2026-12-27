@@ -158,7 +158,7 @@ let comparison e = match e.pexp_desc with
 """
 
 COMPARE = """
-    | _ when comparison e ->
+    | _ when comparison e && eligible ctx loc ->
       super#expression ctx e >>| fun e' ->
       let k, v = self#let_bind ~loc e' in
       k (self#mutaml_mutant ctx loc [%expr not [%e v]] v
@@ -190,6 +190,15 @@ def operators(text):
                    "Pexp_ifthenelse (e0,e1,e2_opt) when not (comparison e0) && self#choose_to_mutate")
 
 
+def dune_for(path):
+    # A nested Dune file may only supply a rule (e.g. src/web/util).
+    for folder in Path(path).parents:
+        dune = folder / "dune"
+        if dune.is_file() and "(pps" in dune.read_text():
+            return dune
+    raise ValueError(f"no PPX configuration for {path}")
+
+
 def instrument(hunks, seed):
     ppx = Path("vendortrial/mutaml/src/ppx")
     targets = []
@@ -208,18 +217,22 @@ def instrument(hunks, seed):
                    f'Filename.concat {json.dumps(str(Path.cwd()))} (input_name ^ ".muts")')
     mapper.write_text(text)
     entry = ppx / "entry.ml"
-    entry.write_text(replace(entry.read_text(), "let impl_mapper ctx ast =",
+    gate = replace(entry.read_text(), "let impl_mapper ctx ast =",
         """let impl_mapper ctx ast =
     if not (List.mem_assoc (Ppxlib.Expansion_context.Base.input_name ctx)
-              Mutaml_ppx.targets) then ast else begin""").replace("ctx ast in", "ctx ast end in"))
-    for root in sorted({Path(*Path(path).parts[:2]) for path in hunks}):
-        dune = root / "dune"
+              Mutaml_ppx.targets) then ast else begin""")
+    entry.write_text(replace(gate, "ctx ast in", "ctx ast end in"))
+    for dune in sorted({dune_for(path) for path in hunks}):
         text, n = re.subn(r"\(pps\s+([^()]+)\)",
                           rf"(pps \1 mutaml -- -seed {seed} -mut-rate 100 -gadt false)",
                           dune.read_text())
         if not n:
             raise ValueError(f"no PPX list in {dune}")
-        dune.write_text(text.replace("(libraries", "(libraries changed_trace"))
+        if "(libraries" in text:
+            text = text.replace("(libraries", "(libraries changed_trace")
+        else:
+            text = text.replace("(preprocess", "(libraries changed_trace) (preprocess")
+        dune.write_text(text)
 
 
 TRACE = """
@@ -317,6 +330,18 @@ def build(hunks, seed):
     run(*dune, "test/haz3ltest.bc.js", "test/idb_stub.js")
 
 
+def render_edit(left, span, right, replacement):
+    if replacement is None:
+        return b"(omit arm)"
+    # Reason lowers a ternary to a match whose two patterns have locations
+    # on '?' and ':'. Mutaml merges them into the second arm.
+    if replacement == "true | false" and span.startswith(b"?") and span.endswith(b":"):
+        return b"(always take else) " + right.lstrip()
+    if replacement.startswith("not ") and span.startswith(b"(") and span.endswith(b")"):
+        replacement = "(" + replacement + ")"
+    return left + replacement.encode() + right
+
+
 def manifest(hunks):
     edits = []
     for path, ranges in hunks.items():
@@ -331,8 +356,7 @@ def manifest(hunks):
             left = source[a["pos_bol"]:start]
             right = source[end:].partition(b"\n")[0] if end != b["pos_bol"] else b""
             before = left + source[start:end] + right
-            replacement = mutant["repl"]
-            after = left + replacement.encode() + right if replacement is not None else b"(omit arm)"
+            after = render_edit(left, source[start:end], right, mutant["repl"])
             edits.append(dict(id=f"{os.path.splitext(path)[0]}:{mutant['number']}",
                               file=path, line=first, last_line=last, hunk=hunk,
                               before=before.decode().strip(), after=after.decode().strip()))
@@ -360,20 +384,24 @@ def invoke(tag, *, plan=None, mutant=None, timeout=None):
         except subprocess.TimeoutExpired:
             return "hung", [], time.monotonic() - start
     elapsed = time.monotonic() - start
-    hits = Path(env["CHANGED_LOG"])
+    return score(tag, mutant, proc.returncode, log, Path(env["CHANGED_LOG"]), elapsed)
+
+
+def score(tag, mutant, code, log, hits, elapsed):
     rows = [s.split("\t") for s in hits.read_text().splitlines()] if hits.exists() else []
     if mutant:
         active = Path(str(hits) + ".active")
         if not active.exists() or active.read_text() != mutant:
-            raise RuntimeError(f"{mutant} never activated in its filtered run")
-        if proc.returncode == 1 and rows and rows[-1][0] == "fail":
+            raise RuntimeError(f"{mutant} never activated (exit {code})\n" +
+                               log.read_text(errors="replace")[-1600:])
+        if code == 1 and rows and rows[-1][0] == "fail":
             return "noticed", rows, elapsed
-        if proc.returncode and not rows:
+        if code and not rows:
             fatal = re.search(r"Fatal error: exception [^\n]+", log.read_text(errors="replace"))
             if fatal:
                 return "startup", [[fatal[0][:300]]], elapsed
-    if proc.returncode or not rows or any(row[0] not in ("ok", "skip") for row in rows):
-        raise RuntimeError(f"{tag}: invalid run, exit {proc.returncode}\n" +
+    if code or not rows or any(row[0] not in ("ok", "skip") for row in rows):
+        raise RuntimeError(f"{tag}: invalid run, exit {code}\n" +
                            log.read_text(errors="replace")[-2400:])
     return "unnoticed", rows, elapsed
 
