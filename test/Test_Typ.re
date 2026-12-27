@@ -1474,6 +1474,46 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "variables that nothing binds are told apart in a type, and a written binder's in all",
+        `Quick,
+        () => {
+          let pair = (x, y) =>
+            Typ.temp(Arrow(var_at(Id.mk(), x), var_at(Id.mk(), y)));
+          let written_at = () => TyVar.at("a", Binder(Id.mk()));
+          let (a1, a2, a3) = (
+            renamed("a", 1),
+            renamed("a", 2),
+            renamed("a", 3),
+          );
+          let (b1, b2) = (written_at(), written_at());
+          let tags = (tys, ty) => {
+            let (_, shown) = Typ.show_vars_in(~ctx=Ctx.empty, tys, ty);
+            Id.Map.data(shown)
+            |> List.map(~f=(var: Typ.shown_var) =>
+                 Option.value(var.tag, ~default="")
+               )
+            |> List.sort(~compare=String.compare);
+          };
+          let check_tags = (what, expected, tys, ty) =>
+            check(list(string), what, expected, tags(tys, ty));
+          let two = pair(a1, a2);
+          let one = pair(a3, a3);
+          check_tags("two in a type", ["'", "''"], [two], two);
+          check_tags("one beside another's", ["", ""], [two, one], one);
+          let (left, right) = (pair(b1, b1), pair(b2, b2));
+          check(
+            bool,
+            "those of two written binders, in two types",
+            false,
+            List.equal(
+              String.equal,
+              tags([left, right], left),
+              tags([left, right], right),
+            ),
+          );
+        },
+      ),
+      test_case(
         "types shown together tag their sites apart from each other's",
         `Quick,
         () => {

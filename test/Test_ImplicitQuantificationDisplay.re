@@ -857,11 +857,27 @@ let g : b -> a -> ? = f in g|},
       "a message on type arguments is one line, and keeps what is said of labels",
       `Quick,
       () => {
-        let message = (src, f) =>
+        /* Of the uses in the program: a lifted value has a copy that no cursor
+           is on, and which of the two comes first is chance. */
+        let message = (src, f) => {
+          let e = parse_exp(src);
+          let written = ref(Id.Set.empty);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) => {
+                  written := Id.Set.add(written^, Exp.rep_id(e));
+                  continue(e);
+                },
+              e,
+            );
           inspect_exp(
             ~show_implicit_quantifiers=false,
-            List.find_exn(exp_infos(src), ~f),
+            List.find_exn(exp_infos_of_map(statics(e)), ~f=info =>
+              Id.Set.mem(written^, Info.id_of(InfoExp(info))) && f(info)
+            ),
           );
+        };
         /* The `div`s in the pieces of a line, each of which would break it. */
         let rec blocks = (~inside, node: H.t): int =>
           switch (node) {
