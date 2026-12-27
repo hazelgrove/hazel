@@ -3666,7 +3666,7 @@ let segment_cache_test =
       /* Populate the segment cache */
       let seg = Parser.to_segment(cache_text, ~root=Exp);
       Parser.set_segment_cache(seg, cache_text);
-      let result = Parser.try_segment_paste(paste_text, z);
+      let result = Parser.try_segment_paste(paste_text, z, ~root=Exp);
       let got =
         switch (result) {
         | Some(_) => `Hit
@@ -3721,7 +3721,7 @@ let segment_cache_tests = [
         bool,
         "hit",
         true,
-        Option.is_some(Parser.try_segment_paste("foo", z)),
+        Option.is_some(Parser.try_segment_paste("foo", z, ~root=Exp)),
       );
     },
   ),

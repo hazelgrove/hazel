@@ -122,12 +122,15 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
 /* When the first arrow of `rec t -> a -> b` is deleted, rescan gives
  * the second to the binder. If an arrow is typed inside the binder, let
  * rescan choose again. The old arrow can now stand by itself. */
+let reopens_binder = (a, t) =>
+  Tile.has_label(t, ["->"])
+  && Tile.is_prefix_arrow_form(Ancestor.zip([], a));
+
 let reopen_binder = (rs: Relatives.t): Relatives.t =>
   switch (rs.ancestors, Siblings.neighbor(Left, rs.siblings)) {
   | ([(a, outside), ...ancestors], Some(Tile(t)))
       when
-        Tile.has_label(t, ["->"])
-        && Tile.is_prefix_arrow_form(Ancestor.zip([], a))
+        reopens_binder(a, t)
         && List.is_empty(Siblings.local_missing_shards(rs.siblings)) =>
     let (left, _) = Ancestor.disassemble(a);
     let arrow =

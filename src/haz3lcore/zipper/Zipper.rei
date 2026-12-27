@@ -9,6 +9,8 @@ let refresh_ids: t => t;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
+/* Whether the tile at the caret can replace its binder's arrow. */
+let reopens_binder: (Ancestor.t, Tile.t) => bool;
 let rescan: t => t;
 let clear_unparsed_buffer: t => t;
 let destroy_selection: t => t;
