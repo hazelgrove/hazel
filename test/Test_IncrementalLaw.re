@@ -166,6 +166,94 @@ let after_edits = (~root) => {
     },
   );
 };
+/* The whole mold and hole passes change nothing in code that an edit has
+   settled. [check_normalization] cannot see a place that the edit left
+   stale: both of its sides start from the code after the edit, and settle
+   that place themselves. */
+let require_settled = (~root, z: Zipper.t) => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let without_grout_ids =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Grout(g) => [
+          Grout({
+            ...g,
+            id: Id.invalid,
+          }),
+        ]
+      | p => [p],
+    );
+  require("molds", same(seg, Segment.remold_deep(seg, root)));
+  let outside = Nib.Shape.concave();
+  require(
+    "holes",
+    same(
+      without_grout_ids(seg),
+      without_grout_ids(Segment.regrout((outside, outside), seg)),
+    ),
+  );
+};
+
+/* Edits that change the mold of something else than what they touch. Each
+   has the code, where the caret goes, the edit, and then the completed code. */
+let settled_cases = {
+  let typed = text =>
+    List.map(String.to_list(text), ~f=c =>
+      Action.Insert(String.of_char(c))
+    );
+  let case = (name, root, source, (row, col), edit, completed) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        let step = (z, a) => {
+          let z = Fuzz.apply_at(~root, z, a);
+          require_settled(~root, z);
+          z;
+        };
+        let z = List.fold(typed(source), ~init=Zipper.init(), ~f=step);
+        let caret = Action.Move(Point(Util.Point.mk(~row, ~col), None));
+        let z = List.fold([caret, ...edit], ~init=z, ~f=step);
+        let (seg, _) =
+          MakeTerm.semantic_segment(~root, MakeTerm.semantic_source(z));
+        Alcotest.(check(string))(
+          "completed",
+          completed,
+          EditingPrelude.print_seg(seg),
+        );
+      },
+    );
+  let delete = Action.Destruct(Local(Right, ByChar));
+  [
+    /* A label is one by its `=`, on whichever line that is. */
+    case(
+      "an = typed on the line after a label",
+      Exp,
+      "(a\n1)",
+      (1, 0),
+      typed("="),
+      "(a\n=  1)",
+    ),
+    case(
+      "the = deleted from the line after a label",
+      Exp,
+      "(a\n= 1)",
+      (1, 2),
+      [delete],
+      "(a \n   1)",
+    ),
+    /* A mid-form keyword's prefix is a name only where it starts its line. */
+    case(
+      "a comment typed before th at the start of a line",
+      Exp,
+      "x\nth 2",
+      (1, 0),
+      typed("#c#"),
+      "x\n#c#th 2",
+    ),
+  ];
+};
+
 /* A stray closer takes the preceding members into its operand. Neither
    this edit nor the next digit needs to read those members again. */
 let stray_closer = (~root) => {
@@ -1005,6 +1093,7 @@ let tests = (
   [Alcotest.test_case("deleted module equals", `Quick, deleted_equals)]
   @ after_edits(~root=Exp)
   @ after_edits(~root=Mod)
+  @ settled_cases
   @ operators
   @ drawers
   @ drawn

@@ -1653,14 +1653,10 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
       add(was);
       table;
     });
-  /* What has no part in the molding of others */
-  let is_gap = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => !Piece.is_linebreak(p)
-    | Tile(_)
-    | Projector(_) => false
-    };
+  /* What has no part in the molding of others. A line break and a comment have
+     one: a mid-form keyword's prefix is a name where it starts its line
+     (fresh_line_prefixes). */
+  let is_gap = (p: Piece.t) => Piece.is_grout(p) || Piece.is_space(p);
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -1669,14 +1665,20 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
       && List.equal(Int.equal, t.shards, u.shards)
       && (phys_equal(t.form, u.form) || Poly.equal(t.form, u.form))
       && Sort.equal(t.sort, u.sort)
-    | (Secondary(_), Secondary(_))
+    | (Secondary(_), Secondary(_)) =>
+      Bool.equal(Piece.is_linebreak(p), Piece.is_linebreak(q))
     | (Projector(_), Projector(_)) => true
     | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
     };
   /* `pre`, reversed, without the token at its end that can be a label, and
-     that token with what follows it, if there is one. */
+     that token with what follows it, if there is one. Its `=` can be on a later
+     line, so this looks past all that remold_operand does, and not only gaps. */
   let split_label = (pre: t): option((t, t)) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (
+      List.split_while(pre, ~f=p =>
+        Piece.is_grout(p) || Piece.is_secondary(p)
+      )
+    ) {
     | (gaps, [Tile(t) as p, ...pre]) when can_be_label(t) =>
       Some((pre, [p, ...List.rev(gaps)]))
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
