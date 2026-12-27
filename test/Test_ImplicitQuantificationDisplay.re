@@ -1033,6 +1033,17 @@ let g : b -> a -> ? = f in g|},
             ),
           ),
         );
+        check(
+          string,
+          "beside the type it is lifted to, which binds a name of its own",
+          ": a '' -> ? ; needs a type argument, e.g. k@<Int> lifted to ( f = Int -> ( poly a' -> a' ) ) after automatically added label f",
+          words(
+            message(
+              "let k : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = k in t",
+              is_var("k"),
+            ),
+          ),
+        );
         let is_lifted = (info: Info.exp) =>
           switch (info.label_inference) {
           | Some(SingletonLabelInference(_)) => true

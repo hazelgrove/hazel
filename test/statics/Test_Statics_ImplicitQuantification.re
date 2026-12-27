@@ -237,7 +237,7 @@ let poly_of = (names: list(string), body: Typ.t): Typ.t => {
 
 /* The variables quantified in each form of type, all over `a`, `b` and the
    unquantifiable `T`. */
-let typ_forms: list((string, list(string), Typ.t)) = {
+let typ_forms: list((string, list(Typ.t), Typ.t)) = {
   let (a, b, t) = (typ_var("a"), typ_var("b"), typ_var("T"));
   let l = Typ.fresh(Label("l"));
   let sum = args => Typ.fresh(Sum(args));
@@ -245,64 +245,64 @@ let typ_forms: list((string, list(string), Typ.t)) = {
     Typ.fresh(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
   let field = ty => Typ.fresh(Prod([TupleEntry.labeled("l", ty)]));
   [
-    ("a variable", ["a"], a),
+    ("a variable", [a], a),
     ("an uppercase name", [], t),
     ("a hole", [], Typ.fresh(Unknown(Internal))),
     ("a base type", [], Typ.fresh(Atom(Int))),
-    ("a list", ["a"], Typ.fresh(List(a))),
-    ("an arrow", ["b", "a"], Typ.fresh(Arrow(b, a))),
-    ("a tuple", ["b", "a"], prod([b, a, b])),
-    ("parentheses", ["a"], Typ.fresh(Parens(a))),
-    ("a labeled tuple", ["a"], field(a)),
+    ("a list", [a], Typ.fresh(List(a))),
+    ("an arrow", [b, a], Typ.fresh(Arrow(b, a))),
+    ("a tuple", [b, a], prod([b, a, typ_var("b")])),
+    ("parentheses", [a], Typ.fresh(Parens(a))),
+    ("a labeled tuple", [a], field(a)),
     ("a label", [], l),
     ("a deferral", [], Typ.fresh(Deferral)),
     (
       "a projection",
-      ["a"],
+      [a],
       Typ.fresh(ProdProjection(field(a), Label.temp(Label("l")))),
     ),
-    ("an extension", ["a", "b"], Typ.fresh(ProdExtension(a, b))),
+    ("an extension", [a, b], Typ.fresh(ProdExtension(a, b))),
     (
       "a sum",
-      ["a", "b"],
+      [a, b],
       sum([
         Variant("None", ConstructorMap.empty_variant_ann, None),
         Variant("Some", ConstructorMap.empty_variant_ann, Some(a)),
         BadEntry(b),
       ]),
     ),
-    ("a type application", ["a"], Typ.fresh(TypParamAp(t, a))),
+    ("a type application", [a], Typ.fresh(TypParamAp(t, a))),
     (
       /* `f` in `f(a)` is a type function, not a type */
       "a variable applied",
-      ["a"],
+      [a],
       Typ.fresh(TypParamAp(Typ.fresh(Parens(b)), a)),
     ),
     (
       "an applied type function",
-      ["b", "a"],
+      [b, a],
       Typ.fresh(TypParamAp(Typ.fresh(TypAbs(tpat_var("c"), b)), a)),
     ),
     (
       "several type arguments",
-      ["b", "a"],
+      [b, a],
       Typ.fresh(TypParamAp(t, Typ.fresh(TypTuple([b, a])))),
     ),
     (
       "a poly",
-      ["b"],
+      [b],
       Typ.fresh(Poly(tpat_var("a"), Typ.fresh(Arrow(a, b)))),
     ),
     (
       "a recursive type",
-      ["b"],
+      [b],
       Typ.fresh(Rec(tpat_var("a"), Typ.fresh(Arrow(a, b)))),
     ),
     (
       /* a binder scopes over its own body only */
       "a variable free beside a binder of its name",
-      ["a"],
-      prod([Typ.fresh(Poly(tpat_var("a"), a)), a]),
+      [a],
+      prod([Typ.fresh(Poly(tpat_var("a"), typ_var("a"))), a]),
     ),
     (
       "a proof",
@@ -448,13 +448,22 @@ let tests = (
     test_case("the variables quantified in each form of type", `Quick, () =>
       List.iter(
         typ_forms,
-        ~f=((name, expected, t)) => {
+        ~f=((name, first_uses, t)) => {
+          let expected =
+            List.map(first_uses, ~f=use =>
+              switch (Typ.term_of(use)) {
+              | Var(x) => TyVar.written(x)
+              /* The first use of a variable is one. */
+              | _ => fail("no variable")
+              }
+            );
           check(
-            list(string),
-            name,
-            expected,
-            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t])
-            |> List.map(~f=fst),
+            list(pair(string, option(testable(Id.pp, Id.equal)))),
+            name ++ ", each with its first use",
+            List.map2_exn(expected, first_uses, ~f=(x, use) =>
+              (x, Some(Typ.rep_id(use)))
+            ),
+            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t]),
           );
           /* The annotation of a `let` is quantified over just those. */
           let p = Pat.fresh(Asc(Pat.fresh(Var("x")), t));

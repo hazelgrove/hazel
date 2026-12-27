@@ -790,7 +790,7 @@ let bind =
       name,
       in_term,
       id: TPat.rep_id(tp),
-      written_at: IdTagged.place(tp),
+      written_at: TPat.place_of_name(tp),
       kind,
       typ_kind,
     },
@@ -913,7 +913,7 @@ let bind_apart =
           name,
           in_term: name,
           id: Id.invalid,
-          written_at: IdTagged.place(b),
+          written_at: TPat.place_of_name(b),
         },
       )
     | None => ctx
@@ -1132,7 +1132,7 @@ let keep_written =
           name,
           in_term: name,
           id: TPat.rep_id(TPat.unwrap_parens(b)),
-          written_at: IdTagged.place(TPat.unwrap_parens(b)),
+          written_at: TPat.place_of_name(b),
           kind,
           typ_kind: TypKind.of_param_count(arity),
         },
@@ -1895,10 +1895,10 @@ let occurrences_among =
       TPat.tyvar_of_utpat(b)
       |> Option.map(~f=var =>
            {
-             node: TPat.rep_id(b),
+             node: TPat.rep_id(TPat.unwrap_parens(b)),
              var,
              bound_at: Some(TPat.rep_id(b)),
-             written_at: IdTagged.place(b),
+             written_at: TPat.place_of_name(b),
              from_outside: false,
              shadowed: false,
            }

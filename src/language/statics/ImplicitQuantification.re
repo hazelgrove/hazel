@@ -1083,7 +1083,7 @@ let variables_in_term =
           |> Option.value_or_thunk(~default=() =>
                TyVar.fresh(~taken=taken(chosen), x)
              ),
-          IdTagged.place(b),
+          TPat.place_of_name(b),
         ),
         ...chosen,
       ]
@@ -1111,7 +1111,7 @@ let call_otherwise =
             name: TyVar.fresh(~taken, name),
             in_term: name,
             id: TPat.rep_id(written),
-            written_at: IdTagged.place(b),
+            written_at: TPat.place_of_name(b),
             kind:
               switch (called) {
               | Some(x) when !Ctx.is_base_typ(x) => Called(TyVar.written(x))

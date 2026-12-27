@@ -1594,11 +1594,29 @@ let tests = (
                   };
                   continue(tp);
                 },
+              ~f_pat=
+                (continue, p) => {
+                  switch (p.term) {
+                  | Var(x) => note(Pat.rep_id(p), TyVar.of_written(x))
+                  /* No other form is a name. */
+                  | _ => ()
+                  };
+                  continue(p);
+                },
+              ~f_mpat=
+                (continue, mp) => {
+                  switch (mp.term) {
+                  | Var(x) => note(MPat.rep_id(mp), TyVar.of_written(x))
+                  /* No other form is a name. */
+                  | _ => ()
+                  };
+                  continue(mp);
+                },
               e,
             );
           List.filter(order, ~f=List.mem(found^, ~equal=Id.equal));
         };
-        /* The type variables `a` and `b` that the inspector shows at the caret:
+        /* The type variables `a` and `b`, and a module `M`, that the inspector shows at the caret:
            the name with its primes, or with `~` for a tag, and which of the
            places where the program writes the name a click goes to. */
         let shown = (code: string): list((string, option(int))) => {
@@ -1609,7 +1627,7 @@ let tests = (
           |> Option.value_exn(~message="nothing at the caret: " ++ code)
           |> inspect
           |> List.filter(~f=({ text, _ }) =>
-               List.mem(["a", "b"], text, ~equal=String.equal)
+               List.mem(["a", "b", "M"], text, ~equal=String.equal)
              )
           |> List.map(~f=({ text, jumps_to, tag }) =>
                (
@@ -1663,9 +1681,34 @@ let tests = (
               [("a", Some(3))],
             ),
             (
+              "one that a hole of a typfun binds",
+              "let f : poly a -> a -> a = typfun ? -> fun x -> (x¦ : a) in 1",
+              [("a", Some(0))],
+            ),
+            (
+              "one that a hole of a typfun binds, hidden",
+              "let f : poly a -> a -> a = typfun ? -> fun x -> let y : a = x in type a = Bool in y¦ in 1",
+              [("a~", Some(0))],
+            ),
+            (
+              "one whose binder has parentheses",
+              "let f : poly (a), (b) -> (a, b) -> Int = fun (x, y) -> y¦ in f",
+              [("b", Some(0))],
+            ),
+            (
+              "one whose binder has parentheses, hidden",
+              "let f : poly ((a), b) -> (a, b) -> Int = fun (x, y) -> type a = Bool in x¦ in f",
+              [("a~", Some(0))],
+            ),
+            (
               "one of a line of a signature",
               "module M : { let f : a -> Int } = { let f = fun x -> type a = Bool in x¦ } in M",
               [("a~", Some(0))],
+            ),
+            (
+              "a module with a signature",
+              "module M : { type T = +A } = { type T = +A } in let x : M.T = ? in x¦",
+              [("M", Some(0))],
             ),
           ],
           ~f=((msg, code, expected)) =>

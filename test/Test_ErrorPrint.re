@@ -855,6 +855,11 @@ let tests = [
             ++ tag
             ++ "$",
           );
+          /* One place, and two variables. */
+          reports(
+            "type P = poly a -> (a, a -> Int) -> Int in let f : P = fun (x, k) -> let g : P = fun (y, h) -> type a = Bool in h(x) in 1 in f",
+            {|Expecting type a\(~[0-9a-f]+\) but got inconsistent type a\1/2$|},
+          );
           reports(
             "let f = fun (x : a) -> type a = Bool in let n : Int = x in n in f",
             "Expecting type Int but got inconsistent type a" ++ tag ++ "$",

@@ -3127,9 +3127,9 @@ and uexp_to_info_map_core =
         };
       /* Inject module type exports into body context */
       let p_ana_ctx =
-        switch (ModuleHelpers.single_bound_var(p)) {
+        switch (Pat.only_binding(p)) {
         | None => p_ana_ctx
-        | Some(name) =>
+        | Some({ name, id }) =>
           switch (
             ModuleHelpers.definition_type_exports(
               ctx,
@@ -3142,7 +3142,7 @@ and uexp_to_info_map_core =
             Typ.extend_alias(
               p_ana_ctx,
               TyVar.of_written(name),
-              Pat.rep_id(p),
+              id,
               exports_ty,
             )
           }
@@ -5974,7 +5974,7 @@ and utpat_to_info_map =
                   name,
                   in_term: name,
                   id: TPat.rep_id(param),
-                  written_at: IdTagged.place(param),
+                  written_at: TPat.place_of_name(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -6019,7 +6019,7 @@ and utpat_to_info_map =
                   name,
                   in_term: name,
                   id: TPat.rep_id(tp),
-                  written_at: IdTagged.place(tp),
+                  written_at: TPat.place_of_name(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },

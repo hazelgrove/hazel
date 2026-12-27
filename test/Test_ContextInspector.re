@@ -355,6 +355,31 @@ let tests = (
           |> List.map(~f=String.drop_prefix(_, 2))
           |> List.contains_dup(~compare=String.compare),
         );
+        List.iter(
+          [
+            "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> type a = Bool in let z = 1 in z in 1 in f",
+            /* One place for both, so each row by itself has the same tag. */
+            "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = 1 in z in 1 in f",
+          ],
+          ~f=code => {
+            let rows = types_at(code, ~at="z", ["x:", "y:"]);
+            let types = List.map(rows, ~f=String.drop_prefix(_, 2));
+            check(
+              list(bool),
+              "each has a tag: " ++ String.concat(~sep=", ", rows),
+              [true, true],
+              List.map2_exn(["x:a~", "y:a~"], rows, ~f=(prefix, row) =>
+                String.is_prefix(row, ~prefix)
+              ),
+            );
+            check(
+              list(string),
+              "no row looks like another: " ++ String.concat(~sep=", ", rows),
+              [],
+              List.find_all_dups(types, ~compare=String.compare),
+            );
+          },
+        );
         check(
           bool,
           "one that a written typfun binds",
