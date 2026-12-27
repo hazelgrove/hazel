@@ -3038,12 +3038,12 @@ let strip_edge_grout =
 
 /* An open tile molds what follows into its slot. Once the slot
    ends, read those tiles again at the root sort and with the new
-   boundaries. An unchanged tile can still need different grout
-   (for example f(1 followed by a new member). */
+   boundaries. An unchanged tile, or a projector, can still need different
+   grout (for example f(1 followed by a new member). */
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) =>
-  if (List.exists(item, ~f=p => Option.is_some(Piece.is_tile(p)))) {
+  if (has_tile(item)) {
     Some(
       Segment.regrout(
         bounds(~follows),

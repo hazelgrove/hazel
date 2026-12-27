@@ -272,6 +272,27 @@ let settled = (~root) => {
   );
 };
 
+/* A gap before a projector goes when the unfinished form above it gets its
+   separator, as before any operand. When it stayed, every read of the program
+   raised Nonconvex_segment. */
+let projector_after_open_form = () =>
+  List.iter(
+    ["if a\n", "case x\n| 1 => 2\n", "(1\n"],
+    ~f=source => {
+      let root = Sort.Mod;
+      let z =
+        List.fold(
+          List.map(String.to_list(source), ~f=c =>
+            Action.Insert(String.of_char(c))
+          )
+          @ [Paste("^^slider(42)")],
+          ~init=Zipper.init(),
+          ~f=Fuzz.apply_at(~root),
+        );
+      check(~root, z, CachedSyntax.init(~root, z));
+    },
+  );
+
 /* Edits that change the mold of something else than what they touch. Each
    has the code, where the caret goes, the edit, and then the completed code. */
 let settled_cases = {
@@ -1210,6 +1231,13 @@ let tests = (
   @ settled(~root=Exp)
   @ settled(~root=Mod)
   @ settled_cases
+  @ [
+    Alcotest.test_case(
+      "a projector on the line after an unfinished form",
+      `Quick,
+      projector_after_open_form,
+    ),
+  ]
   @ operators
   @ drawers
   @ drawn
