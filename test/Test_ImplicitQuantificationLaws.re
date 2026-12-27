@@ -1798,13 +1798,7 @@ let gen_callbacks = (~conflict=false, rs) => {
       let callback = callback(x, body);
       (
         "[" ++ result ++ "]",
-        Printf.sprintf(
-          "umap@<%s,%s>([%s], %s)",
-          ty,
-          result,
-          arg,
-          callback,
-        ),
+        Printf.sprintf("umap@<%s,%s>([%s], %s)", ty, result, arg, callback),
       );
     };
   if (conflict) {
@@ -1816,15 +1810,15 @@ let gen_callbacks = (~conflict=false, rs) => {
       same("run(" ++ callback("x", "x") ++ ")"),
     ]);
   } else {
-  cat([
-    definition_of(
-      "umap",
-      "a,b",
-      "([a], a -> b) -> [b]",
-      "fun (xs,f) -> case xs | [] => [] | x :: _ => [f(x)] end",
-    ),
-    same(snd(nest(Gen.int_range(2, 4, rs), value))),
-  ]);
+    cat([
+      definition_of(
+        "umap",
+        "a,b",
+        "([a], a -> b) -> [b]",
+        "fun (xs,f) -> case xs | [] => [] | x :: _ => [f(x)] end",
+      ),
+      same(snd(nest(Gen.int_range(2, 4, rs), value))),
+    ]);
   };
 };
 

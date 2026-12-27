@@ -1538,13 +1538,25 @@ let tests = (
       ~quick=4,
       ~count=100,
       "a conflict in a callback is reported once at the conflicting use",
-      QCheck.make(Written.gen_callbacks(~conflict=true), ~print=(p: Written.src) => p.implicit),
+      QCheck.make(
+        Written.gen_callbacks(~conflict=true), ~print=(p: Written.src) =>
+        p.implicit
+      ),
       p => {
         let (map, _) = checked(program_of(p).left_out);
         switch (marks_by_id(map)) {
-        | [(id, TypeArgumentsNotFound({arguments: [[{missing: Some(SaidTwice(_)), _}]], _}))] =>
+        | [
+            (
+              id,
+              TypeArgumentsNotFound({
+                arguments: [[{ missing: Some(SaidTwice(_)), _ }]],
+                _,
+              }),
+            ),
+          ] =>
           switch (Id.Map.find(map, id)) {
-          | Some(InfoExp({user_term: {term: Var("pair"), _}, _})) => true
+          | Some(InfoExp({ user_term: { term: Var("pair"), _ }, _ })) =>
+            true
           /* No other term supplies conflicting arguments. */
           | _ => false
           }

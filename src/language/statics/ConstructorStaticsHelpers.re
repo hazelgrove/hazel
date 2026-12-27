@@ -341,23 +341,24 @@ let args_of_owner =
    discards them, as in type Q(u) = + Q(Int). Either type can be the one
    written by an alias of the other's name, as in type P(u) = Q(u). */
 let shared_arguments = (ctx, ty, other) =>
-  applications(ty) @ applications(other)
-  |> List.filter_map(~f=({IdTagged.IdTag.name, _}) => Typ.var_of(name))
+  applications(ty)
+  @ applications(other)
+  |> List.filter_map(~f=({ IdTagged.IdTag.name, _ }) => Typ.var_of(name))
   |> List.stable_dedup(~compare=TyVar.compare)
   |> List.concat_map(~f=owner =>
-      switch (args_of_owner(ctx, ~owner, ty)) {
-      | Some(args) when List.exists(args, ~f=Typ.is_open) =>
-        switch (
-          Option.map(args_of_owner(ctx, ~owner, other), ~f=List.zip(args))
-        ) {
-        | Some(Ok(pairs)) => pairs
-        | Some(Unequal_lengths)
-        | None => []
-        }
-      | Some(_)
-      | None => []
-      }
-  );
+       switch (args_of_owner(ctx, ~owner, ty)) {
+       | Some(args) when List.exists(args, ~f=Typ.is_open) =>
+         switch (
+           Option.map(args_of_owner(ctx, ~owner, other), ~f=List.zip(args))
+         ) {
+         | Some(Ok(pairs)) => pairs
+         | Some(Unequal_lengths)
+         | None => []
+         }
+       | Some(_)
+       | None => []
+       }
+     );
 
 /* Instantiation args for a polymorphic constructor whose schema arity
    is `n` and whose result-type's surface form names an owning alias.
