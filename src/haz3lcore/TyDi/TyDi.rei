@@ -1,4 +1,5 @@
 let token_to_left: Zipper.t => option(string);
+let mk_unparsed_buffer: Token.t => Segment.t;
 /* Completing a label that needs backticks, e.g. `a b` from the typed `a`,
    cannot extend the typed token: the whole quoted label replaces it */
 let quoted_label_completion:

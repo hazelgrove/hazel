@@ -270,3 +270,131 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
   go(0, 0, None);
   Core.Buffer.contents(buf);
 };
+
+/* The text of a program for the evaluator, over several lines: names are bound,
+   and it ends, as no function calls itself. Definitions, also inside
+   definitions, functions and modules, casts to and from `?`, and what leaves
+   out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
+   holes, unbound names, divisions by zero and a cast that fails. Every
+   expression is an Int. */
+let gen_program_with_fuel = (~stuck: bool, fuel): Gen.t(string) => {
+  let sp = Printf.sprintf;
+  rs => {
+    let names = ref(0);
+    let fresh = prefix => {
+      incr(names);
+      sp("%s%d", prefix, names^);
+    };
+    let pick = weighted => Gen.oneof_list_weighted(weighted, rs, ());
+    let rec exp = (scope, fuel) => {
+      let part = () => exp(scope, fuel / 2);
+      let rest = scope => exp(scope, fuel - 1);
+      let leaf = () => Gen.oneof_list(["1", "2", ...scope @ scope], rs);
+      let never = () => Gen.oneof_list(["?", "nope", "(1 / 0)"], rs);
+      let case = () => {
+        let x = fresh("x");
+        let other = exp([x, ...scope], fuel / 2);
+        sp("case %s\n| 0 => %s\n| %s => %s end", part(), part(), x, other);
+      };
+      let let_ = () => {
+        let (binding, bound) = binding(scope, fuel);
+        sp("%s in\n%s", binding, rest(bound @ scope));
+      };
+      let before = () => {
+        let forms = ["type T = Int in", "use Int in", "test true end;"];
+        sp("%s\n%s", Gen.oneof_list(forms, rs), rest(scope));
+      };
+      fuel <= 1
+        ? pick([(9, leaf), (stuck ? 1 : 0, never)])
+        : pick([
+            (2, () => sp("(%s) + (%s)", part(), part())),
+            (
+              1,
+              () => sp("if 1 < (%s) then %s else %s", part(), part(), part()),
+            ),
+            (1, case),
+            (8, let_),
+            (1, before),
+          ]);
+    }
+    /* `let` or `module` up to its end, and what it binds */
+    and binding = (scope, fuel) => {
+      let def = () => exp(scope, fuel / 2);
+      let value = () => {
+        let x = fresh("v");
+        let typ = Gen.oneof_list(["", " : ?", " : Int"], rs);
+        (sp("let %s%s = %s", x, typ, def()), [x]);
+      };
+      let miscast = () => {
+        let x = fresh("v");
+        (sp("let %s : Int = false && (1 < (%s))", x, def()), [x]);
+      };
+      let function_ = () => {
+        let (f, x) = (fresh("f"), fresh("x"));
+        let body = exp([x, ...scope], fuel / 2);
+        (sp("let %s = fun %s -> %s", f, x, body), [f ++ "(2)"]);
+      };
+      let module_ = () => {
+        let m = fresh("M");
+        let (item1, bound1) = binding(scope, fuel / 2);
+        let (item2, bound2) = binding(bound1 @ scope, fuel / 2);
+        (
+          sp("module %s = {\n%s;\n%s\n}", m, item1, item2),
+          List.map(bound1 @ bound2, ~f=x => m ++ "." ++ x),
+        );
+      };
+      fuel <= 1
+        ? value()
+        : pick([
+            (4, value),
+            (stuck ? 1 : 0, miscast),
+            (1, function_),
+            (2, module_),
+          ]);
+    };
+    exp([], fuel(rs));
+  };
+};
+
+let gen_program = (~stuck) =>
+  gen_program_with_fuel(~stuck, Gen.int_range(4, 12));
+
+/* Multiline blocks for typing. As in TypingOrder's gen_tree, put a
+   program in an expression slot. Here each slot starts on a line of
+   its own, so the text also gives the expected column at a cut. */
+let gen_block = (~depth) => {
+  open Gen;
+  let nest = ((first, last), body) => [
+    first,
+    ...List.map(body, ~f=line => "  " ++ line) @ last,
+  ];
+  let* member = oneof_list(["max", "x", "n"]);
+  let* inner =
+    oneof_list([
+      nest(
+        ("type IGrades = {", ["} in 1"]),
+        nest(
+          ("module Stats : {", ["}"]),
+          ["let " ++ member ++ " : Int;", "let min : Int"],
+        ),
+      ),
+      nest(
+        ("module M = {", ["} in M"]),
+        nest(
+          ("module N = {", ["}"]),
+          ["let " ++ member ++ " = 1;", "let y = 2"],
+        ),
+      ),
+    ]);
+  let+ outer =
+    list_size(
+      depth,
+      oneof_list([
+        ("(", [")"]),
+        ("[", ["]"]),
+        ("case 1 | _ =>", ["end"]),
+        ("fun x ->", []),
+      ]),
+    );
+  (List.fold_right(outer, ~init=inner, ~f=nest), List.length(outer) + 3);
+};

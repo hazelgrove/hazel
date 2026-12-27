@@ -4,8 +4,6 @@ module VisibleRows: {
     first: int,
     last: int,
   };
-  /* Whether the page keeps a range under these settings. */
-  let tracked: Settings.Model.t => bool;
   let compute:
     (
       ~scroll_top: float,
@@ -15,7 +13,9 @@ module VisibleRows: {
       unit
     ) =>
     t;
-  let changed: (option(t), t) => bool;
+  let measure: (~font_metrics: FontMetrics.t) => option(t);
+  let filter: (option(t), list('a), 'a => (int, int)) => list('a);
+  let changed: (option(t), option(t)) => bool;
 };
 /* What only the open page knows, and the store does not: kept whole when the
    page's state is replaced (Page.Model.keep_environment), so a field added
@@ -54,7 +54,7 @@ module Action: {
     | Log(log)
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
-    | UpdateVisibleRows(VisibleRows.t)
+    | UpdateVisibleRows(option(VisibleRows.t))
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException

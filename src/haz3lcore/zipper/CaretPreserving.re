@@ -279,6 +279,7 @@ let try_transform =
     };
   let caret_init = z.caret;
   let refractors = z.refractors;
+  let clamped_comments = z.clamped_comments;
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
     z.relatives.ancestors
@@ -298,6 +299,7 @@ let try_transform =
   let z = {
     ...z,
     refractors,
+    clamped_comments,
   };
 
   let (z, found_exact) =

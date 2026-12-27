@@ -128,7 +128,7 @@ let forms =
     ]
   | TP => []
   | M => ["let %p = %e", "type %q = %t", "module M = {%m}", "%e"]
-  | S => ["let %p : %t", "type %q = %t"]
+  | S => ["let %p : %t", "type %q = %t", "module N : {%s}"]
   | DE => [
       "(%d)",
       "%d + %d",

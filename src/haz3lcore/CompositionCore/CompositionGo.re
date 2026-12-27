@@ -592,6 +592,7 @@ module Local = {
         : {
           ...Zipper.unzip(next),
           refractors: z.refractors,
+          clamped_comments: z.clamped_comments,
         };
     };
 
