@@ -451,8 +451,6 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
     | [_, ..._] =>
       let (keys, rest) = next_keys(z, cs);
       switch (type_keys(~name, ~root, z, keys)) {
-      | None when !List.is_empty(cuts) =>
-        go(settled, [], remaining, steps, chars, put_back(z, cuts), cs)
       | None => None
       | Some(next) =>
         /* Let the ordinary insertion decide which delimiter this is. If

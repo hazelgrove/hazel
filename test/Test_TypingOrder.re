@@ -355,6 +355,14 @@ type difference =
   | In_term
   | Raised(string);
 
+/* An independent reference: both parser entry points set settled pieces
+   aside. Keep the whole program at the caret for every key here. */
+let typed_zipper = (~zipper_init=Zipper.init(), text, ~root) => {
+  let keys =
+    Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
+  Settle.type_text(~auto_indent=false, keys, zipper_init, ~root);
+};
+
 let read_whole = text =>
   Option.value_exn(Parser.to_segment(text, ~root=Exp));
 
@@ -2792,10 +2800,7 @@ let read_at_once = text =>
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let keys =
-        Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
-      let z =
-        Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
+      let z = typed_zipper(text, ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(
