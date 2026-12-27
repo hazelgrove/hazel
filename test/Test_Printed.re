@@ -271,13 +271,10 @@ module Law = {
     map3((l, op, r) => l @ op @ r, l, one(op), r);
   let parens = g => map(ts => ["("] @ ts @ [")"], g);
   let list_of = g => map(ts => ["["] @ ts @ ["]"], g);
+  let case_start = (e, p) =>
+    map2((x, pat) => ["case"] @ x @ ["|"] @ pat @ ["=>"], e, p);
   let case_of = (e, p) =>
-    map3(
-      (e, p, b) => ["case"] @ e @ ["|"] @ p @ ["=>"] @ b @ ["end"],
-      e,
-      p,
-      e,
-    );
+    map2((start, b) => start @ b @ ["end"], case_start(e, p), e);
   let field = g =>
     map2(
       (l, ts) => [l, "="] @ ts,
@@ -369,11 +366,24 @@ module Law = {
 
   /* Stop just before the closer, then start another expression on the
      next line. A random cut alone rarely leaves a whole rule behind. */
+  let unfinished_start = (~outer="", e, p) => {
+    let delimiters =
+      List.filter(["(", "[", "{"], ~f=t => !String.equal(t, outer));
+    oneof([
+      one(delimiters),
+      case_start(e, p),
+      map(x => ["if"] @ x @ ["then"], e),
+      map(pat => ["let"] @ pat @ ["="], p),
+      one(["test", "fun"]),
+    ]);
+  };
+
   let unfinished = n => {
     let e = exp(n);
-    let* first = oneof([parens(e), list_of(e), case_of(e, pat(n))]);
+    let* start = unfinished_start(e, pat(n));
+    let* body = e;
     let+ next = e;
-    (List.drop_last_exn(first), next);
+    (start @ body, next);
   };
 
   /* A small change to a program, which may or may not show once it is read. */
