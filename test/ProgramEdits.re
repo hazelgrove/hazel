@@ -448,9 +448,7 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) => {
   nth_name(index, names)
   |> Option.map(~f=from => {
        let taken = names @ labels^ @ Exp.free_vars(exp);
-       let rec fresh = x =>
-         List.mem(taken, x, ~equal=String.equal) ? fresh(x ++ "r") : x;
-       let to_ = fresh(from ++ "r");
+       let to_ = Var.free_name(from ++ "r", taken);
        let is = String.equal(from);
        let f_pat = (continue, p: Pat.t): Pat.t =>
          switch (p.term) {
@@ -498,11 +496,8 @@ let add_definition = (index, ~shadows: bool, exp: Exp.t): option(Exp.t) => {
     | Some(x) => (x, index / List.length(names))
     | None =>
       let taken = names @ Exp.free_vars(exp);
-      let rec fresh = n => {
-        let x = "n" ++ Int.to_string(n) ++ "new";
-        List.mem(taken, x, ~equal=String.equal) ? fresh(n + 1) : x;
-      };
-      (fresh(List.length(names)), index);
+      let base = "n" ++ Int.to_string(List.length(names)) ++ "new";
+      (Var.free_name(base, taken), index);
     };
   let added = body =>
     Exp.fresh(

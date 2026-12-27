@@ -161,12 +161,12 @@ let test_fresh_names = () => {
   one(
     Rename(1, true),
     "let x = 1 in let xr = 2 in (x, xr)",
-    "let xrr = 1 in let xr = 2 in (xrr, xr)",
+    "let xr' = 1 in let xr = 2 in (xr', xr)",
   );
-  rename("let x = 1 in x + xr", "let xrr = 1 in xrr + xr");
-  rename("let x = 1 in (x=x, xr=2)", "let xrr = 1 in (xrr=xrr, xr=2)");
-  add("let n1new = 1 in n1new", "let n1new = 1 in let n2new = 5 in n1new");
-  add("let _ = 1 in n0new", "let _ = 1 in let n1new = 5 in n0new");
+  rename("let x = 1 in x + xr", "let xr' = 1 in xr' + xr");
+  rename("let x = 1 in (x=x, xr=2)", "let xr' = 1 in (xr'=xr', xr=2)");
+  add("let n1new = 1 in n1new", "let n1new = 1 in let n1new' = 5 in n1new");
+  add("let _ = 1 in n0new", "let _ = 1 in let n0new' = 5 in n0new");
 };
 
 let test_places = () => {
