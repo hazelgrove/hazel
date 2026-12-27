@@ -2424,6 +2424,98 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
+/* Vary the sources, pattern paths and dirtiness independently of the
+   free names. A program edit rarely reorders names without also changing
+   the term, in which case reuse would already have failed. */
+let qcheck_dependencies = {
+  open IncrEval;
+  let sources = [|Id.mk(), Id.mk()|];
+  let bindings =
+    QCheck.(
+      list_size(Gen.int_bound(8), quad(int_bound(3), bool, bool, bool))
+    );
+  let names = QCheck.(list_size(Gen.int_bound(6), int_bound(3)));
+  let env = (~clean=false, bindings) =>
+    List.fold(
+      bindings, ~init=empty_reuse_map, ~f=(env, (n, first, head, dirty)) =>
+      Util.Maps.StringMap.set(
+        env,
+        ~key=Int.to_string(n),
+        ~data={
+          source: sources[first ? 0 : 1],
+          flag: dirty && !clean ? Dirty : Clean,
+          path: head ? [ConsHead] : [],
+        },
+      )
+    );
+  let context = ns => List.map(ns, ~f=n => (Int.to_string(n), []));
+  let expression = Exp.fresh(Var("x"));
+  let id = Exp.rep_id(expression);
+  let root = Exp.fresh(Parens(expression));
+  let targets = EvalInfo.ProbeTargets(SubexpProbeTargets.empty);
+  let same = Equality.syntactic_with_annotations;
+  let cache = (map, co_ctx) =>
+    add_entry(
+      id,
+      {
+        prev_program_term: expression,
+        prev_ascribed: None,
+        dependencies: dependencies(map, co_ctx),
+        prev_probe_targets: targets,
+        value: expression,
+        state: (),
+      },
+      empty,
+    );
+  let hit = (prev, reuse_map, co_ctx) => {
+    let program: EvalInfo.entry = {
+      program_term: expression,
+      co_ctx,
+      probe_targets: targets,
+    };
+    reuse_check(~same, ~prev, ~reuse_map, ~program, ~ascribed=None, ~id);
+  };
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "Reuse agrees with projecting the two environments",
+    QCheck.(triple(pair(bindings, bindings), pair(names, names), bool)),
+    (((a, b), (xs, ys), aligned)) => {
+      let previous = context(xs);
+      let prev = cache(env(a), previous);
+      let clean = env(~clean=true, a);
+      let current = context(aligned ? xs : ys);
+      let now = env(b);
+      let expected =
+        equal_reuse_map(
+          ~same_typ=same.typ,
+          restrict_to_co_ctx(clean, previous),
+          restrict_to_co_ctx(now, current),
+        );
+      let agrees = cache =>
+        Bool.equal(Option.is_some(hit(cache, now, current)), expected);
+      let carried =
+        copy_descendant_entries(
+          ~root_id=Exp.rep_id(root),
+          ~root,
+          ~prev,
+          empty,
+        );
+      /* Reordering and adding an unbound name preserve the projection.
+         Require the hit, then try the generated edit on its returned entry. */
+      switch (hit(prev, clean, context([4, ...List.rev(xs)]))) {
+      | None => false
+      | Some(entry) =>
+        Option.is_some(hit(prev, clean, previous))
+        && Option.is_some(hit(carried, clean, previous))
+        && agrees(prev)
+        && agrees(carried)
+        && agrees(add_reused(id, entry, empty))
+      };
+    },
+  );
+};
+
 /* A comparison that remembers answers what `with_annotations(syntactic)` does,
    which lists all annotations instead of comparing each at its term, whatever it
    was asked before. The programs are versions of one, so that expressions in
@@ -4417,5 +4509,6 @@ let tests = (
       )
     )
   @ qcheck_append_keeps_the_order_of_tests
-  @ qcheck_remembering_equality_agrees,
+  @ qcheck_remembering_equality_agrees
+  @ qcheck_dependencies,
 );
