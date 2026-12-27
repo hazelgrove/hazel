@@ -54,18 +54,6 @@ let zipper_of = (text: string): Zipper.t =>
   | None => failwith("editorWork: cannot parse a generated program")
   };
 
-let rich =
-  "module Numbers = {let answer = 42} in\n"
-  ++ "let identity = typfun A -> fun x : A -> x in\n"
-  ++ "type Choice = +Empty +Full(Int) in\n"
-  ++ "let get = fun c : Choice -> case c | Empty => 0 | Full(n) => identity@<Int>(n) end in\n"
-  ++ String.concat(
-       "",
-       List.init(12, i =>
-         Printf.sprintf("let value%d = get(Full(Numbers.answer)) in\n", i)
-       ),
-     );
-
 /* The same program with every id fresh. Every memo table along the
    pipeline is keyed on syntax that includes ids, so this is a program
    none of them has seen, without clearing anything. */
