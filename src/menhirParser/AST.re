@@ -49,8 +49,10 @@ type op_bin_poly =
 
 [@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type bin_op =
-  | IntOp(op_bin_int)
-  | FloatOp(op_bin_float)
+  /* Nine integer and eleven float operators share these two branches.
+     Give each about as many draws as either boolean operator. */
+  | [@weight 5] IntOp(op_bin_int)
+  | [@weight 6] FloatOp(op_bin_float)
   | StringOp(op_bin_string)
   | BoolOp(op_bin_bool)
   | PolyOp(op_bin_poly);
@@ -660,6 +662,7 @@ and mpat =
   | [@weight 8] AscMPat(mpat, typ)
 
 and sig_item =
+  | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
   | SigItemModule(mpat);
@@ -2345,6 +2348,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
     (item: sig_item) =>
       Iter.(
         switch (item) {
+        | SigItemHole => Iter.empty
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))

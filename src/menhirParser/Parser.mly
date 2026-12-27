@@ -1029,6 +1029,7 @@ modItem:
     | e = exp { mod_exp e }
 
 sigItem:
+    | QUESTION { SigItemHole }
     | LET; p = pat { sig_let p }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
     | MODULE; mp = mpat { SigItemModule(mp) }

@@ -244,16 +244,8 @@ and judge_form = (scope, ctx, ty) => {
             /* A hole applied to deferred arguments is a hole (Typ.beta).
                Expose it even under recursion before a deferred slot can
                turn (rec R -> ?)(_) into an abstraction of kind Type -> ?. */
-            switch (Typ.unfold_recursive(ctx, callee)) {
-            | Some(head) when Typ.is_unknown(head) => head
-            /* In rec y -> y((), _), the recursive variable cannot
-               supply the kind of its own deferred argument. Expanding
-               it to an abstraction would change its kind on recheck. */
-            | Some({ term: Var(x), _ })
-                when List.mem(scope.own, x, ~equal=TyVar.equal) =>
-              at_unknown_args(scope, ctx, ap)
-            | _ => ap
-            }
+            let head = MatchedTyp.head(ctx, callee);
+            Typ.is_unknown(head) ? head : ap;
           | Some(_) => ap
           };
         }),
