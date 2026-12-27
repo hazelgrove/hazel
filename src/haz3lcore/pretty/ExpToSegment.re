@@ -404,6 +404,10 @@ let rec sides = (piece: Any.t): sides => {
         Option.exists(annotation.lexeme, ~f=String.is_prefix(~prefix="-"))
         && Bigint.(n == zero) =>
     prefix(Precedence.neg)
+  /* A negative number cut by Abbreviate, `-1.2…e19`, is held as a name. */
+  | Exp({ term: Var(s), _ })
+  | Pat({ term: Var(s), _ }) when String.is_prefix(s, ~prefix="-") =>
+    prefix(Precedence.neg)
   | Exp(e) =>
     switch (e.term) {
     // Forms which we are about to strip, so we just look inside

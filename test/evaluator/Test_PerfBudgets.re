@@ -963,7 +963,7 @@ let pasted_tests = {
 let probe_test = () => {
   open Haz3lcore;
   module E = IdTagged.FreshGrammar.Exp;
-  let display = (name, ~budget, width, value) => {
+  let display = (name, ~budget, ~nodes=?, width, value) => {
     let pieces = ref(0);
     let utility = ProjectorInfo.utility_shown;
     let meter = {
@@ -974,8 +974,12 @@ let probe_test = () => {
         seg;
       },
     };
+    let built = IdTagged.built^;
     ignore(ProbeUtil.abbreviated_seg_of(meter, width, value));
     within_budget(name, ~what=Printed, ~budget, pieces^);
+    Option.iter(nodes, ~f=budget =>
+      within_budget(name, ~what=Nodes, ~budget, IdTagged.built^ - built)
+    );
   };
   let list = xs => E.list_lit(~ty=Typ.unsettled, xs);
   let rows =
@@ -993,9 +997,16 @@ let probe_test = () => {
   display("four options in 12 columns", ~budget=49, 12, options);
   display("four options in 20 columns", ~budget=32, 20, options);
   /* The outer list is short enough to try whole. Neither inner list
-     should reach the printer whole, even in a rejected candidate. */
+     should reach the printer whole, even in a rejected candidate, or be
+     walked: the nodes count the walk (`guard` in Abbreviate.re). */
   let big = () => list(List.init(20000, ~f=E.int));
-  display("two large lists", ~budget=83, 20, list([big(), big()]));
+  display(
+    "two large lists",
+    ~budget=29,
+    ~nodes=220,
+    20,
+    list([big(), big()]),
+  );
 };
 
 /* After priming `let x = [0, 1, ..., n-1] in x`, moving the caret at the end

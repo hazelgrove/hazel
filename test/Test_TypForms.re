@@ -868,11 +868,8 @@ let abbreviated_typ = (~every=1, ty: Typ.t) => {
     if (Test_Abbreviate.display_width(shown) > limit) {
       failf("%s within %d columns is %s", full, limit, shown);
     };
-    if (!(
-          String.equal(shown, full)
-          || String.is_substring(shown, ~substring=Abbreviate.flat_ellipses)
-        )) {
-      failf("%s is cut to %s, with no mark", full, shown);
+    if (!Test_AbbreviateCuts.is_a_cut_of(~shown, full)) {
+      failf("%s is cut to %s, which is not it with marks", full, shown);
     };
   };
 };
@@ -1370,22 +1367,11 @@ let show_any = (any: Any.t): string =>
     |> Test_Abbreviate.seg_to_str
   );
 
-/* Every budget yields a rendering that fits it, and an ample one the whole term, except
-   that a function the printer folds is shown as `<function>`. */
+/* Every budget yields the term with marks for parts, no wider than it, and an
+   ample one the whole term, except that a function the printer folds is shown as
+   `<function>`. */
 let sweep_exp = (~every, e: Exp.t) => {
   let full = show_any(Exp(e));
-  for (i in 0 to (String.length(full) + 3) / every) {
-    let budget = i * every;
-    let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=budget, e);
-    let shown = show_any(Exp(kept));
-    check(bool, full, true, !String.is_empty(shown));
-    check(
-      bool,
-      Printf.sprintf("%s within %d columns: %s", full, budget, shown),
-      true,
-      Test_Abbreviate.display_width(shown) <= max(1, budget),
-    );
-  };
   /* `<function>` is invalid text, so a space sets it off from a `.`. */
   let whole =
     List.fold(
@@ -1397,6 +1383,18 @@ let sweep_exp = (~every, e: Exp.t) => {
       ~f=(shown, (folded, abbreviated)) =>
       String.substr_replace_all(shown, ~pattern=folded, ~with_=abbreviated)
     );
+  for (i in 0 to (String.length(full) + 3) / every) {
+    let budget = i * every;
+    let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=budget, e);
+    let shown = show_any(Exp(kept));
+    check(
+      bool,
+      Printf.sprintf("%s within %d columns: %s", whole, budget, shown),
+      true,
+      Test_Abbreviate.display_width(shown) <= max(1, budget)
+      && Test_AbbreviateCuts.is_a_cut_of(~shown, whole),
+    );
+  };
   let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=200, e);
   check(string, "ample budget", whole, show_any(Exp(kept)));
 };

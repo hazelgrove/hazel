@@ -532,12 +532,12 @@ let is_constructor = (cleanup, fn) =>
 let skeleton = (~cleanup, limit, node) => {
   /* A sequence of empty slots says little about a list of strings, lists
      or constructor applications. Reserve their smallest recognizable forms
-     before filling the earlier items. A small number no wider
+     before filling the earlier items. A small number or string no wider
      than a count is more useful whole. Include these in the prefix trial
      together so a row of numbers doesn't cost one print per number. */
   let minimum = (x: Any.t): Any.t =>
     switch (x) {
-    | Exp({ term: Atom((Int(_) | Nat(_) | SInt(_)) as a), _ })
+    | Exp({ term: Atom((Int(_) | Nat(_) | SInt(_) | String(_)) as a), _ })
         when columns(Atom.to_literal(a)) <= columns(count_note(1)) => x
     | Exp({ term: Atom(String(_)), _ }) =>
       Exp(Exp.fresh(Atom(String(flat_ellipses))))
@@ -603,25 +603,30 @@ let skeleton = (~cleanup, limit, node) => {
   (bare, List.filter(slots, ~f=s => !phys_equal(s.original, s.shown)), fill);
 };
 
-/* Text cuts only. The quotes, if any, come from the printer too. */
-let token = (node: Any.t): option(int => Any.t) => {
-  let cut = (make, s) => Some(w => make(prefix(w, s)));
+/* The text of a single token, and its cuts. The quotes, if any, come from the
+   printer too. */
+let token = (node: Any.t): option((string, int => Any.t)) => {
+  let cut = (make, s) => Some((s, w => make(prefix(w, s))));
   let atom = (var, make, a) =>
     switch ((a: Atom.t)) {
     | String(s) =>
       let quotes = columns(Atom.to_literal(String("")));
-      Some(
-        w =>
-          w <= quotes
-            ? var(flat_ellipses)
-            : make(String(prefix(w - quotes, s)): Atom.t),
-      );
+      Some((
+        Atom.to_literal(a),
+        (
+          w =>
+            w <= quotes
+              ? var(flat_ellipses)
+              : make(String(prefix(w - quotes, s)): Atom.t)
+        ),
+      ));
     | Bool(_) => cut(var, Atom.to_literal(a))
     | Int(_)
     | SInt(_)
     | Nat(_)
     | Float(_) =>
-      Some(width => var(shorten_number(~width, Atom.to_literal(a))))
+      let text = Atom.to_literal(a);
+      Some((text, (width => var(shorten_number(~width, text)))));
     };
   switch (node) {
   | Exp({ term: Atom(a), _ }) =>
@@ -711,7 +716,7 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
           | [{ term: Atom(String(_)), _ } as last, ...rest] =>
             Option.iter(
               token(Exp(last)),
-              ~f=cut => {
+              ~f=((_, cut)) => {
                 let x = as_exp(cut(budget - w + columns(count_note(1))));
                 ignore(
                   offer(
@@ -852,6 +857,7 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
   let best = ref(None);
   let used = ref(0);
   let measured = ref(0);
+  let cut_short = ref([]);
   let try_show = (budget, node) => {
     let (seg, width) = render(node);
     measured := width;
@@ -907,7 +913,7 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
       true;
     } else {
       switch (token(node)) {
-      | Some(cut) =>
+      | Some((_, cut)) =>
         /* A cut may itself need a space next to another token. */
         let rec fit = w =>
           if (w > 0 && Option.is_none(offer(cut(w)))) {
@@ -932,7 +938,7 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                 complete && (missed || Option.is_some(tried))
                   ? List.length(slots) : 0,
               );
-            let visit = (budget, slot) => {
+            let rec visit = (budget, slot) => {
               let put_child = (budget, x) => {
                 let prev = slot.shown;
                 slot.shown = x;
@@ -942,14 +948,12 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                 };
                 next;
               };
+              /* The room of what the slot shows now is free for its fill. */
               let credit =
-                switch (slot.shown) {
-                | Exp({ term: Atom(String(_) as a), _ }) =>
-                  columns(Atom.to_literal(a))
-                /* Only string slots reserve a quoted token. Start every
-                   other fill with credit for the mark it replaces. */
-                | _ => ellipsis_cost
-                };
+                Option.value_map(
+                  token(slot.shown), ~default=ellipsis_cost, ~f=((text, _)) =>
+                  columns(text)
+                );
               decr(remaining);
               if (!
                     grow(
@@ -961,6 +965,10 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                       credit,
                     )) {
                 remaining := 0;
+                /* Held to a share, and nothing in it is opened yet. */
+                if (budget < limit && Option.is_some(token(slot.shown))) {
+                  cut_short := [(() => visit(limit, slot)), ...cut_short^];
+                };
               };
             };
             in_order(budget, used, even, seg, slots, visit);
@@ -980,6 +988,20 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
       0,
     ),
   );
+  /* A field that did not use its share leaves room for the parts cut before
+     it. A part opened now can hold others to shares of their own. */
+  let rec use_what_is_left = () =>
+    if (used^ < limit && !List.is_empty(cut_short^)) {
+      let parts = List.rev(cut_short^);
+      cut_short := [];
+      List.iter(parts, ~f=again =>
+        if (used^ < limit) {
+          again();
+        }
+      );
+      use_what_is_left();
+    };
+  use_what_is_left();
   switch (best^) {
   | Some(answer) => answer
   | None =>
