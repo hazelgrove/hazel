@@ -125,3 +125,49 @@ patch('src/haz3lcore/derived/CachedStatics.re',
         [|Js_of_ocaml.Js.Unsafe.inject(start)|]);
       answer;
     };""")
+
+# Include the definition part of a type alias. Reuse its constructor
+# context and its incoming-map extension together. Still recompute escape,
+# alias references and the result of the body in the original rule.
+src=Path(path).read_text()
+start=src.index('      switch (TypeDecl.resolve(ctx, typat, utyp)) {')
+end=src.index('        let (\n          {\n            co_ctx,',start)
+fallback=src.index('      | Some(_)\n      | None =>',end)
+common=src[start:end]
+assert 'TypeDecl.bind_constructors' in common
+common=common.replace('        let ty_def = decl.typ;','')
+helper="""
+and analyze_alias = ((ctx: Ctx.t, typat: TPat.t, utyp: Typ.t, ancestors_inclusive, m: Map.t, only_type)) => {
+"""+common+"""
+        Some((decl, ctx_body, m));
+      | Some(_)
+      | None => None
+      };
+}
+and memo_alias = arg => {
+  incr(definition_runs);
+  analyze_alias(arg);
+}
+"""
+branch="""      let args = (ctx, typat, utyp, ancestors_inclusive, m, only_type);
+      let alias =
+        if (definition_lane^ == 0 || only_type || inside_definition^) {
+          analyze_alias(args);
+        } else {
+          incr(definition_requests);
+          let name = Adapton.Symbol.text(
+            (definition_lane^ == 1 ? "user-ty-" : "tests-ty-") ++ Id.to_string(Exp.rep_id(uexp))
+          );
+          inside_definition := true;
+          Stdlib.Fun.protect(
+            ~finally=() => inside_definition := false,
+            () => Adapton.memo(name, memo_alias, args),
+          );
+        };
+      switch (alias) {
+      | Some((decl, ctx_body, m)) =>
+        let ty_def = decl.typ;
+"""
+src=src[:start]+branch+src[end:fallback]+src[fallback:].replace('      | Some(_)\n      | None =>','      | None =>',1)
+Path(path).write_text(src)
+patch(path,'and analyze_definition =',helper+'and analyze_definition =')
