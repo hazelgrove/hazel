@@ -425,7 +425,7 @@ type case = {
 };
 
 /* Draw both complete programs and programs with indeterminate parts. */
-let gen = (~size=Programs.running.size, ~edits: int, st): case => {
+let gen = (~size=Programs.running.size, ~edits: int, ~labeled=false, st): case => {
   let options = {
     ...Programs.running,
     shadows: true,
@@ -435,7 +435,13 @@ let gen = (~size=Programs.running.size, ~edits: int, st): case => {
     size,
   };
   {
-    exp: Programs.parse(Programs.gen(options, st)),
+    /* The statics generator also draws arbitrary patterns with
+       repeated binders and calls to the label-dependent builtins. */
+    exp:
+      Programs.parse(
+        labeled && Programs.percent(10, st)
+          ? Test_Statics_Let.gen_labeled(2, st) : Programs.gen(options, st),
+      ),
     edits:
       List.init(edits, ~f=_ =>
         Programs.percent(75, st)
@@ -519,7 +525,7 @@ let law = {
               edits,
             })
           ),
-      gen(~size, ~edits),
+      gen(~size, ~edits, ~labeled=!QuickAndSlow.is_quick_run),
     ),
     ({ exp, edits }) => {
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
@@ -681,7 +687,7 @@ let tests = (
        a label where the type of the value left it open. */
     Test_Evaluator_Prelude.known_fault(
       "a missing label with no cast on the scrutinee", () => {
-      let src = "let t : (a=Int, ?) = (a=1,c=2) in let (a=_,b=x) = t in x";
+      let src = "let t : (?,?) = (1,2) in let (a=_,_) = t in 1";
       let (info, elab) =
         StandaloneProgram.statics_and_elab(
           Test_Evaluator_Prelude.parse_exp(src),
@@ -758,6 +764,11 @@ let tests = (
     ),
     holds_of("let (a=x,b=y):(Int,Int)=(1,2) in x"),
     holds_of("option_bind(Some(1), (fun f:(Int,Int) -> None)(_,3))"),
+    holds_of("let (x,x) = (1,true) in x"),
+    holds_of(
+      "let t=(a=1,b=true) in (project_labels(t,`a`), omit_all_labels(t))",
+    ),
+    holds_of("to_lvs(1)"),
     ...law,
   ],
 );

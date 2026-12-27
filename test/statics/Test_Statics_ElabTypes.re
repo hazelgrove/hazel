@@ -98,6 +98,10 @@ and element = (ty: found): found =>
   | _ => None
   };
 
+/* Environment.add_bindings extends left to right. Look up the last
+   binding first, even when a duplicate name has a mark. */
+let bound = (p, ty) => List.rev(bound(p, ty));
+
 /* The type that the pattern of a function that takes a [ty] casts what it binds
    to. What binds nothing needs no cast. */
 let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
@@ -169,6 +173,57 @@ let builtin_type = name =>
   Option.join(
     List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
   );
+
+/* A tuple builtin has a declared arrow too. Its result may say more
+   at the call site, where LabelOperations gives the type of the
+   selected fields. In Exact mode these calls have always been omitted. */
+let custom_builtin = name =>
+  Option.bind(Ctx.lookup_var(Builtins.ctx_init(None), name), ~f=entry =>
+    Option.map(entry.custom_statics, ~f=kind =>
+      (kind, Typ.normalize(Builtins.ctx_init(None), entry.typ))
+    )
+  );
+
+let custom_output = (kind: Ctx.custom_statics, input, output) => {
+  LabelOperations.(
+    switch (kind, head(input)) {
+    | (OmitAllLabels, Prod(es)) => type_(omit_all(es))
+    | (ProjectLabels | SelectLabels | OmitLabels, Prod([row, ...labs])) =>
+      let fields =
+        switch (head(TupleEntry.value(row))) {
+        | Prod(es) => es
+        | _ => []
+        };
+      let labels =
+        List.map(labs, ~f=e =>
+          switch (head(TupleEntry.value(e))) {
+          | Label(l) => Some(l)
+          | _ => None
+          }
+        );
+      let field = l =>
+        Option.bind(l, ~f=Typ.project_type(fields))
+        |> Option.value(~default=unknown);
+      switch (kind) {
+      | ProjectLabels => type_(project(~field, labels))
+      | SelectLabels => type_(select(~field, labels))
+      | OmitLabels =>
+        switch (head(TupleEntry.value(row))) {
+        | Prod(_) => type_(omit(List.filter_opt(labels), fields))
+        | _ => output
+        }
+      | OmitAllLabels
+      | GroupByLabel
+      | ToLvs => output
+      };
+    | (
+        OmitAllLabels | ProjectLabels | SelectLabels | OmitLabels | GroupByLabel |
+        ToLvs,
+        _,
+      ) => output
+    }
+  );
+};
 
 /* Evaluating a library fixpoint gives its body with the recursive name
    and other library names filled in. The function name narrows the search,
@@ -251,24 +306,31 @@ let rec type_of =
   /* A step can reveal more of the function's type while the argument
      is still at ?. A library body can also expose the cast on a
      parameter that will check an inconsistent argument. */
-  let check_arg = (fn: Exp.t, input, actual, expected) =>
-    if (!at_least(actual, expected)
-        && !(
-             residual
-             && (
-               Typ.is_consistent(Ctx.empty, actual, expected)
-               || (
-                 switch (Exp.strip_wrappers(fn).term) {
-                 | Asc(_) => true
-                 | Fun(p, _, _, _) => at_least(cast_by(p, input), input)
-                 | _ => false
-                 }
-               )
-             )
-           )) {
+  let check_arg = (fn: Exp.t, input, actual, expected) => {
+    let checked_at_call = () =>
+      Typ.is_consistent(Ctx.empty, actual, expected)
+      || (
+        switch (Exp.strip_wrappers(fn).term) {
+        | Asc(_) => true
+        | Fun(p, _, _, _) => at_least(cast_by(p, input), input)
+        | _ => false
+        }
+      );
+    if (!at_least(actual, expected) && !(residual && checked_at_call())) {
       at(e, Types([actual, expected]));
     };
+  };
   let indet = gradual ? Some(unknown) : None;
+  let custom = (fn: Exp.t) =>
+    switch (fn.term) {
+    | BuiltinFun(name) when gradual => custom_builtin(name)
+    | Var(name) when gradual =>
+      switch (List.Assoc.find(env, name, ~equal=String.equal)) {
+      | Some(None) => custom_builtin(name)
+      | _ => None
+      }
+    | _ => None
+    };
   /* The one type of all of these. */
   let one = (~branches=false, tys: list(found)): found =>
     switch (Option.all(tys)) {
@@ -313,14 +375,14 @@ let rec type_of =
     | Var(x) =>
       Option.first_some(
         Option.join(List.Assoc.find(env, x, ~equal=String.equal)),
-        indet,
+        Option.first_some(Option.map(custom(e), ~f=snd), indet),
       )
     | DynamicErrorHole(operation, _) => gradual ? go(operation) : None
     | Invalid(_)
     | MultiHole(_)
     | Constructor(_, None | Some(None))
-    | Deferral(_)
-    | LabelLit(_) => indet
+    | Deferral(_) => indet
+    | LabelLit(name) => gradual ? Some(Label(name) |> temp) : None
     | LivelitName(_)
     | Theorem(_)
     | ProofObject(_)
@@ -337,7 +399,8 @@ let rec type_of =
     | Forall(p, body) =>
       ignore(type_of(~at, bound(p, Some(unknown)) @ env, body));
       Some(Atom(Bool) |> temp);
-    | BuiltinFun(name) => builtin_type(name)
+    | BuiltinFun(name) =>
+      Option.first_some(builtin_type(name), Option.map(custom(e), ~f=snd))
     | Fun(p, body, None, tag) =>
       let* own = library_function(e, tag);
       /* A cast can specialize a library type such as map's. The evaluator
@@ -489,7 +552,10 @@ let rec type_of =
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         Option.iter(arg_ty, ~f=ty => check_arg(fn, ty_in, ty, ty_in));
-        Some(out);
+        switch (custom(fn), arg_ty) {
+        | (Some((kind, _)), Some(ty)) => Some(custom_output(kind, ty, out))
+        | _ => Some(out)
+        };
       | Unknown(_) => Some(unknown)
       | _ => indet
       };

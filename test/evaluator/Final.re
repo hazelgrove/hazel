@@ -54,6 +54,55 @@ let outside_domain = (name, arg: Exp.t) =>
   | _ => false
   };
 
+/* The arrow of a tuple builtin can ask for ? and still require a
+   tuple or particular labels at run time. Check the unboxing demand. */
+let missing_field = (name, v: Exp.t) =>
+  Option.exists(Types.custom_builtin(name), ~f=((kind, _)) =>
+    switch (kind, v.term) {
+    | (ToLvs, Tuple(es)) =>
+      List.exists(es, ~f=e => Option.is_none(TupleEntry.known_label_name(e)))
+    | (OmitAllLabels, Tuple(_)) => false
+    | (
+        GroupByLabel,
+        Tuple([
+          Unlabeled({ term: ListLit((rows, _)), _ }),
+          Unlabeled({ term: LabelLit(label), _ }),
+        ]),
+      ) =>
+      List.exists(rows, ~f=row =>
+        switch (Unboxing.unbox(TupleElementPivot(label), row)) {
+        | Matches(_) => false
+        | DoesNotMatch
+        | IndetMatch => true
+        }
+      )
+    | (
+        SelectLabels | ProjectLabels | OmitLabels,
+        Tuple([Unlabeled(t), lab, ...labs]),
+      ) =>
+      Poly.equal(kind, OmitLabels)
+      && (
+        switch (t.term) {
+        | Tuple(_) => false
+        | _ => true
+        }
+      )
+      || List.exists(
+           [lab, ...labs],
+           ~f=
+             fun
+             | Unlabeled({ term: LabelLit(_), _ }) => false
+             | _ => true,
+         )
+    | (
+        ToLvs | OmitAllLabels | GroupByLabel | SelectLabels | ProjectLabels |
+        OmitLabels,
+        _,
+      ) =>
+      true
+    }
+  );
+
 let has_mark = (info, f) =>
   List.exists(Statics.Map.error_ids(info), ~f=id =>
     List.exists(Info.marks_of(Id.Map.find_exn(info, id)), ~f)
@@ -294,6 +343,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     switch (f.term) {
     | Constructor(_) => callable(f) ? why : both(why, failed)
     | Fun(p, _, _, _) => patterns([p], v, why)
+    | BuiltinFun(name) when missing_field(name, v) => both(why, failed)
     | BuiltinFun(name) when outside_domain(name, v) =>
       Some(Undefined_operation)
     | BuiltinFun(_)
