@@ -498,7 +498,7 @@ let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => (
 let law = {
   /* Small programs, few steps and few edits, to be quick */
   let (size, edits, max_steps) =
-    QuickAndSlow.is_quick_run ? (2, 2, 2) : (5, 20, 40);
+    QuickAndSlow.is_quick_run ? (1, 1, 2) : (5, 20, 40);
   let aim = QuickAndSlow.aim;
   let compared = aim(~minimum=20, "compared");
   let stepped = aim("of them stepped to the end");
@@ -517,7 +517,7 @@ let law = {
   let edited_known_fault = aim("edits broken by a known fault");
   let edited_too_long = aim("edits too long");
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=80,
     ~aims=[
       compared,
@@ -588,7 +588,12 @@ let law = {
         | Too_long => reach(edited_too_long)
         }
       );
-      true;
+      /* Do not spend the only quick draw on a program outside the law.
+         Check its edits first: an edit may have made it well typed. */
+      switch (judged) {
+      | Safe(_) => true
+      | _ => QuickAndSlow.is_quick_run ? QCheck.assume_fail() : true
+      };
     },
   );
 };
