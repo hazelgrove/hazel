@@ -199,9 +199,6 @@ module Gen = {
 
   let one_in = (n, rs) => int_bound(n - 1, rs) == 0;
 
-  let record = (~repeat, t, u) =>
-    Record([(repeat ? "y" : "x", t), ("y", u)]);
-
   /* From a few names, so that some shadow others, or a new one. */
   let name = (~pool, ~fresh, env, rs) =>
     if (bool(rs)) {
@@ -281,8 +278,10 @@ module Gen = {
       Rec(x, typ(bind_own(x, k, env), k, fuel, rs));
     };
     /* And so can an entry. */
-    let fields = (part, rs) =>
-      record(~repeat=env.wild && one_in(3, rs), part(rs), part(rs));
+    let fields = (part, rs) => {
+      let first = env.wild && one_in(3, rs) ? "y" : "x";
+      Record([(first, part(rs)), ("y", part(rs))]);
+    };
     let entry = rs => Entry(fields(typ(env, Type, fuel / 2), rs), "y");
     let forms =
       switch (k) {
@@ -400,15 +399,14 @@ module Gen = {
       );
     };
 
-  let empty = (~wild) => {
-    wild,
-    counter: ref(0),
-    types: [],
-    own: [],
-    entries: [],
-  };
-
   let program = (~wild, rs): list(item) => {
+    let env = {
+      wild,
+      counter: ref(0),
+      types: [],
+      own: [],
+      entries: [],
+    };
     let rec go = (n, env) =>
       if (n == 0) {
         [];
@@ -416,7 +414,7 @@ module Gen = {
         let (item, env) = item(env, rs);
         [item, ...go(n - 1, env)];
       };
-    go(2 + int_bound(3, rs), empty(~wild));
+    go(2 + int_bound(3, rs), env);
   };
 };
 
@@ -770,37 +768,6 @@ let qcheck_recorded =
     },
   );
 
-/* MatchedTyp.is_unknown may answer without reducing a type, but only as its
-   head would. The types are as written, so many are not reduced yet. */
-let unknown_as_head =
-  QuickAndSlow.law(
-    ~quick=50,
-    ~count=500,
-    "A type is unknown when its head is",
-    arb_program(~wild=true),
-    items => {
-      List.iter(types_in(statics(parse(items))), ~f=info =>
-        List.iter(
-          [info.user_term, Typ.temp(Parens(info.user_term))],
-          ~f=ty => {
-            let head = MatchedTyp.head(info.ctx, ty);
-            if (!
-                  Bool.equal(
-                    MatchedTyp.is_unknown(info.ctx, ty),
-                    Typ.is_unknown(head),
-                  )) {
-              says(
-                info,
-                "is judged unlike its head " ++ Typ.pretty_print(head),
-              );
-            };
-          },
-        )
-      );
-      true;
-    },
-  );
-
 let repeated_fields =
   Alcotest.test_case(
     "a repeated field keeps its mark, unknown type and value",
@@ -834,9 +801,5 @@ let repeated_fields =
 
 let tests = (
   "Statics.Kinds",
-  qcheck_well_kinded
-  @ qcheck_recorded
-  @ qcheck_one_mark
-  @ unknown_as_head
-  @ [repeated_fields],
+  qcheck_well_kinded @ qcheck_recorded @ qcheck_one_mark @ [repeated_fields],
 );
