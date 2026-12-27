@@ -584,13 +584,16 @@ let constructor_tests = [
     `Quick,
     () => {
       let ctx = ctx_in(aliases);
-      let args = (ctr, ana) =>
-        ConstructorStaticsHelpers.expected_instance(
-          ctx,
-          ctr,
-          Typ.resolve_vars(ctx, ana),
-        )
-        |> Option.value_map(~default=[], ~f=((_, args, _)) => args);
+      let args = (ctr, ana) => {
+        let ((_, args, _), _) =
+          ConstructorStaticsHelpers.exp_instance(
+            ctx,
+            ctr,
+            Typ.resolve_vars(ctx, ana),
+            None,
+          );
+        args;
+      };
       let check_args = (what, ctr, ana, expected) => {
         let got = args(ctr, ana);
         check(
@@ -669,7 +672,7 @@ let constructor_tests = [
           ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, "Some", ana),
         );
         ignore(
-          ConstructorStaticsHelpers.syn_marks_ctr(ctx, "Some", ana, None): (
+          ConstructorStaticsHelpers.exp_typ(ctx, "Some", ana, None): (
                                                                     Typ.t,
                                                                     list(
                                                                     Mark.t,

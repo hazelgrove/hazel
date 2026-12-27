@@ -3070,8 +3070,8 @@ and uexp_to_info_map_core =
         m,
       );
     | Constructor(ctr, ty) =>
-      let (syn_res, marks_res) =
-        ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
+      let ((schema, instance_args, syn_ty), marks_res) =
+        ConstructorStaticsHelpers.exp_instance(ctx, ctr, ana, ty);
       /* Where elaboration has recorded a type, the constructor is known. */
       let stands_for =
         switch (ty) {
@@ -3108,7 +3108,7 @@ and uexp_to_info_map_core =
            keeps it from fitting ana. */
         add(
           ~elab_term,
-          ~elab_syn_ty=syn_res,
+          ~elab_syn_ty=syn_ty,
           ~marks=marks_res,
           ~mark_mismatch=false,
           ~co_ctx=CoCtx.empty,
@@ -3118,15 +3118,6 @@ and uexp_to_info_map_core =
       | (_, Some(Constructor(_)) | None) =>
         /* Keep the schema on the constructor. Both a type supplied by
            the expected sum and one found by inference use apply_instance. */
-        let (schema, instance_args, syn_ty) =
-          switch (
-            Option.is_none(ty)
-              ? ConstructorStaticsHelpers.expected_instance(ctx, ctr, ana)
-              : None
-          ) {
-          | Some(instance) => instance
-          | None => (syn_res, [], syn_res)
-          };
         let annotation = embedded_typ(ctx, schema) |> Typ.all_ids_temp;
         let elab_term = Constructor(ctr, Some(Some(annotation))) |> rewrap;
         let elab_term =

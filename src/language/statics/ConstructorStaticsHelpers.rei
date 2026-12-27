@@ -1,8 +1,5 @@
 include (module type of StaticsBase);
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
-let syn_marks_ctr:
-  (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
-  (Typ.t, list(Mark.t));
 /* The constructor entry named [name] that the expected type [ana]
    selects: the one [ana]'s sum declares (None if that declaration is not
    in ctx), or the innermost when [ana] does not declare [name]. */
@@ -18,10 +15,11 @@ let args_of_owner:
 /* The arguments of an open application paired with those of the
    same name in the other type. */
 let shared_arguments: (Ctx.t, Typ.t, Typ.t) => list((Typ.t, Typ.t));
-/* A polymorphic declaration, the arguments the expected result gives
-   it, and the resulting type. Without arguments this is the declaration. */
-let expected_instance:
-  (Ctx.t, Constructor.t, Typ.t) => option((Typ.t, list(Typ.t), Typ.t));
+/* The declaration, arguments supplied by the expected type, and
+   instantiated type. With no arguments the two types are the same. */
+let exp_instance:
+  (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  ((Typ.t, list(Typ.t), Typ.t), list(Mark.t));
 /* The declared type for a pattern on an unknown scrutinee. */
 let pattern_schema: (Ctx.t, Constructor.t, Typ.t) => option(Typ.t);
 /* The type of constructor [name] where [ana] is expected, and its marks, in

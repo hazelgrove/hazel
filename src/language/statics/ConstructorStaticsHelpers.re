@@ -353,12 +353,17 @@ let expected_instance = (ctx, name, ana) =>
     }
   );
 
-let exp_typ = (ctx, name, ana, ty) => {
+let exp_instance = (ctx, name, ana, ty) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
   switch (Option.is_none(ty) ? expected_instance(ctx, name, ana) : None) {
-  | Some((_, _, typ)) => (typ, marks)
-  | None => (syn, marks)
+  | Some(instance) => (instance, marks)
+  | None => ((syn, [], syn), marks)
   };
+};
+
+let exp_typ = (ctx, name, ana, ty) => {
+  let ((_, _, typ), marks) = exp_instance(ctx, name, ana, ty);
+  (typ, marks);
 };
 
 /* Patterns eliminate a sum. For an unknown scrutinee, project each
