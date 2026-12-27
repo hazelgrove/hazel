@@ -120,7 +120,8 @@ let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
         | None => z
         },
     ~init=z,
-    refractors,
+    /* The outer decoration is collected last and prepended. */
+    List.rev(refractors),
   );
 
 /* nt is a single-token tile whose token satisfies is_invoke_tok */
@@ -163,13 +164,21 @@ let expand_projector = (z: t): option(t) => {
           refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
           (of_refractor_trigger(Tile.token(nt, 0)), None)
         );
-      replace(syntax)
-      |> Zipper.add_manual(
-           ~model?,
-           Segment.root_id(Segment.skel(syntax), syntax),
-           kind,
-         )
-      |> Option.some;
+      let (id, grouped) =
+        Segment.refractor_target(~left=List.rev(rest), ~right=r, syntax);
+      let (id, syntax) =
+        grouped
+          ? (
+            parens.id,
+            [
+              Piece.Tile({
+                ...parens,
+                form: Compound(Parens),
+              }),
+            ],
+          )
+          : (id, syntax);
+      replace(syntax) |> Zipper.add_manual(~model?, id, kind) |> Option.some;
     } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
       let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
       replace([piece]);
@@ -179,7 +188,13 @@ let expand_projector = (z: t): option(t) => {
   };
   switch (List.rev(l), r) {
   | (rest, [Tile(nt), Tile(p), ...r])
-      when !Zipper.equal_caret(z.caret, Outer) && arg(p) =>
+      when
+        !Zipper.equal_caret(z.caret, Outer)
+        && arg(p)
+        && (
+          is_invoke_tile(Token.is_projector_invoke, nt)
+          || is_refractor_invoke(nt)
+        ) =>
     /* Completing a word in its middle leaves it on the right. */
     expand(z, rest, nt, p, r, Left)
   | ([Grout(_) as g, Tile(p), Tile(nt), ...rest], _) when arg(p) =>
@@ -469,10 +484,30 @@ let refractor_seg_to_seg_with =
     /* Check if this term needs to be wrapped with a refractor invocation */
     let root_id = Segment.root_id(skel, seg);
     switch (List.Assoc.find(map, root_id, ~equal=Id.equal)) {
-    | Some(entry) => (
+    | Some(entry) =>
+      /* Use the grouped operand's existing parentheses for the
+         invocation. Otherwise each reload would add another pair. */
+      let arg =
+        switch (result) {
+        | [Tile({ form: Compound(Parens), children: [inner], _ })]
+            when {
+              let (i, j) = Skel.range(skel);
+              /* Tuple renderers require their own pair. */
+              !List.exists(inner, ~f=Piece.is_comma)
+              && snd(
+                   Segment.refractor_target(
+                     ~left=List.take(seg, i),
+                     ~right=List.drop(seg, j + 1),
+                     inner,
+                   ),
+                 );
+            } => inner
+        | _ => result
+        };
+      (
         List.Assoc.remove(map, root_id, ~equal=Id.equal),
-        wrapper(entry, result),
-      )
+        wrapper(entry, arg),
+      );
     | None => (map, result)
     };
   };
