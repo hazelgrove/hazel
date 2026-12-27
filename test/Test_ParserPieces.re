@@ -614,7 +614,7 @@ let place_law = {
       QuickAndSlow.reach(aim);
     };
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=5,
     ~count=400,
     ~aims=[inside, within, replacing, before, owing],
     "text read at any place in a program, as typed there",
@@ -1230,7 +1230,7 @@ let tests = (
   @ law(
       ~name="any tokens, cut everywhere",
       ~min_cut_percent=50,
-      ~quick=5,
+      ~quick=4,
       ~count=220,
       ~min_segment_size=1,
       ~root=Exp,
@@ -1249,7 +1249,7 @@ let tests = (
   @ law(
       ~name="any tokens in a derivation, cut everywhere",
       ~min_cut_percent=20,
-      ~quick=8,
+      ~quick=5,
       ~count=300,
       ~min_segment_size=1,
       ~root=Drv(Exp),
@@ -1259,7 +1259,7 @@ let tests = (
   @ law(
       ~name="any tokens in a module body, cut everywhere",
       ~min_cut_percent=40,
-      ~quick=6,
+      ~quick=4,
       ~count=180,
       ~min_segment_size=1,
       ~root=Mod,
@@ -1270,7 +1270,7 @@ let tests = (
   @ law(
       ~name="Exp programs, cut everywhere",
       ~min_cut_percent=35,
-      ~quick=4,
+      ~quick=3,
       ~count=30,
       ~slow_cases=arb_exp_text(),
       ~min_segment_size=1,

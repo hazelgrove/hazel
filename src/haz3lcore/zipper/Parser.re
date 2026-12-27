@@ -384,34 +384,34 @@ let inside = (~root, ancestors, l) => {
      such one. A token that no sort has a form for is not one of them: its sort
      is Any. */
   let among_expressions = () =>
-    after_first(
-      ~f=
-        t =>
-          Sort.equal(t.sort, Exp)
-          && Sort.equal(snd(Tile.nibs(t)).sort, Exp)
-          && is_infix_or_prefix(t),
-      (t, rest) =>
-        cut_at_blank(~root=Exp, ~start=snd(Tile.shapes(t)), rest),
-      prefix,
-      child,
-    );
-  Option.first_some(
+    Sort.equal(root, Exp)
+      ? None
+      : after_first(
+          ~f=
+            t =>
+              Sort.equal(t.sort, Exp)
+              && Sort.equal(snd(Tile.nibs(t)).sort, Exp)
+              && is_infix_or_prefix(t),
+          (t, rest) =>
+            cut_at_blank(~root=Exp, ~start=snd(Tile.shapes(t)), rest),
+          prefix,
+          child,
+        );
+  let at_root = () =>
     cut_at_blank(~root, child)
     |> Option.filter(~f=saves_work)
-    |> Option.map(~f=cut(prefix)),
-    /* Some sorts have no separator returning to that sort. Keep the
-       first operator too, e.g. the first rule in a case. */
+    |> Option.map(~f=cut(prefix));
+  /* Some sorts have no separator returning to that sort. Keep the
+     first operator too, e.g. the first rule in a case. */
+  let after_same_operator = () =>
     after_first(
       ~f=of_root,
       (t, rest) => cut_at_blank(~root, ~after=t, rest),
       prefix,
       child,
-    ),
-  )
-  |> (
-    fun
-    | Some(_) as cut => cut
-    | None => Sort.equal(root, Exp) ? None : among_expressions()
+    );
+  List.find_map([at_root, after_same_operator, among_expressions], ~f=look =>
+    look()
   );
 };
 
