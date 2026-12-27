@@ -4289,6 +4289,7 @@ let incomplete_layout_tests = (
       "let y = 1\n\ni",
       "if true then 1\n\ne",
       "{ let _; let y }",
+      "{ let x = (1\n\n; x }",
       "let y ?",
       "if ? 1",
       "let x 1, 2 in x",
@@ -4297,6 +4298,8 @@ let incomplete_layout_tests = (
       "(1\n\n]",
       "let x = 1; 2\n\n}",
       "case\n\n)",
+      "case\n\n)(",
+      "test 1\n\n)",
       "case 1 | let x =",
       "case x | A [1",
       "x then 1 else 2",
@@ -4333,6 +4336,15 @@ let incomplete_layout_tests = (
     )
   )
   @ [
+    /* Its type is missing, and has a hole in the print. */
+    test_case("let z = type T e 1", `Quick, () =>
+      check(
+        option(pair(string, string)),
+        "no property broken",
+        None,
+        UnfinishedPrints.broken("let z = type T e 1"),
+      )
+    ),
     /* ProjectorInfo prints unknown types as `?` tiles. */
     test_case(
       "A `?` is printed where it was typed only",

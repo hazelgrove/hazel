@@ -5299,10 +5299,13 @@ let rec strip_synthesized_shards =
         next,
       )
     /* An operator that the form's sort has too can continue the last child
-       across a single newline. Any other is already apart from it, as in
-       `1:(a > b`. */
+       across a single newline, and so would the `;` after an item. Any other
+       is already apart from it, as in `1:(a > b`. */
     | [Tile(t), ..._]
-        when has_mold(~sort=form.sort, ~infix=true, t) && goes_on(next) =>
+        when
+          ends_item(t)
+          || has_mold(~sort=form.sort, ~infix=true, t)
+          && goes_on(next) =>
       on_next_line(~blank=true, next)
     | [
         Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_),

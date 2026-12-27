@@ -1080,7 +1080,8 @@ let printed_programs =
       let text = (~concave_holes, seg) =>
         Printer.of_segment(~holes="?", ~concave_holes, ~refractors=[], seg);
       let seg = read(Written.text(program));
-      /* A dropped operand leaves a hole that prints as an explicit one. */
+      /* A dropped operand leaves a hole that prints as an explicit one.
+         Unfinished programs have the laws of Unfinished. */
       QCheck.assume(
         Segment.deep_tile_complete(seg)
         && !has_implied_operand(seg)
@@ -1149,32 +1150,19 @@ module Unfinished = {
 
   /* One of the forms of [Written] up to some delimiter and perhaps without one
      in the middle, with its operands: names and numbers, two of them with an
-     operator, or, [depth] deep, such forms again. If [lacks_start], also without
-     its first delimiters, but then with those in the middle.
+     operator, or, [depth] deep, such forms again.
      A module has names and numbers only. Neither it nor a `case` is drawn
-     without a delimiter in the middle or the first: IncompleteLayout has some,
-     and known_changes what goes wrong there. */
-  let rec form = (~lacks_start=false, depth: int): QCheck.Gen.t(string) => {
+     without one in the middle: IncompleteLayout has some, and known_changes
+     what goes wrong there. */
+  let rec form = (depth: int): QCheck.Gen.t(string) => {
     open QCheck.Gen;
-    let starts = (prefix, (delims, _)) =>
-      String.is_prefix(List.hd_exn(delims), ~prefix);
-    let is_module = starts("{");
-    let has_items = form => is_module(form) || starts("case", form);
-    let* (delims, sorts) as drawn =
-      Array.append(Written.closed(Exp), Written.prefix(Exp))
-      |> Array.filter(~f=((delims, _) as form) =>
-           !lacks_start || List.length(delims) > 1 && !has_items(form)
-         )
-      |> oneof_array;
-    let depth = is_module(drawn) ? 0 : depth;
-    let last_delim = List.length(delims) - 1;
-    /* after the last delimiter, an expression */
-    let operand = i =>
-      operand(Option.value(List.nth(sorts, i), ~default=Sort.Exp), depth);
-    let* first = lacks_start ? int_range(1, last_delim) : return(0);
-    let* last = int_range(first, last_delim);
+    let* (delims, sorts) =
+      oneof_array(Array.append(Written.closed(Exp), Written.prefix(Exp)));
+    let starts = prefix => String.is_prefix(List.hd_exn(delims), ~prefix);
+    let depth = starts("{") ? 0 : depth;
+    let* last = int_bound(List.length(delims) - 1);
     let* missing =
-      lacks_start || has_items(drawn) || last < 2
+      starts("{") || starts("case") || last < 2
         ? return(None)
         : oneof_weighted([
             (2, return(None)),
@@ -1182,21 +1170,22 @@ module Unfinished = {
           ]);
     let closes = last > 0 && last >= List.length(sorts);
     let* ends = oneof_weighted([(3, return(closes)), (1, bool)]);
-    let* before = flatten_list(List.init(first, ~f=operand));
-    let+ rest =
+    let+ words =
       flatten_list(
         List.map(
-          List.range(first, last + 1),
+          List.range(0, last + 1),
           ~f=i => {
             let delim =
               Option.exists(missing, ~f=Int.equal(i))
                 ? [] : [List.nth_exn(delims, i)];
+            /* after the last delimiter, an expression */
+            let sort = Option.value(List.nth(sorts, i), ~default=Sort.Exp);
             i == last && ends
-              ? return(delim) : map(x => delim @ [x], operand(i));
+              ? return(delim) : map(x => delim @ [x], operand(sort, depth));
           },
         ),
       );
-    String.concat(~sep=" ", before @ List.concat(rest));
+    String.concat(~sep=" ", List.concat(words));
   }
   and operand = (sort: Sort.t, depth: int): QCheck.Gen.t(string) => {
     open QCheck.Gen;
@@ -1235,15 +1224,27 @@ module Unfinished = {
     String.concat(["[", inside, "\n\n", operator, " ", operand]);
   };
 
-  /* A form without its first delimiters, alone or below another unfinished one. */
+  /* A bracket that lacks its opening one, alone or below another unfinished
+     form, and perhaps with an operator after it. Other forms cannot lack their
+     start: an `else` alone is a word like any other. No `}` stands below a
+     module, which it would close (known_changes has what goes wrong there). */
   let lacks_start = {
     open QCheck.Gen;
-    let closer = form(~lacks_start=true, 0);
-    let above = oneof([form(0), closer]);
-    oneof([
-      closer,
-      map3((a, n, b) => a ++ n ++ b, above, line_break, closer),
-    ]);
+    let closer = brackets =>
+      map3(
+        (inside, bracket, after) => inside ++ bracket ++ after,
+        oneof([return(""), operand(Exp, 0)]),
+        oneof_list(brackets),
+        oneof_weighted([(3, return("")), (1, return(" + 1"))]),
+      );
+    let any = closer([" )", " ]", " }"]);
+    let two = {
+      let* above = oneof([form(0), any]);
+      let* n = line_break;
+      let+ below = String.contains(above, '{') ? closer([" )", " ]"]) : any;
+      above ++ n ++ below;
+    };
+    oneof_weighted([(1, any), (3, two)]);
   };
 
   /* KNOWN FAULT, excused in the laws: where a type's name belongs, code prints
@@ -1308,6 +1309,16 @@ module Unfinished = {
      print. Once one is repaired its test fails: then it belongs in
      IncompleteLayout. */
   let known_changes = [
+    (
+      "a line that starts with `-` in an unclosed bracket of a type's definition",
+      "{ type t = (\n- 1, 2",
+      ("reads_back", "{ type t = (\n- 1, 2"),
+    ),
+    (
+      "an item below an unclosed bracket in a type's definition",
+      "{ type u = ( a\nx }",
+      ("reads_back", "{ type u = (a\n\n; x }"),
+    ),
     (
       "a projection where a pattern belongs",
       "{ let ( _\n( x.a , x",
@@ -1418,7 +1429,7 @@ module Unfinished = {
     /* It may not settle at once: a line that starts with a definition is
        printed after the one above, and a closer below then takes both. */
     @ law(
-        "so does one that lacks its first delimiters",
+        "so does one with a closing bracket that lacks its opening one",
         ~quick=4,
         ~count=400,
         ~settles=false,
