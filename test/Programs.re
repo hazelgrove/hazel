@@ -388,6 +388,11 @@ let rec gen_ty = (scope, fuel, st): ty =>
     | `Base => gen_ty(scope, 0, st)
     | `Family => Family(ty())
     | `Option => option_of(ty())
+    /* A list has the type of its elements with it, also a label that is a
+       hole, which a tuple alone does not. */
+    | `List when scope.options.unknowns && percent(30, st) =>
+      let part = () => gen_ty(scope, 0, st);
+      List(Labeled([("?", part()), ...percent(50, st) ? [("a", part())] : []]));
     | `List => List(ty())
     | `Pair => Pair(ty(), ty())
     | `Arrow => Arrow(percent(20, st) ? Void : ty(), ty())
