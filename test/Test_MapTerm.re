@@ -208,7 +208,8 @@ let holds = (any: Any.t) => {
         TermBase.StepperFilterKind.map_term,
         k,
       )
-    /* Only filters have another entry point. */
+    /* Exp.map_term was checked just above on every form. This only adds an
+       entry point that no sort of [any] leads to. */
     | _ => ()
     };
   | Pat(p) => check_core("Pat", Grammar.sexp_of_pat_t, Pat.map_term, p)
@@ -362,7 +363,16 @@ module Coverage = {
       /* Drv has its own callbacks, outside the core walk. */
       switch (any) {
       | Drv(d) => derivation(d)
-      | _ => ()
+      | Exp(_)
+      | Pat(_)
+      | Typ(_)
+      | TPat(_)
+      | Rul(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Label(_)
+      | Any () => ()
       };
       continue(any);
     };
@@ -373,7 +383,8 @@ module Coverage = {
         | Filter(_) => seen("Filter.Filter")
         | Residue(_) => seen("Filter.Residue")
         }
-      /* Only filters carry a stepper filter kind. */
+      /* Every form is noted below. A kind of filter that is held elsewhere and
+         not noted here is reported as never drawn, and does not pass. */
       | _ => ()
       };
       note("Exp", Grammar.sexp_of_exp_term(ignore_tag), continue, e);
