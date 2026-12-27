@@ -182,6 +182,38 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
 
 
 /* BISECT SCAFFOLDING, to be removed. */
+let rec shape = (e: Exp.t, d: int): string =>
+  if (d <= 0) {
+    "..";
+  } else {
+    switch (e.term) {
+    | Tuple(es) =>
+      "("
+      ++ String.concat(
+           ~sep=",",
+           List.map(List.take(es, 8), ~f=en =>
+             switch (en) {
+             | Grammar.Labeled(_, _, v)
+             | Unlabeled(v) => shape(v, d - 1)
+             }
+           ),
+         )
+      ++ ")"
+    | ListLit((es, _)) => "[" ++ Int.to_string(List.length(es)) ++ "]"
+    | Ap(_, f, a) => shape(f, d - 1) ++ "(" ++ shape(a, d - 1) ++ ")"
+    | Constructor(n, _) => n
+    | Closure(_, b) => "Closure<" ++ shape(b, d - 1) ++ ">"
+    | Fun(_) => "fun"
+    | FixF(_) => "fix"
+    | Var(x) => "$" ++ x
+    | Asc(i, _) => shape(i, d)
+    | Parens(i) => shape(i, d)
+    | Atom(_) => "a"
+    | Dot(i, _) => shape(i, d - 1) ++ ".l"
+    | _ => "?"
+    };
+  };
+
 let stamp = (label, f) => {
   let t0 = Stdlib.Sys.time();
   Printf.eprintf("BISECT start %s\n%!", label);
@@ -228,10 +260,7 @@ let probe_play = (~file, ~name, ~upto, ~actions, ()) => {
                 | Some(v) =>
                   Printf.eprintf(
                     "BISECT stored: %s\n%!",
-                    String.prefix(
-                      Exp.show(Exp.map_term(~f_exp=(_, e) => e, v)),
-                      1500,
-                    ),
+                    shape(v, 7),
                   )
                 | None => ()
                 }
