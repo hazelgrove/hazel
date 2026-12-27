@@ -5251,12 +5251,25 @@ let rec strip_synthesized_shards =
     let trim_start = List.drop_while(~f=Piece.is_secondary);
     is_exact ? seg : seg |> trim_start |> List.rev |> trim_start |> List.rev;
   };
+  let is_only_implied_hole = (seg: Segment.t): bool =>
+    switch (List.filter(seg, ~f=p => !Piece.is_secondary(p))) {
+    | [p] => is_implied_hole(p)
+    | [_, _, ..._]
+    | [] => false
+    };
   /* An operand someone wrote, or what is left of one that is implied: the
      user's own whitespace and comments (the space of ` )`). */
   let operand = (seg: Segment.t): Segment.t =>
     switch (List.filter(seg, ~f=p => !Piece.is_secondary(p))) {
-    | [p] when is_implied_hole(p) =>
+    | [_] when is_only_implied_hole(seg) =>
       is_exact ? List.filter(seg, ~f=Piece.is_secondary) : []
+    /* `let x; y` is `let x = ?; y in ?`: the `;` implies the hole again */
+    | [p, Tile(t), ..._]
+        when
+          !is_exact
+          && is_implied_hole(p)
+          && !Nib.Shape.equal(fst(Tile.shapes(t)), Convex) =>
+      List.drop_while(seg, ~f=p' => !Id.equal(Piece.id(p'), t.id))
     /* an operand someone wrote, or nothing */
     | _ => trim(seg)
     };
@@ -5448,11 +5461,18 @@ let rec strip_synthesized_shards =
                !is_implied_hole(p)
              );
         /* Child i, between shards i and i+1: as printed between the two,
-           else as what is left of it. */
+           else as what is left of it. A hole after its delimiter stays
+           (`let ?`, with a body on the next line), unless what comes next was
+           read around it: the pattern of `case ⏎ let x | y => 1`. */
         let child = i => {
           let c = List.nth_exn(children, i);
-          present(i) && present(i + 1)
-            ? c : present(i) || i == 1 && keep_type ? trim(c) : operand(c);
+          let next = List.nth(children, i + 1) |> Option.value(~default=[]);
+          let stays =
+            present(i)
+            && (List.is_empty(operand(next)) || !is_only_implied_hole(c))
+            || i == 1
+            && keep_type;
+          present(i) && present(i + 1) ? c : stays ? trim(c) : operand(c);
         };
         let join = List.fold_left(~f=spaced, ~init=[]);
         /* children a..b-1 with prefix tokens at interior dropped-
