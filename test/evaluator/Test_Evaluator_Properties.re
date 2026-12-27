@@ -348,16 +348,28 @@ let stepper_laws = {
 };
 
 let known_faults = {
+  let keeps_type = src =>
+    switch (types_over_a_step(parse_exp(src))) {
+    | Some((before, after)) => Typ.is_more_precise(Ctx.empty, after, before)
+    | None => true
+    };
   let gives = (expected, src) =>
     Equality.ignoring_ascriptions.exp(
       evaluate(elaborate(parse_exp(src))),
       parse_exp(expected),
     );
   [
-    /* The member is matched with the field, as if by an annotation. Still there
-       with the new modules. */
+    /* The member is matched with the field, as if by an annotation. Repaired by
+       the new modules. */
     known_fault("a member with the name of its value's only field", () =>
       gives("3", "module M = { let a = (a=3) } in M.a.a")
+    ),
+    /* Test_TypeSafety has preservation for complete programs, without `?`. */
+    known_fault("a step drops the explicit nonlabel of a hole", () =>
+      keeps_type("_=?, ()")
+    ),
+    known_fault("a step loses precision in a column projection", () =>
+      keeps_type("[(), []].x")
     ),
     /* So is a module that is the only member of one of its own name. Repaired
        by the new modules. */
@@ -644,19 +656,13 @@ let cast_to_alias_law = {
   let of_module = QuickAndSlow.aim(~minimum=1, "with one of a module");
   /* One that is stuck, as at a label that is a hole, can have casts in it, and
      keeps another around it. */
-  let has_cast = (e: Exp.t): bool => {
-    let found = ref(false);
-    let f_exp = (continue, e: Exp.t) => {
-      switch (e.term) {
-      | Asc(_) => found := true
+  let has_cast =
+    Programs.has(
+      fun
+      | Asc(_) => true
       /* No other form is a cast. */
-      | _ => ()
-      };
-      continue(e);
-    };
-    ignore(Exp.map_term(~f_exp, e));
-    found^;
-  };
+      | _ => false,
+    );
   QuickAndSlow.law(
     ~quick=10,
     ~count=300,
@@ -705,27 +711,6 @@ let cast_to_alias_law = {
   );
 };
 
-/* A step makes a type no less precise. A program that takes none passes. */
-[@warning "-52"]
-let qcheck_preservation_test =
-  QCheck.Test.make(
-    ~name="Preservation of types",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 10),
-    uexp => {
-      switch (types_over_a_step(uexp)) {
-      | Some(types) =>
-        check_preserved(~program=QCheck_Util.show_core_exp(uexp), types)
-      | None => ()
-      /* https://github.com/hazelgrove/hazel/issues/1673 */
-      | exception (Invalid_argument("List.fold_left2")) => ()
-      /* some programs make the stepper recurse without end */
-      | exception Stack_overflow => ()
-      };
-      true;
-    },
-  );
-
 /* The literals and the unary and binary operators in a term, in order. */
 let kinds_decided = (exp: Exp.t): list(string) => {
   let found = ref([]);
@@ -765,7 +750,8 @@ let kinds_decided = (exp: Exp.t): list(string) => {
    `number`, and Float is written for Int, so a step puts literals where
    another type is expected of them. */
 let numbers_are_decided_once_test =
-    (~speed_level, ~count, ~number, ~steps, name, bodies) =>
+    (~speed_level, ~count, ~number, ~steps, name, bodies) => {
+  let number = lazy(parse_exp(number));
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -793,17 +779,21 @@ let numbers_are_decided_once_test =
           );
         let program =
           IdTagged.FreshGrammar.(
-            Exp.let_(Pat.var("n"), parse_exp(number), body)
+            Exp.let_(Pat.var("n"), Lazy.force(number), body)
           );
         let rec keeps_kinds = (~steps, term: Exp.t) => {
           let (_, again) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(None), term);
-          check(
-            list(string),
-            "kinds in " ++ QCheck_Util.show_core_exp(term),
-            kinds_decided(term),
-            kinds_decided(again),
-          );
+          let before = kinds_decided(term);
+          let after = kinds_decided(again);
+          if (!List.equal(String.equal, before, after)) {
+            failf(
+              "kinds in %s changed from [%s] to [%s]",
+              QCheck_Util.show_core_exp(term),
+              String.concat(~sep=", ", before),
+              String.concat(~sep=", ", after),
+            );
+          };
           if (steps > 0) {
             Option.iter(
               single_step(term),
@@ -816,6 +806,7 @@ let numbers_are_decided_once_test =
       },
     ),
   );
+};
 
 /* The first draw of the deeper programs takes more than a second. */
 let numbers_are_decided_once_tests = [
@@ -1398,15 +1389,6 @@ let tests = (
     pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
-    /* Preservation does not currently hold: stepping can produce a type that
-       is not more precise than the original. */
-    test_case("Preservation of types (disabled)", `Quick, () => {
-      [@warning "-21"]
-      {
-        Alcotest.skip();
-        ignore(QCheck_alcotest.to_alcotest(qcheck_preservation_test));
-      }
-    }),
   ]
   @ numbers_are_decided_once_tests
   @ cast_to_alias_law
