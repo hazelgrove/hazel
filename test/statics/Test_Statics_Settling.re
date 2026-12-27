@@ -1359,7 +1359,7 @@ let tests = (
       "A tuple too long even without its repeated label is still marked for its size",
       "let x : (a=Int, b=Int) = (a=1, a=2, b=3, 4) in x",
       [
-        "Exp: Expecting a tuple of 2 elements but got 4 elements",
+        "Exp: Expecting a tuple of 2 elements but got 4 elements; missing label a",
         "Label: Duplicate label",
       ],
     ),
@@ -1438,12 +1438,9 @@ let tests = (
       ["Duplicate label"],
     ),
     marked_with(
-      "A label repeated after a missing one binds its variable at its own label's type",
+      "The entries of a repeated label are in the places they are written in",
       {|let (a=x, a=y) : (b=String, a=Int) = (b="s", a=2) in x ++ "a"|},
-      [
-        "Duplicate label",
-        "Expecting type String but got inconsistent type Int",
-      ],
+      ["Duplicate label"],
     ),
     marked_with(
       "A repeated label does not move another label's entry",

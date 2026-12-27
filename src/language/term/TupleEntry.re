@@ -220,6 +220,38 @@ let is_one_of = (names: unit => list(LabeledTuple.label)) => {
   (name: LabeledTuple.label) => Set.mem(Lazy.force(set), name);
 };
 
+/* Whether a name is on several of the entries that have these names */
+let is_repeated_name = (names: unit => list(LabeledTuple.label)) =>
+  is_one_of(() => LabeledTuple.get_duplicate_labels_base(names()));
+
+let has_repeated_label = (entries: list(t('e))): (t('e) => bool) => {
+  let is_repeated =
+    is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
+  entry => Option.exists(known_label_name(entry), ~f=is_repeated);
+};
+
+let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
+  let is_repeated = has_repeated_label(entries);
+  List.map(entries, ~f=entry =>
+    switch (entry) {
+    | Grammar.Labeled(eq, l, v) when is_repeated(entry) =>
+      Grammar.Unlabeled((Some((eq, l)), v))
+    | Labeled(_)
+    | Unlabeled(_) => map(v => (None, v), entry)
+    }
+  );
+};
+
+/* The claims of a tuple's entries, as if those with a repeated label had
+   none */
+let without_repeated = (claims: list(claim)): list(claim) => {
+  let is_repeated =
+    is_repeated_name(() => List.filter_map(claims, ~f=claimed_name));
+  List.map(claims, ~f=c =>
+    Option.exists(claimed_name(c), ~f=is_repeated) ? Open : c
+  );
+};
+
 /* Whether some valid fill of the label holes makes one of the first tuple's
    labels the same as one of the second's. A fill may not repeat a label of
    its own tuple (has_name). So a hole may be the same only as another hole,
@@ -366,8 +398,8 @@ let arrange =
       entries: list('e),
     )
     : list('e) => {
-  let place_claims = List.map(places, ~f=place);
-  let entry_claims = List.map(entries, ~f=entry);
+  let place_claims = without_repeated(List.map(places, ~f=place));
+  let entry_claims = without_repeated(List.map(entries, ~f=entry));
   let freedoms = [AnyLabel, AnyLabelYet, OneName, NoName];
   /* How many entries have no place whatever the order, given how many places
      and entries there are of each freedom: a name fits only where any label
@@ -444,48 +476,18 @@ let arrange =
   | MayFit(_) => entries
   | Misfit when List.length(places) != List.length(entries) => entries
   | Misfit =>
-    /* Entries go to the places of their names first. Of a repeated name, one
-       that is at such a place already stays: what is arranged is to stay so
-       when it is arranged again. */
-    let indexed = List.mapi(entries, ~f=(i, e) => (i, e));
-    let staying =
-      List.map3_exn(place_claims, entry_claims, indexed, ~f=(place, claim, e) =>
-        switch (claimed_name(place), claimed_name(claim)) {
-        | (Some(name), Some(name'))
-            when LabeledTuple.equal_label(name, name') =>
-          Some(e)
-        | (Some(_) | None, _) => None
-        }
-      );
+    /* Entries go to the places of their names first. No name is left that is
+       on several of them. */
     let by_name =
-      List.map3_exn(entry_claims, staying, indexed, ~f=(claim, staying, e) =>
-        switch (claimed_name(claim), staying) {
-        | (Some(name), None) => Some((name, e))
-        | (_, Some(_))
-        | (None, _) => None
-        }
+      List.map2_exn(
+        entry_claims, List.mapi(entries, ~f=(i, e) => (i, e)), ~f=(claim, e) =>
+        claimed_name(claim) |> Option.map(~f=name => (name, e))
       )
       |> List.filter_opt
-      |> String.Map.of_alist_multi;
-    let (_, named) =
-      List.fold_map(
-        List.zip_exn(place_claims, staying),
-        ~init=by_name,
-        ~f=(by_name, (claim, staying)) =>
-        switch (
-          staying,
-          claimed_name(claim)
-          |> Option.bind(~f=name =>
-               Map.find(by_name, name) |> Option.map(~f=es => (name, es))
-             ),
-        ) {
-        | (Some(_), _) => (by_name, staying)
-        | (None, Some((name, [found, ...rest]))) => (
-            Map.set(by_name, ~key=name, ~data=rest),
-            Some(found),
-          )
-        | (None, Some((_, [])) | None) => (by_name, None)
-        }
+      |> String.Map.of_alist_exn;
+    let named =
+      List.map(place_claims, ~f=claim =>
+        claimed_name(claim) |> Option.bind(~f=Map.find(by_name))
       );
     let taken =
       Int.Set.of_list(List.filter_map(named, ~f=Option.map(~f=fst)));

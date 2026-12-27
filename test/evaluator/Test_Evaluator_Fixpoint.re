@@ -227,6 +227,18 @@ let runs = (name, expected, program) =>
     parse_and_evaluate_test(expected, program)
   );
 
+/* An entry with a repeated label has the place and the expected type that it has
+   without the label, so a type or a tuple there that does not fit stops the fix
+   just as it does without. */
+let runs_as_without = (name, ~without, program) =>
+  test_case("A fix gives the same without " ++ name, `Quick, () =>
+    evaluation_test(
+      program,
+      parse_and_evaluate(without),
+      elaborate(parse_exp(program)),
+    )
+  );
+
 let runs_in_pair = (name, binder) =>
   runs(
     name,
@@ -334,9 +346,11 @@ let tests = (
     runs_in_pair("too many entries", "(x, y, z)"),
     runs_in_labeled_pair("another label", "(a=x, c=y)"),
     runs_in_labeled_pair("a repeated label", "(a=x, a=y)"),
-    runs_in_labeled_pair(
-      "a type on a repeated label's entry",
-      "(a=x, a=y : String)",
+    runs_as_without(
+      "a repeated label on an entry with a type",
+      ~without=
+        "let p : (a=Int, b=Int) = fix (x, y : String) -> (a=1, b=2) in p",
+      "let p : (a=Int, b=Int) = fix (a=x, a=y : String) -> (a=1, b=2) in p",
     ),
     runs_in_labeled_pair("an extra label", "(a=x, b=y, c=z)"),
     runs_in_labeled_pair("a malformed label beside another", "(1=x, b=y)"),
@@ -371,9 +385,9 @@ let tests = (
       "(1, (a=2, b=3))",
       "let p : (?, (a=Int, b=Int)) = fix (c=x, (a=y, b=z), w) -> (1, (a=2, b=3)) in p",
     ),
-    runs(
-      "a tuple in the entry of a repeated label",
-      "(a=1, b=2)",
+    runs_as_without(
+      "a repeated label on an entry with a tuple",
+      ~without="let p : (a=?, b=Int) = fix ((x, y), z) -> (a=1, b=2) in p",
       "let p : (a=?, b=Int) = fix (a=(x, y), a=z) -> (a=1, b=2) in p",
     ),
     runs(
