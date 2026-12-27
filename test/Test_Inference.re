@@ -123,35 +123,6 @@ let is_up_to_unknowns = (ctx, ty, ty') =>
   | None => false
   };
 
-/* The type variables that the parameters of a polymorphic function tell. */
-let rec told_by_parameters = (ctx: Ctx.t, ty: Typ.t): list(string) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Poly(_, body) => told_by_parameters(ctx, body)
-  | Arrow(param, result) =>
-    List.map(Typ.free_vars(Typ.normalize(ctx, param)), ~f=TyVar.written)
-    @ told_by_parameters(ctx, result)
-  /* no more parameters */
-  | _ => []
-  };
-
-/* Whether [mark] says no more than that the program does not determine a type
-   argument, and it does not: no parameter has it in its type. */
-let is_undetermined = (map: Statics.Map.t, (id, mark: Mark.t)): bool =>
-  switch (mark) {
-  | TypeArgumentsNotFound({ syn, arguments, _ }) =>
-    let told =
-      told_by_parameters(Info.ctx_of(Id.Map.find_exn(map, id)), syn);
-    List.for_all(List.concat(arguments), ~f=({ name, missing, _ }) =>
-      switch (missing) {
-      | None => true
-      | Some(Unsaid) => !List.mem(told, name, ~equal=String.equal)
-      | Some(SaidTwice(_) | InItself | OutOfScope(_) | NotReached) => false
-      }
-    );
-  /* an error that leaving them out brought */
-  | _ => false
-  };
-
 let show_marks = List.map(~f=((_, mark)) => Mark.show(mark));
 
 /* The type arguments that statics found, by the id of what they are for. Those
@@ -370,19 +341,12 @@ let means_what_is_written = p => {
   let { written, left_out, instances } = program_of(p);
   let (map, elaborated) = checked(left_out);
   let (map', elaborated') = checked(written);
-  let marks = marks_by_id(map);
-  none(
-    "errors",
-    show_marks(List.filter(marks, ~f=mark => !is_undetermined(map, mark))),
-  )
+  none("errors", show_marks(marks_by_id(map)))
   && none(
        "types that differ",
        types_that_differ(~instances, ~holds=is_up_to_unknowns, map, map'),
      )
-  && (
-    !List.is_empty(marks)
-    || same_result(Written.result(elaborated), Written.result(elaborated'))
-  );
+  && same_result(Written.result(elaborated), Written.result(elaborated'));
 };
 
 /* The same terms are in error, each with the same kinds of mark. */
@@ -430,7 +394,7 @@ let types_in_error = (mark: Mark.t): list(Typ.t) =>
           switch (missing) {
           | Some(SaidTwice(ty1, ty2)) => [ty1, ty2]
           | Some(OutOfScope(ty)) => [ty]
-          | Some(Unsaid | InItself | NotReached)
+          | Some(InItself | NotReached)
           | None => []
           }
         )
@@ -490,6 +454,14 @@ let examples = [
   (id ++ "id(id)(1)", "1"),
   (id ++ "id(id(id(1)))", "1"),
   (id ++ "id(?)", "?"),
+  (id ++ "id([])", "[]"),
+  (mk ++ "mk(1)", "[]"),
+  (mk ++ "let l = mk(1) in l :: [[2]]", "[[],[2]]"),
+  (id ++ "map([1], id)", "[1]"),
+  (
+    "let prefix : ([a],Int) -> [a] = fun (xs,n) -> if n == 0 then [] else (case xs | [] => [] | x :: ys => x :: prefix(ys,n - 1) end) in let first3 = prefix(_,3) in first3([1,2,3,4])",
+    "[1,2,3]",
+  ),
   ("let one : [a] -> Int = fun _ -> 1 in one(?)", "1"),
   /* also where another use is found to make it, and the type is not a part. */
   (
@@ -552,14 +524,6 @@ let at_types = "; apply it to type arguments, e.g. ";
 /* The errors of a program. */
 let errors = [
   (
-    mk ++ "mk(1)",
-    [
-      "Type argument b is not determined by this use"
-      ++ at_types
-      ++ "mk@<Int, Int>",
-    ],
-  ),
-  (
     pair ++ "pair(1, true)",
     [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
@@ -587,6 +551,27 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* In a function that calls itself, whose parts are walked repeatedly
+     while the type of x is open. */
+  (
+    pair
+    ++ "let run : (a -> b) -> (a -> b) = fun f -> f in run(fun x -> let f = fun y -> if pair(1, true) == [1] then x else f(y) in f(0))",
+    [
+      "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
+    ],
+  ),
+  /* The parameter is written by an alias of the argument's name. */
+  (
+    "type Q(u) = + Q(Int) in type P(u) = Q(u) in let usep : P(u) -> [u] = fun _ -> [] in let a : Q(Int) = Q(1) in 1 + usep(a)",
+    ["Expecting type Int but got inconsistent type [Int]"],
+  ),
+  /* The type of id's argument still contains a ?. Once it settles,
+     the first branch is wrong and there is no conflict at p. */
+  (
+    id
+    ++ "let p : (a, Int) -> a -> Int = fun _ -> fun _ -> 1 in p(if true then ((true,None),1) else id(((1,None),1)))(1,None)",
+    ["Expecting type Int but got inconsistent type Bool"],
+  ),
   /* A type that is found has no parentheses that it does not need. */
   (
     id
@@ -612,15 +597,6 @@ let errors = [
       "Type argument a would be b, which is not in scope here"
       ++ at_types
       ++ "poke@<Int>",
-    ],
-  ),
-  /* What comes after a definition says nothing of what is in it. */
-  (
-    mk ++ "let l = mk(1) in l :: [[2]]",
-    [
-      "Type argument b is not determined by this use"
-      ++ at_types
-      ++ "mk@<Int, Int>",
     ],
   ),
   /* The passes for the type alone find it, too. */
@@ -665,13 +641,6 @@ let errors = [
   (
     id ++ "let b : Bool = id(1) in b",
     ["Expecting type Bool but got inconsistent type Int"],
-  ),
-  /* A later step's. */
-  (
-    id ++ "map([1], id)",
-    [
-      "Type argument a is not determined by this use" ++ at_types ++ "id@<Int>",
-    ],
   ),
 ];
 
@@ -1316,11 +1285,345 @@ let nested_without_uses = [
   ),
 ];
 
+/* The contexts and calls have no annotations. The library supplies the
+   polymorphic values. Some can also be made without a signature at all. */
+let callback = rs => {
+  open QCheck.Gen;
+  let atom = Int.to_string(int_bound(100, rs));
+  let (library, arg) =
+    oneof_list(
+      [
+        ("let f = typfun a -> Some@<a> in ", atom),
+        ("let f : poly a -> a -> Option(a) = Some in ", atom),
+        ("let f : a -> a = fun x -> x in ", atom),
+        ("let f : [a] -> [a] = fun xs -> xs in ", "[" ++ atom ++ "]"),
+        ("let f : (a,b) -> b = fun (_,y) -> y in ", "(1," ++ atom ++ ")"),
+      ],
+      rs,
+    );
+  let call = bool(rs) ? "g(" ++ arg ++ ")" : arg ++ " |> g";
+  let body =
+    oneof_list(
+      [
+        call,
+        "let g = g in " ++ call,
+        "case Some(g) | Some(g) => " ++ call ++ " | None => ? end",
+        "case [g] | g :: _ => " ++ call ++ " | [] => ? end",
+        "(" ++ call ++ ", " ++ call ++ ")",
+      ],
+      rs,
+    );
+  let apply = library ++ "let run = fun g -> " ++ body ++ " in run";
+  (apply ++ "(f)", apply ++ "(fun x -> f(x))");
+};
+
+let len = "let len : [a] -> Int = fun xs -> 7 in ";
+let through_unknown = {
+  let append = "let app : ([a],[a]) -> [a] = fun (xs,ys) -> xs @ ys in ";
+  let rev = "let rev : [a] -> [a] = fun xs -> reverse(xs) in ";
+  [
+    (
+      len ++ map_def ++ "let run = fun xss -> map(xss,len) in run([[1]])",
+      "[7]",
+    ),
+    (
+      "type Either(a,b) = + Left(a) + Right(b) in let left : a -> Either(a,b) = fun x -> Left(x) in "
+      ++ map_def
+      ++ "map([1],left)",
+      "[Left(1)]",
+    ),
+    (len ++ "let apply = fun f -> f([1,2]) in apply(len)", "7"),
+    (len ++ "let apply = fun f -> f([1,2]) in len |> apply", "7"),
+    (
+      "let hd : [a] -> a = fun xs -> case xs | x :: _ => x | [] => ? end in let apply = fun (f,xs) -> f(xs) in apply(hd,[1,2])",
+      "1",
+    ),
+    (
+      len
+      ++ rev
+      ++ "let compose = fun (f,g) -> fun x -> f(g(x)) in compose(len,rev)([1,2])",
+      "7",
+    ),
+    (
+      "let tl : [a] -> [a] = fun xs -> case xs | _ :: ys => ys | [] => [] end in let twice = fun f -> fun x -> f(f(x)) in twice(tl)([1,2,3])",
+      "[3]",
+    ),
+    (
+      append ++ "let flip = fun f -> fun (x,y) -> f(y,x) in flip(app)([1],[2])",
+      "[2,1]",
+    ),
+    (
+      len
+      ++ "let mymap = fun (f,xs) -> case xs | [] => [] | x :: ys => f(x) :: mymap(f,ys) end in mymap(len,[[1],[2]])",
+      "[7,7]",
+    ),
+    (
+      append
+      ++ "let myfold = fun (f,z,xs) -> case xs | [] => z | x :: ys => myfold(f,f(z,x),ys) end in myfold(app,[],[[1],[2]])",
+      "[1,2]",
+    ),
+    (
+      "let empty : [a] -> Bool = fun xs -> case xs | [] => true | _ => false end in let count = fun (xs,p) -> length(filter(xs,p)) in count([[],[1],[]],empty)",
+      "2",
+    ),
+    (rev ++ "let f : ? = rev in f([1,2])", "[2,1]"),
+    (len ++ "type T = + H(?) in case H(len) | H(f) => f([1]) end", "7"),
+    (len ++ "case Some(len) | Some(f) => f([1]) | None => 0 end", "7"),
+    (
+      len ++ "let fs : [?] = [len] in case fs | f :: _ => f([1]) | [] => 0 end",
+      "7",
+    ),
+    (len ++ "let (f,xs) : (?,?) = (len,[1]) in f(xs)", "7"),
+    (len ++ "module M = { let run = fun f -> f([1]) } in M.run(len)", "7"),
+    (id ++ "let f : ? = id in f@<Int>(3)", "3"),
+    (
+      "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in let f : ? = k in f(1)(true)",
+      "1",
+    ),
+  ];
+};
+
+/* The error must be on the same expression and say the same thing
+   as with the unknown arguments written. */
+let bad_argument = src => {
+  let { written, left_out, instances } = program_of(Written.same(src));
+  let (m, _) = checked(left_out);
+  let (m', _) = checked(written);
+  !List.is_empty(marks_by_id(m'))
+  && same_errors(~instances, m, m')
+  && Written.same_lines(messages(m), messages(m'));
+};
+
+let bad_calls = [
+  len ++ "len@<?>(3)",
+  len ++ "3 |> len@<?>",
+  "let f : Int -> [a] -> Int = fun _ -> fun _ -> 0 in f@<?>(1)(3)",
+  "let hd : [a] -> a = fun xs -> ? in hd@<?>((1,2))",
+  "let first : (a,b) -> a = fun (x,_) -> x in first@<?,?>(1,2,3)",
+  map_def ++ "map@<?,?>(fun x -> x + 1, [1,2])",
+  map_def ++ "map@<?,?>([1],fun x -> x,3)",
+  "let fold : ([a], b, (b,a) -> b) -> b = fun (_,z,_) -> z in fold@<?,?>([1,2],fun (a,b) -> a + b)",
+];
+
+/* The type variable can be inside a parameter or only in the result.
+   Put a non-list where a list is required, at varying tuple positions. */
+let misapplied = rs => {
+  open QCheck.Gen;
+  let bad = oneof_list(["1", "false", "(1,2)", "fun x -> x"], rs);
+  let at = int_bound(3, rs);
+  let n = at + int_bound(3, rs) + 1;
+  let tuple = (other, here) =>
+    List.init(n, ~f=i => i == at ? here : other) |> String.concat(~sep=",");
+  let ty = tuple("Int", bool(rs) ? "[a]" : "[Int]");
+  "let f : ("
+  ++ ty
+  ++ ") -> [a] = fun _ -> [] in f@<?>("
+  ++ tuple("2", bad)
+  ++ ")";
+};
+
+/* A normal form can share an argument between its name and its
+   expansion, as in type L(a) = [a]. Filling an unknown must keep
+   this sharing at every level. */
+let shared_arguments = () => {
+  let outer = Id.mk();
+  let inner = Id.mk();
+  let hole = id => Typ.temp(Unknown(Open(id, [])));
+  let ctx = Written.ctx;
+  let name = Typ.temp(Var(TyVar.of_written("L")));
+  let rec nest = n =>
+    if (n == 0) {
+      hole(inner);
+    } else {
+      let arg = nest(n - 1);
+      IdTagged.with_called(
+        [
+          {
+            name,
+            args: [arg],
+          },
+        ],
+        Typ.temp(List(arg)),
+      );
+    };
+  let ask = (id): Solver.unknown => {
+    id,
+    ctx,
+  };
+  let given = (id, given): Solver.fact =>
+    Fits({
+      ctx,
+      expected: hole(id),
+      given,
+      source: Value,
+    });
+  let rec shared = (ty: Typ.t) =>
+    switch (ty.term, Typ.names_of(ty)) {
+    | (List(element), [{ args: [arg], _ }]) =>
+      check(
+        bool,
+        "the name and the body share their argument",
+        true,
+        phys_equal(element, arg),
+      );
+      shared(element);
+    | (Atom(Int), _) => ()
+    | _ => fail("missing argument")
+    };
+  switch (
+    Solver.solve(
+      ~settle=false,
+      [ask(outer), ask(inner)],
+      [given(outer, nest(6)), given(inner, Typ.temp(Atom(Int)))],
+    )
+  ) {
+  | [Found(ty), _] => shared(ty)
+  | _ => fail("unsolved")
+  };
+};
+
+/* The body of Q does not mention u. Compare the inferred applications
+   themselves, since equality up to aliases cannot tell the arguments apart. */
+let named_arguments = rs => {
+  open QCheck.Gen;
+  let ty = oneof_list(["Int", "Bool", "String", "[Int]"], rs);
+  let prefix =
+    "type Q(u) = + Q(Int) in let add : (Q(u), Q(u)) -> Q(u) = fun (x,y) -> x in let a : Q("
+    ++ ty
+    ++ ") = Q(1) in ";
+  let (binding, arg) =
+    oneof_list(
+      [
+        ("", "a,a"),
+        ("let p = (a,a) in ", "p"),
+        ("", "if true then a else a,a"),
+        ("type Alias = Q(" ++ ty ++ ") in let b : Alias = a in ", "b,b"),
+      ],
+      rs,
+    );
+  let (formal, actual) = bool(rs) ? ("u", ty) : ("[u]", "[" ++ ty ++ "]");
+  Written.same(
+    oneof_list(
+      [
+        prefix ++ binding ++ "add@<" ++ ty ++ ">(" ++ arg ++ ")",
+        "type Q(u) = + Q(Int) in let useq : [Q("
+        ++ formal
+        ++ ")] -> Int = fun _ -> 1 in let a : Q("
+        ++ actual
+        ++ ") = Q(1) in useq@<"
+        ++ ty
+        ++ ">([a])",
+        /* The parameter is written by an alias of the argument's name. */
+        "type Q(u) = + Q(Int) in type P(u) = Q("
+        ++ formal
+        ++ ") in let usep : P(u) -> [u] = fun _ -> [] in let a : Q("
+        ++ actual
+        ++ ") = Q(1) in usep@<"
+        ++ ty
+        ++ ">(a)",
+        /* The body of Q allows the first argument at Q(Bool). */
+        "type Q(u) = + Q(Int) in let second : (Q(u), u) -> u = fun (_,x) -> x in let a : Q("
+        ++ ty
+        ++ ") = Q(1) in second@<Bool>(a,true)",
+      ],
+      rs,
+    ),
+  );
+};
+
 let tests = (
   "Inference",
   List.concat([
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "a conflict in a callback is reported once at the conflicting use",
+      QCheck.make(
+        Written.gen_callbacks(~conflict=true), ~print=(p: Written.src) =>
+        p.implicit
+      ),
+      p => {
+        let (map, _) = checked(program_of(p).left_out);
+        switch (marks_by_id(map)) {
+        | [
+            (
+              id,
+              TypeArgumentsNotFound({
+                arguments: [[{ missing: Some(SaidTwice(_)), _ }]],
+                _,
+              }),
+            ),
+          ] =>
+          switch (Id.Map.find(map, id)) {
+          | Some(InfoExp({ user_term: { term: Var("pair"), _ }, _ })) =>
+            true
+          /* No other term supplies conflicting arguments. */
+          | _ => false
+          }
+        /* A missing, extra or different error. */
+        | _ => false
+        };
+      },
+    ),
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=30,
+      "an argument named by a phantom parameter can be written",
+      QCheck.make(named_arguments, ~print=(p: Written.src) => p.implicit),
+      tuples_as_written(~well_typed=true),
+    ),
     [
-      test_case("programs without type arguments run", `Quick, () =>
+      test_case(
+        "an open argument differs from a given ?",
+        `Quick,
+        () => {
+          let ctx = Written.ctx;
+          let open_arg: Solver.unknown = {
+            ctx,
+            id: Id.mk(),
+          };
+          let supplied: Solver.unknown = {
+            ctx,
+            id: Id.mk(),
+          };
+          let fact: Solver.fact =
+            Fits({
+              ctx,
+              source: Value,
+              expected: Typ.temp(Unknown(Open(supplied.id, []))),
+              given: Typ.temp(Unknown(Internal)),
+            });
+          switch (Solver.solve(~settle=true, [open_arg, supplied], [fact])) {
+          | [Nothing, Found(ty)] when Typ.is_unknown(ty) => ()
+          | _ => fail("only the second argument was given a ?")
+          };
+        },
+      ),
+      test_case(
+        "filling a shared argument keeps it shared",
+        `Quick,
+        shared_arguments,
+      ),
+    ],
+    List.mapi(List.chunks_of(bad_calls, ~length=4), ~f=(i, calls) =>
+      test_case(
+        "bad calls report the ordinary argument error " ++ Int.to_string(i),
+        `Quick,
+        () =>
+        List.iter(calls, ~f=src => check(bool, src, true, bad_argument(src)))
+      )
+    ),
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "a parameter no instance fits has the ordinary error",
+      QCheck.make(misapplied, ~print=Fn.id),
+      bad_argument,
+    ),
+    List.mapi(
+      List.chunks_of(through_unknown @ examples, ~length=5), ~f=(i, examples) =>
+      test_case(
+        "programs without type arguments run " ++ Int.to_string(i), `Quick, () =>
         List.iter(
           examples,
           ~f=((src, expected)) => {
@@ -1337,8 +1640,11 @@ let tests = (
             );
           },
         )
-      ),
-      test_case("the errors where they are not found", `Quick, () =>
+      )
+    ),
+    List.mapi(List.chunks_of(errors, ~length=5), ~f=(i, errors) =>
+      test_case(
+        "errors with omitted type arguments " ++ Int.to_string(i), `Quick, () =>
         List.iter(errors, ~f=((src, expected)) =>
           check(
             list(string),
@@ -1347,7 +1653,9 @@ let tests = (
             Test_Statics_ImplicitQuantification.messages(src),
           )
         )
-      ),
+      )
+    ),
+    [
       test_case("a type is found with the names that it has", `Quick, () =>
         List.iter(
           [
@@ -1612,6 +1920,27 @@ let tests = (
         Written.marks(fst(checked(AtOnce.exp(src)))),
         ["Variable reference: TypeArgumentsNotFound"],
       )
+    ),
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "passing a polymorphic function agrees with passing its expansion",
+      QCheck.make(callback, ~print=((a, b)) => a ++ "\n" ++ b),
+      ((a, b)) => {
+        let exp = AtOnce.exp(a);
+        let (m, e) = checked(exp);
+        let (m', e') = Written.checked(b);
+        Test_Evaluator_Properties.check_incremental_against_fresh_after_edit(
+          ~literal_index=0,
+          ~testable=Test_Evaluator_Prelude.testable_exp(),
+          ~msg=a,
+          ~require_comparison=true,
+          exp,
+        );
+        none("errors", messages(m) @ messages(m'))
+        && none("elaboration", Test_Statics_ElabTypes.differing(m, e))
+        && same_result(Written.result(e), Written.result(e'));
+      },
     ),
     Written.law(
       ~quick=2,

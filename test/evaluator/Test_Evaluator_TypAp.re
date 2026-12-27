@@ -110,6 +110,41 @@ let tests = (
     )
   )
   @ [
+    /* At ? the base checker already specializes a literal. Binding it at
+       its schema first sends the still-polymorphic value down the same path. */
+    test_case(
+      "constructors at their schema through ?",
+      `Quick,
+      () => {
+        let none = "let n : poly a -> Option(a) = None in let x : ? = n in ";
+        let some = "let s : poly a -> a -> Option(a) = Some in let x : ? = s in ";
+        let match_ = "case x | None => 0 | Some(y) => y end";
+        List.iter(
+          [
+            ("let x : ? = None in " ++ match_, "0"),
+            (none ++ "case x | None => true | _ => false end", "true"),
+            (none ++ match_, "0"),
+            (
+              none
+              ++ "let v : Option(Int) = x in case v | None => 0 | Some(y) => y end",
+              "0",
+            ),
+            (none ++ "x == x", "true"),
+            (none ++ "x == None@<Int>", "true"),
+            (none ++ "x@<Int> == None@<Int>", "true"),
+            (some ++ "x(3) == Some@<Int>(3)", "true"),
+            (some ++ "x@<Int>(3) == Some@<Int>(3)", "true"),
+          ],
+          ~f=((src, expected)) =>
+          check(
+            string,
+            src,
+            expected,
+            printed_with_ascriptions(parse_and_evaluate(src)),
+          )
+        );
+      },
+    ),
     /* A deferred type argument, `Result(String, _)`: the constructors
        instantiate at the arguments supplied later, and evaluation sees
        the same type as the full application. */

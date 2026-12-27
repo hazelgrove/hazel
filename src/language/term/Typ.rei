@@ -852,12 +852,15 @@ let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 let is_syn: t => bool;
 /* The [meet] of two types, if they have one, and the parts of them that are a `?`
    in at least one, side by side, each with the ctx it is read in, in the order
-   that the meet comes to them. */
-let meet_parts: (Ctx.t, t, t) => option((t, list((Ctx.t, t, t))));
+   that the meet comes to them. [on_pair] sees the pairs before unfolding. */
+let meet_parts:
+  (~on_pair: (Ctx.t, t, t) => unit=?, Ctx.t, t, t) =>
+  option((t, list((Ctx.t, t, t))));
 /* Those parts alone, also of two types that have no meet: what does not agree is
    left out, so `(?, Int)` and `(Bool, Bool)` still have the `?` beside the first
    Bool. Of two that do not agree it does not look under a binder. */
-let unknown_parts: (Ctx.t, t, t) => list((Ctx.t, t, t));
+let unknown_parts:
+  (~on_pair: (Ctx.t, t, t) => unit=?, Ctx.t, t, t) => list((Ctx.t, t, t));
 /* Whether a type argument that is looked for is in it (Unknown(Open(_))). */
 let is_open: t => bool;
 /* What stands for this part of a type that is `?`: of one that is looked for,

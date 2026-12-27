@@ -17,6 +17,9 @@ let ty_subst_many: (~into_closures: bool, list(Typ.t), list(TPat.t), t) => t;
    each from a `TypTuple` of matching length, or `tau` itself for a single
    binder; on an arity mismatch the binders are taken at unknown. */
 let type_args: (TPat.t, Typ.t) => (list(TPat.t), list(Typ.t));
+let unknown_arguments: TPat.t => list(Typ.t);
+/* A constructor's type as a value at unknown type arguments. */
+let value_type: Typ.t => Typ.t;
 let constructor_type: t => option(Typ.t);
 let ty_comparable:
   (Grammar.exp_t(IdTagged.IdTag.t), Grammar.exp_t(IdTagged.IdTag.t)) => bool;

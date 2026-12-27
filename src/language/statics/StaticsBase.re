@@ -1641,7 +1641,7 @@ let ascribe_argument_of =
   Option.is_some(DHExp.constructor_type(fn))
     ? ascribe_element(ctx) : ascribe_argument(ctx);
 
-/* An elaborated constructor that takes an argument, or a type, cast to its own
+/* An elaborated constructor that takes a value argument, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So
    one that is not applied where it stands, where statics casts the argument, is
    under a cast to its own type, which evaluation never drops: whatever other
@@ -1649,7 +1649,7 @@ let ascribe_argument_of =
    (Ascriptions.cast_function). It is not one that `ascribe` inserted. */
 let ascribe_constructor = (d: Exp.t): Exp.t =>
   switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as ty) =>
+  | Some(ty) when Typ.is_arrow(~under_polys=true, ty) =>
     IdTagged.derived(
       ~salt="constructor-type",
       Exp.rep_id(d),

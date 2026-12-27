@@ -3,6 +3,7 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
+  /* An absent argument is still open. A defaulted one is known at `?`. */
   types: Id.Map.t(Typ.t),
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
@@ -176,13 +177,17 @@ let alike = (t, ctx, tys) =>
     };
   };
 
-/* The types of the variables and modules that [e] uses. */
-let types_used = (ctx: Ctx.t, e: Exp.t): list(Typ.t) =>
-  List.filter_map(Exp.free_names(e), ~f=x =>
+/* The types of the variables and modules that [e] uses. Each enclosing
+   callback can ask again with different types. Only the names depend
+   on the expression alone. */
+let names: PhysMemo.t(Exp.t, list(Var.t)) = PhysMemo.create();
+let types_used = (ctx: Ctx.t, e: Exp.t): list(Typ.t) => {
+  let used = PhysMemo.find_or_add(names, e, ~compute=() => Exp.free_names(e));
+  List.filter_map(used, ~f=x =>
     Ctx.lookup_var(ctx, x)
     |> Option.map(~f=({ typ, _ }: Ctx.var_entry) => typ)
   );
-
+};
 let is_needed = (t, ctx, ~ana, e) =>
   is_looking(t)
   && (Typ.is_open(ana) || List.exists(types_used(ctx, e), ~f=Typ.is_open));
@@ -190,8 +195,9 @@ let is_needed = (t, ctx, ~ana, e) =>
 let unknown_id = (site: Id.t, i: int): Id.t =>
   Id.derive(~salt="type-argument-" ++ Int.to_string(i), site);
 
-/* Every walk but the last finds an argument or refuses a use. That ends if there
-   are finitely many uses, which statics cannot promise here: a type argument can
+/* Every walk but the last finds an argument, refuses a use or defaults
+   the remaining arguments to `?`. This terminates for finitely many uses,
+   which statics cannot promise here: a type argument can
    be a `poly`, and so a use again. So the walk after this many refuses every use
    without its arguments. */
 let max_walks = 50;
@@ -234,38 +240,38 @@ let next = (t: t): known => {
         ...t.known,
         types,
       };
+    } else if (!settle
+               && List.exists(answers, ~f=((_, a)) => Poly.equal(a, Waits))) {
+      /* A waiting call can still give its type to a surrounding one
+         and resolve what looks like a conflict there. */
+      learn(
+        ~settle=true,
+      );
     } else {
-      let has = answer =>
-        List.exists(answers, ~f=((_, a)) => Poly.equal(a, answer));
-      if (!settle && has(Waits) && !has(Nothing)) {
-        learn(~settle=true);
-      } else {
-        /* Refuse conflicts first. A use waiting for a refused one can
-           then take its type from the program with that error in it. */
-        let conflict =
-          List.exists(answers, ~f=((_, answer)) =>
-            switch (answer) {
-            | Clash(_)
-            | Endless
-            | OutOfScope(_) => true
-            | Found(_)
-            | Waits
-            | Nothing => false
-            }
-          );
-        let missing = id =>
-          switch (List.Assoc.find_exn(answers, id, ~equal=Id.equal)) {
-          | Found(_) => None
-          | Waits when !settle => None
-          | Waits
-          | Nothing => conflict ? None : Some((id, Mark.Unsaid))
+      /* Refuse conflicts before defaulting. A use waiting for a refused one can
+         then take its type from the program with that error in it. */
+      let failures =
+        List.filter_map(answers, ~f=((id, answer)) =>
+          switch (answer) {
           | Clash(ty1, ty2) => Some((id, Mark.SaidTwice(ty1, ty2)))
           | Endless => Some((id, Mark.InItself))
           | OutOfScope(ty) => Some((id, Mark.OutOfScope(ty)))
-          };
+          | Found(_)
+          | Waits
+          | Nothing => None
+          }
+        )
+        /* A definition that calls itself is walked more than once for its
+           type, so one use can be listed twice. */
+        |> Id.Map.of_alist_reduce(~f=(why, _) => why);
+      if (!Id.Map.is_empty(failures)) {
         let refused =
           List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
-            switch (List.filter_map(use.unknowns, ~f=missing)) {
+            switch (
+              List.filter_map(use.unknowns, ~f=id =>
+                Option.map(Id.Map.find(failures, id), ~f=why => (id, why))
+              )
+            ) {
             | [] => refused
             | [_, ..._] as missing =>
               Id.Map.set(refused, ~key=use.site, ~data=missing)
@@ -274,6 +280,16 @@ let next = (t: t): known => {
         {
           types,
           refused,
+        };
+      } else {
+        /* Nothing more can be learned. */
+        let types =
+          List.fold(answers, ~init=types, ~f=(types, (id, _)) =>
+            Id.Map.set(types, ~key=id, ~data=Typ.temp(Unknown(Internal)))
+          );
+        {
+          ...t.known,
+          types,
         };
       };
     };

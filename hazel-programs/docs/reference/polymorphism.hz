@@ -160,7 +160,8 @@ test Pairs.swap@<Int>@<Bool>(1, true) == (true, 1) end;
 
 # 20. A lowercase type variable that nothing binds is quantified by the #
 # let it is written in: this is poly a -> a -> a. A use can leave out its #
-# type arguments where its arguments or the expected type say them #
+# type arguments. Hazel infers them from the function arguments and #
+# the expected type. Any undetermined type argument defaults to ? #
 let same : a -> a = fun x -> x in
 test same@<Int>(1) == 1 end;
 test same(1) == 1 end;

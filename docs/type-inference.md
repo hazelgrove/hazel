@@ -20,8 +20,15 @@ stepper and the printer see an ordinary type application, and the setting
    unknown is left, and this walk is the result. It is the walk of
    `id@<Int>(1)`: types, errors and elaboration are those of that program.
 
-An argument that nothing says is an error at the use, and not `?`: the use is
-refused, and the last walk gives it its `poly` type and the error.
+When nothing more can be learned, a type argument with no evidence
+becomes `?`. For example, with `mk : a -> [b]`, `mk(1)` runs as
+`mk@<Int, ?>(1)`. While solving, an open `b` can still take evidence.
+Once defaulted, it is stored just like a supplied `?`.
+
+If an argument cannot fit even then, the ordinary error stands at the
+argument, as in `len@<?>(3)` for `len : [a] -> Int`. Two incompatible
+answers, a type that would contain itself or one that would leave its
+scope still give an error at the use.
 
 ## Which fact counts
 
@@ -52,6 +59,13 @@ their own labels.
 Where one part of a type does not fit, the others still say what they have
 (`Typ.unknown_parts`): with `f : (a, Int) -> a` and `p : (Int, Bool)`, `f(p)` is
 `f@<Int>(p)`, and the error is at `p`.
+
+A type name can also give an argument that the structure leaves open.
+For `type Q(u) = + Q(Int)`, the body has no `u`. When `add` takes
+`(Q(u), Q(u))` and `a : Q(Int)`, `add(a, a)` is `add@<Int>(a, a)`.
+Arguments, lists and branches use the same lookup through aliases.
+Evidence from the structure still takes priority, since `Q(Int)` and
+`Q(Bool)` have identical bodies.
 
 Where one use is an argument of another, the inner one is found first, from its own
 arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
@@ -92,8 +106,10 @@ matter of the solver. In
     ap(fun x -> let y = id(x) in x + 1)
 
 for `ap : (a -> b) -> (a -> b)`, `x` has the type `a` of `ap`, which `x + 1` says is
-`Int`. The definition of `y` is solved for the `x` that it is given: at `?1` as
-`id@<?1>`, and at last, when `?1` is known, as `id@<Int>`. What holds is that the
+`Int`. While `x` has the open type `?1`, statics walks the definition of `y`
+for its type and facts as part of the enclosing walk. It solves the definition
+independently once `x` is known, finding `id@<Int>`. This keeps each level of
+nested callbacks from repeating the work of all those below it. The
 types and errors in a definition depend on it, on the type expected of it and on
 the types of the variables it uses, and on nothing else.
 
@@ -126,6 +142,10 @@ solve only the definition that changed. The rule above is what this needs.
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
   `map([1], id)`, nor for one that only stands beside others, in a list or in the
   branches of an `if` or a `case`: `[id, fun (x : Int) -> x]`.
+  A polymorphic value passed through `?` still takes explicit type arguments.
+  When it meets a value argument instead, evaluation supplies one `?` per
+  type parameter first. So after `let f : ? = id in`, both `f(3)` and
+  `f@<Int>(3)` give 3.
 - A parameter without an annotation, in a function whose type is what is looked for,
   keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
   `id@<? -> Int>`, as the function alone is a `? -> Int`.

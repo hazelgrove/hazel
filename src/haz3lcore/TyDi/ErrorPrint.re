@@ -203,7 +203,6 @@ let type_arguments_not_found_parts =
       [Text("Type argument "), Code(name)]
       @ (
         switch (missing) {
-        | Unsaid => [Text(" is not determined by this use")]
         | SaidTwice(ty1, ty2) => [
             Text(" would be both "),
             Type(ty1),

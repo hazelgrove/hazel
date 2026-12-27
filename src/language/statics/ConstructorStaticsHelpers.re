@@ -309,6 +309,20 @@ let is_poly = (ty: Typ.t): bool =>
   | Sig(_) => false
   };
 
+/* The applications a type is written by, directly or as names kept
+   when it was expanded. T(a, b) and T(a)(b) give the same slots. */
+let applications = ty => {
+  let (name, args) = Typ.head_and_args(ty);
+  [
+    {
+      IdTagged.IdTag.name,
+      args,
+    },
+    ...Typ.names_of(ty),
+  ];
+};
+let slots = List.concat_map(~f=TypDeferral.slots);
+
 /* What [ty], or its result after [arrows] arrows, has where [owner] has its
    parameters, if it is [owner] applied. The meet of two such types is written
    out, and says by its names that it is one. */
@@ -317,18 +331,34 @@ let args_of_owner =
   let result =
     unfold_to_owner(ctx, ~owner, ty)
     |> result_of_arrow_to_owner(ctx, ~owner, ~arrows);
-  let (head, args) = Typ.head_and_args(result);
-  let is_owner = ty =>
-    Option.exists(Typ.var_of(ty), ~f=name => TyVar.equal(name, owner));
-  let args =
-    is_owner(head)
-      ? Some(args)
-      : List.find_map(Typ.names_of(result), ~f=({ name, args }) =>
-          is_owner(name) ? Some(args) : None
-        );
-  /* `T(a, b)` and `T(a)(b)` give the same. */
-  Option.map(args, ~f=List.concat_map(~f=TypDeferral.slots));
+  List.find_map(applications(result), ~f=({ name, args }) =>
+    Option.exists(Typ.var_of(name), ~f=TyVar.equal(owner))
+      ? Some(slots(args)) : None
+  );
 };
+
+/* A name can still say what its arguments were when its definition
+   discards them, as in type Q(u) = + Q(Int). Either type can be the one
+   written by an alias of the other's name, as in type P(u) = Q(u). */
+let shared_arguments = (ctx, ty, other) =>
+  applications(ty)
+  @ applications(other)
+  |> List.filter_map(~f=({ IdTagged.IdTag.name, _ }) => Typ.var_of(name))
+  |> List.stable_dedup(~compare=TyVar.compare)
+  |> List.concat_map(~f=owner =>
+       switch (args_of_owner(ctx, ~owner, ty)) {
+       | Some(args) when List.exists(args, ~f=Typ.is_open) =>
+         switch (
+           Option.map(args_of_owner(ctx, ~owner, other), ~f=List.zip(args))
+         ) {
+         | Some(Ok(pairs)) => pairs
+         | Some(Unequal_lengths)
+         | None => []
+         }
+       | Some(_)
+       | None => []
+       }
+     );
 
 /* Instantiation args for a polymorphic constructor whose schema arity
    is `n` and whose result-type's surface form names an owning alias.

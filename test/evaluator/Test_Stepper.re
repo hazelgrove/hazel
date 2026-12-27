@@ -972,6 +972,28 @@ m.two@<Int>(4)|},
         List.iter(steps, ~f=check_refreshes_to_itself(exp));
       },
     ),
+    test_case(
+      "a call through ? steps through its type application",
+      `Quick,
+      () => {
+        let src = "let k : (a,b) -> b = fun (_,y) -> y in let f : ? = k in f(1,2)";
+        let applies = ref(false);
+        let on_state = (_, steps) =>
+          switch (steps) {
+          | [step, ..._]
+              when
+                Transition.equal_step_kind(
+                  EvaluatorStep.get_step_kind(step),
+                  TypFunAp,
+                ) =>
+            applies := true
+          | _ => ()
+          };
+        let result = step_through(~on_state, elaborate(AtOnce.exp(src)));
+        check(bool, "type application", true, applies^);
+        check(testable_exp(), src, AtOnce.exp("2"), result);
+      },
+    ),
     /* It casts its argument, which is no step that is shown. A type application is
        one step of [all], those that are not shown among them. */
     test_case("the steps of a constructor called by a name", `Quick, () =>
