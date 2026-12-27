@@ -10,11 +10,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-hazel-toolchain
-      - run: dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
+      - run: dune build test/haz3ltest.bc.js --profile dev
       - name: Probes
         run: |
           for i in $(seq 4 12); do
             echo "=== case $i"
-            timeout 240 node --max-old-space-size=2500 --stack-size=8192 --require _build/default/test/idb_stub.js _build/default/test/haz3ltest.bc.js test LivelitGames $i -e 2>&1 | grep -E "BISECT|OK|FAIL|heap|Error|rror:" | head -30
+            timeout 240 node --max-old-space-size=2500 --stack-size=8192 --require ./test/idb_stub.js _build/default/test/haz3ltest.bc.js test LivelitGames $i -e 2>&1 | grep -E "BISECT|OK|FAIL|heap|Error|rror:" | head -30
             echo "=== exit ${PIPESTATUS[0]}"
           done
