@@ -2457,6 +2457,8 @@ let qcheck_dependencies = {
           ~prev,
           empty,
         );
+      let hit = (~prev, ~reuse_map, ~program) =>
+        reuse_check(~same, ~prev, ~reuse_map, ~program, ~ascribed=None, ~id);
       let expected =
         equal_reuse_map(
           ~same_typ=same.typ,
@@ -2465,19 +2467,26 @@ let qcheck_dependencies = {
         );
       let agrees = prev =>
         Bool.equal(
+          Option.is_some(hit(~prev, ~reuse_map, ~program)),
           expected,
-          Option.is_some(
-            reuse_check(
-              ~same,
-              ~prev,
-              ~reuse_map,
-              ~program,
-              ~ascribed=None,
-              ~id,
-            ),
-          ),
         );
-      agrees(prev) && agrees(carried);
+      /* Carry the entry through an unchanged run, then try the same edit. */
+      switch (
+        hit(
+          ~prev,
+          ~reuse_map=make_clean(prev_reuse_map),
+          ~program={
+            ...program,
+            co_ctx: prev_co_ctx,
+          },
+        )
+      ) {
+      | None => false
+      | Some(entry) =>
+        agrees(prev)
+        && agrees(carried)
+        && agrees(add_reused(id, entry, empty))
+      };
     },
   );
 };

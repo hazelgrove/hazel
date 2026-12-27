@@ -1040,7 +1040,7 @@ let caret_move_maketerm_test = () => {
 let tests = (
   "PerfBudgets",
   [
-    test_case("Cache size after edits", `Slow, cache_size_test),
+    test_case("Cache size after edits", `Quick, cache_size_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
