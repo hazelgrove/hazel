@@ -2057,6 +2057,7 @@ let changed_words =
     )
   )
   @ [
+    ("let map : (a -> b, [a]) -> [b] = fun (f, xs) -> x in", "[b]", "[b}"),
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
     ("type t = Int in 1", "type", "types"),
