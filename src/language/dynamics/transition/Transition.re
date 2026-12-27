@@ -758,24 +758,37 @@ module Transition = (EV: EV_MODE) => {
       });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
-      let bind_self =
+      /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of `p`
+         gives them: each is `let p = d in` that name, and `let (p : T1) = d` is
+         `let p = (d : T1)`. */
+      let rec names_in = (p: Pat.t, d: DHExp.t) =>
+        switch (p.term) {
+        | Var(v) => [(v, d)]
+        | Parens(p)
+        | Projector(_, p) => names_in(p, d)
+        | Asc(p, ty) => names_in(p, generated(Asc(d, ty)))
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Wild
+        | Atom(_)
+        | ListLit(_)
+        | Constructor(_)
+        | Cons(_)
+        | Tuple(_)
+        | LabelLit(_)
+        | Ap(_) =>
+          List.map(Pat.bindings(p), ~f=(Binding.{ name: v, id: _ }) =>
+            (v, let_(p, d, var(v)))
+          )
+        };
+      let bind_self = env =>
         Environment.add_bindings(
-          _,
-          switch (Pat.is_var(dp)) {
-          | Some(v) => [(v, d)]
-          | None =>
-            /* A pattern of several variables: each is unpacked from the
-               fixpoint. Its body already has the types on the binder
-               (elaboration casts it), so the unpacking pattern leaves them
-               out: with them, each projection would cast every function again
-               at every call. */
-            let unpack = Pat.without_types(dp);
-            List.map(
-              ~f=
-                (Binding.{ name: v, id: _ }) =>
-                  (v, let_(unpack, d, var(v))),
-              Pat.bindings(dp),
-            );
+          env,
+          switch (dp.term) {
+          | Asc(p, _) => names_in(p, d)
+          /* Any other binder has no type for the whole on it. */
+          | _ => names_in(dp, d)
           },
         );
       /* The body runs where the fixpoint was closed, not where it was looked

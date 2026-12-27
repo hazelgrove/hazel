@@ -78,8 +78,6 @@ let read = (e: Exp.t): said => {
     };
   let at = (e: Exp.t, said: Types.said) =>
     switch (said) {
-    /* A fixpoint can also get information from its expected type. */
-    | More(_)
     | Type(_) => ()
     | Types(ts) =>
       note(() =>

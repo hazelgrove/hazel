@@ -323,22 +323,42 @@ let tests = (
            b=fun s -> if s == "" then "" else g(""))
         in r.b("x")|},
     ),
-    runs(
-      "a partly labeled tuple in the opposite order behind a ?",
-      {|""|},
-      {|let r : (a=?, ?) = fix ((g, a=(f : Int -> Int)) : ?) ->
-          (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
-        in let (_, h) = r in h("x")|},
-    ),
-    test_case(
-      "A recursive let unpacks a partly labeled tuple behind a ?", `Quick, () =>
-      parse_and_evaluate_test(
-        {|""|},
-        {|let ((g, a=(f : Int -> Int)) : ?) : (a=?, ?) =
+    /* The `?` hides which entry of the value the one without a label is. A let
+       that is not recursive waits there too. */
+    ...List.map(
+         [
+           (
+             "a let that is not recursive",
+             {|let ((g, a=(f : Int -> Int)) : ?) : (a=?, ?) =
+            (a=fun n -> n, fun s -> s)
+          in g("x")|},
+           ),
+           (
+             "a recursive let",
+             {|let ((g, a=(f : Int -> Int)) : ?) : (a=?, ?) =
             (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
           in g("x")|},
-      )
-    ),
+           ),
+           (
+             "a fix",
+             {|let r : (a=?, ?) = fix ((g, a=(f : Int -> Int)) : ?) ->
+          (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
+        in let (_, h) = r in h("x")|},
+           ),
+         ],
+         ~f=((name, code)) =>
+         test_case(
+           "A partly labeled tuple in the opposite order behind a ? waits: "
+           ++ name,
+           `Quick,
+           () =>
+           switch (evaluate(elaborate(parse_exp(code))).term) {
+           | Let(_) => ()
+           /* Any other result is of a call that ran. */
+           | _ => fail(code)
+           }
+         )
+       ),
     runs_in_pair("an unexpected label", "(a=x, y)"),
     runs_in_pair("a repeated unexpected label", "(a=x, a=y)"),
     runs_in_pair("a malformed label", "(1=x, y)"),
