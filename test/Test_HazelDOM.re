@@ -267,6 +267,12 @@ let render_table: list((string, string)) = [
     {|Div([Create("a b", "x"), Create("", "x"), Data("a b", "x"), BoolAttr("1>", true), Create("ok", "y")], [])|},
     "div[ok=y]",
   ),
+  /* createElementNS, which makes SVG, raises for these. An attribute may
+     have a colon. */
+  (
+    {|Node("svg", [Create("xml:lang", "en")], [Node("a:", [], []), Node("xml:a", [], [])])|},
+    "svg[xml:lang=en](text[class=hazel-dom-error,y=1em](title('Expected a value of type HTML') '?') text[class=hazel-dom-error,y=1em](title('Expected a value of type HTML') '?'))",
+  ),
   /* MathML is a namespace virtual_dom cannot make: a marked hole. */
   (
     {|Node("math", [], [])|},

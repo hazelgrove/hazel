@@ -379,22 +379,25 @@ let lookup = (table, name) =>
   List.Assoc.find(table, ~equal=String.equal, name);
 
 /* Whether a tag or an attribute name is one the DOM takes: a letter (or,
-   for an attribute, _ or :) and then letters, digits, -, _, . and :. Any
-   other makes createElement or setAttribute raise while drawing, so it is
-   refused here: the element draws as a marked hole, the attribute is left
-   off. Names past ASCII, which the DOM also takes, are refused too. */
+   for an attribute, _ or :) and then letters, digits, -, _, . and, for an
+   attribute, :. Any other makes createElement or setAttribute raise while
+   drawing, so it is refused here: the element draws as a marked hole, the
+   attribute is left off. A tag has no : as createElementNS, which makes SVG,
+   reads what is before it as a namespace's prefix, and raises for some. Names
+   past ASCII, which the DOM also takes, are refused too. */
 let name_char = c =>
   Char.is_alphanum(c)
   || Char.equal(c, '-')
   || Char.equal(c, '_')
-  || Char.equal(c, '.')
-  || Char.equal(c, ':');
-let valid_name = (~first, s: string): bool =>
-  String.length(s) > 0 && first(s.[0]) && String.for_all(s, ~f=name_char);
-let valid_tag = valid_name(~first=Char.is_alpha);
+  || Char.equal(c, '.');
+let valid_name = (~first, ~rest, s: string): bool =>
+  String.length(s) > 0 && first(s.[0]) && String.for_all(s, ~f=rest);
+let valid_tag = valid_name(~first=Char.is_alpha, ~rest=name_char);
 let valid_attr_name =
-  valid_name(~first=c =>
-    Char.is_alpha(c) || Char.equal(c, '_') || Char.equal(c, ':')
+  valid_name(
+    ~first=
+      c => Char.is_alpha(c) || Char.equal(c, '_') || Char.equal(c, ':'),
+    ~rest=c => name_char(c) || Char.equal(c, ':'),
   );
 let named = (k: string): option(string) =>
   valid_attr_name(k) ? Some(k) : None;
