@@ -8,29 +8,7 @@ open Poly;
    definition does at the top level, and gets the `;` a definition gets
    its `in` from */
 
-let settings = CoreSettings.on;
-
-/* [a] applied as the editor applies it; a refused action leaves [z] */
-let perform = (~root: Sort.t, z: Zipper.t, a: Action.t): Zipper.t => {
-  /* These edits need layout, but no livelit needs the typing context.
-     Keep the editor's insertion and settling on every key. */
-  switch (
-    Perform.go(
-      ~settings,
-      ~statics=CachedStatics.empty,
-      ~syntax=CachedSyntax.init(~root, z),
-      ~root,
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    )
-  ) {
-  | Ok(z) => z
-  | Error(_) => z
-  };
-};
+let perform = Test_Editing.syntax_edit;
 
 /* [src] read, with the caret at the end of its line [line] */
 let at_line = (~root: Sort.t, src: string, line: string): Zipper.t => {

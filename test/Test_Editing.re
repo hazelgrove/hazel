@@ -3299,9 +3299,10 @@ let module_tests = [
 
 /* [a] at [root], as the editor applies it */
 let act =
-    (~root, ~statics, z: Zipper.t, a: Action.t): Action.Result.t(Zipper.t) =>
+    (~settings=default_settings, ~root, ~statics, z: Zipper.t, a: Action.t)
+    : Action.Result.t(Zipper.t) =>
   Perform.go(
-    ~settings=default_settings,
+    ~settings,
     ~statics,
     ~syntax=CachedSyntax.init(~root, z),
     ~root,
@@ -3311,6 +3312,19 @@ let act =
       col_target: None,
     },
   );
+
+/* For syntax edits that need layout but no typing context (in particular,
+   no livelit expansion). A refused action leaves the zipper as it was. */
+let syntax_edit = (~root, z, a) =>
+  act(
+    ~settings=Language.CoreSettings.on,
+    ~root,
+    ~statics=CachedStatics.empty,
+    z,
+    a,
+  )
+  |> Result.ok
+  |> Option.value(~default=z);
 
 let act_exn = (~root, ~statics, z: Zipper.t, a: Action.t): Zipper.t =>
   switch (act(~root, ~statics, z, a)) {

@@ -325,7 +325,7 @@ let settled_cases = {
       `Quick,
       () => {
         let step = (z, a) => {
-          let z = Fuzz.apply_at(~root, z, a);
+          let z = Test_Editing.syntax_edit(~root, z, a);
           require_settled(~root, z);
           z;
         };
