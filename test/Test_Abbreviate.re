@@ -364,8 +364,10 @@ let check_hard_cap = (~render=render_exp, src) => {
   );
 };
 
+/* TypFun keeps its body. Measure its syntax before a fold projector
+   replaces it with a separate display. */
 let check_value_width =
-  check_widths(~render=render_exp, ~exact=true, ~max_budget=40);
+  check_widths(~render=render_exp_unfolded, ~exact=true, ~max_budget=40);
 
 let unfolded_hard_cap_tests =
   List.map(
@@ -389,6 +391,8 @@ let hard_cap_tests =
     [
       /* 2254/F161 */
       ("type alias, two parameters", "type T(a, b) = Int in 0"),
+      ("negated field", "(a= !x)"),
+      ("field that begins with a negative number", "(a= -1 + x)"),
       ("type alias, long parts", "type Long(first) = [String] in 12345"),
       ("int literal", "42"),
       ("bool true", "true"),
@@ -1463,11 +1467,48 @@ let value_hard_cap_tests = {
       ("builtin", Exp.builtin_fun("string_of_float")),
       ("failed operation", failed_operation()),
       ("derivation", parse("of_alfa_exp fun x -> x end")),
+      ("nullary application", parse("f()")),
+      ("application", parse("f(1)")),
+      ("application to a pair", parse("f((1, 2))")),
+      ("partial application", parse("string_sub(_, 1, 2)")),
+      ("partial application of a function", parse("f(_, 1)")),
+      (
+        "application of a builtin",
+        Exp.ap(Forward, Exp.builtin_fun("f"), Exp.int(1)),
+      ),
     ],
     ~f=((name, value)) =>
     test_case("hard cap: " ++ name, `Quick, () => check_value_width(value))
   );
 };
+
+/* These may be cut to less than is reported, but whole they are counted as
+   printed. */
+let whole_form_tests =
+  List.map(
+    [
+      "1::x",
+      "if x then 1 else 2",
+      "proof_object 1 end",
+      "x.foo",
+      "f()",
+      "f(1)",
+      "f(_, 1)",
+    ],
+    ~f=src =>
+    test_case(
+      "counted as printed: " ++ src,
+      `Quick,
+      () => {
+        let term = parse(src);
+        let (whole, reported) =
+          Abbreviate.abbreviate_exp(~available=80, term);
+        check(string, "whole", render_exp(term), render_exp(whole));
+        check(int, "columns", display_width(render_exp(whole)), reported);
+        check_widths(~exact=false, ~max_budget=reported, term);
+      },
+    )
+  );
 
 let gen_value = {
   open QCheck.Gen;
@@ -1488,7 +1529,10 @@ let gen_value = {
       map(E.string, oneof_list(["", "abc", "a界bc"])),
       map(E.bool, bool),
       map(_ => failed_operation(), unit),
+      map(_ => E.constructor("None", None), unit),
+      map(_ => E.tuple([]), unit),
     ]);
+  let labels = ["field", "b", "界"];
   let rec value = depth =>
     if (depth == 0) {
       leaf;
@@ -1504,7 +1548,27 @@ let gen_value = {
         map(E.tuple, list_size(int_range(1, 4), inner)),
         map(E.parens, inner),
         map(e => E.ap(Forward, E.constructor("Some", None), e), inner),
-        map(e => E.tuple_entries([E.labeled("field", e)]), inner),
+        map(
+          es =>
+            E.tuple_entries(
+              List.mapi(es, ~f=(i, e) =>
+                E.labeled(List.nth_exn(labels, i), e)
+              ),
+            ),
+          list_size(int_range(1, List.length(labels)), inner),
+        ),
+        map(
+          args =>
+            E.deferred_ap(
+              E.builtin_fun("string_sub"),
+              [E.deferral(InAp), ...args],
+            ),
+          list_size(int_range(0, 2), inner),
+        ),
+        map(
+          e => E.typ_fun(IdTagged.FreshGrammar.TPat.var("a"), e, None),
+          inner,
+        ),
       ]);
     };
   value(3);
@@ -1735,6 +1799,7 @@ let closure_tests = [
 let tests = (
   "Abbreviate",
   value_hard_cap_tests
+  @ whole_form_tests
   @ value_width_law
   @ closure_tests
   @ number_tests
