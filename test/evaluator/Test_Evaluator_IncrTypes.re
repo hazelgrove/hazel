@@ -513,7 +513,7 @@ let gen_module_definition = (scope: scope, st): (scope, string) => {
     (
       read,
       Printf.sprintf(
-        "module %s = { %s%s; let a = %s } in",
+        "module %s = { %s%s; let a = %s; let c = 0 } in",
         name,
         prefix,
         gen_thrown_away(scope, st),

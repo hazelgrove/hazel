@@ -48,7 +48,8 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
   );
 };
 
-/* Names in reverse order of first use, each name's uses in source order.
+/* Use union when the caller needs all the use sites of each name.
+   Names in reverse order of first use, each name's uses in source order.
    Index the groups for this union only. Looking up each name in the list
    would take quadratic work at every let around a module's exports. */
 let union = (co_ctxs: list(t)): t =>
@@ -74,6 +75,47 @@ let union = (co_ctxs: list(t)): t =>
       }
     );
   };
+
+/* For Info.program, collect just the names with empty use lists, sharing
+   the very same list tail across successive calls so IncrEval.project
+   can recognize it by physical equality. */
+let program_names = (extra: t) => {
+  module Index = Stdlib.Hashtbl;
+  let seen = Index.create(16);
+  let names: ref(t) = ref([]);
+  let item = ref(0);
+  (local: t) => {
+    incr(item);
+    let missing = ref(Index.length(seen));
+    let visit = ((name, _)) =>
+      switch (Index.find_opt(seen, name)) {
+      | None =>
+        Index.add(seen, name, ref(item^));
+        names := [(name, []), ...names^];
+      | Some(last) =>
+        if (last^ != item^) {
+          last := item^;
+          decr(missing);
+        }
+      };
+    List.iter(extra, ~f=visit);
+    List.iter(local, ~f=visit);
+    if (missing^ != 0) {
+      names :=
+        List.filter(
+          names^,
+          ~f=((name, _)) => {
+            let keep = (Index.find(seen, name))^ == item^;
+            if (!keep) {
+              Index.remove(seen, name);
+            };
+            keep;
+          },
+        );
+    };
+    names^;
+  };
+};
 
 let singleton = (name, id, expected_ty): t => [
   (

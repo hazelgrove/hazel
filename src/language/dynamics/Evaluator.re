@@ -118,7 +118,7 @@ let rec evaluate =
           ~delegations: list(delegation),
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
-          ~parent=None,
+          ~parent: option(IncrEval.projected),
           env,
           exp: DHExp.t,
           // Outputs
@@ -612,6 +612,7 @@ let prepare_evaluation =
       ~in_place=true,
       ~delegations=[],
       ~reuse_map,
+      ~parent=None,
       ~cache,
       ~parent_state=state,
       ~outbox,

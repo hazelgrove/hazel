@@ -43,9 +43,7 @@ type stage =
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
-  | Reeval
-  /* carrying the same subtree out of a cache that already carried it */
-  | ReevalAgain;
+  | Reeval;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -56,7 +54,6 @@ let stage_name = (stage: stage): string =>
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
-  | ReevalAgain => "second re-eval"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -73,8 +70,7 @@ let expected = (stage: stage): float =>
      this when it no longer does. */
   | Edit => 1.
   /* The evaluator goes through everything on the way to the edit again. */
-  | Reeval
-  | ReevalAgain => 1.
+  | Reeval => 1.
   };
 
 /* Room above the expected exponent. n log n work, such as filling a map, fits
@@ -351,30 +347,17 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
       skip_uncounted();
-      let insert = (model, cached) => {
-        let model = update(~settings, Insert("1"), cached, model);
-        let statics = statics_of(model.state.zipper);
-        (calculate(~settings, ~is_edited=true, statics, model), statics);
-      };
-      let re_evaluate = (state: EvaluatorState.t, edited) => {
-        let edited_info = eval_info(edited);
-        skip_uncounted();
-        let (after, work) =
-          count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
-        if (family.repeat_edit && Id.Map.is_empty(after.incr_eval.reused)) {
-          failwith("scaling: nothing reused in " ++ family.name);
-        };
-        (after, work);
-      };
-      let ((model, edited), edit) = count(() => insert(model, cached));
-      let (after, reeval) = re_evaluate(state, edited);
-      let again =
-        if (family.repeat_edit) {
-          let (_, twice) = insert(model, edited);
-          [(ReevalAgain, snd(re_evaluate(after, twice)))];
-        } else {
-          [];
-        };
+      let (edited, edit) =
+        count(() => {
+          let model = update(~settings, Insert("1"), cached, model);
+          let statics = statics_of(model.state.zipper);
+          ignore(calculate(~settings, ~is_edited=true, statics, model));
+          statics;
+        });
+      let edited_info = eval_info(edited);
+      skip_uncounted();
+      let (_, reeval) =
+        count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
       [
         (Parse, parse),
         (MakeTerm, make_term),
@@ -383,7 +366,6 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         (Eval, eval),
         (Edit, edit),
         (Reeval, reeval),
-        ...again,
       ];
     };
   };

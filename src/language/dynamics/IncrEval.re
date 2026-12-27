@@ -275,6 +275,7 @@ type projected = {
 };
 
 let bindings = projected => projected.bindings;
+let is_dirty = projected => projected.dirty;
 
 /* We can extend a projection when the new names are a prefix (possibly
    empty) on the shared tail, and no name of the tail changed binding.
@@ -309,7 +310,7 @@ let extension = (prev, scope, names) => {
   );
 };
 
-let project = (~parent=None, scope, names) => {
+let project = (~parent, scope, names) => {
   let (init, added) =
     Option.value(
       Option.bind(parent, ~f=prev => extension(prev, scope, names)),
@@ -445,7 +446,7 @@ let reuse_check =
     : option(entry('state)) => {
   open OptUtil.Syntax;
 
-  let* () = Option.some_if(!projected.dirty && !is_empty(prev), ());
+  let* () = Option.some_if(!is_dirty(projected) && !is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
 
   let* () =

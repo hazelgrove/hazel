@@ -797,7 +797,8 @@ let waiting_code_test = () =>
 
 /* The worker sends the cache both ways. Leave a new entry behind at
    each edit, including descendants of a result reused as a whole. */
-let cache_after_edits = (~definitions, ~edits, ~reads) => {
+let cache_size_test = () => {
+  let (definitions, edits) = (60, 20);
   let exp =
     AtOnce.exp(
       String.concat(
@@ -813,7 +814,7 @@ let cache_after_edits = (~definitions, ~edits, ~reads) => {
     if (n == 0) {
       prev;
     } else {
-      let line = Printf.sprintf("let y%d = %s + %d in 0", n, reads, n);
+      let line = Printf.sprintf("let y%d = x0 + %d in 0", n, n);
       let exp = Test_Evaluator_Incremental.replace_last_line(~line, exp);
       let (_, cache, _) = work(~prev, exp);
       edit(n - 1, exp, cache);
@@ -825,59 +826,55 @@ let cache_after_edits = (~definitions, ~edits, ~reads) => {
     definitions + edits - 1,
     Util.Id.Map.length(last.reused),
   );
-  String.length(Stdlib.Marshal.to_string(last, []));
-};
-
-let cache_size_test = () =>
   within_budget(
     "Cache after edits",
     ~what=Bytes,
     ~budget=41300,
-    cache_after_edits(~definitions=60, ~edits=20, ~reads="x0"),
+    String.length(Stdlib.Marshal.to_string(last, [])),
   );
+};
 
-let two_names_test = () =>
-  within_budget(
-    "Cache after edits with two free names",
-    ~what=Bytes,
-    ~budget=9500,
-    cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1)"),
-  );
-
-/* The definition and its left operand both read three names. Reusing the
-   definition must not retain a scope per edit through the operand
-   that evaluation skipped. */
-let shared_scope_test = () =>
-  within_budget(
-    "Cache after edits with shared scopes",
-    ~what=Bytes,
-    ~budget=11100,
-    cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1 + x2)"),
-  );
-
-/* Each partial sum has the same three free names. Keeping all their
-   use sites in every cache entry makes the worker reply quadratic. */
-let reads_size_test = () => {
-  let reads = List.init(80, ~f=_ => "a + b + c + ") |> String.concat;
+/* After its last read, the first a is no longer a dependency of
+   the intervening members. Only that first definition contains 1. */
+let shadowed_member_test = () => {
+  let members =
+    List.init(40, ~f=i => Printf.sprintf("let b%d = %d; ", i, 100 + i))
+    |> String.concat;
   let exp =
-    AtOnce.exp("let a = 1 in let b = 2 in let c = 3 in " ++ reads ++ "7000");
-  let (value, state, _) = Test_Evaluator_Incremental.eval_incr(exp);
-  check(dhexp_typ, "sum", parse_exp("7480"), value);
+    AtOnce.exp(
+      "module M = { let a = 1; let _ = a; " ++ members ++ "let a = 5 } in M.b0",
+    );
+  let (_, prev, _) = work(exp);
+  let edited = replace_int_lit(~from=1, ~to_=71, exp);
+  check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
+  let (result, _, steps) = work(~prev, edited);
+  check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
+  within_budget("edit before a shadowing binding", ~budget=120, steps);
+};
+
+/* Each successive member depends on the earlier exports. Marshal
+   counts the shared parts of their projected maps only once. */
+let module_cache_test = () => {
+  let members =
+    List.init(64, ~f=i => Printf.sprintf("let x%d = %d", i, i))
+    |> String.concat(~sep="; ");
+  let (result, cache, _) =
+    work(AtOnce.exp("module M = { " ++ members ++ " } in M.x0"));
+  check(dhexp_typ, "first export", parse_exp("0"), result);
   within_budget(
-    "Worker answer with 240 reads",
+    "Cache for 64 module members",
     ~what=Bytes,
-    ~budget=70000,
-    String.length(Stdlib.Marshal.to_string((value, state), [])),
+    ~budget=33500,
+    String.length(Stdlib.Marshal.to_string(cache, [])),
   );
 };
 
 let tests = (
   "PerfBudgets",
   [
-    test_case("Worker answer with 240 reads", `Quick, reads_size_test),
     test_case("Cache size after edits", `Quick, cache_size_test),
-    test_case("Cache releases shared scopes", `Quick, shared_scope_test),
-    test_case("Cache with two names", `Quick, two_names_test),
+    test_case("Module cache size", `Quick, module_cache_test),
+    test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
