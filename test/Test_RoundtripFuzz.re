@@ -955,6 +955,7 @@ module Written = {
         [name ++ ".a", op, "-1"],
         ["fun", name, ":", "a", "==", "x", "->", name],
         [name, ":a", "b(c)", op, "1"],
+        [name, ":a", "()", "+", "1"],
         ["fun", name, op, "-2", "->", name],
         ["{", "type", "t", "=", "(a", name ++ ")", "}"],
         ["{", "let", name, "=", "(x", "y)", ";", "1", "}"],
@@ -1197,11 +1198,11 @@ let has_stray_piece = (e: Language.Exp.t): bool => {
 };
 
 /* Whether one of a hole's pieces opens with a parenthesis, which after a space
-   would read as a call. */
+   would read as a call. The unit token () must still survive ordinary text readback. */
 let rec has_marked_hole = (seg: Segment.t): bool =>
   switch (seg) {
   | [Grout({ shape: Concave, _ }), ...rest]
-      when String.is_prefix(Segment.first_string(rest), ~prefix="(") =>
+      when String.equal(Segment.first_string(rest), "(") =>
     true
   | [Tile(t), ...rest] =>
     List.exists(t.children, ~f=has_marked_hole) || has_marked_hole(rest)
