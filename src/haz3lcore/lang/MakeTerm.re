@@ -1069,22 +1069,49 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
    following declaration, still start separate items. */
 let module_body = (skel: Skel.t, level: level): Skel.t =>
   switch (skel) {
-  | Bin(Pre(header, body), (ops, middle) as join, last)
+  | Bin(first, (ops, middle), last)
       when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
-    let first = level.pieces[Aba.first_a(header)];
-    let (_, sort) = Piece.nib_sorts(first);
-    let in_body = part =>
-      switch (level.pieces[Aba.first_a(Skel.root(part))]) {
-      | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
-      | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+    /* Keep each gap paired with its right operand. Split at every
+       declaration, including one whose own body has a missing operator. */
+    let join = (left, rest) =>
+      switch (rest) {
+      | [] => left
+      | _ =>
+        let (gaps, parts) = List.unzip(rest);
+        let (inner, right) = ListUtil.split_last(parts);
+        Skel.Bin(left, Aba.mk(gaps, inner), right);
       };
-    if (Sort.equal(fst(Piece.sort(first)), Mod)
-        && in_body(last)
-        && List.for_all(middle, ~f=in_body)) {
-      Pre(header, Bin(body, join, last));
-    } else {
-      skel;
-    };
+    let group = (part: Skel.t, rest) =>
+      switch (part) {
+      | Pre(header, body)
+          when
+            Sort.equal(
+              fst(Piece.sort(level.pieces[Aba.first_a(header)])),
+              Mod,
+            ) =>
+        let (_, sort) = Piece.nib_sorts(level.pieces[Aba.first_a(header)]);
+        let (inside, rest) =
+          List.split_while(rest, ~f=((_, next)) =>
+            switch (level.pieces[Aba.first_a(Skel.root(next))]) {
+            | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+            | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+            }
+          );
+        (Skel.Pre(header, join(body, inside)), rest);
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) => (part, rest)
+      };
+    let rec items = (acc, rest) =>
+      switch (rest) {
+      | [] => List.rev(acc)
+      | [(gap, part), ...tail] =>
+        let (item, rest) = group(part, tail);
+        items([(gap, item), ...acc], rest);
+      };
+    let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
+    join(head, items([], rest));
   /* Only a definition followed by grout can lose part of its body. */
   | _ => skel
   };

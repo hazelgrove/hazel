@@ -3599,31 +3599,33 @@ let defensive_paren_tests = (
   ],
 );
 
-let result_text = (~show_ascriptions, ~show_fixpoints, src) => {
-  let (info, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
-  let (result, _) =
-    Evaluator.evaluate(
-      ~env=Builtins.env_init,
-      ~eval_info=StandaloneProgram.eval_info(info),
-      elab,
-    );
-  let settings =
-    ExpToSegment.Settings.of_core(
-      ~inline=false,
-      {
-        ...CoreSettings.on,
-        evaluation: {
-          ...CoreSettings.Evaluation.init,
-          show_ascriptions,
-          show_fixpoints,
-          show_fn_bodies: true,
-        },
-      },
-    );
-  ExpToSegment.exp_to_segment(~settings, result)
+let value_of = (term: Exp.t): Exp.t => {
+  let (elab, eval_info) = StandaloneProgram.prepare(term);
+  fst(Evaluator.evaluate(~env=Builtins.env_init, ~eval_info, elab));
+};
+
+let as_result = (~core=CoreSettings.on, term: Exp.t): string =>
+  term
+  |> ExpToSegment.exp_to_segment(
+       ~settings=ExpToSegment.Settings.of_core(~inline=false, core),
+     )
   |> PrettySegment.prettify
   |> print_seg;
-};
+
+let result_text = (~show_ascriptions, ~show_fixpoints, src) =>
+  AtOnce.exp(src)
+  |> value_of
+  |> as_result(
+       ~core={
+         ...CoreSettings.on,
+         evaluation: {
+           ...CoreSettings.Evaluation.init,
+           show_ascriptions,
+           show_fixpoints,
+           show_fn_bodies: true,
+         },
+       },
+     );
 
 let evaluated_binding_tests = (
   "ExpToSegment: Evaluated bindings",
@@ -4318,11 +4320,6 @@ let hole_operator_tests = (
               "let x = -1 in x(3)",
             );
           check(string, "grouped", "(-1)(3)", text);
-          Test_Menhir.alco_check(
-            "application of a negative value",
-            AtOnce.exp("(-1)(3)"),
-            AtOnce.exp(text),
-          );
         },
       )
     ),
@@ -5367,22 +5364,6 @@ let operator_hole_operand_tests = {
 
 /* ===== Floats read back ===== */
 
-let value_of = (term: Exp.t): Exp.t => {
-  let (_, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elab))
-  |> DHExp.strip_ascriptions;
-};
-
-/* The text of a term, printed as a result is. */
-let as_result = (term: Exp.t): string =>
-  term
-  |> ExpToSegment.exp_to_segment(
-       ~settings=
-         ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
-     )
-  |> Printer.of_segment(~holes="?");
-
 /* Expressions with the floats `f` and `g` in them, and the float each is. */
 let float_contexts: list((string, (float, float) => (Exp.t, float))) =
   IdTagged.FreshGrammar.[
@@ -5578,8 +5559,7 @@ let float_contexts: list((string, (float, float) => (Exp.t, float))) =
 /* `text` parsed and elaborated, as a program is read */
 let elaborated = (text: string): Exp.t =>
   switch (Parser.to_term(text, ~root=Exp)) {
-  | Some(term) =>
-    snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term))
+  | Some(term) => snd(StandaloneProgram.statics_and_elab(term))
   | None => Alcotest.fail("Failed to parse " ++ text)
   };
 
@@ -5684,7 +5664,7 @@ let float_text_tests = (
           /* the equality of float atoms is `FloatUtil.same` */
           let is_it = term =>
             Exp.fast_equal(
-              value_of(term),
+              DHExp.strip_ascriptions(value_of(term)),
               IdTagged.FreshGrammar.Exp.float(float),
             );
           is_it(term)

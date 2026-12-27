@@ -19,7 +19,7 @@ module Model: {
         option(Language.IncrEval.outbox(Language.EvaluatorState.t)),
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
-    pending_eval_ids: list(Language.Id.t),
+    pending_eval_ids: Language.EvalWorklist.t,
     display,
     theorems: Theorems.Model.t,
   };
@@ -46,7 +46,7 @@ module Model: {
     shown;
   let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
-  let pending_eval_ids: t => list(Language.Id.t);
+  let pending_eval_ids: t => Language.EvalWorklist.t;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
 };
