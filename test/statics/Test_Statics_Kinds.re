@@ -829,6 +829,106 @@ let alias_needs_itself = {
   );
 };
 
+/* What an entry of A is: a type, another entry, or a list of one. */
+type link =
+  | Given
+  | Next(int)
+  | Guarded(int);
+
+/* An entry has the error if and only if finding its head comes back to it.
+   Each circle is marked once, however its arguments grow, and neither an
+   entry that leads to a circle nor a use of one is marked. */
+let entry_has_error_iff_head_needs_itself = {
+  let label = i => "x" ++ string_of_int(i);
+  let draw =
+    QCheck.Gen.(
+      int_range(1, 5)
+      >>= (
+        n =>
+          triple(
+            bool,
+            bool,
+            list_size(
+              return(n),
+              oneof([
+                return(Given),
+                map(i => Next(i), int_bound(n - 1)),
+                map(i => Next(i), int_bound(n - 1)),
+                map(i => Guarded(i), int_bound(n - 1)),
+              ]),
+            ),
+          )
+      )
+    );
+  let program = ((family, extends, links)) => {
+    let at = arg => family ? Ap(Var("A"), [Some(arg)]) : Var("A");
+    let fields =
+      List.mapi(links, ~f=(i, link) =>
+        (
+          label(i),
+          switch (link) {
+          | Given => family ? Var("t") : Int
+          | Next(j) => Entry(at(List(Var("t"))), label(j))
+          | Guarded(j) => List(Entry(at(Var("t")), label(j)))
+          },
+        )
+      );
+    let def =
+      switch (extends, fields) {
+      | (true, [first, ...[_, ..._] as rest]) =>
+        Extend(Record([first]), Record(rest))
+      | (true, [] | [_])
+      | (false, _) => Record(fields)
+      };
+    [
+      Alias({
+        name: "A",
+        params: family ? ["t"] : [],
+        def,
+        kind: family ? TypKind.arrows([Type], Type) : Type,
+      }),
+      ...List.mapi(links, ~f=(i, _) =>
+           Annotation(Entry(at(Int), label(i)))
+         ),
+    ];
+  };
+  /* The least entry of a circle stands for it. */
+  let circles = links => {
+    let next = i =>
+      switch (List.nth_exn(links, i)) {
+      | Next(j) => Some(j)
+      | Given
+      | Guarded(_) => None
+      };
+    /* A circle whose least entry is [start] is back within all the links. */
+    let rec comes_back = (~fuel, start, i) =>
+      switch (next(i)) {
+      | Some(j) when j == start => true
+      | Some(j) when j > start && fuel > 0 =>
+        comes_back(~fuel=fuel - 1, start, j)
+      | Some(_)
+      | None => false
+      };
+    List.count(List.mapi(links, ~f=(i, _) => i), ~f=i =>
+      comes_back(~fuel=List.length(links), i, i)
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    "entry_has_error_iff_head_needs_itself",
+    QCheck.make(draw, ~print=case => Print.program(program(case))),
+    ((_, _, links) as case) =>
+    List.equal(
+      String.equal,
+      Test_Statics_AlphaRenaming.errors(parse(program(case))),
+      List.init(circles(links), ~f=_ =>
+        "Tuple projection: TypEntryDependsOnItself"
+      ),
+    )
+  );
+};
+
 let qcheck_well_kinded =
   QuickAndSlow.law(
     ~quick=18,
@@ -1387,6 +1487,7 @@ let tests = (
   "Statics.Kinds",
   entries
   @ alias_needs_itself
+  @ entry_has_error_iff_head_needs_itself
   @ qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark

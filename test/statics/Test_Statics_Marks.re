@@ -134,7 +134,7 @@ let wrong = (~proper, rs) => {
   let x =
     K.Gen.typ(K.Gen.empty(false), Type, QCheck.Gen.int_bound(1, rs), rs);
   let option: K.ty = Var("Option");
-  switch (QCheck.Gen.int_bound(10, rs)) {
+  switch (QCheck.Gen.int_bound(11, rs)) {
   | 0
   | 7 => ("nonfunction", read(K.apply_nonfunction(x)))
   | 1
@@ -154,6 +154,13 @@ let wrong = (~proper, rs) => {
   | 9 =>
     let (params, def) = own_entry(rs);
     ("own entry", read(Signature(TypeMember(params, None), def)));
+  | 11 =>
+    let entry = l => K.Entry(Var("R"), l);
+    let fields =
+      QCheck.Gen.bool(rs)
+        ? [("a", entry("a"))]
+        : [("a", entry("b")), ("b", entry("a")), ("c", x)];
+    ("circular entry", read(Entry(Rec("R", Record(fields)), "a")));
   | _ => (
       "malformed",
       G.Typ.unknown(
@@ -223,6 +230,7 @@ let type_marks = {
       "duplicate",
       "malformed",
       "own entry",
+      "circular entry",
       "missing name",
       "list",
       "tuple",
