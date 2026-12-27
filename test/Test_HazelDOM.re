@@ -1236,3 +1236,138 @@ let tests = (
   @ strip_tests
   @ keep_keys_tests,
 );
+
+/* A value of type ty, drawn by following the type, so that a constructor
+   added to HTML or Attr is drawn here too. fuel bounds how deep lists nest,
+   and only a list leads from HTML back to HTML; shortest is the least length
+   of a list. A Bool is always true: a flag that is false rightly draws
+   nothing, which the attribute law below could not tell from an attribute
+   that was not read. */
+let rec gen_value =
+        (~fuel: int, ~shortest: int, ty: Typ.t): QCheck.Gen.t(DHExp.t) => {
+  open QCheck.Gen;
+  module Exp = IdTagged.FreshGrammar.Exp;
+  module Pat = IdTagged.FreshGrammar.Pat;
+  switch (Typ.term_of(ty)) {
+  | Parens(ty)
+  | Rec(_, ty) => gen_value(~fuel, ~shortest, ty)
+  | Var(name) =>
+    switch (TyVar.written(name)) {
+    | "HTML" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.t)
+    | "Attr" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.attr)
+    /* Names are an open set; HTML and Attr name no other type outside a
+       handler's payload. */
+    | name => failwith("gen_value: no values of the type " ++ name)
+    }
+  | Atom(String) => map(s => Exp.string(s), oneof_list(["a", "b1", "svg"]))
+  | Atom(Int) => map(n => Exp.int(n), int_bound(9))
+  | Atom(Bool) => pure(Exp.bool(true))
+  | List(ty) =>
+    map(
+      ds =>
+        Exp.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), ds),
+      list_size(
+        int_range(shortest, fuel <= 0 ? shortest : 3),
+        gen_value(~fuel=fuel - 1, ~shortest, ty),
+      ),
+    )
+  | Prod(entries) =>
+    map(
+      ds => Exp.tuple(ds),
+      flatten_list(
+        List.map(entries, ~f=entry =>
+          gen_value(~fuel, ~shortest, TupleEntry.value(entry))
+        ),
+      ),
+    )
+  /* A handler, and a msg: drawing looks into neither. */
+  | Arrow(_) => pure(Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
+  | Unknown(_) => pure(Exp.int(1))
+  | Sum(variants) =>
+    let* (name, arg) =
+      oneof_list(
+        List.filter_map(
+          variants,
+          ~f=
+            fun
+            | ConstructorMap.Variant(name, _, arg) => Some((name, arg))
+            | BadEntry(_) => None,
+        ),
+      );
+    let ctr = Exp.constructor(name, None);
+    switch (arg) {
+    | None => pure(ctr)
+    | Some(ty) =>
+      map(d => Exp.ap(Forward, ctr, d), gen_value(~fuel, ~shortest, ty))
+    };
+  /* HTML and Attr use no other form of type. One that they come to use
+     fails here, and needs a case above. */
+  | _ => failwith("gen_value: no values of the type " ++ Typ.show(ty))
+  };
+};
+
+let arb_value = (~shortest: int, ty: Typ.t): QCheck.arbitrary(DHExp.t) =>
+  QCheck.make(
+    ~print=QCheck_Util.show_core_exp,
+    gen_value(~fuel=3, ~shortest, ty),
+  );
+
+let drawn = (html: DHExp.t): H.t =>
+  HazelDOM.render(ignore_msgs, html) |> H.unsafe_convert_exn;
+
+/* Whether an attribute put anything on a span: one that is not read is left
+   off. */
+let leaves_a_trace = (attr: DHExp.t): bool => {
+  open IdTagged.FreshGrammar.Exp;
+  /* Read by HazelDOM, not typed, so of unknown type. */
+  let list_lit = list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal));
+  let span =
+    ap(
+      Forward,
+      constructor("Span", None),
+      tuple([list_lit([attr]), list_lit([])]),
+    );
+  switch (drawn(span)) {
+  | Element({
+      attributes,
+      string_properties,
+      bool_properties,
+      styles,
+      handlers,
+      hooks,
+      _,
+    }) =>
+    !(
+      List.is_empty(attributes)
+      && List.is_empty(string_properties)
+      && List.is_empty(bool_properties)
+      && List.is_empty(styles)
+      && List.is_empty(handlers)
+      && List.is_empty(hooks)
+    )
+  | Text(_)
+  | Widget => false
+  };
+};
+
+/* The types and the renderer agree on what each constructor takes, where
+   allowed_tests compares only the names. */
+let type_laws =
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=300,
+    "every value of type HTML is drawn without a marked hole",
+    arb_value(~shortest=0, BuiltinsADT.HTML.t),
+    html =>
+    List.is_empty(H.select(drawn(html), ~selector=".hazel-dom-error"))
+  )
+  @ QuickAndSlow.law(
+      ~quick=100,
+      ~count=300,
+      "every value of type Attr is read",
+      /* No list is empty: Classes([]) rightly draws nothing. */
+      arb_value(~shortest=1, BuiltinsADT.HTML.attr),
+      leaves_a_trace,
+    );
+
+let tests = (fst(tests), snd(tests) @ type_laws);
