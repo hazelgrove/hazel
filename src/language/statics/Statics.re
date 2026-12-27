@@ -3287,7 +3287,7 @@ and uexp_to_info_map_core =
                one. */
             let ty =
               Typ.subst_many(
-                List.map(binders, ~f=_ => unknown),
+                DHExp.unknown_arguments(name),
                 binders,
                 ty_body,
               );
