@@ -67,3 +67,11 @@ The gates below are exclusive in evaluation order. “Order” includes the case
 | Other unequal token lists | 35 | 35 | Too wide. Includes `12 + 1.2` with the first six characters replaced by `=`, giving `=.2`. Distinguish a necessary separator from different tokenization. TO 1317 also drops projectors. |
 | Other FastParse.as_typed failures | 2 | 2 | Unjustified as an oracle. Fast-path eligibility says nothing about correctness. Compare with ordinary typing and isolate the actual competing rule. |
 | Special first pair, hint/test or copied ~ or with | 0 | 0 | No support for a blanket pass. Compare subsequent tokens even when that exact competition occurs. |
+
+### Delete and Backspace in a definition
+
+Tried both keys on each digit in `let x = 12 in x`. All four leave exactly the right numeral, caret and reading. Replacing the 1 of `let x = 1 in x` by pasting 2 works too. All five were outside the law.
+
+I replayed the last keys using **tokens**, so an arrow or equality comparison containing an equals character does not count. There were **112** whole-before-and-after Key edits whose new reading contains the token `=`. None were compared. 93 agree (six unchanged), 18 leave an incomplete editor form, one leaves complete but different tokens. The last is the dot in `1.2 = ? in a`. Reduced to Delete at the start of `1.2`, then tried inside `let x = 1.2 in x`. Delete the 1 and the editor keeps one token `.2`. Type the identical text and Hazel gives a missing left operand, dot and 2. Also 49 range cuts retaining an equals token, 41 agree, six leave incomplete pieces, two differ even when complete. One is `use {let x = 1} in {}` after cutting from offset 4 to 33 in `use (a = c, c = ?) in module M = {let x = 1} in {}`.
+
+Compare ordinary digit edits without any guard. For arbitrary single-key deletions the small interim change is to require an actual unfinished editor form or a token disagreement before invoking the old delimiter excuse. That would recover 93 comparisons here. Keep the token disagreement visible as its own failing test. A character being deleted from a number is no reason to waive changes to other tokens.
