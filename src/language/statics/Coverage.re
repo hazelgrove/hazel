@@ -634,6 +634,7 @@ module Submatrices = {
     /* by the others: no value has them, so they neither leave a case missing
        nor give an example, and only tell which rows repeat earlier ones */
     foreign_ctrs: Ctr.Map.t(Matrix.t),
+    /* Rows headed by a wildcard or hole, copied into every submatrix. */
     copied: list(int),
     first_col_exhaustive: bool,
     first_col_redundant_rows: redundant_rows,

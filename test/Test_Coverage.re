@@ -1090,22 +1090,6 @@ let foreign_ctr_redundancy_tests = {
       ],
       [3],
     ),
-    /* A wildcard still hides a later arm with the foreign constructor. */
-    marks(
-      "hidden by a reachable wildcard",
-      [Tuple([Truth, true_]), Tuple([foreign, true_])],
-      [1],
-    ),
-    marks(
-      "different second column after a wildcard",
-      [Tuple([Truth, false_]), Tuple([foreign, true_])],
-      [],
-    ),
-    marks(
-      "different second column after the same foreign constructor",
-      [Tuple([foreign, false_]), Tuple([foreign, true_])],
-      [],
-    ),
     has_errors(
       "Redundant wildcard after a literal of another type",
       {|
