@@ -156,9 +156,11 @@ jobs:
       - name: Measure base and head
         run: |
           mkdir -p bench/scaling
+          cp -p _perf/tooling/bench/{perf-compare.sh,perf_report.py} bench/
+          cp -p _perf/tooling/bench/scaling/count_work.js bench/scaling/
           all=0
           grep -q take_work bench/hazel_bench.re 2>/dev/null || all=1
-          for f in perf-compare.sh perf_report.py scaling/count_work.js dune editorWork.re editorWork.rei sameResults.re sameResults.rei perf_work.re perf_incr.re test_perf_incr.py hazel_bench.re; do
+          for f in dune editorWork.re editorWork.rei sameResults.re sameResults.rei perf_work.re perf_incr.re test_perf_incr.py hazel_bench.re; do
             if [ "$all" = 1 ] || [ ! -f "bench/$f" ]; then
               cp -p "_perf/tooling/bench/$f" "bench/$f"
             fi
