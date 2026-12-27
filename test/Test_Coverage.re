@@ -775,7 +775,9 @@ let labels_in_example_tests =
         "case (true, (a=1, b=2)) | (true, (_, _)) => () end",
         [
           Unlabeled(bool(false)),
-          Unlabeled(tuple_entries([labeled("a", wild()), labeled("b", wild())])),
+          Unlabeled(
+            tuple_entries([labeled("a", wild()), labeled("b", wild())]),
+          ),
         ],
       ),
       (

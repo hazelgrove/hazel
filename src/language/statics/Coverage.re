@@ -256,7 +256,6 @@ module Matrix = {
 
   let contains_row = (idx: int, m: t): bool =>
     List.exists(~f=(row: row) => row.idx == idx, m);
-
 };
 
 /* Holds Core sets, which carry comparator closures: do not derive eq or
@@ -486,6 +485,13 @@ module UnseenPatternList: UnseenPatternList = {
       Fn.apply_n_times(~n=Ctr.num_args_of(ctr), cons_wild, unseen_pattern),
     );
 
+  /* Among 0 through the number of distinct literals, at least one
+     is absent. The sequence stops at the first gap. */
+  let first_unused = (seen, of_int) =>
+    Sequence.range(0, Set.length(seen), ~stop=`inclusive)
+    |> Sequence.map(~f=of_int)
+    |> Sequence.find_exn(~f=n => !Set.mem(seen, n));
+
   /* Takes a type appends it to the start of the list. The list
      may receive additional modifications outside of just the type
      being appended. This behavior is type dependent*/
@@ -519,20 +525,11 @@ module UnseenPatternList: UnseenPatternList = {
     | Prod(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
     | Atom(Int)
     | Atom(Nat) =>
-      let rec first_unused_bigint = n => {
-        let big_int = Bigint.of_int(n);
-        Set.mem(seen_in_col.seen_ints, big_int)
-          ? first_unused_bigint(n + 1) : Ctr.of_int(Bigint.of_int(n));
-      };
-
-      cons_ctr(first_unused_bigint(0), col_type, all_ctrs, rest);
+      let n = first_unused(seen_in_col.seen_ints, Bigint.of_int);
+      cons_ctr(Ctr.of_int(n), col_type, all_ctrs, rest);
     | Atom(SInt) =>
-      let rec first_unused_sint = n => {
-        Set.mem(seen_in_col.seen_sints, n)
-          ? first_unused_sint(n + 1) : Ctr.of_sint(n);
-      };
-
-      cons_ctr(first_unused_sint(0), col_type, all_ctrs, rest);
+      let n = first_unused(seen_in_col.seen_sints, Fn.id);
+      cons_ctr(Ctr.of_sint(n), col_type, all_ctrs, rest);
     | Atom(Float) =>
       let rec first_unused_float = n => {
         Set.mem(seen_in_col.seen_floats, FloatUtil.bits(n))
@@ -841,12 +838,21 @@ module Submatrices = {
       let submatrix = (row: Matrix.row, ctrs) => {
         switch (row.cols) {
         | [] => ctrs
-        | [SInt(n), ...cols] => update_ctrs(Ctr.of_sint(n), row.idx, cols, ctrs)
-        | [BigInt(n), ...cols] => update_ctrs(Ctr.of_int(n), row.idx, cols, ctrs)
-        | [Float(x), ...cols] => update_ctrs(Ctr.of_float(x), row.idx, cols, ctrs)
-        | [String(s), ...cols] => update_ctrs(Ctr.of_string(s), row.idx, cols, ctrs)
+        | [SInt(n), ...cols] =>
+          update_ctrs(Ctr.of_sint(n), row.idx, cols, ctrs)
+        | [BigInt(n), ...cols] =>
+          update_ctrs(Ctr.of_int(n), row.idx, cols, ctrs)
+        | [Float(x), ...cols] =>
+          update_ctrs(Ctr.of_float(x), row.idx, cols, ctrs)
+        | [String(s), ...cols] =>
+          update_ctrs(Ctr.of_string(s), row.idx, cols, ctrs)
         | [Tuple(xis), ...cols] =>
-          update_ctrs(Ctr.tuple_ctr(List.length(xis)), row.idx, xis @ cols, ctrs)
+          update_ctrs(
+            Ctr.tuple_ctr(List.length(xis)),
+            row.idx,
+            xis @ cols,
+            ctrs,
+          )
         | [Ap(c, arg), ...cols] =>
           let (ctr, cols') =
             switch (arg) {
@@ -897,7 +903,8 @@ module Submatrices = {
                  ),
                );
 
-          seen_all_ctrs ? ctrs : update_ctrs(Ctr.default_ctr, row.idx, cols, ctrs);
+          seen_all_ctrs
+            ? ctrs : update_ctrs(Ctr.default_ctr, row.idx, cols, ctrs);
         };
       };
 

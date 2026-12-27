@@ -242,7 +242,8 @@ let gen_type: QCheck.Gen.t(ty) =
 
 /* Both an empty pattern and a written `?` give Hole(None). A hole
    around a marked pattern retains that pattern in statics. */
-let gen_hole = QCheck.Gen.oneof_list([C.Hole(None), C.Hole(Some(C.true_))]);
+let gen_hole =
+  QCheck.Gen.oneof_list([C.Hole(None), C.Hole(Some(C.true_))]);
 
 let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
   QCheck.Gen.(
@@ -308,7 +309,13 @@ let covered = (~holes, arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(~holes, _, v));
 
 let law = (name, holds) =>
-  QuickAndSlow.law(~quick=500, ~count=3000, name, arb_match(gen_type, gen_pat), holds);
+  QuickAndSlow.law(
+    ~quick=500,
+    ~count=3000,
+    name,
+    arb_match(gen_type, gen_pat),
+    holds,
+  );
 
 let tests = (
   "Pattern Coverage Laws",
@@ -322,8 +329,9 @@ let tests = (
       "Integer arms leave a fresh literal of their own type",
       arb_match(QCheck.Gen.oneof_list([Int, SInt, Nat]), gen_own_pat),
       ((ty, arms)) =>
-        List.is_empty(arms)
-        || switch (check((ty, arms)).exhaustiveness) {
+      List.is_empty(arms)
+      || (
+        switch (check((ty, arms)).exhaustiveness) {
         | Inexhaustive(Pat(p)) =>
           switch (ty, p.term) {
           | (Int, Atom(Int(_)))
@@ -333,11 +341,13 @@ let tests = (
           | _ => false
           }
         | _ => false
-        },
+        }
+      )
     ),
     law("Every value of a complete match has a possible arm", ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
-      | Exhaustive => List.for_all(values(ty), ~f=covered(~holes=true, arms))
+      | Exhaustive =>
+        List.for_all(values(ty), ~f=covered(~holes=true, arms))
       | Inexhaustive(_) => true
       }
     ),
@@ -354,7 +364,8 @@ let tests = (
         let example = of_example(example);
         has_void(ty)
         || List.exists(values(ty), ~f=v =>
-             matches(~holes=false, example, v) && !covered(~holes=true, arms, v)
+             matches(~holes=false, example, v)
+             && !covered(~holes=true, arms, v)
            );
       | Inexhaustive(_) => false
       }
@@ -376,16 +387,16 @@ let tests = (
           let earlier = List.take(arms, idx);
           let arm = List.nth_exn(arms, idx);
           List.for_all(values(ty), ~f=v =>
-            !matches(~holes=true, arm, v) || covered(~holes=false, earlier, v)
+            !matches(~holes=true, arm, v)
+            || covered(~holes=false, earlier, v)
           );
         },
       )
     ),
-    law(
-      "Repeating a hole-free arm is redundant", ((ty, arms)) => {
+    law("Repeating a hole-free arm is redundant", ((ty, arms)) => {
       let redundant_rows = check((ty, arms)).redundant_rows;
+      /* Matching the pattern against itself succeeds except at holes. */
       List.for_alli(arms, ~f=(idx, arm) =>
-        /* Matching the pattern against itself succeeds except at holes. */
         !matches(~holes=false, arm, arm)
         || !List.mem(List.take(arms, idx), arm, ~equal=(==))
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
