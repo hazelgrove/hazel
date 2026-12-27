@@ -515,8 +515,10 @@ improvement and keeps it.
 
 1. Add an entry to `Families.all` in `bench/scaling/families.re`: a name; `text`,
    the program of size `n`; `edit_after`, a piece of that text about halfway
-   through, after which the edit types a digit; `largest`, a power of two; and
-   `probed`, whether to evaluate with everything probed.
+   through, after which the edit types a digit; `largest`, a power of two; `probed`,
+   whether to evaluate with everything probed; and `by_typing`, whether to
+   use `Parser.to_zipper` directly. Set it to true to measure typing even if
+   the fast parser accepts the text. False uses the normal slide loader.
    If `bench/` or a test already has a generator for it, use that one.
 2. Vary one thing. A program that gets both longer and deeper does not say which
    of the two costs too much.
