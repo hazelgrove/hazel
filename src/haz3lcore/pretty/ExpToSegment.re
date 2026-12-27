@@ -2408,7 +2408,8 @@ and parenthesize_label =
                 None,
                 Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
-                Typ({ term: Parens(_) | Prod([]), _ }),
+                Typ({ term: Parens(_) | Prod([]), _ }) |
+                TPat({ term: Parens(_), _ }),
               ) => kids
             /* a name: bare, it would be the label */
             | (None, None, _) => [enclose(kid)]
@@ -5259,14 +5260,15 @@ let rec strip_synthesized_shards =
     };
   /* An operand someone wrote, or what is left of one that is implied: the
      user's own whitespace and comments (the space of ` )`). */
-  let operand = (seg: Segment.t): Segment.t =>
+  let operand = (~after_delimiter, seg: Segment.t): Segment.t =>
     switch (List.filter(seg, ~f=p => !Piece.is_secondary(p))) {
     | [_] when is_only_implied_hole(seg) =>
       is_exact ? List.filter(seg, ~f=Piece.is_secondary) : []
     /* `let x; y` is `let x = ?; y in ?`: the `;` implies the hole again */
     | [p, Tile(t), ..._]
         when
-          !is_exact
+          after_delimiter
+          && !is_exact
           && is_implied_hole(p)
           && !Nib.Shape.equal(fst(Tile.shapes(t)), Convex) =>
       List.drop_while(seg, ~f=p' => !Id.equal(Piece.id(p'), t.id))
@@ -5288,6 +5290,21 @@ let rec strip_synthesized_shards =
           | Projector(_) => p
           }
         );
+  /* The next piece of a hole goes on a line of its own. The operator hole
+     between the two ends the line: before the piece, it would indent it. */
+  let hole_ends_line = (acc: Segment.t, hole: Piece.t, rest: Segment.t) => (
+    [Piece.Secondary(mk_newline(Id.mk())), hole, ...acc],
+    List.drop_while(rest, ~f=Piece.is_secondary),
+  );
+  /* What follows a form that is read as ending here only for the line break:
+     the next piece of a hole keeps it. */
+  let after_unclear_end = (acc: Segment.t, rest: Segment.t) =>
+    switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+    | [Grout({ shape: Concave, _ }) as g, ...next] when !is_exact =>
+      hole_ends_line(acc, g, next)
+    | [Grout(_) | Tile(_) | Secondary(_) | Projector(_), ..._]
+    | [] => (acc, rest)
+    };
   /* What follows a form whose last delimiter is missing: the form's last
      operand, if it takes one there, or else another piece of the hole that
      the form is in. Either starts the next line, or it would be read before
@@ -5332,6 +5349,8 @@ let rec strip_synthesized_shards =
           switch (List.split_while(rest, ~f=Piece.is_secondary)) {
           | (space, []) => (acc, space)
           | (_, rest) when goes_on(rest) => on_next_line(~blank=true, rest)
+          | (_, [Grout({ shape: Concave, _ }) as g, ...rest]) =>
+            hole_ends_line(acc, g, rest)
           | (_, [p, ...rest]) => (
               switch (append_spaced(~secondary, acc, [p])) {
               | [_, ...acc] => acc
@@ -5347,11 +5366,8 @@ let rec strip_synthesized_shards =
     | [] => (acc, rest)
     | [_, ..._] when takes_operand =>
       on_next_line(~blank=goes_on(next), next)
-    | [Grout({ shape: Concave, _ }) as g, ...rest] => (
-        /* the hole ends the line: before the operand, it would indent it */
-        [Piece.Secondary(mk_newline(Id.mk())), g, ...acc],
-        List.drop_while(rest, ~f=Piece.is_secondary),
-      )
+    | [Grout({ shape: Concave, _ }) as g, ...rest] =>
+      hole_ends_line(acc, g, rest)
     /* A same-sort operator can continue the last child across a single
        newline. A change of sort already separates them, as in `1:(a > b`. */
     | [Tile(t), ..._] when Sort.equal(form.sort, t.sort) && goes_on(next) =>
@@ -5393,15 +5409,15 @@ let rec strip_synthesized_shards =
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
-        go(
+        let acc =
           List.fold_left(
             children(~flattened_definition=false), ~init=acc, ~f=(acc, child) =>
             is_exact
               ? List.rev_append(child, acc)
               : append_spaced(~secondary, acc, trim(child))
-          ),
-          rest,
-        )
+          );
+        let (acc, rest) = after_unclear_end(acc, rest);
+        go(acc, rest);
       | Some({ present: orig, prefixes })
           when orig != t.shards && is_subsequence(orig, t.shards) =>
         /* General mask (prefix = trailing completion, suffix = leading,
@@ -5465,6 +5481,7 @@ let rec strip_synthesized_shards =
            (`let ?`, with a body on the next line), unless what comes next was
            read around it: the pattern of `case ⏎ let x | y => 1`. */
         let child = i => {
+          let operand = operand(~after_delimiter=i > List.hd_exn(orig));
           let c = List.nth_exn(children, i);
           let next = List.nth(children, i + 1) |> Option.value(~default=[]);
           let stays =
@@ -5533,9 +5550,21 @@ let rec strip_synthesized_shards =
           } else {
             append_spaced(~secondary, acc, emitted);
           };
+        /* Where the missing opening delimiter of `use a b)` belongs, before
+           or after the `use`, shows only in whether a new line follows. */
+        let closes_unfinished =
+          first > 0
+          && List.exists(before, ~f=(p: Piece.t) =>
+               switch (p) {
+               | Tile(t) => !Tile.has_end(Right, t)
+               | Grout(_)
+               | Secondary(_)
+               | Projector(_) => false
+               }
+             );
         let (acc, rest) =
           present(last_shard)
-            ? (acc, rest)
+            ? closes_unfinished ? after_unclear_end(acc, rest) : (acc, rest)
             : after_missing_end(
                 acc,
                 ~form=kept_tile,
