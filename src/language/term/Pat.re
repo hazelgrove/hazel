@@ -243,7 +243,7 @@ let rec get_num_of_vars = (pat: t) =>
 /* The ids p's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas. A name or `_` is one token; that
    a `module` binds it is told by a second id, which owns nothing
-   (ImplicitQuantification.mark_module_name). */
+   (MPat.to_pat). */
 let info_ids = (p: t): list(Id.t) =>
   switch (p.term) {
   | Tuple(entries) => IdTagged.ids(p) @ TupleEntry.eq_ids(entries)
@@ -290,6 +290,14 @@ let rec bindings = (dp: t): Binding.s =>
 
 let bound_vars = (dp: t): list(Var.t) =>
   dp |> bindings |> List.map(~f=(b: Binding.t) => b.name);
+
+/* What a pattern binds, if it is one thing. */
+let only_binding = (dp: t): option(Binding.t) =>
+  switch (bindings(dp)) {
+  | [binding] => Some(binding)
+  | []
+  | [_, _, ..._] => None
+  };
 
 let get_duplicate_bindings = (pat: t) => {
   let bindings = bound_vars(pat);
