@@ -18,23 +18,20 @@ let scheduled: ref(list(Page.Update.t)) = ref([]);
 /* The page after an action, as Main.apply. */
 let act = (m: History.Model.t, action: Page.Update.t): History.Model.t => {
   let schedule_action = a => scheduled := scheduled^ @ [a];
-  switch (
+  let updated =
     History.Update.update(
       ~import_log=_ => (),
       ~get_log_and=_ => (),
       ~schedule_action,
       action,
       m,
-    )
-  ) {
-  | updated =>
-    History.Update.calculate(
-      ~schedule_action,
-      ~is_edited=updated.is_edit,
-      ~dynamics=true,
-      updated.model,
-    )
-  };
+    );
+  History.Update.calculate(
+    ~schedule_action,
+    ~is_edited=updated.is_edit,
+    ~dynamics=true,
+    updated.model,
+  );
 };
 let rec act_scheduled = (m: History.Model.t): History.Model.t =>
   switch (scheduled^) {
@@ -312,7 +309,10 @@ let outcome_faults =
     | (Some(Error(a)), Some(Error(b))) when String.equal(a, b) => None
     /* a cell that the page does not evaluate */
     | (None, None) => None
-    | _ =>
+    | (Some(Ok(_)), Some(Error(_)))
+    | (Some(Error(_)), Some(Ok(_)) | Some(Error(_)))
+    | (Some(_), None)
+    | (None, Some(_)) =>
       Some("result: " ++ show(now.value) ++ ", not " ++ show(due.value))
     };
   /* A failed evaluation leaves the samples of the one before. */
@@ -533,23 +533,8 @@ type world = {
   redos: list(Page.Model.t),
 };
 
-/* Whether two pieces have the same id. The parts of one tile, which has it
-   while they are apart, count once. */
-let shares_id = (e: Editor.t): bool => {
-  let rec ids = (seg: Segment.t) =>
-    List.concat_map(seg, ~f=p =>
-      switch (p) {
-      | Tile(t) => [
-          (t.id, t.shards),
-          ...List.concat_map(t.children, ~f=ids),
-        ]
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => [(Piece.id(p), [])]
-      }
-    );
-  List.contains_dup(ids(Zipper.zip(e.state.zipper)), ~compare=Poly.compare);
-};
+let shares_id = (e: Editor.t): bool =>
+  Test_ConfigurationMode.duplicate_ids(Zipper.zip(e.state.zipper)) > 0;
 /* The page after a step, and the one kept of that time if the step went
    back or forth to it. */
 let step = (w: world, step: step): (world, option(Page.Model.t)) =>
@@ -738,12 +723,9 @@ let exercise = (kind): Page.Model.t => {
         exercises: [model],
       }),
     );
-  switch (Test_SaveLeft.answer(kind)) {
-  | MakeActive(selection) => {
-      ...page,
-      selection,
-    }
-  | _ => Alcotest.fail("expected the selection of an editor")
+  {
+    ...page,
+    selection: Test_SaveLeft.answer_editor(kind),
   };
 };
 

@@ -37,15 +37,18 @@ let rec bad_tiles = (seg: Base.segment): list(string) =>
     seg,
   );
 
-let rec ids_of = (seg: Base.segment): list(Id.t) =>
+/* The shards of one tile have its id, also while they are apart. */
+let rec ids_of = (seg: Base.segment): list((Id.t, option(int))) =>
   List.concat_map(
     ~f=
       (p: Base.piece) =>
         switch (p) {
-        | Tile(t) => [t.id, ...List.concat_map(~f=ids_of, t.children)]
-        | Grout(g) => [g.id]
-        | Secondary(s) => [s.id]
-        | Projector(pr) => [pr.id]
+        | Tile(t) =>
+          List.map(t.shards, ~f=shard => (t.id, Some(shard)))
+          @ List.concat_map(~f=ids_of, t.children)
+        | Grout(g) => [(g.id, None)]
+        | Secondary(s) => [(s.id, None)]
+        | Projector(pr) => [(pr.id, None)]
         },
     seg,
   );
@@ -53,7 +56,7 @@ let rec ids_of = (seg: Base.segment): list(Id.t) =>
 let duplicate_ids = (seg: Base.segment): int => {
   let ids = ids_of(seg);
   List.length(ids)
-  - List.length(List.dedup_and_sort(~compare=Id.compare, ids));
+  - List.length(List.dedup_and_sort(~compare=Poly.compare, ids));
 };
 
 let well_formed = (config_type, ()) => {
