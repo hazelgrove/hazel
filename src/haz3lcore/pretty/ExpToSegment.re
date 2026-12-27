@@ -2143,7 +2143,7 @@ and parenthesize_mpat =
         ~show_ascriptions,
         inner,
       ),
-      paren_typ_assoc_at(~parenthesization, Precedence.max, t),
+      paren_typ_assoc_at(~parenthesization, ~is_last=true, Precedence.max, t),
     )
     |> rewrap;
   };
