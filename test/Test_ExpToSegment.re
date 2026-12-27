@@ -66,6 +66,20 @@ module TempGrammar =
 let tests = (
   "ExpToSegment",
   [
+    test_case("A test hint prints through a dynamic error", `Quick, () =>
+      TempGrammar.Exp.(
+        {
+          let show_hint = h =>
+            print_seg(exp_to_segment(hinted_test(bool(true), h)));
+          check(
+            Alcotest.string,
+            "hint",
+            show_hint(int(1)),
+            show_hint(dynamic_error_hole(int(1), DivideByZero)),
+          );
+        }
+      )
+    ),
     test_case(
       "TypToSegment highlights the changed temporary label",
       `Quick,
