@@ -15,6 +15,7 @@ module Model: {
     context_inspector: bool,
     instructor_mode: bool,
     benchmark: bool,
+    compiled_views: bool,
     show_log_panel: bool,
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
@@ -97,6 +98,7 @@ module Update: {
     | Assist
     | Elaborate
     | Benchmark
+    | CompiledViews
     | ContextInspector
     | InstructorMode
     | ShowLogPanel
