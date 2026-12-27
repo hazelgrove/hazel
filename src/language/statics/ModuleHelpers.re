@@ -108,65 +108,44 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   | Constructor(_) => pat
   };
 
-let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
-  Pat.bound_vars(FunctionSugar.binder(pat));
-
-let item_bound_names = (item: Mod.t): list(Var.t) =>
-  switch (item.term) {
-  | ModLet(pat, _) => modlet_bound_vars(pat)
-  | ModuleMod(mp, _) => MPat.names(mp)
-  | ModType(_, _)
-  | ModExp(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => []
-  };
-
-let collect_later_names = (items: list(Mod.t)): list(Var.t) =>
-  List.concat_map(items, ~f=item_bound_names);
-
+/* Only a later item shadows a name. Two occurrences in the same
+   pattern both reach the export tuple, where a repeat is marked. */
 let value_exports = (items: list(Mod.t)): list(value_export) => {
-  let rec go = (items: list(Mod.t)): list(value_export) =>
-    switch (items) {
-    | [] => []
-    | [item, ...rest] =>
-      let later_names = collect_later_names(rest);
-      let keep = name => !List.mem(later_names, name, ~equal=String.equal);
+  let add_item = (item: Mod.t, (later, exports)) => {
+    let add = (names, binding) => {
       let exports =
-        switch (item.term) {
-        | ModLet(pat, _) =>
-          /* Funlet: the whole binder carries the function's type (see
-             FunctionSugar.add_binder_infos). Searching it by name could
-             land on a parameter that shadows the function, e.g.
-             `let g(x)(g) = …`. */
-          let is_funlet = Option.is_some(FunctionSugar.detect(pat));
-          modlet_bound_vars(pat)
-          |> List.filter(~f=keep)
-          |> List.map(~f=name =>
-               {
-                 name,
-                 pat: is_funlet ? pat : pat_for_bound_name(name, pat),
-               }
-             );
-        | ModuleMod(mp, _) =>
-          let pat = MPat.to_pat(mp);
-          MPat.names(mp)
-          |> List.filter(~f=keep)
-          |> List.map(~f=name =>
-               {
-                 name,
-                 pat: pat_for_bound_name(name, pat),
-               }
-             );
-        | ModType(_, _)
-        | ModExp(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => []
-        };
-      exports @ go(rest);
+        List.fold_right(names, ~init=exports, ~f=(name, rest) =>
+          Set.mem(later, name)
+            ? rest
+            : [
+              {
+                name,
+                pat: binding(name),
+              },
+              ...rest,
+            ]
+        );
+      (List.fold(names, ~init=later, ~f=Set.add), exports);
     };
-  go(items);
+    switch (item.term) {
+    | ModLet(pat, _) =>
+      /* The whole function binder carries its type. Searching by name
+         could land on a parameter instead, as in let g(x)(g) = … */
+      switch (FunctionSugar.detect(pat)) {
+      | Some((fn, _, _)) => add(Pat.bound_vars(fn), _ => pat)
+      | None => add(Pat.bound_vars(pat), pat_for_bound_name(_, pat))
+      }
+    | ModuleMod(mp, _) =>
+      let pat = MPat.to_pat(mp);
+      add(MPat.names(mp), pat_for_bound_name(_, pat));
+    | ModType(_, _)
+    | ModExp(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => (later, exports)
+    };
+  };
+  List.fold_right(items, ~init=(String.Set.empty, []), ~f=add_item) |> snd;
 };
 
 let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {

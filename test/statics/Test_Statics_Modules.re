@@ -36,6 +36,59 @@ let test_shadowing =
     Some(prod_entries([labeled("x", string())])),
   );
 
+/* A name is exported at every occurrence in the last item binding it,
+   even if that pattern is itself in error. */
+let last_bindings = {
+  let program = items =>
+    "{ "
+    ++ String.concat(
+         ~sep="; ",
+         List.map(items, ~f=names =>
+           "let (" ++ String.concat(~sep=", ", names) ++ ") = (1, 2)"
+         ),
+       )
+    ++ " }";
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=100,
+    "exports are in order and only later items shadow them",
+    QCheck.make(
+      ~print=program,
+      QCheck.Gen.(
+        list_size(
+          1 -- 5,
+          list_size(
+            return(2),
+            oneof_list(Test_Statics_TypeEquality.labels),
+          ),
+        )
+      ),
+    ),
+    items => {
+      let expected =
+        List.concat_mapi(items, ~f=(i, names) =>
+          List.filter(names, ~f=name =>
+            !
+              List.mem(
+                List.concat(List.drop(items, i + 1)),
+                name,
+                ~equal=String.equal,
+              )
+          )
+        );
+      switch (type_of(parse_exp(program(items)))) {
+      | Some({ term: Prod(entries), _ }) =>
+        List.equal(
+          Option.equal(String.equal),
+          List.map(expected, ~f=Option.some),
+          List.map(entries, ~f=Language.TupleEntry.known_label_name),
+        )
+      | _ => false
+      };
+    },
+  );
+};
+
 /* Test type alias in module */
 let test_type_alias =
   fully_consistent_typecheck(
@@ -1454,7 +1507,8 @@ let test_module_param_base_typ_not_bound =
 
 let tests = (
   "Statics.Modules",
-  [
+  last_bindings
+  @ [
     /* Well-typed tests (Sections A, B) */
     test_empty_module,
     test_single_binding,
