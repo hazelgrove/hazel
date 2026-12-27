@@ -829,21 +829,22 @@ let chosen_when_typed = (case: case): bool =>
   List.exists(
     forms_of(case),
     ~f=({ kind, tokens, deciders }) => {
+      /* Use the same expansion table for type keywords like proof_of
+         as for derivations. An opener shared with Exp needs no context. */
+      let specific = sort =>
+        List.filter(tokens, ~f=t =>
+          Form.Expansion.is_leading(t.word)
+          && Option.is_some(Form.Expansion.try_get(sort, t.word))
+          && Option.is_none(Form.Expansion.try_get(Exp, t.word))
+        );
       let (chosen, deciders) =
         switch (kind) {
-        | T
-        | DT => (words_in(["rec", "poly", "abs"], tokens), deciders)
+        | T => (specific(Typ), deciders)
+        | DT => (specific(Drv(Typ)), deciders)
+        | DE => (specific(Drv(Exp)), deciders)
         | M
         | S => (words_in(["let", "type", "module"], tokens), deciders)
         | Rule => (words_in(["|"], tokens), deciders)
-        | DE => (
-            List.filter(tokens, ~f=t =>
-              Form.Expansion.is_leading(t.word)
-              && Option.is_some(Form.Expansion.try_get(Drv(Exp), t.word))
-              && Option.is_none(Form.Expansion.try_get(Exp, t.word))
-            ),
-            deciders,
-          )
         | E =>
           switch (tokens) {
           | [{ word: "hint", _ } as t, ...rest] => (
@@ -1516,8 +1517,8 @@ let any_order = {
   );
 };
 
-let example_case = ({ name, covers, examples, _ }: exception_) =>
-  Alcotest.test_case(name, `Slow, () =>
+let example_case = (~speed=`Slow, { name, covers, examples, _ }: exception_) =>
+  Alcotest.test_case(name, speed, () =>
     List.iter(
       examples,
       ~f=((example, failure)) => {
@@ -3576,6 +3577,26 @@ let tests = [
   ("Typing Order: Any Order", any_order),
   (
     "Typing Order: Known Exceptions",
-    List.map(known_exceptions, ~f=example_case),
+    List.map(known_exceptions, ~f=e => example_case(e))
+    @ [
+      example_case(
+        ~speed=`Quick,
+        {
+          name: "proof_of before the type that makes it a keyword",
+          covers: in_segment(chosen_when_typed),
+          shows: [Entering],
+          examples: [
+            (
+              example(
+                node(E, "type t = %t", [leaf(T, "proof_of")]),
+                ["type t ", "= proof_of"],
+                [2, 1],
+              ),
+              (Entering, In_segment("proof_of")),
+            ),
+          ],
+        },
+      ),
+    ],
   ),
 ];
