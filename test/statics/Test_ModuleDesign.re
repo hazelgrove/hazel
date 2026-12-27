@@ -894,6 +894,27 @@ let module_for_a_value =
        line("a module for a value, " ++ name, program, Errors(errors))
      );
 
+/* `_` names no module, declared or defined. */
+let nameless_module =
+  [
+    ("declared", "type S = { module _ : Int } in ()"),
+    ("defined", "module M = { module _ = { let x = 1 } } in ()"),
+  ]
+  |> List.map(~f=((name, program)) =>
+       line(
+         "a module without a name, " ++ name,
+         program,
+         Errors(["_: \"_\" isn't a valid token"]),
+       )
+     )
+  |> List.append([
+       line(
+         "a hole for a declared module's name",
+         "type S = { module ? : Int } in ()",
+         Runs("()"),
+       ),
+     ]);
+
 /* A signature and a module for it, drawn member by member: the module's is the
    right one or has a fault. */
 type member =
@@ -1504,6 +1525,7 @@ let tests = (
   @ checked_at
   @ one_value
   @ module_for_a_value
+  @ nameless_module
   @ [
     nested_in_modules("a module with a type", inner =>
       "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "

@@ -893,7 +893,10 @@ let from_a_wrong_application =
     () =>
     List.iter(
       [
-        ("1 : Int(Int).a", ["Type parameter application: TypParamApplyNonArrowKind"]),
+        (
+          "1 : Int(Int).a",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
         (
           "type P(a) = (b=a) in 1 : P(Int, Int).b",
           ["Type parameter application: TypParamApplyArityMismatch"],
