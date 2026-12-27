@@ -190,16 +190,12 @@ let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
 let settings = CoreSettings.on;
 let syntax = lazy(CachedSyntax.init(Zipper.init()));
 
-let perform_at = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
+let perform_at = (~root, ~syntax, z: Zipper.t, a: Action.t): Zipper.t =>
   switch (
     Perform.go(
       ~settings,
       ~statics=CachedStatics.empty,
-      ~syntax=
-        switch (a) {
-        | Move(Point(_)) => CachedSyntax.init(z)
-        | _ => Lazy.force(syntax)
-        },
+      ~syntax,
       ~root,
       a,
       {
@@ -212,7 +208,8 @@ let perform_at = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
   | Error(_) => z
   };
 
-let perform = perform_at(~root=Exp);
+let perform = (z, a) =>
+  perform_at(~root=Exp, ~syntax=Lazy.force(syntax), z, a);
 
 /* What is projected, as its code. */
 let print =
@@ -1994,7 +1991,7 @@ let gen_actions = (~size) => {
 
 let check_actions = ((root, text, actions)) => {
   let step = (z, a) => {
-    let z = perform_at(~root, z, a);
+    let z = perform_at(~root, ~syntax=CachedSyntax.init(z), z, a);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
     switch (unsettled(~root, seg)) {
     | None => z
