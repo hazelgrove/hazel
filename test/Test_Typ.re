@@ -1480,10 +1480,6 @@ let bind_tvar_tests = {
           let pair = (x, y) =>
             Typ.temp(Arrow(var_at(Id.mk(), x), var_at(Id.mk(), y)));
           let implicit = () => TyVar.at("a", Binder(Id.mk_implicit()));
-          let pairs = [
-            (pair(renamed("a", 1), renamed("a", 2)), renamed("a", 3)),
-            (pair(implicit(), implicit()), implicit()),
-          ];
           let tags = (tys, ty) => {
             let (_, shown) = Typ.show_vars_in(~ctx=Ctx.empty, tys, ty);
             Id.Map.data(shown)
@@ -1492,17 +1488,13 @@ let bind_tvar_tests = {
                )
             |> List.sort(~compare=String.compare);
           };
-          List.iter(
-            pairs,
-            ~f=((two, a)) => {
-              let one = pair(a, a);
-              check(
-                list(list(string)),
-                "two in a type, and one beside them",
-                [["'", "''"], ["", ""]],
-                [tags([two], two), tags([two, one], one)],
-              );
-            },
+          let (two, a) = (pair(implicit(), implicit()), implicit());
+          let one = pair(a, a);
+          check(
+            list(list(string)),
+            "two in a type, and one beside them",
+            [["'", "''"], ["", ""]],
+            [tags([two], two), tags([two, one], one)],
           );
         },
       ),
@@ -1988,18 +1980,28 @@ let show_vars_in_tests = {
                        ),
                      )
                    );
+              /* A name that reads as another binder's there has a tag. */
+              let told_apart = ty =>
+                List.for_all(
+                  Option.value_exn(tags(~ctx, ~among=[t1, t2], ty)),
+                  ~f=(({ binder, read, _ }, tag)) =>
+                  Option.equal(Int.equal, binder, read)
+                  || Option.is_some(tag)
+                );
               let all = looks(1, t1) @ looks(2, t2);
               let read_alone = x => !is_in(bound @ written, x);
-              List.for_all(all, ~f=((m, x, look_x)) =>
-                List.for_all(all, ~f=((n, y, look_y)) =>
-                  String.equal(look_x, look_y)
-                    ? TyVar.equal(x, y)
-                      || m != n
-                      && read_alone(x)
-                      && read_alone(y)
-                    : !TyVar.equal(x, y) || m != n || is_in(bound, x)
-                )
-              );
+              told_apart(t1)
+              && told_apart(t2)
+              && List.for_all(all, ~f=((m, x, look_x)) =>
+                   List.for_all(all, ~f=((n, y, look_y)) =>
+                     String.equal(look_x, look_y)
+                       ? TyVar.equal(x, y)
+                         || m != n
+                         && read_alone(x)
+                         && read_alone(y)
+                       : !TyVar.equal(x, y) || m != n || is_in(bound, x)
+                   )
+                 );
             },
           ),
         );

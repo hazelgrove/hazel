@@ -255,35 +255,6 @@ let tests = (
   "ImplicitQuantification.Display",
   [
     test_case(
-      "inspector hides implicit poly in elements of inconsistent types with setting off",
-      `Quick,
-      () => {
-        /* `id` has implicit `poly a -> a -> a` and `fun (x : Int) -> x` has
-           `Int -> Int`, which have no meet. */
-        let node =
-          inspect_exp(
-            ~show_implicit_quantifiers=false,
-            find_exp_info(
-              "let id : a -> a = fun x -> x in [id, fun (x : Int) -> x]",
-              ~f=info =>
-              Poly.equal(info.cls, Cls.Exp(ListLit))
-            ),
-          );
-        check(
-          list(string),
-          "no dimmed implicit quantifier",
-          [],
-          implicit_quantifier_texts(node),
-        );
-        check(
-          string,
-          "nor one in the text",
-          "Elements have inconsistent types: a -> a , Int -> Int",
-          words(node),
-        );
-      },
-    ),
-    test_case(
       "inspector hides outermost implicit poly on a term's own type when setting off",
       `Quick,
       () => {
@@ -473,27 +444,47 @@ let tests = (
       },
     ),
     test_case(
-      "with the setting on, an error shows each poly and does not tell them apart",
+      "an error between types that read the same says what differs, unless the polys show",
       `Quick,
       () => {
-        let src = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in type a = Int in let h : (b, c) -> (c, b) = f in h";
-        let shown = show_implicit_quantifiers =>
+        let shown = (show_implicit_quantifiers, src) =>
           words(
             inspect_exp(
               ~show_implicit_quantifiers,
-              find_exp_info(src, ~f=info =>
-                is_var("f", info) && !List.is_empty(info.marks)
-              ),
+              find_exp_info(src, ~f=info => !List.is_empty(info.marks)),
             ),
           );
-        check(
-          list(string),
-          src,
+        let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in type a = Int in let h : (b, c) -> (c, b) = f in h";
+        let dropped = "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = ? in g) in ";
+        let numbers = " have inconsistent types: Int -> Int , Int -> Int ; they take 1 and 0 type arguments";
+        List.iter(
           [
-            ": ( b , a ' ) -> ( a ' , b ) inconsistent with expected type ( b , c ) -> ( c , b ) ; expecting the type arguments in the order <b, c> , got <c, b>",
-            ": poly a, b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, c -> ( b , c ) -> ( c , b )",
+            (
+              swapped,
+              ": ( b , a ' ) -> ( a ' , b ) inconsistent with expected type ( b , c ) -> ( c , b ) ; expecting the type arguments in the order <b, c> , got <c, b>",
+            ),
+            (dropped ++ "[f, fun (x : Int) -> x]", "Elements" ++ numbers),
+            (
+              dropped ++ "case 1 | 1 => f | _ => fun (x : Int) -> x end",
+              "Branches" ++ numbers,
+            ),
+            (
+              "module M : { let f : a -> a } = { let f(x : a, y : b) = x } in M",
+              ": ( a , b ) -> a inconsistent with expected type a -> a",
+            ),
+            (
+              "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) -> x } in M",
+              ": a -> a inconsistent with expected type poly a , b -> a -> a",
+            ),
           ],
-          List.map([false, true], ~f=shown),
+          ~f=((src, expected)) =>
+          check(string, src, expected, shown(false, src))
+        );
+        check(
+          string,
+          "with the setting on",
+          ": poly a, b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, c -> ( b , c ) -> ( c , b )",
+          shown(true, swapped),
         );
       },
     ),
@@ -912,7 +903,7 @@ let g : b -> a -> ? = f in g|},
               "(typfun a -> fun (x : a) -> x)(1)",
               (info: Info.exp) =>
                 switch (info.user_term.term) {
-                | Parens({ term: TypFun(_), _ }) => true
+                | TypFun(_) => true
                 /* only the function, as it is written */
                 | _ => false
                 },

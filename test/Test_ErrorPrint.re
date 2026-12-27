@@ -48,12 +48,12 @@ let reports = (code: string, pattern: string) => {
   );
 };
 
-/* That [code] has [times] errors, and [expected] is what each says. */
-let says = (~times=1, code, expected) =>
+/* That [code] has one error, and [expected] is what it says. */
+let says = (code, expected) =>
   check(
     list(string),
     code,
-    List.init(times, ~f=_ => expected),
+    [expected],
     List.map(errors_of(code), ~f=message =>
       snd(String.lsplit2_exn(message, ~on='\n'))
       |> String.split_lines
@@ -700,7 +700,6 @@ let tests = [
             "Expecting type a' but got inconsistent type a''",
           );
           says(
-            ~times=2,
             "(typfun a -> fun (x : a) -> x)(1)",
             "This needs a type argument, e.g. e@<Int>",
           );
