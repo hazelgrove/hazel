@@ -161,6 +161,58 @@ let probe_card_case = (name, source, card, expected) =>
     expected,
   );
 
+/* SetModel stops at the outer projector. Edit the nested piece directly. */
+let set_nested = (id, model, z) => {
+  let inner =
+    Base.map_piece(~f_piece=(descend, piece) =>
+      switch (piece) {
+      | Projector(p) when Id.equal(id, p.id) =>
+        Base.Projector({
+          ...p,
+          model,
+        })
+      | _ => descend(piece)
+      }
+    );
+  ZipperBase.MapPiece.go(
+    fun
+    | Projector(p) => [
+        Projector({
+          ...p,
+          syntax: inner(p.syntax),
+        }),
+      ]
+    | piece => [piece],
+    z,
+  );
+};
+
+let set_model = (parsed: MakeTerm.t, kind, idx, z, model) => {
+  let nested =
+    if (ProjectorCore.Kind.is_refractor(kind)) {
+      None;
+    } else {
+      let id = List.nth_exn(parsed.projector_list, idx);
+      List.mem(Segment.ids(Zipper.zip(z)), id, ~equal=Id.equal)
+        ? None : Some(id);
+    };
+  switch (nested) {
+  | Some(id) => set_nested(id, model, z)
+  | None =>
+    ProjectorPerform.go(
+      parsed.term_data,
+      SetModel(idx, kind, model),
+      z,
+      parsed.projector_list,
+      ProjectorPerform.refractor_list(z),
+      ~elaborated=parsed.term,
+      ~root=Exp,
+    )
+    |> Result.ok
+    |> Option.value_exn
+  };
+};
+
 /* As in Test_Undo, a trailing space changes only the stored model. */
 let model_survives = (save, z, parsed: MakeTerm.t, kind, idx) => {
   let model = (syntax: MakeTerm.t, z) =>
@@ -172,19 +224,10 @@ let model_survives = (save, z, parsed: MakeTerm.t, kind, idx) => {
       idx,
     )
     |> Option.value_exn;
-  let changed = model(parsed, z) ++ " ";
-  let edited =
-    ProjectorPerform.go(
-      parsed.term_data,
-      SetModel(idx, kind, changed),
-      z,
-      parsed.projector_list,
-      ProjectorPerform.refractor_list(z),
-      ~elaborated=parsed.term,
-      ~root=Exp,
-    )
-    |> Result.ok
-    |> Option.value_exn;
+  let initial = model(parsed, z);
+  let changed = initial ++ " ";
+  let set = set_model(parsed, kind, idx);
+  let edited = set(z, changed);
   String.equal(
     PersistentZipper.to_string(edited),
     PersistentZipper.to_string(z),
@@ -196,24 +239,72 @@ let model_survives = (save, z, parsed: MakeTerm.t, kind, idx) => {
          String.equal(
            changed,
            model(MakeTerm.from_zip_for_sem(restored, ~root=Exp), restored),
-         );
+         )
+         && Option.is_none(save(set(restored, initial)));
        },
      );
+};
+
+let transient_changes = (save, z) => {
+  let id = Piece.id(List.hd_exn(Zipper.zip(z)));
+  let ephemeral =
+    Zipper.update_ephemerals(
+      map => Id.Map.set(map, ~key=id, ~data=Refractors.mk_entry(Probe)),
+      z,
+    );
+  Option.is_none(save(Zipper.move(Right, z) |> Option.value_exn))
+  && Option.is_none(save(Select.local(Right, z) |> Option.value_exn))
+  && Option.is_none(save(ephemeral));
+};
+
+let multi_survives = (save, original, z) => {
+  let toggle = z =>
+    Test_Editing.perform_one(Probe(ToggleManual), z)
+    |> Result.ok
+    |> Option.value_exn;
+  let added = toggle(z);
+  let ids = (z: Zipper.t) => z.refractors.multis.ids;
+  check(bool, "multi added", false, Id.Map.is_empty(ids(added)));
+  check(
+    bool,
+    "same placement after reparse",
+    true,
+    Option.is_none(
+      PersistentZipper.persist_changed(~original=toggle(original), added),
+    ),
+  );
+  let automatic =
+    Zipper.update_refractors(added, r =>
+      {
+        ...r,
+        autoprobe_target: List.map(Id.Map.to_alist(ids(added)), ~f=fst),
+      }
+    );
+  check(bool, "automatic anchor", true, Option.is_none(save(automatic)));
+  let saved = save(added) |> Option.value_exn;
+  let restored = PersistentZipper.unpersist(saved, ~root=Exp);
+  check(
+    bool,
+    "multi restored",
+    true,
+    Id.Map.equal(Poly.equal, ids(added), ids(restored)),
+  );
+  Option.is_none(save(toggle(restored)));
 };
 
 /* The same printed program gets new ids on reload. The manuals list is
    ordered by when the probes were added, independently of their position. */
 let reload_law =
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=200,
     "a reload changes nothing, and changing any model survives a save",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {
       let source =
-        "let x = ^^probe("
+        "let a = 1 in\nlet x = ^^probe("
         ++ Test_MenhirFuzz.fuzz_whitespace(choices, text)
-        ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(1))";
+        ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
       let original = parse(source);
       QCheck.assume(
         String.equal(PersistentZipper.to_string(original), source),
@@ -225,10 +316,11 @@ let reload_law =
       let survives = model_survives(save, reordered, parsed);
       Option.is_none(save(reloaded))
       && Option.is_none(save(reordered))
-      && survives(Probe, 0)
-      && survives(Probe, 1)
-      && survives(Fold, 0)
-      && survives(Fold, 1);
+      && transient_changes(save, reloaded)
+      && List.for_all([0, 1, 2], ~f=i =>
+           survives(Probe, i) && survives(Fold, i)
+         )
+      && multi_survives(save, original, reloaded);
     },
   );
 

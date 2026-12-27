@@ -22,6 +22,28 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
+/* A multi probe has no printed trigger. Compare its anchors and the
+   probes hidden by the user by piece position, ignoring automatic anchors
+   that follow the caret. Do no extra walk in the common case. */
+let multi_positions = (z: Zipper.t) => {
+  let r = z.refractors;
+  let anchors =
+    Id.Map.filteri(r.multis.ids, ~f=(~key, ~data as _) =>
+      !List.mem(r.autoprobe_target, key, ~equal=Id.equal)
+    );
+  if (Id.Map.is_empty(anchors)) {
+    [];
+  } else {
+    Zipper.unselect_and_zip(~erase_buffer=true, z)
+    |> Segment.IDs.all
+    |> List.filter_mapi(~f=(i, id) => {
+         let anchor = Id.Map.mem(anchors, id);
+         let hidden = Id.Map.mem(r.multis.suppressed, id);
+         anchor || hidden ? Some((i, anchor, hidden)) : None;
+       });
+  };
+};
+
 /* The printed triggers omit display state. Collect the models of manual
    probes and syntax projectors in print order, including those inside other
    projectors. The ids of the probed terms are left out: a text-backed
@@ -34,20 +56,18 @@ let text_and_models = (z: Zipper.t) => {
     Triggers.projector_to_invoke(p);
   };
   let refractor_seg_to_seg =
-    Triggers.refractor_seg_to_seg_with(
-      ~wrapper=({ kind, model }: Refractors.entry, seg) => {
-      record(model);
-      Triggers.refractor_to_invoke(~model, kind, seg);
-    });
+    Triggers.refractor_seg_to_seg_recording(~on_entry=entry =>
+      record(entry.model)
+    );
   let text =
     MarkerParse.to_text(~projector_to_segment, ~refractor_seg_to_seg, z);
-  (text, models^);
+  (text, (models^, multi_positions(z)));
 };
 
 let changed = (~text, ~models, z) => {
   let (current, current_models) = text_and_models(z);
   !String.equal(current, text)
-  || !List.equal(String.equal, current_models, Lazy.force(models));
+  || !Poly.equal(current_models, Lazy.force(models));
 };
 
 /* Leave untouched instructor cells to the exercise so later changes to

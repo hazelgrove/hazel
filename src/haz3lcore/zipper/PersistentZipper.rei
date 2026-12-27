@@ -5,7 +5,7 @@ type t = {
 };
 let to_string: Zipper.t => string;
 let persist: Zipper.t => t;
-/* `None` if text, manual probes and projector models still match `original`. */
+/* `None` if text, manual and multi probes, and projector models still match `original`. */
 let persist_changed: (~original: Zipper.t, Zipper.t) => option(t);
 let of_text: string => t;
 let of_slide_text: string => t;

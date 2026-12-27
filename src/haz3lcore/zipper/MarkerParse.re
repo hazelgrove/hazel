@@ -33,7 +33,7 @@ let default_implicit_hole = Token.implicit_hole_marker;
    markers. Projectors are unfolded to trigger syntax (`^^fold(body)`)
    by `Triggers.projector_to_invoke`, which `Printer.of_segment` uses
    by default; the parsers reconstruct the wrapper from that syntax. */
-let seg_to_text =
+let print =
     (
       ~implicit_hole=default_implicit_hole,
       ~refractors=[],
@@ -51,6 +51,9 @@ let seg_to_text =
     segment,
   );
 
+let seg_to_text = (~implicit_hole=?, ~refractors=?, segment) =>
+  print(~implicit_hole?, ~refractors?, segment);
+
 let to_text =
     (
       ~implicit_hole=default_implicit_hole,
@@ -59,7 +62,7 @@ let to_text =
       z: Zipper.t,
     )
     : string =>
-  seg_to_text(
+  print(
     ~implicit_hole,
     ~projector_to_segment?,
     ~refractor_seg_to_seg?,

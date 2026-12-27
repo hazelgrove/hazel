@@ -319,6 +319,36 @@ let slide_models = () => {
   let original = load(defaults);
   let zipper = (cell: Web.CellEditor.Model.t) =>
     cell.editor.editor.state.zipper;
+  let colors = CM.Model.get_current_config(original) |> snd |> zipper;
+  /* The slide starts with comments. Put the caret on the first let. */
+  let seg = Zipper.zip(colors);
+  let multi =
+    Move.jump_to_id_indicated(
+      colors,
+      Segment.root_id(Segment.skel(seg), seg),
+    )
+    |> Option.value_exn
+    |> Test_Editing.perform_one(Probe(ToggleManual))
+    |> Result.ok
+    |> Option.value_exn;
+  check(
+    bool,
+    "multi on Colors",
+    false,
+    Id.Map.is_empty(multi.refractors.multis.ids),
+  );
+  let cell = Web.CellEditor.Model.mk(Editor.Model.mk(multi, ~root=Exp));
+  let (_, stored) =
+    CM.Model.persist({
+      ...original,
+      configs: [(ColorScheme, cell)],
+    });
+  check(
+    bool,
+    "save the multi alone",
+    true,
+    Option.is_some(snd(List.hd_exn(stored))),
+  );
   let edit = ((ct, cell)) => {
     let z = zipper(cell);
     let edited =
