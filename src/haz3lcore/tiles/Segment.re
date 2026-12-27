@@ -91,13 +91,18 @@ let fold_right = (f, xs, acc) =>
   List.fold_left(~f=(acc, x) => f(x, acc), ~init=acc, List.rev(xs));
 let rev = List.rev;
 
+/* A retained piece is scanned for each delimiter search. Incomplete
+   tiles also have their missing shards rebuilt and searched. */
 let incomplete_tiles =
-  List.filter_map(
-    ~f=
-      fun
-      | Piece.Tile(t) when !Tile.is_complete(t) => Some(t)
-      | _ => None,
-  );
+  List.filter_map(~f=p => {
+    TypingWork.add(4);
+    switch (p) {
+    | Piece.Tile(t) when !Tile.is_complete(t) =>
+      TypingWork.add(20);
+      Some(t);
+    | _ => None
+    };
+  });
 
 /* Stack-safe accumulator traversal (preserves traversal order): segments can
  * be tens of thousands of pieces and stdlib concat/concat_map recursion
@@ -603,6 +608,18 @@ and remold_typ_uni =
       /* Such as the `;` after `type T = Int` in a module, which the parent
          reads. */
       | None => (acc, shape, seg)
+      /* In {module M : Int ()}, start a new operand as after a
+         signature separator. Passing on Int's convex shape would
+         make () a call on the annotation. */
+      | Some(t)
+          when
+            parent_sorts == [Sort.MPat, Sig]
+            && shape == Convex
+            && Tile.is_empty_tuple_shaped(t) => (
+          acc,
+          Nib.Shape.concave(),
+          seg,
+        )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       /* An infix operator, so what comes before it is convex: a type, or
          the hole a missing one gets. */
@@ -1000,6 +1017,16 @@ and remold_mpat_uni =
       )
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
+      | None
+          when
+            is_unmolded(t)
+            && (shape != Convex || fst(Tile.shapes(t)) != Convex) =>
+        remold_mpat_uni(
+          [hd, ...acc],
+          snd(Tile.shapes(t)),
+          tl,
+          parent_sorts,
+        )
       | None => (acc, shape, seg)
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some(t) =>
@@ -1149,12 +1176,13 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
    Memoization is likely not a net win here anyway: the cache key is a full segment list
    (expensive structural comparison) and segments change on every edit, so hit rates
    are low. Revisit with profiling data if performance is a concern. */
-let skel = (~sort=Sort.Exp, seg) => {
+let indexed_pieces = seg =>
   seg
   |> List.mapi(~f=(i, p) => (i, p))
-  |> List.filter(~f=((_, p)) => !Piece.is_secondary(p))
-  |> Skel.mk(~sort);
-};
+  |> List.filter(~f=((_, p)) => !Piece.is_secondary(p));
+
+let skel = (~sort=Sort.Exp, seg) => Skel.mk(~sort, indexed_pieces(seg));
+let pending = (~sort, seg) => Skel.pending(~sort, indexed_pieces(seg));
 
 module Trim = {
   type seg = t;
@@ -1525,26 +1553,22 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
+/* Completion can recognize the former owner of a freed delimiter
+   without adding a field to every tile. Its index distinguishes two
+   delimiters from the same form. */
+let freed_id = (t: Tile.t) =>
+  Id.derive(~salt="freed-shard-" ++ Int.to_string(Tile.l_shard(t)), t.id);
+
 /* A delimiter whose form has lost its first token, and which is a form by
  * itself where it stands (the `=` of a label, the `->` in a type, `>`), is that
  * again, as reading the text anew makes it: the `=` that a `let` took is a
  * label's once the word is `letter`. Should the word be a `let` again, `rescan`
  * finds the `=` by its text. `opened` has the forms around that have their
  * first token, and `sort` is that of the place. The molds are to be right. */
-let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
+let set_free = (~next_sort, ~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   let is_lost = (opened, t: Tile.t) =>
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
   let freed = ref(false);
-  let next_sort = (sort, t: Tile.t) =>
-    /* A dot takes just one label (remold_label_uni). Keep the surrounding
-       sort across both, so the = after T.a can stand alone when module
-       becomes modules. */
-    if (is_unmolded(t)) {
-      sort;
-    } else {
-      let right = snd(Tile.nibs(t)).sort;
-      Sort.equal(right, Label) ? sort : right;
-    };
   let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
@@ -1553,8 +1577,15 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
       if (Form.is_compound([token], sort)) {
         freed := true;
         let (form, own_sort) = Form.classify_label(sort, [token]);
-        let free: Tile.t = {
+        /* A later shard can acquire another opener and free a second
+           delimiter at the same index. Give this release a fresh pair
+           of ids, so both freed tokens can coexist. */
+        let t = {
+          ...t,
           id: Id.mk(),
+        };
+        let free: Tile.t = {
+          id: List.is_empty(t.children) ? t.id : freed_id(t),
           form,
           sort: own_sort,
           shards: [0],
@@ -1613,11 +1644,7 @@ let take_back = (seg: t): t => {
              | Grout(_)
              | Projector(_) => false,
          );
-  let owed_by = (t: Tile.t): Tile.t => {
-    ...t,
-    shards: [Tile.l_shard(t) - 1],
-    children: [],
-  };
+  let owed_by = (t: Tile.t) => Tile.shard_of(t, Tile.l_shard(t) - 1);
   /* From right to left, the innermost form first */
   let (_, seg', taken) =
     List.fold_right(
@@ -1628,7 +1655,8 @@ let take_back = (seg: t): t => {
             Poly.equal(
               Tile.label(t),
               [Tile.token(shard, Tile.l_shard(shard))],
-            ) => (
+            )
+            && Id.equal(t.id, freed_id(shard)) => (
           Tile.l_shard(shard) > 1 ? [owed_by(shard), ...owed] : owed,
           [Piece.Tile(shard), ...acc],
           true,
@@ -1855,6 +1883,31 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
+/* On entry the next operator is unknown. Keep the invocation's pair
+   on a compound argument and pin the group itself. */
+let probe_argument = (~loading, seg: t) => {
+  let tree = skel(seg);
+  let (lo, hi) = Skel.range(tree);
+  let root = List.nth_exn(seg, Aba.first_a(Skel.root(tree)));
+  /* A call already ends in its own delimiter and is one operand.
+     Its probe must sample the application to see arguments and frames.
+     Grouping a labeled entry would construct a singleton tuple. */
+  let single =
+    switch (root) {
+    | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
+    | Tile(t) => Tile.is_tuple_label_eq(t)
+    | _ => false
+    };
+  /* On disk, the invocation is only a decoration. Any pair in the
+     program has already been printed inside it. */
+  if (loading || lo == hi || single) {
+    (Piece.id(root), seg);
+  } else {
+    let group = mk_duo(sort_of(tree, seg), seg);
+    (Piece.id(group), [group]);
+  };
+};
+
 let unparenthesize = (seg: t): t =>
   switch (seg) {
   | [piece] => Piece.unparenthesize(piece)
@@ -1955,6 +2008,7 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
     switch (ps) {
     | [] => None
     | [p, ...rest] =>
+      TypingWork.add(1);
       if (Id.equal(Piece.id(p), id)) {
         Some((seg, i, p));
       } else {
@@ -1967,7 +2021,7 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
         | Some(r) => Some(r)
         | None => go(i + 1, rest)
         };
-      }
+      };
     };
   go(0, seg);
 };
@@ -2028,25 +2082,45 @@ module IDs = {
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
-  let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
+  let replace = (~make=Id.mk, seg: t): (t, Id.Map.t(Id.t)) => {
     let renaming = ref(Id.Map.empty);
+    /* Visit the owner before the delimiters it can take back. Only
+       enter a derived id in renaming if that delimiter really exists. */
+    let released = ref(Id.Map.empty);
     let fresh = id =>
       switch (Id.Map.find(renaming^, id)) {
       | Some(id) => id
       | None =>
-        let new_id = Id.mk();
+        let new_id =
+          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=make);
         renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
         new_id;
       };
-    let rec segment = (seg: t): t => List.map(~f=piece, seg)
+    let rec segment = (seg: t): t =>
+      fold_right((p, rest) => [piece(p), ...rest], seg, [])
     and piece = (p: Piece.t): Piece.t =>
       switch (p) {
       | Tile(t) =>
+        let id = fresh(t.id);
+        if (Tile.l_shard(t) > 1) {
+          List.iter(Tile.left_missing_shards(t), ~f=shard =>
+            released :=
+              Id.Map.set(
+                released^,
+                ~key=freed_id(shard),
+                ~data=
+                  freed_id({
+                    ...shard,
+                    id,
+                  }),
+              )
+          );
+        };
         Tile({
           ...t,
           children: List.map(~f=segment, t.children),
-          id: fresh(t.id),
-        })
+          id,
+        });
       | Grout(grout) =>
         Grout({
           ...grout,

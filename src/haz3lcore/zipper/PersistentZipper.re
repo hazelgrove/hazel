@@ -72,6 +72,7 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
   switch (
     FastParse.parsed_of_text(
       ~materialize=Triggers.invoked_projector,
+      ~loading=true,
       ~collect_refractors=true,
       ~root,
       text,
@@ -88,8 +89,8 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
        (Segment.skel fails). First save adds the final marker. */
     Some(
       Zipper.unzip(~direction=Left, segment)
-      |> Zipper.remold_regrout(Left, ~root)
-      |> Triggers.apply_refractors(refractors),
+      |> Triggers.apply_refractors(refractors)
+      |> Zipper.remold_regrout(Left, ~root),
     )
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
