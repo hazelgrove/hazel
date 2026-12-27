@@ -182,38 +182,38 @@ All five use 500/3000 cases from `arb_match` (Test_CoverageLaws.re:194–303), w
 
 ### A match called complete has an arm for every value (Test_CoverageLaws.re:308)
 
-**Statement.** If coverage returns Exhaustive, every listed representative must match at least one arm.
+**Statement.** Whenever the checker calls a match complete, every value in the test’s list for that type must match at least one arm.
 **Inputs.** Shared match generator and `covered` at 299.
 **Exceptions.** Every other verdict passes, as does an empty value domain.
-**For us.** Readable yes | Claims more no within the generated pattern distinctions | Weak alone against always reporting a missing case.
+**For us.** Readable yes | Claims more no within the generated pattern distinctions | Weak in the other direction, for example a false missing-case report for `true` and `false` together. The next law would reject that report.
 
 ### A missing-case example stands for a value without an arm (Test_CoverageLaws.re:318)
 
-**Statement.** Each inexhaustive verdict must supply a translatable pattern which, unless the type contains void, matches at least one uncovered representative.
+**Statement.** Whenever the checker reports a missing case it must supply a pattern the test can interpret. Unless the type contains an empty sum, that pattern must match at least one listed value that no arm handles.
 **Inputs.** Shared matches, `of_example` at 131–158 strips tuple labels and converts lists to cons chains.
 **Exceptions.** Exhaustive passes. Translation precedes the void exemption (62–74, 322–329). Unsupported forms fail.
-**For us.** Readable yes | Claims more at 319 for types containing void, explicitly qualified at 314–317 | Weak against always reporting a wildcard for genuinely incomplete matches. It could also reject a valid missing example of 4 for the sole arm 0 on Int, since 4 is absent.
+**For us.** Readable yes | Claims more no, 314–317 explicitly excludes empty parts | Potentially wrong if the checker chooses a different valid example. With only the arm `0` on integers, `4` is a valid witness but fails because it is absent from the list.
 
 ### A missing-case example has the labels known of its type (Test_CoverageLaws.re:332)
 
-**Statement.** An inexhaustive verdict must yield a pattern whose aligned tuples have the type's arity and known labels in order, unlabeled elsewhere, recursing through aligned tuple fields, cons cells and recognized sum applications with payloads.
+**Statement.** For a reported missing case, each tuple reached by following the type through tuple fields, list heads and tails and constructor arguments must have the right length and exactly the known labels in order.
 **Inputs.** Shared matches, `has_labels_of` at 162–192.
 **Exceptions.** Exhaustive passes. Wrong sum applications in the matched branch fail, but unrecognized shape pairs default to true.
-**For us.** Readable yes | Claims more at 190–191 and 333 since this law never invokes `of_example` to reject other forms | Weak against hiding a mislabeled tuple under parentheses.
+**For us.** Readable yes | Claims more at 189–190 and 333, since the form check cited in the comment runs only in the previous law | Weak against losing labels inside a list literal. The helper descends into cons patterns only. Test_Coverage.re:789 pins a particular nested list example.
 
 ### Every value of an arm marked redundant has an earlier arm (Test_CoverageLaws.re:340)
 
 **Statement.** For every reported redundant index, every listed representative matching that arm must also match some preceding arm.
 **Inputs.** Shared matches with zero-based prefixes at 343–351.
 **Exceptions.** No reported index or no matching value makes the corresponding universal check empty.
-**For us.** Readable yes | Claims more no within these pattern distinctions | Weak alone against reporting no redundancies.
+**For us.** Readable yes | Claims more no within these pattern distinctions | Weak against missing a redundant arm covered by two earlier ones together, for example a wildcard following true and false. Only reported indices are inspected.
 
 ### An arm that repeats an earlier one is marked redundant (Test_CoverageLaws.re:354)
 
 **Statement.** Each arm structurally equal to one in its prefix must have its index in the reported redundant rows.
 **Inputs.** Shared matches, structural membership via `open Poly` at 2 and 356–360.
 **Exceptions.** No repetition requires nothing.
-**For us.** Readable yes | Claims more no | Weak against reporting only exact duplicates, missing the second arm in wildcard followed by true. That implementation also passes the preceding soundness check.
+**For us.** Readable yes | Claims more no | Weak against missing a more specific arm after a wildcard because those patterns differ. Test_Coverage.re:392–404 separately requires a redundant mark for a list pattern.
 
 ## Annotations
 
