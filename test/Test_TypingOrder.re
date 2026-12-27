@@ -4659,10 +4659,11 @@ let tests = [
         )
       ),
       Alcotest.test_case(
-        "reuse unchanged probed code in an update", `Quick, () => {
+        "an update keeps old probes on reused code and new probes on new code", `Quick, () => {
         List.iter(
           [
             ("let f = a in f", "^^probe(a)", "let f = a in f", 0),
+            ("let f = a in f", "^^probe(b)", "let f = ^^probe(b) in f", 1),
             (
               "let f = fun x -> x + 1 in f",
               "fun x -> ^^probe(x) + 2",
@@ -4685,7 +4686,7 @@ let tests = [
               |> Result.ok
               |> Option.value_exn;
             Alcotest.(check(string))(
-              "as on dev",
+              "probes on the intended code",
               expected,
               MarkerParse.to_text(z),
             );
