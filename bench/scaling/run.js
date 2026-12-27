@@ -31,10 +31,10 @@ function scaling(...args) {
 }
 
 async function main() {
-  // Also checks the counter itself.
+  // Also checks the counter itself, and the cache hit on a caret move.
   const list = await scaling("--list");
   if (!list.ok) {
-    console.log(`Scaling check FAILED to start:\n${list.output}`);
+    console.log(`Scaling check FAILED before any family ran:\n${list.output}`);
     return 1;
   }
   const families = named.length ? named : list.output.trim().split("\n");

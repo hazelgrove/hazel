@@ -220,8 +220,7 @@ let pre_op_tile = (id, sort, op): Piece.t =>
   op_tile_of(id, pre_op_form(sort, op));
 
 /* The precedence of the tile an infix operator prints as (op_tile). */
-let operator_precedence = (sort: Sort.t, op: Token.t): Precedence.t => {
-  let (form, sort) = infix_op_form(sort, op);
+let operator_precedence = ((form, sort): (Form.t, Sort.t)): Precedence.t => {
   switch (Form.mold_of(form, sort).nibs) {
   | ({ shape: Concave(p), _ }, _) => p
   /* never an infix operator's: see infix_op_form */
@@ -271,11 +270,23 @@ let is_hole_application = pieces =>
   | _ => false
   };
 
-/* Whether a hole's operator is an expression's also between types: it ends a
-   type before it (`x:a == y`). */
-let operator_ends_type = (ann: IdTagged.IdTag.t): bool =>
+/* Only shared infix forms need disambiguation by their operands. A
+   stranded delimiter (`1:a -> 1(z)`) keeps the printed fallback mold. */
+let hole_infix = (sort, pieces, op) => {
+  let host = infix_op_form(sort, op);
+  switch (host) {
+  | (TokInfix(_) | Tok(_), _) => host
+  | _ =>
+    let inferred = operator_sort(sort, pieces);
+    Sort.equal(inferred, sort) ? host : infix_op_form(inferred, op);
+  };
+};
+
+/* An expression operator ends a type before it (`x:a == y`). */
+let operator_ends_type =
+    (~form=infix_op_form(Sort.Typ), ann: IdTagged.IdTag.t): bool =>
   Option.exists(op_lexeme(ann), ~f=op =>
-    Sort.equal(snd(infix_op_form(Sort.Typ, op)), Sort.Exp)
+    Sort.equal(snd(form(op)), Sort.Exp)
   );
 
 /* Whether a hole's pieces would be items of their own in a module or a
@@ -298,7 +309,7 @@ let hole_precedence =
   | _ when is_hole_application(pieces) => Precedence.ap
   | (Some(op), [_]) =>
     prefix_operator_precedence(operator_sort(sort, pieces), op)
-  | (Some(op), _) => operator_precedence(operator_sort(sort, pieces), op)
+  | (Some(op), _) => operator_precedence(hole_infix(sort, pieces, op))
   | (None, _) => Precedence.concave_grout
   };
 
@@ -372,8 +383,7 @@ let holes_searched = ref(0);
 let looser = (a: option(Precedence.t), b: option(Precedence.t)) =>
   Option.merge(a, b, ~f=Int.max);
 
-/* How often a type was searched for what its end leaves open (before_type), for
-   the test that a chain of arrows prints in linear time. */
+/* Type visits in before_type and holds_terms, for the work tests. */
 let types_searched = ref(0);
 
 /* Use Precedence.re to work out where your construct goes here. Read off terms
@@ -653,8 +663,20 @@ let paren_pat_at =
   switch (parenthesization) {
   | Structural => pat
   | Defensive =>
-    external_precedence(Pat(pat)) >= internal_precedence
-      ? Pat.fresh(Parens(pat)) : pat
+    if (external_precedence(Pat(pat)) < internal_precedence) {
+      pat;
+    } else {
+      switch (pat.term) {
+      /* When only the type crosses the boundary, close it there. Around
+         the pattern, parens would also change how a trailing term reads
+         (the body of the function in `{ let x : fun y -> y : z }`). */
+      | Asc(p, t) when Precedence.asc < internal_precedence => {
+          ...pat,
+          term: Asc(p, Typ.fresh(Parens(t))),
+        }
+      | _ => Pat.fresh(Parens(pat))
+      };
+    }
   };
 
 let paren_pat_assoc_at =
@@ -692,6 +714,7 @@ let paren_param =
    expressions after the `->`. Outside a binder that is so where the `:` cannot
    take the hole's first piece from it: `x : Int !: 1`, `1 : fun x -> 1`. */
 let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
+  incr(types_searched);
   let go = holds_terms(~in_binder);
   switch (typ.term) {
   | Unknown(Hole(MultiHole(pieces))) =>
@@ -943,6 +966,8 @@ let paren_juxtaposed =
   switch (parenthesization) {
   | Structural => pieces
   | Defensive =>
+    let operator_ends_type =
+      operator_ends_type(~form=hole_infix(sort, pieces));
     let pieces = List.mapi(pieces, ~f=operand);
     /* In a type binder a `:` is no ascription, and no type goes on after it. */
     operator_ends_type(ann) || Sort.equal(sort, TPat)
@@ -1155,7 +1180,7 @@ let rec parenthesize =
     enclosed(inner);
   | Dot(e, l) =>
     Dot(
-      parenthesize(e) |> paren_at(Precedence.dot),
+      parenthesize(e) |> paren_assoc_at(Precedence.dot),
       parenthesize_label(~beside=Precedence.dot, l),
     )
     |> rewrap
@@ -1759,7 +1784,7 @@ and parenthesize_typ =
   };
   /* A binder takes in all that comes after it. */
   let binder_body = t =>
-    holds_terms(~in_binder=true, t)
+    parenthesization == Structural || holds_terms(~in_binder=true, t)
       ? t : paren_typ_assoc_at(Precedence.type_binder, t);
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
@@ -2713,6 +2738,21 @@ let without_fixpoint_mark = (name: string): string => {
   String.chop_suffix_if_exists(name, ~suffix="+") ++ type_arguments;
 };
 
+let hide_matching_fixpoint = (e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Let(p, { term: FixF(bound, def, _), _ }, body)
+      when
+        Pat.fast_equal(
+          StaticsBase.without_inserted_casts(p),
+          StaticsBase.without_inserted_casts(bound),
+        ) => {
+      ...e,
+      term: Let(p, def, body),
+    }
+  /* Other expressions, including explicit fixpoints with a different binder. */
+  | _ => e
+  };
+
 let fold_fun_if = (condition, f_name: string, pieces, exp) =>
   switch (condition) {
   | `Fold =>
@@ -3421,12 +3461,12 @@ let hole_pieces =
   };
 };
 
-/* The module name a `let` pattern binds when it is a capitalized variable,
-   with the type it is ascribed (`module M : T = …` elaborates to
-   `let M : T = …`). */
+/* Elaboration marks module names, including lowercase ones for which a
+   `let` could implicitly quantify the definition. A capitalized variable
+   also needs `module` because `let M` reads as a constructor. */
 let rec module_binder = (p: Pat.t): option(MPat.t) =>
   switch (p.term) {
-  | Var(name) when Token.is_ctr(name) =>
+  | Var(name) when Token.is_ctr(name) || MPat.names_module(p) =>
     Some({
       annotation: p.annotation,
       term: Var(name),
@@ -3725,8 +3765,6 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
-  /* Elaboration turns `module M = e in body` into a `let` binding the
-     variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
     switch (module_binder(p)) {
     | Some(m) =>
@@ -5609,16 +5647,7 @@ let any_to_segment =
     | Asc(x, _) when hidden_asc => x
     /* The fixpoint added by elaboration binds the same pattern, possibly
        with a cast inserted by cast_param. Compare before adding parens. */
-    | Let(p, { term: FixF(bound, def, _), _ }, body)
-        when
-          settings.hide_fixpoints
-          && Pat.fast_equal(
-               StaticsBase.without_inserted_casts(p),
-               StaticsBase.without_inserted_casts(bound),
-             ) => {
-        ...e,
-        term: Let(p, def, body),
-      }
+    | Let(_) when settings.hide_fixpoints => hide_matching_fixpoint(e)
     | Asc(_)
     | Filter(Filter(_), _)
     | Invalid(_)
