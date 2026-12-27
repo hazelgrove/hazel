@@ -785,10 +785,13 @@ and gen_stuck = (t: ty, st): string => {
       Poly.equal(t, Int) ? "true" : "1",
       show(t),
     );
-  pick(
-    ["?", "nope", Poly.equal(t, Int) ? "(1 / 0)" : miscast, miscast],
-    st,
-  );
+  let partial =
+    switch (t) {
+    | Int => pick(["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}], st)
+    | Bool => "(forall x -> true)"
+    | _ => miscast
+    };
+  pick(["?", "nope", partial, miscast], st);
 }
 /* An operator, which may leave out one of its parts. Division and powers have no
    value for some numbers on the right, so those are written here. Not Nat and

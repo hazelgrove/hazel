@@ -95,6 +95,7 @@ let cast = (e, v: Exp.t, t, reason) =>
       when callable(v) => reason
   | (Constructor(_) | Asc(_), Poly(_))
       when Option.is_some(Ascriptions.cast_constructor(e)) => reason
+  | (ListLit(_) | Cons(_), List(_)) => raise(Unexplained(e))
   | _ when Option.is_some(reason) => reason
   | (Tuple(_), Prod(fields))
       when List.exists(fields, ~f=TupleEntry.label_unknown) =>
@@ -102,6 +103,41 @@ let cast = (e, v: Exp.t, t, reason) =>
   | _ when incompatible(v, t) => failed
   | _ => raise(Unexplained(e))
   };
+
+/* Check the operation recorded inside an error hole. It was run
+   already, so its arguments must witness this very domain error. */
+let domain_error = (op: Exp.t, err) => {
+  let gives =
+    fun
+    | Error(why) => InvalidOperationError.equal(why, err)
+    | Ok(_) => false;
+  switch (op.term) {
+  | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
+    switch (Operators.semantics_of_bin_op(op)) {
+    | Defined(k, l, _, f) =>
+      Option.exists(Atom.unbox(k, x), ~f=x =>
+        Option.exists(Atom.unbox(l, y), ~f=y => gives(f(x, y)))
+      )
+    | DefinedPoly(_)
+    | Undefined(_) => false
+    }
+  | UnOp(op, { term: Atom(x), _ }) =>
+    switch (Operators.semantics_of_un_op(op)) {
+    | Defined(k, _, f) =>
+      Option.exists(Atom.unbox(k, x), ~f=x => gives(f(x)))
+    | Undefined(_) => false
+    }
+  | Ap(_, { term: BuiltinFun(name), _ }, v) =>
+    Option.exists(Util.VarMap.lookup(Builtins.forms_init, name), ~f=f =>
+      switch (f(v)) {
+      | Some({ term: DynamicErrorHole(_, why), _ }) =>
+        InvalidOperationError.equal(why, err)
+      | _ => false
+      }
+    )
+  | _ => false
+  };
+};
 
 let rec check = (info, e: Exp.t): option(reason) => {
   let go = check(info);
@@ -145,7 +181,15 @@ let rec check = (info, e: Exp.t): option(reason) => {
     Option.is_none(Environment.lookup(Builtins.env_init, x))
       ? Some(Unbound) : stuck()
   | Constructor(_, None | Some(None)) => Some(Unbound)
-  | DynamicErrorHole(_) => Some(Undefined_operation)
+  | DynamicErrorHole(op, err) =>
+    if (domain_error(op, err)) {
+      Some(Undefined_operation);
+    } else {
+      stuck();
+    }
+  /* A universal proposition has no computational interpretation.
+     It is a proof obligation, not a finite loop. */
+  | Forall(_) => Some(Undefined_operation)
   | DrvQuote(drv, _) =>
     Drv.Any.contains_hole(drv)
       ? Some(Hole) : Types.check_quotes(drv) ? None : stuck()
@@ -221,9 +265,20 @@ let rec check = (info, e: Exp.t): option(reason) => {
     switch (l.term, v.term) {
     | (EmptyHole | MultiHole(_) | Invalid(_), _) => Some(Hole)
     | (ExplicitNonlabel, _) => Some(Marked)
-    | (Label(name), Tuple(es))
-        when Option.is_some(TupleEntry.find(name, es)) =>
-      stuck()
+    | (Label(name), Tuple(es)) =>
+      switch (
+        List.count(es, ~f=entry =>
+          Option.equal(
+            String.equal,
+            TupleEntry.known_label_name(entry),
+            Some(name),
+          )
+        )
+      ) {
+      | 1 => stuck()
+      | 0 => both(why, failed)
+      | _ => Some(Marked)
+      }
     | (Label(_), ListLit(_)) => stuck()
     | (Label(_), _) => both(why, failed)
     };
@@ -255,8 +310,7 @@ let rec check = (info, e: Exp.t): option(reason) => {
   | HintedTest(_)
   | Module(_)
   | ModuleExp(_)
-  | Deferral(_)
-  | Forall(_) => stuck()
+  | Deferral(_) => stuck()
   };
 };
 

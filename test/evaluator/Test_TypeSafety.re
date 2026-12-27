@@ -14,7 +14,23 @@ type said = {
   /* the first part that its own types do not allow */
   misfit: option(string),
 };
-let read = (e: Exp.t): said => {
+let label_hole =
+  Typ.somewhere(t =>
+    switch (Typ.term_of(t)) {
+    | Prod(es) => List.exists(es, ~f=TupleEntry.label_unknown)
+    | _ => false
+    }
+  );
+let variables = (a, b) =>
+  List.fold(
+    Typ.free_vars(a) @ Typ.free_vars(b), ~init=Ctx.empty, ~f=(ctx, x) =>
+    Typ.bind_apart(ctx, Var(x) |> TPat.temp)
+  );
+let read = (~source=?, e: Exp.t): said => {
+  let unmarked =
+    Option.exists(source, ~f=info =>
+      List.is_empty(Statics.Map.error_ids(info))
+    );
   let misfit = ref(None);
   let note = why =>
     if (Option.is_none(misfit^)) {
@@ -31,9 +47,32 @@ let read = (e: Exp.t): said => {
           String.concat(~sep=" and ", List.map(ts, ~f=Typ.pretty_print)),
         )
       )
-    | Cast(_) => ()
+    | Cast(from, to_) =>
+      /* Retain the stronger check of the elaboration of a complete
+         program. A mark can introduce a failing cast. A label hole
+         can still change the placement of the tuple's other entries. */
+      if (unmarked
+          && !Typ.is_consistent(variables(from, to_), from, to_)
+          && !label_hole(from)
+          && !label_hole(to_)) {
+        note(() =>
+          Printf.sprintf(
+            "unmarked cast from %s to %s in %s",
+            Typ.pretty_print(from),
+            Typ.pretty_print(to_),
+            Types.text(e),
+          )
+        );
+      }
     };
-  let typ = Types.type_of(~gradual=true, ~at, Lazy.force(Types.builtins), e);
+  let typ =
+    Types.type_of(
+      ~gradual=true,
+      ~residual=Option.is_none(source),
+      ~at,
+      Lazy.force(Types.builtins),
+      e,
+    );
   {
     typ,
     misfit: misfit^,
@@ -41,8 +80,8 @@ let read = (e: Exp.t): said => {
 };
 
 /* Why `e` is not of type `typ`, if it is not */
-let not_of_type = (e: Exp.t, typ: Typ.t): option(string) =>
-  switch (read(e)) {
+let not_of_type = (~source=?, e: Exp.t, typ: Typ.t): option(string) =>
+  switch (read(~source?, e)) {
   | { misfit: Some(why), _ } => Some(why)
   | { typ: None, _ } => Some("it does not say its type")
   | { typ: Some(t), _ } =>
@@ -137,6 +176,41 @@ let evaluator_limit = 100_000;
 /* The evaluator already records each return at a probe, including separate
    calls at the same site. As for the final result, close over the environment
    before asking whether a sample is a value. */
+/* A test itself steps to (). Check every Indet against a non-Bool
+   return from its body. Each return is also checked as a probe below. */
+let bad_test = state =>
+  EvaluatorState.get_tests(state)
+  |> TestMap.to_list
+  |> List.find_map(~f=((_, instances)) => {
+       let indets =
+         List.filter(instances, ~f=(r: TestMap.instance_report) =>
+           Poly.equal(r.status, Indet)
+         );
+       switch (indets) {
+       | [] => None
+       | [{ exp: { term: Test(body) | HintedTest(body, _), _ }, _ }, ..._] =>
+         let rec probes = (e: Exp.t) =>
+           switch (
+             Id.Map.find(EvaluatorState.get_probes(state), Exp.rep_id(e)),
+             e.term,
+           ) {
+           | (Some(samples), _) => samples
+           | (None, Asc(v, _) | Parens(v) | Projector(_, v)) => probes(v)
+           | (None, _) => []
+           };
+         let samples = probes(body);
+         let non_bool =
+           List.count(samples, ~f=(s: Sample.t) =>
+             switch (s.value.term) {
+             | Atom(Bool(_)) => false
+             | _ => true
+             }
+           );
+         non_bool == List.length(indets) ? None : Some(body);
+       | [r, ..._] => Some(r.exp)
+       };
+     });
+
 let stuck_sample = (info, state) =>
   EvaluatorState.get_probes(state)
   |> Id.Map.data
@@ -174,7 +248,7 @@ let run =
         }
       };
     };
-  switch (not_of_type(elab, typ)) {
+  switch (not_of_type(~source=info_map, elab, typ)) {
   | Some(why) => (breaks("elaborated", elab, why), IncrEval.empty)
   | None =>
     let eval_info =
@@ -199,19 +273,19 @@ let run =
     | LimitedCompleted((v, state)) =>
       let result =
         final("the result", v, () =>
-          switch (stuck_sample(info_map, state)) {
+          switch (
+            Option.first_some(
+              stuck_sample(info_map, state),
+              bad_test(state),
+            )
+          ) {
           | Some(stuck) => breaks("at a probe", stuck, "no reason to stop")
           | None =>
             switch (not_of_type(v, typ)) {
             | Some(why) => breaks("the result", v, why)
-            /* The stepper substitutes no library environment. */
-            | None
-                when
-                  List.exists(Exp.free_vars(elab), ~f=x =>
-                    Option.is_some(Environment.lookup(Builtins.env_init, x))
-                  ) =>
-              Safe(0, false)
-            | None => steps(0, elab)
+            /* StepperView starts with the library substituted. */
+            | None when max_steps == 0 => Safe(0, false)
+            | None => steps(0, Substitution.in_exp(Builtins.env_init, elab))
             }
           }
         );
@@ -373,7 +447,8 @@ let law = {
       switch (judged) {
       | Breaks(why) => Alcotest.fail(why)
       | Known_fault => reach(known_fault)
-      | Too_long => reach(too_long)
+      | Too_long =>
+        Alcotest.fail("a generated program exceeded the evaluation limit")
       | Safe(_, is_all) =>
         let (info, elab) = StandaloneProgram.statics_and_elab(exp);
         if (errors(info) > 0) {
@@ -544,6 +619,18 @@ let tests = (
     holds_of("if ? then 1 + 1 else 2 + 2"),
     holds_of("(true : ?) + 1"),
     holds_of("[1,true]"),
+    holds_of("(a=1,a=true).a"),
+    holds_of("((fun x : Int -> x) : ?) : Bool -> String"),
+    holds_of({|string_sub("abc", 5, 9)|}),
+    holds_of("let x : (a=Int) = true in x"),
+    holds_of("forall x -> true"),
+    holds_of("test ? end"),
+    holds_of("test 1 end"),
+    holds_of("let x = 1 in option_bind(None, fun x : Int -> Some(x))"),
+    holds_of("((fun (x : Int, y : String) -> y) : ?)(_,42)(0)"),
+    holds_of("(?, true + 1, 2 + 3, (3 : Int))"),
+    holds_of("let _ = (?, true + 1, 2 + 3, (3 : Int)) in ()"),
+    holds_of("let (x,y) = (true : ?) in x"),
     holds_of("((fun x -> x) : ?) : Int -> Int"),
     holds_of("option_bind(?, fun x : Int -> Some(x))"),
     holds_of("?(_,1)"),

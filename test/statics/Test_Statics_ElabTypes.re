@@ -162,7 +162,7 @@ let builtins: Lazy.t(list((Var.t, found))) =
    program can bind a recursive function of the same name. */
 let is_library_definition = (name, e) =>
   Option.exists(Environment.lookup(Builtins.env_init, name), ~f=def =>
-    Exp.fast_equal(e, Substitution.in_exp(Environment.empty, def))
+    Equality.semantic.exp(e, Substitution.in_exp(Environment.empty, def))
   );
 
 let builtin_type = name =>
@@ -233,14 +233,26 @@ let check_quotes = (~quoted=(_, _) => true, drv) => {
 let rec type_of =
         (
           ~gradual=false,
+          ~residual=false,
           ~at: (Exp.t, said) => unit,
           env: list((Var.t, found)),
           e: Exp.t,
         )
         : found => {
   open Util.OptUtil.Syntax;
-  let type_of = type_of(~gradual);
+  let type_of = type_of(~gradual, ~residual);
   let go = type_of(~at, env);
+  /* A library call can expose an application whose argument is
+     checked by the cast on the function or its parameter. */
+  let checks_input = (fn: Exp.t, ty_in) =>
+    residual
+    && (
+      switch (Exp.strip_wrappers(fn).term) {
+      | Asc(_) => true
+      | Fun(p, _, _, _) => at_least(cast_by(p, ty_in), ty_in)
+      | _ => false
+      }
+    );
   let indet = gradual ? Some(unknown) : None;
   /* The one type of all of these. */
   let one = (~branches=false, tys: list(found)): found =>
@@ -250,8 +262,19 @@ let rec type_of =
     | Some([ty, ...tys]) =>
       if (List.for_all(tys, ~f=t => gradual ? at_least(t, ty) : agree(t, ty))) {
         Some(ty);
-      } else if (gradual && branches && List.exists(tys, ~f=Typ.is_unknown)) {
-        Some(unknown);
+      } else if (gradual && branches) {
+        /* A branch which is a substituted value can say more than
+           its siblings. Try the other branches as the common type. */
+        switch (
+          List.find(tys, ~f=t =>
+            List.for_all([ty, ...tys], ~f=actual => at_least(actual, t))
+          )
+        ) {
+        | Some(_) as common => common
+        | None =>
+          at(e, Types([ty, ...tys]));
+          None;
+        };
       } else {
         at(e, Types([ty, ...tys]));
         None;
@@ -397,18 +420,17 @@ let rec type_of =
       one([written, type_of(~at, names @ env, def)]);
     /* It says what its parameter is, and has to cast its argument to that if
        it takes something of it. */
+    | Fun({ term: Asc(_, input), _ } as p, body, Some(_), _) when residual =>
+      /* The outermost argument cast is the input now. The original
+         annotation still describes the body under the inner casts. */
+      let+ out = type_of(~at, bound(p, Some(input)) @ env, body);
+      Arrow(input, out) |> temp;
     | Fun(p, _, Some(ty), _)
         when
           !List.is_empty(Pat.bindings(p)) && !at_least(cast_by(p, ty), ty) =>
       at(e, Types([cast_by(p, ty), ty]));
       None;
     | Fun(p, body, Some(ty), _) =>
-      /* A cast on a lambda is pushed onto the binder and body. */
-      let ty =
-        switch (p.term) {
-        | Asc(_, input) when gradual && at_least(input, ty) => input
-        | _ => ty
-        };
       let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
       Arrow(ty, out) |> temp;
     | TypFun(tp, body, _) =>
@@ -452,8 +474,7 @@ let rec type_of =
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         switch (arg_ty) {
-        | Some(ty)
-            when !at_least(ty, ty_in) && !(gradual && Typ.is_unknown(ty)) =>
+        | Some(ty) when !at_least(ty, ty_in) && !checks_input(fn, ty_in) =>
           at(e, Types([ty, ty_in]))
         | Some(_)
         | None => ()
@@ -472,24 +493,24 @@ let rec type_of =
             Exp.is_deferral(arg) ? None : go(arg);
           },
         );
-      let* fn = go(fn);
+      let* fn_ty = go(fn);
       let arrow =
-        switch (head(fn)) {
+        switch (head(fn_ty)) {
         | Arrow(input, output) => Some((input, output))
         | _ when gradual => Some((unknown, unknown))
         | _ => None
         };
       switch (arrow) {
-      | None => Typ.is_unknown(fn) ? Some(unknown) : None
+      | None => Typ.is_unknown(fn_ty) ? Some(unknown) : None
       | Some((ty_in, out)) =>
         switch (MatchedTyp.args(Ctx.empty, ty_in, List.length(args))) {
         | Error(_) => indet
         | Ok(tys) =>
+          let checked = checks_input(fn, ty_in);
           List.iter2_exn(
             given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, ty_in) =>
             switch (ty) {
-            | Some(ty)
-                when !at_least(ty, ty_in) && !(gradual && Typ.is_unknown(ty)) =>
+            | Some(ty) when !at_least(ty, ty_in) && !checked =>
               at(e, Types([ty, ty_in]))
             | Some(_)
             | None => ()
