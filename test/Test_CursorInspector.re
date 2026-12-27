@@ -1526,6 +1526,15 @@ let tests = (
             "Int inconsistent with expected type Bool",
           ),
           ("let ((x :¦ Int) : ?) = 5 in x", "Int"),
+          ("let ((x :¦ Int) : (?)) = 5 in x", "Int"),
+          (
+            "case (a=1, b=2) | (1,¦ 2) => 1 end",
+            "( a = Int , b = Int ) equals expected type by automatically adding labels a , b",
+          ),
+          (
+            "case (a=1, b=2) | (b=2,¦ a=1) => 1 end",
+            "( a = Int , b = Int ) equals expected type after reordering by labels",
+          ),
           /* An expression says it. */
           ("let x : Int = 5¦ in x", "Int equals expected type"),
         ],

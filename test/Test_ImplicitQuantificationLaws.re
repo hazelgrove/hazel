@@ -1470,23 +1470,14 @@ let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
   );
 };
 
-/* The names that a program writes, but for the uses of values, by the id of each.
-   A `let` can bind a module, whose name is one in types too. */
+/* The names that a program binds, by the id of each. A `let` can bind a module,
+   whose name is one in types too. */
 let names_written = (e: Exp.t): Id.Map.t(string) => {
   let found = ref(Id.Map.empty);
   let note = (id, x) =>
     found := Id.Map.set(found^, ~key=id, ~data=TyVar.written(x));
   let _ =
     Exp.map_term(
-      ~f_typ=
-        (continue, t) => {
-          switch (t.term) {
-          | Var(x) => note(Typ.rep_id(t), x)
-          /* No other form is a name. */
-          | _ => ()
-          };
-          continue(t);
-        },
       ~f_tpat=
         (continue, tp) => {
           switch (tp.term) {
@@ -1521,7 +1512,7 @@ let names_written = (e: Exp.t): Id.Map.t(string) => {
   found^;
 };
 
-/* The variables in a type, each where it is used. */
+/* The variables in a type, each where it is used and where it is bound. */
 let vars_in = (ty: Typ.t): list((Id.t, TyVar.t)) => {
   let found = ref([]);
   let _ =
@@ -1534,6 +1525,15 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t)) => {
           | _ => ()
           };
           continue(t);
+        },
+      ~f_tpat=
+        (continue, tp) => {
+          switch (tp.term) {
+          | Var(x) => found := [(TPat.rep_id(tp), x), ...found^]
+          /* No other form is a variable. */
+          | _ => ()
+          };
+          continue(tp);
         },
       ty,
     );
@@ -1558,29 +1558,49 @@ let shown_by_scope = (e: Exp.t): list((Ctx.t, list(Typ.t))) =>
     },
   );
 
-/* A variable where it is shown: whether nothing in the type binds it. */
+/* A variable where it is shown: whether nothing in the type binds it, and which
+   of the types it is a variable of alone, if that has a left-out `poly` for it. */
 type shown_use = {
   is_free: bool,
+  own_of: option(int),
+  /* Whether it is one of a `poly` in the type that nobody wrote. */
+  of_inserted: bool,
   shown: Typ.shown_var,
 };
 
 /* Each use in these types, which are shown together in ctx. */
 let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
-  let tys = List.map(tys, ~f=ImplicitQuantification.shown_type(ctx));
-  let show = Typ.show_vars_in(~ctx, tys);
-  List.concat_map(
+  let tys =
+    List.map(tys, ~f=ty =>
+      Option.value(
+        ImplicitQuantification.leave_out_poly(ctx, ty),
+        ~default=([], ty),
+      )
+    );
+  let show = Typ.show_vars_in(~ctx, List.map(tys, ~f=snd));
+  List.concat_mapi(
     tys,
-    ~f=ty => {
+    ~f=(i, (left_out, ty)) => {
       let (ty, shown) = show(ty);
       let is_free = List.mem(Typ.free_vars(ty), ~equal=TyVar.equal);
-      List.filter_map(vars_in(ty), ~f=((id, x)) =>
-        Id.Map.find(shown, id)
-        |> Option.map(~f=shown =>
-             {
-               is_free: is_free(x),
-               shown,
-             }
-           )
+      let inserted =
+        List.filter(vars_in(ty), ~f=((id, _)) => Id.is_implicit(id))
+        |> List.map(~f=snd);
+      List.map(vars_in(ty), ~f=((id, x)) =>
+        switch (Id.Map.find(shown, id)) {
+        | Some(shown) => {
+            is_free: is_free(x),
+            of_inserted: List.mem(inserted, x, ~equal=TyVar.equal),
+            own_of:
+              Option.some_if(List.mem(left_out, x, ~equal=TyVar.equal), i),
+            shown,
+          }
+        | None =>
+          QCheck.Test.fail_reportf(
+            "nothing says how %s shows",
+            TyVar.show(x),
+          )
+        }
       );
     },
   );
@@ -1589,15 +1609,26 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
 /* Two variables that something in scope or a written binder tells apart never
    look alike. The variables of two left-out quantifiers may: each type is read by
    itself, and what nothing binds is quantified at its colon, so `a -> a` beside
-   `a -> Int` is right. Here two such are one variable, as they have one name. For
-   one that a type binds itself, the binder says which it is, or its site. */
+   `a -> Int` is right. For one that a type binds itself, the binder says which it
+   is, or its site. */
 let none_alike = (uses: list(shown_use)): bool => {
   let looks = Hashtbl.Poly.create();
-  List.for_all(uses, ~f=({ is_free, shown: { var, written, tag, _ } }) =>
+  let may_be_alike = ((x, of_x), (y, of_y)) =>
+    TyVar.equal(x, y)
+    || Option.is_some(of_x)
+    && Option.is_some(of_y)
+    && !Option.equal(Int.equal, of_x, of_y);
+  List.for_all(
+    uses, ~f=({ is_free, own_of, shown: { var, written, tag, _ }, _ }) =>
     !is_free
     || {
       let text = written ++ Option.value(tag, ~default="");
-      TyVar.equal(Hashtbl.find_or_add(looks, text, ~default=() => var), var)
+      let one = (var, own_of);
+      let others = Hashtbl.find_multi(looks, text);
+      if (!List.mem(others, one, ~equal=Poly.equal)) {
+        Hashtbl.add_multi(looks, ~key=text, ~data=one);
+      };
+      List.for_all(others, ~f=may_be_alike(one))
       || QCheck.Test.fail_reportf("two variables are %s", text);
     }
   );
@@ -1606,14 +1637,18 @@ let none_alike = (uses: list(shown_use)): bool => {
 /* Whether each leads to where the program writes its name. */
 let lead_to = (written: Id.Map.t(string), ctx, uses: list(shown_use)): bool =>
   List.for_all(
-    uses, ~f=({ is_free, shown: { var, written: name, site, _ } }) =>
+    uses,
+    ~f=({ is_free, of_inserted, shown: { var, written: name, site, _ }, _ }) =>
     (
       switch (site) {
       | Some(site) =>
         Id.Map.find(written, site) |> Option.equal(String.equal, Some(name))
-      /* A builtin, or a module that is out of scope there. */
+      /* A builtin, one that a quantifier binds which nobody wrote, or a module
+         that is out of scope there. */
       | None =>
         TyVar.equal(var, TyVar.at(name, Builtin))
+        || Option.exists(Ctx.lookup_tvar_id(ctx, var), ~f=Id.is_implicit)
+        || of_inserted
         || is_free
         && Option.is_none(Ctx.lookup_tvar(ctx, var))
       }
@@ -1768,13 +1803,17 @@ let tests = (
       ~quick=2,
       "a shown type variable leads to where its name is written, if its binder is",
       ~ill=false,
-      p => {
-        let e = AtOnce.exp(p.explicit);
-        let written = names_written(e);
-        List.for_all(shown_by_scope(e), ~f=((ctx, tys)) =>
-          lead_to(written, ctx, uses_in(ctx, tys))
-        );
-      },
+      p =>
+      List.for_all(
+        [p.implicit, p.explicit],
+        ~f=text => {
+          let e = AtOnce.exp(text);
+          let written = names_written(e);
+          List.for_all(shown_by_scope(e), ~f=((ctx, tys)) =>
+            lead_to(written, ctx, uses_in(ctx, tys))
+          );
+        },
+      )
     ),
     law(
       ~quick=1,
