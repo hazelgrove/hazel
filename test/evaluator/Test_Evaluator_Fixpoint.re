@@ -40,6 +40,170 @@ let fixpoint_as_written = (code, written) => {
   check(list(pair(typ, typ)), code, [(written, written)], found^);
 };
 
+/* The types on a name of a binder, wherever they are written on it, are those of
+   its recursive uses. The base case gives "bad". A cast to the result type
+   Int must stop it before the case expression can return 7. The last two
+   programs check the same cast on nonrecursive bindings. */
+let stops_at_the_cast = {
+  let setup = {|let bad : ? = "bad" in let seven : ? = 7 in let one : ? = 1 in |};
+  let use = {|case r | "bad" => seven | _ => one end|};
+  let f =
+    {|(fun n -> if n == 0 then bad else let r : ? = f(0) in |} ++ use ++ ")";
+  let two = "(" ++ f ++ ", fun x -> x)";
+  let recursive = (name, binder, def) => (
+    name,
+    Printf.sprintf("let %s = %s in f(1)", binder, def),
+  );
+  List.map(
+    [
+      recursive(
+        "of two names, inside a tuple's type",
+        "((f : Int -> Int), g) : (?, ?)",
+        two,
+      ),
+      recursive(
+        "of two names, inside a `?`",
+        "((f : Int -> Int), g) : ?",
+        two,
+      ),
+      recursive("of one name, inside a `?`", "(f : Int -> Int) : ?", f),
+      recursive("inside one that says less", "(f : Int -> Int) : ? -> ?", f),
+      recursive("inside a fold", "^^fold((f : Int -> Int)) : ?", f),
+      (
+        "inside a type alias",
+        "type T = Int -> Int in let ((f : Int -> ?) : ?) : T = "
+        ++ f
+        ++ " in f(1)",
+      ),
+      recursive("in two halves", "((f : ? -> Int) : ?) : Int -> ?", f),
+      recursive(
+        "inside a `?`, in conflict with one around that",
+        "((f : Int -> Int) : ?) : Int -> String",
+        f,
+      ),
+      recursive(
+        "inside a `?`, in conflict with one part of a tuple's",
+        "(((f : Int -> Int) : ?), g) : (Int -> String, ?)",
+        two,
+      ),
+      recursive(
+        "inside a labeled tuple's type",
+        "(a=(f : Int -> Int), b=g) : (a=?, b=?)",
+        "(a=" ++ f ++ ", b=fun x -> x)",
+      ),
+      (
+        "of a fix",
+        "let f = fix ((f : Int -> Int) : ?) -> " ++ f ++ " in f(1)",
+      ),
+      (
+        "of a fix, in conflict with one around a `?`",
+        "let f = fix (((f : Int -> Int) : ?) : Int -> String) -> "
+        ++ f
+        ++ " in f(1)",
+      ),
+      (
+        "of a fix of two names",
+        "let (f, _) = fix (((f : Int -> Int), g) : ?) -> " ++ two ++ " in f(1)",
+      ),
+      (
+        "of a let that is not recursive",
+        "let ((h : Int -> Int), g) : (?, ?) = (fun n -> bad, 1) in let r : ? = h(0) in "
+        ++ use,
+      ),
+      (
+        "of a parameter",
+        "(fun (((h : Int -> Int), g) : (?, ?)) -> let r : ? = h(0) in "
+        ++ use
+        ++ ")((fun n -> bad, 1))",
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      "A function's type written on a binder counts: " ++ name,
+      `Quick,
+      () => {
+        let result = evaluate(elaborate(parse_exp(setup ++ code)));
+        let failed = ref(false);
+        ignore(
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e: Language.Exp.t) => {
+                switch (e.term) {
+                | Asc(
+                    { term: Atom(String("bad")), _ },
+                    { term: Atom(Int), _ },
+                  ) =>
+                  failed := true
+                /* Intentionally a wildcard: only that cast is looked for. */
+                | _ => ()
+                };
+                continue(e);
+              },
+            result,
+          ),
+        );
+        check(bool, setup ++ code, true, failed^);
+      },
+    )
+  );
+};
+
+/* A type around the one closest to a name, in conflict with it behind a `?`, is
+   still that of the whole: what the whole gives is cast to it, in a `fix` and
+   in a `let`, which casts it to the type of its name after that. */
+let whole_has_the_outer_type = {
+  let one = "((f : Int -> Int) : ?) : Int -> String";
+  let two = "(((f : Int -> Int) : ?), g) : (Int -> String, ?)";
+  let def = "(fun n -> if n == 5 then f(0) else 1)";
+  List.map(
+    ~f=
+      ((name, code, casts)) =>
+        test_case(
+          "The outer type on a binder is that of the whole: " ++ name,
+          `Quick,
+          () => {
+            let rec casts_of = (e: Language.Exp.t) =>
+              switch (e.term) {
+              | Asc(e, ty) => casts_of(e) @ [ty]
+              | Parens(e) => casts_of(e)
+              /* Any other form is what is cast. */
+              | _ =>
+                check(dhexp_typ, code, parse_exp("1"), e);
+                [];
+              };
+            check(
+              list(Test_Statics_Prelude.testable_typ),
+              code,
+              List.map(casts, ~f=Test_Statics_Prelude.parse_typ),
+              casts_of(evaluate(elaborate(parse_exp(code)))),
+            );
+          },
+        ),
+    [
+      ("a fix", Printf.sprintf("(fix (%s) -> %s)(0)", one, def), ["String"]),
+      (
+        "a let",
+        Printf.sprintf("let %s = %s in f(0)", one, def),
+        ["String", "Int"],
+      ),
+      (
+        "a fix of two names",
+        Printf.sprintf(
+          "let (f, _) = fix (%s) -> (%s, fun x -> x) in f(0)",
+          two,
+          def,
+        ),
+        ["String"],
+      ),
+      (
+        "a let of two names",
+        Printf.sprintf("let %s = (%s, fun x -> x) in f(0)", two, def),
+        ["String", "Int"],
+      ),
+    ],
+  );
+};
+
 /* CODE is an Int before its first step, and after each one */
 let keeps_int_while_stepping = code => {
   let rec go = (n, e) => {
@@ -129,6 +293,40 @@ let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
   @ [
+    test_case(
+      "A recursive let gives each label its own type behind a ?", `Quick, () =>
+      parse_and_evaluate_test(
+        {|""|},
+        {|let ((b=g, a=(f : Int -> Int)) : ?) : (a=?, b=?) =
+            (a=fun n -> if n == 0 then 0 else f(n - 1),
+             b=fun s -> if s == "" then "" else g(""))
+          in g("x")|},
+      )
+    ),
+    runs(
+      "the opposite order behind a ? from the expected type",
+      {|""|},
+      {|let r : (a=?, b=?) = fix ((b=g, a=(f : Int -> Int)) : ?) ->
+          (a=fun n -> if n == 0 then 0 else f(n - 1),
+           b=fun s -> if s == "" then "" else g(""))
+        in r.b("x")|},
+    ),
+    runs(
+      "a partly labeled tuple in the opposite order behind a ?",
+      {|""|},
+      {|let r : (a=?, ?) = fix ((g, a=(f : Int -> Int)) : ?) ->
+          (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
+        in let (_, h) = r in h("x")|},
+    ),
+    test_case(
+      "A recursive let unpacks a partly labeled tuple behind a ?", `Quick, () =>
+      parse_and_evaluate_test(
+        {|""|},
+        {|let ((g, a=(f : Int -> Int)) : ?) : (a=?, ?) =
+            (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
+          in g("x")|},
+      )
+    ),
     runs_in_pair("an unexpected label", "(a=x, y)"),
     runs_in_pair("a repeated unexpected label", "(a=x, a=y)"),
     runs_in_pair("a malformed label", "(1=x, y)"),
@@ -354,5 +552,6 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
       )
     ),
+    ...stops_at_the_cast @ whole_has_the_outer_type,
   ],
 );
