@@ -1473,6 +1473,10 @@ let test_sig_let_name =
           };
         },
       );
+      check_marks(
+        "type S = { let f(x) : Int } in 1",
+        [Marks([ExpectedConstructor])],
+      );
       check_marks("type S = { let (x) : Int; let ? : Int } in 1", []);
       check_marks("let (x, y) = (1, 2) in x", []);
     },

@@ -6313,6 +6313,7 @@ and sig_to_info_map =
     let name = Pat.unannotated(p);
     let m =
       switch (name.term) {
+      | Ap(fn, _) when Option.is_none(Pat.ctr_name(fn)) => m /* ExpectedConstructor */
       | Var(_)
       | EmptyHole
       | Invalid(_)
