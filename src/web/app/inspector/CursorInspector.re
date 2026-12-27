@@ -466,39 +466,26 @@ let core_mark_err_view =
   @ for_label_view(inferred_label);
 };
 
-let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
-  switch (warning) {
-  | Pat(UnusedVar(name)) => [
-      text("Warning: Variable"),
-      code(name),
-      text("is unused."),
-    ]
-  | TPat(NonContractive(name)) => [
-      text("Warning: Type"),
-      view_typ_name(~globals, name),
-      text("is defined as itself."),
-    ]
-  | Typ(NonContractive(name)) => [
-      text("Warning: Recursive type"),
-      code("rec " ++ name),
-      text("is defined as itself."),
-    ]
-  };
+let warning_view = (~globals, ~in_sidebar, warnings) => {
+  let note = (warning: Warning.list_item) =>
+    switch (warning) {
+    | Pat(UnusedVar(name)) =>
+      (in_sidebar ? [text("Warning: Variable")] : [])
+      @ [code(name), text(in_sidebar ? "is unused." : "is unused")]
+    | TPat(NonContractive(name)) => [
+        text(in_sidebar ? "Warning: Type" : "Type"),
+        view_typ_name(~globals, name),
+        text("is defined as itself."),
+      ]
+    | Typ(NonContractive(name)) => [
+        text(in_sidebar ? "Warning: Recursive type" : "Recursive type"),
+        code("rec " ++ name),
+        text("is defined as itself."),
+      ]
+    };
+  div_warn(List.concat_map(warnings, ~f=note));
+};
 
-/* [warnings] when there are any and warnings are displayed, else [ok]. */
-let warn_or_ok_view =
-    (
-      ~globals: Globals.t,
-      ~ok_div=div_ok,
-      warnings: list(Warning.list_item),
-      ok: list(Node.t),
-    )
-    : Node.t =>
-  switch (warnings) {
-  | [_, ..._] when globals.settings.core.display_warnings =>
-    div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
-  | _ => ok_div(ok)
-  };
 let common_ok_view =
     (
       ~globals,
@@ -1447,22 +1434,16 @@ let pat_view =
           cls,
           ok,
         );
-      warn_or_ok_view(
-        ~globals,
-        ~ok_div=div_ok_or_neutral(ok),
-        info.warnings,
-        ok_view,
-      );
+      div_ok_or_neutral(ok, ok_view);
     };
 };
 
 let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
-  let { ctx, marks, message, warnings, _ }: Info.typ = info;
+  let { ctx, marks, message, _ }: Info.typ = info;
   switch (marks) {
   | [] =>
     switch (message) {
-    | Some(TypOk(o)) =>
-      warn_or_ok_view(~globals, warnings, typ_ok_view(~globals, info, o))
+    | Some(TypOk(o)) => div_ok(typ_ok_view(~globals, info, o))
     | Some(Pat(_) | Exp(_) | TPatOk(_)) =>
       div_err([text("(internal) expected TypOk")])
     | None => div_err([text("(internal) missing type ok payload")])
@@ -1482,7 +1463,6 @@ let tpat_view =
       _: Cls.t,
       ~marks: list(Mark.t),
       ~message: option(Message.t),
-      ~warnings: list(Warning.list_item),
     )
     : Node.t => {
   let view_type = view_type(~globals, ~ctx);
@@ -1495,24 +1475,15 @@ let tpat_view =
     switch (message) {
     | Some(TPatOk(Message.Empty)) =>
       div_ok([text("Fillable with a new alias")])
-    | Some(TPatOk(Message.Default)) =>
-      warn_or_ok_view(~globals, warnings, [])
+    | Some(TPatOk(Message.Default)) => div_ok([])
     | Some(TPatOk(TypeAlias({ name, kind }))) =>
-      warn_or_ok_view(
-        ~globals,
-        warnings,
-        [ContextInspector.alias_view(name), ...kind_view(kind)],
-      )
+      div_ok([ContextInspector.alias_view(name), ...kind_view(kind)])
     | Some(TPatOk(TypeParameter({ name, kind }))) =>
-      warn_or_ok_view(
-        ~globals,
-        warnings,
-        [
-          ContextInspector.alias_view(name),
-          text("is a type parameter and "),
-          ...kind_view(kind),
-        ],
-      )
+      div_ok([
+        ContextInspector.alias_view(name),
+        text("is a type parameter and "),
+        ...kind_view(kind),
+      ])
     | Some(Pat(_) | Exp(_) | TypOk(_)) =>
       div_err([text("(internal) expected TPatOk")])
     | None => div_err([text("(internal) missing tpat ok payload")])
@@ -1746,7 +1717,17 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
 
 let view_of_info =
     (~globals, ~entry_value: option(Info.t), ci): list(Node.t) => {
-  let wrapper = status_view => [term_view(~globals, ci), status_view];
+  let wrapper = status_view =>
+    [term_view(~globals, ci), status_view]
+    @ (
+      switch (Info.warnings_of(ci)) {
+      | [_, ..._] as warnings
+          when globals.settings.core.display_warnings && !Info.is_error(ci) => [
+          warning_view(~globals, ~in_sidebar=false, warnings),
+        ]
+      | _ => []
+      }
+    );
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
@@ -1762,8 +1743,8 @@ let view_of_info =
   | InfoPat({ cls, message, _ } as ip) =>
     wrapper(pat_view(~globals, cls, message, ip))
   | InfoTyp(info) => wrapper(typ_view(~globals, info))
-  | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
-    wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
+  | InfoTPat({ cls, marks, message, ctx, _ }) =>
+    wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message))
   | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
   };
 };
