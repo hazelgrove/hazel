@@ -251,6 +251,32 @@ let settled_cases = {
       typed("#c#"),
       "x\n#c#th 2",
     ),
+    /* The first `;` ends a member's unfinished name, and what follows it is
+       the next member, unless it is between the members of a signature. */
+    case(
+      "the name of a module with an open signature",
+      Mod,
+      "module M : { let x : Int; let y : Int",
+      (0, 8),
+      typed("N"),
+      "module MN : { let x : Int; let y : Int}=?",
+    ),
+    case(
+      "a member after one with an open parenthesis in its name",
+      Mod,
+      "let f(x; let y = 2",
+      (0, 18),
+      typed("3"),
+      "let f(x)=?; let y = 23",
+    ),
+    case(
+      "an = cut from behind it, after a ; in the name",
+      Mod,
+      "let b; = 1",
+      (0, 9),
+      [Select(Resize(Local(Left, ByToken))), Cut],
+      "let b=?;  1",
+    ),
   ];
 };
 
