@@ -342,6 +342,31 @@ type next =
   | Answer(Exp.t, list(splice_effect), list(Exp.t))
   | Descend(Exp.t, list(Exp.t));
 
+/* The helper a command is made by, by its constructor's name. */
+let helper_of = (name: string): string =>
+  switch (name) {
+  | "NewSplice" => "new_splice"
+  | "SetSplice" => "set_splice"
+  | "EvalSplice" => "eval_splice"
+  | "Editor" => "editor"
+  | "ResultView" => "result_view"
+  /* A command without a helper of its own goes by its constructor. */
+  | _ => name
+  };
+
+/* What a member says when it gives a command of the other monad, which
+   the types let through (a continuation answers any command): which
+   command, whose it is, and that this member can't give it. */
+let wrong_monad = (~member: string, name: string): string => {
+  let whose = String.equal(member, "view") ? "an update's" : "a view's";
+  helper_of(name)
+  ++ " is "
+  ++ whose
+  ++ " command: "
+  ++ member
+  ++ " can't give it";
+};
+
 /* Walks the command [cmd] to its answer. [step] answers the commands other
    than Pure and Bind, each with its answer and its effects, or None for one
    this monad doesn't have. [waiting] are the continuations waiting on cmd's
@@ -385,8 +410,7 @@ let rec walk =
           | None => malformed(name)
           | Some((args, k)) =>
             switch (step(name, args)) {
-            | None =>
-              Error(name ++ " is not a command " ++ member ++ " can give")
+            | None => Error(wrong_monad(~member, name))
             | Some(Error(e)) => Error(e)
             | Some(Ok((x, effects))) =>
               Ok(Answer(x, effects, [k, ...waiting]))
