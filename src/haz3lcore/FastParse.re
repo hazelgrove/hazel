@@ -150,15 +150,14 @@ let weave =
     (
       ~materialize: materialize,
       ~collect_refractors: bool,
-      ~context,
       tokens: list(tok),
       seg: Segment.t,
     )
-    : (Segment.t, list((Id.t, string))) => {
+    : (Segment.t, list((Id.t, string, bool))) => {
   let toks = Array.of_list(tokens);
   let idx = ref(0);
   /* Refractor triggers (^^probe/^^statics, optionally ^^kind_opt) consumed
-     from the source: (target term id, verbatim trigger token). Accumulated
+     from the source: (target term id, verbatim trigger token, grouping). Accumulated
      alongside idx because both are written deep in weave_seg's recursion,
      and returned so callers never read parser state after the fact — the
      token is parsed back into a kind by Triggers.refractor_of_invoke_token,
@@ -284,9 +283,6 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  /* The scaffold still has all the neighbors, including the
-     unwoven suffix. A paste can supply more on the outside. */
-  let scaffold = seg;
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -351,22 +347,8 @@ let weave =
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
       /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      let (left, right) =
-        switch (Segment.find_ctx(scaffold, Piece.id(List.hd_exn(seg)))) {
-        | Some((scope, i, _)) =>
-          let (l, r) = phys_equal(scope, scaffold) ? context : ([], []);
-          (l @ List.take(scope, i), rest @ r);
-        | None => raise(Mismatch)
-        };
-      let (id, grouped) = Segment.refractor_target(~left, ~right, inner);
-      let (id, inner) =
-        if (grouped) {
-          let p = Segment.parenthesize(inner);
-          (Piece.id(p), [p]);
-        } else {
-          (id, inner);
-        };
-      refractors := [(id, trigger), ...refractors^];
+      let (id, inner, grouped) = Segment.probe_argument(inner);
+      refractors := [(id, trigger, grouped), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
@@ -490,16 +472,11 @@ let weave =
    bailed attempt leaves nothing behind for the next one to inherit. */
 type parsed = {
   segment: Segment.t,
-  refractors: list((Id.t, string)),
+  refractors: list((Id.t, string, bool)),
 };
 
 let attempt =
-    (
-      ~materialize: materialize,
-      ~collect_refractors: bool,
-      ~context,
-      text: string,
-    )
+    (~materialize: materialize, ~collect_refractors: bool, text: string)
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
@@ -527,9 +504,7 @@ let attempt =
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
-        switch (
-          weave(~materialize, ~collect_refractors, ~context, tokens, seg)
-        ) {
+        switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
         | exception _ => None
         | (woven, refractors) =>
           Some({
@@ -551,8 +526,12 @@ let attempt =
    What a symbol is where, remolding says: Menhir has another `+` in
    `(1 : A + B)`. */
 let as_typed =
-    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
+    (~separate=false, ~place: Form.Expansion.place, seg: Segment.t)
+    : option(Segment.t) => {
   open OptUtil.Syntax;
+  /* Only complete parsed source may supply missing separators.
+     A cached segment must still agree with its clipboard text. */
+  let joined = ref(false);
   /* `before` is the token that the next one would stand against, if any; and
      `place.local` what comes after the last tile, as in Relatives.sort */
   let rec go =
@@ -577,9 +556,15 @@ let as_typed =
             let token = Tile.token(t, i);
             let is_token =
               Tile.arity(t) > 1 || Token.is_potential_token(token);
-            Option.exists(before, ~f=prev =>
-              SpaceNormalize.joins(prev, token)
-            )
+            let fused =
+              Option.exists(before, ~f=prev =>
+                SpaceNormalize.joins(prev, token)
+              );
+            if (fused) {
+              joined := true;
+            };
+            fused
+            && !separate
             || !is_token
             || i == 0
             && !opens_the_same(token)
@@ -605,14 +590,14 @@ let as_typed =
                    (before, i);
                  },
                );
-          let (_, after) = Mold.nibs(~index=Tile.r_shard(t), mold);
+          let local = Relatives.next_sort(place.local, t);
           (
             before,
-            Sort.equal(after.sort, place.local) || Segment.is_unmolded(t)
+            Sort.equal(local, place.local)
               ? place
               : {
                 ...place,
-                local: after.sort,
+                local,
               },
           );
         };
@@ -620,7 +605,7 @@ let as_typed =
     );
   let seg = Segment.settle(~was=[], seg, place.local);
   switch (go((None, place), seg)) {
-  | Some(_) => Some(seg)
+  | Some(_) => Some(joined^ ? SpaceNormalize.go(~only_joins=true, seg) : seg)
   | None =>
     note("typed, it has other tokens");
     None;
@@ -647,14 +632,13 @@ let parsed_of_text =
     (
       ~materialize: materialize=(_, _) => None,
       ~collect_refractors: bool=false,
-      ~context=([], []),
       ~root: Sort.t,
       text: string,
     )
     : result(parsed, string) => {
   bail_note := None;
   let text = StringUtil.unix_linebreaks(text);
-  let attempt = attempt(~collect_refractors, ~context);
+  let attempt = attempt(~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));
   if (root == Sort.Mod) {

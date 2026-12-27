@@ -285,6 +285,31 @@ let tests = (
   "Parser: pieces read as the whole",
   [
     same(
+      "a probe after a tuple comma",
+      ~min_segment_size=1,
+      "1, ^^probe(2, 3) ",
+    ),
+    same(
+      "a probe after a long sum",
+      String.concat(List.init(26, ~f=_ => "1 + ")) ++ "1, ^^probe(2, 3) in 4",
+    ),
+    Alcotest.test_case(
+      "an operator under a probe permits later cuts",
+      `Slow,
+      () => {
+        let text =
+          "^^probe(x + 1); "
+          ++ String.concat(
+               List.init(300, ~f=i => "x" ++ Int.to_string(i) ++ " + 1; "),
+             );
+        Alcotest.(check(bool))(
+          "several pieces",
+          true,
+          is_cut(text, ~root=Exp),
+        );
+      },
+    ),
+    same(
       "a probe on a sum before multiplication",
       ~min_segment_size=1,
       "^^probe(a +) ^^fold() * ",

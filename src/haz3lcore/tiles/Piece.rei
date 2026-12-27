@@ -5,6 +5,7 @@ let secondary: Secondary.t => piece;
 let get:
   (Secondary.t => 'a, Grout.t => 'a, tile => 'a, projector => 'a, t) => 'a;
 let id: t => Util.Id.t;
+let is_gap: t => bool;
 let sort: t => (Sort.t, list(Sort.t));
 let nibs: t => option((Nib.t, Nib.t));
 let nib_sorts: t => (Sort.t, Sort.t);
