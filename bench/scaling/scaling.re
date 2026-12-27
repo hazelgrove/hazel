@@ -964,12 +964,16 @@ let table_budget = () => {
   let st = EditorWork.statics(~is_dynamic_term=false, z);
   let again = EditorWork.perform(edited, [Insert("2")]);
   skip_uncounted();
-  let (touched, first) =
-    count(() => PageStatics.touched(~root=Exp, edited, st));
+  /* Include the first decoration lookup, which may build an index. */
+  let hide = (z, st) => {
+    let touched = PageStatics.touched(~root=Exp, z, st);
+    ignore(CachedStatics.Touched.mem(Option.get(touched), Id.invalid));
+    touched;
+  };
+  let (touched, first) = count(() => hide(edited, st));
   let (_, repeat) =
     count(() =>
-      PageStatics.touched(
-        ~root=Exp,
+      hide(
         again,
         {
           ...st,
@@ -977,6 +981,14 @@ let table_budget = () => {
         },
       )
     );
+  if (3 * first > cold) {
+    Printf.eprintf(
+      "scaling: hiding one definition takes %d blocks, over a third of indexing the table (%d)\n",
+      first,
+      cold,
+    );
+    exit(1);
+  };
   if (4 * repeat > first) {
     Printf.eprintf(
       "scaling: invalidating the same definition twice takes %d blocks on the second key, over a quarter of the first (%d)\n",

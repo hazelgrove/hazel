@@ -16,7 +16,7 @@ type t = {
   elaborated: Exp.t,
   problems,
   completion: option(MakeTerm.completion_snapshot),
-  touched: option(Id.Map.t(Segment.t)),
+  touched: option(CachedStatics.Touched.t),
 };
 let of_cache = (s: CachedStatics.t): t => {
   revision: s.revision,
@@ -73,23 +73,10 @@ let completion = s => ask(s, s => s.completion);
    so a sibling member keeps its own marks. Remember earlier edits even
    when a later key restores the old text. */
 let touched = (~root, z, s: CachedStatics.t) => {
-  /* Several keys before the next check usually invalidate the same
-     definition. A marked first id alone is not enough: a module header
-     and the entire module can start at the very same piece. */
   let add = (ids, seg) =>
     switch (seg) {
     | [] => ids
-    | [first, ..._] =>
-      let key = Piece.id(first);
-      switch (Id.Map.find(ids, key)) {
-      | Some(old) when Segment.ptr_eq(old, seg) => ids
-      | _ =>
-        let ids =
-          List.fold(Segment.IDs.all(seg), ~init=ids, ~f=(ids, id) =>
-            Id.Map.set(ids, ~key=id, ~data=[])
-          );
-        Id.Map.set(ids, ~key, ~data=seg);
-      };
+    | [first, ..._] => CachedStatics.Touched.add(ids, Piece.id(first), seg)
     };
   let child = (lv: ItemSpans.level, i) =>
     i >= Array.length(lv.spans) ? None : ItemSpans.children(lv, i);
@@ -129,7 +116,7 @@ let touched = (~root, z, s: CachedStatics.t) => {
               Some({ owner: Chain(_), _ } as old),
               Some({ owner: Chain(_), _ } as now),
             ) =>
-            compare_items(Id.Map.set(ids, ~key=id, ~data=[]), old, now)
+            compare_items(CachedStatics.Touched.add(ids, id, []), old, now)
           | _ => add(ids, seg)
           }
         };
@@ -143,7 +130,7 @@ let touched = (~root, z, s: CachedStatics.t) => {
       let after = ItemSpans.top(~root, MakeTerm.semantic_source(z));
       Some(
         compare_items(
-          Option.value(s.touched, ~default=Id.Map.empty),
+          Option.value(s.touched, ~default=CachedStatics.Touched.empty),
           before,
           after,
         ),
@@ -166,7 +153,8 @@ let display = (use, s, id) =>
     switch (use) {
     | Layout
     | Suggestion => true
-    | Decoration => Option.exists(s.touched, ~f=ids => !Id.Map.mem(ids, id))
+    | Decoration =>
+      Option.exists(s.touched, ~f=ids => !CachedStatics.Touched.mem(ids, id))
     }
   );
 let display_info = (use, id, s) =>

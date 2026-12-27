@@ -2456,17 +2456,23 @@ module IDs = {
     };
   };
 
-  /* Get all piece ids in the segment */
-  let rec all = (seg: t): list(Id.t) => List.concat_map(~f=all_piece, seg)
-  and all_piece = (p: Piece.t): list(Id.t) => {
-    let id = Piece.id(p);
+  /* Unlike Segment.ids, descend into a projector's syntax too. */
+  let rec iter = (seg: t, ~f) => List.iter(seg, ~f=p => iter_piece(p, ~f))
+  and iter_piece = (p: Piece.t, ~f) => {
+    f(Piece.id(p));
     switch (p) {
-    | Tile(t) => [id, ...List.concat_map(~f=all, t.children)]
+    | Tile(t) => List.iter(t.children, ~f=xs => iter(xs, ~f))
     | Grout(_)
-    | Secondary(_) => [id]
-    | Projector(p) => [id, ...all_piece(p.syntax)]
+    | Secondary(_) => ()
+    | Projector(p) => iter_piece(p.syntax, ~f)
     };
   };
+  let all = seg => {
+    let ids = ref([]);
+    iter(seg, ~f=id => ids := [id, ...ids^]);
+    List.rev(ids^);
+  };
+  let all_piece = p => all([p]);
 };
 
 let to_string = Base.segment_to_string;

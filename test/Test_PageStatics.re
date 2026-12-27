@@ -705,7 +705,14 @@ let accumulated = (~root) => {
           ),
         )
     | Some(st) =>
-      let keys = set => Option.value_map(set, ~default=[], ~f=Id.Map.keys);
+      let checked =
+        Segment.IDs.all(Option.value_exn(st.completion).source)
+        |> List.dedup_and_sort(~compare=Id.compare);
+      let keys = set =>
+        List.filter(checked, ~f=id =>
+          Option.exists(set, ~f=t => CachedStatics.Touched.mem(t, id))
+        );
+      let previous = keys(st.touched);
       let touched = Q.touched(~root, z, st);
       let alone =
         Q.touched(
@@ -721,11 +728,12 @@ let accumulated = (~root) => {
         List.equal(
           Id.equal,
           keys(touched),
-          List.dedup_and_sort(
-            keys(st.touched) @ keys(alone),
-            ~compare=Id.compare,
-          ),
+          List.dedup_and_sort(previous @ keys(alone), ~compare=Id.compare),
         ),
+      );
+      require(
+        "previous decorations unchanged",
+        List.equal(Id.equal, previous, keys(st.touched)),
       );
       waiting :=
         Some({

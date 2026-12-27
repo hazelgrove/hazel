@@ -400,13 +400,30 @@ module ChunkViews = {
   let revision = {
     let last = ref((PageStatics.empty, TermData.empty));
     let rev = ref(0);
+    /* A changed literal can leave every parsed sort alone. Compare
+       the same persistent trees that MakeTerm patched, skipping their
+       shared branches. Remember when a sort last changed so a view
+       skipped during that edit still checks its own delimiters. */
+    let parsed_since = ref(0);
+    let same_sorts = (a: TermData.t, b: TermData.t) =>
+      phys_equal(a, b)
+      || Id.Map.length(a) == Id.Map.length(b)
+      && Sequence.is_empty(
+           Id.Map.symmetric_diff(a, b, ~data_equal=(x, y) =>
+             x.sort == y.sort
+           ),
+         );
     (info: PageStatics.t, data: TermData.t) => {
       let (i, d) = last^;
-      if (!PageStatics.same(i, info) || !phys_equal(d, data)) {
-        last := (info, data);
+      let parsed = same_sorts(d, data);
+      if (!parsed || !PageStatics.same(i, info)) {
         incr(rev);
+        if (!parsed) {
+          parsed_since := rev^;
+        };
       };
-      rev^;
+      last := (info, data);
+      (rev^, parsed_since^);
     };
   };
 };
@@ -483,7 +500,7 @@ let view_chunked =
       let final = i == n - 1;
       switch (active) {
       | None => render(ch, final)
-      | Some((owner, revision)) =>
+      | Some((owner, (revision, parsed_since))) =>
         let key = (owner, ch.c_anchor);
         let valid = (e: ChunkViews.entry) =>
           phys_equal(e.flat, ch.c_flat)
@@ -497,7 +514,10 @@ let view_chunked =
           && (
             e.checked == revision
             || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
-                 refine_sort(id, mold) == s && data_sort(term_data, id) == d
+                 refine_sort(id, mold) == s
+                 && (
+                   e.checked >= parsed_since || data_sort(term_data, id) == d
+                 )
                )
           );
         switch (Swept.find_opt(cache, key)) {

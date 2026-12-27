@@ -514,8 +514,10 @@ unchanged siblings must take at most twice the work of scanning them.
 For a digit in a local table, updating the outline must take at most
 half the work of building it from scratch. Updating the paths to its
 entries must take at most a quarter of indexing them from scratch.
-A second key in the same definition before the next type check must
-take at most a quarter of the first key's work to hide old decorations.
+Hiding old decorations, including the first lookup, must take at most
+a third of that full index. A second key in the same definition before
+the next type check must take at most a quarter of the first key's work
+to hide those decorations.
 
 ### When it fails
 

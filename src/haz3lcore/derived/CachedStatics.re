@@ -1,6 +1,51 @@
 open Util;
 open Language;
 
+/* A deferred key usually changes one definition, which may contain
+   tens of thousands of ids. Keep the small collection of checked slices
+   persistent. Build a membership index only for a display that asks,
+   once per snapshot, without modifying the previous editor's answers. */
+module Touched = {
+  module IdTbl = Stdlib.Hashtbl.Make(Id);
+  type t = {
+    slices: Id.Map.t(list(Segment.t)),
+    hidden: Lazy.t(IdTbl.t(unit)),
+  };
+  let of_slices = slices => {
+    slices,
+    hidden:
+      lazy({
+        let all =
+          Id.Map.fold(slices, ~init=[], ~f=(~key, ~data, acc) =>
+            switch (data) {
+            | [] => [key, ...acc]
+            | _ =>
+              List.fold(data, ~init=acc, ~f=(acc, seg) =>
+                List.rev_append(Segment.IDs.all(seg), acc)
+              )
+            }
+          );
+        let ids = IdTbl.create(List.length(all));
+        List.iter(all, ~f=id => IdTbl.add(ids, id, ()));
+        ids;
+      }),
+  };
+  let empty = of_slices(Id.Map.empty);
+  let add = (t, id, seg) => {
+    let old = Id.Map.find(t.slices, id);
+    let slices = Option.value(old, ~default=[]);
+    /* A module header and its entire body can begin at the same
+       piece. Keep both contributions if both have been invalidated. */
+    switch (seg) {
+    | [] when Option.is_some(old) => t
+    | [] => of_slices(Id.Map.set(t.slices, ~key=id, ~data=[]))
+    | _ when List.exists(slices, ~f=Segment.ptr_eq(seg)) => t
+    | _ => of_slices(Id.Map.set(t.slices, ~key=id, ~data=[seg, ...slices]))
+    };
+  };
+  let mem = (t, id) => IdTbl.mem(Lazy.force(t.hidden), id);
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   /* The previous walk belongs to this editor only. */
@@ -26,7 +71,7 @@ type t = {
   catch_up: option((t, Zipper.t) => t),
   revision: int,
   requested: int,
-  touched: option(Util.Id.Map.t(Segment.t)),
+  touched: option([@opaque] [@sexp.opaque] [@yojson.opaque] Touched.t),
 };
 
 let fresh_revision = {

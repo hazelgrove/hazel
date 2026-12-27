@@ -1,3 +1,12 @@
+/* A persistent snapshot of the checked slices hidden while waiting
+   for statics. An empty slice marks just its chain anchor. */
+module Touched: {
+  type t;
+  let empty: t;
+  let add: (t, Util.Id.t, Segment.t) => t;
+  let mem: (t, Util.Id.t) => bool;
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   definitions: option(Language.Statics.cache),
@@ -16,9 +25,7 @@ type t = {
      only while an edit is waiting for statics. Ids can survive edits. */
   revision: int,
   requested: int,
-  /* Membership hides a decoration. At the first piece of a slice,
-     remember which checked pieces have already been indexed. */
-  touched: option(Util.Id.Map.t(Segment.t)),
+  touched: option(Touched.t),
 };
 let fresh_revision: unit => int;
 let outdated: t => bool;

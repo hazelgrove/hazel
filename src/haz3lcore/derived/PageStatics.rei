@@ -62,7 +62,7 @@ let count: t => int;
 /* Record the definitions touched by this and preceding deferred edits. */
 let touched:
   (~root: Language.Sort.t, Zipper.t, CachedStatics.t) =>
-  option(Util.Id.Map.t(Segment.t));
+  option(CachedStatics.Touched.t);
 /* Display only. Keep decoration in untouched definitions and preserve
    dimensions and provisional offers throughout the wait. */
 type use =

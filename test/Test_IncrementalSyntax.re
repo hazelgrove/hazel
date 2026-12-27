@@ -119,6 +119,11 @@ let nested_sort = () => {
         sort: Pat,
       },
     );
+  /* A second view sees the new sort first. The original view still
+     has to notice the change when it is next shown. */
+  ignore(
+    chunked_view(~owner=Some(7), ~shapes, ~rows, ~term_data, measured),
+  );
   let expected = whole_view(~shapes, ~rows, ~term_data, seg);
   let after = chunked_view(~shapes, ~rows, ~term_data, measured);
   check(
