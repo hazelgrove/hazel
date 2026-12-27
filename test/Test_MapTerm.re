@@ -427,6 +427,32 @@ let shared_type = () => {
   );
 };
 
+/* Each function is closed over all those before it, as those of nested lets
+   are. An environment is then the end of the next one, and a copy that goes
+   through each from the start takes time quadratic in their number. */
+let shared_environments = () => {
+  let functions = 50;
+  let env =
+    List.fold(List.range(0, functions), ~init=Environment.empty, ~f=(env, n) =>
+      Environment.extend(
+        env,
+        (
+          "f" ++ Int.to_string(n),
+          Exp.fresh(Closure(env, Exp.fresh(EmptyHole))),
+        ),
+      )
+    );
+  let e = Exp.fresh(Closure(env, Exp.fresh(EmptyHole)));
+  let before = IdTagged.built^;
+  let _ = Exp.replace_all_ids(e);
+  Alcotest.check(
+    Alcotest.int,
+    "two nodes per closure",
+    2 * (functions + 1),
+    IdTagged.built^ - before,
+  );
+};
+
 /* The class enumerations come with exhaustive cls_of_term matches. Use
    them to ask for every constructor of each sort, folding distinctions
    between classes of the same constructor (operators, atoms, etc.).
@@ -623,6 +649,11 @@ let tests = (
       "f_any preserves sharing in types",
       `Quick,
       shared_type,
+    ),
+    Alcotest.test_case(
+      "A copy goes through each part of the environments of closures once",
+      `Quick,
+      shared_environments,
     ),
     Alcotest.test_case(
       "The term generator reaches every constructor",

@@ -36,15 +36,18 @@ let map = (~types, change, map_term, root) => {
       node,
     );
   /* map_term leaves derivations, cached constructor types and captured
-     environments to the caller. Only visit a shared environment once. */
+     environments to the caller. An environment is the end of those that
+     extend it, so go through each part of one once. */
   let envs = ObjectTable.create();
   let rec exp = e => apply(Exp.map_term, f_exp, f_pat, e)
   and typ = t => apply(Typ.map_term, f_exp, f_pat, t)
   and environment = env =>
     switch (env) {
     | Environment.Empty => env
-    | E(_) =>
-      ObjectTable.find_or_add(envs, env, () => Environment.map(exp, env))
+    | E({ id, binding: (x, e), prev_env, cached_search_tree: _ }) =>
+      ObjectTable.find_or_add(envs, env, () =>
+        Environment.extend(~id, environment(prev_env), (x, exp(e)))
+      )
     }
   and f_exp = (continue, e: Exp.t): Exp.t => {
     let e = f(continue, e);
