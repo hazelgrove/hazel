@@ -9,6 +9,7 @@ type program('a) =
 
 [@deriving sexp]
 type input('a) = {
+  question: option(PageReply.question),
   program: program('a),
   settings: CoreSettings.t,
   ana: option(Typ.t),
@@ -21,6 +22,8 @@ type value = {
   /* local parse hint */ input: input(Segment.t),
   prev: EvaluatorState.incr_eval,
 };
+/* A batch is either one slide with a question or any number of ordinary
+   cells without questions. post rejects a mixed batch before transmission. */
 type batch = list((string, value));
 type t = {
   request_id: int,
@@ -51,6 +54,9 @@ let input:
     CachedStatics.t
   ) =>
   input(Segment.t);
+let same_input: (input(Segment.t), input(Segment.t)) => bool;
+let checks_only: input('a) => bool;
+let check_program: (~last: CachedStatics.t=?, value) => CachedStatics.t;
 let prepare: value => prepared;
 let of_statics:
   (

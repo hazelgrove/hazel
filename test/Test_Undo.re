@@ -169,6 +169,7 @@ let with_stub_worker = f => {
       latest => {
         WorkerClient.latest_request := None;
         latest.callbacks.on_result(
+          ~value_answer=None,
           List.map(latest.request.batch, ~f=((key, _)) =>
             (key, Ok((value, Language.EvaluatorState.empty)))
           ),

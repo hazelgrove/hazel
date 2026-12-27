@@ -29,8 +29,8 @@ let highlight_of_id =
   switch (Measured.find_by_id(id, measured)) {
   | Some(measurement) =>
     let sort_cls =
-      switch (PageStatics.display_info(Decoration, id, info_map)) {
-      | Some(ci) => Sort.to_string(Language.Info.sort_of(ci))
+      switch (PageStatics.display_sort(info_map, id)) {
+      | Some(ci) => Sort.to_string(ci)
       | None => "Any"
       };
     [
