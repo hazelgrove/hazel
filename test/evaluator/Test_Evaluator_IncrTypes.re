@@ -208,13 +208,23 @@ let written = (scope, t: ty, st): string =>
 let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, depth - 1, st);
   let written = t => written(scope, t, st);
+  /* A well-typed model need not be a literal the livelit can expand.
+     Only recurse while there is depth left, even for nested livelits. */
+  let model = (t, literal) =>
+    depth > 0 && percent(50, st) ? exp(t) : literal;
   let intro = () =>
     switch (t) {
     | Int =>
       let n = Int.to_string(QCheck.Gen.int_range(0, 9, st));
-      percent(25, st) ? "^slider(" ++ n ++ ")" : n;
+      percent(25, st) ? "^slider(" ++ model(Int, n) ++ ")" : n;
     | String when percent(25, st) =>
-      pick([{|^js("1", "1")|}, "^emotion(50)"], st)
+      percent(50, st)
+        ? Printf.sprintf(
+            "^js(%s, %s)",
+            model(String, {|"1"|}),
+            model(String, {|"1"|}),
+          )
+        : "^emotion(" ++ model(Int, "50") ++ ")"
     | String => pick(["\"s\"", "\"t\""], st)
     | Bool => pick(["true", "false"], st)
     | Param => "?"
@@ -550,7 +560,11 @@ let gen_labeled_function = (scope: scope, st): (scope, string) => {
 
 /* A definition, and the scope after it */
 let gen_definition = (scope: scope, st): (scope, string) =>
-  if (percent(10, st)) {
+  if (scope.names == 0 && percent(20, st)) {
+    /* A variable and a livelit can have the same name. */
+    let x = pick(["slider", "emotion", "js"], st);
+    (bind(scope, x, Int), Printf.sprintf("let %s = 2 in", x));
+  } else if (percent(10, st)) {
     (scope, "let _ : Void -> Int = fun v -> case v end in");
   } else if (percent(20, st)) {
     gen_module_definition(scope, st);
