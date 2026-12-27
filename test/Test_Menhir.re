@@ -2674,6 +2674,23 @@ let concave_marker_group = (
 );
 
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
+/* The conversion of a Menhir signature keeps the type of each kind of member:
+   a type converts inside a signature as it converts alone. (The print laws
+   convert before they print, so a lost type is lost on both their sides.) */
+let signature_keeps_member_types = (t: AST.typ): bool => {
+  let members = t =>
+    AST.(
+      Sig([
+        SigItemLet(AscPat(VarPat("x"), t)),
+        SigItemType(VarTPat("T"), t),
+        SigItemModule(AscMPat(VarMPat("M"), t)),
+      ])
+    );
+  /* Alone or not, conversion may change a type's form, as of a lone `_`. */
+  let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
+  AST.equal_typ(convert(members(t)), members(convert(t)));
+};
+
 let shrink_and_convert_group = {
   let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
   let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
@@ -3343,27 +3360,13 @@ let shrink_and_convert_group = {
         )
       ),
     ]
-    /* The print laws convert before printing, so a lost annotation can
-       disappear from both sides. Types can change form in conversion
-       (e.g. a lone _), but should change alike inside and outside a signature. */
     @ QuickAndSlow.law(
         ~quick=20,
         ~count=200,
         ~slow_cases=AST.arb_typ_full(),
         "A signature keeps its members' types through conversion",
         AST.arb_typ_full(~fuel=2, ~size=5, ()),
-        t => {
-          let members = t =>
-            AST.(
-              Sig([
-                SigItemLet(AscPat(VarPat("x"), t)),
-                SigItemType(VarTPat("T"), t),
-                SigItemModule(AscMPat(VarMPat("M"), t)),
-              ])
-            );
-          let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
-          AST.equal_typ(convert(members(t)), members(convert(t)));
-        },
+        signature_keeps_member_types,
       ),
   );
 };

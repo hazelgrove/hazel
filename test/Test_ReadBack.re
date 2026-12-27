@@ -164,8 +164,43 @@ let print_holds_still = term => {
   );
 };
 
+let without_signature_items =
+  Exp.map_term(~f_typ=(continue, t: Typ.t) =>
+    switch (t.term) {
+    | Sig(_) => {
+        ...t,
+        term: Sig([]),
+      }
+    /* Only signatures are cut out; continue into every other type. */
+    | _ => continue(t)
+    }
+  );
+
+/* Outside its signatures, the print reads back as the same term. */
+let reads_back_outside_signatures = term => {
+  let outside = e => holes_as_text(without_signature_items(e));
+  Option.exists(Typed.read(defensive_print(term)), ~f=reread =>
+    Printed.equal.exp(outside(term), outside(reread))
+  );
+};
+
+/* EXCEPTION, for a case that fails: a `;` missing between two items of a
+   signature is added by the print, and what follows it in the signature can
+   then read in another way. */
+let excused_by_missing_separator = (text, term) =>
+  missing_signature_separator(term)
+  && print_adds_separator(text, term)
+  && print_holds_still(term)
+  && reads_back_outside_signatures(term);
+
+/* Text typed with mistakes prints as text that reads as the same program. */
+let typed_mistakes_read_back = (~on_layout, text, term) =>
+  print_reads_back(~typed=text, term)
+  && (!is_incomplete(term) || unfinished_reads_back(~on_layout, text, term));
+
 let typed_invalid_forms = {
   let layout = ref(0);
+  let separator = ref(0);
   let total = ref(0);
   QuickAndSlow.law(
     ~quick=6,
@@ -188,17 +223,15 @@ let typed_invalid_forms = {
         ignore(
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
-        /* Excused only where the print had to add a `;`. */
-        missing_signature_separator(term) && print_adds_separator(text, term)
-          ? print_holds_still(term)
-          : print_reads_back(~typed=text, term)
-            && (
-              !is_incomplete(term)
-              || unfinished_reads_back(
-                   ~on_layout=() => incr(layout),
-                   text,
-                   term,
-                 )
+        excused_by_missing_separator(text, term)
+          ? {
+            incr(separator);
+            true;
+          }
+          : typed_mistakes_read_back(
+              ~on_layout=() => incr(layout),
+              text,
+              term,
             );
       };
     },
@@ -208,13 +241,15 @@ let typed_invalid_forms = {
          () => {
            total := 0;
            layout := 0;
+           separator := 0;
          },
        ~report=
          () =>
            Printf.printf(
-             "Layout changed completion on %d/%d inputs\n%!",
-             layout^,
+             "Excused of %d inputs: %d where layout changed completion, %d by a missing separator\n%!",
              total^,
+             layout^,
+             separator^,
            ),
      );
 };
@@ -395,6 +430,33 @@ let check_reprint = ((text, printed)) => {
   check(option(string), text, Some(printed), reprint(text));
   check(option(string), printed, Some(printed), reprint(printed));
 };
+
+/* Whether the law above now holds of [text], a program that reads. */
+let now_reads_back = (text: string): bool => {
+  let term = Option.value_exn(Typed.read(text));
+  try(typed_mistakes_read_back(~on_layout=ignore, text, term)) {
+  /* The law fails by raising as well as by being false. */
+  | _ => false
+  };
+};
+
+/* What the law still finds: the law can draw these. */
+let known_faults =
+  List.map(
+    [
+      (
+        "a `;` missing in a signature changes what follows",
+        "y : {let (_ = _) let",
+      ),
+      ("a line after an unfinished `type` joins it", "x : w {type\n(?) Void"),
+      (
+        "a module's let without `=` takes the next item into parentheses",
+        "(type A = { let _ !!!; type o = Void; let _ } in 1",
+      ),
+    ],
+    ~f=((name, text)) =>
+    Test_Evaluator_Prelude.known_fault(name, () => now_reads_back(text))
+  );
 
 let invalid_input_tests = (
   "ReadBack: invalid input",
@@ -1325,7 +1387,7 @@ let invalid_input_tests = (
         );
       },
     ),
-    ...typed_invalid_forms,
+    ...known_faults @ typed_invalid_forms,
   ],
 );
 

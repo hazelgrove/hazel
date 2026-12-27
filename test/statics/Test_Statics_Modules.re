@@ -1537,6 +1537,42 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+/* Where a module's type member is not what is expected of it, `module` and
+   `let` bindings of the module report the same mistake. */
+let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
+  open Language.IdTagged.FreshGrammar;
+  let module_with = t => Exp.module_([Mod.mod_type(TPat.var("T"), t)]);
+  let def = module_with(Typ.int());
+  /* `(1 : B.T)` checked, where `B.T` is `Int` and the annotation's `T` is a
+     list, which never agrees with it. */
+  let mismatch = binding => {
+    let ascribed =
+      Exp.asc(
+        binding,
+        Typ.prod_projection(Typ.var("B"), Label.label("T")),
+      );
+    let m =
+      statics_unchecked(
+        Exp.module_exp(
+          MPat.var("B"),
+          module_with(Typ.list(expected)),
+          ascribed,
+        ),
+      );
+    Language.Info.marks_of(
+      Language.Id.Map.find_exn(m, Language.Exp.rep_id(binding)),
+    );
+  };
+  let body = Exp.int(1);
+  let as_let = mismatch(Exp.let_(Pat.var("B"), def, body));
+  !List.is_empty(as_let)
+  && Alcotest.equal(
+       testable_issue,
+       Marks(as_let),
+       Marks(mismatch(Exp.module_exp(MPat.var("B"), def, body))),
+     );
+};
+
 let tests = (
   "Statics.Modules",
   [
@@ -1704,38 +1740,6 @@ let tests = (
       ~count=100,
       "Module and let bindings report the same mismatch in an expected type",
       QCheck_Util.arb_typ_full(~size=3, ~fuel=2, ()),
-      expected => {
-        open Language.IdTagged.FreshGrammar;
-        let module_with = t =>
-          Exp.module_([Mod.mod_type(TPat.var("T"), t)]);
-        let marks = binding => {
-          let ascribed =
-            Exp.asc(
-              binding,
-              Typ.prod_projection(Typ.var("B"), Label.label("T")),
-            );
-          let m =
-            statics_unchecked(
-              Exp.module_exp(
-                MPat.var("B"),
-                module_with(Typ.list(expected)),
-                ascribed,
-              ),
-            );
-          Language.Id.Map.find_exn(m, Language.Exp.rep_id(binding))
-          |> Language.Info.marks_of;
-        };
-        let def = module_with(Typ.int());
-        let body = Exp.int(1);
-        let as_let = marks(Exp.let_(Pat.var("B"), def, body));
-        /* A list type never agrees with `Int`, so there is an error to
-           report. */
-        !List.is_empty(as_let)
-        && Alcotest.equal(
-             testable_issue,
-             Marks(as_let),
-             Marks(marks(Exp.module_exp(MPat.var("B"), def, body))),
-           );
-      },
+      module_and_let_report_the_same,
     ),
 );
