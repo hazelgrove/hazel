@@ -186,8 +186,8 @@ let agrees_on_each_test = (name: string, texts: list(string)) =>
     )
   );
 
-/* Deterministic version of qcheck_menhir_maketerm_equivalent_test: print a
-   generator term the way the PBT does, then require both parsers to agree on
+/* Deterministic version of "Menhir reads as the editor": print a
+   generator term the way the law does, then require both parsers to agree on
    the printed text. Use this for counterexamples whose bug is in the printing
    (e.g. missing defensive parens), which a parse-only test can't reach. */
 let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
@@ -1025,8 +1025,8 @@ let label_tests =
     ),
   ];
 
-/* Deterministic version of the "Menhir through ExpToSegment and back"
-   pipeline for single generator terms (see qcheck_menhir_serialized_equivalent_test). */
+/* Deterministic version of "Menhir reads it back" for single generator
+   terms. */
 let menhir_ast_roundtrip_test = (name: string, exp: AST.exp) =>
   test_case(
     name,

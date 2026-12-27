@@ -713,8 +713,13 @@ let rare_forms = (exp, typ) => {
     Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
     Asc(e, SumTyp([BadEntry(VoidType)])),
     Use(SumTyp([BadEntry(VoidType)]), e),
-    Seq(Dot(Var("x"), e), Var("y")),
-    ApExp(Dot(Var("x"), e), Var("y")),
+    Seq(Dot(Var("x"), Fun(VarPat("y"), e, None)), Var("z")),
+    ApExp(Dot(Var("x"), e), Var("z")),
+    TyAlias(
+      VarTPat("a"),
+      ProdProjection(TypVar("x"), RecType(VarTPat("b"), t)),
+      e,
+    ),
   ]);
 };
 let (gen_exp_full, gen_exp_rare_forms) = {
