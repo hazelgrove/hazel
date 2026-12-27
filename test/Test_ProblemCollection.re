@@ -813,7 +813,7 @@ let parens_list_the_marked_term = () =>
 
 /* ---------- Mark.is_syntax_error ----------
 
-   Exp and Pat ask whether the highest-ranked mark is a bad token or a
+   Exp, Pat, Label, Sig and MPat ask whether the top mark is a bad token or a
    multihole, so a higher-ranked static mark or a TypParseFailure hides
    them. Typ asks whether any mark is a bad token or a type parse failure,
    and does not count IsMulti. Every other sort never reports one. */
@@ -873,14 +873,15 @@ let other_sorts_no_syntax_error = () =>
           [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
         ),
     List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod, Sig, MPat],
+    @ [Any, TPat, Rul, Mod],
   );
 
 let is_syntax_error_cases = [
-  test_case("Syntax errors as items of a module", `Quick, () =>
+  test_case("Syntax errors in modules and signatures", `Quick, () =>
     List.iter(
       ~f=syntax_error_as_module_item,
       [
+        ("type S = { _ } in ()", "Invalid signature"),
         ("{ let x = 1 1abc }", "Invalid expression"),
         ("{ let x = 1 1 @@ 2 }", "Broken expression"),
         ("{ let x = 1; 1 @@ 2 }", "Broken expression"),

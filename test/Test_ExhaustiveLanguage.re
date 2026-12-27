@@ -34,8 +34,11 @@ let syntax_error_sorts = () => {
   check(bool, "Exp type error", false, is(Exp, [Free("x")]));
   check(bool, "Typ parse failure", true, is(Typ, [TypParseFailure]));
   check(bool, "Typ BadToken", true, is(Typ, [Free("x"), BadToken("$")]));
+  List.iter([Sort.Sig, MPat, Label], ~f=s =>
+    check(bool, Sort.show(s) ++ " BadToken", true, is(s, [BadToken("$")]))
+  );
   /* The remaining sorts never count as syntax errors, whatever the marks. */
-  List.iter([Sort.Any, TPat, Rul, Mod, Sig, MPat, Drv(Exp)], ~f=s =>
+  List.iter([Sort.Any, TPat, Rul, Mod, Drv(Exp)], ~f=s =>
     check(
       bool,
       Sort.show(s) ++ " never",
