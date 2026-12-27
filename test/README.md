@@ -90,8 +90,9 @@ when you need to filter tests by group or number:
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running
-every Nth test case. Only a summary and the logs of failing shards are printed;
-each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
+every Nth test case. Only a summary, the logs of failing shards and the names of
+all failed tests are printed; each run keeps all its logs in a directory under
+`_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
 the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
 `QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With

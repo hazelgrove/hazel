@@ -847,8 +847,8 @@ let rec refined_by_binder =
   let go = refined_by_binder(ctx, m);
   let unknown = Unknown(Internal) |> Typ.temp;
   let info = p => Map.lookup_pat(Pat.rep_id(p), m);
-  /* Whether an entry's label is marked as one the tuple should not have:
-     unexpected, or repeated */
+  /* Whether an entry's label is marked as one the tuple should not have. The
+     elaboration has no repeated ones (TupleEntry.take_repeated_labels). */
   let label_is_marked = (entry: TupleEntry.t(Pat.t)) =>
     switch (entry) {
     | Labeled(_, { term: Label(_), _ } as l, _) =>
@@ -885,28 +885,13 @@ let rec refined_by_binder =
       );
     found^;
   };
-  /* Whether the entry's label is on another entry of the binder's too */
-  let has_repeated_label = (ps: list(TupleEntry.t(Pat.t))) => {
-    let repeated =
-      LabeledTuple.get_duplicate_labels(TupleEntry.get_label, ps);
-    entry =>
-      Option.exists(
-        TupleEntry.known_label_name(entry),
-        ~f=List.mem(repeated, ~equal=String.equal),
-      );
-  };
   /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
-     a name that is on no other entry and is not marked says what the label is:
-     any other label is left out, though ty may be open and so would take it.
-     Where it is only a guess that this is the entry's place, its form says
-     nothing, but a type written on it does. */
+     a name that is not marked says what the label is: any other label is left
+     out, though ty may be open and so would take it. Where it is only a guess
+     that this is the entry's place, its form says nothing, but a type written on
+     it does. */
   let entry =
-      (
-        ~is_guess,
-        ~is_repeated: TupleEntry.t(Pat.t) => bool,
-        ty: TupleEntry.t(Typ.t),
-        p: TupleEntry.t(Pat.t),
-      )
+      (~is_guess, ty: TupleEntry.t(Typ.t), p: TupleEntry.t(Pat.t))
       : TupleEntry.t(Typ.t) =>
     if (is_guess && !has_written_type(TupleEntry.value(p))) {
       ty;
@@ -914,7 +899,7 @@ let rec refined_by_binder =
       let refined = go(TupleEntry.value(ty), TupleEntry.value(p));
       let claim: TupleEntry.claim =
         switch (TupleEntry.known_label_name(p)) {
-        | Some(name) when !label_is_marked(p) && !is_repeated(p) =>
+        | Some(name) when !label_is_marked(p) =>
           Written(IdTagged.IdTag.temp(), Label.temp(Label(name)))
         | Some(_)
         | None => Open
@@ -981,12 +966,10 @@ let rec refined_by_binder =
     }
   | (Tuple(ps), Unknown(_)) =>
     let open_entry = Grammar.Unlabeled(unknown);
-    let is_repeated = has_repeated_label(ps);
-    Prod(List.map(ps, ~f=entry(~is_guess=false, ~is_repeated, open_entry)))
-    |> Typ.temp;
+    Prod(List.map(ps, ~f=entry(~is_guess=false, open_entry))) |> Typ.temp;
   | (Tuple(ps), Prod(tys)) =>
     /* Which entry of a tuple of the wrong size stands where is a guess, and
-       so is the place of one whose label is repeated or has none. */
+       so is the place of one whose label has no place there. */
     let same_size = List.length(ps) == List.length(tys);
     /* Whether the marked labels are all that is wrong with the tuple, each on
        a place without one, as match_entries has it */
@@ -997,16 +980,10 @@ let rec refined_by_binder =
          );
     /* An entry whose label has no place in ana */
     let is_extra = p => label_is_marked(p) && !fits;
-    let is_repeated = has_repeated_label(ps);
     let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
     switch (
       List.map2(tys, ps, ~f=(ty, p) =>
-        entry(
-          ~is_guess=!same_size || is_extra(p) || is_repeated(p),
-          ~is_repeated,
-          ty,
-          p,
-        )
+        entry(~is_guess=!same_size || is_extra(p), ty, p)
       )
     ) {
     | Ok(tys) => rebuilt(Prod(tys))

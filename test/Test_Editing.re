@@ -3984,6 +3984,29 @@ let label_sort_tests = {
         @ [Insert("{"), Move(Local(Right, ByToken)), Insert("}")],
       )
     ),
+    /* The `let`, cut from its `in`, still has an expression after its `=` */
+    test_case("A label typed where a `let`'s `in` was wrapped", `Quick, () =>
+      check_sorts(
+        ~token="b",
+        ~expected=[Label],
+        mk("let t = 1 ¦in t")
+        @ [
+          Select(Resize(Local(Right, ByToken))),
+          Insert("("),
+          Insert("."),
+          Insert("b"),
+        ],
+      )
+    ),
+    test_case(
+      "Wrapping a `let`'s `=` leaves its body an expression", `Quick, () =>
+      check_sorts(
+        ~token="y",
+        ~expected=[Exp],
+        mk("let x ¦= 1 in y")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
+      )
+    ),
     /* No edit is known to bring a label into a type or module pattern that has
        no form for it, so their segments are molded here by themselves. */
     test_case("A label in a segment of another sort is none", `Quick, () =>
