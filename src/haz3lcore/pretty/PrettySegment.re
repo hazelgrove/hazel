@@ -166,8 +166,16 @@ type output =
 let layout =
     (width: int, col: int, cmds: list((int, mode, doc))): list(output) => {
   /* Push ONewline then N OSpaces of indent onto the reversed acc. */
-  let break_with_indent = (indent: int, acc: list(output)): list(output) =>
+  let break_with_indent = (indent: int, acc: list(output)): list(output) => {
+    /* A trailing operator can break just before a partition boundary.
+       Keep only the new indentation. restore_breaks owns blank rows. */
+    let acc =
+      switch (List.drop_while(acc, ~f=o => o == OSpace)) {
+      | [ONewline, ...rest] => rest
+      | _ => acc
+      };
     List.init(indent, ~f=_ => OSpace) @ [ONewline, ...acc];
+  };
   let rec go =
           (acc: list(output), col: int, cmds: list((int, mode, doc)))
           : list(output) =>

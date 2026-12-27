@@ -439,6 +439,9 @@ let tests = [
           };
         },
       ),
+      test_case("a comma already broke before the next partition", `Quick, () =>
+        check(bool, "one break", true, holds(("let: ,\nT )", 6)))
+      ),
     ]
     @ progress
     @ law
