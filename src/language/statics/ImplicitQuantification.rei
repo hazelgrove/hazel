@@ -176,12 +176,13 @@ let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
 let strip_any: Any.t => Any.t;
 
-/* The whole message for the error [m] on [e], if the reason is that [e] is a
+/* The whole message where [e], of type [syn], does not fit the expected type
+   [ana], if the reason is that [e] is a
    polymorphic value that would fit if it were applied to types: "id needs a type
    argument, e.g. id@<Int>" for `id` in `id(1)`. It has neither type, as `a -> a`
    for `? -> ?` would make no sense, and the `poly` can be one that nobody wrote. */
 let type_arguments_message:
-  (Ctx.t, Exp.t, Mark.t) =>
+  (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) =>
   option(list(LabeledTupleStaticsHelpers.message_part));
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */

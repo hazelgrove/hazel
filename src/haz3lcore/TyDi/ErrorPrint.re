@@ -333,10 +333,10 @@ let exp_mark_to_string =
   | DuplicateVar(_, _)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
-  | ExpectationMismatch(_) =>
+  | ExpectationMismatch({ ana, syn, _ }) =>
     switch (
       Option.bind(term, ~f=term =>
-        ImplicitQuantification.type_arguments_message(ctx, term, m)
+        ImplicitQuantification.type_arguments_message(ctx, term, ~ana, ~syn)
       )
     ) {
     | Some(parts) => string_of_parts(parts)
