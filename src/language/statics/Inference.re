@@ -62,11 +62,12 @@ and given = {
 };
 
 /* What the binding quantifies the term over follows from these, as it is always
-   the same binding. The ctxs are compared as objects: that takes no time, and they
-   are one where nothing around has changed. */
+   the same binding. The next walk over an enclosing function rebuilds
+   the local context. Reuse its nested definitions when all bindings
+   are identical, or each enclosing walk repeats every inner probe. */
 let is_same = (given1: given, given2: given): bool =>
   phys_equal(given1.term, given2.term)
-  && phys_equal(given1.ctx, given2.ctx)
+  && Ctx.same(given1.ctx, given2.ctx)
   && Bool.equal(given1.only_type, given2.only_type)
   && Bool.equal(given1.is_in_filter, given2.is_in_filter)
   && Bool.equal(given1.is_ap_head, given2.is_ap_head)
