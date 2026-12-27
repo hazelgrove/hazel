@@ -782,22 +782,27 @@ let atomic_candidates_uncached = (t: Token.t): list((t, Mold.t)) =>
  * Plain Hashtbl rather than Core.Memo.general(~cache_size_bound):
  * bounded Core.Memo updates a Hash_queue LRU list on every hit, which
  * is measurably slower here because mold_of calls this on every Tok read. */
-let atomic_candidates_bound = 10_000;
+let candidates_bound = 10_000;
 let atomic_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
   Hashtbl.create(~size=1024, (module String));
-let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
-  switch (Hashtbl.find(atomic_candidates_tbl, t)) {
+let base_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
+  Hashtbl.create(~size=1024, (module String));
+let memo_candidates = (tbl, compute, t) =>
+  switch (Hashtbl.find(tbl, t)) {
   | Some(c) => c
   | None =>
-    let c = atomic_candidates_uncached(t);
-    if (Hashtbl.length(atomic_candidates_tbl) >= atomic_candidates_bound) {
-      Hashtbl.clear(atomic_candidates_tbl);
+    let c = compute(t);
+    if (Hashtbl.length(tbl) >= candidates_bound) {
+      Hashtbl.clear(tbl);
     };
-    Hashtbl.set(atomic_candidates_tbl, ~key=t, ~data=c);
+    Hashtbl.set(tbl, ~key=t, ~data=c);
     c;
   };
 
-let remembered_tokens = () => Hashtbl.length(atomic_candidates_tbl);
+let atomic_candidates =
+  memo_candidates(atomic_candidates_tbl, atomic_candidates_uncached);
+let remembered_tokens = () =>
+  (Hashtbl.length(atomic_candidates_tbl), Hashtbl.length(base_candidates_tbl));
 
 /* label => (family, mold) pairs in candidate order: same_label_rank
  * first (stable, so ties keep declaration order), memoized. */
@@ -854,11 +859,10 @@ let base_candidates: FormLabel.t => list((t, Mold.t)) = {
     atomics @ compounds([t]) @ backups;
   };
   /* Memoized as atomic_candidates is: remolding asks for every tile. */
-  let tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
-    Hashtbl.create(~size=1024, (module String));
+  let cached = memo_candidates(base_candidates_tbl, of_token);
   label =>
     switch (label) {
-    | [t] => Hashtbl.find_or_add(tbl, t, ~default=() => of_token(t))
+    | [t] => cached(t)
     | [_, _, ..._]
     | [] => compounds(label)
     };
