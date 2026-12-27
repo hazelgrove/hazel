@@ -1637,7 +1637,7 @@ let many_samples_tests = {
           })
         : None,
     elaborated: None,
-    utility: Haz3lcore.ProjectorInfo.utility,
+    utility: Haz3lcore.ProjectorInfo.utility_shown,
   };
   let many = {
     ...Haz3lcore.ProbeProj.Settings.init,

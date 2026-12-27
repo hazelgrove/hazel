@@ -21,9 +21,21 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
+  /* Types in error messages show outermost implicit `poly` quantifiers so
+     mismatches like `id(1)` read `poly a -> a -> a` rather than `a -> a`,
+     matching `CursorInspector.core_mark_err_view`. So do they the types in a
+     proposition, which can be all that two `proof_of` types differ in. */
+  let typ_settings = {
+    ...settings,
+    show_ascriptions: true,
+    show_implicit_quantifiers: true,
+  };
+
   /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>
     term
+    |> ImplicitQuantification.strip_any
+    |> Any.with_types_cut
     |> Any.written_apart
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
@@ -35,7 +47,7 @@ module Print = {
   let typ_among =
       (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
     let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+      TypToSegment.typ_to_segment_shown(~settings=typ_settings, ~show, ty);
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>
@@ -53,9 +65,16 @@ module Print = {
         | None => [piece]
         }
       | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-    segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
+    /* A function in a proposition is in a projector, which the tags are not
+       looked for in. */
+    segment
+    |> remove_projectors
+    |> ZipperBase.MapPiece.of_segment(tagged)
+    |> seg(~holes="?");
   };
 
+  let typ_in = (ctx: Ctx.t, ty: Typ.t): string =>
+    typ_among(Typ.show_vars_in(~ctx, [ty]), ty);
   let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
@@ -130,7 +149,7 @@ let core_mark_string =
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
   | CompareFun(ty) =>
-    prn("values of type %s cannot be compared", Print.typ(ty))
+    prn("values of type %s cannot be compared", Print.typ_in(ctx, ty))
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
@@ -176,6 +195,7 @@ let core_mark_string =
   | TPatNotAVar(_)
   | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -212,7 +232,8 @@ let drv_error: DrvInfo.error => string =
     );
 
 let exp_mark_to_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+    (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
+    : string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
@@ -236,27 +257,33 @@ let exp_mark_to_string =
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
       "All entries in the argument must have labels, but some were not provided: %s",
-      Print.typ(ty),
+      Print.typ_in(ctx, ty),
     )
   | BuiltinError(AtLeast2Arguments) => "Must have 2 or more direct arguments"
   | BuiltinError(Exactly2Arguments) => "Must have exactly 2 direct arguments"
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
-    prn("Pivot column must be a string, but got: %s", Print.typ(ty))
+    prn("Pivot column must be a string, but got: %s", Print.typ_in(ctx, ty))
   | InvalidUseMode({ bad_typ, _ }) =>
     prn(
       "Cannot use type %s for number operators and literals.",
-      Print.typ(bad_typ),
+      Print.typ_in(ctx, bad_typ),
     )
   | BadTrivAp(ty) =>
-    prn("Function argument type \"%s\" inconsistent with ()", Print.typ(ty))
+    prn(
+      "Function argument type \"%s\" inconsistent with ()",
+      Print.typ_in(ctx, ty),
+    )
   | DotOperatorRequiresTuple => "Expected a tuple"
   | ExpectedStringLiteral => "Expected a string literal"
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
-    prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
+    prn(
+      "Theorem pattern is not of the form p : t, got %s",
+      Print.typ_in(ctx, typ),
+    )
   | LabelNotFound(_) => "Label not found"
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
@@ -271,6 +298,7 @@ let exp_mark_to_string =
       actual,
     )
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -294,9 +322,20 @@ let exp_mark_to_string =
   | IsMulti
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
-  | ExpectationMismatch(_)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    let example =
+      Option.bind(term, ~f=term =>
+        ImplicitQuantification.example_instantiation(ctx, term, ~ana, ~syn)
+      );
+    common_from_core()
+    ++ (
+      switch (example) {
+      | Some(example) => "; apply it to type arguments, e.g. " ++ example
+      | None => ""
+      }
+    );
   };
 };
 
@@ -319,17 +358,26 @@ let pat_marks_to_string =
 
 let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {
+  | TypFreeTypeVariable(name)
+      when ImplicitQuantification.is_left_out(ctx, name) =>
+    prn(
+      "Type variable %s is not bound; write typfun %s -> ... to bind it",
+      name,
+      name,
+    )
   | TypFreeTypeVariable(name) => prn("Type variable %s is not bound", name)
+  | TypVariableCalled({ name, called }) =>
+    prn("Type variable %s is called %s in this definition", name, called)
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
-    prn("Expected a constructor, found type %s", Print.typ(ty))
+    prn("Expected a constructor, found type %s", Print.typ_in(ctx, ty))
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
   | TypWantProduct(ty) =>
-    prn("Expected a tuple type, found type %s", Print.typ(ty))
+    prn("Expected a tuple type, found type %s", Print.typ_in(ctx, ty))
   | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
     prn(
       "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. %s",
@@ -417,6 +465,7 @@ let tpat_mark_string: Mark.t => string =
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -445,9 +494,9 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ ctx, ana, cls, _ }) =>
+  | InfoExp({ ctx, ana, cls, user_term, _ }) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
+    | Some(m) => exp_mark_to_string(~cls, ~term=user_term, ctx, ana, m)
     | None => "(static error)"
     }
   | InfoPat({ ctx, ana, cls, _ }) =>

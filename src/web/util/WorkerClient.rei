@@ -1,7 +1,7 @@
 type callbacks = {
   on_result: WorkerServer.Response.t => unit,
   on_timeout: WorkerServer.Request.batch => unit,
-  on_ack: WorkerServer.ServerMessage.reuse_predictions => unit,
+  on_ack: WorkerServer.Request.batch => unit,
   on_stream:
     (WorkerServer.key, WorkerServer.ServerMessage.stream_update) => unit,
 };
@@ -36,7 +36,7 @@ let request:
     WorkerServer.Request.batch,
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
-    ~on_ack: WorkerServer.ServerMessage.reuse_predictions => unit,
+    ~on_ack: WorkerServer.Request.batch => unit,
     ~on_stream:
       (WorkerServer.key, WorkerServer.ServerMessage.stream_update) => unit
   ) =>

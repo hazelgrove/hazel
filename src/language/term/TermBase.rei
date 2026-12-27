@@ -50,6 +50,9 @@ type deferral_position_t = Grammar.deferral_position_t;
 
 /* The types [ty] is made of: see TypWalk.parts. */
 let typ_parts: typ_t => list(typ_t);
+/* Whether anything but types and the names they bind is in [ty]: an expression, a
+   signature, or terms that did not parse. */
+let holds_other_terms: typ_t => bool;
 
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

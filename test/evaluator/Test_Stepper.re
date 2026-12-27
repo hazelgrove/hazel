@@ -35,17 +35,32 @@ let step_to_value = (~step_limit=1000, src: string): Exp.t => {
   go(step_limit, elaborate(AtOnce.exp(src)));
 };
 
+/* A program with an error can get stuck, and then does so at the same term
+   both ways. */
 let steps_to_value = (~speed_level=`Quick, name, src) =>
-  test_case(name, speed_level, () =>
-    check(
-      testable(
-        Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-        Equality.ignoring_ascriptions.exp,
-      ),
-      "the stepper and the evaluator reach the same value",
-      evaluate(elaborate(AtOnce.exp(src))),
-      step_to_value(src),
-    )
+  test_case(
+    name,
+    speed_level,
+    () => {
+      let exp = AtOnce.exp(src);
+      Test_Statics_Prelude.(
+        check(
+          list(testable_issue),
+          "the program has no errors",
+          [],
+          List.map(errors(statics(exp)), ~f=((_, ms)) => Marks(ms)),
+        )
+      );
+      check(
+        testable(
+          Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+          Equality.ignoring_ascriptions.exp,
+        ),
+        "the stepper and the evaluator reach the same value",
+        evaluate(elaborate(exp)),
+        step_to_value(src),
+      );
+    },
   );
 
 /* Every form of parameterized type, and a recursive polymorphic map. */
@@ -356,6 +371,29 @@ twice@<Int>(3)|},
       "Stepper: a program with each parameterized form",
       demo,
     ),
+    steps_to_value(
+      "Stepper: an implicit typfun around a module's constructors",
+      {|module M = { type Opt(b) = + Non + Som(b); type IntOpt = Opt(Int) } in
+type T = M.IntOpt in
+let f : (a, T) -> M.Opt(a) = fun (x, t) -> case t | Non => Non | Som(_) => Som(x) end in
+(f@<Bool>(true, Som(3)), f@<String>("s", Non))|},
+    ),
+    steps_to_value(
+      "Stepper: a recursive family at an implicit element type",
+      {|type Tree(b) = + Leaf + Node(Tree(b), b, Tree(b)) in
+let mirror : Tree(a) -> Tree(a) = fun t ->
+  case t
+  | Leaf => Leaf
+  | Node(l, x, r) => Node(mirror@<a>(r), x, mirror@<a>(l))
+  end in
+mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
+    ),
+    steps_to_value(
+      "Stepper: a signature's recursive member under an implicit typfun",
+      {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } =
+  { let two = fun x -> Cons(x, Cons(x, Nil)) } in
+m.two@<Int>(4)|},
+    ),
     no_marks_when_stepped(
       "Stepper: a parameterized recursive type is well kinded as printed",
       "type L(a) = + Nil + Cons(a, L(a)) in let l : L(Int) = Cons(5, Nil) in (l, 1 + 2)",
@@ -374,11 +412,59 @@ twice@<Int>(3)|},
       "Stepper: an unrolled function of two type variables",
       "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
     ),
+    /* 2892/F13: as above, and with the type written elsewhere. */
+    no_marks_when_stepped(
+      "An unrolled polymorphic function, annotated",
+      "let f : poly A -> A -> Int -> Int = typfun A -> fun x -> fun n -> if n == 0 then 0 else f@<A>(x)(n - 1) in f@<Bool>(true)(3)",
+    ),
+    no_marks_when_stepped(
+      "An unrolled polymorphic function, its parameter annotated",
+      "let f = typfun A -> fun x : A -> fun n : Int -> if n == 0 then 0 else f@<A>(x)(n - 1) in f@<Bool>(true)(3)",
+    ),
+    no_marks_when_stepped(
+      "A list literal's type in an unrolled polymorphic function",
+      "let f : poly A -> A -> Int -> [A] = typfun A -> fun x -> fun n -> if n == 0 then [] else [x] @ f@<A>(x)(n - 1) in f@<Bool>(true)(2)",
+    ),
+    no_marks_when_stepped(
+      "A constructor's type in an unrolled polymorphic function",
+      "let f : poly A -> A -> Int -> (+ No + Yes(A)) = typfun A -> fun x -> fun n -> if n == 0 then Yes(x) else case f@<A>(x)(n - 1) | Yes(y) => Yes(y) | No => No end in f@<Bool>(true)(2)",
+    ),
+    no_marks_when_stepped(
+      "Mutually recursive functions",
+      "let (e, o) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    no_marks_when_stepped(
+      "Mutually recursive functions, annotated",
+      "let (e, o) : (Int -> Bool, Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    /* 2892/F15: the type written on one function is the one it has. */
+    no_marks_when_stepped(
+      "Mutually recursive functions, each annotated",
+      "let (e : Int -> ?, o : Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    /* 2892/F14: the parentheses change nothing. */
+    no_marks_when_stepped(
+      "A recursive function with its type in parentheses",
+      "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f(2)",
+    ),
     /* Beside an alias of its name, a binder is renamed when the program is
        elaborated; a step then puts it under another so renamed. */
     no_marks_when_stepped(
       "Stepper: a function under a binder renamed as its own was",
       "type a = Int in let k : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> x in let once : poly b, a -> b -> a -> b = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    /* 2892/F16: the same for the type that a list carries. */
+    no_marks_when_stepped(
+      "Stepper: a list under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> a -> b -> [a] = typfun a, b -> fun x -> fun y -> [x] in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a cons under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> a -> b -> [a] = typfun a, b -> fun x -> fun y -> x :: [] in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: an append under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> [a] -> b -> [a] = typfun a, b -> fun x -> fun y -> x @ x in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>([x])(y) in once@<Int, Bool>(3)(true)",
     ),
     no_marks_when_stepped(
       "Stepper: two binders, each renamed as one around them was",
@@ -410,6 +496,24 @@ twice@<Int>(3)|},
     no_marks_when_stepped(
       "Stepper: a function of the outer of two types of one name",
       "let f : poly a -> a -> (poly b -> b -> (a -> a)) = typfun a -> fun x -> typfun a -> fun y -> fun z -> z in f@<Int>(1)@<Bool>(true)(2)",
+    ),
+    /* The annotation's `a` is renamed, so the `a` in it and in the definition is
+       the outer one, and none that the `typfun` calls otherwise. */
+    no_marks_when_stepped(
+      "Stepper: an alias of the outer of two types of one name, annotated",
+      "let f : poly b -> b -> Bool = typfun a -> fun x -> (type b = a in (let g : poly a -> a -> Option(b) = typfun a -> fun y -> Some(x) in case g@<Int>(1) | Some(z) => true | None => true end)) in f@<Int>(1)",
+    ),
+    no_marks_when_stepped(
+      "A parameter's type at the outer of two type variables of one name",
+      "(typfun A -> fun k : ((A -> Int) -> Int) -> typfun A -> k(fun y -> 0))@<Bool>(fun g -> g(true))@<Int>",
+    ),
+    no_marks_when_stepped(
+      "A list literal's type at the outer of two type variables of one name",
+      "(typfun A -> fun x : A -> typfun A -> fun y : A -> ([x], [y]))@<Int>(1)@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "A constructor and its pattern at the outer of two type variables of one name",
+      "(typfun A -> fun x : (+ No + Yes(A)) -> typfun A -> fun y : A -> case x | Yes(z) => (Yes(z) : (+ No + Yes(?)), y) | No => (No : (+ No + Yes(?)), y) end)@<Int>(Yes(1))@<Bool>(true)",
     ),
     no_marks_when_stepped(
       "Stepper: a written recursive type function",
@@ -452,16 +556,19 @@ twice@<Int>(3)|},
                 },
               e,
             );
-          List.iter(subs^, ~f=sub =>
-            check(
-              bool,
-              "nth_exp (exp_idx sub e) returns sub",
-              true,
+          /* One check for all: each is logged, which took most of the time. */
+          check(
+            list(string),
+            "subexpressions that nth_exp (exp_idx sub e) does not return",
+            [],
+            List.filter(subs^, ~f=sub =>
               switch (ProofHacks.nth_exp(sub, ProofHacks.exp_idx(sub, e), e)) {
-              | Some(found) => Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
-              | None => false
-              },
+              | Some(found) =>
+                !Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
+              | None => true
+              }
             )
+            |> List.map(~f=Exp.show),
           );
         };
         let _ =

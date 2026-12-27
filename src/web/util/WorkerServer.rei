@@ -33,17 +33,9 @@ module ClientMessage: {
 };
 module ServerMessage: {
   [@deriving (show, sexp, yojson)]
-  type reuse_predictions =
-    list((key, Language.IncrEval.t(Language.EvaluatorState.t)));
-  [@deriving (show, sexp, yojson)]
   type stream_update = Language.IncrEval.outbox(Language.EvaluatorState.t);
   [@deriving (show, sexp, yojson)]
   type ack = {request_id: int};
-  [@deriving (show, sexp, yojson)]
-  type reuse_plan = {
-    request_id: int,
-    initial: reuse_predictions,
-  };
   [@deriving (show, sexp, yojson)]
   type stream = {
     request_id: int,
@@ -59,7 +51,6 @@ module ServerMessage: {
   [@deriving (show, sexp, yojson)]
   type t =
     | Ack(ack)
-    | ReusePlan(reuse_plan)
     | Stream(stream)
     | Result(result)
     | Coverage(string);
@@ -97,7 +88,6 @@ type running = {
 };
 type runtime =
   | Idle
-  | Planning
   | Starting
   | Running(running);
 type model = {
@@ -107,7 +97,5 @@ type model = {
 };
 let incremental_min_statics: int;
 let incremental_min_prev_steps: int;
-let predict_reuse_for_request:
-  ((key, Request.value)) =>
-  (key, Language.IncrEval.t(Language.EvaluatorState.t));
+let start_evaluation: Request.value => evaluation_start;
 let install_message_handler: unit => unit;

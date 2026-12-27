@@ -11,6 +11,9 @@ module HtmlValue = {
   let ctr = (name: string, arg: DHExp.t): DHExp.t =>
     ap(Forward, constructor(name, None), arg);
   let str_pair = ((k, v)) => tuple([string(k), string(v)]);
+  /* A list literal now carries its type; these are read by HazelDOM, not
+     typed, so unknown. */
+  let list_lit = list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal));
   let elem = (name: string, attrs: list(DHExp.t), kids: list(DHExp.t)) =>
     ctr(name, tuple([list_lit(attrs), list_lit(kids)]));
   /* Node(tag, attrs, kids), with each attribute a Create(name, value) */

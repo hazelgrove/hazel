@@ -68,7 +68,7 @@ label() {
 BASE_LABEL="$(label "$BASE")"
 HEAD_LABEL="$(label "$HEAD")"
 
-HARNESS="dune editorWork.re editorWork.rei perf_work.re perf_incr.re hazel_bench.re"
+HARNESS="dune editorWork.re editorWork.rei sameResults.re sameResults.rei perf_work.re perf_incr.re hazel_bench.re"
 
 # The base's own harness, if it has one (none before this report existed):
 # kept to fall back on, and to put back on exit.
@@ -126,7 +126,8 @@ fi
 # checkout (the base's own harness) cannot replace or remove it. OUT's old
 # bundles are removed first, and one is copied only after its build succeeds,
 # so a failed build cannot report an old one. _build's are left alone: dune
-# does not make a deleted .bc.js again.
+# does not make a deleted .bc.js again (dune 3.25, with or without the shared
+# cache): it ends with 0 and no file, which counts as a failed build here.
 # The build runs from the head checkout (see above); --root keeps dune from
 # climbing out of the base checkout into an enclosing workspace.
 rm -rf "$OUT/bundles"
@@ -134,9 +135,10 @@ mkdir -p "$OUT/bundles/base" "$OUT/bundles/head"
 build() {
   local side="$1" dir="$2" target="$3" log_name="$4"
   local log="$OUT/build-$log_name-$target.log"
+  local bundle="$dir/_build/default/bench/$target.bc.js"
   if (cd "$HEAD" && "${DUNE[@]}" build --root "$dir" --profile release \
-        "./bench/$target.bc.js" >"$log" 2>&1); then
-    cp "$dir/_build/default/bench/$target.bc.js" "$OUT/bundles/$side/"
+      "./bench/$target.bc.js" >"$log" 2>&1) && [ -f "$bundle" ]; then
+    cp "$bundle" "$OUT/bundles/$side/"
   else
     echo "bench/$target.bc.js did not build on the $log_name:" >&2
     tail -40 "$log" >&2

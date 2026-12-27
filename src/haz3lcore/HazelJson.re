@@ -26,7 +26,12 @@ module JsonADT = {
       elements
       |> List.map(~f=yojson_to_exp)
       |> Result.all
-      |> Result.map(~f=exps => ap_ctr("List", Fresh.Exp.list_lit(exps)))
+      |> Result.map(~f=exps =>
+           ap_ctr(
+             "List",
+             Fresh.Exp.list_lit(~ty=Fresh.Typ.unknown(Internal), exps),
+           )
+         )
     | `Assoc(pairs) =>
       pairs
       |> List.map(~f=((key, value)) =>
@@ -37,7 +42,10 @@ module JsonADT = {
          )
       |> Result.all
       |> Result.map(~f=pair_exps =>
-           ap_ctr("Assoc", Fresh.Exp.list_lit(pair_exps))
+           ap_ctr(
+             "Assoc",
+             Fresh.Exp.list_lit(~ty=Fresh.Typ.unknown(Internal), pair_exps),
+           )
          )
     | `Intlit(_) => Error("Intlit not supported in JsonADT")
     | `Tuple(_) => Error("Tuple not supported in JsonADT")
@@ -87,6 +95,18 @@ module JsonADT = {
       | Constructor("Float", _) =>
         switch (Exp.term_of(arg)) {
         | Atom(Float(f)) => Ok(`Float(f))
+        /* Negated, as Int reads it: before evaluation, -2.5 is a minus
+           applied to 2.5. */
+        | UnOp(Int(Minus) | Float(Minus), neg_arg) =>
+          let neg_arg = DHExp.strip_value_wrappers(neg_arg);
+          switch (Exp.term_of(neg_arg)) {
+          | Atom(Float(f)) => Ok(`Float(-. f))
+          | _ =>
+            Error(
+              "JsonADT: Float expects float literal, got: "
+              ++ cls_name(neg_arg),
+            )
+          };
         | _ =>
           Error(
             "JsonADT: Float expects float literal, got: " ++ cls_name(arg),
@@ -99,7 +119,7 @@ module JsonADT = {
         }
       | Constructor("List", _) =>
         switch (Exp.term_of(arg)) {
-        | ListLit(elements) =>
+        | ListLit((elements, _)) =>
           elements
           |> List.map(~f=exp_to_yojson)
           |> Result.all
@@ -108,7 +128,7 @@ module JsonADT = {
         }
       | Constructor("Assoc", _) =>
         switch (Exp.term_of(arg)) {
-        | ListLit(elements) =>
+        | ListLit((elements, _)) =>
           elements
           |> List.map(~f=convert_assoc_pair)
           |> Result.all
@@ -128,9 +148,10 @@ module JsonADT = {
     | Tuple([Unlabeled(key_exp), Unlabeled(val_exp)]) =>
       let key_exp = DHExp.strip_value_wrappers(key_exp);
       switch (Exp.term_of(key_exp)) {
+      /* Unescaped as a String value is, so one literal is one string. */
       | Atom(String(k)) =>
         switch (exp_to_yojson(val_exp)) {
-        | Ok(v) => Ok((k, v))
+        | Ok(v) => Ok((StringUtil.unescape_linebreaks(k), v))
         | Error(_) as e => e
         }
       | _ => Error("JsonADT: Assoc key must be a string literal")

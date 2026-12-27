@@ -38,6 +38,18 @@ let analysis_is_engaged = () =>
     > 0,
   );
 
+let expected_type_rejects_non_theme = () =>
+  check(
+    bool,
+    "analyzing a non-theme against expected_type reports an error",
+    true,
+    ConfigSlideCheck.error_count(
+      ~ana=CC.expected_type,
+      Haz3lcore.PersistentZipper.of_slide_text("1"),
+    )
+    > 0,
+  );
+
 /* Evaluated once: statics is memoized but evaluation is not, and the slide is
    a 400-line program. */
 let evaluated = lazy(CC.vars_of_source(CC.source));
@@ -318,6 +330,46 @@ let schemes_are_pairwise_distinct = () => {
     );
   check(list(string), "no two schemes render identically", [], collisions);
 };
+
+/* Faint text can be read on every background it stands on, and is still
+   fainter there than muted text. Measured in OKLCh lightness points, the
+   perceptual axis the schemes are built on. */
+let faint_text_backgrounds = [
+  "cell-active",
+  "ui-bkg",
+  "surface-code",
+  "surface-raised",
+];
+
+let faint_text_is_legible_and_faint = () =>
+  List.iter(
+    ~f=
+      (((label, _, _), vars)) => {
+        let lightness = name =>
+          Stdlib.Scanf.sscanf(
+            List.Assoc.find_exn(vars, name, ~equal=String.equal),
+            "oklch(%f%%",
+            Fn.id,
+          );
+        let contrast = (text, bg) =>
+          Float.abs(lightness(text) -. lightness(bg));
+        check(
+          list(string),
+          label ++ ": backgrounds where faint text is lost, or not faint",
+          [],
+          List.filter(
+            ~f=
+              bg =>
+                Float.(
+                  contrast("text-faint", bg) < 8.
+                  || contrast("text-faint", bg) >= contrast("text-muted", bg)
+                ),
+            faint_text_backgrounds,
+          ),
+        );
+      },
+    Lazy.force(evaluated_schemes),
+  );
 
 /* The startup path rests on this: a slide that does not satisfy the contract
    must yield NO colors -- not a partial theme, and not an exception.
@@ -649,6 +701,11 @@ let tests = [
         source_satisfies_expected_type,
       ),
       test_case("analysis is engaged", `Slow, analysis_is_engaged),
+      test_case(
+        "expected type rejects a non-theme",
+        `Quick,
+        expected_type_rejects_non_theme,
+      ),
       test_case("slide matches its contract", `Slow, slide_matches_contract),
       test_case("every value is valid CSS", `Slow, every_value_is_css),
       test_case("scheme flags read once", `Quick, flags_are_read_once),
@@ -673,6 +730,11 @@ let tests = [
         "every scheme is complete and valid CSS",
         `Slow,
         every_scheme_is_complete_and_css,
+      ),
+      test_case(
+        "faint text is legible, and faint",
+        `Slow,
+        faint_text_is_legible_and_faint,
       ),
       test_case(
         "schemes are pairwise distinct",

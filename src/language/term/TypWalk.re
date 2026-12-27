@@ -67,10 +67,67 @@ let somewhere = (holds: t => bool): (t => bool) => {
   go;
 };
 
-/* The free variables of [ty], each once. They are kept for each object of the
-   forms that can hold one twice, so what substitutes for a variable can leave alone
-   the parts it is not in. */
-let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
+/* Whether a type is just a name, possibly parenthesized or projected. As
+   the head of a type application (`f` in `f(Int)`) it names a type
+   function, and before a dot (`m` in `m.t`) a module, not a type. */
+let rec is_name = (ty: t): bool =>
+  switch (ty.term) {
+  | Var(_) => true
+  | Parens(t)
+  | Projector(_, t) => is_name(t)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
+/* Those of its [parts] whose names are types: not the head of `f(Int)` nor that
+   of `m.t`, nor what an unknown type was made of. */
+let types_in = (ty: t): list(t) =>
+  switch (ty.term) {
+  | TypParamAp(f, arg) when is_name(f) => [arg]
+  | ProdProjection(m, _) when is_name(m) => []
+  | Unknown(_) => []
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => parts(ty)
+  };
+
+/* The free variables of [ty] that are in its [parts], each once. They are kept
+   for each object of the forms that can hold one twice, so what substitutes for a
+   variable can leave alone the parts it is not in. */
+let free_vars_by = (parts: t => list(t)): (t => list(TyVar.t)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
   let without = (names, xs) =>
@@ -112,7 +169,16 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
     | ProdProjection(_)
     | Sig(_) => of_parts(ty)
     };
-  (~bound=[], ty) => without(bound, free(ty));
+  free;
+};
+let free_vars_in_all = free_vars_by(parts);
+let free_vars_in_types = free_vars_by(types_in);
+let free_vars =
+    (~bound: list(TyVar.t)=[], ~types_only=false, ty: t): list(TyVar.t) => {
+  let free = types_only ? free_vars_in_types(ty) : free_vars_in_all(ty);
+  List.is_empty(bound)
+    ? free
+    : List.filter(free, ~f=x => !List.mem(bound, x, ~equal=TyVar.equal));
 };
 
 /* Most types are small, and are gone through in less than it takes to keep
@@ -120,19 +186,23 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
 let steps_to_keep = 50;
 type visits('a) = {
   steps: ref(int),
+  steps_to_keep: int,
   /* The variables bound since [around]. */
   names: list(TyVar.t),
   around: option(visits('a)),
   found: ObjectTable.t(t, 'a),
 };
-let visits = (): visits('a) => {
+let visits_keeping = (~after: int): visits('a) => {
   steps: ref(0),
+  steps_to_keep: after,
   names: [],
   around: None,
   found: ObjectTable.create(),
 };
+let visits = (): visits('a) => visits_keeping(~after=steps_to_keep);
 let under = (names: list(TyVar.t), visits: visits('a)): visits('a) => {
   steps: visits.steps,
+  steps_to_keep: visits.steps_to_keep,
   names,
   around: Some(visits),
   found: ObjectTable.create(),
@@ -143,7 +213,7 @@ let work = ref(0);
 let is_long = (visits: visits('a)): bool => {
   incr(visits.steps);
   incr(work);
-  visits.steps^ > steps_to_keep;
+  visits.steps^ > visits.steps_to_keep;
 };
 let rec table_for =
         (tys: list(t), visits: visits('a)): ObjectTable.t(t, 'a) =>
@@ -165,10 +235,10 @@ let visit = (visits: visits('a), ty: t, find: unit => 'a): 'a =>
   is_long(visits)
     ? ObjectTable.find_or_add(table_for([ty], visits), ty, find) : find();
 
-let once = (f: (t => t, t) => t): ((t => t, t) => t) => {
-  let visits = visits();
+let once_by = (visits: visits(t), f: (t => t, t) => t): ((t => t, t) => t) =>
   (continue, ty) => visit(visits, ty, () => f(continue, ty));
-};
+let once = f => once_by(visits(), f);
+let once_in_term = f => once_by(visits_keeping(~after=0), f);
 
 let each = (f: t => unit, ty: t): unit => {
   let visits = visits();

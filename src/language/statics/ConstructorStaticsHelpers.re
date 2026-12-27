@@ -107,7 +107,10 @@ let schema_arity = (ty: Typ.t): int => {
 /* Build a `TypAp` around `ctor` that supplies `args` as a single
    tuple-argument bundle (`TypAp(ctor, arg)` for one arg, else
    `TypAp(ctor, TypTuple(args))`). The outer node uses `rewrap` so it
-   preserves the source constructor's id for probes. */
+   preserves the source constructor's id for probes (opening the probe span
+   before specialization and closing with the specialized `Constructor`).
+   Callers inserting an implicit instantiation give the inner `ctor` an
+   implicit id so `ImplicitQuantification.is_implicit_typap` recognizes it. */
 let wrap_typ_param_aps =
     (~rewrap: Exp.term => Exp.t=Exp.fresh, ctor: Exp.t, args: list(Typ.t))
     : Exp.t =>
@@ -141,7 +144,7 @@ let rec unfold_to_owner =
       } else {
         switch (Ctx.lookup_tvar(ctx, name)) {
         | Some(Singleton(aliased)) => step(aliased)
-        | Some(Abstract)
+        | Some(Abstract | Called(_))
         | None => ty
         };
       }
@@ -378,15 +381,35 @@ let at_type_args =
   | (Some(_) | None, _) => syn
   };
 
+let exp_typ_of_syn =
+    (
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+      ~syn: Typ.t,
+    )
+    : Typ.t =>
+  Option.is_none(ty)
+    ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn;
+
+let typ_if_unsaid =
+    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Typ.t) =>
+  switch (
+    lookup_ctr_for_ana(ctx, name, ana),
+    instantiation_args_for(ctx, name, ana),
+  ) {
+  | (Some({ typ, _ }), [_, ..._] as args)
+      when List.for_all(args, ~f=Typ.is_unknown) =>
+    Some(typ)
+  | (Some(_) | None, _) => None
+  };
+
 let exp_typ =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
     : (Typ.t, list(Mark.t)) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
-  (
-    Option.is_none(ty)
-      ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn,
-    marks,
-  );
+  (exp_typ_of_syn(ctx, name, ana, ty, ~syn), marks);
 };
 
 let pat_typ =
