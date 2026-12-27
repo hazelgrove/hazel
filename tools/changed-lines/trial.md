@@ -23,7 +23,7 @@ selection and the mutant processes.
 | #3107 | 862ffa7060 | 004553cce8 | 128 | 4 | 3 | 2 | 0 | 1 | 1 | 0 | 0 | 1 | 24 | 71 | 1.03 |
 | #2961 | 535d1ecd5a | 004553cce8 | 644 | — | — | — | — | — | — | — | — | — | 5 | — | 0.11 |
 | #3159 | ca520b175a | 20b0331067 | 532 | 66 | 55 | 48 | 2 | 7 | 5 | 6 | 4 | 3 | 234 | 877 | 8.12 |
-| #3053 | f6d38be717 | 895813ef50 | 1359 | — | — | — | — | — | — | — | — | — | 6 | — | 0.1 |
+| #3053 | f6d38be717 | 895813ef50 | 1359 | 76 | 30 | 23 | 1 | 7 | 30 | 16 | 4 | 3 | 9 | 323 | 2.43 |
 | #3036 | 8f5d71b3f0 | ef2cd48f0c | 1152 | 239 | 26 | 21 | 0 | 5 | 34 | 179 | 5 | 0 | 39 | 165 | 1.75 |
 | #3036 full | 8f5d71b3f0 | ef2cd48f0c | 1152 | 239 | 156 | 128 | 0 | 28 | 83 | 0 | 28 | 0 | 47 | 512 | 3.72 |
 | #3076 | a05f3df0da | 591c14cfb7 | 91 | 11 | 11 | 6 | 0 | 5 | 0 | 0 | 2 | 3 | 71 | 111 | 1.25 |
@@ -140,6 +140,31 @@ annotations. The call count check caught skipping the memo insertion.
 No quick case compared an ascribed projection on the left against a
 non-ascribed one on the right at line 232. Just four edits were generated.
 The conjunctions in the reuse guard itself did not get a mutation.
+
+### #3053
+
+Quick cases reached 22 of 26 sampled language edits and 8 of 34 web edits.
+The completed run used a warm cache. The first build cost 93 CPU seconds.
+That attempt stopped when Node crashed after the mutation at ModuleHelpers.re:172
+gave the export entry and its label the same derived ID. I isolated the
+AgentContext case `freshen_paths keeps valid module path M` (1101). Two
+controls passed and two activated runs received SIGSEGV. For this confirmed
+mutation only, I counted the crash as noticed on the repeat. The other
+exceptional outcome was a hang at Globals.re:83 when the tint search kept
+retrying the same occupied number.
+
+* Statics.re:751 (0) is a gap. Give `x` an external binding with invalid binder ID and a fresh Int type, as allowed by ProofHacks.re:188. The local use lost its source. Builtin entries already have their IDs stripped.
+* ModuleHelpers.re:171 (1) is not worth a test. The tuple and the entry use distinct inputs, the module ID and the pattern ID. Construction and lookup both change the salt together.
+* Globals.re:203 (6) is a gap. Render the context of `let x = 1 in ?` with the default model. All clickable sources disappeared. Test_CursorInspector.re:201 overrides the flag even when testing the active view.
+* Typ.re:57 (1) is not worth a test. Rebuilding the record with the same IDs changes allocation but preserves the complete annotation.
+* CustomStatics.re:38 (0) is a gap. For ``omit_labels((?=1,b=true,c=3), `b`, `c`)``, check the remaining label's source at path [0,0]. It lost the call as its source when an internal unknown became a synthesis switch.
+* FunctionSugar.re:48 (0) is a gap. In `let f() = 1 in let g() = 2 in (f,g)` the map held only one unit parameter instead of two. Test_TypSource.re:157 exercises just one.
+* TypSource.re:136 (6) is not worth a test. The final Typ.valid_ids still removes duplicates. Keeping first versus last occurrences may change order, but membership is what the source checks and grouped tint selection require.
+
+I reproduced the four differences in the disposable build with the helpers
+in Test_TypSource.re and Test_CursorInspector.re. The label-hole check
+compared the inferred constructor and source IDs. The existing test at
+Test_Statics_BuiltinsTupleOperations.re:1042 checks the shape.
 
 ## What I reused and checked
 
