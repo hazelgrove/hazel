@@ -177,7 +177,7 @@ let known: list(exception_) = {
     /* The largest cost is LabeledTuple.get_duplicate_labels scanning
        the export labels. Statics also combines growing co-contexts
        (CoCtx.union) and checks their keys along the module path
-       (StaticsBase.program_names). The editor repeats statics. */
+       (CoCtx.program_names). The editor repeats statics. */
     hold(
       2.,
       Statics,

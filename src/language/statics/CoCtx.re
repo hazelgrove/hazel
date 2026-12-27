@@ -48,7 +48,7 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
   );
 };
 
-/* Merge co-contexts, combining entry lists for the same variable name. */
+/* Use union when the caller needs all the use sites of each name. */
 let union: list(t) => t = co_ctxs => {
   List.fold_left(
     ~f=
@@ -67,6 +67,47 @@ let union: list(t) => t = co_ctxs => {
     ~init=VarMap.empty,
     co_ctxs,
   );
+};
+
+/* For Info.program, collect just the names with empty use lists, sharing
+   the very same list tail across successive calls so IncrEval.project
+   can recognize it by physical equality. */
+let program_names = (extra: t) => {
+  module Index = Stdlib.Hashtbl;
+  let seen = Index.create(16);
+  let names: ref(t) = ref([]);
+  let item = ref(0);
+  (local: t) => {
+    incr(item);
+    let missing = ref(Index.length(seen));
+    let visit = ((name, _)) =>
+      switch (Index.find_opt(seen, name)) {
+      | None =>
+        Index.add(seen, name, ref(item^));
+        names := [(name, []), ...names^];
+      | Some(last) =>
+        if (last^ != item^) {
+          last := item^;
+          decr(missing);
+        }
+      };
+    List.iter(extra, ~f=visit);
+    List.iter(local, ~f=visit);
+    if (missing^ != 0) {
+      names :=
+        List.filter(
+          names^,
+          ~f=((name, _)) => {
+            let keep = (Index.find(seen, name))^ == item^;
+            if (!keep) {
+              Index.remove(seen, name);
+            };
+            keep;
+          },
+        );
+    };
+    names^;
+  };
 };
 
 let singleton = (name, id, expected_ty): t => [

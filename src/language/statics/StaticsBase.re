@@ -272,53 +272,11 @@ let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
   Map.add_info(ids, InfoExp(info), m);
 };
 
-/* Only the keys matter in Info.program. Mark each key seen in this
-   union, adding just the new ones in front of the preceding list.
-   When a key disappears we must also remove it from the index.
-   Both the index and the shared tails are local to this path. */
-let program_names = (extra: CoCtx.t) => {
-  module Index = Stdlib.Hashtbl;
-  let seen = Index.create(16);
-  let names: ref(CoCtx.t) = ref([]);
-  let item = ref(0);
-  (local: CoCtx.t) => {
-    incr(item);
-    let missing = ref(Index.length(seen));
-    let visit = ((name, _)) =>
-      switch (Index.find_opt(seen, name)) {
-      | None =>
-        Index.add(seen, name, ref(item^));
-        names := [(name, []), ...names^];
-      | Some(last) =>
-        if (last^ != item^) {
-          last := item^;
-          decr(missing);
-        }
-      };
-    List.iter(extra, ~f=visit);
-    List.iter(local, ~f=visit);
-    if (missing^ != 0) {
-      names :=
-        List.filter(
-          names^,
-          ~f=((name, _)) => {
-            let keep = (Index.find(seen, name))^ == item^;
-            if (!keep) {
-              Index.remove(seen, name);
-            };
-            keep;
-          },
-        );
-    };
-    names^;
-  };
-};
-
 /* Records the expressions in `path`, outermost first, as what the elaborated
    program has at their ids. For in_program, and for a rule that cannot use it. */
 let record_program =
     (~co_ctx=?, ~probe_targets=?, path: list(Exp.t), m: Map.t): Map.t => {
-  let union_names = Option.map(co_ctx, ~f=program_names);
+  let union_names = Option.map(co_ctx, ~f=CoCtx.program_names);
   let with_more = (program: Info.program): Info.program => {
     ...program,
     co_ctx:
