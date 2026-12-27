@@ -11,6 +11,7 @@ open Language;
    updates must run, the store changing at each; and the view must draw. */
 
 module F = IdTagged.FreshGrammar.Exp;
+module T = IdTagged.FreshGrammar.Typ;
 
 /* A program of the corpus, found where the corpus is
    (Test_MenhirCorpus.corpus_roots). */
@@ -88,8 +89,8 @@ let program_checks = (file, ~name, ()) =>
   check(list(string), file ++ " checks", [], errors(read(file), ~name));
 
 /* The definition's value, run as the editor runs it, from the statics of
-   the program at the body of the definition's let. */
-let definition = (text: string, name: string): Exp.t => {
+   the program at the body of the definition's let, and its Action type. */
+let definition = (text: string, name: string): (Exp.t, Typ.t) => {
   let (term, body) = term(text, ~name);
   let statics = Test_Statics_Prelude.statics_unchecked(term);
   let ctx =
@@ -98,7 +99,7 @@ let definition = (text: string, name: string): Exp.t => {
     | None => fail("no statics at the definition's body")
     };
   switch (Ctx.lookup_livelit(ctx, name)) {
-  | Some({ impl: Defined(Some(def)), id, _ }) =>
+  | Some({ impl: Defined(Some(def)), id, action_t, _ }) =>
     switch (
       UserLivelitEval.definition(
         ~statics_at=id => Statics.Map.lookup(id, statics),
@@ -106,7 +107,7 @@ let definition = (text: string, name: string): Exp.t => {
         def,
       )
     ) {
-    | Ok(value) => value
+    | Ok(value) => (value, action_t)
     | Error(e) => fail(name ++ "'s definition did not run: " ++ e)
     }
   | Some({ impl: Defined(None) | Builtin(_), _ })
@@ -114,11 +115,21 @@ let definition = (text: string, name: string): Exp.t => {
   };
 };
 
-/* An action, a constructor of the game's Action. */
-let action = (name: string, arg: option(Exp.t)): Exp.t =>
+/* An action, a constructor of the game's Action, given that type, typed
+   as the editor's are. A constructor with no type is cast to Action where
+   update takes it, and a case cannot see through that cast: the update
+   was left a case, unrun, which the store kept and the next update
+   wrapped again. */
+let action =
+    (name: string, arg: option((Exp.t, Typ.t)), action_t: Typ.t): Exp.t =>
   switch (arg) {
-  | None => F.constructor(name, None)
-  | Some(a) => F.ap(Operators.Forward, F.constructor(name, None), a)
+  | None => F.constructor(name, Some(Some(action_t)))
+  | Some((a, t)) =>
+    F.ap(
+      Operators.Forward,
+      F.constructor(name, Some(Some(T.arrow(t, action_t)))),
+      a,
+    )
   };
 
 let ref_id = (model: Exp.t): string =>
@@ -130,7 +141,7 @@ let ref_id = (model: Exp.t): string =>
 /* Run init, then each action's update in order (each must change what
    the store holds under init's ref, and answer that ref), then the view. */
 let play = (~file: string, ~name: string, ~actions, ()) => {
-  let value = definition(read(file), name);
+  let (value, action_t) = definition(read(file), name);
   let model =
     switch (UserLivelitEval.init_effects(value)) {
     | Ok((model, _)) => model
@@ -146,6 +157,7 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
   List.iter(
     actions,
     ~f=((label, a)) => {
+      let a = a(action_t);
       let before = ForeignStore.find(id);
       switch (UserLivelitEval.update_effects(value, model, a)) {
       | Error(e) => fail("update " ++ label ++ ": " ++ e)
@@ -180,151 +192,6 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
   };
 };
 
-
-/* BISECT SCAFFOLDING, to be removed. */
-let rec shape = (e: Exp.t, d: int): string =>
-  if (d <= 0) {
-    "..";
-  } else {
-    switch (e.term) {
-    | Tuple(es) =>
-      "("
-      ++ String.concat(
-           ~sep=",",
-           List.map(List.take(es, 8), ~f=en =>
-             switch (en) {
-             | Grammar.Labeled(_, _, v)
-             | Unlabeled(v) => shape(v, d - 1)
-             }
-           ),
-         )
-      ++ ")"
-    | ListLit((es, _)) => "[" ++ Int.to_string(List.length(es)) ++ "]"
-    | Ap(_, f, a) => shape(f, d - 1) ++ "(" ++ shape(a, d - 1) ++ ")"
-    | Constructor(n, _) => n
-    | Closure(_, b) => "Closure<" ++ shape(b, d - 1) ++ ">"
-    | Fun(_) => "fun"
-    | FixF(_) => "fix"
-    | Var(x) => "$" ++ x
-    | Asc(i, _) => shape(i, d)
-    | Parens(i) => shape(i, d)
-    | Atom(_) => "a"
-    | Dot(i, _) => shape(i, d - 1) ++ ".l"
-    | Match(scrut, rules) =>
-      "case<"
-      ++ shape(scrut, d - 1)
-      ++ " | "
-      ++ Int.to_string(List.length(rules))
-      ++ " rules>"
-    | _ => "?" ++ Exp.show_cls(Exp.cls_of_term(e.term))
-    };
-  };
-
-let stamp = (label, f) => {
-  let t0 = Stdlib.Sys.time();
-  Printf.eprintf("BISECT start %s\n%!", label);
-  let r = f();
-  Printf.eprintf(
-    "BISECT done %s %.2fs\n%!",
-    label,
-    Stdlib.Sys.time() -. t0,
-  );
-  r;
-};
-
-let probe_parse = (file, ~name, ()) =>
-  ignore(stamp(file ++ " parse", () => term(read(file), ~name)));
-
-let probe_statics = (file, ~name, ()) => {
-  let (t, _) = stamp(file ++ " parse", () => term(read(file), ~name));
-  ignore(
-    stamp(file ++ " statics", () =>
-      Test_Statics_Prelude.statics_unchecked(t)
-    ),
-  );
-};
-
-let probe_play = (~file, ~name, ~upto, ~actions, ()) => {
-  let value = stamp("definition", () => definition(read(file), name));
-  if (upto >= 1) {
-    let model =
-      stamp("init", () =>
-        switch (UserLivelitEval.init_effects(value)) {
-        | Ok((model, _)) => model
-        | Error(e) => fail(e)
-        }
-      );
-    List.iteri(actions, ~f=(i, (label, a)) =>
-      if (upto >= i + 2) {
-        ignore(
-          stamp("update " ++ label, () =>
-            switch (UserLivelitEval.update_effects(value, model, a)) {
-            | Ok(_) =>
-              switch (UserLivelitEval.of_foreign_ref(model)) {
-              | Some((id, _)) =>
-                switch (ForeignStore.find(id)) {
-                | Some(v) =>
-                  Printf.eprintf(
-                    "BISECT stored: %s\n%!",
-                    shape(v, 9),
-                  )
-                | None => ()
-                }
-              | None => ()
-              }
-            | Error(e) => fail(e)
-            }
-          ),
-        );
-      }
-    );
-    if (upto >= List.length(actions) + 2) {
-      ignore(
-        stamp("view", () =>
-          UserLivelitEval.view(~use=Util.Id.mk(), value, model)
-        ),
-      );
-    };
-  };
-};
-
-let dig_actions = [
-  ("NewGame(7.)", action("NewGame", Some(F.float(7.)))),
-  ("KeyDown(\"ArrowDown\")", action("KeyDown", Some(F.string("ArrowDown")))),
-  ("Frames(10.)", action("Frames", Some(F.float(10.)))),
-];
-
-let probes =
-  [
-    test_case("P pinball parse", `Slow, probe_parse("pinball-aside.hz", ~name="pinball")),
-    test_case("P pinball statics", `Slow, probe_statics("pinball-aside.hz", ~name="pinball")),
-    test_case("P pinball errors", `Slow, () => ignore(stamp("errors", () => errors(read("pinball-aside.hz"), ~name="pinball")))),
-    test_case("P dig statics", `Slow, probe_statics("gnome-dig-aside.hz", ~name="dig")),
-  ]
-  @ [
-    test_case(
-      "P pinball play",
-      `Slow,
-      probe_play(
-        ~file="pinball-aside.hz",
-        ~name="pinball",
-        ~upto=5,
-        ~actions=[
-          ("Tick(1000.)", action("Tick", Some(F.float(1000.)))),
-          ("Frames(10.)", action("Frames", Some(F.float(10.)))),
-          ("KeyDown", action("KeyDown", Some(F.string("ArrowLeft")))),
-        ],
-      ),
-    ),
-  ]
-  @ List.map([0, 1, 2, 3, 4, 5], ~f=upto =>
-      test_case(
-        "P dig play " ++ Int.to_string(upto),
-        `Slow,
-        probe_play(~file="gnome-dig-aside.hz", ~name="dig", ~upto, ~actions=dig_actions),
-      )
-    );
-
 let tests = (
   "LivelitGames",
   [
@@ -345,31 +212,33 @@ let tests = (
         ~file="gnome-dig-aside.hz",
         ~name="dig",
         ~actions=[
-          ("NewGame(7.)", action("NewGame", Some(F.float(7.)))),
+          ("NewGame(7.)", action("NewGame", Some((F.float(7.), T.float())))),
           (
             "KeyDown(\"ArrowDown\")",
-            action("KeyDown", Some(F.string("ArrowDown"))),
+            action("KeyDown", Some((F.string("ArrowDown"), T.string()))),
           ),
-          ("Frames(10.)", action("Frames", Some(F.float(10.)))),
+          ("Frames(10.)", action("Frames", Some((F.float(10.), T.float())))),
         ],
       ),
     ),
+    /* Pinball's definition builds its ten boards, 338,440 steps, past
+       the 100,000 the editor's interpreter allows a livelit
+       (UserLivelitEval.step_limit), so it does not run there yet. */
     test_case(
       "Pinball: init stores a state, updates change it, and the view draws",
-      `Quick,
+      `Slow,
       play(
         ~file="pinball-aside.hz",
         ~name="pinball",
         ~actions=[
-          ("Tick(1000.)", action("Tick", Some(F.float(1000.)))),
-          ("Frames(10.)", action("Frames", Some(F.float(10.)))),
+          ("Tick(1000.)", action("Tick", Some((F.float(1000.), T.float())))),
+          ("Frames(10.)", action("Frames", Some((F.float(10.), T.float())))),
           (
             "KeyDown(\"ArrowLeft\")",
-            action("KeyDown", Some(F.string("ArrowLeft"))),
+            action("KeyDown", Some((F.string("ArrowLeft"), T.string()))),
           ),
         ],
       ),
     ),
-  ]
-  @ probes,
+  ],
 );
