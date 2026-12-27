@@ -42,6 +42,7 @@ module Map: {
 };
 let set_marks_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
 let append_mark_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
+let set_marks_pat: (Map.t, Pat.t, list(Mark.t)) => Map.t;
 let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */

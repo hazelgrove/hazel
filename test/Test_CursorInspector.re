@@ -340,6 +340,58 @@ let tests = (
   "CursorInspector",
   [
     test_case(
+      "What stands for a wrong name in a signature says its error",
+      `Quick,
+      () => {
+        let error = "Expected a variable name in a signature";
+        let item = p => "type S = { let start : Int; let " ++ p ++ " } in 1";
+        let says = (expected, p) => {
+          let shown = at_caret(item(p));
+          check(
+            bool,
+            p ++ " shows: " ++ shown,
+            expected,
+            String.is_substring(shown, ~substring=error),
+          );
+        };
+        List.iter(
+          ~f=says(true),
+          [
+            "(even,¦ odd) : Int",
+            "¦(even, odd) : Int",
+            "(even, odd)¦ : Int",
+            "(even, odd) :¦ Int",
+            "¦((even, odd)) : Int",
+            "((even, odd))¦ : Int",
+            "(even, odd)¦",
+            "¦(3) : Int",
+            "(f(x))¦ : Int",
+            "((_)¦ : Int) : Bool",
+            "((_) :¦ Int) : Bool",
+            "((_) : Int)¦ : Bool",
+            "((_) : Int) :¦ Bool",
+            "^^fold(3)¦ : Int",
+            "^^fold((even, odd))¦ : Int",
+            "(^^fold(3))¦ : Int",
+            "^^probe(3)¦ : Int",
+            "^^probe((even, odd))¦ : Int",
+          ],
+        );
+        /* A part, the type and a right name say what they are. */
+        List.iter(
+          ~f=says(false),
+          [
+            "(¦even, odd) : Int",
+            "(even, ¦odd) : Int",
+            "((even)¦, odd) : Int",
+            "(even, odd) : ¦Int",
+            "¦(x) : Int",
+            "(x) :¦ Int",
+          ],
+        );
+      },
+    ),
+    test_case(
       "a projection shows its type at its label, and an entry's label its value's",
       `Quick,
       () =>
@@ -1971,6 +2023,7 @@ let tests = (
       "a signature's and a module's items are called what they are", `Quick, () =>
       List.iter(
         [
+          ("type S = { 3¦ } in 1", {|"3" isn't a valid token|}),
           ("type S = { le¦t x : Int } in 1", "Let declaration"),
           ("type S = { ty¦pe T = Int } in 1", "Type declaration"),
           (
@@ -1994,6 +2047,35 @@ let tests = (
       )
     ),
     test_case(
+      "signature items show their error or class",
+      `Quick,
+      () => {
+        let items = infos("type S = { 3; ?; let x : Int } in 1");
+        let status = cls => {
+          let item =
+            find(
+              items,
+              ~f=
+                fun
+                | InfoSig({ cls: Sig(c), _ }) => Sig.equal_cls(c, cls)
+                | _ => false,
+            );
+          Web.CursorInspector.item_view(item)
+          |> H.unsafe_convert_exn
+          |> H.inner_text
+          |> String.strip;
+        };
+        check(
+          string,
+          "invalid",
+          {|"3" isn't a valid token|},
+          status(Invalid),
+        );
+        check(string, "unfinished", "Signature hole", status(EmptyHole));
+        check(string, "valid", "Let declaration", status(SigLet));
+      },
+    ),
+    test_case(
       "a module's name that a signature has already is a duplicate label",
       `Quick,
       () =>
@@ -2003,10 +2085,10 @@ let tests = (
           ~f=Info.is_error,
         )
       ) {
-      | InfoMPat({ cls, marks, _ }) =>
+      | InfoMPat(_) as info =>
         let shown =
           H.inner_text(
-            H.unsafe_convert_exn(Web.CursorInspector.mpat_view(cls, marks)),
+            H.unsafe_convert_exn(Web.CursorInspector.item_view(info)),
           );
         check(
           bool,
@@ -2100,6 +2182,18 @@ let tests = (
                 "a",
                 "b",
               ],
+            ),
+            (
+              "module M : { let x : (l = Int) } = { let x = fun y : a -> y } in M.x",
+              words("a -> a Int ( l = Int ) l"),
+            ),
+            (
+              "module M : { let x : (l = (k = Int)) } = { let x = fun y : a -> y } in M.x",
+              words("a -> a Int ( l = ( k = Int ) ) l k"),
+            ),
+            (
+              "module M : { let x : (l = poly a -> a -> a) } = { let x = fun y : a -> y } in M.x",
+              words("a -> a ( l = ( poly a -> a -> a ) ) l"),
             ),
             /* the pair's own labels are not lifted into */
             (
