@@ -2459,10 +2459,14 @@ let qcheck_dependencies = {
            );
       };
       /* A name missing through one extension may be bound at the next. */
-      List.for_all([0, 1, 2], ~f=n => {
-        let tail = project(~parent=None, before, List.drop(names, n));
-        agrees(tail) && agrees(project(~parent=Some(tail), before, names));
-      });
+      List.for_all(
+        [0, 1, 2],
+        ~f=n => {
+          let tail = project(~parent=None, before, List.drop(names, n));
+          agrees(tail)
+          && agrees(project(~parent=Some(tail), before, names));
+        },
+      );
     },
   );
 };
