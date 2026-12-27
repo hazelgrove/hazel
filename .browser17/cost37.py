@@ -93,7 +93,7 @@ def session(b,policy,name,trial):
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
        window.__partial37=v.includes('Partial');
-       window.__identity37=v.includes('Identity');
+       window.__assertions37=[];window.__identity37=v.includes('Identity');
        window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};
        window.__tails37=v.includes('Tail')?new Map():null;
        window.__cut37=v.includes('Cut');
@@ -361,6 +361,17 @@ patch(body37+'return kz;', '''finishBody37=function(ct){
 patch("b7F(a){return Sc(a[2][1],a[1])[1]}var", """
 b7F(a){return Sc(a[2][1],a[1])[1]}
 function localTerm37(editor){
+  var t=performance.now();
+  try{return parseFocused37(editor)}
+  finally{
+    var stats=globalThis.__idStats37;
+    if(stats){
+      stats.parserMs=(stats.parserMs||0)+performance.now()-t;
+      stats.requests=(stats.requests||0)+1
+    }
+  }
+}
+function parseFocused37(editor){
   var z=editor[2][1],old=globalThis.__parsed37,stats=globalThis.__idStats37;
   globalThis.__local37=null;
   if(!globalThis.__partial37 || !stats || !old)return b7F(editor);
@@ -386,6 +397,14 @@ function localTerm37(editor){
   return value
 }
 function localCompletion37(z,sort){
+  var t=performance.now();
+  try{return snapshot37(z,sort)}
+  finally{
+    var stats=globalThis.__idStats37;
+    if(stats && EX[1]===1)stats.snapshotMs=(stats.snapshotMs||0)+performance.now()-t
+  }
+}
+function snapshot37(z,sort){
   var rec=globalThis.__local37,stats=globalThis.__idStats37;
   if(!rec || rec.zip!==z || EX[1]!==1)return p(c_a(z),sort);
   var d=aUT(z),seg=azd(0,0,0,0,eM(sort,6)?6:5,d)[1];
@@ -441,6 +460,12 @@ if(globalThis.__identity37 && globalThis.__idStats37 && raw37[1][0]===16){
 }
 
 var b=term37,d=fK.__nested?1:0,h=dsE[1];''')
+# Count calls that enter the full expression translator on a long segment.
+patch('bZH(a,b){var', '''bZH(a,b){
+  var probe=b,stats=globalThis.__idStats37;
+  for(var walk=0;walk<30&&probe;walk++)probe=probe[2];
+  if(stats && probe)stats.longTerms=(stats.longTerms||0)+1;
+  var''')
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
