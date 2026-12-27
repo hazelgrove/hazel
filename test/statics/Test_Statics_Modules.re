@@ -1426,31 +1426,19 @@ let test_sig_invalid_module_name =
     "a module name in a signature that is none is an error",
     `Quick,
     () => {
-      let check_marks = (src, expected) =>
+      let bad_name = (token, src) =>
         Alcotest.(check(list(testable_issue)))(
           src,
-          expected,
+          [Marks([BadToken(token)])],
           List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
             Marks(ms)
           ),
         );
-      check_marks(
-        "let x : { module _ : { let a : Int } } = ? in 1",
-        [Marks([BadToken("_")])],
-      );
-      check_marks(
-        "let x : { module $_$ : { let a : Int } } = ? in 1",
-        [Marks([BadToken("$_$")])],
-      );
+      bad_name("_", "let x : { module _ : { let a : Int } } = ? in 1");
+      bad_name("$_$", "let x : { module $_$ : { let a : Int } } = ? in 1");
       /* A definition's name is a pattern too, and has its error once. */
-      check_marks(
-        "module _ = { let a = 1 } in 2",
-        [Marks([BadToken("_")])],
-      );
-      check_marks(
-        "{ module _ = { let a = 1 } }",
-        [Marks([BadToken("_")])],
-      );
+      bad_name("_", "module _ = { let a = 1 } in 2");
+      bad_name("_", "{ module _ = { let a = 1 } }");
     },
   );
 
