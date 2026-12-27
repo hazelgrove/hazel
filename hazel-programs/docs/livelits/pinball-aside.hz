@@ -42,7 +42,7 @@ type Game = (x = Float, y = Float, vx = Float, vy = Float, flips = [Float], scor
 # The ball inside a step, in Floats: its place and its speed (units a step) #
 type Ball = (x = Float, y = Float, vx = Float, vy = Float) in
 # How a game is going, before its first step and after #
-type Play = + Ready + Playing(Game) in
+type Play = + Ready + Playing(Board, Game) in
 # A finished game: when it began (milliseconds since the epoch, UTC), the #
 # board, how long it lasted (seconds) and its score. The dataset is these #
 type Row = (date = Float, board = String, seconds = Float, score = Float) in
@@ -92,7 +92,9 @@ let ^pinball = {
     (name = name, bg = bg, ink = ink, glow = glow, pattern = pattern, walls = join(shell, walls), bumpers = bumpers, tracks = tracks, flippers = flippers, portals = portals, lights = lights, glass = glass,
      sx = 562, sy = 940, svx = 0, svy = 0 - 300, gravity = gravity);
   # The ten boards, as designed in pinball/rules/boards.mjs (where tools/pinball-lab.mjs plays them, and writes them out as below): chambers whose gutters drop to the chamber below, extra flippers that move with the bottom ones, a different way down to the gutter on each #
-  let boards : [Board] = use Float in [
+  # Only the board a game is played on is built: board(i) builds that one alone, when a game starts, and the game keeps it (Playing(board, game)). The definition builds none; it built all ten, 338,440 steps, past the 100,000 the editor allows a livelit #
+  let board : Float -> Board = fun i -> use Float in
+    if i <= 0 then
     bd("🌌 Starfield", "#0b1030", "#7dd3fc", "#f0abfc", "stars",
        cat_w([[w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897), sling(90, 680, 160, 795), w(90, 680, 90, 770), w(90, 770, 160, 795), sling(510, 680, 440, 795), w(510, 680, 510, 770), w(510, 770, 440, 795), w(240, 80, 240, 135), w(300, 70, 300, 125), w(360, 80, 360, 135)], arc(300, 300, 226, 3142, 3950, 6), [w(74, 300, 74, 430), dw(110, 116, 146, 80), dw(146, 80, 454, 80), dw(454, 80, 490, 116), dw(110, 116, 110, 290), dw(490, 116, 490, 290), dw(110, 290, 240, 342), dw(490, 290, 360, 342), dw(226, 384, 300, 408), dw(374, 384, 300, 408)]]),
        [bp(300, 330, 28, 100), mover(0, 0, 16, 150), mover(0, 500, 16, 150), bp(300, 200, 10, 250), dbp(220, 170, 16, 150), dbp(380, 170, 16, 150), dbp(300, 235, 14, 200)],
@@ -100,7 +102,9 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), dfl(240, 350, 42, 1), dfl(360, 350, 42, 0 - 1)],
        [link(3, 1, 0, 300, 390, 26, 527, 760, 0, 40, 0 - 10, 20, [300, 390, 530, 470, 527, 760]), link(1, 0, 1, 100, 560, 22, 160, 120, 60, 46, 50, 10, [100, 560, 80, 470, 78, 360, 92, 250, 120, 170, 160, 120]), link(1, 0, 1, 500, 560, 22, 440, 120, 60, 46, 0 - 50, 10, [500, 560, 522, 470, 524, 360, 510, 250, 480, 170, 440, 120]), link(1, 1, 0, 300, 92, 14, 55, 760, 0, 54, 10, 20, [300, 92, 250, 62, 150, 72, 72, 140, 42, 260, 36, 420, 38, 600, 46, 700, 55, 760])],
        cat_l([lamps(47, 430, 47, 310, 4, 0), lamps(210, 115, 390, 115, 4, 1), lamps(45, 812, 165, 872, 4, 2), lamps(520, 812, 435, 855, 4, 3), dlamps(160, 128, 440, 128, 6, 10), dlamps(250, 300, 350, 300, 3, 11)]),
-       [98, 110, 140, 68, 460, 68, 502, 110, 502, 296, 394, 416, 206, 416, 98, 296], 260),
+       [98, 110, 140, 68, 460, 68, 502, 110, 502, 296, 394, 416, 206, 416, 98, 296], 260)
+    else
+    if i <= 1 then
     bd("🌋 Volcano", "#2a0a05", "#fb923c", "#fde047", "basalt",
        [w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897), sling(90, 680, 160, 795), w(90, 680, 90, 770), w(90, 770, 160, 795), sling(510, 680, 440, 795), w(510, 680, 510, 770), w(510, 770, 440, 795), w(80, 410, 215, 462), w(500, 410, 385, 462)],
        [bp(300, 990, 8, 5), bp(300, 250, 26, 50), mover(0, 0, 18, 50), mover(0, 500, 18, 50), bp(235, 345, 18, 50), bp(365, 345, 18, 50), bp(300, 640, 22, 30)],
@@ -108,7 +112,9 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), fl(215, 470, 68, 1), fl(385, 470, 68, 0 - 1)],
        [],
        cat_l([lamps(95, 392, 200, 442, 4, 0), lamps(505, 392, 400, 442, 4, 1), lamps(50, 600, 50, 450, 4, 2), lamps(522, 600, 522, 450, 4, 3)]),
-       [], 280),
+       [], 280)
+    else
+    if i <= 2 then
     bd("🌊 Ocean", "#03243a", "#5eead4", "#93c5fd", "waves",
        cat_w([[w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897)], arc(200, 470, 120, 3500, 4600, 6), arc(400, 470, 120, 4825, 5900, 6), [dw(110, 116, 146, 80), dw(146, 80, 454, 80), dw(454, 80, 490, 116), dw(110, 116, 110, 280), dw(490, 116, 490, 280), dw(110, 280, 240, 332), dw(490, 280, 360, 332), dw(226, 374, 300, 398), dw(374, 374, 300, 398)]]),
        [bp(85, 805, 14, 20), bp(480, 805, 14, 20), bp(200, 135, 9, 20), bp(260, 112, 9, 20), bp(340, 112, 9, 20), bp(400, 135, 9, 20), bp(300, 260, 18, 40), bp(240, 340, 18, 40), bp(360, 340, 18, 40), bp(300, 420, 18, 40), mover(0, 0, 14, 40), mover(0, 333, 14, 40), mover(0, 667, 14, 40), dbp(210, 180, 14, 60), dbp(390, 180, 14, 60), dbp(300, 140, 12, 80)],
@@ -116,7 +122,9 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), fl(20, 610, 60, 1), fl(545, 610, 60, 0 - 1), dfl(240, 340, 42, 1), dfl(360, 340, 42, 0 - 1)],
        [link(3, 1, 0, 300, 380, 26, 140, 845, 0, 40, 20, 10, [300, 380, 70, 460, 140, 845]), link(1, 0, 1, 100, 560, 22, 160, 120, 60, 46, 50, 10, [100, 560, 80, 470, 78, 360, 92, 250, 120, 170, 160, 120]), link(2, 0, 1, 505, 520, 16, 440, 130, 0, 60, 0 - 40, 0, [505, 520, 505, 130, 440, 130]), link(1, 1, 0, 300, 92, 14, 450, 850, 0, 54, 0 - 20, 10, [300, 92, 360, 62, 450, 72, 520, 150, 538, 300, 538, 500, 530, 700, 470, 800, 450, 850])],
        cat_l([lamps(70, 440, 120, 370, 3, 0), lamps(530, 440, 480, 370, 3, 1), lamps(230, 160, 370, 160, 3, 2), lamps(40, 760, 40, 660, 3, 3), lamps(525, 760, 525, 660, 3, 4), dlamps(170, 120, 430, 120, 5, 10), dlamps(250, 290, 350, 290, 3, 11)]),
-       [98, 110, 140, 68, 460, 68, 502, 110, 502, 286, 394, 406, 206, 406, 98, 286], 250),
+       [98, 110, 140, 68, 460, 68, 502, 110, 502, 286, 394, 406, 206, 406, 98, 286], 250)
+    else
+    if i <= 3 then
     bd("🍄 Mushroom forest", "#14261a", "#86efac", "#fca5a5", "leaves",
        [w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897), sling(90, 680, 160, 795), w(90, 680, 90, 770), w(90, 770, 160, 795), sling(510, 680, 440, 795), w(510, 680, 510, 770), w(510, 770, 440, 795), w(140, 400, 140, 500), w(20, 537, 55, 552), w(425, 400, 425, 500), w(545, 537, 510, 552), dw(110, 116, 146, 80), dw(146, 80, 454, 80), dw(454, 80, 490, 116), dw(110, 116, 110, 280), dw(490, 116, 490, 280), dw(110, 280, 240, 332), dw(490, 280, 360, 332), dw(226, 374, 300, 398), dw(374, 374, 300, 398)],
        [bp(220, 230, 16, 30), bp(300, 190, 16, 30), bp(380, 230, 16, 30), bp(255, 315, 16, 30), bp(345, 315, 16, 30), bp(300, 410, 16, 30), bp(300, 600, 14, 30), dbp(220, 175, 15, 50), dbp(380, 175, 15, 50), dbp(300, 240, 13, 80)],
@@ -124,7 +132,9 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), fl(55, 560, 64, 1), fl(510, 560, 64, 0 - 1), dfl(240, 340, 42, 1), dfl(360, 340, 42, 0 - 1)],
        [link(3, 1, 0, 300, 380, 26, 55, 760, 0, 40, 10, 20, [300, 380, 70, 460, 55, 760]), link(2, 0, 1, 390, 480, 16, 300, 120, 0, 60, 0, 10, [390, 480, 390, 300, 340, 150, 300, 120]), link(1, 0, 1, 215, 640, 22, 160, 120, 60, 46, 50, 10, [215, 640, 170, 560, 150, 450, 140, 300, 150, 180, 160, 120]), link(1, 1, 0, 300, 92, 14, 527, 760, 0, 54, 0 - 10, 20, [300, 92, 360, 62, 450, 72, 520, 150, 538, 300, 538, 500, 533, 680, 527, 760])],
        cat_l([lamps(80, 420, 80, 520, 3, 0), lamps(485, 420, 485, 520, 3, 1), lamps(200, 140, 400, 140, 5, 2), lamps(45, 812, 165, 872, 4, 3), dlamps(170, 125, 430, 125, 5, 10), dlamps(250, 290, 350, 290, 3, 11)]),
-       [98, 110, 140, 68, 460, 68, 502, 110, 502, 286, 394, 406, 206, 406, 98, 286], 260),
+       [98, 110, 140, 68, 460, 68, 502, 110, 502, 286, 394, 406, 206, 406, 98, 286], 260)
+    else
+    if i <= 4 then
     bd("🏰 Castle, two floors", "#1e1033", "#c4b5fd", "#fcd34d", "bricks",
        [w(20, 300, 20, 905), w(70, 690, 70, 905), w(70, 850, 190, 897), kicker(20, 905, 70, 905, 300), sling(100, 690, 165, 800), w(100, 690, 100, 775), w(100, 775, 165, 800), w(505, 690, 505, 905), w(505, 850, 410, 897), kicker(505, 905, 545, 905, 300), sling(475, 690, 415, 800), w(475, 690, 475, 775), w(475, 775, 415, 800), w(26, 250, 215, 312), w(500, 250, 385, 312)],
        [bp(160, 150, 22, 200), bp(300, 105, 22, 200), bp(440, 150, 22, 200), bp(300, 480, 30, 50), bp(175, 570, 16, 40), bp(425, 570, 16, 40), mover(0, 0, 15, 60), mover(1, 250, 15, 60)],
@@ -132,7 +142,9 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), fl(215, 320, 68, 1), fl(385, 320, 68, 0 - 1)],
        [gate(70, 640, 22, 300, 190)],
        cat_l([lamps(60, 262, 200, 305, 4, 0), lamps(495, 262, 400, 305, 4, 1), lamps(45, 700, 45, 880, 4, 2), lamps(525, 700, 525, 880, 4, 3)]),
-       [], 260),
+       [], 260)
+    else
+    if i <= 5 then
     bd("🐱 Cat face", "#2b1030", "#f9a8d4", "#5eead4", "paws",
        [w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897), sling(90, 680, 160, 795), w(90, 680, 90, 770), w(90, 770, 160, 795), sling(510, 680, 440, 795), w(510, 680, 510, 770), w(510, 770, 440, 795), w(170, 200, 210, 120), w(210, 120, 250, 200), w(350, 200, 390, 120), w(390, 120, 430, 200), sling(140, 430, 230, 415), sling(460, 430, 370, 415), dw(110, 126, 146, 90), dw(146, 90, 454, 90), dw(454, 90, 490, 126), dw(110, 126, 110, 270), dw(490, 126, 490, 270), dw(110, 270, 240, 322), dw(490, 270, 360, 322), dw(226, 364, 300, 388), dw(374, 364, 300, 388)],
        [bp(240, 300, 26, 150), bp(360, 300, 26, 150), bp(300, 385, 16, 300), bp(300, 160, 12, 100), dbp(220, 170, 15, 120), dbp(380, 170, 15, 120), dbp(300, 150, 12, 200)],
@@ -140,7 +152,9 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), dfl(240, 330, 42, 1), dfl(360, 330, 42, 0 - 1)],
        [link(3, 1, 0, 300, 370, 26, 527, 760, 0, 40, 0 - 10, 20, [300, 370, 530, 450, 527, 760]), link(1, 0, 1, 100, 560, 22, 160, 130, 60, 46, 50, 10, [100, 560, 80, 470, 78, 360, 92, 250, 120, 170, 160, 130]), link(1, 0, 1, 500, 560, 22, 440, 130, 60, 46, 0 - 50, 10, [500, 560, 522, 470, 524, 360, 510, 250, 480, 170, 440, 130]), link(1, 1, 0, 300, 102, 14, 55, 760, 0, 54, 10, 20, [300, 102, 250, 62, 150, 72, 72, 140, 42, 260, 36, 420, 38, 600, 46, 700, 55, 760])],
        cat_l([lamps(180, 230, 240, 230, 2, 0), lamps(360, 230, 420, 230, 2, 1), lamps(150, 470, 450, 470, 6, 2), lamps(45, 812, 165, 872, 4, 3), dlamps(170, 135, 430, 135, 5, 10), dlamps(250, 280, 350, 280, 3, 11)]),
-       [98, 120, 140, 78, 460, 78, 502, 120, 502, 276, 394, 396, 206, 396, 98, 276], 260),
+       [98, 120, 140, 78, 460, 78, 502, 120, 502, 276, 394, 396, 206, 396, 98, 276], 260)
+    else
+    if i <= 6 then
     bd("🎡 Funfair ring", "#1a0b2e", "#fde047", "#f472b6", "diamonds",
        cat_w([[w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897), sling(90, 680, 160, 795), w(90, 680, 90, 770), w(90, 770, 160, 795), sling(510, 680, 440, 795), w(510, 680, 510, 770), w(510, 770, 440, 795), kicker(284, 1000, 316, 1000, 220)], arc(300, 380, 120, 0, 1350, 4), arc(300, 380, 120, 1800, 5400, 8), [w(220, 75, 220, 125), w(300, 62, 300, 112), w(380, 75, 380, 125), dw(110, 96, 146, 60), dw(146, 60, 454, 60), dw(454, 60, 490, 96), dw(110, 96, 110, 170), dw(490, 96, 490, 170), dw(110, 170, 240, 212), dw(490, 170, 360, 212), dw(226, 254, 300, 278), dw(374, 254, 300, 278)]]),
        [bp(300, 380, 24, 80), mover(0, 0, 10, 60), mover(0, 333, 10, 60), mover(0, 667, 10, 60), bp(150, 600, 22, 40), bp(450, 600, 22, 40), dbp(220, 115, 12, 60), dbp(380, 115, 12, 60)],
@@ -148,7 +162,9 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), dfl(240, 220, 42, 1), dfl(360, 220, 42, 0 - 1)],
        [link(3, 1, 0, 300, 260, 26, 527, 760, 0, 40, 0 - 10, 20, [300, 260, 530, 340, 527, 760]), link(2, 0, 1, 480, 470, 16, 440, 100, 0, 60, 0 - 40, 0, [480, 470, 480, 140, 440, 100]), link(1, 0, 1, 100, 560, 22, 160, 100, 60, 46, 50, 10, [100, 560, 80, 470, 78, 360, 92, 250, 120, 160, 160, 100]), link(1, 1, 0, 300, 72, 14, 55, 760, 0, 54, 10, 20, [300, 72, 250, 50, 150, 72, 72, 140, 42, 260, 36, 420, 38, 600, 46, 700, 55, 760])],
        cat_l([lamps(190, 110, 410, 110, 4, 0), lamps(185, 380, 300, 265, 4, 1), lamps(300, 495, 415, 380, 4, 2), lamps(45, 812, 165, 872, 4, 3), dlamps(170, 100, 430, 100, 5, 10)]),
-       [98, 90, 140, 48, 460, 48, 502, 90, 502, 176, 394, 286, 206, 286, 98, 176], 250),
+       [98, 90, 140, 48, 460, 48, 502, 90, 502, 176, 394, 286, 206, 286, 98, 176], 250)
+    else
+    if i <= 7 then
     bd("🌙 Moon, low gravity", "#0f172a", "#e2e8f0", "#93c5fd", "craters",
        [w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897), sling(90, 680, 160, 795), w(90, 680, 90, 770), w(90, 770, 160, 795), sling(510, 680, 440, 795), w(510, 680, 510, 770), w(510, 770, 440, 795), w(70, 470, 220, 522), w(530, 470, 380, 522)],
        [bp(200, 290, 30, 60), bp(400, 290, 30, 60), bp(300, 190, 22, 60), bp(300, 690, 24, 40), mover(0, 0, 12, 80), mover(0, 500, 12, 80)],
@@ -156,7 +172,9 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), fl(220, 530, 64, 1), fl(380, 530, 64, 0 - 1)],
        [],
        cat_l([lamps(85, 485, 205, 520, 4, 0), lamps(515, 485, 395, 520, 4, 1), lamps(150, 200, 450, 200, 4, 2)]),
-       [], 170),
+       [], 170)
+    else
+    if i <= 8 then
     bd("🌀 Portals", "#0a0008", "#ff2bd6", "#ffffff", "rings",
        [w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897), sling(90, 680, 160, 795), w(90, 680, 90, 770), w(90, 770, 160, 795), sling(510, 680, 440, 795), w(510, 680, 510, 770), w(510, 770, 440, 795), w(26, 290, 210, 332), w(545, 290, 390, 332)],
        [bp(300, 150, 24, 100), bp(195, 215, 16, 50), bp(405, 215, 16, 50), bp(220, 480, 24, 80), bp(380, 480, 24, 80)],
@@ -164,7 +182,8 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), fl(210, 340, 75, 1), fl(390, 340, 75, 0 - 1)],
        [gate(110, 580, 22, 300, 235), gate(470, 580, 22, 300, 235), gate(300, 1004, 14, 300, 235)],
        cat_l([lamps(60, 300, 190, 325, 4, 0), lamps(540, 300, 410, 325, 4, 1), lamps(110, 520, 470, 520, 5, 2), lamps(45, 812, 165, 872, 4, 3)]),
-       [], 250),
+       [], 250)
+    else
     bd("🏙️ City, two levels", "#1f1a14", "#fdba74", "#93c5fd", "windows",
        [w(20, 300, 20, 820), w(20, 820, 190, 897), w(545, 820, 410, 897), sling(90, 680, 160, 795), w(90, 680, 90, 770), w(90, 770, 160, 795), sling(510, 680, 440, 795), w(510, 680, 510, 770), w(510, 770, 440, 795), w(70, 420, 215, 472), w(505, 420, 385, 472)],
        [bp(220, 270, 24, 70), bp(380, 270, 24, 70), bp(300, 190, 20, 70), bp(300, 640, 24, 70), mover(0, 0, 16, 70), mover(1, 500, 16, 70)],
@@ -172,16 +191,11 @@ let ^pinball = {
        [fl(190, 905, 100, 1), fl(410, 905, 100, 0 - 1), fl(215, 480, 68, 1), fl(385, 480, 68, 0 - 1)],
        [],
        cat_l([lamps(85, 432, 200, 470, 4, 0), lamps(495, 432, 400, 470, 4, 1), lamps(45, 600, 45, 440, 4, 2), lamps(525, 600, 525, 440, 4, 3)]),
-       [], 260)];
-
-  let board : Float -> Board = fun i -> use Float in
-    let nth : ([Board], Float) -> Board = fun (bs, k) -> case bs | [] => bd("", "#000000", "#ffffff", "#ffffff", "", [], [], [], [], [], [], [], 260) | b :: rest => if k <= 0 then b else nth(rest, k - 1) end in
-    nth(boards, i);
+       [], 260);
   # ---- A game ---- #
   let rests : [Flipper] -> [Float] = fun fs -> use Float in case fs | [] => [] | _ :: rest => 500 :: rests(rest) end;
   # a new game on board i: three balls, the first in the launch lane, its save ready #
-  let start : Float -> Game = fun i -> use Float in
-    let b = board(i) in
+  let start : Board -> Game = fun b -> use Float in
     (x = b.sx * 1000, y = b.sy * 1000, vx = 0, vy = 0, flips = rests(b.flippers), score = 0, balls = 3, over = false, hits = [], warp = 0, gate = 0 - 1, save = 0, t = 0, lv = 0);
   # each flipper turned toward up while its side's button is held, quickly, else back down, more slowly (angles in thousandths of a radian: 500 resting, -500 up) #
   let turn : ([Flipper], [Float], Bool, Bool) -> [Float] = fun (fs, angles, left, right) -> use Float in
@@ -287,9 +301,8 @@ let ^pinball = {
     let (b4, gi) = through(cap(b3), bo.portals, 0, lv) in
     if gi >= 0 then (b4, s2, h2, gi) else sub(bo, b4, a0s, a1s, k + 1, s2, h2, t, lv);
   # One step of the game on board i: the left and right flippers' buttons held or not, and the plunger let go (how hard, 1 to 100; 0 while not). A ball in a link waits there its hold (the page shows its trip) and comes out on the link's level, with 25 points (a wire ramp 100, a lift 50). A ball below the flippers is gone: within 8 seconds of its launch it is saved (once a ball) and waits in the launch lane again; else the next one waits there, or, with none left, the game is over. A ball waiting in the launch lane stays till the plunger is let go: then it is launched, from just out of the lane (on this board's gravity) at the softest to full speed at the hardest #
-  let step : (Float, Game, Bool, Bool, Float) -> Game = fun (i, g, left, right, launch) -> use Float in
+  let step : (Board, Game, Bool, Bool, Float) -> Game = fun (bo, g, left, right, launch) -> use Float in
     if g.over then g else
-    let bo = board(i) in
     let a1s = turn(bo.flippers, g.flips, left, right) in
     if g.warp > 0 then (x = g.x, y = g.y, vx = g.vx, vy = g.vy, flips = a1s, score = g.score, balls = g.balls, over = false, hits = [], warp = g.warp - 1, gate = (if g.warp > 1 then g.gate else 0 - 1), save = g.save, t = g.t + 1, lv = g.lv) else
     let b0 = (x = g.x /. 1000., y = g.y /. 1000., vx = g.vx /. 1000., vy = g.vy /. 1000.) in
@@ -363,11 +376,11 @@ let ^pinball = {
     | [] => []
     | (x, y, nx, ny, t0) :: rest => if t - t0 < 12 then (x, y, nx, ny, t0) :: recent(rest, t) else recent(rest, t)
     end;
-  let struck : (State, Game, Game) -> [Strike] = fun (m, g, g2) -> use Float in
+  let struck : (State, Board, Game, Game) -> [Strike] = fun (m, bo, g, g2) -> use Float in
     let kept = recent(m.strikes, g2.t) in
     if g.warp > 0 || g2.warp > 0 then kept else
     let dvx = g2.vx - g.vx in
-    let dvy = g2.vy - g.vy - board(m.board).gravity in
+    let dvy = g2.vy - g.vy - bo.gravity in
     let mag = sqrt(dvx * dvx + dvy * dvy) in
     if mag < 2500 then kept else
     let nx = dvx / mag in
@@ -401,14 +414,14 @@ let ^pinball = {
     let (l0, r0) = bot_simple(bo.flippers, a, false, false) in
     let hold1 = (if hold >. 0. then hold -. 1. else if l0 || r0 then 8. else 0.) in
     let keep = hold1 >. 0. && !(l0 || r0) in
-    let b = step(i, a, (if keep then a.x <. 300000. else l0), (if keep then !(a.x <. 300000.) else r0), 0.) in
+    let b = step(bo, a, (if keep then a.x <. 300000. else l0), (if keep then !(a.x <. 300000.) else r0), 0.) in
     if bot_lost(a, b) then k *. 1000. -. 1000000. else
     let top2 = (if b.y <. top then b.y else top) in
     if b.warp >. 0. then bot_gain(g, b, top2) else bot_ahead(i, bo, g, b, top2, hold1, k +. 1.);
   # a choice's worth: lost within its hold, the worst; lost later, by how long it lasted; kept, by how high and the points #
   let bot_hold : (Float, Board, Game, Game, Float, Bool, Bool, Float) -> Float = fun (i, bo, g, a, top, l, r, k) ->
     if k >=. 6. then bot_ahead(i, bo, g, a, top, 0., 0.) else
-    let b = step(i, a, l, r, 0.) in
+    let b = step(bo, a, l, r, 0.) in
     if bot_lost(a, b) then k -. 2000000. else
     bot_hold(i, bo, g, b, (if b.y <. top then b.y else top), l, r, k +. 1.);
   let bot_worth : (Float, Board, Game, Bool, Bool) -> Float = fun (i, bo, g, l, r) ->
@@ -440,8 +453,8 @@ let ^pinball = {
 
   # the row a game makes when it ends, or when it is left for a new one; #
   # a finished one was recorded when it ended #
-  let game_row : (State, Game) -> Row = fun (m, g) ->
-    (date = m.log.started, board = board(m.board).name, seconds = (m.log.clock -. m.log.started) /. 1000., score = g.score);
+  let game_row : (State, Board, Game) -> Row = fun (m, bo, g) ->
+    (date = m.log.started, board = bo.name, seconds = (m.log.clock -. m.log.started) /. 1000., score = g.score);
   let count_rows : [Row] -> Float = fun rs -> case rs | [] => 0. | _ :: rest => 1. +. count_rows(rest) end;
   # ---- 📜 make history (Matthew, 2026-12-11: "the goal isn't to win, it's #
   # to create a history quickly"): no flipper is ever pressed, every ball #
@@ -449,34 +462,34 @@ let ^pinball = {
   # work: no look-ahead), and a game that ends, or passes 2 minutes of game #
   # time, adds its row and the next board's game begins #
   let in_lane : Game -> Bool = fun g -> g.x >. 545000. && g.y >. 900000. && fabs(g.vy) <. 2000.;
-  let run_fast : (Float, Game, Float) -> Game = fun (i, g, n) ->
+  let run_fast : (Board, Game, Float) -> Game = fun (i, g, n) ->
     if n <=. 0. || g.over then g else run_fast(i, step(i, g, false, false, if in_lane(g) then 100. else 0.), n -. 1.);
-  let history_tick : (State, Game, Float) -> State = fun (m, g, now) ->
-    let g2 = run_fast(m.board, g, 30.) in
+  let history_tick : (State, Board, Game, Float) -> State = fun (m, bo, g, now) ->
+    let g2 = run_fast(bo, g, 30.) in
     if g2.over || g2.t >. 7200. then
-      (let row = (date = m.log.started, board = board(m.board).name, seconds = g2.t /. 60., score = g2.score) in
+      (let row = (date = m.log.started, board = bo.name, seconds = g2.t /. 60., score = g2.score) in
        let next = (if m.board >=. 9. then 0. else m.board +. 1.) in
        with_keys(fresh(next, m.win_h, (clock = now, started = now, history = row :: m.log.history)), m.keys))
-    else with_play(m, Playing(g2), [], (clock = now, started = m.log.started, history = m.log.history));
+    else with_play(m, Playing(bo, g2), [], (clock = now, started = m.log.started, history = m.log.history));
   # One frame, at wall-clock time `now` (milliseconds since the epoch): a #
   # game starts at its first frame; one that ends adds its row #
   let tick : (State, Float) -> State = fun (m, now) ->
     let k = m.keys in
     case m.play
-    | Ready => with_play(m, Playing(start(m.board)), m.strikes, (clock = now, started = now, history = m.log.history))
-    | Playing(g) =>
-      if k.hist then history_tick(m, g, now) else
+    | Ready => (let bo = board(m.board) in with_play(m, Playing(bo, start(bo)), m.strikes, (clock = now, started = now, history = m.log.history)))
+    | Playing(bo, g) =>
+      if k.hist then history_tick(m, bo, g, now) else
       if g.over then with_play(m, m.play, m.strikes, (clock = now, started = m.log.started, history = m.log.history)) else
       # (^ticket(1002)) with the robot on, it holds the buttons #
-      let (bl, br, launch, k) = (if k.bot then bot_choose(m.board, board(m.board), g, k) else (k.left, k.right, k.launch, k)) in
-      let g2 = step(m.board, g, bl, br, launch) in
+      let (bl, br, launch, k) = (if k.bot then bot_choose(m.board, bo, g, k) else (k.left, k.right, k.launch, k)) in
+      let g2 = step(bo, g, bl, br, launch) in
       let ended = g2.over in
-      let row = (date = m.log.started, board = board(m.board).name, seconds = (now -. m.log.started) /. 1000., score = g2.score) in
+      let row = (date = m.log.started, board = bo.name, seconds = (now -. m.log.started) /. 1000., score = g2.score) in
       let log = (clock = now, started = m.log.started, history = (if ended then row :: m.log.history else m.log.history)) in
       let keys = (left = k.left, right = k.right, pulling = k.pulling,
                   pull = (if k.pulling then (if k.pull >=. 98. then 100. else k.pull +. 2.) else k.pull), launch = 0.,
                   bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull, hist = k.hist) in
-      with_keys(with_play(m, Playing(g2), struck(m, g, g2), log), keys)
+      with_keys(with_play(m, Playing(bo, g2), struck(m, bo, g, g2), log), keys)
     end;
 
   # The editor does not run a livelit's subscriptions, so the table #
@@ -499,7 +512,7 @@ let ^pinball = {
                     launch = (if released then (if k.pull <. 1. then 1. else k.pull) else k.launch),
                     bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull, hist = k.hist))
     | NewGame(i) =>
-      let history = (case m.play | Playing(g) => (if g.over then m.log.history else game_row(m, g) :: m.log.history) | Ready => m.log.history end) in
+      let history = (case m.play | Playing(bo, g) => (if g.over then m.log.history else game_row(m, bo, g) :: m.log.history) | Ready => m.log.history end) in
       with_keys(fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, history = history)), bot_keys(k.bot))
     | Resize(_, h) => with_win(m, h)
     | Robot => with_keys(m, bot_keys(!k.bot))
@@ -699,8 +712,7 @@ let ^pinball = {
                   ("box-shadow", "0 0 0 3px rgba(255, 209, 102, 0.45)"), ("padding", "0.3em 0.8em")]
     else [];
   let draw_state = fun m : State -> (
-    let b = board(m.board) in
-    let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
+    let (b, g) = (case m.play | Ready => (let b = board(m.board) in (b, start(b))) | Playing(b, g) => (b, g) end) in
     Div([Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Div([Create("tabindex", "0"), Title("click, then: Left or Z, Right or /, hold Down to pull, R the robot"),
                 OnKeyDown(fun (e : KeyEvent) -> KeyDown(e.key)),
@@ -732,8 +744,8 @@ let ^pinball = {
   # may be, and a projection from the state to what the program reads #
   let expand = fun r : Model -> fun (every : Float) ->
     (foreign_ref = r, period = every, project = fun m : State ->
-    let g = (case m.play | Ready => start(m.board) | Playing(g) => g end) in
-    (current = (board = board(m.board).name, score = g.score, balls = g.balls, over = g.over,
+    let (b, g) = (case m.play | Ready => (let b = board(m.board) in (b, start(b))) | Playing(b, g) => (b, g) end) in
+    (current = (board = b.name, score = g.score, balls = g.balls, over = g.over,
                 seconds = (m.log.clock -. m.log.started) /. 1000., games = count_rows(m.log.history)),
      history = m.log.history))
 } in

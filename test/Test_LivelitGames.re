@@ -221,12 +221,12 @@ let tests = (
         ],
       ),
     ),
-    /* Pinball's definition builds its ten boards, 338,440 steps, past
-       the 100,000 the editor's interpreter allows a livelit
-       (UserLivelitEval.step_limit), so it does not run there yet. */
+    /* Pinball's definition builds no board (a game builds its own), so it
+       runs within the 100,000 steps the editor allows a livelit
+       (UserLivelitEval.step_limit): past them, definition fails. */
     test_case(
       "Pinball: init stores a state, updates change it, and the view draws",
-      `Slow,
+      `Quick,
       play(
         ~file="pinball-aside.hz",
         ~name="pinball",
