@@ -312,7 +312,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   );
 };
 
-/* A number replaced by 10, only in derivation terms or only outside of them */
+/* Edit a number or a pattern literal, inside or outside derivation terms. */
 let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
   let ten = Bigint.of_int(10);
   at_place(
@@ -345,7 +345,17 @@ let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
             ...e,
             term: Atom(Int(ten)),
           })
-        /* Only numbers are edited here, whatever forms there are. */
+        | Atom(String(s)) when !quoted =>
+          Some({
+            ...e,
+            term: Atom(String(s ++ "x")),
+          })
+        | Atom(Bool(b)) when !quoted =>
+          Some({
+            ...e,
+            term: Atom(Bool(!b)),
+          })
+        /* Other patterns can contain literals, but are not edited here. */
         | _ => None
         };
       let f_exp = (continue, e: Exp.t): Exp.t =>
@@ -714,8 +724,8 @@ let show =
     Printf.sprintf("name %d of a module's type written out", index)
   | Number(index, quoted) =>
     Printf.sprintf(
-      "%s %d replaced by 10",
-      quoted ? "quoted number" : "number",
+      "%s %d changed",
+      quoted ? "quoted number" : "number or pattern literal",
       index,
     )
   | Label(index, label) =>
