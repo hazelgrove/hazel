@@ -72,6 +72,7 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
   switch (
     FastParse.parsed_of_text(
       ~materialize=Triggers.invoked_projector,
+      ~loading=true,
       ~collect_refractors=true,
       ~root,
       text,

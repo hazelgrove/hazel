@@ -9,7 +9,13 @@ let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code
    that `zipper_init` was made of. */
 let to_zipper:
-  (~root: Sort.t, ~was: Zipper.t=?, ~zipper_init: Zipper.t=?, string) =>
+  (
+    ~root: Sort.t,
+    ~loading: bool=?,
+    ~was: Zipper.t=?,
+    ~zipper_init: Zipper.t=?,
+    string
+  ) =>
   option(Zipper.t);
 /* The settled pieces at the left of a zipper that has just read a blank, which
    nothing read later depends on or changes, and the zipper without them. None
@@ -23,6 +29,9 @@ let to_pieces:
   (~min_segment_size: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));
 /* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
+let read_segment:
+  (~min_segment_size: int=?, ~loading: bool=?, string, ~root: Sort.t) =>
+  option((Segment.t, Refractors.RefractorList.t));
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
 let fast_paste:
