@@ -241,7 +241,9 @@ let check_atoms = () => {
   );
 };
 
-let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
+/* Of the given forms, by default of all */
+let gen_tree =
+    (~forms=forms, kind: kind, size: int): QCheck.Gen.t(tree) => {
   open QCheck.Gen;
   let rec go = (kind, size): t(tree) => {
     let leaf = oneof_list(leaves(kind)) >|= (s => Node(kind, [Text(s)]));
@@ -265,7 +267,7 @@ let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
     | _ => leaf
     };
   };
-  go;
+  go(kind, size);
 };
 
 /* --- Typing --- */
