@@ -1097,7 +1097,22 @@ let module_body = (skel: Skel.t, level: level): Skel.t =>
             | piece => Sort.equal(fst(Piece.sort(piece)), sort)
             }
           );
-        (Skel.Pre(header, join(body, inside)), rest);
+        /* Module precedence found the boundary. Reparse just the body
+           at its own precedence, keeping indices into the original level. */
+        let body =
+          switch (List.last(inside)) {
+          | None => body
+          | Some((_, last)) =>
+            let (lo, _) = Skel.range(body);
+            let (_, hi) = Skel.range(last);
+            List.range(lo, hi + 1)
+            |> List.filter_map(~f=i => {
+                 let p = level.pieces[i];
+                 Piece.is_secondary(p) ? None : Some((i, p));
+               })
+            |> Skel.mk(~sort);
+          };
+        (Skel.Pre(header, body), rest);
       | Op(_)
       | Pre(_)
       | Post(_)
