@@ -587,7 +587,7 @@ let attempt =
 
 /* `seg` as typing its text at `place`, from left to right, would give it, or
    None if that has other tokens or forms. Typed, a character joins the token
-   before it if the two can be one: `+-` in `1+-2` is one, and two to Menhir.
+   before it if the two can be one: `in^x` is a name, and two to Menhir.
    What a token opens is asked of the function that typing asks, so a `let` in a
    signature opens a signature's; Menhir takes a word that it does not know for a
    variable, as the derivations' `of_prop`.
@@ -595,12 +595,9 @@ let attempt =
    What a symbol is where, remolding says: Menhir has another `+` in
    `(1 : A + B)`. */
 let as_typed =
-    (~separate=false, ~place: Form.Expansion.place, seg: Segment.t)
+    (~as_file=false, ~place: Form.Expansion.place, seg: Segment.t)
     : option(Segment.t) => {
   open OptUtil.Syntax;
-  /* Only complete parsed source may supply missing separators.
-     A cached segment must still agree with its clipboard text. */
-  let joined = ref(false);
   /* `before` is the token that the next one would stand against, if any; and
      `place.local` what comes after the last tile, as in Relatives.sort */
   let rec go =
@@ -635,14 +632,7 @@ let as_typed =
               Option.exists(before, ~f=prev =>
                 SpaceNormalize.joins(prev, token)
               );
-            if (fused) {
-              joined := true;
-            };
-            fused
-            && !separate
-            || !is_token
-            || i == 0
-            && !opens_the_same(token)
+            fused && !as_file || !is_token || i == 0 && !opens_the_same(token)
               ? None : Some(Some(token));
           };
           let inside = i => {
@@ -680,7 +670,7 @@ let as_typed =
     );
   let seg = Segment.settle(~was=[], seg, place.local);
   switch (go((None, place), seg)) {
-  | Some(_) => Some(joined^ ? SpaceNormalize.go(~only_joins=true, seg) : seg)
+  | Some(_) => Some(seg)
   | None =>
     note("typed, it has other tokens");
     None;

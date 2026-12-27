@@ -515,7 +515,7 @@ let fast_paste =
     | Ok({ segment, refractors }) =>
       switch (
         FastParse.as_typed(
-          ~separate=true,
+          ~as_file=true,
           ~place=Insert.place(z, ~root),
           segment,
         )

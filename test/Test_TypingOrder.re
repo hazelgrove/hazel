@@ -3108,22 +3108,33 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["", "1 : { let x : Int; type t }"], [1, 2]),
 ];
 
-/* The file parser separates adjacent operators. Paste must preserve
-   that reading even if typing needs a space between them. */
+/* Code without spaces, where a symbol often stands before the sign that
+   begins an operand: a negative number, a negation or a sum type. */
 let compact_source = {
   open QCheck.Gen;
-  let* tree = int_bound(4) >>= gen_tree(E);
-  let* op = oneof_list(["-", "!"]);
+  let* sum = int_bound(3) >|= Int.equal(0);
+  let* tree =
+    int_bound(4)
+    >>= (size => sum ? pure(leaf(T, "A+B")) : gen_tree(E, size));
+  let* op = sum ? pure("+") : oneof_list(["-", "!"]);
   let* (around, tail) =
-    oneof_list([
-      ("let x=", " in x"),
-      ("[1,", "]"),
-      ("(1,", ")"),
-      ("(fun x->", ")(2)"),
-      ("case 1|x=>", " end"),
-      ("1+", ""),
-      ("", ""),
-    ]);
+    sum
+      ? oneof_list([
+          ("type t=", " in 1"),
+          ("let x:", "=? in x"),
+          ("let x:Int->", "=? in x"),
+          ("let x:(Int,", ")=? in x"),
+          ("let x:[", "]=? in x"),
+        ])
+      : oneof_list([
+          ("let x=", " in x"),
+          ("[1,", "]"),
+          ("(1,", ")"),
+          ("(fun x->", ")(2)"),
+          ("case 1|x=>", " end"),
+          ("1+", ""),
+          ("", ""),
+        ]);
   let text = text_of(tree);
   let rec compact = tokens =>
     switch (tokens) {
@@ -3133,12 +3144,13 @@ let compact_source = {
       let space = is_word(a.[String.length(a) - 1]) && is_word(b.[0]);
       a ++ (space ? " " : "") ++ compact([b, ...rest]);
     };
-  return(
+  return((
+    tree,
     around
     ++ (String.is_empty(around) ? "" : op)
     ++ compact(tokens_in(read_whole(text)))
     ++ tail,
-  );
+  ));
 };
 /* A child has the same pieces and term on load and paste as when typed,
    including the syntax inside a projector. */
@@ -3191,41 +3203,144 @@ let annotated_child = {
   l ++ child ++ r;
 };
 
-let paste_whole = {
-  let skipped = QuickAndSlow.aim("incomplete or rejected by file parser");
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=800,
-    ~aims=[skipped],
-    "paste reads complete compact code as a file",
-    QCheck.make(~print=Fn.id, compact_source),
-    text =>
-    switch (
-      Test_MenhirFuzz.menhir_parse(text),
-      FastParse.of_text(~root=Exp, text),
-    ) {
-    | (None, _)
-    | (_, None) =>
-      QuickAndSlow.reach(skipped);
-      QCheck.assume(false);
-      true;
-    | (Some(_), Some(_)) =>
-      let file =
-        PersistentZipper.parse_text(~source="paste", ~root=Exp, text)
-        |> Option.value_exn;
-      let paste = enter(Pasted, Zipper.init(), text);
-      let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-      Test_MenhirFuzz.equal_terms(term(file), term(paste))
-      || QCheck.Test.fail_reportf(
-           "file %s, pasted as %s; terms %s / %s",
-           Test_Editing.printer(file),
-           Test_Editing.printer(paste),
-           Test_MenhirFuzz.print_core(term(file)),
-           Test_MenhirFuzz.print_core(term(paste)),
-         );
-    }
-  );
+/* Typed, a name goes on over `^` and `?` and a number over dots. In a file they
+   are apart: `in^x`, `?in`, `1.2...()`. */
+let has_longer_word_when_typed = text => {
+  let at = i => i < String.length(text) ? text.[i] : ' ';
+  let in_name = c => is_word(c) || String.mem("^?", c);
+  List.range(0, String.length(text))
+  |> List.exists(~f=i =>
+       in_name(at(i))
+       && in_name(at(i + 1))
+       && !(is_word(at(i)) && is_word(at(i + 1)))
+       || (Char.is_digit(at(i)) || Char.equal(at(i), '_'))
+       && Char.equal(at(i + 1), '.')
+       && Char.equal(at(i + 2), '.')
+     );
 };
+
+/* Entered so, complete compact code is the program that it is in a file. */
+let reads_as_in_a_file = (enter, text) => {
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let file =
+    PersistentZipper.parse_text(~source="compact", ~root=Exp, text)
+    |> Option.value_exn;
+  let entered = enter(text);
+  Test_MenhirFuzz.equal_terms(term(file), term(entered))
+  || QCheck.Test.fail_reportf(
+       "reads_as_in_a_file: file %s, entered as %s; terms %s / %s",
+       Test_Editing.printer(file),
+       Test_Editing.printer(entered),
+       Test_MenhirFuzz.print_core(term(file)),
+       Test_MenhirFuzz.print_core(term(entered)),
+     );
+};
+
+let compact_code = {
+  let law = (~outside=_ => false, name, enter) => {
+    let skipped =
+      QuickAndSlow.aim("incomplete, rejected by file parser or outside");
+    QuickAndSlow.law(
+      ~quick=8,
+      ~count=800,
+      ~aims=[skipped],
+      name,
+      QCheck.make(~print=snd, compact_source),
+      ((_, text) as source) =>
+      switch (
+        Test_MenhirFuzz.menhir_parse(text),
+        FastParse.of_text(~root=Exp, text),
+      ) {
+      | (None, _)
+      | (_, None) =>
+        QuickAndSlow.reach(skipped);
+        QCheck.assume(false);
+        true;
+      | (Some(_), Some(_)) when outside(source) =>
+        QuickAndSlow.reach(skipped);
+        QCheck.assume(false);
+        true;
+      | (Some(_), Some(_)) => reads_as_in_a_file(enter, text)
+      }
+    );
+  };
+  law(
+    "paste reads complete compact code as a file",
+    enter(Pasted, Zipper.init()),
+  )
+  @ law(
+      ~outside=
+        ((tree, text)) =>
+          has_longer_word_when_typed(text)
+          || has_definition_with_in_as_item(tree),
+      "typing reads compact code whose words are apart as a file",
+      text => Zipper.unzip(read_whole(text)),
+    );
+};
+
+/* Programs whose symbols touch, and their values. */
+let touching_symbols = [
+  ("let x=-1 in x", "-1"),
+  ("[1,-1]", "[1, -1]"),
+  ("(1,-2)", "(1, -2)"),
+  ("(a=-1)", "(a= -1)"),
+  ("1+-1", "0"),
+  ("1*-1", "-1"),
+  ("4/-1", "-4"),
+  ("1--5", "6"),
+  ("1<-2", "false"),
+  ("let x=1 in x>-1", "true"),
+  ("let x=1 in x==-1", "false"),
+  ("let x=1 in x!=-1", "true"),
+  ("-1::[]", "[-1]"),
+  ("true&&!false", "true"),
+  ("let x=!true in x", "false"),
+  ("!!!true", "false"),
+  ("let f=fun x->-x in f(-1)", "1"),
+  ("case 1|a=>-a end", "-1"),
+  ("type T=+A+B in (A:T)", "A"),
+  ("let x:+A+B=B in x", "B"),
+  ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
+  ("let (x,y):(Int,+A)=(1,A) in x", "1"),
+  /* No operator: one token, which is marked. */
+  ("1===2", "1 === 2"),
+];
+
+/* Typed, pasted and loaded, the text stays as it is and has the value. */
+let has_value = ((text, value)) =>
+  Alcotest.test_case(
+    text ++ " is " ++ value,
+    `Quick,
+    () => {
+      let check = (entry, z) => {
+        Alcotest.(check(string))(
+          entry ++ ", its text",
+          text,
+          print(Zipper.zip(z)),
+        );
+        let (_, elaborated) =
+          Statics.mk(
+            settings,
+            Builtins.ctx_init(Some(Int)),
+            MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          );
+        Alcotest.(check(string))(
+          entry,
+          value,
+          Test_MenhirFuzz.print_core(
+            Test_Evaluator_Prelude.evaluate(elaborated),
+          ),
+        );
+      };
+      check("typed", enter(Typed, Zipper.init(), text));
+      check("pasted", enter(Pasted, Zipper.init(), text));
+      check(
+        "loaded",
+        PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+        |> Option.value_exn,
+      );
+    },
+  );
 
 /* 2888/F47: strings that Menhir has and typing does not. */
 let pasted_strings = {
@@ -3243,16 +3358,6 @@ let pasted_strings = {
       },
     );
   [
-    pasted_case("negative definition", "let x=-1 in x", "let x=-1 in x"),
-    pasted_case("negative list item", "[1,-2]", "[1,-2]"),
-    pasted_case("negative tuple item", "(1,-2)", "(1,-2)"),
-    pasted_case("negative function body", "(fun x->-x)(2)", "(fun x->-x)(2)"),
-    pasted_case("negative case body", "case 1|x=>-x end", "case 1|x=>-x end"),
-    pasted_case("adjacent prefix operators", "!!_", "!!_"),
-    pasted_case("negative summand", "1+-2", "1+-2"),
-    pasted_case("negative factor", "1*-2", "1*-2"),
-    pasted_case("negation", "a&&!b", "a&&!b"),
-    pasted_case("negative tail", "a::- b", "a::- b"),
     pasted_case("with an escaped quote: as typed", {|"a\"b"|}, {|"a\"b"|}),
     pasted_case(
       "over two lines: no string, as typed",
@@ -5188,7 +5293,7 @@ let tests = [
         )
       )
     @ in_any_order
-    @ paste_whole
+    @ compact_code
     @ pasted_strings
     @ List.map(
         ~f=read_at_once,
@@ -5224,6 +5329,10 @@ let tests = [
     @ before_token("term", "")
     @ before_token("fragment", "let y = 2 + ")
     @ cached_copy,
+  ),
+  (
+    "Typing Order: Touching Symbols",
+    List.map(touching_symbols, ~f=has_value),
   ),
   (
     "Typing Order: Any Order",
