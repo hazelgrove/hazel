@@ -51,7 +51,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__phases37=[];window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__parseChecks37=[];window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
+    p.evaluate('window.__cells37=[];window.__phases37=[];window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__parseChecks37=[];window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -75,7 +75,7 @@ def step(p,kind,keys):
     early=[r for r in refresh if r['t']<t[-1]]
     w=p.evaluate('__work.slice()')
     s=source(p)
-    return dict(phases=p.evaluate('__phases37'),identity=p.evaluate('__idStats37'),tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
+    return dict(cells=p.evaluate('__cells37'),phases=p.evaluate('__phases37'),identity=p.evaluate('__idStats37'),tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
                 lost=len(pre.keys()-post.keys()),delays=p.evaluate('__delays.slice()'),
                 early=len(early),repeat=len(refresh)-1-len(early),
                 early_runs=sum(0 for x in early),
@@ -92,6 +92,9 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
+       window.__hiddenDS37=v.includes('HiddenDS');
+       window.__userDS37=v.includes('UserDS');
+       window.__stable37=v.includes('Stable');
        window.__skip37=v.includes('Skip');window.__partial37=v.includes('Partial');
        window.__assertions37=[];window.__identity37=v.includes('Identity');
        window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};
@@ -495,6 +498,16 @@ return[0,n,d,f,J,q,i,o,""")
 patch("o=a,B=b,k=c,A=d,m=e,s=f,z=g,I=h;for(;;){if(!B)", """o=a,B=b,k=c,A=d,m=e,s=f,z=g,I=h;
 for(;;){if(B&&globalThis.__workDS37)globalThis.__workDS37.visited++;if(!B)""")
 
+# d=1 hidden, d=0 visible. Let the DS cell run outside any memo lane.
+patch("var b=term37,d=fK.__nested?1:0,h=dsE[1];",
+      "var b=term37,d=(fK.__nested||fK.__stable37)?1:0,h=dsE[1];")
+patch("c=amF(d,aK),e=b[2],f=b[1];function",
+      "ds37=fK.__ds||(d?fK.__hiddenDS37:fK.__userDS37),c=amF(d,aK),e=b[2],f=b[1];function")
+patch("[0,fK.__ds?1:0]", "[0,ds37?1:0]")
+patch("a=0;return ayn(a,h)},aa);",'''a=0;
+var startCell37=performance.now(),answerCell37=ayn(ds37?0:a,h);
+if(fK.__cells37 && $===2)fK.__cells37.push({hidden:d,ds:!!ds37,ms:performance.now()-startCell37});
+return answerCell37},aa);''')
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
@@ -504,7 +517,8 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics-IdentityPartial','DefStatics-IdentityPartialSkip','Standing-ReuseSlotsCutTailIdentityPartial']
+    both='Standing-ReuseSlotsCutTailIdentityPartial'
+    policies=['DefStatics-IdentityPartial','DefStatics-IdentityPartialStable',both+'HiddenDS',both+'UserDS',both]
     for trial in range(1):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
@@ -519,7 +533,7 @@ with sync_playwright() as pw:
                     prev=check
                     if not trial and not policy.startswith('DefStatics'):
                         for row in result['rows']:
-                            assert set(row['audit'])=={'1','2'}
+                            assert set(row['audit'])==({'1'} if 'HiddenDS' in policy else {'2'} if 'UserDS' in policy else {'1','2'})
                             for cell in row['audit'].values():
                                 assert cell['elab']['ok'] and cell['diag']['ok'] and cell['root']==16,cell
                 except Exception:
