@@ -1,48 +1,16 @@
-name: Hazel prefix schedules
+name: Hazel prefix invalidation
 on:
   pull_request:
     paths: ['.browser17/**', '.github/workflows/measure-undo.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 6103a927accab1f916c0cec6c743e875be6dda06
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: .inputs/experiment
-          sparse-checkout: .browser17
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: Adapton/adapton-ml
-          ref: f9d9d5429b8ce5a980d08f63e5b73b3a933924d0
-          path: .inputs/ml
-          persist-credentials: false
-      - uses: ./.github/actions/setup-hazel-toolchain
-      - run: |
-          echo "Modular Editors base $(git rev-parse HEAD)"
-          cp -R .inputs/experiment/.browser17 .
-          cp -R .inputs/ml/src src/adapton_ml
-          printf '(library (name adapton) (flags (:standard -w -a)))\n' > src/adapton_ml/dune
-          python3 .browser17/prefix.py
-          dune build src --profile release
-          tar -C _build/default/src/web/www -czf bundle.tgz .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: session-build
-          path: bundle.tgz
   measure:
-    needs: release
     strategy:
       fail-fast: false
       matrix:
-        case: [eval, dot, group, chain]
+        case: [mutation]
         gap: [65]
     env:
       GAP: ${{ matrix.gap }}
@@ -63,6 +31,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: session-build
+          run-id: 52121591489
+          github-token: ${{ github.token }}
       - run: |
           cp -R .inputs/experiment/.browser17 .
           mkdir site
@@ -71,7 +41,7 @@ jobs:
           .pw/bin/pip -q install playwright==1.55.0
           google-chrome --version
           python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
-          .pw/bin/python -u .browser17/spines.py | tee browser.log
+          .pw/bin/python -u .browser17/mutation.py | tee browser.log
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
