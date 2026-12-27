@@ -8,92 +8,92 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 
 ### Every short edit of an unfinished form has a term (Test_Editing.re:3575)
 
-**Statement.** Typing the form and moving to the start must succeed, and after each successful action including positioning, building an expression for semantics must return normally.  
-**Inputs.** 40 cases from 19 forms at 3459, zero to string length character moves right, then 1–4 inserts (`x`, `1`, `+`, space), character moves or deletes (3536–74).  
-**Exceptions.** Setup fails on action errors (58–87), subsequent errors keep the old state (3581–90). Exceptions propagate.  
-**For us.** Readable yes | Claims more at 3576 if a rejected edit counts, since all random actions can fail | Weak against a builder returning a hole for every malformed result.
+**Statement.** Typing the unfinished form and moving to the start must succeed. After every successful action, including each move into position, the editor must be able to build an expression.
+**Inputs.** 40 cases from 19 forms at 3459, zero to string length character moves right, then 1–4 inserts (`x`, `1`, `+`, space), character moves or deletes (3536–74).
+**Exceptions.** Setup fails on action errors (58–87), subsequent errors keep the old state (3581–90). Exceptions propagate.
+**For us.** Readable yes | Claims more no, rejected actions produce no edited state | Weak against losing the right operand when inserting a plus in an unfinished binding, provided the editor can still build a term. The fixed cases at 3598–3628 compare concrete text.
 
 ### edits keep the caret in a token, and delete what is selected or next (Test_SelectionEdits.re:111)
 
-**Statement.** Before and after one more selection, any inner caret must be inside an existing token, including after the trial actions. With a selection all tested deletions must print alike, and specified deletions must retain the preceding sibling projector ID if present.  
-**Inputs.** 100/1000 cases, seven starts at 16, up to 24 token moves left and 1–8 mixed edits including folds and probes (Test_RoundtripFuzz.re:82–144). Trial actions at 47–68 include unselect, fold, manual probe, cut and local deletions, plus line-left deletion when selected.  
-**Exceptions.** Test_RoundtripFuzz.re:23–28 silently keeps the state on errors or exceptions, even in trials. Text omits holes and manual refractors. Without selection only forward deletions and, inside a token, character backspace must preserve the projector (81–103). Lines 8–14 flag keyword, word-backspace and formatting gaps.  
-**For us.** Readable no, three different action sets govern three checks | Claims more at 3–7, 51 and 114, since 69–78 use the first deletion as expected text and never check the next character | Weak even if all deletion keys leave selected `23` in `1 + 23 + 4` untouched.
+**Statement.** Before and after one more selection, any inner caret must be inside an existing token, including after the trial actions. With a selection all tested deletions must print alike, and specified deletions must retain the preceding sibling projector ID if present.
+**Inputs.** 100/1000 cases, seven starts at 16, up to 24 token moves left and 1–8 mixed edits including folds and probes (Test_RoundtripFuzz.re:82–144). Trial actions at 47–68 include unselect, fold, manual probe, cut and local deletions, plus line-left deletion when selected.
+**Exceptions.** Test_RoundtripFuzz.re:23–28 silently keeps the state on errors or exceptions, even in trials. Text omits holes and manual refractors. Without selection only forward deletions and, inside a token, character backspace must preserve the projector (81–103). Lines 8–14 flag keyword, word-backspace and formatting gaps.
+**For us.** Readable no, three different action sets govern three checks | Claims more at 3–7, 51 and 114, since 69–78 compare deletions with one another and never check the next character | Weak against every key deleting the whole identifier for a partial selection beside a fold. Test_Editing.re:4925–4948 checks specific partial deletions.
 
 ### with a selection, an arrow or end of line only collapses it (Test_ArrowEscape.re:91)
 
-**Statement.** For each surviving selection, each plain PC arrow, PC End and Mac Command-Right must dispatch a move whose update empties the selection and preserves printed text.  
-**Inputs.** 40/300 cases on four starts (82–88), same mixed edits as above, adding a selection only if empty.  
-**Exceptions.** Failed edits including exceptions are ignored as above, empty selections discarded at 109. The six key trials themselves propagate exceptions. EditingPrelude.re:6 prints holes as question marks without manual refractors.  
+**Statement.** For each surviving selection, each plain PC arrow, PC End and Mac Command-Right must dispatch a move whose update empties the selection and preserves printed text.
+**Inputs.** 40/300 cases on four starts (82–88), same mixed edits as above, adding a selection only if empty.
+**Exceptions.** Failed edits including exceptions are ignored as above, empty selections discarded at 109. The six key trials themselves propagate exceptions. EditingPrelude.re:6 prints holes as question marks without manual refractors.
 **For us.** Readable yes | Claims more at 5–7 and 94 if “only” means stopping at the boundary | Weak because `not_collapsing` (48–71) allows every key to jump to the buffer start after selecting `2` in `1 + 2`.
 
 ### editor-action fuzz: Tab is faithful and drawn, at every caret (Test_TabDispatch.re:429)
 
-**Statement.** At each reached caret, any offered Tab action must succeed and reduce the total missing shard count by exactly one for paste or Next, by at least one otherwise. There must be no owned bubble without owned chips, otherwise exactly one at the caret starting with their delimiter texts and shard references, with no estimated same-row overlaps.  
-**Inputs.** 30 slow cases, 10–40 inserts, moves and backspaces from empty (Test_RoundtripFuzz.re:66–80), indentation skipping off, walk left then sweep right by character (262–287).  
-**Exceptions.** Action errors and exceptions skip setup edits or end a walk (46–51, 265–67), but fail an offered Tab. No action passes 133–36. Strict comparison is off even for the known replanning examples `?) x\na) ?` and `[ (\n i` (102–133). No overlap check with no owned chips (217–256).  
+**Statement.** At each reached caret, any offered Tab action must succeed and reduce the total missing shard count by exactly one for paste or Next, by at least one otherwise. There must be no owned bubble without owned chips, otherwise exactly one at the caret starting with their delimiter texts and shard references, with no estimated same-row overlaps.
+**Inputs.** 30 slow cases, 10–40 inserts, moves and backspaces from empty (Test_RoundtripFuzz.re:66–80), indentation skipping off, walk left then sweep right by character (262–287).
+**Exceptions.** Action errors and exceptions skip setup edits or end a walk (46–51, 265–67), but fail an offered Tab. No action passes 133–36. Strict comparison is off even for the known replanning examples `?) x\na) ?` and `[ (\n i` (102–133). No overlap check with no owned chips (217–256).
 **For us.** Readable no, the sweep combines an optional strict test with a separate layout algorithm | Claims more at 20–27, 103–108 and 430 | Weak because closing the wrong one of two gaps passes 147–166, and suppressing Tab can pass even with a bubble (183–202).
 
 ## Piece identity and copies
 
 ### the walks give what the old ones gave, and keep the rest (Test_MapPieceIdentity.re:644)
 
-**Statement.** For each update the piece, segment, local and restore results must structurally match the old walks, including IDs, with the same segment visit sequence and zipper visit multiset. Designated untouched parts must retain physical identity, projector model changes must match the old local update, and each of nesting, selection, projector and unfinished form must occur in at least 5% of targeted cases.  
-**Inputs.** 30 cases before long-run scaling. Printed expressions (Test_ParserPieces.re:68–86) or unfinished forms, up to 40 moves left, four edits, five selects and two fold attempts, one mostly tile target, eight transformations including copy, deletion, expansion and kind-wide changes (269–476).  
-**Exceptions.** Empty target sets pass uncounted, so zero targets also meets every minimum (660–704). Only tile children are traversed. Restore skips identity checks on repeated IDs and may rebuild sublists (609–622). Reversed segment transforms check content only. Local callbacks narrow to a matching neighbor (533–577).  
+**Statement.** For each update the piece, segment, local and restore results must structurally match the old walks, including IDs, with the same segment visit sequence and zipper visit multiset. Designated untouched parts must retain physical identity, projector model changes must match the old local update, and each of nesting, selection, projector and unfinished form must occur in at least 5% of targeted cases.
+**Inputs.** 30 cases before long-run scaling. Printed expressions (Test_ParserPieces.re:68–86) or unfinished forms, up to 40 moves left, four edits, five selects and two fold attempts, one mostly tile target, eight transformations including copy, deletion, expansion and kind-wide changes (269–476).
+**Exceptions.** Empty target sets pass uncounted, so zero targets also meets every minimum (660–704). Only tile children are traversed. Restore skips identity checks on repeated IDs and may rebuild sublists (609–622). Reversed segment transforms check content only. Local callbacks narrow to a matching neighbor (533–577).
 **For us.** Readable no, `Old` (70–162), `keeps` (198–265) and `wrong_in` (506–626) use different notions of sameness | Claims more at 68–70 and 645 for restore | Weak against rebuilding all objects during restore whenever two shards share an ID.
 
 ### a copy: same text, fresh ids, same probes, no completion (Test_Derivation.re:727)
 
-**Statement.** The refreshed zipper must print like the unbuffered source, share no enumerated piece ID with it, and retain the sorted pairs of first piece index and displayed manual entry with no extra manuals.  
-**Inputs.** 300 expression or derivation roots, 2–14 token and gap pairs (Test_ParserPieces.re:173–234), random manual probes plus one orphan, plain, attempted left selection or a comment or `+ 2` buffer (758–802).  
-**Exceptions.** Missing selection falls back to plain. Orphans drop out of the expected probes. Printer.re:105–115 under `src/haz3lcore/zipper` erases buffers. Segment.re:1677–85 includes projector syntax.  
+**Statement.** The refreshed zipper must print like the unbuffered source, share no enumerated piece ID with it, and retain the sorted pairs of first piece index and displayed manual entry with no extra manuals.
+**Inputs.** 300 expression or derivation roots, 2–14 token and gap pairs (Test_ParserPieces.re:173–234), random manual probes plus one orphan, plain, attempted left selection or a comment or `+ 2` buffer (758–802).
+**Exceptions.** Missing selection falls back to plain. Orphans drop out of the expected probes. Printer.re:105–115 under `src/haz3lcore/zipper` erases buffers. Segment.re:1677–85 includes projector syntax.
 **For us.** Readable no, the observations at 804–835 depend on hidden printer and ID traversal rules | Claims more at 728, disjointness does not establish consistent renaming and no assertion inspects buffer state | Weak against a stale completion flag or merging two unprobed IDs in a plain `a + a` copy.
 
 ## History and persistence
 
 ### what is off screen is stored as last seen (Test_SaveLeft.re:1079)
 
-**Statement.** After each step, each tracked place's chosen text must match its history snapshot, read from the screen for the current place and by stored key and data for the others. Normal actions record the resulting screen and push prior expectations when the actual undo stack changes identity, while undo and redo restore snapshots.  
-**Inputs.** 10/200 histories of 1–25 steps from Documentation, pasting `zq`, navigating, saving, adding scratch code or derivation slides, switching modes and undoing or redoing (14–34, 796–827, 952–1043).  
-**Exceptions.** Inapplicable steps can do nothing. Initial inventory covers one scratchpad, three docs, three lessons and one exercise per kind. Reads cache by key plus raw data, defaulting missing data to empty (868–905). Only one cell per place is compared (851–865, 909–942).  
+**Statement.** After each step, each tracked place's chosen text must match its history snapshot, read from the screen for the current place and by stored key and data for the others. Normal actions record the resulting screen and push prior expectations when the actual undo stack changes identity, while undo and redo restore snapshots.
+**Inputs.** 10/200 histories of 1–25 steps from Documentation, pasting `zq`, navigating, saving, adding scratch code or derivation slides, switching modes and undoing or redoing (14–34, 796–827, 952–1043).
+**Exceptions.** Inapplicable steps can do nothing. Initial inventory covers one scratchpad, three docs, three lessons and one exercise per kind. Reads cache by key plus raw data, defaulting missing data to empty (868–905). Only one cell per place is compared (851–865, 909–942).
 **For us.** Readable no, storage, history and expectations are interleaved | Claims more at 1082 if applied to the whole place | Weak because losing another cell passes, and a bad navigation result can become the new expectation at 970–981 before `check` at 1045.
 
 ### every conversation is stored (Test_SaveLeft.re:1209)
 
-**Statement.** After each step and save, each awake code slide must have as many nonoverlapping `zq` substrings in its loaded agent's serialized data as in its current persisted agent.  
-**Inputs.** 20/300 histories starting with one saved notice, then 1–10 notices, renames to one of two names, additions, switches between the first two slides, undo or redo (212–222, 1101–1156, 1191–1206).  
-**Exceptions.** The second prompt cancels, absent history does nothing, dormant and derivation slides are skipped, missing storage counts as zero (1158–1183). The initial save has no separate comparison.  
+**Statement.** After each step and save, each awake code slide must have as many nonoverlapping `zq` substrings in its loaded agent's serialized data as in its current persisted agent.
+**Inputs.** 20/300 histories starting with one saved notice, then 1–10 notices, renames to one of two names, additions, switches between the first two slides, undo or redo (212–222, 1101–1156, 1191–1206).
+**Exceptions.** The second prompt cancels, absent history does nothing, dormant and derivation slides are skipped, missing storage counts as zero (1158–1183). The initial save has no separate comparison.
 **For us.** Readable yes | Claims more at 1089–90 and 1212 | Weak against swapping equally marked conversations, losing metadata or dropping both copies during rename.
 
 ### the live page's state is what the page last reported, whatever replaces the rest (Test_LivePage.re:374)
 
-**Statement.** Each step must produce the previous live record updated for font, modifier, filter or scroll reports, with rows cleared on import, lost tracking or editor-key change, and crash recovery releasing Meta and restoring drawn rows on rollback. After certain two-slide transitions, any range returned after following must cover the simulated top viewport.  
-**Inputs.** 20/100 histories from a loaded page with all probes or a waiting-code scratch page, 1–20 report/action pairs including edits, navigation, history, settings, draws, imports and simulated crashes (54–133, 189–250).  
-**Exceptions.** Log imports only in slow cases. Scroll requires tracking. Follow runs only on two-slide scratch results of slide, enlargement or history steps, accepts absent ranges and uses top zero after layout (312–365, 399–414). Scheduling is stubbed.  
+**Statement.** Each step must produce the previous live record updated for font, modifier, filter or scroll reports, with rows cleared on import, lost tracking or editor-key change, and crash recovery releasing Meta and restoring drawn rows on rollback. After certain two-slide transitions, any range returned after following must cover the simulated top viewport.
+**Inputs.** 20/100 histories from a loaded page with all probes or a waiting-code scratch page, 1–20 report/action pairs including edits, navigation, history, settings, draws, imports and simulated crashes (54–133, 189–250).
+**Exceptions.** Log imports only in slow cases. Scroll requires tracking. Follow runs only on two-slide scratch results of slide, enlargement or history steps, accepts absent ranges and uses top zero after layout (312–365, 399–414). Scheduling is stubbed.
 **For us.** Readable no, `run`, `expected` (253–309), `follow` and the fold at 387–440 each decide part | Claims more no, the comparison covers the live record | Weak because the expectation uses production tracking and keys, so disabling tracking everywhere can suppress the scroll checks.
 
 ## Layout and documentation
 
 ### the correction is the change of the layout's height above the caret (Test_RefractorShift.re:95)
 
-**Statement.** The correction in rows must equal the new sum minus the old sum of maximum drawer heights per line strictly above the requested caret row, assigning each tile to its last bare line.  
-**Inputs.** 200 random rows and pairs of heights 0–6 per tile on the same six-line expression at 5, including shared lines and a multiline pair of parentheses.  
-**Exceptions.** Zero heights are omitted. A failed move to column zero keeps the old zipper while the expected sum still uses the requested row (11–20, 77–115).  
+**Statement.** The correction in rows must equal the new sum minus the old sum of maximum drawer heights per line strictly above the requested caret row, assigning each tile to its last bare line.
+**Inputs.** 200 random rows and pairs of heights 0–6 per tile on the same six-line expression at 5, including shared lines and a multiline pair of parentheses.
+**Exceptions.** Zero heights are omitted. A failed move to column zero keeps the old zipper while the expected sum still uses the requested row (11–20, 77–115).
 **For us.** Readable yes | Claims more no | Weak against a bug only inside a token or under a projector, absent from `tiles` (39–50).
 
 ### ExplainThis.decide does not crash (Test_ExplainThis.re:25)
 
-**Statement.** Whenever statics returns, deciding with initial docs and no indication and obtaining the color map must return normally for every info entry.  
-**Inputs.** 1000 small-name expressions of size parameter 12 (QCheck_Util.re:47–67, src/menhirParser/AST.re:860 onward).  
-**Exceptions.** Any exception from statics passes at 34–35. An empty map requires nothing. Only the default choice is visited (12–22, 36–48), unlike the separate golden sweep at 135–166.  
+**Statement.** Whenever statics returns, deciding with initial docs and no indication and obtaining the color map must return normally for every info entry.
+**Inputs.** 1000 small-name expressions of size parameter 12 (QCheck_Util.re:47–67, src/menhirParser/AST.re:860 onward).
+**Exceptions.** Any exception from statics passes at 34–35. An empty map requires nothing. Only the default choice is visited (12–22, 36–48), unlike the separate golden sweep at 135–166.
 **For us.** Readable yes | Claims more at 6–10 about any subterm, qualified at 30–33 | Weak against a crash confined to a fallback form, or always returning `NoDoc`.
 
 ### every toggle changes the arrow shown (Test_TypeProjToggle.re:115)
 
-**Statement.** For every expression or pattern info, the rendered mode text for each of Expected, Self and Dynamic must differ from that for the model returned by one direct ToggleDisplay update.  
-**Inputs.** 50/100 small-name expressions of size parameter 15, static info only, dummy segment rendering (12–19, 38–72, 120–163). Test_Statics_Prelude.re:385 also checks unresolved types and, outside quick runs, ProgramEntries.re:20–174 checks existing evaluation entries, free names and probe coverage.  
-**Exceptions.** Other info kinds pass. No dynamics, real click or requirement that either kind occur.  
+**Statement.** For every expression or pattern info, the rendered mode text for each of Expected, Self and Dynamic must differ from that for the model returned by one direct ToggleDisplay update.
+**Inputs.** 50/100 small-name expressions of size parameter 15, static info only, dummy segment rendering (12–19, 38–72, 120–163). Test_Statics_Prelude.re:385 also checks unresolved types and, outside quick runs, ProgramEntries.re:20–174 checks existing evaluation entries, free names and probe coverage.
+**Exceptions.** Other info kinds pass. No dynamics, real click or requirement that either kind occur.
 **For us.** Readable yes for the toggle | Claims more no, 111–113 specifies the two kinds | Weak against broken click wiring or a cycle skipping a distinct reading while changing glyph each time.
 
 ## Waiting for evaluation
@@ -102,78 +102,78 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 
 ### each batch leaves what is not finished (Test_PendingCode.re:78)
 
-**Statement.** Starting from locatable pending IDs, after every batch the remaining keys must be exactly those not yet encountered among expression annotation IDs in completed entries' previous program terms. This must hold again using the previous evaluation after replacing every expression literal 2 with 7.  
-**Inputs.** 3/1500 programs allowing stuck parts, 20–419 steps per slice, draining through completion (evaluator/Test_Evaluator_Incremental.re:51–97).  
-**Exceptions.** Both runs use the original layout. No 2 means an unchanged rerun. No requirement of multiple batches, reuse or even a pending key (`held` 62–73, fold 82–109).  
+**Statement.** Starting from locatable pending IDs, after every batch the remaining keys must be exactly those not yet encountered among expression annotation IDs in completed entries' previous program terms. This must hold again using the previous evaluation after replacing every expression literal 2 with 7.
+**Inputs.** 3/1500 programs allowing stuck parts, 20–419 steps per slice, draining through completion (evaluator/Test_Evaluator_Incremental.re:51–97).
+**Exceptions.** Both runs use the original layout. No 2 means an unchanged rerun. No requirement of multiple batches, reuse or even a pending key (`held` 62–73, fold 82–109).
 **For us.** Readable no, initial filtering, prior outboxes and the independent walk are scattered | Claims more at 74–80 if “finished” means actual work, since the reported entries define it | Weak because empty pending sets or empty completed maps throughout can pass.
 
 ### nothing waits when all is finished (Test_PendingCode.re:114)
 
-**Statement.** The locatable pending set must start nonempty and become empty after removing streamed IDs through completion.  
-**Inputs.** 13/1500 programs with stuck alternatives disabled, same slice budgets (115–133).  
-**Exceptions.** Unlocatable IDs are filtered at 28–30. No intermediate observation.  
+**Statement.** The locatable pending set must start nonempty and become empty after removing streamed IDs through completion.
+**Inputs.** 13/1500 programs with stuck alternatives disabled, same slice budgets (115–133).
+**Exceptions.** Unlocatable IDs are filtered at 28–30. No intermediate observation.
 **For us.** Readable yes | Claims more no within visible code (27) | Weak against clearing the whole set in the first batch.
 
 ### what is in a function does not wait by itself (Test_PendingCode.re:138)
 
-**Statement.** Rechecking after replacing each encountered function body with an empty hole carrying its representative ID must give the same locatable pending keys as rechecking the original.  
-**Inputs.** 20/1500 programs allowing stuck parts, expression walk stopping at each replaced function (139–158).  
-**Exceptions.** Both sides use the old layout. No requirement that a function occur or that its body have children.  
+**Statement.** Rechecking after replacing each encountered function body with an empty hole carrying its representative ID must give the same locatable pending keys as rechecking the original.
+**Inputs.** 20/1500 programs allowing stuck parts, expression walk stopping at each replaced function (139–158).
+**Exceptions.** Both sides use the old layout. No requirement that a function occur or that its body have children.
 **For us.** Readable yes | Claims more at 138, equality does not exclude the body root | Weak because marking the body root of `fun x -> x` and the replacement hole alike can pass.
 
 ### what is drawn is the waiting code on the rows shown (Test_PendingCode.re:162)
 
-**Statement.** Unrestricted active then inactive ranges, collapsing adjacent duplicates, must equal the sorted distinct locatable waiting ranges. The restricted active option and inactive list must exactly equal their unrestricted IDs filtered by inclusive row intersection.  
-**Inputs.** 20/1500 programs allowing stuck parts, random subset of pending IDs, active display on, first row 0–19 and last up to five rows later (163–215).  
-**Exceptions.** An empty subset or off-page interval is allowed. Placement uses the same TermData function as Highlight.re:990–1031.  
+**Statement.** Unrestricted active then inactive ranges, collapsing adjacent duplicates, must equal the sorted distinct locatable waiting ranges. The restricted active option and inactive list must exactly equal their unrestricted IDs filtered by inclusive row intersection.
+**Inputs.** 20/1500 programs allowing stuck parts, random subset of pending IDs, active display on, first row 0–19 and last up to five rows later (163–215).
+**Exceptions.** An empty subset or off-page interval is allowed. Placement uses the same TermData function as Highlight.re:990–1031.
 **For us.** Readable yes | Claims more no for visible ranges | Weak against always returning everything inactive in text order or duplicating each inactive ID consistently.
 
 ## Occurrences and labeled entries
 
 ### nth_exp finds the term exp_idx counted to (Test_ProofHacks.re:39)
 
-**Statement.** For each expression visited by the expression walk, looking up its occurrence index in the same tree with the same query must return an expression with its representative ID.  
-**Inputs.** 1000 small-name expressions, size parameter 30 (13–44, QCheck_Util.re:47–67).  
-**Exceptions.** None beyond the walk's domain.  
+**Statement.** For each expression visited by the expression walk, looking up its occurrence index in the same tree with the same query must return an expression with its representative ID.
+**Inputs.** 1000 small-name expressions, size parameter 30 (13–44, QCheck_Util.re:47–67).
+**Exceptions.** None beyond the walk's domain.
 **For us.** Readable yes | Claims more no | Weak because both sides use `occurrences` (src/language/proof/ProofHacks.re:13–47). Reversing its order swaps the two index meanings in `x + x` and still passes.
 
 ### Entries arranged stay as they are (Test_LabeledTuple.re:273)
 
-**Statement.** Arranging numbered entries must agree with name order whenever that returns a result, and arranging again must leave both the first result and its label-filled version unchanged.  
-**Inputs.** 20,000 cases, 2–9 places, usually as many entries, otherwise 0–9, using a, b, c, omitted, open, explicit nonlabel and hole (6–24, 48, 256–286).  
-**Exceptions.** At 184–250 filling only replaces empty or open labels opposite a name at equal lengths. Name order requires distinct matching name sets (src/language/term/TupleEntry.re:512–537).  
+**Statement.** Arranging numbered entries must agree with name order whenever that returns a result, and arranging again must leave both the first result and its label-filled version unchanged.
+**Inputs.** 20,000 cases, 2–9 places, usually as many entries, otherwise 0–9, using a, b, c, omitted, open, explicit nonlabel and hole (6–24, 48, 256–286).
+**Exceptions.** At 184–250 filling only replaces empty or open labels opposite a name at equal lengths. Name order requires distinct matching name sets (src/language/term/TupleEntry.re:512–537).
 **For us.** Readable yes | Claims more no | Weak against leaving every unequal-length input unchanged. Neither name order nor filling constrains that case.
 
 ## Contexts and generated programs
 
 ### lookups in a ctx made in any way are scans of its entries (Test_CtxIndex.re:423)
 
-**Statement.** After each operation the entries must match the step's prediction by identity and queried lookups must agree with scans, including constructor order, entry or kind identity, type-variable IDs, kinds and in-term names, and the physical type-scope suffix. Retyping must visit the original entries in order and each returned position must have the requested change or retain its object.  
-**Inputs.** 100/1000 empty or integer-builtins contexts followed by 1–8 extensions, mode changes, reconstructions, added-binding extractions, tail replacements, retypings or filters, with a small shadowing vocabulary (200–420).  
-**Exceptions.** Scans at 9–85 and 117–188 use current entry names, six fixed strings and derived and recorded type variables. Filter and retype results supply their own expected entry lists (396–416).  
+**Statement.** After each operation the entries must match the step's prediction by identity and queried lookups must agree with scans, including constructor order, entry or kind identity, type-variable IDs, kinds and in-term names, and the physical type-scope suffix. Retyping must visit the original entries in order and each returned position must have the requested change or retain its object.
+**Inputs.** 100/1000 empty or integer-builtins contexts followed by 1–8 extensions, mode changes, reconstructions, added-binding extractions, tail replacements, retypings or filters, with a small shadowing vocabulary (200–420).
+**Exceptions.** Scans at 9–85 and 117–188 use current entry names, six fixed strings and derived and recorded type variables. Filter and retype results supply their own expected entry lists (396–416).
 **For us.** Readable no, tests are hidden inside generated operations as well as `disagreements` | Claims more no for the lookup comparison | Weak against a filter returning an empty context with an empty index or retyping dropping a suffix after visiting it.
 
 ### Random programs are well typed and end (Test_Programs.re:10)
 
-**Statement.** Each program must have zero representative static error IDs and evaluation must complete within a budget of 100,000. In the slow sample at least half must exceed 20 counted steps and at least 2% must have an implicit type pattern in the elaboration.  
-**Inputs.** 2/500 Programs.arb programs, size 5, shadowing, quotations and quantifiers enabled, stuck alternatives, own labels and module types disabled (Programs.re:13–21, 1355–81, 1525 onward, 1656).  
-**Exceptions.** Lines 3–6 document exclusions. The result is discarded at 38. The step limit tests one slice (src/language/dynamics/Evaluator.re:635–657), and Test_ImplicitQuantificationLaws.re:1328 detects any implicit binder.  
+**Statement.** Each program must have zero representative static error IDs and evaluation must complete within a budget of 100,000. In the slow sample at least half must exceed 20 counted steps and at least 2% must have an implicit type pattern in the elaboration.
+**Inputs.** 2/500 Programs.arb programs, size 5, shadowing, quotations and quantifiers enabled, stuck alternatives, own labels and module types disabled (Programs.re:13–21, 1355–81, 1525 onward, 1656).
+**Exceptions.** Lines 3–6 document exclusions. The result is discarded at 38. The step limit tests one slice (src/language/dynamics/Evaluator.re:635–657), and Test_ImplicitQuantificationLaws.re:1328 detects any implicit binder.
 **For us.** Readable yes | Claims more at 14 about random programs generally, and exceeding the budget does not prove nontermination as 43 says | Weak against completion with an incorrect or stuck result after the same work.
 
 ## Elaboration
 
 ### Elaboration does not crash (Test_Elaboration.re:1221) and Elaboration does not crash on any form (Test_Elaboration.re:1226)
 
-**Statement.** For each generated expression, statics with core settings on and the integer builtins context must return normally.  
-**Inputs.** 10,000 curated small-name expressions with size parameter 50, then a separate law on 1000 derived Menhir expressions (QCheck_Util.re:47–67, 105–109).  
-**Exceptions.** Neither catches exceptions. The derived generator uses default fuel 5, three levels (src/menhirParser/AST.re:645–658), without the loose-rule extension.  
+**Statement.** For each generated expression, statics with core settings on and the integer builtins context must return normally.
+**Inputs.** 10,000 curated small-name expressions with size parameter 50, then a separate law on 1000 derived Menhir expressions (QCheck_Util.re:47–67, 105–109).
+**Exceptions.** Neither catches exceptions. The derived generator uses default fuel 5, three levels (src/menhirParser/AST.re:645–658), without the loose-rule extension.
 **For us.** Readable yes for both | Claims more at 1219 and 1227 about every form, since the second samples a bounded grammar and omits loose rules | Weak because `does_not_crash` (487–499) discards the elaboration and `dhexp_of_uexp` (24–28) discards diagnostics. A constant hole passes both. One predicate already serves both, and dropping either input family loses depth or forms.
 
 ### No type in an elaborated term names an alias (Test_Elaboration.re:1795) and No type in an elaborated term names an alias, of every form (Test_Elaboration.re:1801)
 
-**Statement.** After rewriting integer and boolean types to Number and Choice, constructors to Yes, and wrapping with aliases for Int and a Yes/No sum, the elaboration's visited types must have no free type variables outside enclosing type-function binders, including stored constructor types.  
-**Inputs.** 50 quick curated small-name expressions with size parameter 20 and 500 slow derived expressions, same generator distinction as above, rewritten at 1744–1785.  
-**Exceptions.** The check at 1679–1715 uses TypWalk.re:129–181 and TermBase.re:97–131 under `src/language/term`. Proof propositions, signatures and most unknown payloads are leaves, but a single type in a multi-hole is traversed. Neither case rechecks the elaboration.  
+**Statement.** After rewriting integer and boolean types to Number and Choice, constructors to Yes, and wrapping with aliases for Int and a Yes/No sum, the elaboration's visited types must have no free type variables outside enclosing type-function binders, including stored constructor types.
+**Inputs.** 50 quick curated small-name expressions with size parameter 20 and 500 slow derived expressions, same generator distinction as above, rewritten at 1744–1785.
+**Exceptions.** The check at 1679–1715 uses TypWalk.re:129–181 and TermBase.re:97–131 under `src/language/term`. Proof propositions, signatures and most unknown payloads are leaves, but a single type in a multi-hole is traversed. Neither case rechecks the elaboration.
 **For us.** Readable no for both, scope handling crosses two traversals | Claims more at 1740, 1798 and 1804, since “the same” omits the earlier recheck and idempotence, and quoted types can hide names | Weak against deleting annotations wholesale. Keep both generators under the shared `names_none` predicate, as either alone loses cases.
 
 ## Match coverage
@@ -182,74 +182,74 @@ All five use 500/3000 cases from `arb_match` (Test_CoverageLaws.re:194–303), w
 
 ### A match called complete has an arm for every value (Test_CoverageLaws.re:308)
 
-**Statement.** If coverage returns Exhaustive, every listed representative must match at least one arm.  
-**Inputs.** Shared match generator and `covered` at 299.  
-**Exceptions.** Every other verdict passes, as does an empty value domain.  
+**Statement.** If coverage returns Exhaustive, every listed representative must match at least one arm.
+**Inputs.** Shared match generator and `covered` at 299.
+**Exceptions.** Every other verdict passes, as does an empty value domain.
 **For us.** Readable yes | Claims more no within the generated pattern distinctions | Weak alone against always reporting a missing case.
 
 ### A missing-case example stands for a value without an arm (Test_CoverageLaws.re:318)
 
-**Statement.** Each inexhaustive verdict must supply a translatable pattern which, unless the type contains void, matches at least one uncovered representative.  
-**Inputs.** Shared matches, `of_example` at 131–158 strips tuple labels and converts lists to cons chains.  
-**Exceptions.** Exhaustive passes. Translation precedes the void exemption (62–74, 322–329). Unsupported forms fail.  
+**Statement.** Each inexhaustive verdict must supply a translatable pattern which, unless the type contains void, matches at least one uncovered representative.
+**Inputs.** Shared matches, `of_example` at 131–158 strips tuple labels and converts lists to cons chains.
+**Exceptions.** Exhaustive passes. Translation precedes the void exemption (62–74, 322–329). Unsupported forms fail.
 **For us.** Readable yes | Claims more at 319 for types containing void, explicitly qualified at 314–317 | Weak against always reporting a wildcard for genuinely incomplete matches. It could also reject a valid missing example of 4 for the sole arm 0 on Int, since 4 is absent.
 
 ### A missing-case example has the labels known of its type (Test_CoverageLaws.re:332)
 
-**Statement.** An inexhaustive verdict must yield a pattern whose aligned tuples have the type's arity and known labels in order, unlabeled elsewhere, recursing through aligned tuple fields, cons cells and recognized sum applications with payloads.  
-**Inputs.** Shared matches, `has_labels_of` at 162–192.  
-**Exceptions.** Exhaustive passes. Wrong sum applications in the matched branch fail, but unrecognized shape pairs default to true.  
+**Statement.** An inexhaustive verdict must yield a pattern whose aligned tuples have the type's arity and known labels in order, unlabeled elsewhere, recursing through aligned tuple fields, cons cells and recognized sum applications with payloads.
+**Inputs.** Shared matches, `has_labels_of` at 162–192.
+**Exceptions.** Exhaustive passes. Wrong sum applications in the matched branch fail, but unrecognized shape pairs default to true.
 **For us.** Readable yes | Claims more at 190–191 and 333 since this law never invokes `of_example` to reject other forms | Weak against hiding a mislabeled tuple under parentheses.
 
 ### Every value of an arm marked redundant has an earlier arm (Test_CoverageLaws.re:340)
 
-**Statement.** For every reported redundant index, every listed representative matching that arm must also match some preceding arm.  
-**Inputs.** Shared matches with zero-based prefixes at 343–351.  
-**Exceptions.** No reported index or no matching value makes the corresponding universal check empty.  
+**Statement.** For every reported redundant index, every listed representative matching that arm must also match some preceding arm.
+**Inputs.** Shared matches with zero-based prefixes at 343–351.
+**Exceptions.** No reported index or no matching value makes the corresponding universal check empty.
 **For us.** Readable yes | Claims more no within these pattern distinctions | Weak alone against reporting no redundancies.
 
 ### An arm that repeats an earlier one is marked redundant (Test_CoverageLaws.re:354)
 
-**Statement.** Each arm structurally equal to one in its prefix must have its index in the reported redundant rows.  
-**Inputs.** Shared matches, structural membership via `open Poly` at 2 and 356–360.  
-**Exceptions.** No repetition requires nothing.  
+**Statement.** Each arm structurally equal to one in its prefix must have its index in the reported redundant rows.
+**Inputs.** Shared matches, structural membership via `open Poly` at 2 and 356–360.
+**Exceptions.** No repetition requires nothing.
 **For us.** Readable yes | Claims more no | Weak against reporting only exact duplicates, missing the second arm in wildcard followed by true. That implementation also passes the preceding soundness check.
 
 ## Annotations
 
 ### Map annotation to something and back (Test_Grammar.re:4)
 
-**Statement.** Converting a Menhir tree, replacing its annotations with fresh tags and showing it must succeed, and mapping identity over that tagged tree must give a structurally equal tree with equal annotations.  
-**Inputs.** 100 derived Menhir expressions with the default three levels (src/menhirParser/AST.re:645–658, 2188).  
-**Exceptions.** None. The output of show is ignored at 15.  
+**Statement.** Converting a Menhir tree, replacing its annotations with fresh tags and showing it must succeed, and mapping identity over that tagged tree must give a structurally equal tree with equal annotations.
+**Inputs.** 100 derived Menhir expressions with the default three levels (src/menhirParser/AST.re:645–658, 2188).
+**Exceptions.** None. The output of show is ignored at 15.
 **For us.** Readable yes | Claims more at 5, since 16–20 compare with the already transformed tree and never map back | Weak against any idempotent loss such as replacing every variable name with `x` during both walks. See also src/language/term/Grammar.re:296–297 where mapping already clears the third FixF field.
 
 ## Float conversion and equality
 
 ### string_of_float is a finite float's text in a result, and float_of_string reads it back (Test_Builtins_Float.re:463)
 
-**Statement.** Both unary builtin conversions must succeed, the string must equal the rendered expression except for infinities, and the parsed result must have identical bits or be another NaN for NaN.  
-**Inputs.** 1000 QCheck floats, builtin lookup and unboxing at 435–447, core result printing at 450–459.  
-**Exceptions.** Only the string comparison skips infinities. NaNs still undergo that comparison, but all NaN payloads count alike on return (src/util/FloatUtil.re:1–7).  
+**Statement.** Both unary builtin conversions must succeed, the string must equal the rendered expression except for infinities, and the parsed result must have identical bits or be another NaN for NaN.
+**Inputs.** 1000 QCheck floats, builtin lookup and unboxing at 435–447, core result printing at 450–459.
+**Exceptions.** Only the string comparison skips infinities. NaNs still undergo that comparison, but all NaN payloads count alike on return (src/util/FloatUtil.re:1–7).
 **For us.** Readable yes | Claims more no | Weak against a shared format change, since conversion and finite literals both use Atom.string_of_float (src/language/term/Atom.re:123, 209, 257).
 
 ### Floats are equal exactly when they print alike (Test_Atom.re:130)
 
-**Statement.** For each tested pair containing no infinity, equality of float atoms must agree with string equality of their literals.  
-**Inputs.** 1000 draws from arbitrary floats or short scaled decimals, paired with self, neighbors or negation, plus fixed pairs including signed zeros and sums compared with a parsed literal or a decimal sum (5–31, 133–160).  
-**Exceptions.** Either infinity skips the pair at 150. Atom equality uses FloatUtil.same, distinguishing signed zeros and merging NaNs (src/language/term/Atom.re:29–31).  
+**Statement.** For each tested pair containing no infinity, equality of float atoms must agree with string equality of their literals.
+**Inputs.** 1000 draws from arbitrary floats or short scaled decimals, paired with self, neighbors or negation, plus fixed pairs including signed zeros and sums compared with a parsed literal or a decimal sum (5–31, 133–160).
+**Exceptions.** Either infinity skips the pair at 150. Atom equality uses FloatUtil.same, distinguishing signed zeros and merging NaNs (src/language/term/Atom.re:29–31).
 **For us.** Readable yes | Claims more at 131 about infinities | Weak against printing both infinities alike.
 
 ### Any finite float prints as a decimal that reads back as it (Test_Atom.re:93)
 
-**Statement.** A finite float's literal must contain a dot, contain no lowercase e and parse with the host float reader to the same bits.  
-**Inputs.** 1000 accepted draws from the same mixed float generator.  
-**Exceptions.** Nonfinite draws discarded at 100.  
+**Statement.** A finite float's literal must contain a dot, contain no lowercase e and parse with the host float reader to the same bits.
+**Inputs.** 1000 accepted draws from the same mixed float generator.
+**Exceptions.** Nonfinite draws discarded at 100.
 **For us.** Readable yes | Claims more at 94 about decimal syntax | Weak because `1.0E+0` for one passes those tests. This overlaps builtin conversion, but only this law checks punctuation and only the other exercises both builtins. Keep both.
 
 ### No finite float prints more digits than it needs (Test_Atom.re:109)
 
-**Statement.** Count digits after deleting nondigits and stripping zeros at both ends. If there are at least two, rounding the input to one fewer significant digit in scientific notation must fail to read back as the same float.  
-**Inputs.** 1000 accepted mixed float draws, `needs_every_digit` at 35–47.  
-**Exceptions.** Nonfinite draws discarded at 114. Zero or one remaining digit passes without parsing anything.  
+**Statement.** Count digits after deleting nondigits and stripping zeros at both ends. If there are at least two, rounding the input to one fewer significant digit in scientific notation must fail to read back as the same float.
+**Inputs.** 1000 accepted mixed float draws, `needs_every_digit` at 35–47.
+**Exceptions.** Nonfinite draws discarded at 114. Zero or one remaining digit passes without parsing anything.
 **For us.** Readable yes | Claims more at 110 about shortest text | Weak against appending fractional zeros or missing a shorter non-nearest decimal. For 2⁻⁴⁴, Python binary64 rounding to 16 digits gives `5.684341886080801e-14`, which misses, yet `5.684341886080802e-14` reads back exactly. I checked those conversions independently, following src/language/term/Atom.re:127–136. This was not a Hazel run.
