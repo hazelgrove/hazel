@@ -124,11 +124,7 @@ let function_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   examples: [basic_fun_ex] // TODO What other examples should be here
 };
 
-let p =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let p = Piece.Grout(Grout.mk(Convex));
 let e = exp("e");
 let function_empty_hole_exp_coloring_ids =
   pat_body_function_exp_coloring_ids(Piece.id(p), Piece.id(e));
@@ -138,11 +134,7 @@ let function_empty_hole_exp_form = [
   space(),
   e,
 ];
-let function_empty_hole_exp_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let function_empty_hole_exp_expandable = Piece.Grout(Grout.mk(Convex));
 let function_empty_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   id: function_empty_hole_exp_id,
   syntactic_form: function_empty_hole_exp_form,

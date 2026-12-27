@@ -230,6 +230,18 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
+- `Test_TypingOrder.re` compares edits and out-of-order entry with reading
+  the same text whole. Its `known_exceptions` have examples that fail when
+  the exception stops applying. The edit laws also check holes, tile IDs,
+  selections and probes after each action. Paste tests compare complete
+  source with the file reader and incomplete fragments with typing.
+
+Known limits of probe and delimiter editing include these cases.
+
+- A file containing `-^^probe(1 + 2)` reads as `-1 + 2`. Saving the grouped sum writes `-^^probe((1 + 2))`.
+- Typing `let x = ^^probe(a)in x` extends the word to `ain`. Incomplete files such as `let x = ^^probe(1 + 2)in (x, )` can likewise join `2in` in the typing parser. Removing a probe before saving can expose the same boundary.
+- Assistant updates reuse unchanged pieces with their existing probes. Updating `a` to `^^probe(a)` can therefore leave it unprobed.
+- Deleting `)` in `^^probe(1 + 2) * 3` can leave an invocation that reloads as plain code.
 
 ## Performance Budgets
 
@@ -254,6 +266,9 @@ It holds steps and nodes for:
 It also holds the editor to no nodes, and no new statics, for a caret move and
 for a key pressed while statics waits, at 100 and at 400 bindings, with and
 without `probe_all`: work at every key that nothing needs.
+
+The editor budgets also bound tiles remolded per key independently of
+surrounding code size and pieces searched linearly in unfinished forms.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 

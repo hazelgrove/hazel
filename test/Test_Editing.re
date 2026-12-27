@@ -35,24 +35,37 @@ let default_settings = {
 /* An action reads its pre-state's statics. They are built anew each time:
  * their ids are the state's own, and two parses of one text differ in ids. */
 let statics_of =
-    (~settings: Language.CoreSettings.t, z: Zipper.t): CachedStatics.t =>
+    (~settings: Language.CoreSettings.t, ~root=Sort.Exp, z: Zipper.t)
+    : CachedStatics.t =>
   CachedStatics.init_from_term(
     ~settings,
     ~is_dynamic_term=true,
-    MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    MakeTerm.from_zip_for_sem(z, ~root).term,
   );
 
-let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
+let perform_one =
+    (
+      ~settings=default_settings,
+      ~root=Sort.Exp,
+      ~syntax=?,
+      ~statics=?,
+      a: Action.t,
+      z: Zipper.t,
+    ) =>
   Perform.go(
     ~settings,
-    ~statics=statics_of(~settings, z),
-    ~syntax=CachedSyntax.init(z),
+    ~statics=
+      Option.value_or_thunk(statics, ~default=() =>
+        statics_of(~settings, ~root, z)
+      ),
+    ~syntax=
+      Option.value_or_thunk(syntax, ~default=() => CachedSyntax.init(z)),
     a,
     {
       zipper: z,
       col_target: None,
     },
-    ~root=Exp,
+    ~root,
   );
 
 let perform =
@@ -652,6 +665,26 @@ let insertion_tests = [
     ~acts=mk({|if¦if|}) @ [Insert("+")],
     ~goal={|if?+¦if?|},
   ),
+  test_case(
+    "Putting down then before a digit leaves the caret after then",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), mk("if|¦1") @ [Put_down]);
+      check(
+        option(string),
+        "delimiter",
+        Some("then"),
+        Zipper.neighbor_token(Left, z),
+      );
+      check(
+        bool,
+        "between tokens",
+        true,
+        Zipper.equal_caret(Outer, z.caret),
+      );
+      ignore(perform(z, [Destruct(Local(Left, ByChar))]));
+    },
+  ),
   /* The next three tests cover issue #1907. They are slightly awkwardly
      written; the details don't matter so much here. The important thing
      is in this situation we are likely wanting to wrap the existing form,
@@ -845,12 +878,7 @@ let insertion_tests = [
   ),
   /* MERGING */
   test(
-    ~name="Prelude for: Merge across concave grout on insert",
-    ~acts=mk({|if 1 then 2 e¦lse 3|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|if 1 then 2 ¦~lse~ 3|},
-  ),
-  test(
-    ~name="Merge across concave grout on insert",
+    ~name="Retyping the first letter restores else",
     ~acts=
       mk({|if 1 then 2 e¦lse 3|})
       @ [Destruct(Local(Left, ByChar)), Insert("e")],
@@ -1276,7 +1304,7 @@ let destruct_tests = [
   test(
     ~name="Within trailing delimiter: if",
     ~acts=mk({|if 1 then 2 e¦lse 3|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|if 1 then 2 ¦~lse~ 3|},
+    ~goal={|if 1 then 2~ ¦lse~ 3|},
   ),
   test(
     ~name="At end of leading delimiter: if",
@@ -3921,11 +3949,12 @@ let label_sort_tests = {
         @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
       )
     ),
-    /* 2782/F112: braces, whose sort in a type has no form for a name */
+    /* 2782/F112: braces, whose sort in a type has no form for a name: it is an
+       expression there, as anything without a form in its place (2888) */
     test_case("Wrapping a type's label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦a=Int) = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -3934,7 +3963,7 @@ let label_sort_tests = {
       "Wrapping a type projection's label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : T.¦a = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -3942,7 +3971,7 @@ let label_sort_tests = {
     test_case("Wrapping a type's `_` label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="_",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦_=Int) = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -3950,7 +3979,7 @@ let label_sort_tests = {
     test_case("A brace closed after a type's label remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦a=Int) = ? in t")
         @ [Insert("{"), Move(Local(Right, ByToken)), Insert("}")],
       )
@@ -4462,7 +4491,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n# y#¦",
+    ~goal="§#x#\n# y#?¦",
   ),
   /* Multi-line: select one line and comment */
   test(
@@ -4626,7 +4655,7 @@ else 2¦|})
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n##\n# y#¦",
+    ~goal="§#x#\n##\n# y#?¦",
   ),
 ];
 
@@ -7817,7 +7846,8 @@ let retype = (opener: string): list(Action.t) => [
  * delimiter is missing between the two or around them. */
 let retype_opener_tests = [
   /* Read anew, these would be other forms where they stand, or none: `type`
-     that of an expression, with an `in`, and `poly` just a word. */
+     that of an expression, with an `in`, and `poly` just a word. The `type` is,
+     as its `=` is a token by itself there, and waits for nobody. */
   test_reconnection(
     ~name="Retype a module's type past an unclosed paren",
     ~acts=
@@ -7826,7 +7856,7 @@ let retype_opener_tests = [
       @ mv_r(6)
       @ retype("type"),
     ~goal="{ let x = (1 ~type¦ T = Int }",
-    ~missing=[")"],
+    ~missing=[")", "in"],
   ),
   test_reconnection(
     ~name="Retype a module's module past an unclosed paren",
@@ -7836,7 +7866,7 @@ let retype_opener_tests = [
       @ mv_r(8)
       @ retype("module"),
     ~goal="{ let x = (1~ module¦ M = {} }",
-    ~missing=[")"],
+    ~missing=[")", "in"],
   ),
   test_reconnection(
     ~name="Retype poly in a type missing its =",
@@ -8086,12 +8116,12 @@ let fold_tests = [
           ),
         ),
       );
-      /* By word it opens the fold: it goes to the front of the token first, and
-         would otherwise delete the fold with what is in it. */
+      /* The caret is in &&. Removing that token leaves an operator
+         hole (printed as a space) between the intact fold and u. */
       check(
         string,
-        "by word, the fold's content stays",
-        "t&&u",
+        "by word, both ampersands go and the fold stays closed",
+        "^^fold(t) u",
         Printer.of_segment(
           Zipper.unselect_and_zip(
             perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),

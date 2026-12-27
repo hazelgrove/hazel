@@ -14,7 +14,14 @@ let global_missing_shards: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
+let tiles_remolded: ref(int);
+/* How many pieces `rescan` has looked at, other than each once, to find what a
+   form waits for: also for the tests. */
+let pieces_searched: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
+let remold_deep: (t, Sort.t) => t;
+let remold_after: (t, t, Sort.t) => t;
+let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
@@ -45,9 +52,19 @@ let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
-let reassemble: Tile.segment => t;
+let reassemble: t => t;
+let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
+let set_free:
+  (
+    ~next_sort: (Sort.t, Tile.t) => Sort.t,
+    ~opened: list(Util.Id.t),
+    t,
+    Sort.t
+  ) =>
+  t;
+let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
@@ -58,10 +75,12 @@ let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
 let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
+let probe_argument: (~loading: bool, t) => (Util.Id.t, t);
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
+let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
 let skip_secondary: Piece.t => bool;
@@ -70,7 +89,9 @@ let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let is_padded: t => bool;
 module IDs: {
-  let replace: Piece.segment => (t, Util.Id.Map.t(Util.Id.t));
+  let replace:
+    (~make: unit => Util.Id.t=?, Piece.segment) =>
+    (t, Util.Id.Map.t(Util.Id.t));
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
 };

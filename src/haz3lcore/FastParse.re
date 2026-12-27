@@ -149,6 +149,7 @@ type materialize = (string, Segment.t) => option(Piece.t);
 let weave =
     (
       ~materialize: materialize,
+      ~loading,
       ~collect_refractors: bool,
       tokens: list(tok),
       seg: Segment.t,
@@ -157,7 +158,7 @@ let weave =
   let toks = Array.of_list(tokens);
   let idx = ref(0);
   /* Refractor triggers (^^probe/^^statics, optionally ^^kind_opt) consumed
-     from the source: (target term id, verbatim trigger token). Accumulated
+     from the source: (target term id, verbatim trigger token, grouping). Accumulated
      alongside idx because both are written deep in weave_seg's recursion,
      and returned so callers never read parser state after the fact — the
      token is parsed back into a kind by Triggers.refractor_of_invoke_token,
@@ -283,6 +284,35 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
+  /* At file load the outer segment is remolded already. Inside a child,
+     a type sum or tuple extension can straddle an ascription, as in
+     (1 : A + B) and (a:A ... b). Paste settles children later, but neither
+     pass goes inside a projector once it has been materialized. */
+  let annotation = ref(`Absent);
+  let in_projector = ref(false);
+  let operator = () =>
+    if (annotation^ == `Seen) {
+      annotation := `Ambiguous;
+    };
+  let weave_child = (~projector=false, sort, read) => {
+    let outer = annotation^;
+    let nested = in_projector^;
+    annotation := `Absent;
+    in_projector := nested || projector;
+    let (child, rest) = read();
+    let child =
+      if (annotation^ == `Ambiguous) {
+        let child = Segment.remold(child, sort(child));
+        /* A leading sum sign that becomes addition needs a left operand. */
+        in_projector^
+          ? Segment.regrout(Nib.Shape.(concave(), concave()), child) : child;
+      } else {
+        child;
+      };
+    annotation := outer;
+    in_projector := nested;
+    (child, rest);
+  };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -310,6 +340,7 @@ let weave =
            evidence this branch's printer reads) — land the prefix tile
            the typing parser would make */
         let (gap, _) = expect("+");
+        operator();
         let tail = weave_seg(seg);
         gap_pieces(gap)
         @ [
@@ -345,17 +376,14 @@ let weave =
     | [_, ..._] when !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* refractor decoration: consume the trigger, splice the wrapped
-         pieces bare, and record the target for the caller to re-pin */
+      /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      refractors :=
-        [
-          (Segment.root_id(Segment.skel(inner), inner), trigger),
-          ...refractors^,
-        ];
+      let (id, inner) = Segment.probe_argument(~loading, inner);
+      refractors := [(id, trigger), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
-      let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
+      let (trigger, trig_gap, inner, rest) =
+        consume_trigger(~projector=true, seg);
       switch (materialize(trigger, inner)) {
       | Some(proj) => Some((gap_pieces(trig_gap) @ [proj], rest))
       | None =>
@@ -379,16 +407,22 @@ let weave =
       gap_pieces(gap)
       @ [
         String.equal(tok, implicit_hole)
-          ? Piece.Grout({
-              id: t.id,
-              shape: Convex,
-            })
-          : Piece.Tile(t),
+          ? Piece.Grout(Grout.mk(~id=t.id, Convex)) : Piece.Tile(t),
       ];
     | Projector(_) => raise(Mismatch)
     | Tile(t) =>
       if (!Tile.is_complete(t)) {
         raise(Mismatch);
+      };
+      if (loading || in_projector^) {
+        switch (t.form, t.sort) {
+        | (Compound(TypeAsc), _) when annotation^ == `Absent =>
+          annotation := `Seen
+        | (Compound(Plus | SumSingle), Typ)
+        | (Compound(TupleExtension), _) => operator()
+        /* Only these operators can disagree with Menhir about the end of the type. */
+        | _ => ()
+        };
       };
       let label = Tile.label(t);
       let (gap0, tok0) = expect(List.hd_exn(label));
@@ -398,8 +432,18 @@ let weave =
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
-              let child = weave_seg(child_seg);
-              let (gap, tok) = expect(label_tok);
+              let (child, (gap, tok)) =
+                weave_child(
+                  _ =>
+                    Mold.child_sort(
+                      Tile.mold(t),
+                      List.length(children_acc),
+                    ),
+                  () => {
+                    let child = weave_seg(child_seg);
+                    (child, expect(label_tok));
+                  },
+                );
               (
                 children_acc @ [child @ gap_pieces(gap)],
                 [tok, ...label_acc],
@@ -435,7 +479,8 @@ let weave =
      segment). The first unmatched `)` closes the trigger: inner parens
      are consumed symmetrically by the wrapped pieces. */
   and consume_trigger =
-      (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
+      (~projector=false, seg: Segment.t)
+      : (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
     let (trig_gap, _) = expect(trigger);
     let (paren_gap, _) = expect("(");
@@ -457,7 +502,16 @@ let weave =
           }
         };
       };
-    let (wrapped, rest) = grab(seg, []);
+    /* A probe decorates the surrounding segment. Only a projector
+       encloses a separate child, with its own root sort. */
+    let (wrapped, rest) =
+      projector
+        ? weave_child(
+            ~projector=true,
+            inner => Segment.sort_of(Segment.skel(inner), inner),
+            () => grab(seg, []),
+          )
+        : grab(seg, []);
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
@@ -484,7 +538,12 @@ type parsed = {
 };
 
 let attempt =
-    (~materialize: materialize, ~collect_refractors: bool, text: string)
+    (
+      ~materialize: materialize,
+      ~loading,
+      ~collect_refractors: bool,
+      text: string,
+    )
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
@@ -512,7 +571,9 @@ let attempt =
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
-        switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
+        switch (
+          weave(~materialize, ~loading, ~collect_refractors, tokens, seg)
+        ) {
         | exception _ => None
         | (woven, refractors) =>
           Some({
@@ -523,6 +584,108 @@ let attempt =
       };
     }
   };
+
+/* `seg` as typing its text at `place`, from left to right, would give it, or
+   None if that has other tokens or forms. Typed, a character joins the token
+   before it if the two can be one: `+-` in `1+-2` is one, and two to Menhir.
+   What a token opens is asked of the function that typing asks, so a `let` in a
+   signature opens a signature's; Menhir takes a word that it does not know for a
+   variable, as the derivations' `of_prop`.
+   Nor may there be a token that typing never makes.
+   What a symbol is where, remolding says: Menhir has another `+` in
+   `(1 : A + B)`. */
+let as_typed =
+    (~separate=false, ~place: Form.Expansion.place, seg: Segment.t)
+    : option(Segment.t) => {
+  open OptUtil.Syntax;
+  /* Only complete parsed source may supply missing separators.
+     A cached segment must still agree with its clipboard text. */
+  let joined = ref(false);
+  /* `before` is the token that the next one would stand against, if any; and
+     `place.local` what comes after the last tile, as in Relatives.sort */
+  let rec go =
+          ((before, place: Form.Expansion.place), seg: Segment.t)
+          : option((option(Token.t), Form.Expansion.place)) =>
+    List.fold(
+      seg,
+      ~init=Some((before, place)),
+      ~f=(state, p) => {
+        let* (before, place) = state;
+        switch (p) {
+        | Piece.Secondary(_)
+        | Grout(_)
+        | Projector(_) => Some((None, place))
+        | Tile(t) =>
+          let mold = Tile.mold(t);
+          let opens_the_same = token => {
+            let (_, label, _) = Form.Expansion.typed(place, token);
+            /* A complete expression is also a module member. With its
+               `in` already present, a let need not open a ModLet. */
+            List.equal(String.equal, label, Tile.label(t))
+            || place.local == Mod
+            && t.sort == Exp
+            && Tile.is_complete(t)
+            && Form.is_compound(Tile.label(t), place.local);
+          };
+          let shard = (before, i) => {
+            let token = Tile.token(t, i);
+            let is_token =
+              Tile.arity(t) > 1 || Form.is_potential_token(token);
+            let fused =
+              Option.exists(before, ~f=prev =>
+                SpaceNormalize.joins(prev, token)
+              );
+            if (fused) {
+              joined := true;
+            };
+            fused
+            && !separate
+            || !is_token
+            || i == 0
+            && !opens_the_same(token)
+              ? None : Some(Some(token));
+          };
+          let inside = i => {
+            ...place,
+            Form.Expansion.local: Mold.child_sort(mold, i),
+            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
+          };
+          let+ (before, _) =
+            Aba.mk(t.shards, t.children)
+            |> Aba.fold_left(
+                 i => {
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+                 (state, child, i) => {
+                   let* (before, last) = state;
+                   let inside = inside(last);
+                   let* (before, _) = go((before, inside), child);
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+               );
+          let local = Relatives.next_sort(place.local, t);
+          (
+            before,
+            Sort.equal(local, place.local)
+              ? place
+              : {
+                ...place,
+                local,
+              },
+          );
+        };
+      },
+    );
+  let seg = Segment.settle(~was=[], seg, place.local);
+  switch (go((None, place), seg)) {
+  | Some(_) => Some(joined^ ? SpaceNormalize.go(~only_joins=true, seg) : seg)
+  | None =>
+    note("typed, it has other tokens");
+    None;
+  };
+};
 
 /* Binding-chain fragments (agent insert convention: "let y = 2 in") are
    not complete programs; complete with a hole, then strip exactly the
@@ -543,13 +706,15 @@ let strip_appended_hole = (seg: Segment.t): option(Segment.t) =>
 let parsed_of_text =
     (
       ~materialize: materialize=(_, _) => None,
+      ~loading=false,
       ~collect_refractors: bool=false,
       ~root: Sort.t,
       text: string,
     )
     : result(parsed, string) => {
   bail_note := None;
-  let attempt = attempt(~collect_refractors);
+  let text = StringUtil.unix_linebreaks(text);
+  let attempt = attempt(~loading, ~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));
   if (root == Sort.Mod) {

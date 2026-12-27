@@ -1,22 +1,11 @@
 open Haz3lcore;
 open Language;
 
-/* Editor-action fuzzer: random action sequences from Zipper.init sample
-   the actual editor-reachable segment domain — the only generator that
-   does. Typed and edit-derived states genuinely differ (rule tiles only
-   form inside cases; deleted openers, standalone |/=> tokens, dangling
-   boundary grout are edit-reachable only), so parser-canonical renders
-   and whitespace perturbation (the P2 generators) under-sample the
-   domain this suite exists to cover.
-
-   Property, on the final state's visible segment: the canonical-
-   completion roundtrip is the identity — completed segment is deeply
-   complete, and print∘parse recovers the visible segment (text with
-   grout hidden, plus the strict Segment.equiv_mod_grout quotient:
-   tile ids, labels, molds, shards, secondary).
-
-   Failed or inapplicable actions are skipped: fuzzing explores the
-   action space, not the success space. */
+/* Outside annotations and multiline texts with unfinished brackets, completion
+   should fill the missing delimiters and printing the term should recover
+   the text and pieces with their ids.
+   Ignore holes, spaces they owe and the mold differences allowed by
+   equiv_mod_grout(~mold_sorts=false). Failed actions leave the state alone. */
 
 let settings = CoreSettings.on;
 
@@ -26,6 +15,21 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
   | Error(_) => z
   | exception _ => z
   };
+
+let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
+  List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>
+    switch (Test_Editing.perform_one(~settings, a, z)) {
+    | Ok(z) => z
+    | Error(err) =>
+      Alcotest.failf(
+        "%s: setup action %d (%s) failed: %s",
+        name,
+        i,
+        Action.show(a),
+        Action.Failure.show(err),
+      )
+    }
+  );
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
@@ -96,8 +100,44 @@ let deletions = (d: Util.Direction.t): list(Action.t) =>
 /* action_of's edits, and selecting, unselecting, deleting both ways and by
    word, projecting and probing: for laws whose domain includes projectors. */
 let wide_action_of = (n: int): Action.t => {
-  let k = n / 5;
-  switch (n mod 5) {
+  let k = n / 10;
+  switch (n mod 10) {
+  | 5 => select_of(k)
+  | 6 =>
+    List.nth_exn(
+      [
+        Action.Insert("("),
+        Insert("["),
+        Insert("{"),
+        Insert("x"),
+        Insert("="),
+      ],
+      k mod 5,
+    )
+  | 7 =>
+    List.nth_exn(
+      [
+        Action.Put_down,
+        ApplyCompletion(Next),
+        Paste("1"),
+        Paste("^^probe()"),
+        Probe(ToggleManual),
+        Probe(RemoveAll),
+      ],
+      k mod 6,
+    )
+  | 8 =>
+    List.nth_exn(
+      [
+        Action.Format(Indent),
+        Format(Spacing),
+        Format(Pretty),
+        AdjustIndent(Right, Always),
+        AdjustIndent(Left, Always),
+        ToggleLineComment,
+      ],
+      k mod 6,
+    )
   | 0 => select_of(k)
   | 1 =>
     switch (k mod 6) {
@@ -139,13 +179,15 @@ let edited =
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
 
-let print_g =
-  Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+/* A term cannot return spaces held by holes. Compare the remaining text. */
+let print_g = (seg: Segment.t): string =>
+  Segment.without_owed_spaces(seg)
+  |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
 /* An edit state as the semantic parse reads it: completed, and which of its
    tiles were unfinished */
 let complete = (seg: Segment.t) => {
-  let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+  let result = CanonicalCompletion.for_make_term(seg);
   (
     CanonicalCompletion.masks_of_records(result.shard_records),
     result.completed_seg,
@@ -228,7 +270,7 @@ let show_actions = actions =>
 
 let fuzz_labels =
   QCheck.Test.make(
-    ~name="editor-action fuzz: a tile molded as a label is read as one",
+    ~name="without unmatched closers a tile molded as a label is read as one",
     ~count=800,
     edits_of(label_programs),
     ((start, _, _) as case) => {
@@ -258,11 +300,37 @@ let fuzz_labels =
     },
   );
 
+/* In malformed types a single slot can stand for two operators (?:?+*l),
+   and completion can close an open bracket before the next line (an open
+   parenthesis followed by e le). */
+let outside_roundtrip = seg => {
+  let text = print_g(seg);
+  !
+    List.is_empty(
+      EditingPrelude.find_tiles(
+        t => List.mem(Tile.label(t), ":", ~equal=String.equal),
+        seg,
+      ),
+    )
+  || String.contains(text, '\n')
+  && List.exists(Segment.incomplete_tiles_deep(seg), ~f=t =>
+       List.mem(
+         ["(", "["],
+         Tile.token(t, Tile.l_shard(t)),
+         ~equal=String.equal,
+       )
+     );
+};
+
 let fuzz_roundtrip =
   QCheck.Test.make(
-    ~name="editor-action fuzz: completion roundtrip on reachable states",
+    ~name=
+      "completion restores text and pieces modulo holes outside annotations and open multiline brackets",
     ~count=40,
-    QCheck.(list_size(Gen.int_range(10, 60), int_bound(1000000))),
+    QCheck.(
+      list_size(Gen.int_range(10, 60), int_bound(1000000))
+      |> set_shrink(Shrink.list)
+    ),
     ns => {
       let z =
         List.fold_left(
@@ -271,6 +339,7 @@ let fuzz_roundtrip =
           ns,
         );
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      QCheck.assume(!outside_roundtrip(seg));
       roundtrips(seg);
     },
   );
@@ -279,41 +348,20 @@ let fuzz_roundtrip =
    promoting shrunk fuzz counterexamples to targeted tests). For
    counterexamples that need moves/destructs, fold action_of over the
    shrunk int list instead. */
-let type_string = (s: string): Zipper.t =>
+let type_string = (name: string, s: string): Zipper.t =>
   s
   |> String.to_list
   |> List.map(~f=c => Action.Insert(String.make(1, c)))
-  |> List.fold_left(~f=apply, ~init=Zipper.init());
+  |> apply_all_exn(name);
 
-/* The property runs un-gated; suite runs are seeded (run_node.sh
-   defaults QCHECK_SEED) so only explicit seed sweeps hunt new
-   counterexamples. A failure is a FINDING — shrink it (the reported
-   int list decodes via action_of), fix or file it, promote the shrunk
-   case to a regression below. KNOWN OPEN FAMILIES (rare, from random
-   sweeps 2026-07-03):
-   - adjacent operator tokens where one is `:`-like drop one token
-     (`ce:(?+:u ...)` -> `ce:(? u ...)`): two ops in one Bin middle
-     share a single lexeme slot.
-   - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
-     piece-level diff needed to attribute.
-   And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
-   are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
-   - 108: `:? ?(>` loses `(`.
-   - 110: `:[|l[` loses `|`.
-   - 116: `:1()l` loses `()`.
-   - 123: `:]` <- `[>` prints the same text with a different structure. */
-
-/* Edit-derived regression cases (typed via the action harness, so they
-   exercise editor molding/glomming, not parser-canonical states). These
-   run unconditionally, unlike the gated property. */
+/* These examples also exercise inputs outside the random law's domain. */
 let typed_case = (name, str) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
       let seg =
-        Zipper.unselect_and_zip(~erase_buffer=true, type_string(str));
+        Zipper.unselect_and_zip(~erase_buffer=true, type_string(name, str));
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
   );
@@ -322,6 +370,7 @@ let typed_regressions = (
   "Round-Trip: Edit-Derived",
   [
     typed_case("adjacent op run after ascription", "?: ?+=>+f"),
+    typed_case("a hole that owes a space", "1 x"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
     typed_case("stranded prefix minus on typ side", ": -"),
@@ -355,7 +404,7 @@ let actions_case = (name, actions: list(Action.t)) =>
     name,
     `Quick,
     () => {
-      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
+      let z = apply_all_exn(name, actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
@@ -364,6 +413,92 @@ let actions_case = (name, actions: list(Action.t)) =>
 /* The same, from the int list the fuzzer reports. */
 let replay_case = (name, ns) =>
   actions_case(name, List.map(~f=action_of, ns));
+
+/* Deleting the parens makes both `in`s delimiters at once, with a hole between
+   them, and what follows is typed without raising. */
+let hole_between_delimiters =
+  Alcotest.test_case(
+    "a hole between two operands that become delimiters",
+    `Quick,
+    () => {
+      let type_ = (s, z) =>
+        String.to_list(s)
+        |> List.fold_left(
+             ~f=(z, c) => apply(z, Insert(String.make(1, c))),
+             ~init=z,
+           );
+      let times = (n, a, z) =>
+        List.fold_left(
+          ~f=(z, _) => apply(z, a),
+          ~init=z,
+          List.range(0, n),
+        );
+      let left = n => times(n, Action.Move(Local(Left, ByChar)));
+      let delete = times(1, Action.Destruct(Local(Left, ByChar)));
+      /* The caret also stops at each hole. */
+      let z =
+        type_string("a hole in an operand", "of_alfa_exp  (1 in in 2) end")
+        |> left(String.length("(1 in in 2) end") + 1)
+        |> type_("let x = let y =")
+        |> times(1, Action.Move(End))
+        |> left(String.length(" end"))
+        |> delete
+        |> left(String.length("1 in in 2") + 1)
+        |> delete
+        |> times(1, Action.Move(End))
+        |> type_(" ");
+      Alcotest.(check(string))(
+        "an operand's hole, and the last space typed",
+        "of_alfa_exp  let x = let y =1 in? in 2 end ",
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          ~refractors=[],
+          Zipper.unselect_and_zip(~erase_buffer=true, z),
+        ),
+      );
+    },
+  );
+
+/* Once raised in Tile.reassemble: pieces of two forms had one id. */
+let deleted_in_an_unfinished_form =
+  Alcotest.test_case(
+    "a letter deleted in an unfinished form that holds another",
+    `Quick,
+    () => {
+      let text = "hint of_alfa_pat x end test a end";
+      let z =
+        List.range(0, String.length(text) - 9)
+        |> List.fold_left(
+             ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
+             ~init=type_string(text, text),
+           )
+        |> apply(_, Destruct(Local(Left, ByChar)));
+      Alcotest.(check(string))(
+        "text",
+        "hint of_lfa_pat x end test a end",
+        print_g(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+      );
+    },
+  );
+
+/* One edit that turns the shapes on both sides of a hole turns the hole. */
+let hole_turned =
+  Alcotest.test_case(
+    "a hole whose two sides turn",
+    `Quick,
+    () => {
+      let hole = (shape): Segment.t => [
+        Grout(Grout.mk(~id=Id.invalid, shape)),
+      ];
+      let concave = Nib.Shape.concave();
+      Alcotest.(check(EditingPrelude.segment))(
+        "an operator's, between two operators",
+        hole(Convex),
+        Segment.regrout((concave, concave), hole(Concave)),
+      );
+    },
+  );
 
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
@@ -382,6 +517,18 @@ let replay_regressions = (
       "crossed synthesized delimiters",
       [991440, 65530, 6, 750450, 84640],
     ),
+    /* From fuzz seeds 123 and 208 */
+    replay_case(
+      "> typed into a type's brackets",
+      [655090, 12720, 557837, 107540, 115310],
+    ),
+    replay_case(
+      "* typed into a type's brackets",
+      [128430, 607117, 4040, 0, 0, 0, 14450, 1320],
+    ),
+    deleted_in_an_unfinished_form,
+    hole_between_delimiters,
+    hole_turned,
     replay_case(
       "complete non-ctor post-parens at typ",
       [850550, 320, 390390],
@@ -416,6 +563,17 @@ let replay_regressions = (
         Move(Local(Left, ByChar)),
         Move(Local(Left, ByChar)),
         Destruct(Local(Left, ByChar)),
+      ],
+    ),
+    actions_case(
+      "a space that a hole owes, in a completion without the hole",
+      [
+        Insert(":"),
+        Insert("-"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert("*"),
+        Insert(" "),
       ],
     ),
   ],

@@ -11,8 +11,8 @@ let exercise : DerivationExercise.spec =
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
-             4608e291-678c-449b-b492-663b763b207b)(shape \
-             Convex))))))(ancestors())))(caret \
+             4608e291-678c-449b-b492-663b763b207b)(shape Convex)(spaces \
+             0))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -53,7 +53,7 @@ let exercise : DerivationExercise.spec =
              \")))))))))(Secondary((id \
              2fbff963-f2a2-4c85-923a-de38f337bec7)(content(Whitespace\" \
              \")))))((Grout((id 7b511b73-9d61-4a77-9114-579206175a33)(shape \
-             Convex))))))(ancestors())))(caret \
+             Convex)(spaces 0))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";

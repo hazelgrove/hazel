@@ -14,6 +14,7 @@ type parsed = {
 let parsed_of_text:
   (
     ~materialize: materialize=?,
+    ~loading: bool=?,
     ~collect_refractors: bool=?,
     ~root: Sort.t,
     string
@@ -26,4 +27,10 @@ let of_text:
     ~root: Sort.t,
     string
   ) =>
+  option(Segment.t);
+/* A parsed segment as typing its text at `place` would give it, or None if that
+   has other tokens. For file syntax separate adjacent symbols
+   that would join, preserving the rest of the supplied spacing. */
+let as_typed:
+  (~separate: bool=?, ~place: Form.Expansion.place, Segment.t) =>
   option(Segment.t);
