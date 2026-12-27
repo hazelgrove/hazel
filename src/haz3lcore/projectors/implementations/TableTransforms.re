@@ -60,7 +60,7 @@ let get_type_from_info = (info: info): option(Typ.t) =>
   switch (info.statics) {
   | Some(InfoExp({ ctx, _ } as info)) =>
     let ty = Typ.normalize(ctx, Statics.refined_by_ana(info));
-    Typ.contains_unknown(ty) ? None : Some(ty);
+    Typ.has_unknown(ty) ? None : Some(ty);
   | _ => None
   };
 

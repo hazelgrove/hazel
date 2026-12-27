@@ -33,7 +33,7 @@
 }
 
 .line-numbers {
-  background-color: var(--ui-bkg);
+  background-color: var(--cell-bkg);
   left: 0;
   position: sticky;
   display: flex;
@@ -43,19 +43,8 @@
   text-align: right;
   justify-content: flex-end;
   z-index: var(--line-number-z);
-  border-top: 2px solid var(--ui-bkg);
-  border-bottom: 2px solid var(--ui-bkg);
-}
-
-/* The default background color for Documentation and Scratch, when not selected, is still cell-active, not --ui-bkg */
-:is(#main.Documentation, #main.Scratch):not(.Derivations) .line-numbers {
-  background-color: var(--cell-active);
-  border-color: var(--cell-active);
-}
-
-.line-numbers.line-numbers-selected {
-  background-color: var(--cell-active);
-  border-color: var(--cell-active);
+  border-top: 2px solid var(--cell-bkg);
+  border-bottom: 2px solid var(--cell-bkg);
 }
 
 .code .code-text.line-numbers-text :not(.line-numbers-bold) {
@@ -664,4 +653,19 @@ svg:has(.child-line) {
   height: 0.6px;
   background: var(--menu-outline);
   margin: 6px 0.5em;
+}
+
+/* Implicit `poly`, `typfun`, and `@<...>` type instantiations inserted by
+   elaboration, shown dimmed when the "Implicit quantifiers" setting is on
+   (CodeViewable.view_typ_with, Code.view). */
+.implicit-poly {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.5ch;
+}
+.implicit-quantifier {
+  font-family: var(--code-font);
+  font-style: italic;
+  white-space: pre;
+  opacity: 0.45;
 }

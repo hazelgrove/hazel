@@ -105,6 +105,7 @@ module Update: {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode

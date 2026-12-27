@@ -1,0 +1,326 @@
+/* Kinds of types: a type function has an arrow kind, every other type
+   `Type`. Type variables take their kind from the context. */
+
+/* What `judge` finds out about a type: its kind, and the type with its
+   ill-kinded parts replaced by `?`. Both are lazy, as whoever asks for the
+   kind needs no new type. */
+type judgement = {
+  kind: Lazy.t(TypKind.t),
+  typ: Lazy.t(Typ.t),
+};
+
+/* What one way through a type keeps, and what it is given. */
+type scope = {
+  found: TypWalk.visits(judgement),
+  /* The normal forms that finding kinds takes. */
+  forms: Typ.normal_forms,
+  /* The names in scope that recursive types have for themselves. */
+  own: list(TyVar.t),
+  /* The kind statics has recorded for a written type, so that it is not worked
+     out again. */
+  known: Typ.t => option(TypKind.t),
+  /* Whether the type has been judged before, and so stays as it is. */
+  judged: bool,
+};
+
+let new_scope = (~own=[], ~known=_ => None, ()): scope => {
+  found: TypWalk.visits(),
+  forms: Typ.new_normal_forms(),
+  own,
+  known,
+  judged: false,
+};
+
+/* The `?` for a written type of which nothing is known: a hole, as a `?` that
+   is written is one. An internal unknown says that nobody wrote a type, and at
+   a `let` statics would then read the definition as if it had no annotation. */
+let written_unknown: Typ.term = Unknown(Hole(EmptyHole));
+
+let type_ = Lazy.from_val(TypKind.Type);
+
+/* The one judgement of the forms of types: statics asks it for the kind of each
+   type it records, giving it those of the parts, and what is not written, or
+   is needed before it is recorded, is judged by it alone.
+
+   In [typ] each ill-kinded part is a `?`: an unapplied type function where a
+   proper type must be (`let x : Option`), a type application with the wrong
+   number or kind of arguments (`Either(Int)`, `Option(Option)`), or one whose
+   callee is not a type function (`Int(Bool)`), and an application with
+   deferred slots (`Result(String, _)`), a type function unless applied. The
+   callee of a well-kinded application is a type function, with ill-kinded
+   parts of its own: `Result(Option, _)(Int)` is `?(Int)`, which is `?`. Those
+   parts already carry a kind mark, so analyzing against `?` there keeps that
+   mark from cascading into a mismatch on the annotated term. The `?` holds the
+   type function that was written (Typ.ill_kinded), so that its constructors are
+   known: a module's are in no context.
+
+   INVARIANT: only well-kinded types are normalized. An ill-kinded one may have
+   no normal form: `abs a -> (a(a), a(a))` applied to itself doubles at each
+   step. So no part of a type may be passed over here. A signature is replaced
+   by the tuple type it stands for, whose entries are judged as any other's,
+   and a projection or an extension is of types already judged, as its own kind
+   is found by reducing it. */
+let rec judge = (scope: scope, ctx: Ctx.t, ty: Typ.t): judgement =>
+  TypWalk.visit(scope.found, ty, () => judge_form(scope, ctx, ty))
+and judge_form = (scope, ctx, ty) => {
+  let part = judge(scope, ctx);
+  let proper_part = t => as_proper(scope, ctx, part(t));
+  /* The body of a binder [tp], in the ctx it is read in. */
+  let body_of = (~scope=scope, ~typ_kind=?, ~own=[], tp, body) => {
+    let names = TPat.tyvars_of(tp);
+    judge(
+      {
+        ...scope,
+        found: TypWalk.under(names, scope.found),
+        forms: Typ.under_names(names, scope.forms),
+        own: own @ scope.own,
+      },
+      Typ.bind_apart(~typ_kind?, ctx, tp),
+      body,
+    );
+  };
+  let rewrap = (term: Typ.term): Typ.t => {
+    ...ty,
+    term,
+  };
+  let typ = (make: unit => Typ.t) =>
+    scope.judged ? Lazy.from_val(ty) : (lazy(make()));
+  /* A kind that takes those of parts. */
+  let kind = (find: unit => TypKind.t) =>
+    switch (scope.known(ty)) {
+    | Some(kind) => Lazy.from_val(kind)
+    | None => lazy(find())
+    };
+  let proper = (make: unit => Typ.term) => {
+    kind: type_,
+    typ: typ(() => rewrap(make())),
+  };
+  let as_written = kind => {
+    kind: Lazy.from_val(kind),
+    typ: Lazy.from_val(ty),
+  };
+  /* What takes entries of [tys]. Those of a parameter, or of a variable of a
+     `poly`, cannot be known where they are taken: that is marked, and is `?`.
+     Those of a recursive type inside itself can. */
+  let taking_entries = (tys, term: Typ.term): Typ.term => {
+    let is_unknown = ty =>
+      switch (Typ.weak_head_normalize(ctx, ty).term) {
+      | Var(x) =>
+        Ctx.is_abstract(ctx, x)
+        && !List.mem(scope.own, x, ~equal=TyVar.equal)
+      /* It has entries, or has none. */
+      | _ => false
+      };
+    List.exists(tys, ~f=is_unknown) ? written_unknown : term;
+  };
+  switch (ty.term) {
+  | Unknown(_) => as_written(Unknown)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_) => as_written(Type)
+  | Var(name) =>
+    /* A free one has the unknown kind, so `L(a)` with `L` unbound gets only
+       the free-variable mark, not also one for applying it. */
+    as_written(
+      switch (Ctx.lookup_tvar_typ_kind(ctx, name)) {
+      | Some(kind) => kind
+      | None when Ctx.is_base_typ(name) => Type
+      | None => Unknown
+      },
+    )
+  | Parens(t) =>
+    let t = part(t);
+    {
+      kind: t.kind,
+      typ: typ(() => rewrap(Parens(Lazy.force(t.typ)))),
+    };
+  | Projector(_, t) => part(t)
+  | List(t) => proper(() => List(proper_part(t)))
+  | Arrow(t1, t2) => proper(() => Arrow(proper_part(t1), proper_part(t2)))
+  | Prod(ts) =>
+    proper(() => Prod(List.map(~f=TupleEntry.map_type(proper_part), ts)))
+  | Sum(variants) =>
+    proper(() => Sum(ConstructorMap.map_preserving(proper_part, variants)))
+  /* No kind on its own: it is only ever the arguments of an application,
+     checked there, and `Type` is a neutral fallback. */
+  | TypTuple(ts) => proper(() => TypTuple(List.map(~f=proper_part, ts)))
+  | Poly(tp, body) =>
+    proper(() => {
+      let ctx_body = Typ.bind_apart(ctx, tp);
+      Poly(tp, as_proper(scope, ctx_body, body_of(tp, body)));
+    })
+  | Sig(_) => {
+      kind: type_,
+      typ: typ(() => Lazy.force(part(Typ.desugar_sig(ctx, ty)).typ)),
+    }
+  | ProdExtension(t1, t2) =>
+    proper(() => {
+      let (t1, t2) = (proper_part(t1), proper_part(t2));
+      taking_entries([t1, t2], ProdExtension(t1, t2));
+    })
+  | ProdProjection(t, label) =>
+    let t = lazy(proper_part(t));
+    let projection = (): Typ.term => ProdProjection(Lazy.force(t), label);
+    {
+      /* `M.T`: resolve through the module's labeled-tuple exports, so a
+         parameterized export reports its full `(Type, …) -> Type` kind. */
+      kind:
+        kind(() => {
+          let resolved =
+            Typ.weak_head_normalize(
+              ~forms=scope.forms,
+              ctx,
+              rewrap(projection()),
+            );
+          switch (resolved.term) {
+          | ProdProjection(_) => Type
+          /* It has been reduced to the entry it takes. */
+          | _ => kind_of_judged(scope, ctx, resolved)
+          };
+        }),
+      typ:
+        typ(() => rewrap(taking_entries([Lazy.force(t)], projection()))),
+    };
+  | TypAbs(tp, body) =>
+    let body = body_of(tp, body);
+    {
+      kind:
+        kind(() =>
+          TypKind.arrows(
+            List.map(TPat.binders_of(tp), ~f=_ => TypKind.Type),
+            Lazy.force(body.kind),
+          )
+        ),
+      typ: typ(() => rewrap(TypAbs(tp, Lazy.force(body.typ)))),
+    };
+  | TypParamAp(fn, arg) =>
+    let fn = part(fn);
+    let slots =
+      List.map(TypDeferral.slots(arg), ~f=slot =>
+        (slot, TypDeferral.is_deferral(slot) ? None : Some(part(slot)))
+      );
+    let slot_kinds =
+      lazy(
+        List.map(slots, ~f=((_, judged)) =>
+          Option.map(judged, ~f=({ kind, _ }) => Lazy.force(kind))
+        )
+      );
+    {
+      kind:
+        kind(() =>
+          TypKind.apply_slots_kind(
+            Lazy.force(fn.kind),
+            Lazy.force(slot_kinds),
+          )
+        ),
+      typ:
+        typ(() => {
+          let slots =
+            List.map(slots, ~f=((slot, judged)) =>
+              Option.value_map(judged, ~default=slot, ~f=({ typ, _ }) =>
+                Lazy.force(typ)
+              )
+            );
+          let arg =
+            switch (slots, TypDeferral.group(arg)) {
+            | ([slot], None) => slot
+            | (slots, _) => {
+                ...arg,
+                term: TypTuple(slots),
+              }
+            };
+          let ap = rewrap(TypParamAp(Lazy.force(fn.typ), arg));
+          Option.is_some(
+            TypKind.apply_slots(
+              Lazy.force(fn.kind),
+              Lazy.force(slot_kinds),
+            ),
+          )
+            ? ap : at_unknown_args(scope, ctx, ap);
+        }),
+    };
+  | Rec(tp, body) =>
+    /* `rec R -> body` has the kind of its body, and so has R. The parameters
+       of a type function all have kind Type, so the body shows its kind with
+       R's left unknown. Where it is R's own (`rec R -> R`) it stays unknown.
+       What is recorded of the body was found with R at the kind sought here. */
+    let kind =
+      kind(() => {
+        let scope = {
+          ...scope,
+          known: _ => None,
+        };
+        Lazy.force(body_of(~scope, ~typ_kind=Unknown, tp, body).kind);
+      });
+    {
+      kind,
+      typ:
+        typ(() => {
+          let own = TPat.tyvars_of(tp);
+          let body = body_of(~typ_kind=Lazy.force(kind), ~own, tp, body);
+          rewrap(Rec(tp, Lazy.force(body.typ)));
+        }),
+    };
+  };
+}
+/* What stands for a judged type where a proper type must be. */
+and as_proper = (scope, ctx, { kind, typ }): Typ.t =>
+  if (scope.judged) {
+    Lazy.force(typ);
+  } else {
+    switch (Lazy.force(kind)) {
+    /* The judged type and not the written one, as what the `?` holds is
+       normalized with it. */
+    | Arrow(_) => at_unknown_args(scope, ctx, Lazy.force(typ))
+    | Type
+    | Unknown => Lazy.force(typ)
+    };
+  }
+/* The kind of a type that has been judged: only that is reduced to find it. */
+and kind_of_judged = (scope, ctx, ty): TypKind.t => {
+  let scope = {
+    ...scope,
+    found: TypWalk.visits(),
+    known: _ => None,
+    judged: true,
+  };
+  Lazy.force(judge(scope, ctx, ty).kind);
+}
+/* The type function [ty] names, at `?` for each of its arguments, whatever
+   arguments [ty] gives it, `Either(?, ?)` for `Either` and `Either(Int)`, held
+   by a `?` (Typ.ill_kinded). Just `?` if [ty] names no type function. [ty]
+   is judged. */
+and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
+  let rec apply = (ty: Typ.t, kind: TypKind.t): Typ.t =>
+    switch (kind) {
+    | Arrow(params, result) =>
+      let arg =
+        switch (
+          List.map(params, ~f=_ => (Unknown(Internal): Typ.term) |> Typ.temp)
+        ) {
+        | [arg] => arg
+        | args => TypTuple(args) |> Typ.temp
+        };
+      apply(TypParamAp(ty, arg) |> Typ.temp, result);
+    | Type
+    | Unknown => ty
+    };
+  let fn = Typ.callee(ty);
+  switch (kind_of_judged(scope, ctx, fn)) {
+  | Arrow(_) as kind => Typ.ill_kinded(apply(fn, kind))
+  | Type
+  | Unknown => written_unknown |> Typ.temp
+  };
+};
+
+let kind_of_typ = (~known=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
+  Lazy.force(judge(new_scope(~known?, ()), ctx, ty).kind);
+
+let erase_kind_errors =
+    (~any_kind=false, ~own=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t => {
+  let scope = new_scope(~own?, ~known?, ());
+  let judged = judge(scope, ctx, ty);
+  any_kind ? Lazy.force(judged.typ) : as_proper(scope, ctx, judged);
+};

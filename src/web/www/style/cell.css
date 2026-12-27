@@ -17,21 +17,29 @@
 }
 
 
+/* CELL COLOR
+ *
+ * --cell-bkg is the color behind a cell's code. It is bound here, by whichever
+ * rule decides that color, and whatever has to match the cell (the line
+ * number column) reads it. */
+
 #main.Scratch,
 #main.Documentation,
 #main.Configuration {
-  background-color: var(--ui-bkg);
+  --cell-bkg: var(--ui-bkg);
+  background-color: var(--cell-bkg);
 }
 
 :is(#main.Scratch,
 #main.Documentation,
 #main.Configuration):not(.Derivations) > * > .code-scroll {
-  background-color: var(--cell-active);
+  background-color: var(--cell-bkg);
 }
 
 :is(#main.Scratch,
 #main.Documentation,
 #main.Configuration):not(.Derivations) .cell {
+  --cell-bkg: var(--cell-active);
   flex-grow: 1;
   /* The pane's width, whatever the cell holds: its code scrolls in
    * .code-scroll, and a result too wide for the pane overflows the cell. */
@@ -61,11 +69,13 @@
 #main.Exercises,
 #main.Derivations {
   padding-top: 3.5em;
-  background-color: var(--ui-bkg);
+  --cell-bkg: var(--ui-bkg);
+  background-color: var(--cell-bkg);
 }
 
 #main.Tutorial {
-  background-color: var(--surface-code);
+  --cell-bkg: var(--surface-code);
+  background-color: var(--cell-bkg);
 }
 
 /* Derivation slides inside the unified Scratch/Documentation modes
@@ -365,13 +375,13 @@
    focus — focus may legitimately rest in the sidebar or elsewhere. */
 #main.Exercises .cell:has(.code-editor.selected),
 #main.Derivations .cell:has(.code-editor.selected) {
-  background-color: var(--cell-active);
+  --cell-bkg: var(--cell-active);
+  background-color: var(--cell-bkg);
 }
 
 #main.Exercises .cell.unlocked:has(.code-editor.selected),
 #main.Derivations .cell.unlocked:has(.code-editor.selected) {
   border-left: 1px solid var(--cell-selected-accent);
-  background-color: var(--cell-active);
 }
 
 /* Tutorial: a single cell is always the model selection, so the accent
@@ -384,12 +394,12 @@
 }
 
 #main.Tutorial .cell:has(.code-editor:focus-within) {
-  background-color: var(--cell-active);
+  --cell-bkg: var(--cell-active);
+  background-color: var(--cell-bkg);
 }
 
 #main.Tutorial .cell.unlocked:has(.code-editor:focus-within) {
   border-left-color: var(--cell-selected-accent);
-  background-color: var(--cell-active);
 }
 
 .cell-caption {

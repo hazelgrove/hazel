@@ -162,8 +162,16 @@ let twin = (ty: Typ.t): Typ.t =>
         },
     ty,
   );
+/* consistent_by_hash's question, asked with no memo */
+let consistent_directly = (x, y) =>
+  switch (Ascriptions.unroll(y)) {
+  | Some(y) => Ascriptions.unrolled_consistent(x, y)
+  | None => false
+  };
+
 let remembered_is_direct =
   QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
     QCheck.Test.make(
       ~name="the remembered consistency answer is the direct one, both ways",
       ~count=500,
@@ -172,25 +180,131 @@ let remembered_is_direct =
         QCheck_Util.arb_typ(~minimal_idents=true, 5),
       ),
       ((a, b)) => {
-        /* consistent_by_hash's question, asked with no memo */
-        let direct = (x, y) =>
-          switch (Typ.unroll(y)) {
-          | Some(y) => Ascriptions.unrolled_consistent(x, y)
-          | None => false
-          };
         let memo = Ascriptions.consistent_by_hash;
         List.for_all(
-          ~f=((x, y)) => Bool.equal(memo(x, y), direct(x, y)),
+          ~f=
+            ((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
           [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
         );
       },
     ),
   );
 
+let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
+let variable = name => t(Var(TyVar.of_written(name)));
+let abs = p => t(TypAbs(p, variable("a")));
+let applied = arg => t(TypParamAp(variable("R"), arg));
+let family = arg => {
+  let body =
+    sum([
+      ("Nil", None),
+      (
+        "Cons",
+        Some(
+          t(
+            Prod([
+              Unlabeled(variable("a")),
+              Unlabeled(applied(variable("a"))),
+            ]),
+          ),
+        ),
+      ),
+    ]);
+  let head = t(Rec(binder("R"), t(TypAbs(binder("a"), body))));
+  t(TypParamAp(head, arg));
+};
+
 let tests = (
   "TypHash",
   [
+    same("type abstraction", abs(binder("a")), abs(binder("a"))),
+    differ("application argument", applied(ty_int()), applied(ty_bool())),
+    differ(
+      "type argument order",
+      applied(t(TypTuple([ty_bool(), ty_int()]))),
+      applied(t(TypTuple([ty_int(), ty_bool()]))),
+    ),
+    differ(
+      "parameterized binder",
+      abs(TPat.fresh(Param(binder("R"), [binder("a")]))),
+      abs(TPat.fresh(Param(binder("R"), [binder("b")]))),
+    ),
+    differ(
+      "binder tuple",
+      abs(TPat.fresh(Tuple([binder("a"), binder("b")]))),
+      abs(TPat.fresh(Tuple([binder("b"), binder("a")]))),
+    ),
+    differ(
+      "parenthesized binder",
+      abs(TPat.fresh(Parens(binder("a")))),
+      abs(binder("a")),
+    ),
+    test_case(
+      "recursive family cache preserves argument distinctions", `Quick, () => {
+      for (_i in 1 to 2) {
+        check(
+          bool,
+          "same",
+          true,
+          Ascriptions.consistent_by_hash(
+            family(ty_int()),
+            family(ty_int()),
+          ),
+        );
+        check(
+          bool,
+          "different",
+          false,
+          Ascriptions.consistent_by_hash(
+            family(ty_int()),
+            family(ty_bool()),
+          ),
+        );
+      }
+    }),
     test_case("the corpus: one hash, one type", `Slow, census),
+    /* 2254/F273 */
+    test_case(
+      "a recursion without a name that is an unbound variable",
+      `Quick,
+      () => {
+        let unnamed = t(Rec(TPat.fresh(EmptyHole), variable("x")));
+        List.iter([ty_int(), variable("x"), variable("y")], ~f=ty =>
+          List.iter([(unnamed, ty), (ty, unnamed)], ~f=((a, b)) =>
+            check(
+              bool,
+              Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
+              consistent_directly(a, b),
+              Ascriptions.consistent_by_hash(a, b),
+            )
+          )
+        );
+      },
+    ),
+    test_case(
+      "a label hole differs from a named label in consistent_by_hash and its direct oracle",
+      `Quick,
+      () => {
+        let named = prod([labeled("a", ty_int())]);
+        let hole =
+          prod([
+            Grammar.Labeled(
+              IdTagged.IdTag.fresh(),
+              Label.temp(EmptyHole),
+              ty_int(),
+            ),
+          ]);
+        List.iter(
+          [(named, hole), (hole, named), (hole, hole)], ~f=((a, b)) =>
+          check(
+            bool,
+            Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
+            consistent_directly(a, b),
+            Ascriptions.consistent_by_hash(a, b),
+          )
+        );
+      },
+    ),
     /* (Cyrus's review of #2661) names interned: one name, one number; two
        names, two */
     test_case(

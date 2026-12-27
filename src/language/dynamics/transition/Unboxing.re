@@ -33,17 +33,17 @@ type unboxed_fun =
   | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
 
 /* What a labeled projection reaches into: a tuple's entries, or the
-   elements of a list, each projected in turn */
+   elements of a list, each projected in turn, with their type */
 type projection_target =
   | Entries(list(TupleEntry.t(DHExp.t)))
-  | Elements(list(DHExp.t));
+  | Elements(list(DHExp.t), Typ.t);
 
 type unbox_request('a) =
   | Atom(Atom.kind('a)): unbox_request('a)
   | Label: unbox_request(string)
   | Tuple(int): unbox_request(list(DHExp.t)) // Positional: indet if any entry may carry a label
   | TupleEntriesN(int): unbox_request(list(TupleEntry.t(DHExp.t)))
-  | ListLit: unbox_request(list(DHExp.t)) // Unboxes to a known length list LITERAL. Not all list final forms land in this category (e.g. Cons: 1 :: ?)
+  | ListLit: unbox_request((list(DHExp.t), Typ.t)) // Unboxes to a known length list LITERAL. Not all list final forms land in this category (e.g. Cons: 1 :: ?)
   | ListLitn(int): unbox_request(list(DHExp.t)) // This request is used for performance reasons to prevent matching lists of the wrong length and for matching list lits against cons expressions
   | Cons: unbox_request((DHExp.t, DHExp.t))
   | SumNoArg(string): unbox_request(unit)
@@ -91,7 +91,8 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     /* an entry whose label is unknown may yet be filled with it */
     | None => IndetMatch
     }
-  | (LabeledTupleProjection(_), ListLit(ds)) => Matches(Elements(ds))
+  | (LabeledTupleProjection(_), ListLit((ds, ty))) =>
+    Matches(Elements(ds, ty))
   | (TupleElementPivot(l), Tuple(ds)) =>
     let pivot_value = entry =>
       switch (TupleEntry.label_status(entry)) {
@@ -118,19 +119,21 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     }
 
   /* Lists can be either lists or cons with indet tail */
-  | (ListLit, ListLit(l)) => Matches(l)
-  | (ListLitn(n), ListLit(l)) when ListUtil.is_length(n, l) => Matches(l)
+  | (ListLit, ListLit((l, ty))) => Matches((l, ty))
+  | (ListLitn(n), ListLit((l, _))) when ListUtil.is_length(n, l) =>
+    Matches(l)
   | (ListLitn(_), ListLit(_)) => DoesNotMatch
   /* A cons final form is always indet, so either does NOT match or indet matches with a listliteral*/
   | (ListLitn(0), Cons(_)) => DoesNotMatch // Cons is not an empty list
-  | (ListLitn(n), Cons(x, xs)) =>
+  | (ListLitn(n), Cons(x, xs, _)) =>
     let* tail = unbox(ListLitn(n - 1), xs);
     Matches([x, ...tail]);
   | (ListLit, Cons(_)) => IndetMatch // Without length of ListLit we cannot know
 
-  | (Cons, ListLit([x, ...xs])) => Matches((x, ListLit(xs) |> DHExp.fresh))
-  | (Cons, ListLit([])) => DoesNotMatch
-  | (Cons, Cons(x, xs)) => Matches((x, xs))
+  | (Cons, ListLit(([x, ...xs], ty))) =>
+    Matches((x, ListLit((xs, ty)) |> DHExp.fresh))
+  | (Cons, ListLit(([], _))) => DoesNotMatch
+  | (Cons, Cons(x, xs, _)) => Matches((x, xs))
   /* Tuples  */
   /* Positional, for parameters whose entries take no label: statics rejects a
      labeled one, so it stays indet. A parameter with a `?` entry takes any
@@ -149,12 +152,23 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       when String.equal(name1, name2) =>
     Matches()
   | (SumNoArg(_), Constructor(_)) => DoesNotMatch
+  /* One that takes no argument, given one, is no value. */
+  | (
+      SumNoArg(_) | SumWithArg(_),
+      Ap(_, { term: Constructor(_), _ } as d, _),
+    )
+      when Ascriptions.is_nullary(d) =>
+    IndetMatch
   | (SumNoArg(_), Ap(_, { term: Constructor(_), _ }, _)) => DoesNotMatch
   | (SumWithArg(_), Constructor(_)) => DoesNotMatch
   | (SumWithArg(name1), Ap(_, { term: Constructor(name2, _), _ }, d3))
       when String.equal(name1, name2) =>
     Matches(d3)
   | (SumWithArg(_), Ap(_, { term: Constructor(_), _ }, _)) => DoesNotMatch
+  /* One that takes an argument it was not given. */
+  | (SumNoArg(_) | SumWithArg(_), Asc({ term: Constructor(_), _ } as d, _))
+      when !Ascriptions.is_nullary(d) =>
+    DoesNotMatch
   /* Function-like things can look like the following when values */
   | (Fun, Constructor(name, _)) => Matches(Constructor(name)) // Perhaps we should check if the constructor actually is a function?
   | (Fun, Closure(env', { term: Fun(dp, d3, _, _), _ })) =>

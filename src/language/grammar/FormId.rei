@@ -79,6 +79,7 @@ type family =
   | Fun
   | Fix
   | TypFun
+  | TypAbs
   | Poly
   | Forall
   | Rec

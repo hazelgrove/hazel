@@ -1,8 +1,9 @@
 type cursor('update) = {
   info: option(Language.Info.t),
   inspected: option(Language.Info.t),
+  /* The value of the tuple entry whose label is inspected, if it is one. */
+  entry_value: option(Language.Info.t),
   implied_hole: Core.Lazy.t(option(Language.Info.t)),
-  selected_text: option(unit => string),
   selection: option(Haz3lcore.Segment.t),
   indicated_piece: option(Haz3lcore.Piece.t),
   editor: option(Haz3lcore.Editor.t),

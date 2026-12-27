@@ -25,6 +25,7 @@ let infos_of_projectors = (source: string) => {
       let p = Id.Map.find_exn(parsed.projectors, id);
       let info =
         ProjectorInfo.mk_info(
+          ~show_implicit_quantifiers=CoreSettings.on.show_implicit_quantifiers,
           p,
           ~sample_focus=Sample.Focus.init,
           ~statics=statics.info_map,

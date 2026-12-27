@@ -22,7 +22,7 @@ let value_view = (utility: utility, view_seg, exp) => {
  * the editor is: the style sheets for code give it its font and color, and a
  * name that needs backticks has them. */
 let heading_seg = (utility: utility, name: LabeledTuple.label): Segment.t =>
-  utility.term_to_seg(~inline=true, Label(Label.temp(Label(name))));
+  utility.label_to_seg(~inline=true, Label.temp(Label(name)));
 
 /* In code columns */
 let heading_width = (utility: utility, name: LabeledTuple.label): int =>
@@ -133,7 +133,7 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
   | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
     Some(0)
   | Parens(e) => uncounted(e)
-  | ListLit(es) => all(es)
+  | ListLit((es, _)) => all(es)
   | Tuple(es) =>
     Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
   | _ => None
@@ -144,7 +144,8 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
  * only those are that may be wider than the ones before them. */
 let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
   let widest = (width: int, e: Exp.t): int => {
-    let (abbreviated, counted) = ProbeUtil.abbreviate(max_column_length, e);
+    let (abbreviated, counted) =
+      ProbeUtil.abbreviate(utility, max_column_length, e);
     switch (uncounted(abbreviated)) {
     | Some(more) when counted + more <= width => width
     | Some(_)
@@ -249,7 +250,7 @@ let rec normalize_row = (e: Exp.t): Exp.t =>
 
 let parse_table = (exp: Exp.t): option(table_data) =>
   switch (exp.term) {
-  | ListLit(es) =>
+  | ListLit((es, _)) =>
     let data =
       List.map(
         ~f=

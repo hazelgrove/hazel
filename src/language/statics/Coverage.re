@@ -145,11 +145,8 @@ module Ctr = {
     };
   };
 
-  let rec all_ctrs_of_typ = (~rec_count=0, ty: Typ.t): all_ctrs => {
-    if (rec_count > 1000) {
-      failwith("Recursion limit exceeded in all_ctrs_of_typ");
-    };
-    let all_ctrs_of_typ = all_ctrs_of_typ(~rec_count=rec_count + 1);
+  /* [ty] normalized, with its recursive structure exposed. */
+  let all_ctrs_of_typ = (ty: Typ.t): all_ctrs => {
     switch (ty.term) {
     | Sum(map) =>
       Finite(
@@ -165,12 +162,6 @@ module Ctr = {
            )
         |> Map.of_list,
       )
-    | Rec(_) =>
-      switch (Typ.unroll(ty)) {
-      | None => Unknown
-      | Some(ty') => all_ctrs_of_typ(ty')
-      }
-    /* An entry that takes no label may be `(?)`, also when normalized. */
     | Prod(elts) =>
       Finite(
         Map.singleton(
@@ -202,10 +193,15 @@ module Ctr = {
     | Atom(String)
     /* It has one value, but no pattern for it: a label is no pattern of its
        own, so only a wildcard or a variable covers it */
+    | Deferral
     | Label(_)
     | DrvQuoteTy(_)
     | Arrow(_)
+    | Rec(_)
     | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Var(_) => Infinite
@@ -440,8 +436,12 @@ module UnseenPatternList: UnseenPatternList = {
       | Rec(_)
       | Arrow(_)
       | Poly(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
       | ProofOf(_)
       | DrvQuoteTy(_)
+      | Deferral
       | Var(_)
       | Label(_) => hidden
       | Parens(_)
@@ -562,8 +562,12 @@ module UnseenPatternList: UnseenPatternList = {
     | Rec(_)
     | Arrow(_)
     | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Deferral
     | Var(_)
     | Label(_) => cons_wild(rest)
     | Parens(_)
@@ -608,8 +612,12 @@ module UnseenPatternList: UnseenPatternList = {
     | Rec(_)
     | Arrow(_)
     | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Deferral
     | Var(_)
     | Label(_) => cons_wild(rest)
     | Parens(_)
@@ -1109,10 +1117,11 @@ module CheckMatrix: CheckMatrix = {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
       /* A recursive type has the constructors of the type it unrolls to, which
-         need not be a sum: `type R = (Bool, [R])` has a tuple. One with no
-         unrolling stays a `Rec`, whose constructors are unknown. */
+         need not be a sum: `type R = (Bool, [R])` has a tuple. A loop unrolls to
+         nothing, so nothing is known of its values. */
       let first_col_ty =
-        Typ.unroll(first_col_ty) |> Option.value(~default=first_col_ty);
+        Typ.unfold_recursive(Ctx.empty, first_col_ty)
+        |> Option.value(~default=Unknown(Internal) |> Typ.temp);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
         /* No constructors (e.g. Void): no value of this type can exist, so

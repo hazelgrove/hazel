@@ -7,6 +7,8 @@ open Language;
 open Test_Statics_Prelude;
 module Gen = QCheck.Gen;
 
+let parse_exp = AtOnce.exp;
+
 /* The errors and the result of a program, which runs also with errors */
 let outcome = (src: string): (list(string), string) => {
   let (map, elab) =
@@ -87,11 +89,21 @@ let literal: Gen.t(literal) = {
     );
   let* label = oneof_list(["a", "b", "c", "d"]);
   let ty = type_of(entries);
+  let value_written = entries =>
+    switch (entries) {
+    | [_] => written(entries)
+    | _ =>
+      written(
+        List.map(entries, ~f=((l, v)) =>
+          (String.equal(l, "_=") ? "" : l, v)
+        ),
+      )
+    };
   let* field =
     oneof_list([
-      (ty, written(entries)),
-      ("(e=" ++ ty ++ ")", "(e=" ++ written(entries) ++ ")"),
-      ("?", written(entries)),
+      (ty, value_written(entries)),
+      ("(e=" ++ ty ++ ")", "(e=" ++ value_written(entries) ++ ")"),
+      ("?", value_written(entries)),
     ]);
   let* place =
     oneof_list([
@@ -226,9 +238,12 @@ let accepted_by_name = (literal): bool => {
 };
 
 let law = (~print=print, name, holds) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(~name, ~count=300, QCheck.make(~print, literal), holds),
+  QuickAndSlow.law(
+    ~quick=75,
+    ~count=300,
+    name,
+    QCheck.make(~print, literal),
+    holds,
   );
 
 let tests = (
@@ -369,22 +384,24 @@ let tests = (
       "A literal without a name for a label is put into the tuple",
       [
         ("let t : (a=(_=Int)) = (_=1) in t", "(a=(_=1))"),
-        ("let t : (a=(Int, Int)) = (_=1, 2) in t.a", "(_=1, 2)"),
+        ("let t : (a=(Int, Int)) = (_=1, 2) in t.a", "(1, 2)"),
         (
           "let t : (a=(?=Int, Int)) = (?=1, 2) in t.a.b",
           "((?=1, 2):(?=Int, Int)).b",
         ),
       ],
     ),
-    law(
+  ]
+  @ law(
       "A literal is refused exactly if its labels do not fit",
       refused_if_labels_do_not_fit,
-    ),
-    law(
+    )
+  @ law(
       ~print=pattern_program,
       "So is a pattern",
       pattern_refused_if_labels_do_not_fit,
-    ),
+    )
+  @ [
     Test_LabelMarks.marked(
       "The label of a pattern where another is expected",
       "let (⟦b⟧=x) : (a=(b=Int)) = (a=(b=1)) in x",
@@ -423,6 +440,6 @@ let tests = (
         ("let f : (a=Int) -> Int = fun (a=x) -> x in f(1)", "1"),
       ],
     ),
-    law("The same value with a name is accepted", accepted_by_name),
-  ],
+  ]
+  @ law("The same value with a name is accepted", accepted_by_name),
 );

@@ -1,0 +1,15 @@
+(library
+ (name buildInfoStamped)
+ (implements buildInfo)
+ (preprocess
+  (pps ppx_fuse_fun)))
+
+(rule
+ (targets BuildInfo.ml)
+ (deps
+  (universe)
+  (:script ../../../scripts/build-info.sh))
+ (action
+  (with-stdout-to
+   %{targets}
+   (run bash %{script}))))

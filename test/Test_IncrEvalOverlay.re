@@ -26,14 +26,14 @@ let tests = (
         ),
       )
     ),
-    test_case("call site keeps its slot with no prediction", `Quick, () =>
+    test_case("call site keeps its slot with no cache", `Quick, () =>
       check(
         int,
-        "one overlay node without a prediction",
+        "one overlay node without a cache",
         1,
         List.length(
           Web.CodeEditable.incr_eval_overlay_for(
-            ~predicted_reuse=None, ~show=true, _ =>
+            ~incr_eval=None, ~show=true, _ =>
             Node.div([])
           ),
         ),
@@ -46,7 +46,7 @@ let tests = (
         1,
         List.length(
           Web.CodeEditable.incr_eval_overlay_for(
-            ~predicted_reuse=Some(), ~show=false, _ =>
+            ~incr_eval=Some(), ~show=false, _ =>
             Node.div([])
           ),
         ),

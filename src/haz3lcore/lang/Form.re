@@ -187,6 +187,8 @@ let rows_of: family => list(row) =
       mk_infix(Exp, P.comma),
       mk_infix(Pat, P.comma),
       mk_infix(Typ, P.comma),
+      /* multi-binder tpats: `poly a, b -> …`, `type T(a, b) = …` */
+      mk_infix(TPat, P.comma),
       mk_infix(Drv(Exp), P.comma),
       mk_infix(Drv(Pat), P.comma),
     ]
@@ -215,6 +217,8 @@ let rows_of: family => list(row) =
       mk_post_c(LT, P.ap, Exp, [Exp]),
       mk_post_c(LT, P.ap, Pat, [Pat]),
       mk_post_c(LT, P.type_sum_ap, Typ, [Typ]),
+      /* parameterized alias head: `type T(a, b) = …` */
+      mk_post_c(LT, P.ap, TPat, [TPat]),
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
@@ -232,7 +236,11 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.fun_, Exp, [Pat]),
       mk_pre_c(L, P.fun_, Drv(Exp), [Drv(Pat)]),
     ]
+  /* `typfun a -> e`: value-level type abstraction (System F's big-Lambda).
+     `abs a -> t`: type-level type function, e.g. the alias body in
+     `type Option = abs a -> + None + Some(a)`. */
   | TypFun => [mk_pre_c(L, P.fun_, Exp, [TPat])]
+  | TypAbs => [mk_pre_c(L, P.fun_, Typ, [TPat])]
   | Poly => [mk_pre_c(L, P.fun_, Typ, [TPat])]
   | Forall => [mk_pre_c(L, P.fun_, Exp, [Pat])]
   | Rec => [
@@ -681,8 +689,13 @@ let atomic_candidates_uncached = (t: Token.t): list((t, Mold.t)) =>
   );
 
 /* Memoized per token: accessors derive Tok molds on every read, and
- * the predicate scan above is the expensive part. Token sets are
- * session-bounded. */
+ * the predicate scan above is the expensive part. Cleared when full:
+ * typing a token makes each of its prefixes a token too, so the tokens
+ * seen in a session grow without bound, far beyond those in the program.
+ * Plain Hashtbl rather than Core.Memo.general(~cache_size_bound):
+ * bounded Core.Memo updates a Hash_queue LRU list on every hit, which
+ * is measurably slower here because mold_of calls this on every Tok read. */
+let atomic_candidates_bound = 10_000;
 let atomic_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
   Hashtbl.create(~size=1024, (module String));
 let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
@@ -690,9 +703,14 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
   | Some(c) => c
   | None =>
     let c = atomic_candidates_uncached(t);
+    if (Hashtbl.length(atomic_candidates_tbl) >= atomic_candidates_bound) {
+      Hashtbl.clear(atomic_candidates_tbl);
+    };
     Hashtbl.set(atomic_candidates_tbl, ~key=t, ~data=c);
     c;
   };
+
+let remembered_tokens = () => Hashtbl.length(atomic_candidates_tbl);
 
 /* label => (family, mold) pairs in candidate order: same_label_rank
  * first (stable, so ties keep declaration order), memoized. */

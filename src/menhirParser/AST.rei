@@ -95,7 +95,10 @@ type tpat =
   | InvalidTPat(string)
   | EmptyHoleTPat
   | BinHoleTPat(tpat, tpat)
-  | VarTPat(string);
+  | VarTPat(string)
+  | ParamTPat(string, list(tpat))
+  | TupleTPat(list(tpat))
+  | ParenTPat(tpat);
 type typ =
   | ParenTyp(typ)
   | IntType
@@ -110,10 +113,13 @@ type typ =
   | TupleType(list(typ))
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  | TypParamAp(typ, typ)
+  | TypTuple(list(typ))
   | BinHoleTyp(typ, typ)
   | TypVar(string)
   | InvalidTyp(string)
   | PolyType(tpat, typ)
+  | TypAbsType(tpat, typ)
   | RecType(tpat, typ)
   | ProofOfType(exp)
   | LabelType(string)
@@ -221,6 +227,10 @@ let gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat);
 /* A generated name is one character, so it shrinks only to "x". */
 let shrink_ident: QCheck.Shrink.t(string);
 let pat_typ_opt: pat => option(typ);
+/* The surface types a type stands for once its enclosing tuple or
+   application is shrunk away: a labeled entry's type, a multi-argument
+   group's arguments, nothing for a deferred slot `_`. */
+let standalone_typs: typ => list(typ);
 let shrink_exp: QCheck.Shrink.t(exp);
 let shrink_pat: QCheck.Shrink.t(pat);
 let shrink_typ: QCheck.Shrink.t(typ);
@@ -231,9 +241,11 @@ let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
 /* How many more list-like elements the term being generated may have. */
 let ppx_size_budget: ref(int);
 /* Generators over every constructor, to a fixed depth. `size` is how many
-   list-like elements the term may have. Once they are used up, a sum type or
-   a `case` still gets the one element it needs. */
-let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ);
-let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp);
-let arb_typ_full: (~size: int=?, unit) => QCheck.arbitrary(typ);
-let arb_exp_full: (~size: int=?, unit) => QCheck.arbitrary(exp);
+   list-like elements the term may have. Once they are used up, a form that
+   needs an element, such as a sum type or a `case`, still gets it. `fuel`
+   halves at each level: with 2 there are two, and the first draw does not take
+   a second. */
+let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
+let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+let arb_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(typ);
+let arb_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(exp);

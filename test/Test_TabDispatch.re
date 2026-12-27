@@ -40,17 +40,7 @@ let settings = {
 };
 
 let go = (z: Zipper.t, a: Action.t): Action.Result.t(Zipper.t) =>
-  Perform.go(
-    ~settings,
-    ~statics=Lazy.force(Test_Editing.derive(~settings, z).statics),
-    ~syntax=CachedSyntax.init(z),
-    a,
-    {
-      zipper: z,
-      col_target: None,
-    },
-    ~root=Exp,
-  );
+  Test_Editing.perform_one(~settings, a, z);
 
 /* fuzzing explores the action space: failed actions are skipped */
 let apply = (z: Zipper.t, a: Action.t): Zipper.t =>

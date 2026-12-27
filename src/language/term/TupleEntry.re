@@ -8,6 +8,12 @@ let value: t('e) => 'e =
   | Labeled(_, _, v)
   | Unlabeled(v) => v;
 
+let map = (f: 'e1 => 'e2, entry: t('e1)): t('e2) =>
+  switch (entry) {
+  | Labeled(eq, l, v) => Labeled(eq, l, f(v))
+  | Unlabeled(v) => Unlabeled(f(v))
+  };
+
 /* The entry's label name, if it is labeled with a well-formed one */
 let known_label_name: t('e) => option(LabeledTuple.label) =
   fun
@@ -28,6 +34,31 @@ let label_unknown = (entry: t('e)): bool =>
   | UnknownLabel => true
   | Named(_)
   | NoLabel => false
+  };
+
+let is_explicit_nonlabel = (entry: t('e)): bool =>
+  switch (entry) {
+  | Labeled(_, { term: ExplicitNonlabel, _ }, _) => true
+  | Labeled(_)
+  | Unlabeled(_) => false
+  };
+
+/* An unlabeled entry and `_=` mean the same at run time; a tuple of one entry
+   needs the mark to be one. */
+let drop_explicit_nonlabel =
+    (~on_drop: 'e => 'e=Fn.id, entries: list(t('e))): list(t('e)) =>
+  switch (entries) {
+  | []
+  | [_] => entries
+  | [_, _, ..._] =>
+    List.map(
+      entries,
+      ~f=
+        fun
+        | Grammar.Labeled(_, { term: ExplicitNonlabel, _ }, v) =>
+          Grammar.Unlabeled(on_drop(v))
+        | (Labeled(_) | Unlabeled(_)) as entry => entry,
+    )
   };
 
 /* A written label with its `=`, as Labeled holds them; None if the entry has
@@ -71,6 +102,10 @@ let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
   | Label(_)
   | Rec(_)
   | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -93,6 +128,37 @@ let both_or_neither_open =
   | (Open, Closed | Written(_))
   | (Closed | Written(_), Open) => false
   };
+
+/* A `_` would close it too, but the program may have written none, and a cast
+   gives it to the value, which would then show it. */
+let close_type_if =
+    (closed: bool, entry: t(TermBase.Typ.t)): t(TermBase.Typ.t) =>
+  switch (type_claim(entry)) {
+  | Open when closed =>
+    map(
+      (ty): TermBase.Typ.t =>
+        {
+          term: Parens(ty),
+          annotation: IdTagged.IdTag.temp(),
+        },
+      entry,
+    )
+  | Open
+  | Closed
+  | Written(_) => entry
+  };
+
+let type_is_closed = (entry: t(TermBase.Typ.t)): bool =>
+  switch (type_claim(entry)) {
+  | Closed => true
+  | Open
+  | Written(_) => false
+  };
+
+let map_type =
+    (f: TermBase.Typ.t => TermBase.Typ.t, entry: t(TermBase.Typ.t))
+    : t(TermBase.Typ.t) =>
+  close_type_if(type_is_closed(entry), map(f, entry));
 
 type lined_up =
   | Agree(slot)
@@ -180,7 +246,17 @@ type all_lined_up =
   | MayFit(list(slot))
   | Misfit;
 
-let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
+let line_up_all =
+    (~shared_holes=false, cs1: list(claim), cs2: list(claim)): all_lined_up => {
+  /* Asked of two labels that are not known to agree. */
+  let is_shared_hole = (c1: claim, c2: claim): bool =>
+    shared_holes
+    && (
+      switch (c1, c2) {
+      | (Written(_, l1), Written(_, l2)) => Label.equal(l1, l2)
+      | (Open | Closed | Written(_), _) => false
+      }
+    );
   let has_name1 = is_one_of(() => List.filter_map(cs1, ~f=claimed_name));
   let has_name2 = is_one_of(() => List.filter_map(cs2, ~f=claimed_name));
   /* A label hole cannot be a name another entry of its own tuple has. */
@@ -249,7 +325,11 @@ let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
       | Agree(slot) => go(~slots=[slot, ...slots], ~all_known)
       | NotKnownYet(slot) =>
         ruled_out(has_name1, c1, c2) || ruled_out(has_name2, c2, c1)
-          ? Misfit : go(~slots=[slot, ...slots], ~all_known=false)
+          ? Misfit
+          : go(
+              ~slots=[slot, ...slots],
+              ~all_known=all_known && is_shared_hole(c1, c2),
+            )
       };
     };
   let none = {
@@ -480,12 +560,6 @@ let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
 /* known_label_name in the shape LabeledTuple's helpers take */
 let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
   known_label_name(entry) |> Option.map(~f=name => (name, entry));
-
-let map = (f: 'e1 => 'e2, entry: t('e1)): t('e2) =>
-  switch (entry) {
-  | Labeled(eq, l, v) => Labeled(eq, l, f(v))
-  | Unlabeled(v) => Unlabeled(f(v))
-  };
 
 /* An entry labeled by statics or the evaluator rather than written by
    the user: its ids are fresh, so nothing in the syntax points at them. */

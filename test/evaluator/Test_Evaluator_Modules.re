@@ -141,6 +141,23 @@ let tests = (
     test_module_with_function,
     test_sequential_bindings,
     test_type_alias,
+    /* Elaborated at the later `B`'s type, the value would be cast to it. */
+    test_case(
+      "Constructors of a sum named again after they are reused", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        {|module M = { type T = + A + B(Int) } in type V = + B(Bool) in type U = M.T in case B(3) | A => 0 | B(n) => n end|},
+      )
+    ),
+    test_case(
+      "The definition of an item keeps the casts of its annotations",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "(true : Int)",
+        {|module M = { let y = let x : Int = (true : ?) in x } in M.y|},
+      )
+    ),
     test_case("Nested modules", `Quick, () => {
       parse_and_evaluate_test("(m=(y=1))", {|{ let m = { let y = 1 } }|})
     }),

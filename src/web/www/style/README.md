@@ -27,7 +27,7 @@ src/web/util/ColorConfiguration.re         the CSS side: a fan-out table
   │  decoded to (name, value) pairs
   ▼
 src/web/view/ConfigurationMode.re          applies them with
-  │                                        JsUtil.set_css_variable, and caches
+  │                                        JsUtil.set_css_custom_property, and caches
   │                                        the result in localStorage.
   ▼
 :root { --editor-cell: oklch(…); … }       custom properties, inline on the

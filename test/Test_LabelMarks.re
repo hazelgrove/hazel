@@ -73,9 +73,10 @@ let eq_ids = (info: Info.t): list(Id.t) =>
   };
 
 /* Where jumping from problem to problem stops, going round once from the start
-   of the program: the id at the caret each time */
+   of the program: the id of what the inspector shows each time */
 let stops = (editor: Haz3lcore.Editor.Model.t): list(Id.t) => {
   let next = Haz3lcore.Action.Move(Goal(NextProblem(Right)));
+  let info_map = Test_ProblemCollection.statics_of_editor(editor).info_map;
   let start =
     Test_Editing.perform(
       editor.state.zipper,
@@ -83,7 +84,8 @@ let stops = (editor: Haz3lcore.Editor.Model.t): list(Id.t) => {
     );
   let rec go = (z, seen) => {
     let z = Test_Editing.perform(z, [next]);
-    switch (Haz3lcore.Indicated.index(z)) {
+    let ci = Haz3lcore.Indicated.presented_ci(z, info_map);
+    switch (Option.map(ci, ~f=Info.id_of)) {
     | Some(id) when !List.mem(seen, id, ~equal=Id.equal) =>
       go(z, [id, ...seen])
     | Some(_)
@@ -516,6 +518,21 @@ let tests = [
         "a variable whose tuple has another label",
         "let t = (a=1) in let p : (b=Int) = ⟦t⟧ in p",
         "Missing label b; expecting label b",
+      ),
+      marked(
+        "an inconsistent expression lifted into a singleton label",
+        "let x : (a=Int) = ⟦true⟧ in x",
+        "Expecting type Int but got inconsistent type Bool",
+      ),
+      marked(
+        "an undefined constructor lifted into a singleton label",
+        "let x : (a=Int) = ⟦Foo⟧ in x",
+        "Constructor is not defined",
+      ),
+      marked(
+        "an inconsistent argument lifted into a parameterized singleton label",
+        "let x : Option(a=Int) = Some(⟦true⟧) in x",
+        "Expecting type Int but got inconsistent type Bool",
       ),
       /* A label left out is the one its place has, so is never wrong. */
       unmarked(

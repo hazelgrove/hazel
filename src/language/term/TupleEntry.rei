@@ -7,6 +7,9 @@ type label_status =
 let label_status: t('e) => label_status;
 /* Whether the entry's label is not known yet: a hole or a malformed label */
 let label_unknown: t('e) => bool;
+let is_explicit_nonlabel: t('e) => bool;
+let drop_explicit_nonlabel:
+  (~on_drop: 'e => 'e=?, list(t('e))) => list(t('e));
 
 /* A written label with its `=`, as Labeled holds them; None if none is
    written */
@@ -32,7 +35,7 @@ let value_claim: t('e) => claim;
 /* A type entry's claim. Without a written label, it is Open if it is a bare
    `?`, also in a projector, and Closed otherwise: `(?)`, an alias of `?` and
    a type variable take no label. What every function on types keeps to:
-   - rewriting an entry (Typ.map_entry), filling in what is not known of it
+   - rewriting an entry (map_type), filling in what is not known of it
      (Typ.match_synswitch) and the meet of two (Typ.meet) leave it Closed, or
      written with `_`, if it was, or for a meet if either was. `?` is then
      `(?)`, also in a normalized type: only a program writes a `_`, and
@@ -44,6 +47,16 @@ let value_claim: t('e) => claim;
 let type_claim: t(TermBase.Typ.t) => claim;
 let type_unknown: TermBase.Typ.t => option(TermBase.type_provenance);
 let both_or_neither_open: (t(TermBase.Typ.t), t(TermBase.Typ.t)) => bool;
+/* Whether the entry's claim is Closed */
+let type_is_closed: t(TermBase.Typ.t) => bool;
+/* The entry, taking no label if that is asked: a bare `?` becomes `(?)`. */
+let close_type_if: (bool, t(TermBase.Typ.t)) => t(TermBase.Typ.t);
+/* The entry with the function applied to its type. One that takes no label
+   still takes none if that leaves `?`, as reducing does with (?), an alias of
+   `?` and `Id(?)`, and as substituting `?` for a type variable does. Whatever
+   makes one type of another goes through its entries with this. */
+let map_type:
+  (TermBase.Typ.t => TermBase.Typ.t, t(TermBase.Typ.t)) => t(TermBase.Typ.t);
 
 /* Whether two entries fit each other as far as their labels go, and the
    label an entry that is both would have. Statics (Typ.meet), casts
@@ -72,12 +85,18 @@ let may_line_up: (claim, claim) => bool;
    fit, as both entries would be labeled a, nor can a label hole be a name
    that its own tuple has already. (a=Int, ?) and (1, ?=2) may not fit: the
    hole could be filled with a. A label one tuple repeats by itself is an
-   error of its own, and is not counted. */
+   error of its own, and is not counted.
+
+   With `shared_holes` (default false), a label hole that is written the same
+   at one place of both tuples is one hole, as in a type that is used twice.
+   It is the same label however it is filled, and the other entries are judged
+   as they are beside a known label: (?=Int, ?) and (?=Int, Int) fit. */
 type all_lined_up =
   | Fit(list(slot))
   | MayFit(list(slot)) /* once the label holes are filled */
   | Misfit;
-let line_up_all: (list(claim), list(claim)) => all_lined_up;
+let line_up_all:
+  (~shared_holes: bool=?, list(claim), list(claim)) => all_lined_up;
 
 /* The entries in the order of the places they go to, given what each says
    about its label. They stay as they are if they fit or may fit in place
