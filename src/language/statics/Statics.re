@@ -5734,6 +5734,21 @@ and resolved_utyp_to_info_map_once =
           m,
         )
         |> snd;
+      let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
+      let body =
+        Kinding.erase_kind_errors(
+          ~any_kind=true,
+          ~own=[name],
+          ~known=Map.kind_of(m),
+          abstract,
+          tbody,
+        );
+      let m =
+        mark_own_entries(
+          m,
+          tbody,
+          TypeDecl.needs_entries_of_itself(abstract, name, body),
+        );
       add(~typ_kind, ~warnings=Warning.rec_type(ctx, utpat, utyp), m);
     | None =>
       let m =

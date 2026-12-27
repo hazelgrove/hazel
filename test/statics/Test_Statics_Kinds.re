@@ -1219,6 +1219,12 @@ let tests = (
         ),
         ("type A = (a=Int, b=A).? in 1", []),
         ("type A = A.? in 1", ["Type variable: TypWantProduct"]),
+        ("type A = rec R -> R.b in 1", ["Type variable: TypWantProduct"]),
+        (
+          "let y : (rec b -> b.x) = true in y + 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        ("type A = rec R -> (b=Int, c=R.b) in 1", []),
         ("type A = rec X -> A.b in 1", ["Type variable: TypWantProduct"]),
         (
           "type A = (rec R -> (b=(c=A.d,e=R.b))).b in 1",

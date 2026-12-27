@@ -121,6 +121,7 @@ let own_entry = rs => {
         Abs(["q"], Entry(Ap(applied, [Some(Var("q"))]), label)),
       ),
       ([], Rec("R", own)),
+      ([], Rec("R", Entry(Var("R"), label))),
       (["p"], Rec("R", Entry(applied, label))),
       ([], Entry(rec_entry, "c")),
       ([], Entry(z, "?")),
