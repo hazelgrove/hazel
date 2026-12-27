@@ -35,7 +35,7 @@ def digest(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 def step(p,kind,keys):
-    p.evaluate('__trace.length=0')
+    p.evaluate('__trace.length=0; __checks.length=0')
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(65)
         p.keyboard.press(key)
@@ -56,7 +56,9 @@ def step(p,kind,keys):
     s=source(p)
     return dict(kind=kind,keys=keys,sha=digest(s),tail=s[-60:],events=ev,
                 hit=stats[-1]['args'][0],fast=any(x['name']=='fast' for x in ev),
-                diag=end['args'],
+                diag=end['args'][:4],checks=p.evaluate('__checks.slice()'),
+                requests=sum(x['args'][4] for x in refresh),
+                evaluated=sum(x['args'][5] for x in refresh),
                 refreshes=len(refresh),paths=[x['args'][0] for x in stats],span=t[-1]-t[0],
                 frames=[x['frame']-k for x,k in zip(edits,t)],
                 settled=end['frame']-t[-1],elapsed=end['frame']-t[0])
@@ -112,7 +114,8 @@ with sync_playwright() as pw:
             if name in failed or name!=os.environ.get('CASE',name): continue
             try:
                 prev=None
-                for cap in ([0,-3] if (trial+idx)%2==0 else [-3,0]):
+                order=[[0,-3,-4],[-4,-3,0],[-3,0,-4],[-4,0,-3]]
+                for cap in order[(trial+idx)%4]:
                     result=session(b,cap,name,trial)
                     with open('rows.jsonl','a') as out: print(json.dumps(result),file=out)
                     print('SUMMARY',name,trial,cap,round(sum(r['elapsed'] for r in result['rows'])),[r['hit'] for r in result['rows']])

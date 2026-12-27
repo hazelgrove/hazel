@@ -18,11 +18,20 @@ jobs:
           path: .inputs/experiment
           sparse-checkout: .browser17
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Adapton/adapton-ml
+          ref: f9d9d5429b8ce5a980d08f63e5b73b3a933924d0
+          path: .inputs/ml
+          persist-credentials: false
       - uses: ./.github/actions/setup-hazel-toolchain
       - run: |
           echo "Hazel dev base $(git rev-parse HEAD)"
           cp -R .inputs/experiment/.browser17 .
           python3 .browser17/instrument.py
+          cp -R .inputs/ml/src src/adapton_ml
+          printf '(library (name adapton) (flags (:standard -w -a)))\n' > src/adapton_ml/dune
+          python3 .browser17/definitions.py
           dune build src --profile release
           tar -C _build/default/src/web/www -czf bundle.tgz .
       - uses: actions/upload-artifact@v4
@@ -38,7 +47,7 @@ jobs:
     env:
       CASE: ${{ matrix.case }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,6 +72,7 @@ jobs:
           python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
           .pw/bin/python -u .browser17/sessions.py | tee browser.log
           .pw/bin/python .browser17/summary.py . > summary.txt
+          .pw/bin/python .browser17/forward.py . >> summary.txt
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4

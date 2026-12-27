@@ -5,8 +5,11 @@ from pathlib import Path
 
 origin = 'http://127.0.0.1:8123'
 init = """
-window.__paired=(CAP===-3 || CAP===-1);
-window.__capacity=CAP===3 ? -3 : CAP;
+window.__definitions=CAP===-4;
+window.__checks=[];
+window.__mk=t=>__checks.push(performance.now()-t);
+window.__paired=(window.__definitions || CAP===-3 || CAP===-1);
+window.__capacity=window.__definitions ? -3 : CAP===3 ? -3 : CAP;
 window.__fast=window.__capacity<0;
 window.__fastRestore=()=>stamp('fast');
 window.__trace=[];
