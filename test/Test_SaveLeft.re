@@ -6,10 +6,7 @@ module H = Virtual_dom_test_helpers.Node_helpers;
    second after the last edit, so nothing here waits for it (or runs it, but
    where a test says so): each test makes an edit and leaves at once. */
 
-let with_clean_store = (f, ()) => {
-  HazelDB.kv_clear();
-  Exn.protect(~f, ~finally=HazelDB.kv_clear);
-};
+let with_clean_store = TestStore.with_clean_store;
 
 let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
   History.Update.update(

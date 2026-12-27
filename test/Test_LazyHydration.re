@@ -23,7 +23,7 @@ let tests = (
     test_case(
       "boot hydrates only the current slide",
       `Quick,
-      () => {
+      TestStore.with_clean_store(() => {
         let settings = Language.CoreSettings.on;
         let names =
           List.map(~f=fst, snd(Lazy.force(Init.startup).documentation));
@@ -90,7 +90,7 @@ let tests = (
         /* idempotent: hydrating again is a no-op */
         let m3 = ScratchMode.Persist.hydrate_current(~settings, prefix, m2);
         check(bool, "second hydration is a no-op", true, m3 == m2);
-      },
+      }),
     ),
   ],
 );
