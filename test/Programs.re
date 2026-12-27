@@ -543,6 +543,7 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
     let forms = [
       `Intro,
       `Op,
+      `Op,
       `Asc,
       `If,
       `Let,
@@ -816,8 +817,10 @@ and gen_operation = (scope, t, fuel, st): string => {
         constructor,
       );
     }
-  | Int when percent(20, st) => negation("-")
-  | Int when percent(25, st) =>
+  | Int when percent(20, st) =>
+    Printf.sprintf("string_length(%s)", gen_exp(scope, String, fuel - 1, st))
+  | Int when percent(25, st) => negation("-")
+  | Int when percent(33, st) =>
     with_number(["**"], ~number=pick(["0", "1", "2"]))
   | Int when percent(20, st) =>
     with_number(["/"], ~number=st =>
@@ -832,17 +835,23 @@ and gen_operation = (scope, t, fuel, st): string => {
   | Float => operation(["+.", "-.", "*."], Float)
   | String => operation(["++"], String)
   | Bool when percent(20, st) => negation("!")
-  | Bool when percent(50, st) =>
-    switch (pick([`Int, `Float, `Any], st)) {
+  | Bool when percent(70, st) =>
+    switch (pick([`Int, `Float, `Any, `Any, `Any], st)) {
     | `Int => operation(["<", "<=", ">", ">="], Int)
     | `Float => operation(["<.", "<=.", ">.", ">=.", "==.", "!=."], Float)
     | `Any =>
       let compared =
         pick([Int, Int, String, Bool, List(Int), Pair(Int, String)], st);
-      operation(["==", "!="], compared);
+      operation(["==", "==", "!="], compared);
     }
   | Bool => operation(["&&", "||"], Bool)
-  | List(t1) when percent(50, st) =>
+  | Labeled([("a", a), ("b", b)]) =>
+    Printf.sprintf(
+      "((a=%s) ... (b=%s))",
+      gen_exp(scope, a, fuel - 1, st),
+      gen_exp(scope, b, fuel - 1, st),
+    )
+  | List(t1) when percent(65, st) =>
     Printf.sprintf(
       "(%s :: %s)",
       gen_exp(scope, t1, fuel - 1, st),
@@ -1668,10 +1677,18 @@ let gen = (options: options, st): string => {
   let (scope, types) = gen_types(options, st);
   let fuel = min(options.size, 3);
   let (scope, definitions) = gen_definitions(scope, options.size, fuel, st);
+  /* Most operators inside a function or a branch are never reached. Put
+     short operations in the result too, using the bindings in scope. */
+  let operation = types => gen_operation(scope, pick(types, st), 1, st);
+  let operations = [
+    operation([Int, Int, Float]),
+    operation([Bool, Bool, String]),
+    operation([List(Int), Labeled([("a", Int), ("b", String)])]),
+  ];
   let shown =
     [
       gen_exp(scope, gen_ty(scope, 1, st), fuel, st),
-      ...List.map(vars(scope), ~f=fst),
+      ...operations @ List.map(vars(scope), ~f=fst),
     ]
     @ (
       switch (modules(scope)) {

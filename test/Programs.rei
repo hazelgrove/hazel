@@ -17,8 +17,8 @@ open Language;
      tuple as written, folds,
    - constructors without their argument, functions given one argument of two, by
      its place or its label, and `option_bind`,
-   - the operators of Int, Float, String, Bool and lists, `|>`, and entries that
-     get two labels from an annotation,
+   - the operators of Int, Float, String, Bool and lists, `string_length`,
+     tuple extension, `|>`, and entries that get two labels from an annotation,
    - tests, with a hint or without, that run once or several times: in a
      function, or for each entry of a list,
    - functions from Void, the most of them a `case` without rules,
@@ -30,8 +30,8 @@ open Language;
      labeled tuples, modules of which only a type is used, and values that are
      thrown away.
 
-   The result shows an expression, every variable at the top and sometimes a
-   module. */
+   The result shows an expression, short operations on values in scope, every
+   variable at the top and sometimes a module. */
 
 /* What only some laws can have in a program */
 type options = {
