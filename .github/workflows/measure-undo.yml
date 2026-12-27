@@ -1,4 +1,4 @@
-name: Hazel Standing early edits
+name: Verify Standing browser pairs
 on:
   pull_request:
     paths: ['.browser17/**', '.github/workflows/measure-undo.yml']
@@ -6,50 +6,30 @@ permissions:
   contents: read
   actions: read
 jobs:
-  measure:
-    strategy:
-      fail-fast: false
-      matrix:
-        case: [chain100, chain400, wide100]
-        gap: [65]
-    env:
-      GAP: ${{ matrix.gap }}
-      CASE: ${{ matrix.case }}
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cf00c94ecb05d662b7169ce8bd24511375e66fdf
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: .inputs/experiment
-          sparse-checkout: .browser17
+          repository: Adapton/adapton-reports
+          ref: 8c6f4cdb0239292ec535d5e83e1711bfb0e4d87c
+          sparse-checkout: reports/037
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: session-build
+          pattern: sessions-*
           run-id: 52132792769
           github-token: ${{ github.token }}
+          path: hybrid
       - run: |
-          cp -R .inputs/experiment/.browser17 .
-          mkdir site
-          tar -xzf bundle.tgz -C site
-          python3 -m venv .pw
-          .pw/bin/pip -q install playwright==1.55.0
-          google-chrome --version
-          python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
-          .pw/bin/python -u .browser17/early.py | tee browser.log
-        shell: bash
-      - if: always()
-        uses: actions/upload-artifact@v4
+          python3 reports/037/misses.py hybrid --standing > hybrid.json
+          python3 -c 'import json; data=json.load(open("hybrid.json"));print("DATAhybrid",json.dumps(data,separators=(",",":")))'
+      - uses: actions/download-artifact@v4
         with:
-          name: sessions-${{ matrix.case }}-${{ matrix.gap }}
-          path: |
-            browser.log
-            probe*.png
-            rows.jsonl
-            tail.jsonl
-
+          pattern: sessions-*
+          run-id: 52134721468
+          github-token: ${{ github.token }}
+          path: early
+      - run: |
+          python3 reports/037/scale.py early --standing > early.json
+          python3 -c 'import json; data=json.load(open("early.json"));print("DATAearly",json.dumps(data,separators=(",",":")))'
