@@ -58,6 +58,19 @@ let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
       )
     ) {
     | Some(((value, _), steps)) =>
+      /* BISECT SCAFFOLDING */
+      let n = ref(0);
+      ignore(
+        Exp.map_term(
+          ~f_exp=
+            (k, e) => {
+              incr(n);
+              k(e);
+            },
+          value,
+        ),
+      );
+      Printf.eprintf("BISECT eval steps=%d size=%d\n%!", steps, n^);
       /* At least one, so every continuation applied costs a step. */
       budget := budget^ - Int.max(steps, 1);
       Ok(value);
