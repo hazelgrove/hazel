@@ -3770,14 +3770,17 @@ module AfterAngle = {
      the reader takes `...` as loosely as `+`. */
   let known_needless = "x ... (m @< Int >)";
 
+  /* The one pair of each print with that text is excused. */
+  let excused = (text: string): int =>
+    String.is_substring(text, ~substring=known_needless) ? 1 : 0;
+
   /* No parentheses that close right after a closing angle can be left out. */
   let parens_are_needed = (e: Exp.t): option(string) => {
     let text = defensive_print(e);
     let needless =
       each_pair_dropped(text)
       |> List.count(~f=dropped => reads_as(e, without_the_space(dropped)));
-    let known = String.is_substring(text, ~substring=known_needless) ? 1 : 0;
-    needless > known ? Some(text) : None;
+    needless > excused(text) ? Some(text) : None;
   };
 
   /* Once this fails, the known failing example and its excuse go. */
