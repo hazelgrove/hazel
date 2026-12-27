@@ -1631,11 +1631,12 @@ let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
   );
 
 /* A type as a message has it (as does the inspector, by the same two functions),
-   what is left of it without its `poly`, and what the text is read as there: the type itself, but that the `poly` that is left
-   out binds the variables in the order in which the text has them, and only
-   those. An alias that is out of scope can drop or reorder them: `M.f` of type
-   `Const(Int, a) -> Int` is `Int -> Int` outside of M. None if a variable of the
-   program has a tag, which is not in the text that is read. */
+   what is left of it without its `poly`, and what the text is read as there:
+   the type itself, but that the `poly` that is left out binds the variables in
+   the order in which the text has them, and only those. An alias that is out of
+   scope can drop or reorder them: `M.f` of type `Const(Int, a) -> Int` is
+   `Int -> Int` outside of M. None if a variable of the program has a tag, which
+   is not in the text that is read. */
 let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
   let (left_out, body) =
     ImplicitQuantification.leave_out_poly(ctx, ty)
