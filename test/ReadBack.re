@@ -273,12 +273,21 @@ let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
   };
 };
 
-/* The reader takes a unary minus as integer negation and a capitalized
-   name as a constructor until statics resolves them. */
+/* WHAT A DISPLAY SHOWS (the properties are stated in Test_ShownReadsBack) */
+
+/* Some spellings stand for two terms, which only statics tells apart, or only
+   evaluation makes one of them. Each is taken as the reader takes it:
+   - a minus before a float is read as that of the integers,
+   - a capital name is read as a constructor,
+   - the literal -1, which evaluation makes, is the negation of 1. */
 let as_read =
   Exp.map_term(
     ~f_exp=
-      (continue, e) =>
+      (continue, e) => {
+        let negated = (a: Atom.t) => {
+          ...e,
+          term: (UnOp(Int(Minus), Exp.fresh(Atom(a))): Exp.term),
+        };
         switch (e.term) {
         | UnOp(Float(Minus), x) =>
           continue({
@@ -289,28 +298,12 @@ let as_read =
             ...e,
             term: Constructor(name, None),
           }
-        /* Other forms must survive the round trip. */
-        | _ => continue(e)
-        },
-    _,
-  );
-
-/* Evaluation makes the literal -1, which is written as the negation of 1. */
-let negative_literals =
-  Exp.map_term(
-    ~f_exp=
-      (continue, e) => {
-        let negated = (a: Atom.t) => {
-          ...e,
-          term: (UnOp(Int(Minus), Exp.fresh(Atom(a))): Exp.term),
-        };
-        switch (e.term) {
         | Atom(Int(n)) when Bigint.(n < zero) =>
           negated(Int(Bigint.neg(n)))
         | Atom(SInt(n)) when n < 0 => negated(SInt(- n))
         | Atom(Float(x)) when Float.ieee_negative(x) && !Float.is_nan(x) =>
           negated(Float(Float.neg(x)))
-        /* No other literal has a sign. */
+        /* Other forms must survive the round trip. */
         | _ => continue(e)
         };
       },
@@ -336,139 +329,258 @@ let module_bindings =
     _,
   );
 
+/* TODO: a quotation in which evaluation has put another prints without the
+   parentheses that it needs (see "A quotation put in another loses its
+   grouping"). With each quotation as its text, two terms differ in nothing
+   else. */
+let quotations_as_text =
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | DrvQuote(_) => {
+            ...e,
+            term: Invalid(defensive_print(e)),
+          }
+        /* No other form holds a derivation term. */
+        | _ => continue(e)
+        },
+    _,
+  );
+
+/* In a program with a type error statics puts holes of its own into types, which
+   print as `?` or as the name that they are for. With each type as its text,
+   two terms differ in nothing else. */
+let types_as_text = {
+  let f_typ = (_, t: Typ.t) => {
+    ...t,
+    term: (
+      Unknown(
+        Hole(
+          Invalid(
+            ExpToSegment.any_to_segment(
+              ~settings=exp_to_segment_settings,
+              Typ(t),
+            )
+            |> print_seg,
+          ),
+        ),
+      ): Typ.term
+    ),
+  };
+  Exp.map_term(~f_typ, _);
+};
+
 let without_projectors = {
   let rec f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
     switch (e.term) {
     | Projector(_, x) => f_exp(continue, x)
+    /* No other form folds what is in it. */
     | _ => continue(e)
     };
   Exp.map_term(~f_exp, _);
 };
 
-let all_bodies = {
-  ...CoreSettings.Evaluation.init,
-  show_fn_bodies: true,
-  show_stepper_filters: true,
+/* The text of a display. One that folds bodies would fold a body again that is
+   folded already, so it gets the program without its folds. */
+let shown_text = (display: ExpToSegment.Settings.t, program: Exp.t): string => {
+  let folds =
+    display.fold_case_clauses || Poly.equal(display.fold_fn_bodies, `Fold);
+  ExpToSegment.exp_to_segment(
+    ~settings=display,
+    folds ? without_projectors(program) : program,
+  )
+  |> (seg => display.inline ? seg : PrettySegment.prettify(seg))
+  |> print_seg;
 };
 
-/* As in CodeWithStatics and EvalResult, with bodies expanded so the
-   whole program is there to read. */
-let shown_settings =
-    (
-      ~inline=false,
-      ~evaluation=all_bodies,
-      ~show_ascriptions,
-      ~show_fixpoints,
-      ~show_implicit_quantifiers,
-      (),
-    ) =>
-  ExpToSegment.Settings.of_core(
-    ~inline,
-    {
-      ...CoreSettings.on,
-      show_implicit_quantifiers,
-      evaluation: {
-        ...evaluation,
-        show_ascriptions,
-        show_fixpoints,
-      },
-    },
-  );
+/* The program without what the display hides, as the printer has it */
+let shown_program = (display, program: Exp.t): Exp.t =>
+  ExpToSegment.displayed(~settings=display, Exp(program))
+  |> Any.is_exp
+  |> Option.value_exn;
 
-let elaboration_reads_back =
-    (
-      ~inline=?,
-      ~evaluation=?,
-      ~show_ascriptions,
-      ~show_fixpoints,
-      ~show_implicit_quantifiers,
-      elab: Exp.t,
-    ) => {
-  let settings =
-    shown_settings(
-      ~inline?,
-      ~evaluation?,
-      ~show_ascriptions,
-      ~show_fixpoints,
-      ~show_implicit_quantifiers,
-      (),
-    );
-  /* A display that folds bodies folds one again that is folded already, so
-     the second print gets the program without its folds, as the first. */
-  let folds =
-    settings.fold_case_clauses || Poly.equal(settings.fold_fn_bodies, `Fold);
-  let elab = folds ? without_projectors(elab) : elab;
-  let print = e =>
-    ExpToSegment.exp_to_segment(~settings, folds ? without_projectors(e) : e)
-    |> (seg => settings.inline ? seg : PrettySegment.prettify(seg))
-    |> print_seg;
-  let text = print(elab);
-  let expected =
-    ExpToSegment.displayed(~settings, Exp(elab))
-    |> Any.is_exp
-    |> Option.value_exn
-    |> negative_literals
-    |> as_read;
-  let check = (parser, read) => {
-    let again = print(read);
-    let same = Printed.equal.exp(expected, module_bindings(read));
-    if (!(same && String.equal(again, text))) {
-      let first_difference = {
-        let (a, b) = (String.split_lines(text), String.split_lines(again));
-        let rec go = (i, a, b) =>
-          switch (a, b) {
-          | ([x, ...a], [y, ...b]) when String.equal(x, y) =>
-            go(i + 1, a, b)
-          | ([], []) => "none"
-          | _ =>
-            let few = xs => String.concat(~sep="\n", List.take(xs, 4));
-            Printf.sprintf(
-              "line %d\n%s\n-- against --\n%s",
-              i,
-              few(a),
-              few(b),
-            );
-          };
-        go(1, a, b);
-      };
-      QCheck.Test.fail_reportf(
-        "%s (same term %b), first difference: %s\nin\n%s",
-        parser,
-        same,
-        first_difference,
-        text,
-      );
-    };
-  };
-  let editor =
-    switch (
+type reader = {
+  name: string,
+  read: string => option(Exp.t),
+  /* Menhir's bare AST forgets spellings such as the leading `+` of a sum, so
+     only its term is compared. */
+  keeps_spelling: bool,
+};
+let readers = [
+  {
+    name: "editor",
+    /* As typed, or as pasted: typing takes the square of the length. */
+    read: text =>
       String.length(text) > 1500
-        ? Typed.read(text) : Test_MenhirFuzz.make_term_parse(text)
-    ) {
-    | Some(e) => e
-    | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
-    };
-  check("editor", editor);
-  /* Menhir's bare AST forgets spellings such as the leading + of a
-     sum. Check its meaning even when the fast reader gives up. For the
-     second print use that reader, which restores them from the text. */
-  let menhir = Test_MenhirFuzz.menhir_parse(text);
-  if (Option.is_none(menhir) && !Programs.has_quotation(editor)) {
-    QCheck.Test.fail_reportf("Menhir declined quotation-free print %s", text);
+        ? Typed.read(text) : Test_MenhirFuzz.make_term_parse(text),
+    keeps_spelling: true,
+  },
+  {
+    name: "FastParse",
+    /* Programs can include folded values. Use the same projector reader
+       as PersistentZipper.parse_text. */
+    read: text =>
+      FastParse.of_text(
+        ~materialize=Triggers.invoked_projector,
+        ~root=Exp,
+        text,
+      )
+      |> Option.map(~f=seg => MakeTerm.go(seg).term),
+    keeps_spelling: true,
+  },
+  {
+    name: "Menhir",
+    read: Test_MenhirFuzz.menhir_parse,
+    keeps_spelling: false,
+  },
+];
+
+/* Only the editor has to read a quotation, or a program with a type error, in
+   which there can be tokens that no form has. */
+let may_decline = (~well_typed, reader, program) =>
+  !String.equal(reader.name, "editor")
+  && (!well_typed || Programs.has_quotation(program));
+
+/* Typed key by key this is not folded (see "a folded () is no fold when it is
+   typed"), so only the other readers are asked about a text with it. */
+let folded_unit = "^^fold(())";
+
+/* What a display shows of a program is read, by every reader, as the program
+   without what the display hides, and that prints the same again. */
+let reads_back =
+    (
+      ~on_read_by_all=ignore,
+      ~on_regrouped_quotation=ignore,
+      ~on_type_as_text=ignore,
+      ~on_folded_unit=ignore,
+      ~well_typed=true,
+      display,
+      program,
+    ) => {
+  let text = shown_text(display, program);
+  let expected = as_read(shown_program(display, program));
+  let is_expected = read => {
+    let same_but_for = (as_text, excused) =>
+      Printed.equal.exp(as_text(expected), as_text(read))
+      && {
+        excused();
+        true;
+      };
+    Printed.equal.exp(expected, read)
+    || Programs.has_quotation(expected)
+    && same_but_for(quotations_as_text, on_regrouped_quotation)
+    || !well_typed
+    && same_but_for(types_as_text, on_type_as_text);
   };
-  Option.iter(menhir, ~f=ast =>
-    if (!Printed.equal.exp(editor, ast)) {
-      QCheck.Test.fail_reportf("Menhir disagrees on %s", text);
-    }
-  );
-  /* Programs can include folded values. Use the same projector reader
-     as PersistentZipper.parse_text. */
-  let fast =
-    FastParse.of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~root=Exp,
-      text,
-    );
-  Option.iter(fast, ~f=seg => check("FastParse", MakeTerm.go(seg).term));
-  (Option.is_some(menhir), Option.is_some(fast));
+  let prints_the_same = read =>
+    String.equal(shown_text(display, read), text);
+  let fail = (reader, what) =>
+    QCheck.Test.fail_reportf("%s %s:\n%s", reader.name, what, text);
+  let has_read = reader =>
+    switch (reader.read(text)) {
+    | None =>
+      may_decline(~well_typed, reader, expected)
+        ? false : fail(reader, "does not read what is shown")
+    | Some(read) =>
+      if (!is_expected(module_bindings(read))) {
+        fail(reader, "reads another program in what is shown");
+      };
+      if (reader.keeps_spelling && !prints_the_same(read)) {
+        fail(
+          reader,
+          "reads what then prints as " ++ shown_text(display, read),
+        );
+      };
+      true;
+    };
+  let readers =
+    if (String.is_substring(text, ~substring=folded_unit)) {
+      on_folded_unit();
+      List.filter(readers, ~f=reader => !String.equal(reader.name, "editor"));
+    } else {
+      readers;
+    };
+  if (List.for_all(List.map(readers, ~f=has_read), ~f=Fn.id)) {
+    on_read_by_all();
+  };
+  true;
+};
+
+/* The program without what the switches of a display are for:
+   - casts: every ascription, and the argument type that a function records,
+   - fixpoints: one around a definition that binds the same names,
+   - filters: `pause`, `hide` and so on,
+   - quantifiers: what implicit quantification adds.
+   Hidden in any display is a constructor's cast to its own type. This is
+   written apart from ExpToSegment.displayed, which it judges. */
+let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t) => {
+    let e: Exp.t = continue(e);
+    switch (e.term) {
+    | Asc(x, _) when !display.show_ascriptions => x
+    | Asc(x, t) when Ascriptions.says_nothing_new(x, t) => x
+    | Fun(p, body, Some(_), name) when !display.show_ascriptions => {
+        ...e,
+        term: Fun(p, body, None, name),
+      }
+    | Let(p, { term: FixF(bound, def, _), _ }, body)
+        when
+          display.hide_fixpoints
+          && Printed.equal.pat(
+               Pat.without_types(p),
+               Pat.without_types(bound),
+             ) => {
+        ...e,
+        term: Let(p, def, body),
+      }
+    | Filter(Filter(_), x) when !display.show_filters => x
+    /* -. x can be shown as -0.0 -. x, the same number. */
+    | BinOp(
+        Float(Minus),
+        { term: UnOp(Int(Minus), { term: Atom(Float(0.0)), _ }), _ },
+        x,
+      ) => {
+        ...e,
+        term: UnOp(Int(Minus), x),
+      }
+    /* No switch is for any other form. */
+    | _ => e
+    };
+  };
+  let f_pat = (continue, p: Pat.t) => {
+    let p: Pat.t = continue(p);
+    switch (p.term) {
+    | Asc(x, _) when !display.show_ascriptions => x
+    /* as in an expression */
+    | _ => p
+    };
+  };
+  (
+    display.show_implicit_quantifiers
+      ? program : ImplicitQuantification.strip_exp(program)
+  )
+  |> (e => Any.written_apart(Exp(e)))
+  |> Any.is_exp
+  |> Option.value_exn
+  |> Exp.map_term(~f_exp, ~f_pat)
+  |> as_read;
+};
+
+/* A display hides of a program only what its switches say. */
+let hides_only_what_is_switched_off = (display, program) => {
+  let display = {
+    ...display,
+    ExpToSegment.Settings.cut_types: false,
+  };
+  let shown = shown_program(display, program);
+  Printed.equal.exp(
+    without_hidden(display, program),
+    without_hidden(display, shown),
+  )
+  || QCheck.Test.fail_reportf(
+       "More than the switches say is hidden in:\n%s\nof:\n%s",
+       defensive_print(shown),
+       defensive_print(program),
+     );
 };
