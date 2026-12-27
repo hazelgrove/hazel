@@ -290,6 +290,29 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   };
 };
 
+/* A missing operator comes just before the second operand, even when
+   a newline or comment splits one word into two. Restore any typed space
+   before the separator and leave a new comment next to the caret. */
+let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
+  let put = insert_shard(~auto_indent, ~id, ~d=Left, char, _, ~root);
+  let gap =
+    char == Token.linebreak || Token.is_comment_delim(char)
+      ? Siblings.neighbor(Left, z.relatives.siblings) : None;
+  switch (gap) {
+  | Some(Grout({ shape: Concave, _ })) =>
+    let (id, z) = take_grout(~accept=_ => true, z) |> Option.value_exn;
+    let side: Direction.t = char == Token.linebreak ? Left : Right;
+    Zipper.put_down_seg(
+      side,
+      [Piece.Grout(Grout.mk(~id, Concave))],
+      put(z),
+    );
+  | None
+  | Some(Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_)) =>
+    put(z)
+  };
+};
+
 /* This is special-case logic for advancing the caret to between
  * the quotes in newly-created stringlits. This should be done
  * before regrouting to avoid annoying edge cases. */
@@ -391,7 +414,7 @@ let split =
   | None
   | Some(Grout(_) | Tile(_) | Secondary(_) | Projector(_)) =>
     z
-    |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
+    |> insert_at_caret(~auto_indent, ~id=Id.mk(), char, ~root)
     |> move_into_string_or_comment(char)
   };
 };
@@ -485,7 +508,7 @@ let insert_or_append =
       switch (appendability) {
       | None =>
         let (id, z') = preserve_grout_id(char, z);
-        let z' = insert_shard(~auto_indent, ~id, ~d=Left, char, z', ~root);
+        let z' = insert_at_caret(~auto_indent, ~id, char, z', ~root);
         /* What the bracket is to hold keeps it apart from the one there */
         let hole = [Piece.mk_grout(Convex)];
         Some(
