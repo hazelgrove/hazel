@@ -2578,7 +2578,11 @@ let qcheck_dependencies = {
             Option.is_some(hit(~parent, cache, now, current)),
             expected,
           );
+        /* An unbound name must survive an extension before the
+           next change of scope binds it. */
+        let parent = Some(project(before, List.drop(current, 1)));
         agrees(None)
+        && agrees(Some(project(~parent, before, current)))
         && List.for_all(
              [0, 1, 2],
              ~f=n => {

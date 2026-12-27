@@ -828,6 +828,24 @@ let cache_after_edits = (~definitions, ~edits, ~reads) => {
   String.length(Stdlib.Marshal.to_string(last, []));
 };
 
+/* After its last read, the first a is no longer a dependency of
+   the intervening members. Only that first definition contains 1. */
+let shadowed_member_test = () => {
+  let members =
+    List.init(40, ~f=i => Printf.sprintf("let b%d = %d; ", i, 100 + i))
+    |> String.concat;
+  let exp =
+    AtOnce.exp(
+      "module M = { let a = 1; let _ = a; " ++ members ++ "let a = 5 } in M.b0",
+    );
+  let (_, prev, _) = work(exp);
+  let edited = replace_int_lit(~from=1, ~to_=71, exp);
+  check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
+  let (result, _, steps) = work(~prev, edited);
+  check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
+  within_budget("edit before a shadowing binding", ~budget=120, steps);
+};
+
 let cache_size_test = () =>
   within_budget(
     "Cache after edits",
@@ -878,6 +896,7 @@ let tests = (
     test_case("Cache size after edits", `Quick, cache_size_test),
     test_case("Cache releases shared scopes", `Quick, shared_scope_test),
     test_case("Cache with two names", `Quick, two_names_test),
+    test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
