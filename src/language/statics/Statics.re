@@ -5764,7 +5764,7 @@ and utpat_to_info_map =
      `duplicate_binders`: names bound more than once by the enclosing
      binder list (`poly a, a`) or alias head (`type E(a, a)`); a `Var`
      among them is marked, as duplicate pattern variables are. */
-  let ids = IdTagged.(own_ids(ids(utpat)));
+  let ids = IdTagged.ids(utpat);
   let term = IdTagged.term_of(utpat);
   let rec status_for_node =
           (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
@@ -5925,7 +5925,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: IdTagged.place(param),
+                  id: TPat.rep_id(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -5969,7 +5969,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: IdTagged.place(tp),
+                  id: TPat.rep_id(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
