@@ -1180,10 +1180,12 @@ let partition_segment =
               ~default=false,
               ~f=Piece.is_linebreak,
             ) =>
-        let current = List.rev([p, ...acc]);
+        /* Multiline closers anchor at the end of the blank line's
+           indentation. Keep it with the form that owns the closer. */
+        let current = List.rev_append([p, ...acc], spaces);
         go(
           [(current, List.rev(incomplete_acc)), ...parts],
-          rest,
+          after_spaces,
           [],
           [],
           0,
@@ -2146,7 +2148,7 @@ let rec complete_segment =
              @ middle_insertions(chosen)
              @ wrap_ins;
            /* aggregate-append viz anchor: the partition's last piece (the
-              trailing linebreak for blank-line partitions) */
+              linebreak or its indentation for blank-line partitions) */
            let aggregate_anchor = List.last(subseg);
            let wrap_inserts =
              wraps

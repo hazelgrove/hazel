@@ -204,7 +204,8 @@ and go_part =
   /* A flush sibling must stay no deeper than the first unfinished
      tile after indentation. Shallow completion preserves its id. */
   let next_boundary = ref(None);
-  let complete_trimmed_seg = shallow_complete_segment(trim_non_content(seg));
+  let trimmed = trim_non_content(seg);
+  let complete_trimmed_seg = shallow_complete_segment(trimmed);
   let context = compute_context(complete_trimmed_seg);
   /* Mark pieces whose immediate predecessor (in the trimmed segment)
      is a linebreak: a run of linebreaks must share one indent, not
@@ -296,7 +297,7 @@ and go_part =
                   Option.is_none(next_boundary^) && Id.equal(tile.id, t.id) =>
               /* A blank line separates the parts regardless of depth. */
               let blank =
-                Option.exists(List.last(seg), ~f=Piece.is_linebreak);
+                Option.exists(List.last(trimmed), ~f=Piece.is_linebreak);
               next_boundary := Some(blank ? base + 2 : level);
             | _ => ()
             };
