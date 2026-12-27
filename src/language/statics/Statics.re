@@ -2015,13 +2015,11 @@ and uexp_to_info_map_core =
                  List.is_empty(info.marks)
                );
           let (hint_elab, m) =
+            /* Discard any inserted casts along with the rejected hint.
+               Its own id is the one with the program entry. */
             in_program(
-              hint_elab =>
-                {
-                  ...hint_elab,
-                  term: EmptyHole,
-                },
-              hint_elab,
+              e => {...e, term: EmptyHole},
+              hint.user_term,
               m,
             );
           (

@@ -141,9 +141,16 @@ let corpus = () => {
   List.iter(files, ~f=check_file);
 };
 
+let check_hint = () => {
+  open Language.IdTagged.FreshGrammar;
+  let hint = Exp.tuple_entries([Unlabeled(Exp.label_lit("x")), Exp.labeled'(Label.empty_hole(), Exp.label_lit("x"))]);
+  ProgramEntries.check(Exp.hinted_test(Exp.empty_hole(), hint));
+};
+
 let tests = (
   "Evaluator.ProgramEntries",
   [
+    Alcotest.test_case("A rejected hint with an inserted cast", `Quick, check_hint),
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
