@@ -540,7 +540,7 @@ let retype = (side: Util.Direction.t, text, i, z) =>
       |> perform(_, Insert(String.of_char(text.[i])));
 
 /* Report the first disagreement in code or term, on entry or after retyping. */
-let first_disagreement = (case: case): option((stage, difference)) => {
+let first_disagreement = (~check=_ => (), case: case): option((stage, difference)) => {
   let text = text_of(case.tree);
   let read = read_whole(text);
   let compare = (stage, enter) =>
@@ -549,7 +549,9 @@ let first_disagreement = (case: case): option((stage, difference)) => {
     | z =>
       switch (difference(text, read, z)) {
       | None => Ok(z)
-      | Some(d) => Error((stage, d))
+      | Some(d) =>
+        check(z);
+        Error((stage, d));
       }
     };
   let initial = compare(Entering, () => entered(case));
@@ -847,31 +849,6 @@ let arb_case = (~size) =>
       })
     )
   );
-
-/* However its pieces arrived, the program must read whole before and after retyping a character. */
-let typed_in_any_order = (~skipped, case) =>
-  switch (first_disagreement(case)) {
-  | None => true
-  | Some(failure) when is_known_exception(case, failure) =>
-    QuickAndSlow.reach(skipped);
-    true;
-  | Some(failure) =>
-    QCheck.Test.fail_reportf("typed_in_any_order: %s", show_failure(failure))
-  };
-
-let any_order = {
-  let skipped = QuickAndSlow.aim("excused");
-  let cases = size => arb_case(~size);
-  QuickAndSlow.law(
-    ~aims=[skipped],
-    ~quick=5,
-    ~count=2000,
-    ~slow_cases=cases(5),
-    "pieces in any order agree with reading whole before and after retyping",
-    cases(3),
-    typed_in_any_order(~skipped),
-  );
-};
 
 let example_case = (~speed=`Quick, { name, covers, examples, _ }: exception_) =>
   Alcotest.test_case(name, speed, () =>
@@ -1313,6 +1290,45 @@ let fault_of = (text, z): option(fault) => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   text_is_expected(text, seg)
     ? settlement_fault(~root=Exp, z, seg) : Some(Other_text(print(seg)));
+};
+
+/* Even when ownership is disputed, every sort and hole must be up to date. */
+let settled_despite_disagreement = z => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  switch (settlement_fault(~root=Exp, z, seg)) {
+  | None => ()
+  | Some(fault) =>
+    QCheck.Test.fail_reportf(
+      "settled_despite_disagreement: %S, %s",
+      print(seg),
+      show_fault(fault),
+    )
+  };
+};
+
+/* However its pieces arrived, the program must read whole before and after retyping a character. */
+let typed_in_any_order = (~skipped, case) =>
+  switch (first_disagreement(~check=settled_despite_disagreement, case)) {
+  | None => true
+  | Some(failure) when is_known_exception(case, failure) =>
+    QuickAndSlow.reach(skipped);
+    true;
+  | Some(failure) =>
+    QCheck.Test.fail_reportf("typed_in_any_order: %s", show_failure(failure))
+  };
+
+let any_order = {
+  let skipped = QuickAndSlow.aim("excused");
+  let cases = size => arb_case(~size);
+  QuickAndSlow.law(
+    ~aims=[skipped],
+    ~quick=5,
+    ~count=2000,
+    ~slow_cases=cases(5),
+    "pieces in any order agree with reading whole before and after retyping",
+    cases(3),
+    typed_in_any_order(~skipped),
+  );
 };
 
 let rec tokens_in = (seg: Segment.t): list(string) =>
@@ -2305,6 +2321,7 @@ let changed_reads_whole = (~skipped, change, z) => {
   let except = pair => {
     let skip = delimiter_taken_for_change(change, pair);
     if (skip) {
+      settled_despite_disagreement(z);
       Option.iter(skipped, ~f=QuickAndSlow.reach);
     };
     skip;
@@ -2329,7 +2346,10 @@ let change_and_restore =
   let back = retype_word(z, ~side, ~at, ~word=into, ~into=word);
   (
     is_word(word.[0]) && Form.Expansion.is_leading(word)
-      ? lost_keyword_frees_its_delimiters(z)
+      ? {
+        settled_despite_disagreement(z);
+        lost_keyword_frees_its_delimiters(z);
+      }
       : changed_reads_whole(~skipped, change, z)
   )
   && changed_back_reads_whole(text, back);
