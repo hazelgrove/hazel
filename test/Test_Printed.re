@@ -105,7 +105,16 @@ let normal_form_tests =
       is_normal_form(Typ(ty))
     );
 
-let read = AtOnce.exp;
+/* Only the marker-aware reader turns every printed missing operator back
+   into grout, including in source examples and after a fast parse declines. */
+let read = text =>
+  if (String.is_substring(text, ~substring=Token.concave_hole_marker)) {
+    let z =
+      Haz3lcore.MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
+    Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  } else {
+    AtOnce.exp(text);
+  };
 
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
@@ -756,6 +765,28 @@ let postfix_unit_test =
 let tests = (
   "Printed",
   [
+    test_case(
+      "A changed type hole keeps adjacent missing operators", `Quick, () =>
+      List.iter(
+        ["1 2 3:??", "1 ? a:??"],
+        ~f=text => {
+          let original = Law.program(text);
+          let changed = Law.disguise(253, original);
+          check(
+            bool,
+            text,
+            false,
+            String.equal(Law.show(original), Law.show(changed)),
+          );
+          check(
+            bool,
+            text,
+            true,
+            Printed.equal.exp(changed, Law.read_back(changed)),
+          );
+        },
+      )
+    ),
     law_tells_sums_apart,
     postfix_unit_test,
     law_disguises_no_malformed_type,
