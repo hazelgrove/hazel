@@ -1,0 +1,86 @@
+open Language;
+open Haz3lcore;
+
+/* Page and worker have a Segment.t. Only the wire can have a delta. */
+[@deriving sexp]
+type program('a) =
+  | Pieces('a, Sort.t)
+  | Stitched(Exp.t);
+
+[@deriving sexp]
+type input('a) = {
+  program: program('a),
+  settings: CoreSettings.t,
+  ana: option(Typ.t),
+  probe_ids: Id.Map.t(unit),
+  pinned: option(list(Id.t)),
+};
+
+type value = {
+  previous: option(Segment.t),
+  /* local parse hint */ input: input(Segment.t),
+  prev: EvaluatorState.incr_eval,
+};
+type batch = list((string, value));
+type t = {
+  request_id: int,
+  batch,
+};
+
+[@deriving sexp]
+type update =
+  | Load(Segment.t)
+  | Change(int, EditIdentity.edit);
+
+[@deriving sexp]
+type posted = {
+  request_id: int,
+  batch: list((string, (input(update), option(int)))),
+};
+
+type prepared = {
+  expr: Exp.t,
+  eval_info_map: EvalInfo.t,
+  prev: EvaluatorState.incr_eval,
+};
+let input:
+  (
+    ~settings: CoreSettings.t,
+    ~ana: option(Typ.t),
+    ~pinned: option(list(Id.t)),
+    CachedStatics.t
+  ) =>
+  input(Segment.t);
+let prepare: value => prepared;
+let of_statics:
+  (
+    ~prev: EvaluatorState.incr_eval,
+    ~pinned: option(list(Id.t)),
+    CachedStatics.t
+  ) =>
+  prepared;
+
+/* What one side remembers of the other: per cell the last source, with the
+   request that brought it, and the caches of finished evaluations. The page
+   and the worker each hold one, and keep them in step by the functions below. */
+type copies;
+let empty: copies;
+/* The page's step: each source as an edit of the last one posted, or whole if
+   there is none. */
+let post: (copies, t) => (copies, posted);
+/* The worker's step. None if an edit was made against a source that this side
+   does not have: nothing is taken then, and the page is to post in full. */
+let receive: (copies, posted) => option((copies, t));
+/* The step of both sides when the request with this number has its results. */
+let finished:
+  (
+    copies,
+    int,
+    list(
+      (
+        string,
+        Util.Result.t((Exp.t, EvaluatorState.t), ProgramResult.error),
+      ),
+    )
+  ) =>
+  copies;

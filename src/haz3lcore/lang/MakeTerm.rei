@@ -99,6 +99,7 @@ let for_projection:
   );
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
+  root: Language.Sort.t,
   source: Segment.t,
   completed: Segment.t,
 };
@@ -116,3 +117,6 @@ let from_zip_for_sem_with_completion:
   (~previous: Segment.t=?, Zipper.t, ~root: Language.Sort.t) =>
   (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;
+let from_source:
+  (~root: Language.Sort.t, ~previous: Segment.t=?, Segment.t) =>
+  (t, completion_snapshot);

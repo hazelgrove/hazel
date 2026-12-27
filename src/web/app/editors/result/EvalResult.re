@@ -372,6 +372,7 @@ module Update = {
   let calculate =
       (
         ~settings: CoreSettings.t,
+        ~ana=?,
         ~queue_worker: option(WorkerServer.Request.value => int),
         ~pinned: option(list(Id.t)),
         ~result_row=true,
@@ -444,24 +445,11 @@ module Update = {
      * that an edit cut short has sent is not added: entries hold for each
      * other only when one evaluation made or reused them all. */
     let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
-    /* Project statics to the serializable slice the incremental evaluator
-     * needs. The raw info_map can't cross postMessage because LivelitCtx
-     * entries contain OCaml closures. Lazy so unchanged updates skip
-     * going through the info map. */
-    let eval_info_map =
-      lazy(
-        EvalInfo.of_info_map(
-          ~targets=Calc.get_value(targets),
-          ~probe_all=Calc.get_value(settings).probe_all,
-          ~pinned=Calc.get_value(pinned),
-          statics.info_map,
-        )
-      );
     let asked = ref(asked);
     let result =
       result
       |> {
-        let.calc_t elab = elab
+        let.calc_t _ = elab
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
         and.calc _ = targets
@@ -476,8 +464,14 @@ module Update = {
           asked :=
             Some(
               queue_worker({
-                expr: elab,
-                eval_info_map: Lazy.force(eval_info_map),
+                previous: None,
+                input:
+                  WorkerProgram.input(
+                    ~settings,
+                    ~ana,
+                    ~pinned=Calc.get_value(pinned),
+                    statics,
+                  ),
                 prev: prev_incr,
               }),
             );
@@ -485,11 +479,13 @@ module Update = {
         // Using the main thread:
         | None =>
           switch (
-            WorkerServer.evaluate_sync({
-              expr: elab,
-              eval_info_map: Lazy.force(eval_info_map),
-              prev: prev_incr,
-            })
+            WorkerServer.evaluate_sync(
+              WorkerProgram.of_statics(
+                ~pinned=Calc.get_value(pinned),
+                ~prev=prev_incr,
+                statics,
+              ),
+            )
           ) {
           | Ok((exp, state)) =>
             ProgramResult.ResultOk(

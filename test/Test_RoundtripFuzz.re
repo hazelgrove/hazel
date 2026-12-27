@@ -369,6 +369,15 @@ let two_modules = (~root) => {
   );
 };
 
+let option_program = (~root) => {
+  let sep = Sort.equal(root, Mod) ? ";\n" : " in\n";
+  "type Opt(a) = N + S(a)"
+  ++ sep
+  ++ "let x : Opt(Int) = S(1)"
+  ++ sep
+  ++ "case x | N => 0 | S(n) => n end";
+};
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
@@ -480,6 +489,7 @@ let item_programs = (~root): array(string) => {
         "module M : { let a : Int; let b : Bool } = { let (a, b) = (1, true); let x = a }"
         ++ sep
         ++ " M.a",
+        option_program(~root),
       |],
       programs_with_tests(~root),
     );

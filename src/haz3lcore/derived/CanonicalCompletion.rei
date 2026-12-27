@@ -94,3 +94,5 @@ let complete_items: (~sort: Sort.t, Segment.t) => completion_result;
 /* complete_items, with the last programs' results kept. [root]: the editor's
    root sort */
 let for_editor: (~root: Sort.t, Segment.t) => completion_result;
+/* For cold replay of complete_items in tests. */
+let clear_items: unit => unit;

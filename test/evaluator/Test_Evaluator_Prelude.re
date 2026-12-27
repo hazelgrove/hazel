@@ -193,15 +193,16 @@ let calls_made = (~step_limit: int, term: Exp.t): list(list(Id.t)) => {
   };
 };
 
-/* A singleton tuple inserted by statics takes the source id. The call,
-   binding or test inside it gets a fresh id at each elaboration, and a
-   reused result has the one from the run before. */
 let both_unwritten = (ids, a, b) =>
   !Id.Set.mem(ids, a) && !Id.Set.mem(ids, b);
 
-/* At each probe, the same values from the same calls with the same bindings,
-   in the same order, and the same word for the pinned call (Sample.mk_pinned).
-   Times and step counts can differ. */
+/* Checks that two runs have the same samples: at each probe, the
+   same values from the same calls with the same bindings, in the same order,
+   and the same word for the pinned call (Sample.mk_pinned).
+   Not the times and the numbers of steps, which tell runs apart. Nor the id
+   of a call outside the written ids: for instance, a call lifted into
+   a singleton tuple gets an id derived from the written one. WorkerProgram
+   separately checks that independent elaborations agree on these ids. */
 let check_same_samples =
     (
       msg: string,

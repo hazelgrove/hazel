@@ -20,7 +20,8 @@ type record = {
   sent_at: float, /* precise_timestamp ms at post; used to derive latency */
   latency: option(Core.Time_ns.Span.t),
   /* The worker's own time inside the evaluator, so the gap to `latency` is the
-   * queue + result serialization + transfer. */
+   * queue + parsing and type checking in the worker + result serialization +
+   * transfer. */
   eval: option(Core.Time_ns.Span.t),
   status,
   req_bytes: Core.Byte_units.t,

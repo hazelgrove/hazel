@@ -113,6 +113,7 @@ let restore = (before: Segment.t, after: Segment.t): Segment.t => {
 
 /* Each skip counts unchanged pieces after the preceding change. Shards
    can share an id, so positions on the wire always count pieces. */
+[@deriving sexp]
 type edit = list(change)
 and change =
   | Replace(int, int, Segment.t)

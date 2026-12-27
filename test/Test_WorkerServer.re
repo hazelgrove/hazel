@@ -148,6 +148,23 @@ let test_span_yojson = (): test_case(_) =>
     },
   );
 
+let request =
+    (~key="cell", ~prev=IncrEval.empty, ~probe_ids=Id.Map.empty, exp: Exp.t)
+    : (WorkerServer.key, WorkerServer.Request.value) => (
+  key,
+  {
+    previous: None,
+    input: {
+      program: Stitched(exp),
+      settings: CoreSettings.on,
+      pinned: None,
+      ana: None,
+      probe_ids,
+    },
+    prev,
+  },
+);
+
 /* A request that covers only some keys must not drop the rest of the one in
  * flight: Next onto a task slide re-requested YourImpl alone, and HiddenTests
  * never got its result. */
@@ -156,11 +173,7 @@ let test_supersede_keeps_other_keys = () =>
     "supersede keeps the other keys of the request in flight",
     `Quick,
     () => {
-      let value: WorkerServer.Request.value = {
-        expr: parse("1"),
-        eval_info_map: EvalInfo.empty,
-        prev: IncrEval.empty,
-      };
+      let value = snd(request(parse("1")));
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
         on_result: r =>
@@ -176,6 +189,7 @@ let test_supersede_keeps_other_keys = () =>
         },
         callbacks: callbacks("old"),
         ack_retries: 0,
+        repaired: false,
       };
       let (batch, merged) =
         Web.WorkerClient.supersede(
@@ -202,11 +216,7 @@ let test_supersede_keeps_other_keys = () =>
 
 /* Shared fixtures for the supersede tests: callbacks that log which caller
  * each key's reply, timeout, ack and stream was routed to. */
-let supersede_value = (): WorkerServer.Request.value => {
-  expr: parse("1"),
-  eval_info_map: EvalInfo.empty,
-  prev: IncrEval.empty,
-};
+let supersede_value = () => snd(request(parse("1")));
 
 let logging_callbacks =
     (log: ref(list((string, string, string))), caller)
@@ -228,6 +238,7 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
   },
   callbacks,
   ack_retries: 0,
+  repaired: false,
 };
 
 /* Fire every callback for [keys], in a fixed order. */
@@ -320,6 +331,7 @@ let test_supersede_twice = () =>
         },
         callbacks: cb_b,
         ack_retries: 0,
+        repaired: false,
       };
       let (batch_c, cb_c) =
         Web.WorkerClient.supersede(
@@ -396,21 +408,6 @@ let test_cancel_drops_in_flight = () =>
  * large or its previous evaluation was expensive. Uses id-preserving edits —
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
-let request =
-    (~key="cell", ~prev=IncrEval.empty, exp: Exp.t)
-    : (WorkerServer.key, WorkerServer.Request.value) => {
-  let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
-  (
-    key,
-    {
-      expr: elab,
-      eval_info_map:
-        Test_Evaluator_Incremental.eval_info_of_statics(info_map),
-      prev,
-    },
-  );
-};
-
 /* The cache that the worker's evaluation of a request leaves. */
 let run = (~prev=?, exp: Exp.t) => {
   let (_, value) = request(~prev?, exp);
@@ -487,7 +484,7 @@ let fib_src = fib ++ "fib(19) + 1";
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
     "an expensive small program reuses its last evaluation",
-    `Quick,
+    `Slow,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
       let (_, req1) = request(exp1);
@@ -495,7 +492,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         bool,
         "small enough that the size gate alone would skip incremental",
         true,
-        Id.Map.length(req1.eval_info_map.statics)
+        Id.Map.length(WorkerProgram.prepare(req1).eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
       let incr1 = run(exp1);
@@ -519,7 +516,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
 
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
-      let fib_id = fib_19_id(req2.expr);
+      let fib_id = fib_19_id(WorkerProgram.prepare(req2).expr);
       let incr2 = run(~prev=incr1, exp2);
       check(
         bool,
@@ -541,9 +538,9 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
     },
   );
 
-let test_cheap_small_program_skips_reuse = (): test_case(_) =>
+let test_small_program_cost_gate = (): test_case(_) =>
   test_case(
-    "a cheap small program still evaluates from scratch",
+    "a small program reuses only at the cost threshold",
     `Quick,
     () => {
       let exp1 =
@@ -566,13 +563,23 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
           Test_Evaluator_Incremental.rerun(~prev=incr1, exp2),
         ),
       );
-      let incr2 = run(~prev=incr1, exp2);
-      check(
-        bool,
-        "the worker evaluates it all anyway",
-        true,
-        Id.Map.is_empty(incr2.reused),
-      );
+      /* Exercise the boundary with a real reusable entry. The slow
+         fib case above also checks that evaluation records its cost. */
+      let reuses = steps =>
+        !
+          Id.Map.is_empty(
+            run(
+              ~prev={
+                ...incr1,
+                steps,
+              },
+              exp2,
+            ).
+              reused,
+          );
+      let limit = WorkerServer.incremental_min_prev_steps;
+      check(bool, "one step below", false, reuses(limit - 1));
+      check(bool, "at the threshold", true, reuses(limit));
     },
   );
 
@@ -612,7 +619,7 @@ module Loop = {
 
   /* Run f with the globals a worker has. f gets a way to send a request, and
    * the messages posted to the page since it last asked. */
-  let with_worker = f => {
+  let with_messages = (~step_limit=?, f) => {
     let posted = ref([]);
     let globals = [
       ("onmessage", Js.Unsafe.inject(Js.null)),
@@ -653,8 +660,8 @@ module Loop = {
     set(globals);
     /* those of the worker before */
     queued := 0;
-    WorkerServer.install_message_handler();
-    let send = (request: WorkerServer.Request.t) =>
+    WorkerServer.install_message_handler(~step_limit?, ());
+    let post = message =>
       ignore(
         Js.Unsafe.meth_call(
           Js.Unsafe.global,
@@ -664,7 +671,7 @@ module Loop = {
               (
                 "data",
                 Js.Unsafe.inject(
-                  WorkerServer.Active.encode_request(Evaluate(request)),
+                  WorkerServer.Active.encode_request(message),
                 ),
               ),
             |]),
@@ -677,8 +684,23 @@ module Loop = {
       posted := [];
       messages;
     };
-    Exn.protect(~f=() => f(~send, ~take_posted), ~finally=() => set(saved));
+    Exn.protect(~f=() => f(~post, ~take_posted), ~finally=() => set(saved));
   };
+
+  let with_wire = (~step_limit=?, f) =>
+    with_messages(~step_limit?, (~post, ~take_posted) =>
+      f(~send=request => post(Evaluate(request)), ~take_posted)
+    );
+
+  let with_worker = (~step_limit=?, f) =>
+    with_wire(~step_limit?, (~send, ~take_posted) =>
+      f(
+        ~send=
+          request =>
+            send(snd(WorkerProgram.post(WorkerProgram.empty, request))),
+        ~take_posted,
+      )
+    );
 
   let run_slice = () => {
     check(int, "one slice at a time", 1, queued^);
@@ -695,36 +717,106 @@ module Loop = {
       drain(~ran=ran + 1, ());
     };
 
+  /* Advance the page's deadlines alongside the worker clock without
+     waiting for real seconds. A cancelled timer cannot fire. */
+  let with_timers = f => {
+    let timers = ref([]);
+    let next = ref(0);
+    let install = (name, fn) => {
+      let original = Js.Unsafe.get(Js.Unsafe.global, name);
+      Js.Unsafe.set(Js.Unsafe.global, name, fn);
+      () => Js.Unsafe.set(Js.Unsafe.global, name, original);
+    };
+    let set =
+      install(
+        "setTimeout",
+        Js.wrap_callback((fn, ms) => {
+          incr(next);
+          timers :=
+            [(next^, now^ +. Js.float_of_number(ms), fn), ...timers^];
+          next^;
+        }),
+      );
+    let remove = id =>
+      timers := List.filter(timers^, ~f=((k, _, _)) => k != id);
+    let clear = install("clearTimeout", Js.wrap_callback(remove));
+    let rec advance_to = end_time =>
+      switch (
+        List.min_elt(timers^, ~compare=((_, a, _), (_, b, _)) =>
+          Float.compare(a, b)
+        )
+      ) {
+      | Some((id, due, fn)) when Float.(due <= end_time) =>
+        remove(id);
+        now := due;
+        ignore(Js.Unsafe.fun_call(fn, [||]));
+        advance_to(end_time);
+      | None
+      | Some(_) => now := end_time
+      };
+    let saved = now^;
+    Exn.protect(
+      ~f=() => f(ms => advance_to(now^ +. ms)),
+      ~finally=
+        () => {
+          now := saved;
+          set();
+          clear();
+        },
+    );
+  };
+
+  let restart = () => {
+    queued := 0;
+    WorkerServer.install_message_handler();
+    Js_of_ocaml.Js.Unsafe.meth_call(
+      Web.WorkerClient.get_worker(),
+      "onerror",
+      [|Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.null)|],
+    )
+    |> ignore;
+  };
+
   /* Run f with this worker as the one that WorkerClient talks to. f gets a way
    * to hand the page what the worker has posted. */
-  let with_client = (f: (~receive: unit => unit) => unit) =>
-    with_worker((~send, ~take_posted) => {
+  let with_client =
+      (
+        ~transmit=(send, request) => send(request),
+        ~before=_ => (),
+        f: (~receive: unit => unit) => unit,
+      ) =>
+    with_messages((~post, ~take_posted) => {
       let set_on_request = value =>
         Js.Unsafe.set(Js.Unsafe.global, "on_worker_request", value);
       let on_request = (_, message) => {
-        let WorkerServer.ClientMessage.Evaluate(request) =
-          WorkerServer.Active.decode_request(message);
-        send(request);
+        switch (WorkerServer.Active.decode_request(message)) {
+        | Cancel(_) as msg => post(msg)
+        | Evaluate(request) => transmit(r => post(Evaluate(r)), request)
+        };
       };
       set_on_request(Js.Unsafe.inject(Js.wrap_callback(on_request)));
       let receive = () =>
-        List.iter(take_posted(), ~f=message =>
-          ignore(
-            Js.Unsafe.meth_call(
-              Web.WorkerClient.get_worker(),
-              "onmessage",
-              [|
-                Js.Unsafe.obj([|
-                  (
-                    "data",
-                    Js.Unsafe.inject(
-                      WorkerServer.Active.encode_response(message),
+        List.iter(
+          take_posted(),
+          ~f=message => {
+            before(message);
+            ignore(
+              Js.Unsafe.meth_call(
+                Web.WorkerClient.get_worker(),
+                "onmessage",
+                [|
+                  Js.Unsafe.obj([|
+                    (
+                      "data",
+                      Js.Unsafe.inject(
+                        WorkerServer.Active.encode_response(message),
+                      ),
                     ),
-                  ),
-                |]),
-              |],
-            ),
-          )
+                  |]),
+                |],
+              ),
+            );
+          },
         );
       Exn.protect(
         ~f=() => f(~receive),
@@ -739,6 +831,9 @@ module Loop = {
 
 let show_message = (msg: WorkerServer.ServerMessage.t): option(string) =>
   switch (msg) {
+  | Checking(_)
+  | Checked(_) => None
+  | NeedFull(_) => Some("resync")
   | Ack({ request_id }) => Some(Printf.sprintf("ack %d", request_id))
   | Stream({ request_id, _ }) =>
     Some(Printf.sprintf("stream %d", request_id))
@@ -768,7 +863,7 @@ let test_request_among_slices = (): test_case(_) =>
         batch: [request(Test_Evaluator_Prelude.parse_exp(src))],
       };
       let slow = request_of(1, fib ++ "fib(9) + 1");
-      let quick = request_of(2, "1 + 2");
+
       Loop.with_worker((~send, ~take_posted) => {
         let shown = () => List.filter_map(take_posted(), ~f=show_message);
         send(slow);
@@ -781,17 +876,24 @@ let test_request_among_slices = (): test_case(_) =>
         );
         check(bool, "it takes several slices", true, slices > 3);
         for (before in 0 to slices) {
-          send(slow);
+          let n = 2 + before * 2;
+          send({
+            ...slow,
+            request_id: n,
+          });
           for (_ in 1 to before) {
             Loop.run_slice();
           };
           ignore(take_posted());
-          send(quick);
+          send(request_of(n + 1, "1 + 2"));
           ignore(Loop.drain());
           check(
             list(string),
             Printf.sprintf("sent after %d of %d slices", before, slices),
-            ["ack 2", "result 2: 3"],
+            [
+              Printf.sprintf("ack %d", n + 1),
+              Printf.sprintf("result %d: 3", n + 1),
+            ],
             shown(),
           );
         };
@@ -800,38 +902,44 @@ let test_request_among_slices = (): test_case(_) =>
   );
 
 /* The keys streamed and the results, each with the time since the batch
- * began, when a slice takes 100 ms. */
-let streamed = (batch): list((int, string)) =>
-  Loop.with_worker((~send, ~take_posted) => {
-    Loop.now := 0.;
-    send({
-      request_id: 1,
-      batch,
-    });
-    /* the start of the batch */
-    Loop.run_slice();
-    let rec go = acc => {
-      let acc =
-        acc
-        @ List.filter_map(take_posted(), ~f=msg =>
-            switch (msg) {
-            | WorkerServer.ServerMessage.Stream({ key, _ }) =>
-              Some((Float.to_int(Loop.now^), key))
-            | Result(_) => Some((Float.to_int(Loop.now^), "result"))
-            | Ack(_)
-            | Coverage(_) => None
-            }
-          );
-      if (Loop.queued^ == 0) {
-        acc;
-      } else {
-        Loop.now := Loop.now^ +. 100.;
-        Loop.run_slice();
-        go(acc);
+ * began, when a slice takes 125 ms. */
+let streamed = (~step_limit=?, batch): list((int, string)) =>
+  Loop.with_worker(
+    ~step_limit?,
+    (~send, ~take_posted) => {
+      Loop.now := 0.;
+      send({
+        request_id: 1,
+        batch,
+      });
+      /* the start of the batch */
+      Loop.run_slice();
+      let rec go = acc => {
+        let acc =
+          acc
+          @ List.filter_map(take_posted(), ~f=msg =>
+              switch (msg) {
+              | WorkerServer.ServerMessage.Stream({ key, _ }) =>
+                Some((Float.to_int(Loop.now^), key))
+              | Result(_) => Some((Float.to_int(Loop.now^), "result"))
+              | NeedFull(_) => fail("unexpected resync")
+              | Checking(_)
+              | Checked(_)
+              | Ack(_)
+              | Coverage(_) => None
+              }
+            );
+        if (Loop.queued^ == 0) {
+          acc;
+        } else {
+          Loop.now := Loop.now^ +. 125.;
+          Loop.run_slice();
+          go(acc);
+        };
       };
-    };
-    go([]);
-  });
+      go([]);
+    },
+  );
 
 let test_streams_when_due = (): test_case(_) =>
   test_case(
@@ -840,7 +948,7 @@ let test_streams_when_due = (): test_case(_) =>
     () => {
       let posts =
         streamed([
-          request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(14)")),
+          request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(13)")),
         ]);
       check(
         list(pair(int, string)),
@@ -893,40 +1001,14 @@ let test_failed_item_streams = (): test_case(_) =>
     "what a failed cell did is streamed, however short it ran",
     `Quick,
     () => {
-      let (key, value) =
-        request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(3)"));
-      /* a call that no program can write, once fib is done */
-      let expr =
-        Exp.fresh(
-          Tuple([
-            Unlabeled(value.expr),
-            Unlabeled(
-              Exp.fresh(
-                Ap(
-                  Forward,
-                  Exp.fresh(BuiltinFun("no such builtin")),
-                  Exp.fresh(Tuple([])),
-                ),
-              ),
-            ),
-          ]),
-        );
+      /* Statics rejects an unknown builtin before evaluation. Instead
+         hit the worker's step limit after completing the first calls. */
+      let slow = request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(12)"));
       check(
         list(string),
         "its values, then the failure",
         ["cell", "result"],
-        List.map(
-          streamed([
-            (
-              key,
-              {
-                ...value,
-                expr,
-              },
-            ),
-          ]),
-          ~f=snd,
-        ),
+        List.map(streamed(~step_limit=1, [slow]), ~f=snd),
       );
     },
   );
@@ -987,22 +1069,10 @@ let test_yielding_clears_transient = (): test_case(_) =>
   test_case("yielding completion clears transient obs_trace", `Quick, () =>
     Loop.with_worker((~send, ~take_posted) => {
       let expr = Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x");
-      let eval_info_map: EvalInfo.t = {
-        ...EvalInfo.empty,
-        targets:
-          Util.Id.Map.singleton(Exp.rep_id(expr), Sample.empty_capture_spec),
-      };
       send({
         request_id: 1,
         batch: [
-          (
-            "cell",
-            {
-              expr,
-              eval_info_map,
-              prev: IncrEval.empty,
-            },
-          ),
+          request(~probe_ids=Id.Map.singleton(Exp.rep_id(expr), ()), expr),
         ],
       });
       ignore(Loop.drain());
@@ -1039,10 +1109,7 @@ let tests = [
   ),
   (
     "WorkerServer cost gate",
-    [
-      test_expensive_small_program_reuses(),
-      test_cheap_small_program_skips_reuse(),
-    ],
+    [test_expensive_small_program_reuses(), test_small_program_cost_gate()],
   ),
   (
     "WorkerServer message loop",

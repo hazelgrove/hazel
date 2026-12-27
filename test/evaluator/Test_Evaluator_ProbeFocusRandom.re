@@ -1296,6 +1296,7 @@ let answer = (s: session, how) =>
   | (_, `Time_out) =>
     take(s, Other, "time out", Live.time_out(~autoprobe_mode=s.mode))
   | ([request, ..._], `Finish) =>
+    let request = WorkerProgram.prepare(request);
     let evaluation =
       Evaluator.start_yielding_evaluation(
         ~eval_info=request.eval_info_map,

@@ -378,6 +378,7 @@ module Update = {
     let result =
       EvalResult.Update.calculate(
         ~result_row=!drawers,
+        ~ana?,
         ~settings={
           ...settings,
           assist: false,
