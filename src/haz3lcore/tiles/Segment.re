@@ -1473,6 +1473,12 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
+/* Completion can recognize the former owner of a freed delimiter
+   without adding a field to every tile. Its index distinguishes two
+   delimiters from the same form. */
+let freed_id = (t: Tile.t) =>
+  Id.derive(~salt="freed-shard-" ++ Int.to_string(Tile.l_shard(t)), t.id);
+
 /* A delimiter whose form has lost its first token, and which is a form by
  * itself where it stands (the `=` of a label, the `->` in a type, `>`), is that
  * again, as reading the text anew makes it: the `=` that a `let` took is a
@@ -1501,8 +1507,15 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
       if (Form.is_compound([token], sort)) {
         freed := true;
         let (form, own_sort) = Form.classify_label(sort, [token]);
-        let free: Tile.t = {
+        /* A later shard can acquire another opener and free a second
+           delimiter at the same index. Give this release a fresh pair
+           of ids, so both freed tokens can coexist. */
+        let t = {
+          ...t,
           id: Id.mk(),
+        };
+        let free: Tile.t = {
+          id: List.is_empty(t.children) ? t.id : freed_id(t),
           form,
           sort: own_sort,
           shards: [0],
@@ -1576,7 +1589,8 @@ let take_back = (seg: t): t => {
             Poly.equal(
               Tile.label(t),
               [Tile.token(shard, Tile.l_shard(shard))],
-            ) => (
+            )
+            && Id.equal(t.id, freed_id(shard)) => (
           Tile.l_shard(shard) > 1 ? [owed_by(shard), ...owed] : owed,
           [Piece.Tile(shard), ...acc],
           true,

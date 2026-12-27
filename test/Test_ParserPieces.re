@@ -398,14 +398,93 @@ let arb_tokens_with = (~often) => {
         oneof_list(gaps),
       )
     );
+  /* Keep descending after each comma. The ordinary token draw
+     almost never repeats a split inside a new, unfinished child.
+     Start with an outer cut for [that_are_cut] too. */
+  let nested =
+    QCheck.Gen.(
+      map3(
+        (n, opener, gap) =>
+          [("1;", " ")]
+          @ List.init(n, ~f=_ => (opener ++ "1,", gap))
+          @ [("x", "")],
+        int_range(3, 6),
+        oneof_list(["(", "[", "let x = ("]),
+        oneof_list(gaps),
+      )
+    );
   QCheck.(
     any
-    |> set_gen(Gen.oneof_weighted([(8, gen(any)), (1, operators)]))
+    |> set_gen(
+         Gen.oneof_weighted([(8, gen(any)), (1, operators), (2, nested)]),
+       )
     |> set_print(tokens_text)
   );
 };
 
 let arb_tokens = arb_tokens_with(~often=[]);
+
+let fits = (~min_segment_size=1, ~max_uncut=10, text) =>
+  switch (
+    Haz3lcore.Parser.to_segment_result(
+      ~min_segment_size,
+      ~max_uncut,
+      text,
+      ~root=Exp,
+    )
+  ) {
+  | Ok(_) => true
+  | Error(Budget_exceeded) => false
+  | Error(Typing_failed) => Alcotest.fail("typing failed during recovery")
+  };
+
+/* Measure independently of the limit. A split under two distinct
+   openers has retained an outer prefix. Only count a boundary when
+   all pending pieces belong to a single opener, or none remain. */
+let measured_work = (~min_segment_size, text) => {
+  let square = n => n * n;
+  let rec sum = (work, n, steps) =>
+    switch (steps) {
+    | [] => work + square(n)
+    | [Some([]), ...rest] => sum(work + square(n + 1), 0, rest)
+    | [Some([id, ...ids]), ...rest] when List.for_all(ids, ~f=Id.equal(id)) =>
+      sum(work + square(n + 1), 0, rest)
+    | [_, ...rest] => sum(work, n + 1, rest)
+    };
+  switch (Haz3lcore.Parser.read_steps(~min_segment_size, text, ~root=Exp)) {
+  | None => QCheck.Test.fail_reportf("unrestricted typing failed: %S", text)
+  | Some(steps) => sum(0, 0, steps)
+  };
+};
+
+let budget_law = {
+  let accepted = QuickAndSlow.aim(~minimum=80, "accepted at the boundary");
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=200,
+    ~aims=[accepted],
+    "accepted edits fit the measured work of the unrestricted reader",
+    QCheck.pair(arb_tokens, QCheck.oneof_list([1, 1, 1, 4, 10, 100])),
+    ((tokens, min_segment_size)) => {
+      let text = tokens_text(tokens);
+      let work = measured_work(~min_segment_size, text);
+      /* Try the smallest whole limit that covers this reading and
+         the largest one that does not. */
+      let limit = Float.(of_int(work) |> sqrt |> round_up |> to_int);
+      if (fits(~min_segment_size, ~max_uncut=limit, text)) {
+        QuickAndSlow.reach(accepted);
+      };
+      limit == 0
+      || !fits(~min_segment_size, ~max_uncut=limit - 1, text)
+      || QCheck.Test.fail_reportf(
+           "%S took %d, admitted with %d²",
+           text,
+           work,
+           limit - 1,
+         );
+    },
+  );
+};
 
 let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -576,20 +655,6 @@ let tests = (
       "one recovery budget across cuts inside a form",
       `Quick,
       () => {
-        let fits = (~max_uncut=10, text) =>
-          switch (
-            Haz3lcore.Parser.to_segment_result(
-              ~min_segment_size=1,
-              ~max_uncut,
-              text,
-              ~root=Exp,
-            )
-          ) {
-          | Ok(_) => true
-          | Error(Budget_exceeded) => false
-          | Error(Typing_failed) =>
-            Alcotest.fail("typing failed during recovery")
-          };
         Alcotest.(check(bool))(
           "several short pieces",
           true,
@@ -642,6 +707,16 @@ let tests = (
         );
         let before = Segment.tiles_remolded^;
         Alcotest.(check(bool))(
+          "a new opener keeps the prefix of the previous cut",
+          false,
+          fits(~max_uncut=6, "(1, (1, x"),
+        );
+        Alcotest.(check(int))(
+          "refused before entering either parenthesis",
+          before,
+          Segment.tiles_remolded^,
+        );
+        Alcotest.(check(bool))(
           "one long piece after a short one",
           false,
           fits("1 ; [1,2,3,4,5,6] ; 7"),
@@ -654,6 +729,7 @@ let tests = (
       },
     ),
   ]
+  @ budget_law
   @ zipper_law(~mistyped=false, "definitions, as typed key by key")
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")
   @ law(
