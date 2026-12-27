@@ -8,6 +8,8 @@ Run by the performance report's workflow before it measures anything.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -545,6 +547,34 @@ class WorkSides(unittest.TestCase):
         base, head = pr.work_sides({"base": None, "head": "h.js"},
                                    lambda side: self.fail("ran " + side))
         self.assertEqual((base["status"], head["status"]), ("unbuilt", "ok"))
+
+
+class ManualTiming(unittest.TestCase):
+    def test_refuses_load(self):
+        with mock.patch.object(os, "getloadavg", return_value=(pr.MAX_LOAD + 1, 0, 0)):
+            with self.assertRaisesRegex(SystemExit, f"exceeds {pr.MAX_LOAD:g}"):
+                pr.quiet_machine()
+
+    def test_two_experiments_in_order(self):
+        args = argparse.Namespace(rounds=5, reps=1, timeout=1, eval_bench=None,
+                                  base_time_harness="head")
+        commands = []
+
+        def run(cmd, *rest):
+            commands.append(cmd[3])
+            i = len(commands)
+            # Noise in the same-build run is larger than the trial's
+            # difference in x. Only y has a clear change.
+            x = 13 if i <= 10 and i % 2 else 14 if cmd[3] == "B" else 10
+            return {"results": {"x": x, "y": 20 if cmd[3] == "B" else 10}}, None
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pr, "run_json", run), \
+                mock.patch.object(os, "getloadavg", return_value=(0, 0, 0)), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            pr.manual_timing(args, {"base": "A", "head": "B"}, tmp)
+        self.assertEqual(commands, ["A"] * 10 + ["A", "B"] * 5)
+        self.assertRegex(out.getvalue(), r"x .*no difference seen")
+        self.assertRegex(out.getvalue(), r"y .*\+100.0%")
 
 
 class CompareTimings(unittest.TestCase):

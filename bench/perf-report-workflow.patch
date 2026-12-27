@@ -2,9 +2,7 @@ diff --git a/.github/workflows/perf-report.yml b/.github/workflows/perf-report.y
 index 897183a1a4..2d7b0daded 100644
 --- a/.github/workflows/perf-report.yml
 +++ b/.github/workflows/perf-report.yml
-@@ -45,11 +45,8 @@ jobs:
-       || (github.event.pull_request.draft == false
-           && (github.event.action != 'edited' || github.event.changes.base))
+@@ -47,7 +47,4 @@ jobs:
      runs-on: ubuntu-latest
 -    # Without this, GitHub's 360-min default applies. A harness that hangs is
 -    # stopped by bench/perf_report.py's per-run timeout (RUN_TIMEOUT_S); at
@@ -14,11 +12,7 @@ index 897183a1a4..2d7b0daded 100644
 +    # Each harness stops on failure. Block counts have a shorter timeout
 +    # per family (bench/perf_report.py).
      timeout-minutes: 60
-     permissions:
-       contents: read
-@@ -154,22 +151,20 @@ jobs:
- 
-       # Rounds, reps and timeout are bench/perf_report.py's defaults.
+@@ -156,11 +153,11 @@ jobs:
        # DUNE_CACHE lets the second build reuse the first's unchanged modules.
 -      # Report scripts (and missing harness files, on PRs that predate them)
 -      # come from _perf/tooling/bench so branches behind dev still run.
@@ -36,8 +30,8 @@ index 897183a1a4..2d7b0daded 100644
            done
 +          [ -f bench/eval-bench.hz ] || cp -p _perf/tooling/bench/eval-bench.hz bench/
            export DUNE_CACHE=enabled
-           bench/perf-compare.sh --out _perf/report _perf/base
- 
+@@ -168,6 +165,4 @@ jobs:
+
 -      # Against the head's bundle, with the tests beside the perf_incr.re it
 -      # was built from (the head's own, or the tooling's when the head has
 -      # none). PERF_INCR_BUNDLE makes a missing bundle a failure, not a skip.
@@ -45,5 +39,3 @@ index 897183a1a4..2d7b0daded 100644
 +      # PERF_INCR_BUNDLE makes a missing bundle a failure, not a skip.
 +      - name: Test the report harnesses
          run: |
-           PERF_INCR_BUNDLE=_perf/report/bundles/head/perf_incr.bc.js python3 -m unittest discover -s bench -p test_perf_incr.py -v
- 

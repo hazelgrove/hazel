@@ -457,14 +457,16 @@ def compare_incr(base, head):
 # --- Timings ---
 
 
-def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout):
+def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout, *, manual=False):
     """Alternating rounds. Stops at the first round that fails: a harness
     that crashed or hung once will again, and each hang costs a timeout."""
     sides = {s: {"status": "ok", "samples": {}, "skipped": {}, "rounds": 0}
              for s in ("base", "head")}
     for r in range(rounds):
         order = ["base", "head"] if r % 2 == 0 else ["head", "base"]
-        for side in order:
+        for side in (("base", "head") if manual else order):
+            if manual:
+                quiet_machine()
             out = os.path.join(scratch, f"time-{side}-{r}.json")
             cmd = (["node", "--expose-gc", "--stack-size=8192", js_by_side[side],
                     "--reps", str(reps), "--out", out]
@@ -566,6 +568,64 @@ def compare_timings(base, head, rounds, reps):
                          for k in neither],
         "significant": False,
     }
+
+
+# Only the local --time experiment uses a timing to draw a conclusion.
+MAX_LOAD = 2.0
+
+
+def quiet_machine():
+    load = os.getloadavg()[0]
+    if load > MAX_LOAD:
+        raise SystemExit(f"Use a quiet machine. One-minute load {load:.2f} exceeds {MAX_LOAD:g}.")
+
+
+def manual_difference(control, trial):
+    """Require a complete pair of experiments and a change larger than
+    twice the entire same-build range, even if its two medians coincide."""
+    if not trial["ranges_disjoint"]:
+        return False
+    samples = control["base_rounds"] + control["head_rounds"]
+    if min(samples + trial["base_rounds"] + trial["head_rounds"]) <= 0:
+        return False
+    noise = 100 * (max(samples) - min(samples)) / statistics.median(samples)
+    return abs(trial["pct"]) > max(5, 2 * noise, 2 * abs(control["pct"]))
+
+
+def timing_experiment(args, scratch, label, base, other):
+    print(label, flush=True)
+    path = os.path.join(scratch, label)
+    os.makedirs(path, exist_ok=True)
+    sides = measure_timings({"base": base, "head": other}, args.rounds,
+                            args.reps, args.eval_bench, path, args.timeout, manual=True)
+    quiet_machine()
+    if any(s["status"] != "ok" or s["skipped"] for s in sides.values()):
+        raise SystemExit("Timing failed or skipped a benchmark. No comparison.")
+    rows = compare_timings(**sides, rounds=args.rounds, reps=args.reps)["benchmarks"]
+    if any("missing" in r or len(r["base_rounds"]) != args.rounds
+           or len(r["head_rounds"]) != args.rounds for r in rows):
+        raise SystemExit("Missing benchmark in timing experiment.")
+    return {r["benchmark"]: r for r in rows}
+
+
+def manual_timing(args, js, scratch):
+    if not all(js.values()) or args.base_time_harness != "head":
+        raise SystemExit("Timing needs the same harness built on both revisions.")
+    if args.rounds < 5:
+        raise SystemExit("Use at least five rounds for --time.")
+    print(f"Use a quiet machine. Maximum one-minute load is {MAX_LOAD:g}.", flush=True)
+
+    control = timing_experiment(args, scratch, "base-base", js["base"], js["base"])
+    trial = timing_experiment(args, scratch, "base-head", js["base"], js["head"])
+    if not control or control.keys() != trial.keys():
+        raise SystemExit("Incomplete timing experiment.")
+    for name, row in trial.items():
+        same = control[name]
+        answer = fmt_pct(row["pct"]) if manual_difference(same, row) else "no difference seen"
+        samples = same["base_rounds"] + same["head_rounds"]
+        print(f"{name}  base/base {fmt_pct(same['pct'])} "
+              f"({fmt_ms(min(samples))}–{fmt_ms(max(samples))} ms)  "
+              f"{fmt_ms(row['base_median'])} → {fmt_ms(row['head_median'])} ms  {answer}")
 
 
 # --- Rendering ---
@@ -1144,7 +1204,9 @@ def main():
     ap.add_argument("--programs", nargs="+", required=True,
                     help="programs or directories of .hz files to count work on")
     ap.add_argument("--eval-bench", help="program to time evaluation of")
-    ap.add_argument("--rounds", type=positive_int, default=1)
+    ap.add_argument("--time", action="store_true",
+                    help="time on a quiet machine, first comparing the base with itself")
+    ap.add_argument("--rounds", type=positive_int)
     ap.add_argument("--reps", type=positive_int, default=1)
     ap.add_argument("--incr-rounds", type=positive_int, default=INCR_ROUNDS)
     ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
@@ -1160,6 +1222,12 @@ def main():
     os.makedirs(scratch, exist_ok=True)
     dirs = {"base": args.base_bundles, "head": args.head_bundles}
 
+    time_js = {s: bundle(d, "hazel_bench.bc.js") for s, d in dirs.items()}
+    if args.rounds is None:
+        args.rounds = 5 if args.time else 1
+    if args.time:
+        return manual_timing(args, time_js, scratch)
+
     work_js = {s: bundle(d, "perf_work.bc.js") for s, d in dirs.items()}
     base_work, head_work = work_sides(
         work_js, lambda side: measure_work(work_js[side], args.programs, scratch,
@@ -1170,7 +1238,6 @@ def main():
     incr = compare_incr(*incr_sides(incr_js, args.incr_rounds, args.incr_reps,
                                     args.programs, scratch, args.timeout))
 
-    time_js = {s: bundle(d, "hazel_bench.bc.js") for s, d in dirs.items()}
     blocks = compare_blocks(*work_sides(time_js, lambda side: measure_blocks(
         time_js[side], scratch, side, min(args.timeout, BLOCK_TIMEOUT_S), args.eval_bench)))
     if time_js["base"] and time_js["head"]:

@@ -4,7 +4,7 @@
 # checkout, run both, and compare. How the comparison is built, and how to run
 # it: docs/performance.md.
 #
-#   bench/perf-compare.sh [--rounds N] [--reps N] [--incr-rounds N]
+#   bench/perf-compare.sh [--time] [--rounds N] [--reps N] [--incr-rounds N]
 #                         [--incr-reps N] [--timeout SECONDS] [--out DIR] BASE
 #
 # BASE is a git ref, checked out as a worktree under _perf/base (removed
@@ -17,12 +17,21 @@
 # could not be measured (perf_report.py's `failures`).
 set -euo pipefail
 
+OUT=""
 REPORT_OPTS=()
+TARGETS=(perf_work perf_incr hazel_bench)
 CREATED_WORKTREE=false
 HEAD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="$HEAD/_perf/report"
+DEFAULT_OUT="$HEAD/_perf/report"
 while [ $# -gt 0 ]; do
   case "$1" in
+    --time)
+      REPORT_OPTS+=("--time")
+      TARGETS=(hazel_bench)
+      DEFAULT_OUT="$HEAD/_perf/timing"
+      # Refuse a busy host before checking out or building anything.
+      (cd "$HEAD/bench" && python3 -c 'import perf_report; perf_report.quiet_machine()')
+      shift ;;
     --rounds|--reps|--incr-rounds|--incr-reps|--timeout) REPORT_OPTS+=("$1" "$2"); shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
@@ -30,9 +39,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ $# -ne 1 ]; then
-  echo "usage: $0 [--rounds N] [--reps N] [--incr-rounds N] [--incr-reps N] [--timeout SECONDS] [--out DIR] BASE" >&2
+  echo "usage: $0 [--time] [--rounds N] [--reps N] [--incr-rounds N] [--incr-reps N] [--timeout SECONDS] [--out DIR] BASE" >&2
   exit 2
 fi
+OUT="${OUT:-$DEFAULT_OUT}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
@@ -160,7 +170,7 @@ set_harness() {
 
 for f in $HARNESS; do cp "$HEAD/bench/$f" "$BASE/bench/"; done
 FAILED=""
-for target in perf_work perf_incr hazel_bench; do
+for target in "${TARGETS[@]}"; do
   if build base "$BASE" "$target" base; then
     set_harness "$target" head
   else
@@ -186,7 +196,7 @@ fi
 # both sides' results.
 cd "$HEAD"
 own_flags=()
-for target in perf_work perf_incr hazel_bench; do
+for target in "${TARGETS[@]}"; do
   if own_harness "$target"; then own_flags+=(--base-own-harness "$target"); fi
 done
 python3 bench/perf_report.py \
