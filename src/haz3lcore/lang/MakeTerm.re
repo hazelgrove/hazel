@@ -2250,13 +2250,30 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
+  /* In a derivation, an operator that stands in for the rest of a delimiter
+     (the `-` of `->`) makes no term, only parts. A part without a form at its
+     sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+     as (Segment.remold_stray): read as a pattern, nothing would be left. */
+  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
+    switch (Aba.first_a(root), s) {
+    | (Tile(t), Drv(_))
+        when
+          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
+          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
+      Drv(Exp)
+    | _ => s
+    };
 
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
   | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
   | Bin(l, _, r) =>
-    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level))
+    Bin(
+      go_s(operand_sort(l_sort, l), l, level),
+      tiles,
+      go_s(operand_sort(r_sort, r), r, level),
+    )
   };
 };
 
