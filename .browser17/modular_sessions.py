@@ -83,7 +83,7 @@ def session(b,policy,name,trial):
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
        window.__ds=v;
-       window.__done=(t,isDS)=>{__mk(t);stamp('stat',Number(isDS))};
+       window.__done=(t,isDS)=>{__mk(t);__stat(Number(isDS))};
     }""",policy=='DefStatics')
     try:
         cdp=ctx.new_cdp_session(p)

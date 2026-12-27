@@ -1,16 +1,26 @@
-name: Hazel standing demand
+name: Browser undo measurements
 on:
   pull_request:
     paths: ['.browser17/**', '.github/workflows/measure-undo.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
-  release:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [adts, poly, colors]
+        gap: [65]
+    env:
+      GAP: ${{ matrix.gap }}
+      CASE: ${{ matrix.case }}
     runs-on: ubuntu-latest
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 47b795d0bcce1444548b96c45b125623852b95eb
+          ref: cf00c94ecb05d662b7169ce8bd24511375e66fdf
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -18,18 +28,28 @@ jobs:
           path: .inputs/experiment
           sparse-checkout: .browser17
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          repository: Adapton/adapton-ml
-          ref: f9d9d5429b8ce5a980d08f63e5b73b3a933924d0
-          path: .inputs/ml
-          persist-credentials: false
-      - uses: ./.github/actions/setup-hazel-toolchain
+          name: session-build
+          run-id: 52071310777
+          github-token: ${{ github.token }}
       - run: |
           cp -R .inputs/experiment/.browser17 .
-          bash .browser17/schedule.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
+          mkdir site
+          tar -xzf bundle.tgz -C site
+          python3 -m venv .pw
+          .pw/bin/pip -q install playwright==1.55.0
+          google-chrome --version
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
+          .pw/bin/python -u .browser17/modular_sessions.py | tee browser.log
+          grep -n -E "225|delay_ms" $(find src -name StaticsTiming.re) || true
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: schedules
-          path: '*.log17'
+          name: sessions-${{ matrix.case }}-${{ matrix.gap }}
+          path: |
+            browser.log
+            probe*.png
+            rows.jsonl
+            summary.txt
