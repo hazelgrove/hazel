@@ -11,9 +11,9 @@ open MenhirParser;
    to change them. Only a successful fast load counts toward coverage. */
 
 /* What the editor makes of a text, as it loads one with hole markers. */
-let editor_segment = (text: string): option(Segment.t) =>
-  MarkerParse.of_text(text, ~root=Exp)
-  |> Option.map(~f=Zipper.unselect_and_zip(~erase_buffer=true));
+let editor_zipper = (text: string): option(Zipper.t) =>
+  MarkerParse.of_text(text, ~root=Exp);
+let segment = Zipper.unselect_and_zip(~erase_buffer=true);
 
 let read = (seg: Segment.t): Exp.t => MakeTerm.go(seg).term;
 
@@ -37,6 +37,22 @@ let same_term: (Exp.t, Exp.t) => bool =
   ).
     exp;
 
+/* Loading keeps all that the text holds, as the editor does: every token as it
+   is spelled, spaces, line breaks, comments, probes and projectors. Only where
+   an empty `¿` stands between spaces may differ. */
+let same_text = (loaded: Zipper.t, editor: Zipper.t): bool => {
+  let text = z =>
+    MarkerParse.to_text(z)
+    |> String.substr_replace_all(
+         ~pattern=Token.implicit_hole_marker,
+         ~with_="",
+       );
+  String.equal(
+    text(loaded),
+    text(Zipper.remold_regrout(Left, ~root=Exp, editor)),
+  );
+};
+
 /* The tokens of a text, as Menhir's lexer has them. */
 let tokens_of = (text: string): list(string) => {
   Lexer.reset();
@@ -51,11 +67,12 @@ let tokens_of = (text: string): list(string) => {
 };
 
 /* Where Menhir's term is known to say something else than the editor, for one
-   and the same segment: only what loads counts there.
+   and the same segment: only what FastParse makes of it, and what loads,
+   counts there.
    - `⧖` in a type annotation, a module or a signature. The marker is read so
      that saved programs load fast, and loading molds what is around it.
    - `^^fold(x)`, whose trigger Menhir's term drops and FastParse puts back. */
-let only_loading_counts = (text: string): bool => {
+let menhir_term_may_differ = (text: string): bool => {
   let tokens = tokens_of(text);
   let has = token => List.mem(tokens, token, ~equal=String.equal);
   has(Token.concave_hole_marker)
@@ -73,26 +90,26 @@ let verdict = (text: string): verdict =>
   switch (menhir_term(text)) {
   | None => GivesUp
   | Some(term) =>
-    switch (editor_segment(text)) {
+    switch (editor_zipper(text)) {
     | None => Disagrees("the editor does not read it")
-    | Some(seg) =>
-      let agrees = same_term(read(seg));
+    | Some(editor) =>
+      let agrees = same_term(read(segment(editor)));
       switch (PersistentZipper.fast_load(~root=Exp, text)) {
       | Error(_) =>
-        agrees(term) || only_loading_counts(text)
+        agrees(term) || menhir_term_may_differ(text)
           ? NotLanded : Disagrees("Menhir disagrees before fallback")
       | Ok((landed, loaded)) =>
         /* Remolding can change even a segment the readers agreed on. */
-        let after = Zipper.unselect_and_zip(~erase_buffer=true, loaded);
-        if (!agrees(read(after))) {
+        if (!agrees(read(segment(loaded)))) {
           Disagrees("another program loads");
-        } else if (agrees(term)
-                   && agrees(read(landed))
-                   || only_loading_counts(text)) {
+        } else if (!same_text(loaded, editor)) {
+          Disagrees("another text loads");
+        } else if (agrees(read(landed))
+                   && (agrees(term) || menhir_term_may_differ(text))) {
           Agrees;
         } else {
           Disagrees("only loading makes it the same program");
-        };
+        }
       };
     }
   };
@@ -243,11 +260,51 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
   |> List.filter(~f=token => !String.is_empty(token));
 };
 
+/* A chain with one of its names or literals in a projector or a probe. The
+   trigger is one token, as a gap inside it is no trigger. A gap follows it: the
+   editor's own load joins `1` and `in` in `^^probe(1)in`, a known fault. */
+let gen_marked_chain: QCheck.Gen.t(list(string)) = {
+  open QCheck.Gen;
+  let is_operand =
+    List.mem(["x", "y", "A", "1", "Int", "a", "t"], ~equal=String.equal);
+  let* tokens = gen_chain;
+  let* mark =
+    oneof_list([
+      t => "^^fold(" ++ t ++ ") ",
+      t => "^^probe(" ++ t ++ ") ",
+      t => "^^probe(" ++ t ++ " :: " ++ t ++ ") ",
+    ]);
+  switch (
+    List.filter_mapi(tokens, ~f=(i, t) => is_operand(t) ? Some(i) : None)
+  ) {
+  | [] => pure(tokens)
+  | places =>
+    let+ place = oneof_list(places);
+    List.mapi(tokens, ~f=(i, t) => i == place ? mark(t) : t);
+  };
+};
+
+/* Empty brackets mostly stay `[]`: with a gap in them Menhir gives up. */
+let rec close_brackets = (tokens: list((string, string))) =>
+  switch (tokens) {
+  | [(("[" | "{") as l, " "), (("]" | "}") as r, gap), ...rest] => [
+      (l, ""),
+      ...close_brackets([(r, gap), ...rest]),
+    ]
+  | [token, ...rest] => [token, ...close_brackets(rest)]
+  | [] => []
+  };
+
 let arb_text = (~fuel=?, ()) => {
   open QCheck;
   open Gen;
   let gen = {
-    let* tokens = oneof([gen_changed_term(~fuel?, ()), gen_chain]);
+    let* tokens =
+      oneof_weighted([
+        (4, gen_changed_term(~fuel?, ())),
+        (3, gen_chain),
+        (1, gen_marked_chain),
+      ]);
     let gap =
       oneof_weighted([
         (12, pure(" ")),
@@ -255,7 +312,7 @@ let arb_text = (~fuel=?, ()) => {
         (1, oneof_list(["\n", "  ", " # c # ", "#c#"])),
       ]);
     let+ gaps = list_size(pure(List.length(tokens)), gap);
-    List.zip_exn(tokens, gaps);
+    close_brackets(List.zip_exn(tokens, gaps));
   };
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
@@ -673,6 +730,6 @@ let tests = (
     ),
     /* Measure the acceptance rate on the full sample. */
     law(~fuel=2, ~speed_level=`Quick, ~count=10, ~min_read_percent=0, ()),
-    law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20, ()),
+    law(~speed_level=`Slow, ~count=20000, ~min_read_percent=35, ()),
   ],
 );
