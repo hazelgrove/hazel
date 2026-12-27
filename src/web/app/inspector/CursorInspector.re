@@ -273,16 +273,11 @@ let view_typ_name = (~globals, name: string): Node.t =>
   |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-/* What follows the types of a message where they do not tell what is at
-   fault */
-let unsaid_view =
+/* What follows the types of a message where a label is at fault that they do
+   not show */
+let hidden_label_view =
     (~globals: Globals.t, ~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
-  ImplicitQuantification.unsaid_message(
-    ctx,
-    ~polys_shown=globals.settings.core.show_implicit_quantifiers,
-    ~ana?,
-    tys,
-  )
+  LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
   |> Option.value_map(~default=[], ~f=parts =>
        parts_view(
          ~view_type=view_type(~globals, ~ctx),
@@ -371,7 +366,7 @@ let core_mark_err_view =
           ~lifted_ty,
           ~introduced_labels,
         )
-      @ unsaid_view(~globals, ~ctx, ~ana, [syn]);
+      @ hidden_label_view(~globals, ~ctx, ~ana, [syn]);
     };
   (
     switch (m) {
@@ -413,7 +408,7 @@ let core_mark_err_view =
              ~sep=text(","),
            ),
       ]
-      @ unsaid_view(~globals, ~ctx, tys);
+      @ hidden_label_view(~globals, ~ctx, tys);
     | NoMeet(wrap, _) =>
       let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
       switch (Typ.meet(ctx, ana, syn)) {
@@ -632,7 +627,7 @@ let common_ok_view =
           ~introduced_labels,
         )
       @ (reordered ? [text(" after reordering by labels")] : [])
-      @ unsaid_view(~globals, ~ctx, ~ana, [syn]);
+      @ hidden_label_view(~globals, ~ctx, ~ana, [syn]);
     }
   )
   @ for_label_view(inferred_label);
@@ -850,7 +845,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
       ]
-      @ unsaid_view(~globals, ~ctx, ~ana, [syn])
+      @ hidden_label_view(~globals, ~ctx, ~ana, [syn])
     }
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */
@@ -1053,7 +1048,7 @@ let exp_mark_err_view =
                List.map(~f=ty => view_type(~together=tys, ty), tys),
                ~sep=text(","),
              )
-             @ unsaid_view(~globals, ~ctx, tys),
+             @ hidden_label_view(~globals, ~ctx, tys),
         ])
         |> code_box_container,
         text(

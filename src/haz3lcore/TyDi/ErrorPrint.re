@@ -42,11 +42,12 @@ module Print = {
   /* [ty], shown in [ctx] among other types, [together] (see Typ.show_vars_in):
      a type variable's tag follows its name, as `T~3f2` or `T'`. Types in
      messages go through the editor's own type printer (parenthesized
-     tuples, etc.); an unknown type or type hole is shown as "?". An outermost
-     `poly` that nobody wrote is left out, as in the inspector. Given [ctx] and
-     [together], it reads those types once for all that it then shows. */
-  let typ_among = (ctx: Ctx.t, together: list(Typ.t)): (Typ.t => string) => {
-    let shown_type = ImplicitQuantification.shown_type(ctx);
+     tuples, etc.); an unknown type or type hole is shown as "?". What shows of
+     each type, [shown_type] gives. Given [ctx] and [together], it reads those
+     types once for all that it then shows. */
+  let typ_with =
+      (~shown_type: Typ.t => Typ.t, ctx: Ctx.t, together: list(Typ.t))
+      : (Typ.t => string) => {
     let show = Typ.show_vars_in(~ctx, List.map(together, ~f=shown_type));
     ty => {
       let (segment, shown) =
@@ -82,6 +83,43 @@ module Print = {
     };
   };
 
+  let reads_alike = (ctx: Ctx.t, together: list(Typ.t)): bool => {
+    let has_implicit_poly = ty =>
+      Option.is_some(
+        ImplicitQuantification.split_implicit_poly(Typ.as_displayed(ty)),
+      );
+    /* [of_constructor]: also without a written `poly`. */
+    let alike = (~of_constructor) => {
+      let shown_type =
+        ImplicitQuantification.shown_type(~of_constructor, ctx);
+      let text = typ_with(~shown_type, ctx, together);
+      let read = Hashtbl.create((module String));
+      List.exists(
+        together,
+        ~f=ty => {
+          let ty' = Hashtbl.find_or_add(read, text(ty), ~default=() => ty);
+          !phys_equal(ty, ty')
+          && !
+               Typ.fast_equal(
+                 Typ.normalize(ctx, ty),
+                 Typ.normalize(ctx, ty'),
+               );
+        },
+      );
+    };
+    List.exists(together, ~f=has_implicit_poly)
+    && (alike(~of_constructor=false) || alike(~of_constructor=true));
+  };
+
+  /* An outermost `poly` that nobody wrote is left out, as in the inspector,
+     unless the types would read alike. */
+  let typ_among = (ctx: Ctx.t, together: list(Typ.t)): (Typ.t => string) => {
+    let shown_type =
+      reads_alike(ctx, together)
+        ? Fn.id : ImplicitQuantification.shown_type(ctx);
+    typ_with(~shown_type, ctx, together);
+  };
+
   let typ_in = (ctx: Ctx.t, ty: Typ.t): string => typ_among(ctx, [ty], ty);
   let typ = typ_in(Ctx.empty);
 };
@@ -105,7 +143,7 @@ let string_of_parts = (ctx: Ctx.t, parts: list(Message.part)): string =>
 let with_unsaid =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
     : string =>
-  switch (ImplicitQuantification.unsaid_message(ctx, ~ana?, tys)) {
+  switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
   | Some(parts) => message ++ "; " ++ string_of_parts(ctx, parts)
   | None => message
   };
