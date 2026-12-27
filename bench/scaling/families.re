@@ -425,7 +425,7 @@ let all: list(t) = [
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
-    largest: 32,
+    largest: 64,
     probed: false,
   },
   {

@@ -465,7 +465,9 @@ family's largest size and counts the work of seven stages: `parse` (text to
 zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
 `eval` (cold), `edit`, a digit typed into the middle of a program that is
 already open, through `Editor.Update` with the previous state, and `re-eval`, the
-evaluation after that edit with the cache of the first. A family whose programs
+evaluation after that edit with the cache of the first. The “after module”
+family also counts a second re-evaluation with the cache returned by the
+first edit. Both edits are below the module. A family whose programs
 the fast parser cannot read may count only statics (`statics_only`), and one that
 grows a value rather than its text only `eval` (`eval_only`).
 
