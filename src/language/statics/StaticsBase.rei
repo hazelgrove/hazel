@@ -14,7 +14,7 @@ module Map: {
   let refs_in: (t, Id.t) => Binding.s;
   let bound_in: (t, Id.t) => Binding.s;
   /* Where the name INFO refers to is bound: Info.get_binding_site, or for
-     the label of a qualified type access `M.T`, the alias declaration in
+     the label of a qualified type access `M.T`, the alias definition in
      the module, found through the map. */
   let binding_site_of: (t, Info.t) => option(Id.t);
   let ids_referencing_binding: (t, Id.t) => Id.Set.t;
