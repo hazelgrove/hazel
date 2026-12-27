@@ -3382,9 +3382,9 @@ let rec weak_head_normalize =
       | None => TypParamAp(fn_whnf, arg) |> rewrap
       }
     };
-  | ProdProjection(tuple, label) =>
-    let (_, rewrap) = unwrap(tuple);
-    let tuple = operand(tuple);
+  | ProdProjection(written, label) =>
+    let (_, rewrap) = unwrap(written);
+    let tuple = operand(written);
     let projected =
       switch (term_of(tuple), Label.name(label)) {
       /* An application left as it is blocks the projections from it. */
@@ -3392,6 +3392,7 @@ let rec weak_head_normalize =
         Some(ty)
       | (_, Some(l)) =>
         pick_entries(
+          ~written,
           ~on_variable,
           ~forms?,
           ctx,
@@ -3401,7 +3402,14 @@ let rec weak_head_normalize =
         |> Option.map(~f=go)
       /* A missing label selects nothing, but the operand still needs entries. */
       | (_, None) =>
-        pick_entries(~on_variable, ~forms?, ctx, ~pick=_ => None, tuple)
+        pick_entries(
+          ~written,
+          ~on_variable,
+          ~forms?,
+          ctx,
+          ~pick=_ => None,
+          tuple,
+        )
       };
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
@@ -3413,12 +3421,11 @@ let rec weak_head_normalize =
       let cleaned_ts = remove_duplicate_labels(~duplicate_labels, ts);
       Prod(cleaned_ts) |> rewrap;
     };
-  | ProdExtension(t1, t2) =>
+  | ProdExtension(left, right) =>
     let (_, rewrap) = unwrap(ty);
-
-    let (t1, t2) = (operand(t1), operand(t2));
-    let product =
-      pick_entries(~on_variable, ~forms?, ctx, ~pick=tys =>
+    let (t1, t2) = (operand(left), operand(right));
+    let product = written =>
+      pick_entries(~written, ~on_variable, ~forms?, ctx, ~pick=tys =>
         Some(Prod(tys) |> temp)
       );
     switch (term_of(t1), term_of(t2)) {
@@ -3426,8 +3433,8 @@ let rec weak_head_normalize =
     | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
     | _ =>
       switch (
-        Option.map(product(t1), ~f=term_of),
-        Option.map(product(t2), ~f=term_of),
+        Option.map(product(left, t1), ~f=term_of),
+        Option.map(product(right, t2), ~f=term_of),
       ) {
       | (Some(Prod(tys1)), Some(Prod(tys2))) =>
         product_extension(tys1, tys2)
@@ -3502,6 +3509,7 @@ and definition =
    the tuple, so that they can still come to be known. */
 and pick_entries =
     (
+      ~written,
       ~on_variable=ignore,
       ~forms: option(normal_forms)=?,
       ctx: Ctx.t,
@@ -3514,14 +3522,15 @@ and pick_entries =
   | (Prod(tys), _) => pick(tys)
   | (_, None) =>
     if (Option.is_some(var_of(callee(ty)))) {
-      on_variable(Some(ty));
+      on_variable(Some((ty, written)));
     };
     None;
   | (_, Some(spine)) =>
     let (ctx, tp, ty) = definition(~on_variable, ctx, spine);
     let own = TPat.tyvars_of(tp);
     let forms = Option.map(forms, ~f=under_names(own));
-    let+ picked = pick_entries(~on_variable, ~forms?, ctx, ~pick, ty);
+    let+ picked =
+      pick_entries(~written, ~on_variable, ~forms?, ctx, ~pick, ty);
     let mentions_itself = picked =>
       List.exists(free_vars(picked), ~f=List.mem(own, ~equal=TyVar.equal));
     let to_normalize = picked =>

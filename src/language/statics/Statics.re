@@ -4968,17 +4968,18 @@ and type_decl_to_info_map =
     );
   /* The definition is where a type that needs its own entries has its error, and
      no use of it: a use cannot tell this from a hole in the definition. */
+  mark_own_entries(m, decl.def, Lazy.force(decl.needs_entries_of_itself));
+}
+and mark_own_entries = (m, def, operands) =>
   List.fold(
-    decl.needs_entries_of_itself,
+    operands,
     ~init=m,
-    ~f=(m, ty) => {
-      /* Applying a deferred slot can build a fresh operand with no
-         written site. Its definition still has one. */
+    ~f=(m, (ty, written)) => {
+      /* Expanding deferred slots can give the operand a temporary id. */
       let site =
-        switch (Map.lookup_typ(Typ.rep_id(ty), m)) {
-        | Some(_) as written => written
-        | None => Map.lookup_typ(Typ.rep_id(decl.def), m)
-        };
+        List.find_map([ty, written, def], ~f=t =>
+          Map.lookup_typ(Typ.rep_id(t), m)
+        );
       switch (site) {
       | Some({ marks: [], user_term, _ }) =>
         append_mark_typ(m, user_term, [TypWantProduct(user_term)])
@@ -4987,8 +4988,7 @@ and type_decl_to_info_map =
       | None => m
       };
     },
-  );
-}
+  )
 /* Info for a type resolve_vars has already resolved: ctx binds each name
    it refers to as resolve_vars resolved it, and its binders, named apart
    there, bind as they are named.

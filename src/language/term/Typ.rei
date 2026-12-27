@@ -523,14 +523,14 @@ let under_names: (list(TyVar.t), normal_forms) => normal_forms;
    With [recursive_names] true, a name for a recursive type is itself a head,
    so `Tree(Int)` is left as it is. [on_variable] is called where a projection
    from a type variable is taken for `?`: another type can come of it once the
-   variable is known. It receives the operand, or None when an entry of
-   a recursive type may depend on variables deeper inside it. */
+   variable is known. It receives the reduced and written operands, or None
+   when an entry of a recursive type may depend on variables deeper inside it. */
 let weak_head_normalize:
   (
     ~rec_counter: int=?,
     ~apply: bool=?,
     ~recursive_names: bool=?,
-    ~on_variable: option(t) => unit=?,
+    ~on_variable: option((t, t)) => unit=?,
     ~forms: normal_forms=?,
     Ctx.t,
     t

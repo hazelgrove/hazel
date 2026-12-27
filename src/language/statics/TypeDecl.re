@@ -6,7 +6,7 @@ type t = {
   def: Typ.t,
   kind: TypKind.t,
   meaning: Typ.alias_def,
-  needs_entries_of_itself: list(Typ.t),
+  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   typ: Typ.t,
 };
 
@@ -40,9 +40,9 @@ let needs_entries_of_itself = (ctx, name, body) => {
   /* None means some field may depend on a variable. It tells us neither
      which variable nor whether that field was selected. */
   let on_variable = operand =>
-    Option.iter(operand, ~f=ty =>
+    Option.iter(operand, ~f=((ty, _) as pair) =>
       switch (Typ.var_of(Typ.callee(ty))) {
-      | Some(x) when TyVar.equal(name, x) => operands := [ty, ...operands^]
+      | Some(x) when TyVar.equal(name, x) => operands := [pair, ...operands^]
       | Some(_)
       | None => ()
       }
@@ -130,10 +130,10 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
        let meaning = Typ.recursive_def(binder, typ_fun);
        let (typ, needs_entries_of_itself) =
          switch (meaning) {
-         | Plain => (typ_fun, [])
+         | Plain => (typ_fun, lazy([]))
          | Recursive(typ_rec) => (
              typ_rec,
-             needs_entries_of_itself(ctx_def, name, body),
+             lazy(needs_entries_of_itself(ctx_def, name, body)),
            )
          };
        {

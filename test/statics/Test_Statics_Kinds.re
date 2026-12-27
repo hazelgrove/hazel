@@ -1206,7 +1206,7 @@ let tests = (
       [
         (
           "type A(s,t) = A(s,_)(t).b in 1",
-          ["Tuple projection: TypWantProduct"],
+          ["Type parameter application: TypWantProduct"],
         ),
         ("type A = (rec b -> A).? in 1", ["Type variable: TypWantProduct"]),
         (
@@ -1231,18 +1231,23 @@ let tests = (
       ],
     ),
     Alcotest.test_case(
-      "The error for a deferred operand names the written definition",
-      `Quick,
-      () =>
+      "The error names the written operand of the projection", `Quick, () =>
       Alcotest.(check(list(string)))(
         "deferred operand",
-        ["Expected a tuple type, found type (A(s, _)(t)).b"],
-        messages(statics(parse_exp("type A(s,t) = A(s,_)(t).b in 1"))),
+        [
+          "Expected a tuple type, found type A(s, _)(t)",
+          "Type variable Nope is not bound",
+        ],
+        messages(
+          statics(parse_exp("type A(s,t) = (A(s,_)(t).b ... Nope.c) in 1")),
+        ),
       )
     ),
+    /* dev reports a tuple error here. Reducing the recursive entry
+       loses which variable blocked its selected field. */
     skip_known_bug(
       ~fixed_errors=1,
-      "Selecting a field through a recursive tuple hides the alias it needs",
+      "A recursive tuple hides an alias error that dev reports",
       "type A = (rec R -> (b=(c=A.d, e=R.b))).b.c in 1",
     ),
     skip_known_bug(
