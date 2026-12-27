@@ -214,21 +214,31 @@ let token_case = {
   open QCheck.Gen;
   let full = QCheck_Util.arb_exp_full(~size=3, ~fuel=2, ()).gen;
   let items = QCheck_Util.arb_exp_full(~size=2, ~fuel=2, ~items=true, ()).gen;
+  /* A module item contributes no neighbor. This lets the bad item
+     stand alone, first, last or between two signature members. */
+  let neighbor =
+    map(
+      (e: Exp.t) =>
+        switch (e.term) {
+        | TyAlias(_, { term: Sig(members), _ }, _) => members
+        | _ => []
+        },
+      items,
+    );
   let* token = oneof_list(tokens);
+  /* A token for the item itself has no Menhir constructor. */
+  let signature = {
+    let+ (before, after) = pair(neighbor, neighbor);
+    G.Exp.asc(
+      G.Exp.empty_hole(),
+      Typ.fresh(Sig(before @ [G.Sig.invalid(token), ...after])),
+    );
+  };
   let+ e =
     oneof_weighted([
       (6, items),
       (3, full),
-      /* A token for the item itself has no Menhir constructor. */
-      (
-        1,
-        return(
-          G.Exp.asc(
-            G.Exp.empty_hole(),
-            Typ.fresh(Sig([G.Sig.invalid(token)])),
-          ),
-        ),
-      ),
+      (1, signature),
       (1, return(G.Exp.module_([G.Mod.invalid(token)]))),
     ]);
   (token, change(token, e));

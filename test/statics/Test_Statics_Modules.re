@@ -1421,6 +1421,34 @@ let test_definition_type_exports =
     },
   );
 
+let marks = src =>
+  List.concat_map(errors(statics(parse_exp(src))), ~f=snd);
+
+let check_marks = (src, expected) => {
+  Alcotest.(check(list(testable_issue)))(
+    src,
+    expected,
+    List.map(marks(src), ~f=m => Marks([m])),
+  );
+};
+
+let test_invalid_sig_items =
+  Alcotest.test_case("An invalid signature item has its own error", `Quick, () =>
+    List.iter(
+      [
+        ("{ _ }", "_"),
+        ("{ 3 }", "3"),
+        ("{ let x : Int; foo; let y : Int }", "foo"),
+        ("{ module M : Int; M }", "M"),
+      ],
+      ~f=((sig_, token)) =>
+      check_marks(
+        "type S = " ++ sig_ ++ " in 1",
+        [Marks([BadToken(token)])],
+      )
+    )
+  );
+
 /* The errors of a signature's items: a use before the member is declared,
    a definition whose value does not have the member's type, and a type
    function used as a type, marked once, at the use. */
@@ -1429,15 +1457,6 @@ let test_sig_type_member_errors =
     "a signature's type member is checked where it is used",
     `Quick,
     () => {
-      let marks = src =>
-        List.concat_map(errors(statics(parse_exp(src))), ~f=snd);
-      let check_marks = (src, expected) =>
-        Alcotest.(check(list(testable_issue)))(
-          src,
-          expected,
-          List.map(marks(src), ~f=m => Marks([m])),
-        );
-      check_marks("type S = { _ } in ()", [Marks([BadToken("_")])]);
       check_marks(
         {|module M : { let y : T; type T = Int; let x : T } = { let y = 1; let x = 3 } in M.x|},
         [Marks([TypFreeTypeVariable("T")])],
@@ -1661,6 +1680,7 @@ let tests = (
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
     test_sig_type_member_in_scope,
+    test_invalid_sig_items,
     test_sig_type_member_errors,
     test_definition_type_exports,
     test_sig_line_reaches_item,
