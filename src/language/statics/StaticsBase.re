@@ -847,8 +847,8 @@ let rec refined_by_binder =
   let go = refined_by_binder(ctx, m);
   let unknown = Unknown(Internal) |> Typ.temp;
   let info = p => Map.lookup_pat(Pat.rep_id(p), m);
-  /* Whether an entry's label is marked as one the tuple should not have:
-     unexpected, or repeated */
+  /* Whether an entry's label is marked as one the tuple should not have. The
+     elaboration has no repeated ones (TupleEntry.take_repeated_labels). */
   let label_is_marked = (entry: TupleEntry.t(Pat.t)) =>
     switch (entry) {
     | Labeled(_, { term: Label(_), _ } as l, _) =>
@@ -886,10 +886,10 @@ let rec refined_by_binder =
     found^;
   };
   /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
-     a name that is not marked says what the label is:
-     any other label is left out, though ty may be open and so would take it.
-     Where it is only a guess that this is the entry's place, its form says
-     nothing, but a type written on it does. */
+     a name that is not marked says what the label is: any other label is left
+     out, though ty may be open and so would take it. Where it is only a guess
+     that this is the entry's place, its form says nothing, but a type written on
+     it does. */
   let entry =
       (~is_guess, ty: TupleEntry.t(Typ.t), p: TupleEntry.t(Pat.t))
       : TupleEntry.t(Typ.t) =>
