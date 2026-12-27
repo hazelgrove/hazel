@@ -5458,6 +5458,41 @@ let module_member_tests = (
       },
     ),
     test_case(
+      "the recovered probe still names the inserted piece",
+      `Quick,
+      () => {
+        let recover = (z, text) =>
+          switch (
+            CompositionGo.Local.PerformUtils.introduce_slow(
+              ~root=Exp,
+              z,
+              text,
+            )
+          ) {
+          | Error(e) => fail(Action.Failure.show(e))
+          | Ok(z) =>
+            switch (z.refractors.manuals) {
+            | [(id, _)] =>
+              check(
+                bool,
+                text,
+                true,
+                Option.is_some(Segment.find_ctx(Zipper.zip(z), id)),
+              )
+            | _ => fail("expected one manual in " ++ text)
+            }
+          };
+        recover(Zipper.init(), "^^probe(1 + 2)");
+        let selected =
+          Zipper.replace_and_select(
+            Left,
+            Zipper.zip(mk_zipper("1")),
+            Zipper.unzip([]),
+          );
+        recover(selected, "^^statics(1)");
+      },
+    ),
+    test_case(
       "reject several compact sums before starting recovery",
       `Quick,
       () => {

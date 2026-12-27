@@ -788,15 +788,17 @@ module Local = {
 
     /* Settled here and not by Perform, as the statics of the program are asked
        for next. */
-    let splice = (~d: Direction.t, ~root, z: Zipper.t, segment: Segment.t) =>
-      Zipper.insert_segment(
-        z,
-        pad_fusing_edges(
-          z,
-          EditIdentity.reuse(z.selection.content, segment),
-        ),
-      )
+    let splice =
+        (~d: Direction.t, ~root, ~pin=Fn.id, z: Zipper.t, segment: Segment.t) => {
+      /* A probe in the submitted code names a newly parsed piece.
+         Substituting the old piece here would strand that probe. */
+      let pinned: Zipper.t = pin(z);
+      let segment =
+        phys_equal(z.refractors.manuals, pinned.refractors.manuals)
+          ? EditIdentity.reuse(z.selection.content, segment) : segment;
+      Zipper.insert_segment(pinned, pad_fusing_edges(z, segment))
       |> Settle.go(~was=z, ~d, ~root);
+    };
 
     let rec introduce =
             (
@@ -918,7 +920,7 @@ module Local = {
         );
       } else {
         switch (Parser.recover(code, ~root)) {
-        | Ok(segment)
+        | Ok((segment, _))
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -926,7 +928,16 @@ module Local = {
               ++ reserved_word_note(code),
             ),
           )
-        | Ok(segment) => Ok(splice(~d=Left, ~root=splice_root, z, segment))
+        | Ok((segment, manuals)) =>
+          Ok(
+            splice(
+              ~d=Left,
+              ~root=splice_root,
+              ~pin=Zipper.update_manuals(were => manuals @ were),
+              z,
+              segment,
+            ),
+          )
         | Error(Budget_exceeded) =>
           Error(
             Action.Failure.Composition_action_failure(

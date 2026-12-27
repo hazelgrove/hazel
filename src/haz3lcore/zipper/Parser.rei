@@ -35,7 +35,7 @@ type read_error =
   | Typing_failed;
 let recover:
   (~observe: Zipper.t => unit=?, string, ~root: Sort.t) =>
-  Core.result(Segment.t, read_error);
+  Core.result((Segment.t, Refractors.RefractorList.t), read_error);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
 let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;

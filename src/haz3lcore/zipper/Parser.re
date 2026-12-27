@@ -770,8 +770,17 @@ let to_pieces = (~min_segment_size=?, str, ~root) =>
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
+let read_segment = (~min_segment_size=?, ~observe=?, str, ~root) => {
+  open Util.Result.Syntax;
+  let+ (pieces, { manuals, _ }) =
+    read_in_pieces(~min_segment_size?, ~observe?, str, ~root);
+  (join_pieces(pieces), manuals);
+};
+
 let to_segment = (~min_segment_size=?, str, ~root) =>
-  to_pieces(~min_segment_size?, str, ~root) |> Option.map(~f=join_pieces);
+  read_segment(~min_segment_size?, str, ~root)
+  |> Result.ok
+  |> Option.map(~f=fst);
 
 /* Decide before the first key. Try every blank during recovery:
    otherwise a temporary cut inside each item can repeatedly displace
@@ -779,8 +788,7 @@ let to_segment = (~min_segment_size=?, str, ~root) =>
 let recover = (~observe=?, str, ~root) =>
   recovery_cost(~root, str) > recovery_limit
     ? Error(Budget_exceeded)
-    : read_in_pieces(~observe?, ~min_segment_size=1, str, ~root)
-      |> Result.map(~f=((pieces, _)) => join_pieces(pieces));
+    : read_segment(~observe?, ~min_segment_size=1, str, ~root);
 
 /* An open quote or bracket needs typing at the caret: splicing a
    segment parsed in isolation leaves the caret after its closing quote.
@@ -899,9 +907,8 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ (pieces, { manuals, _ }) =
-    read_in_pieces(clipboard, ~root) |> Result.ok;
-  Zipper.insert_segment(z, join_pieces(pieces))
+  let+ (segment, manuals) = read_segment(clipboard, ~root) |> Result.ok;
+  Zipper.insert_segment(z, segment)
   |> ZipperBase.update_manuals(were => manuals @ were);
 };
 
