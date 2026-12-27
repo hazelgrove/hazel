@@ -8,7 +8,8 @@ counted as differences. In `src` this merge had no conflict.
 
 **Not the commit this job was given.** 8cc0930766 says that it joins the row, but its files are those
 of #2888 and #2884 alone: the last merge names the other sixteen as ancestors and keeps none of their
-code (`git diff 5b75b492fa 8cc0930766` is empty). It must not be landed as the row. It was built
+code (`git diff 5b75b492fa 8cc0930766` is empty). If it were landed, git would
+also count the sixteen as merged. It was built
 too, as it has the newest repairs of #2888 and #2884, which the end does not have yet. Where they
 change an answer, the table says so.
 
@@ -35,7 +36,7 @@ descriptions. The build of 8cc0930766 only confirms whether a change is in #2888
 
 | Program | What to do | dev | the end of the row | From | Program is |
 |---|---|---|---|---|---|
-| `fun x -> x - (-5)` ● ▸ | open the function in the result | `x - (- 5)` | `x - (-5)` | #2900 | valid |
+| `fun x -> x - (-5)` ● | open the function in the result | `x - (- 5)` | `x - (-5)` | #2900 | valid |
 | `let n = -5 in fun x -> n(x)` ▸ | run | `-5 (x)`, which means `-(5(x))` | `(-5)(x)` | #2900 | has a type error |
 | `fun x : Int -> x` ▸ | `./hazel run` | `fun x:((Int)):(Int) -> x` | `fun x:Int:Int -> x` (the type is still there twice) | #2895 | valid |
 | `fun x -> module M = { let y = x } in M.y` ▸ | run | `let M = … in M.y` | `module M = … in M.y` | #2898 | valid |
@@ -129,8 +130,8 @@ Work, as counts of `bench/perf-compare.sh` (block counts; every run gives the sa
 
 ## What stays wrong
 
-- 38 of the 428 programs typed back half first: nearly all are a `case` whose front comes last, the rest
-  `hint`, a module's `{`, and a string whose first quote comes last.
+- 38 of the 428 programs typed back half first: 24 are a `case` whose front comes last (38 on dev), the
+  rest `hint`, a module's `{`, and a string whose first quote comes last.
 - `let x = ^^probe(a)in x` without the space gives the name `ain`. A line commented out and in again loses its
   probe. In a file, `-^^probe(1 + 2)` is still `-1 + 2`. All three are as on dev.
 - `./hazel run` shows the type of a function's argument twice: `fun x:Int:Int -> x`.
@@ -159,15 +160,15 @@ Work, as counts of `bench/perf-compare.sh` (block counts; every run gives the sa
 ## The ideas of the row
 
 - **The text decides the program.** Which form a token belongs to follows from the text alone, and no longer
-  from the order in which it was typed. For finished programs this is a law, checked on random programs.
+  from the order in which it was typed; for finished programs a law checks this on random ones.
 - **One step puts things right after every edit.** An edit can take a delimiter from its form or leave a hole
-  behind. Every edit now ends in the same step that repairs this, where each action used to do its own.
+  behind. Every edit now ends in one shared step that repairs this.
 - **The editor is the judge, the fast parser only its shortcut.** Where the fast parser would read a text in
-  another way than typing does, it declines. The editor then reads the text.
+  another another way than typing does, it declines, and the editor reads the text. So a file means what typing it would mean.
 - **What is printed can be read back.** Results, the stepper and the formatter print parentheses where the
   editor's own precedences need them, and nowhere else. So printing, reading and printing again gives the same text.
 - **Unfinished code stays unfinished.** The printer does not close a parenthesis or add a hole that nobody wrote.
-  An unfinished form is shown as far as it goes.
+  It shows an unfinished form as far as it goes.
 - **One function knows where an unfinished form ends.** Hazel already completes unfinished programs in order to run them. The
   formatter and the indentation now ask that function, so they keep the line breaks that matter.
 - **Finished pieces are put aside while the rest is read.** A text that has to be typed in was gone over
