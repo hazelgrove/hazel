@@ -3,29 +3,7 @@ open Util;
 open OptUtil.Syntax;
 open Poly;
 
-/* What Form.Expansion.typed asks about the place of the caret. */
-let place = (z: t, ~root): Form.Expansion.place => {
-  local: Relatives.sort(~root, z.relatives),
-  parent: Ancestors.sort(root, z.relatives.ancestors),
-  in_case:
-    lazy(
-      List.exists(
-        ~f=
-          (p: Piece.t) =>
-            switch (p) {
-            | Tile({ shards: [0], _ } as t) => Tile.is_case(t)
-            | Tile(_)
-            | Grout(_)
-            | Secondary(_)
-            | Projector(_) => false
-            },
-        fst(z.relatives.siblings),
-      )
-      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
-           Form.has_label_of(a.form, Case)
-         )
-    ),
-};
+let place = Zipper.place;
 
 let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
@@ -53,21 +31,9 @@ let insert_shard_core =
     )
     : t => {
   let z = destroy_selection(z);
-  if (Token.is_secondary(t)) {
-    let z = put_down([Piece.mk_secondary(id, t)], z);
-    if (auto_indent && t == Token.linebreak) {
-      insert_indentation_spaces(~linebreak_id=id, z);
-    } else {
-      z;
-    };
-  } else {
-    let (sort, label, delim_d) = Form.Expansion.typed(place(z, ~root), t);
-    let (form, sort) = Form.classify_label(sort, label);
-    let shard =
-      Tile.split_shards(id, form, sort, List.mapi(~f=(i, _) => i, label))
-      |> (Direction.equal(delim_d, Right) ? List.last_exn : List.hd_exn);
-    put_down([Tile(shard)], z);
-  };
+  let z = put_down([Zipper.typed_piece(~id, t, z, ~root)], z);
+  auto_indent && t == Token.linebreak
+    ? insert_indentation_spaces(~linebreak_id=id, z) : z;
 };
 
 /* Insert a new shard based on token `t` on the `d`-side of the caret */
@@ -220,25 +186,23 @@ let has_multishard_right_sibling = (z: t): bool =>
  * the symbol across the hole: `::` typed into `1end` is one token, though the
  * first `:` has a hole after it, and so is `->` when its `-` comes last. */
 let step_over_hole = (char: string, z: t): t => {
-  let joins = (t: Tile.t, join) =>
-    switch (Tile.effective_label(t)) {
-    | [tok] => Token.is_potential_token(join(tok))
-    | []
-    | [_, _, ..._] => false
-    };
-  let (pre, suf) = z.relatives.siblings;
+  let joins = (d, z, join) =>
+    Option.exists(neighbor_token(d, z), ~f=t =>
+      Token.is_potential_token(join(t))
+    );
   let step = d => move(d, z) |> Option.value(~default=z);
   z.caret == Outer && Token.is_potential_operator(char)
-    ? switch (List.rev(pre), suf) {
-      | ([Grout({ shape: Convex, spaces: 0, _ }), Tile(t), ..._], _)
-          when joins(t, Token.append(_, char)) =>
-        step(Left)
-      /* Keep sibling_appendability's left bias. In >|?+ the = can
-         extend > without stepping over the hole to make =+. */
-      | ([Tile(t), ..._], _) when joins(t, Token.append(_, char)) => z
-      | (_, [Grout({ shape: Convex, spaces: 0, _ }), Tile(t), ..._])
-          when joins(t, Token.append(char)) =>
-        step(Right)
+    ? switch (Siblings.neighbors(z.relatives.siblings)) {
+      | (Some(Grout({ shape: Convex, spaces: 0, _ })), _) =>
+        let left = step(Left);
+        joins(Left, left, Token.append(_, char)) ? left : z;
+      | (_, Some(Grout({ shape: Convex, spaces: 0, _ }))) =>
+        /* Keep sibling_appendability's left bias, including when that
+           neighbor is a delimiter of the enclosing form. */
+        let right = step(Right);
+        !joins(Left, z, Token.append(_, char))
+        && joins(Right, right, Token.append(char))
+          ? right : z;
       | _ => z
       }
     : z;
@@ -268,11 +232,18 @@ let sibling_appendability = (char: string, z: t): appendability =>
  * go where it was. */
 let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
+  let protected = (g: Grout.t) =>
+    Zipper.has_manual(z, g.id)
+    && Option.is_some(Zipper.find_missing_shard(char, z));
   switch (Siblings.neighbors(z.relatives.siblings)) {
   | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (
       Id.mk(),
       z,
     )
+  /* A delimiter taken by an open form does not fill the probed hole
+     beside it. insert_shard uses the form's id for that delimiter. */
+  | (Some(Grout(g)), _) when protected(g) => (Id.mk(), z)
+  | (_, Some(Grout(g))) when protected(g) => (Id.mk(), z)
   | (Some(Grout(g)), _) => (
       g.id,
       update_siblings(
@@ -509,7 +480,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   let sort = Relatives.sort(~root, z.relatives);
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
-  let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
+  let (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
   /* Taking the selection out takes forms and tokens apart, and lets others
    * come together around it: the `let` and `in` that had the `=` between. And
    * what is left of a word can be a delimiter that a form there waits for: the
@@ -540,7 +511,10 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * terms, leading to infinite recursion in the elaborator. */
   let outer_ids =
     (
-      Siblings.zip(outside.siblings)
+      /* A tile completed by rescan has just taken a replacement for
+         the selected shard. Its id still belongs to the outside. */
+      Siblings.zip(z.relatives.siblings)
+      @ Siblings.zip(outside.siblings)
       |> Segment.incomplete_tiles
       |> List.map(~f=(t: Tile.t) => t.id)
     )
@@ -553,10 +527,14 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
             when
               !Tile.is_complete(t)
               && List.mem(outer_ids, t.id, ~equal=Poly.equal) =>
-          Piece.Tile({
-            ...t,
-            id: Id.mk(),
-          })
+          switch (Tile.effective_label(t)) {
+          | [token] => Zipper.typed_piece(~id=Id.mk(), token, z, ~root)
+          | _ =>
+            Piece.Tile({
+              ...t,
+              id: Id.mk(),
+            })
+          }
         | p => p,
       content,
     );
@@ -607,7 +585,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
     /* Delete exactly the selected characters. For a char-level selection
      * this splits the boundary tokens and keeps their exterior, leaving the
      * caret Inner at the seam when both halves survive in one token. */
-    let z = Zipper.normalize_char_selection(z);
+    let z = Zipper.normalize_char_selection(z, ~root);
     let z =
       Selection.is_empty(z.selection)
         /* Already normalized away; an Inner caret here is the seam. */
