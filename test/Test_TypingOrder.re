@@ -3824,6 +3824,14 @@ let probe_edit = {
   (prefix, target, i, actions);
 };
 
+/* Exactly one live probe remains before the save and load comparison. */
+let edited_probe_is_live = (z: Zipper.t) =>
+  switch (z.refractors.manuals) {
+  | [(id, _)] =>
+    List.mem(Segment.ids(Zipper.unselect_and_zip(z)), id, ~equal=Id.equal)
+  | _ => false
+  };
+
 let compare_probe_edit = (~saved, (prefix, target, i, actions)) => {
   let z = enter(Typed, Zipper.init(), prefix ++ target);
   let id =
@@ -3860,7 +3868,12 @@ let compare_probe_edit = (~saved, (prefix, target, i, actions)) => {
         (bare, pinned);
       },
     );
-  saved(final);
+  (edited_probe_is_live(final)
+   || QCheck.Test.fail_reportf(
+        "edited_probe_is_live: after %s",
+        Test_RoundtripFuzz.show_actions(actions),
+      ))
+  && saved(final);
 };
 
 let check_probe_save = (z: Zipper.t) => {
