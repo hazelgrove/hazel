@@ -38,6 +38,14 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
+    /* Filling an explicit probe hole transfers its id to the typed
+       operand. A splice would leave the protected hole beside it. */
+    let fills = (
+      fun
+      | Some(Piece.Grout(g)) => Zipper.has_manual(z, g.id)
+      | _ => false
+    );
+    let (l, r) = Siblings.neighbors(z.relatives.siblings);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
     let z =
@@ -57,7 +65,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
         Token.is_potential_token(Token.append(last_char, t))
       );
-    left || right;
+    left || right || fills(l) || fills(r);
   };
 };
 
@@ -125,13 +133,15 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
 
 /* Type the first of `cs`, without auto_indent, so that the input is reproduced
    faithfully, with no spaces added. Also what was typed and what is left. */
-let type_keys = (~name: string, ~root, z: Zipper.t, cs: list(string)) => {
+let type_keys =
+    (~loading=false, ~name: string, ~root, z: Zipper.t, cs: list(string)) => {
   let (keys, rest) = next_keys(z, cs);
   let z =
     try(
       keys == ["\r"]
         ? Some(z)
         : Settle.type_text(
+            ~loading,
             ~auto_indent=false,
             [String.concat(keys)],
             z,
@@ -151,6 +161,7 @@ let type_keys = (~name: string, ~root, z: Zipper.t, cs: list(string)) => {
 let to_zipper =
     (
       ~root,
+      ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
       str: string,
@@ -161,7 +172,7 @@ let to_zipper =
     | [] => Some(z)
     | [_, ..._] =>
       /* No bind: it would leave a frame on the stack for each key. */
-      switch (type_keys(~name="to_zipper", ~root, z, cs)) {
+      switch (type_keys(~loading, ~name="to_zipper", ~root, z, cs)) {
       | None => None
       | Some((z, _, cs)) => go(z, cs)
       }

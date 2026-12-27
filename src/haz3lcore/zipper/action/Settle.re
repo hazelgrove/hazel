@@ -176,11 +176,11 @@ let go =
     };
   };
 
-let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
+let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~ci, z);
+    let expanded = Triggers.insert(~loading, ~ci, z);
     let after = go(~was=z, expanded, ~root);
     /* If removing the parentheses gives the root to an outer form
        (fun x ^^probe(-> 2)), leave the invocation visible. */
@@ -194,12 +194,19 @@ let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
   };
 
 let type_text =
-    (~was: option(Zipper.t)=?, ~auto_indent=true, cs, z: Zipper.t, ~root)
+    (
+      ~loading=false,
+      ~was: option(Zipper.t)=?,
+      ~auto_indent=true,
+      cs,
+      z: Zipper.t,
+      ~root,
+    )
     : option(Zipper.t) =>
   OptUtil.fold_left_opt(
     (z, c) =>
       Insert.go(~auto_indent, c, z, ~root)
-      |> Option.map(~f=z' => trigger(go(~was=z, z', ~root), ~root)),
+      |> Option.map(~f=z' => trigger(~loading, go(~was=z, z', ~root), ~root)),
     cs,
     Option.value_map(was, ~default=z, ~f=was => go(~was, z, ~root)),
   );
