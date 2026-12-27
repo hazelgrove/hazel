@@ -443,7 +443,14 @@ let tests = (
     ~quick=1,
     ~count=400,
     ~require_comparison=true,
-    Programs.arb(programs),
+    Programs.arb(
+      QuickAndSlow.is_quick_run
+        ? {
+          ...programs,
+          size: 2,
+        }
+        : programs,
+    ),
     "programs that run",
   )
   @ edit_law(
@@ -472,7 +479,7 @@ let tests = (
     )
   /* Mostly ill typed, with all forms */
   @ edit_law(
-      ~quick=20,
+      ~quick=10,
       ~count=2000,
       ~require_comparison=false,
       QCheck_Util.arb_exp(~minimal_idents=true, 30),

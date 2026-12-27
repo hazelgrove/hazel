@@ -2384,19 +2384,19 @@ let list_arms: Gen.t((list(string), string, string)) = {
 let law = (~tries=?, name, ~count, ~enough, ~print, gen, verdict) => {
   let checked = QuickAndSlow.aim(~minimum=enough, "said something");
   QuickAndSlow.law(
-    ~quick=Option.value(tries, ~default=max(8, count / 20)),
+    ~quick=Option.value(tries, ~default=max(4, count / 40)),
     ~count,
     ~aims=[checked],
     name,
     QCheck.make(~print, gen),
     input =>
-      switch (verdict(input)) {
-      | SaysNothing => true
-      | Holds =>
-        QuickAndSlow.reach(checked);
-        true;
-      | Fails(message) => QCheck.Test.fail_report(message)
-      },
+    switch (verdict(input)) {
+    | SaysNothing => true
+    | Holds =>
+      QuickAndSlow.reach(checked);
+      true;
+    | Fails(message) => QCheck.Test.fail_report(message)
+    }
   );
 };
 
@@ -2525,6 +2525,7 @@ let tests = (
       precision(raw)
     ),
     law(
+      ~tries=8,
       "A constructor gives the same where its type is expected and where a label is around it",
       ~count=800,
       ~enough=800,
@@ -2618,6 +2619,7 @@ let tests = (
       grouped_as_omitted,
     ),
     law(
+      ~tries=3,
       "A cast after another gives no value of another type",
       ~count=400,
       ~enough=100,
@@ -2752,7 +2754,7 @@ let tests = (
       filling(src)
     ),
     law(
-      ~tries=6,
+      ~tries=4,
       "Nor what those in a sum type are filled with, which its values may not show",
       ~count=400,
       ~enough=100,

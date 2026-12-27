@@ -1438,18 +1438,16 @@ let tests = (
       },
     ),
     test_case(
-      "Moving parentheses invalidates the page's evaluation result",
-      `Quick,
-      () =>
-        check(
-          bool,
-          "same annotation trace, different probe sites",
-          false,
-          Language.Exp.fast_equal_with_annotations(
-            Exp.tuple([Language.Exp.fresh(Parens(Exp.int(1))), Exp.int(2)]),
-            Exp.tuple([Exp.int(1), Language.Exp.fresh(Parens(Exp.int(2)))]),
-          ),
-        )
+      "Moving parentheses invalidates the page's evaluation result", `Quick, () =>
+      check(
+        bool,
+        "same annotation trace, different probe sites",
+        false,
+        Language.Exp.fast_equal_with_annotations(
+          Exp.tuple([Language.Exp.fresh(Parens(Exp.int(1))), Exp.int(2)]),
+          Exp.tuple([Exp.int(1), Language.Exp.fresh(Parens(Exp.int(2)))]),
+        ),
+      )
     ),
     test_case(
       "Annotations of a type that a term holds many times",
