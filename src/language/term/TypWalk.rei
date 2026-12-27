@@ -24,13 +24,13 @@
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
      TermBase's holds_other_terms (also what FloatLitBits asks first),
      Equality.annotation_trace.
-   - Walks, by [each]: LabeledTupleStaticsHelpers.labels_in.
+   - Walks, by [each]: LabeledTupleStaticsHelpers.labels_in. By [once]:
+     Exp.each_tag.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, as_shown, resolve_vars (once under each binder, as it names
      binders apart from those around them), TyDiForms.normalize_unknowns.
    - Maps of a term's types, by [once_in_term]: Exp.replace_all_ids,
      DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
-     A walk by it: Exp.each_tag.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
      and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
