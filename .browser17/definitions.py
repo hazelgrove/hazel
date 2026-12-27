@@ -98,16 +98,16 @@ patch(view,"    let stitched_elabs = Tutorial.stitch_term(model.editors);",
     let stitched_elabs = Tutorial.stitch_term(model.editors);""")
 patch(view, """          {
             editor: {
-              editor,""", """          CellEditor.Model.{
+              editor,""", """          Language.Statics.with_definition_lane(
+            enabled ? (pos == Tutorial.HiddenTests ? 2 : 1) : 0,
+            () => {
+          {
             editor: {
               editor,""")
-patch(view,"          |> CellEditor.Update.calculate(",
-"""          |> (cell_input => Language.Statics.with_definition_lane(
-              enabled ? (pos == Tutorial.HiddenTests ? 2 : 1) : 0,
-              () => CellEditor.Update.calculate(""")
-patch(view,"               term\n             ),","""               term,
-               cell_input,
-             ))),""")
+patch(view, "               term\n             ),","""               term
+             );
+            },
+          ),""")
 patch(view, "count(user_result.warning_ids)|]", """count(user_result.warning_ids),
           Js_of_ocaml.Js.Unsafe.inject(Language.Statics.definition_requests^),
           Js_of_ocaml.Js.Unsafe.inject(Language.Statics.definition_runs^)|]""")
