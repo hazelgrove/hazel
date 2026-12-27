@@ -951,6 +951,8 @@ let settle =
       );
     switch (a) {
     | Insert(_)
+    | Destruct(_)
+    | Cut
     | ApplyCompletion(_) => trigger(z)
     | _ => z
     };

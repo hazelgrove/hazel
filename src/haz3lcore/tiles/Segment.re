@@ -1503,8 +1503,15 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
       if (Form.is_compound([token], sort)) {
         freed := true;
         let (form, own_sort) = Form.classify_label(sort, [token]);
+        /* A later shard can acquire another opener and free a second
+           delimiter at the same index. Give this release a fresh pair
+           of ids, so both freed tokens can coexist. */
+        let t = {
+          ...t,
+          id: Id.mk(),
+        };
         let free: Tile.t = {
-          id: freed_id(t),
+          id: List.is_empty(t.children) ? t.id : freed_id(t),
           form,
           sort: own_sort,
           shards: [0],

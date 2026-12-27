@@ -178,6 +178,10 @@ let expand_projector = (z: t): option(t) => {
     };
   };
   switch (List.rev(l), r) {
+  | (rest, [Tile(nt), Tile(p), ...r])
+      when !Zipper.equal_caret(z.caret, Outer) && arg(p) =>
+    /* Completing a word in its middle leaves it on the right. */
+    expand(z, rest, nt, p, r, Left)
   | ([Grout(_) as g, Tile(p), Tile(nt), ...rest], _) when arg(p) =>
     expand(z, rest, nt, p, [g, ...r], Right)
   | ([Tile(p), Tile(nt), ...rest], _) when arg(p) =>

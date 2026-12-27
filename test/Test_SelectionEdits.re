@@ -132,4 +132,27 @@ let law =
     },
   );
 
-let tests = ("Editing.Selections", law);
+let tests = (
+  "Editing.Selections",
+  law
+  @ [
+    Alcotest.test_case(
+      "switch to tokens inside a comment",
+      `Quick,
+      () => {
+        let z =
+          Test_Editing.parse_zipper("#ab¦c§#")
+          |> Test_Editing.perform(
+               _,
+               [Select(Resize(Local(Left, ByToken)))],
+             );
+        Alcotest.(check(string))(
+          "range",
+          "#abc",
+          Printer.copied(~shown=false, z).text,
+        );
+        Alcotest.(check(list(string)))("caret", [], faults(z));
+      },
+    ),
+  ],
+);

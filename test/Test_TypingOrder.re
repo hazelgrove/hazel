@@ -855,15 +855,9 @@ let chosen_when_typed = (case: case): bool =>
     },
   );
 
-/* A form still missing a delimiter takes the like one of another form, or a
-   later operator like it (a type's `->`), and keeps it: complete forms stay as
-   they are. If the other form is open already, the inner one hands it back when
-   its own is typed, but not where that is read as something else inside the
-   form: an `end` as a variable, a `|` as no rule's. Nor where two forms around
-   it have theirs already, as in `((fix (x` and ` -> a))` before the `)` between:
-   the one in the middle keeps the last. It can also take the last
-   half of a longer symbol, and lose it when the first is typed: the `>` of the
-   arrow in `f @< a -> a >`. */
+/* A form may still take another form's delimiter when entered in
+   fragments. For instance, both ends can precede both openers, or
+   one fragment can supply only the last half of an operator. */
 let delimiter_taken = (case: case): bool => {
   let forms = forms_of(case);
   let rule_between = (a: token, b: token) =>
@@ -947,27 +941,6 @@ let delimiter_taken = (case: case): bool => {
            )
       )
     }
-  );
-};
-
-/* When a delimiter is deleted, the operator like it after it takes its place,
-   as the second `>` in `f @< Int > > a`. */
-let delimiter_taken_when_deleted = (case: case): bool => {
-  let text = text_of(case.tree);
-  let i = at(text, case.retyped);
-  let is_lost = ({ word, start, _ }: token) => {
-    start <= i && i < start + String.length(word);
-  };
-  let forms = forms_of(case);
-  let is_operator = (own: token, { tokens, _ }) =>
-    switch (tokens) {
-    | [t] => t.start > own.start && String.equal(t.word, own.word)
-    | _ => false
-    };
-  List.exists(forms, ~f=({ tokens, _ }) =>
-    List.exists(List.drop(tokens, 1), ~f=own =>
-      is_lost(own) && List.exists(forms, ~f=is_operator(own))
-    )
   );
 };
 
@@ -1297,70 +1270,13 @@ let known_exceptions: list(exception_) = [
         example(
           node(
             E,
-            "(%e)",
-            [
-              node(
-                E,
-                "(%e)",
-                [node(E, "fix (%p) -> %e", [leaf(P, "x"), leaf(E, "a")])],
-              ),
-            ],
+            "of_ctx %d end",
+            [node(DE, "valid %u end", [leaf(DT, "a * 1")])],
           ),
-          ["((fix (x", ")", " -> a))"],
-          [1, 3, 2],
+          ["of_ctx valid a * 1 ", "end end"],
+          [2, 1],
         ),
-        (Entering, In_segment("(")),
-      ),
-      (
-        example(
-          node(
-            E,
-            "test %e end",
-            [node(E, "test %e end", [leaf(E, "a")])],
-          ),
-          ["test test", " a end", " end"],
-          [1, 3, 2],
-        ),
-        (Entering, In_segment("test")),
-      ),
-      (
-        example(
-          node(
-            E,
-            "(%e, b = %e)",
-            [
-              node(
-                E,
-                "let %p = %e in %e",
-                [leaf(P, "x"), leaf(E, "1"), leaf(E, "1")],
-              ),
-              leaf(E, "2"),
-            ],
-          ),
-          ["(let ", "x = 1 in 1", ", b = 2)"],
-          [1, 3, 2],
-        ),
-        (Entering, In_segment("let")),
-      ),
-    ],
-  },
-  {
-    name: "a delimiter taken when one is deleted",
-    covers: in_segment(delimiter_taken_when_deleted),
-    shows: [Retyping],
-    examples: [
-      (
-        example(
-          ~retyped=9,
-          node(
-            E,
-            "%e > %e",
-            [node(E, "f @< %t >", [leaf(T, "Int")]), leaf(E, "a")],
-          ),
-          ["", "f @< Int > > a"],
-          [1, 2],
-        ),
-        (Retyping, In_segment(">")),
+        (Entering, In_segment("of_ctx")),
       ),
     ],
   },
@@ -2484,6 +2400,7 @@ let gen_history = {
     ("f((a " ++ word ++ "))", [Type(4, ")"), Key(9, Left)]),
     (pair, [Cut(1, 2), Type(1, digit ++ closing(bracket))]),
     ("let" ++ tail, [Cut(3, 4), Type(3, " x = 1 in x")]),
+    ("let x = . " ++ digit ++ " in 2", [Key(8, Left), Type(7, "=")]),
     ("f(1)" ++ word, [Over(entry, 1, 4, tail)]),
     (name ++ " -> 3", [Over(entry, 8, 8, "Int -> Int")]),
     (name ++ " -> (1 : Int -> Int)", [Copied(17, 27, 8)]),
@@ -3457,6 +3374,10 @@ let entered_case = (~speed=`Slow, ~entry=Typed, ~retyped=0, pieces, ranks) => {
 
 /* Once exceptions (2888/F35). */
 let in_any_order = [
+  entered_case(["test test", " a end", " end"], [1, 3, 2]),
+  entered_case(["(let ", "x = 1 in 1", ", b = 2)"], [1, 3, 2]),
+  entered_case(["((fix (x", ")", " -> a))"], [1, 3, 2]),
+  entered_case(~retyped=9, ["", "f @< Int > > a"], [1, 2]),
   entered_case(["f @< a -", "> a >"], [2, 1]),
   entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
   entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
@@ -3962,6 +3883,12 @@ let gen_trigger = {
       ("", tail, keys(whole)),
       ("", "(" ++ arg ++ ")", keys(name)),
       (prefix, "(" ++ arg ++ ")", keys(suffix)),
+      (
+        prefix,
+        String.drop_prefix(suffix, 1) ++ "(" ++ arg ++ ")",
+        keys(String.prefix(suffix, 1)),
+      ),
+      (name ++ "q", "(" ++ arg ++ ")", [Destruct(Local(Left, ByChar))]),
       ("", arg ++ ")", keys(name ++ "(")),
       ("(", " + 3", keys(name ++ "(" ++ arg) @ [Put_down]),
       ("", "", keys(name ++ "(" ++ arg) @ [ApplyCompletion(All)]),
@@ -4120,6 +4047,24 @@ let range_tests = {
       },
     ),
     Alcotest.test_case(
+      "free two different delimiters from the same form",
+      `Quick,
+      () => {
+        let text = "let x = 1 in a";
+        let last =
+          List.fold(
+            [Cut(0, 3), Type(0, " y ="), Type(0, "let"), Cut(0, 3)],
+            ~init=(text, enter(Typed, Zipper.init(), text)),
+            ~f=((text, z), edit) => {
+              let (text, z) = List.last_exn(steps_from(z, text, edit));
+              check_ids(Zipper.unselect_and_zip(z));
+              (text, z);
+            },
+          );
+        ignore(MakeTerm.from_zip_for_sem(snd(last), ~root=Exp));
+      },
+    ),
+    Alcotest.test_case(
       "a loose in does not own a label's equals",
       `Quick,
       () => {
@@ -4194,6 +4139,11 @@ let range_tests = {
         };
       },
     ),
+    check(
+      "case x§\n| 1 =¦> 2\n| y => 3\nend",
+      [ToggleLineComment],
+      "#case x#\n#| 1 => 2#",
+    ),
     check("ab¦c +\n§x", [ToggleLineComment], "#abc +#\n#x#"),
     Alcotest.test_case(
       "wrap a displaced closer, then remove the wrapper",
@@ -4258,6 +4208,20 @@ let suggestions = {
         let z =
           after(suggest("1 + a¦", " * 2"), [resize(Left), Buffer(Clear)]);
         Alcotest.(check(string))("kept", "1 + a", print(Zipper.zip(z)));
+        let z =
+          after(
+            suggest("1 + ¦", "foo"),
+            [
+              Select(Resize(Local(Right, ByChar))),
+              Buffer(Clear),
+              Insert("x"),
+            ],
+          );
+        Alcotest.(check(string))(
+          "caret after dismissal",
+          "1 + x",
+          print(Zipper.zip(z)),
+        );
         let z = after(suggest("(¦", "1)"), [Buffer(Accept)]);
         Alcotest.(check(string))("accepted", "(1)", print(Zipper.zip(z)));
         let z = after(suggest("¦", "^^probe(1) + 2"), [Buffer(Accept)]);

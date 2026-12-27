@@ -7737,12 +7737,12 @@ let fold_tests = [
           ),
         ),
       );
-      /* By word it opens the fold: it goes to the front of the token first, and
-         would otherwise delete the fold with what is in it. */
+      /* The caret is in &&. Removing that token leaves an operator
+         hole (printed as a space) between the intact fold and u. */
       check(
         string,
-        "by word, the fold's content stays",
-        "t&&u",
+        "by word, both ampersands go and the fold stays closed",
+        "^^fold(t) u",
         Printer.of_segment(
           Zipper.unselect_and_zip(
             perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),

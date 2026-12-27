@@ -271,8 +271,11 @@ let rescan = (z: t): t => {
 /* What it shows is not in the code. */
 let clear_buffer = (z: t): t =>
   switch (z.selection.mode) {
-  | Buffer(Unparsed | Parsed) => {
+  | Buffer(mode) => {
       ...z,
+      /* Parsed suggestions start at an outer caret. An offset in
+         the discarded text cannot refer to the next real token. */
+      caret: mode == Parsed ? Outer : z.caret,
       selection: Selection.empty,
     }
   | Normal => z

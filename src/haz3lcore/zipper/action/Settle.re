@@ -41,12 +41,12 @@ let around_caret =
   Zipper.settle(~was, ~settled, ~root, ~d, z);
 };
 
-/* A deletion may have removed one side of an operator hole. Test
+/* A deletion may have removed one side of a hole. Test
    whether the tokens now join across it. Never cross a typed space. */
 let without_gap = (z: Zipper.t) => {
   let gap = (p: Piece.t) =>
     switch (p) {
-    | Grout({ shape: Concave, spaces: 0, id }) => !Zipper.has_manual(z, id)
+    | Grout({ spaces: 0, id, _ }) => !Zipper.has_manual(z, id)
     | _ => false
     };
   let (l, r) = z.relatives.siblings;
