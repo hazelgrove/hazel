@@ -14,10 +14,11 @@ function stamp(name, ...args) {
     const t=performance.now();
     const ev={name,t,args};
     __trace.push(ev);
-    if (name==='edit'||name==='stat') {
+    if (name==='edit'||name==='stat'||name==='refresh') {
         requestAnimationFrame(()=>requestAnimationFrame(()=>{ev.frame=performance.now()}));
     }
 }
+window.__refresh=(...v)=>stamp('refresh',...v);
 window.__stat=(...v)=>stamp('stat',...v);
 window.__edit=k=>stamp('edit',k);
 addEventListener('keydown',e=>{

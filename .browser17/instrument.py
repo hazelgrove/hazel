@@ -182,3 +182,19 @@ change('src/web/view/TutorialMode.re', [
         settings, user, tests, wrapper, cells.hidden_tests.editor.statics);
     };
     EvalRequest.request(''')])
+
+# Measure the two editor cells together. Ancillary views can also call init,
+# including on worker updates, and need not run in the same order.
+change('src/web/view/TutorialMode.re', [
+    ('    EvalRequest.request(', '''    if (statics_mode == StaticsMode.Force) {
+      let hidden = cells.hidden_tests.editor.statics;
+      let user_result = cells.user_impl.editor.statics;
+      let count = xs => Js_of_ocaml.Js.Unsafe.inject(Stdlib.List.length(xs));
+      let _ = Js_of_ocaml.Js.Unsafe.fun_call(
+        Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__refresh || function(){}"),
+        [|count(hidden.error_ids), count(hidden.warning_ids),
+          count(user_result.error_ids), count(user_result.warning_ids)|],
+      );
+      ();
+    };
+    EvalRequest.request(''')])

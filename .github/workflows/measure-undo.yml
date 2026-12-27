@@ -4,13 +4,37 @@ on:
     paths: ['.browser17/**', '.github/workflows/measure-undo.yml']
 permissions:
   contents: read
-  actions: read
 jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cf00c94ecb05d662b7169ce8bd24511375e66fdf
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .inputs/experiment
+          sparse-checkout: .browser17
+          persist-credentials: false
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - run: |
+          echo "Hazel dev base $(git rev-parse HEAD)"
+          cp -R .inputs/experiment/.browser17 .
+          python3 .browser17/instrument.py
+          dune build src --profile release
+          tar -C _build/default/src/web/www -czf bundle.tgz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: session-build
+          path: bundle.tgz
   measure:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
-        case: [group]
+        case: [eval, dot, group, adts]
     env:
       CASE: ${{ matrix.case }}
     runs-on: ubuntu-latest
@@ -27,31 +51,18 @@ jobs:
           sparse-checkout: .browser17
           persist-credentials: false
       - uses: actions/download-artifact@v4
-        id: prior
-        continue-on-error: true
         with:
-          github-token: ${{ github.token }}
-          run-id: 52036005792
-          name: measurements
-          path: .inputs/release
-      - uses: ./.github/actions/setup-hazel-toolchain
-        if: steps.prior.outcome != 'success'
+          name: session-build
       - run: |
-          echo "Hazel dev base $(git rev-parse HEAD)"
           cp -R .inputs/experiment/.browser17 .
-          if test -f .inputs/release/bundle.tgz; then
-            mkdir site
-            tar -xzf .inputs/release/bundle.tgz -C site
-          else
-            python3 .browser17/instrument.py
-            dune build src --profile release
-            ln -s _build/default/src/web/www site
-          fi
+          mkdir site
+          tar -xzf bundle.tgz -C site
           python3 -m venv .pw
           .pw/bin/pip -q install playwright==1.55.0
           google-chrome --version
           python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
           .pw/bin/python -u .browser17/sessions.py | tee browser.log
+          .pw/bin/python .browser17/summary.py . > summary.txt
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
@@ -61,3 +72,4 @@ jobs:
             browser.log
             probe*.png
             rows.jsonl
+            summary.txt

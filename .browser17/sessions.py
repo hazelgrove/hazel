@@ -39,7 +39,7 @@ def step(p,kind,keys):
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(65)
         p.keyboard.press(key)
-    p.wait_for_function("""()=>__trace.some(x=>x.name==='stat'&&x.frame&&x.t>=__trace.filter(y=>y.name==='key').at(-1).t)""",timeout=4500)
+    p.wait_for_function("""()=>__trace.some(x=>x.name==='refresh'&&x.frame&&x.t>=__trace.filter(y=>y.name==='key').at(-1).t)""",timeout=4500)
     # Leave a full debounce interval after completion to catch a stray refresh.
     ev=p.wait_for_function("""()=>{
         if(!__trace.every(x=>x.name==='key'||x.name==='fast'||x.frame))return false;
@@ -48,15 +48,18 @@ def step(p,kind,keys):
     }""",timeout=8000).json_value()
     t=[x['t'] for x in ev if x['name']=='key']
     edits=[x for x in ev if x['name']=='edit']
-    stats=[x for x in ev if x['name']=='stat']
+    refresh=[x for x in ev if x['name']=='refresh']
+    end=refresh[-1]
+    stats=[x for x in ev[:ev.index(end)] if x['name']=='stat']
+    assert len(stats)>=2,(kind,ev)
     assert len(t)==len(keys) and [x['args'][0] for x in edits]==[{undo:1,redo:2}.get(k,0) for k in keys],(kind,keys,ev)
     s=source(p)
     return dict(kind=kind,keys=keys,sha=digest(s),tail=s[-60:],events=ev,
-                hit=stats[1]['args'][0] if len(stats)>=2 else 0,fast=any(x['name']=='fast' for x in ev),
-                diag=[x['args'][1:] for x in stats[-2:]],
-                paths=[x['args'][0] for x in stats],span=t[-1]-t[0],
+                hit=stats[-1]['args'][0],fast=any(x['name']=='fast' for x in ev),
+                diag=end['args'],
+                refreshes=len(refresh),paths=[x['args'][0] for x in stats],span=t[-1]-t[0],
                 frames=[x['frame']-k for x,k in zip(edits,t)],
-                settled=stats[-1]['frame']-t[-1],elapsed=stats[-1]['frame']-t[0])
+                settled=end['frame']-t[-1],elapsed=end['frame']-t[0])
 
 def session(b,cap,name,trial):
     ctx,p=start(b,cap)
