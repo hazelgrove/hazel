@@ -3177,13 +3177,25 @@ and uexp_to_info_map_core =
         if (!requires_fixf) {
           let (def_elab, m) =
             in_program(Exp.add_name(Pat.get_var(p)), def_elab, m);
-          /* A tuple pattern can require a label left open by the
-             definition's type. Show that demand on the value, as for
-             an argument passed to a function. */
+          /* A named pattern demands a cast at an open field of (?, ?).
+             A written label hole (?=1, b=2) must stay on the value. */
+          let needs_label =
+            switch (LabeledTupleStaticsHelpers.labeled_pattern(p_elab)) {
+            | None => false
+            | Some(ps) =>
+              switch (Typ.tuple_type(MatchedTyp.head(ctx, def.elab_syn_ty))) {
+              | Entries(ts) when List.length(ts) == List.length(ps) =>
+                List.exists2_exn(ps, ts, ~f=(p, t) =>
+                  Poly.equal(Typ.label_claim(t), Open)
+                  && Option.is_some(TupleEntry.known_label_name(p))
+                )
+              | Entries(_)
+              | MayBeTuple
+              | NoTuple => false
+              }
+            };
           let (def_elab, m) =
-            if (Option.is_some(
-                  LabeledTupleStaticsHelpers.labeled_pattern(p_elab),
-                )) {
+            if (needs_label) {
               cast_in_program(
                 ascribe_argument(ctx, p_ana.ty),
                 def_elab,
