@@ -164,7 +164,7 @@ Work, as counts of `bench/perf-compare.sh` (block counts; every run gives the sa
 - **One step puts things right after every edit.** An edit can take a delimiter from its form or leave a hole
   behind. Every edit now ends in one shared step that repairs this.
 - **The editor is the judge, the fast parser only its shortcut.** Where the fast parser would read a text in
-  another another way than typing does, it declines, and the editor reads the text. So a file means what typing it would mean.
+  another way than typing does, it declines, and the editor reads the text. So a file means what typing it would mean.
 - **What is printed can be read back.** Results, the stepper and the formatter print parentheses where the
   editor's own precedences need them, and nowhere else. So printing, reading and printing again gives the same text.
 - **Unfinished code stays unfinished.** The printer does not close a parenthesis or add a hole that nobody wrote.
