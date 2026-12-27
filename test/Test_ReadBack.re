@@ -1167,19 +1167,6 @@ let invalid_input_tests = (
       )
     ),
     test_case(
-      "A module annotation keeps its expression pieces",
-      `Quick,
-      () => {
-        let text = {|x:{module x:"s"(x)}|};
-        check(
-          bool,
-          text,
-          true,
-          print_reads_back(~typed=text, Option.value_exn(Typed.read(text))),
-        );
-      },
-    ),
-    test_case(
       "The line after an unclosed signature stays outside it",
       `Quick,
       () => {
@@ -1192,22 +1179,17 @@ let invalid_input_tests = (
         );
       },
     ),
-    test_case(
-      "A missing module name before a stray operator",
-      `Quick,
-      () => {
-        let text = "x:{module !!! x : ?}";
-        check(
-          bool,
-          text,
-          true,
-          print_reads_back(~typed=text, Option.value_exn(Typed.read(text))),
-        );
-      },
-    ),
-    test_case("A tuple after a missing delimiter", `Quick, () => {
+    test_case("Grouping beside a missing delimiter", `Quick, () => {
       List.iter(
         [
+          "x:{let x let",
+          "x:{let x module",
+          "x:{let x type",
+          "1 * let x = 2 )\nz",
+          "1 * module M = 2 )\nz",
+          "1 * type T = Int )\nz",
+          "!let x = true )\nz",
+          "{ let q = let f = | x => 1 ) }",
           "(module ? = x y, x",
           "module x y,",
           "(type t = x y, x",
@@ -1228,9 +1210,20 @@ let invalid_input_tests = (
         )
       )
     }),
-    test_case("A missing separator after a signature item", `Quick, () => {
+    test_case("Signature items keep their pieces", `Quick, () => {
       List.iter(
         [
+          {|x:{module x:"s"(x)}|},
+          "x:{module !!! x : ?}",
+          "x:{proof_of 1 end; let y : Int}",
+          "x:{rec a -> {let a = 1}}",
+          "x:{let x poly; let y : Int}",
+          "x:{module _ : Int ()}",
+          "x:{module $_$ : Int () ()}",
+          "x:{module M : Int () ()}",
+          "x:{module x $_$ : (x=Int)}",
+          "x:{module x y : (x=Int)}",
+          "x:{module M rec a -> b}",
           "x:{module x !}",
           "x:{let x !}",
           "x:{type t=x !}",

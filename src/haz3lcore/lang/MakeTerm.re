@@ -2391,9 +2391,6 @@ and sig_term: unsorted => TermBase.Sig.term = {
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
     ret(SigType(tp, ty))
-  /* Like a stray expression, keep the whole type in the item's hole. */
-  | Pre(([(_, (_, [TPat(_)]))], []), Typ(_)) as tm =>
-    ret(MultiHole([Typ(typ(tm))]))
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(mp))

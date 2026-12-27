@@ -4613,8 +4613,27 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       | [first, ...rest] =>
         first
         @ List.concat(
-            List.map2_exn(ids, rest, ~f=(semi_id, item) =>
-              [mk_form(~sort=Sort.Sig, CellJoin, semi_id, [])] @ item
+            List.map3_exn(
+              ids,
+              List.tl_exn(items),
+              rest,
+              /* Keep the gap if a semicolon would read a stranded type or
+                 ascribed name as an expression, or a definition as a declaration. */
+              ~f=(semi_id, member: Sig.t, item) =>
+              switch (member.term) {
+              | MultiHole([
+                  Exp({ term: Let(_) | ModuleExp(_) | TyAlias(_), _ }),
+                ])
+              | MultiHole([Typ(_) | MPat({ term: Asc(_), _ })]) =>
+                [Piece.Grout(Grout.mk(~id=semi_id, Concave))] @ item
+              | MultiHole(_)
+              | SigModule(_)
+              | SigLet(_)
+              | SigType(_)
+              | EmptyHole
+              | Invalid(_) =>
+                [mk_form(~sort=Sort.Sig, CellJoin, semi_id, [])] @ item
+              }
             ),
           )
       };
@@ -5100,8 +5119,8 @@ let drop_crossed_parens =
     : Segment.t => {
   /* Line breaks need the original children. Inspect the ends as they
      will be after stripping synthesized shards, without stripping yet. */
-  let visible = (t: Tile.t) =>
-    switch (incomplete_mask_for_tile(masks, t)) {
+  let kept_shards = (t: Tile.t, mask: option(IdTagged.IdTag.incomplete_mask)) =>
+    switch (mask) {
     | Some({ present: [_, ..._] as shards, _ }) => {
         ...t,
         shards,
@@ -5109,6 +5128,7 @@ let drop_crossed_parens =
     | Some({ present: [], _ })
     | None => t
     };
+  let visible = t => kept_shards(t, incomplete_mask_for_tile(masks, t));
   /* A tuple directly after a missing shard would look like an
      application. Child i follows shard i. The operand outside the
      tile follows its last shard. */
@@ -5122,9 +5142,28 @@ let drop_crossed_parens =
   let is_unclosed = (t: Tile.t) =>
     !Tile.has_end(Right, t)
     && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1);
-  let is_open = (p: Piece.t) =>
+  /* Children outside the kept shards will be siblings after stripping. */
+  let rec is_open = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) => !Tile.has_end(Left, visible(t)) || is_unclosed(visible(t))
+    | Tile(t) =>
+      let mask = incomplete_mask_for_tile(masks, t);
+      let kept = kept_shards(t, mask);
+      !Tile.has_end(Left, kept)
+      || is_unclosed(kept)
+      || (
+        switch (mask) {
+        | None => false
+        | Some({ present, _ }) =>
+          List.existsi(t.children, ~f=(i, child) =>
+            (
+              List.is_empty(present)
+              || i < Tile.l_shard(kept)
+              || i >= Tile.r_shard(kept)
+            )
+            && List.exists(child, ~f=is_open)
+          )
+        }
+      );
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
