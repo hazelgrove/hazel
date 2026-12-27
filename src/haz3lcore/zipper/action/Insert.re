@@ -174,9 +174,18 @@ let parens_edge_case = (char: string, z: t): bool =>
   | ("[", Some("]" as closer), None)
   | ("(", Some(")" as closer), None) =>
     switch (z.relatives.ancestors) {
-    | [(_, (_, [Tile(t), ..._])), ..._] =>
-      Tile.effective_label(t) != [closer]
-    | _ => true
+    | [(_, (_, right)), ..._] =>
+      !
+        List.exists(
+          right,
+          ~f=
+            fun
+            | Piece.Tile(t) => Tile.effective_label(t) == [closer]
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false,
+        )
+    | [] => true
     }
   | _ => false
   };
@@ -231,6 +240,8 @@ let sibling_appendability = (char: string, z: t): appendability =>
         Token.is_potential_token(Token.append(t, char))
         && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
+  /* Let merge_or_noop see both the dot and the following digits. */
+  | (_, Some(".")) when Token.is_int(char) => None
   | (_, Some(t))
       when
         Token.is_potential_token(Token.append(char, t))

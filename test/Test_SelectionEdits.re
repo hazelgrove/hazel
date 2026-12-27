@@ -1,8 +1,8 @@
 open Haz3lcore;
 
-/* Deleting the middle of end, then or else can leave an inner caret
-   without a token. The starting programs here omit case and if. */
 let programs = [|
+  "case x | 1 => 1 end",
+  "if x then 1 else 2",
   "let abx = 1 in 22 + abx",
   "1 + 23 + 4",
   "^^fold(tu) + 25",

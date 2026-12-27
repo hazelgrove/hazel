@@ -2946,6 +2946,9 @@ let entered_case = (~speed=`Slow, ~entry=Typed, ~retyped=0, pieces, ranks) => {
 
 /* Once exceptions (2888/F35). */
 let in_any_order = [
+  entered_case(~speed=`Quick, ["let x = 1", ".2 in x"], [2, 1]),
+  entered_case(~entry=Pasted, ["let x = 1", ".2 in x"], [2, 1]),
+  entered_case(~speed=`Quick, ["f(g", "(", ") + h)"], [1, 3, 2]),
   entered_case(~speed=`Quick, ["_a", "."], [2, 1]),
   entered_case(
     ~entry=Pasted,
