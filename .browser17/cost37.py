@@ -262,7 +262,7 @@ return step37''')
 patch('if(i)c_O(c_M(a,g,m));return m','''if(i)c_O(c_M(a,g,m));
 if(globalThis.__audit37 && EX[1] && a[1]){
   globalThis.__audit37[EX[1]]=function(){
-    var ref37=ayn(0,function(){return b0e(a,By(g),term37===raw37?l:p(c,raw37))});
+    var ref37=ayn(0,function(){return b0e(a,By(g),l)});
     function diag37(ans){
       var out=[];
       for(var kind of [4,5])for(var ids=ans[kind];ids;ids=ids[2]){
@@ -352,9 +352,9 @@ patch(body37+'return kz;', '''finishBody37=function(ct){
 # definition is small. Require unchanged binder/ID, a changed RHS, a long
 # shared right suffix and an unchanged parent path. Never infer a hit from
 # the binding ID alone. Cross-check the original parsed body off the clock.
-patch('s=j[2],l=p(c,k[1]),h=bZ$(a,b,e,f,[0,By(g)],l)', '''s=j[2],raw37=k[1],term37=raw37;
-if(globalThis.__identity37 && EX[1]===1 && raw37[1][0]===16){
-  var old37=globalThis.__parsed37,right37=g[2][1][2],parent37=g[2][2],stats37=globalThis.__idStats37;
+patch('b=b7F(a[8]),d=fK.__nested?1:0,h=dsE[1];','''raw37=b7F(a[8]),term37=raw37,zip37=a[8][2][1];
+if(globalThis.__identity37 && globalThis.__idStats37 && raw37[1][0]===16){
+  var old37=globalThis.__parsed37,right37=zip37[2][1][2],parent37=zip37[2][2],stats37=globalThis.__idStats37;
   var rhs37=raw37[1][2],body37=raw37[1][3];
   if(old37 && XD(old37.term[2],raw37[2]) && XD(old37.term[1][1],raw37[1][1]) &&
       !XD(old37.term[1][2],rhs37)){
@@ -390,8 +390,8 @@ if(globalThis.__identity37 && EX[1]===1 && raw37[1][0]===16){
   }
   globalThis.__parsed37={term:term37,right:right37,parent:parent37}
 }
-var l=p(c,term37),h=bZ$(a,b,e,f,[0,By(g)],l)''')
 
+var b=term37,d=fK.__nested?1:0,h=dsE[1];''')
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
