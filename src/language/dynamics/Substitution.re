@@ -404,8 +404,7 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
    its environment into it copies the code of every function it reaches,
    once for each path there: a value holding functions defined after many
    others, as a livelit's definition does, grows by as much. */
-let in_exp_keeping_functions =
-    (env: Environment.t(Exp.t), exp: Exp.t): Exp.t => {
+let in_exp_keeping_functions = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t => {
   let outer = keep_functions^;
   keep_functions := true;
   switch (in_exp(env, exp)) {
