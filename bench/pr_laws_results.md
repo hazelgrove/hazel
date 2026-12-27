@@ -58,7 +58,7 @@ The sweep started at `a4cf3cc70f` on top of the final printing row `055f818112`.
 
 **B and K.** In `fix (x, ?=y) -> (a=1, ?=2)`, filling the holes with `a` and `b` switches the entries to `(b=2, a=1)`. At 174511 and 414947, filling with `_` nests a tuple. At 358334, filling with `a` and `b` changes 1 to 0. The same program also fails the filling check on dev, which stops on an earlier fill. At 905335, filling with `b` adds a label to the result. At 937106 the less precise program writes the tuple in the annotation's order, yet the pattern puts `a` second. Both `StaticsBase.fix_body_ana` and the elaborated binder matter. The existing exception for a stuck cast does not justify accepting a changed value.
 
-**H.** The programs have no static errors. The results contain `0:String` and `false:(b=Int, a=String):Bool`. The builtin's two uses of `Option(?)` lose the link between input, callback and result. The existing known-fault check requires a particular cast. I did not broaden it to all uses of the builtin.
+**H.** The programs have no static errors. The results contain `0:String` and `false:(b=Int, a=String):Bool`. The builtin's uses of `Option(?)` lose the link between input, callback and result. The existing known-fault check requires a particular cast. I did not broaden it to all uses of the builtin.
 
 **I.** A smaller program with Int in place of ALFAExp gives the same difference on both branches. Removing recursion in the trial made both results agree. The comparison should still detect a lost cast.
 
@@ -83,7 +83,7 @@ All 12 Python checks and 11 JavaScript report tests passed. Formatting, CI check
 
 ## Performance against dev
 
-The comparison covers the entire printing row and this branch together. Cold syntax slowed by 74% and 73%, syntax after a 500-binding edit by 24.7%, and pasting a 256-entry tuple by 22.2%. The evaluator used exactly 3,526,828 steps on both sides. The table contains all significant changes from the performance comparison at `5b29e173c9` against `cf00c94ecb`. The first two rows count V8 calls. The others give milliseconds.
+The comparison covers the entire printing row and this branch together. I used the existing dev checkout and adapted only the comparison script’s cleanup commands for Steve. Cold syntax slowed by 74% and 73%, syntax after a 500-binding edit by 24.7%, and pasting a 256-entry tuple by 22.2%. The evaluator used exactly 3,526,828 steps on both sides. The table contains all significant changes from the performance comparison at `5b29e173c9` against `cf00c94ecb`. The first two rows count V8 calls. The others give milliseconds.
 
 | Measurement | Dev | Joined branch | Change |
 |---|---:|---:|---:|
@@ -98,3 +98,19 @@ The comparison covers the entire printing row and this branch together. Cold syn
 | `paste/tuple64/makeTerm` | 2.93 (2.04–3.31) | 1.63 (1.52–1.78) | -44.4% |
 | `paste/tuple256/paste` | 9.63 (9.41–9.98) | 11.8 (11.5–11.9) | +22.2% |
 | `paste/tuple256/makeTerm` | 7.87 (7.19–8.23) | 5.49 (5.16–5.65) | -30.3% |
+
+## Workflow trial
+
+I also ran `bench/pr_laws.py` end to end at 824707 with the workflow's dev build. I used two workers capped at 2,540 MiB of old space each to fit this 6 GB machine. At 30.9 minutes the script reported an incomplete run. One worker had passed 107 laws. The other had exhausted its heap in Statics.ElabTypes, before any replay. The affected law passed all 3,000 cases alone in a fresh dev process with a 4,100 MiB old-space cap. It took 4.6 minutes and peaked at 2.75 GiB resident. A completed GitHub run remains untimed. Earlier trials at 583120 with a temporary fault in float printing correctly blamed the branch when only the branch failed, and reported an old fault when both sides failed.
+
+## Proposed pull request
+
+**Run Hazel's laws at a fresh seed on each pull request**
+
+Run each law once. If it fails, replay that law at the same seed on the base branch and, for stacked changes, on dev. Report the smallest example and how to reproduce it. Leave the job disabled until the outstanding failures are resolved.
+
+## Proposed issue
+
+**Clear the failures that would block unrelated pull requests**
+
+The same evaluator disagreement appeared at all 20 seeds. Track the prover, fixpoint labels, option_bind and recursive projection examples above. Verify that a full run fits the runner and that the base has the same law names before enabling the check.
