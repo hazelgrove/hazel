@@ -94,7 +94,7 @@ let rec values = (ty: ty): list(C.t) =>
   | Int => List.map([(-1), 0, 1, 2, 3], ~f=big)
   | SInt => List.map([(-1), 0, 1, 2, 3], ~f=n => C.SInt(n))
   | Nat => List.map([0, 1, 2, 3], ~f=big)
-  | Float => List.map([(-1.5), 0., 1., 2., 3.], ~f=x => C.Float(x))
+  | Float => List.map([(-1.5), (-0.), 0., 1., 2., 3.], ~f=x => C.Float(x))
   | String => List.map(["", "*", "**"], ~f=s => C.String(s))
   | Sum(variants) =>
     List.concat_map(variants, ~f=((ctr, arg)) =>
@@ -270,8 +270,7 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   | Int => map(big, int_range(-1, 1))
   | SInt => map(n => C.SInt(n), int_range(-1, 1))
   | Nat => map(big, int_range(0, 1))
-  /* Omit -0.0 because the repeated-arm law uses `==`, which equates it with 0.0. */
-  | Float => map(x => C.Float(x), oneof_list([(-1.5), 0., 1.]))
+  | Float => map(x => C.Float(x), oneof_list([(-1.5), (-0.), 0., 1.]))
   | String => map(s => C.String(s), oneof_list(["", "*"]))
   | Sum([]) => return(C.Truth)
   | Sum(variants) =>
@@ -350,9 +349,8 @@ let tests = (
       ),
       ((ty, arms)) =>
       List.is_empty(arms)
-      || (
-        switch (check((ty, arms)).exhaustiveness) {
-        | Inexhaustive(Pat(p)) =>
+      || {
+        let fresh = (p: Pat.t) =>
           switch (ty, p.term) {
           | (Int, Atom(Int(_)))
           | (Nat, Atom(Nat(_)))
@@ -363,13 +361,23 @@ let tests = (
           /* Neither a wildcard nor a literal of another type names
              a missing literal of this type. */
           | _ => false
-          }
-        /* These few literals cannot exhaust the type. The missing
-           case must be given as a pattern. */
-        | Exhaustive
-        | Inexhaustive(_) => false
-        }
-      )
+          };
+        /* A wildcard in a second column leaves the same literals missing. */
+        let pair: ty = Tuple([(NoLabel, ty), (NoLabel, Bool)]);
+        let rows = List.map(arms, ~f=a => C.Tuple([a, Truth]));
+        switch (
+          check((ty, arms)).exhaustiveness,
+          check((pair, rows)).exhaustiveness,
+        ) {
+        | (
+            Inexhaustive(Pat(p)),
+            Inexhaustive(Pat({ term: Tuple([first, _]), _ })),
+          ) =>
+          fresh(p) && fresh(TupleEntry.value(first))
+        /* Both matches must give an example of the expected shape. */
+        | _ => false
+        };
+      }
     ),
     law("Every value of a complete match has a possible arm", ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
@@ -418,11 +426,12 @@ let tests = (
     law("An arm surely covered by earlier arms is redundant", ((ty, arms)) => {
       let vs = values(ty);
       /* A foreign arm can hide redundancy later, as in a Bool match
-         with true, false, (1 : ?) and _. Require every arm to fit. */
+         with true, false, (1 : ?) and _. On Void every arm is unreachable. */
       QCheck.assume(
-        List.for_all(arms, ~f=arm =>
-          List.exists(vs, ~f=matches(~holes=true, arm))
-        ),
+        ty == void
+        || List.for_all(arms, ~f=arm =>
+             List.exists(vs, ~f=matches(~holes=true, arm))
+           ),
       );
       let redundant_rows = check((ty, arms)).redundant_rows;
       List.for_alli(arms, ~f=(idx, _) =>
@@ -433,10 +442,11 @@ let tests = (
     /* Exact repeats must be marked even among arms that fit no value. */
     law("Repeating a hole-free arm is redundant", ((ty, arms)) => {
       let redundant_rows = check((ty, arms)).redundant_rows;
-      /* Matching the pattern against itself succeeds except at holes. */
+      /* Mutual matching excludes holes and distinguishes the two float zeros. */
+      let same = (a, b) =>
+        matches(~holes=false, a, b) && matches(~holes=false, b, a);
       List.for_alli(arms, ~f=(idx, arm) =>
-        !matches(~holes=false, arm, arm)
-        || !List.mem(List.take(arms, idx), arm, ~equal=(==))
+        !List.mem(List.take(arms, idx), arm, ~equal=same)
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
       );
     }),

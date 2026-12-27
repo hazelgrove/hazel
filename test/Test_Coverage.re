@@ -2096,6 +2096,19 @@ let tests = (
     nested_constructors_exhaustive,
     seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
+    has_redundant_arm(
+      "A hole inside Graded leaves the third arm reachable",
+      {|type Exam = + Graded(Bool) + Missed in
+        case (Graded(true), true)
+        | (Graded(?), true) => 1
+        | (Graded(true), false) => 2
+        | (Graded(true), true) => 3 end|},
+      false,
+    ),
+    no_errors(
+      "Distinct tuples ascribed `?` in a Bool match",
+      "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
+    ),
     unknown_scrutinee_exhaustive,
     no_errors(
       "One constructor cannot exhaust an unknown type",
