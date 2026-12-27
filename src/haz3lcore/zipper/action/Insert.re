@@ -76,8 +76,12 @@ let replace_shard =
   let id =
     switch (id) {
     | Some(id) => id
-    | None when Token.is_empty_tuple(t) =>
-      /* Retyping ) on an empty call replaces its sole remaining
+    | None
+        when
+          Token.is_empty_tuple(t)
+          || Token.is_empty_list(t)
+          || Token.is_empty_module(t) =>
+      /* Retyping either end of an empty pair replaces its sole remaining
          shard. A partner elsewhere must keep its own id. */
       switch (Siblings.neighbor(d, z.relatives.siblings)) {
       | Some(Tile(old))
