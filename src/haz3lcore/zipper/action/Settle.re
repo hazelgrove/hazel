@@ -56,7 +56,10 @@ let merging = (~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t =>
 let around_selection =
     (~was: Segment.t, z: Zipper.t, ~reassociate, ~root): Zipper.t => {
   let { selection, caret, _ }: Zipper.t = z;
-  let is_hole = (p: Piece.t) => Piece.is_grout(p);
+  /* A wrap selects the entire child. Its end survives even when its
+     last delimiter changes owner (and id) or joins another piece. */
+  let through_end = List.is_empty(snd(z.relatives.siblings));
+  let is_hole = Piece.is_grout;
   let z: Zipper.t =
     {
       ...z,
@@ -73,7 +76,8 @@ let around_selection =
   let (l, r) = z.relatives.siblings;
   let last =
     List.foldi(r, ~init=0, ~f=(i, n, p) =>
-      List.mem(ids, Piece.id(p), ~equal=Id.equal) ? i + 1 : n
+      (through_end ? !is_hole(p) : List.mem(ids, Piece.id(p), ~equal=Id.equal))
+        ? i + 1 : n
     );
   let (content, r) = ListUtil.split_n(last, r);
   let (holes, r) =

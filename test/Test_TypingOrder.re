@@ -1777,6 +1777,37 @@ let steps = (text, edit): list((string, Zipper.t)) => {
   };
 };
 
+/* The zipper keeps the whole boundary tokens of a partial selection.
+   Compare what would actually be copied, including both inner offsets. */
+let selected = z =>
+  Printer.copied(~shown=false, ~holes="", ~concave_holes="", z).text;
+
+let check_ids = seg => {
+  let ids =
+    EditingPrelude.find_tiles(_ => true, seg)
+    |> List.map(~f=(t: Tile.t) => t.id);
+  if (List.contains_dup(ids, ~compare=Id.compare)) {
+    failwith("two tiles share an id in " ++ print(seg));
+  };
+};
+
+let check_selection = (before, a: Action.t, after) => {
+  let words = String.filter(~f=c => !Char.is_whitespace(c));
+  let check = (f, expected) => {
+    let got = selected(after);
+    if (!String.equal(f(expected), f(got))) {
+      failwith(Printf.sprintf("%s selected %S instead of %S", Action.show(a), got, expected));
+    };
+  };
+  switch (a) {
+  | Insert(c) when Token.is_opening_bracket(c) =>
+    check(Fn.id, selected(before))
+  | AdjustIndent(_)
+  | Format(_) => check(words, selected(before))
+  | _ => ()
+  };
+};
+
 type fault =
   | Raises(string)
   | Other_text(string)
@@ -1817,6 +1848,7 @@ let unsettled = (~root, seg) => {
 
 let fault_of = (text, z): option(fault) => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  check_ids(seg);
   if (!String.equal(print(seg), text)) {
     Some(Other_text(print(seg)));
   } else {
@@ -3466,7 +3498,41 @@ let typed_last = [
   ["case x | A =", ">", " 1 end"],
 ];
 
+let range_tests = {
+  let check = (initial, actions, expected) =>
+    Alcotest.test_case(initial, `Quick, () => {
+      let z = Test_Editing.parse_zipper(initial);
+      let after =
+        List.fold(actions, ~init=z, ~f=(z, action) => {
+          let after = Test_Editing.perform(z, [action]);
+          check_ids(Zipper.unselect_and_zip(after));
+          check_selection(z, action, after);
+          after;
+        });
+      Alcotest.(check(string))("selection", expected, selected(after));
+    });
+  [
+    check("let x §=¦ 1 in x", [Insert("(")], "="),
+    check("let§ x =\n  1 in¦\nx", [AdjustIndent(Right, Always), AdjustIndent(Left, Always)], " x =\n  1 in"),
+    check("let§ x =\n  1 in¦\nx", [Format(Indent)], " x =\n  1 in"),
+    check("let x =\n§1 in\nx¦", [ToggleLineComment, ToggleLineComment], "1 in\nx"),
+    check("ab¦c +\n§x", [ToggleLineComment], "#abc +#\n#x#"),
+    Alcotest.test_case("wrap a displaced closer, then remove the wrapper", `Quick, () => {
+      let (_, z) = List.last_exn(steps("let x = a in x", Over(Typed, 8, 9, "1 in 2")));
+      let z = z |> move_to(13) |> select_until(13, 17);
+      Alcotest.(check(string))("before", "2 in", selected(z));
+      let z = perform(z, Insert("("));
+      check_ids(Zipper.unselect_and_zip(z));
+      Alcotest.(check(string))("after", "2 in", selected(z));
+      let z = perform(z, Move(Local(Left, ByChar)));
+      let z = perform(z, Destruct(Local(Left, ByChar)));
+      ignore(Test_Editing.statics_of(~settings, z));
+    }),
+  ];
+};
+
 let tests = [
+  ("Typing Order: Ranges", range_tests),
   (
     "Typing Order: Forms",
     [Alcotest.test_case("all forms by sort", `Slow, check_forms)],

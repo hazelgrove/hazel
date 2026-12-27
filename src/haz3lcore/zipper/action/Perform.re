@@ -883,7 +883,12 @@ let settle =
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
-  /* Settled there already, to compute its statics */
+  /* Layout keeps the code. Structural edits and comments settle before
+     computing statics or reselecting lines. A selection can cut through
+     a form that would be reassembled across one of its ends. */
+  | AdjustIndent(_)
+  | Format(_)
+  | ToggleLineComment
   | Structural(_) => z
   | _ when !Action.is_edit(a) => z
   | Put_down =>
@@ -918,7 +923,7 @@ let settle =
        deletes forward, or splits or encloses it. */
     let d: Direction.t =
       switch (a, was.caret, was.selection.content) {
-      | (Destruct(Local(Right, _)) | ToggleLineComment, _, _)
+      | (Destruct(Local(Right, _)), _, _)
       | (Insert(_), Inner(_), []) => Left
       | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) =>
         Left

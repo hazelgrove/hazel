@@ -540,7 +540,9 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * terms, leading to infinite recursion in the elaborator. */
   let outer_ids =
     (
-      Siblings.zip(outside.siblings)
+      /* A tile completed by rescan has just taken a replacement for
+         the selected shard. Its id still belongs to the outside. */
+      (Siblings.zip(z.relatives.siblings) @ Siblings.zip(outside.siblings))
       |> Segment.incomplete_tiles
       |> List.map(~f=(t: Tile.t) => t.id)
     )
