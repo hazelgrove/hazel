@@ -354,6 +354,14 @@ let rec sides = (piece: Any.t): sides => {
       | _ => sides(last).ends_in_type()
       },
   };
+  /* The type after it may be a bare binder: see paren_last_typ. */
+  let infix_before = (t: Typ.t, p) => {
+    ...closed,
+    open_at:
+      fun
+      | Left => Some(p)
+      | Right => looser(Some(p), sides(Typ(t)).open_at(Right)),
+  };
   switch (piece) {
   | Exp(e) =>
     switch (e.term) {
@@ -366,7 +374,7 @@ let rec sides = (piece: Any.t): sides => {
     | ListConcat(_, r, _) => ending(Exp(r), infix(Precedence.concat))
     | TupleExtension(_, r) => ending(Exp(r), infix(Precedence.plus))
     | Dot(_) => infix(Precedence.dot)
-    | Asc(_, t) => ending(Typ(t), infix(Precedence.asc))
+    | Asc(_, t) => ending(Typ(t), infix_before(t, Precedence.asc))
     | Seq(_, r) => ending(Exp(r), infix(Precedence.semi))
     | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
     | Tuple([]) => closed
@@ -420,7 +428,7 @@ let rec sides = (piece: Any.t): sides => {
   | Pat(p) =>
     switch (p.term) {
     | Cons(_, r) => ending(Pat(r), infix(Precedence.cons))
-    | Asc(_, t) => ending(Typ(t), infix(Precedence.asc))
+    | Asc(_, t) => ending(Typ(t), infix_before(t, Precedence.asc))
     | Tuple([]) => closed
     | Tuple(ps) =>
       ending(
@@ -443,11 +451,11 @@ let rec sides = (piece: Any.t): sides => {
   | Typ(t) =>
     switch (t.term) {
     | ProdProjection(_) => infix(Precedence.type_dot)
-    | ProdExtension(_) => infix(Precedence.ap)
+    | ProdExtension(_, t) => infix_before(t, Precedence.ap)
     | Prod([]) => closed
     | Prod([_]) => infix(Precedence.lab)
     | Prod(_) => infix(Precedence.comma)
-    | Arrow(_) => infix(Precedence.type_arrow)
+    | Arrow(_, t) => infix_before(t, Precedence.type_arrow)
     | Sum([]) => closed // the atomic token Void
     | Sum(variants)
         when ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants) =>
@@ -482,8 +490,6 @@ let rec sides = (piece: Any.t): sides => {
     | Invalid(_)
     | EmptyHole
     | MultiHole([]) => closed
-    /* prints in parens: see tpat_to_pretty */
-    | MultiHole([_]) when Option.is_none(op_lexeme(tp.annotation)) => closed
     | MultiHole(pieces) => hole_sides(Sort.TPat, tp.annotation, pieces)
     }
   | Label(l) =>
@@ -541,10 +547,65 @@ let external_precedence = (piece: Any.t): Precedence.t => {
     ~default=Precedence.max,
   );
 };
+/* Whether a type holds a piece that was read as an expression or a pattern,
+   the sort around the type, as `1()` is in `x:1()`. In parens the reader takes
+   everything for a type, and there `1()` is two pieces. So such a type gets
+   only the parens that its grouping needs. */
+let rec holds_other_sort = (typ: Typ.t): bool =>
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) =>
+    List.exists(
+      pieces,
+      ~f=
+        fun
+        | Exp(_)
+        | Pat(_) => true
+        | Typ(t) => holds_other_sort(t)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) => false,
+    )
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t)
+  | ProdProjection(t, _)
+  | TypParamAp(t, _) => holds_other_sort(t)
+  | Arrow(t1, t2)
+  | ProdExtension(t1, t2) => holds_other_sort(t1) || holds_other_sort(t2)
+  | Sum(variants) =>
+    List.exists(
+      variants,
+      ~f=
+        fun
+        | ConstructorMap.BadEntry(t) => holds_other_sort(t)
+        | Variant(_) => false,
+    )
+  /* Atomic, or in brackets of its own, which the outer ones don't change */
+  | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+  | Deferral
+  | Var(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | ProofOf(_)
+  | List(_)
+  | Prod(_)
+  | TypTuple(_)
+  | Sig(_) => false
+  };
+
 /* As an operand every sum takes parens: Menhir reads none bare. So does a
    binder in a tuple, for whoever reads it: `((poly t -> t), Int)`. */
 let external_precedence_typ = (typ: Typ.t): Precedence.t =>
   switch (typ.term) {
+  | _ when holds_other_sort(typ) => external_precedence(Typ(typ))
   | Sum([_, ..._]) => Precedence.min
   | Rec(_)
   | Poly(_)
@@ -640,6 +701,29 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
+/* A type that ends the form it is in, after an operator of precedence
+   [operator]: what it leaves open on its right competes with nothing in the
+   form. [parens] is for a type that reads the same in them. */
+let paren_last_typ =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~parens: Typ.t => Typ.t,
+      operator: Precedence.t,
+      typ: Typ.t,
+    )
+    : Typ.t =>
+  switch (parenthesization) {
+  | Defensive when holds_other_sort(typ) =>
+    switch (sides(Typ(typ)).open_at(Left)) {
+    | Some(p) when !Precedence.right_takes_operand(~left=operator, ~right=p) =>
+      Typ.fresh(Parens(typ))
+    | Some(_)
+    | None => typ
+    }
+  | Defensive
+  | Structural => parens(typ)
+  };
+
 /* A following expression can start with syntax molded as a type.
    In `x:a b(c) + 1` the left operand of `+` still holds the type pieces
    of `b(c)`. Closing the ascription would make them expressions. */
@@ -702,13 +786,34 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | DynamicErrorHole(_)
     | Closure(_) => false
     }
+  | Pat(p) =>
+    /* As for an expression */
+    switch (p.term) {
+    | Cons(l, _)
+    | Asc(l, _)
+    | Ap(l, _) => starts_in_type(Pat(l))
+    | MultiHole([first, ..._]) => starts_in_type(first)
+    | Tuple([]) => true
+    | ListLit([{ term: MultiHole([Typ(_)]), _ }]) => true
+    | MultiHole([])
+    | ListLit(_)
+    | Tuple(_)
+    | Invalid(_)
+    | EmptyHole
+    | Wild
+    | Atom(_)
+    | Var(_)
+    | Constructor(_)
+    | LabelLit(_)
+    | Parens(_)
+    | Projector(_) => false
+    }
   | Label({ term: MultiHole([first, ..._]), _ }) => starts_in_type(first)
   | Label({
       term:
         MultiHole([]) | Label(_) | ExplicitNonlabel | Invalid(_) | EmptyHole,
       _,
     })
-  | Pat(_)
   | TPat(_)
   | Rul(_)
   | Drv(_)
@@ -718,14 +823,14 @@ let rec starts_in_type = (piece: Any.t): bool =>
   | Any(_) => false
   };
 
-/* Parens around a piece, whatever binds in it. A type binder's are a hole
-   around it (see tpat_to_pretty). Sorts without parens stay as they are. */
+/* Parens around a piece, whatever binds in it. Sorts without parens stay as
+   they are. */
 let enclose = (piece: Any.t): Any.t =>
   switch (piece) {
   | Exp(e) => Exp(Exp.fresh(Parens(e)))
   | Pat(p) => Pat(Pat.fresh(Parens(p)))
   | Typ(t) => Typ(Typ.fresh(Parens(t)))
-  | TPat(t) => TPat(TPat.fresh(MultiHole([TPat(t)])))
+  | TPat(t) => TPat(TPat.fresh(Parens(t)))
   | Rul(_)
   | Drv(_)
   | Mod(_)
@@ -1117,7 +1222,12 @@ let rec parenthesize =
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.asc),
+      parenthesize_typ(t)
+      |> paren_last_typ(
+           ~parenthesization,
+           ~parens=paren_typ_at(Precedence.asc),
+           Precedence.asc,
+         ),
     )
     |> rewrap
   | Asc(e, _) => parenthesize(~already_paren, e) // skip ascription if not showing
@@ -1545,7 +1655,13 @@ and parenthesize_pat =
       | TypAbs(_)
       | TypParamAp(_)
       | TypTuple(_)
-      | Sig(_) => paren_typ_at(Precedence.max, t)
+      | Sig(_) =>
+        paren_last_typ(
+          ~parenthesization,
+          ~parens=paren_typ_at(Precedence.max),
+          Precedence.asc,
+          t,
+        )
       },
     )
     |> rewrap;
@@ -1577,6 +1693,7 @@ and parenthesize_typ =
     );
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
+  let paren_last_typ = paren_last_typ(~parenthesization);
   let paren_at = paren_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
   /* As for expressions. */
@@ -1664,19 +1781,31 @@ and parenthesize_typ =
        tightly, so A ... B -> C already ends in the arrow. */
     ProdExtension(
       parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
-      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.type_arrow),
+      parenthesize_typ(t2)
+      |> paren_last_typ(
+           ~parens=paren_typ_assoc_at(Precedence.type_arrow),
+           Precedence.type_arrow,
+         ),
     )
     |> rewrap
   | Rec(tp, t) =>
     Rec(
       parenthesize_tpat(tp),
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
+      parenthesize_typ(t)
+      |> paren_last_typ(
+           ~parens=paren_typ_assoc_at(Precedence.type_binder),
+           Precedence.fun_,
+         ),
     )
     |> rewrap
   | Poly(tp, t) =>
     Poly(
       parenthesize_tpat(tp),
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
+      parenthesize_typ(t)
+      |> paren_last_typ(
+           ~parens=paren_typ_assoc_at(Precedence.type_binder),
+           Precedence.fun_,
+         ),
     )
     |> rewrap
   | ProofOf(e) =>
@@ -1688,13 +1817,21 @@ and parenthesize_typ =
   | Arrow(t1, t2) =>
     Arrow(
       parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
-      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.type_arrow),
+      parenthesize_typ(t2)
+      |> paren_last_typ(
+           ~parens=paren_typ_assoc_at(Precedence.type_arrow),
+           Precedence.type_arrow,
+         ),
     )
     |> rewrap
   | TypAbs(tp, t) =>
     TypAbs(
-      tp,
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
+      parenthesize_tpat(tp),
+      parenthesize_typ(t)
+      |> paren_last_typ(
+           ~parens=paren_typ_assoc_at(Precedence.type_binder),
+           Precedence.fun_,
+         ),
     )
     |> rewrap
   | TypParamAp(t1, t2) =>
@@ -1870,7 +2007,12 @@ and parenthesize_mpat =
         ~show_ascriptions,
         inner,
       ),
-      paren_typ_assoc_at(~parenthesization, Precedence.max, t),
+      paren_last_typ(
+        ~parenthesization,
+        ~parens=paren_typ_assoc_at(~parenthesization, Precedence.max),
+        Precedence.asc,
+        t,
+      ),
     )
     |> rewrap;
   };
@@ -2385,6 +2527,21 @@ let concat_segment =
 /* Default @ uses AutoFormat for backward compatibility */
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
+
+/* A stranded prefix operator before its operand, with a space only where the
+   two would read as one operator (`- -x`). */
+let prefixed = (~settings: Settings.t, op: Piece.t, operand: Segment.t) =>
+  switch (settings.secondary) {
+  | AutoFormat
+      when
+        run_together(
+          Segment.last_string([op]),
+          Segment.first_string(operand),
+        ) =>
+    list_append([op, Secondary(mk_space(Id.mk()))], operand)
+  | AutoFormat
+  | PreserveExact => [op, ...operand]
+  };
 
 let fold_if = (condition, pieces) =>
   if (condition) {
@@ -3185,7 +3342,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(exp.annotation));
     let+ x = any_to_pretty(~settings, x);
-    wrap(exp, [pre_op_tile(exp |> Exp.rep_id, Sort.Exp, op), ...x]);
+    wrap(exp, prefixed(~settings, pre_op_tile(exp |> Exp.rep_id, Sort.Exp, op), x));
   | MultiHole([l, r]) when Option.is_some(op_lexeme(exp.annotation)) =>
     /* Unknown infix operator (see MakeTerm's exp Bin fallthrough) */
     let op = Option.value_exn(op_lexeme(exp.annotation));
@@ -3862,7 +4019,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(pat.annotation));
     let+ x = any_to_pretty(~settings, x);
-    wrap(pat, [pre_op_tile(pat |> Pat.rep_id, Sort.Pat, op), ...x]);
+    wrap(pat, prefixed(~settings, pre_op_tile(pat |> Pat.rep_id, Sort.Pat, op), x));
   | MultiHole([l, r]) when Option.is_some(op_lexeme(pat.annotation)) =>
     /* Unknown infix operator in pattern position (see MakeTerm's pat
        Bin fallthrough) */
@@ -3976,7 +4133,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(typ.annotation));
     let+ x = any_to_pretty(~settings, x);
-    wrap(typ, [pre_op_tile(typ |> Typ.rep_id, Sort.Typ, op), ...x]);
+    wrap(typ, prefixed(~settings, pre_op_tile(typ |> Typ.rep_id, Sort.Typ, op), x));
   | Unknown(Hole(MultiHole([l, r])))
       when Option.is_some(op_lexeme(typ.annotation)) =>
     /* Unknown infix operator in type position (see MakeTerm's typ Bin
@@ -4194,7 +4351,7 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(tpat.annotation));
     let+ x = any_to_pretty(~settings, x);
-    wrap(tpat, [pre_op_tile(tpat |> TPat.rep_id, Sort.TPat, op), ...x]);
+    wrap(tpat, prefixed(~settings, pre_op_tile(tpat |> TPat.rep_id, Sort.TPat, op), x));
   | MultiHole([first, ...rest])
       when Option.is_some(op_lexeme(tpat.annotation)) =>
     /* A malformed binder keeps one tile for each comma. */
@@ -4209,22 +4366,6 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
           List.zip_exn(ids, rest), ~init=[], ~f=((id, piece), after) =>
           [op_tile(id, Sort.TPat, op)] @ piece @ after
         ),
-    );
-  /* A type binder's lone piece was inside a tile the term does not keep,
-     `(a)`: bare, the hole would read back as the piece. */
-  | MultiHole([x]) =>
-    let+ x = any_to_pretty(~settings, x);
-    wrap(
-      tpat,
-      [
-        mk_form(
-          ~secondary=settings.secondary,
-          ~sort=Sort.TPat,
-          Parens,
-          tpat |> TPat.rep_id,
-          [x],
-        ),
-      ],
     );
   | MultiHole(pieces) =>
     let+ segs =

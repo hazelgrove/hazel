@@ -2001,6 +2001,9 @@ and tpat_term: unsorted => TPat.term = {
     | _ => Some([tp])
     };
   fun
+  | tm when all_exp_only(~host=Sort.TPat, tm) =>
+    /* as in typ_term: `[a]`, which would lose its brackets */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2016,6 +2019,9 @@ and tpat_term: unsorted => TPat.term = {
         /* `Parens` is transparent to the semantics but gives the
            parens tiles their own node in the info map */
         | (F(Compound(Parens)), [TPat(body)]) => Parens(body)
+        | (F(Compound(Parens)), [kid]) =>
+          /* Cross-sort kids: see the exp case */
+          Parens(cross_sort_hole(TPat.hole, kid))
         | _ => hole(tm)
         },
       )
