@@ -1,0 +1,25 @@
+    [Alcotest.test_case("trial", `Quick, () => {
+      open Coverage;
+      module U = UnseenPatternList;
+      module P = IdTagged.FreshGrammar.Pat;
+      let assert_ = (name, b) => Alcotest.(check(bool, name, true, b));
+      assert_("truth", C.is_irrefutable(Truth));
+      assert_("unknown", !Ctr.seen_all_ctrs(Ctr.Set.empty, Unknown));
+      assert_("empty", U.is_empty(U.empty));
+      assert_("wild", !U.is_empty(U.cons_wild(U.empty)));
+      assert_("zero", Any.fast_equal(U.to_pat(U.empty), Grammar.Pat(P.wild())));
+      assert_("sint", U.ctr_belongs(Ctr.of_sint(3), to_typ(SInt), Infinite));
+      assert_("nat", U.ctr_belongs(Ctr.of_int(Bigint.of_int(3)), to_typ(Nat), Infinite));
+      let ty = IdTagged.FreshGrammar.Typ.arrow(to_typ(Int),to_typ(Int));
+      let w = U.cons_from_type(Seen.init,ty,Infinite,Ctr.default_ctr,U.empty);
+      assert_("arrow", Any.fast_equal(U.to_pat(w),Grammar.Pat(P.wild())));
+      let pair = to_typ(Tuple([(NoLabel,Bool),(NoLabel,Bool)]));
+      let args = U.wilds([to_typ(Bool),to_typ(Bool)]);
+      let w = U.cons_type_default(pair,Ctr.all_ctrs_of_typ(pair),Ctr.tuple_ctr(2),args);
+      assert_("pair", Any.fast_equal(U.to_pat(w),Grammar.Pat(P.tuple([P.wild(),P.wild()]))));
+      let t = C.true_;
+      let h = C.Hole(None);
+      let rows = [C.Tuple([t,h]), C.Tuple([h,t]), C.Tuple([t,t])];
+      assert_("holes", Coverage.check(rows,pair).redundant_rows == []);
+      assert_("init", !Submatrices.empty.first_col_exhaustive);
+    })],
