@@ -631,8 +631,8 @@ module rec Exp: {
     | EmptyHole => IndicatedG.Label.empty_hole()
     | InvalidExp(s)
     | LivelitName(s) => IndicatedG.Label.invalid(s)
-    /* one unlabeled entry is no tuple, here as anywhere */
-    | TupleExp([(Var(_) | Label(_)) as e]) => label_of_menhir_ast(e)
+    /* A lone entry stands for itself. A TupLabel still converts to a tuple. */
+    | TupleExp([e]) => label_of_menhir_ast(e)
     | IndicationExp(l) => {
         ...label_of_menhir_ast(l),
         annotation: true,
@@ -910,7 +910,12 @@ and Typ: {
   and param_slot = (arg: AST.typ): IndicatedG.typ =>
     switch (arg) {
     | ExplicitNonlabelType => deferral()
-    /* Only a bare `_` defers its slot. */
+    | TupleType([t]) => param_slot(t)
+    | IndicationTyp(t) => {
+        ...param_slot(t),
+        annotation: true,
+      }
+    /* Parentheses, unlike indications, end the slot. */
     | t => of_menhir_ast(t)
     }
   and entry_of_menhir_ast =
@@ -984,8 +989,8 @@ and Typ: {
     | InvalidTyp(s) => IndicatedG.Label.invalid(s)
     | TupleType([]) => IndicatedG.Label.invalid("()")
     | Sig([]) => IndicatedG.Label.invalid("{}")
-    /* one unlabeled entry is no tuple, here as anywhere */
-    | TupleType([(TypVar(_) | LabelType(_)) as t]) => label_of_menhir_ast(t)
+    /* As for expression labels, a lone labeled entry stays a product. */
+    | TupleType([t]) => label_of_menhir_ast(t)
     | IndicationTyp(l) => {
         ...label_of_menhir_ast(l),
         annotation: true,

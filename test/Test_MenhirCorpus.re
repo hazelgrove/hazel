@@ -50,11 +50,7 @@ let corpus_roots = [
   "../../hazel-programs",
 ];
 
-/* Strict on parens: the two parsers agree on Parens placement (verified
-   corpus-wide — every previous loose-mode reliance was actually the
-   Projector-unwrap half of the old bundled flag). ignore_projectors
-   because the menhir grammar erases ^^triggers, so its terms never carry
-   the Projector wrappers MakeTerm produces for them. */
+/* Menhir erases projector wrappers. Keep ordinary parentheses significant. */
 let equal_terms =
   Equality.(
     equality({
@@ -63,6 +59,18 @@ let equal_terms =
     }).
       exp
   );
+
+/* A typed invocation can retain its pair. Compare the resulting tree
+   first, then require exact parentheses from the same typing parser
+   in file mode, where only the invocation's own pair is omitted. */
+let typed_as_file = (text, typed, file) =>
+  equal_terms(typed, file)
+  || String.is_substring(text, ~substring="^^")
+  && Test_MenhirFuzz.equal_terms(typed, file)
+  && Option.exists(
+       Parser.read_segment(~root=Exp, ~loading=true, text), ~f=((seg, _)) =>
+       equal_terms(MakeTerm.go(seg).term, file)
+     );
 
 let check_file = (path: string): unit => {
   /* Normalize as the load path does, rather than String.trim: that is the
@@ -88,7 +96,21 @@ let check_file = (path: string): unit => {
   switch (mk, mh, gap) {
   | (_, _, Some(_reason)) => () /* known gap: tolerated, tracked above */
   | (Some(mk), Ok(mh), None) =>
-    check(bool, "menhir == maketerm: " ++ path, true, equal_terms(mk, mh))
+    check(
+      bool,
+      "menhir == maketerm: " ++ path,
+      true,
+      typed_as_file(txt, mk, mh),
+    );
+    let loaded =
+      PersistentZipper.parse_text(~source=path, ~root=Exp, txt)
+      |> Option.value_exn;
+    check(
+      bool,
+      "menhir == loaded: " ++ path,
+      true,
+      equal_terms(MakeTerm.from_zip_for_sem(loaded, ~root=Exp).term, mh),
+    );
   | (Some(_), Error(err), None) =>
     fail("menhir rejects " ++ path ++ ": " ++ err)
   | (None, _, None) => () /* editor parser rejects it too; out of scope */
