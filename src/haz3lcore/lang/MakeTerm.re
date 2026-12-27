@@ -835,15 +835,8 @@ let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
 let lone_op: unsorted => option(Token.t) =
   fun
   | Pre(([(_, (F(f), []))], []), _) => op_lexeme(f)
-  | Bin(_, ([(_, (F(f), [])), ...tiles], _), _)
-      when
-        List.for_all(tiles, ~f=((_, tile)) =>
-          switch (tile) {
-          | (F(f'), []) => Poly.equal(f, f')
-          | _ => false
-          }
-        ) =>
-    op_lexeme(f)
+  /* tiles in one run are of one form (Skel.is_chainable) */
+  | Bin(_, ([(_, (F(f), [])), ..._], _), _) => op_lexeme(f)
   | Op(_)
   | Pre(_)
   | Post(_)
@@ -876,11 +869,10 @@ let hole_kids = (tm: unsorted): list(Any.t) =>
     kids_of_unsorted(tm);
   };
 
-/* The operator a hole among a module's or a signature's items is made of.
-   Such a hole stays one item, so that its print writes the operator back;
-   any other is a run of items with junk between them, which flatten_mod
-   and flatten_sig split so that the items still bind. The `;` between
-   items is not one: splitting writes it back. */
+/* The operator a hole among a signature's items is made of. Such a hole stays
+   one item, so that its print writes the operator back; any other is a run of
+   items with junk between them, which flatten_sig splits so that the items
+   still bind. The `;` between items is not one: splitting writes it back. */
 let item_op = (tm: unsorted): option(Token.t) =>
   switch (tm) {
   | Bin(_, ([(_, (F(f), [])), ..._], _), _) when is_semi_form(f) => None
@@ -2163,9 +2155,8 @@ and mod_term: unsorted => TermBase.Mod.term = {
     | EmptyHole => hole(tm)
     /* A hole holding a module item is a run of items with junk in it
        (`{ module x = ? x + x }`): flatten_mod splits it, so the items still
-       bind. One holding only expressions (`x !!! y`), or made of an
-       operator (see item_op), is one item, its expression a MultiHole
-       that keeps the operator and its error. */
+       bind. One holding only expressions (`x !!! y`) is one item, its
+       expression a MultiHole that keeps the operator and its error. */
     | MultiHole(_) =>
       let holds_item =
         List.exists(kids_of_unsorted(tm), ~f=kid =>
@@ -2174,8 +2165,7 @@ and mod_term: unsorted => TermBase.Mod.term = {
       switch (tm) {
       | Bin(_)
       | Pre(_)
-      | Post(_) =>
-        holds_item && Option.is_none(item_op(tm)) ? hole(tm) : ModExp(e)
+      | Post(_) => holds_item ? hole(tm) : ModExp(e)
       | Op(_) => hole(tm)
       };
     /* As in every other sort. A token has no children, so `hole` would make

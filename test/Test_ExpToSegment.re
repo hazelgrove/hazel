@@ -3864,6 +3864,43 @@ let hole_operator_tests = (
     /* Added parentheses do not cross a delimiter that is missing. */
     reads_back_test("1 : (a > b, c", "1:(a > b, c"),
     reads_back_test("(1 : [a > b, c", "(1:[a > b, c"),
+    /* A type's binder that a stray operator took out of its type */
+    reads_back_test("1 : (a > (rec u -> a), b", "1:(a > (rec u -> a), b"),
+    reads_back_test("1 : (a > [poly u -> a], b", "1:(a > [poly u -> a], b"),
+    roundtrip_incomplete_test(
+      "Type binder in an expression, spaced",
+      "1 : (a > (  rec u -> a  ), b",
+    ),
+    /* The missing `in` goes where the grout is. */
+    reads_back_test("let x = 1 x", "let x = 1   x"),
+    reads_back_test("type t = Int x", "type t = Int   x"),
+    reads_back_test("module M = 1 1", "module M = 1   1"),
+    reads_back_test("fun _ 1 : a", "fun _   1:a"),
+    /* A number ends a type, and no parentheses put what follows into it. */
+    reads_back_test(
+      "1 : rec t -> Int -> 2.5 = ?",
+      "(1:rec t -> Int -> 2.5=?)",
+    ),
+    reads_back_test("1 : rec t -> Int : 2.5 ?", "1:rec t -> Int:2.5  ?"),
+    reads_back_test("A : poly u -> Int : 2.5 ?", "A:poly u -> Int:2.5  ?"),
+    reads_back_test(
+      "fun x : rec t -> Int + 2.5 - ? -> 1",
+      "fun (x:rec t -> Int + 2.5 - ?) -> 1",
+    ),
+    reads_back_test(
+      {|fun x : 2.5 = "s" , Int -> 1|},
+      {|fun (x:2.5="s", Int) -> 1|},
+    ),
+    reads_back_test(
+      {|fun x : Int + "s" !!! 1 -> 1|},
+      {|fun x:Int + "s" !!! 1 -> 1|},
+    ),
+    /* A definition without its `in` in a module, and no parentheses that its
+       missing delimiter would cross */
+    reads_back_test("{ let x - let y = ? }", "{ let x - ?   let y = ?   ? }"),
+    reads_back_test("1 : a > x ) , 2", "1:a > x), 2"),
+    /* Menhir reads no bare sum after a binder. */
+    reads_back_test("1 : (rec t -> A + Int)", "1:(rec t -> (A + Int))"),
     /* An operand that is a hole of an operator stays at its own sort. */
     reads_back_test("1 : (a > b !!! c)", "1:(a > b !!! c)"),
     reads_back_test("fun x !!! y !!! z -> 1", "fun x !!! y !!! z -> 1"),

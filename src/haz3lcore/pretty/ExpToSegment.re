@@ -385,6 +385,50 @@ let looser = (a: option(Precedence.t), b: option(Precedence.t)) =>
 /* Type visits in before_type and holds_terms, for the work tests. */
 let types_searched = ref(0);
 
+/* Whether a token ends the type it stands in, as a number does: it has a form
+   in an expression and none in a type, so what follows it is no type's either
+   (the `=` of `1 : rec t -> 2.5 = ?`). */
+let token_ends_type = (token: Token.t): bool =>
+  List.is_empty(Form.remold_candidates([token], Typ))
+  && !List.is_empty(Form.remold_candidates([token], Exp));
+
+/* Whether what follows a type is read as part of it: not after such a token. */
+let rec stays_type = (typ: Typ.t): bool =>
+  switch (typ.term) {
+  | Unknown(Hole(Invalid(token))) => !token_ends_type(token)
+  | Unknown(Hole(MultiHole(pieces))) =>
+    switch (List.last(pieces)) {
+    | Some(Typ(t)) => stays_type(t)
+    | Some(
+        Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+        Label(_) |
+        Any(_),
+      )
+    | None => true
+    }
+  | Arrow(_, t)
+  | ProdExtension(_, t)
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t) => stays_type(t)
+  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Var(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | Parens(_)
+  | Projector(_)
+  | ProofOf(_)
+  | List(_)
+  | Prod(_)
+  | ProdProjection(_)
+  | Sum(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sig(_) => true
+  };
+
 /* Use Precedence.re to work out where your construct goes here. Read off terms
    that have their parens already: whatever is left bare inside one binds at
    least as tightly as its own operator, except in a hole. */
@@ -393,7 +437,7 @@ let rec sides = (piece: Any.t): sides => {
     ...edges,
     ends_in_type: () =>
       switch (last) {
-      | Typ(_) => true
+      | Typ(t) => stays_type(t)
       | _ => sides(last).ends_in_type()
       },
   };
@@ -476,7 +520,7 @@ let rec sides = (piece: Any.t): sides => {
     | Atom(SInt(n)) when n < 0 => prefix(Precedence.neg)
     | Atom(Float(f)) when Float.ieee_negative(f) => prefix(Precedence.neg)
     | Cons(_, r) => ending(Pat(r), infix(Precedence.cons))
-    | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
+    | Asc(_, t) => ending(Typ(t), infix(Precedence.asc))
     | Tuple([]) => closed
     | Tuple(ps) =>
       ending(
@@ -591,7 +635,7 @@ and hole_sides =
     };
   let ends_in_type = () =>
     switch (sort, List.last(pieces)) {
-    | (Exp | Pat, Some(Typ(_))) => true
+    | (Exp | Pat, Some(Typ(t))) => stays_type(t)
     | (Exp | Pat, Some(Exp(_) | Pat(_))) => Lazy.force(last).ends_in_type()
     | _ => false
     };
@@ -739,6 +783,7 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
          | Any(_) => false
          }
        )
+  | Unknown(Hole(Invalid(token))) => in_binder && token_ends_type(token)
   | Rec(_, t)
   | Poly(_, t)
   | TypAbs(_, t) => holds_terms(~in_binder=true, t)
@@ -749,9 +794,16 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
   | Arrow(l, r)
   | ProdExtension(l, r) => go(l) || go(r)
   | Prod(ts) => List.exists(ts, ~f=t => go(TupleEntry.value(t)))
-  /* A sum's entries print as they are. */
-  | Sum(_)
-  | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+  | Sum(entries) =>
+    List.exists(
+      entries,
+      ~f=
+        fun
+        | ConstructorMap.BadEntry(t) => go(t)
+        /* a constructor's argument is in parentheses */
+        | Variant(_) => false,
+    )
+  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -1472,8 +1524,6 @@ and parenthesize_mod_item =
         )
       | None => false
       }
-    /* A term that has left the type would be an item of its own. */
-    | Asc(_, t) => holds_terms(t)
     /* Atomic or delimited forms and operators whose trailing operand
        has already been parenthesized at a tighter precedence. */
     | Projector(_)
@@ -1491,6 +1541,7 @@ and parenthesize_mod_item =
     | LivelitName(_)
     | Var(_)
     | ProofObject(_)
+    | Asc(_)
     | Ap(_)
     | TypAp(_)
     | DeferredAp(_)
@@ -1708,7 +1759,7 @@ and parenthesize_pat =
       | Var(_)
       | List(_)
       | Prod([])
-      | Unknown(Hole(EmptyHole)) => t
+      | Unknown(Hole(EmptyHole | Invalid(_))) => t
       | Unknown(_)
       | DrvQuoteTy(_)
       | Deferral
@@ -2117,21 +2168,17 @@ and parenthesize_tpat =
       tpat: TPat.t,
     )
     : TPat.t => {
-  let parenthesize_tpat =
-    parenthesize_tpat(~parenthesization, ~show_filters, ~show_ascriptions);
   let (term, rewrap: TPat.term => TPat.t) = IdTagged.unwrap(tpat);
   switch (term) {
   // Indivisible forms dont' change
   | Var(_)
+  | Param(_)
+  | Tuple(_)
+  | Parens(_)
   | Invalid(_)
   | EmptyHole => tpat
 
   // Other forms
-  | Param(head, params) =>
-    Param(parenthesize_tpat(head), List.map(~f=parenthesize_tpat, params))
-    |> rewrap
-  | Tuple(tps) => Tuple(List.map(~f=parenthesize_tpat, tps)) |> rewrap
-  | Parens(tp) => Parens(parenthesize_tpat(tp)) |> rewrap
   | MultiHole(xs) =>
     MultiHole(
       List.map(
@@ -4907,13 +4954,7 @@ let rec drop_crossed_parens =
         : Segment.t => {
   let is_open = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) =>
-      !Tile.has_end(Left, t)
-      /* An unfinished definition with an equals sign needs grouping
-         in a module, or it turns into a declaration. Its missing `in`
-         cannot take the closing paren. */
-      || !Tile.has_end(Right, t)
-      && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1)
+    | Tile(t) => !Tile.has_end(Left, t) || !Tile.has_end(Right, t)
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
