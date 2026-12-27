@@ -546,9 +546,12 @@ let fresh = (scope: scope): string =>
 
 /* [ty], or what is like it. */
 let like = (ty: typ, rs): typ =>
-  switch (below(4, rs)) {
-  | 0 => with_holes(ty, rs)
-  | 1 => with_one_hole(ty, rs)
+  switch (below(4, rs), ty) {
+  | (0, _) => with_holes(ty, rs)
+  | (1, _) => with_one_hole(ty, rs)
+  /* Repeat an existing label without changing which entries are labeled. */
+  | (2, Tuple([(Name(l), a), (Name(_), b)])) =>
+    Tuple([(Name(l), a), (Name(l), b)])
   | _ => ty
   };
 let payload_of = (scope, ty: typ, c): option(typ) =>

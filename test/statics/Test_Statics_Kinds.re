@@ -13,8 +13,8 @@ open Test_Statics_Prelude;
    Generated: declarations with several parameters, recursive ones too, modules
    of such declarations, `rec`, `abs` and `poly`, applications in full, with
    deferred slots, and curried, sums, records, and entries of modules and of
-   records. Not generated: signatures, extensions of tuple types, and the types
-   of proofs. */
+   records. In wild programs a label can repeat. Not generated: signatures,
+   extensions of tuple types, and the types of proofs. */
 
 type ty =
   | Int
@@ -199,6 +199,9 @@ module Gen = {
 
   let one_in = (n, rs) => int_bound(n - 1, rs) == 0;
 
+  let record = (~repeat, t, u) =>
+    Record([(repeat ? "y" : "x", t), ("y", u)]);
+
   /* From a few names, so that some shadow others, or a new one. */
   let name = (~pool, ~fresh, env, rs) =>
     if (bool(rs)) {
@@ -278,10 +281,9 @@ module Gen = {
       Rec(x, typ(bind_own(x, k, env), k, fuel, rs));
     };
     /* And so can an entry. */
-    let entry = rs => {
-      let part = rs => typ(env, Type, fuel / 2, rs);
-      Entry(Record([("x", part(rs)), ("y", part(rs))]), "y");
-    };
+    let fields = (part, rs) =>
+      record(~repeat=env.wild && one_in(3, rs), part(rs), part(rs));
+    let entry = rs => Entry(fields(typ(env, Type, fuel / 2), rs), "y");
     let forms =
       switch (k) {
       | Arrow(ks, result) => [deferring(ks, result)]
@@ -290,7 +292,7 @@ module Gen = {
           (rs => List(part(env, rs))),
           (rs => Arrow(part(env, rs), part(env, rs))),
           (rs => Tuple(part(env, rs), part(env, rs))),
-          (rs => Record([("x", part(env, rs)), ("y", part(env, rs))])),
+          fields(part(env)),
           (
             rs => Sum(List.init(1 + int_bound(1, rs), ~f=_ => part(env, rs)))
           ),
@@ -398,14 +400,15 @@ module Gen = {
       );
     };
 
+  let empty = (~wild) => {
+    wild,
+    counter: ref(0),
+    types: [],
+    own: [],
+    entries: [],
+  };
+
   let program = (~wild, rs): list(item) => {
-    let env = {
-      wild,
-      counter: ref(0),
-      types: [],
-      own: [],
-      entries: [],
-    };
     let rec go = (n, env) =>
       if (n == 0) {
         [];
@@ -413,7 +416,7 @@ module Gen = {
         let (item, env) = item(env, rs);
         [item, ...go(n - 1, env)];
       };
-    go(2 + int_bound(3, rs), env);
+    go(2 + int_bound(3, rs), empty(~wild));
   };
 };
 
@@ -767,7 +770,94 @@ let qcheck_recorded =
     },
   );
 
+/* A repeated field has one mark, and reads back at unknown type with
+   its original value. Check the written type too, before looking up a
+   field could hide a failure to recover the duplicate. */
+let check_repeated = (src, value) => {
+  let exp = AtOnce.exp(src);
+  let (m, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  let unknown = Typ.temp(Unknown(Internal));
+  let expected = Typ.temp(Prod([Typ.labeled_entry("y", unknown)]));
+  switch (errors(m)) {
+  | [(id, [DuplicateLabel("y", { term: Label("y"), _ })])] =>
+    let written =
+      List.find_map_exn(types_in(m), ~f=info =>
+        switch (info.user_term.term) {
+        | Prod([_, Labeled(_, label, _)])
+            when Id.equal(id, Label.rep_id(label)) =>
+          Some(info)
+        | _ => None
+        }
+      );
+    let { ctx, user_term: ty, _ }: Info.typ = written;
+    Alcotest.check(
+      Alcotest.bool,
+      "known product",
+      false,
+      MatchedTyp.is_unknown(ctx, ty),
+    );
+    Alcotest.check(
+      testable_typ,
+      "head",
+      expected,
+      Typ.weak_head_normalize(ctx, ty),
+    );
+    Alcotest.check(
+      testable_typ,
+      "normal form",
+      expected,
+      Typ.normalize(ctx, ty),
+    );
+  | _ => QCheck.Test.fail_reportf("expected one duplicate label in %s", src)
+  };
+  Alcotest.check(
+    Alcotest.option(testable_typ),
+    src,
+    Some(unknown),
+    synthesized_type(m, exp),
+  );
+  Test_Evaluator_Prelude.evaluation_test(src, AtOnce.exp(value), elab);
+};
+
+let repeated_fields = {
+  let cases =
+    QCheck.Gen.(
+      let arg = rs => Gen.typ(Gen.empty(~wild=false), Type, 2, rs);
+      triple(arg, arg, int_bound(99))
+    );
+  let record = (t, u) => Print.typ(Gen.record(~repeat=true, t, u));
+  let body = record(Var("a"), Var("b"));
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "a repeated field keeps its mark, unknown type and value",
+    QCheck.make(
+      ~print=((t, u, n)) => record(t, u) ++ " at " ++ Int.to_string(n),
+      cases,
+    ),
+    ((t, u, n)) => {
+      let ty = record(t, u);
+      let value = Int.to_string(n);
+      let check = (defs, ty) =>
+        check_repeated(
+          defs ++ "let v : " ++ ty ++ " = (y=" ++ value ++ ") in v.y",
+          value,
+        );
+      check("", ty);
+      check("", "(box=" ++ ty ++ ").box");
+      check("", "((y=Int) ... " ++ ty ++ ")");
+      check("type Id(a) = a in ", "Id(" ++ ty ++ ")");
+      check(
+        "type F(a,b) = " ++ body ++ " in ",
+        Print.typ(Ap(Var("F"), [Some(t), Some(u)])),
+      );
+      true;
+    },
+  );
+};
+
 let tests = (
   "Statics.Kinds",
-  qcheck_well_kinded @ qcheck_recorded @ qcheck_one_mark,
+  qcheck_well_kinded @ qcheck_recorded @ qcheck_one_mark @ repeated_fields,
 );
