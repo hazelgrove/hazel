@@ -99,6 +99,16 @@ let query_read =
   |> rewrap;
 };
 
+/* query_read's elaboration reads %foreign_query, so the read's co_ctx has
+   it: an entry's co_ctx names every name its expression reads
+   (test/ProgramEntries.re). */
+let query_co_ctx = (id: Id.t): CoCtx.t =>
+  CoCtx.singleton(
+    BuiltinsADT.foreign_query_name,
+    id,
+    Unknown(Internal) |> Typ.temp,
+  );
+
 /* The custom statics of a call's head: a builtin named by a variable, or
    the builtin value itself, which a stuck call keeps as its head after
    evaluation (#3289) */
@@ -2633,7 +2643,16 @@ and uexp_to_info_map_core =
           ~elab_syn_ty,
           ~marks,
           ~message?,
-          ~co_ctx=CoCtx.union([info_e1.co_ctx, label_co_ctx]),
+          ~co_ctx=
+            CoCtx.union(
+              [info_e1.co_ctx, label_co_ctx]
+              @ (
+                switch (elab) {
+                | Some(_) => [query_co_ctx(Exp.rep_id(uexp))]
+                | None => []
+                }
+              ),
+            ),
           ~probe_targets=info_e1.probe_targets,
           m,
         );
@@ -3936,7 +3955,13 @@ and uexp_to_info_map_core =
         CoCtx.union([
           scrut.co_ctx,
           ...List.map(p_infos, ~f=(p: Info.pat) => p.typ_co_ctx)
-             @ List.map2_exn(p_ctxs, e_co_ctxs, ~f=CoCtx.mk(ctx)),
+             @ List.map2_exn(p_ctxs, e_co_ctxs, ~f=CoCtx.mk(ctx))
+             @ (
+               switch (query_answer) {
+               | Some(_) => [query_co_ctx(Exp.rep_id(uexp))]
+               | None => []
+               }
+             ),
         ]);
       let probe_targets =
         SubexpProbeTargets.union_all(
