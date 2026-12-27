@@ -5002,8 +5002,10 @@ let iter_annotations =
   ();
 };
 
-/* The masks, and whether the term has a hole made of pieces: they are the only
-   `Any` in it but the whole. One walk for both, as every print asks both. */
+/* The masks, and whether the term has a hole made of pieces: they hold the only
+   `Any` in it but the whole and the type that an ill-kinded one holds
+   (Typ.ill_kinded). That one counts too, which costs a remold and changes
+   nothing. One walk for both, as every print asks both. */
 let shard_masks_and_pieces =
     (any: Any.t): (Id.Map.t(IdTagged.IdTag.incomplete_mask), bool) => {
   let acc = ref(Id.Map.empty);
