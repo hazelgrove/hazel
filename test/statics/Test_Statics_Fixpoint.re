@@ -8,7 +8,12 @@ let tests = (
       `Quick,
       () => {
         let fix = {|fix ((f : Int -> Int) : ?) -> fun n -> "x"|};
-        check(int, "errors", 0, List.length(errors(statics(parse_exp(fix)))));
+        check(
+          int,
+          "errors",
+          0,
+          List.length(errors(statics(parse_exp(fix)))),
+        );
         Test_Evaluator_Prelude.parse_and_evaluate_test(
           {|"x" : Int|},
           "(" ++ fix ++ ")(0)",

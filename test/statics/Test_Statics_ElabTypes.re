@@ -1077,7 +1077,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
             def,
             body,
           );
-        }
+        };
       | _ => sp("(let %s%s = %s in %s)", binder, outer, def, body)
       };
     /* A constructor by a name, or taken for a function of another type, or given
@@ -1629,7 +1629,8 @@ let holds = (~closed=false, src: string): bool => {
   /* Menhir alone does not materialize projectors. */
   let exp =
     String.is_substring(src, ~substring="^^fold")
-      ? AtOnce.exp(src) : Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+      ? AtOnce.exp(src)
+      : Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   if (closed) {
     Id.Map.iter(info_map, ~f=info =>

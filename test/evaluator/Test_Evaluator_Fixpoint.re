@@ -41,9 +41,9 @@ let fixpoint_as_written = (code, written) => {
 };
 
 /* The types on a name of a binder, wherever they are written on it, are those of
-   its recursive uses. In each program `f(0)` is "bad", which the `Int -> Int`
-   on f does not let through; without it the program goes on to 7. The same types
-   on what is not recursive do as much, which the last two show. */
+   its recursive uses. The base case gives "bad". A cast to the result type
+   Int must stop it before the case expression can return 7. The last two
+   programs check the same cast on nonrecursive bindings. */
 let stops_at_the_cast = {
   let setup = {|let bad : ? = "bad" in let seven : ? = 7 in let one : ? = 1 in |};
   let use = {|case r | "bad" => seven | _ => one end|};
@@ -71,7 +71,9 @@ let stops_at_the_cast = {
       recursive("inside a fold", "^^fold((f : Int -> Int)) : ?", f),
       (
         "inside a type alias",
-        "type T = Int -> Int in let ((f : Int -> ?) : ?) : T = " ++ f ++ " in f(1)",
+        "type T = Int -> Int in let ((f : Int -> ?) : ?) : T = "
+        ++ f
+        ++ " in f(1)",
       ),
       recursive("in two halves", "((f : ? -> Int) : ?) : Int -> ?", f),
       recursive(
