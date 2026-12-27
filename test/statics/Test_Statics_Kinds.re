@@ -818,6 +818,7 @@ let check_repeated = (src, value) => {
         | Prod([_, Labeled(_, label, _)])
             when Id.equal(id, Label.rep_id(label)) =>
           Some(info)
+        /* Only the pair that holds the marked label is sought. */
         | _ => None
         }
       );
@@ -840,6 +841,7 @@ let check_repeated = (src, value) => {
       expected,
       Typ.normalize(ctx, ty),
     );
+  /* Any other errors, or none, break the law. */
   | _ => QCheck.Test.fail_reportf("expected one duplicate label in %s", src)
   };
   Alcotest.check(

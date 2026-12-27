@@ -83,6 +83,7 @@ let last_bindings = {
           List.map(expected, ~f=Option.some),
           List.map(entries, ~f=Language.TupleEntry.known_label_name),
         )
+      /* A module has a tuple type: any other breaks the law. */
       | _ => false
       };
     },
