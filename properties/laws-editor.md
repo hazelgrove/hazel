@@ -38,17 +38,17 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 
 ### the walks give what the old ones gave, and keep the rest (Test_MapPieceIdentity.re:644)
 
-**Statement.** For each update the piece, segment, local and restore results must structurally match the old walks, including IDs, with the same segment visit sequence and zipper visit multiset. Designated untouched parts must retain physical identity, projector model changes must match the old local update, and each of nesting, selection, projector and unfinished form must occur in at least 5% of targeted cases.
+**Statement.** Replacing pieces, transforming segments, updating neighbors or projectors and restoring sharing must give the same structure and IDs as the old operations, keep untouched objects where checked, and visit the same pieces with the same multiplicities, in order for a segment. At least 5% of targeted cases each must have nesting, selection, a projector and an unfinished form.
 **Inputs.** 30 cases before long-run scaling. Printed expressions (Test_ParserPieces.re:68–86) or unfinished forms, up to 40 moves left, four edits, five selects and two fold attempts, one mostly tile target, eight transformations including copy, deletion, expansion and kind-wide changes (269–476).
 **Exceptions.** Empty target sets pass uncounted, so zero targets also meets every minimum (660–704). Only tile children are traversed. Restore skips identity checks on repeated IDs and may rebuild sublists (609–622). Reversed segment transforms check content only. Local callbacks narrow to a matching neighbor (533–577).
-**For us.** Readable no, `Old` (70–162), `keeps` (198–265) and `wrong_in` (506–626) use different notions of sameness | Claims more at 68–70 and 645 for restore | Weak against rebuilding all objects during restore whenever two shards share an ID.
+**For us.** Readable no, `Old` (71–162), `keeps` (198–265) and `wrong_in` (506–626) use different notions of sameness | Claims more at 68–70 and 645 about keeping everything else | Weak against losing sharing of an unrelated sibling during restore when a selection splits a tile into shards with a common ID.
 
 ### a copy: same text, fresh ids, same probes, no completion (Test_Derivation.re:727)
 
-**Statement.** The refreshed zipper must print like the unbuffered source, share no enumerated piece ID with it, and retain the sorted pairs of first piece index and displayed manual entry with no extra manuals.
+**Statement.** A copy must print like the source without its completion and share no piece ID with it. Manual probes must have the same printed settings at the same first matching piece positions, with no extra stored probes.
 **Inputs.** 300 expression or derivation roots, 2–14 token and gap pairs (Test_ParserPieces.re:173–234), random manual probes plus one orphan, plain, attempted left selection or a comment or `+ 2` buffer (758–802).
 **Exceptions.** Missing selection falls back to plain. Orphans drop out of the expected probes. Printer.re:105–115 under `src/haz3lcore/zipper` erases buffers. Segment.re:1677–85 includes projector syntax.
-**For us.** Readable no, the observations at 804–835 depend on hidden printer and ID traversal rules | Claims more at 728, disjointness does not establish consistent renaming and no assertion inspects buffer state | Weak against a stale completion flag or merging two unprobed IDs in a plain `a + a` copy.
+**For us.** Readable no, the observations at 804–835 depend on hidden printing and ID rules | Claims more at 728 about freshness and clearing completion | Weak against assigning separate new IDs to two unprobed shards of the same tile, or leaving a stale buffer flag. The intended renaming is documented in src/haz3lcore/tiles/Segment.re:1632–35.
 
 ## History and persistence
 
