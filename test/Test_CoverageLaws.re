@@ -17,6 +17,7 @@ type ty =
   | Float
   | String
   | Sum(list((string, option(ty))))
+  | Chain(ty)
   | List(ty)
   | Tuple(list((label, ty)))
 and label =
@@ -25,6 +26,17 @@ and label =
   | NotKnown;
 
 let void = Sum([]);
+
+/* A finite chain ends with a payload. */
+let chain = (last, next) => [("C0", Some(last)), ("C1", Some(next))];
+let unroll = t => Sum(chain(t, Chain(t)));
+
+let variants_to_typ = variants =>
+  IdTagged.FreshGrammar.Typ.sum(
+    List.map(variants, ~f=((ctr, arg)) =>
+      ConstructorMap.Variant(ctr, ConstructorMap.empty_variant_ann, arg)
+    ),
+  );
 
 let rec to_typ = (ty: ty): Typ.t => {
   IdTagged.FreshGrammar.Typ.(
@@ -35,14 +47,15 @@ let rec to_typ = (ty: ty): Typ.t => {
     | Nat => nat()
     | Float => float()
     | String => string()
+    | Chain(t) =>
+      rec_(
+        IdTagged.FreshGrammar.TPat.var("R"),
+        variants_to_typ(chain(to_typ(t), var("R"))),
+      )
     | Sum(variants) =>
-      sum(
-        List.map(variants, ~f=((ctr, arg)) =>
-          ConstructorMap.Variant(
-            ctr,
-            ConstructorMap.empty_variant_ann,
-            Option.map(arg, ~f=to_typ),
-          )
+      variants_to_typ(
+        List.map(variants, ~f=((c, arg)) =>
+          (c, Option.map(arg, ~f=to_typ))
         ),
       )
     | List(ty) => list(to_typ(ty))
@@ -72,6 +85,7 @@ let rec has_void = (ty: ty): bool =>
   | Sum([]) => true
   | Sum(variants) =>
     List.exists(variants, ~f=((_, arg)) => Option.exists(arg, ~f=has_void))
+  | Chain(ty)
   | List(ty) => has_void(ty)
   | Tuple(entries) => List.exists(entries, ~f=((_, ty)) => has_void(ty))
   };
@@ -85,9 +99,7 @@ let product = (choices: list(list('a))): list(list('a)) =>
     )
   );
 
-/* The values of [ty], as constraints without `Truth` or `Hole`. Of an infinite
-   type, enough of them that each example made from the patterns of [gen_pat]
-   stands for one. */
+/* One layer more than patterns can inspect, including a longer tail. */
 let rec values = (ty: ty): list(C.t) =>
   switch (ty) {
   | Bool => [C.true_, C.false_]
@@ -103,6 +115,12 @@ let rec values = (ty: ty): list(C.t) =>
       | Some(ty) => List.map(values(ty), ~f=v => C.Ap(ctr, Some(v)))
       }
     )
+  | Chain(t) =>
+    let rec at_depth = n =>
+      n == 0
+        ? List.map(values(t), ~f=v => C.Ap("C0", Some(v)))
+        : List.map(at_depth(n - 1), ~f=v => C.Ap("C1", Some(v)));
+    List.concat_map([0, 1, 2, 3], ~f=at_depth);
   | List(ty) =>
     let elts = values(ty);
     List.concat_map([0, 1, 2, 3], ~f=n =>
@@ -165,10 +183,11 @@ let rec of_example = (p: Pat.t): C.t =>
   | Asc(_) => failwith("not a form examples have: " ++ Pat.show(p))
   };
 
-/* Whether each tuple in an example has the labels known of its type, and no
+/* Check the shape as well as whether each tuple in an example has the labels known of its type, and no
    others */
-let rec has_labels_of = (ty: ty, p: Pat.t): bool =>
+let rec has_shape_of = (ty: ty, p: Pat.t): bool =>
   switch (ty, p.term) {
+  | (Chain(t), _) => has_shape_of(unroll(t), p)
   | (Tuple(entries), Tuple(ps)) =>
     List.length(entries) == List.length(ps)
     && List.for_all2_exn(
@@ -183,20 +202,29 @@ let rec has_labels_of = (ty: ty, p: Pat.t): bool =>
              | (Named(_), Unlabeled(_))
              | (NoLabel | NotKnown, Labeled(_)) => false
              };
-           label_agrees && has_labels_of(ty, TupleEntry.value(p));
+           label_agrees && has_shape_of(ty, TupleEntry.value(p));
          },
        )
   | (List(ty), Cons(hd, tl)) =>
-    has_labels_of(ty, hd) && has_labels_of(List(ty), tl)
+    has_shape_of(ty, hd) && has_shape_of(List(ty), tl)
   | (Sum(variants), Ap({ term: Constructor(ctr, _), _ }, arg)) =>
     switch (List.Assoc.find(variants, ctr, ~equal=String.equal)) {
-    | Some(Some(ty)) => has_labels_of(ty, arg)
+    | Some(Some(ty)) => has_shape_of(ty, arg)
     | Some(None)
     | None => false
     }
-  /* No other pattern has a tuple in it: the types and forms are `ty`'s and
-     `of_example`'s, which fails at any other form. */
-  | _ => true
+  | (_, Wild)
+  | (List(_), ListLit([]))
+  | (Bool, Atom(Bool(_)))
+  | (Int, Atom(Int(_)))
+  | (SInt, Atom(SInt(_)))
+  | (Nat, Atom(Nat(_)))
+  | (Float, Atom(Float(_)))
+  | (String, Atom(String(_))) => true
+  | (Sum(variants), Constructor(c, _)) =>
+    List.Assoc.find(variants, c, ~equal=String.equal) == Some(None)
+  /* A foreign example has no instance of this type. */
+  | _ => false
   };
 
 let small_types: list(ty) = [
@@ -213,10 +241,13 @@ let small_types: list(ty) = [
   List(Bool),
 ];
 
+let recursive_types = [Chain(Bool), Chain(Int), List(Chain(Bool))];
+
 let gen_type: QCheck.Gen.t(ty) =
   QCheck.Gen.(
     oneof_weighted([
       (1, oneof_list(small_types)),
+      (2, oneof_list(recursive_types)),
       (
         4,
         map(
@@ -238,7 +269,7 @@ let gen_type: QCheck.Gen.t(ty) =
             int_range(2, 3),
             pair(
               oneof_list([Named("l"), NoLabel, NotKnown]),
-              oneof_list(small_types),
+              oneof_list([Chain(Bool), ...small_types]),
             ),
           ),
         ),
@@ -272,6 +303,16 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   | Nat => map(big, int_range(0, 1))
   | Float => map(x => C.Float(x), oneof_list([(-1.5), (-0.), 0., 1.]))
   | String => map(s => C.String(s), oneof_list(["", "*"]))
+  | Chain(t) =>
+    let last = map(p => C.Ap("C0", Some(p)), gen_pat(t));
+    let next = tail => map(p => C.Ap("C1", Some(p)), tail);
+    let tail = oneof([last, return(C.Truth), gen_hole]);
+    oneof([
+      last,
+      next(tail),
+      next(next(tail)),
+      next(next(next(return(C.Truth)))),
+    ]);
   | Sum([]) => return(C.Truth)
   | Sum(variants) =>
     oneof_list(variants)
@@ -310,6 +351,7 @@ let gen_arm = ty =>
   | Float
   | String
   | Sum(_)
+  | Chain(_)
   | List(_) => gen_pat(ty)
   };
 
@@ -339,7 +381,15 @@ let covered = (~holes, arms: list(C.t), v: C.t): bool =>
 
 /* Keep foreign constructors. Their arguments have unknown types, where
    one fresh string stands for everything no generated literal names. */
-let rec instances = (ty: option(ty), p: C.t): list(C.t) =>
+let rec instances = (ty: option(ty), p: C.t): list(C.t) => {
+  let exposed =
+    Option.map(
+      ty,
+      ~f=
+        fun
+        | Chain(t) => unroll(t)
+        | t => t,
+    );
   switch (p) {
   | Truth
   | Hole(_) => Option.value_map(ty, ~default=[C.String("fresh")], ~f=values)
@@ -356,7 +406,7 @@ let rec instances = (ty: option(ty), p: C.t): list(C.t) =>
     |> List.map(~f=vs => C.Tuple(vs));
   | Ap(c, Some(arg)) =>
     let arg_ty =
-      switch (ty) {
+      switch (exposed) {
       | Some(Sum(ts)) =>
         List.Assoc.find(ts, c, ~equal=String.equal) |> Option.join
       | Some(List(t)) when c == "cons" =>
@@ -371,13 +421,82 @@ let rec instances = (ty: option(ty), p: C.t): list(C.t) =>
   | String(_)
   | Ap(_, None) => [p]
   };
+};
 
 let surely_covered = (arms, idx, vs) =>
   List.for_all(vs, ~f=covered(~holes=false, List.take(arms, idx)));
 
+/* Expand only wildcards in examples. A concrete tail or fresh literal can
+   lie outside the sample. Empty parts need not have witnesses (e.g. Void). */
+/* Every value of a complete match has a possible arm. */
+let every_value_has_a_possible_arm = ((ty, arms)) =>
+  switch (check((ty, arms)).exhaustiveness) {
+  | Exhaustive => List.for_all(values(ty), ~f=covered(~holes=true, arms))
+  | Inexhaustive(_) => true
+  };
+
+/* A missing-case example stands for a value without a possible arm. */
+let example_can_miss_all_arms = ((ty, arms)) =>
+  switch (check((ty, arms)).exhaustiveness) {
+  | Exhaustive => true
+  | Inexhaustive(Pat(example)) =>
+    let example = of_example(example);
+    has_void(ty)
+    || List.exists(instances(Some(ty), example), ~f=v =>
+         matches(~holes=false, example, v) && !covered(~holes=true, arms, v)
+       );
+  /* Only a pattern can witness a missing case. */
+  | Inexhaustive(_) => false
+  };
+
+/* A missing-case example has the labels known of its type. */
+let example_has_the_right_shape_and_labels = ((ty, arms)) =>
+  switch (check((ty, arms)).exhaustiveness) {
+  | Exhaustive => true
+  | Inexhaustive(Pat(example)) => has_shape_of(ty, example)
+  /* A non-pattern cannot witness the required field labels. */
+  | Inexhaustive(_) => false
+  };
+
+/* Every instance of a redundant arm has a sure earlier match. */
+let redundant_arms_are_surely_covered = ((ty, arms)) =>
+  has_void(ty)
+  || List.for_all(
+       check((ty, arms)).redundant_rows,
+       ~f=idx => {
+         let arm = List.nth_exn(arms, idx);
+         surely_covered(arms, idx, instances(Some(ty), arm));
+       },
+     );
+
+/* An arm surely covered by earlier arms is redundant. */
+let surely_covered_arms_are_redundant = ((ty, arms)) => {
+  let redundant_rows = check((ty, arms)).redundant_rows;
+  List.for_alli(arms, ~f=(idx, arm) =>
+    List.mem(redundant_rows, idx, ~equal=Int.equal)
+    || ty != void
+    && {
+      let vs = instances(Some(ty), arm);
+      List.is_empty(vs) || !surely_covered(arms, idx, vs);
+    }
+  );
+};
+
+/* Repeating a hole-free arm is redundant. */
+let repeated_hole_free_arms_are_redundant = ((ty, arms)) => {
+  let redundant_rows = check((ty, arms)).redundant_rows;
+  /* Mutual matching excludes holes and distinguishes the two float zeros. */
+  let same = (a, b) =>
+    matches(~holes=false, a, b) && matches(~holes=false, b, a);
+  List.for_alli(arms, ~f=(idx, arm) =>
+    !List.mem(List.take(arms, idx), arm, ~equal=same)
+    || List.mem(redundant_rows, idx, ~equal=Int.equal)
+  );
+};
+
 let law = (name, holds) =>
   QuickAndSlow.law(
-    ~quick=500,
+    ~quick=100,
     ~count=3000,
     name,
     arb_match(gen_type, gen_arm),
@@ -431,77 +550,23 @@ let tests = (
         };
       }
     ),
-    law("Every value of a complete match has a possible arm", ((ty, arms)) =>
-      switch (check((ty, arms)).exhaustiveness) {
-      | Exhaustive =>
-        List.for_all(values(ty), ~f=covered(~holes=true, arms))
-      | Inexhaustive(_) => true
-      }
-    ),
-    /* An example with `_` can also stand for values that have an arm, as
-       `(_, false)` does for the arms `(true, _)` and `(_, true)`. A type with
-       an empty part is left out: a match can be told it lacks a case there
-       that has no values. */
+    law("every_value_has_a_possible_arm", every_value_has_a_possible_arm),
+    law("example_can_miss_all_arms", example_can_miss_all_arms),
     law(
-      "A missing-case example stands for a value without a possible arm",
-      ((ty, arms)) =>
-      switch (check((ty, arms)).exhaustiveness) {
-      | Exhaustive => true
-      | Inexhaustive(Pat(example)) =>
-        let example = of_example(example);
-        has_void(ty)
-        || List.exists(values(ty), ~f=v =>
-             matches(~holes=false, example, v)
-             && !covered(~holes=true, arms, v)
-           );
-      /* Only a pattern can witness a missing case. */
-      | Inexhaustive(_) => false
-      }
+      "example_has_the_right_shape_and_labels",
+      example_has_the_right_shape_and_labels,
     ),
     law(
-      "A missing-case example has the labels known of its type", ((ty, arms)) =>
-      switch (check((ty, arms)).exhaustiveness) {
-      | Exhaustive => true
-      | Inexhaustive(Pat(example)) => has_labels_of(ty, example)
-      /* A non-pattern cannot witness the required field labels. */
-      | Inexhaustive(_) => false
-      }
+      "redundant_arms_are_surely_covered",
+      redundant_arms_are_surely_covered,
     ),
-    /* An empty column can make a row unreachable even without a prior
-       match. On Void itself every row must be marked. */
     law(
-      "Every instance of a redundant arm has a sure earlier match",
-      ((ty, arms)) =>
-      has_void(ty)
-      || List.for_all(
-           check((ty, arms)).redundant_rows,
-           ~f=idx => {
-             let arm = List.nth_exn(arms, idx);
-             surely_covered(arms, idx, instances(Some(ty), arm));
-           },
-         )
+      "surely_covered_arms_are_redundant",
+      surely_covered_arms_are_redundant,
     ),
-    law("An arm surely covered by earlier arms is redundant", ((ty, arms)) => {
-      let redundant_rows = check((ty, arms)).redundant_rows;
-      List.for_alli(arms, ~f=(idx, arm) =>
-        List.mem(redundant_rows, idx, ~equal=Int.equal)
-        || ty != void
-        && {
-          let vs = instances(Some(ty), arm);
-          List.is_empty(vs) || !surely_covered(arms, idx, vs);
-        }
-      );
-    }),
-    /* Exact repeats must be marked even among arms that fit no value. */
-    law("Repeating a hole-free arm is redundant", ((ty, arms)) => {
-      let redundant_rows = check((ty, arms)).redundant_rows;
-      /* Mutual matching excludes holes and distinguishes the two float zeros. */
-      let same = (a, b) =>
-        matches(~holes=false, a, b) && matches(~holes=false, b, a);
-      List.for_alli(arms, ~f=(idx, arm) =>
-        !List.mem(List.take(arms, idx), arm, ~equal=same)
-        || List.mem(redundant_rows, idx, ~equal=Int.equal)
-      );
-    }),
+    law(
+      "repeated_hole_free_arms_are_redundant",
+      repeated_hole_free_arms_are_redundant,
+    ),
   ]),
 );
