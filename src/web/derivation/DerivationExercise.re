@@ -495,13 +495,43 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
 };
 /* Hits come from calculate re-stitching editors stitched a call or two
    earlier (by of_spec or MapEditor's update, or by calculate itself as
-   worker results land), so 8 entries keep them. Keys hold whole exercises. */
-let stitch_term =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
-    stitch_term,
-  );
+   worker results land), so 8 entries keep them. Compare only the editor
+   references that stitch_term reads: polymorphic comparison on Editor.t
+   walks into Measured.t's lazy chunk_of_id index and raises. */
+let same_editors = (a: p(Editor.t), b: p(Editor.t)) => {
+  let rec same_tree = (Tree.Node(x, xs), Tree.Node(y, ys)) =>
+    (
+      switch (x, y) {
+      | (Abbr.Just(dx), Abbr.Just(dy)) => phys_equal(dx.jdmt, dy.jdmt)
+      | (Abbr.Abbr(_), Abbr.Abbr(_)) => true
+      | (Abbr.Just(_), Abbr.Abbr(_))
+      | (Abbr.Abbr(_), Abbr.Just(_)) => false
+      }
+    )
+    && List.equal(same_tree, xs, ys);
+  phys_equal(a, b)
+  || phys_equal(a.prelude, b.prelude)
+  && phys_equal(a.setup, b.setup)
+  && List.equal(same_tree, a.trees, b.trees);
+};
+
+let stitch_term = {
+  let cache: ref(list((p(Editor.t), stitched(TermItem.t)))) = ref([]);
+  (eds: p(Editor.t)) =>
+    switch (List.find(cache^, ~f=((k, _)) => same_editors(k, eds))) {
+    | Some((k, v)) =>
+      cache :=
+        [
+          (k, v),
+          ...List.filter(cache^, ~f=((k', _)) => !phys_equal(k', k)),
+        ];
+      v;
+    | None =>
+      let v = stitch_term(eds);
+      cache := [(eds, v), ...List.take(cache^, 7)];
+      v;
+    };
+};
 
 let prelude_key = "prelude";
 let setup_key = "setup";
