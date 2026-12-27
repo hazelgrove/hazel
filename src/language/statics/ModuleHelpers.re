@@ -69,82 +69,36 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
 let single_bound_var = (p: Pat.t): option(Var.t) =>
   Pat.only_binding(p) |> Option.map(~f=(b: Binding.t) => b.name);
 
-let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
-  switch (pat.term) {
-  | Var(n) when String.equal(n, name) => pat
-  | Asc(inner, _) => pat_for_bound_name(name, inner)
-  | Tuple(entries) =>
-    entries
-    |> List.map(~f=TupleEntry.value)
-    |> List.find(~f=p =>
-         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
-       )
-    |> Option.map(~f=pat_for_bound_name(name))
-    |> Option.value(~default=pat)
-  | ListLit(ps) =>
-    ps
-    |> List.find(~f=p =>
-         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
-       )
-    |> Option.value_map(~default=pat, ~f=pat_for_bound_name(name))
-  | Cons(p1, p2)
-  | Ap(p1, p2) =>
-    if (List.mem(Pat.bound_vars(p1), name, ~equal=String.equal)) {
-      pat_for_bound_name(name, p1);
-    } else if (List.mem(Pat.bound_vars(p2), name, ~equal=String.equal)) {
-      pat_for_bound_name(name, p2);
-    } else {
-      pat;
-    }
-  | Parens(inner)
-  | Projector(_, inner) => pat_for_bound_name(name, inner)
-  | Var(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Invalid(_)
-  | Atom(_)
-  | LabelLit(_)
-  | Constructor(_) => pat
-  };
-
 /* Only a later item shadows a name. Two occurrences in the same
-   pattern both reach the export tuple, where a repeat is marked. */
+   pattern both reach the export tuple, each with its own type. */
 let value_exports = (items: list(Mod.t)): list(value_export) => {
-  let add_item = (item: Mod.t, (later, exports)) => {
-    let add = (names, binding) => {
-      let exports =
-        List.fold_right(names, ~init=exports, ~f=(name, rest) =>
-          Set.mem(later, name)
-            ? rest
-            : [
-              {
-                name,
-                pat: binding(name),
-              },
-              ...rest,
-            ]
-        );
-      (List.fold(names, ~init=later, ~f=Set.add), exports);
-    };
+  let export = (name, pat): value_export => {
+    name,
+    pat,
+  };
+  let bindings = (item: Mod.t) =>
     switch (item.term) {
     | ModLet(pat, _) =>
-      /* The whole function binder carries its type. Searching by name
-         could land on a parameter instead, as in let g(x)(g) = … */
+      /* The whole function binder carries its type. Its arguments may
+         bind the same name, as in let g(x)(g) = … */
       switch (FunctionSugar.detect(pat)) {
-      | Some((fn, _, _)) => add(Pat.bound_vars(fn), _ => pat)
-      | None => add(Pat.bound_vars(pat), pat_for_bound_name(_, pat))
+      | Some((fn, _, _)) =>
+        Pat.map_bindings(fn, ~f=(name, _) => export(name, pat))
+      | None => Pat.map_bindings(pat, ~f=export)
       }
-    | ModuleMod(mp, _) =>
-      let pat = MPat.to_pat(mp);
-      add(MPat.names(mp), pat_for_bound_name(_, pat));
+    | ModuleMod(mp, _) => Pat.map_bindings(MPat.to_pat(mp), ~f=export)
     | ModType(_, _)
     | ModExp(_)
     | Invalid(_)
     | EmptyHole
-    | MultiHole(_) => (later, exports)
+    | MultiHole(_) => []
     };
-  };
+  let add_item = (item, (later, _) as acc) =>
+    List.fold_right(
+      bindings(item), ~init=acc, ~f=(binding, (seen, exports) as rest) =>
+      Set.mem(later, binding.name)
+        ? rest : (Set.add(seen, binding.name), [binding, ...exports])
+    );
   List.fold_right(items, ~init=(String.Set.empty, []), ~f=add_item) |> snd;
 };
 

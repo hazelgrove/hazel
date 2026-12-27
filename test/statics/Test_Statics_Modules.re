@@ -39,19 +39,33 @@ let test_shadowing =
 /* A name is exported at every occurrence in the last item binding it,
    even if that pattern is itself in error. */
 let last_bindings = {
-  /* Draw the source and the names it binds together. All three forms
-     use the same small pool so they also shadow one another. */
+  /* Draw each item with the type of every binding, including occurrences
+     of the same name with different types. */
+  let integer = int();
+  let boolean = bool();
+  let arg = unknown(Internal);
+  let fn = arrow(arg, integer);
+  let nested = prod_entries([labeled("a", integer)]);
   let item =
     QCheck.Gen.(
       let name = oneof_list(Test_Statics_TypeEquality.labels);
+      let single = (ty, text) => map(x => (text(x), [(x, ty)]), name);
       oneof([
         map(
           ((x, y)) =>
-            (Printf.sprintf("let (%s, %s) = (1, 2)", x, y), [x, y]),
+            (
+              Printf.sprintf("let (%s: Int, %s: Bool) = (1, true)", x, y),
+              [(x, integer), (y, boolean)],
+            ),
           pair(name, name),
         ),
-        map(x => ("module " ++ x ++ " = { let a = 1 }", [x]), name),
-        map(f => ("let " ++ f ++ "(a) = a + 1", [f]), name),
+        single(nested, x => "module " ++ x ++ " = { let a = 1 }"),
+        single(fn, f => "let " ++ f ++ "(a) = a + 1"),
+        single(arrow(arg, fn), f =>
+          Printf.sprintf("let %s(a)(%s) = %s + 1", f, f, f)
+        ),
+        /* The head of an application pattern binds nothing. */
+        single(integer, x => Printf.sprintf("let (%s(%s: Int)) = 1", x, x)),
       ])
     );
   let program = items =>
@@ -59,30 +73,37 @@ let last_bindings = {
   QuickAndSlow.law(
     ~quick=24,
     ~count=100,
-    "exports are in order and only later items shadow them",
+    "exports keep their types and order until a later item shadows them",
     QCheck.make(~print=program, QCheck.Gen.(list_size(1 -- 5, item))),
     items => {
       let bindings = List.map(items, ~f=snd);
       let expected =
-        List.concat_mapi(bindings, ~f=(i, names) =>
-          List.filter(names, ~f=name =>
-            !
-              List.mem(
-                List.concat(List.drop(bindings, i + 1)),
-                name,
-                ~equal=String.equal,
-              )
-          )
+        List.concat_mapi(
+          bindings,
+          ~f=(i, fields) => {
+            let later = List.concat(List.drop(bindings, i + 1));
+            List.filter(fields, ~f=((name, _)) =>
+              !List.Assoc.mem(later, name, ~equal=String.equal)
+            );
+          },
+        );
+      let expected =
+        prod_entries(
+          List.map(expected, ~f=((name, ty)) => labeled(name, ty)),
         );
       switch (type_of(parse_exp(program(items)))) {
-      | Some({ term: Prod(entries), _ }) =>
-        List.equal(
-          Option.equal(String.equal),
-          List.map(expected, ~f=Option.some),
-          List.map(entries, ~f=Language.TupleEntry.known_label_name),
+      | Some(actual) when typ_equal(expected, actual) => true
+      | actual =>
+        QCheck.Test.fail_report(
+          "expected "
+          ++ Language.Typ.pretty_print(expected)
+          ++ ", got "
+          ++ Option.value_map(
+               actual,
+               ~default="no type",
+               ~f=Language.Typ.pretty_print,
+             ),
         )
-      /* A module has a tuple type: any other breaks the law. */
-      | _ => false
       };
     },
   );
