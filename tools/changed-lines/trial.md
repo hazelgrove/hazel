@@ -21,7 +21,7 @@ selection and the mutant processes.
 | #3117 | 614bfbb469 | 05039d1801 | 50 | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 251 | 137 | 2.2 |
 | #2970 | a32764dee7 | b387837973 | 84 | 9 | 9 | 6 | 0 | 3 | 0 | 0 | 0 | 3 | 221 | 95 | 1.75 |
 | #3107 | 862ffa7060 | 004553cce8 | 128 | 4 | 3 | 2 | 0 | 1 | 1 | 0 | 0 | 1 | 24 | 71 | 1.03 |
-| #2961 | 535d1ecd5a | 004553cce8 | 644 | — | — | — | — | — | — | — | — | — | 5 | — | 0.11 |
+| #2961 | 535d1ecd5a | 004553cce8 | 644 | 155 | 19 | 17 | 0 | 2 | 41 | 95 | 2 | 0 | 73 | 90 | 1.15 |
 | #3159 | ca520b175a | 20b0331067 | 532 | 66 | 55 | 48 | 2 | 7 | 5 | 6 | 4 | 3 | 234 | 877 | 8.12 |
 | #3053 | f6d38be717 | 895813ef50 | 1359 | 76 | 30 | 23 | 1 | 7 | 30 | 16 | 4 | 3 | 9 | 323 | 2.43 |
 | #3036 | 8f5d71b3f0 | ef2cd48f0c | 1152 | 239 | 26 | 21 | 0 | 5 | 34 | 179 | 5 | 0 | 39 | 165 | 1.75 |
@@ -206,6 +206,16 @@ stack overflow assertion. The suite's 8 MB setting masks both regressions.
 Running the entire Alcotest case list with unrelated tests skipped also
 overflowed the small stack during reporting, so the isolated plan matters.
 These two survivors call for one change to the test environment.
+
+### #2961
+
+The quick suite reached 19 of 60 sampled edits, mostly through undo tests.
+The two survivors affected what the history panel tells the user. The
+control and both single-mutation runs used the existing undo and simulated
+reply helpers. No assistant service was called.
+
+* CodeEditable.re:42 (9) is a gap. Add `Project(NewlineInString)` to the metadata cases at Test_Undo.re:610. Its history label changed from “Edit projector” to “Toggle manual probe”.
+* AgentResponse.re:102 (0) is a gap. Update `a` in `let a = 1 in a`, then unset the active task in the same reply. The edit remained historic but lost “Assistant edit”, leaving History.re's generic “Change”. Test_AgentMultiTool.re:70 discards the editor update.
 
 ## What I reused and checked
 
