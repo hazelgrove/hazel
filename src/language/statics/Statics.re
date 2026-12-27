@@ -3775,8 +3775,12 @@ and uexp_to_info_map_core =
           )
         | _ => m
         };
+      /* The expanded let can already have casts. The binding's id
+         belongs to the let inside them, as in the program itself. */
+      let path = Exp.value_path(ModuleHelpers.moduleexp_elab(expanded_elab));
       add(
-        ~elab_term=ModuleHelpers.moduleexp_elab(expanded_elab),
+        ~elab_term=List.last_exn(path),
+        ~casts=_ => List.drop_last_exn(path),
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
         ~marks=[],
