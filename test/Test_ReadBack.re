@@ -97,7 +97,14 @@ let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
     )
     && {
       on_layout();
-      true;
+      /* Another grouping is excused, a lost token is not. */
+      typed_text_survives(~typed, printed)
+      && typed_text_survives(~typed, defensive_print(reread))
+      || QCheck.Test.fail_reportf(
+           "Unfinished %S has lost some of it when printed as %S",
+           typed,
+           printed,
+         );
     }
     || QCheck.Test.fail_reportf(
          "Unfinished %S changed when printed as %S",
