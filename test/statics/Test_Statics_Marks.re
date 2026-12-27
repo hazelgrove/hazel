@@ -38,9 +38,20 @@ let rec place = (~product, rs) => {
     switch (t) {
     | K.Entry(p, l) => [(true, p, (p => K.Entry(p, l)))]
     | Extend(_) => K.parts(t)
-    | _ when product => []
-    | Ap(_) => List.filter(K.parts(t), ~f=((proper, _, _)) => proper)
-    | _ => K.parts(t)
+    | Ap(_) =>
+      product ? [] : List.filter(K.parts(t), ~f=((proper, _, _)) => proper)
+    | Int
+    | Var(_)
+    | List(_)
+    | Tuple(_)
+    | Record(_)
+    | Arrow(_)
+    | Sum(_)
+    | Parens(_)
+    | Poly(_)
+    | Rec(_)
+    | Abs(_)
+    | Signature(_) => product ? [] : K.parts(t)
     };
   switch (choices) {
   | [] => place(~product, rs)
@@ -79,6 +90,7 @@ let read = t =>
       term
   ) {
   | Asc(_, t) => t
+  /* The text is an annotation, so any other form is a fault of the reader. */
   | _ => failwith("expected a type annotation")
   };
 
@@ -145,6 +157,7 @@ let type_case = rs => {
         (go, t: Typ.t) =>
           switch (t.term) {
           | Var(x) when String.equal(TyVar.written(x), "Target") => bad
+          /* Only a variable is replaced. */
           | _ => go(t)
           },
       read(around),
@@ -234,6 +247,7 @@ let change = (token, e) => {
                  ...t,
                  form: Tok(token),
                })
+             /* Only a name is replaced. */
              | p => p,
          ),
          _,
@@ -253,6 +267,7 @@ let token_case = {
       (e: Exp.t) =>
         switch (e.term) {
         | TyAlias(_, { term: Sig(members), _ }, _) => members
+        /* Only the alias that gen_item_exp_full makes holds a signature. */
         | _ => []
         },
       items,
@@ -287,7 +302,18 @@ let invalid = (any: Any.t) =>
   | Sig({ term: Invalid(_), _ }) => Some("sig")
   | Label({ term: Invalid(_), _ }) => Some("label")
   | Rul({ term: Invalid(_), _ }) => Some("rules")
-  | _ => None
+  /* Derivations keep their errors apart from marks (DrvInfo). */
+  | Drv(_)
+  | Exp(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | MPat(_)
+  | Mod(_)
+  | Sig(_)
+  | Label(_)
+  | Rul(_)
+  | Any () => None
   };
 
 /* Read the actual terms by id, independently of statics. Looking only
@@ -333,6 +359,7 @@ let token_marks = {
           switch ((data: Any.t)) {
           | Mod(_) => count("module item")
           | Sig(_) => count("signature item")
+          /* Only these two are counted by their sort. */
           | _ => ()
           };
           Option.iter(
