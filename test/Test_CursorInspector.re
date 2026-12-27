@@ -1505,6 +1505,243 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a pattern mentions an expected type only where it is another than what is written",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (
+            "module M : { let passing :¦ Int } = { let passing = 1 } in M",
+            "Int",
+          ),
+          ("let x :¦ Int = 5 in x", "Int"),
+          ("fun v -> case v | (x :¦ Int) => x end", "Int"),
+          (
+            "let p : (Int, ?) = ? in case p | (q :¦ (Int, Int)) => 1 end",
+            "( Int , Int ) consistent with expected type ( Int , ? )",
+          ),
+          (
+            "case true | (x :¦ Int) => x end",
+            "Int inconsistent with expected type Bool",
+          ),
+          ("let ((x :¦ Int) : ?) = 5 in x", "Int"),
+          ("let ((x :¦ Int) : (?)) = 5 in x", "Int"),
+          (
+            "case (a=1, b=2) | (1,¦ 2) => 1 end",
+            "( a = Int , b = Int ) equals expected type by automatically adding labels a , b",
+          ),
+          (
+            "case (a=1, b=2) | (b=2,¦ a=1) => 1 end",
+            "( a = Int , b = Int ) equals expected type after reordering by labels",
+          ),
+          (
+            "let x : (a=Int, b=Bool) = (b=1,¦ a=2) in x",
+            "( a = Int , b = Int ) inconsistent with expected type ( a = Int , b = Bool ) after reordering by labels",
+          ),
+          (
+            "let g : (l=a -> ?) = fun¦ x -> x in g",
+            "( l = a -> a ) consistent with expected type ( l = a -> ? ) lifted to ( l = a -> a ) by automatically adding label l",
+          ),
+          /* An expression says it. */
+          ("let x : Int = 5¦ in x", "Int equals expected type"),
+        ],
+        ~f=((code, expected)) =>
+        check(
+          string,
+          code,
+          expected,
+          /* After the form's name, and without the zero-width spaces that end
+             a line of code. */
+          at_caret(code)
+          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+          |> String.lsplit2_exn(~on=':')
+          |> snd
+          |> String.split(~on=' ')
+          |> List.filter(~f=word => !String.is_empty(word))
+          |> String.concat(~sep=" "),
+        )
+      )
+    ),
+    test_case(
+      "a type variable from outside links to where its name is written",
+      `Quick,
+      () => {
+        /* Where the program writes a type name, in the order of the text. */
+        let places = (e: Exp.t, ~order: list(Id.t), name: string) => {
+          let found = ref([]);
+          let note = (id, x) =>
+            if (String.equal(TyVar.written(x), name)) {
+              found := [id, ...found^];
+            };
+          let _ =
+            Exp.map_term(
+              ~f_typ=
+                (continue, t) => {
+                  switch (t.term) {
+                  | Var(x) => note(Typ.rep_id(t), x)
+                  /* No other form is a name. */
+                  | _ => ()
+                  };
+                  continue(t);
+                },
+              ~f_tpat=
+                (continue, tp) => {
+                  switch (tp.term) {
+                  | Var(x) => note(TPat.rep_id(tp), x)
+                  /* No other form is a name. */
+                  | _ => ()
+                  };
+                  continue(tp);
+                },
+              ~f_pat=
+                (continue, p) => {
+                  switch (p.term) {
+                  | Var(x) => note(Pat.rep_id(p), TyVar.of_written(x))
+                  /* No other form is a name. */
+                  | _ => ()
+                  };
+                  continue(p);
+                },
+              ~f_mpat=
+                (continue, mp) => {
+                  switch (mp.term) {
+                  | Var(x) => note(MPat.rep_id(mp), TyVar.of_written(x))
+                  /* No other form is a name. */
+                  | _ => ()
+                  };
+                  continue(mp);
+                },
+              e,
+            );
+          List.filter(order, ~f=List.mem(found^, ~equal=Id.equal));
+        };
+        /* The type variables `a` and `b`, and a module `M`, that the inspector shows at the caret:
+           the name with its primes, or with `~` for a tag, and which of the
+           places where the program writes the name a click goes to. */
+        let shown = (code: string): list((string, option(int))) => {
+          let z = Test_Editing.parse_zipper(code);
+          let e = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+          let order = Haz3lcore.(Segment.ids(Zipper.unselect_and_zip(z)));
+          Haz3lcore.Indicated.presented_ci(z, statics(e))
+          |> Option.value_exn(~message="nothing at the caret: " ++ code)
+          |> inspect
+          |> List.filter(~f=({ text, _ }) =>
+               List.mem(["a", "b", "M"], text, ~equal=String.equal)
+             )
+          |> List.map(~f=({ text, jumps_to, tag }) =>
+               (
+                 text
+                 ++ (
+                   switch (tag) {
+                   | None => ""
+                   | Some(tag) when String.for_all(tag, ~f=Char.equal('\'')) => tag
+                   | Some(_) => "~"
+                   }
+                 ),
+                 Option.map(jumps_to, ~f=id =>
+                   List.findi(places(e, ~order, text), ~f=(_, place) =>
+                     Id.equal(id, place)
+                   )
+                   |> Option.value_map(~default=-1, ~f=fst)
+                 ),
+               )
+             );
+        };
+        List.iter(
+          [
+            (
+              "two that a type hides: an annotation's, and a written poly's",
+              "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x¦) in 1 in f",
+              [("a~", Some(0)), ("a~", Some(1))],
+            ),
+            (
+              "one of a definition without an annotation",
+              "let f = fun (x : a) -> type a = Bool in let n : Int = x¦ in n in f",
+              [("a~", Some(0))],
+            ),
+            (
+              "one whose name still means it",
+              "let f : a -> a = fun x -> x¦ in f",
+              [("a", Some(0))],
+            ),
+            (
+              "beside one that the type binds",
+              "let f : a -> Int = fun x -> let g(y : b) = (x, y) in type a = Bool in type b = Int in let h = g¦ in 1 in f",
+              [("b'", None), ("a~", Some(0)), ("b'", None)],
+            ),
+            (
+              "one that the type binds by a written poly",
+              "let id : poly a -> a -> a = typfun a -> fun x -> x in id¦",
+              [("a", None), ("a", None), ("a", None)],
+            ),
+            (
+              "one of a written typfun, which is where it is bound",
+              "let id : poly a -> a -> a = typfun a -> fun x -> x¦ in id",
+              [("a", Some(3))],
+            ),
+            (
+              "one that a hole of a typfun binds",
+              "let f : poly a -> a -> a = typfun ? -> fun x -> (x¦ : a) in 1",
+              [("a", Some(0))],
+            ),
+            (
+              "one that a hole of a typfun binds, hidden",
+              "let f : poly a -> a -> a = typfun ? -> fun x -> let y : a = x in type a = Bool in y¦ in 1",
+              [("a~", Some(0))],
+            ),
+            (
+              "one whose binder has parentheses",
+              "let f : poly (a), (b) -> (a, b) -> Int = fun (x, y) -> y¦ in f",
+              [("b", Some(0))],
+            ),
+            (
+              "one whose binder has parentheses, hidden",
+              "let f : poly ((a), b) -> (a, b) -> Int = fun (x, y) -> type a = Bool in x¦ in f",
+              [("a~", Some(0))],
+            ),
+            (
+              "one of a line of a signature",
+              "module M : { let f : a -> Int } = { let f = fun x -> type a = Bool in x¦ } in M",
+              [("a~", Some(0))],
+            ),
+            (
+              "a module with a signature",
+              "module M : { type T = +A } = { type T = +A } in let x : M.T = ? in x¦",
+              [("M", Some(0))],
+            ),
+          ],
+          ~f=((msg, code, expected)) =>
+          check(
+            list(pair(string, option(int))),
+            msg,
+            expected,
+            shown(code),
+          )
+        );
+      },
+    ),
+    test_case(
+      "the binder of an inserted typfun hides no info of the program",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "((fun x -> x) : (poly a -> a -> a))",
+          "((fun x -> x) : (poly a, b -> a -> a))",
+          "let f : a -> a = fun x -> x in f",
+        ],
+        ~f=code =>
+        check(
+          bool,
+          code,
+          true,
+          Id.Map.for_alli(statics(parse_exp(code)), ~f=(~key, ~data) =>
+            Id.is_implicit(key) || !Id.is_implicit(Info.id_of(data))
+          ),
+        )
+      )
+    ),
     test_case("a binder is a type parameter whatever it shadows", `Quick, () =>
       List.iter(
         [

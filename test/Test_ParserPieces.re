@@ -4,7 +4,7 @@ open MenhirParser;
 
 /* The law of [Parser.to_segment]: parsing a text in pieces gives what typing
    it whole gives, including spaces owed by holes. We ignore ids and the
-   position of a hole among blanks. With pieces of one character or more, a short
+   position of a hole among spaces. With pieces of one character or more, a short
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
@@ -763,6 +763,7 @@ let tests = (
       "a cut preserves the space inserted inside ab",
       `Quick,
       () => {
+        let text = "a b ; c ";
         let z =
           Test_Editing.parse_zipper("a¦b ; c ")
           |> Test_Editing.perform(_, [Insert(" "), Move(Line(Right))]);
@@ -772,9 +773,9 @@ let tests = (
           "a b",
           true,
           same_pieces(
-            "a b ; c ",
+            text,
             Some(prefix @ Zipper.zip(rest)),
-            Some(Zipper.zip(z)),
+            typed_segment(text, ~root=Exp),
           ),
         );
       },
