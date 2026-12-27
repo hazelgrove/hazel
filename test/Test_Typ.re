@@ -1474,18 +1474,16 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
-        "variables that nothing binds are told apart in a type, and a written binder's in all",
+        "variables that nothing binds are read in their own type",
         `Quick,
         () => {
           let pair = (x, y) =>
             Typ.temp(Arrow(var_at(Id.mk(), x), var_at(Id.mk(), y)));
-          let written_at = () => TyVar.at("a", Binder(Id.mk()));
-          let (a1, a2, a3) = (
-            renamed("a", 1),
-            renamed("a", 2),
-            renamed("a", 3),
-          );
-          let (b1, b2) = (written_at(), written_at());
+          let implicit = () => TyVar.at("a", Binder(Id.mk_implicit()));
+          let pairs = [
+            (pair(renamed("a", 1), renamed("a", 2)), renamed("a", 3)),
+            (pair(implicit(), implicit()), implicit()),
+          ];
           let tags = (tys, ty) => {
             let (_, shown) = Typ.show_vars_in(~ctx=Ctx.empty, tys, ty);
             Id.Map.data(shown)
@@ -1494,22 +1492,17 @@ let bind_tvar_tests = {
                )
             |> List.sort(~compare=String.compare);
           };
-          let check_tags = (what, expected, tys, ty) =>
-            check(list(string), what, expected, tags(tys, ty));
-          let two = pair(a1, a2);
-          let one = pair(a3, a3);
-          check_tags("two in a type", ["'", "''"], [two], two);
-          check_tags("one beside another's", ["", ""], [two, one], one);
-          let (left, right) = (pair(b1, b1), pair(b2, b2));
-          check(
-            bool,
-            "those of two written binders, in two types",
-            false,
-            List.equal(
-              String.equal,
-              tags([left, right], left),
-              tags([left, right], right),
-            ),
+          List.iter(
+            pairs,
+            ~f=((two, a)) => {
+              let one = pair(a, a);
+              check(
+                list(list(string)),
+                "two in a type, and one beside them",
+                [["'", "''"], ["", ""]],
+                [tags([two], two), tags([two, one], one)],
+              );
+            },
           );
         },
       ),
@@ -1732,17 +1725,17 @@ let shadowing_pool =
     TyVar_Util.renamed("U", 1),
   ];
 
-/* Types over shadowing_pool: arrows and binders, any of which may shadow. */
-let gen_shadowing: QCheck.Gen.t(Typ.t) =
+/* Types over [pool]: arrows and binders, any of which may shadow. */
+let gen_shadowing_of = (pool: list(TyVar.t)): QCheck.Gen.t(Typ.t) =>
   QCheck.Gen.(
     sized_size(
       int_range(0, 7),
       fix((self, n) => {
-        let var = map(x => Var(x) |> Typ.temp, oneof_list(shadowing_pool));
+        let var = map(x => Var(x) |> Typ.temp, oneof_list(pool));
         let binder = (mk, n) =>
           map2(
             (x, body) => mk(Var(x) |> TPat.temp, body) |> Typ.temp,
-            oneof_list(shadowing_pool),
+            oneof_list(pool),
             self(n - 1),
           );
         n <= 0
@@ -1763,6 +1756,8 @@ let gen_shadowing: QCheck.Gen.t(Typ.t) =
       }),
     )
   );
+
+let gen_shadowing = gen_shadowing_of(shadowing_pool);
 
 /* A variable where it occurs in a type. */
 type reference = {
@@ -1866,10 +1861,8 @@ let written_apart_tests = {
 let show_vars_in_tests = {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
-  /* Every name of the pool bound, in its order: a written name means the
-     last of the pool written so. */
-  let ctx =
-    List.fold(shadowing_pool, ~init=Ctx.empty, ~f=(ctx, name) =>
+  let binding =
+    List.fold(~init=Ctx.empty, ~f=(ctx, name) =>
       Ctx.extend_tvar(
         ctx,
         {
@@ -1881,6 +1874,9 @@ let show_vars_in_tests = {
         },
       )
     );
+  /* Every name of the pool bound, in its order: a written name means the
+     last of the pool written so. */
+  let ctx = binding(shadowing_pool);
   let means_in_ctx = (x: TyVar.t): bool =>
     Option.equal(
       TyVar.equal,
@@ -1899,10 +1895,13 @@ let show_vars_in_tests = {
   let same_binding = (a, b) =>
     Option.equal(Int.equal, a.binder, b.binder)
     && (Option.is_some(a.binder) || TyVar.equal(a.var, b.var));
-  /* Each variable of [ty], shown where ctx is in scope, with its tag.
-     None if one is not shown. */
-  let tags = (ty: Typ.t): option(list((reference, option(string)))) => {
-    let (ty, shown) = Typ.show_vars_in(~ctx, [ty], ty);
+  /* Each variable of [ty], shown where ctx is in scope among these types, with its
+     tag. None if one is not shown. */
+  let tags =
+      (~ctx=ctx, ~among=?, ty: Typ.t)
+      : option(list((reference, option(string)))) => {
+    let (ty, shown) =
+      Typ.show_vars_in(~ctx, Option.value(among, ~default=[ty]), ty);
     List.map(references(ty), ~f=var =>
       Id.Map.find(shown, var.id)
       |> Option.map(~f=(shown: Typ.shown_var) => (var, shown.tag))
@@ -1947,6 +1946,63 @@ let show_vars_in_tests = {
           );
         },
       ),
+      {
+        /* Some that ctx binds, and more that nothing does: of written binders, and
+           of those that nobody wrote. */
+        let (bound, unbound) = List.split_n(shadowing_pool, 2);
+        let ctx = binding(bound);
+        let at = id => TyVar.at("T", Binder(id));
+        let written = [at(Id.mk()), at(Id.mk())];
+        let pool =
+          bound
+          @ unbound
+          @ written
+          @ [at(Id.mk_implicit()), at(Id.mk_implicit())];
+        let is_in = List.mem(~equal=TyVar.equal);
+        QCheck_alcotest.to_alcotest(
+          ~speed_level=`Quick,
+          QCheck.Test.make(
+            ~name=
+              "of two types, one variable that nothing binds looks the same in a type, and two look alike only if each is read in its own",
+            ~count=1000,
+            QCheck.make(
+              ~print=
+                ((t1, t2)) =>
+                  Typ.pretty_print(t1) ++ "\n" ++ Typ.pretty_print(t2),
+              QCheck.Gen.pair(
+                gen_shadowing_of(pool),
+                gen_shadowing_of(pool),
+              ),
+            ),
+            ((t1, t2)) => {
+              let looks = (nth, ty) =>
+                Option.value_exn(tags(~ctx, ~among=[t1, t2], ty))
+                |> List.filter_map(~f=(({ var, binder, _ }, tag)) =>
+                     Option.some_if(
+                       Option.is_none(binder),
+                       (
+                         nth,
+                         var,
+                         TyVar.written(var) ++ Option.value(tag, ~default=""),
+                       ),
+                     )
+                   );
+              let all = looks(1, t1) @ looks(2, t2);
+              let read_alone = x => !is_in(bound @ written, x);
+              List.for_all(all, ~f=((m, x, look_x)) =>
+                List.for_all(all, ~f=((n, y, look_y)) =>
+                  String.equal(look_x, look_y)
+                    ? TyVar.equal(x, y)
+                      || m != n
+                      && read_alone(x)
+                      && read_alone(y)
+                    : !TyVar.equal(x, y) || m != n || is_in(bound, x)
+                )
+              );
+            },
+          ),
+        );
+      },
     ],
   );
 };

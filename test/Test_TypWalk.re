@@ -876,8 +876,8 @@ let shown_together = {
     /* Whether two of them read the same is asked of each once, and not of each
        two: they are all alike but the last. */
     at_once(
-      ~count=looks,
-      ~n=20,
+      ~count=TypWalk.work,
+      ~n=40,
       ~growth=3,
       "a message on types that a poly is left out of",
       n => {

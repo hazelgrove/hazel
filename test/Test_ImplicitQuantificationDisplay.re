@@ -473,53 +473,51 @@ let tests = (
       },
     ),
     test_case(
-      "an error where type arguments are missing says that, and any other shows the type without the poly",
+      "with the setting on, an error shows each poly and does not tell them apart",
       `Quick,
       () => {
-        let id = "let id : a -> a = fun x -> x in ";
-        List.iter(
-          [
-            (id ++ "id(1)", "id", "id needs a type argument, e.g. id@<Int>"),
-            (
-              id ++ "let g : Int -> Int = id in g",
-              "id",
-              "id needs a type argument, e.g. id@<Int>",
-            ),
-            (
-              "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
-              "map",
-              "map needs type arguments, e.g. map@<a, b>",
-            ),
-            (
-              id ++ "let n : Int = id in n",
-              "id",
-              ": a -> a inconsistent with expected type Int",
-            ),
-            (
-              id ++ "type a = Int in let n : Int = id in n",
-              "id",
-              ": a ' -> a ' inconsistent with expected type Int",
-            ),
-            (
-              "let id : poly a -> a -> a = fun x -> x in let n : Int = id in n",
-              "id",
-              ": poly a -> a -> a inconsistent with expected type Int",
-            ),
-          ],
-          ~f=((src, name, expected)) =>
-          check(
-            string,
-            src,
-            expected,
-            words(
-              inspect_exp(
-                ~show_implicit_quantifiers=false,
-                find_exp_info(src, ~f=info =>
-                  is_var(name, info) && !List.is_empty(info.marks)
-                ),
+        let src = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in type a = Int in let h : (b, c) -> (c, b) = f in h";
+        let shown = show_implicit_quantifiers =>
+          words(
+            inspect_exp(
+              ~show_implicit_quantifiers,
+              find_exp_info(src, ~f=info =>
+                is_var("f", info) && !List.is_empty(info.marks)
               ),
             ),
+          );
+        check(
+          list(string),
+          src,
+          [
+            ": ( b , a ' ) -> ( a ' , b ) inconsistent with expected type ( b , c ) -> ( c , b ) ; expecting the type arguments in the order <b, c> , got <c, b>",
+            ": poly a, b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, c -> ( b , c ) -> ( c , b )",
+          ],
+          List.map([false, true], ~f=shown),
+        );
+      },
+    ),
+    test_case(
+      "a type without a context, as in the debug sidebar, shows its poly",
+      `Quick,
+      () => {
+        let id =
+          find_exp_info(
+            "let id : a -> a = fun x -> x in id",
+            ~f=is_var("id"),
+          );
+        check(
+          string,
+          "the type of id",
+          "poly a -> a -> a",
+          Web.CodeViewable.view_typ(
+            ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
+            ~settings=
+              ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
+            id.syn_ty,
           )
+          |> H.unsafe_convert_exn
+          |> words,
         );
       },
     ),
@@ -843,6 +841,17 @@ let g : b -> a -> ? = f in g|},
         );
         check(
           string,
+          "a constructor as declared, beside the expected type",
+          ": a '' -> Option ( a '' ) consistent with expected type ( a ' -> Option ( ? ) )",
+          shown(
+            ~show_implicit_quantifiers=false,
+            "let f : ((a -> Option(?)) -> Int) -> a -> Int = fun k -> fun x -> type a = Bool in k(Some) in f",
+            info =>
+            Poly.equal(info.cls, Cls.Exp(Constructor))
+          ),
+        );
+        check(
+          string,
           "a type that is consistent with the expected one",
           ": ( a '' , Int ) consistent with expected type ( a' , ? )",
           shown(
@@ -926,13 +935,42 @@ let g : b -> a -> ? = f in g|},
             );
           },
         );
-        check(
-          string,
-          "a value lifted into a tuple",
-          "id needs a type argument, e.g. id@<Int> lifted to ( f = Int -> Int ) after automatically added label f",
-          words(
-            message(id ++ "let t : (f=Int -> Int) = id in t", is_var("id")),
-          ),
+        let is_lifted = (info: Info.exp) =>
+          switch (info.label_inference) {
+          | Some(SingletonLabelInference(_)) => true
+          | Some(MultiLabelInference(_))
+          | None => false
+          };
+        List.iter(
+          [
+            (
+              id ++ "let t : (f=Int -> Int) = id in t",
+              is_var("id"),
+              "id needs a type argument, e.g. id@<Int> lifted to ( f = Int -> Int )",
+            ),
+            (
+              "let g : (f=a -> a) = 1 in g",
+              is_lifted,
+              ": Int inconsistent with expected type a -> a lifted to ( f = a -> a )",
+            ),
+            (
+              "let y : (f=(Int, Int)) = (1, true) in y",
+              is_lifted,
+              ": ( Int , Bool ) inconsistent with expected type ( Int , Int ) lifted to ( f = ( Int , Int ) )",
+            ),
+            (
+              "let p : (Int, Int, Int) = ? in let y : (f=(Int, Int)) = p in y",
+              is_lifted,
+              "Expecting a tuple of 2 elements but got 3 elements lifted to ( f = ( Int , Int ) )",
+            ),
+          ],
+          ~f=((src, f, expected)) =>
+          check(
+            string,
+            "a value lifted into a tuple: " ++ src,
+            expected ++ " after automatically added label f",
+            words(message(src, f)),
+          )
         );
       },
     ),

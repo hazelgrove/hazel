@@ -48,6 +48,58 @@ let reports = (code: string, pattern: string) => {
   );
 };
 
+/* That [code] has [times] errors, and [expected] is what each says. */
+let says = (~times=1, code, expected) =>
+  check(
+    list(string),
+    code,
+    List.init(times, ~f=_ => expected),
+    List.map(errors_of(code), ~f=message =>
+      snd(String.lsplit2_exn(message, ~on='\n'))
+      |> String.split_lines
+      |> List.last_exn
+      |> String.chop_prefix_exn(~prefix="Nature of error: ")
+    ),
+  );
+
+/* One body under two `poly`s of its variables, which may bind more, in any order;
+   the first can be a written one. The second type can have a `?` for what follows
+   the variables. And whether the first is the expected type. */
+let gen_reading_the_same: QCheck.Gen.t((bool, Typ.t, Typ.t)) =
+  QCheck.Gen.(
+    let var = x => Typ.temp(Var(TyVar.of_written(x)));
+    let arrow = (t1, t2) => Typ.temp(Arrow(t1, t2));
+    let* used = map(List.take(["a", "b", "c"]), int_range(0, 3));
+    let* used = shuffle_list(used);
+    let* last =
+      oneof_list([Typ.temp(Atom(Int)), ...List.map(used, ~f=var)]);
+    let poly = (~written, end_) => {
+      let+ unused = map(List.take(["u", "v"]), int_range(0, 2))
+      and+ order = shuffle_list(used)
+      and+ first = bool;
+      let binder = x =>
+        IdTagged.mk_internal(
+          [written ? Id.mk() : Id.mk_implicit()],
+          Var(TyVar.of_written(x)): TPat.term,
+        );
+      let body =
+        List.fold_right(used, ~init=end_, ~f=(x, ty) => arrow(var(x), ty));
+      let names = written ? used : first ? unused @ order : order @ unused;
+      switch (List.map(names, ~f=binder)) {
+      | [] => body
+      | [tp] => Typ.temp(Poly(tp, body))
+      | tps => Typ.temp(Poly(TPat.temp(Tuple(tps)), body))
+      };
+    };
+    let* written = bool;
+    let* t1 = poly(~written, last);
+    let* unknown = bool;
+    let+ t2 =
+      poly(~written=false, unknown ? Typ.temp(Unknown(Internal)) : last)
+    and+ expected = bool;
+    (expected, t1, t2)
+  );
+
 /* A tag naming the site of a binding, as a pattern for [reports]. */
 let tag = "~[0-9a-f][0-9a-f][0-9a-f]";
 
@@ -618,19 +670,6 @@ let tests = [
         `Quick,
         () => {
           let id = "let id : a -> a = fun x -> x in ";
-          let say = (code, expected) =>
-            check(
-              list(string),
-              code,
-              expected,
-              List.map(errors_of(code), ~f=message =>
-                snd(String.lsplit2_exn(message, ~on='\n'))
-                |> String.split_lines
-                |> List.last_exn
-                |> String.chop_prefix_exn(~prefix="Nature of error: ")
-              ),
-            );
-          let says = (code, expected) => say(code, [expected]);
           says(id ++ "id(1)", "id needs a type argument, e.g. id@<Int>");
           says(
             id ++ "let g : Int -> Int = id in g",
@@ -660,12 +699,10 @@ let tests = [
             "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x) in 1 in f",
             "Expecting type a' but got inconsistent type a''",
           );
-          say(
+          says(
+            ~times=2,
             "(typfun a -> fun (x : a) -> x)(1)",
-            [
-              "This needs a type argument, e.g. e@<Int>",
-              "This needs a type argument, e.g. e@<Int>",
-            ],
+            "This needs a type argument, e.g. e@<Int>",
           );
           /* Of a recursive type, which is unfolded for its type argument, and
              not for ever. */
@@ -690,6 +727,11 @@ let tests = [
             "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) -> x } in M",
             "Expecting type poly a, b -> a -> a but got inconsistent type a -> a",
           );
+          /* Not of an item: here `a` is the one that the value's `typfun` binds. */
+          says(
+            "type a = Int in let f : poly a -> a -> a = 1 in f",
+            "Expecting type a -> a but got inconsistent type Int",
+          );
           /* One variable has one name, also under a binder of that name. */
           says(
             "let mk : poly x -> poly a -> (x, a) = ? in let f(x : a) = mk@<a> in (f : Int)",
@@ -698,43 +740,106 @@ let tests = [
         },
       ),
       test_case(
-        "types that read the same without a poly that nobody wrote",
+        "types that read the same take their type arguments in another order",
         `Quick,
         () => {
-          let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) in g) in ";
-          let constant = "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = fun x -> x in g) in ";
-          let says = (code, expected) =>
-            check(
-              list(string),
-              code,
-              [expected],
-              List.map(errors_of(code), ~f=message =>
-                String.substr_index_exn(message, ~pattern="Nature of error: ")
-                |> String.drop_prefix(message)
-                |> String.chop_prefix_exn(~prefix="Nature of error: ")
-              ),
+          let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in ";
+          let orders = (code, types, orders) =>
+            says(
+              swapped ++ code,
+              "Expecting type "
+              ++ types
+              ++ "; expecting the type arguments in the order "
+              ++ orders,
             );
-          says(
-            swapped ++ "let h : (b, a) -> (a, b) = f in h",
-            "Expecting type (b, a) -> (a, b) but got inconsistent type (b, a) -> (a, b); expecting the type arguments in the order <b, a>, got <a, b>",
+          orders(
+            "type a = Int in let h : (b, c) -> (c, b) = f in h",
+            "(b, c) -> (c, b) but got inconsistent type (b, a') -> (a', b)",
+            "<b, c>, got <c, b>",
+          );
+          orders(
+            "let h : (b, a) -> (a, ?) = f in h",
+            "(b, a) -> (a, ?) but got inconsistent type (b, a) -> (a, b)",
+            "<b, a>, got <a, b>",
+          );
+          orders(
+            "let h : poly b, a -> (b, a) -> (a, b) = f in h",
+            "poly b, a -> (b, a) -> (a, b) but got inconsistent type (b, a) -> (a, b)",
+            "<b, a>, got <a, b>",
           );
           says(
-            swapped ++ "type a = Int in let h : (b, c) -> (c, b) = f in h",
-            "Expecting type (b, c) -> (c, b) but got inconsistent type (b, a') -> (a', b); expecting the type arguments in the order <b, c>, got <a', b>",
+            swapped ++ "let k : (a, b) -> (b, a) = ? in [f, 1, k]",
+            "Expecting elements to have consistent types but got types: (b, a) -> (a, b), Int, (a, b) -> (b, a); they take the type arguments in different orders, <a, b> and <b, a>",
           );
+        },
+      ),
+      test_case(
+        "types that read the same take another number of type arguments",
+        `Quick,
+        () => {
           says(
-            swapped ++ "let k : (b, a) -> (a, b) = ? in [f, k]",
-            "Expecting elements to have consistent types but got types: (b, a) -> (a, b), (b, a) -> (a, b); they take the type arguments in different orders, <a, b> and <b, a>",
-          );
-          says(
-            constant ++ "[f, fun (x : Int) -> x]",
-            "Expecting elements to have consistent types but got types: Int -> Int, Int -> Int; they take 1 and 0 type arguments",
+            "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = ? in g) in let w : poly t -> t -> t = ? in [f, fun (x : Int) -> x, w]",
+            "Expecting elements to have consistent types but got types: Int -> Int, Int -> Int, poly t -> t -> t; they take 1, 0 and 1 type arguments",
           );
           says(
             "let g : Int -> Int = ? in module N : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { type Const(x, y) = x; let f = g } in N",
             "Expecting type Int -> Int but got inconsistent type Int -> Int; expecting 1 type argument, got 0",
           );
+          /* Nothing quantifies the variables of an annotation in a pattern. */
+          check_has(
+            "let id : a -> a = fun x -> x in case id | (k : a -> a) => 1 end",
+            "Expecting type a -> a but got inconsistent type a -> a; expecting 1 type argument, got 0",
+          );
         },
+      ),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        QCheck.Test.make(
+          ~name="two types that read the same and do not fit are told apart",
+          ~count=300,
+          QCheck.make(
+            ~print=((_, t1, t2)) => Typ.show(t1) ++ "\n" ++ Typ.show(t2),
+            gen_reading_the_same,
+          ),
+          ((expected, t1, t2)) => {
+            let ctx = Ctx.empty;
+            let (ana, tys) =
+              expected ? (Some(t1), [t2]) : (None, [t1, t2]);
+            switch (
+              Typ.meet(ctx, t1, t2),
+              ImplicitQuantification.unsaid_message(ctx, ~ana?, tys),
+            ) {
+            | (Some(_), said) => Option.is_none(said)
+            | (None, None) => false
+            | (None, Some(parts)) =>
+              let orders =
+                List.filter_map(
+                  parts,
+                  ~f=
+                    fun
+                    | Message.Code(order) => Some(order)
+                    | Text(_)
+                    | Label(_) => None,
+                );
+              let numbers =
+                List.concat_map(
+                  parts,
+                  ~f=
+                    fun
+                    | Message.Text(text) =>
+                      String.split_on_chars(text, ~on=[' ', ','])
+                      |> List.filter_map(~f=Int.of_string_opt)
+                    | Code(_)
+                    | Label(_) => [],
+                );
+              switch (orders, numbers) {
+              | ([x, y], []) => !String.equal(x, y)
+              | ([], [m, n]) => m != n
+              | _ => false
+              };
+            };
+          },
+        ),
       ),
       test_case(
         "a tag has three characters beside a variable that nobody bound",
