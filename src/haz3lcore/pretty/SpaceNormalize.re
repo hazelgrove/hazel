@@ -109,7 +109,9 @@ let canonical_sep =
 /* Typing the first character of the next token can already join it to
    the previous one, even for punctuation such as the comma in [1,-2]. */
 let joins = (prev, next) =>
-  Token.is_potential_token(Token.append(prev, fst(Token.split_nth(next, 1))));
+  Token.is_potential_token(
+    Token.append(prev, fst(Token.split_nth(next, 1))),
+  );
 
 let needs_space =
     (

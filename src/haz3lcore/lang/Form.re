@@ -802,8 +802,10 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
   | None => remember(atomic_candidates_tbl, t, atomic_candidates_uncached(t))
   };
 
-let remembered_tokens = () =>
-  (Hashtbl.length(atomic_candidates_tbl), Hashtbl.length(base_candidates_tbl));
+let remembered_tokens = () => (
+  Hashtbl.length(atomic_candidates_tbl),
+  Hashtbl.length(base_candidates_tbl),
+);
 
 /* label => (family, mold) pairs in candidate order: same_label_rank
  * first (stable, so ties keep declaration order), memoized. */
