@@ -3,6 +3,8 @@ open Language;
 
 module UG = Grammar.UnitGrammar;
 
+/* Up to the names of type variables: an expected result is elaborated from a
+   program of its own, whose binders are at other places. */
 let testable_exp =
     (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
   testable(
@@ -10,6 +12,7 @@ let testable_exp =
     Equality.(
       equality({
         ...syntactic_settings,
+        type_alpha: true,
         ignore_parens: true,
         ignore_function_names: true,
         ignore_function_types: true,

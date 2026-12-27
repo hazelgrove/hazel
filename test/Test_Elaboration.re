@@ -10,6 +10,8 @@ let dhexp_typ =
     Equality.(
       equality({
         ...syntactic_settings,
+        /* A binder is named by its place, which an expected term has not. */
+        type_alpha: true,
         ignore_parens: true,
         ignore_projectors: true,
         ignore_unknown_provenance: true,
