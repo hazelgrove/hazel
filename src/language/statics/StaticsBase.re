@@ -1398,15 +1398,15 @@ let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   };
 
 /* An elaborated pattern with only the ascriptions the program writes. */
-let without_inserted_casts: Pat.t => Pat.t =
-  Pat.map_term(~f_pat=(continue, p) =>
+let without_inserted_casts = (pat: Pat.t): Pat.t => {
+  let rec strip = (continue, p: Pat.t) =>
     switch (p.term) {
     | Asc(inner, _) when IdTagged.is_elab_ascription(p, inner) =>
-      continue(inner)
-    /* Any other pattern is not such an ascription. */
+      strip(continue, inner)
     | _ => continue(p)
-    }
-  );
+    };
+  Pat.map_term(~f_pat=strip, pat);
+};
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */
