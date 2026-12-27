@@ -243,13 +243,15 @@ let rec type_of =
   let go = type_of(~at, env);
   let indet = gradual ? Some(unknown) : None;
   /* The one type of all of these. */
-  let one = (tys: list(found)): found =>
+  let one = (~branches=false, tys: list(found)): found =>
     switch (Option.all(tys)) {
     | None
     | Some([]) => None
     | Some([ty, ...tys]) =>
       if (List.for_all(tys, ~f=t => gradual ? at_least(t, ty) : agree(t, ty))) {
         Some(ty);
+      } else if (gradual && branches && List.exists(tys, ~f=Typ.is_unknown)) {
+        Some(unknown);
       } else {
         at(e, Types([ty, ...tys]));
         None;
@@ -271,9 +273,9 @@ let rec type_of =
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) =>
-      Option.value(
-        List.Assoc.find(env, x, ~equal=String.equal),
-        ~default=indet,
+      Option.first_some(
+        Option.join(List.Assoc.find(env, x, ~equal=String.equal)),
+        indet,
       )
     | DynamicErrorHole(operation, _) => gradual ? go(operation) : None
     | Invalid(_)
@@ -336,7 +338,13 @@ let rec type_of =
         Option.all(
           List.map(entries, ~f=entry => go(TupleEntry.value(entry))),
         );
-      Prod(TupleEntry.with_values(entries, tys)) |> temp;
+      let entries = TupleEntry.with_values(entries, tys);
+      /* The label of a value without one is known, even at type ?. */
+      Prod(
+        gradual
+          ? List.map(entries, ~f=TupleEntry.close_type_if(true)) : entries,
+      )
+      |> temp;
     /* It carries the type its elements were cast to. */
     | ListLit((es, ty)) =>
       let+ ty = one([Some(ty), ...List.map(es, ~f=go)]);
@@ -354,7 +362,7 @@ let rec type_of =
       ignore(go(e0));
       let ty1 = go(e1);
       let ty2 = go(e2);
-      one([ty1, ty2]);
+      one(~branches=true, [ty1, ty2]);
     /* No rule says a type, and statics records `?`. */
     | Match(scrut, []) =>
       ignore(go(scrut));
@@ -364,7 +372,7 @@ let rec type_of =
       List.map(rules, ~f=((p, e)) =>
         type_of(~at, bound(p, scrut) @ env, e)
       )
-      |> one;
+      |> one(~branches=true);
     | Let(p, def, body) =>
       let def = go(def);
       type_of(~at, bound(p, def) @ env, body);
@@ -395,6 +403,12 @@ let rec type_of =
       at(e, Types([cast_by(p, ty), ty]));
       None;
     | Fun(p, body, Some(ty), _) =>
+      /* A cast on a lambda is pushed onto the binder and body. */
+      let ty =
+        switch (p.term) {
+        | Asc(_, input) when gradual && at_least(input, ty) => input
+        | _ => ty
+        };
       let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
       Arrow(ty, out) |> temp;
     | TypFun(tp, body, _) =>
@@ -438,7 +452,9 @@ let rec type_of =
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         switch (arg_ty) {
-        | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
+        | Some(ty)
+            when !at_least(ty, ty_in) && !(gradual && Typ.is_unknown(ty)) =>
+          at(e, Types([ty, ty_in]))
         | Some(_)
         | None => ()
         };
@@ -457,47 +473,51 @@ let rec type_of =
           },
         );
       let* fn = go(fn);
-      switch (head(fn)) {
-      | Arrow(ty_in, out) =>
-        let tys =
-          switch (head(ty_in)) {
-          | Prod(tys) when List.length(tys) == List.length(args) =>
-            Some(tys)
-          | Unknown(_) =>
-            Some(List.map(args, ~f=_ => Grammar.Unlabeled(unknown)))
-          | _ => None
-          };
-        let* tys = tys;
-        List.iter2_exn(
-          given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, ty_in) =>
-          switch (ty) {
-          | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
-          | Some(_)
-          | None => ()
-          }
-        );
-        let is_left = arg => Exp.is_deferral(TupleEntry.value(arg));
-        /* One with a label takes an argument with it or without. */
-        let takes_two_ways =
-          List.exists(args, ~f=arg =>
-            is_left(arg) && Option.is_some(TupleEntry.known_label_name(arg))
+      let arrow =
+        switch (head(fn)) {
+        | Arrow(input, output) => Some((input, output))
+        | _ when gradual => Some((unknown, unknown))
+        | _ => None
+        };
+      switch (arrow) {
+      | None => Typ.is_unknown(fn) ? Some(unknown) : None
+      | Some((ty_in, out)) =>
+        switch (MatchedTyp.args(Ctx.empty, ty_in, List.length(args))) {
+        | Error(_) => indet
+        | Ok(tys) =>
+          List.iter2_exn(
+            given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, ty_in) =>
+            switch (ty) {
+            | Some(ty)
+                when !at_least(ty, ty_in) && !(gradual && Typ.is_unknown(ty)) =>
+              at(e, Types([ty, ty_in]))
+            | Some(_)
+            | None => ()
+            }
           );
-        let left =
-          List.zip_exn(args, tys)
-          |> List.filter_map(~f=((arg, ty)) =>
-               is_left(arg) ? Some(ty) : None
-             );
-        /* Nor is it known what one takes that has a hole for a label. */
-        let waits = List.exists(args, ~f=TupleEntry.label_unknown);
-        let ty_in =
-          switch (left) {
-          | _ when waits => unknown
-          | [ty] when !takes_two_ways => TupleEntry.value(ty)
-          | tys => Prod(tys) |> temp
-          };
-        takes_two_ways && !gradual ? None : Some(Arrow(ty_in, out) |> temp);
-      | Unknown(_) => Some(unknown)
-      | _ => indet
+          let is_left = arg => Exp.is_deferral(TupleEntry.value(arg));
+          /* One with a label takes an argument with it or without. */
+          let takes_two_ways =
+            List.exists(args, ~f=arg =>
+              is_left(arg)
+              && Option.is_some(TupleEntry.known_label_name(arg))
+            );
+          let left =
+            List.zip_exn(args, tys)
+            |> List.filter_map(~f=((arg, ty)) =>
+                 is_left(arg) ? Some(ty) : None
+               );
+          /* Nor is it known what one takes that has a hole for a label. */
+          let waits = List.exists(args, ~f=TupleEntry.label_unknown);
+          let ty_in =
+            switch (left) {
+            | _ when waits => unknown
+            | [ty] when !takes_two_ways => TupleEntry.value(ty)
+            | tys => Prod(tys) |> temp
+            };
+          takes_two_ways && !gradual
+            ? None : Some(Arrow(ty_in, out) |> temp);
+        }
       };
     | TupleExtension(left, right) =>
       /* Visit both operands even if one does not say its type. */
