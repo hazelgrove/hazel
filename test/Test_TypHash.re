@@ -268,6 +268,17 @@ let tests = (
       }
     }),
     test_case("the corpus: one hash, one type", `Slow, census),
+    test_case(
+      "the payload may fill a signature hole",
+      `Quick,
+      () => {
+        let empty = t(Sig(Closed(ClosedSig.of_items([]))));
+        List.iter(
+          [consistent_directly, Ascriptions.consistent_by_hash], ~f=accepts =>
+          check(bool, "{ ? } and {}", true, accepts(Typ.any_module, empty))
+        );
+      },
+    ),
     /* 2254/F273 */
     test_case(
       "a recursion without a name that is an unbound variable",
