@@ -420,6 +420,42 @@ let tests = (
         );
       },
     ),
+    /* After a drag the slider keeps focus, and Ctrl+Z must reach the
+       editor: the box around the livelit lets it bubble. */
+    test_case(
+      "the livelit's box lets Ctrl+Z on its slider bubble",
+      `Quick,
+      () => {
+        let (p, info) = info_of_first_projector("^^livelit(^slider(50))");
+        let view = view_of(~on_syntax=_ => (), info, p);
+        let stopped = ref(false);
+        Js_of_ocaml.Js.(
+          Virtual_dom_test_helpers.Node_helpers.(
+            trigger(
+              select_first_exn(view, ~selector=".slider"),
+              ~event_name="onkeydown",
+              ~extra_fields=[
+                ("ctrlKey", Unsafe.inject(_true)),
+                ("metaKey", Unsafe.inject(_false)),
+                (
+                  "target",
+                  Unsafe.inject(
+                    Unsafe.obj([|
+                      ("matches", Unsafe.inject(wrap_callback(_ => _false))),
+                    |]),
+                  ),
+                ),
+                (
+                  "stopPropagation",
+                  Unsafe.inject(wrap_callback(() => stopped := true)),
+                ),
+              ],
+            )
+          )
+        );
+        check(bool, "propagation stopped", false, stopped^);
+      },
+    ),
     /* A negative number is typed as a minus sign applied to a literal. */
     test_case("a livelit of a negative number shows its control", `Quick, () =>
       List.iter(

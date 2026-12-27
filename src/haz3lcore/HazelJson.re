@@ -95,6 +95,18 @@ module JsonADT = {
       | Constructor("Float", _) =>
         switch (Exp.term_of(arg)) {
         | Atom(Float(f)) => Ok(`Float(f))
+        /* Negated, as Int reads it: before evaluation, -2.5 is a minus
+           applied to 2.5. */
+        | UnOp(Int(Minus) | Float(Minus), neg_arg) =>
+          let neg_arg = DHExp.strip_value_wrappers(neg_arg);
+          switch (Exp.term_of(neg_arg)) {
+          | Atom(Float(f)) => Ok(`Float(-. f))
+          | _ =>
+            Error(
+              "JsonADT: Float expects float literal, got: "
+              ++ cls_name(neg_arg),
+            )
+          };
         | _ =>
           Error(
             "JsonADT: Float expects float literal, got: " ++ cls_name(arg),
@@ -136,9 +148,10 @@ module JsonADT = {
     | Tuple([Unlabeled(key_exp), Unlabeled(val_exp)]) =>
       let key_exp = DHExp.strip_value_wrappers(key_exp);
       switch (Exp.term_of(key_exp)) {
+      /* Unescaped as a String value is, so one literal is one string. */
       | Atom(String(k)) =>
         switch (exp_to_yojson(val_exp)) {
-        | Ok(v) => Ok((k, v))
+        | Ok(v) => Ok((StringUtil.unescape_linebreaks(k), v))
         | Error(_) as e => e
         }
       | _ => Error("JsonADT: Assoc key must be a string literal")

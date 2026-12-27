@@ -19,9 +19,92 @@ let test_round_trip = (~name, ~json: Yojson.Safe.t) =>
     },
   );
 
+/* Programs as evaluation leaves them, and their JSON: parentheses, a
+   closure or a negation that evaluation has not yet taken off. */
+let test_converts = (~name, exp: Language.Exp.t, json: Yojson.Safe.t) =>
+  test_case(name, `Quick, () =>
+    check(
+      yojson_result_testable,
+      name,
+      Ok(json),
+      HazelJson.JsonADT.exp_to_yojson(exp),
+    )
+  );
+
+let wrapped_tests = {
+  open Language;
+  open IdTagged.FreshGrammar;
+  let wrap = e => Exp.parens(Exp.closure(Environment.empty, e));
+  let ctr = name => Exp.constructor(name, None);
+  let ap = (name, arg) => Exp.ap(Forward, ctr(name), arg);
+  let pair = (k, v) => Exp.tuple([k, v]);
+  [
+    test_converts(~name="wrapped value", wrap(ap("Int", Exp.int(7))), `Int(7)),
+    test_converts(
+      ~name="wrapped constructor",
+      Exp.ap(Forward, wrap(ctr("Int")), Exp.int(7)),
+      `Int(7),
+    ),
+    test_converts(
+      ~name="wrapped argument",
+      ap("Int", wrap(Exp.int(7))),
+      `Int(7),
+    ),
+    test_converts(
+      ~name="wrapped negation",
+      ap("Int", wrap(Exp.un_op(Int(Minus), Exp.int(7)))),
+      `Int(-7),
+    ),
+    test_converts(
+      ~name="wrapped negated number",
+      ap("Int", Exp.un_op(Int(Minus), wrap(Exp.int(3)))),
+      `Int(-3),
+    ),
+    test_converts(
+      ~name="wrapped pair",
+      ap(
+        "Assoc",
+        Exp.list_lit([wrap(pair(Exp.string("k"), ap("Int", Exp.int(1))))]),
+      ),
+      `Assoc([("k", `Int(1))]),
+    ),
+    test_converts(
+      ~name="wrapped key",
+      ap(
+        "Assoc",
+        Exp.list_lit([pair(wrap(Exp.string("k")), ap("Int", Exp.int(1)))]),
+      ),
+      `Assoc([("k", `Int(1))]),
+    ),
+    /* Before evaluation -2.5 is a minus applied to 2.5, as for Int. */
+    test_converts(
+      ~name="negated float",
+      ap("Float", Exp.un_op(Int(Minus), Exp.float(2.5))),
+      `Float(-2.5),
+    ),
+    test_converts(
+      ~name="float negation",
+      ap("Float", Exp.un_op(Float(Minus), Exp.float(2.5))),
+      `Float(-2.5),
+    ),
+    /* A key is unescaped as a String value is: one literal, one string. */
+    test_converts(
+      ~name="escaped key and value",
+      ap(
+        "Assoc",
+        Exp.list_lit([
+          pair(Exp.string("a\\nb"), ap("String", Exp.string("a\\nb"))),
+        ]),
+      ),
+      `Assoc([("a\nb", `String("a\nb"))]),
+    ),
+  ];
+};
+
 let tests = (
   "HazelJson.JsonADT",
-  [
+  wrapped_tests
+  @ [
     /* Null */
     test_round_trip(~name="null", ~json=`Null),
     /* Bool */

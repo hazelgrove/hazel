@@ -164,6 +164,18 @@ let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
     Effect.Ignore;
   };
 
+/* A payload-less handler is itself the msg, sent only when it is a value:
+   a hole or an error hole there is no msg any update can read. */
+let on_msg = (dom: t, h: DHExp.t) =>
+  if (is_value(h)) {
+    dispatch(dom, h);
+  } else {
+    prerr_endline(
+      "HazelDOM: handler is not a value: a hole or an error is in it",
+    );
+    Effect.Ignore;
+  };
+
 /* Event fields, read by name. A JS number is an OCaml float. */
 let js_get = (evt, name: string) =>
   Js_of_ocaml.Js.Unsafe.get(evt, Js_of_ocaml.Js.string(name));
@@ -237,6 +249,9 @@ type attr =
   | Str(string => Attr.t)
   /* present when true, absent when false */
   | Flag(Attr.t)
+  /* a bool property, set both ways: once the user has changed the field,
+     the browser stops showing the attribute */
+  | BoolProp(string)
   /* an Int, drawn as the named attribute */
   | Num(string)
   | Strs(list(string) => Attr.t)
@@ -257,7 +272,7 @@ let attrs: list((string, attr)) = [
      input, the browser stops showing the attribute, so an update made by
      the attribute cannot reset the field. */
   ("Value", Str(s => Attr.string_property("value", s))),
-  ("Checked", Flag(Attr.checked)),
+  ("Checked", BoolProp("checked")),
   ("Selected", Flag(Attr.create("selected", "selected"))),
   ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
   ("Required", Flag(Attr.create("required", "required"))),
@@ -288,28 +303,28 @@ let attrs: list((string, attr)) = [
   ),
   ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
   /* No payload: the handler IS the msg. */
-  ("OnClick", Handler((dom, h) => Attr.on_click(_ => dispatch(dom, h)))),
+  ("OnClick", Handler((dom, h) => Attr.on_click(_ => on_msg(dom, h)))),
   (
     "OnDoubleClick",
-    Handler((dom, h) => Attr.on_double_click(_ => dispatch(dom, h))),
+    Handler((dom, h) => Attr.on_double_click(_ => on_msg(dom, h))),
   ),
   (
     "OnMouseEnter",
-    Handler((dom, h) => Attr.on_mouseenter(_ => dispatch(dom, h))),
+    Handler((dom, h) => Attr.on_mouseenter(_ => on_msg(dom, h))),
   ),
   (
     "OnMouseLeave",
-    Handler((dom, h) => Attr.on_mouseleave(_ => dispatch(dom, h))),
+    Handler((dom, h) => Attr.on_mouseleave(_ => on_msg(dom, h))),
   ),
-  ("OnFocus", Handler((dom, h) => Attr.on_focus(_ => dispatch(dom, h)))),
-  ("OnBlur", Handler((dom, h) => Attr.on_blur(_ => dispatch(dom, h)))),
+  ("OnFocus", Handler((dom, h) => Attr.on_focus(_ => on_msg(dom, h)))),
+  ("OnBlur", Handler((dom, h) => Attr.on_blur(_ => on_msg(dom, h)))),
   /* Not the browser's own submit, which reloads the page. */
   (
     "OnSubmit",
     Handler(
       (dom, h) =>
         Attr.on_submit(_ =>
-          Effect.Many([Effect.Prevent_default, dispatch(dom, h)])
+          Effect.Many([Effect.Prevent_default, on_msg(dom, h)])
         ),
     ),
   ),
@@ -350,6 +365,27 @@ let attr_names: list(string) = List.map(~f=fst, attrs);
 let lookup = (table, name) =>
   List.Assoc.find(table, ~equal=String.equal, name);
 
+/* Whether a tag or an attribute name is one the DOM takes: a letter (or,
+   for an attribute, _ or :) and then letters, digits, -, _, . and :. Any
+   other makes createElement or setAttribute raise while drawing, so it is
+   refused here: the element draws as a marked hole, the attribute is left
+   off. Names past ASCII, which the DOM also takes, are refused too. */
+let name_char = c =>
+  Char.is_alphanum(c)
+  || Char.equal(c, '-')
+  || Char.equal(c, '_')
+  || Char.equal(c, '.')
+  || Char.equal(c, ':');
+let valid_name = (~first, s: string): bool =>
+  String.length(s) > 0 && first(s.[0]) && String.for_all(s, ~f=name_char);
+let valid_tag = valid_name(~first=Char.is_alpha);
+let valid_attr_name =
+  valid_name(~first=c =>
+    Char.is_alpha(c) || Char.equal(c, '_') || Char.equal(c, ':')
+  );
+let named = (k: string): option(string) =>
+  valid_attr_name(k) ? Some(k) : None;
+
 let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
@@ -359,17 +395,24 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
+  | BoolProp(prop) =>
+    let+ b = unbox(Atom(Bool), arg);
+    Attr.bool_property(prop, b);
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
   | Strs(mk) => Option.map(each(str, arg), ~f=mk)
-  | Pair(mk) => Option.map(pair(arg), ~f=mk)
+  | Pair(mk) =>
+    let* (k, v) = pair(arg);
+    /* Data's name goes after data-, so it too must be a name's rest. */
+    let+ _ = named(String.equal(name, "Data") ? "data-" ++ k : k);
+    mk((k, v));
   | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
   | NamedFlag =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [k, b] =>
-      let+ k = str(k)
+      let+ k = Option.bind(str(k), ~f=named)
       and+ b = unbox(Atom(Bool), b);
       b ? Attr.create(k, k) : Attr.empty;
     /* Tuple(2) unboxes only to two parts. */
@@ -403,6 +446,8 @@ type elem =
   | Text
   /* no argument */
   | Break
+  /* (attrs, options): a Select, whose Value picks an option */
+  | Choice
   /* (tag, attrs, children) */
   | Custom;
 
@@ -423,7 +468,19 @@ let elements: list((string, elem)) = [
   ("Ul", Parent((attrs, kids) => Node.ul(~attrs, kids))),
   ("Ol", Parent((attrs, kids) => Node.ol(~attrs, kids))),
   ("Li", Parent((attrs, kids) => Node.li(~attrs, kids))),
-  ("Form", Parent((attrs, kids) => Node.create("form", ~attrs, kids))),
+  /* Never the browser's own submit, which reloads the page, OnSubmit or
+     not: a Button in a Form submits it when clicked. */
+  (
+    "Form",
+    Parent(
+      (attrs, kids) =>
+        Node.create(
+          "form",
+          ~attrs=attrs @ [Attr.on_submit(_ => Effect.Prevent_default)],
+          kids,
+        ),
+    ),
+  ),
   ("Label", Parent((attrs, kids) => Node.label(~attrs, kids))),
   ("Input", Leaf(attrs => Node.input(~attrs, ()))),
   (
@@ -438,7 +495,7 @@ let elements: list((string, elem)) = [
     ),
   ),
   ("Button", Parent((attrs, kids) => Node.button(~attrs, kids))),
-  ("Select", Parent((attrs, kids) => Node.select(~attrs, kids))),
+  ("Select", Choice),
   ("Option", Labeled((attrs, s) => Node.option(~attrs, [Node.text(s)]))),
   ("Anchor", Parent((attrs, kids) => Node.a(~attrs, kids))),
   ("Img", Leaf(attrs => Node.create("img", ~attrs, []))),
@@ -497,19 +554,59 @@ let kids_namespace = (ns: namespace, tag: string): namespace =>
 
 /* Where a node is not a value of type HTML: a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (): Node.t =>
-  Node.span(
-    ~attrs=[
-      Attr.classes(["hazel-dom-error"]),
-      Attr.title("Expected a value of type HTML"),
-    ],
-    [Node.text("?")],
+let error_node = (~parent: namespace): Node.t =>
+  switch (parent) {
+  | Html =>
+    Node.span(
+      ~attrs=[
+        Attr.classes(["hazel-dom-error"]),
+        Attr.title("Expected a value of type HTML"),
+      ],
+      [Node.text("?")],
+    )
+  /* A span is inert inside an svg: there the mark is SVG text, its
+     title a child, as SVG has it. */
+  | Svg =>
+    Node.create_svg(
+      "text",
+      ~attrs=[Attr.classes(["hazel-dom-error"])],
+      [
+        Node.create_svg("title", [Node.text("Expected a value of type HTML")]),
+        Node.text("?"),
+      ],
+    )
+  };
+
+/* Whether an attribute is a Value: it is set last, after the attributes
+   that bound it (a range's Type, Min, Max, Step), which would otherwise
+   fit it to the default range. */
+let is_value_attr = (d: DHExp.t): bool =>
+  switch (constructor_of(d)) {
+  | Some(("Value", _)) => true
+  | _ => false
+  };
+
+/* The string a list of attributes gives as its Value, if any. */
+let value_in = (attrs: DHExp.t): option(string) => {
+  let* items = unbox(ListLit, attrs);
+  List.find_map(items, ~f=d =>
+    switch (constructor_of(d)) {
+    | Some(("Value", Some(arg))) => str(arg)
+    | _ => None
+    }
   );
+};
 
 /* ~parent is the namespace d's parent makes its children in. */
 let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
   let attrs_of = d =>
-    Option.map(unbox(ListLit, d), ~f=List.map(~f=render_attr(dom)));
+    Option.map(
+      unbox(ListLit, d),
+      ~f=items => {
+        let (values, others) = List.partition_tf(items, ~f=is_value_attr);
+        List.map(others @ values, ~f=render_attr(dom));
+      },
+    );
   let kids_of = (~parent, d) =>
     Option.map(unbox(ListLit, d), ~f=List.map(~f=render_in(dom, ~parent)));
   let* (name, arg) = constructor_of(d);
@@ -529,6 +626,46 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
+  /* virtual_dom sets a property before it adds the children, so a new
+     select has no options when its value is set, and shows the first.
+     Instead the option the Value names is selected, by the property. */
+  | (Choice, Some(arg)) =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [a, k] =>
+      let chosen = value_in(a);
+      let option = d =>
+        switch (chosen, constructor_of(d)) {
+        | (Some(v), Some(("Option", Some(o)))) =>
+          let drawn = {
+            let* parts = unbox(Tuple(2), o);
+            switch (parts) {
+            | [oa, label] =>
+              let+ attrs = attrs_of(oa)
+              and+ label = str(label);
+              /* An option without a Value has its text as its value. */
+              let value = Option.value(value_in(oa), ~default=label);
+              Node.option(
+                ~attrs=
+                  attrs
+                  @ [Attr.bool_property("selected", String.equal(value, v))],
+                [Node.text(label)],
+              );
+            /* Tuple(2) unboxes only to two parts. */
+            | _ => None
+            };
+          };
+          Option.value_or_thunk(drawn, ~default=() =>
+            render_in(dom, ~parent=Html, d)
+          );
+        | _ => render_in(dom, ~parent=Html, d)
+        };
+      let+ a = attrs_of(a)
+      and+ k = unbox(ListLit, k);
+      Node.select(~attrs=a, List.map(k, ~f=option));
+    /* Tuple(2) unboxes only to two parts. */
+    | _ => None
+    };
   | (Labeled(mk), Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
@@ -544,6 +681,10 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
     switch (parts) {
     | [tag, a, k] =>
       let* tag = str(tag);
+      let* _ = valid_tag(tag) ? Some() : None;
+      /* MathML is a namespace of its own, which virtual_dom cannot make:
+         made as HTML, a formula loses its layout, so it is a marked hole. */
+      let* _ = String.equal(tag, "math") ? None : Some();
       let ns = namespace_of(~parent, tag);
       let+ a = attrs_of(a)
       and+ k = kids_of(~parent=kids_namespace(ns, tag), k);
@@ -554,14 +695,14 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
     };
-  | (Text | Leaf(_) | Parent(_) | Labeled(_) | Custom, None)
+  | (Text | Leaf(_) | Parent(_) | Choice | Labeled(_) | Custom, None)
   | (Break, Some(_)) => None
   };
 }
 and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
   switch (read_elem(dom, ~parent, d)) {
   | Some(node) => node
-  | None => error_node()
+  | None => error_node(~parent)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */

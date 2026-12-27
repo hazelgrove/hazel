@@ -198,11 +198,13 @@ let render_table: list((string, string)) = [
   ({|Input([Value("v")])|}, "input{value=v}"),
   (
     {|Input([Disabled(true), Checked(true), Selected(true), ReadOnly(true), Required(true), AutoFocus(true)])|},
-    "input[autofocus=,checked=,disabled=,readonly=readonly,required=required,selected=selected]",
+    "input[autofocus=,disabled=,readonly=readonly,required=required,selected=selected]{checked=true}",
   ),
   (
     {|Input([Disabled(false), Checked(false), Selected(false), ReadOnly(false), Required(false), AutoFocus(false)])|},
-    "input",
+    /* Checked is the property, set false too: once clicked, a box no
+       longer follows the attribute. */
+    "input{checked=false}",
   ),
   (
     {|Td([MaxLength(3), ColSpan(2), RowSpan(4)], [])|},
@@ -235,6 +237,53 @@ let render_table: list((string, string)) = [
     "div(header footer nav main section article aside)",
   ),
   ({|Node("x-widget", [], [Text("w")])|}, "x-widget('w')"),
+  /* A Select's Value picks its option by the option's own property: set on
+     the select, it would come before the options exist. An option without
+     a Value has its text as its value. */
+  (
+    {|Select([Value("b")], [Option([Value("a")], "A"), Option([Value("b")], "B"), Option([], "b")])|},
+    "select{value=b}(option{selected=false,value=a}('A') option{selected=true,value=b}('B') option{selected=true}('b'))",
+  ),
+  /* A tag or an attribute name the DOM refuses would make drawing raise:
+     the element is a marked hole, the attribute is left off. */
+  (
+    {|Node("my tag", [], [])|},
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
+  (
+    {|Node("", [], [])|},
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
+  (
+    {|Node("<b>", [], [])|},
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
+  (
+    {|Div([Create("a b", "x"), Create("", "x"), Data("a b", "x"), BoolAttr("1>", true), Create("ok", "y")], [])|},
+    "div[ok=y]",
+  ),
+  /* MathML is a namespace virtual_dom cannot make: a marked hole. */
+  (
+    {|Node("math", [], [])|},
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
+  /* Inside an svg the mark is SVG text: a span there draws nothing. */
+  (
+    {|Node("svg", [], [?])|},
+    "svg(text[class=hazel-dom-error](title('Expected a value of type HTML') '?'))",
+  ),
+  /* An attribute that is not one is left off; its sibling and the
+     children stay. */
+  ({|Div([Class("c"), Class(?)], [Text("t")])|}, "div[class=c]('t')"),
+  /* Constructors without their argument: marked holes. */
+  (
+    {|Div|},
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
+  (
+    {|Text|},
+    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+  ),
   /* A constructor that is not an element, and a function: marked holes. */
   (
     "Some(1)",
@@ -300,6 +349,70 @@ let namespace_tests =
   List.map(namespace_table, ~f=((path, expected)) =>
     test_case(String.concat(~sep=" > ", path), `Quick, () =>
       check(string, "namespace", expected, namespace_at(path))
+    )
+  );
+
+/* The namespace each element of a drawing is made in, as virtual-dom's
+   own nodes keep it (render's, not namespace_of's): tag:SVG or tag:HTML,
+   with children in parentheses. */
+let rec namespaces = (node: Js_of_ocaml.Js.Unsafe.any): string => {
+  open Js_of_ocaml;
+  let get = (o, field): Js.Unsafe.any => Js.Unsafe.get(o, Js.string(field));
+  let is_string = v =>
+    String.equal(Js.to_string(Js.typeof(Obj.magic(v))), "string");
+  let tag = get(node, "tagName");
+  if (is_string(tag)) {
+    let kids =
+      List.map(
+        Array.to_list(Js.to_array(Obj.magic(get(node, "children")))),
+        ~f=namespaces,
+      );
+    String.lowercase(Js.to_string(Obj.magic(tag)))
+    ++ (is_string(get(node, "namespace")) ? ":SVG" : ":HTML")
+    ++ (
+      switch (kids) {
+      | [] => ""
+      | kids => "(" ++ String.concat(~sep=" ", kids) ++ ")"
+      }
+    );
+  } else {
+    "text";
+  };
+};
+
+/* Programs, and the namespaces of what render draws for them. */
+let drawn_namespace_table: list((string, string)) = [
+  ({|Node("svg", [], [Node("circle", [], [])])|}, "svg:SVG(circle:SVG)"),
+  (
+    {|Node("svg", [], [Node("g", [], [Node("a", [], [Text("t")])])])|},
+    "svg:SVG(g:SVG(a:SVG(text)))",
+  ),
+  (
+    {|Node("svg", [], [Node("foreignObject", [], [Div([], [Node("svg", [], [])])])])|},
+    "svg:SVG(foreignobject:SVG(div:HTML(svg:SVG)))",
+  ),
+  ({|Div([], [Node("x-widget", [], [])])|}, "div:HTML(x-widget:HTML)"),
+  ({|Div([], [Node("a", [], [])])|}, "div:HTML(a:HTML)"),
+];
+
+let drawn_namespace_tests =
+  List.map(drawn_namespace_table, ~f=((src, expected)) =>
+    test_case("drawn: " ++ src, `Quick, () =>
+      check(
+        string,
+        "namespaces",
+        expected,
+        namespaces(
+          Js_of_ocaml.Js.Unsafe.inject(
+            Virtual_dom.Vdom.Node.to_raw(
+              HazelDOM.render(
+                ignore_msgs,
+                Test_Evaluator_Prelude.parse_and_evaluate(src),
+              ),
+            ),
+          ),
+        ),
+      )
     )
   );
 
@@ -415,14 +528,15 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
 module Js = Js_of_ocaml.Js;
 
 /* The fields of a fired event that the payloads read. The element's box
-   starts at (10, 20), so the pointer at (30, 40) is at (20, 20) on it. */
+   starts at (10, 20), so the pointer at (35, 40) is at (25, 20) on it:
+   unequal, so a swap or a dropped y shows. The modifiers differ too. */
 let event_fields = [
-  ("clientX", Js.Unsafe.inject(30.)),
+  ("clientX", Js.Unsafe.inject(35.)),
   ("clientY", Js.Unsafe.inject(40.)),
   ("button", Js.Unsafe.inject(2.)),
   ("ctrlKey", Js.Unsafe.inject(Js._true)),
   ("shiftKey", Js.Unsafe.inject(Js._false)),
-  ("altKey", Js.Unsafe.inject(Js._false)),
+  ("altKey", Js.Unsafe.inject(Js._true)),
   ("metaKey", Js.Unsafe.inject(Js._false)),
   ("key", Js.Unsafe.inject(Js.string("a"))),
   ("code", Js.Unsafe.inject(Js.string("KeyA"))),
@@ -457,19 +571,23 @@ let event_table: list((string, string, string)) = [
   ({|OnFocus(5)|}, "onfocus", "5"),
   ({|OnBlur(6)|}, "onblur", "6"),
   ({|OnSubmit(7)|}, "onsubmit", "7"),
-  ({|OnMouseDown(fun e -> e.x)|}, "onmousedown", "30."),
+  ({|OnMouseDown(fun e -> e.x)|}, "onmousedown", "35."),
   ({|OnMouseUp(fun e -> e.y)|}, "onmouseup", "40."),
   (
-    {|OnMouseMove(fun e -> (e.button, e.ctrl, e.shift))|},
+    {|OnMouseMove(fun e -> (e.button, e.ctrl, e.shift, e.alt, e.meta))|},
     "onmousemove",
-    "(2, true, false)",
+    "(2, true, false, true, false)",
   ),
-  ({|OnClickAt(fun (x, y) -> x * 100 + y)|}, "onclick", "2020"),
-  ({|OnMouseDownAt(fun (x, y) -> x * 100 + y)|}, "onmousedown", "2020"),
-  ({|OnMouseMoveAt(fun (x, y) -> x * 100 + y)|}, "onmousemove", "2020"),
-  ({|OnMouseUpAt(fun (x, y) -> x * 100 + y)|}, "onmouseup", "2020"),
+  ({|OnClickAt(fun (x, y) -> x * 100 + y)|}, "onclick", "2520"),
+  ({|OnMouseDownAt(fun (x, y) -> x * 100 + y)|}, "onmousedown", "2520"),
+  ({|OnMouseMoveAt(fun (x, y) -> x * 100 + y)|}, "onmousemove", "2520"),
+  ({|OnMouseUpAt(fun (x, y) -> x * 100 + y)|}, "onmouseup", "2520"),
   ({|OnKeyDown(fun e -> e.key)|}, "onkeydown", {|"a"|}),
-  ({|OnKeyUp(fun e -> (e.code, e.ctrl))|}, "onkeyup", {|("KeyA", true)|}),
+  (
+    {|OnKeyUp(fun e -> (e.code, e.ctrl, e.alt, e.meta))|},
+    "onkeyup",
+    {|("KeyA", true, true, false)|},
+  ),
 ];
 
 let event_tests =
@@ -554,6 +672,111 @@ let event_tests =
       },
     ),
   ];
+
+/* Whether firing event_name at what html draws calls preventDefault. */
+let prevented = (html: string, event_name: string): bool => {
+  let prevented = ref(false);
+  let node =
+    HazelDOM.render(
+      ignore_msgs,
+      Test_Evaluator_Prelude.parse_and_evaluate(html),
+    )
+    |> H.unsafe_convert_exn;
+  H.trigger(
+    node,
+    ~event_name,
+    ~extra_fields=[
+      (
+        "preventDefault",
+        Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
+      ),
+    ],
+  );
+  prevented^;
+};
+
+/* The browser's own submit reloads the page: it is prevented, by OnSubmit
+   wherever it is, and by every Form, which a Button in it submits. */
+let prevent_tests = [
+  test_case("OnSubmit prevents the browser's submit", `Quick, () =>
+    check(
+      bool,
+      "prevented",
+      true,
+      prevented({|Div([OnSubmit(1)], [])|}, "onsubmit"),
+    )
+  ),
+  test_case("a Form without OnSubmit prevents it too", `Quick, () =>
+    check(
+      bool,
+      "prevented",
+      true,
+      prevented(
+        {|Form([], [Button([OnClick(1)], [Text("go")])])|},
+        "onsubmit",
+      ),
+    )
+  ),
+  /* A payload-less handler is its msg, and a hole or an error is none. */
+  test_case("OnClick with a hole or an error sends nothing", `Quick, () =>
+    List.iter(
+      [{|Button([OnClick(?)], [])|}, {|Button([OnClick(1 / 0)], [])|}],
+      ~f=src => {
+        let (sent, _) =
+          fire(Test_Evaluator_Prelude.parse_and_evaluate(src), (node, extra) =>
+            H.trigger(node, ~event_name="onclick", ~extra_fields=extra)
+          );
+        check(list(Test_Evaluator_Prelude.dhexp_typ), src, [], sent);
+      },
+    )
+  ),
+  /* Without a currentTarget, the offsets, rounded. */
+  test_case(
+    "OnClickAt without a current target reads the offsets",
+    `Quick,
+    () => {
+      let (sent, _) =
+        fire(
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Div([OnClickAt(fun (x, y) -> x * 100 + y)], [])|},
+          ),
+          (node, extra) =>
+          H.trigger(
+            node,
+            ~event_name="onclick",
+            ~extra_fields=
+              extra
+              @ [
+                ("currentTarget", Js.Unsafe.inject(Js.null)),
+                ("offsetX", Js.Unsafe.inject(2.6)),
+                ("offsetY", Js.Unsafe.inject(7.1)),
+              ],
+          )
+        );
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "msgs",
+        [int_exp(307)],
+        sent,
+      );
+    },
+  ),
+  /* A handler that gives a hole is said to, not to have run too long. */
+  test_case(
+    "a handler that gives a hole is no value, not a timeout",
+    `Quick,
+    () =>
+    check(
+      result(Test_Evaluator_Prelude.dhexp_typ, string),
+      "error",
+      Error("its result is not a value: a hole or an error is in it"),
+      HazelDOM.msg_of(
+        Test_Evaluator_Prelude.parse_and_evaluate("fun x -> ?"),
+        int_exp(1),
+      ),
+    )
+  ),
+];
 
 /* The built-in livelits that draw with HazelDOM. */
 let livelit_tests = [
@@ -651,6 +874,43 @@ let livelit_tests = [
         List.length(H.select(node, ~selector="input")),
       );
     },
+  ),
+  test_case(
+    "emotion's mouth and slider follow the model",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (0, "M60 130 Q100 105.0 140 130"),
+        (100, "M60 130 Q100 155.0 140 130"),
+      ],
+      ~f=((model, mouth)) => {
+        let node =
+          HazelDOM.render(ignore_msgs, html_view("emotion", int_exp(model)))
+          |> H.unsafe_convert_exn;
+        let only = selector =>
+          switch (H.select(node, ~selector)) {
+          | [Element(e)] => e
+          | _ => fail("expected one " ++ selector)
+          };
+        check(
+          option(string),
+          "the mouth at " ++ string_of_int(model),
+          Some(mouth),
+          List.Assoc.find(only("path").attributes, ~equal=String.equal, "d"),
+        );
+        check(
+          option(string),
+          "the slider at " ++ string_of_int(model),
+          Some(string_of_int(model)),
+          List.Assoc.find(
+            only("input").string_properties,
+            ~equal=String.equal,
+            "value",
+          ),
+        );
+      },
+    )
   ),
   test_case(
     "the slider's input sets its model, and the event bubbles",
@@ -874,6 +1134,13 @@ let keep_keys_tests = {
       true,
     ),
     case(
+      "the box stops Cmd+Z in a text input, the field's own undo",
+      ~ctrl=false,
+      ~meta=true,
+      ~text_field=true,
+      true,
+    ),
+    case(
       "the box stops a plain key on a slider",
       ~ctrl=false,
       ~meta=false,
@@ -897,9 +1164,11 @@ let tests = (
   @ eval_tests
   @ render_tests
   @ namespace_tests
+  @ drawn_namespace_tests
   @ dispatch_tests
   @ makes_msg_tests
   @ event_tests
+  @ prevent_tests
   @ livelit_tests
   @ strip_tests
   @ keep_keys_tests,

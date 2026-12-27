@@ -30,7 +30,10 @@ let namespace_of: (~parent: namespace, string) => namespace;
    foreignObject holds HTML. */
 let kids_namespace: (namespace, string) => namespace;
 
-/* Anything that is not a value of type HTML draws as a marked hole. */
+/* Anything that is not a value of type HTML draws as a marked hole, as
+   does an element whose tag the DOM refuses, or a math element. An
+   attribute that is not a value of type Attr (a hole, say), or names one
+   the DOM refuses, is left off its element, and logged to the console. */
 let render: (t, DHExp.t) => Node.t;
 
 /* Keys typed into the box around what a livelit or projector draws stay
