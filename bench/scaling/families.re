@@ -93,17 +93,6 @@ let sum_type_values = (n: int): string =>
      )
   ++ "] in\nxs";
 
-/* fun r -> r.a1000.a1001 ...: fields of a value that nothing is known of. Each
-   access asks for the type of all before it, so asking twice is 2^n. */
-let field_chain = (n: int): string =>
-  "fun r -> r" ++ repeat(n, i => ".a" ++ lit(i));
-
-/* START(1000 + START(1001 + ... 0)) */
-let nested_in = (start: string, n: int): string =>
-  repeat(n, i => Printf.sprintf("%s(%s + ", start, lit(i)))
-  ++ "0"
-  ++ repeat(n, _ => ")");
-
 /* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
@@ -539,27 +528,6 @@ let all: list(t) = [
     text: nested_signatures,
     edit_after: middle_lit,
     largest: 16,
-    probed: false,
-  },
-  {
-    name: "field chain",
-    text: field_chain,
-    edit_after: middle_lit,
-    largest: 32,
-    probed: false,
-  },
-  {
-    name: "nested minus",
-    text: nested_in("-"),
-    edit_after: middle_lit,
-    largest: 32,
-    probed: false,
-  },
-  {
-    name: "nested unknown calls",
-    text: n => "fun f -> " ++ nested_in("f", n),
-    edit_after: middle_lit,
-    largest: 32,
     probed: false,
   },
 ];

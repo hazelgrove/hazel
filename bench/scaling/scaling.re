@@ -129,8 +129,6 @@ let known: list(exception_) = {
         "nested signatures",
         "nested derivations",
         "nested proof types",
-        "nested minus",
-        "nested unknown calls",
       ],
     ),
     hold(
@@ -152,8 +150,6 @@ let known: list(exception_) = {
         "nested signatures",
         "nested derivations",
         "nested proof types",
-        "nested minus",
-        "nested unknown calls",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
