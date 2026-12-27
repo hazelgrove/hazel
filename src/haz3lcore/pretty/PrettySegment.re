@@ -1452,27 +1452,19 @@ let tighten_applications = (outputs: list(output)): list(output) => {
 /* Take out the whitespace between each minus and its number before layout.
    Widths count the whitespace inside a tile, so left in, it would make the
    next Format measure less than this one and break lines elsewhere. */
-let rec hug_signs = (seg: Segment.t): Segment.t =>
-  List.fold_right(seg, ~init=[], ~f=(p, after) =>
-    switch ((p: Piece.t)) {
-    | Tile(t) =>
-      let next = List.drop_while(after, ~f=is_whitespace);
-      let after =
+let hug_signs: Segment.t => Segment.t =
+  Segment.map_deep(seg =>
+    List.fold_right(
+      seg,
+      ~init=[],
+      ~f=(p, after) => {
+        let next = List.drop_while(after, ~f=is_whitespace);
         switch (next) {
-        | [n, ..._] when is_sign_of(p, n) => next
-        | _ => after
+        | [n, ..._] when is_sign_of(p, n) => [p, ...next]
+        | _ => [p, ...after]
         };
-      [
-        Piece.Tile({
-          ...t,
-          children: List.map(t.children, ~f=hug_signs),
-        }),
-        ...after,
-      ];
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => [p, ...after]
-    }
+      },
+    )
   );
 
 let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {

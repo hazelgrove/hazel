@@ -271,6 +271,28 @@ let flat_tests = [
     ~expected="(-1, - -2, 1 - -3)",
     (),
   ),
+  /* The space that the first Format takes out must not count in its widths. */
+  test_case("A sign's space does not move the breaks", `Quick, () =>
+    List.iter(
+      [
+        (17, "[- 1] + 22", "[-1] + 22"),
+        (16, "(- 1) - y - z", "(-1) - y\n- z"),
+      ],
+      ~f=((width, input, expected)) => {
+        let format = text =>
+          Printer.of_segment(
+            ~holes="?",
+            ~refractors=[],
+            PrettySegment.prettify(
+              ~width,
+              Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+            ),
+          );
+        check(string, "first", expected, format(input));
+        check(string, "second", expected, format(format(input)));
+      },
+    )
+  ),
   test_case(
     "A projection dot stays separate from the digits",
     `Quick,

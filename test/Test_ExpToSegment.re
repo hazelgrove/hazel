@@ -811,6 +811,16 @@ let tests = (
           "- -0",
           print_seg(ExpToSegment.exp_to_segment(~settings, negated)),
         );
+        check(
+          string,
+          "nor does Format join them",
+          "- -0",
+          print_seg(
+            PrettySegment.prettify(
+              ExpToSegment.exp_to_segment(~settings, negated),
+            ),
+          ),
+        );
         check_exp(Exp.(ap(Forward, sint(-5), var("x"))), "(-5)(x)");
         check_exp(Exp.asc(Exp.float(-0.0), Typ.float()), "-0.0:Float");
         check_exp(Exp.(bin_op(Int(Minus), int(1), int(-5))), "1 - -5");
