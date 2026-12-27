@@ -232,7 +232,7 @@ module Law = {
      made one, or the text would grow each time it is read and printed. Keep
      the outer annotation so postfix hole parens keep their opening token
      and stay attached to their head on reprint. */
-  let read_back = (e: Language.Exp.t): Language.Exp.t =>
+  let print_and_read = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
@@ -274,7 +274,8 @@ module Law = {
          hole_tokens(b),
        );
 
-  let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
+  let same_read_back = (a, b) =>
+    same_reading(print_and_read(a), print_and_read(b));
 
   /* Programs as lists of tokens, in a few names, with much that is malformed:
      an operator no sort has, an operator or a keyword of another sort, two
@@ -587,9 +588,9 @@ module Law = {
      delimiters are only in the annotations, `type (a) = Int in a` has a hole
      that says nothing of its brackets, and the sort of a stray piece comes from
      what is around it, which the print can change. */
-  let program = (text: string): Language.Exp.t => {
+  let settled_program = (text: string): Language.Exp.t => {
     let rec settled = (rounds, e) => {
-      let again = read_back(e);
+      let again = print_and_read(e);
       rounds == 0 || same_reading(e, again)
         ? again : settled(rounds - 1, again);
     };
@@ -605,7 +606,7 @@ module Law = {
 
   let programs = case => {
     let (a, b) = texts(case);
-    let disguised = (seed, text) => disguise(seed, program(text));
+    let disguised = (seed, text) => disguise(seed, settled_program(text));
     (disguised(fst(case.seeds), a), disguised(snd(case.seeds), b));
   };
 
@@ -630,8 +631,8 @@ module Law = {
          what,
          show(a),
          show(b),
-         show(read_back(a)),
-         show(read_back(b)),
+         show(print_and_read(a)),
+         show(print_and_read(b)),
          equal,
          same,
        );
@@ -690,10 +691,10 @@ module Law = {
       cases([1, 2, 3]),
       case => {
         let (a, b) = programs(case);
-        let applied = program(fst(texts(case)));
+        let applied = settled_program(fst(texts(case)));
         let apart = side_by_side(applied);
         agrees("edited programs", a, b)
-        && agrees("program and its print read back", a, read_back(a))
+        && agrees("program and its print read back", a, print_and_read(a))
         && (
           same_reading(applied, apart)
           || agrees("postfix vs separate piece", applied, apart)
@@ -732,14 +733,14 @@ let law_disguises_no_malformed_type =
     "the law disguises nothing in a malformed type",
     `Quick,
     () => {
-      let program = Law.program(": rec + fun");
+      let program = Law.settled_program(": rec + fun");
       for (seed in 1 to 20) {
         let e = Law.disguise(seed, program);
         check(
           bool,
           Printf.sprintf("seed %d: %s", seed, Law.show(e)),
           true,
-          Printed.equal.exp(e, Law.read_back(e)),
+          Printed.equal.exp(e, Law.print_and_read(e)),
         );
       };
     },
@@ -780,7 +781,7 @@ let tests = (
       List.iter(
         ["1 2 3:??", "1 ? a:??"],
         ~f=text => {
-          let original = Law.program(text);
+          let original = Law.settled_program(text);
           let changed = Law.disguise(253, original);
           check(
             bool,
@@ -792,7 +793,7 @@ let tests = (
             bool,
             text,
             true,
-            Printed.equal.exp(changed, Law.read_back(changed)),
+            Printed.equal.exp(changed, Law.print_and_read(changed)),
           );
         },
       )

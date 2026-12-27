@@ -183,6 +183,21 @@ let hint_tests = (
   "ErrorPrint.HintedTest",
   [
     hint_case(
+      "a filter around a literal",
+      {|hint pause true in "ok" test true end|},
+      [not_a_literal({|pause true in "ok"|})],
+    ),
+    hint_case(
+      "an explicit fixpoint",
+      "hint let f = fix f -> f in f test true end",
+      [not_a_literal("let f = fix f -> f in\nf")],
+    ),
+    hint_case(
+      "a function without parentheses",
+      "hint fun x -> x test true end",
+      [not_a_literal("fun x -> x")],
+    ),
+    hint_case(
       "an expression of type String",
       {|hint "a" ++ "b" test false end|},
       [not_a_literal({|"a" ++ "b"|})],
