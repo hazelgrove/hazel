@@ -379,12 +379,25 @@ let inside = (~root, ancestors, l) => {
   let of_root = (t: Tile.t) => Sort.equal(t.sort, root);
   /* Expressions in a rule or in a module's member, or where they have no
      place, as in a type. Nothing there returns to [root]'s sort. But after one
-     that goes on with an expression, and until the next tile of [root]'s sort,
-     each other such one leaves the state as the first did: in the run that the
-     member started, or back in [root]'s, which has no form for either. */
+     that goes on with an expression, each other such one leaves the state as
+     the first did: in the run that the rule or the member started, if it is
+     still the same one, or back in [root]'s, which has no form for either. */
   let among_expressions = () => {
     let (member, before) =
-      List.split_while(List.rev(child), ~f=p => !tile_where(of_root, p));
+      switch (root) {
+      | Rul
+      | Mod =>
+        List.split_while(List.rev(child), ~f=p => !tile_where(of_root, p))
+      | Drv(_)
+      | Any
+      | Pat
+      | Typ
+      | TPat
+      | Exp
+      | Sig
+      | MPat
+      | Label => (List.rev(child), [])
+      };
     after_first(
       ~f=
         t =>
