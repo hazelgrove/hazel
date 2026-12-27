@@ -28,8 +28,11 @@ let canonical = z => {
   go(Zipper.sexp_of_t(z));
 };
 
-let same_zipper = (~zipper_init=?, text, ~root, typed) =>
-  switch (typed, Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root)) {
+let same_zipper = (~loading=?, ~zipper_init=?, text, ~root, typed) =>
+  switch (
+    typed,
+    Haz3lcore.Parser.to_zipper(~loading?, ~zipper_init?, text, ~root),
+  ) {
   | (Some(typed), Some(read)) =>
     let typed = canonical(typed);
     let read = canonical(read);
@@ -483,6 +486,75 @@ let arb_tokens = arb_tokens_with(~often=[]);
 
 module Recovery = Haz3lcore.Parser;
 
+/* Text read at any place in a program, also inside one of its forms, strings
+   or comments, gives the editor state that typing each key there gives. */
+let reads_there_as_typed = (~loading, z: Zipper.t, text) =>
+  same_zipper(
+    ~loading,
+    ~zipper_init=z,
+    text,
+    ~root=Exp,
+    typed_zipper(~loading, ~zipper_init=z, text, ~root=Exp),
+  );
+
+/* The program, with the caret that many characters from its start. */
+let with_caret = (program, steps) =>
+  Fn.apply_n_times(
+    ~n=steps,
+    z => Option.value(Move.local(ByChar, Right, z), ~default=z),
+    typed_zipper(program, ~root=Exp)
+    |> Option.value_exn
+    |> Zipper.caret_to_start,
+  );
+
+let gen_place =
+  QCheck.Gen.(
+    pair(
+      oneof([
+        map(Test_TypingOrder.text_of, Test_TypingOrder.gen_tree(E, 4)),
+        map(tokens_text, QCheck.gen(arb_tokens)),
+      ]),
+      int_bound(60),
+    )
+  );
+
+let place_law = {
+  let inside = QuickAndSlow.aim(~minimum=40, "were inside a form");
+  let within = QuickAndSlow.aim(~minimum=20, "were inside a token");
+  let before = QuickAndSlow.aim(~minimum=100, "had code right of the caret");
+  QuickAndSlow.law(
+    ~quick=15,
+    ~count=400,
+    ~aims=[inside, within, before],
+    "text read at any place in a program, as typed there",
+    QCheck.(
+      triple(make(gen_place), arb_tokens, bool)
+      |> set_print((((program, steps), tokens, loading)) =>
+           Printf.sprintf(
+             "%S read %d steps into %S, loading: %b",
+             tokens_text(tokens),
+             steps,
+             program,
+             loading,
+           )
+         )
+    ),
+    (((program, steps), tokens, loading)) => {
+      let z = with_caret(program, steps);
+      if (!List.is_empty(z.relatives.ancestors)) {
+        QuickAndSlow.reach(inside);
+      };
+      if (Poly.(z.caret != Outer)) {
+        QuickAndSlow.reach(within);
+      };
+      if (!List.is_empty(snd(z.relatives.siblings))) {
+        QuickAndSlow.reach(before);
+      };
+      reads_there_as_typed(~loading, z, tokens_text(tokens));
+    },
+  );
+};
+
 /* Compare the segment and all manual targets together, so a fresh id
    in the wrong place cannot pass as a harmless renaming. */
 let recovered = ((seg, manuals)) =>
@@ -932,6 +1004,7 @@ let tests = (
       quadratic_blank_work,
     )
   @ budget_law
+  @ place_law
   @ zipper_law(~mistyped=false, "definitions, as typed key by key")
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")
   @ law(
