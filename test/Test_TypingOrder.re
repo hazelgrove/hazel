@@ -184,6 +184,49 @@ let forms = {
   kind => List.Assoc.find_exn(by_sort, kind, ~equal=Poly.equal);
 };
 
+let check_atoms = () => {
+  /* Labels are literal leaves in the tuple templates. */
+  let label = word =>
+    List.exists(
+      forms(E),
+      ~f=String.is_prefix(_, ~prefix="(" ++ word ++ " = "),
+    );
+  let samples =
+    List.map(kinds, ~f=((kind, s, _)) => (s, leaves(kind)))
+    @ [
+      (Label, List.filter(leaves(E), ~f=label)),
+      (MPat, [hole(MPat)]),
+      (Drv(TPat), [hole(Drv(TPat))]),
+    ];
+  let check = atom => {
+    let (accepts, molds) = Form.get_atomic_form(atom);
+    List.iter(
+      molds,
+      ~f=(m: Mold.t) => {
+        let words = List.Assoc.find_exn(samples, m.out, ~equal=Sort.equal);
+        if (!List.exists(words, ~f=accepts)) {
+          Alcotest.failf(
+            "no leaf for %s at %s",
+            Form.show_atomic_form(atom),
+            Sort.show(m.out),
+          );
+        };
+      },
+    );
+  };
+  /* Saved holes, partial delimiters and editor triggers aren't source leaves. */
+  List.iter(
+    Form.all_of_atomic_form,
+    ~f=
+      fun
+      | ImplicitHoleMarker
+      | ConcaveHoleMarker
+      | InfixDelimiterPrefix
+      | ProjectorInvoke => ()
+      | atom => check(atom),
+  );
+};
+
 let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
   open QCheck.Gen;
   let rec go = (kind, size): t(tree) => {
@@ -1836,6 +1879,7 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
      when it is on a hole. Deleting its target is a different action. */
   let preserves =
     switch (a) {
+    | Copy
     | Move(_)
     | Format(_)
     | AdjustIndent(_)
@@ -1845,7 +1889,18 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
       !Selection.is_empty(before.selection)
       && !Zipper.has_char_selection(before)
       && Token.is_opening_bracket(c)
-    | _ => false
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Cut
+    | Project(_)
+    | Destruct(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | ToggleLineComment
+    | Structural(_) => false
     };
   if (preserves && !List.is_empty(before.refractors.manuals)) {
     let live =
@@ -4331,19 +4386,32 @@ let tests = [
     probe_edits
     @ [
       Alcotest.test_case(
-        "a program can splice beside a probed hole",
+        "what is pasted fills a probed hole, as if typed",
         `Quick,
         () => {
-          let z = enter(Typed, Zipper.init(), "^^probe()");
-          Alcotest.(check(bool))(
-            "one token",
-            true,
-            Parser.boundary_merges("idx", z),
-          );
-          Alcotest.(check(bool))(
-            "program",
-            false,
-            Parser.boundary_merges("let x = 1 in x", z),
+          let z =
+            enter(Typed, Zipper.init(), "let x = ^^probe() in x")
+            |> move_to(8);
+          let fill = (entry, text) =>
+            enter(entry, z, text) |> MarkerParse.to_text;
+          List.iter(
+            [
+              "idx",
+              "1 + 2",
+              "f(2)",
+              "(1, 2)",
+              "[1]",
+              "- 1",
+              "+ 2",
+              "let y = 1 in y",
+              "let y = 1 in",
+            ],
+            ~f=text =>
+            Alcotest.(check(string))(
+              text,
+              fill(Typed, text),
+              fill(Pasted, text),
+            )
           );
         },
       ),
@@ -4929,7 +4997,13 @@ let tests = [
     @ before_token("fragment", "let y = 2 + ")
     @ cached_copy,
   ),
-  ("Typing Order: Any Order", any_order),
+  (
+    "Typing Order: Any Order",
+    any_order
+    @ [
+      Alcotest.test_case("a leaf for every atomic form", `Quick, check_atoms),
+    ],
+  ),
   (
     "Typing Order: Known Exceptions",
     List.map(known_exceptions, ~f=e => example_case(e))

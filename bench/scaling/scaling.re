@@ -291,7 +291,7 @@ let with_caret_at =
 
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
-let measure = (family: Families.t, n: int): list((stage, int)) => {
+let measure_editor = (family: Families.t, n: int): list((stage, int)) => {
   let settings = {
     ...EditorWork.settings,
     probe_all: family.probed,
@@ -376,6 +376,21 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     };
   };
 };
+
+/* Count just Menhir here. Loading a zipper would hide the cost of
+   checking each operand under the cost of building the editor model. */
+let measure = (family: Families.t, n: int) =>
+  if (List.exists(
+        (f: Families.t) => f.name == family.name,
+        Families.menhir_only,
+      )) {
+    let text = family.text(n);
+    skip_uncounted();
+    let (_, work) = count(() => MenhirParser.Interface.parse_program(text));
+    [(Parse, work)];
+  } else {
+    measure_editor(family, n);
+  };
 
 /* --- Checking --- */
 

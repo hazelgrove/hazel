@@ -910,7 +910,11 @@ and Typ: {
   and param_slot = (arg: AST.typ): IndicatedG.typ =>
     switch (arg) {
     | ExplicitNonlabelType => deferral()
-    /* Only a bare `_` defers its slot. */
+    | IndicationTyp(t) => {
+        ...param_slot(t),
+        annotation: true,
+      }
+    /* Parentheses, unlike indications, end the slot. */
     | t => of_menhir_ast(t)
     }
   and entry_of_menhir_ast =
