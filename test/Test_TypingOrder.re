@@ -2719,6 +2719,17 @@ let edits_beside_decimals = [
   ("a.2", Over(Typed, 0, 1, "1")),
 ];
 
+/* A key typed into symbols, or into a number, cuts all that touches it as typed
+   from the left: `++` `>` `>`, and `12a` `.` `5`. */
+let edits_into_a_run = [
+  ("a+>>b", Type(2, "+")),
+  ("a +>> b", Type(3, "+")),
+  ("12.5", Type(2, "a")),
+  ("1 + 12.5", Type(6, "a")),
+  /* Also over the hole that a symbol has after it. */
+  ("(x &, y)", Type(4, "&")),
+];
+
 let edits = [
   ("f(1)b", Cut(1, 4)),
   ("f(1)b", Over(Typed, 1, 4, "o")),
@@ -5330,7 +5341,10 @@ let tests = [
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
     @ List.map(
-        edits_around @ edits_beside_decimals @ edits_of_delimiters,
+        edits_around
+        @ edits_beside_decimals
+        @ edits_into_a_run
+        @ edits_of_delimiters,
         ~f=edit_case(`Quick, _),
       )
     @ List.map(edits, ~f=edit_case(`Slow, _))
