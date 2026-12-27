@@ -1379,13 +1379,30 @@ let stray_operators =
     },
   );
 
+let open_label =
+  Alcotest.test_case(
+    "a prefix in a label leaves the following hole outside",
+    `Quick,
+    () => {
+      let text = "x.a !!! (fun x -> x) ?";
+      let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+      let e = without_parens(seg, MakeTerm.go(seg).term);
+      let again = MakeTerm.go(ReadBack.exp_to_segment(e)).term;
+      Alcotest.(check(bool))(
+        text,
+        true,
+        Test_Printed.Law.same_reading(e, again),
+      );
+    },
+  );
+
 let tests = [
   typed_regressions,
   replay_regressions,
   retyped_regressions,
   (
     "Round-Trip: Printed Programs",
-    [stray_operators, ...unfinished] @ printed_programs,
+    [stray_operators, open_label, ...unfinished] @ printed_programs,
   ),
   (
     "Round-Trip: Fuzz",

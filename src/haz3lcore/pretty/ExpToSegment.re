@@ -414,7 +414,17 @@ let rec sides = (piece: Any.t): sides => {
     | Cons(_, r, _) => ending(Exp(r), infix(Precedence.cons))
     | ListConcat(_, r, _) => ending(Exp(r), infix(Precedence.concat))
     | TupleExtension(_, r) => ending(Exp(r), infix(Precedence.plus))
-    | Dot(_) => infix(Precedence.dot)
+    /* A malformed label can end in a prefix form, as in
+       x.a !!! (fun x -> x). Keep the next operand outside it. */
+    | Dot(_, l) => {
+        ...closed,
+        open_at: (
+          fun
+          | Left => Some(Precedence.dot)
+          | Right =>
+            looser(Some(Precedence.dot), sides(Label(l)).open_at(Right))
+        ),
+      }
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Seq(_, r) => ending(Exp(r), infix(Precedence.semi))
     | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
