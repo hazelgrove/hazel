@@ -432,7 +432,7 @@ let refractor_actions_data =
  * context_actions: of the innermost such projector only, so for a table in
  * a table's cell, the inner table's. The projector is the frame around the
  * caret's splice, found from the zipper, as a sub-editor's syntax holds
- * only its own splice. From #2415. */
+ * only its own splice. */
 module SpliceHost = {
   /* The projector around a splice, out through tiles but not through
      another splice. */

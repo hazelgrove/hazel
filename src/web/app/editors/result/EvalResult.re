@@ -279,7 +279,19 @@ module Update = {
         statics.targets,
         cached_targets,
       );
-    let foreign = Calc.set(Language.ForeignStore.version^, cached_foreign);
+    /* A write to foreign data runs again only a program that reads it, by
+       foreign_query under either of its names: any other program's answer
+       can't change, so it keeps the version it last ran at. */
+    let foreign = {
+      let now = Language.ForeignStore.version^;
+      let last = Calc.get_saved(now, cached_foreign);
+      let reads_foreign = () =>
+        List.exists(Exp.free_vars(Calc.get_value(elab)), ~f=x =>
+          String.equal(x, "foreign_query")
+          || String.equal(x, BuiltinsADT.foreign_query_name)
+        );
+      Calc.set(now == last || reads_foreign() ? now : last, cached_foreign);
+    };
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states

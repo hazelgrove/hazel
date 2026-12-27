@@ -5,9 +5,6 @@
    ProjectorInfo sets it. */
 let parse: ref(string => option(Language.Exp.t));
 
-/* A splice holding code, by its id, in parens. */
-let mk_splice: (Util.Id.t, Language.Exp.t) => Language.Exp.t;
-
 /* The ids of the splices a use's model argument holds. */
 let splice_ids: Language.Exp.t => list(string);
 

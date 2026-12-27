@@ -17,7 +17,8 @@ open Poly;
    the index of its Hazel function and the values it captured ($R.fn), and comes back as that function closed over those
    values. A recursive one, or one hazel-jit did not make, is Unsupported, and the view runs on the interpreter. */
 
-/* The setting (Settings: Compiled views): on, a livelit's view runs as JS compiled from its Hazel */
+/* On, a livelit's view and update run as JS compiled from its Hazel. It is on, and no setting in the app turns it off:
+   LivelitProj reads it, so a check can. */
 let enabled = ref(true);
 
 /* (^ticket(716)) What ran how, counted in the page (globalThis.hazelJit: counts by what, and the reasons a view or an
@@ -82,81 +83,13 @@ let nodes_of = (e: Exp.t): int => {
   n^;
 };
 
-/* (^report(46)'s next step 3: which time does a page see for a compiled view?) Each livelit view the app draws leaves,
-   under its livelit's name, a way to run it again on the same model, bypassing the app's memo of the last answer: as
-   the app runs it compiled (the model in, the call, its commands run, the drawing), the compiled view without its
-   drawing, and on the interpreter (the definition and the view evaluated, its command run, HazelDOM's drawing).
-   globalThis.hazelJit.bench(name, n) times each n times, after 3 untimed, and puts the counts back as they were. For a
-   check in a browser to call; nothing in the app does. */
-let bench_js: Lazy.t(Js_of_ocaml.Js.Unsafe.any) =
-  lazy(
-    Js_of_ocaml.Js.Unsafe.eval_string(
-      {|(function (key, compiled, view_only, interpreted) {
-  var s = globalThis.hazelJit || (globalThis.hazelJit = { counts: {}, why: {} });
-  s.views = s.views || {};
-  s.views[key] = { compiled: compiled, view_only: view_only, interpreted: interpreted, drawn: ((s.views[key] || {}).drawn || 0) + 1 };
-  /* (a browser's clock may tick in whole milliseconds, Firefox's here: each sample is a loop of calls at least 25 ms
-     long, divided by its count) */
-  s.bench = s.bench || function (key, n) {
-    var v = s.views[key];
-    if (!v) return null;
-    var keep = JSON.stringify({ counts: s.counts, why: s.why });
-    var time = function (f) {
-      var said = "", t0 = performance.now();
-      for (var i = 0; i < 3; i++) said = String(f());
-      var per = Math.max((performance.now() - t0) / 3, 0.01), reps = Math.max(1, Math.ceil(25 / per));
-      var ts = [];
-      for (var i = 0; i < n; i++) {
-        var t1 = performance.now();
-        for (var r = 0; r < reps; r++) f();
-        ts.push((performance.now() - t1) / reps);
-      }
-      ts.sort(function (a, b) { return a - b; });
-      return { median: ts[n >> 1], fastest: ts[0], slowest: ts[n - 1], reps: reps, said: said, all: ts };
-    };
-    var out = { key: key, n: n, drawn: v.drawn, compiled: time(v.compiled), view_only: time(v.view_only), interpreted: time(v.interpreted) };
-    var k = JSON.parse(keep); s.counts = k.counts; s.why = k.why;
-    return out;
-  };
-})|},
-    )
-  );
-/* each run says how it ran: "compiled", or why not */
-let register_bench =
-    (
-      key: string,
-      ~compiled: unit => string,
-      ~view_only: unit => string,
-      ~interpreted: unit => string,
-    )
-    : unit => {
-  let wrap = (f: unit => string) =>
-    Js_of_ocaml.Js.Unsafe.inject(
-      Js_of_ocaml.Js.wrap_callback(() => Js_of_ocaml.Js.string(f())),
-    );
-  Js_of_ocaml.Js.Unsafe.fun_call(
-    Lazy.force(bench_js),
-    [|
-      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(key)),
-      wrap(compiled),
-      wrap(view_only),
-      wrap(interpreted),
-    |],
-  );
-};
-
 open Js_of_ocaml;
 
-/* The ids the way back gives the terms it makes: FreshGrammar's, each its own. (^ticket(694), 2026-11-07, for measuring
-   only) While shared_ids is set, every term it makes gets one shared, invalid id instead, as CallMemo's keys do, to see
-   what making ids costs it. */
-let shared_ids = ref(false);
-let shared_tag = IdTagged.IdTag.mk_internal([Id.invalid]);
+/* The ids the way back gives the terms it makes: fresh, each its own. */
 module G =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
-    let default_value = () =>
-      shared_ids^ ? shared_tag : IdTagged.IdTag.fresh();
+    let default_value = () => IdTagged.IdTag.fresh();
   });
 /* A list's element type where none is known: ?, which every element has */
 let unknown_elt = (): Typ.t => G.Typ.unknown(G.TypeProvenance.internal());
@@ -189,6 +122,10 @@ let has = (v: Js.Unsafe.any, k: string): bool =>
 let get = (v: Js.Unsafe.any, k: string): Js.Unsafe.any =>
   Js.Unsafe.get(v, k);
 
+/* The runtime ($R), made once */
+let runtime: Lazy.t(Js.Unsafe.any) =
+  lazy(Js.Unsafe.eval_string("(" ++ HazelJit.Runtime.source ++ ")"));
+
 /* ---- into JS */
 
 let cons = (h: Js.Unsafe.any, t: Js.Unsafe.any): Js.Unsafe.any =>
@@ -211,7 +148,7 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Atom(Float(f)) => number(f)
   /* (^ticket(716)) a negative number as the syntax has it, a minus before it: a model read from the program's text, before
      its run has a value (current = -1, found by the browser check on the Polygons slide) */
-  | UnOp(Int(Minus) | Float(Minus), e) =>
+  | UnOp(Int(Minus) | SInt(Minus) | Float(Minus), e) =>
     let v = to_js(e);
     typeof(v) == "number"
       ? number(-. Js.float_of_number(Js.Unsafe.coerce(v)))
@@ -252,14 +189,30 @@ and tuple = (vs: list(TupleEntry.t(Exp.t))): Js.Unsafe.any => {
       | UnknownLabel => unsupported("a hole")
       }
     );
-  let arr = Js.array(Array.of_list(List.map(parts, ~f=snd)));
-  List.iter(parts, ~f=((l, js)) =>
-    switch (l) {
-    | Some(l) => Js.Unsafe.set(arr, Js.string(HazelJit.label_key(l)), js)
-    | None => ()
-    }
-  );
-  inject(arr);
+  let arr = inject(Js.array(Array.of_list(List.map(parts, ~f=snd))));
+  /* labeled, as the compiled code makes it: through the runtime's tup, which
+     keeps the labels by index ($l) */
+  List.exists(parts, ~f=((l, _)) => Option.is_some(l))
+    ? Js.Unsafe.meth_call(
+        Lazy.force(runtime),
+        "tup",
+        [|
+          arr,
+          inject(
+            Js.array(
+              Array.of_list(
+                List.map(parts, ~f=((l, _)) =>
+                  switch (l) {
+                  | Some(l) => jstr(HazelJit.label_key(l))
+                  | None => inject(Js.null)
+                  }
+                ),
+              ),
+            ),
+          ),
+        |],
+      )
+    : arr;
 };
 
 /* ---- back from JS */
@@ -291,6 +244,9 @@ let rec shape = (ts: types, depth: int, t: Typ.t): option(Typ.t) =>
     }
   | Var(_)
   | Unknown(_) => None
+  /* Any other form says what shape a value has (Atom, List, Prod, Sum,
+     Arrow, ...), and of_js reads it as such; one of_js does not know reads
+     as no type at all would. */
   | _ => Some(t)
   };
 
@@ -402,7 +358,7 @@ let rec of_js =
   };
 }
 /* A JS array as a tuple: by the expected product type, its labels and each component's type; with none, the labels the
-   array carries (a property holding the very value at an index is that index's label) */
+   array keeps by index ($l) */
 and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t => {
   let n =
     int_of_float(Js.float_of_number(Js.Unsafe.coerce(get(v, "length"))));
@@ -416,34 +372,22 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
         | None => (None, Some(TupleEntry.value(entry)))
         }
       )
+    /* no product of this length expected: the labels the array keeps by
+       index ($l, Runtime's tup), or none */
     | _ =>
-      let keys =
-        Js.to_array(
-          Js.Unsafe.meth_call(
-            Js.Unsafe.get(Js.Unsafe.global, "Object"),
-            "keys",
-            [|v|],
-          ),
-        )
-        |> Array.to_list
-        |> List.map(~f=k => Js.to_string(k))
-        /* (2026-11-07) a label is a key that is not an index; int_of_string_opt said so by raising and catching an
-           exception for every label, about 4 us each under js_of_ocaml */
-        |> List.filter(~f=k =>
-             k == "" || !String.for_all(k, ~f=c => c >= '0' && c <= '9')
-           );
-      let used = ref([]);
+      let ls = get(v, "$l");
       List.map(List.range(0, n), ~f=i =>
-        switch (
-          List.find(keys, ~f=k =>
-            !List.mem(used^, k, ~equal=String.equal)
-            && Js.Unsafe.equals(get(v, k), at(i))
-          )
-        ) {
-        | Some(k) =>
-          used := [k, ...used^];
-          (Some(HazelJit.label_of_key(k)), None);
-        | None => (None, None)
+        if (is_null(ls) || is_null(Js.Unsafe.get(ls, i))) {
+          (None, None);
+        } else {
+          (
+            Some(
+              HazelJit.label_of_key(
+                Js.to_string(Js.Unsafe.coerce(Js.Unsafe.get(ls, i))),
+              ),
+            ),
+            None,
+          );
         }
       );
     };
@@ -643,10 +587,6 @@ let rec patch =
 
 /* ---- running compiled code */
 
-/* The runtime ($R), made once */
-let runtime: Lazy.t(Js.Unsafe.any) =
-  lazy(Js.Unsafe.eval_string("(" ++ HazelJit.Runtime.source ++ ")"));
-
 /* A compiled term's value: its source run as new Function("$R", src)(runtime) */
 let instantiate = (src: string): Js.Unsafe.any =>
   Js.Unsafe.fun_call(
@@ -764,11 +704,6 @@ let call_view_why =
     | exception exn => Error(Call(message(exn)))
     }
   };
-let call_view = (v: view, model: Exp.t): result(Js.Unsafe.any, string) =>
-  switch (call_view_why(v, model)) {
-  | Ok(js) => Ok(js)
-  | Error(Model(why) | Call(why)) => Error(why)
-  };
 let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
   switch (of_js(v.types, None, js)) {
   | e => Ok(e)
@@ -814,7 +749,7 @@ let call_update =
         } else {
           /* a JS(T) computation's nodes (%Pure, %Bind, %Get, ...) too: the
              update then runs on the interpreter, whose runner walks them
-             (UserLivelitEval.walk_js) */
+             (UserLivelitEval.walk) */
           unsupported(
             "an update command other than Pure",
           );
@@ -827,14 +762,6 @@ let call_update =
     };
   };
 };
-
-/* The view of a model: the model into JS, the view called, its answer back */
-let run_view = (v: view, model: Exp.t): result(Exp.t, string) =>
-  switch (of_js(v.types, None, Js.Unsafe.fun_call(v.fn, [|to_js(model)|]))) {
-  | e => Ok(e)
-  | exception (HazelJit.Unsupported(why)) => Error(why)
-  | exception exn => Error(message(exn))
-  };
 
 /* (^ticket(763)) a compiled view's budget on the main thread: 50 ms (three frames), or 50 million calls; one past the
    budget stops, and the view is drawn through Hazel instead */

@@ -219,10 +219,35 @@ let parameterized_arity = (name: string): option(int) =>
    carries T. A sum is UpdateCmd's when it has the update's own commands,
    NewSplice and SetSplice, beside Pure. JS(T) generalizes that monad, so the
    two are consistent where their answers are (meet, below). */
+/* The constructors of a livelit's UpdateCmd, as BuiltinsADT.LivelitCmd's
+   update_body has them (a test holds the two to each other): here, below
+   the builtins, so the casts (Ascriptions) and update_cmd_payload read one
+   list. */
+let update_cmd_constructors = [
+  "Pure",
+  "Bind",
+  "NewSplice",
+  "SetSplice",
+  "NewForeign",
+  "SetForeign",
+  "GetForeign",
+];
+
 let update_cmd_payload = (ty: TermBase.Typ.t): option(TermBase.Typ.t) =>
   switch (ty.term) {
+  /* UpdateCmd by name only where the name is the builtin's (Builtins name it
+     by the builtin site, as they name SpliceRef): a program's own type of
+     that name is its own. */
   | TypParamAp({ term: Var(x), _ }, arg)
-      when String.equal(TyVar.written(x), "UpdateCmd") =>
+      when
+        String.equal(TyVar.written(x), "UpdateCmd")
+        && (
+          switch (TyVar.site(x)) {
+          | Some(Builtin) => true
+          | Some(Binder(_) | PathRoot(_))
+          | None => false
+          }
+        ) =>
     Some(arg)
   | Sum(variants) =>
     let named = c =>
@@ -232,7 +257,18 @@ let update_cmd_payload = (ty: TermBase.Typ.t): option(TermBase.Typ.t) =>
         | BadEntry(_) => false
         }
       );
-    named("NewSplice") && named("SetSplice")
+    /* UpdateCmd expanded: its sum has the update's own commands, and no arm
+       UpdateCmd lacks. A program's own sum of just these constructors reads
+       as one, as it would to a program that matches on them. */
+    let only_commands =
+      List.for_all(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+        switch (v) {
+        | Variant(c, _, _) =>
+          List.mem(update_cmd_constructors, c, ~equal=String.equal)
+        | BadEntry(_) => false
+        }
+      );
+    named("NewSplice") && named("SetSplice") && only_commands
       ? List.find_map(
           variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
           switch (v) {
@@ -242,7 +278,34 @@ let update_cmd_payload = (ty: TermBase.Typ.t): option(TermBase.Typ.t) =>
           }
         )
       : None;
+  /* Any other form is neither UpdateCmd applied nor its expansion. */
   | _ => None
+  };
+
+/* ty, an UpdateCmd type by update_cmd_payload, with its answer type p:
+   applied, UpdateCmd(p); expanded, its Pure arm carrying p. */
+let with_update_cmd_payload =
+    (ty: TermBase.Typ.t, p: TermBase.Typ.t): TermBase.Typ.t =>
+  switch (ty.term) {
+  | TypParamAp(f, _) => {
+      ...ty,
+      term: TypParamAp(f, p),
+    }
+  | Sum(variants) => {
+      ...ty,
+      term:
+        Sum(
+          List.map(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+            switch (v) {
+            | Variant("Pure", ann, Some(_)) => Variant("Pure", ann, Some(p))
+            | Variant(_)
+            | BadEntry(_) => v
+            }
+          ),
+        ),
+    }
+  /* update_cmd_payload answers only for the two forms above. */
+  | _ => ty
   };
 
 let rec cls_of_term: type a. Grammar.typ_term(a) => cls =
@@ -6938,12 +7001,12 @@ and meet_terms =
        mutation context (ViewCmd stays an open question). */
     | (Named("JS", [t]), _) when Option.is_some(update_cmd_payload(ty2)) =>
       let* u = update_cmd_payload(ty2);
-      let+ _ = part(t, u);
-      whole(ty2);
+      let+ p = part(t, u);
+      whole(with_update_cmd_payload(ty2, p));
     | (_, Named("JS", [t])) when Option.is_some(update_cmd_payload(ty1)) =>
       let* u = update_cmd_payload(ty1);
-      let+ _ = part(u, t);
-      whole(ty1);
+      let+ p = part(u, t);
+      whole(with_update_cmd_payload(ty1, p));
     /* invariant in each parameter, as List */
     | (Named(n1, tys1), Named(n2, tys2))
         when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>

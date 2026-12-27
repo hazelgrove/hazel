@@ -93,6 +93,12 @@ let create_type_alias: (~params: list(TPat.t)=?, string, Typ.t) => Ctx.entry;
 let builtins: list(BuiltinsUtil.hazel_fn);
 /* %foreign_value((id, init)): ForeignStore's value under id, else init */
 let foreign_value_name: string;
+/* foreign_query's name for a query's read, which no program can shadow */
+let foreign_query_name: string;
+/* UpdateCmd's constructors, Pure and Bind among them, by name */
+let update_command_names: list(string);
+/* The commands the editor answers, other than Pure and Bind, by name */
+let livelit_command_names: list(string);
 let foreign_value: BuiltinsUtil.fn;
 let constructor_entries: list(Ctx.entry);
 let of_atom_compare: ((string, Atom.compare_entry)) => BuiltinsUtil.fn;

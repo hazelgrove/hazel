@@ -4,16 +4,17 @@ open Poly;
 /* hazel-jit (^ticket(694); Matthew, 2026-11-05 and 06: "Reason code (hazel-jit let's call this component and code for it)
    compile some hazel ast into a mostly-equivalent JS code and call that instead"): an elaborated Hazel term compiled to the
    source text of a JavaScript function, for the best case of how much faster JS could run some Hazel code. Its numbers are
-   Hazel's (^ticket(756)): Int and Nat exact, SInt 64 bits with each result checked, Float a double. A form it does not compile raises
+   Hazel's (^ticket(756)): Int and Nat exact, Float a double; SInt arithmetic and Nat subtraction stop the run (see Runtime). A form it does not compile raises
    Unsupported(reason), and the caller runs the term on the interpreter as before.
 
    Values in JS:
      Int, Nat               exact, as the interpreter's Bigint (^ticket(757)): a JS number while it is a safe integer
                             (|n| <= 2^53 - 1), a BigInt past that, every result normalized, so === still compares
-     SInt                   as an Int, within 64 bits, each result checked (^ticket(758)): outside, IntegerOverflow
+     SInt                   as an Int; its arithmetic is not compiled, as an SInt here is an OCaml int (Runtime)
      Float                  a JS number
      Bool, String           a JS boolean, a JS string
-     a tuple                a JS array of its components; a labeled component is also a property of the array, by its label
+     a tuple                a JS array of its components; a labeled component is also a property of the array, by its label,
+                            and the labels by index are its $l (Runtime's tup)
      a list                 null for [], {h, t} for a cons, so :: is O(1)
      a constructor          {c: name} or {c: name, v: payload}
      a function             a JS function of one argument (a tuple argument is an array)
@@ -53,6 +54,8 @@ let no_type_hole = (t: Typ.t): unit => {
         (cont, t) => {
           switch (Typ.term_of(t)) {
           | Unknown(Hole(_)) => found := true
+          /* Any other form is not a hole itself; map_term goes on into its
+             parts, whatever the form, so a hole inside one is found. */
           | _ => ()
           };
           cont(t);
@@ -66,10 +69,29 @@ let no_type_hole = (t: Typ.t): unit => {
 
 /* What a compiled term needs at run time, passed to the compiled function as $R (Runtime.source is its JS text). */
 module Runtime = {
-  let source = {|{
+  let source = {|(() => {
+/* Shared by the methods and the builtins, which are arrow functions with no $R of their own */
+const invalid = err => { const e = new Error("hazel-jit: invalid operation: " + err); e.$invalid = err; throw e; };
+const indet = what => { const e = new Error("hazel-jit: indeterminate: " + what); e.$indet = what; throw e; };
+const norm = r => r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r;
+/* a string's graphemes, as HazelString counts them (Intl.Segmenter, its reference) */
+const graphemes = s => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s), x => x.segment);
+/* a pattern as a JS RegExp, global, with the u flag where it compiles with it, as HazelString has it */
+const regexp = p => { try { return new RegExp(p, "gu"); } catch (e) { return new RegExp(p, "g"); } };
+/* (^ticket(761)) a tuple: the array of its components, each labeled one also a property by its label (label_key), and
+   its labels by index, null where unlabeled, kept on it as $l (not enumerable, and no label's key: label_key gives a
+   label beginning with $ another $). Labels are read from $l, never from which property holds which value: in
+   ("x", name = "x") two components hold the same value. */
+const tup = (vs, ls) => { for (let i = 0; i < ls.length; i++) if (ls[i] !== null) vs[ls[i]] = vs[i];
+  Object.defineProperty(vs, "$l", { value: ls, configurable: true }); return vs; };
+const labels = t => Object.hasOwn(t, "$l") ? t.$l : t.map(() => null);
+/* a label as a property key, and back, as HazelJit.label_key and label_of_key have them */
+const key = l => l === "length" || l === "__proto__" || l[0] === "$" ? "$" + l : l;
+const unkey = k => k.length > 1 && k[0] === "$" ? k.slice(1) : k;
+const R = {
   append(a, b) { if (a === null) return b; const xs = []; for (let p = a; p !== null; p = p.t) xs.push(p.h);
     let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {h: xs[i], t: r}; return r; },
-  tup(vs, ls) { for (let i = 0; i < ls.length; i++) if (ls[i] !== null) vs[ls[i]] = vs[i]; return vs; },
+  tup,
   /* (^ticket(761); the slides' check, CI run 44184122601) e.k, as Transition's Dot: a tuple's component; through a list,
      each element's (a table's column, t.get_acne in the b2t2 examples), so a list of rows gives a list; anything else, the
      interpreter's projection is stuck */
@@ -80,23 +102,16 @@ module Runtime = {
       let r = null; for (let i = xs.length - 1; i >= 0; i--) r = {h: xs[i], t: r}; return r; }
     this.indet("a projection by " + k);
   },
-  /* (^ticket(761)) a tuple's labels by index, null where unlabeled, read as HazelJitValue.of_tuple reads them: each
-     property that is not an index labels the first unlabeled index holding the very same value */
-  labels(t) {
-    const ls = t.map(() => null);
-    for (const k of Object.keys(t)) { if (/^[0-9]+$/.test(k)) continue;
-      const i = ls.findIndex((x, j) => x === null && t[j] === t[k]); if (i >= 0) ls[i] = k; }
-    return ls;
-  },
+  labels,
   /* (^ticket(761)) a tuple extended, e1 ... e2, as LabeledTuple.extension: e1's components in order, a label e2 also has
      taking e2's value; then e2's unlabeled components and its labels e1 lacks. Not tuples: the interpreter's is stuck. */
   ext(a, b) {
     if (!Array.isArray(a) || !Array.isArray(b)) this.indet("a tuple extension of something not a tuple");
-    const la = this.labels(a), lb = this.labels(b), by = new Map(), vs = [], ls = [];
+    const la = labels(a), lb = labels(b), by = new Map(), vs = [], ls = [];
     lb.forEach((l, i) => { if (l !== null) by.set(l, b[i]); });
     la.forEach((l, i) => { vs.push(l !== null && by.has(l) ? by.get(l) : a[i]); ls.push(l); });
     lb.forEach((l, i) => { if (l === null || !la.includes(l)) { vs.push(b[i]); ls.push(l); } });
-    return this.tup(vs, ls);
+    return tup(vs, ls);
   },
   eq(a, b) {
     if (a === b) return true;
@@ -112,7 +127,7 @@ module Runtime = {
   /* (^ticket(757)) Int and Nat, exact as the interpreter's Bigint: a JS number while it is a safe integer, a BigInt past
      that; each result normalized (inorm), so equal values are one value and === compares them. Measured in Node against
      plain numbers: fib x1.6, list walks x0.7-0.9, arithmetic-heavy updates x3.7 (plain BigInt: x4.1, x1.5, x9.6) */
-  inorm(r) { return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
+  inorm: norm,
   iadd(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a + b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) + BigInt(b)); },
   isub(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a - b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) - BigInt(b)); },
   imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) * BigInt(b)); },
@@ -122,24 +137,14 @@ module Runtime = {
   ipow(a, b) { if (b < 0) this.invalid("NegativeExponent"); return this.inorm(BigInt(a) ** BigInt(b)); },
   /* An operation the interpreter stops at with an error (Error: Divide by Zero, a stuck term): the compiled run stops
      too, and its caller falls back to the interpreter, which makes the stuck term (^ticket(759)) */
-  invalid(err) { const e = new Error("hazel-jit: invalid operation: " + err); e.$invalid = err; throw e; },
+  invalid,
   /* (^ticket(761)) undefined, reached: the interpreter's result is indeterminate there, so the compiled run stops and its
      caller falls back to the interpreter, as for an invalid operation. Not reached (List.head's empty case, on a list
      with a head), it costs nothing. */
-  indet(what) { const e = new Error("hazel-jit: indeterminate: " + what); e.$indet = what; throw e; },
-  /* (^ticket(758)) An SInt has 64 bits, as in the interpreter (Atom.sint_fits), and is held as an Int is: a JS number
-     while it is a safe integer, a BigInt past that. Only a BigInt can be past 64 bits, so only that path checks
-     [-2^63, 2^63 - 1]; outside, the run stops at IntegerOverflow, where the interpreter's run is stuck at it. */
-  s64(r) { if (r > 9223372036854775807n || r < -9223372036854775808n) this.invalid("IntegerOverflow"); return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
-  sadd(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a + b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.s64(BigInt(a) + BigInt(b)); },
-  ssub(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a - b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.s64(BigInt(a) - BigInt(b)); },
-  smul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.s64(BigInt(a) * BigInt(b)); },
-  sneg(a) { return typeof a === "number" ? (a === 0 ? 0 : -a) : this.s64(-a); },
-  /* (^ticket(759)) SInt's division, truncated toward zero, and power, with the interpreter's errors: the least SInt by -1
-     overflows; a power of 64 or more is not computed (Operators.sint_power): -1, 0 and 1 repeat with period 2 from the
-     second power on, and any other base overflows */
-  sdiv(a, b) { if (b === 0 || b === 0n) this.invalid("DivideByZero"); if (typeof a === "number" && typeof b === "number") return (a - a % b) / b; return this.s64(BigInt(a) / BigInt(b)); },
-  spow(a, b) { if (b < 0) this.invalid("NegativeExponent"); if (b >= 64) { if (a > 1 || a < -1) this.invalid("IntegerOverflow"); b = 2 + Number(BigInt(b) % 2n); } return this.s64(BigInt(a) ** BigInt(b)); },
+  indet,
+  /* SInt arithmetic is not compiled: on this base an SInt is an OCaml int, whose width is the platform's (31 bits under
+     js_of_ocaml), and its operations wrap there, which JS's numbers can't follow. A compiled run that reaches one stops
+     (reach), and the interpreter's run is the answer. */
   /* (^ticket(763); Cyrus, 2026-11-13: "We need a way to limit compiled hazel functions that diverge --- we need a step
      limit. esp if we continue to optimize by including certain jit-compiled hazel functions into the main thread") Each
      compiled function counts its call (fuel, exact) and every 16384 calls reads the clock (deadline): a run past either
@@ -151,13 +156,6 @@ module Runtime = {
   limit(fuel, ms) { this.fuel = fuel; this.deadline = ms === null ? Infinity : performance.now() + ms; },
   unlimit() { this.fuel = Number.MAX_SAFE_INTEGER; this.deadline = Infinity; },
   out() { const e = new Error(this.fuel < 0 ? "hazel-jit: step limit (the run's calls)" : "hazel-jit: step limit (the run's time)"); e.$limit = true; throw e; },
-  /* (^ticket(722)) a slide's run with its livelits' models as parameters: params, when set, maps a model's id to its
-     value, in place of the literal the program holds; samples, when set, gets each livelit use's view answer, by its
-     projector's id, as the interpreter samples it */
-  params: null,
-  samples: null,
-  param(id, v) { const p = this.params; return p !== null && Object.prototype.hasOwnProperty.call(p, id) ? p[id] : v; },
-  sample(id, v) { if (this.samples !== null) this.samples[id] = v; return v; },
   reach(why) { throw new Error("hazel-jit: not compiled, and reached: " + why); },
   missing(why) { const f = () => { throw new Error("hazel-jit: not compiled: " + why); }; f.$missing = why; return f; },
   fn(f, k, e) { f.$k = k; f.$e = e; return f; },
@@ -183,35 +181,33 @@ module Runtime = {
     string_of_bool: b => String(b),
     float_of_int: n => Number(n), float_of_sint: n => Number(n), float_of_nat: n => Number(n),
     int_of_float: f => { if (!Number.isFinite(f)) throw new Error("hazel-jit: invalid operation: int_of_float"); const t = Math.trunc(f); return Number.isSafeInteger(t) ? t : BigInt(t); },
-    /* (^ticket(758)) into an SInt only what fits in 64 bits, as Atom.convert: else IntegerTooBig. A Float is truncated toward
-       zero; 2^63 is a Float, and the least one too big */
-    sint_of_float: f => { const t = Math.trunc(f); if (!(t >= -9223372036854775808 && t < 9223372036854775808)) { const e = new Error("hazel-jit: invalid operation: IntegerTooBig"); e.$invalid = "IntegerTooBig"; throw e; } return Number.isSafeInteger(t) ? (t === 0 ? 0 : t) : BigInt(t); },
     int_of_sint: n => n,
-    sint_of_int: n => { if (n > 9223372036854775807n || n < -9223372036854775808n) { const e = new Error("hazel-jit: invalid operation: IntegerTooBig"); e.$invalid = "IntegerTooBig"; throw e; } return n; },
-    int_of_string: s => { let r; try { if (s.trim() === "") throw 0; r = BigInt(s); } catch (_) { const e = new Error("hazel-jit: invalid operation: InvalidOfString"); e.$invalid = "InvalidOfString"; throw e; }
-      return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
-    float_of_string: s => Number(s),
+    int_of_string: s => { let r; try { if (s.trim() === "") throw 0; r = BigInt(s); } catch (_) { invalid("InvalidOfString"); }
+      return norm(r); },
+    /* a plain decimal literal, where JS's Number and OCaml's float_of_string agree; any other text (empty, nan, hex,
+       underscores, junk) stops the run, and the interpreter's float_of_string answers, InvalidOfString or a value */
+    float_of_string: s => /^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/.test(s) ? Number(s) : invalid("InvalidOfString"),
     /* (^ticket(761), found 11-16: s.length counted UTF-16 units, so string_length("\u{1F44B}") was 2 here and 1 in
        Hazel) a string's length, and string_sub's offsets, in graphemes, as HazelString has them (Intl.Segmenter, its
        reference); an ASCII string without a carriage return is its own graphemes, Unicode.length's fast path */
-    string_length: s => /^[\x00-\x0c\x0e-\x7f]*$/.test(s) ? s.length : Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)).length,
-    string_sub: ([s, i, n]) => { const g = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s), x => x.segment);
-      if (typeof i === "bigint" || typeof n === "bigint" || i < 0 || n < 0 || i > g.length || n > g.length - i) { const e = new Error("hazel-jit: invalid operation: IndexOutOfBounds"); e.$invalid = "IndexOutOfBounds"; throw e; }
+    string_length: s => /^[\x00-\x0c\x0e-\x7f]*$/.test(s) ? s.length : graphemes(s).length,
+    string_sub: ([s, i, n]) => { const g = graphemes(s);
+      if (typeof i === "bigint" || typeof n === "bigint" || i < 0 || n < 0 || i > g.length || n > g.length - i) invalid("IndexOutOfBounds");
       return g.slice(i, i + n).join(""); },
     /* a literal separator; the empty one splits into graphemes */
-    string_split: ([sep, s]) => { const p = sep === "" ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s), x => x.segment) : s.split(sep);
+    string_split: ([sep, s]) => { const p = sep === "" ? graphemes(s) : s.split(sep);
       let r = null; for (let i = p.length - 1; i >= 0; i--) r = { h: p[i], t: r }; return r; },
     string_uppercase: s => s.toUpperCase(), string_lowercase: s => s.toLowerCase(),
     string_trim: s => s.trim(),
     /* (^ticket(761), the sweep's most frequent missing builtins) as HazelString has them: a pattern a JS RegExp with the
        u flag (without it where u will not compile), global; a string's offsets in grapheme clusters, by Intl.Segmenter */
-    string_match: ([p, s]) => { const re = (q => { try { return new RegExp(q, "gu"); } catch (e) { return new RegExp(q, "g"); } })(p); re.lastIndex = 0; return re.test(s); },
-    string_replace: ([p, s, by]) => s.replace((q => { try { return new RegExp(q, "gu"); } catch (e) { return new RegExp(q, "g"); } })(p), by.split("$").join("$$")),
+    string_match: ([p, s]) => { const re = regexp(p); re.lastIndex = 0; return re.test(s); },
+    string_replace: ([p, s, by]) => s.replace(regexp(p), by.split("$").join("$$")),
     string_search: ([p, s, start]) => {
       if (typeof start === "bigint" || start > 2147483647 || start < -2147483648) return -1;
-      const g = (t => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t), x => x.segment))(s), n = g.length, k = start < 0 ? 0 : start > n ? n : start;
+      const g = graphemes(s), n = g.length, k = start < 0 ? 0 : start > n ? n : start;
       let u = 0; for (let i = 0; i < k; i++) u += g[i].length;
-      const re = (q => { try { return new RegExp(q, "gu"); } catch (e) { return new RegExp(q, "g"); } })(p); re.lastIndex = u; const m = re.exec(s);
+      const re = regexp(p); re.lastIndex = u; const m = re.exec(s);
       if (m === null) return -1;
       if (m.index <= 0) return 0;
       let acc = 0; for (let i = 0; i < n; i++) { acc += g[i].length; if (acc > m.index) return i; } return n;
@@ -226,36 +222,33 @@ module Runtime = {
       }
       return out;
     },
-    string_capitalize: s => { const g = (t => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t), x => x.segment))(s); return g.length ? g[0].toUpperCase() + g.slice(1).join("") : s; },
-    string_uncapitalize: s => { const g = (t => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t), x => x.segment))(s); return g.length ? g[0].toLowerCase() + g.slice(1).join("") : s; },
+    string_capitalize: s => { const g = graphemes(s); return g.length ? g[0].toUpperCase() + g.slice(1).join("") : s; },
+    string_uncapitalize: s => { const g = graphemes(s); return g.length ? g[0].toLowerCase() + g.slice(1).join("") : s; },
     omit_all_labels: t => Array.isArray(t) ? Array.from(t) : t,
     /* (^ticket(761)) BuiltinsTupleOperations' label builtins: a tuple, then label literals ({lab: name}); a label the
        tuple lacks stops the run (the interpreter's projection is stuck there), as an invalid operation's does */
-    project_labels: ([t, ...ls]) => ls.map(({ lab }) => { if (!Array.isArray(t) || !Object.prototype.hasOwnProperty.call(t, lab)) { const e = new Error("hazel-jit: indeterminate: a projection by " + lab); e.$indet = lab; throw e; } return t[lab]; }),
-    select_labels: ([t, ...ls]) => { const vs = ls.map(({ lab }) => { if (!Array.isArray(t) || !Object.prototype.hasOwnProperty.call(t, lab)) { const e = new Error("hazel-jit: indeterminate: a projection by " + lab); e.$indet = lab; throw e; } return t[lab]; });
-      ls.forEach(({ lab }, i) => { vs[lab] = vs[i]; }); return vs; },
+    project_labels: ([t, ...ls]) => ls.map(({ lab }) => { if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab); return t[lab]; }),
+    select_labels: ([t, ...ls]) => tup(ls.map(({ lab }) => { if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab); return t[lab]; }),
+      ls.map(({ lab }) => lab)),
     /* (^ticket(761)) from_lvs: a list of (label = String, value = v), as a tuple with those labels, in order
        (BuiltinsTupleOperations); one entry is a tuple of one, none the empty tuple */
     from_lvs: l => { const vs = [], ks = [];
       for (let p = l; p !== null; p = p.t) { const k = p.h.label; vs.push(p.h.value);
-        ks.push(k === "length" || k === "__proto__" || k[0] === "$" ? "$" + k : k); }
-      ks.forEach((k, i) => { vs[k] = vs[i]; }); return vs; },
+        ks.push(key(k)); }
+      return tup(vs, ks); },
     /* (^ticket(761), found by the slides' check) to_lvs: a tuple's labeled entries as a list of (label = String,
        value = v), in order (BuiltinsTupleOperations); an unlabeled entry, or not a tuple, and the interpreter's is stuck */
     to_lvs: t => {
-      const stuck = () => { const e = new Error("hazel-jit: indeterminate: to_lvs"); e.$indet = "to_lvs"; throw e; };
-      if (!Array.isArray(t)) stuck();
-      const ls = t.map(() => null);
-      for (const k of Object.keys(t)) { if (/^[0-9]+$/.test(k)) continue; const i = ls.findIndex((x, j) => x === null && t[j] === t[k]); if (i >= 0) ls[i] = k; }
-      if (ls.some(l => l === null)) stuck();
+      if (!Array.isArray(t)) indet("to_lvs");
+      const ls = labels(t);
+      if (ls.some(l => l === null)) indet("to_lvs");
       let r = null;
-      for (let i = t.length - 1; i >= 0; i--) { const k = ls[i], name = k.length > 1 && k[0] === "$" ? k.slice(1) : k;
+      for (let i = t.length - 1; i >= 0; i--) { const name = unkey(ls[i]);
         const e = [name, t[i]]; e.label = name; e.value = t[i]; r = { h: e, t: r }; }
       return r; },
-    omit_labels: ([t, ...ls]) => { const drop = new Set(ls.map(({ lab }) => lab)), tl = t.map(() => null), vs = [], out = [];
-      for (const k of Object.keys(t)) { if (/^[0-9]+$/.test(k)) continue; const i = tl.findIndex((x, j) => x === null && t[j] === t[k]); if (i >= 0) tl[i] = k; }
+    omit_labels: ([t, ...ls]) => { const drop = new Set(ls.map(({ lab }) => lab)), tl = labels(t), vs = [], out = [];
       t.forEach((v, i) => { if (tl[i] === null || !drop.has(tl[i])) { vs.push(v); out.push(tl[i]); } });
-      out.forEach((l, i) => { if (l !== null) vs[l] = vs[i]; }); return vs; },
+      return tup(vs, out); },
     /* the compare builtins (BuiltinsADT.of_atom_compare), Lt, Eq or Gt as Atom.compare_of_cls has them: Int, SInt, Nat by
        value (a number and a BigInt compare as they are); Float as OCaml's Float.compare, nan equal to itself and below
        every other float; String as String.compare, byte by byte in UTF-8, which is code point order */
@@ -268,23 +261,27 @@ module Runtime = {
       for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return { c: x[i] < y[i] ? "Lt" : "Gt" };
       return { c: x.length < y.length ? "Lt" : x.length > y.length ? "Gt" : "Eq" }; },
     invert_ord: o => o.c === "Lt" ? { c: "Gt" } : o.c === "Gt" ? { c: "Lt" } : o,
-    abs: n => typeof n === "number" ? Math.abs(n) : (n < 0n ? -n : n), abs_float: Math.abs, ceil: Math.ceil, floor: Math.floor, round: Math.round,
+    abs: n => typeof n === "number" ? Math.abs(n) : (n < 0n ? -n : n), abs_float: Math.abs, ceil: Math.ceil, floor: Math.floor,
+    /* as HazelFloat.round: ties away from zero, and a zero keeps the sign of x (Math.round takes ties up) */
+    round: x => { if (!Number.isFinite(x)) return x; const r = Math.trunc(x), y = Math.abs(x - r) >= 0.5 ? r + Math.sign(x) : r;
+      return y === 0 && (x < 0 || Object.is(x, -0)) ? -0 : y; },
     sqrt: Math.sqrt, exp: Math.exp, log: Math.log, log10: Math.log10,
     sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
     atan2: ([y, x]) => Math.atan2(y, x),
     float_min: ([a, b]) => Math.min(a, b), float_max: ([a, b]) => Math.max(a, b),
-    int_mod: ([a, b]) => { if (b === 0 || b === 0n) { const e = new Error("hazel-jit: invalid operation: DivideByZero"); e.$invalid = "DivideByZero"; throw e; }
-      if (typeof a === "number" && typeof b === "number") return a % b; const r = BigInt(a) % BigInt(b); return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
-    sint_mod: ([a, b]) => { if (b === 0 || b === 0n) { const e = new Error("hazel-jit: invalid operation: DivideByZero"); e.$invalid = "DivideByZero"; throw e; }
-      if (typeof a === "number" && typeof b === "number") return a % b; const r = BigInt(a) % BigInt(b); return r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r; },
-    float_mod: ([a, b]) => a % b,
-    to_fixed: ([x, n]) => x.toFixed(Math.min(Math.max(Number(n), 0), 20)),
+    int_mod: ([a, b]) => { if (b === 0 || b === 0n) invalid("DivideByZero");
+      if (typeof a === "number" && typeof b === "number") return a % b; return norm(BigInt(a) % BigInt(b)); },
+    /* as the interpreter's: by zero, DivideByZero */
+    float_mod: ([a, b]) => b === 0 ? invalid("DivideByZero") : a % b,
     fst: p => p[0], snd: p => p[1],
     is_nan: Number.isNaN, is_finite: Number.isFinite,
     pi: Math.PI, infinity: Infinity, neg_infinity: -Infinity, nan: NaN
   }
-}|};
-  /* the builtins Runtime.source has, by name */
+};
+return R;
+})()|};
+  /* the builtins Runtime.source has, by name: the keys of its b, which the compile must know before any JS runs, to
+     leave a definition that uses another builtin to the interpreter (builtin, below) */
   let builtins = [
     "%splice_value",
     "string_of_int",
@@ -295,9 +292,7 @@ module Runtime = {
     "float_of_sint",
     "float_of_nat",
     "int_of_float",
-    "sint_of_float",
     "int_of_sint",
-    "sint_of_int",
     "int_of_string",
     "float_of_string",
     "string_length",
@@ -344,9 +339,7 @@ module Runtime = {
     "float_min",
     "float_max",
     "int_mod",
-    "sint_mod",
     "float_mod",
-    "to_fixed",
     "fst",
     "snd",
     "is_nan",
@@ -438,6 +431,7 @@ type state = {
 let note_alias = (st: state, tp: TPat.t, ty: Typ.t): unit =>
   switch (tp.term) {
   | Var(x) => Stdlib.Hashtbl.replace(st.aliases, TyVar.written(x), ty)
+  /* A hole or a malformed name defines no alias the way back could look up. */
   | _ => ()
   };
 
@@ -445,6 +439,7 @@ let note_ctor = (st: state, name: string, t: option(option(Typ.t))): unit => {
   let t =
     switch (t) {
     | Some(Some(t)) => Some(t)
+    /* No type, or a constructor without an argument's: nothing to read by. */
     | _ => None
     };
   switch (Stdlib.Hashtbl.find_opt(st.ctors, name)) {
@@ -483,11 +478,6 @@ let body_with_decls = (scope: scope, expr: string): string =>
     ++ ";"
   };
 
-/* (^ticket(765), found compiling hazeljs-oracles' I Ching, whose module Lines has a member named length) A label is a
-   property of its tuple's JS array, as is a module's member. A label an array already has a use for, length (which holds
-   only a number: a function there threw "Invalid array length") and __proto__ (its prototype), is kept under the key
-   "$" ++ label instead, and so is any label beginning with $, to keep keys and labels one to one. Every place a label
-   meets JS uses these: the compile here, HazelJitValue both ways, the agreement harness. */
 /* an operator's builtin (Operators.builtins: int_plus, float_lt, string_concat ...) as the Hazel function it is,
    fun (a, b) -> a op b */
 let op_fun = (name: string): option(Exp.t) =>
@@ -510,6 +500,11 @@ let op_fun = (name: string): option(Exp.t) =>
          ),
        );
      });
+/* (^ticket(765), found compiling hazeljs-oracles' I Ching, whose module Lines has a member named length) A label is a
+   property of its tuple's JS array, as is a module's member. A label an array already has a use for, length (which holds
+   only a number: a function there threw "Invalid array length") and __proto__ (its prototype), is kept under the key
+   "$" ++ label instead, and so is any label beginning with $, to keep keys and labels one to one. Every place a label
+   meets JS uses these: the compile here, HazelJitValue both ways, the agreement harness. */
 let label_key = (l: string): string =>
   l == "length" || l == "__proto__" || String.length(l) > 0 && l.[0] == '$'
     ? "$" ++ l : l;
@@ -609,73 +604,9 @@ let conj = (tests: list(string)): string =>
 
 /* A term as a JS expression, in a scope (the enclosing JS function's declarations) and a lexical environment (Hazel
    names to JS names) */
-/* (^ticket(722)) a survey of a whole program: when [survey] holds a table, a form hazel-jit does not compile is counted
-   there by its reason and compiled as $R.reach(reason), which throws if the run evaluates it, instead of failing
-   the whole term. Off (None) everywhere but the CLI's [jit] command. */
-let survey: ref(option(Stdlib.Hashtbl.t(string, int))) = ref(None);
-
-/* (^ticket(722)) when on, a livelit use's model (UserLivelit.instrument_view's %model) that is a literal compiles as
-   $R.param(its id, the literal), so a run can be given a new model without new code; and the use's view call as
-   $R.sample(the projector's id, the answer). Off but for a slide's compiled run. */
-let params_on: ref(bool) = ref(false);
-/* and, as it compiles, each livelit use's projector id with its model's parameter (both as Id.to_string), for the caller
-   to give a projector's new model to the right parameter; a use whose model is not a literal has none */
-let param_of_projector: Stdlib.Hashtbl.t(string, string) =
-  Stdlib.Hashtbl.create(64);
-let last_param: ref(option(string)) = ref(None);
-
-let rec model_literal = (e: Exp.t): bool =>
-  switch (Exp.term_of(e)) {
-  | Atom(_)
-  | LabelLit(_)
-  | Constructor(_) => true
-  | ListLit((es, _)) => List.for_all(es, ~f=model_literal)
-  | Tuple(es) =>
-    List.for_all(es, ~f=entry => model_literal(TupleEntry.value(entry)))
-  | Ap(Forward, { term: Constructor(_), _ }, arg) => model_literal(arg)
-  | Parens(e)
-  | Asc(e, _) => model_literal(e)
-  | _ => false
-  };
-
-let rec pat_is = (x: string, p: Pat.t): bool =>
-  switch (Pat.term_of(p)) {
-  | Var(y) => x == y
-  | Parens(p)
-  | Asc(p, _) => pat_is(x, p)
-  | _ => false
-  };
-/* and, for each reason, the first term that gave it (Exp.show, cut short), for the CLI to print */
-let survey_examples: Stdlib.Hashtbl.t(string, string) =
-  Stdlib.Hashtbl.create(8);
-
 let rec exp =
         (st: state, scope: scope, lex: list((string, string)), e: Exp.t)
-        : string =>
-  switch (survey^) {
-  | None => exp_inner(st, scope, lex, e)
-  | Some(tbl) =>
-    switch (exp_inner(st, scope, lex, e)) {
-    | src => src
-    | exception (Unsupported(why)) =>
-      Stdlib.Hashtbl.replace(
-        tbl,
-        why,
-        1 + Option.value(Stdlib.Hashtbl.find_opt(tbl, why), ~default=0),
-      );
-      if (!Stdlib.Hashtbl.mem(survey_examples, why)) {
-        let shown = Exp.show(e);
-        Stdlib.Hashtbl.replace(
-          survey_examples,
-          why,
-          String.sub(shown, ~pos=0, ~len=min(String.length(shown), 700)),
-        );
-      };
-      "$R.reach(" ++ js_string(why) ++ ")";
-    }
-  }
-and exp_inner =
-    (st: state, scope: scope, lex: list((string, string)), e: Exp.t): string => {
+        : string => {
   let go = exp(st, scope, lex);
   switch (Exp.term_of(e)) {
   | Atom(SInt(n)) => js_int(Bigint.of_int(n))
@@ -758,21 +689,6 @@ and exp_inner =
     | (Constructor(name, t), _) =>
       note_ctor(st, name, t);
       "{c: " ++ js_string(name) ++ ", v: " ++ go(arg) ++ "}";
-    | (Dot(_, l), Var("%model"))
-        when params_on^ && Label.name(l) == Some("view") =>
-      let pid = Id.to_string(Exp.rep_id(e));
-      switch (last_param^) {
-      | Some(mid) => Stdlib.Hashtbl.replace(param_of_projector, pid, mid)
-      | None => ()
-      };
-      last_param := None;
-      "$R.sample("
-      ++ js_string(Id.to_string(Exp.rep_id(e)))
-      ++ ", ("
-      ++ go(f)
-      ++ ")("
-      ++ go(arg)
-      ++ "))";
     | _ => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
     }
   | Fun(p, body, _, _) => func(st, lex, ~term=e, p, body)
@@ -884,18 +800,7 @@ and exp_inner =
     };
   | Let(p, e1, e2) =>
     let tmp = fresh(st, scope, "let");
-    let v1 =
-      switch (params_on^ && pat_is("%model", p), model_literal(e1)) {
-      | (true, true) =>
-        let mid = Id.to_string(Exp.rep_id(e1));
-        let v = "$R.param(" ++ js_string(mid) ++ ", " ++ go(e1) ++ ")";
-        last_param := Some(mid);
-        v;
-      | (true, false) =>
-        last_param := None;
-        go(e1);
-      | (false, _) => go(e1)
-      };
+    let v1 = go(e1);
     let (tests, binds, lex') = pat(st, scope, lex, p, tmp);
     let check =
       tests == [] ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"let\")"];
@@ -929,14 +834,24 @@ and exp_inner =
         ~init="$R.nomatch(\"case\")",
       );
     "(" ++ tmp ++ " = " ++ go(scrut) ++ ", " ++ arms ++ ")";
-  | UnOp(Int(Minus) | Nat(Minus), e) => "$R.ineg(" ++ go(e) ++ ")"
-  | UnOp(SInt(Minus), e) => "$R.sneg(" ++ go(e) ++ ")"
+  | UnOp(Int(Minus), e) => "$R.ineg(" ++ go(e) ++ ")"
+  /* undefined in the interpreter (Operators.semantics_of_un_op): reached, the run stops, and the interpreter's run is
+     the answer */
+  | UnOp(Nat(Minus), _) =>
+    "$R.indet(" ++ js_string("negating a natural number") ++ ")"
+  | UnOp(SInt(Minus), _) =>
+    "$R.reach(" ++ js_string("SInt arithmetic, an OCaml int here") ++ ")"
   | UnOp(Float(Minus), e) => "(-(" ++ go(e) ++ "))"
   | UnOp(Bool(Not), e) => "(!(" ++ go(e) ++ "))"
   | BinOp(op, a, b) =>
     let (a, b) = (go(a), go(b));
     let infix = o => "(" ++ a ++ " " ++ o ++ " " ++ b ++ ")";
+    let sint_arith = () =>
+      "$R.reach(" ++ js_string("SInt arithmetic, an OCaml int here") ++ ")";
     switch (op) {
+    /* undefined in the interpreter, as monus is the truncated subtraction (Operators.semantics_of_bin_op) */
+    | Nat(Minus) =>
+      "$R.indet(" ++ js_string("subtracting natural numbers") ++ ")"
     /* (^ticket(757)) exact, through the runtime; a number and a BigInt compare correctly as they are */
     | Int(op)
     | Nat(op) =>
@@ -954,11 +869,12 @@ and exp_inner =
       };
     | SInt(op) =>
       switch (op) {
-      | Plus => "$R.sadd(" ++ a ++ ", " ++ b ++ ")"
-      | Minus => "$R.ssub(" ++ a ++ ", " ++ b ++ ")"
-      | Times => "$R.smul(" ++ a ++ ", " ++ b ++ ")"
-      | Power => "$R.spow(" ++ a ++ ", " ++ b ++ ")"
-      | Divide => "$R.sdiv(" ++ a ++ ", " ++ b ++ ")"
+      /* not compiled: an SInt is an OCaml int here, and wraps at the platform's width (Runtime) */
+      | Plus
+      | Minus
+      | Times
+      | Power
+      | Divide => sint_arith()
       | LessThan => infix("<")
       | LessThanOrEqual => infix("<=")
       | GreaterThan => infix(">")
@@ -1089,16 +1005,20 @@ and func = (st: state, lex, ~term: Exp.t, p: Pat.t, body: Exp.t): string => {
   let arg = "a$" ++ string_of_int(st.counter);
   let caps = ref([]);
   st.frames = [(List.length(lex), caps), ...st.frames];
-  let (tests, binds, lex') = pat(st, inner, lex, p, arg);
-  let check =
-    tests == [] ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"fun\")"];
-  let b =
-    try(exp(st, inner, lex', body)) {
+  /* The frame comes off whatever happens, an Unsupported from the pattern
+     as from the body, so no later function sees it. */
+  let (tests, binds, b) =
+    try({
+      let (tests, binds, lex') = pat(st, inner, lex, p, arg);
+      (tests, binds, exp(st, inner, lex', body));
+    }) {
     | exn =>
       st.frames = List.tl_exn(st.frames);
       raise(exn);
     };
   st.frames = List.tl_exn(st.frames);
+  let check =
+    tests == [] ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"fun\")"];
   let value =
     check == [] && binds == []
       ? b : "(" ++ String.concat(~sep=", ", check @ binds @ [b]) ++ ")";
@@ -1290,10 +1210,8 @@ and builtin = (name: string): string =>
   List.mem(Runtime.builtins, name, ~equal=String.equal)
     ? "$R.b[" ++ js_string(name) ++ "]" : unsupported("the builtin " ++ name);
 
-/* An elaborated term as the source of a JS function's body, run as new Function("$R", source)(runtime): the builtins it
-   uses first, then its value. Raises Unsupported when it holds a form hazel-jit does not compile. */
 /* What compiling a term gives: the JS source, and what the way back needs (HazelJitValue.of_js): the constructors'
-   types and the type aliases */
+   types, the type aliases and the functions it makes */
 type compiled = {
   src: string,
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
@@ -1301,6 +1219,8 @@ type compiled = {
   funs: Stdlib.Hashtbl.t(int, (Exp.t, list(string))),
 };
 
+/* An elaborated term as the source of a JS function's body, run as new Function("$R", source)(runtime): the builtins it
+   uses first, then its value. Raises Unsupported when it holds a form hazel-jit does not compile. */
 let compile_full = (~env: Environment.t(Exp.t), e: Exp.t): compiled => {
   let st = {
     env,
@@ -1326,13 +1246,10 @@ let compile_full = (~env: Environment.t(Exp.t), e: Exp.t): compiled => {
   };
 };
 
-let compile = (~env: Environment.t(Exp.t), e: Exp.t): string =>
-  compile_full(~env, e).src;
-
-/* The same, or the reason it is not compiled */
+/* Its source, or the reason it is not compiled */
 let try_compile =
     (~env: Environment.t(Exp.t), e: Exp.t): result(string, string) =>
-  switch (compile(~env, e)) {
+  switch (compile_full(~env, e).src) {
   | src => Ok(src)
   | exception (Unsupported(reason)) => Error(reason)
   };
