@@ -1,23 +1,75 @@
-# Reading the printing laws at 4c98986b4b
+# Printing, parsing and editor laws at 4c98986b4b
 
 35 laws across 12 files, counting quick and slow draws of one predicate once (including Printed 1408–09).
 The three worst are TypToSegment 612 (padding checks its own estimate), Abbreviate 1386 (an empty list always passes) and RoundtripFuzz 230 (one stray closer excuses every label).
-A minute means I can reconstruct the inputs, escape clauses and comparison in one pass through the call and short named helpers.
-Locations start in test/, with .re understood. Bare line numbers stay in that file. Examples are deductions about individual predicates, without mutations or test runs.
-I traced the decisions and compared the definitions on merged dev. I did not audit every generated AST branch, every recursive equality or conversion case, QCheck's discard accounting, or the internals of evaluation, editing and rendering.
+A minute means one pass through the call and short named helpers to reconstruct the inputs, escape clauses and comparison.
+Locations start in test/, with .re understood. Bare numbers stay in that file. Examples are deductions for individual laws, without mutations or test runs.
+I traced the decisions on merged dev. I did not audit every generated AST branch, recursive equality or conversion case, QCheck's discard accounting, or the internals of evaluation, editing and rendering.
 
-| file:line | name | the property in one plain sentence, as the code has it | defined where | readable in a minute? if not, why | claims more than it checks? | weak or wrong? |
-|---|---|---|---|---|---|---|
-| Test_TypToSegment:612 | a prepared type carries every id printing it consumes | Each visited type node after default preparation of a size-20 type has at least the predicted number of IDs. | TypToSegment 8–65, PadIds 63–80,171–190, AST 1102 | No, the circular count is two files away. | 608–613 says the printer never mints one, but no printing occurs. | Set the estimate for sums to one and both padding and checking accept it even when separators need more. |
-| Test_Abbreviate:1386 | every number in probe text shows its size | For 1–8 numbers at width 10–60 the probe text fits and each nonempty comma field after optional trimming of dots and brackets matches its input position's leading decimal power or both lack a nonzero digit. | 1013–1071,1264–68,1405–33 | No, the text splitting and digit filter together define what counts. | 1387,1422–29 require no visible number and accept junk for zero. | Always returning `[]` passes, as does `[9]` for `[-2]`. |
-| Test_RoundtripFuzz:230 | editor-action fuzz: a tile molded as a label is read as one | After editing a label example, either some tile lacks shard zero or every found label ID has a cached Label term and sort and remolding preserves the set of label IDs. | 23–28,124–140,180–255, EditingPrelude 32–81 | No, the bypass and the two cache and remolding checks are separated. | 231,239–248 exempt the entire state, and EditingPrelude 32–45 stops at projectors. | Even an unrelated label can be misread beside an orphan closer, and changing the label spelling alone passes. |
-| Test_Printed:90 | the form of a term is a normal form | For a full-generator expression and its randomly renamed copy, printed equality relates each input to its names-apart version and its form, and relates the two corresponding forms. | 50–97, QCheck_Util 105, Printed 20,286–315 | No, equality itself forms both sides again. | 47–49,94 check one related pair per input, without testing arbitrary equal pairs or raw form identity. | A constant form passes all three comparisons, and changing only ignored annotations on each application passes too. |
-| Test_Printed:99 | the form of a type with shadowing is a normal form | For a variable, arrow, poly or recursive type from the collision pool, printed equality relates it to its names-apart version and its form and compares their forms as above. | 50–56,99–106, Test_Typ 1659–1701, Printed 303–315 | No, the extra applications of form are implicit. | 47–49,102 have the same restricted pairing and even a lone variable qualifies. | Erasing every type to one unknown passes this law. |
-| Test_Abbreviate:1127 | a cut number has all the digits that fit | Only displays containing `…e` must have measurable digits on both sides and either keep one fewer than the source's significant count or overflow if another digit and any needed point are added. | 1013–1086,1126–43 | No, the guard, trimming and last-digit exception interact. | 1128–39 exclude ordinary cuts and allow the last digit to be missing. | `1…` at width 8 for 123456789 and `1…e2` at width 8 for 120 both pass. |
-| Test_Abbreviate:1144 | more room never shows less of a number | The probe display of a generated number uses at least as many columns at width w+1 as at w for w from 1 to 40. | 1013–50,1073–86,1144–46 | Yes | 1144–45 measure columns only. | Replacing digits by equally wide padding passes even if every digit vanishes. |
-| Test_Abbreviate:1148 | numbers ten times apart never look alike | For a nonzero generated number at width 1–40 either the first display is just an ellipsis or its text differs from that for scaling by ten to a power from 1 to 20, using Int for all integral results. | 1013–71,1148–84, Atom 248 | Yes | 1149,1164–82 allow identical ellipses and compare different integral kinds. | Width 1 can hide both 12 and 120, and a stray space would count as distinguishing them. |
-| Test_Abbreviate:1093 | a cut number shows its sign, its size and its first digits | At width 1–40 accept an ellipsis alone or require matching initial minus and leading power with a digit prefix if ellipsized, equal digits ignoring trailing zeros otherwise, and exact text for zero. | 1013–1086,1093–1121 | No, the permissive number reader changes the meaning of sign and digits. | 1094–95 allow no digits at all. | Even `1x2…` passes for 12 because non-digits are filtered out. |
-| Test_Menhir:145 | Menhir and maketerm are equivalent | A size-7 core print outside the filter must parse through the editor and match converted Menhir syntax ignoring parentheses, projectors and annotations unless the Menhir comparison raises the accepted duplicate-constructor failure. | 19–50,149–192, QCheck_Util 47–67,120–169, Equality 1382 | No, the filter and asymmetric failure handling are far apart. | 146,150–51,166–70,185–91 accept excluded inputs outright and excuse one failure message. | A disagreement on a two-entry sum is invisible, even without duplicate names. |
-| Test_RoundtripFuzz:262 | editor-action fuzz: completion roundtrip on reachable states | After 10–60 basic edits from empty with errors and exceptions ignored, completion must finish every nested tile and masked reading and reprinting must preserve grout-hidden text and the relaxed piece comparison. | 23–79,142–178,262–276, Test_ExpToSegment 1083, Segment 20–81,1462 | No, the mold flag changes several branches of recursive equality. | 12–16 say strict molds, but 162–164 disable that, and 23–28 swallow even unexpected edit exceptions. | Changing an incomplete tile's mold passes, as can switching between defined molds for one label or retaining just the two nib shapes. |
-| Test_ExpToSegment:2259 | ExpToSegment: PreserveExact segment fixpoint on generated exps | A minimal-name size-5 inline print may fail to parse, otherwise reading and structurally reprinting must preserve question-mark text, ordered tile and projector IDs, non-grout pieces and the reread syntax including lexemes, incomplete masks and sum leading plus. | 1083–1102,1161–72,2262–84, EditingPrelude 6, Segment 20–81, Exp 68, IdTagged 314, Equality 1012,1548 | No, four comparisons have different omissions. | 2260,2271 accept every rejection, and 2254–57 conversely understate the unconditional ID check on success. | Returning None everywhere passes, and segment equality skips grout and compares projectors only by ID and kind. |
-| Test_ExpToSegment:2324 | ExpToSegment: secondary-perturbed segment fixpoint on generated exps | After seeded replacements of unquoted spaces in the same size-5 prints, rejection passes or the parsed segment must survive the same text, ID, non-grout and annotated syntax comparisons. | 2289–2356,1083–1102,1161–72, Segment 20–81, Equality 1548 | No, it repeats the four checks after a separate quote scanner. | 2326,2341–43 excuse parse failures and 2300–12 can leave all spaces alone. | Dropping every comment during initial parsing passes if the resulting segment is stable. |
+## Type printing and highlighting
+
+The first three use the same inline display with implicit quantifiers, no alias context, and separate preparation of both arguments. Each checks a different direction or boundary.
+
+### every dynamic id appears in the printed segment (Test_TypToSegment:555)
+**Statement.** Every ID reported by the type difference occurs on some piece of the displayed dynamic type.  
+**Inputs.** Two independent QCheck_Util.arb_typ draws of size 12 with unrestricted identifier mode.  
+**Exceptions.** Segment.ids includes grout, secondary and projector IDs and stops at projectors.  
+**For us.** Readable yes | Claims more no | Weak or wrong an empty difference always passes, even for String versus Bool.  
+Defined in 17,537–567, TypToSegment 8–49,94–104, Typ 6670, Segment 1428.
+
+### a wholly runtime-derived type has every tile green (Test_TypToSegment:572)
+**Statement.** Against an internal unknown, every recursively collected tile ID must occur in the reported difference.  
+**Inputs.** One arb_typ of size 12.  
+**Exceptions.** Discard outer Unknown at 579–584. Tile collection skips grout, secondary and projectors including their contents.  
+**For us.** Readable yes | Claims more no, 577–78 explain the restriction | Weak or wrong all IDs marked passes, as does a print with no tiles, and changing the UI colour is invisible.  
+Defined in 171–179,537–591, TypToSegment 94, Typ 6738–40.
+
+### a type identical to the static one dynamic_ids nothing (Test_TypToSegment:596)
+**Statement.** Using the same generated type as both arguments must yield an empty difference.  
+**Inputs.** One arb_typ of size 12 used twice.  
+**Exceptions.** None.  
+**For us.** Readable yes | Claims more no | Weak or wrong always returning an empty set passes, and separately parsed equal types with distinct source IDs are missing.  
+Defined in 537–546,596–605, TypToSegment 94.
+
+### a prepared type carries every id printing it consumes (Test_TypToSegment:612)
+**Statement.** Each visited type node after default preparation has at least the predicted number of IDs.  
+**Inputs.** QCheck_Util.arb_typ of size 20, like the preceding curated AST generator without signatures.  
+**Exceptions.** Only type nodes, default preparation without as_shown, no printer call.  
+**For us.** Readable no, the shared count is two files away | Claims more 608–613 say the printer never mints one | Weak or wrong set the estimate for sums to one and both padding and checking accept it even when separators need more.  
+Defined in 612–618, AST 1102–1226, TypToSegment 8–65, PadIds 63–80,171–190.
+
+## Equality after printing
+
+### One normal-form predicate on two domains
+
+Keep both generators. The second concentrates on binder collisions that the first only sometimes reaches. Both already share is_normal_form. Here P means Printed.equal.any, which forms both arguments before structural comparison with selected hole tokens.
+
+### the form of a term is a normal form (Test_Printed:90)
+**Statement.** For each original and renamed expression e, with a its names-apart version and F the form operation, P(e,a), P(e,F(e)) and P(F(e),F(a)) must all hold.  
+**Inputs.** arb_exp_full with fuel 2 or the full default, plus a seed to redraw type variables and binders from Test_Typ.shadowing_pool.  
+**Exceptions.** None.  
+**For us.** Readable no, equality applies form again | Claims more 47–49,94 test just one related pair per input and never compare raw forms | Weak or wrong a constant form passes all three comparisons, as do changes only to ignored annotations.  
+Defined in 50–97, QCheck_Util 105, Printed 20,286–315.
+
+### the form of a type with shadowing is a normal form (Test_Printed:99)
+**Statement.** For each type t and its names-apart version a, P(t,a), P(t,F(t)) and P(F(t),F(a)) must all hold.  
+**Inputs.** Test_Typ.gen_shadowing, depth budget 0–7, variables, arrows, poly and recursive binders from six names.  
+**Exceptions.** No shadowing required.  
+**For us.** Readable no, extra applications of form are implicit | Claims more 47–49,102 have the same restricted pairing | Weak or wrong erasing every type to one unknown passes this law.  
+Defined in 50–56,99–106, Test_Typ 1659–1701, Printed 303–315.
+
+### Read-back comparisons
+
+### a type with shadowing equals its print read back (Test_Printed:115)
+**Statement.** For each type t with temporary IDs replaced, the expression 1 annotated with t must be printed-equal to the reading of its editable inline text.  
+**Inputs.** Test_Typ.gen_shadowing as above.  
+**Exceptions.** AtOnce falls back from fast parsing to typing, and failure of both fails the test.  
+**For us.** Readable yes | Claims more no | Weak or wrong a shared conflation of two renamed variables in printing and equality could hide capture, since binder targets are never compared directly.  
+Defined in 108–124, QCheck_Util 12, AtOnce 10, Printed 303–315.
+
+### equal exactly when the prints read back are (10 pairs or 500 pairs) (Test_Printed:636)
+**Statement.** For each prepared pair (a,b) and also (a,read_back(a)), printed equality must have exactly the same truth value as syntactic agreement of the two reread prints with matching hole lexeme lists.  
+**Inputs.** Law.gen draws token programs of sizes 1–3 or 1–4 and 8, applies 0–2 drops, replacements, insertions or parenthesis edits to the second and independently disguises both with runtime forms.  
+**Exceptions.** Clear incomplete masks, reread up to six times, stop early on agreement, and avoid disguises inside malformed multi-hole types. Collapse doubled expression, pattern and type parentheses, encode sums as ordered arrow chains, ignore parentheses and projectors, collect hole tokens in five sorts.  
+**For us.** Readable no, preparation and comparison span over 500 lines | Claims more 126–132 qualify equality but omit the input repairs at 495–504,545–565, where settling can also time out | Weak or wrong a fault confined to incomplete masks disappears before comparison. The rationale at 241–43 is stale since syntactic sums already use equal_ordered.  
+Defined in 132–276,297–576,618–653,1408–09, AtOnce 10, Equality 1012–22,1393, ConstructorMap 53.
