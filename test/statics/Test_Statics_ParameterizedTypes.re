@@ -1805,7 +1805,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         );
       },
     ),
-    /* Regression (2254/F36): instantiation_args_for unfolds non-owner
+    /* Regression (2254/F36): expected_instance unfolds non-owner
        parameterized/partial/module aliases to the owning alias's spine and
        never steals type arguments from unrelated expected types. */
     test_case(

@@ -174,8 +174,8 @@ let y : PResult(String)(Bool) = E("no") in
       )
     ),
     /* Alexander's B2T2 slides: a polymorphic constructor whose expected
-       type says nothing about its type arguments is used at unknown ones,
-       as before `Option` was parameterized, rather than rejected. */
+       type says nothing about its type arguments is accepted, as before
+       `Option` was parameterized. */
     test_case("constructors in synthetic position", `Quick, () =>
       no_errors(
         "no errors",

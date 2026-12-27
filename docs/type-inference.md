@@ -219,6 +219,7 @@ solve only the definition that changed. The rule above is what this needs.
   In `apply(id((10,3)), sub)`, `id` has already chosen `(Int,Int)` when
   `apply` sees the parameter type of `sub`. Write
   `apply(id@<(a=Int,b=Int)>((10,3)), sub)` to make the two agree.
+
 ## Next step
 
 Generalization of unannotated definitions belongs to the next step.

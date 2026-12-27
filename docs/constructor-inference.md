@@ -1,6 +1,5 @@
 # Type arguments of constructors
 
-The right column of programs was checked and evaluated at ff74b28322.
 The type and value are for both spellings unless a difference is given below.
 A local type is shown by its name while it is in scope. The last column
 shows what the evaluator returned, even when statics marked the program.
