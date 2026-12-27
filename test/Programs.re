@@ -1641,10 +1641,6 @@ let gen_types = (options: options, st): (scope, list(string)) => {
         | (c, Some(t)) => c ++ "(" ++ show(t) ++ ")"
       );
       let constructors = List.map(constructors, ~f=constructor);
-      /* A static error: of several entries of one constructor the first counts. */
-      let constructors =
-        options.stuck && percent(25, st)
-          ? constructors @ ["A(Int)"] : constructors;
       /* FastParse knows three only with a `+` before the first. */
       Printf.sprintf(
         "type %s = + %s",
