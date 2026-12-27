@@ -1,12 +1,26 @@
 # The tests of #2894, read for the maintainer
 
-Base a8c3fd198402 (A6.1) against origin/pbt-split/A1. **First version: the approach, the inputs and the exceptions. Planting is still to come.**
+Base a8c3fd198402 (A6.1) against origin/pbt-split/A1. "Tried" means run; "read" means read only.
 
 ## For the maintainer (worst first)
 
-1. **No random test prints a module member that is an expression or a `module`, a hole or stray token in a body, a `module … in`, or a signature.** These are what this pull request changes. Over 2,000 draws of the generator behind the print-and-read-back properties each of these was drawn 0 times (measured). Only hand-written examples hold the printing.
-2. **`1 : { module ?:Int }` does not read back.** It prints as `1:({ module ?  Int })`, which reads as two members, `module ?` and `Int`. `dev` prints `1:({ module ? })` (the type is lost). The fault is older than this pull request (tried on `dev`, the step below and this head).
-3. **The new size for "nested type holes" comes with an allowance of n^2 that it does not need today** (measured n^1.43; the check passes without the entry, against a limit of 1.45). With the entry, anything up to n^2.45 passes.
+**Holes**
+
+1. **Random tests almost never look at what this pull request changes.** Of 26 mistakes planted one at a time (14 repairs taken out, 12 likely slips), the random laws noticed **2** at seeds 2 and 3. The reason: the generator behind the print-and-read-back laws draws no expression or `module` member, no hole or stray token in a body, no `module … in` and no signature (0 of 2,000 draws). A generator change that adds the first two is on this branch.
+2. **Nine planted mistakes made no test fail** (most seed-1 runs were cut off before the end, see "Not tried"). The ones a person would meet:
+   - `if` forgotten when deciding on parentheses: the member `if x then 1 else (1; 2)`, then `; x`, would print without them.
+   - the same for `use`: `use Int in (1; 2)`.
+   - a stray token among signature items is dropped: `1 : { 1abc }`.
+3. **Four of the repairs can be taken out and nothing fails:** parentheses in `type T = …` members, in signature `type` items and around `module … in` definitions, and parentheses around a lone piece in a type binder. The last was checked by a complete run. I found no program that needs any of the four, so they may be dead code (read, not proved).
+
+**Faults**
+
+4. **`1 : { module ?:Int }` does not read back.** This head prints `1:({ module ?  Int })`, which reads as two members, `module ?` and `Int`. `dev` and the step below print `1:({ module ? })`, losing the type. The fault is older than this pull request; its form here is new.
+
+**Exceptions**
+
+5. **The n^2 allowance for "nested type holes" is not needed today:** n^1.43, and the check passes without the entry (limit 1.45). With it, anything up to n^2.45 passes. Too wide.
+6. **"A signature before an operator keeps its braces" asks only for a `{` and a `}`.** A print that lost a member would pass. Too weak.
 
 ## 1. The approach
 
@@ -80,5 +94,58 @@ A second print of an annotated name or ascription adds a pair of parentheses eac
 ### The parse fuzz's `KNOWN OPEN` (`Assert_failure` assumed away)
 - Not from this pull request. 0 of 800 cases at seed 42. Justified as it stands.
 
-## Not done yet
-Planting mistakes and taking out the repairs; other seeds; a stricter law.
+## 3. The holes: what noticed each planted mistake (tried)
+
+Each was planted alone and run through the print and parse suites (`MakeTerm`, `ExpToSegment*`, `Round-Trip*`, `TextRoundtrip*`, `Menhir*`, `FastParse*`, `Printed`, `PrettyPrint*`) at seed 1, and through the suites with random laws at seeds 2 and 3. Both seeds agreed everywhere. The unchanged head passes seeds 2 and 3.
+
+"Pairs" is the temporary exhaustive check of section 2 (955 programs): how many fail; 5 is the unchanged head. It is not on this branch.
+
+| Planted | Random law that failed | Example that failed | Pairs |
+|---|---|---|---|
+| repair out: `{ ? }` signature loses its hole | none | Secondary round trip "Signature: only an explicit hole" | 6 |
+| repair out: split-off members not put in the id table | **parse fuzz** | A parse repeats itself | 5 |
+| repair out: split-off `?` stays an expression | none | MakeTerm "A hole split off…", "Broken and cross-sort…" | 5 |
+| repair out: signature braces where an expression goes | none | "A signature before an operator…" | 5 |
+| repair out: `x !!! y` member becomes a hole | none | "An unknown operator stays…" | 5 |
+| repair out: no parentheses around any member | none | "Insert parentheses at module item boundaries" | 131 |
+| repair out: none in a `type` member | none | **none** | 5 |
+| repair out: none around a signature pattern | none | "One pattern in a signature stays one item" | 10 |
+| repair out: none in a signature `type` item | none | **none** | 5 |
+| repair out: none around `module … in` | none | **none** | 5 |
+| repair out: lone piece of a module name bare | none | "Module: parenthesized binder" | 5 |
+| repair out: lone piece of a type binder bare | none | **none** (complete run) | 5 |
+| repair out: pieces of a hole not spaced | **editor round trip** | | 5 |
+| repair out: `?` item molded at the wrong sort | none | Secondary round trip, several | 5 |
+| parentheses decided as if mid-item | none | "Insert parentheses…" | 26 |
+| `let` body not looked into | none | **none** | 5 |
+| `if` forgotten | none | **none** | 26 |
+| `use` forgotten | none | **none** | 26 |
+| split-off `?` lost | none | "A hole split off…" | 5 |
+| stray token in a signature dropped | none | **none** | 6 |
+| stray token member becomes a hole | none | MakeTerm "Invalid token", Menhir | 19 |
+| a `?` member forgets how it was written | none | Secondary round trip | 5 |
+| expression member never parenthesized | none | "Insert parentheses…" | 61 |
+| `module` member never parenthesized | none | "Insert parentheses…" | 40 |
+| all separators of a hole share one id | none | **none** | 5 |
+| signature items reversed | none | many | 101 |
+
+Which property should have seen them, and the smallest change:
+- The parentheses and the lost or changed items: **print, read, same term**. The generator change and the law below are the two ways.
+- The shared id: no law asks that printed tokens have distinct ids. The exact-print laws would, if their generator drew holes with several pieces (read, not tried).
+
+### On this branch (tests and test generator only)
+
+1. `ExpToSegment.Modules` (in `test/Test_ExpToSegment.re`, `Slow`, adds nothing to the quick tests, about 2 s in the full ones): *a module or signature prints as text that reads back as the same program.* The expressions' parentheses are taken out of the term first, so the printer has to supply them. 236 programs: each member and signature item alone and beside a few neighbours. `module ?:Int` in a signature is left out (fault 4). **Passes on this head. Not run against the planted mistakes or the step below**; the similar "pairs" column is the evidence that it should catch `if`, `use` and the stray signature token, not proof.
+   - Nearest existing: `roundtrip_test` (same file) compares text written with its parentheses, so it cannot ask the printer to add them. The texts are hand-listed because `gen_exp_full` has no hole or stray signature item.
+2. `src/menhirParser/AST.re`, `gen_exp_sized`: a generated module also has expression members and `module` members. **The random laws pass with it at seeds 2 and 3.** Not tried against the planted mistakes. Signatures are still not drawn.
+
+## Faults found, besides fault 4
+
+- A second print adds parentheses to an annotated name or ascription every time (`let y:(Int)` → `let y:((Int))`; `1:({ ? })` → `1:(({ ? }))`). Also on the step below, and on `dev` for signatures.
+- At seed 1 four full tests fail on this head **and** on the step below, so they are not this change's: `MenhirCorpus` 65, 69, 71 (Menhir and MakeTerm read a `hazel-programs` file differently; 65 is `docs/reference/cards.hz`) and `Round-Trip: Fuzz` 0. Not checked on `dev`.
+
+## Not tried
+- 23 of the 27 seed-1 runs were killed before the end (exit 143, cause not looked into). Mostly `PrettyPrint*`, `RoundTrip.*`, `Round-Trip: Fuzz` and `TutorialLessons` were not reached. So "none" in the table means no test **that ran**, except where "complete run" is said; `RoundTrip.Modules` might catch some of them. The random laws ran completely at seeds 2 and 3.
+- The new law and the generator change against the planted mistakes.
+- The quick suite, `make ci-check`, `make ci-test-perf`.
+- Delete against Backspace and selections inside modules: the editor fuzz has no `{` at all (read and measured), so no action order in a module is tested by it.
