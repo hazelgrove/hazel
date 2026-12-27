@@ -480,7 +480,11 @@ let tests = (
   "ExportAll",
   share_roundtrip
   @ [
-    test_case("a cut-off share link is ignored", `Quick, truncated_share),
+    test_case(
+      "a share link with invalid URL encoding is ignored",
+      `Quick,
+      truncated_share,
+    ),
     test_case(
       "derivation doc slides are exported before Documentation is opened",
       `Quick,
