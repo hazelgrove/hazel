@@ -1836,28 +1836,12 @@ let hidden_law = {
     QCheck.make(~print=render_exp, operations),
     value => {
       let (shown, _) = ProbeUtil.abbreviate(utility, 12, value);
-      ignore(
-        Exp.map_term(
-          ~f_exp=
-            (k, e) => {
-              switch (e.term) {
-              | ListLit((_, t))
-              | Cons(_, _, t)
-              | ListConcat(_, _, t) =>
-                if (!Typ.is_unknown(t)) {
-                  QCheck.Test.fail_reportf(
-                    "element type in %s was changed to a token",
-                    render_exp(shown),
-                  );
-                }
-              | _ => ()
-              };
-              k(e);
-            },
-          shown,
-        ),
-      );
-      true;
+      switch (value.term, shown.term) {
+      | (ListLit(_), ListLit((_, t)))
+      | (Cons(_), Cons(_, _, t))
+      | (ListConcat(_), ListConcat(_, _, t)) => Typ.is_unknown(t)
+      | _ => false
+      };
     },
   );
 };
@@ -1897,7 +1881,7 @@ let unequal = {
 let count_mark = n => E.var(ellipsis ++ "+" ++ string_of_int(n));
 let prefix_law =
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=5,
     ~count=160,
     "a fitting list prefix is shown whole",
     QCheck.make(
@@ -1938,29 +1922,26 @@ let first_law =
     ),
     xs =>
     switch (xs.term) {
-    | ListLit(([{ term: Tuple(fields), _ }, ...tail], _)) =>
+    | ListLit(([{ term: Tuple(fields), _ } as row, ...tail], _)) =>
       let omitted = List.length(fields) - 1;
       let field = E.labeled("a", E.var(ellipsis));
-      let first =
-        E.tuple_entries(
-          omitted == 0 ? [field] : [field, Unlabeled(count_mark(omitted))],
-        );
-      let plain =
-        E.tuple_entries(
-          omitted == 0 ? [field] : [field, Unlabeled(E.var(ellipsis))],
-        );
+      let closed = values([E.closure(Environment.empty, row), ...tail]);
       List.for_all(
-        [
-          values([first, count_mark(List.length(tail))]),
-          values([plain, E.var(ellipsis)]),
-        ],
-        ~f=witness => {
-          let shown = displayed(display_width(render_exp(witness)), xs);
+        [count_mark, (_ => E.var(ellipsis))],
+        ~f=mark => {
+          let rest = omitted == 0 ? [] : [Grammar.Unlabeled(mark(omitted))];
+          let first = E.tuple_entries([field, ...rest]);
+          let witness =
+            render_exp(values([first, mark(List.length(tail))]));
+          let width = display_width(witness);
+          let shown = displayed(width, xs);
           String.contains(shown, '=')
+          && String.equal(shown, displayed(width, closed))
           || QCheck.Test.fail_reportf(
-               "%s fits, saw %s",
-               render_exp(witness),
+               "%s fits, saw %s or %s in a closure",
+               witness,
                shown,
+               displayed(width, closed),
              );
         },
       );

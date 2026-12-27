@@ -633,17 +633,17 @@ let token = (node: Any.t): option(int => Any.t) => {
 
 /* Keep reservations for short lists of applications and nested lists.
    Otherwise try whole prefixes before opening individual items. */
-let batch_list = (node: Any.t) =>
+let batch_first = (~cleanup, node: Any.t) =>
   switch (node) {
   | Exp({ term: ListLit(([first, ..._] as xs, _)), _ }) =>
-    let count = list_length(xs);
+    let first = cleanup ? value(first) : first;
     switch (first.term) {
     | Ap(Forward, { term: Constructor(_), _ }, _)
     | Constructor(_)
-    | ListLit(_) when count <= 8 => false
-    | _ => true
+    | ListLit(_) when list_length(xs) <= 8 => None
+    | _ => Some(first)
     };
-  | _ => false
+  | _ => None
   };
 
 /* On sequences, spend the budget on complete leading items instead
@@ -722,7 +722,7 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
    longer than the last item it replaces, so try the whole group before
    bisecting. A single unnamed field would add an explicit _=, and a
    singleton group of arguments would become a different application. */
-let group = (~cleanup, ~many, room, budget, width, node, offer) => {
+let group = (~cleanup, ~first, room, budget, width, node, offer) => {
   let trial = (~wrap=x => x, ~complete=false, x) => {
     switch (
       try(Some(skeleton(room, x))) {
@@ -753,32 +753,32 @@ let group = (~cleanup, ~many, room, budget, width, node, offer) => {
     };
   };
 
-  switch (sequence(room, node)) {
-  | None => (false, trial(~complete=true, node))
-  | Some({ count, build, even, numbered, least } as seq) =>
+  switch (sequence(room, node), first) {
+  | (None, _) => (false, trial(~complete=true, node))
+  | (Some({ count, build, even, numbered, least } as seq), None) =>
+    let found = select(min(count, room), seq);
+    switch (found) {
+    | None when numbered && least == 0 => (even, trial(build(0, false)))
+    | _ => (even, found)
+    };
+  | (Some({ count, build, _ }), Some(first)) =>
     let count_only = () =>
       switch (trial(build(0, true))) {
       | Some(_) as yes => yes
       | None => trial(build(0, false))
       };
-    if (many && batch(~cleanup, room, budget, width, offer, count, build)) {
-      (even, None);
-    } else if (many) {
+    if (batch(~cleanup, room, budget, width, offer, count, build)) {
+      (false, None);
+    } else {
       /* The first item failed whole. For a record try the smallest field
          in its list context before printing a row of slots. The two counts
          can themselves displace that field. */
-      switch (build(1, true)) {
-      | Exp(
-          {
-            term:
-              ListLit((
-                [{ term: Tuple([Labeled(_), ..._]), _ } as first, ...tail],
-                ty,
-              )),
-            _,
-          } as list,
+      let one = build(1, true);
+      switch (sequence(room, Exp(first)), one) {
+      | (
+          Some({ even: true, _ } as row),
+          Exp({ term: ListLit(([_, ...tail], ty)), _ } as list),
         ) =>
-        let row = Option.value_exn(sequence(room, Exp(first)));
         let wrap = (tail, x): Any.t =>
           Exp({
             ...list,
@@ -789,25 +789,20 @@ let group = (~cleanup, ~many, room, budget, width, node, offer) => {
         | None => (false, count_only())
         | Some(_) as minimum =>
           let found = select(~wrap=wrap(tail), min(row.count, room), row);
-          (row.even, Option.first_some(found, minimum));
+          (true, Option.first_some(found, minimum));
         };
       | _ => (
           false,
-          switch (trial(build(1, true))) {
+          switch (trial(one)) {
           | Some(_) as yes => yes
           | None => count_only()
           },
         )
       };
-    } else {
-      let found = select(min(count, room), seq);
-      switch (found) {
-      | None when numbered && least == 0 => (even, trial(build(0, false)))
-      | _ => (even, found)
-      };
     };
   };
 };
+
 /* The printer determines the order. A record shares the extra space
    between fields, paying for a label before filling its value. */
 let in_order = (budget, used, even, seg, slots, visit) => {
@@ -885,9 +880,10 @@ let shorten = (~render, available, root) => {
       /* Anything without that precise literal spelling needs the printer. */
       | _ => false
       };
-    let many = batch_list(node);
+    let first = batch_first(~cleanup, node);
     let tried =
-      missed || many || too_long ? None : whole(~cleanup, room, node);
+      missed || Option.is_some(first) || too_long
+        ? None : whole(~cleanup, room, node);
     if (Option.exists(tried, ~f=x => Option.is_some(offer(x)))) {
       true;
     } else {
@@ -905,7 +901,7 @@ let shorten = (~render, available, root) => {
         };
       | None =>
         let (even, parts) =
-          group(~cleanup, ~many, room, budget, measured, node, offer);
+          group(~cleanup, ~first, room, budget, measured, node, offer);
         Option.iter(
           parts,
           ~f=((seg, slots, fill, complete)) => {
