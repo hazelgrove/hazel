@@ -379,12 +379,27 @@ let split_settled = (~root, z: Zipper.t) =>
   | [] => split_left(z, l => cut_at_blank(~root, l))
   };
 
+/* Settle.keep_argument may still group an operator's operands when a
+   tighter operator arrives. Keep that range together. A single operand
+   or a probe inside an already closed tile cannot span a cut here. */
+let open_probe = (z: Zipper.t) =>
+  !List.is_empty(z.refractors.manuals)
+  && List.exists(fst(z.relatives.siblings), ~f=p =>
+       !Piece.is_secondary(p)
+       && !Piece.is_convex(p)
+       && Zipper.has_manual(z, Piece.id(p))
+     );
+
 let split = (~root, settled, cuts, z) =>
-  switch (List.is_empty(cuts) ? split_settled(~root, z) : None) {
-  | Some((piece, z)) => Some(([piece, ...settled], cuts, z))
-  | None =>
-    let+ (cut, z) = split_left(z, inside(z.relatives.ancestors));
-    (settled, [cut, ...cuts], z);
+  if (open_probe(z)) {
+    None;
+  } else {
+    switch (List.is_empty(cuts) ? split_settled(~root, z) : None) {
+    | Some((piece, z)) => Some(([piece, ...settled], cuts, z))
+    | None =>
+      let+ (cut, z) = split_left(z, inside(z.relatives.ancestors));
+      (settled, [cut, ...cuts], z);
+    };
   };
 
 /* Keys inside a child remold from after its opener. A delimiter can
