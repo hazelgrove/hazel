@@ -491,6 +491,13 @@ let common_ok_view =
     | Some(declared) => view_type(~of_constructor=true, declared)
     | None => view_type(syn)
     };
+  let is_unknown = ty => Typ.is_unknown(Typ.strip_wrappers(ty));
+  let is_label = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Label(_) => true
+    /* No other form is a label. */
+    | _ => false
+    };
   (
     switch (cls, ok) {
     | (Exp(MultiHole) | Pat(MultiHole), _) => [
@@ -516,6 +523,20 @@ let common_ok_view =
          sugar (see FunctionSugar.re), where it denotes the function binder
          as a whole. Render it the same way as a plain variable binder. */
       colon_prefix(show_type_colon) @ [view_type(ana)]
+    /* A pattern mentions an expected type only where there is one, which `?` is
+       not, and it is another than what is written: a declaration, as `x : Int`,
+       has none but its own. A label that is added is a difference. */
+    | (Pat(_), Ana(Consistent({ ana, syn, _ })))
+        when
+          !is_label(syn)
+          && (
+            is_unknown(ana)
+            || Equality.semantic.typ(ana, syn)
+            && Option.is_none(lifted_ty)
+            && List.is_empty(introduced_labels)
+            && !reordered
+          ) =>
+      colon_prefix(show_type_colon) @ [view_syn(syn)]
     /* That a function, or what takes types, is expected where one is applied
        says nothing about one that fits. */
     | (_, Ana(Consistent({ ana, syn, _ }))) when Typ.is_syn_plus(ana) =>
@@ -580,7 +601,12 @@ let common_ok_view =
              ~sep=text(","),
            ),
       ]
-      @ [text("but consistent with expected"), view_type(ana)]
+      @ (
+        switch (cls) {
+        | Pat(_) when is_unknown(ana) => []
+        | _ => [text("but consistent with expected"), view_type(ana)]
+        }
+      )
     }
   )
   @ (

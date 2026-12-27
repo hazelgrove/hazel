@@ -1505,6 +1505,47 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a pattern mentions an expected type only where it is another than what is written",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (
+            "module M : { let passing :¦ Int } = { let passing = 1 } in M",
+            "Int",
+          ),
+          ("let x :¦ Int = 5 in x", "Int"),
+          ("fun v -> case v | (x :¦ Int) => x end", "Int"),
+          (
+            "let p : (Int, ?) = ? in case p | (q :¦ (Int, Int)) => 1 end",
+            "( Int , Int ) consistent with expected type ( Int , ? )",
+          ),
+          (
+            "case true | (x :¦ Int) => x end",
+            "Int inconsistent with expected type Bool",
+          ),
+          ("let ((x :¦ Int) : ?) = 5 in x", "Int"),
+          /* An expression says it. */
+          ("let x : Int = 5¦ in x", "Int equals expected type"),
+        ],
+        ~f=((code, expected)) =>
+        check(
+          string,
+          code,
+          expected,
+          /* After the form's name, and without the zero-width spaces that end
+             a line of code. */
+          at_caret(code)
+          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+          |> String.lsplit2_exn(~on=':')
+          |> snd
+          |> String.split(~on=' ')
+          |> List.filter(~f=word => !String.is_empty(word))
+          |> String.concat(~sep=" "),
+        )
+      )
+    ),
     test_case("a binder is a type parameter whatever it shadows", `Quick, () =>
       List.iter(
         [

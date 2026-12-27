@@ -479,7 +479,7 @@ let tests = (
         check(
           list(string),
           "in a pattern, said",
-          [": Int -> Res ( Int , Bool ) equals expected type"],
+          [": Int -> Res ( Int , Bool )"],
           shown_in_pattern(
             res ++ "fun (x : Res(Int, Bool)) -> case x | Bad(e) => 1 end",
           ),
