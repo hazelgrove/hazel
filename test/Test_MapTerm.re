@@ -54,8 +54,11 @@ let expected = (~wrapped, sexp) => {
         walk(payload);
       }
     /* Derivations have their own walk. The environment of a closure or
-       fixpoint and the cached type of a constructor are runtime metadata. */
-    | List([Atom("Drv" | "DrvQuote" | "Constructor"), ..._]) => ()
+       fixpoint and the cached type of a constructor are runtime metadata.
+       Each is matched with just the fields it has, so that a field added to one
+       is looked into. */
+    | List([Atom("Drv"), _])
+    | List([Atom("DrvQuote" | "Constructor"), _, _]) => ()
     | List([Atom("Closure"), _, body]) => walk(body)
     | List([Atom("FixF"), pat, body, _]) => {
         walk(pat);
