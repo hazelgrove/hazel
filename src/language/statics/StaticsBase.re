@@ -272,15 +272,39 @@ let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
   Map.add_info(ids, InfoExp(info), m);
 };
 
+/* Info.program needs the names only. Unlike CoCtx.union (which also
+   combines all uses), share the preceding list as a tail when the
+   union only grows. This lets IncrEval extend a module's projection
+   one binding at a time. The index belongs to just this path. */
+let program_names = (extra: CoCtx.t) => {
+  let add = (names, (name, _)) => Set.add(names, name);
+  let outer = List.fold(extra, ~init=String.Set.empty, ~f=add);
+  let previous = ref((String.Set.empty, []));
+  (local: CoCtx.t) => (
+    {
+      let (before, tail) = previous^;
+      let names = List.fold(local, ~init=outer, ~f=add);
+      let (added, tail) =
+        Set.is_subset(before, ~of_=names)
+          ? (Set.diff(names, before), tail) : (names, []);
+      let result =
+        Set.fold(added, ~init=tail, ~f=(acc, name) => [(name, []), ...acc]);
+      previous := (names, result);
+      result;
+    }: CoCtx.t
+  );
+};
+
 /* Records the expressions in `path`, outermost first, as what the elaborated
    program has at their ids. For in_program, and for a rule that cannot use it. */
 let record_program =
     (~co_ctx=?, ~probe_targets=?, path: list(Exp.t), m: Map.t): Map.t => {
+  let union_names = Option.map(co_ctx, ~f=program_names);
   let with_more = (program: Info.program): Info.program => {
     ...program,
     co_ctx:
-      Option.value_map(co_ctx, ~default=program.co_ctx, ~f=co_ctx =>
-        CoCtx.union([program.co_ctx, co_ctx])
+      Option.value_map(union_names, ~default=program.co_ctx, ~f=union =>
+        union(program.co_ctx)
       ),
     probe_targets:
       Option.value_map(probe_targets, ~default=program.probe_targets, ~f=more =>

@@ -75,7 +75,9 @@ type program = {
      Each has an id of its own that is in no syntax. So it has no Info, which
      the lists of errors and the cursor would come upon, but is kept here. */
   inserted: list(Exp.t),
-  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  /* At least the names that program_term depends on. Only the keys
+     matter here. For use sites, read the expression's own co_ctx. */
+  co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
 };
 
