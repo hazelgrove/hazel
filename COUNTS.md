@@ -13,7 +13,7 @@ Full run at seed 42.
 | A search of all levels misses no tile. | 26 programs | 26 | 0 | 0 |
 | A piece alone in a hole is printed with the sort that typing the print gives it. | 4 | 4 | 0 | 0 |
 | A reserved word where a binder is due is refused by name, whatever brackets, punctuation or comments come before it. | 6 | 6 | 0 | 0 |
-| A test after a `()` or `_` binder is accepted. | 2 | 2 | 0 | 0 |
+| A test after a `()`, `_` or `?` binder is accepted. | 3 | 3 | 0 | 0 |
 | Making the term of 100 `let`s, the syntax pass after statics, and a paste of 64 items stay within their counts of calls. | 3 | 3 | 0 | 0 |
 
 The counts of the two random rows are the reader's; the generators have not changed since.

@@ -601,15 +601,15 @@ module Local = {
       List.filter(~f=Token.is_var, Form.delims);
 
     /* Whether a binder is still due after [token]. Punctuation binds nothing,
-       so `let (eval` and `let =eval` leave it due, but `()`, `[]`, `{}` and
-       strings are whole patterns. */
+       so `let (eval` and `let =eval` leave it due, but `()`, `[]`, `{}`, `?`
+       and strings are whole patterns. */
     let binder_follows = (binder, token) =>
       token == "let"
       || token == "fun"
       || token == "type"
       || binder
       && !String.exists(token, ~f=c => Char.is_alphanum(c) || c == '_')
-      && !List.mem(["()", "[]", "{}"], token, ~equal=String.equal)
+      && !List.mem(["()", "[]", "{}", "?"], token, ~equal=String.equal)
       && !Token.is_string(token);
 
     let reserved = token =>

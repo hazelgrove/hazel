@@ -4660,9 +4660,14 @@ let paste_funnel_tests = (
       )
     ),
     /* Past the binder, the same words are ordinary openers. */
-    test_case("a test after a `()` or `_` binder succeeds", `Quick, () =>
+    test_case("a test after a `()`, `_` or `?` binder succeeds", `Quick, () =>
       List.iter(
-        ["let () = test true end in", "let (_) = test true end in"], ~f=code =>
+        [
+          "let () = test true end in",
+          "let (_) = test true end in",
+          "let ? = test true end in",
+        ],
+        ~f=code =>
         check_rendered(
           code,
           "let a = 1 in " ++ code ++ " a",
