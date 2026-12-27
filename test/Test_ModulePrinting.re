@@ -65,6 +65,7 @@ let module_members = [
   "use Int in (1; 2)",
   "typfun A -> (1; 2)",
   "(a=(1; 2))",
+  "a=(1; 2)",
   "x : Int",
   "x !!! x",
   "?",
