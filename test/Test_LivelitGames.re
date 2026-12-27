@@ -210,6 +210,12 @@ let rec shape = (e: Exp.t, d: int): string =>
     | Parens(i) => shape(i, d)
     | Atom(_) => "a"
     | Dot(i, _) => shape(i, d - 1) ++ ".l"
+    | Match(scrut, rules) =>
+      "case<"
+      ++ shape(scrut, d - 1)
+      ++ " | "
+      ++ Int.to_string(List.length(rules))
+      ++ " rules>"
     | _ => "?" ++ Exp.show_cls(Exp.cls_of_term(e.term))
     };
   };
@@ -260,7 +266,7 @@ let probe_play = (~file, ~name, ~upto, ~actions, ()) => {
                 | Some(v) =>
                   Printf.eprintf(
                     "BISECT stored: %s\n%!",
-                    shape(v, 7),
+                    shape(v, 9),
                   )
                 | None => ()
                 }
