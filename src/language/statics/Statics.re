@@ -2018,7 +2018,11 @@ and uexp_to_info_map_core =
             /* Discard any inserted casts along with the rejected hint.
                Its own id is the one with the program entry. */
             in_program(
-              e => {...e, term: EmptyHole},
+              e =>
+                {
+                  ...e,
+                  term: EmptyHole,
+                },
               hint.user_term,
               m,
             );

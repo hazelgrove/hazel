@@ -348,7 +348,7 @@ let unmark_fields = (e: Exp.t): Exp.t =>
 /* Menhir and MakeTerm read the same printed term the same way. */
 let qcheck_menhir_maketerm_equivalent_tests =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=15,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     ~count=100,
     "Menhir and maketerm are equivalent",
