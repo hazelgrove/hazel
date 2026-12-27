@@ -382,6 +382,23 @@ let tests = (
         )
       )
     ),
+    /* What stands in place of a label is not evaluated, and keeps the values of
+       its names. Compared as text: semantic equality does not look there. */
+    test_case(
+      "A stuck computed projection shows values, not names", `Quick, () =>
+      check(
+        string,
+        "result",
+        "(a=1). (2)",
+        print_seg(
+          exp_to_segment(
+            Test_Evaluator_Prelude.(
+              evaluate(elaborate(parse_exp("let x = 2 in (a=1).(x)")))
+            ),
+          ),
+        ),
+      )
+    ),
     test_case(
       "A chain of arrows is printed in linear time",
       `Quick,
@@ -5196,14 +5213,19 @@ let a_module_stays_a_module = (text: string): bool => {
 };
 
 /* `t.(e)` printed and read back is `t.(e)`, also once a step has taken the
-   parentheses away: it does not turn into a field name. */
+   parentheses away: it does not turn into a field name. And what was read
+   prints as the same text: no parentheses are added each time round. */
 let a_computed_projection_stays_computed = (e: Exp.t): bool => {
   let expected = projection(IdTagged.FreshGrammar.Exp.parens(e));
-  List.for_all([expected, projection(e)], ~f=term =>
-    Option.exists(
-      read_back(print_editable(term)),
-      ~f=Test_Menhir.same_term(expected),
-    )
+  List.for_all(
+    [expected, projection(e)],
+    ~f=term => {
+      let printed = print_editable(term);
+      Option.exists(read_back(printed), ~f=read =>
+        Test_Menhir.same_term(expected, read)
+        && String.equal(print_editable(read), printed)
+      );
+    },
   );
 };
 
@@ -5211,14 +5233,14 @@ let shown_binding_tests = (
   "ExpToSegment: Module bindings and computed projections",
   List.concat([
     QuickAndSlow.law(
-      ~quick=3,
+      ~quick=1,
       ~count=40,
       "a module stays a module",
       arb_module_program,
       a_module_stays_a_module,
     ),
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=8,
       ~count=500,
       "a computed projection stays computed",
       QCheck_Util.arb_exp(~minimal_idents=true, 3),

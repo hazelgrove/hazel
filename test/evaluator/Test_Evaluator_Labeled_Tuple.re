@@ -942,11 +942,6 @@ in fn("hello")|},
     test_case("Explicitly unlabeled tuple entry", `Quick, () =>
       parse_and_evaluate_test("1", {|let (_=x) = (_=1) in x|})
     ),
-    /* what stands in place of a label is not evaluated, and its names are
-       still bound where the projection gets stuck */
-    test_case("A computed projection keeps its names' values", `Quick, () =>
-      stepper_agrees("let x = 2 in (a=1).(x)")
-    ),
   ]
   @ singleton_lift_tests,
 );
