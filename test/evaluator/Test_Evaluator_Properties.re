@@ -59,11 +59,27 @@ let testable_ignoring_ascriptions =
     Equality.ignoring_ascriptions.exp,
   );
 
+/* The result with every cast in it run as far as it goes. A branch of an if
+   that is never decided is not evaluated, so one form may have a cast there
+   that the other has already run. One that goes into the body of a let, a rule
+   or a sequence is left there, so what a cast gave is gone through again. */
+let rec with_casts_run = (result: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, d) => {
+        let d = continue(d);
+        let d' = Ascriptions.transition_multiple(d);
+        phys_equal(d', d) ? d : with_casts_run(d');
+      },
+    result,
+  );
+
 type stepped = {
   elaborated: Exp.t,
   /* None if the evaluator took too many steps */
   evaluated: option(Exp.t),
-  /* None if either did */
+  /* None if the stepper did, or the evaluator with no fault; alone if the
+     evaluator runs on where the stepper does not */
   stepped: option(Exp.t),
 };
 
@@ -71,36 +87,55 @@ type stepped = {
    most `max_steps`: the stepper takes far longer for each. */
 let evaluated_and_stepped = (~max_steps, ~choose=?, uexp: Exp.t): stepped => {
   let elaborated = elaborate(uexp);
-  /* The evaluator's limit is of its bounces, many for each step. */
-  let step_limit = 100 * max_steps;
-  switch (
+  let evaluate = (~step_limit) =>
     Evaluator.evaluate_and_limit(
       ~env=Builtins.env_init,
       ~step_limit,
       elaborated,
-    )
-  ) {
-  | LimitedCompleted((evaluated, { step_count, _ }))
-      when step_count <= max_steps =>
-    /* As StepperView does. The two do not count alike, but neither takes many
-       times as many. */
+    );
+  let step = (~max_size=?, ~step_limit, ()) => {
+    /* As StepperView does. */
     let program = Substitution.in_exp(Builtins.env_init, elaborated);
-    let step_limit = 10 * max_steps;
-    let stepped =
-      switch (full_small_step_reduction(~step_limit, ~choose?, program)) {
-      | LimitedCompleted((stepped, _)) => Some(stepped)
-      | StepLimitExceeded => None
-      };
-    {
+    switch (
+      full_small_step_reduction(~step_limit, ~max_size?, ~choose?, program)
+    ) {
+    | LimitedCompleted((stepped, _)) => Some(stepped)
+    | StepLimitExceeded => None
+    };
+  };
+  let too_long = {
+    elaborated,
+    evaluated: None,
+    stepped: None,
+  };
+  /* The evaluator's limit is of its bounces, many for each step. */
+  let step_limit = 100 * max_steps;
+  switch (evaluate(~step_limit)) {
+  | LimitedCompleted((evaluated, { step_count, _ }))
+      when step_count <= max_steps => {
       elaborated,
       evaluated: Some(evaluated),
-      stepped,
-    };
-  | LimitedCompleted(_)
-  | StepLimitExceeded => {
-      elaborated,
-      evaluated: None,
-      stepped: None,
+      /* The two do not count alike, but neither takes many times as many. */
+      stepped: step(~step_limit=10 * max_steps, ()),
+    }
+  | LimitedCompleted(_) => too_long
+  /* With CHOOSE the stepper may well finish where the evaluator does not, as a
+     definition that runs on may not be needed. */
+  | StepLimitExceeded when Option.is_some(choose) => too_long
+  | StepLimitExceeded =>
+    /* Fewer steps, as most of these programs have no end, and many grow. */
+    switch (step(~max_size=10000, ~step_limit=max_steps, ())) {
+    | None => too_long
+    | Some(_) as stepped =>
+      /* It may only have needed more bounces for a step than most. */
+      switch (evaluate(~step_limit=10 * step_limit)) {
+      | LimitedCompleted(_) => too_long
+      | StepLimitExceeded => {
+          elaborated,
+          evaluated: None,
+          stepped,
+        }
+      }
     }
   };
 };
@@ -132,10 +167,13 @@ let count_compared = (): compared => {
   };
 };
 
-let check_same_result =
+/* With the casts that are left, once those in what is not evaluated are run. */
+let check_same_result = (~parts=Fn.id, stepped, evaluated) =>
   check(
-    testable_ignoring_ascriptions,
+    testable_core_exp,
     "Small step reduction and big step reduction are equal",
+    parts(with_casts_run(stepped)),
+    parts(with_casts_run(evaluated)),
   );
 
 /* The result without the parts that are not evaluated: the bodies of functions
@@ -144,9 +182,18 @@ let evaluated_parts = (result: Exp.t): Exp.t => {
   let not_run: Exp.t = Exp.fresh(EmptyHole);
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
     switch (e.term) {
-    | Fun(_)
-    | TypFun(_)
-    | FixF(_) => not_run
+    | Fun(p, _, t, name) => {
+        ...e,
+        term: Fun(p, not_run, t, name),
+      }
+    | TypFun(tp, _, name) => {
+        ...e,
+        term: TypFun(tp, not_run, name),
+      }
+    | FixF(p, _, env) => {
+        ...e,
+        term: FixF(p, not_run, env),
+      }
     | If(condition, _, _) =>
       continue({
         ...e,
@@ -211,7 +258,9 @@ let stepper_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
         check_result(evaluated);
       | { evaluated: Some(_), stepped: None, _ } =>
         fail("the stepper took too many steps")
-      | { evaluated: None, _ } => ()
+      | { evaluated: None, stepped: Some(_), _ } =>
+        fail("the evaluator took too many steps, and the stepper did not")
+      | { evaluated: None, stepped: None, _ } => ()
       };
       true;
     },
@@ -254,10 +303,7 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
         if (others^ > 0) {
           QuickAndSlow.reach(other);
         };
-        check_same_result(
-          evaluated_parts(stepped),
-          evaluated_parts(evaluated),
-        );
+        check_same_result(~parts=evaluated_parts, stepped, evaluated);
         check_result(evaluated);
       /* What is put in many places before it has its value can take any number
          of steps. */
@@ -334,28 +380,6 @@ let known_faults = {
   ];
 };
 
-/* The result with every cast in it run as far as it goes. A branch of an if
-   that is never decided is not evaluated, so one form may have a cast there
-   that the other has already run. One that goes into the body of a let, a rule
-   or a sequence is left there, so what a cast gave is gone through again. */
-let with_casts_run = (result: Evaluator.limited_result) => {
-  let rec run = d =>
-    Exp.map_term(
-      ~f_exp=
-        (continue, d) => {
-          let d = continue(d);
-          let d' = Ascriptions.transition_multiple(d);
-          phys_equal(d', d) ? d : run(d');
-        },
-      d,
-    );
-  switch (result) {
-  | LimitedCompleted((d, state)) =>
-    Evaluator.LimitedCompleted((run(d), state))
-  | StepLimitExceeded => StepLimitExceeded
-  };
-};
-
 type pattern_equivalence = {
   ascription: Exp.t,
   let_form: Exp.t,
@@ -407,11 +431,17 @@ let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence =
     | (StepLimitExceeded as result, StepLimitExceeded)
     | (LimitedCompleted(_) as result, LimitedCompleted(_) | StepLimitExceeded) => result
     };
+  let casts_run = (result: Evaluator.limited_result) =>
+    switch (result) {
+    | LimitedCompleted((d, state)) =>
+      Evaluator.LimitedCompleted((with_casts_run(d), state))
+    | StepLimitExceeded => StepLimitExceeded
+    };
   {
     ascription,
     let_form,
-    ascription_result: with_casts_run(ascription_result),
-    let_result: with_casts_run(let_result),
+    ascription_result: casts_run(ascription_result),
+    let_result: casts_run(let_result),
   };
 };
 
