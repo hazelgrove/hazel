@@ -75,9 +75,6 @@ let copy_descendant_entries:
   t('state);
 let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
-let equal_provenance:
-  (~same_typ: (Typ.t, Typ.t) => bool, provenance, provenance) => bool;
-let make_clean: reuse_map => reuse_map;
 /* Whether an entry's reuse map, given first, is the one there is now. */
 let equal_reuse_map:
   (~same_typ: (Typ.t, Typ.t) => bool, reuse_map, reuse_map) => bool;
