@@ -10,6 +10,9 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 | 858412 | T, S, B | `` fix (x=?, y, _) -> omit_labels((false, 1, y=y), `x`) ``<br>`` (module A = [] in theorem _ = () in A, 209577) ``<br>`` let x : ? = fix (p0, b=p1, ?=p2) -> (b=1, a=1, ?=1) in x `` |
 | 395179 | E, S | `` module y = () in forall _ -> y ``<br>`` (module B = () in theorem _ = undefined in B, 213420) `` |
 | 514475 | E, S | `` let x = () in forall ? -> x ``<br>`` (module x = () in forall _ -> x, 522062) `` |
+| 824707 | E, S, C, D | `` module x = () in theorem() = () in x ``<br>`` (module x = [] in theorem _ = () in x, 535309) ``<br>`` type R = (x=Int, y=[R]) in type H(a) = + H(Int) + G(a, Bool) in type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = ? in type Box(t) = (x=Drop(t, Box(t))) in type T0(a, b) = + N + C(((a -> a) -> T0(a, b))) + D((poly p, q -> b)) in type T1(a, b) = + N + C(((a -> a) -> T1((x=a, y=Bool).x, b))) + D(Id((poly p, q -> Id(b)))) in let u : T0(T0(Bool, Bool), (x=Int)) = D((let (x0, x0g) : (((Int, Bool) -> ?), ((Int, Int) -> ?)) = ((fun (n, x0n) -> if n < 1 then N else let x0r = x0g(n - 1, 0) in 1), (fun (n, x0n) -> if n < 1 then N else let x0r = x0(n - 1, x0n) in 1)) in (let r = x0(2, ?) in 1))) in let v : Const(T1(T1((x=Bool, y=Bool).x, Bool), (x=Const(Int, Int))), Int) = C((let ((x0 : ((Int, ?) -> Int)), x0g : ((Int, Int) -> ((T1((x=Bool, y=Bool).x, Bool) -> T1((x=Bool, y=Bool).x, Bool)) -> T1((x=T1((x=Bool, y=Bool).x, Bool), y=Bool).x, (x=Const(Int, Int)))))) = ((fun (n, x0n) -> if n < 1 then 6 else let x0r = x0g(n - 1, x0n) in 1), (fun (n, x0n) -> if n < 1 then (fun x1 -> D((typfun ?, q -> ?))) else let x0r = x0(n - 1, 3) in (fun x2 -> C((fun (x3 : ?) -> ?))))) in (let r = x0(2, ?) in x0))) in u 1   is of type Int   and statics says poly p, q -> (x=Int) ``<br>`` "of_jdmt matched_arrow a * a with ?  1 end", copy "with" (28) and paste it at 24 `` |
+| 478248 | E, S, B | `` let x = () in theorem _ = () in x ``<br>`` (let x = () in forall _ -> x, 435424) ``<br>`` let x : ? = fix (?=p0, p1) -> (?=true, b=true) in x `` |
+| 174511 | E, S, B, D, F, G | `` let x = [] in theorem ? = () in x ``<br>`` (module B = undefined in theorem _ = B in (), 697648) ``<br>`` let x : (a=?) = fix (?=p0) -> (a=1) in x ``<br>`` "of_jdmt matched_prod ? with ? end", copy "d ? with ? end" (19) and paste it at 21 ``<br>`` let (x=_) = case _ \| ^o^ => (module ? = _ in _) end in () ``<br>`` let (x=_) = case _ \| ^o^ => (module ? = _ in _) end in () `` |
 
 ## Laws
 
@@ -18,6 +21,9 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 - **A** — Typing Order: Any Order :: reads as the text read whole, more
 - **B** — LabelSoundness :: A program gives the same whatever its label holes are filled with, more
 - **C** — Statics.ElabTypes :: an elaboration has its type, more
+- **D** — Typing Order: Edits :: leave no stale molds or holes, more
+- **F** — Evaluator.Properties :: Checking a term again changes no literal and no operator, in deeper programs
+- **G** — Evaluator.Properties :: Checking a term again after each step changes no literal and no operator
 
 ## Prover
 
@@ -30,3 +36,6 @@ I checked `let x = () in theorem _ = x in ()` and `let x = () in forall _ -> x` 
 - **T** — At seed 858412 the evaluator ran out of steps. The fallback in E spent over 23 minutes in shard 14 before I stopped it. The example replaces the generated float with 1. The shard finished seven laws before E and had five left after E. The other 15 shards recorded 201 laws.
 - **A** — Pasting the pieces in reverse order changes the first bar of a case inside a derivation. The discrepancy already exists before the last edit.
 - **B** — Filling the pattern hole with `a` and the result hole with `c` moves the existing `a` from first to last. The result changes from `(a=1, b=1, ?=1)` to `(c=1, b=1, a=1)`. Both evaluations finish. The existing exception for a stuck cast does not cover this.
+- **C** — Statics records a polymorphic type for an elaborated integer. This generator has no shrinker, so the row initially shows the entire input.
+- **D** — Copy and paste in a judgment leaves a stale mold or hole.
+- **F and G** — The shared program entry check fails before either numeric comparison. The entry for a module binding describes a cast around the let, while evaluation finds the let itself at that ID. The cache depends on the correspondence checked by `ProgramEntries`.
