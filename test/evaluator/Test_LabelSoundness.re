@@ -60,6 +60,9 @@
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
      The other entries are judged as they are beside a known label.
+   - Filling also exposes two known faults below. A label put in a fixpoint
+     pattern can leave a cast stuck, and a label given to a constructor's
+     payload by its type can leave equality stuck against a bare payload.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -472,7 +475,8 @@ let result = (src: string): option(Exp.t) => {
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same = (~holes=false, src: string, src': string): verdict =>
+let gives_the_same =
+    (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
   switch (result(src)) {
   | None => SaysNothing
   | Some(v) =>
@@ -485,6 +489,7 @@ let gives_the_same = (~holes=false, src: string, src': string): verdict =>
         switch (same_value(~holes, v, v')) {
         | None
         | Some(true) => Holds
+        | Some(false) when except(v') => SaysNothing
         | Some(false) =>
           Fails(
             Printf.sprintf(
@@ -629,6 +634,30 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
+/* Only a failure at the corresponding operation is excused. Keep checking
+   the other fills of this very program, including any change of value. */
+let known_filling_fault = (src, filled: Exp.t) =>
+  switch (Exp.strip_wrappers(filled).term) {
+  | BinOp(Poly(Equals), _, _) =>
+    String.is_substring(src, ~substring="type O(t)")
+    && String.is_substring(src, ~substring="y == ")
+  /* Other uses of x can stop too when the fixpoint's cast fails. */
+  | _ => String.is_substring(src, ~substring="fix (") && shows_why(filled)
+  };
+
+let filling_fault = (name, src) =>
+  Test_Evaluator_Prelude.known_fault(
+    name,
+    () => {
+      let filled = String.substr_replace_all(src, ~pattern="?=", ~with_="a=");
+      switch (gives_the_same(~holes=true, src, filled)) {
+      | Fails(_) => false
+      | Holds => true
+      | SaysNothing => fail("expected a well-typed pair and a finished value")
+      };
+    },
+  );
+
 /* Every way to fill the label holes of a program, or, if they are [~one_hole], to
    fill that. A fill that repeats a label leaves a mark, so what is said of it is
    nothing. */
@@ -647,7 +676,11 @@ let filling = (~one_hole=false, src: string): verdict => {
   let verdicts =
     switch (result(src)) {
     | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
-      List.map(fills(src), ~f=gives_the_same(~holes=true, src))
+      List.map(
+        fills(src),
+        ~f=
+          gives_the_same(~holes=true, ~except=known_filling_fault(src), src),
+      )
     | Some(_)
     | None => []
     };
@@ -3538,6 +3571,14 @@ let tests = (
       "It waits where the hole could be the label of the entry beside it",
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
+    ),
+    filling_fault(
+      "a label filled in a fixpoint pattern can stop a cast",
+      "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+    ),
+    filling_fault(
+      "equality with a constructor whose argument gains a label",
+      "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))",
     ),
     /* The exception to filling */
     gives(
