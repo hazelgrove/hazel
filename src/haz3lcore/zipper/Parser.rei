@@ -28,7 +28,8 @@ let split_settled:
 let to_pieces:
   (~min_segment_size: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));
-/* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
+/* The segment of [to_zipper(string)], up to ids, computed piece by piece and
+   regrouted as a whole: that can move a hole at the very end. */
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
 

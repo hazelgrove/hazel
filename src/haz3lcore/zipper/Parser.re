@@ -154,9 +154,8 @@ let type_keys =
    depends on the pieces before that place in three ways:
 
    - Delimiters are matched to tiles that wait for them. Keep any that
-     still wait in the zipper. Tiles put aside have their last delimiter,
-     and hold no unfinished form if they are unfinished themselves: `rescan` takes
-     those apart.
+     still wait in the zipper. Tiles put aside have their last delimiter, and
+     that ends the wait of what is inside them (`rescan`).
    - A character joins, replaces or closes the token next to the caret, or
      fills the hole there or takes it away, which can join two tokens. A blank
      or a comment stays where it is, so nothing is done past one: there is one
@@ -185,11 +184,11 @@ let type_keys =
    settled, and what it triggers (a `)` that expands a `^^probe(...)`) too. */
 
 /* Whether what is after a cut is read the same with [shape] before it as with
-   the concave shape that reading starts from. If only one of them lets an `=`
+   the concave shape [start] that reading starts from. If only one of them lets an `=`
    have the first operand as its label, what follows that operand has to show
    that it is none. A `^^probe` does not show it: when its `)` comes, it goes,
    and what it was applied to takes its place. */
-let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
+let reads_alike = (~start, shape: Nib.Shape.t, seg: Segment.t): bool => {
   let rec first_piece = (seg: Segment.t) =>
     switch (seg) {
     | [Secondary(_) | Grout(_), ...rest] =>
@@ -200,7 +199,10 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
       Some((p, rest));
     | [] => None
     };
-  Segment.label_fits_after(shape)
+  Bool.equal(
+    Segment.label_fits_after(start),
+    Segment.label_fits_after(shape),
+  )
   || (
     switch (first_piece(seg)) {
     | None => false
@@ -221,10 +223,12 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   );
 };
 
-/* Cut as if starting from the root, or just after a particular operator.
-   In the latter case cut only after another occurrence of the same form
-   in the same sort. Its right nib and the run it starts are the same. */
-let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
+/* Cut as if starting from the root, with the shape [start] before it, or just
+   after a particular operator. In the latter case cut only after another
+   occurrence of the same form in the same sort. Its right nib and the run it
+   starts are the same. */
+let cut_at_blank =
+    (~root, ~start=Nib.Shape.concave(), ~after: option(Tile.t)=?, l) => {
   let has_root_sort = (t: Tile.t) =>
     Sort.equal(t.sort, root) && Sort.equal(snd(Tile.nibs(t)).sort, root);
   let is_operand = (t: Tile.t) =>
@@ -272,16 +276,12 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
         Nib.Shape.equal(l, Convex) && Nib.Shape.equal(r, Convex);
       let next = at_root && is_operand ? Some((before, seg)) : next;
       go(~cut, ~next, ~at_root, ~due=false, ~shape=r, [p, ...before], rest);
-    | [Tile(t), ..._]
-        when
-          !Tile.has_end(Right, t)
-          || !Tile.is_complete(t)
-          && !List.for_all(t.children, ~f=Segment.deep_tile_complete) => cut
+    | [Tile(t), ..._] when !Tile.has_end(Right, t) => cut
     | [Tile(t) as p, ...rest] =>
       /* When due, [next] already tested this very cut after the
          preceding piece. */
       let next =
-        !due && at_root && is_operand(t) && reads_alike(shape, seg)
+        !due && at_root && is_operand(t) && reads_alike(~start, shape, seg)
           ? Some((before, seg)) : next;
       let before = [p, ...before];
       let at_root = has_root_sort(t);
@@ -292,7 +292,7 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
         | Some(a) =>
           Sort.equal(t.sort, root) && t.form == a.form && Tile.is_complete(t)
         };
-      let due = due && reads_alike(shape, rest);
+      let due = due && reads_alike(~start, shape, rest);
       go(
         ~cut,
         ~next=due ? Some((before, rest)) : next,
@@ -304,8 +304,9 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
       );
     };
   let at_root = Option.is_none(after);
-  let shape = Nib.Shape.concave();
-  switch (go(~cut=None, ~next=None, ~at_root, ~due=at_root, ~shape, [], l)) {
+  switch (
+    go(~cut=None, ~next=None, ~at_root, ~due=at_root, ~shape=start, [], l)
+  ) {
   | None
   | Some(([], _)) => None
   | Some((settled, rest)) => Some((List.rev(settled), rest))
@@ -318,7 +319,8 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
    Both start a child with the sort of that delimiter's right nib. */
 type opener =
   | Sibling(int, Tile.t)
-  | Parent(Ancestor.t);
+  /* None at the top of the program */
+  | Parent(option(Ancestor.t));
 
 type cut = {
   opener,
@@ -326,20 +328,23 @@ type cut = {
   piece: Segment.t,
 };
 
-let inside = (ancestors, l) => {
-  let* (opener, root, prefix, child) =
+let inside = (~root, ancestors, l) => {
+  let (opener, root, prefix, child) =
     switch (Segment.last_unclosed(l)) {
     | Some((before_rev, t, child)) =>
       let prefix = List.rev([Piece.Tile(t), ...before_rev]);
-      Some((
+      (
         Sibling(List.length(before_rev), t),
         snd(Tile.nibs(t)).sort,
         prefix,
         child,
-      ));
-    | None =>
-      let+ a = Ancestors.parent(ancestors);
-      (Parent(a), Ancestor.sort(a), [], l);
+      );
+    | None => (
+        Parent(Ancestors.parent(ancestors)),
+        Ancestors.sort(root, ancestors),
+        [],
+        l,
+      )
     };
   let cut = (prefix, (piece, rest)) => {
     let offset = List.length(prefix);
@@ -352,31 +357,65 @@ let inside = (ancestors, l) => {
       prefix @ rest,
     );
   };
-  switch (cut_at_blank(~root, child)) {
   /* A leading blank alone saves no work on the contents, but would
      still make us redo the closing key. */
-  | Some((piece, _) as split)
-      when !List.for_all(piece, ~f=Piece.is_secondary) =>
-    Some(cut(prefix, split))
-  | Some(_)
-  | None =>
+  let saves_work = ((piece, _)) =>
+    !List.for_all(piece, ~f=Piece.is_secondary);
+  let tile_where = (f, p) => Option.exists(Piece.is_tile(p), ~f);
+  let is_infix_or_prefix = t =>
+    !Nib.Shape.equal(snd(Tile.shapes(t)), Convex);
+  /* Keep [prefix] and the first tile after it that [f] accepts, and cut after
+     that. */
+  let after_first = (~f, cut_after, prefix, seg) =>
+    switch (List.split_while(seg, ~f=p => !tile_where(f, p))) {
+    | (pre, [Tile(t) as p, ...rest])
+        when Tile.is_complete(t) && is_infix_or_prefix(t) =>
+      cut_after(t, rest)
+      |> Option.filter(~f=saves_work)
+      |> Option.map(~f=cut(prefix @ pre @ [p]))
+    | (_, [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._] | []) =>
+      None
+    };
+  let of_root = (t: Tile.t) => Sort.equal(t.sort, root);
+  /* Expressions in a rule or in a module's member, or where they have no
+     place, as in a type. Nothing there returns to [root]'s sort. But after one
+     that goes on with an expression, and until the next tile of [root]'s sort,
+     each other such one leaves the state as the first did: in the run that the
+     member started, or back in [root]'s, which has no form for either. */
+  let among_expressions = () => {
+    let (member, before) =
+      List.split_while(List.rev(child), ~f=p => !tile_where(of_root, p));
+    after_first(
+      ~f=
+        t =>
+          Sort.equal(t.sort, Exp)
+          && Sort.equal(snd(Tile.nibs(t)).sort, Exp)
+          && is_infix_or_prefix(t)
+          && !Segment.is_unmolded(t),
+      (t, rest) =>
+        cut_at_blank(~root=Exp, ~start=snd(Tile.shapes(t)), rest),
+      prefix @ List.rev(before),
+      List.rev(member),
+    );
+  };
+  Option.first_some(
+    cut_at_blank(~root, child)
+    |> Option.filter(~f=saves_work)
+    |> Option.map(~f=cut(prefix)),
     /* Some sorts have no separator returning to that sort. Keep the
        first operator too, e.g. the first rule in a case. */
-    let (pre, rest) =
-      List.split_while(child, ~f=p =>
-        !Option.exists(Piece.is_tile(p), ~f=t => Sort.equal(t.sort, root))
-      );
-    switch (rest) {
-    | [Tile(t) as p, ...tl]
-        when
-          Tile.is_complete(t)
-          && !Nib.Shape.equal(snd(Tile.shapes(t)), Convex) =>
-      let+ split = cut_at_blank(~root, ~after=t, tl);
-      cut(prefix @ pre @ [p], split);
-    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
-    | [] => None
-    };
-  };
+    after_first(
+      ~f=of_root,
+      (t, rest) => cut_at_blank(~root, ~after=t, rest),
+      prefix,
+      child,
+    ),
+  )
+  |> (
+    fun
+    | Some(_) as cut => cut
+    | None => Sort.equal(root, Exp) ? None : among_expressions()
+  );
 };
 
 let split_left = (z: Zipper.t, split) => {
@@ -391,13 +430,38 @@ let split_settled = (~root, z: Zipper.t) =>
   | [] => split_left(z, l => cut_at_blank(~root, l))
   };
 
-let split = (~root, settled, cuts, z) =>
-  switch (List.is_empty(cuts) ? split_settled(~root, z) : None) {
-  | Some((piece, rest)) => Some(([piece, ...settled], cuts, rest))
+let put_back_left = (l, cuts) =>
+  List.fold(
+    cuts,
+    ~init=l,
+    ~f=(l, cut) => {
+      let (pre, rest) = List.split_n(l, cut.offset);
+      pre @ cut.piece @ rest;
+    },
+  );
+
+let put_back = (z, cuts) =>
+  List.is_empty(cuts)
+    ? z
+    : Zipper.update_siblings(((l, r)) => (put_back_left(l, cuts), r), z);
+
+/* A piece settled at the top takes with it the cuts made in it. */
+let split = (~root, settled, cuts, z) => {
+  let in_piece = (piece, cut) =>
+    switch (cut.opener) {
+    | Parent(None) => cut.offset <= List.length(piece)
+    | Parent(Some(_))
+    | Sibling(_) => false
+    };
+  switch (split_settled(~root, z)) {
+  | Some((piece, rest)) when List.for_all(cuts, ~f=in_piece(piece)) =>
+    Some(([put_back_left(piece, cuts), ...settled], [], rest))
+  | Some(_)
   | None =>
-    let+ (cut, z) = split_left(z, inside(z.relatives.ancestors));
+    let+ (cut, z) = split_left(z, inside(~root, z.relatives.ancestors));
     (settled, [cut, ...cuts], z);
   };
+};
 
 /* Keys inside a child remold from after its opener. A delimiter can
    keep the same id while gaining a shard, even a missing middle shard
@@ -405,8 +469,11 @@ let split = (~root, settled, cuts, z) =>
 let still_open = (z: Zipper.t, cut) =>
   switch (cut.opener) {
   | Parent(a) =>
-    Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=b =>
-      Util.Id.equal(a.id, b.id) && a.shards == b.shards
+    Option.equal(
+      (a: Ancestor.t, b: Ancestor.t) =>
+        Util.Id.equal(a.id, b.id) && a.shards == b.shards,
+      a,
+      Ancestors.parent(z.relatives.ancestors),
     )
   | Sibling(index, opener) =>
     switch (List.nth(fst(z.relatives.siblings), index)) {
@@ -416,15 +483,6 @@ let still_open = (z: Zipper.t, cut) =>
     | None => false
     }
   };
-
-let put_back = (z, cuts) => {
-  let insert = (l, cut) => {
-    let (pre, rest) = List.split_n(l, cut.offset);
-    pre @ cut.piece @ rest;
-  };
-  let add = ((l, r)) => (List.fold(cuts, ~init=l, ~f=insert), r);
-  List.is_empty(cuts) ? z : Zipper.update_siblings(add, z);
-};
 
 type read_error =
   | Budget_exceeded
