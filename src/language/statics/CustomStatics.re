@@ -784,6 +784,7 @@ let custom_statics_deferred_ap =
       kind: Ctx.custom_statics,
       module S: ExpressionStatics,
       m: Map.t,
+      ~as_written: list(TupleEntry.t(Exp.t)),
       entries: list(TupleEntry.t(Exp.t)),
     ) => {
   let args = positional_arguments(entries);
@@ -901,7 +902,7 @@ let custom_statics_deferred_ap =
         ]),
       m,
     );
-  (info, elab, mark_argument_labels_of(kind, entries, m));
+  (info, elab, mark_argument_labels_of(kind, as_written, m));
 };
 
 let custom_statics_ap =
