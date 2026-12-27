@@ -178,15 +178,15 @@ let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
   };
 
 /* A payload-less handler is itself the msg, sent only when it is a value:
-   a hole or an error hole there is no msg any update can read. */
+   a hole or an error hole there is no msg any update can read. Why goes
+   to no_msg, as on_payload's does. */
 let on_msg = (dom: t, h: DHExp.t) =>
   if (is_value(h)) {
     dispatch(dom, h);
   } else {
-    prerr_endline(
-      "HazelDOM: handler is not a value: a hole or an error is in it",
-    );
-    Effect.Ignore;
+    let err = "it is not a value: a hole or an error is in it";
+    prerr_endline("HazelDOM: handler error: " ++ err);
+    dom.no_msg(h, err);
   };
 
 /* Event fields, read by name. A JS number is an OCaml float. */

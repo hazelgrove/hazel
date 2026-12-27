@@ -18,12 +18,15 @@ open Language;
 let is_element = (name: string): bool =>
   List.mem(HazelDOM.element_names, name, ~equal=String.equal);
 
-/* An HTML constructor, alone or applied. A test of the syntax alone, as
-   init sees no types: a mistyped argument, as in Text(1), is for the
-   statics to report, and the box says it cannot draw it (not_html). */
+/* An HTML constructor applied, or Br, the one element that takes no
+   argument: a bare Div is the name alone, as Alt+L finds it with the caret
+   on the name, not the element. A test of the syntax alone, as init sees
+   no types: a mistyped argument, as in Text(1), is for the statics to
+   report, and the box says it cannot draw it (not_html). */
 let is_html = (e: Exp.t): bool =>
   switch (HazelDOM.constructor_of(e)) {
-  | Some((name, _)) => is_element(name)
+  | Some((name, Some(_))) => is_element(name)
+  | Some((name, None)) => String.equal(name, "Br")
   | None => false
   };
 
@@ -48,10 +51,15 @@ let program_names = (msg: Exp.t): list(string) =>
   );
 
 /* Why a msg, or the handler that makes one, made nothing: the names only
-   the program defines, if it uses any, as that is what to change; else
-   err. */
-let failure = (code: Exp.t, err: string): string =>
-  switch (program_names(code)) {
+   the program defines, if it or the HTML it was applied to uses any, as
+   that is what to change; else err. */
+let failure = (~html: Exp.t=?, code: Exp.t, err: string): string =>
+  switch (
+    Util.ListUtil.dedup(
+      program_names(code)
+      @ Option.value_map(html, ~default=[], ~f=program_names),
+    )
+  ) {
   | [] => err
   | names =>
     "handlers can use only builtins and their own parameters for now, not "
@@ -67,7 +75,7 @@ let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
        the HTML already (Test_HTMLProj's commit_guard_tests). It guards
        commit for a msg made elsewhere. */
     switch (unbound_names(~before=html, result)) {
-    | [] => Ok(result)
+    | [] => writable_strings(result)
     | names =>
       Error(
         "the HTML it made uses names nothing defines there: "
@@ -77,18 +85,52 @@ let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   /* Written back, it would no longer be the projector's to draw: the edit
      would take the projector off. */
   | Ok(_) => Error("it made something other than HTML")
-  | Error(err) => Error(failure(msg, err))
+  | Error(err) => Error(failure(~html, msg, err))
   };
 
 /* Why syntax init took can still not be drawn: it has an HTML
-   constructor's name, but not the form of HTML's, as a constructor of the
-   program's own named Div would not. */
+   constructor's name, but its argument is not written out (computed, as in
+   Text(string_of_int(3)), or a hole), or it is a constructor of the
+   program's own named like HTML's. The syntax alone cannot tell which. */
 let not_html = (html: Exp.t): string =>
   switch (HazelDOM.constructor_of(html)) {
   | Some((name, _)) =>
-    "This " ++ name ++ " is not HTML's " ++ name ++ ", so it cannot be drawn"
+    "This "
+    ++ name
+    ++ " cannot be drawn: its argument is not written out, or it is not HTML's "
+    ++ name
   | None => "This is not HTML, so it cannot be drawn"
   };
+
+/* A string of the new HTML as a literal can write it: a line break as \n,
+   as TextAreaProj writes it, and no double quote, which a string literal
+   cannot hold. Error names the first string that cannot be written. */
+let writable_strings = (html: Exp.t): result(Exp.t, string) => {
+  let quoted = ref(None);
+  let html =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Atom(String(s)) when String.contains(s, '"') =>
+            if (Option.is_none(quoted^)) {
+              quoted := Some(s);
+            };
+            e;
+          | Atom(String(s)) => {
+              ...e,
+              term: Atom(String(StringUtil.escape_linebreaks(s))),
+            }
+          | _ => continue(e)
+          },
+      html,
+    );
+  switch (quoted^) {
+  | None => Ok(html)
+  | Some(s) =>
+    Error("a string literal cannot hold a double quote, as in " ++ s)
+  };
+};
 
 /* The HTML the projector holds. Its syntax always makes a term, since an
    edit that breaks it takes the projector off; None only if a
@@ -186,7 +228,7 @@ module M: Projector = {
          there says why in the box too. */
       let dom = {
         HazelDOM.inject,
-        no_msg: (handler, err) => refuse(failure(handler, err)),
+        no_msg: (handler, err) => refuse(failure(~html, handler, err)),
       };
       switch (HazelDOM.read(dom, html)) {
       | Some(drawn) =>

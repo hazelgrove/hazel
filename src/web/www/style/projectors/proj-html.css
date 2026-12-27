@@ -4,8 +4,10 @@
 }
 
 /* The box is fixed in size, and the HTML in it may be larger: it scrolls
- * rather than spilling over the code around it. */
+ * rather than spilling over the code around it. Positioned, so that it
+ * holds what the HTML positions absolutely too. */
 .html-proj-wrapper {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;

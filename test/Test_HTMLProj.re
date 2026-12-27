@@ -25,6 +25,10 @@ let init_table: list((string, bool)) = [
   ({|Class("x")|}, false),
   ("Some(1)", false),
   ({|f(Text("hi"))|}, false),
+  /* A name alone, as Alt+L finds it with the caret on it: not the
+     element. Br alone is one. */
+  ("Div", false),
+  ("Text", false),
 ];
 
 let init_tests =
@@ -174,7 +178,10 @@ let hole = "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')
 /* What the box holds for syntax it took that is not HTML's. */
 let not_html = (name: string): string => {
   let why =
-    "This " ++ name ++ " is not HTML's " ++ name ++ ", so it cannot be drawn";
+    "This "
+    ++ name
+    ++ " cannot be drawn: its argument is not written out, or it is not HTML's "
+    ++ name;
   "div[class=html-proj-error,title=" ++ why ++ "]('" ++ why ++ "')";
 };
 
@@ -191,6 +198,8 @@ let draw_table: list((string, string)) = [
   ("Text(1)", not_html("Text")),
   ("Div(5)", not_html("Div")),
   ("Div([], [Text(string_of_int(1))])", "div(" ++ hole ++ ")"),
+  /* HTML's Text, well typed, but its argument computed. */
+  ("Text(string_of_int(3))", not_html("Text")),
 ];
 
 let draw_tests =
@@ -386,6 +395,68 @@ let message_tests = [
       );
     },
   ),
+];
+
+/* What typing src into the first input of its box writes, if anything,
+   and the message the box then shows. */
+let typed_in = (src: string, text: string) => {
+  let (rewrites, model) =
+    fire_in(
+      ~selector="input",
+      node => H.User_actions.input_text(node, ~text),
+      src,
+    );
+  (rewrites, fst(message_in(~holding=model, src)));
+};
+
+let echo =
+  {|Div([], [Input([OnInput(fun s -> fun h -> Div([], [Text(s)]))])])|};
+
+let string_tests = [
+  test_case("a line break typed is written as \\n", `Quick, () =>
+    check(
+      bool,
+      "written",
+      true,
+      String.is_substring(
+        only("input", fst(typed_in(echo, "a\nb"))),
+        ~substring={|Text("a\nb")|},
+      ),
+    )
+  ),
+  test_case(
+    "a double quote typed is refused, and the box says so",
+    `Quick,
+    () => {
+      let (rewrites, said) = typed_in(echo, {|say "hi"|});
+      check(list(string), "rewrites", [], rewrites);
+      check(
+        option(string),
+        "message",
+        Some(
+          "The handler put nothing in the program: a string literal cannot hold a double quote, as in say \"hi\"",
+        ),
+        said,
+      );
+    },
+  ),
+  /* The HTML a msg is applied to uses a name only the program defines:
+     the box names it. */
+  test_case("a program name in the HTML is named", `Quick, () => {
+    let (rewrites, model) =
+      click_in(
+        {|Div([], [Text(name), Button([OnClick(fun h -> Div([], [h]))], [Text("x")])])|},
+      );
+    check(list(string), "rewrites", [], rewrites);
+    check(
+      option(string),
+      "message",
+      Some(
+        "The handler put nothing in the program: handlers can use only builtins and their own parameters for now, not name",
+      ),
+      model,
+    );
+  }),
 ];
 
 let program_name_tests = [
@@ -674,6 +745,7 @@ let tests = (
   @ draw_tests
   @ commit_tests
   @ message_tests
+  @ string_tests
   @ program_name_tests
   @ failure_tests
   @ commit_guard_tests

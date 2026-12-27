@@ -25,7 +25,7 @@ let livelit_line = (k: ProjectorKind.t): option(string) =>
     )
   | HTML =>
     Some(
-      "Draws an `HTML` value written in the program, such as `Div([], [Text(\"hi\")])`. Its event handlers are functions from that `HTML` to new `HTML`; firing one writes the result back into the program.",
+      "Draws an `HTML` value written in the program, such as `Div([], [Text(\"hi\")])`. Its event handlers are functions from that `HTML` to new `HTML`; firing one writes the result back into the program. A handler for an event with a payload (`OnInput`, `OnChange`, `OnKeyDown`, `OnClickAt` and the like) takes the payload first and returns such a function, as `OnInput(fun s -> fun h -> Div([], [Text(s)]))`.",
     )
   | Keybinding =>
     Some(
