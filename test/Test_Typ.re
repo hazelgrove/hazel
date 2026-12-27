@@ -3106,6 +3106,14 @@ let type_function_tests = {
       ),
       /* `parse` keeps the parentheses as nodes, which `pretty_print` drops:
          it prints the ones the type needs. */
+      test_case("a parenthesized name in a signature", `Quick, () =>
+        check(
+          string,
+          "name",
+          "{ let x : Int }",
+          Typ.pretty_print(parse("{ let (x) : Int }")),
+        )
+      ),
       test_case("a printed type reads back as itself", `Quick, () =>
         List.iter(
           ~f=src => check(string, src, src, Typ.pretty_print(parse(src))),
@@ -3128,6 +3136,8 @@ let type_function_tests = {
             "{ module M }",
             "{ type T = Int; module M : { let x : T } }",
             "{ module M : (+A) : Int }",
+            "{ let x : Bool : Int }",
+            "{ let x : (+A) : Int }",
           ],
         )
       ),

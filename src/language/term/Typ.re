@@ -6489,26 +6489,10 @@ let rec print_written = (ty: t): string =>
   | Sig(items) =>
     let sig_item_str = (item: Sig.t) =>
       switch (item.term) {
-      | SigLet(p) =>
-        "let "
-        ++ (
-          switch (IdTagged.term_of(p)) {
-          | Var(x) => x
-          | Asc(p', t) =>
-            (
-              switch (IdTagged.term_of(p')) {
-              | Var(x) => x
-              | _ => "?"
-              }
-            )
-            ++ " : "
-            ++ print_written(t)
-          | _ => "?"
-          }
-        )
+      | SigLet(p) => "let " ++ signature_pattern(p)
       | SigType(tp, t) =>
         "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)
-      | SigModule(mp) => "module " ++ mpat_pretty_print(mp)
+      | SigModule(mp) => "module " ++ signature_pattern(MPat.to_pat(mp))
       | EmptyHole => "?"
       | Invalid(s) => s
       | MultiHole(_) => "?"
@@ -6517,16 +6501,17 @@ let rec print_written = (ty: t): string =>
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, items))
     ++ " }";
   }
-/* In `M : A : B`, A ends where the next `:` begins, so it is written as the head
-   of a postfix form is. */
-and mpat_pretty_print = (~print_type=print_written, mp: TermBase.MPat.t) =>
-  switch (IdTagged.term_of(mp)) {
+/* In a let or module declaration with two annotations, the inner type
+   is the head of a postfix form and may need parentheses. */
+and signature_pattern = (~print_type=print_written, pat: Pat.t) =>
+  switch (Pat.strip_wrappers(pat).term) {
   | Var(x) => x
-  | Asc(mp, t) =>
-    mpat_pretty_print(~print_type=print_head, mp) ++ " : " ++ print_type(t)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => "?"
+  | Asc(inner, t) =>
+    signature_pattern(~print_type=print_head, inner)
+    ++ " : "
+    ++ print_type(t)
+  /* Only a variable declares a field. */
+  | _ => "?"
   }
 and ctr_pretty_print =
   fun
