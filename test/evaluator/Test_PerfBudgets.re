@@ -318,12 +318,11 @@ let mutual_test = () => {
      binder's type on the projecting pattern too, twice the nodes */
   within_budget("mutual recursion", ~budget=29_000, steps);
   within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=4_650, nodes);
-  /* 2892/F17: wherever the types are written, no call casts to them. With a
-     cast at each call it was 9,043 nodes. */
+  /* 2892/F17: with the types at one depth, the projecting pattern need
+     not cast the functions again. With that cast it was 9,043 nodes. */
   List.iter(
     [
       "(e, o) : (Int -> Bool, Int -> Bool)",
-      "(e : Int -> Bool, o : Int -> Bool)",
       "((e : Int -> Bool), o)",
       "^^fold((e : Int -> Bool, o : Int -> Bool))",
     ],
@@ -336,6 +335,56 @@ let mutual_test = () => {
         annotated,
       );
     },
+  );
+  /* With one function left at ?, even the flat binder incurs casts. */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : ?)", ());
+  let (_, nested) = work(~binder="((e : Int -> Bool), o) : (?, ?)", ());
+  within_budget(
+    "nodes: mutual recursion, a type inside another",
+    ~what=Nodes,
+    ~budget=flat * 11 / 10,
+    nested,
+  );
+  /* The functions are checked against the outer ?s. Unrolling the fixpoint
+     casts them to the inner types each time. Count the extra nodes over the
+     same functions checked against those types directly (8,452 vs 4,244). */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : Int -> Bool)", ());
+  let (_, nested) =
+    work(~binder="((e : Int -> Bool), (o : Int -> Bool)) : (?, ?)", ());
+  within_budget(
+    "nodes: mutual recursion, both functions annotated",
+    ~what=Nodes,
+    ~budget=nodes * 11 / 10,
+    flat,
+  );
+  within_budget(
+    "extra nodes: both functions inside (?, ?)",
+    ~what=Nodes,
+    ~budget=4_630,
+    nested - flat,
+  );
+};
+
+/* The same cost without a tuple to unpack (4,629 vs 2,630). */
+let single_recursion_test = () => {
+  let nodes = binder => {
+    let program =
+      Printf.sprintf(
+        "let %s = fun n -> if n == 0 then 0 else f(n - 1) in f(200)",
+        binder,
+      );
+    let (result, _, _, nodes) = work_and_nodes(parse_exp(program));
+    check(dhexp_typ, binder, parse_exp("0"), result);
+    nodes;
+  };
+  let flat = nodes("f : Int -> Int");
+  let nested = nodes("(f : Int -> Int) : ?");
+  within_budget("nodes: single recursion", ~what=Nodes, ~budget=2_900, flat);
+  within_budget(
+    "extra nodes: one function inside ?",
+    ~what=Nodes,
+    ~budget=2_200,
+    nested - flat,
   );
 };
 
@@ -1122,6 +1171,11 @@ let tests = (
       "Mutual recursion: steps and nodes within budget",
       `Quick,
       mutual_test,
+    ),
+    test_case(
+      "Single recursion: nodes within budget",
+      `Quick,
+      single_recursion_test,
     ),
     test_case(
       "An argument that grows from call to call: steps and nodes within budget",
