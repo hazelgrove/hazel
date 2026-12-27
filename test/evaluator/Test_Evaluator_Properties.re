@@ -867,11 +867,6 @@ let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t =
   TermBase.Exp.map_term(~f_exp, exp);
 };
 
-/* Same wrapper the incremental tests use — statics plus elaboration in
- * one call, so both sides of the equation see identical elab terms. */
-let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
-  Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-
 let eval_limited =
     (~prev=IncrEval.empty, ~eval_info, ~step_limit, elab: Exp.t) =>
   Evaluator.evaluate_and_limit(
