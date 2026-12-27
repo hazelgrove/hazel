@@ -4,7 +4,7 @@ open Poly;
 /* Segment cache for paste optimization. When a copy/cut captures a
    complete segment, it's cached here. On paste, if the clipboard text
    matches the cached text, we splice the segment directly instead of
-   reparsing. Cache is set from Page.re on copy/cut. */
+   reparsing. CodeEditable caches whole selections without probes. */
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
 /* Clipboard preprocessing must retain indentation in text bodies,
@@ -69,23 +69,23 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   };
 };
 
-/* Try pasting from segment cache. Returns Some if cache hits and
-   guards pass (caret Outer, no token merging at boundaries).
-   The segment gets fresh IDs to support multiple pastes. */
-let try_segment_paste = (clipboard: string, z: Zipper.t): option(Zipper.t) => {
+/* Reuse a complete copy only if its forms agree with typing here.
+   Give it fresh IDs on every paste. */
+let try_segment_paste =
+    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+  let* (cached, seg) = segment_cache^;
   let trim = Token.trim_leading_code_whitespace;
-  switch (segment_cache^) {
-  | Some((cached, seg)) when String.equal(trim(cached), trim(clipboard)) =>
-    if (z.caret != Outer) {
-      None;
-    } else if (!String.equal(trim(clipboard), "")
-               && !boundary_merges(trim(clipboard), z)) {
-      let (seg, _) = Segment.IDs.replace(seg);
-      Some(Zipper.insert_segment(z, seg));
-    } else {
-      None;
-    }
-  | _ => None
+  let text = trim(clipboard);
+  if (z.caret != Outer
+      || String.is_empty(text)
+      || !String.equal(trim(cached), text)
+      || boundary_merges(text, z)) {
+    None;
+  } else {
+    /* A signature's let can open a different form here. */
+    let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);
+    let (seg, _) = Segment.IDs.replace(seg);
+    Zipper.insert_segment(z, seg);
   };
 };
 
@@ -393,11 +393,9 @@ let join_pieces = (pieces: list(Segment.t)): Segment.t =>
 let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
   to_pieces(~min_segment_size?, str, ~root) |> Option.map(~f=join_pieces);
 
-/* Quick O(n) check that clipboard has balanced parens/brackets/braces.
-   Under the Menhir path unbalanced text just fails to parse and falls
-   back, so this is a cheap pre-filter (skip the parse attempt), not a
-   correctness requirement. Those inside a string, a label or a comment are
-   text. */
+/* An open quote or bracket needs typing at the caret: splicing a
+   segment parsed in isolation leaves the caret after its closing quote.
+   Only comments can carry quoted text across a line break. */
 let has_balanced_delimiters = (s: string): bool => {
   let chars = Token.to_list(s);
   let stack = ref([]);
@@ -409,6 +407,9 @@ let has_balanced_delimiters = (s: string): bool => {
       c =>
         switch (c) {
         | _ when quote^ == Some(c) => quote := None
+        | "\n"
+        | "\r"
+        | "\r\n" when quote^ != Some("#") => quote := None
         | _ when Option.is_some(quote^) => ()
         | _ when Token.is_string_or_comment_delim(c) => quote := Some(c)
         | "(" => stack := [")", ...stack^]
@@ -425,7 +426,7 @@ let has_balanced_delimiters = (s: string): bool => {
         },
     chars,
   );
-  ok^ && List.is_empty(stack^);
+  ok^ && List.is_empty(stack^) && Option.is_none(quote^);
 };
 
 /* Gate for the FastParse paste attempt (segment splice at the caret).
