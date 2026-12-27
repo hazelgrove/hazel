@@ -7,20 +7,24 @@ module Info = StaticsBase.Info;
    The first has the label's place in the tuple, so the later ones are marked. */
 type first_labels = String.Map.t(Label.t);
 let no_labels: first_labels = String.Map.empty;
-let first_labels = (entries: list(TupleEntry.t('e))): first_labels =>
-  List.fold(entries, ~init=no_labels, ~f=(first, entry) =>
-    switch (entry) {
-    | Grammar.Labeled(_, { term: Label(name), _ } as l, _) =>
-      Core.Map.mem(first, name)
-        ? first : Core.Map.set(first, ~key=name, ~data=l)
-    | Labeled(
-        _,
-        { term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
-        _,
-      )
-    | Unlabeled(_) => first
+let first_of_labels = (labels: list(Label.t)): first_labels =>
+  List.fold(labels, ~init=no_labels, ~f=(first, l) =>
+    switch (Label.name(l)) {
+    | Some(name) when !Core.Map.mem(first, name) =>
+      Core.Map.set(first, ~key=name, ~data=l)
+    | Some(_)
+    | None => first
     }
   );
+let first_labels = (entries: list(TupleEntry.t('e))): first_labels =>
+  entries
+  |> List.filter_map(~f=entry =>
+       switch (entry) {
+       | Grammar.Labeled(_, l, _) => Some(l)
+       | Unlabeled(_) => None
+       }
+     )
+  |> first_of_labels;
 /* Told by the label itself, as the labels of a type may have no ids of their
    own */
 let is_repeated = (first: first_labels, l: Label.t): bool =>
@@ -532,10 +536,62 @@ let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
   Typ.closed_if(!is_hole, Unlabeled(ty));
 };
 
+/* A module that is written out has labels of its own too, or no member at all:
+   its members are what the signature is compared with. */
+let is_module_literal = (e: Exp.t): bool =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Module(_) => true
+  | Tuple(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | ModuleExp(_)
+  | Parens(_)
+  | Projector(_) => false
+  };
+
 /* A literal in a branch is as much written where the type is expected as one
    that is the whole expression. */
 let rec gives_labeled_literal = (e: Exp.t): bool =>
   Option.is_some(labeled_literal(e))
+  || is_module_literal(e)
   || List.exists(value_positions(e), ~f=gives_labeled_literal);
 
 /* The labels that are missing around a literal with these entries for it to be
