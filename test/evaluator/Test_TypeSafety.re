@@ -739,6 +739,10 @@ let tests = (
       bound_string
       ++ "(fun (x : Int, y : Int) -> x + y)(_, 1) | Some(f) => f(_, 1) end",
     ),
+    option_bind_fault(
+      "a partial application of a nullary constructor from option_bind",
+      "type T = + A + B(Int) in case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some(A) : Option(T))) | None => (fun (x : Int, y : Int) -> x)(_, 1) | Some(f) => f(_, 1) end",
+    ),
     /* It takes any argument then. Repaired by the new modules. */
     Test_Evaluator_Prelude.known_fault(
       "a parameter's type is unknown outside of the module that has it",
