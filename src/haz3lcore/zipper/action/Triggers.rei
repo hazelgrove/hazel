@@ -3,7 +3,8 @@ let is_refractor_invoke: Tile.t => bool;
 let refractor_of_invoke_token:
   string => option((ProjectorCore.Kind.t, option(string)));
 let invoked_projector: (string, Segment.t) => option(Piece.t);
-let apply_refractors: (list((Util.Id.t, string)), Zipper.t) => Zipper.t;
+let apply_refractors:
+  (list((Util.Id.t, string, bool)), Zipper.t) => Zipper.t;
 let expand_projector: Zipper.t => option(Zipper.t);
 let refractor_to_invoke:
   (~model: string=?, ProjectorCore.Kind.t, Segment.t) => Segment.t;

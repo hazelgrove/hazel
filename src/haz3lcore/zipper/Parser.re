@@ -40,20 +40,12 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
     let last_char = List.last_exn(chars);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
-    let is_gap = (p: Piece.t) =>
-      switch (p) {
-      | Grout({ spaces: 0, _ }) => true
-      | Grout(_)
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => false
-      };
     let z =
       Zipper.update_siblings(
         ((l, r)) =>
           (
-            List.rev(l) |> List.drop_while(~f=is_gap) |> List.rev,
-            List.drop_while(r, ~f=is_gap),
+            List.rev(l) |> List.drop_while(~f=Piece.is_gap) |> List.rev,
+            List.drop_while(r, ~f=Piece.is_gap),
           ),
         z,
       );
@@ -254,17 +246,6 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   );
 };
 
-/* Settle.keep_argument may still group an operator's operands when a
-   tighter operator arrives. Keep that range together. A single operand
-   or a probe inside an already closed tile cannot span a cut here. */
-let open_probe = (z: Zipper.t) =>
-  !List.is_empty(z.refractors.manuals)
-  && List.exists(fst(z.relatives.siblings), ~f=p =>
-       !Piece.is_secondary(p)
-       && !Piece.is_convex(p)
-       && Zipper.has_manual(z, Piece.id(p))
-     );
-
 /* The last place for a cut in the left siblings: the settled pieces, and the
    zipper without them. None if there is none, or no piece before it. */
 let split_settled =
@@ -339,7 +320,6 @@ let split_settled =
     };
   switch (z.relatives) {
   | { ancestors: [_, ..._], _ } => None
-  | { ancestors: [], _ } when open_probe(z) => None
   | { ancestors: [], siblings: (l, r) } =>
     switch (
       go(
@@ -411,8 +391,14 @@ let to_pieces = (~min_segment_size=?, str, ~root) =>
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
+let read_segment = (~min_segment_size=?, str, ~root) => {
+  let+ (pieces, { manuals, _ }) =
+    read_in_pieces(~min_segment_size?, str, ~root);
+  (join_pieces(pieces), manuals);
+};
+
 let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
-  to_pieces(~min_segment_size?, str, ~root) |> Option.map(~f=join_pieces);
+  read_segment(~min_segment_size?, str, ~root) |> Option.map(~f=fst);
 
 /* An open quote or bracket needs typing at the caret: splicing a
    segment parsed in isolation leaves the caret after its closing quote.
@@ -494,14 +480,19 @@ let fast_paste =
       FastParse.parsed_of_text(
         ~materialize=Triggers.invoked_projector,
         ~collect_refractors=true,
-        ~context=z.relatives.siblings,
         ~root,
         clipboard,
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
     | Ok({ segment, refractors }) =>
-      switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
+      switch (
+        FastParse.as_typed(
+          ~separate=true,
+          ~place=Insert.place(z, ~root),
+          segment,
+        )
+      ) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
         Ok(
@@ -531,8 +522,8 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ (pieces, { manuals, _ }) = read_in_pieces(clipboard, ~root);
-  Zipper.insert_segment(z, join_pieces(pieces))
+  let+ (segment, manuals) = read_segment(clipboard, ~root);
+  Zipper.insert_segment(z, segment)
   |> ZipperBase.update_manuals(were => manuals @ were);
 };
 
