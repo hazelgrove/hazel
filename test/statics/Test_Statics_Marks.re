@@ -197,6 +197,32 @@ let type_case = rs => {
   (error, form(around), bad, inside);
 };
 
+let marks_at = (marks, id) =>
+  Id.Map.find(marks, id) |> Option.value(~default=[]);
+
+let ascribed = (t: Typ.t) => G.Exp.asc(G.Exp.empty_hole(), t);
+let marks_of_type = t => collect_errors(statics_unchecked(ascribed(t)));
+
+/* The marks are compared, not only their places, where a product error could hide
+   the unbound name in Nope.b. */
+let lost = mark => QCheck.Test.fail_reportf("lost %s", Mark.show(mark));
+
+/* Every mark that a wrong type has alone is also there inside of another type,
+   at the same id. */
+let a_wrong_type_stays_wrong = ((bad: Typ.t, inside: Typ.t)) => {
+  let within = marks_of_type(inside);
+  Id.Map.for_alli(marks_of_type(bad), ~f=(~key as id, ~data as alone) =>
+    List.for_all(alone, ~f=mark =>
+      List.mem(marks_at(within, id), mark, ~equal=equal_mark) || lost(mark)
+    )
+  );
+};
+
+/* What type_case promises of the type that it puts inside */
+let is_wrong = bad =>
+  !Id.Map.is_empty(marks_of_type(bad))
+  || QCheck.Test.fail_report("the type alone has no mark");
+
 let type_marks = {
   let (aims, count) =
     coverage([
@@ -225,40 +251,19 @@ let type_marks = {
       "sig type",
       "sig module",
     ]);
-  let marks = t =>
-    collect_errors(statics_unchecked(G.Exp.asc(G.Exp.empty_hole(), t)));
-  let show = t =>
-    QCheck_Util.show_core_exp(G.Exp.asc(G.Exp.empty_hole(), t));
+  let show = t => QCheck_Util.show_core_exp(ascribed(t));
   let print = ((_, _, bad, inside)) =>
     show(bad) ++ " inside " ++ show(inside);
   QuickAndSlow.law(
     ~quick=64,
     ~count=1500,
     ~aims,
-    "A wrong type keeps its marks at the same places",
+    "a_wrong_type_stays_wrong",
     QCheck.make(~print, type_case),
     ((error, context, bad, inside)) => {
       count(error);
       count(context);
-      let alone = marks(bad);
-      let within = marks(inside);
-      if (Id.Map.is_empty(alone)) {
-        QCheck.Test.fail_report("the type alone has no mark");
-      };
-      /* Keeping the location alone would let a product error hide
-         the unbound name in Nope.b. Check the marks themselves too. */
-      Id.Map.iteri(
-        alone,
-        ~f=(~key, ~data) => {
-          let found = Id.Map.find(within, key) |> Option.value(~default=[]);
-          List.iter(data, ~f=mark =>
-            if (!List.mem(found, mark, ~equal=equal_mark)) {
-              QCheck.Test.fail_reportf("lost %s", Mark.show(mark));
-            }
-          );
-        },
-      );
-      true;
+      is_wrong(bad) && a_wrong_type_stays_wrong((bad, inside));
     },
   );
 };
@@ -368,9 +373,43 @@ let empty = (term: Any.t) =>
   | _ => false
   };
 
-/* Read the actual terms by id, independently of statics. Looking only
-   through Info would miss any invalid term the checker skipped altogether.
-   Count the items visited as well as the invalid terms. */
+/* Whether `mark` says that `token`, read as the invalid `term`, is none. */
+let names_token = (term: Any.t, token, mark: Mark.t) =>
+  switch (term, mark) {
+  | (TPat(_), TPatNotAVar(NotCapitalized | NotAParameter)) => true
+  | (TPat(_), _) => false
+  /* Other sorts name the token. */
+  | _ => equal_mark(mark, BadToken(token))
+  };
+
+let wrong_or_missing = (sort, token) =>
+  QCheck.Test.fail_reportf(
+    "wrong or missing error for invalid %s %S",
+    sort,
+    token,
+  );
+
+/* Each term that is read as invalid has a mark of its own that names its
+   token. */
+let every_invalid_name_has_an_error = (parsed: Haz3lcore.MakeTerm.t, marks) =>
+  Id.Map.for_alli(parsed.terms, ~f=(~key as id, ~data as term) =>
+    switch (invalid(term)) {
+    | None => true
+    | Some((sort, token)) =>
+      List.exists(marks_at(marks, id), ~f=names_token(term, token))
+      || wrong_or_missing(sort, token)
+    }
+  );
+
+/* No token that was put in the place of a name is read as an empty hole. */
+let no_token_is_lost = (parsed: Haz3lcore.MakeTerm.t, token, replaced) =>
+  Id.Map.for_alli(parsed.terms, ~f=(~key as id, ~data as term) =>
+    !(Id.Set.mem(replaced, id) && empty(term))
+    || QCheck.Test.fail_reportf("reader lost token %S", token)
+  );
+
+/* The terms are those that the reader made: looking only through Info would miss
+   an invalid term that the checker skipped altogether. */
 let token_marks = {
   open Haz3lcore;
   let (aims, count) =
@@ -393,7 +432,7 @@ let token_marks = {
     ~quick=42,
     ~count=1500,
     ~aims,
-    "Each token read as invalid has a mark of its own",
+    "every_invalid_name_has_an_error",
     QCheck.make(
       ~print=((_, (seg, _))) => Printer.of_segment(~holes="?", seg),
       token_case,
@@ -402,46 +441,21 @@ let token_marks = {
       count(token);
       let parsed =
         MakeTerm.from_zip_for_sem(Zipper.unzip(program), ~root=Exp);
-      let marks = lazy(collect_errors(statics_unchecked(parsed.term)));
-      Id.Map.iteri(
+      Id.Map.iter(
         parsed.terms,
-        ~f=(~key, ~data) => {
-          if (Id.Set.mem(replaced, key) && empty(data)) {
-            QCheck.Test.fail_reportf("reader lost token %S", token);
-          };
-          switch ((data: Any.t)) {
+        ~f=term => {
+          switch ((term: Any.t)) {
           | Mod(_) => count("module item")
           | Sig(_) => count("signature item")
           /* Only these two are counted by their sort. */
           | _ => ()
           };
-          Option.iter(
-            invalid(data),
-            ~f=((sort, token)) => {
-              count(sort);
-              let found =
-                Id.Map.find(Lazy.force(marks), key)
-                |> Option.value(~default=[]);
-              let right = (mark: Mark.t) =>
-                switch (data, mark) {
-                | (TPat(_), TPatNotAVar(NotCapitalized | NotAParameter)) =>
-                  true
-                | (TPat(_), _) => false
-                /* Other sorts name the token. */
-                | _ => equal_mark(mark, BadToken(token))
-                };
-              if (!List.exists(found, ~f=right)) {
-                QCheck.Test.fail_reportf(
-                  "wrong or missing error for invalid %s %S",
-                  sort,
-                  token,
-                );
-              };
-            },
-          );
+          Option.iter(invalid(term), ~f=((sort, _)) => count(sort));
         },
       );
-      true;
+      let marks = collect_errors(statics_unchecked(parsed.term));
+      no_token_is_lost(parsed, token, replaced)
+      && every_invalid_name_has_an_error(parsed, marks);
     },
   );
 };
