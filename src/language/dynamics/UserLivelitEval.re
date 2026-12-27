@@ -37,12 +37,21 @@ let step_limit = 100000;
 /* e run within the steps left in [budget], which loses the steps it took.
    A member's run and the walk of its command share one budget (run), so a
    command whose continuations keep answering commands stops as one long
-   run would. */
+   run would.
+
+   The value keeps its closures (keep_closures). A definition's value is
+   a record of closures over the lets before it, each of them closures
+   over the lets before that; with every environment substituted in, each
+   let's code was copied once per path to it, and Gnome Dig's definition
+   became a term of 400,000 nodes, 50 s to make, and each continuation of
+   an update as much again, until node ran out of heap. A closure is run
+   again as it is. */
 let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
   try(
     switch (
       Evaluator.evaluate_counting_work_limited(
         ~step_limit=budget^,
+        ~keep_closures=true,
         ~env=Builtins.env_init,
         e,
       )
