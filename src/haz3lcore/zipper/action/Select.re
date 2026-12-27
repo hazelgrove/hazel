@@ -6,6 +6,12 @@ open Poly;
 let local = (d: Direction.t, z: t): option(t) =>
   if (z.caret == Outer) {
     Zipper.select(d, z);
+  } else if (!Selection.is_empty(z.selection)) {
+    /* The token under an inner focus already belongs to the range.
+       Finish selecting it or remove it, keeping the other end fixed.
+       Moving first would collapse the range onto its anchor. */
+    let z = Zipper.Caret.set(Outer, z);
+    d == z.selection.focus ? Some(z) : Zipper.select(d, z);
   } else if (d == Left) {
     z
     |> Zipper.Caret.set(Outer)

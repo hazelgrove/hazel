@@ -828,12 +828,9 @@ let tests = (
         for (i in 1 to 30_000) {
           ignore(Form.base_molds(["x" ++ Int.to_string(i)]));
         };
-        check(
-          bool,
-          "fewer than 20000 kept",
-          true,
-          Form.remembered_tokens() < 20_000,
-        );
+        let (atomic, base) = Form.remembered_tokens();
+        check(bool, "atomic candidates", true, atomic <= 10_000);
+        check(bool, "base candidates", true, base <= 10_000);
         check(
           list(list(mold_testable)),
           "the same molds afterwards",
