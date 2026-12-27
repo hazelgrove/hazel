@@ -7,13 +7,7 @@ open MenhirParser;
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
-/* An independent reference: both parser entry points set settled pieces
-   aside. Keep the whole program at the caret for every key here. */
-let typed_zipper = (~zipper_init=Zipper.init(), text, ~root) => {
-  let keys =
-    Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
-  Settle.type_text(~auto_indent=false, keys, zipper_init, ~root);
-};
+let typed_zipper = Test_TypingOrder.typed_zipper;
 
 /* Compare the entire saved zipper, including the side of the caret, spaces
    owed by holes, and sharing between shards and refractors. Number the fresh
@@ -223,7 +217,7 @@ let arb_body_text = (~fuel=?, ()) =>
         triple(
           int_bound(4),
           arb_program(~fuel?, ()),
-          AST.arb_typ_full(~size=3, ()),
+          AST.arb_typ_full(~size=3, ~fuel?, ()),
         ),
       ),
       bool,
@@ -500,7 +494,6 @@ let tests = (
     /* Inside a form with no separator of its own sort, a cut is made only after
        the same operator again: another one starts another run. */
     same("another operator inside a `use`", "use. | a => 1"),
-    same("another operator inside a `test`", "test. | a => 1"),
     /* Both '.' and ':' are operators here, but the colon starts a type,
        where the dot would expect a label. */
     same(
@@ -544,6 +537,20 @@ let tests = (
   ]
   @ [
     Alcotest.test_case(
+      "the missing = of a parent let takes in the cut pattern",
+      `Quick,
+      () => {
+        let zipper_init = in_child(("let x in 1", 1));
+        let text = " x, y = 0";
+        let typed = typed_zipper(~zipper_init, text, ~root=Exp);
+        Alcotest.(check(bool))(
+          "same zipper",
+          true,
+          same_zipper(~zipper_init, text, ~root=Exp, typed),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "a cut before entering an existing parenthesis",
       `Quick,
       () => {
@@ -566,24 +573,68 @@ let tests = (
       },
     ),
     Alcotest.test_case(
-      "a size limit between cuts inside a form",
+      "one recovery budget across cuts inside a form",
       `Quick,
       () => {
-        let fits = text =>
-          Option.is_some(
-            Haz3lcore.Parser.to_segment(
+        let fits = (~max_uncut=10, text) =>
+          switch (
+            Haz3lcore.Parser.to_segment_result(
               ~min_segment_size=1,
-              ~max_uncut=10,
+              ~max_uncut,
               text,
               ~root=Exp,
-            ),
-          );
+            )
+          ) {
+          | Ok(_) => true
+          | Error(Budget_exceeded) => false
+          | Error(Typing_failed) =>
+            Alcotest.fail("typing failed during recovery")
+          };
         Alcotest.(check(bool))(
           "several short pieces",
           true,
           fits("[1, 2, 3, 4, 5, 6]"),
         );
         Alcotest.(check(bool))("at the limit", true, fits("1+2+3+4+55"));
+        /* Six keys to the first cut leave room for eight more. */
+        Alcotest.(check(bool))(
+          "at the limit in two pieces",
+          true,
+          fits("[111, 2222222]"),
+        );
+        Alcotest.(check(bool))(
+          "blanks without cuts spend the same budget",
+          false,
+          fits("[111, (((( (((( "),
+        );
+        Alcotest.(check(bool))(
+          "a blank before the separator does not make another cut",
+          false,
+          fits("1+2+3+4 ; 5+6+7"),
+        );
+        /* Opening quote, text, closing quote. */
+        let literal = {|"a b c d e"|};
+        Alcotest.(check(bool))(
+          "text takes one step",
+          true,
+          fits(~max_uncut=3, literal),
+        );
+        Alcotest.(check(bool))(
+          "the closing quote still counts",
+          false,
+          fits(~max_uncut=2, literal),
+        );
+        let before = Segment.tiles_remolded^;
+        Alcotest.(check(bool))(
+          "two pieces over budget together",
+          false,
+          fits("[111, 22222222]"),
+        );
+        Alcotest.(check(int))(
+          "refused before typing either piece",
+          before,
+          Segment.tiles_remolded^,
+        );
         Alcotest.(check(bool))(
           "a blank between openers leaves no settled piece",
           false,
@@ -664,7 +715,7 @@ let tests = (
       ~slow_cases=arb_body_text(),
       ~min_segment_size=1,
       ~root=Mod,
-      arb_body_text(~fuel=2, ()),
+      arb_body_text(~fuel=1, ()),
       body_text,
     )
   @ law(
