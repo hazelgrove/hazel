@@ -15,10 +15,11 @@ open Poly;
    rest of the segment after `->` may include operators that bind looser
    than `fun`, which are NOT part of the body in the parsed term.
 
-   The pretty printer works at the segment level, not the term level. The
-   split_at_comma workaround and precedence-aware infix chains are sufficient
-   for formatting. Full Skel/MakeTerm integration would add complexity for
-   marginal benefit.
+   Unfinished tiles add a dependency in the other direction. Before
+   MakeTerm parses precedence, CanonicalCompletion partitions the segment
+   at blank lines and by relative indentation, and uses line breaks to
+   limit the reach of missing openers. Indentation.level_map sees only
+   the breaks left after layout. It cannot recover a lost boundary.
 
    == On-Demand Tile Decomposition ==
 
@@ -107,7 +108,15 @@ let rec piece_width = (p: Piece.t): int =>
       List.sum((module Int), t.children, ~f=segment_flat_width);
     label_w + children_w;
   | Grout(_) => 1
-  | Secondary(s) => Secondary.length(s)
+  /* Layout replaces these spaces and breaks, even inside nested tiles. */
+  | Secondary({ content: Whitespace(_), _ }) => 0
+  | Secondary(s) =>
+    /* Only the first row shares this line. Counting indentation added
+       to later rows by follow_comments can change the next layout. */
+    switch (String.lsplit2(Secondary.get_string(s.content), ~on='\n')) {
+    | Some((first, _)) => Token.length(first)
+    | None => Secondary.length(s)
+    }
   | Projector(_) => 10
   }
 and segment_flat_width = (seg: Segment.t): int =>
@@ -215,74 +224,8 @@ let output_to_segment = (outputs: list(output)): Segment.t =>
 
 /* === Segment analysis helpers === */
 
-let is_whitespace = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(s) => Secondary.is_space(s) || Secondary.is_linebreak(s)
-  | _ => false
-  };
-
-let is_linebreak = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(s) => Secondary.is_linebreak(s)
-  | _ => false
-  };
-
 let strip_whitespace = (seg: Segment.t): list(Piece.t) =>
-  List.filter(~f=p => !is_whitespace(p), seg);
-
-/* Detect blank lines in original segment.
-   Returns a set of piece IDs that had a blank line (2+ newlines) before them.
-   Uses IDs rather than sequential position so that tile decomposition
-   (which splits one tile into multiple shard pieces sharing the same ID)
-   doesn't cause misalignment. */
-let classify_blank_lines = (seg: Segment.t): Id.Map.t(unit) => {
-  let (_, set) =
-    List.fold_left(
-      ~f=
-        ((newline_count, set), p) =>
-          if (is_whitespace(p)) {
-            (is_linebreak(p) ? newline_count + 1 : newline_count, set);
-          } else {
-            (
-              0,
-              newline_count >= 2
-                ? Id.Map.set(set, ~key=Piece.id(p), ~data=()) : set,
-            );
-          },
-      ~init=(0, Id.Map.empty),
-      seg,
-    );
-  set;
-};
-
-/* Re-insert blank lines into formatted segment based on piece IDs.
-   Inserts a newline before the first occurrence of each flagged ID. */
-let reinsert_blank_lines =
-    (blank_ids: Id.Map.t(unit), formatted: Segment.t): Segment.t => {
-  let nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
-  let rec go = (acc, remaining_ids, formatted) =>
-    switch (formatted) {
-    | [] => List.rev(acc)
-    | [p, ...rest] =>
-      if (is_whitespace(p)) {
-        go([p, ...acc], remaining_ids, rest);
-      } else {
-        let pid = Piece.id(p);
-        if (Id.Map.mem(remaining_ids, pid)) {
-          /* Insert blank line and remove ID so we don't double-insert
-             for other shards of the same decomposed tile */
-          go(
-            [p, nl(), ...acc],
-            Id.Map.remove(remaining_ids, pid),
-            rest,
-          );
-        } else {
-          go([p, ...acc], remaining_ids, rest);
-        };
-      }
-    };
-  go([], blank_ids, formatted);
-};
+  List.filter(~f=p => !Piece.is_whitespace(p), seg);
 
 let is_comment = (p: Piece.t): bool =>
   switch (p) {
@@ -290,46 +233,108 @@ let is_comment = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Comments that were on the SAME LINE as preceding content in the
-   original segment (and only those) may be absorbed onto the previous
-   piece's line. Standalone comments/comment blocks keep their own
-   lines (and hence their preceding blank lines). Set per format run. */
-let absorbable_comments: ref(Id.Map.t(unit)) = ref(Id.Map.empty);
+/* Only comments following content on the same line may be absorbed.
+   Share the original classification across every child and layout pass. */
+type doc_context = {
+  settings,
+  trailing: Id.Map.t(unit),
+};
 
-let classify_trailing_comments = (seg: Segment.t): Id.Map.t(unit) => {
-  let rec go = (acc, same_line, seg: Segment.t) =>
-    switch (seg) {
-    | [] => acc
-    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      go(acc, false, rest)
-    | [Piece.Secondary(w), ...rest] when Secondary.is_space(w) =>
-      go(acc, same_line, rest)
-    | [Piece.Secondary(w) as pc, ...rest] when Secondary.is_comment(w) =>
-      let acc =
-        same_line ? Id.Map.set(acc, ~key=Piece.id(pc), ~data=()) : acc;
-      go(acc, true, rest);
-    | [Piece.Tile(t), ...rest] =>
-      let acc =
-        List.fold_left(
-          ~f=(acc, ch) => go(acc, true, ch),
-          ~init=acc,
-          t.children,
-        );
-      go(acc, true, rest);
-    | [_, ...rest] => go(acc, true, rest)
+let with_soft_semis = (s, soft_semis) => {
+  ...s,
+  settings: {
+    ...s.settings,
+    soft_semis,
+  },
+};
+
+/* A blank line belongs to the next piece, which can be the closing
+   delimiter of a child. Shards share an id, so remember which one.
+   Count breaks in the same walk that finds trailing comments. */
+let shard_index = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) => Tile.l_shard(t)
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => 0
+  };
+
+let classify_breaks = (seg: Segment.t) => {
+  let blanks = ref(Id.Map.empty);
+  let trailing = ref(Id.Map.empty);
+  let before = (lines, key, shard) =>
+    if (lines >= 2) {
+      blanks := Id.Map.add_multi(blanks^, ~key, ~data=shard);
     };
-  go(Id.Map.empty, false, seg);
+  let rec go = (~first=false, lines, seg: Segment.t) =>
+    switch (seg) {
+    | [] => lines
+    | [p, ...rest] when Piece.is_linebreak(p) => go(lines + 1, rest)
+    | [p, ...rest] when Piece.is_space(p) => go(~first, lines, rest)
+    | [p, ...rest] =>
+      before(lines, Piece.id(p), shard_index(p));
+      if (!first && lines == 0 && is_comment(p)) {
+        trailing := Id.Map.set(trailing^, ~key=Piece.id(p), ~data=());
+      };
+      switch (p) {
+      | Tile(t) =>
+        List.iteri(t.children, ~f=(i, child) =>
+          before(go(0, child), t.id, List.nth_exn(t.shards, i + 1))
+        )
+      | Secondary(_)
+      | Grout(_)
+      | Projector(_) => ()
+      };
+      go(0, rest);
+    };
+  /* The first comment in a file is standalone even without a newline. */
+  let end_lines = go(~first=true, 0, seg);
+  (blanks^, trailing^, end_lines >= 2);
+};
+
+/* Keep two breaks at a blank line even where layout chose a space.
+   Also keep a standalone comment on its own line. Otherwise it becomes
+   a trailing comment that the next format can absorb. */
+let restore_breaks =
+    (blank_ids, trailing, blank_end, formatted: Segment.t): Segment.t => {
+  let nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
+  let blank = acc => [
+    nl(),
+    nl(),
+    ...List.drop_while(acc, ~f=Piece.is_whitespace),
+  ];
+  let rec go = (acc, formatted) =>
+    switch (formatted) {
+    | [] => List.rev(blank_end ? blank(acc) : acc)
+    | [p, ...rest] when Piece.is_whitespace(p) => go([p, ...acc], rest)
+    | [p, ...rest] =>
+      let pid = Piece.id(p);
+      let acc =
+        if (List.mem(
+              Id.Map.find_multi(blank_ids, pid),
+              shard_index(p),
+              ~equal=Int.equal,
+            )) {
+          blank(acc);
+        } else if (is_comment(p) && !Id.Map.mem(trailing, pid)) {
+          let acc = List.drop_while(acc, ~f=Piece.is_whitespace);
+          List.is_empty(acc) ? acc : [nl(), ...acc];
+        } else {
+          acc;
+        };
+      go([p, ...acc], rest);
+    };
+  go([], formatted);
 };
 
 /* Absorb leading comment pieces from a piece list.
    Returns (comments, remaining) where comments should stay
    on the same line as the preceding code piece. */
 let absorb_comments =
-    (pieces: list(Piece.t)): (list(Piece.t), list(Piece.t)) => {
+    (trailing, pieces: list(Piece.t)): (list(Piece.t), list(Piece.t)) => {
   let rec go = (acc, pieces) =>
     switch (pieces) {
-    | [p, ...rest]
-        when is_comment(p) && Id.Map.mem(absorbable_comments^, Piece.id(p)) =>
+    | [p, ...rest] when is_comment(p) && Id.Map.mem(trailing, Piece.id(p)) =>
       go([p, ...acc], rest)
     | _ => (List.rev(acc), pieces)
     };
@@ -382,12 +387,12 @@ let find_loosest_prec = (pieces: list(Piece.t)): option(int) =>
 /* Split pieces into operands at operators matching the given precedence.
    Returns (operands, operators) where len(operands) == len(operators) + 1. */
 let split_infix_chain =
-    (prec: int, pieces: list(Piece.t))
+    (prec: int, pieces: list(Piece.t), tail: list(Piece.t))
     : (list(list(Piece.t)), list(Piece.t)) => {
   let rec go = (operands_rev, ops_rev, current_rev, pieces) =>
     switch (pieces) {
     | [] => (
-        List.rev([List.rev(current_rev), ...operands_rev]),
+        List.rev([List.rev_append(current_rev, tail), ...operands_rev]),
         List.rev(ops_rev),
       )
     | [p, ...rest] =>
@@ -514,6 +519,9 @@ let split_at_comma =
   let rec go = (before_rev, pieces) =>
     switch (pieces) {
     | [] => None
+    /* A comma beyond an unfinished opener may still belong to it.
+       Leave it with the operand so its continuation nests there. */
+    | [p, ..._] when !Piece.is_complete(p) => None
     | [p, ...rest] when Piece.is_comma(p) =>
       Some((List.rev(before_rev), p, rest))
     | [p, ...rest] => go([p, ...before_rev], rest)
@@ -525,6 +533,13 @@ let split_at_comma =
 
 let piece_doc = (p: Piece.t): doc => Piece(p, piece_width(p));
 
+/* A line no deeper than an unfinished tile can end its partition.
+   Start its content on the same line, and nest any further breaks
+   within that content. child_doc puts the next partition outside. */
+let following = (p: Piece.t, rest: doc): doc =>
+  Piece.is_complete(p)
+    ? Cat(Break, Group(rest)) : Cat(Space, Nest(indent_unit, Group(rest)));
+
 /* Build doc for a piece followed by trailing comments (Space-separated) */
 let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
   List.fold_left(
@@ -533,12 +548,26 @@ let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
     comments,
   );
 
-/* Helper: build doc for a child segment (recursive) */
-let rec child_doc = (s: settings, child: Segment.t): doc => {
-  let content = strip_whitespace(child);
-  switch (content) {
+/* Ask completion before stripping whitespace, including in a tile's
+   children. A boundary ends the preceding form even when its two sides
+   fit on one line. Give each side its own width decision. */
+let rec child_doc = (s: doc_context, child: Segment.t): doc => {
+  let part = seg =>
+    switch (strip_whitespace(seg)) {
+    /* Completion can drop a leading operator hole. A space after it
+       would then indent the line and change which partition owns it. */
+    | [Grout({ shape: Concave, _ }) as hole, ...rest] =>
+      Cat(piece_doc(hole), Group(segment_to_doc(s, rest)))
+    | pieces => segment_to_doc(s, pieces)
+    };
+  switch (CanonicalCompletion.partition_segment(child)) {
   | [] => Empty
-  | _ => segment_to_doc(s, content)
+  | [(_, _)] => part(child)
+  | parts =>
+    parts
+    |> List.map(~f=((seg, _)) => Group(part(seg)))
+    |> List.intersperse(~sep=HardBreak)
+    |> cats
   };
 }
 
@@ -549,16 +578,11 @@ let rec child_doc = (s: settings, child: Segment.t): doc => {
 
    After layout, Segment.reassemble reconstructs the full tiles from
    the single-shard pieces in the output segment. */
-and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
+and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   let triples = Tile.contained_children(t);
   let last_shard_idx = Tile.arity(t) - 1;
   /* Shard doc: extract a single shard from this tile as a doc node */
   let shard = i => piece_doc(Tile.to_piece(Tile.shard_of(t, i)));
-  /* Fallback for unexpected tile structure: emit whole tile + rest.
-     Must be a thunk to avoid eagerly processing the entire rest segment. */
-  let fallback = () =>
-    cats([piece_doc(Tile.to_piece(t)), segment_to_doc(s, rest)]);
-
   /* Build the body doc (content after the tile in the segment).
      For binding forms (let/type/theorem/in, filter/use-in) we always
      HardBreak before the body so the expression after a trailing `in`
@@ -572,7 +596,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | [p] when is_trailing_hole(p) => cats([HardBreak, piece_doc(p)])
     | _ when is_binding =>
       /* keep trailing comments on the `in` line: `... in # 1 #` */
-      let (comments, rest_after) = absorb_comments(rest);
+      let (comments, rest_after) = absorb_comments(s.trailing, rest);
       let comment_suffix =
         List.fold_left(
           ~f=(acc, c) => Cat(acc, cats([Space, piece_doc(c)])),
@@ -615,21 +639,14 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
           { form: Form.Compound(Parens | Ap | ListLit | ModBody), _ } as dt,
         ),
       ]
-        when s.hanging_delimiters && !List.is_empty(dt.children) =>
+        when s.settings.hanging_delimiters && !List.is_empty(dt.children) =>
       let open_s = Tile.to_piece(Tile.shard_of(dt, 0));
       let close_s = Tile.to_piece(Tile.shard_of(dt, Tile.arity(dt) - 1));
       switch (Tile.contained_children(dt)) {
       | [(_, inner_child, _)] =>
         /* Group so the hanging content goes flat when it fits */
         let { edge, soft_semis } = delimited_breaks(dt, inner_child);
-        let inner =
-          child_doc(
-            {
-              ...s,
-              soft_semis,
-            },
-            inner_child,
-          );
+        let inner = child_doc(with_soft_semis(s, soft_semis), inner_child);
         Some(
           Group(
             cats([
@@ -657,12 +674,22 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         switch (rest2) {
         | [] => Empty
         | _ =>
-          cats([s.soft_semis ? Break : HardBreak, semi_tail_doc(s, rest2)])
+          cats([
+            s.settings.soft_semis ? Break : HardBreak,
+            semi_tail_doc(s, rest2),
+          ])
         },
       ])
     | [] => tile_doc
-    | _ => cats([tile_doc, Break, Group(segment_to_doc(s, rest))])
+    | _ =>
+      cats([
+        tile_doc,
+        following(Tile.to_piece(t), segment_to_doc(s, rest)),
+      ])
     };
+
+  /* A partial tile has only its present shards. Keep it whole. */
+  let fallback = () => tile_with_rest(piece_doc(Tile.to_piece(t)));
 
   switch (t.form) {
   /* Definition forms: let/=/in, type/=/in, theorem/=/in, module/=/in */
@@ -688,12 +715,12 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
          after the arrow; a short whole binding still inlines via the
          enclosing group. */
       let hang_header =
-        switch (binding_content) {
+        switch (List.drop_while(binding_child, ~f=Piece.is_whitespace)) {
         | [Tile(ft), ...fun_body]
             when
               Tile.is_prefix_arrow_form(ft)
               && List.length(ft.children) == 1
-              && !s.break_fun_params
+              && !s.settings.break_fun_params
               && Tile.is_complete(ft) =>
           let prefix_w =
             2
@@ -702,7 +729,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
             + Token.length(Tile.token(t, 1))
             + 2;
           let header_w = piece_width(Tile.to_piece(ft));
-          prefix_w + header_w <= s.width - 12 ? Some((ft, fun_body)) : None;
+          prefix_w + header_w <= s.settings.width - 12
+            ? Some((ft, fun_body)) : None;
         | _ => None
         };
       let binding_doc =
@@ -726,10 +754,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
               header,
               Nest(
                 indent_unit,
-                cats([
-                  Break,
-                  Group(segment_to_doc(s, strip_whitespace(fun_body))),
-                ]),
+                cats([Break, Group(child_doc(s, fun_body))]),
               ),
               in_suffix,
             ]);
@@ -798,7 +823,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       let param_doc = child_doc(s, param_child);
       let header =
         cats([shard(0), Space, param_doc, Space, shard(last_shard_idx)]);
-      if (s.break_fun_params) {
+      if (s.settings.break_fun_params) {
         cats([header, body_doc(false)]);
       } else {
         switch (rest) {
@@ -836,14 +861,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     switch (triples) {
     | [(_, content_child, _)] =>
       let { edge, soft_semis } = delimited_breaks(t, content_child);
-      let inner =
-        child_doc(
-          {
-            ...s,
-            soft_semis,
-          },
-          content_child,
-        );
+      let inner = child_doc(with_soft_semis(s, soft_semis), content_child);
       let delim_doc =
         switch (inner) {
         | Empty => cats([shard(0), shard(last_shard_idx)])
@@ -1024,6 +1042,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
+  | _ when !Tile.is_complete(t) => fallback()
+
   /* Generic multi-keyword tile: interleave shards and children with Break.
      Children get Nest so multi-line children indent relative to keywords. */
   | _ =>
@@ -1052,7 +1072,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
    trailing item needs its own group (else its infix chains inherit the
    broken mode), but grouping a tail that still contains semis would
    let multiple items re-pack onto one line mid-block */
-and semi_tail_doc = (s: settings, after: list(Piece.t)): doc => {
+and semi_tail_doc = (s: doc_context, after: list(Piece.t)): doc => {
   let has_semi = List.exists(~f=Piece.is_semi, after);
   has_semi ? segment_to_doc(s, after) : Group(segment_to_doc(s, after));
 }
@@ -1084,14 +1104,15 @@ and split_at_semi_multi =
    the naive recursion would have built. Branches that wrap the remainder
    in Group (waterfall layout) still recurse, but their depth is bounded
    by term nesting rather than segment length. */
-and segment_to_doc = (s: settings, pieces: list(Piece.t)): doc =>
+and segment_to_doc = (s: doc_context, pieces: list(Piece.t)): doc =>
   seg_loop(s, [], pieces)
 
 /* Wrap accumulated prefix docs (reversed) around the terminal doc */
 and seg_finish = (acc_rev: list(doc), last: doc): doc =>
   List.fold_left(~f=(acc, d) => Cat(d, acc), ~init=last, acc_rev)
 
-and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
+and seg_loop =
+    (s: doc_context, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
   switch (pieces) {
   | [] => seg_finish(acc_rev, Empty)
   | [p] =>
@@ -1123,7 +1144,10 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
         switch (after) {
         | [] => Empty
         | _ =>
-          cats([s.soft_semis ? Break : HardBreak, semi_tail_doc(s, after)])
+          cats([
+            s.settings.soft_semis ? Break : HardBreak,
+            semi_tail_doc(s, after),
+          ])
         },
       ]),
     );
@@ -1134,7 +1158,7 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
      chain tail-recursive). */
   | [p, semi, ...rest] when Piece.is_semi(semi) =>
     let left = cats([piece_doc(p), piece_doc(semi)]);
-    let brk = s.soft_semis ? Break : HardBreak;
+    let brk = s.settings.soft_semis ? Break : HardBreak;
     switch (rest) {
     | [] => seg_finish(acc_rev, left)
     | _ when List.exists(~f=Piece.is_semi, rest) =>
@@ -1159,7 +1183,7 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
      First piece via segment_to_doc(s, [p]) (not piece_doc) so a
      tile-with-children decomposes into a Group, like rest_after below. */
   | [p, comma, ...rest] when Piece.is_comma(comma) =>
-    let (comments, rest_after) = absorb_comments(rest);
+    let (comments, rest_after) = absorb_comments(s.trailing, rest);
     let left =
       List.fold_left(
         ~f=(acc, c) => Cat(acc, cats([Space, piece_doc(c)])),
@@ -1194,12 +1218,14 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,
      and wrap each operand in a Group so tight sub-expressions stay flat. */
-  | [p, op, ...rest] when is_infix(op) =>
-    let all = [p, op, ...rest];
+  | [p, op, ...rest] when is_infix(op) && Piece.is_complete(p) =>
+    /* In `xs |> map(a, b`, keep the comma with the unfinished call.
+       Only operators before it can split the outer chain. */
+    let (chain, tail) = List.split_while(pieces, ~f=Piece.is_complete);
     let chain_doc =
-      switch (find_loosest_prec(all)) {
+      switch (find_loosest_prec(chain)) {
       | Some(prec) =>
-        let (operands, operators) = split_infix_chain(prec, all);
+        let (operands, operators) = split_infix_chain(prec, chain, tail);
         build_infix_chain_doc(s, operands, operators);
       | None =>
         cats([
@@ -1255,7 +1281,7 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
           rest,
         );
       } else {
-        absorb_comments(rest);
+        absorb_comments(s.trailing, rest);
       };
     let p_doc = piece_with_comments(p, comments);
     switch (rest_after) {
@@ -1273,7 +1299,7 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     | _ =>
       seg_finish(
         acc_rev,
-        cats([p_doc, Break, Group(segment_to_doc(s, rest_after))]),
+        cats([p_doc, following(p, segment_to_doc(s, rest_after))]),
       )
     };
   }
@@ -1284,7 +1310,11 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
    Leading comments in each operand are moved to the preceding line
    so that trailing comments stay with their code (e.g., after commas). */
 and build_infix_chain_doc =
-    (s: settings, operands: list(list(Piece.t)), operators: list(Piece.t))
+    (
+      s: doc_context,
+      operands: list(list(Piece.t)),
+      operators: list(Piece.t),
+    )
     : doc =>
   switch (operands) {
   | [] => Empty
@@ -1312,7 +1342,7 @@ and build_infix_chain_doc =
       + List.sum((module Int), operands, ~f=seg =>
           segment_flat_width(seg) + 1
         );
-    let budget = s.width - 8;
+    let budget = s.settings.width - 8;
     if (!is_comma_chain && chain_w > budget) {
       let steps = List.zip_exn(operators, rest_operands);
       let (doc, _) =
@@ -1344,7 +1374,8 @@ and build_infix_chain_doc =
           /* Absorb leading comments from the next operand and keep them
              on the previous line (after the operator/comma). This preserves
              trailing comment style: `x, # comment #\ny` not `x,\n# comment # y` */
-          let (leading_comments, actual_operand) = absorb_comments(operand);
+          let (leading_comments, actual_operand) =
+            absorb_comments(s.trailing, operand);
           let operand_doc = Group(segment_to_doc(s, actual_operand));
           let comment_suffix =
             List.fold_left(
@@ -1369,27 +1400,27 @@ and build_infix_chain_doc =
             } else if (is_label_eq(op)) {
               cats([
                 acc,
-                comment_suffix,
                 Space,
                 piece_doc(op),
+                comment_suffix,
                 Break,
                 operand_doc,
               ]);
             } else if (hangable) {
               cats([
                 acc,
-                comment_suffix,
                 Space,
                 piece_doc(op),
+                comment_suffix,
                 Space,
                 operand_doc,
               ]);
             } else {
               cats([
                 acc,
-                comment_suffix,
                 Break,
                 piece_doc(op),
+                comment_suffix,
                 Space,
                 operand_doc,
               ]);
@@ -1432,51 +1463,94 @@ let tighten_applications = (outputs: list(output)): list(output) => {
 
 let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 1: Detect blank lines in original segment before stripping */
-  let blank_lines = classify_blank_lines(seg);
-  absorbable_comments := classify_trailing_comments(seg);
+  let (blank_lines, trailing, blank_end) = classify_breaks(seg);
 
   /* Step 2: Strip whitespace, build doc */
-  let content = strip_whitespace(seg);
-  switch (content) {
-  | [] => []
-  | _ =>
-    let doc = Group(segment_to_doc(settings, content));
-    /* Step 3: Layout */
-    let outputs = layout(settings.width, 0, [(0, Breaking, doc)]);
-    /* Step 4: Post-process (tight application) */
-    let outputs = tighten_applications(outputs);
-    /* Step 5: Convert to segment */
-    let seg = output_to_segment(outputs);
-    /* Step 6: Re-insert blank lines from original */
-    let seg = reinsert_blank_lines(blank_lines, seg);
-    /* Step 7: Reassemble tiles from single-shard pieces */
-    Segment.reassemble(seg);
-  };
+  let doc =
+    Group(
+      child_doc(
+        {
+          settings,
+          trailing,
+        },
+        seg,
+      ),
+    );
+  /* Step 3: Layout */
+  let outputs = layout(settings.width, 0, [(0, Breaking, doc)]);
+  /* Step 4: Post-process (tight application) */
+  let outputs = tighten_applications(outputs);
+  /* Step 5: Convert to segment */
+  let seg = output_to_segment(outputs);
+  /* Step 6: Restore blank lines and standalone comments */
+  let seg = restore_breaks(blank_lines, trailing, blank_end, seg);
+  /* Step 7: Reassemble tiles from single-shard pieces */
+  Segment.reassemble(seg);
 };
 
+/* A new break or different indentation can *create* a boundary. Missing
+   openers also depend on lines within a partition. Check the completed
+   pieces that MakeTerm would see, including nested tiles and hole shapes.
+   Grout.equal already disregards the fresh ids from regrouting. */
+let completion = seg =>
+  Segment.map_deep(
+    strip_whitespace,
+    CanonicalCompletion.for_make_term(seg).completed_seg,
+  );
+
 /* Main entry point: pretty-print a segment to fit within width columns */
-let prettify =
+let try_prettify =
     (
       ~width: int=default_settings.width,
       ~settings=default_settings,
       seg: Segment.t,
     )
-    : Segment.t => {
-  let out =
-    format_segment(
-      ~settings={
-        ...settings,
-        width,
-      },
-      seg,
-    );
-  /* Canonicalize the indentation of the emitted linebreaks via the
-     editor's single indentation authority, so pretty output is a
-     fixpoint of Format (Indentation.level_map) for every caller */
-  let indent_map = Indentation.level_map(out);
-  Indentation.fix_indentation_in_segment(indent_map, out)
-  |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
+    : option(Segment.t) => {
+  let render = seg => {
+    let out =
+      format_segment(
+        ~settings={
+          ...settings,
+          width,
+        },
+        seg,
+      );
+    Indentation.fix_indentation_in_segment(Indentation.level_map(out), out)
+    |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
+  };
+  let out = render(seg);
+  if (Segment.deep_tile_complete(seg)) {
+    Some(out);
+  } else {
+    /* The indent of a contentless line, for example, can change which
+       partition owns a hole without changing the completed program. Use
+       the proposed lines only if they are themselves stable. */
+    let layout =
+      Segment.map_deep(
+        List.map(~f=(p: Piece.t) =>
+          switch (p) {
+          | Secondary(w) =>
+            Piece.Secondary({
+              ...w,
+              id: Id.invalid,
+            })
+          | Tile(_)
+          | Grout(_)
+          | Projector(_) => p
+          }
+        ),
+      );
+    if (Segment.equal(completion(seg), completion(out))
+        && Segment.equal(layout(out), layout(render(out)))) {
+      Some(out);
+    } else {
+      None;
+    };
+  };
 };
+
+let prettify = (~width=?, ~settings=?, seg) =>
+  try_prettify(~width?, ~settings?, seg) |> Option.value(~default=seg);
 
 /* === Legacy API (used by ExpToSegment.re) === */
 

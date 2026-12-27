@@ -56,5 +56,5 @@ let materialize_one:
 type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
-let for_make_term: Segment.t => (Segment.t, list(shard_record));
+let for_make_term: Segment.t => completion_result;
 let for_editor: Core.Memo.fn(Segment.t, completion_result);

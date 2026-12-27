@@ -1074,7 +1074,12 @@ let tests = (
           let printed = print_seg(exp_to_segment(project(rhs)));
           check(Alcotest.string, text, text, printed);
           let expected = project(parsed_rhs);
-          Test_MakeTerm.exp_check(expected, printed);
+          check(
+            option(testable(Exp.pp, Exp.fast_equal)),
+            printed,
+            Some(expected),
+            Parser.to_term(printed, ~root=Exp),
+          );
           Test_Menhir.menhir_matches(expected, printed);
         };
         let no_label = e => Label.multi_hole([Exp(e)]);
@@ -1216,6 +1221,59 @@ let tests = (
           "Match statement",
           "case x | A => 1| B => 2 end",
           serialized,
+        );
+      },
+    ),
+    /* What the settings hide in an expression is hidden also in the types that
+       hold one, wherever the type stands. */
+    test_case(
+      "An expression in a type prints as it does alone",
+      `Quick,
+      () => {
+        let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+        let settings = {
+          ...exp_to_segment_settings,
+          hide_fixpoints: true,
+        };
+        let without_ascriptions = {
+          ...settings,
+          show_ascriptions: false,
+        };
+        let print = (settings, text) =>
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings,
+              read(text),
+            ),
+          );
+        let in_type = e => [
+          "type t = proof_of " ++ e ++ " end in 1",
+          "type s = { type t = proof_of " ++ e ++ " end } in 1",
+          "type s = { let x : proof_of " ++ e ++ " end } in 1",
+          "type s = { let (x : proof_of " ++ e ++ " end) } in 1",
+          "type s = { let x : { let y : proof_of " ++ e ++ " end } } in 1",
+        ];
+        List.iter(
+          [
+            (settings, "let f = fix f -> 1 in f", "let f = 1 in f"),
+            (
+              without_ascriptions,
+              "let (f : Int) = (1 : Int) in f",
+              "let (f) = (1) in f",
+            ),
+          ],
+          ~f=((settings, e, alone)) => {
+            check(string, e, alone, print(settings, e));
+            List.iter(in_type(e), ~f=text =>
+              check(
+                bool,
+                text ++ " prints as " ++ print(settings, text),
+                true,
+                String.is_substring(print(settings, text), ~substring=alone),
+              )
+            );
+          },
         );
       },
     ),
@@ -2538,6 +2596,10 @@ in f(42)|},
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
     roundtrip_text_test(
+      {|Drv: a quoted name|},
+      {|of_alfa_exp fun $p : $t -> $x end|},
+    ),
+    roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
     ),
@@ -3763,35 +3825,34 @@ let defensive_paren_tests = (
   ],
 );
 
-let result_text = (~show_ascriptions, ~show_fixpoints, src) => {
-  let (info, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
-  let (result, _) =
-    Evaluator.evaluate(
-      ~env=Builtins.env_init,
-      ~eval_info=StandaloneProgram.eval_info(info),
-      elab,
-    );
-  let settings =
-    ExpToSegment.Settings.of_core(
-      ~inline=false,
-      {
-        ...CoreSettings.on,
-        evaluation: {
-          ...CoreSettings.Evaluation.init,
-          show_ascriptions,
-          show_fixpoints,
-          show_fn_bodies: true,
-        },
-      },
-    );
-  ExpToSegment.exp_to_segment(
-    ~ctx=ExpToSegment.in_scope_everywhere,
-    ~settings,
-    result,
-  )
+let value_of = (term: Exp.t): Exp.t => {
+  let (elab, eval_info) = StandaloneProgram.prepare(term);
+  fst(Evaluator.evaluate(~env=Builtins.env_init, ~eval_info, elab));
+};
+
+let as_result = (~core=CoreSettings.on, term: Exp.t): string =>
+  term
+  |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings=ExpToSegment.Settings.of_core(~inline=false, core),
+     )
   |> PrettySegment.prettify
   |> print_seg;
-};
+
+let result_text = (~show_ascriptions, ~show_fixpoints, src) =>
+  AtOnce.exp(src)
+  |> value_of
+  |> as_result(
+       ~core={
+         ...CoreSettings.on,
+         evaluation: {
+           ...CoreSettings.Evaluation.init,
+           show_ascriptions,
+           show_fixpoints,
+           show_fn_bodies: true,
+         },
+       },
+     );
 
 let evaluated_binding_tests = (
   "ExpToSegment: Evaluated bindings",
@@ -4536,11 +4597,6 @@ let hole_operator_tests = (
               "let x = -1 in x(3)",
             );
           check(string, "grouped", "(-1)(3)", text);
-          Test_Menhir.alco_check(
-            "application of a negative value",
-            AtOnce.exp("(-1)(3)"),
-            AtOnce.exp(text),
-          );
         },
       )
     ),
@@ -4693,6 +4749,136 @@ let hole_operator_tests = (
   ],
 );
 
+/* A form that has its delimiters, with one missing inside it, is an operand like
+   any other: the parentheses that the terms around it need are printed, and read
+   back. The terms are built here: one that was read has the parentheses that
+   were typed, and needs no others. */
+module Enclosed = {
+  type t =
+    | Number(int)
+    /* The text of a form that lacks something inside */
+    | Form(string)
+    | BinOp(Operators.op_bin_num, t, t);
+
+  let form = {
+    open QCheck.Gen;
+    let unclosed = opener =>
+      map2(
+        Printf.sprintf("%s%d + %d", opener),
+        int_bound(9),
+        int_bound(9),
+      );
+    let inside = (before, after, opener) =>
+      map(inner => before ++ inner ++ after, unclosed(opener));
+    oneof([
+      inside("[2 + ", "]", "("),
+      inside("[[", "]]", "("),
+      inside("[1, ", "]", "("),
+      inside("{ let y = ", " }", "("),
+      inside("test ", " end", "("),
+      inside("case ", " | _ => 2 end", "("),
+      inside("case 1 | _ => ", " end", "("),
+      inside("f(", ")", "["),
+      inside("let y = ", " in 1", "("),
+      inside("let y = ", " in 1", "["),
+      inside("if ", " then 2 else 3", "("),
+    ]);
+  };
+
+  let rec gen = depth => {
+    open QCheck.Gen;
+    let leaf =
+      oneof([
+        map(n => Number(n), int_bound(9)),
+        map(t => Form(t), form),
+      ]);
+    depth == 0
+      ? leaf
+      : oneof_weighted([
+          (1, leaf),
+          (
+            4,
+            map3(
+              (op, l, r) => BinOp(op, l, r),
+              oneof_list([(Plus: Operators.op_bin_num), Minus, Times]),
+              gen(depth - 1),
+              gen(depth - 1),
+            ),
+          ),
+        ]);
+  };
+
+  let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+
+  let rec term = (t: t): Language.Exp.t =>
+    switch (t) {
+    | Number(n) => IdTagged.FreshGrammar.Exp.int(n)
+    | Form(text) => read(text)
+    | BinOp(op, l, r) =>
+      IdTagged.FreshGrammar.Exp.bin_op(Int(op), term(l), term(r))
+    };
+
+  let print = (~inline=true, term) =>
+    print_seg(
+      ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
+        ~settings=ExpToSegment.Settings.editable(~inline),
+        term,
+      ),
+    );
+
+  let reads_back = t => {
+    let term = term(t);
+    List.for_all([true, false], ~f=inline =>
+      Printed.equal.exp(term, read(print(~inline, term)))
+    );
+  };
+
+  let prints_as = (t, text) => {
+    check(string, "printed", text, print(term(t)));
+    check(bool, "reads back: " ++ text, true, reads_back(t));
+  };
+
+  let tests = (
+    "ExpToSegment.Enclosed",
+    [
+      test_case(
+        "The parentheses around one are printed",
+        `Quick,
+        () => {
+          prints_as(
+            BinOp(
+              Times,
+              BinOp(Plus, Number(1), Form("[2 + (3]")),
+              Number(4),
+            ),
+            "(1 + [2 + (3]) * 4",
+          );
+          prints_as(
+            BinOp(Plus, Number(1), Form("let y = (b in 1")),
+            "1 + (let y = (b in 1)",
+          );
+        },
+      ),
+      test_case(
+        "Parentheses do not part the braces of a module",
+        `Quick,
+        () => {
+          let text = "module M = { let x = 1 in x; 2 } in 2";
+          check(string, "printed", text, print(read(text)));
+        },
+      ),
+      ...QuickAndSlow.law(
+           ~quick=10,
+           ~count=400,
+           "An operand that lacks a delimiter inside reads back",
+           QCheck.make(~print=t => print(term(t)), gen(3)),
+           reads_back,
+         ),
+    ],
+  );
+};
+
 /* An incomplete program prints as typed, without holes or space for the
    delimiters it lacks, and on one line or several it reads back as the same
    term: line breaks tell which operand a missing delimiter comes before. */
@@ -4719,7 +4905,6 @@ let incomplete_layout_tests = (
       "type t = Int",
       "type T = Int\n1",
       "1, 2)",
-      "x + let y = (b in 1",
       "x)\ny)",
       "[1 + (2, 3",
       "(1\n2",
@@ -5469,23 +5654,6 @@ let operator_hole_operand_tests = {
 
 /* ===== Floats read back ===== */
 
-let value_of = (term: Exp.t): Exp.t => {
-  let (_, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elab))
-  |> DHExp.strip_ascriptions;
-};
-
-/* The text of a term, printed as a result is. */
-let as_result = (term: Exp.t): string =>
-  term
-  |> ExpToSegment.exp_to_segment(
-       ~ctx=ExpToSegment.in_scope_everywhere,
-       ~settings=
-         ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
-     )
-  |> Printer.of_segment(~holes="?");
-
 /* Expressions with the floats `f` and `g` in them, and the float each is. */
 let float_contexts: list((string, (float, float) => (Exp.t, float))) =
   IdTagged.FreshGrammar.[
@@ -5681,8 +5849,7 @@ let float_contexts: list((string, (float, float) => (Exp.t, float))) =
 /* `text` parsed and elaborated, as a program is read */
 let elaborated = (text: string): Exp.t =>
   switch (Parser.to_term(text, ~root=Exp)) {
-  | Some(term) =>
-    snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term))
+  | Some(term) => snd(StandaloneProgram.statics_and_elab(term))
   | None => Alcotest.fail("Failed to parse " ++ text)
   };
 
@@ -5787,7 +5954,7 @@ let float_text_tests = (
           /* the equality of float atoms is `FloatUtil.same` */
           let is_it = term =>
             Exp.fast_equal(
-              value_of(term),
+              DHExp.strip_ascriptions(value_of(term)),
               IdTagged.FreshGrammar.Exp.float(float),
             );
           is_it(term)
@@ -5934,6 +6101,7 @@ let all = [
   hole_operator_tests,
   stranded_type_tests,
   incomplete_layout_tests,
+  Enclosed.tests,
   (
     "ExpToSegment: Defensive printing",
     QuickAndSlow.law(

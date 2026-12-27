@@ -27,6 +27,7 @@ let is_secondary: string => bool;
 let is_string: string => bool;
 let empty_string: string;
 let is_string_delim: string => bool;
+let delims: t => (t, t);
 let strip_quotes: (~quote: string=?, string) => string;
 let string_quote: string => string;
 let column_to_grapheme_index: (string, int) => int;

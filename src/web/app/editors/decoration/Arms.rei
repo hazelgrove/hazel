@@ -2,6 +2,30 @@ type path = list(Util.SvgUtil.Path.cmd);
 type positioned_path = (Haz3lcore.Measured.Point.t, path);
 type tile_data =
   list((Haz3lcore.Id.t, Haz3lcore.Mold.t, Haz3lcore.Measured.Shards.t));
+let inner_lines:
+  (
+    ~shard_rows: list(Haz3lcore.Measured.Shards.t),
+    ~hx: float,
+    ~min_col: int
+  ) =>
+  list(positioned_path);
+let l_path:
+  (
+    ~flip: bool,
+    ~min_col: int,
+    ~last: Haz3lcore.Measured.Point.t,
+    ~hx: float,
+    ~first: Haz3lcore.Measured.Point.t
+  ) =>
+  option(positioned_path);
+let r_path:
+  (
+    ~min_col: int,
+    ~first: Haz3lcore.Measured.Point.t,
+    ~hx: float,
+    ~last: Haz3lcore.Measured.Point.t
+  ) =>
+  option(positioned_path);
 let tiles_data:
   (
     ~term_data: Haz3lcore.TermData.t,

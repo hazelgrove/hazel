@@ -65,11 +65,9 @@ let fast_equal_eq =
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-/* fast_equal plus Equality.same_annotations. Recompute/caching gates must use
-   this variant or Equality.syntactic_with_annotations, or lexeme-only and
-   completion-only edits serve stale results (cf. IncrEval.reuse_check). */
-let fast_equal_with_annotations =
-  Equality.with_annotations(fast_equal_eq).exp;
+/* The page must notice where a parenthesis or projector is, as well as
+   changes to lexemes and completion. A probe there can have a new value. */
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.exp;
 
 /* Whether two terms are the same term, one of them perhaps reached at
    runtime: a list built along another path carries a different element
@@ -982,16 +980,20 @@ let tpat_binder = (exp: t): option(TPat.t) =>
  * for an evaluated one, whose value is already put into them. */
 let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
   let found = ref([]);
+  let find = (bound, x) =>
+    if (!List.mem(bound, x, ~equal=String.equal)) {
+      found := [x, ...found^];
+    };
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
-    | Var(x) =>
-      if (!List.mem(bound, x, ~equal=String.equal)) {
-        found := [x, ...found^];
-      }
+    | Var(x) => find(bound, x)
+    /* A derivation term reads the names that it quotes. */
+    | DrvQuote(drv, _) =>
+      List.iter(DrvTermBase.Any.quoted_names(drv), ~f=find(bound))
     | BuiltinFun(x) =>
-      if (include_builtins && !List.mem(bound, x, ~equal=String.equal)) {
-        found := [x, ...found^];
+      if (include_builtins) {
+        find(bound, x);
       }
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
@@ -1051,7 +1053,6 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | DrvQuote(_)
     | Constructor(_)
     | ListLit(_)
     | TypFun(_)
