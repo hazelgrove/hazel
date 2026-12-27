@@ -108,91 +108,6 @@ let unfinished_reads_back =
   };
 };
 
-/* The term does not say which separators are missing. Printing a
-   semicolon can change the sort of a piece in the next item's hole.
-   Still check that the print can be read. */
-let missing_signature_separator = term => {
-  let stranded = (item: Sig.t) =>
-    switch (item.term) {
-    /* A type becomes an expression in x:{type T=w abs a -> b}.
-       A definition becomes a declaration in x:{let x let,
-       x:{let x module or x:{let x type. */
-    | MultiHole([
-        Typ(_) | Exp({ term: Let(_) | ModuleExp(_) | TyAlias(_), _ }),
-      ])
-    /* A stray ascription can attach to the next piece instead:
-       x:{let x : {let a : Int}  x : Int  ); let y : Int}
-       x:{module _ : Int x : Int  (Int, Bool); ()} */
-    | MultiHole([Pat(_), Typ({ term: Parens(_), _ })])
-    | MultiHole([MPat(_), Typ({ term: TypParamAp(_), _ })])
-    /* Two definitions can share a hole after an unfinished type:
-       x:{type _ : {let a : Int}; type ? : () type _ =
-       x:{type _ : {let a : Int}; type _ : _ module x */
-    | MultiHole([
-        Exp({ term: TyAlias(_), _ }),
-        Exp({ term: TyAlias(_) | ModuleExp(_), _ }),
-      ]) =>
-      true
-    /* Check all other items for equality and stable printing. */
-    | _ => false
-    };
-  let found = ref(false);
-  let _ =
-    Exp.map_term(term, ~f_typ=(continue, t: Typ.t) =>
-      switch (t.term) {
-      | Sig([_, ...rest]) when List.exists(rest, ~f=stranded) =>
-        found := true;
-        t;
-      /* A signature can also be nested. */
-      | _ => continue(t)
-      }
-    );
-  found^;
-};
-
-/* Printing added a `;` that nobody typed. */
-let print_adds_separator = (text, term) => {
-  let count = String.count(~f=Char.equal(';'));
-  count(defensive_print(term)) > count(text);
-};
-
-/* The print of the print is the print. */
-let print_holds_still = term => {
-  let print = defensive_print(term);
-  Option.exists(Typed.read(print), ~f=reread =>
-    String.equal(print, defensive_print(reread))
-  );
-};
-
-let without_signature_items =
-  Exp.map_term(~f_typ=(continue, t: Typ.t) =>
-    switch (t.term) {
-    | Sig(_) => {
-        ...t,
-        term: Sig([]),
-      }
-    /* Only signatures are cut out; continue into every other type. */
-    | _ => continue(t)
-    }
-  );
-
-/* Outside its signatures, the print reads back as the same term. */
-let reads_back_outside_signatures = term => {
-  let outside = e => holes_as_text(without_signature_items(e));
-  Option.exists(Typed.read(defensive_print(term)), ~f=reread =>
-    Printed.equal.exp(outside(term), outside(reread))
-  );
-};
-
-/* EXCEPTION, for a case that fails: a `;` missing between two items of a
-   signature is added by the print, and what follows it in the signature can
-   then read in another way. */
-let excused_by_missing_separator = (text, term) =>
-  missing_signature_separator(term)
-  && print_adds_separator(text, term)
-  && print_holds_still(term)
-  && reads_back_outside_signatures(term);
-
 /* Text typed with mistakes prints as text that reads as the same program. */
 let typed_mistakes_read_back = (~on_layout, text, term) =>
   print_reads_back(~typed=text, term)
@@ -200,7 +115,6 @@ let typed_mistakes_read_back = (~on_layout, text, term) =>
 
 let typed_invalid_forms = {
   let layout = ref(0);
-  let separator = ref(0);
   let total = ref(0);
   QuickAndSlow.law(
     ~quick=6,
@@ -223,16 +137,7 @@ let typed_invalid_forms = {
         ignore(
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
-        excused_by_missing_separator(text, term)
-          ? {
-            incr(separator);
-            true;
-          }
-          : typed_mistakes_read_back(
-              ~on_layout=() => incr(layout),
-              text,
-              term,
-            );
+        typed_mistakes_read_back(~on_layout=() => incr(layout), text, term);
       };
     },
   )
@@ -241,15 +146,13 @@ let typed_invalid_forms = {
          () => {
            total := 0;
            layout := 0;
-           separator := 0;
          },
        ~report=
          () =>
            Printf.printf(
-             "Excused of %d inputs: %d where layout changed completion, %d by a missing separator\n%!",
-             total^,
+             "Layout changed completion on %d/%d inputs\n%!",
              layout^,
-             separator^,
+             total^,
            ),
      );
 };
@@ -440,7 +343,8 @@ let now_reads_back = (text: string): bool => {
   };
 };
 
-/* What the law still finds: the law can draw these. */
+/* What the law still finds. It can draw these, so a run at another seed may
+   fail on one. */
 let known_faults =
   List.map(
     [
@@ -449,6 +353,7 @@ let known_faults =
         "y : {let (_ = _) let",
       ),
       ("a line after an unfinished `type` joins it", "x : w {type\n(?) Void"),
+      ("a string left open across a line break", "x \"a\nb\""),
       (
         "a module's let without `=` takes the next item into parentheses",
         "(type A = { let _ !!!; type o = Void; let _ } in 1",
