@@ -7,29 +7,20 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 /* What a livelit draws, as a value: small programs, what they mean, and
    what HazelDOM draws for them. */
 
-/* The constructor names of HTML.t (a rec of a sum) or HTML.attr (a sum). */
-let variant_names = (ty: Typ.t): list(string) => {
-  let of_sum = sm =>
+/* Both constructor tables are the sum bodies before binding m. */
+let variant_names = (ty: Typ.t): list(string) =>
+  switch (Typ.term_of(ty)) {
+  | Sum(sm) =>
     List.filter_map(
       sm,
       ~f=
         fun
         | ConstructorMap.Variant(c, _, _) => Some(c)
         | BadEntry(_) => None,
-    );
-  switch (Typ.term_of(ty)) {
-  | Sum(sm) => of_sum(sm)
-  | Rec(_, body) =>
-    switch (Typ.term_of(body)) {
-    | Sum(sm) => of_sum(sm)
-    /* Not a rec of a sum, so not HTML.t: the test then fails. */
-    | _ => []
-    }
-  /* Neither a sum nor a rec, so neither type read here: the test then
-     fails. */
-  | _ => []
+    )
+  /* A different type shape would make the comparison meaningless. */
+  | _ => fail("expected a sum of constructors")
   };
-};
 
 let sorted = l => List.sort(l, ~compare=String.compare);
 
@@ -57,38 +48,43 @@ let allowed_tests = [
 
 /* Programs, and whether they are well typed. */
 let typing_table: list((string, bool)) = [
-  ({|Text("hi") : HTML(Int)|}, true),
+  ({|let greeting : Html(()) = Div([], [Text("hi")]) in greeting|}, true),
   (
-    {|Div([Class("box"), Style([("color", "red")])], [H1([], [Text("Title")]), Br, Hr([])]) : HTML(Int)|},
+    {|type Msg = + Inc + Dec in let greeting : Html(()) = Div([], [Text("hi")]) in Div([], [greeting]) : Html(Msg)|},
+    false,
+  ),
+  ({|Text("hi") : Html(())|}, true),
+  (
+    {|Div([Class("box"), Style([("color", "red")])], [H1([], [Text("Title")]), Br, Hr([])]) : Html(())|},
     true,
   ),
   (
-    {|Input([Type("range"), Value("5"), OnInput(fun s -> int_of_string(s))]) : HTML(Int)|},
+    {|Input([Type("range"), Value("5"), OnInput(fun s -> int_of_string(s))]) : Html(Int)|},
     true,
   ),
   (
-    {|Node("svg", [Create("width", "10")], [Node("circle", [], [])]) : HTML(Int)|},
+    {|Node("svg", [Create("width", "10")], [Node("circle", [], [])]) : Html(())|},
     true,
   ),
   (
-    {|Button([OnClick(1), OnKeyDown(fun e -> e.key)], [Text("go")]) : HTML(Int)|},
+    {|Button([OnClick(1), OnKeyDown(fun e -> e.key)], [Text("go")]) : Html(Int)|},
     false,
   ),
   ({|OnMouseDownAt(fun (x, y) -> x + y) : Attr(Int)|}, true),
   (
-    {|type Msg = + Inc + Dec in Div([], [Button([OnClick(Inc)], [Text("+")])]) : HTML(Msg)|},
+    {|type Msg = + Inc + Dec in Div([], [Button([OnClick(Inc)], [Text("+")])]) : Html(Msg)|},
     true,
   ),
   (
-    {|type Msg = + Inc + Dec in Div([], [Button([OnClick(5)], [Text("+")])]) : HTML(Msg)|},
+    {|type Msg = + Inc + Dec in Div([], [Button([OnClick(5)], [Text("+")])]) : Html(Msg)|},
     false,
   ),
   ({|OnInput(fun s -> s) : Attr(Int)|}, false),
   ({|Button([OnClick(1)], [Text("go")])|}, true),
-  ({|Text(1) : HTML(Int)|}, false),
-  ({|Div([], [Class("x")]) : HTML(Int)|}, false),
-  ({|Input([Text("x")]) : HTML(Int)|}, false),
-  ({|Img : HTML(Int)|}, false),
+  ({|Text(1) : Html(())|}, false),
+  ({|Div([], [Class("x")]) : Html(())|}, false),
+  ({|Input([Text("x")]) : Html(())|}, false),
+  ({|Img : Html(())|}, false),
 ];
 
 let typing_tests =
@@ -263,15 +259,15 @@ let render_table: list((string, string)) = [
      the element is a marked hole, the attribute is left off. */
   (
     {|Node("my tag", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     {|Node("", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     {|Node("<b>", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     {|Div([Create("a b", "x"), Create("", "x"), Data("a b", "x"), BoolAttr("1>", true), Create("ok", "y")], [])|},
@@ -281,18 +277,18 @@ let render_table: list((string, string)) = [
      have a colon. */
   (
     {|Node("svg", [Create("xml:lang", "en")], [Node("a:", [], []), Node("xml:a", [], [])])|},
-    "svg[xml:lang=en](text[class=hazel-dom-error,y=1em](title('Expected a value of type HTML') '?') text[class=hazel-dom-error,y=1em](title('Expected a value of type HTML') '?'))",
+    "svg[xml:lang=en](text[class=hazel-dom-error,y=1em](title('Expected a value of type Html(?)') '?') text[class=hazel-dom-error,y=1em](title('Expected a value of type Html(?)') '?'))",
   ),
   /* MathML is a namespace virtual_dom cannot make: a marked hole. */
   (
     {|Node("math", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   /* Inside an svg the mark is SVG text: a span there draws nothing. Its y
      keeps it from standing above the svg's top edge, where it is cut off. */
   (
     {|Node("svg", [], [?])|},
-    "svg(text[class=hazel-dom-error,y=1em](title('Expected a value of type HTML') '?'))",
+    "svg(text[class=hazel-dom-error,y=1em](title('Expected a value of type Html(?)') '?'))",
   ),
   /* An attribute that is not one is left off; its sibling and the
      children stay. */
@@ -300,25 +296,25 @@ let render_table: list((string, string)) = [
   /* Constructors without their argument: marked holes. */
   (
     {|Div|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     {|Text|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   /* A constructor that is not an element, and a function: marked holes. */
   (
     "Some(1)",
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     "fun x -> x",
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   /* Not an HTML value: drawn as a marked hole. */
   (
     "1",
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
 ];
 
@@ -1222,8 +1218,8 @@ let tests = (
 );
 
 /* A value of type ty, drawn by following the type, so that a constructor
-   added to HTML or Attr is drawn here too. fuel bounds how deep lists nest,
-   and only a list leads from HTML back to HTML; shortest is the least length
+   added to Html or Attr is drawn here too. fuel bounds how deep lists nest,
+   and only a list leads from Html back to Html; shortest is the least length
    of a list. A Bool is always true: a flag that is false rightly draws
    nothing, which the attribute law below could not tell from an attribute
    that was not read. */
@@ -1239,9 +1235,9 @@ let rec gen_value =
   | Var(name) =>
     switch (TyVar.written(name)) {
     | "m" => pure(Exp.int(1))
-    | "HTML" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.t)
+    | "Html" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.t)
     | "Attr" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.attr)
-    /* Names are an open set; HTML and Attr name no other type outside a
+    /* Names are an open set; Html and Attr name no other type outside a
        handler's payload. */
     | name => failwith("gen_value: no values of the type " ++ name)
     }
@@ -1285,7 +1281,7 @@ let rec gen_value =
     | Some(ty) =>
       map(d => Exp.ap(Forward, ctr, d), gen_value(~fuel, ~shortest, ty))
     };
-  /* HTML and Attr use no other form of type. One that they come to use
+  /* Html and Attr use no other form of type. One that they come to use
      fails here, and needs a case above. */
   | _ => failwith("gen_value: no values of the type " ++ Typ.show(ty))
   };
@@ -1341,7 +1337,7 @@ let type_laws =
   QuickAndSlow.law(
     ~quick=100,
     ~count=300,
-    "every value of type HTML is drawn without a marked hole",
+    "every value of type Html(m) is drawn without a marked hole",
     arb_value(~shortest=0, BuiltinsADT.HTML.t),
     html =>
     List.is_empty(H.select(drawn(html), ~selector=".hazel-dom-error"))
@@ -1349,7 +1345,7 @@ let type_laws =
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=300,
-      "every value of type Attr is read",
+      "every value of type Attr(m) is read",
       /* No list is empty: Classes([]) rightly draws nothing. */
       arb_value(~shortest=1, BuiltinsADT.HTML.attr),
       leaves_a_trace,

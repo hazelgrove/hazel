@@ -4,7 +4,7 @@ open Grammar;
 
 type livelit_name = string;
 
-/* Values of type HTML (BuiltinsADT.HTML), for the built-in livelits to
+/* Values of type Html(m) (BuiltinsADT.HTML), for the built-in livelits to
    draw with. */
 module HtmlValue = {
   open IdTagged.FreshGrammar.Exp;
@@ -130,7 +130,7 @@ module Slider: BuiltinLivelit = {
     };
   };
 
-  /* Drawn as a value of type HTML: the range input,
+  /* Drawn as a value of type Html(m): the range input,
      whose handler makes the SetModel action. */
   let view = (model: model_t, _send_action) => Html(HtmlValue.range(model));
 
@@ -229,7 +229,7 @@ module Emotion: BuiltinLivelit = {
       horizontal: 20,
     };
 
-  /* Drawn as a value of type HTML: an SVG face whose
+  /* Drawn as a value of type Html(m): an SVG face whose
      mouth follows the model, above the range input. */
   let view = (model: model_t, _send_action) => {
     /* Clamped to the slider's range: the model can be any integer, and the

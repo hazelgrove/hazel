@@ -251,7 +251,7 @@ module Event = {
    allowed elements and attributes. Event handlers are values too, and
    what they produce is the msg the renderer dispatches.
 
-   The constructors of HTML and Attr are global, like JSON's, until
+   The constructors of Html and Attr are global, like JSON's, until
    Modules II, when they move into Html and Attr modules, as on
    livelits-mvp-core2. */
 module HTML = {
@@ -260,7 +260,7 @@ module HTML = {
   let msg = () => var_typ("m");
   let items = name => list(TypParamAp(var_typ(name), msg()) |> Typ.fresh);
   let attrs_only = () => items("Attr");
-  let elem_body = () => prod([attrs_only(), items("HTML")]);
+  let elem_body = () => prod([attrs_only(), items("Html")]);
 
   let t: Typ.t =
     sum_type([
@@ -316,7 +316,7 @@ module HTML = {
       /* Any other tag: Node(tag, attrs, children). Made in the SVG
          namespace from an svg down, but not inside a foreignObject, as
          the browser's parser makes it (HazelDOM.namespace_of). */
-      ("Node", Some(prod([string(), attrs_only(), items("HTML")]))),
+      ("Node", Some(prod([string(), attrs_only(), items("Html")]))),
     ]);
 
   let attr: Typ.t =
@@ -997,9 +997,9 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("Either", Either.params, Either.t, Either.body),
   ("JSON", [], JSON.t, JSON.t),
   (
-    "HTML",
+    "Html",
     HTML.params,
-    rec_(builtin_binder("HTML"), Typ.type_function(HTML.params, HTML.t)),
+    rec_(builtin_binder("Html"), Typ.type_function(HTML.params, HTML.t)),
     HTML.t,
   ),
   (

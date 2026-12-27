@@ -7,7 +7,7 @@ open Virtual_dom.Vdom;
 open Language;
 open IdTagged.FreshGrammar;
 
-/* Renders a value of type HTML (BuiltinsADT.HTML) to the page. Only the
+/* Renders a value of type Html(m) (BuiltinsADT.HTML) to the page. Only the
    constructors in the tables below are drawn; anything else draws as a
    marked hole, never as raw markup, so the sum types are the whole list
    of what a livelit may put on the page. From livelits-mvp-core2's
@@ -569,7 +569,7 @@ let kids_namespace = (ns: namespace, tag: string): namespace =>
   | Html => ns
   };
 
-/* Where a node is not a value of type HTML: a marked hole, rather than
+/* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
 let error_node = (~parent: namespace): Node.t =>
   switch (parent) {
@@ -577,7 +577,7 @@ let error_node = (~parent: namespace): Node.t =>
     Node.span(
       ~attrs=[
         Attr.classes(["hazel-dom-error"]),
-        Attr.title("Expected a value of type HTML"),
+        Attr.title("Expected a value of type Html(?)"),
       ],
       [Node.text("?")],
     )
@@ -591,7 +591,7 @@ let error_node = (~parent: namespace): Node.t =>
       [
         Node.create_svg(
           "title",
-          [Node.text("Expected a value of type HTML")],
+          [Node.text("Expected a value of type Html(?)")],
         ),
         Node.text("?"),
       ],

@@ -59,7 +59,7 @@ module type BuiltinLivelit = {
   let update: (action_t, model_t) => model_t;
 
   // View: Vdom(node) for virtual DOM made in OCaml, or Html(value) for a
-  // value of type HTML (BuiltinsADT.HTML), drawn by HazelDOM, whose handlers
+  // value of type Html(m) (BuiltinsADT.HTML), drawn by HazelDOM, whose handlers
   // make actions. Slider and Emotion draw this way.
   let view: (model_t, action_t => Ui_effect.t(unit)) => view;
 
@@ -67,6 +67,15 @@ module type BuiltinLivelit = {
   let size: Util.ProjectorShape.t;
 };
 ```
+
+A view of type `Html(m)` has attributes of type `Attr(m)` and children
+of type `Html(m)`. Here `m` is the type of action the view sends. For
+example, `Button([OnClick(Inc)], [Text("+")])` has type `Html(Msg)` when
+`type Msg = + Inc + Dec`. In the same view, `OnClick(5)` is a type error.
+For a page without events, use the unit type, as in
+`let greeting : Html(()) = Div([], [Text("hi")]) in greeting`.
+A child of an `Html(Msg)` page still needs type `Html(Msg)`, even if it
+has no handlers of its own.
 
 ## Registering a New Livelit
 

@@ -1,7 +1,7 @@
 open Virtual_dom.Vdom;
 open Language;
 
-/* Renders a value of type HTML (BuiltinsADT.HTML) to the page. */
+/* Renders a value of type Html(m) (BuiltinsADT.HTML) to the page. */
 
 /* Where a fired handler's msg goes. */
 type t = {inject: DHExp.t => Ui_effect.t(unit)};
@@ -30,7 +30,7 @@ let namespace_of: (~parent: namespace, string) => namespace;
    foreignObject holds HTML. */
 let kids_namespace: (namespace, string) => namespace;
 
-/* Anything that is not a value of type HTML draws as a marked hole, as
+/* Anything that is not a value of type Html(m) draws as a marked hole, as
    does an element whose tag the DOM refuses, or a math element. An
    attribute that is not a value of type Attr (a hole, say), or names one
    the DOM refuses, is left off its element, and logged to the console. */
