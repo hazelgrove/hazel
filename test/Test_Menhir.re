@@ -338,10 +338,6 @@ let concave_marker_tests = [
     "exp: ascription tighter",
     "1 " ++ h ++ " 2 : Int",
   ),
-  concave_marker_equivalent_test(
-    "exp: ascription then hole",
-    "1 : Int " ++ h ++ " 2",
-  ),
   concave_marker_equivalent_test("exp: in a tuple", "(1 " ++ h ++ " 2, 3)"),
   concave_marker_equivalent_test(
     "exp: rule body absorbs",
@@ -829,20 +825,6 @@ let (parse_cases, agreement_cases, read_back_cases) =
   Fresh.(
     Exp.(
       [
-        test_case("Every word of a form is recognized after a type", `Quick, () =>
-          List.iter(Haz3lcore.Form.forms, ~f=((_, def: Haz3lcore.Form.def)) =>
-            List.iter(def.label, ~f=word =>
-              if (Token.is_wordish(word)) {
-                Alcotest.check(
-                  Alcotest.bool,
-                  word,
-                  true,
-                  FormId.begins_word(word),
-                );
-              }
-            )
-          )
-        ),
         full_parser_test("Integer Literal", int(8), "8"),
         full_parser_test(
           "Fun",

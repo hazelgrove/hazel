@@ -172,17 +172,6 @@ let hole_tpat t1 t2 =
   if has_hole_or_invalid t1 || has_hole_or_invalid t2 then give_up ()
   else BinHoleTPat (t1, t2)
 
-(* A signature's `let`, where the editor does so left of any operator. *)
-let rec sig_pat = function
-  | ConsPat (p1, p2) | BinHolePat (p1, p2) ->
-      if has_invalid p1 then give_up () else sig_pat p2
-  | AscPat (p, _) | ApPat (p, _) -> if has_invalid p then give_up ()
-  | InvalidPat _ | ParenPat _ | EmptyHolePat | WildPat | AtomPat _ | VarPat _
-  | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
-  | LabelPat _ | IndicationPat _ | ExplicitNonlabelPat -> ()
-
-let sig_let p = sig_pat p; SigItemLet p
-
 (* A pattern left of `::` or `:`. After an ascription to a type that is looser
    than those, the editor reads them inside the type: `x : rec t -> t :: y`. *)
 let left_pat = function
@@ -246,35 +235,12 @@ let bin_exp e1 op e2 =
   | FloatOp _ | StringOp _ | BoolOp _ | PolyOp _ ->
       BinExp (left_exp e1, op, e2)
 
-(* Whether an expression has no other form after a type: a literal, or a name
-   that begins no keyword. *)
-let same_after_typ = function
-  | Atom _ -> true
-  | Var name -> not (Language.FormId.begins_word name)
-  | ParenExp _ | LivelitName _ | Constructor (_, _) | ListExp _ | TupleExp _
-  | BinExp (_, _, _) | UnOp (_, _) | Let (_, _, _) | Theorem (_, _, _)
-  | ProofObject _ | Fun (_, _, _) | ForallExp (_, _) | CaseExp (_, _)
-  | Label _ | ExplicitNonlabel | TupLabel (_, _) | Dot (_, _) | ApExp (_, _)
-  | PipelineExp (_, _) | FixF (_, _) | EmptyHole | BinHole (_, _)
-  | Filter (_, _, _) | BuiltinFun _ | Undefined | Seq (_, _) | Test _
-  | HintedTest (_, _) | Deferral | TypFun (_, _) | Cons (_, _)
-  | ListConcat (_, _) | If (_, _, _) | InvalidExp _ | TypAp (_, _)
-  | DynamicErrorHole (_, _) | Use (_, _) | IndicationExp _ | Asc (_, _)
-  | TyAlias (_, _, _) | ModuleExp (_, _, _) | TupleExtension (_, _)
-  | Module _ -> false
-
 (* Expressions around a `⧖`. After a bare ascription the editor reads what
-   follows as a type, `1 : Int ⧖ y`. Only at the start of a program does loading
-   mold Menhir's reading, an expression, so again. *)
-let hole_exp ~at_start (e1, earlier_asc) e2 =
-  let open_asc =
-    earlier_asc ||
-    match exp_end e1 with
-    | Ascription _ -> true
-    | BodyAfterIn | InvalidOperand | OtherExp -> false
-  in
-  if open_asc && not (at_start && same_after_typ e2) then give_up ()
-  else BinHole (e1, e2), open_asc
+   follows as a type, `1 : Int ⧖ y`. *)
+let hole_exp e1 e2 =
+  match exp_end e1 with
+  | Ascription _ -> give_up ()
+  | BodyAfterIn | InvalidOperand | OtherExp -> BinHole (e1, e2)
 
 (* The entries of a list or tuple. A body after `in` takes in the comma after
    it: `[let x = 1 in x, 2]` holds one element. *)
@@ -460,9 +426,8 @@ let mod_exp e =
    `let x : Int y` leaves `y` a type. The editor molds a literal on the
    right (`x : Int ⧖ 1`) as a pattern instead; patOnlyAtom covers
    those, and its first set is disjoint from typ's, so no conflict.
-   An expression ascription's type does not take in a hole: the editor molds
-   a literal there as an expression, and `1 : Int ⧖ y` already reloads as
-   typed. PAT_ASC also lets a type-level `->` or `...` shift instead of
+   An expression ascription's type does not take in a hole: hole_exp gives up
+   on `1 : Int ⧖ y`. PAT_ASC also lets a type-level `->` or `...` shift instead of
    closing the ascription early; the COLON token is declared later, tighter
    than binops, so `a ++ b:T` still attaches to `b`.
    TYP_END: likewise, where a type could end, after a leading plus or in an
@@ -917,18 +882,10 @@ tupExpEntry:
     | e = exp {e}
     | l = expLabel; SINGLE_EQUAL; e = exp {TupLabel(exp_label(l), e)}
 
-%inline exp:
-    | e = expChain { fst e }
-
-(* Carry whether any operand before the last ends in a bare ascription.
-   Projectors disappear, so they preserve the chain too. *)
-expChain:
-    | e = plainExp { e, false }
-    | PROJECTOR_INVOKE; OPEN_PAREN; e = expChain; CLOSE_PAREN { e }
-    | e1 = expChain; CONCAVE_HOLE; e2 = exp { hole_exp ~at_start:($startofs = 0) e1 e2 }
-
-plainExp:
+exp:
     | b = binExp { b }
+    | PROJECTOR_INVOKE; OPEN_PAREN; e = exp; CLOSE_PAREN { e }
+    | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp e1 e2 }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }
     | v = expIdent { Var v }
@@ -1033,7 +990,7 @@ modItem:
     | e = exp { mod_exp e }
 
 sigItem:
-    | LET; p = pat { sig_let p }
+    | LET; p = pat { SigItemLet p }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
     | MODULE; mp = mpat { SigItemModule(mp) }
 

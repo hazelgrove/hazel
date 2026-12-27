@@ -114,6 +114,10 @@ let try_segment_paste =
   };
 };
 
+/* The keys that type a text. */
+let keys_of = (text: string): list(string) =>
+  Token.to_list(Util.StringUtil.unix_linebreaks(text));
+
 /* The next characters to type at once, and those after them: one, but inside a
    string, a comment or a quoted label all that only make it longer. The rest of
    a program after an odd quote is such a token, and typed key by key, each key
@@ -135,7 +139,6 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
       (
         c =>
           !String.contains(c, delim)
-          && !String.is_prefix(c, ~prefix="\r")
           && (Token.is_comment(t) || !String.equal(c, Token.linebreak))
       );
     | _ => (_ => false)
@@ -147,17 +150,22 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
   };
 };
 
-/* Whether the `)` typed last is gone from the left of the caret, with the
-   `^^probe` that it completed. It still ends what it closed: the `in` of
-   `^^probe(1)in` is no part of the `1`. */
-let closed_a_probe = (~last: string, z: Zipper.t): bool =>
-  String.equal(last, ")")
-  && z.caret == Outer
-  && !
-       Option.exists(
-         Zipper.neighbor_token(Left, z),
-         ~f=String.is_suffix(~suffix=")"),
-       );
+/* Whether the key typed last ended an operand that the next one would go on
+   with, or be taken for the end of. A `)` did if it is gone from the left of the
+   caret, with the `^^probe` that it completed: the `in` of `^^probe(1)in` is no
+   part of the `1`. A quote did if the caret is not between quotes: another one
+   opens the `"b"` of `"a""b"`. */
+let ended = (~last: string, z: Zipper.t): bool =>
+  z.caret == Outer
+  && (
+    Token.is_string_or_comment_delim(last)
+    || String.equal(last, ")")
+    && !
+         Option.exists(
+           Zipper.neighbor_token(Left, z),
+           ~f=String.is_suffix(~suffix=")"),
+         )
+  );
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
@@ -174,16 +182,14 @@ let type_keys =
   let (keys, rest) = next_keys(z, cs);
   let z =
     try(
-      keys == ["\r"]
-        ? Some(z)
-        : Settle.type_text(
-            ~loading,
-            ~auto_indent=false,
-            ~apart=closed_a_probe(~last, z),
-            [String.concat(keys)],
-            z,
-            ~root,
-          )
+      Settle.type_text(
+        ~loading,
+        ~auto_indent=false,
+        ~apart=ended(~last, z),
+        [String.concat(keys)],
+        z,
+        ~root,
+      )
     ) {
     | exn =>
       print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
@@ -219,7 +225,7 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.go(~was, zipper_init, ~root)
     ),
-    Token.to_list(str),
+    keys_of(str),
   );
 };
 
@@ -406,9 +412,8 @@ let split_settled =
 let read_in_pieces =
     (~min_segment_size=100, ~loading=false, str: string, ~root)
     : option((list(Segment.t), Refractors.t)) => {
-  /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
-    List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
+    List.mem([Token.space, Token.linebreak], c, ~equal=String.equal);
   let rec go = (~last, settled, chars_since_split, z: Zipper.t, cs) =>
     switch (cs) {
     | [] =>
@@ -429,7 +434,7 @@ let read_in_pieces =
         };
       }
     };
-  go(~last="", [], 0, Zipper.init(), Token.to_list(str));
+  go(~last="", [], 0, Zipper.init(), keys_of(str));
 };
 
 let to_pieces = (~min_segment_size=?, str, ~root) =>

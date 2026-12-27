@@ -3030,27 +3030,17 @@ let compact_source = {
   );
 };
 
-/* A + or ... in an annotation can be read as a type or an expression. */
-let is_ambiguous_annotation = (text, file, paste) =>
-  switch (read_otherwise(Zipper.zip(file), Zipper.zip(paste))) {
-  | Some(((("..." | "+") as first, (_, Exp, _)), (other, (_, Typ, _))))
-  | Some(((("..." | "+") as first, (_, Typ, _)), (other, (_, Exp, _)))) =>
-    String.equal(first, other) && String.contains(text, ':')
-  | _ => false
-  };
-
 let paste_whole = {
   let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  /* Pasting complete compact code must give the same term as loading it. */
+  /* Complete compact code, pasted, is the program that it is in a file. */
   let paste_reads_as_file = (file, paste) =>
     Test_MenhirFuzz.equal_terms(term(file), term(paste));
   let compared = QuickAndSlow.aim(~minimum=480, "compared");
   let skipped = QuickAndSlow.aim("incomplete or rejected by fast parser");
-  let annotation = QuickAndSlow.aim("ambiguous annotation");
   QuickAndSlow.law(
     ~quick=8,
     ~count=800,
-    ~aims=[compared, skipped, annotation],
+    ~aims=[compared, skipped],
     "paste reads complete compact code as a file",
     QCheck.make(~print=Fn.id, compact_source),
     text =>
@@ -3068,11 +3058,8 @@ let paste_whole = {
         PersistentZipper.parse_text(~source="paste", ~root=Exp, text)
         |> Option.value_exn;
       let paste = enter(Pasted, Zipper.init(), text);
+      QuickAndSlow.reach(compared);
       if (paste_reads_as_file(file, paste)) {
-        QuickAndSlow.reach(compared);
-        true;
-      } else if (is_ambiguous_annotation(text, file, paste)) {
-        QuickAndSlow.reach(annotation);
         true;
       } else {
         QCheck.Test.fail_reportf(
@@ -3182,8 +3169,7 @@ let read_at_once = text =>
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let keys =
-        Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
+      let keys = Token.to_list(Util.StringUtil.unix_linebreaks(text));
       let z =
         Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
