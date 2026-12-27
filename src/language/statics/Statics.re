@@ -4972,7 +4972,7 @@ and type_decl_to_info_map =
         };
       switch (site) {
       | Some({ marks: [], user_term, _ }) =>
-        append_mark_typ(m, user_term, [TypWantProduct(ty)])
+        append_mark_typ(m, user_term, [TypWantProduct(user_term)])
         |> Option.value(~default=m)
       | Some(_)
       | None => m

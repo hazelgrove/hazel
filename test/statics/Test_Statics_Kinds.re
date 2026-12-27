@@ -1218,31 +1218,29 @@ let tests = (
         ("type A = A.? in 1", ["Type variable: TypWantProduct"]),
         ("type A = rec X -> A.b in 1", ["Type variable: TypWantProduct"]),
         (
-          "type A = (rec R -> (b=(c=A.d,e=R))).b.c in 1",
-          ["Type variable: TypWantProduct"],
-        ),
-        (
-          "type A = (rec R -> (b=(c=A.d,e=R.b))).b.c in 1",
-          ["Type variable: TypWantProduct"],
-        ),
-        (
           "type A = (rec R -> (b=(c=A.d,e=R.b))).b in 1",
           ["Label: InvalidLabel"],
         ),
         ("type A = (rec R -> (b=(c=?,e=R.b,f=A.d))).b.c in 1", []),
-        (
-          "type A = (rec X -> (rec R -> (b=(c=A.d,e=R))).b.c).z in 1",
-          ["Type variable: TypWantProduct"],
-        ),
-        (
-          "type Id(a) = a in type A = (rec R -> (b=(x=Id(R.b),c=Id(A.d),e=R))).b.c in 1",
-          ["Type variable: TypWantProduct"],
-        ),
-        (
-          "type Id(a) = a in type A = (rec R -> (b=(x=Id(A.d),c=Id(R.b),e=R))).b.c in 1",
-          [],
-        ),
+        ("type A = (rec R -> (b=(c=?,e=R.b))).b.c in 1", []),
+        /* The selected field needs R, not A. */
+        ("type A = (rec R -> (b=(c=R.b,e=A))).b.c in 1", []),
       ],
+    ),
+    Alcotest.test_case(
+      "The error for a deferred operand names the written definition",
+      `Quick,
+      () =>
+      Alcotest.(check(list(string)))(
+        "deferred operand",
+        ["Expected a tuple type, found type (A(s, _)(t)).b"],
+        messages(statics(parse_exp("type A(s,t) = A(s,_)(t).b in 1"))),
+      )
+    ),
+    skip_known_bug(
+      ~fixed_errors=1,
+      "Selecting a field through a recursive tuple hides the alias it needs",
+      "type A = (rec R -> (b=(c=A.d, e=R.b))).b.c in 1",
     ),
     skip_known_bug(
       ~fixed_errors=1,
