@@ -1380,6 +1380,16 @@ let takes_delimiter = (text, from, until): bool => {
 
 let whole = seg => List.is_empty(Segment.incomplete_tiles_deep(seg));
 
+/* A deletion or replacement with complete forms and the same tokens
+   must agree even in a definition or beside a repeated delimiter. */
+let must_compare = (edit, seg, read) =>
+  switch (edit) {
+  | Key(_)
+  | Over(_) =>
+    whole(seg) && List.equal(String.equal, tokens_in(seg), tokens_in(read))
+  | _ => false
+  };
+
 /* An edit can keep tokens separate, keep a delimiter with its former
    owner, or put a keyword where it would have been read differently. */
 let may_read_otherwise = (~before, edit, seg, read) => {
@@ -1466,7 +1476,11 @@ let finished_program_reads_whole = (~observe, ~before, edit, text, z) => {
     true;
   } else {
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-    let skipped = ref(may_read_otherwise(~before, edit, seg, read));
+    let skipped =
+      ref(
+        !must_compare(edit, seg, read)
+        && may_read_otherwise(~before, edit, seg, read),
+      );
     let except = pair => {
       skipped := paired_differently(edit, read, pair);
       skipped^;
