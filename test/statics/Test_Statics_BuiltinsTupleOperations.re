@@ -1562,13 +1562,24 @@ module PositionalArguments = {
              ),
         )
       ),
-      test_case("Repeated argument labels are each marked once", `Quick, () =>
-        reports(
-          "project_labels(tup=(a=1), tup=`a`)",
+      test_case(
+        "Repeated argument labels are each marked once, in part too",
+        `Quick,
+        () =>
+        List.iter(
           [
-            "Unexpected label tup; no labels were expected",
-            "Unexpected label tup; no labels were expected",
+            "select_labels",
+            "project_labels",
+            "omit_labels",
+            "group_by_label",
           ],
+          ~f=name =>
+          List.iter(["?", "_"], ~f=data =>
+            reports(
+              Printf.sprintf("%s(tup=%s, tup=`a`)", name, data),
+              [unexpected("tup"), unexpected("tup")],
+            )
+          )
         )
       ),
       test_case("An unknown argument label is not reported", `Quick, () =>

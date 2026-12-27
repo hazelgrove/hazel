@@ -2489,6 +2489,7 @@ and uexp_to_info_map_core =
           l,
           m,
         );
+      let as_written = args;
       /* The arguments with their labels elaborated */
       let ((label_co_ctxs, m), args) =
         List.fold_map(taken, ~init=([], m), ~f=((co_ctxs, m), arg) =>
@@ -2530,6 +2531,7 @@ and uexp_to_info_map_core =
                let add = add;
              }),
             m,
+            ~as_written,
             args,
           )
         | None =>
