@@ -652,18 +652,12 @@ let expected_labels_of_ana =
   | (None, [] | [_, _, ..._]) => None
   };
 
-/* A piece of a message the cursor inspector also shows: joined to text in
-   ErrorPrint, rendered with label styling in CursorInspector. */
-type message_part =
-  | Text(string)
-  | Label(LabeledTuple.label);
-
 let named_labels_parts =
-    (names: list(LabeledTuple.label)): list(message_part) => [
-  Text(List.length(names) == 1 ? "label " : "labels "),
+    (names: list(LabeledTuple.label)): list(Message.part) => [
+  Message.Text(List.length(names) == 1 ? "label " : "labels "),
   ...List.intersperse(
-       List.map(names, ~f=name => Label(name)),
-       ~sep=Text(", "),
+       List.map(names, ~f=name => Message.Label(name)),
+       ~sep=Message.Text(", "),
      ),
 ];
 
@@ -677,7 +671,7 @@ let named_labels_parts =
    labels. */
 let shape_mismatch_message =
     (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t)
-    : option(list(message_part)) => {
+    : option(list(Message.part)) => {
   let labels = (ty: Typ.t) =>
     switch (MatchedTyp.head(ctx, ty).term) {
     | Prod([_, ..._] as tys) =>
@@ -732,13 +726,19 @@ let shape_mismatch_message =
           );
     switch (sizes, missing) {
     | (None, []) => None
-    | (Some(sizes), []) => Some([Text(sizes)])
+    | (Some(sizes), []) => Some([Message.Text(sizes)])
     | (Some(sizes), [_, ..._]) =>
-      Some([Text(sizes ++ "; missing "), ...named_labels_parts(missing)])
+      Some([
+        Message.Text(sizes ++ "; missing "),
+        ...named_labels_parts(missing),
+      ])
     | (None, [_, ..._]) =>
       Some(
-        [Text("Missing "), ...named_labels_parts(missing)]
-        @ [Text("; expecting "), ...named_labels_parts(expected_names)],
+        [Message.Text("Missing "), ...named_labels_parts(missing)]
+        @ [
+          Message.Text("; expecting "),
+          ...named_labels_parts(expected_names),
+        ],
       )
     };
   | _ => None
@@ -769,7 +769,7 @@ let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
 
 let hidden_label_message =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
-    : option(list(message_part)) => {
+    : option(list(Message.part)) => {
   let all = Option.to_list(ana) @ tys;
   let meet = tys =>
     switch (tys) {
@@ -810,18 +810,24 @@ let hidden_label_message =
     Some(
       switch (missing, unexpected) {
       | ([_, ..._], _) => [
-          Text("missing "),
+          Message.Text("missing "),
           ...named_labels_parts(missing),
         ]
       | ([], [_, ..._]) =>
-        [Text("unexpected "), ...named_labels_parts(unexpected)]
+        [Message.Text("unexpected "), ...named_labels_parts(unexpected)]
         @ (
           List.is_empty(expected)
-            ? [Text("; no labels were expected")]
-            : [Text("; expecting "), ...named_labels_parts(expected)]
+            ? [Message.Text("; no labels were expected")]
+            : [
+              Message.Text("; expecting "),
+              ...named_labels_parts(expected),
+            ]
         )
       /* The same labels, at different places */
-      | ([], []) => [Text("missing "), ...named_labels_parts(in_any(all))]
+      | ([], []) => [
+          Message.Text("missing "),
+          ...named_labels_parts(in_any(all)),
+        ]
       },
     );
   };

@@ -1575,7 +1575,7 @@ let show_edit = ((text, edit)): string =>
     Printf.sprintf(
       "\"%s\", select \"%s\" (%d) and %s \"%s\"",
       text,
-      String.slice(text, from, until),
+      String.sub(text, ~pos=from, ~len=until - from),
       from,
       switch (entry) {
       | Typed => "type"
@@ -3877,6 +3877,7 @@ let probe_files = [
   ("let x = 1 in^^probe(x + 1)", "let x = 1 in^^probe(x + 1)"),
   ("if^^probe(a && b)then 1 else 2", "if^^probe(a && b)then 1 else 2"),
   ("-^^probe(1 + 2)", "-1 + 2"),
+  ("let a = 1 in (a) * ^^probe(a + a)", "let a = 1 in (a) * a + a"),
   ("^^fold(^^probe(1 + 2))", "^^fold(1 + 2)"),
   ("(a : I + A)", "(a : I + A)"),
 ];
@@ -4982,6 +4983,9 @@ let tests = [
         `Quick,
         ("if a then (b else c)", Over(Pasted, 13, 13, "+ d ")),
       ),
+      edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a\r\nb"))),
+      edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a #c# b"))),
+      edit_case(`Quick, ("ax", Type(1, "\n"))),
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
       edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
