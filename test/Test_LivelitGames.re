@@ -259,12 +259,9 @@ let probes =
 let tests = (
   "LivelitGames",
   [
-    /* Pinball's cases ran node out of its 4 GB heap in the quick run (CI,
-       508f5393e6 and 3d9f891740), where Gnome Dig's passed; they are in
-       the full tests until that is found. */
     test_case(
       "Pinball: the program checks",
-      `Slow,
+      `Quick,
       program_checks("pinball-aside.hz", ~name="pinball"),
     ),
     test_case(
@@ -274,7 +271,7 @@ let tests = (
     ),
     test_case(
       "Gnome Dig: init stores a state, updates change it, and the view draws",
-      `Slow,
+      `Quick,
       play(
         ~file="gnome-dig-aside.hz",
         ~name="dig",
@@ -290,7 +287,7 @@ let tests = (
     ),
     test_case(
       "Pinball: init stores a state, updates change it, and the view draws",
-      `Slow,
+      `Quick,
       play(
         ~file="pinball-aside.hz",
         ~name="pinball",
