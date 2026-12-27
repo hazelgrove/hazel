@@ -205,36 +205,40 @@ let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
     List.filter_map(ancestors, ~f=((a: Ancestor.t, _)) =>
       List.mem(fst(a.shards), 0, ~equal=Int.equal) ? Some(a.id) : None
     );
-  let beside = ((pre, suf): Siblings.t, ancestors): Siblings.t => {
+  let beside = ((pre, suf): Siblings.t, ancestors, right): Siblings.t => {
     let was_opened =
       List.filter_map(Segment.incomplete_tiles(pre), ~f=(t: Tile.t) =>
         Tile.has_end(Left, t) ? Some(t.id) : None
       );
     (
       set_free(~opened, pre, Ancestors.sort(root, ancestors)),
-      set_free(
-        ~opened=was_opened @ opened,
-        suf,
-        sort(
-          ~root,
-          {
-            siblings: (pre, suf),
-            ancestors,
-          },
-        ),
-      ),
+      set_free(~opened=was_opened @ opened, suf, right),
     );
   };
   let rec around = (ancestors: Ancestors.t): Ancestors.t =>
     switch (ancestors) {
     | [] => []
     | [(a, sibs), ...outer] => [
-        (a, beside(sibs, outer)),
+        (a, beside(sibs, outer, snd(Ancestor.nibs(a)).sort)),
         ...around(outer),
       ]
     };
+  /* As in Segment.set_free, a label does not set the sort after it. */
+  let right =
+    switch (
+      sort(
+        ~root,
+        {
+          siblings,
+          ancestors,
+        },
+      )
+    ) {
+    | Label => Ancestors.sort(root, ancestors)
+    | other => other
+    };
   let rs = {
-    siblings: beside(siblings, ancestors),
+    siblings: beside(siblings, ancestors, right),
     ancestors: around(ancestors),
   };
   freed^ ? Some(rs) : None;
