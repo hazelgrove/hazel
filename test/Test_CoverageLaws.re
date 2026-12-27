@@ -316,6 +316,14 @@ let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 let covered = (~holes, arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(~holes, _, v));
 
+let surely_covered = (vs, arms, idx) => {
+  let earlier = List.take(arms, idx);
+  let arm = List.nth_exn(arms, idx);
+  List.for_all(vs, ~f=v =>
+    !matches(~holes=true, arm, v) || covered(~holes=false, earlier, v)
+  );
+};
+
 let law = (name, holds) =>
   QuickAndSlow.law(
     ~quick=500,
@@ -404,16 +412,25 @@ let tests = (
       ((ty, arms)) =>
       List.for_all(
         check((ty, arms)).redundant_rows,
-        ~f=idx => {
-          let earlier = List.take(arms, idx);
-          let arm = List.nth_exn(arms, idx);
-          List.for_all(values(ty), ~f=v =>
-            !matches(~holes=true, arm, v)
-            || covered(~holes=false, earlier, v)
-          );
-        },
+        ~f=surely_covered(values(ty), arms),
       )
     ),
+    law("An arm surely covered by earlier arms is redundant", ((ty, arms)) => {
+      let vs = values(ty);
+      /* A foreign arm can hide redundancy later, as in a Bool match
+         with true, false, (1 : ?) and _. Require every arm to fit. */
+      QCheck.assume(
+        List.for_all(arms, ~f=arm =>
+          List.exists(vs, ~f=matches(~holes=true, arm))
+        ),
+      );
+      let redundant_rows = check((ty, arms)).redundant_rows;
+      List.for_alli(arms, ~f=(idx, _) =>
+        List.mem(redundant_rows, idx, ~equal=Int.equal)
+        || !surely_covered(vs, arms, idx)
+      );
+    }),
+    /* Exact repeats must be marked even among arms that fit no value. */
     law("Repeating a hole-free arm is redundant", ((ty, arms)) => {
       let redundant_rows = check((ty, arms)).redundant_rows;
       /* Matching the pattern against itself succeeds except at holes. */
