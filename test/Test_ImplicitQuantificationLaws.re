@@ -1817,6 +1817,26 @@ let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
     Option.is_none(tag)
   );
 
+/* What the reader takes the rest of a type for whose `poly` is left out: with the
+   names that nothing binds quantified in the order in which the text has them. */
+let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
+  let is_unbound = x =>
+    Option.is_none(Ctx.lookup_tvar(ctx, x))
+    && !
+         List.is_empty(
+           ImplicitQuantification.free_tvars(~ctx, [Typ.temp(Var(x))]),
+         );
+  let found =
+    List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
+      List.mem(left_out, x, ~equal=TyVar.equal) || is_unbound(x)
+    );
+  switch (List.map(found, ~f=x => TPat.temp(Var(x)))) {
+  | [] => body
+  | [tp] => Poly(tp, body) |> Typ.temp
+  | [_, _, ..._] as tps => Poly(Tuple(tps) |> TPat.temp, body) |> Typ.temp
+  };
+};
+
 /* A type as a message has it (as does the inspector, by the same two functions),
    what is left of it without its `poly`, and what the text is read as there:
    the type itself, but that the `poly` that is left out binds the variables in
@@ -1836,7 +1856,7 @@ let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
     ? Some((
         Haz3lcore.ErrorPrint.Print.typ_among(ctx, [ty], ty),
         body,
-        snd(ImplicitQuantification.read_as(ctx, ~left_out, body)),
+        read_as(ctx, ~left_out, body),
       ))
     : None;
 };
