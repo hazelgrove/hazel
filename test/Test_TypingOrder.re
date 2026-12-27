@@ -306,12 +306,12 @@ let offset = (z: Zipper.t): int => {
   String.length(print(whole)) + inner;
 };
 
-/* To the left of any hole there: what is typed next then joins the token
-   before it. */
-let rec move_to = (~tries=1000, target, z) => {
+/* Stand before a zero-width hole to reach the preceding character,
+   or after it for forward Delete. */
+let rec move_to = (~tries=1000, ~side=Util.Direction.Left, target, z) => {
   let step = d => perform(z, Move(Local(d, ByChar)));
-  let after_hole =
-    switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
+  let across_hole =
+    switch (z.caret, Zipper.generalized_neighbor(side, z)) {
     | (Outer, Some(Grout(g))) => g.spaces == 0
     | (Outer, Some(Tile(_) | Secondary(_) | Projector(_)) | None)
     | (Inner(_), _) => false
@@ -319,9 +319,11 @@ let rec move_to = (~tries=1000, target, z) => {
   if (tries == 0) {
     z;
   } else if (offset(z) < target) {
-    move_to(~tries=tries - 1, target, step(Right));
-  } else if (offset(z) > target || after_hole) {
-    move_to(~tries=tries - 1, target, step(Left));
+    move_to(~side, ~tries=tries - 1, target, step(Right));
+  } else if (offset(z) > target) {
+    move_to(~side, ~tries=tries - 1, target, step(Left));
+  } else if (across_hole) {
+    move_to(~side, ~tries=tries - 1, target, step(side));
   } else {
     z;
   };
@@ -352,6 +354,7 @@ type case = {
   ranks: list(int),
   entry,
   retyped: int,
+  side: Util.Direction.t,
 };
 
 /* After a quoted label or string, and not inside or right before it.
@@ -401,11 +404,17 @@ let entered = (case: case): Zipper.t => {
      );
 };
 
+let key_name = (side: Util.Direction.t) =>
+  switch (side) {
+  | Left => "Backspace"
+  | Right => "Delete"
+  };
+
 let show_case = (case: case): string => {
   let pieces = pieces(case);
   let list = (~sep, f) => String.concat(~sep, List.map(pieces, ~f));
   Printf.sprintf(
-    "%s, %s as %s, then character %d retyped",
+    "%s, %s as %s, then character %d retyped with %s",
     list(~sep=" ~ ", ((_, p)) => "\"" ++ p ++ "\""),
     switch (case.entry) {
     | Typed => "typed"
@@ -413,6 +422,7 @@ let show_case = (case: case): string => {
     },
     list(~sep=",", ((r, _)) => Int.to_string(r + 1)),
     at(text_of(case.tree), case.retyped),
+    key_name(case.side),
   );
 };
 
@@ -521,12 +531,12 @@ let show_failure = ((stage, difference)): string =>
     }
   );
 
-let retype = (text, i, z) =>
+let retype = (side: Util.Direction.t, text, i, z) =>
   i >= String.length(text)
     ? z
     : z
-      |> move_to(i + 1)
-      |> perform(_, Destruct(Local(Left, ByChar)))
+      |> move_to(~side, Poly.equal(side, Left) ? i + 1 : i)
+      |> perform(_, Destruct(Local(side, ByChar)))
       |> perform(_, Insert(String.of_char(text.[i])));
 
 /* Report the first disagreement in code or term, on entry or after retyping. */
@@ -544,7 +554,9 @@ let first_disagreement = (case: case): option((stage, difference)) => {
     };
   let initial = compare(Entering, () => entered(case));
   Result.bind(initial, ~f=z =>
-    compare(Retyping, () => retype(text, at(text, case.retyped), z))
+    compare(Retyping, () =>
+      retype(case.side, text, at(text, case.retyped), z)
+    )
   )
   |> Result.error;
 };
@@ -650,7 +662,9 @@ type exception_ = {
 
 let leaf = (kind, text) => Node(kind, [Text(text)]);
 
-let example = (~entry=Typed, ~retyped=0, tree, pieces, ranks): case => {
+let example =
+    (~entry=Typed, ~retyped=0, ~side=Util.Direction.Left, tree, pieces, ranks)
+    : case => {
   let n = String.length(text_of(tree));
   assert(String.equal(text_of(tree), String.concat(pieces)));
   let thousandths = i => (i * 1000 + n - 1) / n;
@@ -668,6 +682,7 @@ let example = (~entry=Typed, ~retyped=0, tree, pieces, ranks): case => {
     ranks: List.map(ranks, ~f=r => r - 1),
     entry,
     retyped: thousandths(retyped),
+    side,
   };
 };
 
@@ -780,13 +795,15 @@ let gen_case = (~size): QCheck.Gen.t(case) => {
   let* cuts = list_size(return(two ? 2 : 1), int_bound(1000));
   let* ranks = shuffle_list(two ? [0, 1, 2] : [0, 1]);
   let* typed = bool;
-  let+ retyped = int_bound(999);
+  let* retyped = int_bound(999);
+  let+ side = oneof_list(Util.Direction.[Left, Right]);
   {
     tree,
     cuts,
     ranks,
     entry: typed ? Typed : Pasted,
     retyped,
+    side,
   };
 };
 
@@ -2117,26 +2134,32 @@ type change = {
   at: int,
   word: string,
   into: string,
+  side: Util.Direction.t,
 };
 
-let show_change = ({ text, at, word, into }: change): string =>
+let show_change = ({ text, at, word, into, side }: change): string =>
   Printf.sprintf(
-    "\"%s\", \"%s\" (%d) into \"%s\" and back",
+    "\"%s\", \"%s\" (%d) into \"%s\" and back with %s",
     text,
     word,
     at,
     into,
+    key_name(side),
   );
 
-/* The word becomes the other one, by a Backspace for each letter that differs
-   and then the other's letters. */
-let retype_word = (z, ~at, ~word, ~into): Zipper.t => {
+/* Delete the differing suffix from either end and type the new suffix. */
+let retype_word = (z, ~side: Util.Direction.t, ~at, ~word, ~into): Zipper.t => {
   let same = String.length(String.common_prefix2(word, into));
+  let side = same == String.length(word) ? Util.Direction.Left : side;
+  let start = at + (Poly.equal(side, Left) ? String.length(word) : same);
+  /* Restoring a deleted suffix types at the caret left by deletion.
+     Moving to the same offset could step across a misplaced hole. */
+  let at_start =
+    same == String.length(word) && offset(z) == start
+      ? z : move_to(~side, start, z);
   List.fold(
-    List.range(same, String.length(word)),
-    ~init=move_to(at + String.length(word), z),
-    ~f=(z, _) =>
-    perform(z, Destruct(Local(Left, ByChar)))
+    List.range(same, String.length(word)), ~init=at_start, ~f=(z, _) =>
+    perform(z, Destruct(Local(side, ByChar)))
   )
   |> enter(Typed, _, String.drop_prefix(into, same));
 };
@@ -2180,7 +2203,7 @@ let delimiter_taken_for_change =
     )
   );
 
-let changed_text = ({ text, at, word, into }: change) =>
+let changed_text = ({ text, at, word, into, _ }: change) =>
   String.prefix(text, at)
   ++ into
   ++ String.drop_prefix(text, at + String.length(word));
@@ -2236,9 +2259,10 @@ let changed_back_reads_whole = (text, z) =>
   );
 
 let change_and_restore =
-    (~skipped, { text, at, word, into } as change: change) => {
-  let z = retype_word(enter(Typed, Zipper.init(), text), ~at, ~word, ~into);
-  let back = retype_word(z, ~at, ~word=into, ~into=word);
+    (~skipped, { text, at, word, into, side } as change: change) => {
+  let z =
+    retype_word(enter(Typed, Zipper.init(), text), ~side, ~at, ~word, ~into);
+  let back = retype_word(z, ~side, ~at, ~word=into, ~into=word);
   (
     is_word(word.[0]) && Form.Expansion.is_leading(word)
       ? lost_keyword_frees_its_delimiters(z)
@@ -2247,10 +2271,11 @@ let change_and_restore =
   && changed_back_reads_whole(text, back);
 };
 
-let changed_case = (speed, (text, word, into)) => {
+let changed_case = (~side=Util.Direction.Left, speed, (text, word, into)) => {
   let change = {
     text,
     at: String.substr_index_exn(text, ~pattern=word),
+    side,
     word,
     into,
   };
@@ -2266,6 +2291,7 @@ let changed_case = (speed, (text, word, into)) => {
         let corrected =
           retype_word(
             enter(Typed, Zipper.init(), wrong),
+            ~side,
             ~at=change.at,
             ~word=into,
             ~into=word,
@@ -2354,12 +2380,13 @@ let gen_change = (~size): QCheck.Gen.t(change) => {
       draw();
     } else {
       let* (at, word) = oneof_list(words);
+      let* side = oneof_list(Util.Direction.[Left, Right]);
       let+ into =
         oneof_list(
           delimiter
             ? replacements(word)
             : Form.Expansion.is_leading(word)
-                ? [word ++ "s", word ++ "ter"]
+                ? [word ++ "s", word ++ "ter", String.drop_suffix(word, 1)]
                 : [
                   "letter",
                   "types",
@@ -2375,6 +2402,7 @@ let gen_change = (~size): QCheck.Gen.t(change) => {
         at,
         word,
         into,
+        side,
       };
     };
   };
@@ -4910,7 +4938,10 @@ let tests = [
   ),
   (
     "Typing Order: Changed Words",
-    List.map(changed_words, ~f=changed_case(`Slow, _))
+    [
+      changed_case(~side=Right, `Quick, ("let x = 1 in x", "let", "le")),
+      ...List.map(changed_words, ~f=changed_case(`Slow, _)),
+    ]
     @ changed_word
     @ List.map(["matched_sum", "matched_prod", "matched_arrow"], ~f=name =>
         changed_case(
@@ -4933,21 +4964,24 @@ let tests = [
     "Typing Order: Retyping",
     List.map(retyped, ~f=text =>
       Alcotest.test_case(text, `Slow, () =>
-        String.iteri(
-          text,
-          ~f=(i, _) => {
-            let case = example(~retyped=i, leaf(E, text), [text], [1]);
-            switch (first_disagreement(case)) {
-            | None => ()
-            | Some(failure) =>
-              Alcotest.failf(
-                "%s: %s",
-                show_case(case),
-                show_failure(failure),
-              )
-            };
-          },
-        )
+        String.iteri(text, ~f=(i, _) => {
+          List.iter(
+            Util.Direction.[Left, Right],
+            ~f=side => {
+              let case =
+                example(~side, ~retyped=i, leaf(E, text), [text], [1]);
+              switch (first_disagreement(case)) {
+              | None => ()
+              | Some(failure) =>
+                Alcotest.failf(
+                  "%s: %s",
+                  show_case(case),
+                  show_failure(failure),
+                )
+              };
+            },
+          )
+        })
       )
     ),
   ),
