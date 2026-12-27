@@ -23,6 +23,8 @@ type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type dependencies;
+/* What a result depends on, to keep in its entry: the bindings there are now
+   of the names in the co-context. The next run compares them as clean. */
 let dependencies: (reuse_map, CoCtx.t) => dependencies;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -75,10 +77,7 @@ let copy_descendant_entries:
   t('state);
 let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
-let equal_provenance:
-  (~same_typ: (Typ.t, Typ.t) => bool, provenance, provenance) => bool;
-let make_clean: reuse_map => reuse_map;
-/* Whether an entry's reuse map, given first, is the one there is now. */
+/* Whether two reuse maps bind the same names in the same way. */
 let equal_reuse_map:
   (~same_typ: (Typ.t, Typ.t) => bool, reuse_map, reuse_map) => bool;
 let restrict_to_co_ctx: (reuse_map, CoCtx.t) => reuse_map;
