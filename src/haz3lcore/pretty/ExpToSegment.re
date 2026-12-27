@@ -1089,7 +1089,7 @@ let rec parenthesize =
         pat: parenthesize(pat),
         act,
       }),
-      parenthesize(x),
+      after_delimiter(1, x),
     )
     |> rewrap
   | Filter(Residue(_), x) => x |> parenthesize(~already_paren)
@@ -1213,13 +1213,13 @@ let rec parenthesize =
     TyAlias(
       parenthesize_tpat(tp),
       parenthesize_typ(t) |> paren_typ_at(Precedence.min),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      after_delimiter(2, e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Use(t, e) =>
     Use(
       parenthesize_typ(t) |> paren_typ_at(Precedence.min),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      after_delimiter(1, e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Ap(Forward, e1, e2) =>

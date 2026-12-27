@@ -1146,7 +1146,15 @@ let invalid_input_tests = (
       },
     ),
     test_case("A comma after an unfinished definition", `Quick, () => {
-      List.iter(["(module ? = x y, x", "module x y,"], ~f=text =>
+      List.iter(
+        [
+          "(module ? = x y, x",
+          "module x y,",
+          "(type t = x y, x",
+          "(use Int x, y",
+          "(debug x y, x",
+        ],
+        ~f=text =>
         check(
           bool,
           text,
