@@ -78,7 +78,8 @@ let depends_on_layout = (text, term) =>
 
 /* Completion uses layout. Print over several lines so that an unfinished
    form has the same extent when the editor reads it again. */
-let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
+let unfinished_reads_back =
+    (~on_layout=() => fail("layout-dependent fallback"), typed, term) => {
   let printed =
     ExpToSegment.exp_to_segment(
       ~settings=ExpToSegment.Settings.editable(~inline=false),
@@ -1145,8 +1146,21 @@ let invalid_input_tests = (
         );
       },
     ),
-    test_case("A comma after an unfinished definition", `Quick, () => {
-      List.iter(["(module ? = x y, x", "module x y,"], ~f=text =>
+    test_case("A tuple after a missing delimiter", `Quick, () => {
+      List.iter(
+        [
+          "(module ? = x y, x",
+          "module x y,",
+          "(type t = x y, x",
+          "(use Int x, y",
+          "(debug x y, x",
+          "if f\n1, 2\nelse 3",
+          "hint f\n1, 2\nend",
+          "type T\nInt, Bool\nin 1",
+          "let f\n1, 2\nin 3",
+          "(theorem x = x y, x",
+        ],
+        ~f=text =>
         check(
           bool,
           text,
@@ -1160,10 +1174,27 @@ let invalid_input_tests = (
         ["x:{module x !}", "x:{let x !}", "x:{type t=x !}"],
         ~f=text => {
           let term = Option.value_exn(Typed.read(text));
-          check(bool, text, true, print_reads_back(term));
+          check(bool, text, true, print_reads_back(~typed=text, term));
         },
       )
     }),
+    test_case(
+      "Binary expression following a signature item",
+      `Quick,
+      () => {
+        let text = {|let x : { let a : Int  1 * "a" } = {} in x|};
+        let term = Option.value_exn(Typed.read(text));
+        check(
+          bool,
+          text,
+          true,
+          Exp.fast_equal(
+            term,
+            Option.value_exn(Typed.read(defensive_print(term))),
+          ),
+        );
+      },
+    ),
     ...typed_invalid_forms,
   ],
 );

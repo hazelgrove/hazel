@@ -1045,17 +1045,6 @@ let rec parenthesize =
   let paren_assoc_at = paren_assoc_at(~parenthesization);
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
-  /* Without the preceding delimiter a new pair of tuple parentheses
-     looks like a call on the preceding operand. A line break cannot
-     separate them inside another unfinished form. */
-  let after_delimiter = (index, e) => {
-    let missing =
-      List.exists(exp.annotation.incomplete, ~f=((id, mask)) =>
-        Id.equal(id, Exp.rep_id(exp))
-        && !List.mem(mask.present, index, ~equal=Int.equal)
-      );
-    parenthesize(~already_paren=missing, e);
-  };
   /* For tuples: with Structural, don't auto-wrap in parens */
   let should_auto_wrap_tuple = parenthesization == Defensive;
   /* Menhir reads a tuple, also one of a single labeled entry (`a=1`), only
@@ -1189,15 +1178,15 @@ let rec parenthesize =
   | Let(p, e1, e2) =>
     Let(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      after_delimiter(1, e1) |> paren_at(Precedence.min),
-      after_delimiter(2, e2) |> paren_assoc_at(Precedence.let_),
+      parenthesize(e1) |> paren_at(Precedence.min),
+      parenthesize(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Theorem(p, thm, e) =>
     Theorem(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      after_delimiter(1, thm) |> paren_at(Precedence.min),
-      after_delimiter(2, e) |> paren_assoc_at(Precedence.let_),
+      parenthesize(thm) |> paren_at(Precedence.min),
+      parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | ProofObject(t) =>
@@ -1425,8 +1414,8 @@ let rec parenthesize =
         ~show_ascriptions,
         mp,
       ),
-      after_delimiter(1, def) |> paren_at(Precedence.min),
-      after_delimiter(2, body) |> paren_assoc_at(Precedence.let_),
+      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   };
@@ -5093,7 +5082,8 @@ let missing_shards =
   switch (Id.Map.find(masks, t.id)) {
   | Some({ present, _ }) as mask
       when present != t.shards && is_subsequence(present, t.shards) => mask
-  | _ => None
+  | Some(_)
+  | None => None
   };
 };
 
@@ -5107,9 +5097,23 @@ let rec drop_crossed_parens =
           ~secondary: Settings.secondary_handling,
           ~written: Id.Set.t,
           ~masks,
+          ~after_missing=false,
           seg,
         )
         : Segment.t => {
+  /* A tuple directly after a missing shard would look like an
+     application. Child i follows shard i. The operand outside the
+     tile follows its last shard. */
+  let missing = (t: Tile.t, i) =>
+    Option.exists(missing_shards(masks, t), ~f=mask =>
+      !List.mem(mask.present, i, ~equal=Int.equal)
+    );
+  let follows_missing = before =>
+    switch (List.find(before, ~f=p => !Piece.is_secondary(p))) {
+    | None => after_missing
+    | Some(Tile(t)) => missing(t, Tile.r_shard(t))
+    | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+    };
   let is_open = (p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
@@ -5119,7 +5123,8 @@ let rec drop_crossed_parens =
             ...t,
             shards,
           }
-        | _ => t
+        | Some({ present: [], _ })
+        | None => t
         };
       !Tile.has_end(Left, t)
       /* An unfinished definition with an equals sign needs grouping
@@ -5135,15 +5140,32 @@ let rec drop_crossed_parens =
     switch (p) {
     | Tile(t) =>
       let children =
-        List.map(
-          t.children,
-          ~f=drop_crossed_parens(~secondary, ~written, ~masks),
+        List.mapi(t.children, ~f=(i, child) =>
+          drop_crossed_parens(
+            ~secondary,
+            ~written,
+            ~masks,
+            ~after_missing=missing(t, i),
+            child,
+          )
         );
       switch (t.form, children) {
       | (Compound(Parens), [child])
           when
             !Id.Set.mem(written, t.id)
-            && Segment.exists_deep(child, ~f=is_open) => (
+            && (
+              Segment.exists_deep(child, ~f=is_open)
+              || follows_missing(before)
+              && List.exists(
+                   child,
+                   ~f=
+                     fun
+                     | Tile(t) => Tile.is_comma(t)
+                     | Grout(_)
+                     | Secondary(_)
+                     | Projector(_) => false,
+                 )
+            ) => (
           append_spaced(~secondary, before, child),
           true,
         )
