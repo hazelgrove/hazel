@@ -272,7 +272,8 @@ module Terms = {
       );
     };
     pick([
-      () => Exp(exp(depth)),
+      () =>
+        Exp(pick([() => exp(depth), () => Drv.Exp.fresh(Hole(hole()))])),
       () => Pat(p()),
       () => Typ(t()),
       () => TPat(tp()),
@@ -293,11 +294,7 @@ module Terms = {
        A labeled entry gives even a shallow hole an equals sign. */
     let small = () => {
       let field =
-        Labeled(
-          IdTagged.IdTag.fresh(),
-          IdTagged.fresh(Label("x"): Label.term),
-          Typ.fresh(Unknown(Hole(EmptyHole))),
-        );
+        TupleEntry.labeled("x", Typ.fresh(Unknown(Hole(EmptyHole))));
       [
         Exp(Exp.fresh(EmptyHole)),
         Pat(Pat.fresh(EmptyHole)),
@@ -417,6 +414,15 @@ module Terms = {
           () => Poly(binder(), t()),
           () => TypAbs(binder(), t()),
           () => Sig([signature()]),
+          () =>
+            Sum([
+              Variant(
+                "A",
+                ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+                Some(t()),
+              ),
+              BadEntry(t()),
+            ]),
           () => DrvQuoteTy(Jdmt),
           () =>
             TypParamAp(

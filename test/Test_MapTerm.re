@@ -247,9 +247,9 @@ let holds = (any: Any.t) => {
   true;
 };
 
-/* Identity callbacks cannot tell whether a parent kept its old child
-   after visiting it. Give every callback result a distinct tag and look
-   for exactly those tags in the rebuilt tree. Wrappers have no tag. */
+/* A parent can visit its child and still keep the original. Mark each
+   result with a fresh tag. Give tagless Any results a new enclosing hole.
+   In the shortcut pass only the tags we issued have to be present. */
 let keeps_results = (any: Any.t) => {
   let tags = ref([]);
   let fresh = kind => {
@@ -257,42 +257,53 @@ let keeps_results = (any: Any.t) => {
     tags := [kind(annotation(tag)), ...tags^];
     tag;
   };
-  let f = (continue, node: IdTagged.t(_)) => {
-    ...continue(node),
-    Annotated.annotation: fresh(tag => Node(tag)),
+  let mark = term => {
+    Annotated.term,
+    annotation: fresh(tag => Node(tag)),
   };
-  let rebuilt =
-    switch (any) {
-    | Drv(d) =>
-      Drv.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d)
-      |> DrvGrammar.sexp_of_any_t(annotation)
-    /* The core walk treats derivations as opaque. All other roots use it. */
-    | _ =>
+  let f = (continue, node) => mark(continue(node).Annotated.term);
+  let verify = (all, rebuilt) => {
+    let issued = Hash_set.Poly.of_list(tags^);
+    let keep =
+      fun
+      | Wrapper(_) => false
+      | (Node(_) | Equals(_)) as tag => all || Hash_set.mem(issued, tag);
+    let actual = expected(~wrapped=false, rebuilt);
+    check("Result", tags^, List.filter(actual, ~f=keep));
+    tags := [];
+  };
+  switch (any) {
+  | Drv(d) =>
+    let f_any = (k, a): Drv.Any.t =>
+      Exp(mark(DrvGrammar.Hole(MultiHole([k(a)])): Drv.Exp.term));
+    Drv.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_any, d)
+    |> DrvGrammar.sexp_of_any_t(annotation)
+    |> verify(true);
+  /* All other roots are traversed by the core mapper. */
+  | _ =>
+    let f_any = (k, a): Any.t => Exp(mark(MultiHole([k(a)]): Exp.term));
+    let run = all => {
+      let on = callback => Option.some_if(all, callback);
       Any.map_term(
         ~f_exp=f,
         ~f_pat=f,
-        ~f_typ=f,
-        ~f_tpat=f,
         ~f_rul=f,
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
-        ~f_label=f,
-        ~f_eq=_ => fresh(tag => Equals(tag)),
+        ~f_any,
+        ~f_typ=?on(f),
+        ~f_tpat=?on(f),
+        ~f_label=?on(f),
+        ~f_eq=?on(_ => fresh(tag => Equals(tag))),
         any,
       )
       |> Grammar.sexp_of_any_t(annotation)
+      |> verify(all);
     };
-  let tagged =
-    fun
-    | Node(_)
-    | Equals(_) => true
-    | Wrapper(_) => false;
-  check(
-    "Result",
-    tags^,
-    List.filter(expected(~wrapped=true, rebuilt), ~f=tagged),
-  );
+    run(true);
+    run(false);
+  };
   true;
 };
 
@@ -331,8 +342,9 @@ let shared_type = () => {
    Rules and filters have only one class apiece, so distinguish their
    constructors below. */
 module Coverage = {
-  let name: Sexp.t => string =
+  let rec name: Sexp.t => string =
     fun
+    | List([Atom("Hole"), kind]) => "Hole." ++ name(kind)
     | Atom(c)
     | List([Atom(c), ..._]) => c
     | _ => failwith("Expected a constructor");
@@ -349,9 +361,6 @@ module Coverage = {
     | Exp(c) => ["Exp." ++ name(Exp.sexp_of_cls(c))]
     | Pat(ApCons | ApFunc) => ["Pat.Ap"]
     | Pat(c) => ["Pat." ++ name(Pat.sexp_of_cls(c))]
-    | Typ(Invalid | EmptyHole | MultiHole | SynSwitch | Internal) => [
-        "Typ.Unknown",
-      ]
     | Typ(c) => ["Typ." ++ name(Typ.sexp_of_cls(c))]
     | TPat(c) => ["TPat." ++ name(TPat.sexp_of_cls(c))]
     | Mod(c) => ["Mod." ++ name(Mod.sexp_of_cls(c))]
@@ -359,22 +368,14 @@ module Coverage = {
     | MPat(c) => ["MPat." ++ name(MPat.sexp_of_cls(c))]
     | Label(c) => ["Label." ++ name(Label.sexp_of_cls(c))]
     | Rul(Rule) => ["Rul.Invalid", "Rul.MultiHole", "Rul.Rules"]
-    | Drv(Exp(c)) => [
-        "Drv.Any.Exp",
-        "Drv.Exp." ++ name(Drv.Exp.sexp_of_cls(c)),
-      ]
-    | Drv(Pat(c)) => [
-        "Drv.Any.Pat",
-        "Drv.Pat." ++ name(Drv.Pat.sexp_of_cls(c)),
-      ]
-    | Drv(Typ(c)) => [
-        "Drv.Any.Typ",
-        "Drv.Typ." ++ name(Drv.Typ.sexp_of_cls(c)),
-      ]
-    | Drv(TPat(c)) => [
-        "Drv.Any.TPat",
-        "Drv.TPat." ++ name(Drv.TPat.sexp_of_cls(c)),
-      ];
+    | Drv(c) =>
+      switch (Drv.Any.sexp_of_cls(c)) {
+      | List([Atom(sort), cls]) => [
+          "Drv.Any." ++ sort,
+          "Drv." ++ sort ++ "." ++ name(cls),
+        ]
+      | _ => failwith("Expected a derivation sort and class")
+      };
 
   let check = () => {
     let missing =
@@ -383,11 +384,19 @@ module Coverage = {
         List.concat_map(Cls.all, ~f=required)
         @ List.map(Sort.all, ~f=s => "Any." ++ name(Sort.sexp_of_t(s))),
       );
+    let ignore_tag = _ => Sexp.Atom("");
+    let labeled =
+      name(TupleEntry.sexp_of_t(ignore_tag, TupleEntry.labeled("x", ())));
+    let entry = v =>
+      "Sum." ++ name(ConstructorMap.sexp_of_variant(ignore_tag, v));
+    let require = Hash_set.add(missing);
+    require(labeled);
+    require(entry(Variant("A", ConstructorMap.empty_variant_ann, None)));
+    require(entry(BadEntry()));
     Printf.printf("Checking %d constructors\n", Hash_set.length(missing));
     let seen = Hash_set.remove(missing);
     /* Read the actual constructor, including transparent parentheses and
        projectors. The callbacks supply the sort for names like Invalid. */
-    let ignore_tag = _ => Sexp.Atom("");
     let note = (sort, sexp_of, continue, node) => {
       seen(sort ++ "." ++ name(sexp_of(node.Annotated.term)));
       continue(node);
@@ -441,6 +450,14 @@ module Coverage = {
       };
       note("Exp", Grammar.sexp_of_exp_term(ignore_tag), continue, e);
     };
+    let f_typ = (continue, t: Typ.t) => {
+      switch (t.term) {
+      | Sum(entries) => List.iter(entries, ~f=v => seen(entry(v)))
+      /* Every type is recorded by its class below. Only sums have entries here. */
+      | _ => ()
+      };
+      note("Typ", t => Typ.sexp_of_cls(Typ.cls_of_term(t)), continue, t);
+    };
     let f_rul = (continue, r: Rul.t) => {
       seen(
         switch (r.term) {
@@ -457,7 +474,12 @@ module Coverage = {
         ~f_exp,
         ~f_rul,
         ~f_pat=note("Pat", Grammar.sexp_of_pat_term(ignore_tag)),
-        ~f_typ=note("Typ", Grammar.sexp_of_typ_term(ignore_tag)),
+        ~f_typ,
+        ~f_eq=
+          tag => {
+            seen(labeled);
+            tag;
+          },
         ~f_tpat=note("TPat", Grammar.sexp_of_tpat_term(ignore_tag)),
         ~f_mod=note("Mod", Grammar.sexp_of_mod_term(ignore_tag)),
         ~f_sig=note("Sig", Grammar.sexp_of_sig_term(ignore_tag)),
@@ -492,7 +514,7 @@ let tests = (
     holds,
   )
   @ QuickAndSlow.law(
-      ~quick=320,
+      ~quick=180,
       ~count=10000,
       "The rebuilt term keeps every tag returned by a callback",
       cases(2),
