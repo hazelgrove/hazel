@@ -1576,19 +1576,22 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
+  let fresh = (~mk_id, ~renaming, id) =>
+    switch (Id.Map.find(renaming^, id)) {
+    | Some(id) => id
+    | None =>
+      let new_id = mk_id();
+      renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+      new_id;
+    };
+
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
-  let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
-    let renaming = ref(Id.Map.empty);
-    let fresh = id =>
-      switch (Id.Map.find(renaming^, id)) {
-      | Some(id) => id
-      | None =>
-        let new_id = Id.mk();
-        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
-        new_id;
-      };
+  let replace =
+      (~mk_id=Id.mk, ~renaming=ref(Id.Map.empty), seg: t)
+      : (t, Id.Map.t(Id.t)) => {
+    let fresh = fresh(~mk_id, ~renaming);
     let rec segment = (seg: t): t => List.map(~f=piece, seg)
     and piece = (p: Piece.t): Piece.t =>
       switch (p) {

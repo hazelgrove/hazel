@@ -801,34 +801,6 @@ let waiting_code_test = () =>
    fixed names, so the counts are the same on every run. */
 let edit_among_others_test = () => {
   open Haz3lcore;
-  let named = (round: int, z: Zipper.t): Zipper.t => {
-    let n = ref(0);
-    let id = () => {
-      incr(n);
-      Util.Id.mk_str(Printf.sprintf("%d/%d", round, n^));
-    };
-    let rename = (p: Piece.t): Segment.t => [
-      switch (p) {
-      | Tile(t) =>
-        Tile({
-          ...t,
-          id: id(),
-        })
-      | Grout(g) =>
-        Grout({
-          ...g,
-          id: id(),
-        })
-      | Secondary(w) =>
-        Secondary({
-          ...w,
-          id: id(),
-        })
-      | Projector(_) => p
-      },
-    ];
-    ZipperBase.MapPiece.go(rename, z);
-  };
   let parse = z => {
     ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
     ignore(MakeTerm.go(Zipper.unselect_and_zip(z)));
@@ -836,7 +808,18 @@ let edit_among_others_test = () => {
   let program = EditorWork.zipper_of(EditorWork.let_chain(100));
   let edited = EditorWork.(perform(program, edit));
   let twice = EditorWork.(perform(edited, edit @ [Insert("2")]));
-  let versions = i => List.map([program, edited, twice], ~f=named(i));
+  let versions = round => {
+    let n = ref(0);
+    let mk_id = () => {
+      incr(n);
+      Util.Id.mk_str(Printf.sprintf("%d/%d", round, n^));
+    };
+    let renaming = ref(Util.Id.Map.empty);
+    List.map(
+      [program, edited, twice],
+      ~f=EditorWork.fresh_copy(~mk_id, ~renaming),
+    );
+  };
   let round = (i: int): list(int) => {
     let versions = versions(i);
     parse(List.hd_exn(versions));

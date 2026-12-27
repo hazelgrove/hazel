@@ -70,7 +70,21 @@ let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let is_padded: t => bool;
 module IDs: {
-  let replace: Piece.segment => (t, Util.Id.Map.t(Util.Id.t));
+  /* Share a renaming across segments, open ancestors and edits. */
+  let fresh:
+    (
+      ~mk_id: unit => Util.Id.t,
+      ~renaming: ref(Util.Id.Map.t(Util.Id.t)),
+      Util.Id.t
+    ) =>
+    Util.Id.t;
+  let replace:
+    (
+      ~mk_id: unit => Util.Id.t=?,
+      ~renaming: ref(Util.Id.Map.t(Util.Id.t))=?,
+      Piece.segment
+    ) =>
+    (t, Util.Id.Map.t(Util.Id.t));
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
 };
