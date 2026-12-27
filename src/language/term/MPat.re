@@ -121,8 +121,8 @@ let names_module = (p: TermBase.Pat.t): bool =>
    for any other pattern: a `let` binds no capitalized name. */
 let rec of_pat = (p: TermBase.Pat.t): option(t) => {
   let at = (term: term): t => {
-    ...p,
     term,
+    annotation: p.annotation,
   };
   switch (p.term) {
   | Var(name) when Token.is_ctr(name) || names_module(p) =>

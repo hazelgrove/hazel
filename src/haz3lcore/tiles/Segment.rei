@@ -74,6 +74,7 @@ let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
+let has_more_pieces: (~than: int, t) => bool;
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
 let without_owed_spaces: t => t;

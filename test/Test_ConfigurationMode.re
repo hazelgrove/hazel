@@ -120,23 +120,14 @@ let normalize = p =>
     CM.Model.unpersist(~settings=Language.CoreSettings.on, p),
   );
 
+let colors_slide = source => {
+  let cell = Web.CellEditor.Model.from_persistent_zipper(~root=Exp, source);
+  (0, [(colors_key, Some(cell))]);
+};
+
 /* Normalized once, because that is the shape both the store and the cache
    actually hold — each is written by `persist`. */
-let edited_persistent = () =>
-  normalize((
-    0,
-    [
-      (
-        colors_key,
-        Some(
-          Web.CellEditor.Model.from_persistent_zipper(
-            ~root=Exp,
-            edited_source(),
-          ),
-        ),
-      ),
-    ],
-  ));
+let edited_persistent = () => normalize(colors_slide(edited_source()));
 
 let edited_key_round_trips = () =>
   key_round_trips("edited", edited_persistent());
@@ -300,9 +291,10 @@ let a_non_theme_keeps_the_cached_theme = () => {
           ),
         ),
       ),
+      /* The half-finished slide whose result we delivered above. */
       CM.Model.unpersist(
         ~settings=Language.CoreSettings.on,
-        CM.StoreConfig.default(),
+        colors_slide(PersistentZipper.of_slide_text("?")),
       ),
     );
   check(

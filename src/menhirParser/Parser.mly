@@ -31,10 +31,13 @@ let give_up () = raise Stdlib.Parsing.Parse_error
    or not, every other typ a BadEntry. The arguments are then the entries of a
    tuple. (Header must be OCaml.) *)
 let sumterm_of_typ (t : typ) : sumterm =
+  (* The lexer gives derivation type names the token of a constructor. *)
+  let is_free name = Option.is_none (Language.BaseAtom.typ_term_of name) in
   match t with
-  | TypVar name -> Variant (name, None)
-  | TypParamAp (TypVar name, TypTuple ts) -> Variant (name, Some (TupleType ts))
-  | TypParamAp (TypVar name, t) -> Variant (name, Some t)
+  | TypVar name when is_free name -> Variant (name, None)
+  | TypParamAp (TypVar name, TypTuple ts) when is_free name ->
+      Variant (name, Some (TupleType ts))
+  | TypParamAp (TypVar name, t) when is_free name -> Variant (name, Some t)
   | t -> BadEntry t
 
 (* A sum with a leading plus, from what follows the plus: one entry, or a sum

@@ -203,10 +203,13 @@ let check_marks_make_term = (name, expected: list(Mark.t), src) =>
     List.map(~f=m => Marks([m]), errors_of(parse_make_term(src))),
   );
 
-let slide_errors = (name, expected) =>
+let slide_errors = (~speed=`Quick, ~section=?, name, expected) =>
   test_case(
-    "the " ++ name ++ " slide shows only its intended errors",
-    `Quick,
+    "the "
+    ++ name
+    ++ " slide shows only its intended errors"
+    ++ Option.value_map(section, ~default="", ~f=s => " from " ++ s),
+    speed,
     () => {
       let text =
         List.Assoc.find_exn(
@@ -215,6 +218,15 @@ let slide_errors = (name, expected) =>
           ~equal=String.equal,
         ).
           backup_text;
+      let text =
+        switch (section) {
+        | None => text
+        | Some(pattern) =>
+          String.drop_prefix(
+            text,
+            Option.value_exn(String.substr_index(text, ~pattern)),
+          )
+        };
       if (String.equal(name, "ADTs")) {
         check(
           bool,
@@ -408,6 +420,10 @@ let tests = (
       `Quick,
       () => {
         no_errors("hole callee", "let x : ?(Int, _) = 1 in x");
+        no_errors(
+          "recursive hole callee",
+          "let x : (rec R -> ?)(_) = 1 in x",
+        );
         check_marks(
           "free callee: only the free variable",
           [TypFreeTypeVariable("L")],
@@ -593,6 +609,12 @@ let tests = (
        type function, and a type parameter applied as a type function.
        Polymorphism shows none. */
     slide_errors(
+      ~section="# E. PARAMETERIZED TYPES #",
+      "ADTs",
+      ["TypKindMismatch", "TypParamApplyNonArrowKind"],
+    ),
+    slide_errors(
+      ~speed=`Slow,
       "ADTs",
       [
         "ExpectationMismatch",

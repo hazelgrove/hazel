@@ -34,6 +34,149 @@ let rule_seg = () => [
   Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex),
 ];
 
+/* A lesson draws all its blocks of code each time: none may push another out
+   of the memo table */
+let small_parses_are_kept = () => {
+  let segs =
+    List.init(20, ~f=i =>
+      Haz3lcore.Parser.to_segment(
+        ~root=Exp,
+        "(" ++ Int.to_string(i) ++ ", [2])",
+      )
+      |> Option.value_exn
+    );
+  let parses = () => List.map(segs, ~f=seg => Haz3lcore.MakeTerm.go(seg));
+  check(
+    bool,
+    "the same parses again",
+    true,
+    List.for_all2_exn(parses(), parses(), ~f=phys_equal),
+  );
+  /* ( 0 , _ [ 2 ] ) without the closers: a tile is one piece */
+  let has_more = n =>
+    Haz3lcore.Segment.has_more_pieces(~than=n, List.hd_exn(segs));
+  check(
+    list(bool),
+    "counts the pieces inside tiles",
+    [true, false],
+    [has_more(5), has_more(6)],
+  );
+};
+
+let sem = z => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+
+/* Semantic parses share go's small/large split: 20 small cells stay cached
+   (and share their MakeTerm.t with go when complete), while large programs
+   (>1000 pieces) are bounded at 8 in both go and the semantic tables. */
+let semantic_parses_share_go = () => {
+  /* Small zippers, with caret moved inside `(...)` so ancestors are non-empty */
+  let small_zips =
+    List.init(
+      20,
+      ~f=i => {
+        let z =
+          Haz3lcore.Parser.to_zipper(
+            ~root=Exp,
+            "(" ++ Int.to_string(i) ++ ", [2])",
+          )
+          |> Option.value_exn;
+        Option.value(
+          Haz3lcore.Zipper.move(Util.Direction.Left, z),
+          ~default=z,
+        );
+      },
+    );
+  let first_pass = List.map(small_zips, ~f=sem);
+  let second_pass = List.map(small_zips, ~f=sem);
+  check(
+    bool,
+    "20 small semantic parses stay cached",
+    true,
+    List.for_all2_exn(first_pass, second_pass, ~f=phys_equal),
+  );
+  check(
+    bool,
+    "complete semantic parses share MakeTerm.t with go and keep physical sharing",
+    true,
+    List.for_all2_exn(
+      small_zips,
+      first_pass,
+      ~f=(z, r) => {
+        let (r', comp) =
+          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+        phys_equal(r, r')
+        && phys_equal(comp.completed, comp.source)
+        && phys_equal(
+             r,
+             Haz3lcore.MakeTerm.go(Haz3lcore.MakeTerm.semantic_source(z)),
+           );
+      },
+    ),
+  );
+};
+
+let semantic_parses_share_bound = () => {
+  /* Large zippers (>1000 pieces): "(0 + 1 + ... + 399)" has >1500 pieces,
+     parsed once via FastParse and varied by replacing the leading token inside
+     the parens (non-empty ancestors). */
+  let base_zip = {
+    let seg =
+      Haz3lcore.FastParse.of_text(
+        ~root=Exp,
+        "("
+        ++ String.concat(~sep=" + ", List.init(400, ~f=Int.to_string))
+        ++ ")",
+      )
+      |> Option.value_exn;
+    let z = Haz3lcore.Zipper.unzip(~direction=Right, seg);
+    Option.value(Haz3lcore.Zipper.move(Util.Direction.Left, z), ~default=z);
+  };
+  let large_zips =
+    List.init(
+      9,
+      ~f=i => {
+        let (l, r) = base_zip.relatives.siblings;
+        let tok =
+          Haz3lcore.Piece.mk_tile(
+            Haz3lcore.Form.classify_label(
+              Haz3lcore.Sort.Exp,
+              [Int.to_string(i + 1000)],
+            ),
+            [],
+          );
+        let l' =
+          switch (List.rev(l)) {
+          | [_, ...rest_rev] => List.rev([tok, ...rest_rev])
+          | [] => [tok]
+          };
+        {
+          ...base_zip,
+          relatives: {
+            ...base_zip.relatives,
+            siblings: (l', r),
+          },
+        };
+      },
+    );
+  let large_first = List.map(large_zips, ~f=sem);
+  /* Check the last 8 before touching the evicted first one */
+  check(
+    bool,
+    "last 8 large semantic parses stay cached",
+    true,
+    List.for_all2_exn(
+      List.tl_exn(large_zips), List.tl_exn(large_first), ~f=(z, r) =>
+      phys_equal(sem(z), r)
+    ),
+  );
+  check(
+    bool,
+    "9th large semantic parse evicts the 1st",
+    false,
+    phys_equal(sem(List.hd_exn(large_zips)), List.hd_exn(large_first)),
+  );
+};
+
 let tests =
   Fresh.(
     "MakeTerm",
@@ -777,6 +920,21 @@ x",
           ),
           {|type Pair = abs a, b -> (a, b) in ?|},
         )
+      ),
+      test_case(
+        "The parses of many small programs are kept",
+        `Quick,
+        small_parses_are_kept,
+      ),
+      test_case(
+        "Complete semantic parses share the small program cache with go",
+        `Quick,
+        semantic_parses_share_go,
+      ),
+      test_case(
+        "Semantic parses share the small/large memo bound",
+        `Slow,
+        semantic_parses_share_bound,
       ),
       /* Regression: the semantic term was keyed on the whole zipper, caret
        * included, so Tutorial mode, which restitches its program on every

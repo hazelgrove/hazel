@@ -1125,19 +1125,19 @@ let test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a = () => {
   let src = {|let fib = fun n ->
   if n < 2 then 1 else fib(n - 1) + fib(n - 2) in
 let a = {
-  let aa = 13;
+  let aa = 6;
   let xy = fib(aa);
   let yy = fib(aa);
   let zy = xy + yy
 } in
 let c = {
-  let bb = 12;
+  let bb = 5;
   let x = fib(bb);
   let y = fib(bb);
   let z = x + y
 } in (a, c)|};
   let exp1 = parse_exp(src);
-  let exp2 = replace_int_lit(~from=13, ~to_=14, exp1);
+  let exp2 = replace_int_lit(~from=6, ~to_=7, exp1);
   check(
     bool,
     "replace_int_lit actually changed the expression",
@@ -1148,7 +1148,7 @@ let c = {
   let c_rhs = nth_top_level_rhs(2, exp1);
   /* Pull out the surface ids of the inner ModLet items: `let x = fib(b)`,
    * `let y = fib(b)`, `let z = x + y`. We assert these all end up in the
-   * frozen set after the edit. (The first item `let bb = 12` becomes the
+   * frozen set after the edit. (The first item `let bb = 5` becomes the
    * elab-outermost wrapper that DOES get reused directly, so it's not the
    * interesting case here.) */
   let c_inner_modlet_ids: list(Id.t) =

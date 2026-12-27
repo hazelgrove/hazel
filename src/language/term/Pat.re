@@ -33,6 +33,18 @@ let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
 let fresh: term => t = IdTagged.fresh;
 
+/* A cast on a recursive binder has to stay recognizable in a result.
+   An implicit id would mark it as an annotation from a module signature,
+   whose names statics need not resolve again. */
+let keep_inserted_cast = (~original: t, copy: t): t =>
+  switch (original.term, copy.term) {
+  | (Asc(before, _), Asc(after, _))
+      when IdTagged.is_elab_ascription(original, before) =>
+    IdTagged.elab_ascription(after, copy.term)
+  /* Only a copy of an inserted cast needs a derived id. */
+  | _ => copy
+  };
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.Pat.term =>
   switch (tms) {
   | [] => EmptyHole
