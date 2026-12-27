@@ -3483,6 +3483,12 @@ let tests = [
     [changed_case(`Quick, ("type t = Int in 1", "type", "types"))]
     @ List.map(changed_words, ~f=changed_case(`Slow, _))
     @ changed_word
+    @ List.map(["matched_sum", "matched_prod", "matched_arrow"], ~f=name =>
+        changed_case(
+          `Quick,
+          ("of_jdmt a:a+" ++ name ++ " with end", name, name ++ "s"),
+        )
+      )
     @ List.map(["matched_prod", "matched_arrow", "matched_sum"], ~f=name =>
         changed_case(
           `Quick,
