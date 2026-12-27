@@ -767,6 +767,14 @@ let prevent_tests = [
       ),
     )
   ),
+  test_case("a form made by Node prevents it too", `Quick, () =>
+    check(
+      bool,
+      "prevented",
+      true,
+      prevented({|Node("form", [], [Button([], [])])|}, "onsubmit"),
+    )
+  ),
   /* A payload-less handler is its msg, and a hole or an error is none. */
   test_case("OnClick with a hole or an error sends nothing", `Quick, () =>
     List.iter(

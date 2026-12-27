@@ -450,6 +450,18 @@ let render_attr = (dom: t, d: DHExp.t): Attr.t =>
     Attr.empty;
   };
 
+/* An HTML element of any tag. A form, as Form or as Node("form", ...),
+   never does the browser's own submit, which reloads the page, OnSubmit or
+   not: a Button in a form submits it when clicked. */
+let html_element = (tag: string, attrs: list(Attr.t), kids): Node.t =>
+  Node.create(
+    tag,
+    ~attrs=
+      String.Caseless.equal(tag, "form")
+        ? attrs @ [Attr.on_submit(_ => Effect.Prevent_default)] : attrs,
+    kids,
+  );
+
 /* How an element's argument is read and drawn. */
 type elem =
   /* (attrs, children) */
@@ -486,19 +498,7 @@ let elements: list((string, elem)) = [
   ("Ul", Parent((attrs, kids) => Node.ul(~attrs, kids))),
   ("Ol", Parent((attrs, kids) => Node.ol(~attrs, kids))),
   ("Li", Parent((attrs, kids) => Node.li(~attrs, kids))),
-  /* Never the browser's own submit, which reloads the page, OnSubmit or
-     not: a Button in a Form submits it when clicked. */
-  (
-    "Form",
-    Parent(
-      (attrs, kids) =>
-        Node.create(
-          "form",
-          ~attrs=attrs @ [Attr.on_submit(_ => Effect.Prevent_default)],
-          kids,
-        ),
-    ),
-  ),
+  ("Form", Parent(html_element("form"))),
   ("Label", Parent((attrs, kids) => Node.label(~attrs, kids))),
   ("Input", Leaf(attrs => Node.input(~attrs, ()))),
   (
@@ -708,7 +708,7 @@ let rec read_elem =
       let+ a = attrs_of(a)
       and+ k = kids_of(~parent=kids_namespace(ns, tag), ~chosen, k);
       switch (ns) {
-      | Html => Node.create(tag, ~attrs=a, k)
+      | Html => html_element(tag, a, k)
       | Svg => Node.create_svg(tag, ~attrs=a, k)
       };
     /* Tuple(3) unboxes only to three parts. */
