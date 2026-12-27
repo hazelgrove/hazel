@@ -194,7 +194,9 @@ module Update = {
       | Project(SetModel(_, kind, _, _) | ResetModel(_, kind, _))
           when !ProjectorCore.Kind.is_refractor(kind) =>
         CachedSyntax.mark_old(syntax)
-      /* others that change the code are edits, for which `calculate` does it */
+      /* A second action can reach calculate first, without the edit
+         flag. The syntax still belongs to the previous zipper. */
+      | _ when Action.is_edit(a) => CachedSyntax.mark_old(syntax)
       | _ => syntax
       };
 

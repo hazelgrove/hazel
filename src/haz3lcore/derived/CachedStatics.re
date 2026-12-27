@@ -129,14 +129,12 @@ let compute_targets =
   );
 };
 
-/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals).
- * Map values to unit since we only need the IDs as keys. */
+/* Only probes that display samples request them. A type display at
+   the same id must not keep a call alive in the next run. */
 let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
-  Id.Map.merge_skewed(
-    Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
-    Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
-    ~combine=(~key as _, _, _) =>
-    ()
+  List.fold(
+    Refractors.focus_probe_ids(z.refractors), ~init=Id.Map.empty, ~f=(m, id) =>
+    Id.Map.set(m, ~key=id, ~data=())
   );
 
 let init_from_term =
