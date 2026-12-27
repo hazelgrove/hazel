@@ -3671,8 +3671,8 @@ and uexp_to_info_map_core =
          needs just the export names, with no synthetic use sites. */
       let members =
         List.rev_map(
-          lowered.value_exports,
-          ~f=({ name, _ }: ModuleHelpers.value_export) => (name, []),
+          lowered.value_exports, ~f=({ name, _ }: ModuleHelpers.value_export) =>
+          (name, [])
         );
       let m =
         m
