@@ -142,6 +142,13 @@ let label_tests = [
     ~expect="(?=1):(?=Int)",
     "let x : (?=Int) = ((?=1) : ?) in x",
   ),
+  /* The list's type looks like the one it is cast to, but its hole may be
+     filled with another label. */
+  cast_case(
+    "an unknown label in a list against an unknown label stays stuck",
+    ~expect="[(?=1):(?=Int)]",
+    "let xs : [(?=Int)] = [(?=1)] in xs",
+  ),
   cast_case(
     "an unknown label against a typed position without one stays stuck",
     ~expect="(?=1, 2):(Int, Int)",
