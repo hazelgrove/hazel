@@ -159,6 +159,8 @@ Other useful QCheck env vars:
   `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
   draw the same cases every time. Each process prints the seed when it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
+- `HAZEL_LAW_PART=i/n` — check only this part of a slow law's cases
+  (`QuickAndSlow.law`), so that `n` processes share what one would check.
 
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.

@@ -36,6 +36,15 @@ let reach = aim => aim.reached = aim.reached + 1;
    at the end: Alcotest keeps what a test prints to itself. */
 let reports: ref(list(string)) = ref([]);
 
+/* HAZEL_LAW_PART=i/n, with 0 <= i < n: a slow law draws every case, but checks
+   only each n-th one from the i-th, so n processes check exactly what one would,
+   in a fraction of the time. For laws that assume no case away. */
+let part =
+  switch (SuiteShard.of_env(Stdlib.Sys.getenv_opt("HAZEL_LAW_PART"))) {
+  | Ok(part) => part
+  | Error(message) => failwith("HAZEL_LAW_PART: " ++ message)
+  };
+
 /* A law that a quick run tries on [quick] random cases and the slow one on
    [count], of [slow_cases] if some cases are too slow for the quick one. Of the
    cases that a law assumes away it lets nine in ten go by. The slow one says how
@@ -47,15 +56,29 @@ let law = (~quick, ~count, ~slow_cases=?, ~aims=[], name, cases, holds) => {
       QCheck.Test.make(~name, ~count, ~max_gen=count * 10, cases, holds),
     );
   let tried = ref(0);
+  let drawn = ref(-1);
+  let failed = ref(false);
   let counted = case => {
-    incr(tried);
-    holds(case);
+    incr(drawn);
+    /* From the first failure on, also the smaller cases that are then tried. */
+    if (failed^ || SuiteShard.has(part, drawn^)) {
+      incr(tried);
+      let before = failed^;
+      failed := true;
+      let held = holds(case);
+      failed := before || !held;
+      held;
+    } else {
+      true;
+    };
   };
   let slow_cases = Option.value(slow_cases, ~default=cases);
   let (slow_name, speed, run) =
     on(`Slow, name ++ ", more", count, slow_cases, counted);
   let reported = () => {
     tried := 0;
+    drawn := (-1);
+    failed := false;
     List.iter(aims, ~f=aim => aim.reached = 0);
     Exn.protect(~f=run, ~finally=() =>
       reports :=
