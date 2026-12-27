@@ -551,15 +551,15 @@ and uexp_to_info_map =
        nothing shows, keeps none. One that the body does not have is shown on
        it: an item of a module that binds another number of types than its
        signature's line. */
-    let m =
-      Map.replace_exp(
-        Exp.rep_id(wrapped),
-        {
-          ...info,
-          marks: [],
-        },
-        m,
-      );
+    /* Lifting into a singleton returns the tuple's info, but records
+       the marks of its entry on the wrapper. Move those to the visible
+       expression before clearing the synthetic site. */
+    let marks =
+      Map.lookup_exp(Exp.rep_id(wrapped), m)
+      |> Option.value_map(~default=info.marks, ~f=(shown: Info.exp) =>
+           shown.marks
+         );
+    let m = set_marks_exp(m, wrapped, []);
     switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
     | Some(inner) =>
       let shown: Info.exp = {
@@ -568,7 +568,7 @@ and uexp_to_info_map =
         ana: info.ana,
         syn_ty: info.syn_ty,
         elab_syn_ty: info.elab_syn_ty,
-        marks: inner.marks @ info.marks,
+        marks: inner.marks @ marks,
         message: info.message,
       };
       let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);

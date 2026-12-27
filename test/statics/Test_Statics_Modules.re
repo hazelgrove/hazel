@@ -1697,6 +1697,14 @@ let tests = (
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
     test_sig_type_member_in_scope,
+    inconsistent_typecheck(
+      "An implicit type function cannot fill an Int field",
+      "module M : { let x : (l = Int) } = { let x = fun y : a -> y } in M.x.l + 1",
+    ),
+    inconsistent_typecheck(
+      "An implicit type function cannot fill a nested Int field",
+      "module M : { let x : (l = (k = Int)) } = { let x = fun y : a -> y } in M.x.l.k + 1",
+    ),
     test_invalid_sig_items,
     test_sig_let_name,
     test_sig_type_member_errors,
