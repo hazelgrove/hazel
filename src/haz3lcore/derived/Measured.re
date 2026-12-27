@@ -37,10 +37,12 @@ let point_in_token = (m: measurement, token: string, count: int): Point.t =>
 module Rows = {
   include IntMap;
   /* content_start: column of first non-whitespace piece on row
+   * content_end: column after last non-whitespace piece on row
    * max_col: absolute rightmost column (including whitespace)
-   * For all-whitespace rows: content_start = max_col */
+   * For all-whitespace rows: content_start = max_col, content_end = 0 */
   type shape = {
     content_start: col,
+    content_end: col,
     max_col: col,
   };
   type t = IntMap.t(shape);
@@ -253,23 +255,43 @@ let find_by_id = (id: Id.t, map: t): option(measurement) => {
   m;
 };
 
+/* Content bounds of the row currently being measured */
+type row_content_ = {
+  start_opt: option(int), /* column of first non-whitespace, None if none yet */
+  end_col: int /* column after last non-whitespace */
+};
+
 type measure_acc = {
   seg: Segment.t, /* pieces accumulated on current row (reversed) */
   pos: Point.t,
   map: t,
-  content_start: option(int),
+  row_content: row_content_,
 };
 
-/* Only non-whitespace pieces contribute to the start column. */
-let update_content_start = (acc: measure_acc) =>
-  switch (acc.content_start) {
-  | None => Some(acc.pos.col)
-  | Some(col) => Some(min(col, acc.pos.col))
-  };
+let empty_row_content_: row_content_ = {
+  start_opt: None,
+  end_col: 0,
+};
 
-let row_shape = (start, max_col: int): Rows.shape => {
+/* Extend content bounds; call only for non-whitespace pieces */
+let update_row_content_ =
+    (rc: row_content_, origin: Point.t, size: Point.t): row_content_ => {
+  let col = origin.col;
+  let end_col = col + size.col;
+  {
+    start_opt:
+      switch (rc.start_opt) {
+      | None => Some(col)
+      | Some(c) => Some(min(c, col))
+      },
+    end_col: max(rc.end_col, end_col),
+  };
+};
+
+let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
   content_start:
-    Option.value(start, ~default=max_col /* all whitespace row */),
+    Option.value(rc.start_opt, ~default=max_col /* all whitespace row */),
+  content_end: rc.end_col,
   max_col,
 };
 
@@ -347,7 +369,7 @@ let of_segment_inner =
       seg: [Piece.Tile(shardify(t, idx)), ...acc.seg],
       pos: measure.last,
       map: add_s(t.id, idx, measure, map),
-      content_start: update_content_start(acc),
+      row_content: update_row_content_(acc.row_content, acc.pos, size),
     };
   };
 
@@ -358,7 +380,7 @@ let of_segment_inner =
       seg: [Piece.Grout(g), ...acc.seg],
       pos: measure.last,
       map: add_g(g, measure, map),
-      content_start: update_content_start(acc),
+      row_content: update_row_content_(acc.row_content, acc.pos, size),
     };
   };
 
@@ -371,12 +393,13 @@ let of_segment_inner =
         seg: [Piece.Projector(pr), ...acc.seg],
         pos: measure.last,
         map: add_pr(pr, measure, map),
-        content_start: update_content_start(acc),
+        row_content: update_row_content_(acc.row_content, acc.pos, size),
       };
     } else {
       /* Multi-line projector - finishes current row, adds new rows */
-      let shape = row_shape(acc.content_start, acc.pos.col);
-      let (measure, map) = calc_with_shape(shape, acc.pos, acc.map, size);
+      let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
+      let (measure, map) =
+        calc_with_shape(row_shape, acc.pos, acc.map, size);
       let map =
         add_piece_row(acc.pos.row, [Piece.Projector(pr), ...acc.seg], map);
       let map = add_n_empty_piece_rows(size.row - 1, map);
@@ -384,7 +407,7 @@ let of_segment_inner =
         seg: [],
         pos: measure.last,
         map: add_pr(pr, measure, map),
-        content_start: None,
+        row_content: empty_row_content_,
       };
     };
   };
@@ -393,9 +416,10 @@ let of_segment_inner =
     if (Secondary.is_linebreak(w)) {
       /* Linebreak: finish current row with its shape, start new row */
       let num_rows = DeferredLinebreaks.of_secondary();
-      let shape = row_shape(acc.content_start, acc.pos.col);
+      let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
       let size = Point.mk(~row=num_rows, ~col=0 - acc.pos.col);
-      let (measure, map) = calc_with_shape(shape, acc.pos, acc.map, size);
+      let (measure, map) =
+        calc_with_shape(row_shape, acc.pos, acc.map, size);
       let map =
         add_piece_row(
           acc.pos.row,
@@ -408,17 +432,17 @@ let of_segment_inner =
         seg: [],
         pos: measure.last,
         map: add_w(w, measure, map),
-        content_start: None,
+        row_content: empty_row_content_,
       };
     } else if (Secondary.is_space(w)) {
-      /* Space: add to segment but don't change the start column */
+      /* Space: add to segment but don't update content bounds */
       let size = Point.mk(~row=0, ~col=Secondary.columns(w));
       let (measure, map) = calc_inline(acc.pos, acc.map, size);
       {
         seg: [Piece.Secondary(w), ...acc.seg],
         pos: measure.last,
         map: add_w(w, measure, map),
-        content_start: acc.content_start,
+        row_content: acc.row_content,
       };
     } else {
       /* A comment contributes real content on every line it spans. Keep
@@ -430,18 +454,19 @@ let of_segment_inner =
         | [line, ...rest] =>
           let size = Point.mk(~row=0, ~col=Token.columns(line));
           let pos = Point.add(acc.pos, size);
-          let content_start = update_content_start(acc);
+          let row_content =
+            update_row_content_(acc.row_content, acc.pos, size);
           let seg = [Piece.Secondary(w), ...acc.seg];
           switch (rest) {
           | [] => {
               ...acc,
               pos,
-              content_start,
+              row_content,
               seg,
             }
           | _ =>
             let num_rows = DeferredLinebreaks.of_secondary();
-            let shape = row_shape(content_start, pos.col);
+            let shape = shape_of_row_content_(row_content, pos.col);
             let map =
               acc.map
               |> add_n_rows(pos, shape, num_rows)
@@ -452,7 +477,7 @@ let of_segment_inner =
                 seg: [],
                 pos: Point.mk(~row=pos.row + num_rows, ~col=0),
                 map,
-                content_start: None,
+                row_content: empty_row_content_,
               },
               rest,
             );
@@ -470,8 +495,8 @@ let of_segment_inner =
       top_level
         ? {
           let g = DeferredLinebreaks.of_secondary();
-          let shape = row_shape(acc.content_start, acc.pos.col);
-          add_n_rows(acc.pos, shape, g, acc.map)
+          let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
+          add_n_rows(acc.pos, row_shape, g, acc.map)
           |> add_piece_row(
                acc.pos.row,
                acc.seg @ [Piece.Secondary(Secondary.mk_newline(Id.mk()))], /* NOTE: These linebreaks don't actually occur in the surface syntax */
@@ -519,7 +544,7 @@ let of_segment_inner =
     seg: [],
     pos: Point.zero,
     map: empty,
-    content_start: None,
+    row_content: empty_row_content_,
   };
   go(~top_level=true, initial_acc, seg).map;
 };
