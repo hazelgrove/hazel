@@ -1,10 +1,11 @@
-# Gnome Dig (^ticket(998)): Gnome dig's rules as a livelit, its state #
+# Gnome Dig: Gnome dig's rules as a livelit, its state #
 # FOREIGN data: init allocates it with foreign_new, update reads it with #
 # foreign_get, steps it with the pure step_state and writes it with #
 # foreign_set, and view reads it and draws the ground as SVG, a square a #
 # cell. Click the ground, then: arrows to dig, F the lantern, L the love #
 # blast, R for the robot (🤖 Hazel plays, Dig's own robot in Hazel). The #
-# step buttons advance the game (this stack runs no subscriptions) #
+# step buttons advance the game (the editor runs no livelit #
+# subscriptions) #
 # Gnome dig's vocabulary, which the module sees #
 # (0.0.163) Its numbers are Floats, as JavaScript's are doubles: every one a whole number (a cell, a count, a step, a seed, a place in hundredths of a cell) far under 2^53, so exact #
 # The ground: 14 cells across and 16 down, row 0 the surface (open sky), a cell numbered row by row (row times 14 plus column); each cell 0 dug out, 1 earth, 2 a gem in the earth, (0.0.72) 3 bedrock, which nothing digs. A direction: 0 up, 1 right, 2 down, 3 left #
@@ -20,9 +21,6 @@ type Game = (px = Float, py = Float, pd = Float, pwait = Float, cells = [Float],
 type Choice = (dir = Float, flash = Bool, blast = Bool) in
 # A game waiting for its first step, or being played #
 type DigPlay = + Waiting + Playing(Game) in
-
-# A key event, as the table's key handlers get it #
-type Key = (key = String, code = String, ctrl = Bool, shift = Bool, alt = Bool, meta = Bool) in
 
 let ^dig = {
   # Gnome dig (Deep dig until 0.0.61): a level's ground made by chance (earth, gems, boulders, monsters in their pockets), and one step of the game (1/60 of a second): you dig a cell at a time; a boulder dug under wobbles, then falls, squashing what it lands on; the monsters follow the tunnels toward you, now and then burrowing (never into a gem); your lantern's flash stuns every monster within three cells of you, and a stunned one is caught by walking into it; and a robot that plays it, for 🤖 Hazel plays. (0.0.60, Matthew: "if the AI cannot clear every level, that implies that the levels that are too challenging to clear need a redesign to be clearable": the lantern all around you, at most four monsters, never faster than you dig, burrowing half as often; the robot clears every level of 200 grounds each, the first twelve) #
@@ -205,9 +203,9 @@ let ^dig = {
     case ms | [] => ([], cs, 0) | m :: rest => (let (m2, cs2, burnt) = toward(m, cs, rs, ans, px, py, md(floor(seed / 11), 1000), loves) in let (more, cs3, n) = move_mons(rest, cs2, rs, ans, px, py, next(seed), loves) in ((if burnt then more else m2 :: more), cs3, n + (if burnt then 1 else 0))) end;
   let tick_stun : [Mon] -> [Mon] = fun ms -> use Float in case ms | [] => [] | m :: rest => (c = m.c, r = m.r, stun = (if m.stun > 0 then m.stun - 1 else 0)) :: tick_stun(rest) end;
   # the lantern's flash: every monster within three cells of you (across and down together), whatever is between, stunned for 180 steps #
-  let reach : (Mon, Float, Float) -> Float = fun (m, px, py) -> use Float in absi(m.c - px) + absi(m.r - py);
+  let mon_dist : (Mon, Float, Float) -> Float = fun (m, px, py) -> use Float in absi(m.c - px) + absi(m.r - py);
   let stun_near : ([Mon], Float, Float) -> [Mon] = fun (ms, px, py) -> use Float in
-    case ms | [] => [] | m :: rest => (let d = reach(m, px, py) in (c = m.c, r = m.r, stun = (if d >= 1 && d <= 3 then 180 else m.stun))) :: stun_near(rest, px, py) end;
+    case ms | [] => [] | m :: rest => (let d = mon_dist(m, px, py) in (c = m.c, r = m.r, stun = (if d >= 1 && d <= 3 then 180 else m.stun))) :: stun_near(rest, px, py) end;
   let catch_at : ([Mon], Float, Float) -> [Mon] = fun (ms, c, r) -> use Float in case ms | [] => [] | m :: rest => if m.c == c && m.r == r && m.stun > 0 then rest else m :: catch_at(rest, c, r) end;
   # (0.0.74; Matthew, on making the love shooter "more powerful" than the lantern: yes to a blast) how far the love blast's hearts fly from cell (c, r) the way d: the dug cells, with no boulder, straight on from it, until earth, bedrock, a boulder or the edge #
   let ray : ([Float], [Rock], Float, Float, Float) -> Float = fun (cs, rs, c, r, d) -> use Float in
@@ -313,7 +311,7 @@ let ^dig = {
     let way : (Game, Float) -> Float = fun (g, x) -> (let c = md(x, w) in let r = floor(x / w) in if c > g.px then 1 else if c < g.px then 3 else if r > g.py then 2 else 0) in
     let awake_cells : [Mon] -> [Float] = fun ms -> case ms | [] => [] | m :: rest => if m.stun <= 0 then (m.r * w + m.c) :: awake_cells(rest) else awake_cells(rest) end in
     let dz = danger(g, g.mons, (if g.flash > 0 || !g.lantern then 2 else 1)) in
-    let threat : [Mon] -> Bool = fun ms -> case ms | [] => false | m :: more => (m.stun <= 0 && reach(m, g.px, g.py) >= 1 && reach(m, g.px, g.py) <= 3) || threat(more) end in
+    let threat : [Mon] -> Bool = fun ms -> case ms | [] => false | m :: more => (m.stun <= 0 && mon_dist(m, g.px, g.py) >= 1 && mon_dist(m, g.px, g.py) <= 3) || threat(more) end in
     let fl = g.lantern && g.flash <= 0 && threat(g.mons) in
     let stunned_dir : Float -> Float = fun d -> if d > 3 then 0 - 1 else (if mon_at(g.mons, g.px + dx(d), g.py + dy(d)) && !awake_at(g.mons, g.px + dx(d), g.py + dy(d)) && !blocked(g, g.px + dx(d), g.py + dy(d)) then d else stunned_dir(d + 1)) in
     let sd = stunned_dir(0) in
@@ -346,10 +344,9 @@ let ^dig = {
       (let nearest : [Mon] -> Float = fun ms -> case ms | [] => 100 | m :: more => (let v = (if m.stun > 0 then 100 else absi(m.c - c) + absi(m.r - r)) in let u = nearest(more) in if v < u then v else u) end in nearest(g.mons))) in
     let pick : (Float, Float, Float) -> Float = fun (d, bd, bv) -> if d > 3 then bd else (let v = far(d) in if v > bv then pick(d + 1, d, v) else pick(d + 1, bd, bv)) in
     (dir = pick(0, 0 - 1, 0 - 1), flash = fl, blast = false);
-  # The game's state, foreign data; the model is the ref to it. (On this #
-  # stack the slide draws the ground as SVG, a square a cell, so the #
-  # state keeps no canvas layers, roots or signature: only the game, the #
-  # keys held, the clock, the robot, and the last tick's time) #
+  # The game's state, foreign data; the model is the ref to it. The view #
+  # draws the ground as SVG, a square a cell, so the state keeps only the #
+  # game, the keys held, the clock, the robot, and the last tick's time #
   type Model = ForeignRef;
   type State = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, bot = Bool, last = Float);
   type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Robot + Frames(Float);
@@ -398,9 +395,8 @@ let ^dig = {
     end;
   # update reads the state, steps it and stores it; the model, the ref, #
   # is as it was #
-  # (Part 8) the JS monad: update is a JS(Model), whose binds run the #
-  # foreign commands; a JS update runs on the interpreter, as compiled #
-  # updates take only Pure #
+  # update is a JS(Model), whose binds run the foreign commands; it runs #
+  # on the interpreter, as a compiled update answers only Pure #
   let update = fun r : Model -> fun a : Action ->
     let step : JS(Model) =
       bind(foreign_get(r), fun m -> bind(foreign_set(r, step_state(m)(a)), fun _ -> pure(r))) in
@@ -448,7 +444,7 @@ let ^dig = {
         Div([], [Text("lives " ++ num(g.lives) ++ (if g.over then ", game over" else ""))]),
         Button([OnClick(Frames(1.)), Title("one step, 1/60 s")], [Text("▶ step")]),
         Button([OnClick(Frames(30.)), Title("30 steps, half a second")], [Text("▶▶ 0.5 s")]),
-        Button([OnClick(NewGame(m.clock +. 7.)), Style(new_game_style(g.over))], [Text("new game")]),
+        Button([OnClick(NewGame(floor(m.clock) +. 7.)), Style(new_game_style(g.over))], [Text("new game")]),
         Button([OnClick(Robot), Title("Dig's robot, in Hazel, plays (R)")], [Text(if m.bot then "🤖 stop" else "🤖 Hazel plays")])
       ])
     ]));

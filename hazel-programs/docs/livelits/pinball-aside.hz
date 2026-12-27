@@ -1,10 +1,9 @@
-# Pinball, its model foreign (^ticket(994), ^ticket(1074)) #
-# The same game as Livelits / Pinball, its state FOREIGN data: the #
+# Pinball, its model foreign #
+# The game's state is FOREIGN data: the #
 # livelit's init allocates it with foreign_new, which answers a #
 # ForeignRef, and the model is that ref. The editor keeps the state in #
 # a store beside the program, steps it with the livelit's update #
-# (foreign_get, a step, foreign_set) and draws it with its view #
-# (compiled, unless the link says ?jit_update=off or ?jit_view=off), #
+# (foreign_get, a step, foreign_set) and draws it with its view, #
 # and does not write it into the text: no frame re-runs the statics, #
 # the elaboration or the worker. To the program a use is a query: #
 # score(2.) asks at most every 2 seconds, and a field read of it #
@@ -14,12 +13,12 @@
 # data, and one step of the game, 1/60 of a second. Here they are the #
 # members of a user-defined livelit, with what the page's JavaScript #
 # did around them (the frame loop, the keys, the drawing) written in #
-# Hazel too: a tick each animation frame, the flipper and plunger keys, #
-# and the table drawn as SVG. Play it at the bottom of the slide: hold #
-# the buttons under the table, or click the table and use the keys, Left #
-# or Z, Right or /, and Down held to pull the plunger, then let go. #
-# (On this stack the editor runs no livelit subscriptions: the frame #
-# buttons under the table step it, 1/60 s or a second at a time.) #
+# Hazel too: the frames, the flipper and plunger keys, and the table #
+# drawn as SVG. Play it below: hold the buttons under the table, or click #
+# the table and use the keys, Left or Z, Right or /, and Down held to pull #
+# the plunger, then let go. The editor runs no livelit subscriptions, so #
+# the frame buttons under the table step it, 1/60 s or a second at a #
+# time. #
 
 # Pinball's vocabulary, which the module sees #
 # (0.0.163) Its numbers are Floats, as JavaScript's are doubles: the boards' pieces, a game's places and speeds in thousandths, angles, points, counts and steps, each a whole number far under 2^53, so exact; inside a step, the physics is in Floats as it always was #
@@ -47,9 +46,6 @@ type Play = + Ready + Playing(Game) in
 # A finished game: when it began (milliseconds since the epoch, UTC), the #
 # board, how long it lasted (seconds) and its score. The dataset is these #
 type Row = (date = Float, board = String, seconds = Float, score = Float) in
-
-# A key event, as the table's key handlers get it #
-type Key = (key = String, code = String, ctrl = Bool, shift = Bool, alt = Bool, meta = Bool) in
 
 let ^pinball = {
   # Pinball: ten boards as data, and one step of the game, 1/60 of a second: the flippers turned as their buttons are held, then in four small steps gravity, the walls, the bumpers, the flippers and the portals, then the drain. One module: in hazeljs a call into another module costs the build seconds. Round two (ticket 805): chambers with flippers of their own, portals that hold the ball a moment, a ball save, a launch from soft to full; round three: bumpers that ride tracks; round four: mezzanines over the back half (a second level), reached and left by wire ramps, lifts and holes #
@@ -378,11 +374,6 @@ let ^pinball = {
     let ny = dvy / mag in
     (g2.x / 1000 - 12 * nx, g2.y / 1000 - 12 * ny, nx, ny, g2.t) :: kept;
 
-  # One frame, at wall-clock time `now` (milliseconds since the epoch): a #
-  # game starts at its first frame; one that ends adds its row #
-  # the row a game makes when it ends, or when it is left for a new one (Matthew: "every time I say new game --- I expect #
-  # to see a new row in the history"); a finished one was recorded when it ended #
-
   # ---- 🤖 Hazel plays (^ticket(1002)): pinball's robot, hazeljs-examples #
   # pinball/robot.js, in Hazel. Near a flipper it tries each choice (no #
   # flip, left, right, both) held 6 steps, plays each on with the simple #
@@ -447,6 +438,8 @@ let ^pinball = {
                     else if bt >. n && bt >. lf && bt >. rt then (true, true) else (false, false)) in
       (l, r, 0., with_bot(k, 5., l, r, 0.));
 
+  # the row a game makes when it ends, or when it is left for a new one; #
+  # a finished one was recorded when it ended #
   let game_row : (State, Game) -> Row = fun (m, g) ->
     (date = m.log.started, board = board(m.board).name, seconds = (m.log.clock -. m.log.started) /. 1000., score = g.score);
   let count_rows : [Row] -> Float = fun rs -> case rs | [] => 0. | _ :: rest => 1. +. count_rows(rest) end;
@@ -465,6 +458,8 @@ let ^pinball = {
        let next = (if m.board >=. 9. then 0. else m.board +. 1.) in
        with_keys(fresh(next, m.win_h, (clock = now, started = now, history = row :: m.log.history)), m.keys))
     else with_play(m, Playing(g2), [], (clock = now, started = m.log.started, history = m.log.history));
+  # One frame, at wall-clock time `now` (milliseconds since the epoch): a #
+  # game starts at its first frame; one that ends adds its row #
   let tick : (State, Float) -> State = fun (m, now) ->
     let k = m.keys in
     case m.play
@@ -484,8 +479,8 @@ let ^pinball = {
       with_keys(with_play(m, Playing(g2), struck(m, g, g2), log), keys)
     end;
 
-  # (this stack) the editor does not run a livelit's subscriptions, so #
-  # the table steps when asked: n frames of 1/60 s each #
+  # The editor does not run a livelit's subscriptions, so the table #
+  # steps when asked: n frames of 1/60 s each #
   let frames : (State, Float) -> State = fun (m, n) ->
     if n <=. 0. then m else frames(tick(m, m.log.clock +. 1000. /. 60.), n -. 1.);
   # one step of the state, pure: no command, no store #
@@ -514,9 +509,8 @@ let ^pinball = {
 
   # update reads the state, steps it and stores it; the model, the ref, #
   # is as it was #
-  # (Part 8) the JS monad: update is a JS(Model), whose binds run the #
-  # foreign commands; a JS update runs on the interpreter, as compiled #
-  # updates take only Pure #
+  # update is a JS(Model), whose binds run the foreign commands; it runs #
+  # on the interpreter, as a compiled update answers only Pure #
   let update = fun r : Model -> fun a : Action ->
     let step : JS(Model) =
       bind(foreign_get(r), fun m -> bind(foreign_set(r, step_state(m)(a)), fun _ -> pure(r))) in
@@ -769,8 +763,8 @@ let ^history = {
   let init = bind(foreign_new(Boulder), fun z -> bind(new_splice((AnyT, None)), fun r -> pure((zone = z, rows = r))));
   let update = fun m : Model -> fun a : Action -> bind(foreign_set(m.zone, a), fun _ -> pure(m));
   let zones : [(String, Zone)] =
-    [("Cambridge UK (Cyrus)", Cambridge), ("Ann Arbor (the lab)", AnnArbor),
-     ("Boulder (Matthew)", Boulder), ("California (Andrew)", California)];
+    [("Cambridge UK", Cambridge), ("Ann Arbor", AnnArbor),
+     ("Boulder", Boulder), ("California", California)];
 
   # The calendar, after Howard Hinnant's days_from_civil and #
   # civil_from_days: a day number (days since 1970-01-01) and a date #
@@ -807,17 +801,20 @@ let ^history = {
   # March to the first of November, at 2:00 local #
   let offset : (Zone, Int) -> (Int, String) = fun (z, t) ->
     let (y, _, _) = civil_from_days(t / 86400) in
+    # a US zone, by its standard offset in hours and its two names #
+    let us : (Int, String, String) -> (Int, String) = fun (std, sname, dname) ->
+      let starts = sunday((y, 3, 2)) * 86400 + 7200 - std * 3600 in
+      let ends = sunday((y, 11, 1)) * 86400 + 7200 - (std + 1) * 3600 in
+      (if t >= starts && t < ends then ((std + 1) * 3600, dname) else (std * 3600, sname)) in
+    # each zone by name, so a zone added to Zone must say its rules here #
     case z
     | Cambridge =>
       let starts = sunday((y, 3, 0)) * 86400 + 3600 in
       let ends = sunday((y, 10, 0)) * 86400 + 3600 in
       (if t >= starts && t < ends then (3600, "BST") else (0, "GMT"))
-    | _ =>
-      let (std, sname, dname) =
-        (case z | AnnArbor => (0 - 5, "EST", "EDT") | Boulder => (0 - 7, "MST", "MDT") | _ => (0 - 8, "PST", "PDT") end) in
-      let starts = sunday((y, 3, 2)) * 86400 + 7200 - std * 3600 in
-      let ends = sunday((y, 11, 1)) * 86400 + 7200 - (std + 1) * 3600 in
-      (if t >= starts && t < ends then ((std + 1) * 3600, dname) else (std * 3600, sname))
+    | AnnArbor => us((0 - 5, "EST", "EDT"))
+    | Boulder => us((0 - 7, "MST", "MDT"))
+    | California => us((0 - 8, "PST", "PDT"))
     end;
   let pad2 : Int -> String = fun n -> if n < 10 then "0" ++ string_of_int(n) else string_of_int(n);
   # a moment (milliseconds since the epoch) as a date in a zone #
@@ -857,6 +854,10 @@ let ^history = {
          ])
        end)
     ]);
+  # The rows splice's value, when it has one; any other answer (no run yet, #
+  # or a run that stopped) draws as an empty table, which the table says #
+  # as "No finished games yet": the history fills in once the program's #
+  # run gives the splice a value #
   let view = fun m : Model ->
     Bind((foreign_get(m.zone), fun zone -> Bind((eval_splice(m.rows), fun v ->
     Pure(case v | Some(Val(rows)) => table((zone, rows)) | _ => table((zone, [])) end)))));

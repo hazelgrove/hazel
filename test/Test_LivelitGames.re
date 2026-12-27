@@ -12,17 +12,16 @@ open Language;
 
 module F = IdTagged.FreshGrammar.Exp;
 
+/* A program of the corpus, found where the corpus is
+   (Test_MenhirCorpus.corpus_roots). */
 let read = (file: string): string => {
+  let paths =
+    List.map(Test_MenhirCorpus.corpus_roots, ~f=root =>
+      root ++ "/docs/livelits/" ++ file
+    );
   let path =
-    List.find(
-      [
-        "hazel-programs/docs/livelits/" ++ file,
-        "../hazel-programs/docs/livelits/" ++ file,
-        "../../../hazel-programs/docs/livelits/" ++ file,
-      ],
-      ~f=Stdlib.Sys.file_exists,
-    )
-    |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
+    List.find(paths, ~f=Stdlib.Sys.file_exists)
+    |> Option.value(~default=List.hd_exn(paths));
   In_channel.read_all(path);
 };
 
