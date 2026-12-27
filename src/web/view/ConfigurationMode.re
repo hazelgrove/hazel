@@ -260,7 +260,7 @@ let theme_key = (persistent: Model.persistent): string =>
 
 let apply_colors = (vars: list((string, string))): unit =>
   List.iter(
-    ~f=((var, color)) => JsUtil.set_css_variable("--" ++ var, color),
+    ~f=((var, color)) => JsUtil.set_css_custom_property("--" ++ var, color),
     vars,
   );
 
@@ -582,6 +582,7 @@ module View = {
           | _ => None
           },
         ~locked=false,
+        ~lines=true,
         List.nth_exn(model.configs, model.current) |> snd,
       ),
     ];

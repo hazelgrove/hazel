@@ -1486,6 +1486,10 @@ and SigItem: {
 } = {
   let of_menhir_ast = (item: AST.sig_item): Language.Grammar.sig_t(bool) => {
     switch (item) {
+    | SigItemHole => {
+        term: EmptyHole,
+        annotation: false,
+      }
     | SigItemLet(q, p) => {
         term: SigLet(q, Pat.of_menhir_ast(p)),
         annotation: false,
@@ -1515,7 +1519,7 @@ and SigItem: {
     | SigModule(q, mp) => SigItemModule(q, MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole
-    | MultiHole(_) => SigItemLet(Plain, EmptyHolePat)
+    | MultiHole(_) => SigItemHole
     };
   };
 };

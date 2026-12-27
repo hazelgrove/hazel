@@ -119,10 +119,37 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
   };
 };
 
+/* When the first arrow of `rec t -> a -> b` is deleted, rescan gives
+ * the second to the binder. If an arrow is typed inside the binder, let
+ * rescan choose again. The old arrow can now stand by itself. */
+let reopen_binder = (rs: Relatives.t): Relatives.t =>
+  switch (rs.ancestors, Siblings.neighbor(Left, rs.siblings)) {
+  | ([(a, outside), ...ancestors], Some(Tile(t)))
+      when
+        Tile.has_label(t, ["->"])
+        && Tile.is_prefix_arrow_form(Ancestor.zip([], a))
+        && List.is_empty(Siblings.local_missing_shards(rs.siblings)) =>
+    let (left, _) = Ancestor.disassemble(a);
+    let arrow =
+      Piece.Tile({
+        ...t,
+        id: Id.mk(),
+      });
+    {
+      siblings: Siblings.concat([rs.siblings, (left, [arrow]), outside]),
+      ancestors,
+    };
+  | _ => rs
+  };
+
 /* Give each token beside the caret that a form there or around it waits for to
  * that form (the `->` that a `fun` lacks), and put together what belongs
  * together. Only after an edit, not as the caret moves. */
 let rescan = (z: t): t => {
+  let z = {
+    ...z,
+    relatives: reopen_binder(z.relatives),
+  };
   let siblings =
     Siblings.rescan(z.relatives.siblings)
     |> Option.value(~default=z.relatives.siblings);
@@ -188,6 +215,27 @@ let destroy_selection = (z: t): t =>
     selection: Selection.empty,
   });
 
+/* A copy of z with a fresh id for every piece, for content that will live
+   alongside the original (ids must be unique across a slide's editors).
+   The caret moves to the start; manual probes follow their pieces' new ids,
+   and the derived refractor state is reset to be recomputed. A selection
+   buffer is copied as content: see Editor.Model.refresh_ids. */
+let refresh_ids = (z: t): t => {
+  let (seg, fresh) = Segment.IDs.replace(zip(z));
+  let manuals =
+    List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+      Id.Map.find(fresh, id) |> Option.map(~f=id => (id, entry))
+    );
+  {
+    ...unzip(~direction=Left, seg),
+    refractors:
+      Refractor.for_serialization({
+        ...z.refractors,
+        manuals,
+      }),
+  };
+};
+
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
  * boundary. smart_rounded reads as Outer: the anchor is displayed at its
@@ -229,10 +277,12 @@ let splittable_token = (p: Piece.t): option(Token.t) =>
 /* Fragments inherit the source tile's mold, because they can land outside
  * the following remold pass (wrap_balanced moves them into the ancestor
  * frame) where an Any-sorted placeholder attracts spurious grout. Shards
- * have no mold to reuse and fall back to the generic monotile. */
+ * have no mold to reuse. A fragment without a form in any sort also
+ * needs the generic monotile, as remolding will leave its sort alone. */
 let split_piece = (p: Piece.t, tok: Token.t): Piece.t =>
   switch (p) {
-  | Tile({ shards: [0], _ } as t) when Tile.arity(t) == 1 =>
+  | Tile({ shards: [0], _ } as t)
+      when Tile.arity(t) == 1 && !List.is_empty(Form.base_candidates([tok])) =>
     /* Tok at the source tile's stored sort, so mold_of lands on that
      * sort's mold rather than the Any fallback mk_remainder_piece gives */
     Tile({
@@ -350,9 +400,7 @@ let normalize_char_selection = (z: t): t =>
     let delims = (p: Piece.t): option((Token.t, Token.t)) =>
       switch (Piece.token_of(p)) {
       | Some(tok) when Token.is_string_or_comment(tok) =>
-        let (opening, _) = Token.split_nth(tok, 1);
-        let (_, closing) = Token.split_nth(tok, Token.length(tok) - 1);
-        Some((opening, closing));
+        Some(Token.delims(tok))
       | Some(_)
       | None => None
       };

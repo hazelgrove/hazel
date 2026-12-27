@@ -11,7 +11,7 @@ let single = (~typ_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
   explanation:
     sprintf(
-      "Within the [*body*](%s), number literals and operations use type [*type*](%s) by default. The type provided must be one of Int, SInt, Nat, or Float.",
+      "This expression sets the default type of numbers in its [*body*](%s) to [*type*](%s). The type provided must be one of Int, SInt, Nat, or Float.",
       body_id |> Id.to_string,
       typ_id |> Id.to_string,
     ),

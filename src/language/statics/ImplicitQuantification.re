@@ -152,53 +152,46 @@ let is_free = (ctx: Ctx.t, name: string): bool =>
   && Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)));
 
 /* The type variables that [tys] quantify where [ctx] is in scope, in order of
-   first occurrence, each with the place of that one. Each `let` line of a
-   signature quantifies its own (resolve_written), and a name that nothing binds
-   in one of its `type` members is an error there. */
-let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list((string, Id.t)) =>
+   first occurrence. Each `let` line of a signature quantifies its own
+   (resolve_written), and a name that nothing binds in one of its `type` members
+   is an error there. */
+let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) =>
   /* In f(a).T the argument can be a value. Resolve ambiguous names
      before quantifying, so a value named a is still allowed alongside
      a free type variable a elsewhere in the annotation. */
   List.concat_map(
     tys,
     ~f=ty => {
-      let uses = TypWalk.first_uses(ty);
-      List.exists(uses, ~f=((x, _)) =>
+      let uses = Typ.free_vars(~types_only=true, ty);
+      List.exists(uses, ~f=x =>
         Option.exists(TyVar.as_written(x), ~f=name =>
           quantifiable(name) && Option.is_some(Ctx.lookup_var(ctx, name))
         )
       )
-        ? TypWalk.first_uses(Typ.resolve_vars(ctx, ty)) : uses;
+        ? Typ.free_vars(~types_only=true, Typ.resolve_vars(ctx, ty)) : uses;
     },
   )
-  |> List.filter_map(~f=((x, place)) =>
-       TyVar.as_written(x)
-       |> Option.filter(~f=is_free(ctx))
-       |> Option.map(~f=name => (name, place))
-     )
-  |> ListUtil.dedup_f(((x, _), (y, _)) => String.equal(x, y));
+  |> List.filter_map(~f=TyVar.as_written)
+  |> List.filter(~f=is_free(ctx))
+  |> ListUtil.dedup_f(String.equal);
 
-/* A variable to quantify, and its place in the program (IdTagged.place). */
-type variable = (TyVar.t, Id.t);
-
-/* A binder list for [variables], with implicit ids derived from [seed]: a
+/* A binder list for [names], with implicit ids derived from [seed]: a
    single `Var` or a `Tuple` of them, as a written `poly a, b` parses. */
-let mk_tpat = (~seed: Id.t, variables: list(variable)): TPat.t => {
-  let var = ((name, place)) =>
+let mk_tpat = (~seed: Id.t, names: list(TyVar.t)): TPat.t => {
+  let var = name =>
     IdTagged.mk_internal(
       [
         Id.derive_implicit(~salt="implicit-tvar-" ++ TyVar.show(name), seed),
-        place,
       ],
       Var(name): TPat.term,
     );
-  switch (variables) {
-  | [variable] => var(variable)
+  switch (names) {
+  | [name] => var(name)
   | []
   | [_, _, ..._] =>
     IdTagged.mk_internal(
       [Id.derive_implicit(~salt="implicit-tpat", seed)],
-      Tuple(List.map(~f=var, variables)): TPat.term,
+      Tuple(List.map(~f=var, names)): TPat.term,
     )
   };
 };
@@ -348,25 +341,23 @@ and returned = (body: Exp.t): list(Typ.t) =>
 
 type quantified =
   | Nothing
-  | Annotation(list(variable))
-  | Definition(list(variable));
+  | Annotation(list(TyVar.t))
+  | Definition(list(TyVar.t));
 
 let bound_here = (~ctx: Ctx.t, ~def: option(Exp.t), p: Pat.t): quantified => {
-  let free = tys =>
-    free_tvars(~ctx, tys)
-    |> List.map(~f=((name, place)) => (TyVar.of_written(name), place));
+  let free = tys => free_tvars(~ctx, tys) |> List.map(~f=TyVar.of_written);
   switch (annotated(p)) {
   | By(t) =>
     switch (free([t])) {
     | [] => Nothing
-    | [_, ..._] as variables => Annotation(variables)
+    | [_, ..._] as names => Annotation(names)
     }
   | Not =>
     switch (Option.bind(def, ~f=fun_of)) {
     | Some((p, body)) =>
       switch (free(fun_signature(p, body))) {
       | [] => Nothing
-      | [_, ..._] as variables => Definition(variables)
+      | [_, ..._] as names => Definition(names)
       }
     | None => Nothing
     }
@@ -374,15 +365,15 @@ let bound_here = (~ctx: Ctx.t, ~def: option(Exp.t), p: Pat.t): quantified => {
   };
 };
 
-/* [p] with its annotation quantified over [variables]. */
-let rec quantify_annotation = (variables: list(variable), p: Pat.t): Pat.t =>
+/* [p] with its annotation quantified over [names]. */
+let rec quantify_annotation = (names: list(TyVar.t), p: Pat.t): Pat.t =>
   switch (p.term) {
   | Asc(inner, t) =>
     let seed = Typ.rep_id(t);
     let poly: Typ.t =
       IdTagged.mk_internal(
         [Id.derive_implicit(~salt="implicit-poly", seed)],
-        Poly(mk_tpat(~seed, variables), t): Typ.term,
+        Poly(mk_tpat(~seed, names), t): Typ.term,
       );
     {
       ...p,
@@ -390,11 +381,11 @@ let rec quantify_annotation = (variables: list(variable), p: Pat.t): Pat.t =>
     };
   | Parens(q) => {
       ...p,
-      term: Parens(quantify_annotation(variables, q)),
+      term: Parens(quantify_annotation(names, q)),
     }
   | Projector(pr, q) => {
       ...p,
-      term: Projector(pr, quantify_annotation(variables, q)),
+      term: Projector(pr, quantify_annotation(names, q)),
     }
   | Invalid(_)
   | EmptyHole
@@ -411,11 +402,11 @@ let rec quantify_annotation = (variables: list(variable), p: Pat.t): Pat.t =>
   | Ap(_) => p
   };
 
-let quantify_pat = (~ctx: Ctx.t, ~def=?, p: Pat.t): (Pat.t, list(variable)) =>
+let quantify_pat = (~ctx: Ctx.t, ~def=?, p: Pat.t): (Pat.t, list(TyVar.t)) =>
   switch (bound_here(~ctx, ~def, p)) {
   | Nothing => (p, [])
-  | Annotation(variables) => (quantify_annotation(variables, p), [])
-  | Definition(variables) => (p, variables)
+  | Annotation(names) => (quantify_annotation(names, p), [])
+  | Definition(names) => (p, names)
   };
 
 let resolve_written = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
@@ -783,7 +774,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
    already around [e] (a term checked against `poly a -> poly b -> t` is
    wrapped twice), so that each gets its own ids. They are derived from
    [e]'s id and [depth], and so are stable across re-runs of the statics. */
-let mk_typfun = (~depth: int, variables: list(variable), e: Exp.t): Exp.t => {
+let mk_typfun = (~depth: int, names: list(TyVar.t), e: Exp.t): Exp.t => {
   let seed =
     Id.derive(
       ~salt="implicit-depth-" ++ string_of_int(depth),
@@ -791,7 +782,7 @@ let mk_typfun = (~depth: int, variables: list(variable), e: Exp.t): Exp.t => {
     );
   IdTagged.mk_internal(
     [Id.derive_implicit(~salt="implicit-typfun", seed)],
-    TypFun(mk_tpat(~seed, variables), e, None): Exp.term,
+    TypFun(mk_tpat(~seed, names), e, None): Exp.term,
   );
 };
 
@@ -1019,37 +1010,31 @@ let is_left_out = (ctx: Ctx.t, name: string): bool =>
     ctx.entries,
     ~f=
       fun
-      | TVarEntry({ in_term, _ }) =>
-        /* A renaming: what a program writes has the name written, and what
-           elaboration names has a site. */
-        Option.is_none(TyVar.as_written(in_term))
-        && Option.is_none(TyVar.site(in_term))
+      | TVarEntry({ in_term, id, _ }) =>
+        Id.is_implicit(id)
+        && Option.is_none(TyVar.as_written(in_term))
         && String.equal(TyVar.written(in_term), name)
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => false,
   );
 
-/* The variables of the implicit `typfun` for the binders [tp] of an expected
-   `poly`, each with the place of the binder. One that can be named has its name,
-   and any other a renaming, which no written name refers to
-   (Ctx.lookup_in_term), and which nothing in [ctx] is called. */
-let variables_in_term =
-    (~ctx: Ctx.t, ~scope: scope, tp: TPat.t): list(variable) => {
+/* What the implicit `typfun` for the binders [tp] of an expected `poly` calls
+   them: a variable that can be named by its name, and any other by a renaming,
+   which no written name refers to (Ctx.lookup_in_term), and which nothing in
+   [ctx] is called. */
+let names_in_term = (~ctx: Ctx.t, ~scope: scope, tp: TPat.t): list(TyVar.t) => {
   let taken = (chosen, x) =>
     Option.is_some(Ctx.lookup_in_term(ctx, x))
     || Option.is_some(Ctx.lookup_tvar(ctx, x))
-    || List.exists(chosen, ~f=((y, _)) => TyVar.equal(x, y));
+    || List.mem(chosen, x, ~equal=TyVar.equal);
   List.fold(TPat.binders_of(tp), ~init=[], ~f=(chosen, b) =>
     switch (TPat.tyvar_of_utpat(b)) {
     | Some(x) => [
-        (
-          name_here(ctx, scope, b)
-          |> Option.value_or_thunk(~default=() =>
-               TyVar.fresh(~taken=taken(chosen), x)
-             ),
-          IdTagged.place(b),
-        ),
+        name_here(ctx, scope, b)
+        |> Option.value_or_thunk(~default=() =>
+             TyVar.fresh(~taken=taken(chosen), x)
+           ),
         ...chosen,
       ]
     | None => chosen
@@ -1098,7 +1083,7 @@ let wrap_exp =
     (
       ~ctx: Ctx.t,
       ~ana: Typ.t,
-      ~own: list(variable),
+      ~own: list(TyVar.t),
       ~scope: scope,
       ~chain: chain,
       e: Exp.t,
@@ -1144,7 +1129,7 @@ let wrap_exp =
         ? Some((
             mk_typfun(
               ~depth=chain.depth,
-              variables_in_term(~ctx, ~scope, tp),
+              names_in_term(~ctx, ~scope, tp),
               e,
             ),
             extended,

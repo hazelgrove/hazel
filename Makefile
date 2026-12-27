@@ -98,8 +98,8 @@ test-quick:
 	dune build @ocaml-index @src/fmt @test/fmt @test-quick --auto-promote --profile dev
 
 # The performance tests that count work, and so block merges: the evaluator's
-# budgets and the scaling check (docs/performance.md). No other test target runs
-# them.
+# budgets and the scaling check (docs/performance.md); and the check that the
+# evaluator's cache gives no stale results. No other test target runs them.
 test-perf:
 	dune build @test-perf --profile dev
 
@@ -111,11 +111,6 @@ coverage:
 	$(RERUN) dune runtest --instrument-with bisect_ppx
 	bisect-ppx-report summary
 
-# Report definitions that nothing references, using the .ocaml-index files dune
-# already builds. See scripts/find_dead_code.py for the predicate and its limits.
-# Analyses whichever ExerciseSettings/TutorialSettings variant is currently in
-# place; deliberately does not run setup-instructor, which would flip a student
-# checkout. Do not point this at a bisect_ppx-instrumented build.
 lint-css:
 	python3 scripts/lint_css_roles.py
 
@@ -125,6 +120,11 @@ lint-css:
 update-css-defaults:
 	UPDATE_CSS_DEFAULTS=1 ./run_tests test 'ColorConfiguration' -q
 
+# Report unused values (including exports) and values used only by tests.
+# See scripts/find_dead_code.py for the predicate and its limits.
+# Analyses whichever ExerciseSettings/TutorialSettings variant is currently in
+# place; deliberately does not run setup-instructor, which would flip a student
+# checkout. Do not point this at a bisect_ppx-instrumented build.
 dead-code:
 	dune build @ocaml-index --profile dev
 	python3 scripts/find_dead_code.py --no-build

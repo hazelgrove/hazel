@@ -55,6 +55,8 @@ let gap_matters ~gap last next =
    only wins at equal length and longest match still lexes `theorems` as a
    name. *)
 let ident_or_keyword = function
+  | "private" -> PRIVATE
+  | "readonly" -> READONLY
   | "undefined" -> UNDEF
   | "theorem" -> THEOREM
   | "forall" -> FORALL
@@ -151,7 +153,9 @@ let name_start = ['a'-'z' '_'] | nonascii
 let name_rest = ['a'-'z' 'A'-'Z' '0'-'9' '_'] | nonascii
 (* `'` continues a name but does not start one, as in the editor. *)
 let var_rest = name_rest | '\''
-let identifier = name_start var_rest*
+(* Token.is_unqualified_var also accepts a dollar before a name of
+   either case, even outside derivation quotations. *)
+let identifier = (name_start | '$' (name_start | ['A'-'Z'])) var_rest*
 let constructor_ident = ['A'-'Z'] var_rest*
 let sexp_string = '`' [^'`']* '`'
 let ints = ['0'-'9']+
@@ -201,8 +205,6 @@ rule raw_token =
     | "true" { TRUE }
     | "false" { FALSE }
     | "module" { MODULE }
-    | "private" { PRIVATE }
-    | "readonly" { READONLY }
     | "let" { LET }
     | "in" { IN }
     | "end" { END }

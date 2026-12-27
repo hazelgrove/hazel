@@ -225,7 +225,7 @@ def measure(args):
 
 
 def module_of(step):
-    """test/.haz3ltest.eobjs/jsoo/dune__exe__Test_Editing.cmo.js and
+    """test/.hazelTests.objs/byte/hazelTests__Test_Editing.cmo and
     test/Test_Editing.re.pp.ml are steps of Test_Editing."""
     file = os.path.basename(step)
     if file.endswith((".cma.js", ".bc.js", ".cma")):

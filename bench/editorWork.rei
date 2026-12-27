@@ -14,3 +14,5 @@ let perform: (Zipper.t, list(Action.t)) => Zipper.t;
 let move: list(Action.t);
 let edit: list(Action.t);
 let polymorphic_length: int => string;
+
+let function_calls: (unit => unit) => int;

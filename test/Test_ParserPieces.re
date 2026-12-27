@@ -7,21 +7,130 @@ open MenhirParser;
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
-/* [to_zipper]'s segment, regrouted as [to_segment]'s pieces are together */
-let typed_segment = (text, ~root) =>
-  Haz3lcore.Parser.to_zipper(text, ~root)
-  |> Option.map(~f=z =>
-       Zipper.unselect_and_zip(~erase_buffer=true, z)
-       |> Segment.regrout(Nib.Shape.(concave(), concave()))
-     );
+let typed_zipper = Test_TypingOrder.typed_zipper;
+
+/* Compare the entire saved zipper, including the side of the caret, spaces
+   owed by holes, and sharing between shards and refractors. Number the fresh
+   ids by first occurrence. The generated text has no UUID literals. */
+let canonical = z => {
+  let ids = Hashtbl.create((module String));
+  let rec go = (s: Sexp.t): Sexp.t =>
+    switch (s) {
+    | Atom(a) when String.length(a) == 36 && Option.is_some(Id.of_string(a)) =>
+      Atom(
+        Hashtbl.find_or_add(ids, a, ~default=() =>
+          Int.to_string(Hashtbl.length(ids))
+        ),
+      )
+    | Atom(_) => s
+    | List(xs) => List(List.map(xs, ~f=go))
+    };
+  go(Zipper.sexp_of_t(z));
+};
+
+let same_zipper = (~zipper_init=?, text, ~root, typed) =>
+  switch (typed, Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root)) {
+  | (Some(typed), Some(read)) =>
+    let typed = canonical(typed);
+    let read = canonical(read);
+    Sexp.equal(typed, read)
+    || QCheck.Test.fail_reportf(
+         "text: %S\ntyped: %s\nread: %s",
+         text,
+         Sexp.to_string_hum(typed),
+         Sexp.to_string_hum(read),
+       );
+  | _ => QCheck.Test.fail_reportf("could not type %S", text)
+  };
+
+/* Many short definitions put many cuts in one program without requiring
+   a deep tree. Change tokens anywhere in the chain, including across a
+   newline. Shrink by dropping lines.
+   Either type a whole program or insert the same generated code in an
+   existing child. Include a parent whose missing '=' can absorb a key. */
+let lines_text = (~mistyped, (lines, seed)) => {
+  let joined = (sep, f) => String.concat(~sep, List.map(lines, ~f));
+  let lets = joined("", e => "let x = " ++ e ++ " in\n") ++ "x";
+  let members = joined(";\n", e => "let x = " ++ e);
+  let (context, source) =
+    switch (seed mod 10) {
+    | 0 => (None, lets)
+    | 1 => (None, "module M = {\n" ++ members ++ "\n} in M.x")
+    | 2 => (None, "let f = fun x -> (\n" ++ lets ++ ") in f(1)")
+    | 3 => (None, "case x\n" ++ joined("\n", e => "| 1 => " ++ e) ++ "\nend")
+    | 4 => (None, "[\n" ++ joined(",\n", e => "(" ++ e ++ ")") ++ "]")
+    | 5 => (None, "module M = {\n" ++ members ++ ";\nlet y = (\n" ++ lets)
+    | 6 => (None, "let x = [\n" ++ joined(",\n", Fn.id) ++ "\nin x")
+    | 7 => (Some(("( )", 1)), lets)
+    | 8 => (Some(("module M = { } in M.x", 2)), members)
+    | _ => (Some(("let x in 1", 1)), " x, y = " ++ lets)
+    };
+  let text =
+    mistyped ? Mistyped.change(seed, _ => source) |> Mistyped.text_of : source;
+  (context, text);
+};
+
+let in_child = ((source, depth)) => {
+  let rec enter = (z: Zipper.t) =>
+    List.length(z.relatives.ancestors) == depth
+      ? z : enter(Option.value_exn(Zipper.move(Right, z)));
+  typed_zipper(source, ~root=Exp)
+  |> Option.value_exn
+  |> Zipper.caret_to_start
+  |> enter;
+};
+
+let lines = (~mistyped, ~max_lines) => {
+  let expression =
+    QCheck.Gen.map(
+      Test_TypingOrder.text_of,
+      Test_TypingOrder.gen_tree(E, 1),
+    );
+  let program =
+    QCheck.list_size(
+      QCheck.Gen.int_range(4, max_lines),
+      QCheck.make(expression),
+    );
+  QCheck.(
+    pair(program, int_bound(100000))
+    |> set_print(case => {
+         let (context, text) = lines_text(~mistyped, case);
+         Printf.sprintf(
+           "%S in %S",
+           text,
+           Option.value_map(context, ~default="", ~f=fst),
+         );
+       })
+  );
+};
+
+let zipper_law = (~mistyped, name) =>
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=50,
+    ~slow_cases=lines(~mistyped, ~max_lines=20),
+    name,
+    lines(~mistyped, ~max_lines=5),
+    case => {
+      let (context, text) = lines_text(~mistyped, case);
+      let zipper_init = Option.map(context, ~f=in_child);
+      let typed = typed_zipper(~zipper_init?, text, ~root=Exp);
+      same_zipper(~zipper_init?, text, ~root=Exp, typed);
+    },
+  );
 
 let reads_as_whole = (~min_segment_size=?, text, ~root) => {
   let in_pieces =
     Haz3lcore.Parser.to_segment(~min_segment_size?, text, ~root);
-  let whole = typed_segment(text, ~root);
+  let typed = typed_zipper(text, ~root);
+  let whole =
+    Option.map(typed, ~f=z =>
+      Zipper.unselect_and_zip(~erase_buffer=true, z)
+      |> Segment.regrout(Nib.Shape.(concave(), concave()))
+    );
   let show =
     Option.value_map(~default="no parse", ~f=EditingPrelude.print_seg);
-  Option.is_some(whole)
+  same_zipper(text, ~root, typed)
   && Option.equal(EditingPrelude.equal_segment, in_pieces, whole)
   || QCheck.Test.fail_reportf(
        "text:      %S\nin pieces: %S\nwhole:     %S",
@@ -37,26 +146,11 @@ let is_cut = (~min_segment_size=?, text, ~root) =>
   | None => false
   };
 
-/* A dynamic error hole is stripped before printing, but the parenthesizer,
-   which strips it, does not go into modules, and the printer raises on one it
-   finds there. So strip them here, everywhere. */
-let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
-  /* Every other form is kept, with the stripping done inside it: also right
-     for a form added later. */
-  | _ => continue(e)
-  };
-
 let print_program = (~inline, e: AST.exp): string =>
-  Conversion.Exp.of_menhir_ast(e)
-  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=strip_error_hole)
-  |> ExpToSegment.exp_to_segment(
-       ~ctx=ExpToSegment.in_scope_everywhere,
-       ~settings=ExpToSegment.Settings.editable(~inline),
-     )
-  |> Printer.of_segment(~holes="?", ~refractors=[]);
+  QCheck_Util.print_generated(
+    ~settings=ExpToSegment.Settings.editable(~inline),
+    e,
+  );
 
 /* [size] is the generator's budget of list-like elements. Typing a program
    whole is quadratic, so it is kept small. */
@@ -109,7 +203,7 @@ let arb_body_text = (~fuel=?, ()) =>
         triple(
           int_bound(4),
           arb_program(~fuel?, ()),
-          AST.arb_typ_full(~size=3, ()),
+          AST.arb_typ_full(~size=3, ~fuel?, ()),
         ),
       ),
       bool,
@@ -119,12 +213,15 @@ let arb_body_text = (~fuel=?, ()) =>
 
 /* The law over texts that are cut: any other is read in one piece, which says
    nothing. So each case is drawn again until it is cut, which takes three draws
-   or so, and fails if it never is. Typing a text whole is quadratic, and a few
+   or so, and fails if it never is. From 500 draws up also check how often
+   a raw draw is cut. On shorter runs that share varies too much by seed.
+   Typing a text whole is quadratic, and a few
    long ones take nearly all of the time: the quick tests try [quick] of
    [cases], and the full ones [count] of [slow_cases], if these are longer. */
 let law =
     (
       ~name,
+      ~min_cut_percent,
       ~quick,
       ~count,
       ~slow_cases=?,
@@ -133,10 +230,13 @@ let law =
       cases,
       to_text,
     ) => {
+  let (total, cut) = (ref(0), ref(0));
   let that_are_cut = cases => {
     let rec draw = (tries, rand) => {
+      Int.incr(total);
       let case = QCheck.gen(cases, rand);
       if (is_cut(~min_segment_size?, to_text(case), ~root)) {
+        Int.incr(cut);
         case;
       } else if (tries > 1) {
         draw(tries - 1, rand);
@@ -154,7 +254,32 @@ let law =
     that_are_cut(cases),
     case =>
     reads_as_whole(~min_segment_size?, to_text(case), ~root)
-  );
+  )
+  |> List.map(~f=((name, speed, run)) =>
+       Alcotest.test_case(
+         name,
+         speed,
+         args => {
+           total := 0;
+           cut := 0;
+           run(args);
+           Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
+           if (total^ >= 500) {
+             Alcotest.(check(bool))(
+               "enough texts were cut",
+               true,
+               cut^ * 100 >= total^ * min_cut_percent,
+             );
+           } else {
+             Alcotest.(check(bool))(
+               "at least one text was cut",
+               true,
+               cut^ > 0,
+             );
+           };
+         },
+       )
+     );
 };
 
 /* The program repeated with [;] between, until one [;] is past the default
@@ -171,7 +296,7 @@ let lengthen = program => {
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. [often] are more likely than the others. */
 let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
-let arb_tokens = (~often=[], ()) => {
+let arb_tokens_with = (~often) => {
   let tokens = [
     "a",
     "1",
@@ -229,14 +354,44 @@ let arb_tokens = (~often=[], ()) => {
     "(a)",
   ];
   let gaps = [" ", " ", " ", " ", " ", "\n", "\n", "\r\n", "  ", ""];
+  let any =
+    QCheck.(
+      list_size(
+        Gen.int_range(2, 14),
+        pair(oneof_list(often @ tokens), oneof_list(gaps)),
+      )
+    );
+  /* Two neighboring operators in an open form can start different sorts.
+     Put a top-level cut before them so [that_are_cut] keeps such cases. */
+  let operators =
+    QCheck.Gen.(
+      map3(
+        (op, next, gap) =>
+          [
+            ("1", " "),
+            (";", " "),
+            ("let", " "),
+            ("a", " "),
+            ("=", " "),
+            (op, " "),
+            (next, gap),
+            ("T", gap),
+            ("T", " "),
+            (")", " "),
+          ],
+        oneof_list([".", ":", "+"]),
+        oneof_list([".", ":", ","]),
+        oneof_list(gaps),
+      )
+    );
   QCheck.(
-    list_size(
-      Gen.int_range(2, 14),
-      pair(oneof_list(often @ tokens), oneof_list(gaps)),
-    )
+    any
+    |> set_gen(Gen.oneof_weighted([(8, gen(any)), (1, operators)]))
     |> set_print(tokens_text)
   );
 };
+
+let arb_tokens = arb_tokens_with(~often=[]);
 
 let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -322,6 +477,16 @@ let tests = (
       ~min_segment_size=1,
       "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) -> x ; type T = A + B ; 2 ",
     ),
+    /* Inside a form with no separator of its own sort, a cut is made only after
+       the same operator again: another one starts another run. */
+    same("another operator inside a `use`", "use. | a => 1"),
+    /* Both '.' and ':' are operators here, but the colon starts a type,
+       where the dot would expect a label. */
+    same(
+      "a type after a dot and a colon",
+      ~min_segment_size=1,
+      "let a = . :\nT\nT ) ",
+    ),
     same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
     same(
       "an unfinished form inside another that has its end",
@@ -356,13 +521,135 @@ let tests = (
       },
     ),
   ]
+  @ [
+    Alcotest.test_case(
+      "the missing = of a parent let takes in the cut pattern",
+      `Quick,
+      () => {
+        let zipper_init = in_child(("let x in 1", 1));
+        let text = " x, y = 0";
+        let typed = typed_zipper(~zipper_init, text, ~root=Exp);
+        Alcotest.(check(bool))(
+          "same zipper",
+          true,
+          same_zipper(~zipper_init, text, ~root=Exp, typed),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a cut before entering an existing parenthesis",
+      `Quick,
+      () => {
+        let zipper_init =
+          typed_zipper(")", ~root=Exp)
+          |> Option.value_exn
+          |> Zipper.caret_to_start;
+        let text = "let change=-5 in\nlet x = 1 in\n(x";
+        let typed = typed_zipper(~zipper_init, text, ~root=Exp);
+        Alcotest.(check(bool))(
+          "inside",
+          true,
+          !List.is_empty(Option.value_exn(typed).relatives.ancestors),
+        );
+        Alcotest.(check(bool))(
+          "same zipper",
+          true,
+          same_zipper(~zipper_init, text, ~root=Exp, typed),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "one recovery budget across cuts inside a form",
+      `Quick,
+      () => {
+        let fits = (~max_uncut=10, text) =>
+          switch (
+            Haz3lcore.Parser.to_segment_result(
+              ~min_segment_size=1,
+              ~max_uncut,
+              text,
+              ~root=Exp,
+            )
+          ) {
+          | Ok(_) => true
+          | Error(Budget_exceeded) => false
+          | Error(Typing_failed) =>
+            Alcotest.fail("typing failed during recovery")
+          };
+        Alcotest.(check(bool))(
+          "several short pieces",
+          true,
+          fits("[1, 2, 3, 4, 5, 6]"),
+        );
+        Alcotest.(check(bool))("at the limit", true, fits("1+2+3+4+55"));
+        /* Six keys to the first cut leave room for eight more. */
+        Alcotest.(check(bool))(
+          "at the limit in two pieces",
+          true,
+          fits("[111, 2222222]"),
+        );
+        Alcotest.(check(bool))(
+          "blanks without cuts spend the same budget",
+          false,
+          fits("[111, (((( (((( "),
+        );
+        Alcotest.(check(bool))(
+          "a blank before the separator does not make another cut",
+          false,
+          fits("1+2+3+4 ; 5+6+7"),
+        );
+        /* Opening quote, text, closing quote. */
+        let literal = {|"a b c d e"|};
+        Alcotest.(check(bool))(
+          "text takes one step",
+          true,
+          fits(~max_uncut=3, literal),
+        );
+        Alcotest.(check(bool))(
+          "the closing quote still counts",
+          false,
+          fits(~max_uncut=2, literal),
+        );
+        let before = Segment.tiles_remolded^;
+        Alcotest.(check(bool))(
+          "two pieces over budget together",
+          false,
+          fits("[111, 22222222]"),
+        );
+        Alcotest.(check(int))(
+          "refused before typing either piece",
+          before,
+          Segment.tiles_remolded^,
+        );
+        Alcotest.(check(bool))(
+          "a blank between openers leaves no settled piece",
+          false,
+          fits("((((( ((((("),
+        );
+        let before = Segment.tiles_remolded^;
+        Alcotest.(check(bool))(
+          "one long piece after a short one",
+          false,
+          fits("1 ; [1,2,3,4,5,6] ; 7"),
+        );
+        Alcotest.(check(int))(
+          "refused before typing",
+          before,
+          Segment.tiles_remolded^,
+        );
+      },
+    ),
+  ]
+  @ zipper_law(~mistyped=false, "definitions, as typed key by key")
+  @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")
   @ law(
       ~name="any tokens, cut everywhere",
+      ~min_cut_percent=20,
       ~quick=4,
       ~count=150,
       ~min_segment_size=1,
       ~root=Exp,
-      arb_tokens(),
+      arb_tokens,
       tokens_text,
     )
   @ [
@@ -376,25 +663,28 @@ let tests = (
   ]
   @ law(
       ~name="any tokens in a derivation, cut everywhere",
+      ~min_cut_percent=10,
       ~quick=4,
       ~count=100,
       ~min_segment_size=1,
       ~root=Drv(Exp),
-      arb_tokens(),
+      arb_tokens,
       tokens_text,
     )
   @ law(
       ~name="any tokens in a module body, cut everywhere",
+      ~min_cut_percent=5,
       ~quick=4,
       ~count=100,
       ~min_segment_size=1,
       ~root=Mod,
       /* It is cut only after a member, that is at a [;]. */
-      arb_tokens(~often=[";", ";", ";", ";", ";", ";"], ()),
+      arb_tokens_with(~often=[";", ";", ";", ";", ";", ";"]),
       tokens_text,
     )
   @ law(
       ~name="Exp programs, cut everywhere",
+      ~min_cut_percent=40,
       ~quick=3,
       ~count=20,
       ~slow_cases=arb_exp_text(),
@@ -405,16 +695,18 @@ let tests = (
     )
   @ law(
       ~name="module bodies, cut everywhere",
+      ~min_cut_percent=90,
       ~quick=1,
       ~count=20,
       ~slow_cases=arb_body_text(),
       ~min_segment_size=1,
       ~root=Mod,
-      arb_body_text(~fuel=2, ()),
+      arb_body_text(~fuel=1, ()),
       body_text,
     )
   @ law(
       ~name="long texts, default pieces",
+      ~min_cut_percent=60,
       ~quick=1,
       ~count=5,
       ~slow_cases=arb_exp_text(),

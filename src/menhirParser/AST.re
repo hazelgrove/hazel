@@ -700,6 +700,7 @@ and mpat =
   | AscMPat(mpat, typ)
 
 and sig_item =
+  | SigItemHole
   | SigItemLet([@gen gen_modifier] Language.Grammar.modifier, pat)
   | SigItemType([@gen gen_modifier] Language.Grammar.modifier, tpat, typ)
   | SigItemTypeAbstract([@gen gen_modifier] Language.Grammar.modifier, tpat)
@@ -1456,8 +1457,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               ProdExtension(t1, t2);
             },
             {
-              /* Signature: value members with a type, and type members
-                 with a definition. */
+              /* A partial signature can leave an entire item open. */
               let* sizes = gen_sized_array(n - 1);
               let+ items =
                 flatten_array(
@@ -1479,6 +1479,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                             let+ tp = gen_tpat_alias(~minimal_idents);
                             SigItemTypeAbstract(Plain, tp);
                           },
+                          return(SigItemHole),
                         ]),
                     sizes,
                   ),
@@ -2439,6 +2440,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         switch (item) {
         | SigItemLet(q, p) =>
           shrink_pat(p) >|= ((p: pat) => SigItemLet(q, p))
+        | SigItemHole
         | SigItemTypeAbstract(_) => Iter.empty
         | SigItemType(q, tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(q, tpat, t))

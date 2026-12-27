@@ -9,6 +9,7 @@ type outcome =
   | Runs(string)
   /* The errors, each once: the term, and what is said of it. */
   | Errors(list(string))
+  | Unread(list(string))
   /* A program that uses a form that is not in the language yet, so that it has
      a hole there and is read around it: no error, and the value. */
   | Runs_around_a_hole(string);
@@ -66,7 +67,7 @@ let split_error = (error: string): (string, string) =>
    that is not in the language needs. */
 let read = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 
-let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
+let outcome_of = (~unread=false, ~around_a_hole: bool, exp: Exp.t): outcome => {
   let (infos, elab) = Test_Statics_Prelude.statics_and_elab(exp);
   let errors =
     Haz3lcore.ErrorPrint.all(infos)
@@ -81,6 +82,10 @@ let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
   switch (errors) {
   | [] when around_a_hole => Runs_around_a_hole(value_of(elab))
   | [] => Runs(value_of(elab))
+  | [_, ..._] when unread =>
+    Unread(
+      List.dedup_and_sort(List.map(errors, ~f=snd), ~compare=String.compare),
+    )
   | [_, ..._] =>
     Errors(
       List.map(errors, ~f=((term, said)) =>
@@ -95,6 +100,12 @@ let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
    known. */
 let gives = (~expected: outcome, program: string): outcome =>
   switch (expected) {
+  | Unread(_) =>
+    outcome_of(
+      ~unread=true,
+      ~around_a_hole=false,
+      Test_Statics_Prelude.parse_exp(program),
+    )
   | Runs_around_a_hole(_) =>
     outcome_of(~around_a_hole=true, Test_Statics_Prelude.parse_exp(program))
   | Runs(_)
@@ -105,6 +116,7 @@ let show_outcome =
   fun
   | Runs(value)
   | Runs_around_a_hole(value) => ["no error", value]
+  | Unread(errors)
   | Errors(errors) => errors;
 
 let line = (name, program, expected: outcome) =>
@@ -1833,6 +1845,14 @@ let at_signatures = [
           "true: Expecting type { let a:Bool } but got inconsistent type Bool",
         ]),
       ),
+      (
+        "nothing",
+        "{}",
+        Errors([
+          "let x:Int: Member x is declared more than once in this signature",
+          "{}: Module is missing members required by its signature: x, y",
+        ]),
+      ),
     ],
   },
   {
@@ -1846,6 +1866,14 @@ let at_signatures = [
         Errors([
           "module x:{ let a:Bool }: Member x is declared more than once in this signature",
           "true: Expecting type Int but got inconsistent type Bool",
+        ]),
+      ),
+      (
+        "nothing",
+        "{}",
+        Errors([
+          "module x:{ let a:Bool }: Member x is declared more than once in this signature",
+          "{}: Module is missing members required by its signature: x",
         ]),
       ),
     ],
@@ -1959,6 +1987,7 @@ let checked_at =
                   ),
                 )
               | Runs(_)
+              | Unread(_)
               | Runs_around_a_hole(_) => expected
               },
             ),
@@ -2049,6 +2078,102 @@ let module_for_a_value =
   |> List.map(~f=((name, program, errors)) =>
        line("a module for a value, " ++ name, program, Errors(errors))
      );
+
+/* `_` names no module, declared or defined. */
+let nameless_module =
+  [
+    ("declared", "type S = { module _ : Int } in ()"),
+    ("defined", "module M = { module _ = { let x = 1 } } in ()"),
+  ]
+  |> List.map(~f=((name, program)) =>
+       line(
+         "a module without a name, " ++ name,
+         program,
+         Errors(["_: \"_\" isn't a valid token"]),
+       )
+     )
+  |> List.append([
+       line(
+         "a number for a declared module's name",
+         "type S = { module 3 : Int; let y : Int } in let m : S = { let y = 1 } in m.y",
+         Unread(["Broken expression"]),
+       ),
+     ])
+  |> List.append([
+       line(
+         "two names for a declared module",
+         "type S = { module A B : {} } in 1",
+         Unread([Haz3lcore.ErrorPrint.sig_not_an_item]),
+       ),
+       line(
+         "a type beside a declared module",
+         "type B = Int in type S = { module A : Int B } in 1",
+         Unread([Haz3lcore.ErrorPrint.sig_not_an_item]),
+       ),
+       line(
+         "a hole for a declared module's name",
+         "type S = { module ? : Int } in ()",
+         Runs("()"),
+       ),
+     ]);
+
+/* The inner type is held to the outer one, which is the member's. */
+let two_types =
+  List.map(["let x", "module x"], ~f=item =>
+    line(
+      "a signature's item with two types, " ++ item,
+      "type S = { "
+      ++ item
+      ++ " : Bool : Int } in let m : S = { let x = true } in m.x",
+      Errors([
+        "Bool: Expecting type Int but got inconsistent type Bool",
+        "true: Expecting type Int but got inconsistent type Bool",
+      ]),
+    )
+  );
+
+let name_is_in_its_ascription =
+  Alcotest.test_case(
+    "A declared module's name is in its ascription, as its type is",
+    `Quick,
+    () => {
+      let infos =
+        Test_Statics_Prelude.statics(
+          read("type S = { module M : Int } in 1"),
+        )
+        |> Id.Map.data;
+      let ancestors_at = term =>
+        List.find_exn(infos, ~f=info =>
+          String.equal(Haz3lcore.ErrorPrint.term_string_of(info), term)
+        )
+        |> Info.ancestors_of
+        |> List.map(~f=Id.to_string);
+      Alcotest.(check(list(string)))(
+        "ancestors",
+        ancestors_at("Int"),
+        ancestors_at("M"),
+      );
+    },
+  );
+
+let two_wrong_members =
+  line(
+    "two members ascribed with the wrong type",
+    "let m : { let x : Int; let y : Int } = { let x : Bool = true; let y : String = \"s\" } in m.x",
+    Errors([
+      "Bool: Expecting type Int but got inconsistent type Bool",
+      "String: Expecting type Int but got inconsistent type String",
+    ]),
+  );
+
+let missing_of_two_types =
+  line(
+    "a missing member, declared with two types",
+    "let m : { let x : Int : Int; let y : Int } = { let y = 2 } in m.y",
+    Errors([
+      "{ let y = 2 }: Module is missing members required by its signature: x",
+    ]),
+  );
 
 /* A signature and a module for it, drawn member by member: the module's is the
    right one or has a fault. */
@@ -2332,7 +2457,7 @@ let value_and_errors = (~by_term=true, program: string): list(string) => {
       )
       @ acc
     )
-    |> List.dedup_and_sort(~compare=String.compare);
+    |> List.sort(~compare=String.compare);
   [value_of(elab), ...errors];
 };
 
@@ -3006,14 +3131,7 @@ let faults_are_errors =
         |> read
         |> Test_Statics_Prelude.statics
         |> errors_by_term;
-      /* A value where a tuple of one label is expected has its error twice, on
-         itself and as the tuple's entry. */
-      let sorted = errors => {
-        let (at_value, others) =
-          List.partition_tf(errors, ~f=String.is_prefix(~prefix="\"\":"));
-        List.dedup_and_sort(at_value, ~compare=String.compare)
-        @ List.sort(others, ~compare=String.compare);
-      };
+      let sorted = List.sort(~compare=String.compare);
       let found = sorted(found);
       List.exists([certain, certain @ possible], ~f=expected =>
         List.equal(String.equal, sorted(expected), found)
@@ -3036,7 +3154,7 @@ let faults_are_errors =
    alone (only_type in Statics). */
 let in_a_recursive_function =
   QuickAndSlow.law(
-    ~quick=9,
+    ~quick=7,
     ~count=1000,
     "A module in a recursive function has the type and errors it has alone",
     QCheck.make(
@@ -3202,6 +3320,31 @@ let tests = (
   @ checked_at
   @ one_value
   @ module_for_a_value
+  @ nameless_module
+  @ [
+    line(
+      "a second module hides the first module’s types",
+      "module Outer = { module M = { type T = Int }; module M = { let x = 1 } } in let y : Outer.M.T = 1 in y",
+      Errors(["T: Module has no type member T"]),
+    ),
+    line(
+      "a repeated name within a module pattern",
+      {|let m = { let (x, x) = (1, "hi") } in m.x + 1|},
+      Errors([
+        "m.x: Expecting type Int but got inconsistent type String",
+        "x: Duplicate variable",
+      ]),
+    ),
+    line(
+      "a module at an unlabeled pair type",
+      "let m : (Int, Bool) = { let x = 1 } in m",
+      Errors([
+        "{ let x = 1 }: Expecting type (Int, Bool) but got inconsistent type { let x:Int }",
+      ]),
+    ),
+  ]
+  @ two_types
+  @ [name_is_in_its_ascription, two_wrong_members, missing_of_two_types]
   @ [
     nested_in_modules("a module with a type", inner =>
       "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "

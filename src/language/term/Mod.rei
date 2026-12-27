@@ -4,7 +4,9 @@ type cls =
   | EmptyHole
   | MultiHole
   | ModLet
+  | ModPrivateLet
   | ModType
+  | ModReadonlyType
   | ModExp
   | ModuleMod
   | ModVal;

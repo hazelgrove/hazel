@@ -215,6 +215,7 @@ and mpat =
   | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
+  | SigItemHole
   | SigItemLet(Language.Grammar.modifier, pat)
   | SigItemType(Language.Grammar.modifier, tpat, typ)
   | SigItemTypeAbstract(Language.Grammar.modifier, tpat)

@@ -288,16 +288,14 @@ let programs: list((string, list(row))) = [
     "holes and ?",
     [
       row(
-        ~instead=int("1"),
         "a hole for the pattern",
         count ++ "case M.make(3) | ? => 1 end",
-        int("case Count(3) | ? => 1 end"),
+        int("1"),
       ),
       row(
-        ~instead=int("1"),
         "a hole in the pattern",
         count ++ "case M.make(3) | Count(?) => 1 end",
-        int("case Count(3) | Count(?) => 1 end"),
+        int("1"),
       ),
       row(
         "a hole for the definition",

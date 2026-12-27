@@ -1055,6 +1055,7 @@ modItem:
     | e = exp { mod_exp e }
 
 sigItem:
+    | QUESTION { SigItemHole }
     | q = modifier; LET; p = pat { sig_let q p }
     | q = modifier; TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(q, tp, ty) }
     | q = modifier; TYP; tp = tpat { SigItemTypeAbstract(q, tp) }

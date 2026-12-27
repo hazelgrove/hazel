@@ -168,7 +168,7 @@ let update =
       | _ =>
         Error(
           Failure.Info(
-            Action.Failure.show(err)
+            Action.Failure.message(err)
             ++ " (structural editor tool could not be applied)",
           ),
         )

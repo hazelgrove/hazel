@@ -104,7 +104,16 @@ let normal_form_tests =
       is_normal_form(Typ(ty))
     );
 
-let read = AtOnce.exp;
+/* Only the marker-aware reader turns every printed missing operator back
+   into grout, including in source examples and after a fast parse declines. */
+let read = text =>
+  if (String.is_substring(text, ~substring=Token.concave_hole_marker)) {
+    let z =
+      Haz3lcore.MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
+    Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  } else {
+    AtOnce.exp(text);
+  };
 
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
@@ -126,7 +135,8 @@ let print_reads_back_tests =
    Parentheses and projectors print, but `Printed.equal` does not compare them,
    so they are overlooked here too, by `Equality` and with nothing rewritten.
    `syntactic` does not look at the token of a hole, which prints and is a part
-   of the program, so that is compared beside it. */
+   of the program, so that is compared beside it. So is the one that a hole's
+   postfix `(…)` keeps: `1()` is one piece applied, `1` and `()` are two. */
 module Law = {
   let overlooking_parens =
     Equality.equality({
@@ -135,10 +145,15 @@ module Law = {
       ignore_projectors: true,
     });
 
-  /* The token of each hole, in order: `??`, or the `!!!` of `1 !!! 2`. */
+  /* The token of each hole, in order: `??`, or the `!!!` of `1 !!! 2`, and that
+     of each postfix `(…)` of a hole. */
   let hole_tokens = (e: Language.Exp.t): list(option(string)) => {
     let tokens = ref([]);
     let hole = (ann: IdTagged.IdTag.t) => tokens := [ann.lexeme, ...tokens^];
+    let postfix = (ann: IdTagged.IdTag.t) =>
+      if (IdTagged.IdTag.is_hole_parens(ann)) {
+        hole(ann);
+      };
     let _: Language.Exp.t =
       Language.Exp.map_term(
         ~f_exp=
@@ -146,8 +161,8 @@ module Law = {
             switch (e.term) {
             | EmptyHole
             | MultiHole(_) => hole(e.annotation)
-            /* Only holes are of interest, whatever else there is. */
-            | _ => ()
+            /* Of anything else only the postfix `(…)` is of interest. */
+            | _ => postfix(e.annotation)
             };
             continue(e);
           },
@@ -157,7 +172,7 @@ module Law = {
             | EmptyHole
             | MultiHole(_) => hole(p.annotation)
             /* As in an expression. */
-            | _ => ()
+            | _ => postfix(p.annotation)
             };
             continue(p);
           },
@@ -166,7 +181,7 @@ module Law = {
             switch (t.term) {
             | Unknown(Hole(EmptyHole | MultiHole(_))) => hole(t.annotation)
             /* As in an expression. */
-            | _ => ()
+            | _ => postfix(t.annotation)
             };
             continue(t);
           },
@@ -176,7 +191,7 @@ module Law = {
             | EmptyHole
             | MultiHole(_) => hole(tp.annotation)
             /* As in an expression. */
-            | _ => ()
+            | _ => postfix(tp.annotation)
             };
             continue(tp);
           },
@@ -247,50 +262,10 @@ module Law = {
       read(show(e)),
     );
 
-  /* Equality takes the entries of a sum for a set, and passes over a second one
-     of the same name. In a print each counts, and where it stands. So here each
-     is named by its place. */
-  let with_entries_in_place = (e: Language.Exp.t): Language.Exp.t =>
-    Language.Exp.map_term(
-      ~f_typ=
-        (continue, t) => {
-          let t = continue(t);
-          switch (t.term) {
-          | Sum(entries) => {
-              ...t,
-              term:
-                Sum(
-                  List.mapi(entries, ~f=(i, entry) =>
-                    switch (entry) {
-                    | ConstructorMap.Variant(name, ann, payload) =>
-                      ConstructorMap.Variant(
-                        Printf.sprintf("%s in place %d", name, i),
-                        ann,
-                        payload,
-                      )
-                    | BadEntry(t) =>
-                      Variant(
-                        Printf.sprintf("in place %d", i),
-                        ConstructorMap.empty_variant_ann,
-                        Some(t),
-                      )
-                    }
-                  ),
-                ),
-            }
-          /* only a sum has entries that Equality reorders */
-          | _ => t
-          };
-        },
-      e,
-    );
-
-  /* Syntactically equal, but for the parentheses, and with the same holes. */
+  /* Syntactic equality compares every sum entry in order, even repeated
+     constructors. Only the hole tokens need a separate comparison. */
   let same_reading = (a, b) =>
-    overlooking_parens.exp(
-      with_entries_in_place(a),
-      with_entries_in_place(b),
-    )
+    overlooking_parens.exp(a, b)
     && List.equal(
          Option.equal(String.equal),
          hole_tokens(a),
@@ -309,6 +284,10 @@ module Law = {
     map3((l, op, r) => l @ op @ r, l, one(op), r);
   let parens = g => map(ts => ["("] @ ts @ [")"], g);
   let list_of = g => map(ts => ["["] @ ts @ ["]"], g);
+  let case_start = (e, p) =>
+    map2((x, pat) => ["case"] @ x @ ["|"] @ pat @ ["=>"], e, p);
+  let case_of = (e, p) =>
+    map2((start, b) => start @ b @ ["end"], case_start(e, p), e);
   let field = g =>
     map2(
       (l, ts) => [l, "="] @ ts,
@@ -317,6 +296,15 @@ module Law = {
     );
   let holes = ["?", "??", "?a", "1x"];
   let odd_ops = ["!!!", "%%", "th", "el"];
+
+  /* An application where a type or a binder goes. It is none there, so a hole
+     keeps it. */
+  let applied = arg =>
+    map2(
+      (f, arg) => [f] @ arg,
+      oneof_list(["1", "1x", "2.5"]),
+      oneof([one(["()"]), parens(arg)]),
+    );
 
   let rec exp = n =>
     if (n <= 0) {
@@ -345,16 +333,17 @@ module Law = {
             e,
           ),
         ),
+        (1, case_of(e, p)),
+        (3, map2((e, t) => e @ [":"] @ t, e, typ(n / 2))),
+        (1, map2((e, t) => e @ [":"] @ t, e, applied(e))),
         (
           1,
-          map3(
-            (e, p, b) => ["case"] @ e @ ["|"] @ p @ ["=>"] @ b @ ["end"],
-            e,
-            p,
+          map2(
+            (tp, e) => ["type"] @ tp @ ["=", "Int", "in"] @ e,
+            applied(typ(n / 2)),
             e,
           ),
         ),
-        (3, map2((e, t) => e @ [":"] @ t, e, typ(n / 2))),
         (
           1,
           map2(
@@ -402,9 +391,32 @@ module Law = {
         (4, parens(map(ts => ["+"] @ ts, entry))),
         (2, parens(between(entry, ["+"], entry))),
         (1, map(ts => ["poly", "a", "->"] @ ts, t)),
+        (1, map(ts => ["poly", "a", "->"] @ ts, applied(t))),
         (1, map(ts => ["rec", "a", "->"] @ ts, t)),
       ]);
     };
+
+  /* Stop just before the closer, then start another expression on the
+     next line. A random cut alone rarely leaves a whole rule behind. */
+  let unfinished_start = (~outer="", e, p) => {
+    let delimiters =
+      List.filter(["(", "[", "{"], ~f=t => !String.equal(t, outer));
+    oneof([
+      one(delimiters),
+      case_start(e, p),
+      map(x => ["if"] @ x @ ["then"], e),
+      map(pat => ["let"] @ pat @ ["="], p),
+      one(["test", "fun"]),
+    ]);
+  };
+
+  let unfinished = n => {
+    let e = exp(n);
+    let* start = unfinished_start(e, pat(n));
+    let* body = e;
+    let+ next = e;
+    (start @ body, next);
+  };
 
   /* A small change to a program, which may or may not show once it is read. */
   type change =
@@ -465,6 +477,18 @@ module Law = {
     };
   };
 
+  /* The postfix `(…)`s of holes as pieces of their own, as when evaluation puts
+     a unit for the `x` of `w x`. */
+  let side_by_side =
+    Grammar.map_exp_annotation((ann: IdTagged.IdTag.t) =>
+      IdTagged.IdTag.is_hole_parens(ann)
+        ? {
+          ...ann,
+          lexeme: None,
+        }
+        : ann
+    );
+
   /* The program in forms that no text reads as, but that elaboration or
      evaluation makes. Each form is taken or not by the toss of a coin; the
      seed 0 takes none. */
@@ -516,7 +540,16 @@ module Law = {
         },
       ~f_typ=
         (continue, t) => {
-          let t = continue(t);
+          /* What is in a malformed type does not always read back as it would
+             elsewhere: a function with the type of its argument does not.
+             Evaluation can put one there, as it substitutes in the expressions
+             in a type, so the law does not cover all that it makes. */
+          let t =
+            switch (t.term) {
+            | Unknown(Hole(MultiHole(_))) => t
+            /* Any other form, a new one too, can hold types to disguise. */
+            | _ => continue(t)
+            };
           switch (t.term) {
           | _ when !coin() => t
           | Unknown(Hole(EmptyHole)) => Typ.unknown(Internal)
@@ -664,7 +697,17 @@ module Law = {
         && Bool.equal(
              Printed.equal.exp(a, printed),
              same_reading(printed, read_back(printed)),
-           );
+           )
+        /* Two programs drawn seldom differ in this alone. */
+        && {
+          let applied = program(fst(texts(case)));
+          let apart = side_by_side(applied);
+          same_reading(applied, apart)
+          || Bool.equal(
+               Printed.equal.exp(applied, apart),
+               same_read_back(applied, apart),
+             );
+        };
       },
     );
   };
@@ -673,9 +716,100 @@ module Law = {
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 
+/* Semantic equality treats the sums in each pair as the same map. */
+let law_tells_sums_apart =
+  test_case("the law compares every entry of a sum", `Quick, () =>
+    List.iter(
+      [
+        ("1 : (A + A(Int))", "1 : (A + A(Bool))"),
+        ("1 : (+ A)", "1 : (A + A)"),
+        ("1 : (A + B)", "1 : (B + A)"),
+      ],
+      ~f=((a, b)) =>
+      check(
+        bool,
+        a ++ " and " ++ b,
+        false,
+        Law.same_reading(read(a), read(b)),
+      )
+    )
+  );
+
+/* In a malformed type, `?:(Int)` does not read as a pattern with its type, so
+   the law leaves such types out (see `Law.disguise`). */
+let law_disguises_no_malformed_type =
+  test_case(
+    "the law disguises nothing in a malformed type",
+    `Quick,
+    () => {
+      let program = Law.program(": rec + fun");
+      for (seed in 1 to 20) {
+        let e = Law.disguise(seed, program);
+        check(
+          bool,
+          Printf.sprintf("seed %d: %s", seed, Law.show(e)),
+          true,
+          Printed.equal.exp(e, Law.read_back(e)),
+        );
+      };
+    },
+  );
+
+/* `?:1()` holds `1` applied to nothing, and with the mark gone the pieces `1`
+   and `()`, as from `?:1 x` with a unit put for `x`. */
+let postfix_unit_test =
+  test_case("a postfix unit in a hole vs a piece of its own", `Quick, () =>
+    List.iter(
+      ["?:1()", "?:1(2)", "type 1() = Int in 1"],
+      ~f=text => {
+        let applied = read(text);
+        let side_by_side = Law.side_by_side(applied);
+        let prints = List.map([applied, side_by_side], ~f=Law.show);
+        check(
+          bool,
+          "prints: " ++ String.concat(~sep=" and ", prints),
+          false,
+          List.all_equal(prints, ~equal=String.equal) |> Option.is_some,
+        );
+        check(bool, text, false, Printed.equal.exp(applied, side_by_side));
+        check(
+          bool,
+          text ++ ", itself",
+          true,
+          Printed.equal.exp(applied, read(text)),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Printed",
   [
+    test_case(
+      "A changed type hole keeps adjacent missing operators", `Quick, () =>
+      List.iter(
+        ["1 2 3:??", "1 ? a:??"],
+        ~f=text => {
+          let original = Law.program(text);
+          let changed = Law.disguise(253, original);
+          check(
+            bool,
+            text,
+            false,
+            String.equal(Law.show(original), Law.show(changed)),
+          );
+          check(
+            bool,
+            text,
+            true,
+            Printed.equal.exp(changed, Law.read_back(changed)),
+          );
+        },
+      )
+    ),
+    law_tells_sums_apart,
+    postfix_unit_test,
+    law_disguises_no_malformed_type,
     test_case(
       "Nat, SInt and Int literals and operators are equal",
       `Quick,

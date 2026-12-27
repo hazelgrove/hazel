@@ -5,6 +5,7 @@ type cls =
   | MultiHole
   | SigLet
   | SigTypeAbstract
+  | SigReadonlyType
   | SigType
   | SigModule;
 include (module type of TermBase.Sig);

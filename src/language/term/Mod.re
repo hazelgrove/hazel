@@ -4,7 +4,9 @@ type cls =
   | EmptyHole
   | MultiHole
   | ModLet
+  | ModPrivateLet
   | ModType
+  | ModReadonlyType
   | ModExp
   | ModuleMod
   | ModVal;
@@ -53,6 +55,8 @@ let cls_of_term: Grammar.mod_term('a) => cls =
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
+  | ModLet(Private, _, _) => ModPrivateLet
+  | ModType(Readonly, _, _) => ModReadonlyType
   | ModLet(_, _, _)
   | ModRenamed(_, _, _) => ModLet
   | ModType(_, _, _) => ModType
@@ -65,10 +69,12 @@ let show_cls: cls => string =
   | Invalid => "Invalid module"
   | MultiHole => "Broken module"
   | EmptyHole => "Module hole"
-  | ModLet => "Let declaration"
-  | ModType => "Type declaration"
-  | ModExp => "Module expression"
-  | ModuleMod => "Module declaration"
+  | ModPrivateLet => "Private let definition"
+  | ModReadonlyType => "Readonly type definition"
+  | ModLet => "Let definition"
+  | ModType => "Type definition"
+  | ModExp => "Expression in a module"
+  | ModuleMod => "Module definition"
   | ModVal => "Module binding";
 
 let temp: term => t = term => {

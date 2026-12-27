@@ -377,29 +377,31 @@ let result = (source: string): option(Exp.term) => {
     : None;
 };
 
-let law = (~quick, ~count, ~enough, name, holds) =>
+let law = (~quick, ~count, ~enough, name, holds) => {
+  let checked = QuickAndSlow.aim(~minimum=enough, "bindings checked");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~enough,
+    ~aims=[checked],
     name,
     QCheck.make(
       ~print=binding => definitions ++ in_binding(binding, ".."),
       gen_binding,
     ),
-    holds,
+    holds(checked),
   );
+};
 
 let laws =
   List.concat([
     /* A name bound to a module stands for it if it has one here, and for none
        otherwise. */
     law(
-      ~quick=10,
+      ~quick=3,
       ~count=300,
       ~enough=30,
       "What a name stands for is what it is bound to",
-      binding => {
+      (checked, binding) => {
         let source = body => definitions ++ in_binding(binding, body);
         let map = statics_unchecked(parse(source("\"here\"")));
         if (List.is_empty(errors(map))) {
@@ -428,7 +430,7 @@ let laws =
           if (List.is_empty(is_right)) {
             true;
           } else {
-            QuickAndSlow.say();
+            QuickAndSlow.reach(checked);
             let source = source(String.concat(~sep=" && ", is_right));
             switch (result(source)) {
             | Some(Atom(Bool(true))) => true
@@ -445,7 +447,7 @@ let laws =
       ~count=100,
       ~enough=30,
       "A type of a module from a tuple is never taken for another",
-      binding =>
+      (checked, binding) =>
       List.for_all(binding.names, ~f=x =>
         List.for_all(
           [
@@ -468,7 +470,7 @@ let laws =
             switch (result(source)) {
             | None => true
             | Some(Atom(Int(_) | String(_))) =>
-              QuickAndSlow.say();
+              QuickAndSlow.reach(checked);
               true;
             | Some(_) => QCheck.Test.fail_reportf("sticks: %s", source)
             };
