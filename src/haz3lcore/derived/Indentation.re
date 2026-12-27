@@ -158,16 +158,6 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
-/* The walk consumes the canonical completion's partitioner — the same
-   layout-intent reading that decides what the surfaced completion
-   absorbs — so indent suggestions agree with the completion about
-   which lines belong to an unclosed construct. Lines with content
-   partition by their actual layout; a contentless line is no evidence
-   (~absorb_empty_lines): the fresh line Enter just made stays inside
-   the open construct, where typing will land. Within a partition the
-   walk keeps its shallow absorb-reading rather than the completed
-   geometry: an owed closer's position is flexible, so it is not a
-   wall for next-line typing. */
 /* On the first row of a child the partitioner counts from the child's
    start, not from the column on the screen: a line after `( ` stays out of
    the unfinished part only if it is no deeper than that. */
@@ -178,6 +168,16 @@ let first_row_limit = (part: Segment.t): int => {
     ? Int.max_value : List.length(spaces);
 };
 
+/* The walk consumes the canonical completion's partitioner — the same
+   layout-intent reading that decides what the surfaced completion
+   absorbs — so indent suggestions agree with the completion about
+   which lines belong to an unclosed construct. Lines with content
+   partition by their actual layout; a contentless line is no evidence
+   (~absorb_empty_lines): the fresh line Enter just made stays inside
+   the open construct, where typing will land. Within a partition the
+   walk keeps its shallow absorb-reading rather than the completed
+   geometry: an owed closer's position is flexible, so it is not a
+   wall for next-line typing. */
 /* Adds each linebreak's level in `seg` to `into`. `go` only ever `set`s into
    the accumulator and never reads it, so threading it down through the
    children is the same as merging each child's map back up. Keep it that way:

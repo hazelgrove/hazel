@@ -316,6 +316,7 @@ let programs = (~size, ~fuel) => {
           " ",
           "\n",
           "\n\n",
+          "\n\n\n",
           " #c# ",
           " #c#\n",
           "\n#c#\n",
