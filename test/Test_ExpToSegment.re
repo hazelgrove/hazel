@@ -5212,9 +5212,8 @@ let a_module_stays_a_module = (text: string): bool => {
   );
 };
 
-/* `t.(e)` printed and read back is `t.(e)`, also once a step has taken the
-   parentheses away: it does not turn into a field name. And what was read
-   prints as the same text: no parentheses are added each time round. */
+/* `t.(e)`, printed with its parentheses or after a step has taken them away,
+   reads back as `t.(e)`, not as a field name, and prints the same again. */
 let a_computed_projection_stays_computed = (e: Exp.t): bool => {
   let expected = projection(IdTagged.FreshGrammar.Exp.parens(e));
   List.for_all(
@@ -5244,16 +5243,7 @@ let shown_binding_tests = (
       ~count=500,
       "a computed projection stays computed",
       QCheck_Util.arb_exp(~minimal_idents=true, 3),
-      e => {
-        /* only what reads back by itself says something of the dot */
-        QCheck.assume(
-          Option.exists(
-            read_back(print_editable(e)),
-            ~f=Test_Menhir.same_term(e),
-          ),
-        );
-        a_computed_projection_stays_computed(e);
-      },
+      a_computed_projection_stays_computed,
     ),
   ]),
 );
