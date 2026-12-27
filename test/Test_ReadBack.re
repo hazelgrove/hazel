@@ -1281,7 +1281,7 @@ let missing_semicolon = {
     open QCheck.Gen;
     let* n = int_range(2, 5);
     let* cut = int_range(1, n - 1);
-    let* items = list_size(return(n), pair(int_bound(3), int_bound(99)));
+    let* items = list_size(return(n), pair(int_bound(4), int_bound(99)));
     let+ gap = oneof_list([" ", "\n  "]);
     let items =
       List.mapi(
@@ -1293,6 +1293,7 @@ let missing_semicolon = {
           | 0 => "type t" ++ name ++ " = Int"
           | 1 => "module N" ++ name ++ " = { let x = " ++ rhs ++ " }"
           | 2 => "let x" ++ name ++ " = " ++ rhs ++ " + 1"
+          | 3 => "let x" ++ name ++ " = " ++ rhs ++ " 2"
           | _ => "let x" ++ name ++ " = " ++ rhs
           };
         },
