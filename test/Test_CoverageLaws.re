@@ -14,6 +14,7 @@ type ty =
   | Int
   | SInt
   | Nat
+  | Float
   | String
   | Sum(list((string, option(ty))))
   | List(ty)
@@ -32,6 +33,7 @@ let rec to_typ = (ty: ty): Typ.t => {
     | Int => int()
     | SInt => sint()
     | Nat => nat()
+    | Float => float()
     | String => string()
     | Sum(variants) =>
       sum(
@@ -65,6 +67,7 @@ let rec has_void = (ty: ty): bool =>
   | Int
   | SInt
   | Nat
+  | Float
   | String => false
   | Sum([]) => true
   | Sum(variants) =>
@@ -91,6 +94,7 @@ let rec values = (ty: ty): list(C.t) =>
   | Int => List.map([(-1), 0, 1, 2, 3], ~f=big)
   | SInt => List.map([(-1), 0, 1, 2, 3], ~f=n => C.SInt(n))
   | Nat => List.map([0, 1, 2, 3], ~f=big)
+  | Float => List.map([(-1.), 0., 1., 2., 3.], ~f=x => C.Float(x))
   | String => List.map(["", "*", "**"], ~f=s => C.String(s))
   | Sum(variants) =>
     List.concat_map(variants, ~f=((ctr, arg)) =>
@@ -200,6 +204,7 @@ let small_types: list(ty) = [
   Int,
   SInt,
   Nat,
+  Float,
   String,
   void,
   Sum([("A", None), ("B", None), ("C", None)]),
@@ -265,6 +270,8 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   | Int => map(big, int_range(-1, 1))
   | SInt => map(n => C.SInt(n), int_range(-1, 1))
   | Nat => map(big, int_range(0, 1))
+  /* no -0.0: `==`, by which a law finds a repeated arm, takes it for 0.0 */
+  | Float => map(x => C.Float(x), oneof_list([(-1.), 0., 1.]))
   | String => map(s => C.String(s), oneof_list(["", "*"]))
   | Sum([]) => return(C.Truth)
   | Sum(variants) =>
@@ -321,14 +328,17 @@ let law = (name, holds) =>
 let tests = (
   "Pattern Coverage Laws",
   List.concat([
-    /* With only literals the example can name a fresh number. A wildcard
+    /* With only literals the example can name a fresh one. A wildcard
        would pass the missing-value law even if no literal was recognized.
        Statics shares BigInt for Int and Nat, but their examples differ. */
     QuickAndSlow.law(
       ~quick=50,
       ~count=500,
-      "Integer arms leave a fresh literal of their own type",
-      arb_match(QCheck.Gen.oneof_list([Int, SInt, Nat]), gen_own_pat),
+      "Literal arms leave a fresh literal of their own type",
+      arb_match(
+        QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]),
+        gen_own_pat,
+      ),
       ((ty, arms)) =>
       List.is_empty(arms)
       || (
@@ -337,9 +347,11 @@ let tests = (
           switch (ty, p.term) {
           | (Int, Atom(Int(_)))
           | (Nat, Atom(Nat(_)))
-          | (SInt, Atom(SInt(_))) =>
+          | (SInt, Atom(SInt(_)))
+          | (Float, Atom(Float(_)))
+          | (String, Atom(String(_))) =>
             !covered(~holes=true, arms, of_example(p))
-          /* The law asks for a number of the type: any other pattern, of
+          /* The law asks for a literal of the type: any other pattern, of
              whatever form, breaks it. */
           | _ => false
           }
