@@ -605,6 +605,7 @@ let error_node = (~parent: namespace): Node.t =>
 let is_value_attr = (d: DHExp.t): bool =>
   switch (constructor_of(d)) {
   | Some(("Value", _)) => true
+  /* Names are strings, an open set: any other, or none, is not Value. */
   | _ => false
   };
 
@@ -614,6 +615,7 @@ let value_in = (attrs: DHExp.t): option(string) => {
   List.find_map(items, ~f=d =>
     switch (constructor_of(d)) {
     | Some(("Value", Some(arg))) => str(arg)
+    /* As in is_value_attr; and a Value without its argument gives none. */
     | _ => None
     }
   );

@@ -101,6 +101,8 @@ module JsonADT = {
           let neg_arg = DHExp.strip_value_wrappers(neg_arg);
           switch (Exp.term_of(neg_arg)) {
           | Atom(Float(f)) => Ok(`Float(-. f))
+          /* Only a float literal is one: every other form of term, including
+             any added later, is refused by name. */
           | _ =>
             Error(
               "JsonADT: Float expects float literal, got: "
