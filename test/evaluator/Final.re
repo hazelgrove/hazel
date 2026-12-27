@@ -8,17 +8,23 @@ module Types = Test_Statics_ElabTypes;
 
 type reason =
   | Hole
-  | Failed_cast
+  | Failed_cast(option((Exp.t, Typ.t)))
   | Marked
   | Unbound
   | Undefined_operation;
 
-exception Unexplained(Exp.t);
+exception Not_final(Exp.t);
 
 /* The arguments are evaluated eagerly. Either explanation suffices for
    the parent only once both children have been checked. */
-let both = Option.first_some;
-let failed = Some(Failed_cast);
+let both = (left, right) =>
+  switch (left) {
+  /* A partial operation must never hide a failed cast in a sibling. */
+  | Some(Undefined_operation) => Option.first_some(right, left)
+  | Some(Hole | Failed_cast(_) | Marked | Unbound)
+  | None => Option.first_some(left, right)
+  };
+let failed = Some(Failed_cast(None));
 
 let typ = v =>
   Types.type_of(
@@ -172,12 +178,12 @@ let rec callable = (d: Exp.t) =>
    wait for the argument. A lambda's cast goes into its body. */
 let cast = (e, v: Exp.t, t, reason) =>
   switch (v.term, Types.head(t)) {
-  | (_, Unknown(_)) => raise(Unexplained(e))
+  | (_, Unknown(_)) => raise(Not_final(e))
   | (BuiltinFun(_) | DeferredAp(_) | Constructor(_) | Asc(_), Arrow(_))
       when callable(v) => reason
   | (Constructor(_) | Asc(_), Poly(_))
       when Option.is_some(Ascriptions.cast_constructor(e)) => reason
-  | (ListLit(_) | Cons(_), List(_)) => raise(Unexplained(e))
+  | (ListLit(_) | Cons(_), List(_)) => raise(Not_final(e))
   /* Even with a hole inside, a tuple cast must reach the fields
      whenever the labels settle their positions. */
   | (Tuple(es), Prod(ts)) =>
@@ -187,7 +193,7 @@ let cast = (e, v: Exp.t, t, reason) =>
         List.map(ts, ~f=Typ.label_claim),
       )
     ) {
-    | Fit(_) => raise(Unexplained(e))
+    | Fit(_) => raise(Not_final(e))
     | MayFit(_) => Some(Hole)
     | Misfit =>
       Option.is_some(
@@ -198,11 +204,11 @@ let cast = (e, v: Exp.t, t, reason) =>
           es,
         ),
       )
-        ? raise(Unexplained(e)) : failed
+        ? raise(Not_final(e)) : failed
     }
   | _ when Option.is_some(reason) => reason
-  | _ when incompatible(v, t) => failed
-  | _ => raise(Unexplained(e))
+  | _ when incompatible(v, t) => Some(Failed_cast(Some((v, t))))
+  | _ => raise(Not_final(e))
   };
 
 /* Check the operation recorded inside an error hole. It was run
@@ -242,7 +248,7 @@ let domain_error = (op: Exp.t, err) => {
 
 let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   let go = check(~probe=false, info);
-  let stuck = () => raise(Unexplained(e));
+  let stuck = () => raise(Not_final(e));
   let needs =
     fun
     | None => stuck()
@@ -269,7 +275,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     | Some(true) => stuck()
     /* A pattern tests the shape of the scrutinee. IndetMatch on
        a value is a failed unboxing, including a cast on the pattern. */
-    | Some(false) => both(why, failed)
+    | Some(false) => Option.first_some(why, failed)
     | None => marked(info, ps) ? Some(Marked) : needs(why)
     };
   let bool = (v: Exp.t) =>
@@ -325,7 +331,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   | Tuple(es) => fields(~vacancies=probe, es)
   | DeferredAp(f, es) =>
     let why = both(go(f), fields(~vacancies=true, es));
-    callable(f) ? why : both(why, failed);
+    callable(f) ? why : Option.first_some(why, failed);
   | Asc(v, t) => cast(e, v, t, go(v))
   | If(v, _, _)
   | BinOp(Bool(And | Or), v, _) => bool(v)
@@ -361,9 +367,10 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   | Ap(_, f, v) =>
     let why = both(go(f), go(v));
     switch (f.term) {
-    | Constructor(_) => callable(f) ? why : both(why, failed)
+    | Constructor(_) => callable(f) ? why : Option.first_some(why, failed)
     | Fun(p, _, _, _) => patterns([p], v, why)
-    | BuiltinFun(name) when missing_field(name, v) => both(why, failed)
+    | BuiltinFun(name) when missing_field(name, v) =>
+      Option.first_some(why, failed)
     | BuiltinFun(name) when outside_domain(name, v) =>
       Some(Undefined_operation)
     | BuiltinFun(_)
@@ -373,13 +380,13 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
       | Some(Arrow(input, _)) when incompatible(v, input) => failed
       | _ => needs(why)
       }
-    | _ => both(why, failed)
+    | _ => Option.first_some(why, failed)
     };
   | TypAp(f, _) =>
     let why = go(f);
     switch (Option.map(typ(f), ~f=Types.head)) {
     | Some(Poly(_)) => needs(why)
-    | _ => both(why, failed)
+    | _ => Option.first_some(why, failed)
     };
   | Dot(v, l) =>
     let why = go(v);
@@ -406,18 +413,19 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
                  )) {
         Some(Marked);
       } else {
-        both(why, failed);
+        Option.first_some(why, failed);
       };
     | (Label(_), ListLit(_)) => stuck()
     | (Label(name), _) =>
-      marked_projection(info, name) ? Some(Marked) : both(why, failed)
+      marked_projection(info, name)
+        ? Some(Marked) : Option.first_some(why, failed)
     };
   | Cons(a, b, _) =>
     let why = go(b);
     ignore(go(a));
     switch (b.term) {
     | ListLit(_) => stuck()
-    | _ => both(why, failed)
+    | _ => Option.first_some(why, failed)
     };
   | ListConcat(a, b, _)
   | TupleExtension(a, b) =>
@@ -431,7 +439,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
         right,
       )
         ? Some(Hole) : stuck()
-    | _ => both(why, failed)
+    | _ => Option.first_some(why, failed)
     };
   | Theorem(p, _, _) => marked(info, [p]) ? Some(Marked) : stuck()
   | Parens(_)
@@ -450,12 +458,17 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   };
 };
 
-let unexplained = (~probe, info, e) =>
+type status =
+  | Value
+  | Indeterminate(reason)
+  | Unexplained(Exp.t);
+
+let classify = (~probe=false, info, e) =>
   try(
-    {
-      ignore(check(~probe, info, e));
-      None;
+    switch (check(~probe, info, e)) {
+    | None => Value
+    | Some(why) => Indeterminate(why)
     }
   ) {
-  | Unexplained(v) => Some(v)
+  | Not_final(stuck) => Unexplained(stuck)
   };

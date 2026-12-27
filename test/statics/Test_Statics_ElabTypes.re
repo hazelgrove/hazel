@@ -68,7 +68,15 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=entry => Some(TupleEntry.value(entry)))
+        /* Statics has arranged the pattern. A field whose written label
+           still disagrees cannot bind the value at that position. */
+        List.map2_exn(entries, tys, ~f=(p, t) =>
+          TupleEntry.may_line_up(
+            TupleEntry.term_claim(p),
+            Typ.label_claim(t),
+          )
+            ? Some(TupleEntry.value(t)) : Some(unknown)
+        )
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)
       };
