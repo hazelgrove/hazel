@@ -951,7 +951,12 @@ and remold_mpat_uni =
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
       | None when is_unmolded(t) =>
-        remold_mpat_uni([hd, ...acc], snd(Tile.shapes(t)), tl, parent_sorts)
+        remold_mpat_uni(
+          [hd, ...acc],
+          snd(Tile.shapes(t)),
+          tl,
+          parent_sorts,
+        )
       | None => (acc, shape, seg)
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some(t) =>

@@ -1106,15 +1106,32 @@ let invalid_input_tests = (
         )
       )
     ),
-    test_case("A module annotation keeps its expression pieces", `Quick, () => {
-      let text = {|x:{module x:"s"(x)}|};
-      check(
-        bool,
-        text,
-        true,
-        print_reads_back(~typed=text, Option.value_exn(Typed.read(text))),
-      );
-    }),
+    test_case(
+      "A module annotation keeps its expression pieces",
+      `Quick,
+      () => {
+        let text = {|x:{module x:"s"(x)}|};
+        check(
+          bool,
+          text,
+          true,
+          print_reads_back(~typed=text, Option.value_exn(Typed.read(text))),
+        );
+      },
+    ),
+    test_case(
+      "The line after an unclosed signature stays outside it",
+      `Quick,
+      () => {
+        let text = "() w : {module\nx : ()";
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        );
+      },
+    ),
     ...typed_invalid_forms,
   ],
 );
