@@ -678,11 +678,9 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Only recovery is capped. Long definitions with frequent cuts
-       can fit, but all stretches together must cost at most as much
-       as 3,000 typing steps without a cut (Parser.read). */
-    let max_chunk_chars = 18000;
-    let max_uncut = 3000;
+    /* Bound the input to Parser.recover as well as the work it
+       does. The 1,000-line function can exceed 25,000 bytes. */
+    let max_chunk_chars = 30000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -808,15 +806,23 @@ module Local = {
 
     /* Settled here and not by Perform, as the statics of the program are asked
        for next. */
-    let splice = (~d: Direction.t, ~root, z: Zipper.t, segment: Segment.t) =>
+    let splice =
+        (~d: Direction.t, ~root, ~pins, ~pin, z: Zipper.t, segment: Segment.t) => {
+      let kept = EditIdentity.reuse(z.selection.content, segment);
+      /* Reused code keeps its own probes. Don't attach submitted
+         probes to discarded ids. Projector contents aren't indexed
+         by reuse, so their pins stay with them. */
+      let before = lazy(EditIdentity.index(segment));
+      let after = lazy(EditIdentity.index(kept));
+      let live = ((id, _)) =>
+        !Id.Map.mem(Lazy.force(before), id)
+        || Id.Map.mem(Lazy.force(after), id);
       Zipper.insert_segment(
-        z,
-        pad_fusing_edges(
-          z,
-          EditIdentity.reuse(z.selection.content, segment),
-        ),
+        pin(List.filter(pins, ~f=live), z),
+        pad_fusing_edges(z, kept),
       )
       |> Settle.go(~was=z, ~d, ~root);
+    };
 
     let rec introduce =
             (
@@ -840,21 +846,32 @@ module Local = {
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
         fast
-          ? FastParse.of_text(
+          ? FastParse.parsed_of_text(
+              ~loading=true,
               ~materialize=Triggers.invoked_projector,
-              ~collect_refractors=false,
+              ~collect_refractors=true,
               ~root,
               String.strip(core),
             )
-            |> Option.bind(
-                 ~f=
-                   FastParse.as_typed(
-                     ~place=Insert.place(z, ~root=splice_root),
-                   ),
-               )
+            |> Result.ok
+            |> Option.bind(~f=({ FastParse.segment, refractors }) => {
+                 let place = Insert.place(z, ~root=splice_root);
+                 /* The core starts after the removed separator, where
+                    the next member starts, outside the previous body. */
+                 let place =
+                   Option.is_none(lead_sep)
+                     ? place
+                     : {
+                       ...place,
+                       local: root,
+                     };
+                 let+ segment =
+                   FastParse.as_typed(~place, SpaceNormalize.go(segment));
+                 (segment, refractors);
+               })
           : None
       ) {
-      | Some(segment)
+      | Some((segment, _))
           when Option.is_some(reserved_binder_garbage(code, segment)) =>
         Error(
           Action.Failure.Composition_action_failure(
@@ -862,9 +879,9 @@ module Local = {
             ++ reserved_word_note(code),
           ),
         )
-      | Some(segment) =>
-        /* Source tokens + formatting verbatim, molds from ExpToSegment +
-           splice-time remold. No size cap needed on this path. */
+      | Some((segment, refractors)) =>
+        /* Keep the parsed tokens, separating any that typing would join.
+           No size cap needed on this path. */
         let sep_tile = (): Piece.t =>
           Tile({
             id: Id.mk(),
@@ -895,6 +912,8 @@ module Local = {
         Ok(
           splice(
             ~d=keep_edge_ws ? Right : Left,
+            ~pins=refractors,
+            ~pin=Triggers.apply_refractors,
             ~root=splice_root,
             z,
             segment,
@@ -922,16 +941,16 @@ module Local = {
           Action.Failure.Composition_action_failure(
             "Code chunk too large for error recovery ("
             ++ string_of_int(String.length(code))
-            ++ " chars; limit "
+            ++ " bytes, limit "
             ++ string_of_int(max_chunk_chars)
-            ++ "): it failed the batch parse, and chunks this size stall the editor in the recovering parser."
+            ++ "). Recovering chunks this size can stall the editor."
             ++ parse_hint()
             ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\") address the parts directly.",
           ),
         );
       } else {
-        switch (Parser.to_segment_result(~max_uncut, code, ~root)) {
-        | Ok(segment)
+        switch (Parser.recover(code, ~root)) {
+        | Ok((segment, _))
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -939,7 +958,17 @@ module Local = {
               ++ reserved_word_note(code),
             ),
           )
-        | Ok(segment) => Ok(splice(~d=Left, ~root=splice_root, z, segment))
+        | Ok((segment, manuals)) =>
+          Ok(
+            splice(
+              ~d=Left,
+              ~root=splice_root,
+              ~pins=manuals,
+              ~pin=(ms, z) => Zipper.update_manuals(were => ms @ were, z),
+              z,
+              segment,
+            ),
+          )
         | Error(Budget_exceeded) =>
           Error(
             Action.Failure.Composition_action_failure(

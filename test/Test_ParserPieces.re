@@ -290,12 +290,37 @@ let lengthen = program => {
   grow(program) ++ "; " ++ program;
 };
 
+let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
+
+let openers =
+  Haz3lcore.Form.Expansion.sorted_expansions
+  |> List.filter_map(
+       ~f=
+         fun
+         | (t, _, [_, _, ..._], Util.Direction.Left) => Some(t)
+         | _ => None,
+     )
+  |> List.dedup_and_sort(~compare=String.compare);
+
+/* Leave the child open, including when one inner pair has closed. */
+let descent =
+  QCheck.Gen.(
+    map2(
+      (intro, body) => intro ++ "(" ++ body,
+      oneof_weighted([
+        (3, return("")),
+        (1, return("let x = ")),
+        (1, map(t => t ++ " ", oneof_list(openers))),
+      ]),
+      oneof_list(["+", "1,", ";", "word", "1", "(1, 2),"]),
+    )
+  );
+
 /* Texts that no program prints as: strings and quoted labels left open at a
    line's end (the reader then closes them behind the caret), comments side by
    side, projectors, probes on unfinished operands, delimiters without the rest
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. [often] are more likely than the others. */
-let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
 let arb_tokens_with = (~often) => {
   let tokens = [
     "a",
@@ -384,14 +409,142 @@ let arb_tokens_with = (~often) => {
         oneof_list(gaps),
       )
     );
+  /* Give a later operator a chance to change a probe's argument,
+     with a possible cut between the two. */
+  let probed =
+    QCheck.Gen.(
+      map3(
+        (arg, sep, rest) =>
+          [("^^probe(" ++ arg ++ ")", " "), (sep, " "), ...rest],
+        oneof_list(["a + b", "a +", "f(x)", "let x in a", "a, b"]),
+        oneof_list([";", ";", "*", "+", ","]),
+        QCheck.gen(any),
+      )
+    );
+  /* Keep descending after each blank. The ordinary token draw
+     almost never repeats a split inside a new, unfinished child.
+     Start with an outer cut for [that_are_cut] too. */
+  let nested =
+    QCheck.Gen.(
+      map3(
+        (n, opener, gap) =>
+          [("1;", " ")]
+          @ List.init(n, ~f=_ => (opener, gap))
+          @ [("x", "")],
+        int_range(3, 6),
+        descent,
+        oneof_list(gaps),
+      )
+    );
   QCheck.(
     any
-    |> set_gen(Gen.oneof_weighted([(8, gen(any)), (1, operators)]))
+    |> set_gen(
+         Gen.oneof_weighted([
+           (8, gen(any)),
+           (1, operators),
+           (2, nested),
+           (2, probed),
+         ]),
+       )
     |> set_print(tokens_text)
   );
 };
 
 let arb_tokens = arb_tokens_with(~often=[]);
+
+module Recovery = Haz3lcore.Parser;
+
+/* Compare the segment and all manual targets together, so a fresh id
+   in the wrong place cannot pass as a harmless renaming. */
+let recovered = ((seg, manuals)) =>
+  Zipper.unzip(seg) |> Zipper.update_manuals(_ => manuals) |> canonical;
+
+/* At half the work of a successful read, stop on the very first
+   step past the limit. Measure the stopped run from outside, including
+   anything it might do after announcing the stop. */
+let stops_at_limit = (text, steps) => {
+  let limit = List.hd_exn(steps) / 2;
+  switch (List.find(List.rev(steps), ~f=n => n > limit)) {
+  | None => String.is_empty(text)
+  | Some(stop) =>
+    let before = TypingWork.total^;
+    let stopped = Recovery.recover(~limit, text, ~root=Exp);
+    let used = TypingWork.total^ - before;
+    switch (stopped) {
+    | Error(Budget_exceeded) when used == stop => true
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "limit %d, expected stop %d, used %d",
+        limit,
+        stop,
+        used,
+      )
+    };
+  };
+};
+
+let budget_law =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=200,
+    "recovery agrees with unrestricted typing until the first over-budget step",
+    arb_tokens,
+    tokens => {
+      let text = tokens_text(tokens);
+      let steps = ref([]);
+      let observe = n => steps := [n, ...steps^];
+      /* The assistant reads probes as file decorations, even in recovery. */
+      let expected =
+        Option.value_exn(typed_zipper(~loading=true, text, ~root=Exp));
+      let seg =
+        Zipper.unselect_and_zip(~erase_buffer=true, expected)
+        |> Segment.regrout(Nib.Shape.(concave(), concave()));
+      switch (Recovery.recover(~observe, text, ~root=Exp)) {
+      | Error(_) => QCheck.Test.fail_reportf("short text refused: %S", text)
+      | Ok(result) =>
+        Sexp.equal(
+          recovered(result),
+          recovered((seg, expected.refractors.manuals)),
+        )
+        && stops_at_limit(text, steps^)
+      };
+    },
+  );
+
+let admitted = (path, text) => {
+  if (String.length(text) > CompositionGo.Local.PerformUtils.max_chunk_chars) {
+    Alcotest.failf("%s exceeds byte limit", path);
+  };
+  switch (Recovery.recover(text, ~root=Exp)) {
+  | Ok(_) => ()
+  | Error(Budget_exceeded) => Alcotest.failf("%s exceeds work limit", path)
+  | Error(Typing_failed) => Alcotest.failf("%s failed to type", path)
+  };
+};
+
+let recovery_corpus = () => {
+  let check = (path, s) => {
+    admitted(path, s);
+    let cs = Token.to_list(s);
+    admitted(path, Token.of_list(List.take(cs, List.length(cs) * 3 / 4)));
+  };
+  let files =
+    ["hazel-programs", "../hazel-programs"]
+    |> List.concat_map(~f=ParsedCorpus.find_hz);
+  Alcotest.(check(bool))("found programs", false, List.is_empty(files));
+  List.iter(files, ~f=path => check(path, In_channel.read_all(path)));
+  let lessons = Web.TutorialText.all();
+  Alcotest.(check(bool))("found lessons", false, List.is_empty(lessons));
+  List.iter(
+    lessons,
+    ~f=(lesson: Web.Tutorial.spec) => {
+      let editor = z => check(lesson.title, MarkerParse.to_text(z));
+      editor(lesson.your_impl);
+      editor(lesson.hidden_tests.tests);
+      Option.iter(lesson.solution, ~f=editor);
+    },
+  );
+};
 
 let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -407,6 +560,78 @@ let long = c => String.make(100, c);
 let tests = (
   "Parser: pieces read as the whole",
   [
+    same(
+      "a later probe can reach across multiplication",
+      ~min_segment_size=1,
+      "^^probe(1*2) * : ^^probe(+) => | ",
+    ),
+    Alcotest.test_case(
+      "a semicolon after a settled probe permits a cut",
+      `Quick,
+      () => {
+        let text = "^^probe(1+2); let x = 1 in x";
+        Alcotest.(check(bool))(
+          "cut",
+          true,
+          is_cut(~min_segment_size=1, text, ~root=Exp),
+        );
+        Alcotest.(check(bool))(
+          "whole",
+          true,
+          reads_as_whole(~min_segment_size=1, text, ~root=Exp),
+        );
+      },
+    ),
+    same(
+      "a probe after a tuple comma",
+      ~min_segment_size=1,
+      "1, ^^probe(2, 3) ",
+    ),
+    same(
+      "a probe after a long sum",
+      String.concat(List.init(26, ~f=_ => "1 + ")) ++ "1, ^^probe(2, 3) in 4",
+    ),
+    Alcotest.test_case(
+      "an operator under a probe permits later cuts",
+      `Slow,
+      () => {
+        let text =
+          "^^probe(x + 1); "
+          ++ String.concat(
+               List.init(300, ~f=i => "x" ++ Int.to_string(i) ++ " + 1; "),
+             );
+        Alcotest.(check(bool))(
+          "several pieces",
+          true,
+          is_cut(text, ~root=Exp),
+        );
+      },
+    ),
+    same(
+      "a probe on a sum before multiplication",
+      ~min_segment_size=1,
+      "^^probe(a +) ^^fold() * ",
+    ),
+    same(
+      "a probe in a derivation before an arrow",
+      ~root=Drv(Exp),
+      ~min_segment_size=1,
+      "^^probe(a +) ^^fold() -> ",
+    ),
+    Alcotest.test_case(
+      "a long program with probes is cut",
+      `Quick,
+      () => {
+        let text =
+          String.concat(List.init(20, ~f=_ => "let x = ^^probe(a + b) in "))
+          ++ "x";
+        let pieces =
+          Option.value_exn(Haz3lcore.Parser.to_pieces(text, ~root=Exp));
+        let count = List.count(pieces, ~f=p => !List.is_empty(p));
+        Printf.printf("pieces with probes: %d\n", count);
+        Alcotest.(check(bool))("several pieces", true, count > 1);
+      },
+    ),
     same("an unclosed string", "\"" ++ long('a') ++ "\n + b"),
     same("an unclosed label", "`" ++ long('a') ++ "\n + b"),
     same(
@@ -559,87 +784,103 @@ let tests = (
       },
     ),
     Alcotest.test_case(
-      "one recovery budget across cuts inside a form",
+      "keep 1,000-line edits within the recovery budget",
+      `Slow,
+      () => {
+        let lines = (n, f) => String.concat(List.init(n, ~f));
+        let body = lines(998, i => Printf.sprintf("let y%d = x in\n", i));
+        let chain = lines(999, i => Printf.sprintf("let x%d = 0 in\n", i));
+        let pieces = [
+          chain ++ "0",
+          "let f = fun x -> (\n" ++ body ++ "x",
+          "let f = fun x -> (\nlet x0 = 0 in\n"
+          ++ lines(999, i =>
+               Printf.sprintf("let x%d = x%d + %d in\n", i + 1, i, 1001 + i)
+             )
+          ++ "x999",
+          "case x\n"
+          ++ lines(1000, i => Printf.sprintf("| %d => 1\n", i))
+          ++ "end",
+          "[\n" ++ lines(1000, i => Printf.sprintf("(%d, 1),\n", i)) ++ "]",
+        ];
+        List.iteri(pieces, ~f=(i, s) => admitted(Int.to_string(i), s));
+      },
+    ),
+    Alcotest.test_case(
+      "admit programs and lessons, even without the last quarter",
+      `Slow,
+      recovery_corpus,
+    ),
+    Alcotest.test_case(
+      "a cut keeps the written pair of a probed tuple", `Quick, () => {
+      /* Entry keeps the pair. Recovery reads files, where the pair
+         is just decoration. Both paths cut at the first blank. */
+      List.iter(
+        [
+          ("1, ^^probe(a, b)", "1, (a, b)"),
+          ("f(1, ^^probe(a, b))", "f(1, (a, b))"),
+          ("[1, ^^probe(2, 3)]", "[1, (2, 3)]"),
+          ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
+        ],
+        ~f=((text, expected)) =>
+        switch (Recovery.to_zipper(text, ~root=Exp)) {
+        | Some({ refractors: { manuals: [(id, _)], _ }, _ } as z) =>
+          let seg = Zipper.zip(z);
+          Alcotest.(check(string))(
+            text,
+            expected,
+            EditingPrelude.print_seg(seg),
+          );
+          Alcotest.(check(bool))(
+            text,
+            true,
+            Option.is_some(Segment.find_ctx(seg, id)),
+          );
+        | _ => Alcotest.fail(text)
+        }
+      )
+    }),
+    Alcotest.test_case(
+      "a missing quote makes later lines costly to type",
       `Quick,
       () => {
-        let fits = (~max_uncut=10, text) =>
-          switch (
-            Haz3lcore.Parser.to_segment_result(
-              ~min_segment_size=1,
-              ~max_uncut,
-              text,
-              ~root=Exp,
-            )
-          ) {
-          | Ok(_) => true
-          | Error(Budget_exceeded) => false
-          | Error(Typing_failed) =>
-            Alcotest.fail("typing failed during recovery")
-          };
-        Alcotest.(check(bool))(
-          "several short pieces",
-          true,
-          fits("[1, 2, 3, 4, 5, 6]"),
-        );
-        Alcotest.(check(bool))("at the limit", true, fits("1+2+3+4+55"));
-        /* Six keys to the first cut leave room for eight more. */
-        Alcotest.(check(bool))(
-          "at the limit in two pieces",
-          true,
-          fits("[111, 2222222]"),
-        );
-        Alcotest.(check(bool))(
-          "blanks without cuts spend the same budget",
-          false,
-          fits("[111, (((( (((( "),
-        );
-        Alcotest.(check(bool))(
-          "a blank before the separator does not make another cut",
-          false,
-          fits("1+2+3+4 ; 5+6+7"),
-        );
-        /* Opening quote, text, closing quote. */
-        let literal = {|"a b c d e"|};
-        Alcotest.(check(bool))(
-          "text takes one step",
-          true,
-          fits(~max_uncut=3, literal),
-        );
-        Alcotest.(check(bool))(
-          "the closing quote still counts",
-          false,
-          fits(~max_uncut=2, literal),
-        );
-        let before = Segment.tiles_remolded^;
-        Alcotest.(check(bool))(
-          "two pieces over budget together",
-          false,
-          fits("[111, 22222222]"),
-        );
-        Alcotest.(check(int))(
-          "refused before typing either piece",
-          before,
-          Segment.tiles_remolded^,
-        );
-        Alcotest.(check(bool))(
-          "a blank between openers leaves no settled piece",
-          false,
-          fits("((((( ((((("),
-        );
-        let before = Segment.tiles_remolded^;
-        Alcotest.(check(bool))(
-          "one long piece after a short one",
-          false,
-          fits("1 ; [1,2,3,4,5,6] ; 7"),
-        );
-        Alcotest.(check(int))(
-          "refused before typing",
-          before,
-          Segment.tiles_remolded^,
-        );
+        let line = "let s = \"see (note\" in\n";
+        let lines = String.concat(List.init(12, ~f=_ => line)) ++ "0";
+        let closed = "let s = \"abc\" in\n" ++ lines;
+        let open_ = "let s = \"abc in\n" ++ lines;
+        let spent = ref(0);
+        let observe = n => spent := n;
+        switch (Recovery.recover(~observe, closed, ~root=Exp)) {
+        | Error(_) => Alcotest.fail("closed example failed")
+        | Ok(_) =>
+          switch (Recovery.recover(~limit=spent^ * 2, open_, ~root=Exp)) {
+          | Error(Budget_exceeded) => ()
+          | _ =>
+            Alcotest.fail("missed the repeated visits after a missing quote")
+          }
+        };
+      },
+    ),
+    Alcotest.test_case(
+      "the last key can exhaust the budget",
+      `Quick,
+      () => {
+        let text = "1";
+        let spent = ref(0);
+        let observe = n => spent := n;
+        ignore(Recovery.recover(~observe, text, ~root=Exp));
+        Alcotest.(check(bool))("one step", true, spent^ > 0);
+        switch (
+          Recovery.recover(~limit=spent^, text, ~root=Exp),
+          Recovery.recover(~limit=spent^ - 1, text, ~root=Exp),
+        ) {
+        | (Ok(_), Error(Budget_exceeded)) => ()
+        | _ => Alcotest.fail("expected the exact limit to admit the last key")
+        };
       },
     ),
   ]
+  @ budget_law
   @ zipper_law(~mistyped=false, "definitions, as typed key by key")
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")
   @ law(
@@ -685,7 +926,7 @@ let tests = (
   @ law(
       ~name="Exp programs, cut everywhere",
       ~min_cut_percent=40,
-      ~quick=3,
+      ~quick=5,
       ~count=20,
       ~slow_cases=arb_exp_text(),
       ~min_segment_size=1,

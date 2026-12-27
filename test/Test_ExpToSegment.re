@@ -298,6 +298,8 @@ let tests = (
         [
           "fun x : Int  y -> 1",
           "x:[Bool]  [1, 2]",
+          "x:a() + 1",
+          "x:a() :: 1",
           "x:a b() + 1",
           "x:a b(c) + 1",
           "x:a [b] + 1",
@@ -3542,7 +3544,7 @@ let exact_print_is_identity = (seg: Segment.t): bool => {
 /* Start from the parser's segment so the print has the original tile ids. */
 let arb_segment_fixpoint =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=10,
     ~count=50,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     "ExpToSegment: PreserveExact segment fixpoint on generated exps",
@@ -3567,7 +3569,7 @@ let arb_segment_fixpoint =
 let arb_perturbed_fixpoint = {
   let choices = QCheck.(array_size(Gen.int_bound(24), int_bound(5)));
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=10,
     ~count=50,
     ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), choices),
     "ExpToSegment: secondary-perturbed segment fixpoint on generated exps",

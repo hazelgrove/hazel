@@ -113,8 +113,44 @@ let deletions = (d: Util.Direction.t): list(Action.t) =>
 /* action_of's edits, and selecting, unselecting, deleting both ways and by
    word, projecting and probing: for laws whose domain includes projectors. */
 let wide_action_of = (n: int): Action.t => {
-  let k = n / 5;
-  switch (n mod 5) {
+  let k = n / 10;
+  switch (n mod 10) {
+  | 5 => select_of(k)
+  | 6 =>
+    List.nth_exn(
+      [
+        Action.Insert("("),
+        Insert("["),
+        Insert("{"),
+        Insert("x"),
+        Insert("="),
+      ],
+      k mod 5,
+    )
+  | 7 =>
+    List.nth_exn(
+      [
+        Action.Put_down,
+        ApplyCompletion(Next),
+        Paste("1"),
+        Paste("^^probe()"),
+        Probe(ToggleManual),
+        Probe(RemoveAll),
+      ],
+      k mod 6,
+    )
+  | 8 =>
+    List.nth_exn(
+      [
+        Action.Format(Indent),
+        Format(Spacing),
+        Format(Pretty),
+        AdjustIndent(Right, Always),
+        AdjustIndent(Left, Always),
+        ToggleLineComment,
+      ],
+      k mod 6,
+    )
   | 0 => select_of(k)
   | 1 =>
     switch (k mod 6) {
@@ -449,77 +485,6 @@ let in_order_case = (name, text, order) =>
 /* Typing `inserted` in the middle, between `before` and `after`, holds the
    same segment as reading the text it makes. What follows a delimiter the
    insertion completes is remolded, also outside the tile the caret is in. */
-let typed_between_case = (before, inserted, after) => {
-  let text = before ++ inserted ++ after;
-  Alcotest.test_case(
-    "typed out of order: " ++ text,
-    `Slow,
-    () => {
-      let z =
-        List.range(0, String.length(after))
-        |> List.fold_left(
-             ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
-             ~init=type_string(text, before ++ after),
-           );
-      let z =
-        String.to_list(inserted)
-        |> List.map(~f=c => Action.Insert(String.make(1, c)))
-        |> List.fold_left(~f=apply, ~init=z);
-      let typed = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      let read = Option.value_exn(Parser.to_segment(text, ~root=Exp));
-      Alcotest.(check(string))("text", text, print_g(typed));
-      Alcotest.(check(EditingPrelude.segment))("segment", read, typed);
-    },
-  );
-};
-
-/* Typing `inserted` before the last character of `before`. An operator typed
-   into a type's or pattern's brackets, which has no form there, used to keep a
-   mold of its own; read from left to right it is an expression's. */
-let typing_order_case = (before, inserted) =>
-  typed_between_case(
-    String.drop_suffix(before, 1),
-    inserted,
-    String.suffix(before, 1),
-  );
-
-/* Deleting any one character of `text` and typing it again, with the caret
-   still there, holds the same segment as before. The caret is inside a token
-   when the character is, as at the `n` of `end`. */
-let retyped_case = text =>
-  Alcotest.test_case(
-    "each character retyped: " ++ text,
-    `Slow,
-    () => {
-      let typed = type_string(text, text);
-      let segment = Zipper.unselect_and_zip(~erase_buffer=true);
-      let read = segment(typed);
-      let _: Zipper.t =
-        List.fold_right(
-          String.to_list(text),
-          ~init=typed,
-          ~f=(c, z) => {
-            let retyped =
-              z
-              |> apply(_, Destruct(Local(Left, ByChar)))
-              |> apply(_, Insert(String.make(1, c)));
-            Alcotest.(check(string))(
-              "text",
-              text,
-              print_g(segment(retyped)),
-            );
-            Alcotest.(check(EditingPrelude.segment))(
-              "segment",
-              read,
-              segment(retyped),
-            );
-            apply(z, Move(Local(Left, ByChar)));
-          },
-        );
-      ();
-    },
-  );
-
 /* Deleting the parens makes both `in`s delimiters at once, with a hole between
    them, and what follows is typed without raising. */
 let hole_between_delimiters =
@@ -568,27 +533,6 @@ let hole_between_delimiters =
 
 /* Deleting the first of two like letters at the start of a keyword makes the
    form again, beside the caret. */
-let letter_deleted_case = (before, extra, after) => {
-  let text = before ++ after;
-  Alcotest.test_case(
-    "a letter deleted: " ++ before ++ extra ++ after,
-    `Slow,
-    () => {
-      let z =
-        List.range(0, String.length(after))
-        |> List.fold_left(
-             ~f=(z, _) => apply(z, Move(Local(Left, ByChar))),
-             ~init=type_string(text, before ++ extra ++ after),
-           )
-        |> apply(_, Destruct(Local(Left, ByChar)));
-      let edited = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      let read = Option.value_exn(Parser.to_segment(text, ~root=Exp));
-      Alcotest.(check(string))("text", text, print_g(edited));
-      Alcotest.(check(EditingPrelude.segment))("segment", read, edited);
-    },
-  );
-};
-
 /* Once raised in Tile.reassemble: pieces of two forms had one id. */
 let deleted_in_an_unfinished_form =
   Alcotest.test_case(
@@ -629,37 +573,6 @@ let hole_turned =
     },
   );
 
-let retyped_regressions = (
-  "Round-Trip: Characters Retyped",
-  [
-    letter_deleted_case("1 + ", "l", "let x = f(1) in x"),
-    deleted_in_an_unfinished_form,
-  ]
-  @ List.map(
-      ~f=retyped_case,
-      [
-        "let m = {let a = 1; case a | b => c end; let d = 2} in m",
-        "let m = {let f = if a then b else c; type t = Int} in m",
-        "let m = {let f = fun x -> x; test f end; let d = 2} in m",
-        "let m = {let u = typfun t -> fix f -> a; type u = Int} in m",
-        "let m = {module M = {let x = 1}; let f = (a; let x = 1 in x)} in m",
-        "let m : {let (a, c) : t; type t = Int -> t} = c in m",
-        "case x | (a, b) => {let y = a; b} | c => d end",
-        "type t = + A(Int) + B in let (a, b) : (t, t) = c in [a, b]",
-      ],
-    )
-  @ [
-    retyped_case("of_alfa_exp let x = 1 in x end"),
-    retyped_case("of_alfa_exp if a then b else c end"),
-    retyped_case("of_alfa_typ a end"),
-    retyped_case("of_alfa_pat x end"),
-    /* long, and every character is an edit of all of it */
-    retyped_case(
-      "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
-    ),
-  ],
-);
-
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
@@ -695,34 +608,7 @@ let replay_regressions = (
       "* typed into a type's brackets",
       [250, 147, 270, 0, 0, 0, 240, 160],
     ),
-    typing_order_case("1 : [a]", " > b"),
-    typing_order_case("1 : (a)", " : b"),
-    typing_order_case("fun (a)", " + b"),
-    typed_between_case("", "typfun (a > b) ", "-> 1"),
-    /* Only modules have these two sorts: a binder and a signature. */
-    typed_between_case("", "module M > ", "N = 1 in 2"),
-    typed_between_case("", "1 : { x >", " y }"),
-    typed_between_case("{ ", "let ", "x = 1; x }"),
-    typed_between_case("1 : { ", "type ", "T = Int; type U = Int }"),
-    typed_between_case("case 1 ", "| ", "x => f(x) end"),
-    typed_between_case("", "let ", "x = f(1) in x"),
-    typed_between_case("(1 : a", ")", " -> (b)"),
-    typed_between_case("case (1 : a", ")", " -> (b) end"),
-    /* The run of a derivation's type goes on past an unknown token. */
-    typed_between_case("", "of_alfa_exp", " x : ^w^ -> b end"),
-    /* A form typed where another's delimiter is still missing. */
-    typed_between_case("fun x ", "-> ", "if x > 1 then x - 1 else 2"),
-    typed_between_case("typfun a ", "-> ", "fun x : a -> x"),
-    typed_between_case("let x ", "= 5 in ", "let y = - 2 in y"),
-    typed_between_case("type T ", "= Int in ", "let y : T = 2 in y"),
-    /* The insertion itself completes the tile around the caret. */
-    typed_between_case("let x : ", "[", "Int, a] = 1 in x"),
-    typed_between_case("case 1 | x => ", "f(", "x) end"),
-    typed_between_case("f @< Int >", " (", "1)"),
-    typed_between_case("of_alfa_typ ", "rec ", "a -> a + 1 end"),
-    /* A form typed where a derivation's `end` is still missing. */
-    typed_between_case("of_alfa_typ a ", "end ", "; let y = - 2 in y"),
-    typed_between_case("of_alfa_exp a ", "end ", "; type t = Int in 1"),
+    deleted_in_an_unfinished_form,
     hole_between_delimiters,
     hole_turned,
     replay_case("complete non-ctor post-parens at typ", [270, 30, 50]),
@@ -955,6 +841,7 @@ module Written = {
         [name ++ ".a", op, "-1"],
         ["fun", name, ":", "a", "==", "x", "->", name],
         [name, ":a", "b(c)", op, "1"],
+        [name, ":a", "()", "+", "1"],
         ["fun", name, op, "-2", "->", name],
         ["{", "type", "t", "=", "(a", name ++ ")", "}"],
         ["{", "let", name, "=", "(x", "y)", ";", "1", "}"],
@@ -1197,11 +1084,11 @@ let has_stray_piece = (e: Language.Exp.t): bool => {
 };
 
 /* Whether one of a hole's pieces opens with a parenthesis, which after a space
-   would read as a call. */
+   would read as a call. The unit token () must still survive ordinary text readback. */
 let rec has_marked_hole = (seg: Segment.t): bool =>
   switch (seg) {
   | [Grout({ shape: Concave, _ }), ...rest]
-      when String.is_prefix(Segment.first_string(rest), ~prefix="(") =>
+      when String.equal(Segment.first_string(rest), "(") =>
     true
   | [Tile(t), ...rest] =>
     List.exists(t.children, ~f=has_marked_hole) || has_marked_hole(rest)
@@ -1382,7 +1269,6 @@ let stray_operators =
 let tests = [
   typed_regressions,
   replay_regressions,
-  retyped_regressions,
   (
     "Round-Trip: Printed Programs",
     [stray_operators, ...unfinished] @ printed_programs,

@@ -345,14 +345,25 @@ let unmark_fields = (e: Exp.t): Exp.t =>
     e,
   );
 
+/* Test_Grammar replays both quick samples. */
+let agreement_count = 30;
+let roundtrip_count = 60;
+let quick_cases = AST.arb_exp_full(~fuel=2, ~size=5, ());
+/* Split the stream so the two laws draw different programs. */
+let roundtrip_cases =
+  QCheck.set_gen(
+    state => quick_cases.gen(Stdlib.Random.State.split(state)),
+    quick_cases,
+  );
+
 /* Menhir and MakeTerm read the same printed term the same way. */
 let qcheck_menhir_maketerm_equivalent_tests =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=agreement_count,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     ~count=100,
     "Menhir and maketerm are equivalent",
-    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+    QCheck_Util.core_exps(quick_cases),
     core_exp => {
       let segment =
         Haz3lcore.ExpToSegment.(
@@ -369,13 +380,13 @@ let qcheck_menhir_maketerm_equivalent_tests =
     },
   );
 
-let qcheck_menhir_serialized_equivalent_tests =
+let qcheck_menhir_serialized_equivalent_tests = {
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=roundtrip_count,
     ~slow_cases=AST.arb_exp_full(),
     ~count=1000,
     "Menhir through ExpToSegment and back",
-    AST.arb_exp_full(~fuel=2, ~size=5, ()),
+    roundtrip_cases,
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
       let core_exp =
@@ -396,7 +407,7 @@ let qcheck_menhir_serialized_equivalent_tests =
       || QCheck.Test.fail_reportf("Mismatch on: %s", serialized);
     },
   );
-
+};
 /* Concave-grout marker (`⧖`) parity. The editor side loads through
    MarkerParse.of_text, which strips the marker to real grout — the
    state a persisted document actually reaches (kept as a marker TILE,
@@ -3339,7 +3350,29 @@ let shrink_and_convert_group = {
           )
         )
       ),
-    ],
+    ]
+    /* The print laws convert before printing, so a lost annotation can
+       disappear from both sides. Types can change form in conversion
+       (e.g. a lone _), but should change alike inside and outside a signature. */
+    @ QuickAndSlow.law(
+        ~quick=20,
+        ~count=200,
+        ~slow_cases=AST.arb_typ_full(),
+        "A signature keeps its members' types through conversion",
+        AST.arb_typ_full(~fuel=2, ~size=5, ()),
+        t => {
+          let members = t =>
+            AST.(
+              Sig([
+                SigItemLet(AscPat(VarPat("x"), t)),
+                SigItemType(VarTPat("T"), t),
+                SigItemModule(AscMPat(VarMPat("M"), t)),
+              ])
+            );
+          let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
+          AST.equal_typ(convert(members(t)), members(convert(t)));
+        },
+      ),
   );
 };
 
