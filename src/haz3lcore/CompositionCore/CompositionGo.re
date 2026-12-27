@@ -658,7 +658,7 @@ module Local = {
        no token can span a linebreak. */
     /* Only recovery is capped. Long definitions with frequent cuts
        can fit, but all stretches together must cost at most as much
-       as typing 3,000 keys without a cut (Parser.read). */
+       as 3,000 typing steps without a cut (Parser.read). */
     let max_chunk_chars = 18000;
     let max_uncut = 3000;
     /* When the batch parser rejected the chunk, its position-bearing

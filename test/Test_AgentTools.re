@@ -5461,7 +5461,7 @@ let module_member_tests = (
     ),
     test_case(
       "reject several compact sums before starting recovery",
-      `Slow,
+      `Quick,
       () => {
         let sum = String.concat(~sep="+", List.init(740, ~f=_ => "111"));
         let code =
@@ -5479,6 +5479,35 @@ let module_member_tests = (
           );
         check(bool, "refused", true, Result.is_error(result));
         check(int, "refused before typing", before, Segment.tiles_remolded^);
+      },
+    ),
+    test_case(
+      "recovery types long string contents in one step",
+      `Quick,
+      () => {
+        let load = text => {
+          let code = "let change=-5 in " ++ Token.string_quote(text);
+          let before = Segment.tiles_remolded^;
+          switch (
+            CompositionGo.Local.PerformUtils.introduce_slow(
+              ~root=Exp,
+              Zipper.init(),
+              code,
+            )
+          ) {
+          | Ok(z) =>
+            check_rendered_exact("complete string", code, render_zipper(z))
+          | Error(e) => Alcotest.fail(Action.Failure.show(e))
+          };
+          Segment.tiles_remolded^ - before;
+        };
+        let spaced = String.concat(List.init(700, ~f=_ => "word "));
+        check(
+          int,
+          "the longer string remolds no more tiles",
+          load(spaced),
+          load(String.make(15000, 'x')),
+        );
       },
     ),
     test_case(

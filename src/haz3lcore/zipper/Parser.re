@@ -420,7 +420,7 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
-  /* Typing n keys without a cut costs quadratic work. Every stretch
+  /* Typing n batches without a cut costs quadratic work. Every stretch
      spends from the same budget, including the last. Use floats so
      squaring the default Int.max_value cannot overflow on JS. */
   let square = n => {
@@ -430,50 +430,53 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
   let budget = square(max_uncut);
   let limited = String.length(str) > max_uncut;
   /* Suppose every blank allows a cut. If even that costs too much,
-     reject before typing. Otherwise charge the actual cuts below. */
+     reject before typing. Stop at the first possible quote: from there
+     only next_keys knows how many characters will be typed at once. */
   let rec fits = (remaining, chars, cs) =>
     switch (cs) {
     | [] => square(chars) <= remaining
+    | [c, ..._] when Token.is_string_or_comment_delim(c) =>
+      square(chars + 1) <= remaining
     | [c, ...rest] =>
       is_blank(c)
         ? fits(remaining -. square(chars + 1), 0, rest)
         : fits(remaining, chars + 1, rest)
     };
-  let rec go = (settled, cuts, remaining, chars, z: Zipper.t, cs) =>
+  /* The cut threshold measures characters. The work budget counts
+     one step per batch, including a whole run of quoted text. */
+  let rec go = (settled, cuts, remaining, steps, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | [] => Some((settled, put_back(z, cuts)))
+    | [_, ..._] when limited && square(steps + 1) > remaining => None
     | [_, ..._] =>
       let (keys, rest) = next_keys(z, cs);
-      let length = chars + List.length(keys);
-      if (limited && square(length) > remaining) {
-        None;
-      } else {
-        switch (type_keys(~name, ~root, z, keys)) {
-        | None when !List.is_empty(cuts) =>
-          go(settled, [], remaining, chars, put_back(z, cuts), cs)
-        | None => None
-        | Some(next) =>
-          /* Let the ordinary insertion decide which delimiter this is. If
-             it took in a cut, settle that key with its full contents. */
-          switch (List.split_while(cuts, ~f=c => !still_open(next, c))) {
-          | ([_, ..._] as closed, cuts) =>
-            go(settled, cuts, remaining, chars, put_back(z, closed), cs)
-          | ([], _) =>
-            switch (
-              length >= min_segment_size
-              && Option.exists(List.last(keys), ~f=is_blank)
-                ? split(~root, settled, cuts, next) : None
-            ) {
-            | None => go(settled, cuts, remaining, length, next, rest)
-            | Some((settled, cuts, z)) =>
-              go(settled, cuts, remaining -. square(length), 0, z, rest)
-            }
-          }
-        };
+      switch (type_keys(~name, ~root, z, keys)) {
+      | None when !List.is_empty(cuts) =>
+        go(settled, [], remaining, steps, chars, put_back(z, cuts), cs)
+      | None => None
+      | Some(next) =>
+        /* Let the ordinary insertion decide which delimiter this is. If
+           it took in a cut, settle that key with its full contents. */
+        switch (List.split_while(cuts, ~f=c => !still_open(next, c))) {
+        | ([_, ..._] as closed, cuts) =>
+          go(settled, cuts, remaining, steps, chars, put_back(z, closed), cs)
+        | ([], _) =>
+          let steps = steps + 1;
+          let chars = chars + List.length(keys);
+          switch (
+            chars >= min_segment_size
+            && Option.exists(List.last(keys), ~f=is_blank)
+              ? split(~root, settled, cuts, next) : None
+          ) {
+          | None => go(settled, cuts, remaining, steps, chars, next, rest)
+          | Some((settled, cuts, z)) =>
+            go(settled, cuts, remaining -. square(steps), 0, 0, z, rest)
+          };
+        }
       };
     };
   let cs = Token.to_list(str);
-  limited && !fits(budget, 0, cs) ? None : go([], [], budget, 0, z, cs);
+  limited && !fits(budget, 0, cs) ? None : go([], [], budget, 0, 0, z, cs);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if

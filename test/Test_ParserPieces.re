@@ -569,11 +569,11 @@ let tests = (
       "one recovery budget across cuts inside a form",
       `Quick,
       () => {
-        let fits = text =>
+        let fits = (~max_uncut=10, text) =>
           Option.is_some(
             Haz3lcore.Parser.to_segment(
               ~min_segment_size=1,
-              ~max_uncut=10,
+              ~max_uncut,
               text,
               ~root=Exp,
             ),
@@ -596,9 +596,21 @@ let tests = (
           fits("[111, (((( (((( "),
         );
         Alcotest.(check(bool))(
-          "the last batch inside a string counts",
+          "a blank before the separator does not make another cut",
           false,
-          fits({|[111, "a b c d e|}),
+          fits("1+2+3+4 ; 5+6+7"),
+        );
+        /* Opening quote, text, closing quote. */
+        let literal = {|"a b c d e"|};
+        Alcotest.(check(bool))(
+          "text takes one step",
+          true,
+          fits(~max_uncut=3, literal),
+        );
+        Alcotest.(check(bool))(
+          "the closing quote still counts",
+          false,
+          fits(~max_uncut=2, literal),
         );
         let before = Segment.tiles_remolded^;
         Alcotest.(check(bool))(
