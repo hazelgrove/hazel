@@ -290,7 +290,14 @@ let print_typ_args = (args: list((string, typ))): string =>
   String.concat(List.map(args, ~f=((_, t)) => print(t)), ~sep=", ");
 
 /* [ill]: some literals have the wrong type, the same ones on both sides. */
-let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
+let rec gen_exp =
+        (~ill, ~needs_typfun=false, counter, env, fuel, t: typ, rs): src => {
+  /* Rule 2 of ImplicitQuantification: an if, let, case or parenthesis
+     passes the expected poly to its result. A variable synthesizes its
+     own type, even when Const drops every quantified name and the two
+     monotypes agree. A function literal can take the missing typfun. */
+  let branch = (~env=env, rs) =>
+    gen_exp(~ill, ~needs_typfun, counter, env, fuel / 2, t, rs);
   let gen = (~env=env, t, rs) =>
     gen_exp(~ill, counter, env, fuel / 2, t, rs);
   let literal = text =>
@@ -358,38 +365,37 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       same("let " ++ y ++ " = "),
       use,
       same(" in "),
-      gen(~env, t, rs),
+      branch(~env, rs),
       same(")"),
     ]);
   };
   switch (fuel <= 1 ? 9 : Gen.int_bound(9, rs)) {
-  | 0 => cat([same("("), gen(t, rs), same(")")])
+  | 0 => cat([same("("), branch(rs), same(")")])
   | 1 =>
-    let e1 = gen(t, rs);
+    let e1 = branch(rs);
     cat([
       same("(if true then "),
       e1,
       same(" else "),
-      gen(t, rs),
+      branch(rs),
       same(")"),
     ]);
   | 2 =>
     let z = fresh(counter, "z");
     let e =
-      gen(
+      branch(
         ~env={
           ...env,
           values: [(z, Int), ...env.values],
         },
-        t,
         rs,
       );
     cat([same("(let " ++ z ++ " = 1 in "), e, same(")")]);
-  | 3 => cat([same("(case 1 | _ => "), gen(t, rs), same(" end)")])
+  | 3 => cat([same("(case 1 | _ => "), branch(rs), same(" end)")])
   | 4 => with_definition()
   | 5
-  | 6 => variable() |> Option.value_or_thunk(~default=form)
-  /* 7, 8 and 9 */
+  | 6 when !needs_typfun => variable() |> Option.value_or_thunk(~default=form)
+  /* Also 5 and 6 when a typfun is needed. */
   | _ => form()
   };
 }
@@ -1021,18 +1027,19 @@ and gen_binding =
   let param = ((x, t)) => "(" ++ x ++ " : " ++ print(t) ++ ")";
   let funs = name =>
     String.concat(List.map(xs, ~f=p => "fun " ++ name(p) ++ " -> "));
-  /* No name in it means one of [quantified]. */
-  let hidden_body = rs => gen_exp(~ill, counter, env, fuel, t, rs);
+  /* A line or alias hides the quantified names. An annotation puts them in scope. */
+  let definition = (env, rs) =>
+    gen_exp(~ill, ~needs_typfun=true, counter, env, fuel, t, rs);
   switch (form) {
   | Line =>
-    cat([same("let " ++ f ++ " = "), hidden_typfun(), hidden_body(rs)])
+    cat([same("let " ++ f ++ " = "), hidden_typfun(), definition(env, rs)])
   | Aliased =>
     let p = fresh(counter, "P");
     cat([
       same("type " ++ p ++ " = " ++ poly.explicit ++ print(t) ++ " in "),
       same("let " ++ f ++ " : " ++ p ++ " = "),
       hidden_typfun(),
-      hidden_body(rs),
+      definition(env, rs),
     ]);
   | Annotated =>
     /* the whole type, so not always a function literal at once */
@@ -1047,7 +1054,7 @@ and gen_binding =
         ~used=quantified,
         List.map(quantified, ~f=name_of),
         t,
-        env => gen_exp(~ill, counter, env, fuel, t),
+        definition,
         rs,
       ),
     ])
