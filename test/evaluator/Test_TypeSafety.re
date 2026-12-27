@@ -148,25 +148,18 @@ let unknown = (e: Exp.t): unknown => {
     };
     continue(e);
   };
-  let f_pat = (continue, p: Pat.t) => {
-    switch (p.term) {
-    | EmptyHole
-    | MultiHole(_)
-    | Invalid(_) => hole := true
-    /* No other form is a hole. */
+  let check_hole = (wrap, continue, node) => {
+    switch ((wrap(node): Any.t)) {
+    | Pat({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
+    | TPat({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
+    | Label({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
+    | Sig({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
+    | Mod({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
+    | MPat({ term: EmptyHole | MultiHole(_) | Invalid(_), _ }) => hole := true
+    /* Other forms in these sorts are not holes. */
     | _ => ()
     };
-    continue(p);
-  };
-  let f_label = (continue, l: Label.t) => {
-    switch (l.term) {
-    | EmptyHole
-    | MultiHole(_)
-    | Invalid(_) => hole := true
-    | Label(_)
-    | ExplicitNonlabel => ()
-    };
-    continue(l);
+    continue(node);
   };
   let f_typ = (continue, t) => {
     /* A list as the user wrote it has a type that statics is to settle. */
@@ -175,7 +168,19 @@ let unknown = (e: Exp.t): unknown => {
     };
     continue(t);
   };
-  ignore(Exp.map_term(~f_exp, ~f_pat, ~f_label, ~f_typ, e));
+  ignore(
+    Exp.map_term(
+      ~f_exp,
+      ~f_typ,
+      ~f_pat=check_hole(p => Pat(p)),
+      ~f_tpat=check_hole(p => TPat(p)),
+      ~f_label=check_hole(l => Label(l)),
+      ~f_sig=check_hole(s => Sig(s)),
+      ~f_mod=check_hole(m => Mod(m)),
+      ~f_mpat=check_hole(p => MPat(p)),
+      e,
+    ),
+  );
   {
     hole: hole^,
     typ: typ^,
@@ -673,6 +678,22 @@ let tests = (
             {|module M = { let x : Int = ("s" : ?) } in M.x + 1|},
           ),
         ),
+      )
+    ),
+    holds_of("let f = string_length in (f, 1)"),
+    Alcotest.test_case("holes in binders and signatures", `Quick, () =>
+      List.iter(
+        [
+          "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
+          "module M : { ?; let x : Int } = { let x = 1 } in M",
+        ],
+        ~f=src =>
+        Alcotest.check(
+          Alcotest.bool,
+          src,
+          true,
+          Poly.equal(law_of(src), With_hole),
+        )
       )
     ),
     ...law,

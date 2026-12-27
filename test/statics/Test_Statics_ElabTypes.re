@@ -139,6 +139,24 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
   | _ => unknown
   };
 
+/* The variables that every program has */
+let builtins: Lazy.t(list((Var.t, found))) =
+  lazy(
+    List.filter_map(
+      Builtins.ctx_init(Some(Operators.default_mode)).entries,
+      ~f=
+        fun
+        /* What some give depends on more of the arguments than their type. */
+        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
+          Some((name, None))
+        | VarEntry({ name, typ, custom_statics: None, _ }) =>
+          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => None,
+    )
+  );
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -165,6 +183,10 @@ let rec type_of =
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
+    | BuiltinFun(name) =>
+      Option.join(
+        List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
+      )
     | Constructor(_, Some(Some(ty))) => Some(ty)
     | Asc(operand, ty) =>
       Option.iter(go(operand), ~f=from => at(e, Cast(from, ty)));
@@ -403,7 +425,6 @@ let rec type_of =
     | Forall(_)
     | TyAlias(_)
     | Use(_)
-    | BuiltinFun(_)
     | Module(_)
     | ModuleExp(_) => None
     };
@@ -427,24 +448,6 @@ let text = (e: Exp.t): string =>
     )
   )
   |> EditingPrelude.print_seg;
-
-/* The variables that every program has */
-let builtins: Lazy.t(list((Var.t, found))) =
-  lazy(
-    List.filter_map(
-      Builtins.ctx_init(Some(Operators.default_mode)).entries,
-      ~f=
-        fun
-        /* What some give depends on more of the arguments than their type. */
-        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
-          Some((name, None))
-        | VarEntry({ name, typ, custom_statics: None, _ }) =>
-          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
-        | ConstructorEntry(_)
-        | TVarEntry(_)
-        | LivelitEntry(_) => None,
-    )
-  );
 
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
