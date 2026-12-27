@@ -220,6 +220,24 @@ let label_fits_after = (shape: Nib.Shape.t): bool =>
 let can_be_label = (t: Tile.t): bool =>
   !List.is_empty(Form.remold_candidates(Tile.label(t), Label));
 
+/* A declaration keyword like `let` is no name where it has no form.
+   Decide by its spelling even after remold_stray made it a token, so
+   remolding the same pieces again gives the same result. */
+let is_item_keyword = {
+  let words =
+    List.filter_map(Form.forms, ~f=((_, def: Form.def)) =>
+      switch (def.mold.out, def.label) {
+      | (Sig | Mod, [word]) when Token.is_keyword(word) => Some(word)
+      | _ => None
+      }
+    );
+  (t: Tile.t) =>
+    switch (Tile.label(t)) {
+    | [word] => List.mem(words, word, ~equal=String.equal)
+    | _ => false
+    };
+};
+
 /* How many times a tile was remolded, for the performance budgets. */
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
@@ -354,14 +372,9 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
       };
     with_form(t, form, sort);
   };
-  /* The `let` that is all of a signature item's form is no name where it has no
-     form: the pattern before it ends there. */
-  let is_item_keyword =
-    switch (t.form, Tile.label(t)) {
-    | (Compound(_), [word]) => Token.is_keyword(word)
-    | _ => false
-    };
-  switch (is_item_keyword ? [] : Form.remold_candidates(Tile.label(t), s)) {
+  switch (
+    is_item_keyword(t) ? [] : Form.remold_candidates(Tile.label(t), s)
+  ) {
   /* No form for this label in s: a tile with its first shard takes a compound
      form of s spelled by its present shards. (A lone `=` must not become the
      labeled-tuple `=` of a `let` that has lost it.) */
@@ -394,9 +407,16 @@ and subsort_of = (sort: Sort.t): list(Sort.t) =>
    (the `>` of `1 : [a > b]`), is the expression it would be on its own,
    whatever it was molded as when typed. One that is no expression's either
    (`|`, or the `->` of `(1 : a) -> b`) gets the mold of a tile read there.
-   So its mold depends on the text and not on the order of the keystrokes. */
-and remold_stray = (shape, t: Tile.t): Tile.t =>
-  switch (remold_tile(Exp, shape, t)) {
+   So its mold depends on the text and not on the order of the keystrokes.
+   In a derivation, IN_DRV, that is an expression of a derivation if it can be:
+   a malformed part of one keeps no others (Any.drv_hole). */
+and remold_stray = (~in_drv=false, shape, t: Tile.t): Tile.t =>
+  switch (
+    List.find_map(
+      in_drv ? [Sort.Drv(Exp), Exp] : [Exp],
+      ~f=remold_tile(_, shape, t),
+    )
+  ) {
   | Some(t) => t
   | None =>
     let (form, sort) = Form.classify_label(Exp, Tile.label(t));
@@ -428,7 +448,13 @@ and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       /* Such as a `let` typed after a derivation whose `end` is missing. */
-      | None => remold_after_tile(sort, acc, remold_stray(shape, t), tl)
+      | None =>
+        remold_after_tile(
+          sort,
+          acc,
+          remold_stray(~in_drv=true, shape, t),
+          tl,
+        )
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(sort, acc, t, tl)
       | Some(t) =>
@@ -1038,6 +1064,21 @@ let rec remold_deep = (seg: t, sort: Sort.t): t =>
        }
      );
 
+/* The prefix before the opener is in reverse order. */
+let last_unclosed = (pre: t) => {
+  let closed = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => Tile.has_end(Right, t)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => true
+    };
+  switch (List.split_while(List.rev(pre), ~f=closed)) {
+  | (inside, [Tile(t), ...before]) => Some((before, t, List.rev(inside)))
+  | (_, [Grout(_) | Secondary(_) | Projector(_), ..._] | []) => None
+  };
+};
+
 /* `seg`, molded as what follows `pre` in something of sort `s`. `pre` is molded
    already, and `seg` does not change it (`settle` sees to that), but it says how `seg` starts:
    `Int` after `x :` is a type. Only its end does. All that follows a form
@@ -1051,23 +1092,12 @@ let rec remold_deep = (seg: t, sort: Sort.t): t =>
    `{x0 + x1 + … 1)}`, where a parenthesis has 4 (2888/F40). Starting inside
    that run would need its place in it, which only remolding knows. */
 let remold_after = (pre: t, seg: t, s: Sort.t): t => {
-  let unfinished = (p: Piece.t) =>
-    switch (p) {
-    | Tile(t) => !Tile.has_end(Right, t)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
   let (pre, shape, s) =
-    switch (List.split_while(List.rev(pre), ~f=p => !unfinished(p))) {
-    | (inside, [Tile(t), ..._]) =>
+    switch (last_unclosed(pre)) {
+    | Some((_, t, inside)) =>
       let { shape, sort }: Nib.t = snd(Tile.nibs(t));
-      (List.rev(inside), shape, sort);
-    | (_, [Grout(_) | Secondary(_) | Projector(_), ..._] | []) => (
-        pre,
-        Nib.Shape.concave(),
-        s,
-      )
+      (inside, shape, sort);
+    | None => (pre, Nib.Shape.concave(), s)
     };
   let rec restart = (i, found, ps: t) =>
     switch (ps) {
@@ -1134,7 +1164,11 @@ module Trim = {
     List.map(secondaries(trim), ~f=Piece.secondary);
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = (trim: t): t => Aba.mk([secondaries(trim)], []);
+  let strip_grout = (trim: t): t =>
+    switch (trim) {
+    | (_, []) => trim
+    | _ => Aba.mk([secondaries(trim)], [])
+    };
 
   // postcond: result is either <ws> or <ws,g,ws'>
   let merge = ((wss, gs) as trim: t): t => {
@@ -1176,19 +1210,26 @@ module Trim = {
       };
     };
 
+  /* Between most pairs of tiles there is no grout. The trim is already
+     one run of secondary, with no spaces to redeem or runs to join. */
   let to_seg = (trim: t) =>
-    trim
-    |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-    |> List.concat;
+    switch (trim) {
+    | ([ws], []) => List.map(ws, ~f=Piece.secondary)
+    | _ =>
+      trim
+      |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
+      |> List.concat
+    };
 };
 
-let rec regrout = ((l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
+let rec regrout = (~deep=true, (l, r), seg) => {
+  let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
   Trim.to_seg(trim) @ tl;
 }
 and regrout_affix =
-    (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
+    (~deep=true, d: Direction.t, affix: t, r: Nib.Shape.t)
+    : (Trim.t, Nib.Shape.t, t) => {
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
@@ -1201,15 +1242,19 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
           let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+            if (deep && !List.is_empty(t.children)) {
+              let children =
+                List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
+                  [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
+                );
+              Piece.Tile({
+                ...t,
+                children,
+              });
+            } else {
+              p;
+            };
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1475,7 +1520,15 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
   let freed = ref(false);
   let next_sort = (sort, t: Tile.t) =>
-    is_unmolded(t) ? sort : snd(Tile.nibs(t)).sort;
+    /* A dot takes just one label (remold_label_uni). Keep the surrounding
+       sort across both, so the = after T.a can stand alone when module
+       becomes modules. */
+    if (is_unmolded(t)) {
+      sort;
+    } else {
+      let right = snd(Tile.nibs(t)).sort;
+      Sort.equal(right, Label) ? sort : right;
+    };
   let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
@@ -1655,16 +1708,22 @@ let rescan = (seg: t): t => {
       Tile.has_end(Right, t)
         ? waiting : [(t.id, Tile.right_missing_shards(t)), ...waiting];
     };
-    let rec go = (waiting, acc: t, seg: t): t =>
-      switch (seg) {
-      | [] => List.rev(acc)
+    /* Only a match can change a piece. Comparing the two whole segments
+       here would visit even the children of every complete tile. */
+    let rec go = (waiting, acc: t, rest: t, changed) =>
+      switch (rest) {
+      | [] => changed ? List.rev(acc) : seg
       | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
-        go(waiting, [p, ...acc], tl)
-      | [Tile(t), ...tl] =>
-        let t = match_(waiting, t, tl) |> Option.value(~default=t);
-        go(pass(t, waiting), [Tile(t), ...acc], tl);
+        go(waiting, [p, ...acc], tl, changed)
+      | [Tile(t) as p, ...tl] =>
+        switch (match_(waiting, t, tl)) {
+        | Some(u) when !Poly.equal(t, u) =>
+          go(pass(u, waiting), [Tile(u), ...acc], tl, true)
+        | Some(_)
+        | None => go(pass(t, waiting), [p, ...acc], tl, changed)
+        }
       };
-    go([], [], seg);
+    go([], [], seg, false);
   };
 };
 
@@ -1744,14 +1803,31 @@ let sort_of = (skel: Skel.t, seg: t): Sort.t =>
 let root_id = (skel: Skel.t, seg: t): Id.t =>
   skel |> Skel.root |> Util.Aba.first_a |> List.nth_exn(seg) |> Piece.id;
 
-let rec deep_tile_complete = (seg: t): bool =>
-  List.for_all(
-    ~f=
-      t =>
-        Tile.is_complete(t)
-        && List.for_all(~f=deep_tile_complete, t.children),
-    tiles(seg),
-  );
+/* Whether `f` holds of a piece, in the tiles' children too. */
+let exists_deep = (~f: Piece.t => bool) => {
+  let rec search = (pieces: t) =>
+    switch (pieces) {
+    | [] => false
+    | [p, ...rest] =>
+      f(p)
+      || (
+        switch (p) {
+        | Tile({ children: [child], _ }) => search(child)
+        | Tile(t) => List.exists(t.children, ~f=search)
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => false
+        }
+      )
+      || search(rest)
+    };
+  search;
+};
+
+let deep_tile_complete = {
+  let has_incomplete = exists_deep(~f=p => !Piece.is_complete(p));
+  seg => !has_incomplete(seg);
+};
 
 let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
   Piece.mk_tile(Form.parens_form(sort), [seg]);
@@ -1779,20 +1855,31 @@ let split_space_run = (seg: t): (list(Piece.t), t) => {
   go([], seg);
 };
 
+/* Sharing check: the same list, or the same objects element for element. */
+let ptr_eq = (a: t, b: t): bool =>
+  phys_equal(a, b)
+  || List.length(a) == List.length(b)
+  && List.for_all2_exn(a, b, ~f=phys_equal);
+
 /* Apply a segment-level transform top-down, recursing into the tile
-   children of the transformed result */
-let rec map_deep = (f: t => t, seg: t): t =>
-  f(seg)
-  |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) =>
-         Piece.Tile({
-           ...t,
-           children: List.map(~f=map_deep(f), t.children),
-         })
-       | p => p
-       }
-     );
+   children of the transformed result. Identity-preserving: a tile whose
+   children all come back as the same objects is kept, and so is a segment
+   whose pieces all do (see ZipperBase.MapPiece). */
+let rec map_deep = (f: t => t, seg: t): t => {
+  let out =
+    f(seg)
+    |> List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) =>
+           let t' = Tile.map_children(map_deep(f), t);
+           phys_equal(t', t) ? p : Piece.Tile(t');
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => p
+         }
+       );
+  ptr_eq(out, seg) ? seg : out;
+};
 
 /* The segment, its holes owing no spaces (see Grout.t) */
 let without_owed_spaces: t => t =
@@ -1824,6 +1911,25 @@ let map_indents = (~f: (Secondary.t, t) => t, seg: t): t => {
     | [p, ...rest] => level([p, ...acc], rest)
     };
   map_deep(level([]), seg);
+};
+
+/* Whether a segment has more than THAN pieces, its tiles' children and its
+   projectors' syntax included. Stops counting there. */
+let has_more_pieces = (~than: int, seg: t): bool => {
+  let rec left = (n: int, seg: t): int =>
+    switch (seg) {
+    | [p, ...rest] when n >= 0 => left(left_after(n - 1, p), rest)
+    | [_, ..._]
+    | [] => n
+    }
+  and left_after = (n: int, p: Piece.t): int =>
+    switch (p) {
+    | Tile({ children, _ }) => List.fold_left(~f=left, ~init=n, children)
+    | Projector({ syntax, _ }) => left_after(n, syntax)
+    | Grout(_)
+    | Secondary(_) => n
+    };
+  left(than, seg) < 0;
 };
 
 /* Deep search for the piece with the given id: its containing segment,
@@ -1903,37 +2009,47 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
-  /* Assign new ids for every piece in segment */
-  let rec replace = (seg: t): t => List.map(~f=replace_piece, seg)
-  and replace_piece = (~id=?, p: Piece.t): Piece.t => {
-    let id = Option.value(~default=Id.mk(), id);
-    switch (p) {
-    | Tile(t) =>
-      Tile({
-        ...t,
-        children: List.map(~f=replace, t.children),
-        id,
-      })
-    | Grout(grout) =>
-      Grout({
-        ...grout,
-        id,
-      })
-    | Secondary(w) =>
-      Secondary({
-        ...w,
-        id,
-      })
-    | Projector(p) =>
-      /* Need to keep projector and contained piece id in-sync */
-      let id = Id.mk();
-      let syntax = replace_piece(~id, p.syntax);
-      Projector({
-        ...p,
-        syntax,
-        id,
-      });
-    };
+  /* Assign new ids for every piece in segment, one new id for each old one:
+     pieces that shared an id (the shards of an unfinished form, a projector
+     and its syntax) still do. Also returns the renaming. */
+  let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
+    let renaming = ref(Id.Map.empty);
+    let fresh = id =>
+      switch (Id.Map.find(renaming^, id)) {
+      | Some(id) => id
+      | None =>
+        let new_id = Id.mk();
+        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+        new_id;
+      };
+    let rec segment = (seg: t): t => List.map(~f=piece, seg)
+    and piece = (p: Piece.t): Piece.t =>
+      switch (p) {
+      | Tile(t) =>
+        Tile({
+          ...t,
+          children: List.map(~f=segment, t.children),
+          id: fresh(t.id),
+        })
+      | Grout(grout) =>
+        Grout({
+          ...grout,
+          id: fresh(grout.id),
+        })
+      | Secondary(w) =>
+        Secondary({
+          ...w,
+          id: fresh(w.id),
+        })
+      | Projector(p) =>
+        Projector({
+          ...p,
+          syntax: piece(p.syntax),
+          id: fresh(p.id),
+        })
+      };
+    let seg = segment(seg);
+    (seg, renaming^);
   };
 
   /* Get all piece ids in the segment */
@@ -1960,6 +2076,32 @@ module SecondaryCollection = {
   /* A segment as an array, since a skeleton names its pieces by index:
      List.nth for each of them would be quadratic. */
   type pieces = array(Piece.t);
+
+  /* A segment as collection read it, for the parse after it to read again:
+     its pieces, and its skeleton at sort Exp unless it is nonconvex. */
+  type level = {
+    seg: t,
+    pieces,
+    skel: option(Skel.t),
+  };
+  type levels = Stdlib.Hashtbl.t(Id.t, level);
+
+  let read = (levels: levels, seg: t): level => {
+    let level = {
+      seg,
+      pieces: Array.of_list(seg),
+      skel:
+        switch (skel(seg)) {
+        | skel => Some(skel)
+        | exception Skel.Nonconvex_segment => None
+        },
+    };
+    switch (seg) {
+    | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
+    | [] => ()
+    };
+    level;
+  };
 
   /* Collect secondary pieces immediately before index `idx` in segment */
   let collect_before = (seg: pieces, idx: int): list(Secondary.t) => {
@@ -1996,10 +2138,14 @@ module SecondaryCollection = {
   };
 
   /* Recursively collect secondary from a segment (for compound tile children). */
-  let rec collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
-    try(collect_from_skel(Array.of_list(child_seg), skel(child_seg), acc)) {
-    | Skel.Nonconvex_segment => acc
-    }
+  let rec collect_from_seg =
+          (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
+    let level = read(levels, child_seg);
+    switch (level.skel) {
+    | Some(skel) => collect_from_skel(levels, level.pieces, skel, acc)
+    | None => acc
+    };
+  }
   /* Recursively collect secondary for all terms in the skeleton.
 
      IMPORTANT: To avoid duplication, we use selective collection based on
@@ -2018,7 +2164,8 @@ module SecondaryCollection = {
      An owned boundary is at the node's own root, so there is no need to walk
      down the skeleton for its range. */
   and collect_from_skel =
-      (seg: pieces, skel: Skel.t, acc: secondary_map): secondary_map => {
+      (levels: levels, seg: pieces, skel: Skel.t, acc: secondary_map)
+      : secondary_map => {
     let root = Skel.root(skel);
 
     /* Determine which boundaries this node "owns" based on skeleton type */
@@ -2054,7 +2201,9 @@ module SecondaryCollection = {
             switch (seg[idx]) {
             | Tile({ children, _ }) =>
               List.fold_left(
-                ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
+                ~f=
+                  (acc, child_seg) =>
+                    collect_from_seg(levels, child_seg, acc),
                 ~init=acc,
                 children,
               )
@@ -2062,7 +2211,7 @@ module SecondaryCollection = {
               /* Projectors wrap their content in parentheses. Extract the inner
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(inner_seg, acc);
+              collect_from_seg(levels, inner_seg, acc);
             | Grout(_)
             | Secondary(_) => acc
             },
@@ -2074,7 +2223,7 @@ module SecondaryCollection = {
     let children = Aba.get_bs(root);
     let acc =
       List.fold_left(
-        ~f=(acc, child) => collect_from_skel(seg, child, acc),
+        ~f=(acc, child) => collect_from_skel(levels, seg, child, acc),
         ~init=acc,
         children,
       );
@@ -2082,23 +2231,15 @@ module SecondaryCollection = {
     /* Process left/right sub-skeletons for Pre/Post/Bin */
     switch (skel) {
     | Skel.Op(_) => acc
-    | Skel.Pre(_, right) => collect_from_skel(seg, right, acc)
-    | Skel.Post(left, _) => collect_from_skel(seg, left, acc)
+    | Skel.Pre(_, right) => collect_from_skel(levels, seg, right, acc)
+    | Skel.Post(left, _) => collect_from_skel(levels, seg, left, acc)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(seg, left, acc);
-      collect_from_skel(seg, right, acc);
+      let acc = collect_from_skel(levels, seg, left, acc);
+      collect_from_skel(levels, seg, right, acc);
     };
   };
 
   /* Main entry point: collect outer secondary for all terms in segment */
-  let collect = (seg: t): secondary_map =>
-    try(collect_from_skel(Array.of_list(seg), skel(seg), Id.Map.empty)) {
-    | Skel.Nonconvex_segment => Id.Map.empty
-    };
+  let collect = (~levels: levels, seg: t): secondary_map =>
+    collect_from_seg(levels, seg, Id.Map.empty);
 };
-
-/* Sharing check used by scoped structural cleanup. */
-let ptr_eq = (a: t, b: t): bool =>
-  phys_equal(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=phys_equal);

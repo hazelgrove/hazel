@@ -330,17 +330,20 @@ module Map = {
     | _ => None
     };
 
-  let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
-    let info =
-      switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
-      | Some({ program, _ }) => {
-          ...info,
-          program,
-        }
-      | None => info
-      };
-    add_info(ids, InfoExp(info), m);
-  };
+  let update_exp = (~default: option(Info.exp)=?, id: Id.t, change, m: t): t =>
+    switch (Option.first_some(lookup_exp(id, m), default)) {
+    | Some(info) =>
+      add_info(Exp.info_ids(info.user_term), InfoExp(change(info)), m)
+    | None => m
+    };
+
+  let replace_exp = (id: Id.t, info: Info.exp): (t => t) =>
+    update_exp(~default=info, id, ({ program, _ }) =>
+      {
+        ...info,
+        program,
+      }
+    );
 
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
@@ -433,32 +436,26 @@ let in_program =
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      Exp.info_ids(info.user_term),
-      InfoExp({
+  Map.update_exp(
+    Exp.rep_id(e),
+    info =>
+      {
         ...info,
         marks,
-      }),
-      m,
-    )
-  | _ => m
-  };
+      },
+    m,
+  );
 
 let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      Exp.info_ids(info.user_term),
-      InfoExp({
+  Map.update_exp(
+    Exp.rep_id(e),
+    info =>
+      {
         ...info,
         marks: info.marks @ extra,
-      }),
-      m,
-    )
-  | _ => m
-  };
+      },
+    m,
+  );
 
 let set_marks_label = (m: Map.t, l: Label.t, marks: list(Mark.t)): Map.t =>
   switch (Map.lookup(Label.rep_id(l), m)) {
@@ -1295,32 +1292,6 @@ let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
 let is_same_typ = (ctx: Ctx.t, t1: Typ.t, t2: Typ.t): bool =>
   Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2);
 
-/* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
-   aliases. The cast's id derives from `d`'s, so that results are reused after an
-   edit.
-
-   Expanding `ty` (embedded_typ) can cost far more than the cast, so it is done
-   once, for the first part that needs it: a rule that casts several parts to one
-   type applies this to the type once and the result to each part. */
-let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
-  let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
-  (d, t) =>
-    if (is_same_typ(ctx, ty, t)) {
-      d;
-    } else {
-      IdTagged.elab_ascription(d, Asc(d, Lazy.force(expanded)): Exp.term);
-    };
-};
-
-/* Casts to `ty` if there is one, except to the internal `?`. Applied to parts
-   as cast_unless_equal is. */
-let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
-  switch (ty) {
-  | Some({ term: Unknown(Internal), _ })
-  | None => ((d, _) => d)
-  | Some(ty) => cast_unless_equal(ctx, ty)
-  };
-
 /* Whether [holds] is true of [ty], or of what a name in it stands for. */
 let holds_of_definitions =
     (ctx: Ctx.t, ~holds: Typ.t => bool, ty: Typ.t): bool => {
@@ -1575,6 +1546,45 @@ let at_unknown =
        );
   };
 };
+
+/* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
+   aliases. The cast's id derives from `d`'s, so that results are reused after an
+   edit.
+
+   Expanding `ty` (embedded_typ) can cost far more than the cast, so it is done
+   once, for the first part that needs it: a rule that casts several parts to one
+   type applies this to the type once and the result to each part. */
+let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
+  (d, t) =>
+    if (is_same_typ(ctx, ty, t)) {
+      d;
+    } else {
+      /* A failed meet (of list elements or branches) introduces `?`
+         only after the parts have been checked. Mark modules crossing it
+         here too, before substitution can expose one to the cast. */
+      let operand =
+        switch (ty.term) {
+        | Unknown(Internal) =>
+          at_unknown(ctx, ~ana=ty, d, t)
+          |> Option.value_map(~default=d, ~f=snd)
+        | _ => d
+        };
+      IdTagged.elab_ascription(
+        d,
+        Asc(operand, Lazy.force(expanded)): Exp.term,
+      );
+    };
+};
+
+/* Casts to `ty` if there is one, except to the internal `?`. Applied to parts
+   as cast_unless_equal is. */
+let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
+  switch (ty) {
+  | Some({ term: Unknown(Internal), _ })
+  | None => ((d, _) => d)
+  | Some(ty) => cast_unless_equal(ctx, ty)
+  };
 
 /* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
    `fits(t, ty)`. Of a tuple that is written out only the entries that do not fit

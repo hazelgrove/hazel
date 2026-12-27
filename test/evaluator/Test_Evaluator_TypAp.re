@@ -596,15 +596,17 @@ f@<Bool>(3)|},
             Exp.int(1),
           );
         };
-        evaluation_test(
-          "the broken binder is not decided",
+        /* Observe substitution before the next step discards the let. */
+        let applied =
+          Exp.typ_ap(
+            Exp.typ_fun(TPat.var("T"), body(Typ.var("T")), None),
+            Typ.int(),
+          );
+        check(
+          dhexp_typ,
+          "the annotation is specialized",
           elaborate(body(Typ.int())),
-          elaborate(
-            Exp.typ_ap(
-              Exp.typ_fun(TPat.var("T"), body(Typ.var("T")), None),
-              Typ.int(),
-            ),
-          ),
+          Option.value_exn(single_step(elaborate(applied))),
         );
       },
     ),

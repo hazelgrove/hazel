@@ -49,6 +49,8 @@ module Settings: {
 let should_add_space: (~left_sort: Language.Sort.t=?, string, string) => bool;
 /* Whether a float negation can be written with a unary minus. */
 let is_float_by_form: Language.Exp.t => bool;
+/* The term left visible before adding grouping parentheses. */
+let displayed: (~settings: Settings.t, Language.Any.t) => Language.Any.t;
 let parenthesize:
   (
     ~parenthesization: Settings.parenthesization,

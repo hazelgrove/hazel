@@ -453,8 +453,8 @@ let set_addend = (n: int, exp: Exp.t): Exp.t => {
   go(exp);
 };
 
-/* Id of the `fib(19)` application in the elaboration. */
-let fib_19_id = (elab: Exp.t): Id.t => {
+/* Id of the `fib(17)` application in the elaboration. */
+let fib_17_id = (elab: Exp.t): Id.t => {
   let found = ref(None);
   let rec strip = (e: Exp.t) =>
     switch (e.term) {
@@ -465,7 +465,7 @@ let fib_19_id = (elab: Exp.t): Id.t => {
     switch (e.term) {
     | Ap(_, _, arg) =>
       switch (strip(arg).term) {
-      | Atom(Int(n)) when String.equal(Bigint.to_string(n), "19") =>
+      | Atom(Int(n)) when String.equal(Bigint.to_string(n), "17") =>
         found := Some(Exp.rep_id(e))
       | _ => ()
       }
@@ -476,12 +476,13 @@ let fib_19_id = (elab: Exp.t): Id.t => {
   ignore(TermBase.Exp.map_term(~f_exp, elab));
   switch (found^) {
   | Some(id) => id
-  | None => fail("no fib(19) application in the elaboration")
+  | None => fail("no fib(17) application in the elaboration")
   };
 };
 
-/* the bug report's program, verbatim */
-let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(19) + 1";
+/* The bug report's program, which had 19 for the 17: this is just over the
+   threshold. */
+let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(17) + 1";
 
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
@@ -518,11 +519,11 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
 
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
-      let fib_id = fib_19_id(req2.expr);
+      let fib_id = fib_17_id(req2.expr);
       let incr2 = run(~prev=incr1, exp2);
       check(
         bool,
-        "the edit reuses fib(19)",
+        "the edit reuses fib(17)",
         true,
         Id.Map.mem(incr2.reused, fib_id),
       );
@@ -533,7 +534,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
       let incr3 = run(~prev=incr2, exp3);
       check(
         bool,
-        "and the next edit reuses fib(19) again",
+        "and the next edit reuses fib(17) again",
         true,
         Id.Map.mem(incr3.reused, fib_id),
       );

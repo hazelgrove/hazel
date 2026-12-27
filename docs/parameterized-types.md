@@ -730,7 +730,7 @@ A parameterized `type` item of a module is a type member of the module's
 signature, whose definition is the type function. See `docs/modules.md` for
 signatures; the parameterized-types specifics:
 
-- A declaration means the same inside a module as in an expression:
+- A type definition means the same inside a module as in an expression:
   `TypeDecl.resolve` gives a `TyAlias`, a module's `type` item and a
   signature's the alias's type function (a
   `TypAbs`-chain over the parameters of a `Param(head, params)` tpat, wrapped

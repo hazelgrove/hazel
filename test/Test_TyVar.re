@@ -7,20 +7,22 @@ open Language;
 let arb_tyvar: QCheck.arbitrary(TyVar.t) = {
   let ids = [Id.mk(), Id.mk()];
   let gen =
-    QCheck.Gen.(
-      let name = oneof_list(["a", "b"]);
-      let number = int_bound(2);
-      let site =
+    QCheck.Gen.
+      /* "a1" is what numbering "a" apart would first give. */
+      (
+        let name = oneof_list(["a", "b", "a1"]);
+        let number = int_bound(2);
+        let site =
+          oneof([
+            return(TyVar.Builtin),
+            map(id => TyVar.Binder(id), oneof_list(ids)),
+          ]);
         oneof([
-          return(TyVar.Builtin),
-          map(id => TyVar.Binder(id), oneof_list(ids)),
-        ]);
-      oneof([
-        map(TyVar.of_written, name),
-        map2((x, n) => TyVar_Util.renamed(x, n + 1), name, number),
-        map2(TyVar.at, name, site),
-      ])
-    );
+          map(TyVar.of_written, name),
+          map2((x, n) => TyVar_Util.renamed(x, n + 1), name, number),
+          map2(TyVar.at, name, site),
+        ])
+      );
   QCheck.make(~print=TyVar.show, gen);
 };
 
@@ -48,6 +50,27 @@ let tests = (
         && Sign.equal(
              Int.sign(c),
              Sign.flip(Int.sign(TyVar.compare(y, x))),
+           );
+      },
+    ),
+    law(
+      "written_apart gives distinct variables distinct names, and a variable that shares its name with none that name",
+      QCheck.list_size(QCheck.Gen.int_bound(6), arb_tyvar),
+      xs => {
+        let apart = TyVar.written_apart(xs);
+        let distinct = List.dedup_and_sort(xs, ~compare=TyVar.compare);
+        let shares_name = x =>
+          List.count(distinct, ~f=y =>
+            String.equal(TyVar.written(x), TyVar.written(y))
+          )
+          > 1;
+        !
+          List.contains_dup(
+            List.map(distinct, ~f=apart),
+            ~compare=String.compare,
+          )
+        && List.for_all(distinct, ~f=x =>
+             shares_name(x) || String.equal(apart(x), TyVar.written(x))
            );
       },
     ),

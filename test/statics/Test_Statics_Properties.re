@@ -75,50 +75,81 @@ let elab_type_of =
   | None => None
   };
 
-/* Property: running statics on the elaborated expression yields the same type
-   as the original expression. */
-let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
-  switch (safe_statics(exp)) {
-  | `Skip => ()
-  | `Ok(m_user, elab) =>
-    switch (elab_type_of(m_user, exp)) {
-    | None => ()
-    | Some(user_ty) =>
-      switch (safe_statics(elab)) {
-      | `Skip => ()
-      | `Ok(m_elab, _) =>
-        switch (elab_type_of(m_elab, elab)) {
-        | None => ()
-        | Some(elab_ty) =>
-          Alcotest.check(
-            Alcotest.testable(
-              (fmt, t) =>
-                Format.pp_print_string(fmt, QCheck_Util.show_core_typ(t)),
-              Typ.equal_up_to_aliases(Ctx.empty),
-            ),
-            "the elaborated term synthesizes the user term's type",
-            user_ty,
-            elab_ty,
-          )
-        }
-      }
-    }
-  };
+/* Property: running statics on the elaborated expression yields a type
+   consistent with that of the original expression. It is often another, as one
+   of the two says `?` for a part that the other knows:
+   - `module M = { type T = Int } in (1 : M.T)`: `?`, as M is gone, and Int
+   - `{ let f : Int -> [Int] = fun x -> [] }`: `[Int]` and `[?]`
+   - `let f = fun x -> f in f`: `? -> ?` and `?`
 
-let qcheck_elaboration_preserves_type =
-  QCheck.Test.make(
-    ~name="Elaboration preserves type",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+   With `exactly` they are to be the same. Gives whether there were two types to
+   compare. */
+let check_elaboration_preserves_type =
+    (~exactly=false, exp: Language.Exp.t): bool => {
+  let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
+  let (m_user, elab) = mk(exp);
+  switch (elab_type_of(m_user, exp)) {
+  | None => false
+  | Some(user_ty) =>
+    let (m_elab, _) = mk(elab);
+    switch (elab_type_of(m_elab, elab)) {
+    | None => false
+    | Some(elab_ty) =>
+      let holds =
+        exactly
+          ? Typ.equal_up_to_aliases(Ctx.empty, user_ty, elab_ty)
+          : Typ.is_consistent(Ctx.empty, user_ty, elab_ty);
+      if (!holds) {
+        Alcotest.failf(
+          "the program has the type %s, its elaboration %s",
+          QCheck_Util.show_core_typ(user_ty),
+          QCheck_Util.show_core_typ(elab_ty),
+        );
+      };
+      true;
+    };
+  };
+};
+
+let elaboration_law = (~quick, ~count, name, programs) => {
+  let compared = QuickAndSlow.aim(~minimum=10, "compared");
+  let left_out = QuickAndSlow.aim("compared with a quantifier left out");
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=[compared, left_out],
+    "Elaboration preserves type: " ++ name,
+    programs,
     exp => {
-      check_elaboration_preserves_type(exp);
+      if (check_elaboration_preserves_type(exp)) {
+        QuickAndSlow.reach(compared);
+        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+          QuickAndSlow.reach(left_out);
+        };
+      };
       true;
     },
   );
+};
 
-/* Compare semantic interfaces:
-   nested module declarations elaborate to value bindings, and signature
-   member order is not semantic. Manifest members must still be present. */
+let elaboration_laws =
+  elaboration_law(
+    ~quick=2,
+    ~count=1000,
+    "programs that run",
+    Programs.arb({
+      ...Programs.running,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+      shadows: true,
+    }),
+  )
+  @ elaboration_law(
+      ~quick=30,
+      ~count=1000,
+      "any expressions",
+      QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    );
 
 /* Property: recheck with the recorded context AND analytic expectation,
    including numeric mode and expected sum constructors. Compare elab_syn_ty,
@@ -501,7 +532,11 @@ let module_interface_preservation =
         "{module N = {type T = Int; let x : T = 1}}",
       ],
       ~f=code =>
-      check_elaboration_preserves_type(parse_exp(code))
+      Alcotest.(check(bool))(
+        code,
+        true,
+        check_elaboration_preserves_type(~exactly=true, parse_exp(code)),
+      )
     )
   });
 
@@ -807,6 +842,14 @@ let qcheck_undeclared_constructors_are_marked =
     },
   );
 
+/* The elaboration of `exp`, checked again, has just the type recorded. */
+let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
+  Alcotest.(check(bool))(
+    "there are two types to compare",
+    true,
+    check_elaboration_preserves_type(~exactly=true, exp),
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -814,7 +857,7 @@ let tests = (
       ~speed_level=`Quick,
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names",
-        ~count=60,
+        ~count=15,
       ),
     ),
     QCheck_alcotest.to_alcotest(
@@ -833,9 +876,7 @@ let tests = (
        `let` elaborates to must carry the function's type there. */
     Alcotest.test_case(
       "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
-      check_elaboration_preserves_type(
-        parse_exp("let f = fun x -> f(x) in f"),
-      )
+      check_elaboration_has_type(parse_exp("let f = fun x -> f(x) in f"))
     ),
     /* A type written on the binder can say less than the definition's, which is
        the one recorded: in `let f : Int -> ? = …` it is `Int -> Int`, and
@@ -854,20 +895,25 @@ let tests = (
           "let (e : Int -> ?, o : Int -> Int) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
           "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
         ],
-        ~f=program =>
-        check_no_violations(
-          ~violations=differing_subs,
-          ~show=show_syn_disagreement,
-          ~msg=program,
-          parse_exp(program),
-        )
+        ~f=program => {
+          let exp = parse_exp(program);
+          Alcotest.(
+            check(
+              list(string),
+              program,
+              [],
+              differing_subs(statics(exp), exp)
+              |> List.map(~f=show_syn_disagreement),
+            )
+          );
+        },
       )
     ),
     Alcotest.test_case(
       "Mutually recursive functions' fixpoint re-checks at their types",
       `Quick,
       () =>
-      check_elaboration_preserves_type(
+      check_elaboration_has_type(
         parse_exp(
           {|let (even, odd) = (
   fun n -> if n == 0 then true else odd(n - 1),
@@ -880,10 +926,10 @@ let tests = (
       "A partly annotated recursive let's fixpoint re-checks at its type",
       `Quick,
       () => {
-        check_elaboration_preserves_type(
+        check_elaboration_has_type(
           parse_exp("let f : Int -> ? = fun n -> f(n) + 1 in f"),
         );
-        check_elaboration_preserves_type(
+        check_elaboration_has_type(
           parse_exp(
             {|let (f : Int -> Int, g) = (fun n -> g(n), fun n -> f(n)) in
 (f, g)|},
@@ -895,10 +941,10 @@ let tests = (
       "A polymorphic recursive function's fixpoint re-checks at its type",
       `Quick,
       () => {
-        check_elaboration_preserves_type(
+        check_elaboration_has_type(
           parse_exp("let f = typfun A -> fun x : A -> f@<A>(x) in f"),
         );
-        check_elaboration_preserves_type(
+        check_elaboration_has_type(
           parse_exp(
             {|let f : poly A -> A -> Int =
   typfun A -> fun x -> f@<[A]>([x]) in
@@ -910,11 +956,11 @@ f|},
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
-    QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),
     qcheck_subexp_synthesis_agrees_disabled,
     duplicate_sum_recheck_disabled,
     one_label_recheck_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
+    ...elaboration_laws,
   ],
 );

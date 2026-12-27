@@ -1084,16 +1084,6 @@ let middle_insertions = (incomplete: list(Tile.t)): list(insertion) =>
           });
      });
 
-let count_leading_spaces = (seg: Segment.t): int =>
-  List.length(fst(Segment.split_space_run(seg)));
-
-/* Single-pass partitioning; returns (subsegment, its incomplete tiles)
- * pairs. Splits (only after an incomplete tile) on: (1) a blank line
- * (two consecutive linebreaks); (2) with ~use_indent_heuristic, a
- * linebreak followed by content indented <= the first incomplete
- * tile's indent — read as intent to start something new. Indentation
- * calculation must disable (2): indentation uses completion,
- * completion uses indentation. */
 /* Continuation lines: the indent heuristic reads same-indent as
    "not mine", but broken multiline forms put their own material at
    the head indent. Evidence-gated exceptions (neither can occur in
@@ -1156,6 +1146,9 @@ let line_has_content = (rest: Segment.t): bool => {
   scan(rest);
 };
 
+/* Partition each segment before removing its original spaces.
+   After the first incomplete tile, a blank line or a line no deeper
+   than that tile can start a new partition. */
 let partition_segment =
     (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
     : list((Segment.t, list(Tile.t))) => {
@@ -1167,7 +1160,6 @@ let partition_segment =
             seg: Segment.t,
             acc: Segment.t,
             incomplete_acc: list(Tile.t),
-            incomplete_before: bool,
             line_indent: int, /* spaces since last linebreak */
             past_indent: bool, /* have we seen non-space on this line? */
             incomplete_indent: option(int),
@@ -1176,65 +1168,52 @@ let partition_segment =
     switch (seg) {
     | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
-    /* Heuristic 1: blank line (two consecutive linebreaks) */
-    | [Secondary(w1), Secondary(w2), ...rest]
-        when Secondary.is_linebreak(w1) && Secondary.is_linebreak(w2) =>
-      if (incomplete_before) {
-        let current = List.rev([Piece.Secondary(w1), ...acc]);
-        let current_incomplete = List.rev(incomplete_acc);
-        go(
-          [(current, current_incomplete), ...parts],
-          rest,
-          [Secondary(w2)],
-          [],
-          false,
-          0,
-          false,
-          None,
-        );
-      } else {
-        go(
-          parts,
-          rest,
-          [Secondary(w2), Secondary(w1), ...acc],
-          incomplete_acc,
-          false,
-          0,
-          false,
-          incomplete_indent,
-        );
-      }
-
-    /* Heuristic 2: relative indent */
-    | [Secondary(w), ...rest]
-        when use_indent_heuristic && Secondary.is_linebreak(w) =>
-      let spaces_after = count_leading_spaces(rest);
+    | [Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
+      let (spaces, after_spaces) = Segment.split_space_run(rest);
       switch (incomplete_indent) {
-      | Some(inc_ind)
+      /* A blank line ends the partition. While typing, Enter can
+         leave suggested indentation between the two breaks. */
+      | Some(_)
           when
-            incomplete_before
-            && spaces_after <= inc_ind
-            && (!absorb_empty_lines || line_has_content(rest))
-            && !continuation_line(incomplete_acc, rest) =>
-        let current = List.rev(acc);
-        let current_incomplete = List.rev(incomplete_acc);
+            (absorb_empty_lines || List.is_empty(spaces))
+            && Option.value_map(
+                 List.hd(after_spaces),
+                 ~default=false,
+                 ~f=Piece.is_linebreak,
+               ) =>
+        let current = List.rev([p, ...acc]);
         go(
-          [(current, current_incomplete), ...parts],
+          [(current, List.rev(incomplete_acc)), ...parts],
           rest,
-          [Secondary(w)],
           [],
-          false,
+          [],
           0,
           false,
           None,
         );
-      | _ =>
+      | Some(indent)
+          when
+            use_indent_heuristic
+            && List.length(spaces) <= indent
+            && (!absorb_empty_lines || line_has_content(after_spaces))
+            && !continuation_line(incomplete_acc, after_spaces) =>
+        let current = List.rev(acc);
+        go(
+          [(current, List.rev(incomplete_acc)), ...parts],
+          rest,
+          [p],
+          [],
+          0,
+          false,
+          None,
+        );
+      | Some(_)
+      | None =>
         go(
           parts,
           rest,
-          [Secondary(w), ...acc],
+          [p, ...acc],
           incomplete_acc,
-          incomplete_before,
           0,
           false,
           incomplete_indent,
@@ -1247,7 +1226,6 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
-        incomplete_before,
         line_indent + 1,
         false,
         incomplete_indent,
@@ -1259,7 +1237,6 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
-        incomplete_before,
         line_indent,
         past_indent,
         incomplete_indent,
@@ -1276,7 +1253,6 @@ let partition_segment =
         rest,
         [p, ...acc],
         [t, ...incomplete_acc],
-        true,
         line_indent,
         true,
         new_incomplete_indent,
@@ -1288,14 +1264,14 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
-        incomplete_before,
         line_indent,
         true,
         incomplete_indent,
       )
     };
   };
-  go([], seg, [], [], false, 0, false, None);
+  List.for_all(seg, ~f=Piece.is_complete)
+    ? [(seg, [])] : go([], seg, [], [], 0, false, None);
 };
 
 /* === Orphaned rule chains ===
@@ -1972,7 +1948,6 @@ let rec complete_segment =
           seg: Segment.t,
         )
         : completion_result => {
-  let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   let partitioned = partition_segment(~use_indent_heuristic, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -1989,11 +1964,25 @@ let rec complete_segment =
     switch (sort) {
     | Exp
     | Any =>
-      switch (Segment.skel(subseg)) {
-      | exception _ => []
-      | skel => rule_chain_spans(subseg, skel)
+      /* A chain needs a rule at this level. Leave building the skeleton
+         to MakeTerm when there is none. */
+      if (List.exists(subseg, ~f=Piece.is_case_rule)) {
+        switch (Segment.skel(subseg)) {
+        | exception _ => []
+        | skel => rule_chain_spans(subseg, skel)
+        };
+      } else {
+        [];
       }
-    | _ => []
+    | Pat
+    | Typ
+    | TPat
+    | Rul
+    | Mod
+    | Sig
+    | MPat
+    | Label
+    | Drv(_) => []
     };
   let partitioned =
     partitioned
@@ -2032,9 +2021,14 @@ let rec complete_segment =
     {
       /* No structural changes — but still regrout: edits can leave
          stray grout (glom ( onto an orphan )) and Segment.skel
-         silently drops pieces on shape-invalid segments */
+         silently drops pieces on shape-invalid segments. The children
+         were just completed and regrouted, with the same boundaries. */
       completed_seg:
-        Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), seg),
+        Segment.regrout(
+          ~deep=false,
+          (Nib.Shape.concave(), Nib.Shape.concave()),
+          seg,
+        ),
       shard_records: [],
       insertions: [],
     };
@@ -2288,10 +2282,19 @@ let rec complete_segment =
       verify_holes(~input=seg, ~completed=completed_seg, insertions);
     /* materialization can capture still-broken remnants into the new
        tile's children; recurse until nothing incomplete remains */
-    let remaining = Segment.incomplete_tiles_deep(completed_seg);
-    if (Option.is_none(only_tile)
-        && !List.is_empty(remaining)
-        && List.length(remaining) < n_incomplete_in) {
+    let remaining =
+      Option.is_some(only_tile)
+        ? [] : Segment.incomplete_tiles_deep(completed_seg);
+    let retry =
+      if (List.is_empty(remaining)) {
+        None;
+      } else {
+        /* Keep the original tiles for projecting later-pass anchors. */
+        let before = Segment.incomplete_tiles_deep(seg);
+        List.length(remaining) < List.length(before) ? Some(before) : None;
+      };
+    switch (retry) {
+    | Some(was_incomplete) =>
       let rest =
         complete_segment_deep(~use_indent_heuristic, ~sort, completed_seg);
       /* later-pass anchors reference intermediate material the buffer
@@ -2313,7 +2316,6 @@ let rec complete_segment =
           );
         /* a completed tile measures as its visible remnant: anchor
            from it only on the side where its visible shard sits */
-        let was_incomplete = Segment.incomplete_tiles_deep(seg);
         let all_ids = ids_deep(seg);
         let edge_ok = (~right: bool, id: Id.t) =>
           List.find(~f=(t: Tile.t) => Id.equal(t.id, id), was_incomplete)
@@ -2409,12 +2411,11 @@ let rec complete_segment =
         shard_records: shard_records @ rest.shard_records,
         insertions: coalesce_insertions(insertions @ rest_insertions),
       };
-    } else {
-      {
+    | None => {
         completed_seg,
         shard_records,
         insertions,
-      };
+      }
     };
   };
 }
@@ -2761,10 +2762,7 @@ let derive_insertions =
 let complete_virtually = (seg: Segment.t): completion_result =>
   complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
 
-let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
-  let result = complete_virtually(seg);
-  (result.completed_seg, result.shard_records);
-};
+let for_make_term = complete_virtually;
 
 let for_editor = (seg: Segment.t): completion_result => {
   let result = complete_virtually(seg);

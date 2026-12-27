@@ -231,6 +231,28 @@ let presented_ci =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
     : option(Language.Statics.Info.t) =>
   switch (ci_of(z, info_map)) {
+  /* A duplicate member is marked once, on its declaration. Show that
+     same error at the declared name, through any written ascriptions. */
+  | Some(
+      (
+        InfoMPat({ user_term: { term: Var(_), _ }, _ }) |
+        InfoPat({ user_term: { term: Var(_), _ }, _ })
+      ) as name,
+    ) as ci =>
+    let rec declaration = id =>
+      switch (Language.Statics.Map.parent_ci_of(info_map, id)) {
+      | Some(
+          (
+            InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
+            InfoPat({ user_term: { term: Asc(_), _ }, _ })
+          ) as parent,
+        ) =>
+        declaration(Language.Info.id_of(parent))
+      | Some(InfoSig({ marks: [SigDuplicateMember(_), ..._], _ })) as item => item
+      /* No other parent declares this name. */
+      | _ => ci
+      };
+    declaration(Language.Info.id_of(name));
   | Some(
       InfoExp({
         user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
