@@ -626,19 +626,13 @@ let cast_to_alias_law = {
   let of_module = QuickAndSlow.aim(~minimum=1, "with one of a module");
   /* One that is stuck, as at a label that is a hole, can have casts in it, and
      keeps another around it. */
-  let has_cast = (e: Exp.t): bool => {
-    let found = ref(false);
-    let f_exp = (continue, e: Exp.t) => {
-      switch (e.term) {
-      | Asc(_) => found := true
+  let has_cast =
+    Programs.has(
+      fun
+      | Asc(_) => true
       /* No other form is a cast. */
-      | _ => ()
-      };
-      continue(e);
-    };
-    ignore(Exp.map_term(~f_exp, e));
-    found^;
-  };
+      | _ => false,
+    );
   QuickAndSlow.law(
     ~quick=10,
     ~count=300,

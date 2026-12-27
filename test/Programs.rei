@@ -103,6 +103,9 @@ let has_vacant_slot: Exp.t => bool;
 let shrink: QCheck.Shrink.t(Exp.t);
 let show: Exp.t => string;
 
+/* Whether an expression anywhere in the program has this form. */
+let has: (Exp.term => bool, Exp.t) => bool;
+
 /* Whether a `case` without rules is in it, or a test, for the aims of laws */
 let has_empty_case: Exp.t => bool;
 let has_test: Exp.t => bool;
