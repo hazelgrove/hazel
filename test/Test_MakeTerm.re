@@ -80,7 +80,7 @@ let programs =
   );
 let fuzz_parse =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=20,
     ~count=800,
     "editor-action fuzz: a parse repeats itself, and reuses the right skeletons",
     Test_RoundtripFuzz.edits_of(programs),
