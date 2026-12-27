@@ -568,6 +568,28 @@ let problem = (row: row): option(string) => {
   };
 };
 
+let probe = "probe display";
+let probe_row = (stage, sizes, measure) => {
+  let rec next = (row, sizes) =>
+    switch (sizes) {
+    | [] => row
+    | [n, ...rest] =>
+      let row = {
+        ...row,
+        points: row.points @ [(n, measure(n))],
+      };
+      runaway(row) ? row : next(row, rest);
+    };
+  next(
+    {
+      family: probe,
+      stage,
+      points: [],
+    },
+    sizes,
+  );
+};
+
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
    its rule were wrong. */
@@ -599,6 +621,12 @@ let self_test = () => {
       show_exponent(one),
       show_exponent(two),
     );
+    exit(2);
+  };
+  /* Stop on the first runaway doubling even if later counts would flatten. */
+  let jump = probe_row(ProbeValue, [1, 2, 4], n => n == 1 ? 100 : 800);
+  if (List.length(jump.points) != 2 || Option.is_none(problem(jump))) {
+    prerr_endline("scaling: probe row missed a runaway doubling");
     exit(2);
   };
   /* The rule for stale entries: held to, fitted, needed. */
@@ -634,29 +662,22 @@ let self_test = () => {
 /* Probe samples already are values. Grow the samples, the list behind
    one sample and the number of columns independently. Measure a redraw
    after the linked list's exact length is known. */
-let probe = "probe display";
 let probe_rows = () => {
   module E = IdTagged.FreshGrammar.Exp;
   let list = n =>
     E.list_lit(~ty=Typ.unsettled, List.init(n, i => E.int(i mod 10)));
   let show = (w, x) =>
     ignore(ProbeUtil.abbreviated_seg_of(ProjectorInfo.utility_shown, w, x));
-  let row = (stage, sizes, prepare) => {
-    let points =
-      List.map(
-        n => {
-          let run = prepare(n);
-          skip_uncounted();
-          (n, snd(count(run)));
-        },
-        sizes,
-      );
-    {
-      family: probe,
+  let row = (stage, sizes, prepare) =>
+    probe_row(
       stage,
-      points,
-    };
-  };
+      sizes,
+      n => {
+        let run = prepare(n);
+        skip_uncounted();
+        snd(count(run));
+      },
+    );
   let widths = (kind, sizes, data) => {
     show(20, data);
     row(ProbeWidth(kind), sizes, (n, ()) => show(n, data));
