@@ -41,9 +41,11 @@ def step(p,kind,keys):
         p.keyboard.press(key)
     p.wait_for_function("""()=>__trace.some(x=>x.name==='stat'&&x.frame&&x.t>=__trace.filter(y=>y.name==='key').at(-1).t)""",timeout=4500)
     # Leave a full debounce interval after completion to catch a stray refresh.
-    p.wait_for_timeout(280)
-    p.wait_for_function("()=>__trace.every(x=>x.name==='key'||x.name==='fast'||x.frame)",timeout=3000)
-    ev=p.evaluate('__trace')
+    ev=p.wait_for_function("""()=>{
+        if(!__trace.every(x=>x.name==='key'||x.name==='fast'||x.frame))return false;
+        if(performance.now()-__trace.at(-1).frame<300)return false;
+        return __trace.slice();
+    }""",timeout=8000).json_value()
     t=[x['t'] for x in ev if x['name']=='key']
     edits=[x for x in ev if x['name']=='edit']
     stats=[x for x in ev if x['name']=='stat']
