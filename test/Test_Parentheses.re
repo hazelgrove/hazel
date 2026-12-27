@@ -165,49 +165,49 @@ module Exceptions = {
     || Option.exists(after, ~f=p => takes(~left=loosest, ~right=p));
   };
 
-  let all = [
-    {
-      /* As everybody writes them. */
+  /* As everybody writes them. */
+  let tuple = {
+    name: "a tuple or a labeled entry",
+    example: "let (x, y) = p in x",
+    excuses: ({ inside, _ }) =>
+      has([Comma, TupleLabeled], [Exp, Pat, Typ], inside),
+  };
 
-      name: "a tuple or a labeled entry",
-      example: "let (x, y) = p in x",
-      excuses: ({ inside, _ }) =>
-        has([Comma, TupleLabeled], [Exp, Pat, Typ], inside),
-    },
-    {
-      /* The printer compares a form with the one around it. It does not look at
-         whether anything follows that the looser form would take in. */
+  /* The printer compares a form with the one around it. It does not look at
+     whether anything follows that the looser form would take in. */
+  let looser = {
+    name: "a looser form in a tighter one",
+    example: "1 + (fun x -> x)",
+    excuses: is_looser,
+  };
 
-      name: "a looser form in a tighter one",
-      example: "1 + (fun x -> x)",
-      excuses: is_looser,
-    },
-    {
-      /* `fun f:(Int -> Int) -> f` needs them, and the printer does not know which
-         binder a pattern belongs to. */
+  /* `fun f:(Int -> Int) -> f` needs them, and the printer does not know which
+     binder a pattern belongs to. */
+  let annotation = {
+    name: "the type of a pattern",
+    example: "let f:(Int -> Int) = g in f",
+    excuses: ({ left, _ }) =>
+      Option.exists(left, ~f=is([TypeAsc], [Pat])),
+  };
 
-      name: "the type of a pattern",
-      example: "let f:(Int -> Int) = g in f",
-      excuses: ({ left, _ }) =>
-        Option.exists(left, ~f=is([TypeAsc], [Pat])),
-    },
-    {
-      /* `A + B -> C` reads as `(A + B) -> C`, which few people would guess. */
+  /* `A + B -> C` reads as `(A + B) -> C`, which few people would guess. */
+  let sum = {
+    name: "a sum type in another type",
+    example: "type t = (A + B) -> C in 1",
+    excuses: pair =>
+      has([Plus, SumSingle], [Typ], pair.inside)
+      || beside([Plus, SumSingle], [Typ], pair),
+  };
 
-      name: "a sum type in another type",
-      example: "type t = (A + B) -> C in 1",
-      excuses: pair =>
-        has([Plus, SumSingle], [Typ], pair.inside)
-        || beside([Plus, SumSingle], [Typ], pair),
-    },
-    {
-      /* `x:A ... y` reads as an ascription of `A ... y`. */
+  /* `x:A ... y` reads as an ascription of `A ... y`, so the printer keeps the
+     parentheses of every operand. */
+  let extension = {
+    name: "an operand of `...`",
+    example: "(x * y) ... z",
+    excuses: beside([TupleExtension], [Exp]),
+  };
 
-      name: "an operand of `...`",
-      example: "(x * y) ... z",
-      excuses: beside([TupleExtension], [Exp]),
-    },
-  ];
+  let all = [tuple, looser, annotation, sum, extension];
 
   let of_pair = (pair: pair): option(t) =>
     List.find(all, ~f=({ excuses, _ }) => excuses(pair));
@@ -285,6 +285,7 @@ module Programs = {
     | Sig => "let x"
     | Typ => "A"
     | TPat => "a"
+    /* A name, which any sort left has: here labels and expressions. */
     | _ => "x"
     };
 
@@ -321,7 +322,7 @@ module Programs = {
     |> String.concat(~sep=" ");
   };
 
-  /* What can stand as the [i]th operand, in parentheses. */
+  /* The forms that can stand as the [i]th operand. */
   let inner = ((family, _): form, i, sort: Sort.t) =>
     switch (sort) {
     /* A pattern is applied only if it is a constructor. */
@@ -332,8 +333,9 @@ module Programs = {
       of_sort(Typ) |> List.filter(~f=((g, _): form) => g != Ap)
     | Exp
     | Pat
-    | Typ => of_sort(sort)
-    /* No parentheses at the other sorts. */
+    | Typ
+    | MPat => of_sort(sort)
+    /* No form of another sort holds one of these three. */
     | _ => []
     };
 
@@ -353,32 +355,41 @@ module Programs = {
     | Mod => ["{ " ++ t ++ " }"]
     | Sig => ["type t = { " ++ t ++ " } in x"]
     | Rul => ["case " ++ t ++ " end"]
+    /* No form of [forms] is of another sort. */
     | _ => []
     };
 
-  let parens = text => "(" ++ text ++ ")";
+  /* A module's name takes no parentheses: `M : A : B`. */
+  let enclosed = (sort: Sort.t, text: string): string =>
+    Sort.equal(sort, MPat) ? text : "(" ++ text ++ ")";
+
+  /* An expression can also be an item of a module. */
+  let item = (t: string): string => "{ (" ++ t ++ ") }";
+
+  let atoms = ((_, def) as form: form): list(string) =>
+    List.mapi(operands(def), ~f=plain(form));
+
+  let items = (): list(string) =>
+    List.map(of_sort(Exp), ~f=((_, def) as form) =>
+      item(fill(def, atoms(form)))
+    );
 
   /* Each form as each operand of each form. */
   let form_in_form = (): list(string) =>
-    List.concat_map(
-      forms,
-      ~f=((_, def) as form) => {
-        let atoms = ((_, def) as form) =>
-          List.mapi(operands(def), ~f=plain(form));
-        List.concat_mapi(operands(def), ~f=(i, sort) =>
-          List.concat_map(
-            inner(form, i, sort),
-            ~f=((_, inside) as operand) => {
-              let operand = parens(fill(inside, atoms(operand)));
-              atoms(form)
-              |> List.mapi(~f=(j, atom) => j == i ? operand : atom)
-              |> fill(def)
-              |> around(def.mold.out);
-            },
-          )
-        );
-      },
-    );
+    List.concat_map(forms, ~f=((_, def) as form) => {
+      List.concat_mapi(operands(def), ~f=(i, sort) =>
+        List.concat_map(
+          inner(form, i, sort),
+          ~f=((_, inside) as operand) => {
+            let operand = enclosed(sort, fill(inside, atoms(operand)));
+            atoms(form)
+            |> List.mapi(~f=(j, atom) => j == i ? operand : atom)
+            |> fill(def)
+            |> around(def.mold.out);
+          },
+        )
+      )
+    });
 
   /* Forms in forms in forms. */
   let nested: QCheck.Gen.t(string) = {
@@ -389,7 +400,10 @@ module Programs = {
         | [_, ..._] as forms when depth > 0 =>
           oneof_weighted([
             (1, return(plain(form, i, sort))),
-            (2, map(parens, oneof_list(forms) >>= nest(depth - 1))),
+            (
+              2,
+              map(enclosed(sort), oneof_list(forms) >>= nest(depth - 1)),
+            ),
           ])
         | _ => return(plain(form, i, sort))
         }
@@ -399,7 +413,14 @@ module Programs = {
     oneof_list(forms)
     >>= (
       ((_, def) as form: form) =>
-        nest(3, form) >>= (t => oneof_list(around(def.mold.out, t)))
+        nest(3, form)
+        >>= (
+          t =>
+            oneof_list(
+              around(def.mold.out, t)
+              @ (Sort.equal(def.mold.out, Exp) ? [item(t)] : []),
+            )
+        )
     );
   };
 
@@ -412,8 +433,26 @@ let prints_as = ((source, printed)) =>
     check(string, source, printed, text(print(Programs.read(source))))
   );
 
-/* What this law found, or was reported. */
-let found = [
+/* Prints that were wrong, and one for each way of grouping: by precedence, to
+   the left, to the right. */
+let examples = [
+  ("(x * y) + z", "x * y + z"),
+  ("x * (y + z)", "x * (y + z)"),
+  ("(x - y) - z", "x - y - z"),
+  ("x - (y - z)", "x - (y - z)"),
+  ("x :: (y :: z)", "x:: y:: z"),
+  ("(x :: y) :: z", "(x:: y):: z"),
+  ("(x @ y) ++ z", "(x @ y) ++ z"),
+  ("! (x * y)", "! (x * y)"),
+  ("fun x -> (fun y -> x)", "fun x -> fun y -> x"),
+  ("type t = A -> (B -> C) in 1", "type t = A -> B -> C in 1"),
+  ("type t = (A -> B) -> C in 1", "type t = (A -> B) -> C in 1"),
+  ("type t = A ... (B ... C) in 1", "type t = A ... B ... C in 1"),
+  ("type t = (A ... B) ... C in 1", "type t = (A ... B) ... C in 1"),
+  (
+    "type t = ((poly a -> a), (rec b -> b)) in 1",
+    "type t = (poly a -> a, rec b -> b) in 1",
+  ),
   ("module M : { let x : Int } = N in M", "module M:{ let x:Int } = N in M"),
   ("module M : N.T = N in M", "module M:N.T = N in M"),
   ("module M : A -> B = N in M", "module M:A -> B = N in M"),
@@ -444,14 +483,28 @@ let found = [
   ("case x | y => (let z = 1 in z) end", "case x | y => let z = 1 in z end"),
 ];
 
-let excused_in = (programs: list(Exp.t)): list((string, int)) => {
-  let names =
+let is_read_by_menhir = program =>
+  Option.is_some(menhir(text(print(program))));
+
+/* How many pairs each exception excuses, and how many prints are not compared. */
+let not_needed_in = (programs: list(Exp.t)): list((string, int)) => {
+  let used =
     List.concat_map(programs, ~f=needless)
-    |> List.filter_map(~f=Exceptions.of_pair)
-    |> List.map(~f=({ name, _ }: Exceptions.t) => name);
-  List.map(Exceptions.all, ~f=({ name, _ }) =>
-    (name, List.count(names, ~f=String.equal(name)))
-  );
+    |> List.filter_map(~f=Exceptions.of_pair);
+  [
+    (
+      "not compared, as Menhir gives up on the print",
+      List.count(programs, ~f=p => !is_read_by_menhir(p)),
+    ),
+    ...List.map(Exceptions.all, ~f=({ name, _ }) =>
+         (
+           name,
+           List.count(used, ~f=(e: Exceptions.t) =>
+             String.equal(e.name, name)
+           ),
+         )
+       ),
+  ];
 };
 
 let read_by_menhir =
@@ -460,8 +513,8 @@ let read_by_menhir =
 let tests = (
   "ExpToSegment: Parentheses",
   [
-    Alcotest.test_case("prints that had too many or too few", `Quick, () =>
-      List.iter(found, ~f=prints_as)
+    Alcotest.test_case("examples", `Quick, () =>
+      List.iter(examples, ~f=prints_as)
     ),
     Alcotest.test_case("each exception's example needs it", `Quick, () =>
       List.iter(
@@ -485,7 +538,8 @@ let tests = (
       "each form as each operand of each form",
       `Slow,
       () => {
-        let programs = List.map(Programs.form_in_form(), ~f=Programs.read);
+        let programs =
+          List.map(Programs.(items() @ form_in_form()), ~f=Programs.read);
         List.iter(programs, ~f=program => ignore(holds(program)));
         /* A change here is a print with more or fewer needless parentheses. */
         Alcotest.(
@@ -493,13 +547,14 @@ let tests = (
             list(pair(string, int)),
             "excused",
             [
+              ("not compared, as Menhir gives up on the print", 267),
               ("a tuple or a labeled entry", 50),
               ("a looser form in a tighter one", 555),
               ("the type of a pattern", 3),
               ("a sum type in another type", 17),
               ("an operand of `...`", 29),
             ],
-            excused_in(programs),
+            not_needed_in(programs),
           )
         );
       },
@@ -512,7 +567,7 @@ let tests = (
          QCheck.make(~print=Fn.id, Programs.nested),
          source => {
            let program = Programs.read(source);
-           if (Option.is_some(menhir(text(print(program))))) {
+           if (is_read_by_menhir(program)) {
              QuickAndSlow.reach(read_by_menhir);
            };
            holds(program);
