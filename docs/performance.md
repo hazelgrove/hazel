@@ -166,8 +166,7 @@ for `eval-bench/plain` (28,377,584 to 28,380,208 bytes).
 When changing the benchmarks or Node version, repeat the calibration with
 one release build as both `--base-bundles` and `--head-bundles` in
 `bench/perf_report.py`. Give each report its own `--out` directory. Compare
-the `heap` entries in `raw/blocks-*.json` before updating `UNSTEADY_HEAP`.
-CI uses that calibration and runs each count once per side.
+the `heap` entries in `raw/blocks-*.json`. CI runs each count once per side.
 
 The timing table comes from an unprofiled process. The default is one warmed
 measurement per side. More rounds alternate the starting side. A round
@@ -190,7 +189,8 @@ The command refuses a one-minute load average above 2. It checks before
 building and before each sample, and again after each experiment. After
 building it allows up to five minutes for the load to fall back to 2 or below.
 
-First it compares the base with itself. Then it alternates base and head.
+First it compares the base with itself. Then it compares base and head,
+reversing the order each round.
 Each experiment runs five pairs by default, each sample in a fresh Node
 process after an untimed warmup. Use `--rounds 10 --reps 3` for ten pairs
 with a median of three repetitions per process. A failed or incomplete
@@ -233,7 +233,7 @@ To inspect a single family or run the tooling tests locally, use
 
 ```sh
 dune build --profile release ./bench/perf_work.bc.js ./bench/perf_incr.bc.js \
-  ./bench/hazel_bench.bc.js ./bench/scaling/scaling.bc.js
+  ./bench/hazel_bench.bc.js
 node --expose-gc --stack-size=8192 -r ./bench/scaling/count_work.js \
   _build/default/bench/hazel_bench.bc.js --filter rich --out rich.json
 python3 -m unittest discover -s bench -p 'test_*.py'

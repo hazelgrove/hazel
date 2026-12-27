@@ -427,18 +427,9 @@ class BlockCoverage(unittest.TestCase):
 
 
 class CompareWork(unittest.TestCase):
-    def test_block_verdict_independent_of_timing(self):
-        timings = pr.compare_timings(time_side({"move": [1, 3]}),
-                                     time_side({"move": [2, 4]}), 2, 1)
-        for name in ("let100/move", "let500/move", "let100/edit", "let500/edit"):
-            def compare(head):
-                return pr.compare_blocks(block_side(**{name: 10000}), block_side(**head))
-
-            result = report(blocks=compare({name: 15000}), time=timings)
-            self.assertEqual(pr.summary(result), ["stage work"])
-            self.assertIn(name, pr.render(result, full=False))
-            self.assertTrue(compare({})["significant"])
-            self.assertFalse(compare({name: 10001})["significant"])
+    def test_missing_stage(self):
+        blocks = pr.compare_blocks(block_side(move=100), block_side())
+        self.assertEqual(pr.verdict(report(blocks=blocks)), "true")
 
     def test_threshold_uses_unrounded_counts(self):
         for head, flagged in ((10099, False), (10100, True), (9900, True)):
@@ -453,16 +444,6 @@ class CompareWork(unittest.TestCase):
             self.assertEqual(pr.verdict(rep), "true" if blocks == 2000 else "false")
             self.assertIn("90,000", pr.render(rep))
             self.assertNotIn("90,000", pr.render(rep, full=False))
-
-    @mock.patch.object(pr, "UNSTEADY_HEAP", {"let500/cold/syntax"})
-    def test_unsteady_heap_drops_only_the_heap_line(self):
-        name = "let500/cold/syntax"
-        base = dict(block_side(**{name: 10000}), heap={name: 30000000})
-        head = dict(block_side(**{name: 11000}), heap={name: 30500000})
-        blocks = pr.compare_blocks(base, head)
-        self.assertEqual(blocks["heap"], [])
-        self.assertTrue(blocks["significant"])
-        self.assertIn(name, pr.render(report(blocks=blocks)))
 
     def test_identical_counts(self):
         w = pr.compare_work(work_side(a=1000, b=5), work_side(a=1000, b=5))

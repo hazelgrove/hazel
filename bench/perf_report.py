@@ -27,9 +27,6 @@ BLOCK_PCT = 1
 COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "count_work.js")
 # These filters select disjoint benchmark families in hazel_bench.re.
 FAMILIES = ("let100", "let500", "rich", "paste/list", "paste/tuple")
-# Keep raw samples for recalibration, but omit lines whose same-build
-# heap spread reached 0.1% in the 20 comparisons in docs/performance.md.
-UNSTEADY_HEAP = set()
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
 # Per harness invocation. A full work-count run takes seconds, an
@@ -198,7 +195,7 @@ def compare_blocks(base, head):
                 "significant": key in lost} for key in sorted(b_errors.keys() | h_errors.keys())]
     b, h = base.get("heap", {}), head.get("heap", {})
     heap = [{"name": name, "base": int(b[name]), "head": int(h[name])}
-            for name in sorted((b.keys() & h.keys()) - UNSTEADY_HEAP)]
+            for name in sorted(b.keys() & h.keys())]
     return {"available": bool(base["blocks"]), "passes": rows, "heap": heap,
             "skipped": skipped, "significant": bool(lost) or any(r["significant"] for r in rows)}
 
@@ -789,8 +786,7 @@ def render_blocks(blocks, lines, full, harness):
     lines.append("")
     if full and blocks["heap"]:
         lines.extend(["### Live JS heap after full collection (bytes)", "",
-                      "Process totals for information only. Only stages with less than "
-                      "0.1% spread in the 20 calibration comparisons are shown.", "",
+                      "Process totals for information only.", "",
                       "| Stage | Base | Head | Δ% |", "|:--|--:|--:|--:|"])
         for row in blocks["heap"]:
             b, h = row["base"], row["head"]

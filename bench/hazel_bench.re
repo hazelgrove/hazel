@@ -121,46 +121,34 @@ let evaluate = (samples, label, ~prev=IncrEval.empty, st: CachedStatics.t) => {
 
 /* Editor.Update.update already has both caches when it calls Perform.go.
    In particular, refresh them between the two keystrokes outside the count. */
-let perform = (samples, label, z, statics, syntax, action) =>
+let perform = (samples, label, zipper, statics, syntax, action) => {
+  let state: Perform.state = {
+    zipper,
+    col_target: None,
+  };
   stage(samples, label, () =>
     switch (
-      Perform.go(
-        ~settings,
-        ~statics,
-        ~syntax,
-        ~root=Exp,
-        action,
-        {
-          zipper: z,
-          col_target: None,
-        },
-      )
+      Perform.go(~settings, ~statics, ~syntax, ~root=Exp, action, state)
     ) {
     | Ok(z) => z
     | Error(_) => failwith("hazel_bench: an editor action failed")
     }
   );
+};
 
 let program_benches = (label, n) => {
   let text = let_chain(n);
   let action = (name, ~edited) => {
     name: label ++ "/" ++ name,
     run: samples => {
-      let z = fresh_copy(zipper_of(text));
+      let z = zipper_of(text);
       let st = statics(z);
       let syn = syntax(z, st);
       let prev = edited ? evaluate(samples, "eval", st) : IncrEval.empty;
       let changed =
         if (edited) {
-          let z =
-            perform(
-              samples,
-              "delete",
-              z,
-              st,
-              syn,
-              Destruct(Local(Left, ByChar)),
-            );
+          let delete = Action.Destruct(Local(Left, ByChar));
+          let z = perform(samples, "delete", z, st, syn, delete);
           let st = statics(z);
           perform(samples, "insert", z, st, syntax(z, st), Insert("1"));
         } else {

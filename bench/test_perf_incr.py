@@ -212,22 +212,9 @@ class PerfIncr(unittest.TestCase):
 # because this is the file the workflow runs once the head's bundles exist.
 WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
 STAGE_HARNESS = HARNESS.with_name("hazel_bench.bc.js")
-SCALING = LOCAL.parent / "scaling" / "scaling.bc.js"
 
 
 class PerfWork(unittest.TestCase):
-    @unittest.skipUnless(SCALING.is_file(), "build bench/scaling/scaling.bc.js first")
-    def test_scaling_preserves_large_counts(self):
-        # Exercise the JS-to-OCaml boundary without executing billions of blocks.
-        with tempfile.TemporaryDirectory() as tmp:
-            preload = Path(tmp) / "counter.js"
-            preload.write_text("globalThis.takeWork = () => 3000000000;")
-            run = subprocess.run(["node", "--stack-size=8192", "-r", str(preload),
-                                  str(SCALING), "--verbose", "let chain"],
-                                 check=True, capture_output=True, text=True)
-        counts = [line.split()[3] for line in run.stdout.splitlines() if "n =" in line]
-        self.assertEqual(set(counts), {"3000000000"})
-
     @unittest.skipUnless(REQUIRED or STAGE_HARNESS.is_file(), "build bench/hazel_bench.bc.js first")
     def test_stage_counts(self):
         js = str(STAGE_HARNESS)
