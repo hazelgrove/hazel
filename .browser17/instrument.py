@@ -12,9 +12,8 @@ def change(path, edits):
 change('src/haz3lcore/derived/CachedStatics.re', [
     ('let last_inits:', '''/* Only ordinary top-level unstitched expressions enter recent. */
 let recent: ref(list((Zipper.t, cache_entry))) = ref([]);
-let capacity = (): int => Js_of_ocaml.Js.Js_of_ocaml.Js.Unsafe.js_expr("(globalThis.__capacity || 0)");
+let capacity = (): int => Js_of_ocaml.Js.Unsafe.js_expr("(globalThis.__capacity || 0)");
 let observed = (kind: int, st: t) => {
-  
   let _ = Js_of_ocaml.Js.Unsafe.fun_call(
     Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__stat || function(){}"),
     [|Js_of_ocaml.Js.Unsafe.inject(kind), Js_of_ocaml.Js.Unsafe.inject(List.length(st.error_ids)),
@@ -57,7 +56,6 @@ let last_inits:'''),
 
 change('src/web/app/History.re', [
     ('module Update = {', '''let mark = (k: int) => {
-  
   let _ = Js_of_ocaml.Js.Unsafe.fun_call(Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__edit || function(){}"), [|Js_of_ocaml.Js.Unsafe.inject(k)|]);
   ();
 };
@@ -69,9 +67,8 @@ module Update = {'''),
 change('src/web/Main.re', [
     ("  latest_page := Some(model'.model.current.current);", """  latest_page := Some(model'.model.current.current);
   {
-    
     Js_of_ocaml.Js.Unsafe.set(Js_of_ocaml.Js.Unsafe.global, "__readEditor", Js_of_ocaml.Js.wrap_callback(() => {
-      let page = Option.value_exn(latest_page^);
+      let page = Stdlib.Option.get(latest_page^);
       let editor = Page.Update.get_editor(page);
       let source = editor.editor.state.zipper
         |> Haz3lcore.Zipper.zip
