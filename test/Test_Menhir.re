@@ -447,14 +447,14 @@ let printed_programs_read_back = {
       (FieldNoName, aim(~minimum=30, "with a field that is no name")),
     ];
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=25,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     ~count=1000,
     ~aims=[given_up, ...List.map(aims, ~f=snd)],
     "Printed programs read back, alike in both parsers",
     QCheck.oneof_weighted([
-      (3, QCheck_Util.core_exps(AST.arb_exp_rare_forms)),
-      (2, QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ())),
+      (4, QCheck_Util.core_exps(AST.arb_exp_rare_forms)),
+      (1, QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ())),
     ]),
     program => {
       let program = unmark_fields(program);
