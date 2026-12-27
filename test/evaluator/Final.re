@@ -15,6 +15,8 @@ type reason =
 
 exception Unexplained(Exp.t);
 
+/* The arguments are evaluated eagerly. Either explanation suffices for
+   the parent only once both children have been checked. */
 let both = Option.first_some;
 let failed = Some(Failed_cast);
 
@@ -139,6 +141,22 @@ let marked = (info: Statics.Map.t, ps) =>
     },
   );
 
+let marked_projection = (info, name) =>
+  List.exists(Statics.Map.error_ids(info), ~f=id =>
+    switch (Statics.Map.lookup_exp(id, info)) {
+    | Some({ user_term: { term: Dot(_, { term: Label(l), _ }), _ }, _ })
+        when String.equal(name, l) =>
+      List.exists(
+        Info.marks_of(Id.Map.find_exn(info, id)),
+        ~f=
+          fun
+          | DotOperatorRequiresTuple => true
+          | _ => false,
+      )
+    | _ => false
+    }
+  );
+
 let rec callable = (d: Exp.t) =>
   switch (d.term) {
   | Fun(_)
@@ -249,6 +267,8 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
       )
     ) {
     | Some(true) => stuck()
+    /* A pattern tests the shape of the scrutinee. IndetMatch on
+       a value is a failed unboxing, including a cast on the pattern. */
     | Some(false) => both(why, failed)
     | None => marked(info, ps) ? Some(Marked) : needs(why)
     };
@@ -389,7 +409,8 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
         both(why, failed);
       };
     | (Label(_), ListLit(_)) => stuck()
-    | (Label(_), _) => both(why, failed)
+    | (Label(name), _) =>
+      marked_projection(info, name) ? Some(Marked) : both(why, failed)
     };
   | Cons(a, b, _) =>
     let why = go(b);

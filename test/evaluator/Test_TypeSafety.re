@@ -65,6 +65,7 @@ let read = (~source=?, e: Exp.t): said => {
   let at = (e: Exp.t, said: Types.said) =>
     switch (said) {
     | Type(_) => ()
+    | Missing => note(() => "no type for " ++ Types.text(e))
     | Types(ts) =>
       note(() =>
         Printf.sprintf(
@@ -635,11 +636,18 @@ let tests = (
             ~equal=Id.equal,
           ),
         );
+        let result = Test_Evaluator_Prelude.evaluate(elab);
         Alcotest.check(
           Test_Evaluator_Prelude.testable_core_exp,
           "the result",
           Test_Evaluator_Prelude.parse_exp("3 .a"),
-          Test_Evaluator_Prelude.evaluate(elab),
+          result,
+        );
+        Alcotest.check(
+          Alcotest.bool,
+          "the reason for stopping at the dot",
+          true,
+          Poly.equal(Final.check(info, result), Some(Marked)),
         );
       },
     ),

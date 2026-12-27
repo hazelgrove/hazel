@@ -27,6 +27,7 @@ type found = option(Typ.t);
 /* What there is to say of a node: its type, that its parts, of which it is to
    be one type, are of these, or what it casts. */
 type said =
+  | Missing
   | Type(Typ.t)
   | Types(list(Typ.t))
   /* The type of what is cast, and the one it is cast to. */
@@ -530,6 +531,7 @@ let rec type_of =
               phys_equal(e, wrapped(body))
               && ImplicitQuantification.is_implicit_tpat(tp) =>
           at(e, Type(Poly(tp, ty) |> temp))
+        | Missing
         | Type(_)
         | Types(_)
         | Cast(_) => at(e, said)
@@ -675,7 +677,11 @@ let rec type_of =
     | Module(_)
     | ModuleExp(_) => None
     };
-  Option.iter(ty, ~f=ty => at(e, Type(ty)));
+  /* A cast can give the whole a type even when its operand had none. */
+  switch (ty) {
+  | Some(t) => at(e, Type(t))
+  | None => at(e, Missing)
+  };
   ty;
 };
 
@@ -706,6 +712,8 @@ let differing =
      recorded, also in a node that it made, which it recorded nothing of. */
   let at = (e, says) =>
     switch (says) {
+    /* The exact comparison is only for the forms listed above. */
+    | Missing => ()
     /* A program with a mark can have a cast that only fails. */
     | Cast(_) => ()
     | Types(types) =>
