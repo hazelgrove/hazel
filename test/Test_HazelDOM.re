@@ -279,6 +279,11 @@ let render_table: list((string, string)) = [
     {|Select([Value("B")], [Option([], "a"), Option([BoolAttr("value", false)], "B")])|},
     "select(option{selected=false}('a') option{selected=true}('B'))",
   ),
+  /* A script is drawn but contributes no text to the option value. */
+  (
+    {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")])])|},
+    "select(option{selected=false}('a') option{selected=true}('a' script('0') 'b'))",
+  ),
   /* In an optgroup too. */
   (
     {|Select([Value("b")], [Option([], "a"), Node("optgroup", [Create("label", "g")], [Option([], "b")])])|},
