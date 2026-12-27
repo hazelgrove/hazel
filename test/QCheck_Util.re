@@ -163,7 +163,16 @@ module Terms = {
             () => AbbrNotDrvTerm,
             () => Invalid("!"),
             () => EmptyHole,
-            () => MultiHole([drv(depth - 1, st)]),
+            /* As in the core grammar, every callback can be needed
+               inside a broken piece, even in a type pattern. */
+            () =>
+              MultiHole([
+                drv(depth - 1, st),
+                Exp(Drv.Exp.fresh(True)),
+                Pat(Drv.Pat.fresh(Var("x"))),
+                Typ(Drv.Typ.fresh(Num)),
+                TPat(Drv.TPat.fresh(Var("a"))),
+              ]),
           ]);
     let tp = () =>
       Drv.TPat.fresh(
@@ -280,27 +289,37 @@ module Terms = {
   let rec any = (depth, st): Any.t => {
     open Grammar;
     let pick = forms => choose(st, forms);
-    let e = () => surface_exp(st);
-    let t = () => surface_typ(st);
-    let p = () => surface_pat(st);
-    /* Even the shallowest broken term can hold a piece of any sort.
-       Include each one so a missing callback is visible in a short run. */
+    /* An unfinished operand can carry every sort through its parent.
+       A labeled entry gives even a shallow hole an equals sign. */
+    let small = () => {
+      let field =
+        Labeled(
+          IdTagged.IdTag.fresh(),
+          IdTagged.fresh(Label("x"): Label.term),
+          Typ.fresh(Unknown(Hole(EmptyHole))),
+        );
+      [
+        Exp(Exp.fresh(EmptyHole)),
+        Pat(Pat.fresh(EmptyHole)),
+        Typ(Typ.fresh(Prod([field]))),
+        TPat(TPat.fresh(EmptyHole)),
+        Rul(IdTagged.fresh(Invalid("!"): Rul.term)),
+        Mod(Mod.fresh(EmptyHole)),
+        Sig(Sig.fresh(EmptyHole)),
+        MPat(MPat.fresh(EmptyHole)),
+        Label(IdTagged.fresh(EmptyHole: Label.term)),
+        Drv(drv(0, st)),
+        Any(),
+      ];
+    };
     let pieces = () =>
-      depth <= 0
-        ? [
-          Exp(Exp.fresh(EmptyHole)),
-          Pat(Pat.fresh(EmptyHole)),
-          Typ(Typ.fresh(Unknown(Hole(EmptyHole)))),
-          TPat(TPat.fresh(EmptyHole)),
-          Rul(IdTagged.fresh(Invalid("!"): Rul.term)),
-          Mod(Mod.fresh(EmptyHole)),
-          Sig(Sig.fresh(EmptyHole)),
-          MPat(MPat.fresh(EmptyHole)),
-          Label(IdTagged.fresh(EmptyHole: Label.term)),
-          Drv(drv(0, st)),
-          Any(),
-        ]
-        : [any(depth - 1, st), any(depth - 1, st)];
+      depth <= 0 ? small() : [any(depth - 1, st), any(depth - 1, st)];
+    let operand = (surface, hole, fresh) =>
+      Stdlib.Random.State.int(st, 4) == 0
+        ? fresh(hole(small())) : surface(st);
+    let e = () => operand(surface_exp, Exp.hole, Exp.fresh);
+    let t = () => operand(surface_typ, Typ.hole, Typ.fresh);
+    let p = () => operand(surface_pat, Pat.hole, Pat.fresh);
     let projector: projector_data = {
       kind: Fold,
       model: "",
@@ -394,6 +413,9 @@ module Terms = {
           () => Unknown(Hole(Invalid("!"))),
           () => Projector(projector, t()),
           () => ProofOf(e()),
+          () => Rec(tp(), t()),
+          () => Poly(binder(), t()),
+          () => TypAbs(binder(), t()),
           () => Sig([signature()]),
           () => DrvQuoteTy(Jdmt),
           () =>
@@ -430,6 +452,10 @@ module Terms = {
         pick([
           () => (MultiHole(pieces()): Exp.term),
           () => ProofObject(e()),
+          () => Test(e()),
+          () => TyAlias(binder(), t(), e()),
+          () => TypFun(binder(), e(), None),
+          () => ModuleExp(ascribed(), e(), e()),
           () => DrvQuote(drv(2, st), Jdmt),
           () => Constructor("A", Some(Some(t()))),
           () => Projector(projector, e()),

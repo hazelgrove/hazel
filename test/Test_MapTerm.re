@@ -83,7 +83,7 @@ let check = (name, wanted, visits) => {
         times(wanted, v) != times(visits, v)
       );
     QCheck.Test.fail_reportf(
-      "%s visited %s %d times, expected %d",
+      "%s contains %s %d times, expected %d",
       name,
       Sexp.to_string_hum(sexp_of_visit(v)),
       times(visits, v),
@@ -244,6 +244,55 @@ let holds = (any: Any.t) => {
       check_drv("Drv.TPat", DrvGrammar.sexp_of_tpat_t, Drv.TPat.map_term, tp)
     };
   };
+  true;
+};
+
+/* Identity callbacks cannot tell whether a parent kept its old child
+   after visiting it. Give every callback result a distinct tag and look
+   for exactly those tags in the rebuilt tree. Wrappers have no tag. */
+let keeps_results = (any: Any.t) => {
+  let tags = ref([]);
+  let fresh = kind => {
+    let tag = IdTagged.IdTag.fresh();
+    tags := [kind(annotation(tag)), ...tags^];
+    tag;
+  };
+  let f = (continue, node: IdTagged.t(_)) => {
+    ...continue(node),
+    Annotated.annotation: fresh(tag => Node(tag)),
+  };
+  let rebuilt =
+    switch (any) {
+    | Drv(d) =>
+      Drv.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d)
+      |> DrvGrammar.sexp_of_any_t(annotation)
+    /* The core walk treats derivations as opaque. All other roots use it. */
+    | _ =>
+      Any.map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=f,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
+        ~f_label=f,
+        ~f_eq=_ => fresh(tag => Equals(tag)),
+        any,
+      )
+      |> Grammar.sexp_of_any_t(annotation)
+    };
+  let tagged =
+    fun
+    | Node(_)
+    | Equals(_) => true
+    | Wrapper(_) => false;
+  check(
+    "Result",
+    tags^,
+    List.filter(expected(~wrapped=true, rebuilt), ~f=tagged),
+  );
   true;
 };
 
@@ -435,13 +484,20 @@ module Coverage = {
 let tests = (
   "Map term",
   QuickAndSlow.law(
-    ~quick=55,
+    ~quick=68,
     ~count=10000,
     ~slow_cases=cases(2),
     "In a term without sharing, visit each node once and preserve the term",
     cases(0),
     holds,
   )
+  @ QuickAndSlow.law(
+      ~quick=320,
+      ~count=10000,
+      "The rebuilt term keeps every tag returned by a callback",
+      cases(2),
+      keeps_results,
+    )
   @ [
     Alcotest.test_case(
       "f_any preserves sharing in types",
