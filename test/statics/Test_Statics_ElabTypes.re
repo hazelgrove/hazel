@@ -786,6 +786,13 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
         | 3 => like(of_(any(), any()), rs)
         | _ => like(ty, rs)
         };
+      let labels = below(2, rs) == 0;
+      let pair = (a, b) =>
+        labels ? sp("(x=%s, y=%s)", a, b) : sp("(%s, %s)", a, b);
+      let pair_ty = (a, b) =>
+        labels
+          ? Tuple([(Name("x"), a), (Name("y"), b)])
+          : Tuple([(Unwritten, a), (Unwritten, b)]);
       let (binder, def, vars) =
         if (below(2, rs) == 0) {
           let ty = of_(t1, result);
@@ -804,21 +811,20 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           let (tf, tg) = (of_(t1, result), of_(t2, ty));
           (
             switch (below(6, rs)) {
-            | 0 => sp("(%s, %s) : (%s, %s)", f, g, print(tf), print(tg))
-            | 1 => sp("(%s, %s)", typed(f, tf), g)
+            | 0 => sp("%s : %s", pair(f, g), print(pair_ty(tf, tg)))
+            | 1 => pair(typed(f, tf), g)
+            | 2 => sp("%s : ?", pair(f, g))
             | _ =>
               typed_often(
-                sp(
-                  "(%s, %s)",
+                pair(
                   typed_often(f, () => maybe(tf)),
                   typed_often(g, () => maybe(tg)),
                 ),
                 () =>
-                Tuple([(Unwritten, maybe(tf)), (Unwritten, maybe(tg))])
+                below(3, rs) == 0 ? Hole : pair_ty(maybe(tf), maybe(tg))
               )
             },
-            sp(
-              "(%s, %s)",
+            pair(
               fn(t1, result, ~calls=(g, t2, ty)),
               fn(t2, ty, ~calls=(f, t1, result)),
             ),
@@ -859,8 +865,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
                 ty,
               ),
             );
-      let names = List.map(vars, ~f=v => v.name) |> String.concat(~sep=", ");
-      let names = List.length(vars) == 1 ? names : "(" ++ names ++ ")";
+      let names = List.length(vars) == 1 ? f : pair(f, g);
       switch (below(3, rs)) {
       /* The same by a `fix`, of which something may be expected */
       | 0 =>
@@ -868,11 +873,8 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           switch (vars) {
           | _ when below(2, rs) == 0 => ""
           | [v] => " : " ++ print(maybe(v.ty))
-          | _ =>
-            " : "
-            ++ print(
-                 Tuple(List.map(vars, ~f=v => (Unwritten, maybe(v.ty)))),
-               )
+          | [a, b] => " : " ++ print(pair_ty(maybe(a.ty), maybe(b.ty)))
+          | _ => assert(false)
           };
         sp(
           "(let %s%s = fix (%s) -> %s in %s)",
@@ -1378,7 +1380,7 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
   };
 };
 
-let program = rs: string => {
+let program = (rs): string => {
   let gen =
     pick(
       [
@@ -1425,18 +1427,24 @@ let program = rs: string => {
     value(left),
     print(right),
     value(right),
-    expression(
-      scope,
-      ~fuel=4,
-      pick([left, right, List(left)], rs),
-      rs,
-    ),
+    expression(scope, ~fuel=4, pick([left, right, List(left)], rs), rs),
   );
 };
 
-let holds = (src: string): bool => {
+let holds = (~closed=false, src: string): bool => {
   let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+  if (closed) {
+    Id.Map.iter(info_map, ~f=info =>
+      List.iter(
+        Info.marks_of(info),
+        ~f=
+          fun
+          | Mark.Free(name) => QCheck.Test.fail_report("unbound: " ++ name)
+          | _ => (),
+      )
+    );
+  };
   switch (differing(info_map, elab)) {
   | [first, ..._] => QCheck.Test.fail_report(first)
   | [] =>
@@ -1464,7 +1472,11 @@ let elaborations = (~speed_level, ~count, name) =>
 let recursive_program = rs =>
   expression(
     ~form=pick(recursive_forms, rs),
-    {defs: [], vars: [], polys: []},
+    {
+      defs: [],
+      vars: [],
+      polys: [],
+    },
     ~fuel=1,
     pick([Int, Bool, List(Int)], rs),
     rs,
@@ -1472,11 +1484,11 @@ let recursive_program = rs =>
 
 let recursive_functions =
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=14,
     ~count=1000,
     "a recursive function has all the types written on its binder",
     QCheck.make(recursive_program, ~print=Fn.id),
-    holds,
+    holds(~closed=true),
   );
 
 /* The programs of the documentation have far more forms than those above. A
