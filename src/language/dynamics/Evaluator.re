@@ -766,6 +766,37 @@ let evaluate_counting_work_limited =
         keep_closures
           ? Exp.replace_all_ids(Substitution.in_exp_keeping_functions(env, x))
           : finish(~env, x);
+      /* BISECT */
+      let size = v => {
+        let n = ref(0);
+        let closures = ref(0);
+        ignore(
+          Exp.map_term(
+            ~f_exp=
+              (k, e) => {
+                incr(n);
+                switch (e.term) {
+                | Closure(_) => incr(closures)
+                | _ => ()
+                };
+                k(e);
+              },
+            v,
+          ),
+        );
+        (n^, closures^);
+      };
+      if (keep_closures) {
+        let (a, ca) = size(x);
+        let (b, cb) = size(value);
+        Printf.eprintf(
+          "BISECT raw=%d (closures %d) substituted=%d (closures %d)\n%!",
+          a,
+          ca,
+          b,
+          cb,
+        );
+      };
       Some(((value, final_state()), steps));
     | SliceYielded(_) =>
       BuiltinsAct.note_stop();

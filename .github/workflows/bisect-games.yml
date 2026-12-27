@@ -19,4 +19,4 @@ jobs:
             timeout 900 node --max-old-space-size=3000 --stack-size=8192 --require ./test/idb_stub.js _build/default/test/haz3ltest.bc.js "$@" > out.txt 2>&1; echo "=== exit $?"
             grep -E "^\s*(\[OK\]|\[FAIL\])|FAIL|heap|Test Successful|failure" out.txt | tail -4
           }
-          for i in 10 11 12 13; do run test LivelitGames $i -v; grep -E "BISECT" out.txt | tail -25 | cut -c1-200; done
+          for i in 13; do run test LivelitGames $i -v; grep -E "BISECT" out.txt | tail -25 | cut -c1-200; done
