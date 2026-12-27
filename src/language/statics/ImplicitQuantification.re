@@ -181,27 +181,6 @@ let mk_tpat = (~seed: Id.t, names: list(TyVar.t)): TPat.t => {
   };
 };
 
-/* What `module` binds is not quantified. A `module` is checked as a `let`, so
-   the name that it binds is marked by a second id, which is nowhere in the
-   program. */
-let module_name_id = Id.derive_implicit(~salt="module-name");
-let mark_module_name = (p: Pat.t): Pat.t => {
-  let id = Pat.rep_id(p);
-  {
-    ...p,
-    annotation: {
-      ...p.annotation,
-      ids: [id, module_name_id(id)],
-    },
-  };
-};
-let is_module_name = (p: Pat.t): bool =>
-  switch (p.annotation.ids) {
-  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
-  | [_]
-  | [] => false
-  };
-
 /* What a binding's pattern says of the value that it names. */
 type annotated =
   | By(Typ.t)
@@ -217,7 +196,7 @@ type annotated =
 let rec annotated = (p: Pat.t): annotated =>
   switch (p.term) {
   | Var(_)
-  | Wild => is_module_name(p) ? Never : Not
+  | Wild => MPat.names_module(p) ? Never : Not
   | Parens(p)
   | Projector(_, p) => annotated(p)
   | Asc(inner, t) =>
@@ -820,15 +799,10 @@ let expected_typfun =
     : option((TPat.t, Typ.t, chain)) =>
   switch (MatchedTyp.poly_pair(ctx, ana)) {
   | Some((Some(tp), body)) =>
-    let names = TPat.tyvars_of(tp);
-    let named =
-      List.length(names) == List.length(TPat.binders_of(tp))
-      && !List.contains_dup(names, ~compare=TyVar.compare)
-      && !List.exists(names, ~f=Ctx.is_base_typ);
     let binder = recursive_binder(ctx, ana);
     let unfolds_again =
       Option.exists(binder, ~f=List.mem(chain.unfolded, ~equal=Id.equal));
-    named && !Typ.is_syn(body) && !unfolds_again
+    Typ.puts_under_typfun(tp, body) && !unfolds_again
       ? Some((
           tp,
           body,
