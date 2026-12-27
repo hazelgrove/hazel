@@ -282,7 +282,21 @@ let no_splices: view_handlers = {
   };
 };
 
-let unwrap = DHExp.strip_value_wrappers;
+/* A value under the layers around it (DHExp.strip_value_wrappers), but a
+   function's closure kept: its body needs the environment, which values
+   here keep rather than have substituted in (evaluate_within). A
+   continuation stripped of it ran with its names unbound. */
+let rec unwrap = (d: Exp.t): Exp.t =>
+  switch (d.term) {
+  | Closure(_, inner) when Substitution.is_function(inner) => d
+  | Parens(inner)
+  | Closure(_, inner)
+  | Filter(_, inner)
+  | Asc(inner, _)
+  | Splice(inner)
+  | Projector(_, inner) => unwrap(inner)
+  | _ => d
+  };
 
 let arm = (name: string, d: Exp.t): option(Exp.t) =>
   switch (Unboxing.unbox(SumWithArg(name), unwrap(d))) {
