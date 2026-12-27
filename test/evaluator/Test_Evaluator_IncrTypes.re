@@ -487,6 +487,32 @@ let tests = (
     )
   @ [
     Alcotest.test_case(
+      "Editing the pattern can change which arm matches",
+      `Quick,
+      () => {
+        let src = "case 3 | 3 => 1 | _ => 2 end";
+        let exp = Test_Evaluator_Prelude.parse_exp(src);
+        let edited =
+          List.init(4, ~f=i => ProgramEdits.apply(Number(i, false), exp))
+          |> List.find_exn(
+               ~f=
+                 Alcotest.equal(
+                   testable_as_shown,
+                   Test_Evaluator_Prelude.parse_exp(
+                     "case 3 | 10 => 1 | _ => 2 end",
+                   ),
+                 ),
+             );
+        Test_Evaluator_Properties.check_incremental_against_fresh(
+          ~same=Alcotest.equal(testable_as_shown),
+          ~msg=src,
+          ~require_comparison=true,
+          exp,
+          edited,
+        );
+      },
+    ),
+    Alcotest.test_case(
       "Ids at which the program has another term",
       `Quick,
       test_other_term_at_id,

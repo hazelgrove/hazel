@@ -307,6 +307,16 @@ let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
         /* Only numbers are edited here, whatever forms there are. */
         | _ => None
         };
+      let in_pat = (e: Pat.t): option(Pat.t) =>
+        switch (e.term) {
+        | Atom(Int(_)) when !quoted =>
+          Some({
+            ...e,
+            term: Atom(Int(ten)),
+          })
+        /* Only numbers are edited here, whatever forms there are. */
+        | _ => None
+        };
       let f_exp = (continue, e: Exp.t): Exp.t =>
         switch (e.term) {
         | DrvQuote(drv, sort) =>
@@ -318,7 +328,7 @@ let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
         /* Every other form is made of expressions, which are visited. */
         | _ => change_if(is_here, in_exp, continue, e)
         };
-      Exp.map_term(~f_exp, exp);
+      Exp.map_term(~f_exp, ~f_pat=change_if(is_here, in_pat), exp);
     },
   );
 };
