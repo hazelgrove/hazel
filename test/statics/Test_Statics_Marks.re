@@ -104,4 +104,71 @@ let type_marks = {
     });
 };
 
-let tests = ("Statics.Marks", type_marks);
+/* Change tokens where the generator wrote names, then read the text again.
+   The reader decides when a token is a name, a wildcard, a deferral,
+   part of a larger form, or invalid. */
+let change = (token, e) => {
+  open Haz3lcore;
+  QCheck_Util.editable_segment(e)
+  |> Segment.map_deep(
+       List.map(~f=fun
+         | Piece.Tile({form: Tok(name), _} as t)
+           when Token.is_var(name) || Token.is_ctr(name) =>
+           Piece.Tile({...t, form: Tok(token)})
+         | p => p),
+       _)
+  |> Printer.of_segment(~holes="?", _);
+};
+
+let tokens = ["_", "let", "+", "1", "A", "^o^"];
+let token_case = {
+  open QCheck.Gen;
+  let full = QCheck_Util.arb_exp_full(~size=3, ~fuel=2, ()).gen;
+  let items = QCheck_Util.arb_exp_full(~size=2, ~fuel=1, ~items=true, ()).gen;
+  let* token = oneof_list(tokens);
+  let+ program = oneof_weighted([
+    (4, map(change(token), items)),
+    (2, map(change(token), full)),
+    /* A token for the item itself has no Menhir constructor. */
+    (1, return("type S = { " ++ token ++ " } in ()")),
+    (1, return("{ " ++ token ++ " }")),
+  ]);
+  (token, program);
+};
+
+let invalid = (any: Any.t) => switch (any) {
+| Exp({term: Invalid(_), _}) => Some("exp")
+| Pat({term: Invalid(_), _}) => Some("pat")
+| Typ({term: Unknown(Hole(Invalid(_))), _}) => Some("typ")
+| TPat({term: Invalid(_), _}) => Some("tpat")
+| MPat({term: Invalid(_), _}) => Some("mpat")
+| Mod({term: Invalid(_), _}) => Some("mod")
+| Sig({term: Invalid(_), _}) => Some("sig")
+| Label({term: Invalid(_), _}) => Some("label")
+| Rul({term: Invalid(_), _}) => Some("rules")
+| _ => None
+};
+
+let token_marks = {
+  let aims = List.map(tokens @ ["exp","pat","typ","tpat","mpat","mod","sig","label","rules"], ~f=QuickAndSlow.aim);
+  let count = what => QuickAndSlow.reach(List.find_exn(aims, ~f=a => String.equal(a.what, what)));
+  QuickAndSlow.law(~quick=50, ~count=1500, ~aims,
+    "Each token read as invalid has a mark of its own",
+    QCheck.make(~print=snd, token_case),
+    ((token, program)) => {
+      count(token);
+      let parsed = AtOnce.read(program);
+      let marks = lazy(collect_errors(statics_unchecked(parsed.term)));
+      Id.Map.iteri(parsed.terms, ~f=(~key, ~data) =>
+        Option.iter(invalid(data), ~f=sort => {
+          count(sort);
+          if (!Id.Map.mem(Lazy.force(marks), key)) {
+            QCheck.Test.fail_reportf("unmarked invalid %s", sort);
+          };
+        })
+      );
+      true;
+    });
+};
+
+let tests = ("Statics.Marks", type_marks @ token_marks);
