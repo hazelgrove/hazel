@@ -469,8 +469,8 @@ let rec readings =
          )
       |> List.concat
     | Grout(_)
-    | Secondary(_)
-    | Projector(_) => []
+    | Secondary(_) => []
+    | Projector(p) => readings([p.syntax])
     }
   );
 
@@ -3036,27 +3036,56 @@ let compact_source = {
       ? compact(tokens) : around ++ " " ++ compact([op, ...tokens]) ++ tail,
   );
 };
-/* Nested ascriptions must assign the same sorts on disk and in the editor. */
-let loaded_annotation = text =>
-  Alcotest.test_case(
-    text,
-    `Quick,
-    () => {
-      let read = read_whole(text);
-      let file =
-        PersistentZipper.parse_text(~source="annotation", ~root=Exp, text)
-        |> Option.value_exn;
-      List.iter(
-        [("file", file), ("paste", enter(Pasted, Zipper.init(), text))],
-        ~f=((name, z)) =>
-        Alcotest.(check(bool))(
-          name,
-          true,
-          Option.is_none(difference(text, read, z)),
-        )
-      );
-    },
-  );
+/* A child has the same pieces and term on load and paste as when typed,
+   including the syntax inside a projector. */
+let reads_as_typed = text => {
+  let read = read_whole(text);
+  let file =
+    PersistentZipper.parse_text(~source="annotation", ~root=Exp, text)
+    |> Option.value_exn;
+  let plain = print(read);
+  if (String.is_substring(plain, ~substring="^^")) {
+    QCheck.Test.fail_reportf("unexpanded projector in %s", text);
+  };
+  let check = (via, z) =>
+    switch (difference(plain, read, z)) {
+    | None => true
+    | Some(d) =>
+      QCheck.Test.fail_reportf(
+        "reads_as_typed: %s %s, %s. Typed %s, got %s",
+        via,
+        text,
+        show_failure((Entering, d)),
+        EditingPrelude.print_seg(read),
+        EditingPrelude.print_seg(Zipper.zip(z)),
+      )
+    };
+  check("loaded", file)
+  && check("pasted", enter(Pasted, Zipper.init(), text));
+};
+
+let annotated_child = {
+  open QCheck.Gen;
+  let* term = oneof_list(["1", "a", "f()", "^^slider(2)"]);
+  let* annotation = oneof_list(["A + B", "A ... b", "+ A", "Int", "(A + B)"]);
+  let child = term ++ " : " ++ annotation;
+  let* child =
+    oneof_list([
+      child,
+      "(" ++ child ++ ")",
+      "^^fold(" ++ child ++ ")",
+      "^^table([(x = " ++ child ++ ", y = 2)])",
+    ]);
+  let+ (l, r) =
+    oneof_list([
+      ("", ""),
+      ("(", ")"),
+      ("f(", ")"),
+      ("let x = ", " in x"),
+      ("^^fold(", ")"),
+    ]);
+  l ++ child ++ r;
+};
 
 let paste_whole = {
   let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
@@ -4512,8 +4541,22 @@ let tests = [
       )
     )
     @ [
-      /* The lexer now agrees with typing. A space after the keyword
-         lets the trigger stand on its own. */
+      Alcotest.test_case(
+        "a probe stays on an annotated fold",
+        `Quick,
+        () => {
+          let text = "^^probe(^^fold(1 : A + B))";
+          let file = load_probe(text);
+          Alcotest.(check(bool))("one probe", true, has_one_probe(file));
+          Alcotest.(check(string))("pin", text, MarkerParse.to_text(file));
+          Alcotest.(check(bool))(
+            "same code",
+            true,
+            same_code(enter(Typed, Zipper.init(), text), file),
+          );
+        },
+      ),
+      /* A space after the keyword lets the trigger stand on its own. */
       Alcotest.test_case("paste a probe beside a keyword", `Quick, () =>
         List.iter(
           [
@@ -5019,16 +5062,56 @@ let tests = [
   ),
   (
     "Typing Order: Pieces In Any Order",
-    List.map(
-      [
-        "(1 : + ?)",
-        "(1 : A + B)",
-        "(a:A ... b)",
-        "f(1 : A + B)",
-        "let x = (1 : A + B) in x",
-      ],
-      ~f=loaded_annotation,
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=200,
+      "an annotation inside a form or projector loads and pastes as typed",
+      QCheck.make(~print=Fn.id, annotated_child),
+      reads_as_typed,
     )
+    @ List.map(
+        [
+          /* #2884 ends an expression ascription before +. With no type
+             before it the typing fallback supplies the missing operand. */
+          ("(1 : + ?)", false),
+          ("(1 : A + B)", true),
+          ("(a:A ... b)", true),
+          ("f(1 : A + B)", true),
+          ("let x = (1 : A + B) in x", true),
+          ("^^fold(1 : A + B)", true),
+          ("(^^fold(a:A ... b))", true),
+          ("(^^fold(1 : + A))", false),
+          ("(^^table([(x = a:A ... b, y = 2)]))", true),
+          (
+            "type A = Int in let B = 2 in let x = ^^fold(1 : A + B) in x",
+            true,
+          ),
+        ],
+        ~f=((text, fast)) =>
+        Alcotest.test_case(
+          text,
+          `Quick,
+          () => {
+            Alcotest.(check(bool))(
+              "fast reader",
+              fast,
+              Result.is_ok(
+                FastParse.parsed_of_text(
+                  ~loading=true,
+                  ~materialize=Triggers.invoked_projector,
+                  ~root=Exp,
+                  text,
+                ),
+              ),
+            );
+            Alcotest.(check(bool))(
+              "reads_as_typed",
+              true,
+              reads_as_typed(text),
+            );
+          },
+        )
+      )
     @ in_any_order
     @ paste_whole
     @ pasted_strings

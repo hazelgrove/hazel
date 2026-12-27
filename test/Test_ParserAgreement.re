@@ -311,6 +311,7 @@ let found = [
       "¿ ()",
       "x ⧖ t",
       "x ⧖ - y",
+      "case 1 | x : A ⧖ + Int + Int + A => 1 end",
       "^o^ ⧖ (x)",
       "^o^ ⧖ ()",
       "^o^ ⧖ (x) + 1",
