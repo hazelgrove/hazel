@@ -4323,19 +4323,32 @@ let tests = [
     probe_edits
     @ [
       Alcotest.test_case(
-        "a program can splice beside a probed hole",
+        "what is pasted fills a probed hole, as if typed",
         `Quick,
         () => {
-          let z = enter(Typed, Zipper.init(), "^^probe()");
-          Alcotest.(check(bool))(
-            "one token",
-            true,
-            Parser.boundary_merges("idx", z),
-          );
-          Alcotest.(check(bool))(
-            "program",
-            false,
-            Parser.boundary_merges("let x = 1 in x", z),
+          let fill = (entry, at, text) =>
+            enter(Typed, Zipper.init(), "let x = ^^probe() in x")
+            |> move_to(at)
+            |> enter(entry, _, text)
+            |> MarkerParse.to_text;
+          List.iter(
+            [
+              "idx",
+              "1 + 2",
+              "f(2)",
+              "(1, 2)",
+              "[1]",
+              "- 1",
+              "+ 2",
+              "let y = 1 in y",
+              "let y = 1 in",
+            ],
+            ~f=text =>
+            Alcotest.(check(string))(
+              text,
+              fill(Typed, 8, text),
+              fill(Pasted, 8, text),
+            )
           );
         },
       ),

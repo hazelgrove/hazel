@@ -38,14 +38,6 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
-    /* Type a single token to transfer the probed hole's id.
-       Keep the linear splice for longer programs. */
-    let fills = (
-      fun
-      | Some(Piece.Grout(g)) => Zipper.has_manual(z, g.id)
-      | _ => false
-    );
-    let (l, r) = Siblings.neighbors(z.relatives.siblings);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
     let z =
@@ -65,11 +57,55 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
         Token.is_potential_token(Token.append(last_char, t))
       );
-    left
-    || right
-    || (fills(l) || fills(r))
-    && Token.is_potential_token(text);
+    left || right;
   };
+};
+
+/* The operand that would fill a hole, were [seg] typed there: the first one,
+   as typing an operator, or the minus in `- 1`, leaves a probed hole. */
+let rec first_operand = (seg: Segment.t): option(Id.t) =>
+  switch (seg) {
+  | [] => None
+  | [Secondary(_) | Grout(_), ...rest] => first_operand(rest)
+  | [Projector(pr), ..._] => Some(pr.id)
+  | [Tile(t), ...rest] =>
+    let is_operand =
+      Nib.Shape.equal(fst(Tile.shapes(t)), Convex)
+      && !Token.is_potential_operator(Tile.token(t, Tile.l_shard(t)));
+    is_operand ? Some(t.id) : first_operand(rest);
+  };
+
+/* Put pasted code at the caret. If there is a probed hole beside it, the code
+   fills that, and its probe goes where typing would take it
+   (Insert.preserve_grout_id). Regrouting keeps a probed hole, so it would
+   otherwise stay beside the code, with a missing operator between them. */
+let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
+  let probed = (p: option(Piece.t)) =>
+    switch (p) {
+    | Some(Grout(g)) when Zipper.has_manual(z, g.id) => Some(g)
+    | Some(Grout(_) | Tile(_) | Secondary(_) | Projector(_))
+    | None => None
+    };
+  let fill = (g: Grout.t, id, siblings) => {
+    let owed = List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
+    ZipperBase.update_manuals(
+      List.map(~f=((id', entry)) =>
+        (Id.equal(id', g.id) ? id : id', entry)
+      ),
+      Zipper.update_siblings(siblings(owed), z),
+    );
+  };
+  let (l, r) = Siblings.neighbors(z.relatives.siblings);
+  let z =
+    switch (first_operand(seg), probed(l), probed(r)) {
+    | (None, _, _)
+    | (Some(_), None, None) => z
+    | (Some(id), Some(g), _) =>
+      fill(g, id, (owed, (l, r)) => (List.drop_last_exn(l) @ owed, r))
+    | (Some(id), None, Some(g)) =>
+      fill(g, id, (owed, (l, r)) => (l, owed @ List.tl_exn(r)))
+    };
+  Zipper.insert_segment(z, seg);
 };
 
 /* Reuse a complete copy only if its forms agree with typing here.
@@ -97,7 +133,7 @@ let try_segment_paste =
         : place;
     let+ seg = FastParse.as_typed(~place, seg);
     let (seg, _) = Segment.IDs.replace(seg);
-    Zipper.insert_segment(z, seg);
+    splice(z, seg);
   };
 };
 
@@ -509,10 +545,7 @@ let fast_paste =
       ) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
-        Ok(
-          Zipper.insert_segment(z, segment)
-          |> Triggers.apply_refractors(refractors),
-        )
+        Ok(splice(z, segment) |> Triggers.apply_refractors(refractors))
       }
     }
   };
@@ -537,8 +570,14 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let+ (segment, manuals) = read_segment(clipboard, ~root);
-  Zipper.insert_segment(z, segment)
-  |> ZipperBase.update_manuals(were => manuals @ were);
+  /* A probe pasted on the operand that fills a probed hole replaces its own. */
+  splice(z, segment)
+  |> ZipperBase.update_manuals(were =>
+       manuals
+       @ List.filter(were, ~f=((id, _)) =>
+           !List.Assoc.mem(manuals, id, ~equal=Id.equal)
+         )
+     );
 };
 
 let to_term = (s: string, ~root): option(Language.Exp.t) => {
