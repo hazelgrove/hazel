@@ -5112,20 +5112,25 @@ and resolved_utyp_to_info_map_once =
         ProdProjection(pty, l),
       ) =>
       switch (shape(m, pty), l.term) {
-      | ({ term: Prod(tys), _ }, Label(l)) =>
-        switch (Typ.project_type(tys, l)) {
+      | ({ term: Prod(tys), _ }, Label(name)) =>
+        switch (Typ.project_type(tys, name)) {
         | Some(ty') =>
-          let entry =
-            Message.WHNormalizedTo({
-              unnormalized: utyp,
-              whnormalized: ty',
-            });
-          ok_of_kind(entry);
+          /* Mark the projection that closes the cycle. At other uses
+             explain the same error without reporting it again. */
+          let cycle = ref(None);
+          let whnormalized =
+            Typ.weak_head_normalize(~on_cycle=site => cycle := Some(site), ctx, ty');
+          switch (cycle^) {
+          | Some(site) when Id.equal(Label.rep_id(site), Label.rep_id(l)) =>
+            err(TypEntryDependsOnItself(utyp))
+          | Some(_) => ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)))
+          | None => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized}))
+          };
         | None =>
           ok(
             Message.TypeUnderdetermined(
               Message.ProdProjectionMissingLabel(
-                l,
+                name,
                 List.filter_map(
                   ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
                   tys,
@@ -5715,13 +5720,23 @@ and resolved_utyp_to_info_map_once =
           m,
         )
         |> snd;
+      /* As for an alias (TypeDecl.resolve), a sibling's type can be
+         demanded inside the definition. Only expose the judged body. */
+      let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
+      let body =
+        Kinding.erase_kind_errors(
+          ~any_kind=true,
+          ~own=[name],
+          abstract,
+          tbody,
+        );
       let body_ctx =
         Typ.bind_named(
           ctx,
           ~name,
           ~typ_kind,
           TPat.unwrap_parens(utpat),
-          Singleton(utyp),
+          Singleton({...utyp, term: Rec(utpat, body)}),
         );
       let m =
         resolved_utyp_to_info_map(
@@ -5734,15 +5749,6 @@ and resolved_utyp_to_info_map_once =
           m,
         )
         |> snd;
-      let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
-      let body =
-        Kinding.erase_kind_errors(
-          ~any_kind=true,
-          ~own=[name],
-          ~known=Map.kind_of(m),
-          abstract,
-          tbody,
-        );
       let m =
         mark_own_entries(
           m,

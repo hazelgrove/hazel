@@ -532,6 +532,7 @@ let weak_head_normalize:
     ~apply: bool=?,
     ~recursive_names: bool=?,
     ~on_variable: option((TyVar.t, t, t)) => unit=?,
+    ~on_cycle: Label.t => unit=?,
     ~forms: normal_forms=?,
     Ctx.t,
     t

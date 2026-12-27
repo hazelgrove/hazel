@@ -3183,7 +3183,16 @@ let show_vars_in =
    alias means the variable there, and a type with that name in it has another
    normal form (TypWalk.under). Any other name was not bound before, and means
    the variable outside as inside. */
+type entry_scope = {
+  name: TyVar.t,
+  body: t,
+  /* Entries whose heads we need, and entries whose heads we know and
+     whose recursive uses we can therefore bind. */
+  pending: list(string),
+  guarded: list((string, TyVar.t)),
+};
 type normal_forms = {
+  entries: list(entry_scope),
   /* Whether every name is expanded, as where an entry is taken
      (pick_entries), which then keeps what it finds here too. */
   all_names: bool,
@@ -3207,6 +3216,7 @@ and applied = {
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
   all_names,
+  entries: [],
   steps: ref(0),
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
@@ -3279,12 +3289,15 @@ let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
   | None => ty
   };
 
+let at_args = (fn, args) =>
+  List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
+
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
           ~apply=true,
           ~recursive_names=false,
-          ~on_variable=ignore,
+          ~on_variable=ignore, ~on_cycle=ignore,
           /* The normal forms found so far, in ctx, for those that taking an
              entry needs. */
           ~forms: option(normal_forms)=?,
@@ -3297,7 +3310,7 @@ let rec weak_head_normalize =
       ~rec_counter=rec_counter + 1,
       ~apply,
       ~recursive_names,
-      ~on_variable,
+      ~on_variable, ~on_cycle,
       ~forms?,
       ctx,
       ty,
@@ -3309,7 +3322,7 @@ let rec weak_head_normalize =
       ~rec_counter=rec_counter + 1,
       ~apply,
       ~recursive_names=true,
-      ~on_variable,
+      ~on_variable, ~on_cycle,
       ~forms?,
       ctx,
       ty,
@@ -3327,7 +3340,7 @@ let rec weak_head_normalize =
   /* All the names on the way to one type have that type's head, so it is found
      once for all of them. */
   | Var(_) when recursive_names =>
-    let head = weak_head_normalize(~on_variable, ~forms?, ctx, ty);
+    let head = weak_head_normalize(~on_variable, ~on_cycle, ~forms?, ctx, ty);
     switch (recursive_spine(head)) {
     | Some({ args: [], _ }) => ty
     | None when apply => head
@@ -3393,10 +3406,10 @@ let rec weak_head_normalize =
       | (_, Some(l)) =>
         pick_entries(
           ~written,
-          ~on_variable,
+          ~on_variable, ~on_cycle,
           ~forms?,
           ctx,
-          ~pick=project_type(_, l),
+          ~label=(l, label), ~pick=project_type(_, l),
           tuple,
         )
         |> Option.map(~f=go)
@@ -3404,7 +3417,7 @@ let rec weak_head_normalize =
       | (_, None) =>
         pick_entries(
           ~written,
-          ~on_variable,
+          ~on_variable, ~on_cycle,
           ~forms?,
           ctx,
           ~pick=_ => None,
@@ -3425,7 +3438,7 @@ let rec weak_head_normalize =
     let (_, rewrap) = unwrap(ty);
     let (t1, t2) = (operand(left), operand(right));
     let product = written =>
-      pick_entries(~written, ~on_variable, ~forms?, ctx, ~pick=tys =>
+      pick_entries(~written, ~on_variable, ~on_cycle, ~forms?, ctx, ~pick=tys =>
         Some(Prod(tys) |> temp)
       );
     switch (term_of(t1), term_of(t2)) {
@@ -3466,11 +3479,11 @@ let rec weak_head_normalize =
    there, bound in the ctx returned, as the variable returned. */
 and definition =
     (
-      ~on_variable=ignore,
+      ~on_variable=ignore, ~on_cycle=ignore, ~forms=?,
       ctx: Ctx.t,
       { binder, body, args, _ }: recursive_spine,
     )
-    : (Ctx.t, TPat.t, t) => {
+    : (Ctx.t, TPat.t, t, t) => {
   /* The arguments are outside the binder's scope and may mention its name, as
      in `C(C(Int))`, so it is renamed apart from them. */
   let (tp, body) =
@@ -3491,72 +3504,105 @@ and definition =
     | (_, None) => (binder, body)
     };
   let (ctx, tp, body) = under_binder(ctx, tp, body);
-  let applied =
-    List.fold(args, ~init=body, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
-  (ctx, tp, weak_head_normalize(~on_variable, ctx, applied));
+  let forms = Option.map(forms, ~f=under_names(TPat.tyvars_of(tp)));
+  (ctx, tp, body, weak_head_normalize(~on_variable, ~on_cycle, ~forms?, ctx, at_args(body, args)));
 }
-/* What [pick] takes from the entries of the tuple type [ty]; None if [ty] is
-   no tuple. A recursive type's entries are those of its
-   definition, with the type itself for its name.
-
-   INVARIANT: reducing ends, although here it goes through recursion. A
-   projection from a type inside its own definition is from a variable, and
-   unknown: were it unfolded, `type T = (a = (T.a, T.a))` would have no normal
-   form. So an entry that could hold such a projection is normalized while the
-   name is still abstract; no other needs it, and keeps its names.
-
-   [on_variable] is called if there are no entries as a type variable stands for
-   the tuple, so that they can still come to be known. */
+/* An entry of the recursive type is the entry of its definition with self
+   put back. While reducing the entry, only a projection may look through
+   that abstract self. A pending label must acquire a head before we can
+   use it again, even at different arguments. */
 and pick_entries =
     (
       ~written,
       ~on_variable=ignore,
+      ~on_cycle=ignore,
       ~forms: option(normal_forms)=?,
       ctx: Ctx.t,
+      ~label=?,
       ~pick: list(TupleEntry.t(t)) => option(t),
       named: t,
     )
     : option(t) => {
-  let ty = weak_head_normalize(~on_variable, ~forms?, ctx, named);
+  let ty = weak_head_normalize(~on_variable, ~on_cycle, ~forms?, ctx, named);
+  let pick_from = (~forms=?, ctx, ty) =>
+    pick_entries(~written, ~on_variable, ~on_cycle, ~forms?, ctx, ~label?, ~pick, ty);
   switch (term_of(ty), recursive_spine(ty)) {
   | (Prod(tys), _) => pick(tys)
   | (_, None) =>
-    Option.iter(var_of(callee(ty)), ~f=x =>
-      on_variable(Some((x, ty, written)))
-    );
-    None;
+    let (fn, args) = head_and_args(ty);
+    let* x = var_of(fn);
+    let entry = Option.bind(forms, ~f=forms =>
+      List.find(forms.entries, ~f=e => TyVar.equal(e.name, x)));
+    switch (entry, forms, label) {
+    | (Some(e), Some(forms), Some((l, site))) =>
+      if (List.mem(e.pending, l, ~equal=String.equal)) {
+        on_cycle(site);
+        None;
+      } else {
+        switch (List.Assoc.find(e.guarded, l, ~equal=String.equal)) {
+        | Some(name) => Some(at_args(Var(name) |> temp, args))
+        | None =>
+          /* Work at the formal parameters so a guarded call can pass
+             different arguments to the recursive entry. */
+          let name = TyVar.fresh(~taken=is_bound(ctx), x);
+          let tp = TPat.temp(Var(name));
+          let ctx = bind_apart(ctx, tp);
+          let rec field = (ctx, body, args) => {
+            let body = weak_head_normalize(~on_variable, ~on_cycle, ~forms, ctx, body);
+            switch (term_of(body), args) {
+            | (TypAbs(params, body), [_, ...rest]) =>
+              let (ctx, params, body) = under_binder(ctx, params, body);
+              let+ field = field(ctx, body, rest);
+              TypAbs(params, field) |> temp;
+            /* Only abstractions bind parameters. */
+            | _ =>
+              let enter = scope => {...under_names([x], forms), entries: [scope, ...forms.entries]};
+              let pending = enter({...e, pending: [l, ...e.pending]});
+              let+ picked = pick_from(~forms=pending, ctx, at_args(body, args));
+              let head = weak_head_normalize(~on_variable, ~on_cycle, ~forms=pending, ctx, picked);
+              if (may_project(head) && List.mem(free_vars(head), x, ~equal=TyVar.equal)) {
+                let forms = enter({...e, guarded: [(l, name), ...e.guarded]});
+                normalize(~forms, ctx, head);
+              } else {
+                head;
+              };
+            };
+          };
+          let+ field = field(ctx, e.body, args);
+          let field = switch (recursive_def(tp, field)) {
+          | Plain => field
+          | Recursive(rec_) => rec_
+          };
+          at_args(field, args);
+        };
+      }
+    | (Some(e), Some(forms), None) => pick_from(~forms, ctx, at_args(e.body, args))
+    | (None, _, _)
+    | (Some(_), None, _) =>
+      on_variable(Some((x, ty, written)));
+      None;
+    };
   | (_, Some(spine)) =>
-    let (ctx, tp, ty) = definition(~on_variable, ctx, spine);
+    let (ctx, tp, body, ty) = definition(~on_variable, ~on_cycle, ~forms?, ctx, spine);
     let own = TPat.tyvars_of(tp);
     let forms = Option.map(forms, ~f=under_names(own));
-    let+ picked =
-      pick_entries(~written, ~on_variable, ~forms?, ctx, ~pick, ty);
+    let+ picked = pick_from(~forms?, ctx, ty);
     let mentions_itself = picked =>
       List.exists(free_vars(picked), ~f=List.mem(own, ~equal=TyVar.equal));
-    let to_normalize = picked =>
-      mentions_itself(picked) && may_project(picked);
     let picked =
-      if (to_normalize(picked)) {
-        /* Its head first, which can leave little to go through: `?`, for
-           `type T(a) = (x = Drop(a, T(a)))`. */
-        let picked = weak_head_normalize(~on_variable, ~forms?, ctx, picked);
-        if (to_normalize(picked)) {
-          if (List.exists(free_vars(picked), ~f=x =>
-                !List.mem(own, x, ~equal=TyVar.equal)
-                && !Ctx.is_alias(ctx, x)
-              )) {
-            on_variable(None);
-          };
-          /* Entries within entries come here each time. So what is found is kept
-             from the start, and with what was found around it. */
-          let forms = Option.value(forms, ~default=new_normal_forms());
+      switch (TPat.tyvar_of_utpat(tp)) {
+      | Some(name) when mentions_itself(picked) && may_project(picked) =>
+        let forms = Option.value_or_thunk(forms, ~default=() => new_normal_forms());
+        let scope = {name, body, pending: [], guarded: []};
+        let forms = {...forms, entries: [scope, ...forms.entries]};
+        let head = weak_head_normalize(~on_variable, ~on_cycle, ~forms, ctx, picked);
+        if (mentions_itself(head) && may_project(head)) {
           forms.steps := max(forms.steps^, steps_to_keep);
-          normalize(~forms, ctx, picked);
+          normalize(~forms, ctx, head);
         } else {
-          picked;
+          head;
         };
-      } else {
-        picked;
+      | Some(_) | None => picked
       };
     mentions_itself(picked) ? subst(callee(named), tp, picked) : picked;
   };
@@ -3799,17 +3845,15 @@ and normalize_term =
       List.is_empty(duplicate_labels)
         ? ts : remove_duplicate_labels(~duplicate_labels, ts);
     Prod(ts) |> rewrap;
-  /* One that an application blocks comes back as it is. */
-  | ProdProjection(tuple, label) =>
-    let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
-    phys_equal(reduct, ty)
-      ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
-      : normalize(ctx, reduct);
-  | ProdExtension(t1, t2) =>
-    let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
-    phys_equal(reduct, ty)
-      ? ProdExtension(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
-      : normalize(ctx, reduct);
+  /* Under a recursive binder its own entries are still abstract. Keep
+     a blocked projection for when the binder is opened. An unselected
+     sibling must not report a demand for that variable. */
+  | ProdProjection(_)
+  | ProdExtension(_) =>
+    let blocked = ref(false);
+    let reduct = weak_head_normalize(~apply, ~forms=?shared, ~on_variable=_ => blocked := true, ctx, ty);
+    blocked^ || phys_equal(reduct, ty)
+      ? TypWalk.map_parts(normalize(ctx), ty) : normalize(ctx, reduct);
   | Sum(ts) =>
     Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap
   | Rec(tpat, ty) =>
@@ -3835,6 +3879,7 @@ let weak_head_normalize =
       ~apply=?,
       ~recursive_names=?,
       ~on_variable=?,
+      ~on_cycle=?,
       ~forms=?,
       ctx: Ctx.t,
       ty: t,
@@ -3845,6 +3890,7 @@ let weak_head_normalize =
     ~apply?,
     ~recursive_names?,
     ~on_variable?,
+    ~on_cycle?,
     ~forms=?Option.map(forms, ~f=for_one_call),
     ctx,
     ty,
@@ -3940,7 +3986,7 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
     /* The type's own name stays abstract, so this one step both finds a loop
        through a family and follows its head into the arguments. */
     let enter = (~unfoldings, { binder, _ } as spine: recursive_spine) => {
-      let (ctx, tp, ty) = definition(ctx, spine);
+      let (ctx, tp, _, ty) = definition(ctx, spine);
       let named =
         TPat.tyvar_of_utpat(tp)
         |> Option.map(~f=x => (x, binder))
@@ -4000,9 +4046,7 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
    back as they were: the definition may take them one by one, and need
    unfolding in between, as `F(T(Int))(Bool)` does where `T = F(T(Int))`. */
 let by_definition = (~self: t, { binder, body, args, _ }: recursive_spine): t =>
-  List.fold(args, ~init=subst(self, binder, body), ~f=(fn, arg) =>
-    TypParamAp(fn, arg) |> temp
-  );
+  at_args(subst(self, binder, body), args);
 
 let unroll = (ctx: Ctx.t, ty: t): option(t) =>
   switch (recursive_spine(ty)) {

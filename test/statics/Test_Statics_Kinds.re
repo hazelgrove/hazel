@@ -1354,27 +1354,28 @@ let tests = (
         ),
       )
     ),
-    /* dev reports a tuple error here. Reducing the recursive entry
-       loses which variable blocked its selected field. */
-    skip_known_bug(
-      ~fixed_errors=1,
-      "A recursive tuple hides an alias error that dev reports",
-      "type A = (rec R -> (b=(c=A.d, e=R.b))).b.c in 1",
-    ),
-    skip_known_bug(
-      ~fixed_errors=1,
+    check_type_errors(
       "A recursive field can take the type of another",
-      "type A = (a=A.b, b=Int) in let x : A.a = true in x",
+      [
+        ("type A = (rec R -> (b=(c=A.d, e=R.b))).b.c in 1",
+          ["Type variable: TypWantProduct"]),
+        ("type A = (a=A.b, b=Int) in let x : A.a = true in x", ["Boolean literal: ExpectationMismatch"]),
+        ("type A = (a=A.b, b=Int) in let x : A.a = true in x + 1", ["Boolean literal: ExpectationMismatch"]),
+        ("type A(t) = (a=A(t).b, b=t) in true : A(Int).a", ["Boolean literal: ExpectationMismatch"]),
+        ("true : (rec R -> (a=R.b, b=Int)).a", ["Boolean literal: ExpectationMismatch"]),
+        ("module M = { type A = (a=A.b, b=Int) } in type T = M.A in true : T.a", ["Boolean literal: ExpectationMismatch"]),
+        ("type A = (a=A.b) ... (b=Int) in true : A.a", ["Boolean literal: ExpectationMismatch"]),
+        ("type A = (a=A.a) in let x : A.a = true in x + 1", ["Tuple projection: TypEntryDependsOnItself"]),
+        ("type A = (a=A.a) ... (b=Int) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
+      ],
     ),
-    skip_known_bug(
-      ~fixed_errors=1,
-      "A field defined by itself gives no type",
-      "type A = (a=A.a) in let x : A.a = true in x + 1",
-    ),
-    skip_known_bug(
-      ~fixed_errors=1,
-      "An extension keeps a circular field circular",
-      "type A = (a=A.a) ... (b=Int) in true : A.a",
+    Test_Statics_EmbeddedTypes.evaluates_to(
+      "Arithmetic at the type of another entry", "4",
+      "type A = (a=A.b, b=Int) in let x : A.a = 3 in x + 1"),
+    Alcotest.test_case(
+      "A circular entry is named", `Quick, () =>
+      Alcotest.(check(list(string)))("A.a", ["The type of entry A.a depends on itself"],
+        messages(statics(parse_exp("type A = (a=A.a) in true : A.a"))))
     ),
     extension_is_explained,
   ],
