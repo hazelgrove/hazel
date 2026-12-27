@@ -20,6 +20,7 @@ let tiles_remolded: ref(int);
 let pieces_searched: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_deep: (t, Sort.t) => t;
+let last_unclosed: t => option((t, Tile.t, t));
 let remold_after: (t, t, Sort.t) => t;
 let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
@@ -47,14 +48,18 @@ module Trim: {
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
-let regrout: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
+/* ~deep=false when each child has already been regrouted. */
+let regrout:
+  (~deep: bool=?, (Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
 let regrout_affix:
-  (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
+  (~deep: bool=?, Util.Direction.t, t, Nib.Shape.t) =>
+  (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: t => t;
 let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
 let presplit_orphans: t => t;
+/* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
@@ -72,6 +77,7 @@ let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
+let exists_deep: (~f: Piece.t => bool, t) => bool;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;

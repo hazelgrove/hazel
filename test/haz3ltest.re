@@ -104,6 +104,7 @@ let suites =
     @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
+    @ Test_FormatReading.tests
     @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
@@ -168,7 +169,11 @@ let suites =
       Test_ContextInspector.tests,
       Test_IncrEvalOverlay.tests,
     ]
-    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [
+      Test_CheckboxProj.tests,
+      Test_EvalResult.tests,
+      Test_PendingCode.tests,
+    ]
     @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
@@ -188,6 +193,7 @@ let suites =
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
+      Test_HighlightProjector.tests,
     ],
   );
 

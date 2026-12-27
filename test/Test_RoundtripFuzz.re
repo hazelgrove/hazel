@@ -146,15 +146,15 @@ let edits_of = (programs: array(string)) =>
       list_size(Gen.int_range(1, 8), int_bound(1000000)),
     )
   );
-let edited =
-    (programs, ~edit: int => list(Action.t), (start, left, ns))
-    : (list(Action.t), Zipper.t) => {
+let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-    @ List.concat_map(ns, ~f=edit);
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))) @ edits;
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
+
+let edited = (programs, ~edit, (start, left, ns)) =>
+  edit_program(programs[start], ~left, List.concat_map(ns, ~f=edit));
 
 /* The text without the spaces that holes owe (Grout.spaces). Those are what the
    user typed where a hole stands now, for the editor to give back when the hole
@@ -413,21 +413,13 @@ let replay_case = (name, ns) =>
    and comments the user typed beside it are. The caret first steps past the
    empty program's hole, so the text lands between that hole and the closer. */
 let beside_implied_hole = (name, text) =>
-  Alcotest.test_case(
+  actions_case(
     name,
-    `Quick,
-    () => {
-      let z =
-        text
-        |> String.to_list
-        |> List.map(~f=c => Action.Insert(String.make(1, c)))
-        |> List.fold_left(
-             ~f=apply,
-             ~init=apply(Zipper.init(), Move(Local(Right, ByChar))),
-           );
-      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      Alcotest.(check(bool))(name, true, roundtrips(seg));
-    },
+    [
+      Move(Local(Right, ByChar)),
+      ...String.to_list(text)
+         |> List.map(~f=c => Action.Insert(String.make(1, c))),
+    ],
   );
 
 /* A text whose characters are typed in the order given by their places in it,

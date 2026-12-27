@@ -4,8 +4,8 @@ open Language;
    take for granted: one that is ill typed or does not end would only make them
    compare less. Without the types of modules for the fault below. */
 let promise_law = {
-  let long = QuickAndSlow.aim("took more than 20 steps");
-  let left_out = QuickAndSlow.aim("with a quantifier left out");
+  let long = QuickAndSlow.aim(~minimum=250, "took more than 20 steps");
+  let left_out = QuickAndSlow.aim(~minimum=10, "with a quantifier left out");
   QuickAndSlow.law(
     ~quick=2,
     ~count=500,
@@ -103,6 +103,21 @@ let tests = (
       "What an edit writes has ids of its own",
       `Quick,
       test_edited_ids,
+    ),
+    Alcotest.test_case(
+      "An edited partial application reads back as printed",
+      `Quick,
+      () => {
+        let exp = Programs.parse("(fun (x : Int, y : Int) -> x + y)(_, 2)");
+        let edited = ProgramEdits.apply(Misplace(15), exp);
+        let printed = Programs.show(edited);
+        Alcotest.check(
+          Alcotest.bool,
+          printed,
+          true,
+          Exp.fast_equal(edited, Programs.parse(printed)),
+        );
+      },
     ),
     ...promise_law,
   ],

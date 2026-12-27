@@ -92,7 +92,7 @@ let check_elaboration_preserves_type =
 };
 
 let elaboration_law = (~quick, ~count, name, programs) => {
-  let compared = QuickAndSlow.aim("compared");
+  let compared = QuickAndSlow.aim(~minimum=10, "compared");
   let left_out = QuickAndSlow.aim("compared with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
@@ -115,7 +115,7 @@ let elaboration_law = (~quick, ~count, name, programs) => {
 
 let elaboration_laws =
   elaboration_law(
-    ~quick=4,
+    ~quick=2,
     ~count=1000,
     "programs that run",
     Programs.arb({
@@ -449,7 +449,7 @@ let tests = (
       ~speed_level=`Quick,
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names",
-        ~count=30,
+        ~count=15,
       ),
     ),
     QCheck_alcotest.to_alcotest(

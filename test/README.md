@@ -16,6 +16,28 @@ a person does, ids kept, and puts probes on it. If a law misses a fault as no
 program or edit has the shape, add the shape there: every law gains it.
 `QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
 
+The specialized generators keep inputs or relationships that these laws need.
+
+- `Test_RoundtripFuzz` draws editing actions on segments. `ProgramEdits` works
+  on terms.
+- `Test_ImplicitQuantificationLaws` shares `Quantified` with `Programs`.
+  Its laws need the explicit and implicit forms of a definition.
+- `Test_LabelSoundness` draws related programs with labels or types changed.
+  `Test_LabeledLiteral` knows which labels a literal should be refused for
+  in expression and pattern positions.
+- `Test_Evaluator_ListTypes` hides parts of element types with `?`.
+  `Test_Evaluator_Casts` draws chains of casts through `?` and values that
+  fit or fail them, using `Test_Statics_TypeEquality`.
+- `Test_Stepper_TypeNames` forces type variables and aliases to compete
+  for the names `a` and `b`. `TypeScopes` tracks what a type name refers to,
+  including in propositions. `Test_Statics_AlphaRenaming` draws paired
+  renamings and free type names at risk of capture.
+- `Test_Statics_Let` draws recursive groups and partly annotated labeled
+  programs, including ill-typed ones, to compare passes of the checker.
+  `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
+- `Test_Statics_ElabTypes` reads the type from the elaborated term for an
+  exact comparison. The general elaboration law checks consistency.
+
 ## How to Run Tests
 
 ### 1. Using Make
@@ -233,6 +255,11 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   key it checks that the text is
   right, that there is a term, that every tile has the mold of its place, and,
   where no form is broken, that it reads like its text read whole.
+  The same law follows sequences of actions in expressions and modules.
+  After each action it reruns molding and hole placement and checks that
+  only fresh hole IDs can differ.
+  The full suite also reads a sample of every template and checks the resulting
+  tiles against the compound and atomic forms registered for each sort.
 
 ## Performance Budgets
 
@@ -263,6 +290,12 @@ typing in an unfinished form and while closing one, which must not grow with the
 code around it, and while the caret moves, which remolds none. And it counts the
 pieces that `Segment.rescan` searches (`Segment.pieces_searched`) at a key after
 many unfinished forms, which must grow with their number and not its square.
+
+The budgets use `EditorWork.function_calls` to count the editor's calls in
+MakeTerm and in the syntax pass after statics on fresh 100-binding programs,
+and when pasting a 64-item list. These budgets catch extra passes that leave
+the number of remolded tiles unchanged. They allow some variation in hash
+table work with fresh ids.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 

@@ -20,10 +20,14 @@ let is_quick_run =
    because nearly none did. */
 type aim = {
   what: string,
+  minimum: int,
   mutable reached: int,
 };
-let aim = what => {
+/* A minimum is for [count] cases. Some counts, such as how often evaluation
+   ran out of steps, are only for information. */
+let aim = (~minimum=0, what) => {
   what,
+  minimum,
   reached: 0,
 };
 let reach = aim => aim.reached = aim.reached + 1;
@@ -60,13 +64,27 @@ let law = (~quick, ~count, ~slow_cases=?, ~aims=[], name, cases, holds) => {
             ~sep=", ",
             [
               Printf.sprintf("Law: %s: %d tried", name, tried^),
-              ...List.map(aims, ~f=({ what, reached }) =>
+              ...List.map(aims, ~f=({ what, reached, _ }) =>
                    Printf.sprintf("%d %s", reached, what)
                  ),
             ],
           ),
           ...reports^,
         ]
+    );
+    /* Keep the same proportion in a long run. Check after [run] so a
+       counterexample always takes precedence. */
+    List.iter(aims, ~f=({ what, reached, minimum }) =>
+      if (reached * count < minimum * tried^) {
+        Alcotest.failf(
+          "%d of %d %s, expected at least %d in %d",
+          reached,
+          tried^,
+          what,
+          minimum,
+          count,
+        );
+      }
     );
   };
   /* The wrapper is the function SuiteRunner sees. */

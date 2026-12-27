@@ -1,5 +1,5 @@
 /* A type a module exports: its name, its type, and the id of the
-   declaration that binds it (where jump-to-definition and var-highlight
+   definition that binds it (where jump-to-definition and var-highlight
    on `M.T` land). */
 type type_export = {
   name: Var.t,

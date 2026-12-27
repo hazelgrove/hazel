@@ -604,6 +604,27 @@ let table_proj_width_tests = {
         check(bool, "six more columns", true, eight - two >= 6 * 4);
       },
     ),
+    test_case(
+      "each function cell reserves its printed name",
+      `Quick,
+      () => {
+        let curves = [
+          ("a", AtOnce.exp("fun x -> x + 5")),
+          ("b", AtOnce.exp("fun x -> x")),
+          ("c", AtOnce.exp("fun x -> x * 2")),
+        ];
+        check(
+          int,
+          "three <function> cells",
+          reserved_width(
+            List.map(curves, ~f=((name, _)) =>
+              (name, G.var("<function>"))
+            ),
+          ),
+          reserved_width(curves),
+        );
+      },
+    ),
     /* one column's widest cell is its header, the other's its value */
     test_case("each column gets room for its widest cell", `Quick, () =>
       check(

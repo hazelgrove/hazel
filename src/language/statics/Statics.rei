@@ -11,7 +11,7 @@ let uexp_to_info_map:
        defines quantifies it over, what names mean by the annotations it is
        in, and the implicit `typfun`s already around
        it. */
-    ~own_tvars: list(ImplicitQuantification.variable)=?,
+    ~own_tvars: list(TyVar.t)=?,
     ~scope: ImplicitQuantification.scope=?,
     ~chain: ImplicitQuantification.chain=?,
     Exp.t,
