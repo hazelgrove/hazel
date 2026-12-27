@@ -76,6 +76,22 @@ let replace_shard =
   let id =
     switch (id) {
     | Some(id) => id
+    | None
+        when
+          Token.is_empty_tuple(t)
+          || Token.is_empty_list(t)
+          || Token.is_empty_module(t) =>
+      /* Retyping either end of an empty pair replaces its sole remaining
+         shard. A partner elsewhere must keep its own id. */
+      switch (Siblings.neighbor(d, z.relatives.siblings)) {
+      | Some(Tile(old))
+          when
+            Zipper.has_manual(z, old.id)
+            && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id))
+            == 1 =>
+        old.id
+      | _ => Zipper.adjacent_monotile_or_new_id(d, z)
+      }
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
   let+ z = delete(d, z);
@@ -213,17 +229,7 @@ let sibling_appendability = (char: string, z: t): appendability =>
   | (Some(t), _)
       when
         Token.is_potential_token(Token.append(t, char))
-        && !parens_edge_case(char, z)
-        /* A probe's closing parenthesis is no longer a tile, but
-           still ends its atom: ^^probe(a)in must start a new word. */
-        && (
-          List.is_empty(z.refractors.manuals)
-          || !
-               Option.exists(
-                 Siblings.neighbor(Left, z.relatives.siblings), ~f=p =>
-                 Piece.is_convex(p) && Zipper.has_manual(z, Piece.id(p))
-               )
-        ) =>
+        && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
@@ -244,9 +250,7 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
     Zipper.has_manual(z, g.id)
     && (
       Token.is_potential_operator(char)
-      || List.exists(Zipper.local_missing_shards(z), ~f=t =>
-           String.is_prefix(Tile.token(t, Tile.l_shard(t)), ~prefix=char)
-         )
+      || Option.is_some(Zipper.find_missing_shard(char, z))
     );
   switch (Siblings.neighbors(z.relatives.siblings)) {
   | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (

@@ -108,16 +108,15 @@ let invoked_projector = (name: string, syntax: Segment.t): option(Piece.t) => {
 };
 
 /* Re-pin the refractor triggers a ~collect_refractors parse consumed from
-   the source. FastParse reports (id, verbatim token, grouping) but stays below the
+   the source. FastParse reports (id, verbatim token) but stays below the
    action layer, so the token is parsed back into a kind here. Shared by
    every fast-first parse: text-slide loading and paste. */
-let apply_refractors = (refractors: list((Id.t, string, bool)), z: t): t =>
+let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
   List.fold_left(
     ~f=
-      (z, (id, trigger, grouped)) =>
+      (z, (id, trigger)) =>
         switch (refractor_of_invoke_token(trigger)) {
-        | Some((kind, model)) =>
-          ZipperBase.add_manual(~grouped, ~model?, id, kind, z)
+        | Some((kind, model)) => ZipperBase.add_manual(~model?, id, kind, z)
         | None => z
         },
     ~init=z,
@@ -144,7 +143,7 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
 
 /* The last key can finish either the name or the argument. At an
    opening or closing delimiter the argument can also surround the caret. */
-let expand_projector = (z: t): option(t) => {
+let expand_projector = (~loading=false, z: t): option(t) => {
   let arg = t => Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t);
   let (l, r) = z.relatives.siblings;
   let expand = (z, rest, nt, parens: Tile.t, r, side) => {
@@ -165,10 +164,8 @@ let expand_projector = (z: t): option(t) => {
           refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
           (of_refractor_trigger(Tile.token(nt, 0)), None)
         );
-      let (id, syntax, grouped) = Segment.probe_argument(syntax);
-      replace(syntax)
-      |> Zipper.add_manual(~grouped, ~model?, id, kind)
-      |> Option.some;
+      let (id, syntax) = Segment.probe_argument(~loading, syntax);
+      replace(syntax) |> Zipper.add_manual(~model?, id, kind) |> Option.some;
     } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
       let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
       replace([piece]);
@@ -305,14 +302,14 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t): t => {
+let insert = (~loading=false, ~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector, expand_livelit(~ctx)];
+  let triggers = [expand_projector(~loading), expand_livelit(~ctx)];
   List.fold_left(
     ~f=(z, f) => Option.value(f(z), ~default=z),
     ~init=z,
@@ -474,19 +471,10 @@ let refractor_seg_to_seg_with =
     /* Check if this term needs to be wrapped with a refractor invocation */
     let root_id = Segment.root_id(skel, seg);
     switch (List.Assoc.find(map, root_id, ~equal=Id.equal)) {
-    | Some(entry) =>
-      /* Use the grouped operand's existing parentheses for the
-         invocation. Otherwise each reload would add another pair. */
-      let arg =
-        switch (result) {
-        | [Tile({ form: Compound(Parens), children: [inner], _ })]
-            when entry.grouped => inner
-        | _ => result
-        };
-      (
+    | Some(entry) => (
         List.Assoc.remove(map, root_id, ~equal=Id.equal),
-        wrapper(entry, arg),
-      );
+        wrapper(entry, result),
+      )
     | None => (map, result)
     };
   };
