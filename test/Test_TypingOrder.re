@@ -2913,6 +2913,19 @@ let owed_spaces = {
       },
     ),
     Alcotest.test_case(
+      "copied, all of them",
+      `Quick,
+      () => {
+        let hole: Piece.t = Grout(Grout.mk(~spaces=2, Concave));
+        let z = Zipper.unzip([hole, ...read_whole("b")]);
+        Alcotest.(check(string))(
+          "copied",
+          "  b",
+          Printer.copied(~shown=true, perform(z, Select(All))).text,
+        );
+      },
+    ),
+    Alcotest.test_case(
       "gone with the hole",
       `Quick,
       () => {
