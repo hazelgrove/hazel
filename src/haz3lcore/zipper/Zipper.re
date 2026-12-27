@@ -37,25 +37,124 @@ let caret_to_start = (z: t): t => {
   refractors: z.refractors,
 };
 
+/* During completion and regrouting a protected operand hole must count
+   as an operand in its own right. Keep its id through the substitution. */
+let protect_hole = (g: Grout.t): Piece.t =>
+  Tile({
+    id: g.id,
+    form: Tok(Token.implicit_hole_marker),
+    sort: Exp,
+    shards: [0],
+    children: [],
+  });
+
+let has_manual = (z: t, id) =>
+  List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
+
+/* The i in "let x = ^^probe() in x" briefly occupies the same operand
+   position as the hole. Leave a missing operator between them until the
+   rest of the delimiter arrives. */
+let keep_probed_holes = (f, z: t) =>
+  if (List.is_empty(z.refractors.manuals)) {
+    f(z);
+  } else {
+    let holes = ref(Id.Map.empty);
+    let protect = (p: Piece.t) =>
+      switch (p) {
+      | Grout({ shape: Convex, _ } as g) when has_manual(z, g.id) =>
+        holes := Id.Map.set(holes^, ~key=g.id, ~data=p);
+        [protect_hole(g)];
+      | _ => [p]
+      };
+    let z = f(MapPiece.go(protect, z));
+    Id.Map.is_empty(holes^)
+      ? z
+      : MapPiece.go(
+          p =>
+            [Option.value(Id.Map.find(holes^, Piece.id(p)), ~default=p)],
+          z,
+        );
+  };
+
 let regrout = (d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
-  let relatives = Relatives.regrout(d, z.relatives);
-  {
-    ...z,
-    relatives,
-  };
+  keep_probed_holes(
+    (z: t) =>
+      {
+        ...z,
+        relatives: Relatives.regrout(d, z.relatives),
+      },
+    z,
+  );
 };
+
+/* Remolding normally reads parentheses after an operand as
+   application. A probe on the group still owns only that group.
+   A probe that was already on a call keeps the call. */
+let keep_probe_groups = (before: t, z: t) =>
+  if (List.is_empty(z.refractors.manuals)) {
+    z;
+  } else {
+    let old = lazy(zip(before));
+    MapPiece.go(
+      p =>
+        switch (p) {
+        | Tile({ form: Compound(Ap), id, _ } as t)
+            when Tile.is_complete(t) && has_manual(z, id) =>
+          switch (Segment.find_ctx(Lazy.force(old), id)) {
+          | Some((_, _, Tile({ form: Compound(Parens), _ }))) => [
+              Piece.Tile({
+                ...t,
+                form: Compound(Parens),
+              }),
+            ]
+          | _ => [p]
+          }
+        | _ => [p]
+        },
+      z,
+    );
+  };
 
 let remold = (z: t, ~root): t => {
   assert(Selection.is_empty(z.selection));
   {
     ...z,
     relatives: Relatives.remold(z.relatives, root),
-  };
+  }
+  |> keep_probe_groups(z);
 };
 
 let remold_regrout = (d: Direction.t, z: t, ~root): t =>
   z |> remold(~root) |> regrout(d);
+
+/* A hole between the caret and the token that it is inside goes before it. */
+let keep_inside = (z: t): t =>
+  switch (z.caret, z.relatives.siblings) {
+  | (Inner(_), (l, [Grout(_) as hole, ...r])) =>
+    update_siblings(_ => (l @ [hole], r), z)
+  | (Inner(_) | Outer, _) => z
+  };
+
+/* Finish an edit or a reassociation. Either can displace a delimiter,
+ * and its new mold decides whether it can stand on its own. */
+let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
+  let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
+  /* What can stand where the delimiter is, the molds say. */
+  let relatives =
+    switch (Relatives.set_free(~root, relatives)) {
+    | None => relatives
+    | Some(freed) =>
+      Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
+    };
+  {
+    ...z,
+    relatives,
+  }
+  |> keep_probe_groups(z)
+  |> regrout(Direction.toggle(d))
+  |> keep_inside;
+};
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
  * match a parent ancestor's missing shards, giving them the parent's
@@ -119,28 +218,63 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
   };
 };
 
-/* When the first arrow of `rec t -> a -> b` is deleted, rescan gives
- * the second to the binder. If an arrow is typed inside the binder, let
- * rescan choose again. The old arrow can now stand by itself. */
-let reopen_binder = (rs: Relatives.t): Relatives.t =>
-  switch (rs.ancestors, Siblings.neighbor(Left, rs.siblings)) {
-  | ([(a, outside), ...ancestors], Some(Tile(t)))
-      when
-        Tile.has_label(t, ["->"])
-        && Tile.is_prefix_arrow_form(Ancestor.zip([], a))
-        && List.is_empty(Siblings.local_missing_shards(rs.siblings)) =>
-    let (left, _) = Ancestor.disassemble(a);
-    let arrow =
-      Piece.Tile({
-        ...t,
-        id: Id.mk(),
-      });
-    {
-      siblings: Siblings.concat([rs.siblings, (left, [arrow]), outside]),
-      ancestors,
+/* A nearer delimiter displaces the one the form had. Release it as
+   the same kind of standalone token, then rescan. Each released closer
+   may displace the next one out, as in f((a| b)) followed by ')'. */
+let reopen_pair = (z: t): Relatives.t => {
+  let rs = z.relatives;
+  let next = (a: Ancestor.t) =>
+    List.nth_exn(Ancestor.label(a), List.hd_exn(snd(a.shards)));
+  let rec release = (t: Tile.t, rs: Relatives.t): Relatives.t =>
+    switch (rs.ancestors) {
+    | [(a, outside), ...ancestors]
+        when Tile.effective_label(t) == [next(a)] =>
+      let (left, right) = Ancestor.disassemble(a);
+      let right = [
+        Piece.Tile({
+          ...t,
+          id: Id.mk(),
+        }),
+        ...List.tl_exn(right),
+      ];
+      let siblings = Siblings.concat([rs.siblings, (left, right), outside]);
+      List.is_empty(List.tl_exn(snd(a.shards)))
+        ? release(
+            t,
+            {
+              siblings,
+              ancestors,
+            },
+          )
+        : {
+          siblings,
+          ancestors,
+        };
+    | _ => rs
     };
-  | _ => rs
+  switch (rs.ancestors) {
+  | [] => rs
+  | [(a, _), ..._] =>
+    let tok = next(a);
+    let matches = (
+      fun
+      | Piece.Tile(t) => Tile.effective_label(t) == [tok]
+      | _ => false
+    );
+    let (l, r) = rs.siblings;
+    switch (
+      switch (z.caret, r) {
+      | (Inner(_), [p, ..._]) when matches(p) => Some(p)
+      | _ => List.find(l, ~f=matches)
+      }
+    ) {
+    | Some(Tile(t))
+        when List.is_empty(Siblings.local_missing_shards(rs.siblings)) =>
+      release(t, rs)
+    | _ => rs
+    };
   };
+};
 
 /* Give each token beside the caret that a form there or around it waits for to
  * that form (the `->` that a `fun` lacks), and put together what belongs
@@ -148,7 +282,7 @@ let reopen_binder = (rs: Relatives.t): Relatives.t =>
 let rescan = (z: t): t => {
   let z = {
     ...z,
-    relatives: reopen_binder(z.relatives),
+    relatives: reopen_pair(z),
   };
   let siblings =
     Siblings.rescan(z.relatives.siblings)
@@ -163,6 +297,19 @@ let rescan = (z: t): t => {
       |> rescan_parent_shards,
   };
 };
+
+/* What it shows is not in the code. */
+let clear_buffer = (z: t): t =>
+  switch (z.selection.mode) {
+  | Buffer(mode) => {
+      ...z,
+      /* Parsed suggestions start at an outer caret. An offset in
+         the discarded text cannot refer to the next real token. */
+      caret: mode == Parsed ? Outer : z.caret,
+      selection: Selection.empty,
+    }
+  | Normal => z
+  };
 
 let clear_unparsed_buffer = (z: t) =>
   switch (z.selection.mode) {
@@ -192,21 +339,42 @@ let unselect = (~erase_buffer=false, z: t): t => {
   };
 };
 
-/* Create a monotile piece from a token string with a generic mold.
- * Used for remainder pieces when splitting partial tokens during
- * char-level selection destruction. Callers' remold_regrout will
- * assign the correct mold. */
-let mk_remainder_piece = (tok: Token.t): Piece.t =>
-  if (Token.is_secondary(tok)) {
-    Secondary(Secondary.mk(Id.mk(), tok));
+/* What Form.Expansion.typed asks about the place of the caret. */
+let place = (z: t, ~root): Form.Expansion.place => {
+  local: Relatives.sort(~root, z.relatives),
+  parent: Ancestors.sort(root, z.relatives.ancestors),
+  in_case:
+    lazy(
+      List.exists(
+        ~f=
+          (p: Piece.t) =>
+            switch (p) {
+            | Tile({ shards: [0], _ } as t) => Tile.is_case(t)
+            | Tile(_)
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false
+            },
+        fst(z.relatives.siblings),
+      )
+      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
+           Form.has_label_of(a.form, Case)
+         )
+    ),
+};
+
+/* Typed tokens and the parts of tokens left by a selection have the
+   same expansions. Rescan assigns their missing partners at the seam. */
+let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t =>
+  if (Token.is_secondary(t)) {
+    Piece.mk_secondary(id, t);
   } else {
-    Tile({
-      id: Id.mk(),
-      form: Form.Tok(tok),
-      sort: Sort.Any,
-      shards: [0],
-      children: [],
-    });
+    let (sort, label, delim_d) = Form.Expansion.typed(place(z, ~root), t);
+    let (form, sort) = Form.classify_label(sort, label);
+    let shard =
+      Tile.split_shards(id, form, sort, List.mapi(~f=(i, _) => i, label))
+      |> (Direction.equal(delim_d, Right) ? List.last_exn : List.hd_exn);
+    Tile(shard);
   };
 
 let destroy_selection = (z: t): t =>
@@ -274,37 +442,18 @@ let splittable_token = (p: Piece.t): option(Token.t) =>
   | _ => None
   };
 
-/* Fragments inherit the source tile's mold, because they can land outside
- * the following remold pass (wrap_balanced moves them into the ancestor
- * frame) where an Any-sorted placeholder attracts spurious grout. Shards
- * have no mold to reuse. A fragment without a form in any sort also
- * needs the generic monotile, as remolding will leave its sort alone. */
-let split_piece = (p: Piece.t, tok: Token.t): Piece.t =>
-  switch (p) {
-  | Tile({ shards: [0], _ } as t)
-      when Tile.arity(t) == 1 && !List.is_empty(Form.base_candidates([tok])) =>
-    /* Tok at the source tile's stored sort, so mold_of lands on that
-     * sort's mold rather than the Any fallback mk_remainder_piece gives */
-    Tile({
-      ...t,
-      id: Id.mk(),
-      form: Form.Tok(tok),
-    })
-  | _ => mk_remainder_piece(tok)
-  };
-
 /* (unselected head, selected pieces, unselected tail). Nothing is deleted or
  * placed — callers decide where the remainders go, unlike
  * normalize_char_selection, which drops the selection and rejoins them.
  * Returns `([], content, [])` when nothing is partially selected. */
-let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
+let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
   if (!has_char_selection(z)) {
     ([], z.selection.content, []);
   } else {
     let content = z.selection.content;
     let (left_offset, right_offset) = char_selection_offsets(z);
-    let seg = (p: Piece.t, tok: Token.t): Segment.t =>
-      tok == "" ? [] : [split_piece(p, tok)];
+    let seg = (tok: Token.t): Segment.t =>
+      tok == "" ? [] : [typed_piece(~id=Id.mk(), tok, z, ~root)];
     /* Offsets are token positions of the caret, one past the char they name */
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
@@ -323,7 +472,7 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
         let hi = max(lo, min(hi, len));
         let (head, rest) = cut(tok, lo);
         let (mid, tail) = cut(rest, hi - lo);
-        (seg(p, head), seg(p, mid), seg(p, tail));
+        (seg(head), seg(mid), seg(tail));
       }
     | [first, ...rest] =>
       let (middle, last) = ListUtil.split_last(rest);
@@ -331,14 +480,14 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
         switch (left_offset, splittable_token(first)) {
         | (Some(n), Some(tok)) =>
           let (head, sel) = cut(tok, n + 1);
-          (seg(first, head), seg(first, sel));
+          (seg(head), seg(sel));
         | _ => ([], [first])
         };
       let (last_sel, right_rem) =
         switch (right_offset, splittable_token(last)) {
         | (Some(n), Some(tok)) =>
           let (sel, tail) = cut(tok, n + 1);
-          (seg(last, sel), seg(last, tail));
+          (seg(sel), seg(tail));
         | _ => ([last], [])
         };
       (left_rem, first_sel @ middle @ last_sel, right_rem);
@@ -350,7 +499,7 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
  * portions, setting caret appropriately. Must be called explicitly
  * by top-level actions (Destruct, Insert) — NOT from internal helpers
  * like replace_shard which set Inner caret for other purposes. */
-let normalize_char_selection = (z: t): t =>
+let normalize_char_selection = (z: t, ~root): t =>
   if (!has_char_selection(z)) {
     z;
   } else {
@@ -439,6 +588,7 @@ let normalize_char_selection = (z: t): t =>
         );
       };
 
+    let mk_remainder_piece = tok => typed_piece(~id=Id.mk(), tok, z, ~root);
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
@@ -479,9 +629,24 @@ let normalize_char_selection = (z: t): t =>
       } else {
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
          * merge_or_noop which will merge adjacent compatible tokens. */
-        let seg = rem =>
-          Option.to_list(rem) |> List.map(~f=mk_remainder_piece);
-        (seg(left_remainder), seg(right_remainder), Outer);
+        let left =
+          Option.to_list(left_remainder) |> List.map(~f=mk_remainder_piece);
+        /* The left fragment can open a form for the right one, as
+           when deleting the x and first bar in casex ||. */
+        let right =
+          Option.to_list(right_remainder)
+          |> List.map(~f=tok =>
+               typed_piece(
+                 ~id=Id.mk(),
+                 tok,
+                 {
+                   ...z,
+                   relatives: Relatives.prepend(Left, left, z.relatives),
+                 },
+                 ~root,
+               )
+             );
+        (left, right, Outer);
       };
     {
       ...z,
@@ -499,10 +664,9 @@ let normalize_char_selection = (z: t): t =>
  * char-level selection, then delete the selected pieces. Shared by Insert
  * and Perform's Paste so the two stay in step. */
 let normalize_and_destroy_selection = (z: t, ~root): t =>
-  normalize_char_selection(z)
+  normalize_char_selection(z, ~root)
   |> destroy_selection
-  /* The characters kept have no mold yet (mk_remainder_piece), and it tells
-     which form the token put after them opens (Relatives.sort). */
+  /* The next token reads the sort of the new seam. */
   |> remold(~root);
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>

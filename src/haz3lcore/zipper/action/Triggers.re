@@ -120,7 +120,8 @@ let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
         | None => z
         },
     ~init=z,
-    refractors,
+    /* The outer decoration is collected last and prepended. */
+    List.rev(refractors),
   );
 
 /* nt is a single-token tile whose token satisfies is_invoke_tok */
@@ -140,10 +141,15 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
+/* The last key can finish either the name or the argument. At an
+   opening or closing delimiter the argument can also surround the caret. */
 let expand_projector = (z: t): option(t) => {
-  switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Tile(parens), Tile(nt), ...rest] =>
-    let l = List.rev(rest);
+  let arg = t => Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t);
+  let (l, r) = z.relatives.siblings;
+  let expand = (z, rest, nt, parens: Tile.t, r, side) => {
+    let replace = seg =>
+      Zipper.update_siblings(_ => (List.rev(rest), r), z)
+      |> Zipper.replace_selected(side, seg);
     let* syntax =
       switch (parens.children) {
       | [syntax] when Tile.is_paren_shaped(parens) => Some(syntax)
@@ -158,20 +164,66 @@ let expand_projector = (z: t): option(t) => {
           refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
           (of_refractor_trigger(Tile.token(nt, 0)), None)
         );
-      replace_left(~l, syntax, z)
-      |> Zipper.add_manual(
-           ~model?,
-           Segment.root_id(Segment.skel(syntax), syntax),
-           kind,
-         )
-      |> Option.some;
+      let (id, grouped) =
+        Segment.refractor_target(~left=List.rev(rest), ~right=r, syntax);
+      let (id, syntax) =
+        grouped
+          ? (
+            parens.id,
+            [
+              Piece.Tile({
+                ...parens,
+                form: Compound(Parens),
+              }),
+            ],
+          )
+          : (id, syntax);
+      replace(syntax) |> Zipper.add_manual(~model?, id, kind) |> Option.some;
     } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
       let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-      replace_left(~l, [piece], z);
+      replace([piece]);
     } else {
       None;
     };
-  | _ => None
+  };
+  switch (List.rev(l), r) {
+  | (rest, [Tile(nt), Tile(p), ...r])
+      when
+        !Zipper.equal_caret(z.caret, Outer)
+        && arg(p)
+        && (
+          is_invoke_tile(Token.is_projector_invoke, nt)
+          || is_refractor_invoke(nt)
+        ) =>
+    /* Completing a word in its middle leaves it on the right. */
+    expand(z, rest, nt, p, r, Left)
+  | ([Grout(_) as g, Tile(p), Tile(nt), ...rest], _) when arg(p) =>
+    expand(z, rest, nt, p, [g, ...r], Right)
+  | ([Tile(p), Tile(nt), ...rest], _) when arg(p) =>
+    expand(z, rest, nt, p, r, Right)
+  | ([Tile(nt), ...rest], [Tile(p), ...r]) when arg(p) =>
+    expand(z, rest, nt, p, r, Left)
+  | (_, _) =>
+    switch (z.relatives.ancestors) {
+    | [(a, (pre, suf)), ...ancestors]
+        when
+          (List.is_empty(l) || List.is_empty(r))
+          && Form.has_label_of(a.form, Parens) =>
+      switch (List.rev(pre)) {
+      | [Tile(nt), ...rest] =>
+        let p = Ancestor.zip(l @ r, a);
+        let z = {
+          ...z,
+          relatives: {
+            ...z.relatives,
+            ancestors,
+          },
+        };
+        expand(z, rest, nt, p, suf, List.is_empty(l) ? Left : Right);
+      | _ => None
+      }
+    | _ => None
+    }
   };
 };
 
@@ -222,11 +274,19 @@ let projector_to_invoke = (pr: Base.projector): Segment.t =>
 
 let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
+  | [space, Tile(lt), ..._]
       when
         Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
-        && String.equal(w, Token.space) =>
+        && (
+          Piece.is_space(space)
+          || (
+            switch (space) {
+            | Grout(g) => g.spaces > 0
+            | _ => false
+            }
+          )
+        ) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
     let seg = exp_to_seg(ll.model_default);
@@ -424,10 +484,30 @@ let refractor_seg_to_seg_with =
     /* Check if this term needs to be wrapped with a refractor invocation */
     let root_id = Segment.root_id(skel, seg);
     switch (List.Assoc.find(map, root_id, ~equal=Id.equal)) {
-    | Some(entry) => (
+    | Some(entry) =>
+      /* Use the grouped operand's existing parentheses for the
+         invocation. Otherwise each reload would add another pair. */
+      let arg =
+        switch (result) {
+        | [Tile({ form: Compound(Parens), children: [inner], _ })]
+            when {
+              let (i, j) = Skel.range(skel);
+              /* Tuple renderers require their own pair. */
+              !List.exists(inner, ~f=Piece.is_comma)
+              && snd(
+                   Segment.refractor_target(
+                     ~left=List.take(seg, i),
+                     ~right=List.drop(seg, j + 1),
+                     inner,
+                   ),
+                 );
+            } => inner
+        | _ => result
+        };
+      (
         List.Assoc.remove(map, root_id, ~equal=Id.equal),
-        wrapper(entry, result),
-      )
+        wrapper(entry, arg),
+      );
     | None => (map, result)
     };
   };

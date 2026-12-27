@@ -128,6 +128,26 @@ let tests = (
     )
   )
   @ [
+    test_case(
+      "a type-only hole keeps its inner binder through alias expansion",
+      `Quick,
+      () => {
+        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a -> fun (x : F(a)) -> x in g";
+        /* Ignore the extra grouping the printer can put around a hole. */
+        let compact =
+          String.filter(~f=c =>
+            !Char.is_whitespace(c) && !String.mem("()", c)
+          );
+        check(
+          string,
+          "the a in a Int refers to the inner binder in both ascriptions",
+          compact(
+            "typfun a -> fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) -> x",
+          ),
+          compact(printed_with_ascriptions(parse_and_evaluate(src))),
+        );
+      },
+    ),
     /* A deferred type argument, `Result(String, _)`: the constructors
        instantiate at the arguments supplied later, and evaluation sees
        the same type as the full application. */
