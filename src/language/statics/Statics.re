@@ -6261,7 +6261,7 @@ and mpat_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   let ids = IdTagged.ids(mp_term);
   let cls = Cls.MPat(MPat.cls_of_term(mp_term.term));
-  let add_mpat_info = m =>
+  let add_mpat_info = (~marks=[], m) =>
     add_info(
       ids,
       InfoMPat({
@@ -6271,12 +6271,16 @@ and mpat_to_info_map =
         sort: MPat,
         ctx,
         ancestors,
-        marks: [],
+        marks,
       }),
       m,
     );
   switch (mp_term.term) {
-  | Invalid(_)
+  | Invalid(token) => (
+      CoCtx.empty,
+      MPat(mp_term),
+      add_mpat_info(~marks=[BadToken(token)], m),
+    )
   | EmptyHole
   | Var(_) => (CoCtx.empty, MPat(mp_term), add_mpat_info(m))
   | MultiHole(tms) =>

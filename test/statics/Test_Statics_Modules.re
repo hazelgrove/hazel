@@ -1424,6 +1424,39 @@ let test_definition_type_exports =
 /* The errors of a signature's items: a use before the member is declared,
    a definition whose value does not have the member's type, and a type
    function used as a type, marked once, at the use. */
+let test_sig_invalid_module_name =
+  Alcotest.test_case(
+    "a module name in a signature that is none is an error",
+    `Quick,
+    () => {
+      let check_marks = (src, expected) =>
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          expected,
+          List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
+            Marks(ms)
+          ),
+        );
+      check_marks(
+        "let x : { module _ : { let a : Int } } = ? in 1",
+        [Marks([BadToken("_")])],
+      );
+      check_marks(
+        "let x : { module $_$ : { let a : Int } } = ? in 1",
+        [Marks([BadToken("$_$")])],
+      );
+      /* A definition's name is a pattern too, and has its error once. */
+      check_marks(
+        "module _ = { let a = 1 } in 2",
+        [Marks([BadToken("_")])],
+      );
+      check_marks(
+        "{ module _ = { let a = 1 } }",
+        [Marks([BadToken("_")])],
+      );
+    },
+  );
+
 let test_sig_type_member_errors =
   Alcotest.test_case(
     "a signature's type member is checked where it is used",
@@ -1660,6 +1693,7 @@ let tests = (
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
     test_sig_type_member_in_scope,
+    test_sig_invalid_module_name,
     test_sig_type_member_errors,
     test_definition_type_exports,
     test_sig_line_reaches_item,
