@@ -1486,25 +1486,26 @@ let rec below_constructors = (ctx: Ctx.t, tp: TPat.t, def: t): Ctx.t =>
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
    Projector. Of two types, `let x : A : B`, it has the outer one, as in
    MPat.parts. Other patterns declare no field. */
-let rec sig_let_field = (pat: Pat.t): option((Var.t, option(t))) =>
-  switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => Some((name, None))
-  | Asc(p, typ) =>
-    sig_let_field(p) |> Option.map(~f=((name, _)) => (name, Some(typ)))
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
-  };
+let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) =>
+  Option.map(Pat.is_var(pat), ~f=name =>
+    switch (Pat.strip_wrappers(pat).term) {
+    | Asc(_, typ) => (name, Some(typ))
+    | Var(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Cons(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Constructor(_)
+    | Ap(_)
+    | Parens(_)
+    | Projector(_) => (name, None)
+    }
+  );
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
@@ -3604,9 +3605,9 @@ let rec weak_head_normalize =
       | None => TypParamAp(fn_whnf, arg) |> rewrap
       }
     };
-  | ProdProjection(tuple, label) =>
-    let (_, rewrap) = unwrap(tuple);
-    let tuple = operand(tuple);
+  | ProdProjection(written, label) =>
+    let (_, rewrap) = unwrap(written);
+    let tuple = operand(written);
     let projected =
       switch (term_of(tuple), Label.name(label)) {
       /* An application left as it is blocks the projections from it. */
@@ -3614,6 +3615,7 @@ let rec weak_head_normalize =
         Some(ty)
       | (_, Some(l)) =>
         pick_entries(
+          ~written,
           ~on_variable,
           ~forms?,
           ctx,
@@ -3621,9 +3623,16 @@ let rec weak_head_normalize =
           tuple,
         )
         |> Option.map(~f=go)
-      /* A hole names no entry. It would be better to do this via a more
-         direct error recovery mechanism in statics. */
-      | (_, None) => None
+      /* A missing label selects nothing, but the operand still needs entries. */
+      | (_, None) =>
+        pick_entries(
+          ~written,
+          ~on_variable,
+          ~forms?,
+          ctx,
+          ~pick=_ => None,
+          tuple,
+        )
       };
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
@@ -3635,12 +3644,11 @@ let rec weak_head_normalize =
       let cleaned_ts = remove_duplicate_labels(~duplicate_labels, ts);
       Prod(cleaned_ts) |> rewrap;
     };
-  | ProdExtension(t1, t2) =>
+  | ProdExtension(left, right) =>
     let (_, rewrap) = unwrap(ty);
-
-    let (t1, t2) = (operand(t1), operand(t2));
-    let product =
-      pick_entries(~on_variable, ~forms?, ctx, ~pick=tys =>
+    let (t1, t2) = (operand(left), operand(right));
+    let product = written =>
+      pick_entries(~written, ~on_variable, ~forms?, ctx, ~pick=tys =>
         Some(Prod(tys) |> temp)
       );
     switch (term_of(t1), term_of(t2)) {
@@ -3648,8 +3656,8 @@ let rec weak_head_normalize =
     | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
     | _ =>
       switch (
-        Option.map(product(t1), ~f=term_of),
-        Option.map(product(t2), ~f=term_of),
+        Option.map(product(left, t1), ~f=term_of),
+        Option.map(product(right, t2), ~f=term_of),
       ) {
       | (Some(Prod(tys1)), Some(Prod(tys2))) =>
         product_extension(tys1, tys2)
@@ -3724,6 +3732,7 @@ and definition =
    the tuple, so that they can still come to be known. */
 and pick_entries =
     (
+      ~written,
       ~on_variable=ignore,
       ~forms: option(normal_forms)=?,
       ctx: Ctx.t,
@@ -3735,15 +3744,16 @@ and pick_entries =
   switch (term_of(ty), recursive_spine(ty)) {
   | (Prod(tys), _) => pick(tys)
   | (_, None) =>
-    if (Option.is_some(var_of(callee(ty)))) {
-      on_variable();
-    };
+    Option.iter(var_of(callee(ty)), ~f=x =>
+      on_variable(Some((x, ty, written)))
+    );
     None;
   | (_, Some(spine)) =>
     let (ctx, tp, ty) = definition(~on_variable, ctx, spine);
     let own = TPat.tyvars_of(tp);
     let forms = Option.map(forms, ~f=under_names(own));
-    let+ picked = pick_entries(~on_variable, ~forms?, ctx, ~pick, ty);
+    let+ picked =
+      pick_entries(~written, ~on_variable, ~forms?, ctx, ~pick, ty);
     let mentions_itself = picked =>
       List.exists(free_vars(picked), ~f=List.mem(own, ~equal=TyVar.equal));
     let to_normalize = picked =>
@@ -3758,7 +3768,7 @@ and pick_entries =
                 !List.mem(own, x, ~equal=TyVar.equal)
                 && !Ctx.is_alias(ctx, x)
               )) {
-            on_variable();
+            on_variable(None);
           };
           /* Entries within entries come here each time. So what is found is kept
              from the start, and with what was found around it. */
@@ -4108,7 +4118,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
             let ty' =
               weak_head_normalize(
                 ~recursive_names=true,
-                ~on_variable=() => blocked := true,
+                ~on_variable=_ => blocked := true,
                 ctx,
                 ty,
               );
@@ -4961,7 +4971,7 @@ let is_first = (ty: t): met => {
    variable, which is taken for `?`. */
 let reduce_head = (ctx: Ctx.t, ty: t): (t, bool) => {
   let blocked = ref(false);
-  let ty = weak_head_normalize(~on_variable=() => blocked := true, ctx, ty);
+  let ty = weak_head_normalize(~on_variable=_ => blocked := true, ctx, ty);
   (ty, blocked^);
 };
 
@@ -6712,26 +6722,10 @@ let rec print_written = (ty: t): string =>
   | Sig(items) =>
     let sig_item_str = (item: Sig.t) =>
       switch (item.term) {
-      | SigLet(p) =>
-        "let "
-        ++ (
-          switch (IdTagged.term_of(p)) {
-          | Var(x) => x
-          | Asc(p', t) =>
-            (
-              switch (IdTagged.term_of(p')) {
-              | Var(x) => x
-              | _ => "?"
-              }
-            )
-            ++ " : "
-            ++ print_written(t)
-          | _ => "?"
-          }
-        )
+      | SigLet(p) => "let " ++ signature_pattern(p)
       | SigType(tp, t) =>
         "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)
-      | SigModule(mp) => "module " ++ mpat_pretty_print(mp)
+      | SigModule(mp) => "module " ++ signature_pattern(MPat.to_pat(mp))
       | EmptyHole => "?"
       | Invalid(s) => s
       | MultiHole(_) => "?"
@@ -6740,16 +6734,17 @@ let rec print_written = (ty: t): string =>
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, items))
     ++ " }";
   }
-/* In `M : A : B`, A ends where the next `:` begins, so it is written as the head
-   of a postfix form is. */
-and mpat_pretty_print = (~print_type=print_written, mp: TermBase.MPat.t) =>
-  switch (IdTagged.term_of(mp)) {
+/* In a let or module declaration with two annotations, the inner type
+   is the head of a postfix form and may need parentheses. */
+and signature_pattern = (~print_type=print_written, pat: Pat.t) =>
+  switch (Pat.strip_wrappers(pat).term) {
   | Var(x) => x
-  | Asc(mp, t) =>
-    mpat_pretty_print(~print_type=print_head, mp) ++ " : " ++ print_type(t)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => "?"
+  | Asc(inner, t) =>
+    signature_pattern(~print_type=print_head, inner)
+    ++ " : "
+    ++ print_type(t)
+  /* Only a variable declares a field. */
+  | _ => "?"
   }
 and ctr_pretty_print =
   fun

@@ -1804,6 +1804,24 @@ let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "A folded binder is explained as a variable", `Quick, () =>
+      List.iter(
+        [
+          ("fun ^^fold(x) -> x", "FunctionExp"),
+          ("let ^^fold(x) = 1 in x", "LetExp"),
+        ],
+        ~f=((src, form)) =>
+        Alcotest.(check(bool))(
+          src,
+          true,
+          String.is_substring(
+            doc_fingerprint(src),
+            ~substring="(" ++ form ++ " Var)",
+          ),
+        )
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",

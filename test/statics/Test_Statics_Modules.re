@@ -1421,6 +1421,133 @@ let test_definition_type_exports =
     },
   );
 
+let marks = src =>
+  List.concat_map(errors(statics(parse_exp(src))), ~f=snd);
+
+let check_marks = (src, expected) => {
+  Alcotest.(check(list(testable_issue)))(
+    src,
+    expected,
+    List.map(marks(src), ~f=m => Marks([m])),
+  );
+};
+
+let test_sig_let_name =
+  Alcotest.test_case(
+    "A signature let declares one name",
+    `Quick,
+    () => {
+      /* Each with a type that fits it, or none does and it is Int */
+      let not_names = [
+        ("_", "Int"),
+        ("3", "Int"),
+        ("(3)", "Int"),
+        ("true", "Bool"),
+        ({|"s"|}, "String"),
+        ("()", "()"),
+        ("(even, odd)", "(Int, Int)"),
+        ("x=y", "(x=Int)"),
+        ("[a]", "[Int]"),
+        ("(x::y)", "[Int]"),
+        ("None", "Option(Int)"),
+        ("Some", "Option(Int)"),
+        ("Some(x)", "Option(Int)"),
+        ("Nope", "Int"),
+        ("f(x)", "Int"),
+        ("3(x)", "Int"),
+        ("(_ : Int)", "Int"),
+      ];
+      List.iter(
+        List.concat_map(not_names, ~f=((p, fitting)) =>
+          [p, p ++ " : " ++ fitting, p ++ " : Float", p ++ " : Int -> Int"]
+        ),
+        ~f=p => {
+          let src = "type S = { let " ++ p ++ " } in 1";
+          let m = statics(parse_exp(src));
+          switch (errors(m)) {
+          | [(id, [ExpectedSignatureName])] =>
+            switch (Language.Statics.Map.lookup_pat(id, m)) {
+            | Some({
+                user_term:
+                  {
+                    term:
+                      Wild | Atom(_) | Tuple(_) | ListLit(_) | Cons(_) |
+                      LabelLit(_) |
+                      Constructor(_) |
+                      Ap(_),
+                    _,
+                  },
+                _,
+              }) =>
+              ()
+            /* A mark on the annotation misses the offending pattern. */
+            | _ => Alcotest.fail(src)
+            }
+          | _ => Alcotest.fail(src)
+          };
+        },
+      );
+      /* The errors of its parts and of its annotation stay. */
+      let int = Language.Typ.temp(Atom(Int));
+      let bool = Language.Typ.temp(Atom(Bool));
+      let misfit =
+        Language.Mark.ExpectationMismatch({
+          ana: bool,
+          syn: int,
+          written_size: None,
+        });
+      List.iter(
+        [
+          ("(3 : Bool, x) : Int", misfit),
+          ("_ : Nope", TypFreeTypeVariable("Nope")),
+          ("Nope(x) : Int", FreeConstructor("Nope")),
+        ],
+        ~f=((p, other)) => {
+          let found = marks("type S = { let " ++ p ++ " } in 1");
+          Alcotest.(check(int))(p, 2, List.length(found));
+          List.iter([Language.Mark.ExpectedSignatureName, other], ~f=mark =>
+            Alcotest.(check(bool))(
+              p ++ ": " ++ Language.Mark.show(mark),
+              true,
+              List.mem(found, mark, ~equal=equal_mark),
+            )
+          );
+        },
+      );
+      check_marks(
+        "type S = { let 1abc } in 1",
+        [Marks([BadToken("1abc")])],
+      );
+      check_marks("type S = { let (x y) : Int } in 1", [Marks([IsMulti])]);
+      check_marks("type S = { let (x) : Int; let ? : Int } in 1", []);
+      /* An ordinary `let` is checked against its annotation. */
+      check_marks("let (x, y) = (1, 2) in x", []);
+      check_marks("let _ : Int = 1 in 1", []);
+      check_marks("let 3 : Bool = true in 1", [Marks([misfit])]);
+      check_marks(
+        "let (f(x), y) = (1, 2) in 1",
+        [Marks([ExpectedConstructor])],
+      );
+    },
+  );
+
+let test_invalid_sig_items =
+  Alcotest.test_case("An invalid signature item has its own error", `Quick, () =>
+    List.iter(
+      [
+        ("{ _ }", "_"),
+        ("{ 3 }", "3"),
+        ("{ let x : Int; foo; let y : Int }", "foo"),
+        ("{ module M : Int; M }", "M"),
+      ],
+      ~f=((sig_, token)) =>
+      check_marks(
+        "type S = " ++ sig_ ++ " in 1",
+        [Marks([BadToken(token)])],
+      )
+    )
+  );
+
 /* The errors of a signature's items: a use before the member is declared,
    a definition whose value does not have the member's type, and a type
    function used as a type, marked once, at the use. */
@@ -1429,14 +1556,6 @@ let test_sig_type_member_errors =
     "a signature's type member is checked where it is used",
     `Quick,
     () => {
-      let marks = src =>
-        List.concat_map(errors(statics(parse_exp(src))), ~f=snd);
-      let check_marks = (src, expected) =>
-        Alcotest.(check(list(testable_issue)))(
-          src,
-          expected,
-          List.map(marks(src), ~f=m => Marks([m])),
-        );
       check_marks(
         {|module M : { let y : T; type T = Int; let x : T } = { let y = 1; let x = 3 } in M.x|},
         [Marks([TypFreeTypeVariable("T")])],
@@ -1505,6 +1624,38 @@ let test_module_param_base_typ_not_bound =
         "base-type param in module alias does not corrupt body Int",
         {|module M = { type T(Int, a) = (Int, a) } in let x : M.T(Bool, String) = (1, "hi") in x|},
       );
+    },
+  );
+
+let implicit_field_mismatch = (title, src) =>
+  Alcotest.test_case(
+    title,
+    `Quick,
+    () => {
+      let m = statics(parse_exp(src));
+      switch (errors(m)) {
+      | [(id, [ExpectationMismatch(_)])] =>
+        switch (Language.Statics.Map.lookup_exp(id, m)) {
+        | Some({
+            user_term: { term: Fun(_), _ },
+            ana,
+            syn_ty,
+            elab_syn_ty,
+            _,
+          }) =>
+          Alcotest.(check(list(string)))(
+            src,
+            ["Int", "poly a -> a -> a", "Int"],
+            List.map(
+              [ana, syn_ty, elab_syn_ty],
+              ~f=Language.Typ.pretty_print,
+            ),
+          )
+        /* The implicit wrapper has no place on the screen. */
+        | _ => Alcotest.fail(src)
+        }
+      | _ => Alcotest.fail(src)
+      };
     },
   );
 
@@ -1660,6 +1811,19 @@ let tests = (
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
     test_sig_type_member_in_scope,
+    Alcotest.test_case("An invalid token alone as a module item", `Quick, () =>
+      check_marks("module M = { ^o^ } in 1", [Marks([BadToken("^o^")])])
+    ),
+    implicit_field_mismatch(
+      "An implicit type function cannot fill an Int field",
+      "module M : { let x : (l = Int) } = { let x = fun y : a -> y } in M.x.l + 1",
+    ),
+    implicit_field_mismatch(
+      "An implicit type function cannot fill a nested Int field",
+      "module M : { let x : (l = (k = Int)) } = { let x = fun y : a -> y } in M.x.l.k + 1",
+    ),
+    test_invalid_sig_items,
+    test_sig_let_name,
     test_sig_type_member_errors,
     test_definition_type_exports,
     test_sig_line_reaches_item,
