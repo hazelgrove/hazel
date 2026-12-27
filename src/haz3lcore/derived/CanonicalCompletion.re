@@ -1974,7 +1974,15 @@ let rec complete_segment =
       } else {
         [];
       }
-    | _ => []
+    | Pat
+    | Typ
+    | TPat
+    | Rul
+    | Mod
+    | Sig
+    | MPat
+    | Label
+    | Drv(_) => []
     };
   let partitioned =
     partitioned
