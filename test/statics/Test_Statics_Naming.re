@@ -1833,7 +1833,7 @@ let same_in_all_ways = meeting => {
 let meeting_laws =
   meeting_law(
     ~unknown=false,
-    "the order in which types come together does not decide the name",
+    "for types without holes, the order of combining them does not decide the name",
     same_in_all_ways,
   )
   @ meeting_law(
