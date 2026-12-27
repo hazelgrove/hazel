@@ -3498,6 +3498,53 @@ let typed_last = [
   ["case x | A =", ">", " 1 end"],
 ];
 
+/* A prefix and suffix can be in place before the last part of an
+   invocation. The trigger must be gone and its actual target still live. */
+let gen_trigger = {
+  open QCheck.Gen;
+  let* name = oneof_list(["^^probe", "^^statics", "^^fold"]);
+  let* arg = oneof_list(["x", "1", "1 + 2"]);
+  let* tail = oneof_list(["b", "2", ""]);
+  let* hole = bool;
+  let arg = hole && !String.equal(name, "^^fold") ? "" : arg;
+  let whole = name ++ "(" ++ arg ++ ")";
+  let keys = Test_Editing.string_to_ltr_actions;
+  let* missing = int_range(2, String.length(name) - 1);
+  let prefix = String.prefix(name, missing);
+  let suffix = String.drop_prefix(name, missing);
+  let+ (left, right, actions) =
+    oneof_list([
+      ("", tail, keys(whole)),
+      ("", "(" ++ arg ++ ")", keys(name)),
+      (prefix, "(" ++ arg ++ ")", keys(suffix)),
+      ("", arg ++ ")", keys(name ++ "(")),
+      ("(", " + 3", keys(name ++ "(" ++ arg) @ [Put_down]),
+      ("", "", keys(name ++ "(" ++ arg) @ [ApplyCompletion(All)]),
+      ("", "", [Paste(whole)]),
+    ]);
+  (left, right, actions, name, arg);
+};
+
+let check_trigger = ((left, right, actions, name, arg)) => {
+  let z = enter(Typed, Zipper.init(), left ++ right) |> move_to(String.length(left));
+  let z = List.fold(actions, ~init=z, ~f=perform);
+  let seg = Zipper.unselect_and_zip(z);
+  check_ids(seg);
+  let target = String.is_empty(arg) ? Token.implicit_hole_marker : arg;
+  let expected = name ++ "(" ++ target ++ ")";
+  !List.mem(tokens_in(seg), name, ~equal=String.equal)
+  && String.is_substring(MarkerParse.to_text(z), ~substring=expected)
+  && (String.equal(name, "^^fold") || List.length(z.refractors.manuals) == 1);
+};
+
+let triggers = {
+  let show = ((l, r, actions, _, _)) =>
+    Printf.sprintf("%s¦%s %s", l, r, Test_RoundtripFuzz.show_actions(actions));
+  QuickAndSlow.law(~quick=5, ~count=150, "expand completed invocations",
+    QCheck.make(~print=show, gen_trigger), check_trigger);
+};
+
+
 let range_tests = {
   let check = (initial, actions, expected) =>
     Alcotest.test_case(initial, `Quick, () => {
@@ -3533,6 +3580,23 @@ let range_tests = {
 
 let tests = [
   ("Typing Order: Ranges", range_tests),
+  ("Typing Order: Triggers", triggers @ [
+    Alcotest.test_case("a probe stays on its hole", `Quick, () =>
+      List.iter(["let x = ^^probe() in x", "f(^^probe())", "if ^^statics() then 1 else 2"], ~f=text =>
+        List.iter([Typed, Pasted], ~f=entry => {
+          let z = enter(entry, Zipper.init(), text);
+          let expected = String.substr_replace_all(text, ~pattern="()", ~with_="(¿)");
+          Alcotest.(check(string))(text, expected, MarkerParse.to_text(z));
+        })
+      )
+    ),
+    Alcotest.test_case("unfolding leaves one probe on the root", `Quick, () => {
+      let z = enter(Typed, Zipper.init(), "^^statics(^^fold(^^probe(x)))")
+        |> perform(_, Destruct(Local(Left, ByChar)));
+      Alcotest.(check(int))("one probe", 1, List.length(z.refractors.manuals));
+      Alcotest.(check(string))("outer probe", "^^statics(x)", MarkerParse.to_text(z));
+    }),
+  ]),
   (
     "Typing Order: Forms",
     [Alcotest.test_case("all forms by sort", `Slow, check_forms)],

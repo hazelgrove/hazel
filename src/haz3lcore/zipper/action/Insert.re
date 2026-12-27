@@ -268,11 +268,17 @@ let sibling_appendability = (char: string, z: t): appendability =>
  * go where it was. */
 let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
+  let protected = (g: Grout.t) =>
+    Zipper.has_manual(z, g.id) && Option.is_some(Zipper.find_missing_shard(char, z));
   switch (Siblings.neighbors(z.relatives.siblings)) {
   | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (
       Id.mk(),
       z,
     )
+  /* A delimiter taken by an open form does not fill the probed hole
+     beside it. insert_shard uses the form's id for that delimiter. */
+  | (Some(Grout(g)), _) when protected(g) => (Id.mk(), z)
+  | (_, Some(Grout(g))) when protected(g) => (Id.mk(), z)
   | (Some(Grout(g)), _) => (
       g.id,
       update_siblings(

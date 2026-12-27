@@ -132,7 +132,19 @@ let go =
   };
 
 let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
-  go(~was=z, Triggers.insert(~ci, z), ~root);
+  if (!Selection.is_empty(z.selection)) {
+    z;
+  } else {
+    let expanded = Triggers.insert(~ci, z);
+    let after = go(~was=z, expanded, ~root);
+    /* If removing the parentheses gives the root to an outer form
+       (fun x ^^probe(-> 2)), leave the invocation visible. */
+    switch (expanded.refractors.manuals) {
+    | [(id, _), ..._] when !phys_equal(expanded.refractors, z.refractors)
+        && !List.mem(Segment.ids(program(after)), id, ~equal=Id.equal) => z
+    | _ => after
+    };
+  };
 
 let type_text =
     (~was: option(Zipper.t)=?, ~auto_indent=true, cs, z: Zipper.t, ~root)

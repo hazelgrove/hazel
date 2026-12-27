@@ -37,13 +37,36 @@ let caret_to_start = (z: t): t => {
   refractors: z.refractors,
 };
 
+/* During completion and regrouting a protected operand hole must count
+   as an operand in its own right. Keep its id through the substitution. */
+let protect_hole = (g: Grout.t): Piece.t =>
+  Tile({id: g.id, form: Tok(Token.implicit_hole_marker), sort: Exp, shards: [0], children: []});
+
+let has_manual = (z: t, id) => List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
+
+/* The i in "let x = ^^probe() in x" briefly occupies the same operand
+   position as the hole. Leave a missing operator between them until the
+   rest of the delimiter arrives. */
+let keep_probed_holes = (f, z: t) =>
+  if (List.is_empty(z.refractors.manuals)) {
+    f(z);
+  } else {
+    let holes = ref(Id.Map.empty);
+    let protect = (p: Piece.t) =>
+      switch (p) {
+      | Grout({shape: Convex, _} as g) when has_manual(z, g.id) =>
+        holes := Id.Map.set(holes^, ~key=g.id, ~data=p);
+        [protect_hole(g)];
+      | _ => [p]
+      };
+    let z = f(MapPiece.go(protect, z));
+    Id.Map.is_empty(holes^) ? z : MapPiece.go(p =>
+      [Option.value(Id.Map.find(holes^, Piece.id(p)), ~default=p)], z);
+  };
+
 let regrout = (d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
-  let relatives = Relatives.regrout(d, z.relatives);
-  {
-    ...z,
-    relatives,
-  };
+  keep_probed_holes((z: t) => {...z, relatives: Relatives.regrout(d,z.relatives)}, z);
 };
 
 let remold = (z: t, ~root): t => {

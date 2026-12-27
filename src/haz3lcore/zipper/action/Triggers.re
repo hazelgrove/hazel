@@ -140,10 +140,15 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
+/* The last key can finish either the name or the argument. At an
+   opening or closing delimiter the argument can also surround the caret. */
 let expand_projector = (z: t): option(t) => {
-  switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Tile(parens), Tile(nt), ...rest] =>
-    let l = List.rev(rest);
+  let arg = t => Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t);
+  let (l, r) = z.relatives.siblings;
+  let expand = (z, rest, nt, parens: Tile.t, r, side) => {
+    let replace = seg =>
+      Zipper.update_siblings(_ => (List.rev(rest), r), z)
+      |> Zipper.replace_selected(side, seg);
     let* syntax =
       switch (parens.children) {
       | [syntax] when Tile.is_paren_shaped(parens) => Some(syntax)
@@ -158,7 +163,7 @@ let expand_projector = (z: t): option(t) => {
           refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
           (of_refractor_trigger(Tile.token(nt, 0)), None)
         );
-      replace_left(~l, syntax, z)
+      replace(syntax)
       |> Zipper.add_manual(
            ~model?,
            Segment.root_id(Segment.skel(syntax), syntax),
@@ -167,11 +172,32 @@ let expand_projector = (z: t): option(t) => {
       |> Option.some;
     } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
       let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-      replace_left(~l, [piece], z);
+      replace([piece]);
     } else {
       None;
     };
-  | _ => None
+  };
+  switch (List.rev(l), r) {
+  | ([Grout(_) as g, Tile(p), Tile(nt), ...rest], _) when arg(p) =>
+    expand(z, rest, nt, p, [g, ...r], Right)
+  | ([Tile(p), Tile(nt), ...rest], _) when arg(p) =>
+    expand(z, rest, nt, p, r, Right)
+  | ([Tile(nt), ...rest], [Tile(p), ...r]) when arg(p) =>
+    expand(z, rest, nt, p, r, Left)
+  | (_, _) =>
+    switch (z.relatives.ancestors) {
+    | [(a, (pre, suf)), ...ancestors]
+        when (List.is_empty(l) || List.is_empty(r)) &&
+          (Form.has_label_of(a.form, Parens)) =>
+      switch (List.rev(pre)) {
+      | [Tile(nt), ...rest] =>
+        let p = Ancestor.zip(l @ r, a);
+        let z = {...z, relatives: {...z.relatives, ancestors}};
+        expand(z, rest, nt, p, suf, List.is_empty(l) ? Left : Right);
+      | _ => None
+      }
+    | _ => None
+    }
   };
 };
 
@@ -222,11 +248,14 @@ let projector_to_invoke = (pr: Base.projector): Segment.t =>
 
 let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
+  | [space, Tile(lt), ..._]
       when
         Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
-        && String.equal(w, Token.space) =>
+        && (Piece.is_space(space) || switch (space) {
+          | Grout(g) => g.spaces > 0
+          | _ => false
+        }) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
     let seg = exp_to_seg(ll.model_default);

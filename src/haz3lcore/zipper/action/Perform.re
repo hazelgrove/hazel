@@ -733,14 +733,7 @@ let act =
         List.map(
           ~f=
             fun
-            | Piece.Grout({ id, shape: Convex, _ }) =>
-              Piece.Tile({
-                id,
-                form: Tok(Token.implicit_hole_marker),
-                sort: Exp,
-                shards: [0],
-                children: [],
-              })
+            | Piece.Grout({ shape: Convex, _ } as g) => Zipper.protect_hole(g)
             | p => p,
         );
       /* They come back as they were, with the spaces they owe. */
@@ -902,6 +895,7 @@ let settle =
       z,
       ~root,
     )
+    |> trigger
     |> space_put_down_boundary
   | Paste(_) =>
     /* Paste is a rare bulk edit that can leave incomplete delimiter forms
@@ -932,7 +926,8 @@ let settle =
     let z =
       Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);
     switch (a) {
-    | Insert(_) => trigger(z)
+    | Insert(_)
+    | ApplyCompletion(_) => trigger(z)
     | _ => z
     };
   };
