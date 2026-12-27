@@ -1081,16 +1081,6 @@ let foreign_ctr_redundancy_tests = {
       [2, 3],
     ),
     marks(
-      "before a wildcard",
-      [
-        Tuple([true_, Truth]),
-        Tuple([foreign, true_]),
-        Tuple([false_, Truth]),
-        Tuple([Truth, Truth]),
-      ],
-      [3],
-    ),
-    marks(
       "before a hole",
       [
         Tuple([true_, Truth]),
@@ -1106,10 +1096,26 @@ let foreign_ctr_redundancy_tests = {
       [Tuple([Truth, true_]), Tuple([foreign, true_])],
       [1],
     ),
-    has_redundant_arm(
+    marks(
+      "different second column after a wildcard",
+      [Tuple([Truth, false_]), Tuple([foreign, true_])],
+      [],
+    ),
+    marks(
+      "different second column after the same foreign constructor",
+      [Tuple([foreign, false_]), Tuple([foreign, true_])],
+      [],
+    ),
+    has_errors(
       "Redundant wildcard after a literal of another type",
-      "case (true, true) | (true, _) => 1 | ((1 : ?), true) => 2 | (false, _) => 3 | (_, _) => 4 end",
-      true,
+      {|
+case (true, true)
+  | (true, _) => 1
+  | ((1 : ?), true) => 2
+  | (false, _) => 3
+  | {{{(_, _)}}} => 4
+end|},
+      [Marks([Redundant])],
     ),
   ];
 };
