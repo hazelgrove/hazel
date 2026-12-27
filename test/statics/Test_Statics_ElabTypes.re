@@ -226,19 +226,29 @@ let check_quotes = (~quoted=(_, _) => true, drv) => {
   valid^;
 };
 
-/* [at]: told of each node and its type. */
+/* [at] is told of each node and its type. For progress and preservation
+   [gradual] also reads residual terms. A failed elimination of a value
+   of unknown type gives `?`, as does a free variable. When a cast to
+   `?` disappears, a part may say more than its slot now. */
 let rec type_of =
-        (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
+        (
+          ~gradual=false,
+          ~at: (Exp.t, said) => unit,
+          env: list((Var.t, found)),
+          e: Exp.t,
+        )
         : found => {
   open Util.OptUtil.Syntax;
+  let type_of = type_of(~gradual);
   let go = type_of(~at, env);
+  let indet = gradual ? Some(unknown) : None;
   /* The one type of all of these. */
   let one = (tys: list(found)): found =>
     switch (Option.all(tys)) {
     | None
     | Some([]) => None
     | Some([ty, ...tys]) =>
-      if (List.for_all(tys, ~f=agree(ty))) {
+      if (List.for_all(tys, ~f=t => gradual ? at_least(t, ty) : agree(t, ty))) {
         Some(ty);
       } else {
         at(e, Types([ty, ...tys]));
@@ -256,10 +266,37 @@ let rec type_of =
           at(e, Cast(actual, DrvQuoteTy(expected) |> temp));
           true;
         };
-      check_quotes(~quoted, drv) ? Some(DrvQuoteTy(sort) |> temp) : None;
+      check_quotes(~quoted, drv) || gradual
+        ? Some(DrvQuoteTy(sort) |> temp) : None;
     | EmptyHole
     | Undefined => Some(unknown)
-    | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
+    | Var(x) =>
+      Option.value(
+        List.Assoc.find(env, x, ~equal=String.equal),
+        ~default=indet,
+      )
+    | DynamicErrorHole(operation, _) => gradual ? go(operation) : None
+    | Invalid(_)
+    | MultiHole(_)
+    | Constructor(_, None | Some(None))
+    | Deferral(_)
+    | LabelLit(_) => indet
+    | LivelitName(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_) when !gradual => None
+    | LivelitName(name) =>
+      switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {
+      | None => indet
+      | Some(lit) => Some(lit.expansion_t)
+      }
+    | Theorem(p, statement, body) =>
+      ignore(go(statement));
+      type_of(~at, bound(p, Some(ProofOf(statement) |> temp)) @ env, body);
+    | ProofObject(statement) => Some(ProofOf(statement) |> temp)
+    | Forall(p, body) =>
+      ignore(type_of(~at, bound(p, Some(unknown)) @ env, body));
+      Some(Atom(Bool) |> temp);
     | BuiltinFun(name) => builtin_type(name)
     | Fun(p, body, None, tag) =>
       let* own = library_function(e, tag);
@@ -392,7 +429,7 @@ let rec type_of =
         let (binders, args) = DHExp.type_args(tp, arg);
         Some(Typ.subst_many(args, binders, body));
       | Unknown(_) => Some(unknown)
-      | _ => None
+      | _ => indet
       };
     | Ap(_, fn, arg) =>
       let arg_ty = go(arg);
@@ -407,7 +444,7 @@ let rec type_of =
         };
         Some(out);
       | Unknown(_) => Some(unknown)
-      | _ => None
+      | _ => indet
       };
     /* A function of the arguments left out. Those given are held as they are. */
     | DeferredAp(fn, args) =>
@@ -455,12 +492,12 @@ let rec type_of =
         let ty_in =
           switch (left) {
           | _ when waits => unknown
-          | [ty] => TupleEntry.value(ty)
+          | [ty] when !takes_two_ways => TupleEntry.value(ty)
           | tys => Prod(tys) |> temp
           };
-        takes_two_ways ? None : Some(Arrow(ty_in, out) |> temp);
+        takes_two_ways && !gradual ? None : Some(Arrow(ty_in, out) |> temp);
       | Unknown(_) => Some(unknown)
-      | _ => None
+      | _ => indet
       };
     | TupleExtension(left, right) =>
       /* Visit both operands even if one does not say its type. */
@@ -474,26 +511,29 @@ let rec type_of =
       | (Unknown(_), Prod(_) | Unknown(_))
       | (Prod(_), Unknown(_)) => Some(unknown)
       /* Neither operand can supply entries of any other type. */
-      | _ => None
+      | _ => indet
       };
     | Dot(e, l) =>
       let* ty = go(e);
       switch (head(ty), l.term) {
-      | (Prod(tys), Label(l)) => Typ.project_type(tys, l)
+      | (Prod(tys), Label(l)) =>
+        Option.first_some(Typ.project_type(tys, l), indet)
       /* That of each element */
       | (List(ty), label) =>
         switch (head(ty), label) {
         | (Prod(tys), Label(l)) =>
-          let+ ty = Typ.project_type(tys, l);
-          List(ty) |> temp;
+          Option.first_some(
+            Option.map(Typ.project_type(tys, l), ~f=ty => List(ty) |> temp),
+            indet,
+          )
         | (Unknown(_), _) => Some(List(unknown) |> temp)
         /* Only a name selects an entry of a known tuple. */
-        | _ => None
+        | _ => indet
         }
       | (Unknown(_), _) => Some(unknown)
       /* Only tuples, and lists of them, have entries, and only a name is the
          label of one. */
-      | _ => None
+      | _ => indet
       };
     | Seq(e1, e2) =>
       ignore(go(e1));
@@ -504,13 +544,13 @@ let rec type_of =
       switch (Operators.semantics_of_bin_op(op)) {
       | Defined(_, _, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
       | DefinedPoly(_) => Some(Atom(Bool) |> temp)
-      | Undefined(_) => None
+      | Undefined(_) => indet
       };
     | UnOp(op, e) =>
       ignore(go(e));
       switch (Operators.semantics_of_un_op(op)) {
       | Defined(_, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
-      | Undefined(_) => None
+      | Undefined(_) => indet
       };
     | Test(e)
     | HintedTest(e, _) =>
@@ -519,16 +559,6 @@ let rec type_of =
     | Closure(_, e)
     | Filter(_, e) => go(e)
     /* See NOT LOOKED AT, above. */
-    | Constructor(_, None | Some(None))
-    | Invalid(_)
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | LabelLit(_)
-    | LivelitName(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
     | TyAlias(_)
     | Use(_)
     | Module(_)
