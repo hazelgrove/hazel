@@ -2380,6 +2380,38 @@ let concave_marker_group = (
   concave_marker_tests,
 );
 
+/* A single entry means the same with or without its tuple in a field or slot. */
+let singleton_entry = ((e, t)) => {
+  open AST;
+  let convert = e =>
+    Conversion.Exp.of_menhir_ast(e)
+    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp());
+  let same = (place, entry, wrapped) =>
+    same_reading(convert(place(entry)), convert(place(wrapped)));
+  let x = Var("x");
+  let a = TypVar("A");
+  same(e => Dot(x, e), e, TupleExp([e]))
+  && same(t => TypAp(x, ProdProjection(a, t)), t, TupleType([t]))
+  && same(t => TypAp(x, TypParamAp(a, t)), t, TupleType([t]))
+  && same(
+       t => TypAp(x, TypParamAp(a, TypTuple([IntType, t]))),
+       t,
+       TupleType([t]),
+     );
+};
+
+let singleton_tests =
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1000,
+    "A single tuple entry keeps its meaning as a field or argument",
+    QCheck.pair(
+      AST.arb_exp_full(~fuel=2, ()),
+      AST.arb_typ_full(~fuel=2, ()),
+    ),
+    singleton_entry,
+  );
+
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
   let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
@@ -3229,6 +3261,7 @@ let found_parse = [
 ];
 
 let tests = [
+  ("MenhirParser.Singleton", singleton_tests),
   /* Menhir reads the text as the term given (for full_parser_test, MakeTerm
      too), and its lexer and Conversion on their own. */
   ("MenhirParser", parse_cases @ found_parse),
