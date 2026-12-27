@@ -880,29 +880,29 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
   switch (h) {
   | F(f) =>
     let label = Form.label_of(f);
-    /* A missing semicolon can leave an expression in a signature's
-       hole. Keep its operator when flatten_sig separates the items. */
     let candidates = Form.base_candidates(label);
-    List.exists(candidates, ~f=((form, m): (Form.t, Mold.t)) =>
-      m.out == Sort.Exp
+    /* Keep a stray expression operator intact when flatten_sig
+       separates items. An infix form shared with other syntax (a
+       comma or a type sum's plus) must stay in the signature hole.
+       Derivation molds and backup tokens do not compete here. */
+    let expression_operator = (form, m: Mold.t) =>
+      host == Sort.Sig
+      && form == f
       && (
-        List.length(label) >= 2
-        || host == Sort.Sig
-        /* Ignore backup molds for unfinished operator tokens. */
-        && (
-          switch (form) {
-          | Compound(_) => form == f
-          | Tok(_)
-          | TokInfix(_) => false
-          }
-        )
-        && snd(m.nibs).sort == Sort.Exp
-        && (
+        switch (form) {
+        | Compound(_) =>
           Mold.is_prefix_op(m)
           || Mold.is_infix_op(m)
-          && fst(m.nibs).sort == Sort.Exp
-        )
-      )
+          && List.for_all(candidates, ~f=((other, mold): (Form.t, Mold.t)) =>
+               other != form || mold.out == Sort.Exp || Sort.is_drv(mold.out)
+             )
+        | Tok(_)
+        | TokInfix(_) => false
+        }
+      );
+    List.exists(candidates, ~f=((form, m): (Form.t, Mold.t)) =>
+      m.out == Sort.Exp
+      && (List.length(label) >= 2 || expression_operator(form, m))
     )
     && List.for_all(candidates, ~f=((_, m): (Form.t, Mold.t)) =>
          m.out != host

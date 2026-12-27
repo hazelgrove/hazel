@@ -1498,9 +1498,8 @@ x",
           | [
               { term: SigLet(_), _ },
               {
-                term:
-                  MultiHole([Exp({ term: BinOp(Int(Plus), _, _), _ })]),
-                _,
+                term: MultiHole([_, _]),
+                annotation: { lexeme: Some("+"), _ },
               },
             ] =>
             ()
