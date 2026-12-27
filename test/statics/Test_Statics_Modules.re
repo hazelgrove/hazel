@@ -90,6 +90,43 @@ let last_bindings = {
   );
 };
 
+/* The rest of statics still does quadratic work. Measure the export
+   walk alone, on distinct names so every suffix has to be searched
+   in full if we go back to collecting later names for each item. */
+let export_calls =
+  Alcotest.test_case(
+    "collecting value exports stays below quadratic",
+    `Quick,
+    () => {
+      let calls = n => {
+        open Language.IdTagged.FreshGrammar;
+        let items =
+          List.init(n, ~f=i =>
+            Mod.mod_let(Pat.var("x" ++ Int.to_string(i)), Exp.int(i))
+          );
+        let exports = ref([]);
+        let count =
+          EditorWork.function_calls(() =>
+            exports := Language.ModuleHelpers.value_exports(items)
+          );
+        Alcotest.(check(int))(
+          "all names exported",
+          n,
+          List.length(exports^),
+        );
+        count;
+      };
+      /* For four times the input, allow up to 4^1.5 times the work. */
+      let small = calls(32);
+      let large = calls(128);
+      Alcotest.(check(bool))(
+        Printf.sprintf("32 items took %d calls, 128 took %d", small, large),
+        true,
+        large <= 8 * small,
+      );
+    },
+  );
+
 /* Test type alias in module */
 let test_type_alias =
   fully_consistent_typecheck(
@@ -1511,6 +1548,7 @@ let tests = (
   last_bindings
   @ [
     /* Well-typed tests (Sections A, B) */
+    export_calls,
     test_empty_module,
     test_single_binding,
     test_multiple_bindings,
