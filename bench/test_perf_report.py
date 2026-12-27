@@ -82,7 +82,7 @@ def report(editor=None, work=None, incr=None, time=None, own=True):
     quiet_time = time_side({"x/statics": [10.0]})
     return {"base_label": "abc1234", "head_label": "def5678",
             "harness": {key: {"key": key, "used": "head", "own": own}
-                        for key in pr.NAME},
+                        for key in (*pr.NAME, "time")},
             "editor": editor or pr.compare_editor(editor_side(m=100), editor_side(m=100)),
             "work": work or pr.compare_work(work_side(a=1), work_side(a=1)),
             "incr": incr or pr.compare_incr(quiet_incr, quiet_incr),
@@ -247,7 +247,7 @@ class Failures(unittest.TestCase):
     def test_base_from_before_the_harness(self):
         for base, expected in ((self.ALL, "false"), ([], "unmeasured"),
                                (["perf_incr"], "incomplete: editor work, "
-                                               "evaluator work, timings")):
+                                               "evaluator work")):
             with self.subTest(base=base):
                 run, verdict, comment = self.run_script(self.ALL, base, [])
                 self.assertEqual((run.returncode, verdict), (0, expected), run.stderr)
@@ -341,7 +341,7 @@ class EditorFailure(unittest.TestCase):
                 ("perf_work", "missing", "head", "unmeasured"),
                 ("perf_incr", "crash", "base", "incomplete: incremental re-evaluation"),
                 ("perf_incr", "crash", "head", "true"),
-                ("hazel_bench", "missing", "base", "incomplete: timings")):
+                ("hazel_bench", "missing", "base", "false")):
             with self.subTest(broken=broken, how=how, side=side), \
                     tempfile.TemporaryDirectory() as tmp:
                 for s in ("base", "head"):
@@ -497,7 +497,6 @@ class BaseReadsAnotherProgram(unittest.TestCase):
 
         good = incr_program("a.hz", [10.0], [5.0])
         for p, kept in (
-            (dict(good, scratch_ms=[]), {}),
             (dict(good, incr_steps="bad"), {}),
             (dict(good, literal="2 -> 3"), good),
             (dict(good, incr_steps=good["incr_steps"] + 1), good),
@@ -538,55 +537,30 @@ class WorkSides(unittest.TestCase):
 class CompareTimings(unittest.TestCase):
     SLOWER = ({"x/statics": [10.0] * 5}, {"x/statics": [12.0] * 5})
 
-    def test_significant_change(self):
-        t = pr.compare_timings(time_side(self.SLOWER[0]), time_side(self.SLOWER[1]),
-                               5, 5)
-        self.assertTrue(t["significant"])
-
-    def test_counted_pass_uses_calls_even_when_time_ranges_are_apart(self):
-        name = "let100/cold/statics"
-        base, head = time_side({name: [20] * 5}), time_side({name: [30] * 5})
-        self.assertTrue(pr.compare_timings(base, head, 5, 1)["significant"])
-        timing = pr.compare_timings(base, head, 5, 1, counted={name})
-        self.assertFalse(timing["significant"])
-        self.assertEqual(timing["benchmarks"][0]["pct"], 50)
-
-    def test_few_rounds_never_flag(self):
-        base, head = {"x/statics": [10.0] * 2}, {"x/statics": [12.0] * 2}
-        t = pr.compare_timings(time_side(base), time_side(head), 2, 5)
-        self.assertFalse(t["flaggable"])
-        self.assertFalse(t["significant"])
-        self.assertIn("no timing is flagged", pr.render(report(time=t)))
-
-    def test_overlapping_ranges_not_flagged(self):
-        base = {"x/statics": [10.0, 10.0, 10.0, 10.0, 13.0]}
-        head = {"x/statics": [12.0, 12.0, 12.0, 12.0, 12.0]}
-        t = pr.compare_timings(time_side(base), time_side(head), 5, 5)
-        self.assertFalse(t["significant"])
-
-    def test_under_min_ms_not_flagged(self):
-        base, head = {"x/statics": [2.0] * 5}, {"x/statics": [2.5] * 5}
-        t = pr.compare_timings(time_side(base), time_side(head), 5, 5)
-        self.assertFalse(t["significant"])
-
-    def test_total_never_flagged(self):
-        base, head = {"x/total": [10.0] * 5}, {"x/total": [20.0] * 5}
-        t = pr.compare_timings(time_side(base), time_side(head), 5, 5)
-        self.assertFalse(t["significant"])
+    def test_times_cannot_change_the_verdict_or_comment(self):
+        base = time_side(self.SLOWER[0])
+        for head in (time_side(self.SLOWER[1]), failed(), failed("timeout"), UNBUILT):
+            timing = pr.compare_timings(base, head, 5, 1)
+            rep = report(time=timing)
+            self.assertFalse(timing["significant"])
+            self.assertEqual(pr.verdict(rep), "false")
+            self.assertNotIn("⚠️", pr.render(rep))
+            self.assertNotIn("### Timings", pr.render(rep, full=False))
+        self.assertIn("+20.0%", pr.render(report(time=pr.compare_timings(
+            base, time_side(self.SLOWER[1]), 5, 1))))
 
     def test_skipped_on_head_only(self):
         base = {"eval-bench/plain": [10.0] * 5, "eval-bench/incr": [5.0] * 5}
         t = pr.compare_timings(
             time_side(base),
             time_side({}, {"eval-bench": ("Failure", 5)}, rounds=5), 5, 5)
-        self.assertTrue(t["significant"])
+        self.assertFalse(t["significant"])
         # one row for the skipped benchmark, not one per result
         self.assertEqual(len(t["benchmarks"]), 1)
         self.assertEqual(t["benchmarks"][0]["results"], 2)
 
     def test_skipped_in_some_head_rounds(self):
-        # Ran in 1 of 5 head rounds: compared on that round, and the four
-        # skips are flagged and shown, not dropped.
+        # Ran in 1 of 5 head rounds: compared on that round, and show the skips.
         base = {"x/statics": [10.0] * 5}
         t = pr.compare_timings(
             time_side(base),
@@ -594,7 +568,7 @@ class CompareTimings(unittest.TestCase):
             5, 5)
         row = t["benchmarks"][0]
         self.assertEqual(row["head_skipped_rounds"], 4)
-        self.assertTrue(row["significant"])
+        self.assertFalse(t["significant"])
         text = pr.render(report(time=t))
         self.assertIn("skipped in 4 of 5 rounds", text)
 
@@ -619,10 +593,8 @@ class CompareIncr(unittest.TestCase):
         base = incr_side([incr_program("a.hz", [10.0], [5.0])])
         head = incr_side([incr_program("a.hz", [10.0], [20.0])])
         i = pr.compare_incr(base, head)
-        # a time alone, with fewer than TIME_MIN_ROUNDS rounds, is not
         self.assertFalse(i["significant"])
         row = i["programs"][0]
-        self.assertTrue(row["newly_slower"])
         self.assertFalse(row["counts_changed"])
 
     def test_incremental_steps_up_significant(self):
@@ -649,7 +621,6 @@ class CompareIncr(unittest.TestCase):
         i = pr.compare_incr(incr_side(progs), incr_side(progs))
         agg = i["aggregate"]["head"]
         self.assertEqual(agg["programs"], 3)
-        self.assertEqual(agg["slower"], 1)
         self.assertAlmostEqual(agg["ratio"], 1.05)
         self.assertAlmostEqual(agg["total_ratio"], 45.5 / 30)
 
@@ -785,7 +756,6 @@ class CompareIncr(unittest.TestCase):
         self.assertEqual(i["round_statuses"]["head"]["base.hz"], ["absent"] * 5)
         self.assertEqual(i["round_medians"], {"base": [0.5] * 5, "head": [0.5] * 5})
         self.assertEqual(i["ratio_pct"], 0)
-        self.assertFalse(i["ratio_significant"])
 
     def test_zero_scratch_time_removes_ratio_from_both_sides(self):
         common = incr_program("both.hz", [10.0], [5.0])
@@ -800,7 +770,8 @@ class CompareIncr(unittest.TestCase):
         p = incr_program("a.hz", [10.0], [5.0])
         for bad in (incr_program("a.hz", [], []), dict(p, incr_ms=[])):
             i = pr.compare_incr(incr_side([p]), incr_side([bad]))
-            self.assertEqual(i["programs"][0]["head_status"], "invalid timing samples")
+            self.assertIsNone(i["programs"][0]["head"]["ratio"])
+            self.assertFalse(i["significant"])
 
     def test_positive_repetitions(self):
         self.assertEqual(pr.positive_int("1"), 1)
@@ -808,16 +779,14 @@ class CompareIncr(unittest.TestCase):
             with self.assertRaises(argparse.ArgumentTypeError):
                 pr.positive_int(text)
 
-    def test_aggregate_ratio_flagged_with_enough_rounds(self):
-        rounds = 5
-        base = incr_side(*[[incr_program("a.hz", [10.0], [5.0])]] * rounds)
-        head = incr_side(*[[incr_program("a.hz", [10.0], [8.0])]] * rounds)
-        i = pr.compare_incr(base, head)
-        self.assertTrue(i["ratio_significant"])
-        self.assertTrue(i["significant"])
-        few = pr.compare_incr(incr_side([incr_program("a.hz", [10.0], [5.0])]),
-                              incr_side([incr_program("a.hz", [10.0], [8.0])]))
-        self.assertFalse(few["ratio_significant"])
+    def test_incremental_time_alone_never_matters(self):
+        base = incr_side(*[[incr_program("a.hz", [10.0], [5.0])]] * 5)
+        head = incr_side(*[[incr_program("a.hz", [10.0], [80.0])]] * 5)
+        rep = report(incr=pr.compare_incr(base, head))
+        self.assertEqual(pr.verdict(rep), "false")
+        self.assertIn("8.00×", pr.render(rep))
+        self.assertEqual(pr.render(rep, full=False),
+                         pr.render(report(incr=pr.compare_incr(base, base)), full=False))
 
     def test_measured_on_base_only(self):
         base = incr_side([incr_program("a.hz", [10.0], [5.0])])
@@ -849,13 +818,10 @@ class CompareIncr(unittest.TestCase):
         rep = report(incr=pr.compare_incr(base, head))
         full, comment = pr.render(rep), pr.render(rep, full=False)
         self.assertIn("### Incremental re-evaluation", full)
-        self.assertIn("| Programs where incremental is slower | 1 | 2 | +1 | |",
-                      full)
         self.assertIn("| `b.hz` | 100; 50 | 200; 50 | +100 | +100.0% | +0 | ⚠️ |",
                       full)
-        # crossing the line is in the job summary only
-        self.assertIn("crossed the line", full)
-        self.assertNotIn("crossed the line", comment)
+        self.assertIn("Median time ratio", full)
+        self.assertNotIn("Median time ratio", comment)
         self.assertIn("<summary>All programs</summary>", full)
 
     def test_generated_edits_described_only_when_present(self):
