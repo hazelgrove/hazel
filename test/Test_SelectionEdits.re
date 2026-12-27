@@ -8,11 +8,7 @@ open Haz3lcore;
 
    Known faults that this leaves out:
    - Deleting the middle of `end`, `then` or `else` leaves the caret in a token
-     that is gone: no program here has `case` or `if`.
-   - Backspace by word inside the token after a projector takes the projector:
-     see keeps_projector.
-   - Formatting with a part of a word selected moves the caret: no edit here
-     formats. */
+     that is gone: no program here has `case` or `if`. */
 
 let programs = [|
   "let abx = 1 in 22 + abx",
@@ -78,18 +74,13 @@ let faults = (z: Zipper.t): list(string) => {
     } else {
       [];
     };
-  /* What is no backspace right after the projector. Backspace by word inside a
-     token is left out, see above. */
+  /* Only backspace directly after the projector can remove it. */
   let keeps_projector: list(Action.t) =
     if (selected) {
       selection_deletions;
     } else {
       Option.is_some(inner_caret(z))
-        ? [
-          Destruct(Local(Left, ByChar)),
-          ...Test_RoundtripFuzz.deletions(Right),
-        ]
-        : Test_RoundtripFuzz.deletions(Right);
+        ? deletions : Test_RoundtripFuzz.deletions(Right);
     };
   let projector_faults =
     switch (List.last(fst(z.relatives.siblings))) {
@@ -141,4 +132,27 @@ let law =
     },
   );
 
-let tests = ("Editing.Selections", law);
+let tests = (
+  "Editing.Selections",
+  law
+  @ [
+    Alcotest.test_case(
+      "switch to tokens inside a comment",
+      `Quick,
+      () => {
+        let z =
+          Test_Editing.parse_zipper("#ab¦c§#")
+          |> Test_Editing.perform(
+               _,
+               [Select(Resize(Local(Left, ByToken)))],
+             );
+        Alcotest.(check(string))(
+          "range",
+          "#abc",
+          Printer.copied(~shown=false, z).text,
+        );
+        Alcotest.(check(list(string)))("caret", [], faults(z));
+      },
+    ),
+  ],
+);
