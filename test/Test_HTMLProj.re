@@ -456,7 +456,7 @@ let string_tests = [
         Some(
           "The handler put nothing in the program: handlers can use only builtins and their own parameters for now, not name",
         ),
-        model,
+        fst(message_in(~holding=model, {|Div([], [])|})),
       );
     },
   ),

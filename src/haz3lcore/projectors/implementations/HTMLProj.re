@@ -66,6 +66,36 @@ let failure = (~html: option(Exp.t)=?, code: Exp.t, err: string): string =>
     ++ String.concat(~sep=", ", names)
   };
 
+/* A string of the new HTML as a literal can write it: a line break as \n,
+   as TextAreaProj writes it, and no double quote, which a string literal
+   cannot hold. Error names the first string that cannot be written. */
+let writable_strings = (html: Exp.t): result(Exp.t, string) => {
+  let quoted = ref(None);
+  let html =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Atom(String(s)) when String.contains(s, '"') =>
+            if (Option.is_none(quoted^)) {
+              quoted := Some(s);
+            };
+            e;
+          | Atom(String(s)) => {
+              ...e,
+              term: Atom(String(StringUtil.escape_linebreaks(s))),
+            }
+          | _ => continue(e)
+          },
+      html,
+    );
+  switch (quoted^) {
+  | None => Ok(html)
+  | Some(s) =>
+    Error("a string literal cannot hold a double quote, as in " ++ s)
+  };
+};
+
 let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   switch (HazelDOM.msg_of(msg, html)) {
   | Ok(result) when is_html(result) =>
@@ -102,35 +132,6 @@ let not_html = (html: Exp.t): string =>
   | None => "This is not HTML, so it cannot be drawn"
   };
 
-/* A string of the new HTML as a literal can write it: a line break as \n,
-   as TextAreaProj writes it, and no double quote, which a string literal
-   cannot hold. Error names the first string that cannot be written. */
-let writable_strings = (html: Exp.t): result(Exp.t, string) => {
-  let quoted = ref(None);
-  let html =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Atom(String(s)) when String.contains(s, '"') =>
-            if (Option.is_none(quoted^)) {
-              quoted := Some(s);
-            };
-            e;
-          | Atom(String(s)) => {
-              ...e,
-              term: Atom(String(StringUtil.escape_linebreaks(s))),
-            }
-          | _ => continue(e)
-          },
-      html,
-    );
-  switch (quoted^) {
-  | None => Ok(html)
-  | Some(s) =>
-    Error("a string literal cannot hold a double quote, as in " ++ s)
-  };
-};
 
 /* The HTML the projector holds. Its syntax always makes a term, since an
    edit that breaks it takes the projector off; None only if a
