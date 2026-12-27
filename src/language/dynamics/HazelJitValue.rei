@@ -7,19 +7,8 @@ let enabled: ref(bool);
 /* What ran how, counted in the page (globalThis.hazelJit) */
 let count: (~why: string=?, string) => unit;
 
-type types = {
-  ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
-  aliases: Stdlib.Hashtbl.t(string, Typ.t),
-  funs: Stdlib.Hashtbl.t(int, (Exp.t, list(string))),
-};
-
 /* A livelit's definition, compiled: its view member, its other members, the types the way back reads by */
-type view = {
-  fn: Js.Unsafe.any,
-  members: Js.Unsafe.any,
-  types,
-  compile_ms: float,
-};
+type view;
 /* Each definition compiled once, by its term; give_up marks one never to try again */
 let view_of_def: (~env: Environment.t(Exp.t), Exp.t) => result(view, string);
 let give_up: (Exp.t, string) => unit;

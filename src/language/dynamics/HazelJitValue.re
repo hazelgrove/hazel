@@ -610,7 +610,6 @@ type view = {
   /* the definition's module, compiled: its other members (update, ^ticket(715)) */
   members: Js.Unsafe.any,
   types,
-  compile_ms: float,
 };
 
 let now = (): float =>
@@ -655,7 +654,6 @@ let compile_view =
           fn,
           members: m,
           types: types_of(c),
-          compile_ms: t2 -. t0,
         });
       };
     };
