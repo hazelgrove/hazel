@@ -119,26 +119,21 @@ let table_view =
     ],
   );
 
-/* What a printed value has beyond the length its abbreviation counted: the
- * parentheses around a tuple. None if that length says nothing of it, as what
- * stands for a value that can't be shown (`<function>`) isn't counted. */
-let rec uncounted = (abbreviated: Exp.t): option(int) => {
-  let all = (es: list(Exp.t)): option(int) =>
-    List.fold(es, ~init=Some(0), ~f=(sum, e) =>
-      Option.map2(sum, uncounted(e), ~f=(+))
-    );
+/* Whether Abbreviate counts just the columns that this takes when printed. It
+ * does for what values are made of, but not for every unfinished expression. */
+let rec counted_exactly = (abbreviated: Exp.t): bool =>
   switch (abbreviated.term) {
   | Atom(_)
-  | LabelLit(_) => Some(0)
-  | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
-    Some(0)
-  | Parens(e) => uncounted(e)
-  | ListLit((es, _)) => all(es)
+  | LabelLit(_)
+  | Var(_) => true
+  | Closure(_, e)
+  | Parens(e) => counted_exactly(e)
+  | ListLit((es, _)) => List.for_all(es, ~f=counted_exactly)
   | Tuple(es) =>
-    Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
-  | _ => None
+    List.for_all(es, ~f=e => counted_exactly(TupleEntry.value(e)))
+  /* Printing it is always right, and only slower. */
+  | _ => false
   };
-};
 
 /* Printing every cell to measure it would cost as much as drawing them all, so
  * only those are that may be wider than the ones before them. */
@@ -146,11 +141,8 @@ let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
   let widest = (width: int, e: Exp.t): int => {
     let (abbreviated, counted) =
       ProbeUtil.abbreviate(utility, max_column_length, e);
-    switch (uncounted(abbreviated)) {
-    | Some(more) when counted + more <= width => width
-    | Some(_)
-    | None => max(width, snd(ProbeUtil.seg_of_exp(utility, abbreviated)))
-    };
+    counted <= width && counted_exactly(abbreviated)
+      ? width : max(width, snd(ProbeUtil.seg_of_exp(utility, abbreviated)));
   };
   switch (rows) {
   | [] => []
