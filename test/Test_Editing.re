@@ -7284,27 +7284,33 @@ let legacy_token_test =
     },
   );
 
-/* [perform] without statics and its check of every state, which would take
- * these laws several times as long */
-let edit = (start: Zipper.t, acts: list(Action.t)): Zipper.t =>
-  List.fold(acts, ~init=start, ~f=(z, a) =>
-    switch (
-      Perform.go(
-        ~settings=Language.CoreSettings.off,
-        ~statics=CachedStatics.empty,
-        ~syntax=CachedSyntax.init(z),
-        a,
-        {
-          zipper: z,
-          col_target: None,
-        },
-        ~root=Exp,
-      )
-    ) {
-    | Ok(z) => z
-    | Error(err) => Alcotest.fail(Action.Failure.show(err))
-    }
-  );
+/* [perform] without statics, and building a term only of the last state, in a
+ * full run: [perform] would take these laws several times as long */
+let edit = (start: Zipper.t, acts: list(Action.t)): Zipper.t => {
+  let z =
+    List.fold(acts, ~init=start, ~f=(z, a) =>
+      switch (
+        Perform.go(
+          ~settings=Language.CoreSettings.off,
+          ~statics=CachedStatics.empty,
+          ~syntax=CachedSyntax.init(z),
+          a,
+          {
+            zipper: z,
+            col_target: None,
+          },
+          ~root=Exp,
+        )
+      ) {
+      | Ok(z) => z
+      | Error(err) => Alcotest.fail(Action.Failure.show(err))
+      }
+    );
+  if (!QuickAndSlow.is_quick_run) {
+    ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+  };
+  z;
+};
 
 /* A run of symbols comes apart the same typed left to right and right to left
  * (insert, move left, insert). */
@@ -7339,7 +7345,7 @@ let either_plus_could_join = (run: list(Token.t)): bool =>
   );
 
 /* All runs of one and two symbols, and of three all in a full run and every
- * 31st in a quick one */
+ * 61st in a quick one */
 let order_independence_test =
   test_case(
     "runs come apart the same whichever order they're typed in",
@@ -7352,7 +7358,7 @@ let order_independence_test =
       let runs3 =
         extend(runs2)
         |> List.filteri(~f=(i, _) =>
-             !QuickAndSlow.is_quick_run || i % 31 == 0
+             !QuickAndSlow.is_quick_run || i % 61 == 0
            );
       let start = mk("a ¦ b") |> perform(Zipper.init());
       check(
