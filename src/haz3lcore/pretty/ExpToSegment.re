@@ -4737,7 +4737,10 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
     /* No wrap_item: a bare-expression item shares its rep id with the
        expression it holds (Mod.of_exp), so the expression's own wrap writes
        the item's secondary. */
-    exp_to_pretty(~settings, e)
+    let+ seg = exp_to_pretty(~settings, e);
+    /* As in the editor, start at item sort. In { ?(?) } the first
+       hole belongs to the module and the argument to the call. */
+    Segment.remold(seg, Mod);
   | ModuleMod(mp, e) =>
     let mp_seg = mpat_to_seg(~settings, mp);
     let+ e = exp_to_pretty(~settings, e);

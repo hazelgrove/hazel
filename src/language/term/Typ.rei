@@ -436,7 +436,9 @@ type in_exp = {
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
-let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
+/* In written propositions omit the constructor evidence added by elaboration. */
+let map_types_in_exp:
+  (~as_written: bool=?, in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
