@@ -1040,6 +1040,16 @@ let collection_child = (p: Piece.t) =>
   | Grout(_)
   | Projector(_) => None
   };
+let element = (p: Piece.t) =>
+  switch (p) {
+  | Tile({ form: Compound(Parens | Rule), children: [kid], _ } as t)
+      when Tile.is_complete(t) =>
+    Some((t, kid))
+  | Tile(_)
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => None
+  };
 let collection = (lv: level, k: int): option(interior) => {
   let accept = (path, i, p) =>
     Option.map(collection_child(p), ~f=((t, content)) =>

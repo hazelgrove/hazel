@@ -3664,19 +3664,9 @@ module Incr = {
       switch (collection) {
       | Some({ content, _ }) when Id.Map.is_empty(masks) =>
         List.filter_map(content, ~f=(p: Piece.t) =>
-          switch (p) {
-          | Tile(
-              { form: Compound(Parens | Rule), children: [kid], _ } as t,
-            )
-              when Tile.is_complete(t) =>
-            Some((t.id, (p, t, kid)))
-          /* Forms are open data, so they cannot all be listed. None is
-             always right: the enclosing read then reads the tile too. */
-          | Tile(_)
-          | Secondary(_)
-          | Grout(_)
-          | Projector(_) => None
-          }
+          Option.map(ItemSpans.element(p), ~f=((t, kid)) =>
+            (t.id, (p, t, kid))
+          )
         )
       | Some(_)
       | None => []

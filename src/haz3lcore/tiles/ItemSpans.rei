@@ -113,6 +113,9 @@ let site_of: (level, int) => option(site);
 let grouped_body: (array(Piece.t), Skel.t) => option(Skel.t);
 /* A complete list or case and its contents. */
 let collection_child: Piece.t => option((Tile.t, Segment.t));
+/* Inside a collection, a parenthesized element or rule with a complete
+   pair of delimiters. Its child can be read independently. */
+let element: Piece.t => option((Tile.t, Segment.t));
 /* A list or case in the item, and the path of tiles whose last
    children lead to its interior. */
 type interior = {
