@@ -332,6 +332,7 @@ let rec value_type = (ty: Typ.t) =>
     value_type(
       Typ.subst_many(unknown_arguments(tp), TPat.binders_of(tp), body),
     )
+  /* The instance starts at the first type without another binder. */
   | _ => ty
   };
 
