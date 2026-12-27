@@ -118,6 +118,7 @@ let wrong = (~proper, rs) => {
           Entry(Record([("a", own)]), "a"),
           Entry(Signature(ValueMember, own), "x"),
           Entry(Ap(Abs(["q"], Var("q")), [Some(Var("Z"))]), label),
+          Abs(["q"], Entry(Ap(Var("Z"), [Some(Var("q"))]), label)),
         ],
         rs,
       );

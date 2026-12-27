@@ -1069,6 +1069,20 @@ let recursive_applications =
         "type A = (abs q -> (b=q))(A).b.c in 1",
         ["Type variable: TypWantProduct"],
       ),
+      /* The same type, with its parameter declared and written as `abs`. */
+      (
+        "type A(q) = A(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "type A = abs q -> A(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "type A(p) = abs q -> A(p)(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      ("type A = abs q -> (a=A(q).a) in 1", []),
       ("type A = { let b : A.c }.b in 1", ["Type variable: TypWantProduct"]),
       (
         "type A = { type B = Int; let a : A.b }.a in 1",

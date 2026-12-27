@@ -32,7 +32,9 @@ let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
 
 /* Reduce just far enough to know the shape of the definition, while its
    name is still abstract. Only a demand for its own entries blocks it.
-   In particular, (a=A.b) already has a shape, while (a=A.b).a needs A. */
+   In particular, (a=A.b) already has a shape, while (a=A.b).a needs A.
+   A type function has the shape of its body: `type A = abs q -> A(q).b` is
+   `type A(q) = A(q).b`. */
 let needs_entries_of_itself = (ctx, name, body) => {
   let operands = ref([]);
   let on_variable = operand =>
@@ -43,7 +45,35 @@ let needs_entries_of_itself = (ctx, name, body) => {
       | None => ()
       }
     );
-  Typ.weak_head_normalize(~on_variable, ctx, body) |> ignore;
+  let rec go = (ctx, ty) => {
+    let ty = Typ.weak_head_normalize(~on_variable, ctx, ty);
+    switch (Typ.term_of(ty)) {
+    | TypAbs(params, body) =>
+      let (ctx, _, body) = Typ.under_binder(ctx, params, body);
+      go(ctx, body);
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => ()
+    };
+  };
+  go(ctx, body);
   operands^;
 };
 
