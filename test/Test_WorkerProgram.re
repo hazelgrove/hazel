@@ -451,7 +451,8 @@ let checking = () => {
 let same_evaluation = () => {
   let z =
     CorpusUtil.typed_zipper(
-      Test_WorkerServer.fib ++ "test 1 == 1 end; fib(^^probe(19)) + 1",
+      Test_WorkerServer.fib
+      ++ "test 1 == 1 end; let x = 19 in fib(^^probe(x)) + 1",
     );
   let z2 = Test_RoundtripFuzz.apply(z, Insert("2"));
   let sent = ref(empty);
@@ -480,7 +481,8 @@ let same_evaluation = () => {
           take_posted(),
           ~f=
             fun
-            | WorkerServer.ServerMessage.Result(r) => Some(r.response)
+            | WorkerServer.ServerMessage.Result(r) =>
+              Some(expand(copies, r.reuse, r.response))
             | Ack(_)
             | Stream(_)
             | Coverage(_)

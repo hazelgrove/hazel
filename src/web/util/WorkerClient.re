@@ -289,11 +289,12 @@ let rec setup_worker_message_handler = worker => {
             latest_request := None;
             /* Hand the result off first; benchmarking the other encodings
              * can take tens of ms and must not delay evaluation latency. */
-            copies :=
-              Request.finished(copies^, result.request_id, result.response);
+            let response =
+              Request.expand(copies^, result.reuse, result.response);
+            copies := Request.finished(copies^, result.request_id, response);
             latest.callbacks.on_result(
               ~value_answer=result.value_answer,
-              result.response,
+              response,
             );
             WorkerMetrics.record_response(result.request_id, msg);
             EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
