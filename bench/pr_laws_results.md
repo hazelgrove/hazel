@@ -6,12 +6,14 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 |---|---|---|
 | 988949 | E, S | `` let x = () in theorem _ = x in undefined ``<br>`` (let y = undefined in theorem _ = y in [], 781581) `` |
 | 699308 | E, S, A | `` let x = () in theorem _ = () in x ``<br>`` (module y = () in theorem() = () in y, 949812) ``<br>`` "of_alfa_exp [a() ==>" ~ " case a \| L(x) => 1 \| R(y) => (" ~ ") end] end", pasted as 3,2,1, then character 54 retyped entered, the first read otherwise is `\|` `` |
+| 984736 | E, S | `` module B = () in forall _ -> B ``<br>`` (let x = () in theorem() = x in (), 133952) `` |
 
 ## Laws
 
 - **E** — Evaluator.Properties :: Evaluator and stepper are consistent: any expressions, more
 - **S** — Evaluator.Properties :: Whichever offered step is taken, the result is the evaluator's: any expressions, more
 - **A** — Typing Order: Any Order :: reads as the text read whole, more
+- **B** — LabelSoundness :: A program gives the same whatever its label holes are filled with, more
 
 ## Prover
 
