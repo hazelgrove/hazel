@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cf00c94ecb05d662b7169ce8bd24511375e66fdf
+          ref: 6103a927accab1f916c0cec6c743e875be6dda06
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -18,21 +18,11 @@ jobs:
           path: .inputs/experiment
           sparse-checkout: .browser17
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: Adapton/adapton-ml
-          ref: f9d9d5429b8ce5a980d08f63e5b73b3a933924d0
-          path: .inputs/ml
-          persist-credentials: false
       - uses: ./.github/actions/setup-hazel-toolchain
       - run: |
           echo "Hazel dev base $(git rev-parse HEAD)"
           cp -R .inputs/experiment/.browser17 .
-          python3 .browser17/instrument.py
-          cp -R .inputs/ml/src src/adapton_ml
-          printf '(library (name adapton) (flags (:standard -w -a)))\n' > src/adapton_ml/dune
-          python3 .browser17/definitions.py
-          python3 .browser17/timer.py
+          python3 .browser17/modular.py
           dune build src --profile release
           tar -C _build/default/src/web/www -czf bundle.tgz .
       - uses: actions/upload-artifact@v4
@@ -44,8 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [folk, plan]
-        gap: [25, 65, 140, 260]
+        case: [adts, poly, probes, colors]
+        gap: [65]
     env:
       GAP: ${{ matrix.gap }}
       CASE: ${{ matrix.case }}
@@ -54,20 +44,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cf00c94ecb05d662b7169ce8bd24511375e66fdf
+          ref: 6103a927accab1f916c0cec6c743e875be6dda06
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: .inputs/experiment
           sparse-checkout: .browser17
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: matthewhammer/hazeljs-examples
-          ref: dc4751e10b580e98f58d5226b8d3071190a434c1
-          path: .inputs/examples
-          sparse-checkout: world/rules
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -80,8 +63,8 @@ jobs:
           .pw/bin/pip -q install playwright==1.55.0
           google-chrome --version
           python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
-          .pw/bin/python -u .browser17/debounce_sessions.py | tee browser.log
-          .pw/bin/python .browser17/debounce_stats.py . | tee summary.txt
+          .pw/bin/python -u .browser17/modular_sessions.py | tee browser.log
+          grep -n -E "225|delay_ms" $(find src -name StaticsTiming.re) || true
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
