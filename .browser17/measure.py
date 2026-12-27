@@ -129,46 +129,47 @@ def trace(b,cap,n,trial,keys):
     finally:
         ctx.close()
 
-with sync_playwright() as pw:
-    for n,stack_kib in [(100,None),(400,None),(1000,4096)]:
-        opts=['--disable-background-timer-throttling','--disable-renderer-backgrounding']
-        if stack_kib:
-            opts.append(f'--js-flags=--stack-size={stack_kib}')
-        b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=opts)
-        try:
-            for trial,order in enumerate([[-3,3,0],[0,3,-3],[-3,0,3],[3,0,-3]]):
-                previous=None
-                for cap in order:
-                    keys=['1',undo,redo,undo,'2','3',undo,undo,redo,redo,undo,undo,'4',undo]
-                    run=trace(b,cap,n,trial,keys)
-                    run['stack']=stack_kib
-                    with open('rows.jsonl','a') as out:
-                        print(json.dumps(run),file=out)
-                    check=[(r['sha'],r['diagnostics']) for r in run['rows']]
-                    if previous:
-                        assert previous==check,(previous,check)
-                    previous=check
-                    print('SUMMARY',n,trial,cap,round(run['before']['MiB'],2),round(run['after']['MiB'],2),
-                          ''.join(str(r['hit']) for r in run['rows']),
-                          [(k,*[round(statistics.median(r[col] for r in run['rows'] if r['key']==k),1)
-                                  for col in ['first','stat','settled']]) for k in [undo,redo]])
-            if n==100:
-                miss=trace(b,-1,n,4,['6',undo,redo])
-                print('EVICTED',json.dumps(miss))
-                assert all(not r['fast'] and not r['hit'] and r['stat']>=225 for r in miss['rows'])
-        except Exception:
-            import traceback
-            traceback.print_exc()
-            print("FAILED SIZE",n)
-            Path('probe.png').rename(f'probe{n}.png')
-        finally:
-            b.close()
-    for line in Path('rows.jsonl').read_text().splitlines():
-        run=json.loads(line)
-        for r in run['rows']:
-            expected=run['cap']!=0 and r['key'] in [undo,redo]
-            assert r['fast']==expected and bool(r['hit'])==expected, r
-            outcomes=[x['args'][0] for x in r['events'] if x['name']=='stat']
-            assert outcomes==([3 if run['cap']==-3 else 0,2] if expected else [0,0]),(run['n'],run['cap'],r)
-            assert r['count']==2 and (r['stat']<225 if expected else r['stat']>=225), r
-    assert Path('rows.jsonl').exists() and len(Path('rows.jsonl').read_text().splitlines())==36
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        for n,stack_kib in [(100,None),(400,None),(1000,4096)]:
+            opts=['--disable-background-timer-throttling','--disable-renderer-backgrounding']
+            if stack_kib:
+                opts.append(f'--js-flags=--stack-size={stack_kib}')
+            b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=opts)
+            try:
+                for trial,order in enumerate([[-3,3,0],[0,3,-3],[-3,0,3],[3,0,-3]]):
+                    previous=None
+                    for cap in order:
+                        keys=['1',undo,redo,undo,'2','3',undo,undo,redo,redo,undo,undo,'4',undo]
+                        run=trace(b,cap,n,trial,keys)
+                        run['stack']=stack_kib
+                        with open('rows.jsonl','a') as out:
+                            print(json.dumps(run),file=out)
+                        check=[(r['sha'],r['diagnostics']) for r in run['rows']]
+                        if previous:
+                            assert previous==check,(previous,check)
+                        previous=check
+                        print('SUMMARY',n,trial,cap,round(run['before']['MiB'],2),round(run['after']['MiB'],2),
+                              ''.join(str(r['hit']) for r in run['rows']),
+                              [(k,*[round(statistics.median(r[col] for r in run['rows'] if r['key']==k),1)
+                                      for col in ['first','stat','settled']]) for k in [undo,redo]])
+                if n==100:
+                    miss=trace(b,-1,n,4,['6',undo,redo])
+                    print('EVICTED',json.dumps(miss))
+                    assert all(not r['fast'] and not r['hit'] and r['stat']>=225 for r in miss['rows'])
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                print("FAILED SIZE",n)
+                Path('probe.png').rename(f'probe{n}.png')
+            finally:
+                b.close()
+        for line in Path('rows.jsonl').read_text().splitlines():
+            run=json.loads(line)
+            for r in run['rows']:
+                expected=run['cap']!=0 and r['key'] in [undo,redo]
+                assert r['fast']==expected and bool(r['hit'])==expected, r
+                outcomes=[x['args'][0] for x in r['events'] if x['name']=='stat']
+                assert outcomes==([3 if run['cap']==-3 else 0,2] if expected else [0,0]),(run['n'],run['cap'],r)
+                assert r['count']==2 and (r['stat']<225 if expected else r['stat']>=225), r
+        assert Path('rows.jsonl').exists() and len(Path('rows.jsonl').read_text().splitlines())==36
