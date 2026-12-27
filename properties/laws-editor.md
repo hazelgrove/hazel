@@ -84,17 +84,17 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 
 ### ExplainThis.decide does not crash (Test_ExplainThis.re:25)
 
-**Statement.** Whenever statics returns, deciding with initial docs and no indication and obtaining the color map must return normally for every info entry.
+**Statement.** Whenever static analysis returns, choosing the default explanation for each entry and reading its color map must finish without raising an exception.
 **Inputs.** 1000 small-name expressions of size parameter 12 (QCheck_Util.re:47–67, src/menhirParser/AST.re:860 onward).
 **Exceptions.** Any exception from statics passes at 34–35. An empty map requires nothing. Only the default choice is visited (12–22, 36–48), unlike the separate golden sweep at 135–166.
-**For us.** Readable yes | Claims more at 6–10 about any subterm, qualified at 30–33 | Weak against a crash confined to a fallback form, or always returning `NoDoc`.
+**For us.** Readable yes | Claims more no, 30–33 makes the exclusion explicit | Weak against a placeholder mismatch only in a manually chosen fallback. The separate golden sweep at 135–166 visits fallback decisions for its fixed examples.
 
 ### every toggle changes the arrow shown (Test_TypeProjToggle.re:115)
 
-**Statement.** For every expression or pattern info, the rendered mode text for each of Expected, Self and Dynamic must differ from that for the model returned by one direct ToggleDisplay update.
+**Statement.** For every recorded expression or pattern, switching once from each of the three stored display modes must change the text of the displayed arrow.
 **Inputs.** 50/100 small-name expressions of size parameter 15, static info only, dummy segment rendering (12–19, 38–72, 120–163). Test_Statics_Prelude.re:385 also checks unresolved types and, outside quick runs, ProgramEntries.re:20–174 checks existing evaluation entries, free names and probe coverage.
 **Exceptions.** Other info kinds pass. No dynamics, real click or requirement that either kind occur.
-**For us.** Readable yes for the toggle | Claims more no, 111–113 specifies the two kinds | Weak against broken click wiring or a cycle skipping a distinct reading while changing glyph each time.
+**For us.** Readable yes for the toggle | Claims more no, 111–113 specifies the two kinds | Weak against skipping a distinct reading for a pattern while still changing arrows. The cycle checks at 192–224 pin the exact sequence for an integer expression.
 
 ## Waiting for evaluation
 
