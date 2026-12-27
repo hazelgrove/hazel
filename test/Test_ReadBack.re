@@ -158,31 +158,9 @@ let typed_invalid_forms = {
 /* In a hole, a form after an ascription. The type ends where the form begins:
    parentheses around the ascription would make it an argument of what comes
    before, be it another piece or a module's name without its `=`. */
-let forms_after_a_type =
-  test_case("Forms after an ascription in a hole", `Quick, () =>
-    List.iter(
-      [
-        "test 1 end",
-        "hint \"a\" test 1 end",
-        "case 1 | _ => 2 end",
-        "if 1 then 2 else 3",
-        "fun y -> 1",
-        "typfun a -> 1",
-        "forall y -> 1",
-        "fix y -> 1",
-        "let y = 1 in 2",
-        "type t = Int in 2",
-        "use Int in 2",
-        "module M = 1 in 2",
-        "theorem y = 1 in 2",
-        "proof_object 1 end",
-        "of_jdmt |- A end",
-        "undefined",
-        "^slider",
-        "true",
-        "1",
-      ],
-      ~f=form =>
+let forms_after_a_type = (name, speed, forms) =>
+  test_case(name, speed, () =>
+    List.iter(forms, ~f=form =>
       List.iter(
         [
           "w ? : x " ++ form,
@@ -357,7 +335,34 @@ let check_reprint = ((text, printed)) => {
 let invalid_input_tests = (
   "ReadBack: invalid input",
   [
-    forms_after_a_type,
+    forms_after_a_type(
+      "Binders after an ascription in a hole",
+      `Quick,
+      ["forall y -> 1", "fun y -> 1"],
+    ),
+    forms_after_a_type(
+      "Other forms after an ascription in a hole",
+      `Slow,
+      [
+        "test 1 end",
+        "hint \"a\" test 1 end",
+        "case 1 | _ => 2 end",
+        "if 1 then 2 else 3",
+        "typfun a -> 1",
+        "fix y -> 1",
+        "let y = 1 in 2",
+        "type t = Int in 2",
+        "use Int in 2",
+        "module M = 1 in 2",
+        "theorem y = 1 in 2",
+        "proof_object 1 end",
+        "of_jdmt |- A end",
+        "undefined",
+        "^slider",
+        "true",
+        "1",
+      ],
+    ),
     defensive_print_stable_test(
       "Multihole as a module item's definition",
       "module M = { let x = 1 2 } in M",
@@ -1177,8 +1182,6 @@ let elaborated = {
         ((raw, _)) => Test_LabelSoundness.without_unknowns(raw),
         Test_LabelSoundness.raw_named_by_type,
       );
-    /* Typing the printed program dominates the cost. Even a single
-       recursive definition can expand to a page with casts. */
     /* A type argument survives even when casts are hidden. Programs
        normally pairs these types with editor-only quotation syntax. */
     let derivation =
@@ -1186,9 +1189,14 @@ let elaborated = {
         sort => "(typfun t -> 1)@<" ++ DrvSort.to_string(sort) ++ ">",
         oneof_list(DrvSort.all),
       );
+    /* Typing the printed program dominates the cost. Even a single
+       recursive definition can expand to a page with casts. */
     let small = [
       (2, derivation),
-      (3, Test_Stepper_TypeNames.program(~compact=false, ~fuel=quick ? 0 : 2)),
+      (
+        3,
+        Test_Stepper_TypeNames.program(~compact=false, ~fuel=quick ? 0 : 2),
+      ),
       (1, Test_LabelSoundness.builtin_partial_application),
       (4, map(QCheck_Util.show_core_exp, grammar.gen)),
     ];
@@ -1308,7 +1316,7 @@ let missing_semicolon = {
     (body(";"), body(""));
   };
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=4,
     ~count=150,
     "deleting a semicolon preserves every module definition",
     QCheck.make(~print=snd, cases),

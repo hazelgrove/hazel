@@ -108,7 +108,7 @@ let program = (~compact, ~fuel, random): string => {
   };
 
   /* A type that has a value in [scope]. */
-  let rec some_type = (~size=2, scope) => {
+  let rec some_type = (~size=compact ? 0 : 2, scope) => {
     let smaller = () => some_type(~size=size - 1, scope);
     switch (below(size == 0 ? 4 : 8)) {
     | 0 => Int
@@ -184,7 +184,18 @@ let program = (~compact, ~fuel, random): string => {
           x,
         );
       };
-    switch (fuel == 0 ? below(2) : 2 + below(9)) {
+    /* The panel types the whole term at every step. In short examples
+       put two binders around one operation, keeping the depth at three
+       without expanding a tree of calls. */
+    let choice =
+      if (fuel == 0) {
+        below(2);
+      } else if (compact && fuel > 1) {
+        8 + below(2);
+      } else {
+        2 + below(9);
+      };
+    switch (choice) {
     | 0 => made()
     | 1 => List.is_empty(held) ? made() : pick(held)
     | 2
@@ -447,12 +458,8 @@ let generated = (~fuel, ~count, ~compact=false, name) =>
   QCheck.Test.make(
     ~name,
     ~count,
-    ~max_gen=count * (compact ? 1000 : 1),
     QCheck.make(~print=Fn.id, program(~compact, ~fuel)),
     src => {
-      /* The panel types the whole term again at every step. Keep the
-         nesting depth but limit the text in the quick sample. */
-      QCheck.assume(!compact || String.length(src) <= 70);
       let term = AtOnce.exp(src);
       ProgramEntries.check_in_full_run(term);
       let (info, elab) = StandaloneProgram.statics_and_elab(term);
