@@ -141,6 +141,30 @@ let rec splice_first_list = (seg: Segment.t): Segment.t =>
 
 let splice_tests = [
   test_case(
+    "a row that does not read as cells keeps the others' cells",
+    `Quick,
+    () => {
+      let seg = parse_segment_exn({|[(1, 2), (3 +, 4)]|});
+      let spliced = splice_of_segment_exn(seg);
+      Alcotest.(
+        check(
+          list(string),
+          "the first row's cells",
+          ["1", "2"],
+          List.take(splice_texts(spliced), 2),
+        )
+      );
+      Alcotest.(
+        check(
+          string,
+          "the text reads back as written",
+          seg_text(seg),
+          seg_text(spliced),
+        )
+      );
+    },
+  ),
+  test_case(
     "splice_table_cells wraps each unlabeled cell value",
     `Quick,
     () => {
