@@ -551,14 +551,15 @@ let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
 /* Ask completion before stripping whitespace, including in a tile's
    children. A boundary ends the preceding form even when its two sides
    fit on one line. Give each side its own width decision. */
-let rec child_doc = (s: doc_context, child: Segment.t): doc => {
+let rec child_doc = (~case_body=false, s: doc_context, child: Segment.t): doc => {
+  let render = case_body ? case_body_doc : segment_to_doc;
   let part = seg =>
     switch (strip_whitespace(seg)) {
     /* Completion can drop a leading operator hole. A space after it
        would then indent the line and change which partition owns it. */
     | [Grout({ shape: Concave, _ }) as hole, ...rest] =>
-      Cat(piece_doc(hole), Group(segment_to_doc(s, rest)))
-    | pieces => segment_to_doc(s, pieces)
+      Cat(piece_doc(hole), Group(render(s, rest)))
+    | pieces => render(s, pieces)
     };
   switch (CanonicalCompletion.partition_segment(child)) {
   | [] => Empty
@@ -578,6 +579,19 @@ let rec child_doc = (s: doc_context, child: Segment.t): doc => {
     |> cats
   };
 }
+
+/* Split within a partition so an unfinished tile keeps its boundary.
+   A missing end leaves the same pieces after a bare case opener. */
+and case_body_doc = (s, pieces) =>
+  switch (split_at_next_rule(pieces)) {
+  | ([], _) => segment_to_doc(s, pieces)
+  | (before, rules) =>
+    let scrutinee = Group(segment_to_doc(s, before));
+    switch (rules) {
+    | [] => scrutinee
+    | _ => cats([scrutinee, HardBreak, segment_to_doc(s, rules)])
+    };
+  }
 
 /* On-demand tile decomposition: when segment_to_doc encounters a tile
    with children, decompose it into shards + child segments and build
@@ -913,7 +927,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Case) =>
     switch (triples) {
     | [(_, body_child, _)] =>
-      let inner = child_doc(s, body_child);
+      let inner = child_doc(~case_body=true, s, body_child);
       let tile_doc =
         Group(
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
@@ -1305,10 +1319,13 @@ and seg_loop =
     | [next, ..._] when is_right_convex(p) && is_paren_or_bracket(next) =>
       seg_loop(s, [p_doc, ...acc_rev], rest_after)
     | _ =>
-      seg_finish(
-        acc_rev,
-        cats([p_doc, following(p, segment_to_doc(s, rest_after))]),
-      )
+      let tail =
+        switch (p) {
+        | Tile({ form: Compound(Case), shards: [0], _ }) =>
+          case_body_doc(s, rest_after)
+        | _ => segment_to_doc(s, rest_after)
+        };
+      seg_finish(acc_rev, Cat(p_doc, following(p, tail)));
     };
   }
 
