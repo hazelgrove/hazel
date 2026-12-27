@@ -158,7 +158,7 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 **Statement.** Each program must have no reported static errors at representative IDs and evaluation must finish within 100,000 steps. In the slow sample at least half must exceed 20 counted steps and at least 2% must contain a type binder inserted by the checker.
 **Inputs.** 2/500 Programs.arb programs, size 5, shadowing, quotations and quantifiers enabled, stuck alternatives, own labels and module types disabled (Programs.re:13–21, 1355–81, 1525 onward, 1656).
 **Exceptions.** Lines 3–6 document exclusions. The result is discarded at 38. The step limit tests one slice (src/language/dynamics/Evaluator.re:635–657), and Test_ImplicitQuantificationLaws.re:1328 detects any implicit binder.
-**For us.** Readable yes | Claims more only in the failure message at 43, since a timeout does not prove divergence | Weak against a generator producing a well-typed division by zero if evaluation returns an error term within budget. Line 38 ignores that term.
+**For us.** Readable yes | Claims more no, lines 3–6 state the exclusions | Weak against a generated division by zero if evaluation returns an error term, since 38 ignores the result. The diagnostic at 43 also calls a budget overrun nontermination.
 
 ## Elaboration
 
@@ -167,7 +167,7 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 **Statement.** Static checking and translation to the internal language must finish without an exception for every sampled expression.
 **Inputs.** 10,000 curated small-name expressions with size parameter 50, then a separate law on 1000 derived Menhir expressions (QCheck_Util.re:47–67, 105–109).
 **Exceptions.** Neither catches exceptions. The derived generator uses default fuel 5, three levels (src/menhirParser/AST.re:645–658), without the loose-rule extension.
-**For us.** Readable yes for both | Claims more at 1219 and 1227 about every form, since loose rules require the separate option at QCheck_Util.re:105–109 | Weak against silently losing a label during translation. The example at 509 checks label preservation. One predicate at 487–499 serves both, and dropping either input family loses depth or forms.
+**For us.** Readable yes for both | Claims more at 1219 and 1227 about every form. Test_Grammar.re:85–91 and 225–230 explicitly exclude proof objects, proof types and several hole forms, and QCheck_Util.re:105–109 leaves loose rules off | Weak against silently losing a label during translation. The example at 509 checks label preservation. One predicate at 487–499 serves both, and dropping either input family loses depth or forms.
 
 ### No type in an elaborated term names an alias (Test_Elaboration.re:1795) and No type in an elaborated term names an alias, of every form (Test_Elaboration.re:1801)
 
