@@ -250,5 +250,10 @@ let ppx_size_budget: ref(int);
    a second. */
 let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+/* A module and a signature with one member each. */
+let gen_module_member:
+  (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+let gen_signature_member:
+  (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let arb_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(typ);
 let arb_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(exp);

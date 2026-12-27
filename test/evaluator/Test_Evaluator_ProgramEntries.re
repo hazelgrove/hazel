@@ -39,7 +39,7 @@ let random_laws = {
   /* A single program with nested definitions can take seconds to
      elaborate. Keep those in the full sample. */
   random_law(
-    ~quick=1,
+    ~quick=2,
     ~slow_cases=Programs.arb(options),
     ~count=500,
     "random programs",
@@ -50,7 +50,7 @@ let random_laws = {
   )
   /* Mostly ill typed */
   @ random_law(
-      ~quick=30,
+      ~quick=60,
       ~slow_cases=QCheck_Util.arb_exp(~minimal_idents=true, 30),
       ~count=1000,
       "random expressions",

@@ -109,7 +109,7 @@ let typed_invalid_forms = {
   let layout = ref(0);
   let total = ref(0);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=6,
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ~count=200,

@@ -680,6 +680,14 @@ let gen_full =
     with_ppx_size(size, st => tree(fuel, st));
 };
 let gen_typ_full = gen_full(gen_typ_sized);
+/* Exercise both sorts of item without spending the first level of
+   fuel reaching the enclosing module or signature. */
+let gen_module_member =
+  gen_full(n =>
+    QCheck.Gen.map(item => Module([item]), gen_mod_item_sized(n))
+  );
+let gen_signature_member =
+  gen_full(n => QCheck.Gen.map(item => Sig([item]), gen_sig_item_sized(n)));
 /* A closing angle immediately before a dot or equals can become a
    comparison. Draw the pair together, including in shallow programs. */
 let after_angle = (name, label) => {
@@ -706,9 +714,9 @@ let after_angle = (name, label) => {
 let module_in_signature = {
   open QCheck.Gen;
   let* x = Var.gen;
-  let* name = gen_module_name;
+  let* name = gen_mpat_sized(0);
   let+ typ = gen_typ_full(~fuel=1, ~size=2, ());
-  Asc(Var(x), Sig([SigItemModule(AscMPat(VarMPat(name), typ))]));
+  Asc(Var(x), Sig([SigItemModule(AscMPat(name, typ))]));
 };
 let gen_exp_full = {
   let all = gen_full(gen_exp_sized);
