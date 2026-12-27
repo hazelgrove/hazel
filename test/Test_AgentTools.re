@@ -87,7 +87,7 @@ let run_insert_at_program_boundary =
           ~before=z,
           Materialize.all(new_z, ~root=Exp),
         )
-        |> LocalReformat.go_region(~before_pieces),
+        |> LocalReformat.go_region(~root=Exp, ~before_pieces),
       );
     };
   };

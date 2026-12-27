@@ -244,7 +244,7 @@ let update =
             ~before=z,
             Materialize.all(new_z, ~root=Exp),
           )
-          |> LocalReformat.go_region(~before_pieces);
+          |> LocalReformat.go_region(~root=Exp, ~before_pieces);
         let new_editor_model = Editor.Model.mk(final_z, ~root=Exp);
         let new_code_with_statics =
           CodeWithStatics.Model.mk(new_editor_model);

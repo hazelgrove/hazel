@@ -233,7 +233,7 @@ let holds = ((input, width)) => {
   /* Also exercise the width parameter that Cmd-S leaves at its default. */
   let narrow = z =>
     CaretPreserving.transform(z, seg =>
-      seg |> SpaceNormalize.go |> PrettySegment.prettify(~width)
+      seg |> SpaceNormalize.go |> PrettySegment.prettify(~root=Exp, ~width)
     );
   /* A refused command leaves the buffer alone. The progress law and
      examples separately require successful edits. */
@@ -274,8 +274,8 @@ let corpus = () => {
         |> PersistentZipper.parse_text(~source=path, ~root=Exp)
         |> Option.value_exn
         |> Zipper.unselect_and_zip(~erase_buffer=true);
-      let once = PrettySegment.prettify(seg);
-      let twice = PrettySegment.prettify(once);
+      let once = PrettySegment.prettify(~root=Exp, seg);
+      let twice = PrettySegment.prettify(~root=Exp, once);
       if (!EditingPrelude.equal_segment(once, twice)) {
         fail("formatting twice changed " ++ path);
       };
@@ -303,7 +303,7 @@ let tests = [
               children: [child],
             }),
           ];
-          switch (PrettySegment.try_prettify(seg)) {
+          switch (PrettySegment.try_prettify(~root=Exp, seg)) {
           | None => fail("refused a partial substitution")
           | Some(out) =>
             check(bool, "same shards", true, Segment.equal(seg, out))

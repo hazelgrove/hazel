@@ -53,7 +53,8 @@ let format_hazel = (implicit_hole: string, width, path) => {
   | Some(zipper) =>
     let segment =
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let pretty_seg = Haz3lcore.PrettySegment.prettify(~width, segment);
+    let pretty_seg =
+      Haz3lcore.PrettySegment.prettify(~root=Exp, ~width, segment);
     let output =
       Haz3lcore.Printer.of_segment(
         ~holes=implicit_hole,

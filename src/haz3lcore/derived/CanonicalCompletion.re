@@ -333,11 +333,7 @@ let is_prefix_witness =
   switch (p) {
   | Tile(t) =>
     Option.exists(Tile.single_token(t), ~f=tok =>
-      Token.length(tok) < Token.length(shard_text)
-      && String.equal(
-           String.sub(shard_text, ~pos=0, ~len=Token.length(tok)),
-           tok,
-         )
+      Tile.begins_token(t, shard_text)
       && (
         Mold.is_infix_op(Tile.mold(t))
         && Form.is_infix_delimiter_op_prefix(tok)
@@ -1557,17 +1553,31 @@ let find_trailing_site =
     switch (r_nib.shape) {
     | Convex => None
     | Concave(_) =>
+      /* at a member level a concave grout is a missing `;` (is_member_sep), and
+         no place where the member list's closer was, nor an `in` after it: the
+         lines below it are members too. [lists]: the member lists open before
+         the piece at [j] */
+      let rec gaps = (lists, j) =>
+        j >= strong_end
+          ? []
+          : (
+            switch (pieces[j]) {
+            | Grout({ shape: Concave, _ }) when lists == 0 => [
+                j,
+                ...gaps(lists, j + 1),
+              ]
+            | Tile(t) when MemberLines.opens_members(t) =>
+              gaps(lists + 1, j + 1)
+            | Tile(t) when MemberLines.closes_members(t) =>
+              gaps(max(lists - 1, 0), j + 1)
+            | Grout(_)
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => gaps(lists, j + 1)
+            }
+          );
       let legal =
-        List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
-        |> List.filter(~f=j =>
-             switch (pieces[j]) {
-             | Grout({ shape: Concave, _ }) => true
-             | Grout({ shape: Convex, _ })
-             | Tile(_)
-             | Secondary(_)
-             | Projector(_) => false
-             }
-           )
+        gaps(at_members(l_nib.sort) ? 1 : 0, cursor)
         |> List.filter(~f=j => {
              let left = slice(cursor, j, seg);
              let right = slice(j + 1, strong_end, seg);
@@ -1636,8 +1646,12 @@ let place_trailing_shards =
     | Tile(t) => Tile.is_case_rule(t)
     | _ => false
     };
-  let wall_position = (seg: Segment.t, ~from: int): option(int) =>
-    List.findi(seg, ~f=(j, p) => j >= from && is_rule_piece(p))
+  let wall_position = (seg: Segment.t, ~from: int, ~member): option(int) =>
+    /* As for find_trailing_site, a member's missing = cannot take a
+       later member into its name, even where the name has no sort frontier. */
+    List.findi(seg, ~f=(j, p) =>
+      j >= from && (is_rule_piece(p) || member && Piece.is_semi(p))
+    )
     |> Option.map(~f=fst);
   /* The first rule after the `case` [t] at [pos] that is not its own: one on a
      line indented less than the rules before, or than the `case` itself, which
@@ -1735,7 +1749,13 @@ let place_trailing_shards =
                   Tile.is_case(t)
                     ? outer_rule(seg, ~pos)
                     : Sort.equal(l_nib.sort, Sort.Rul)
-                        ? None : wall_position(seg, ~from=cursor);
+                        ? None
+                        : wall_position(
+                            seg,
+                            ~from=cursor,
+                            ~member=
+                              at_members(sort) && Tile.open_member_name(t),
+                          );
                 switch (sort_clip, wall) {
                 | (Some(a), Some(b)) => Some(min(a, b))
                 | (Some(a), None) => Some(a)
@@ -2613,30 +2633,19 @@ and complete_segment_deep =
          complete_segment_deep(
            ~use_indent_heuristic,
            ~only_tile,
-           ~line=
-             Some(
-               at_members(sort) ? MemberLines.member_level(level) : level,
-             ),
+           ~line=Some(MemberLines.child_level(sort, level)),
            ~sort,
            child,
          )
        );
 
   /* the level of the line so far, and whether its indentation still runs */
-  let start =
-    switch (line) {
-    | Some(level) => (level, false)
-    | None => (0, true)
-    };
   let (_, completed) =
     List.fold_map(
       seg,
-      ~init=start,
-      ~f=((level, run), p: Piece.t) => {
-        let at =
-          Piece.is_linebreak(p)
-            ? (0, true)
-            : run && Piece.is_space(p) ? (level + 1, true) : (level, false);
+      ~init=MemberLines.line_start(line),
+      ~f=((level, _) as at, p: Piece.t) => {
+        let at = MemberLines.line_step(at, p);
         switch (p) {
         | Tile(t) =>
           let results = complete_children(~level, t);
@@ -3002,14 +3011,19 @@ let strip_edge_grout =
    root sort. [item] so re-molded and regrouted, when that changes it */
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
-    : option(Segment.t) => {
-  let r = Segment.remold(item, sort);
-  Segment.same_tiles(item, r)
-    ? None
-    : Some(
-        Segment.regrout(bounds(~follows), Segment.without_owed_spaces(r)),
+    : option(Segment.t) =>
+  /* Even if the molds agree, a projector may have lost the gap
+     in front of it when the preceding member was closed. */
+  if (has_tile(item)) {
+    let r =
+      Segment.regrout(
+        bounds(~follows),
+        Segment.without_owed_spaces(Segment.remold(~owed=[], item, sort)),
       );
-};
+    Segment.same_tiles(item, r) && Segment.equal(item, r) ? None : Some(r);
+  } else {
+    None;
+  };
 
 /* the editor rewraps the secondaries an open tile reaches on every key
    (a regrout): an item whose tiles are the ones a memo entry was made for,

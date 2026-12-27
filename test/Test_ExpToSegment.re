@@ -3283,6 +3283,7 @@ let result_display_test =
       let display = (e: Language.Exp.t) =>
         print_seg(
           PrettySegment.prettify(
+            ~root=Exp,
             ExpToSegment.exp_to_segment(
               ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
@@ -3836,7 +3837,7 @@ let as_result = (~core=CoreSettings.on, term: Exp.t): string =>
        ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.of_core(~inline=false, core),
      )
-  |> PrettySegment.prettify
+  |> PrettySegment.prettify(~root=Exp)
   |> print_seg;
 
 let result_text = (~show_ascriptions, ~show_fixpoints, src) =>

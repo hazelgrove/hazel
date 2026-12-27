@@ -21,6 +21,14 @@ let single_token = (t: t): option(Token.t) =>
   | _ => None
   };
 
+let begins_token = (t: t, tok: Token.t): bool =>
+  switch (single_token(t)) {
+  | Some(start) =>
+    Token.length(start) < Token.length(tok)
+    && String.is_prefix(tok, ~prefix=start)
+  | None => false
+  };
+
 /* Form predicates: each label below is spelled by exactly one
  * family, so these are plain form equality. Exception:
  * is_paren_shaped — the ["(",")"] label is shared by the Parens and
@@ -112,6 +120,13 @@ let has_end = (d: Direction.t, t) =>
   | Right => r_shard(t) == arity(t) - 1
   };
 
+/* A missing separator leaves the binder open only until its semicolon.
+   The next member starts in the enclosing Mod or Sig, even on the same line. */
+let open_member_name = (t: t) =>
+  Sort.is_member_list(t.sort)
+  && !has_end(Right, t)
+  && Form.is_member_label(label(t));
+
 let nibs = (t: t) => {
   let (l, _) = Mold.nibs(~index=l_shard(t), mold(t));
   let (_, r) = Mold.nibs(~index=r_shard(t), mold(t));
@@ -122,6 +137,10 @@ let shapes = (t: t) => {
   let (l, r) = nibs(t);
   (l.shape, r.shape);
 };
+
+/* an unclosed tile whose open interior is a member list (a module's `{`) */
+let opens_members = (t: t): bool =>
+  !has_end(Right, t) && Sort.is_member_list(snd(nibs(t)).sort);
 
 let to_piece = t => Tile(t);
 

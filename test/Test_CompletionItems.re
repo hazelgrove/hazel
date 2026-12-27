@@ -362,10 +362,18 @@ let member_programs = [
     `Typed("module M = {\n  let x = 1;\n  let y\n  let z = 4\n} in\nM.x"),
     1,
   ),
-  /* one typed on a line indented past the member continues it: an
-     expression's `let`, missing its `in` */
+  /* a `let` typed at a member line is a member's: the missing `;` is a
+     grout, and nothing is unfinished */
   (
-    "a `let` continuing a member",
+    "a missing `;`",
+    Sort.Exp,
+    `Typed("module M = {\n  let x = 1\n  let y = 2;\n  let z = 4\n} in\nM.x"),
+    0,
+  ),
+  /* The indented head opens as an expression. Per-member completion
+     recovers it before looking for a missing `in`. */
+  (
+    "a `let` indented past a member",
     Sort.Exp,
     `Typed(
       "module M = {\n  let x = 1\n    let y = 2;\n  let z = 4\n} in\nM.x",

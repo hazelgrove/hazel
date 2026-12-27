@@ -1492,15 +1492,16 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
    openers also depend on lines within a partition. Check the completed
    pieces that MakeTerm would see, including nested tiles and hole shapes.
    Grout.equal already disregards the fresh ids from regrouting. */
-let completion = seg =>
+let completion = (~root, seg) =>
   Segment.map_deep(
     strip_whitespace,
-    CanonicalCompletion.for_editor(~root=Exp, seg).completed_seg,
+    CanonicalCompletion.for_editor(~root, seg).completed_seg,
   );
 
 /* Main entry point: pretty-print a segment to fit within width columns */
 let try_prettify =
     (
+      ~root: Sort.t,
       ~width: int=default_settings.width,
       ~settings=default_settings,
       seg: Segment.t,
@@ -1515,7 +1516,10 @@ let try_prettify =
         },
         seg,
       );
-    Indentation.fix_indentation_in_segment(Indentation.level_map(out), out)
+    Indentation.fix_indentation_in_segment(
+      Indentation.level_map(~root, out),
+      out,
+    )
     |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
   };
   let out = render(seg);
@@ -1540,7 +1544,7 @@ let try_prettify =
           }
         ),
       );
-    if (Segment.equal(completion(seg), completion(out))
+    if (Segment.equal(completion(~root, seg), completion(~root, out))
         && Segment.equal(layout(out), layout(render(out)))) {
       Some(out);
     } else {
@@ -1549,8 +1553,8 @@ let try_prettify =
   };
 };
 
-let prettify = (~width=?, ~settings=?, seg) =>
-  try_prettify(~width?, ~settings?, seg) |> Option.value(~default=seg);
+let prettify = (~root, ~width=?, ~settings=?, seg) =>
+  try_prettify(~root, ~width?, ~settings?, seg) |> Option.value(~default=seg);
 
 /* === Legacy API (used by ExpToSegment.re) === */
 

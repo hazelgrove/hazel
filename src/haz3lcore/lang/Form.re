@@ -389,13 +389,8 @@ let annoying_delims = ["|>", "||", "::", "!=", "!=.", "**."];
 let is_annoying_delim = t =>
   List.mem(annoying_delims, t, ~equal=String.equal);
 
-/* Returns a list of all strings which are proper prefixes of
- * a non-leading alphanumeric concave delimiter of a compount form.
- * These are assigned a special backup infix-op mode, so that
- * when you're entering e.g. the `in` in a let, you don't get
- * disruptive switching between a convex variable and concaved
- * delimiter */
-let infix_delimiter_ops_prefixes: list(Token.t) =
+/* Words that continue a form, like `then` and `else`. */
+let infix_delimiter_words: list(Token.t) =
   forms
   |> List.filter_map(~f=((_, form: def)) => {
        switch ((form.mold.nibs |> snd).shape) {
@@ -415,8 +410,12 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
      })
   |> List.concat
   |> List.filter(~f=Token.is_potential_operand)
-  |> List.dedup_and_sort(~compare=Poly.compare)
-  |> List.concat_map(~f=Token.prefixes);
+  |> List.dedup_and_sort(~compare=Poly.compare);
+
+/* Including the complete words. While typing, all of these can
+   take the backup infix mold between operands. */
+let infix_delimiter_ops_prefixes: list(Token.t) =
+  List.concat_map(infix_delimiter_words, ~f=Token.prefixes);
 
 /* Symbolic analogue: proper prefixes of non-leading symbolic delimiters
  * of compound forms (`-` en route to `->`, `=` en route to `=>`), so
@@ -719,7 +718,12 @@ module Expansion = {
             && Option.is_none(in_sort(Exp, expansions))
             && Token.is_typ_var(t) => local
       | [_, ..._] as expansions =>
-        [local, parent, Exp]
+        /* The scrutinee and what stands between rules are expressions,
+           even directly in a module: `case let x = 1 in x | _ => 2 end`. */
+        (
+          Sort.equal(local, Rul)
+            ? [local, Exp, parent] : [local, parent, Exp]
+        )
         |> List.find(~f=sort => Option.is_some(in_sort(sort, expansions)))
         |> Option.value(~default=parent)
       };
@@ -857,6 +861,16 @@ let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
     || Sort.equal(mold.out, Exp)
     && Sort.equal(sort, Mod)
   );
+/* A form only a member level holds: every compound row of [label] is
+ * Mod or Sig sorted (`let =`, `type =`, `module =`, a sig's `let` and
+ * `module`). Only the compound rows: a one-token label (a sig's `let`)
+ * also spells that token's atomic molds, a variable's. */
+let is_member_label = (label: FormLabel.t): bool =>
+  switch (compound_defs(label)) {
+  | [] => false
+  | rows =>
+    List.for_all(~f=((_, m: Mold.t)) => Sort.is_member_list(m.out), rows)
+  };
 
 /* Candidate order breaks ties among junction-fitting molds during
  * remolding and picks the classified form, so the InfixDelimiterPrefix

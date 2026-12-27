@@ -111,7 +111,7 @@ let mk_example = str =>
   lazy(
     switch (Parser.to_segment(str, ~root=Exp)) {
     | None => []
-    | Some(seg) => Indentation.reindent_segment(seg)
+    | Some(seg) => Indentation.reindent_segment(~root=Exp, seg)
     }
   );
 

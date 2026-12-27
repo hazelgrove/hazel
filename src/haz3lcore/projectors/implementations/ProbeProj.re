@@ -332,7 +332,7 @@ let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 let pretty_seg_of_value =
     (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
   let seg = utility.exp_to_seg(~inline=false, exp |> DHExp.strip_ascriptions);
-  PrettySegment.prettify(~width, seg);
+  PrettySegment.prettify(~root=Exp, ~width, seg);
 };
 
 /* rich content at most this many rows renders IN the offside row;

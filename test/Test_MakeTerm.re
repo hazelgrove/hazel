@@ -610,7 +610,7 @@ let tests =
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
       /* Text over 100 characters is parsed in pieces split at whitespace; a
          split must not separate a type's `...` from its operand. */
-      test_case("A long ascription parses as a short one does", `Quick, () =>
+      test_case("A long ascription parses as a short one does", `Slow, () =>
         List.iter(
           ~f=
             n => {
@@ -1375,7 +1375,8 @@ x",
         () => {
           let seg = [Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex)];
           let wrapped = [Haz3lcore.Segment.parenthesize(seg)];
-          let _ = Haz3lcore.Segment.remold(wrapped, Haz3lcore.Sort.Exp);
+          let _ =
+            Haz3lcore.Segment.remold(~owed=[], wrapped, Haz3lcore.Sort.Exp);
           let _ = Haz3lcore.MakeTerm.go(wrapped);
           ();
         },
@@ -1501,6 +1502,18 @@ x",
             Alcotest.(list(string)),
             "item forms",
             ["ModLet", "ModLet"],
+            List.map(~f=mod_form, items),
+          )
+        | _ => Alcotest.fail("expected a module")
+        }
+      ),
+      test_case("An unfinished module name ends at its semicolon", `Quick, () =>
+        switch (parse_exp("{ module x; module y = () }").term) {
+        | Module(items) =>
+          check(
+            Alcotest.(list(string)),
+            "item forms",
+            ["ModuleMod", "ModuleMod"],
             List.map(~f=mod_form, items),
           )
         | _ => Alcotest.fail("expected a module")
@@ -1883,7 +1896,11 @@ x",
         `Quick,
         () => {
           let _ =
-            Haz3lcore.Segment.remold([rule_at_mod()], Haz3lcore.Sort.Rul);
+            Haz3lcore.Segment.remold(
+              ~owed=[],
+              [rule_at_mod()],
+              Haz3lcore.Sort.Rul,
+            );
           ();
         },
       ),
@@ -1988,7 +2005,7 @@ x",
               Alcotest.fail(name ++ ": expected Tile")
             };
             let remolded =
-              Haz3lcore.Segment.remold([piece], sort)
+              Haz3lcore.Segment.remold(~owed=[], [piece], sort)
               |> Haz3lcore.Segment.regrout(
                    Haz3lcore.Nib.Shape.(concave(), concave()),
                  );

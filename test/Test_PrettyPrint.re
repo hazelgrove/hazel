@@ -31,7 +31,8 @@ let format =
   switch (Parser.to_term(input, ~root=Exp)) {
   | Some(exp) =>
     let segment = segmentize(exp);
-    let pretty = PrettySegment.prettify(~width, ~settings, segment);
+    let pretty =
+      PrettySegment.prettify(~root=Exp, ~width, ~settings, segment);
     Printer.of_segment(~holes="?", pretty)
     |> Util.StringUtil.trim_trailing_whitespace;
   | None => failwith("Failed to parse: " ++ input)
@@ -45,12 +46,13 @@ let format_seg =
     : string => {
   switch (Parser.to_segment(input, ~root=Exp)) {
   | Some(segment) =>
-    let pretty = PrettySegment.prettify(~width, ~settings, segment);
+    let pretty =
+      PrettySegment.prettify(~root=Exp, ~width, ~settings, segment);
     /* Pretty output must be a fixpoint of Format: prettify defers
        linebreak indentation to Indentation.level_map, the editor's
        single indentation authority */
     let refixed = {
-      let map = Indentation.level_map(pretty);
+      let map = Indentation.level_map(~root=Exp, pretty);
       Indentation.fix_indentation_in_segment(map, pretty);
     };
     check(

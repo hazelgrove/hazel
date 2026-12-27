@@ -30,8 +30,10 @@ let layout: (int, int, list((int, mode, doc))) => list(output);
 /* None when the proposed layout of unfinished code fails its reading
    or stability check. prettify keeps the original segment in that case. */
 let try_prettify:
-  (~width: int=?, ~settings: settings=?, Segment.t) => option(Segment.t);
-let prettify: (~width: int=?, ~settings: settings=?, Segment.t) => Segment.t;
+  (~root: Sort.t, ~width: int=?, ~settings: settings=?, Segment.t) =>
+  option(Segment.t);
+let prettify:
+  (~root: Sort.t, ~width: int=?, ~settings: settings=?, Segment.t) => Segment.t;
 type pretty = Segment.t;
 let p_just: Segment.t => pretty;
 let (let+): ('a, 'a => 'b) => 'b;

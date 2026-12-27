@@ -390,6 +390,11 @@ module's unfinished member and an unfinished definition end there. A blank line
 ends them too, but not an unfinished `case` whose next line with content begins
 with a rule.
 
+In a module, a missing `;` counts as a `;`: whatever is indented like a member
+stays in the module, also while its `}` is not typed yet, and a line back at the
+left edge ends the module. `MemberLines` has these rules, for completion, for
+Format and for what is typed.
+
 ## Roundtripping Segments and Terms
 
 Terms record enough provenance to print back the segment they came

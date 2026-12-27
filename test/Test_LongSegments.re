@@ -66,7 +66,10 @@ let remold_tests =
       sort =>
         safe(
           "remold at " ++ Sort.show(sort),
-          on_each([words, lines, definition], Segment.remold(_, sort)),
+          on_each(
+            [words, lines, definition],
+            Segment.remold(~owed=[], _, sort),
+          ),
         ),
     [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
   );
@@ -84,7 +87,7 @@ let tests = (
           lazy([tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])]),
           lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
         ],
-        Segment.remold(_, Sort.Exp),
+        Segment.remold(~owed=[], _, Sort.Exp),
       ),
     ),
     safe(
@@ -107,9 +110,9 @@ let tests = (
           lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
         ],
         seg => {
-          ignore(Segment.remold(seg, Sort.Typ));
-          ignore(Segment.remold(seg, Sort.Pat));
-          Segment.remold(seg, Sort.Exp);
+          ignore(Segment.remold(~owed=[], seg, Sort.Typ));
+          ignore(Segment.remold(~owed=[], seg, Sort.Pat));
+          Segment.remold(~owed=[], seg, Sort.Exp);
         },
       ),
     ),
@@ -160,7 +163,7 @@ let tests = (
         [words, lines],
         seg => {
           let (l, r) = List.split_n(seg, n / 2);
-          ignore(Siblings.remold((l, r), Sort.Exp));
+          ignore(Siblings.remold(~owed=[], (l, r), Sort.Exp));
           Siblings.shapes((l, r));
         },
       ),
@@ -169,6 +172,7 @@ let tests = (
       "re-indent a new line, as after a paste",
       on_each([lazy([linebreak(), ...Lazy.force(words)])], seg =>
         LocalReformat.go_region(
+          ~root=Exp,
           ~before_pieces=Some(Id.Map.empty),
           Zipper.unzip(seg),
         )

@@ -10,6 +10,10 @@ let has_label: (t, FormLabel.t) => bool;
 let arity: t => int;
 let token: (t, int) => Token.t;
 let single_token: t => option(Token.t);
+/* Whether the tile is one token that the given one begins with and goes on
+   from, as `th` of `then`: what a delimiter is while it is typed. Which such
+   tiles count as a delimiter to come is each caller's to say. */
+let begins_token: (t, Token.t) => bool;
 let has_label_of: (t, Form.family) => bool;
 let is_comma: t => bool;
 let is_case_rule: t => bool;
@@ -30,6 +34,8 @@ let is_complete: t => bool;
 let l_shard: tile => int;
 let r_shard: tile => int;
 let has_end: (Util.Direction.t, tile) => bool;
+let open_member_name: t => bool;
+let opens_members: t => bool;
 let nibs: t => (Nib.t, Nib.t);
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
 let to_piece: tile => piece;

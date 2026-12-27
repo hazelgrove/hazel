@@ -215,8 +215,9 @@ let programs = [
 /* The members of `Counter`, as a value of it shows. */
 let counter_value = "{ type T = Int; let start = 0; let next = fun n:Int:Int -> (n + 1):Int; let read = fun n:Int:Int -> n:Int }";
 /* The same where the signature is a hole at `type T`: the module's own definition
-   of T stays, and its other members are cast to the signature's types. */
-let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n }";
+   of T stays, and its other members are cast to the signature's types.
+   In particular read still promises Int after the unfinished type. */
+let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n:Int }";
 let list_of_two = value => "[" ++ value ++ ", " ++ value ++ "]";
 
 /* `type T` leaves a hole where T's definition goes. Only the editor's parser

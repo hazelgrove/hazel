@@ -20,13 +20,12 @@ type row = (expansion, Mold.t);
 let same_label_rank: (family, Sort.t) => int;
 let forms: list((family, def));
 let is_annoying_delim: string => bool;
-/* Returns a list of all strings which are proper prefixes of
- * a non-leading alphanumeric concave delimiter of a compount form.
- * These are assigned a special backup infix-op mode, so that
- * when you're entering e.g. the `in` in a let, you don't get
- * disruptive switching between a convex variable and concaved
- * delimiter */
-let infix_delimiter_ops_prefixes: list(string);
+/* Words that continue a form, like `then` and `else`. */
+let infix_delimiter_words: list(string);
+
+/* Including the complete words. While typing, all of these can
+   take the backup infix mold between operands. */
+let infix_delimiter_ops_prefixes: list(Token.t);
 let symbolic_delim_prefixes: list(Token.t);
 let is_infix_delimiter_op_prefix: Token.t => bool;
 let is_op_lexeme: Token.t => bool;
@@ -52,6 +51,8 @@ let compound_defs: FormLabel.t => list((family, Mold.t));
 let base_candidates: FormLabel.t => list((t, Mold.t));
 /* How many tokens' candidates are kept, which has a bound. */
 let remembered_tokens: unit => int;
+/* a form only a member level holds */
+let is_member_label: FormLabel.t => bool;
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
