@@ -221,7 +221,22 @@ let probe_play = (~file, ~name, ~upto, ~actions, ()) => {
         ignore(
           stamp("update " ++ label, () =>
             switch (UserLivelitEval.update_effects(value, model, a)) {
-            | Ok(_) => ()
+            | Ok(_) =>
+              switch (UserLivelitEval.of_foreign_ref(model)) {
+              | Some((id, _)) =>
+                switch (ForeignStore.find(id)) {
+                | Some(v) =>
+                  Printf.eprintf(
+                    "BISECT stored: %s\n%!",
+                    String.prefix(
+                      Exp.show(Exp.map_term(~f_exp=(_, e) => e, v)),
+                      1500,
+                    ),
+                  )
+                | None => ()
+                }
+              | None => ()
+              }
             | Error(e) => fail(e)
             }
           ),
