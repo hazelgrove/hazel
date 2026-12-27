@@ -425,8 +425,11 @@ let tests = (
     ),
     law("An arm surely covered by earlier arms is redundant", ((ty, arms)) => {
       let vs = values(ty);
-      /* A foreign arm can hide redundancy later, as in a Bool match
-         with true, false, (1 : ?) and _. On Void every arm is unreachable. */
+      /* An arm that fits no value can hide the redundancy of arms before
+         or after it. On (Bool, Bool), the last arm in (true, _), (false, _),
+         (_, _), ((1 : ?), _) hides the redundancy of the third. On Bool,
+         (1 : ?) in true, false, (1 : ?), _ hides the redundancy of the last.
+         On Void every arm is unreachable. */
       QCheck.assume(
         ty == void
         || List.for_all(arms, ~f=arm =>
