@@ -1962,6 +1962,58 @@ let action_sequences = {
   );
 };
 
+/* The rules of a `case` that is broken stay rules, where the same text read whole
+   has a loose `|` and `=>`, and a hole after the `end`. The exception
+   Misreadings.rule_of_a_case covers it. Once one fails, the fault is repaired:
+   strike it, and put the edit among `edits_of_delimiters`. */
+let rules_outlive_their_case = {
+  let shown = seg => {
+    let rules =
+      EditingPrelude.find_tiles(
+        t => Tile.is_case_rule(t) && Tile.is_complete(t),
+        seg,
+      );
+    (
+      Printer.of_segment(
+        ~holes="?",
+        ~concave_holes="~",
+        ~refractors=[],
+        holes_first(seg),
+      ),
+      List.length(rules),
+    );
+  };
+  List.map(
+    [
+      (
+        ("case x | a => 0 end", Key(0, Util.Direction.Right)),
+        "ase~ x | a => 0 end",
+        "ase~ x | a => 0 end?",
+      ),
+      (
+        ("case x | a => 0 end", Key(5, Left)),
+        "casex | a => 0 end",
+        "casex | a => 0 end?",
+      ),
+    ],
+    ~f=((edit, left, whole)) =>
+    Alcotest.test_case(
+      "known fault: rules outlive their case: " ++ show_edit(edit),
+      `Quick,
+      () => {
+        let (text, z) = List.last_exn(steps(fst(edit), snd(edit)));
+        let check = Alcotest.(check(pair(string, int)));
+        check(
+          "after the edit, one rule",
+          (left, 1),
+          shown(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+        );
+        check("read whole, no rule", (whole, 0), shown(read_whole(text)));
+      },
+    )
+  );
+};
+
 /* From action sequences at seed 8. Once this fails, the fault is repaired:
    strike it and deselects_a_blank. */
 let wrapped_blank =
@@ -2682,6 +2734,22 @@ let edits_beside_decimals = [
   ("a.2", Over(Typed, 0, 1, "1")),
 ];
 
+/* A bracket or an `if` typed into a member of a module or of a signature, whose
+   sort is not the body's (#2575). */
+let edits_of_members = [
+  ("module M = { type T = Int } in 1", Type(22, "+A(")),
+  ("module M = { type T = +A(Int } in 1", Type(28, ")")),
+  ("let M = { type T = Int } in 1", Type(19, "+A(")),
+  ("module M : { type T = Int } = { type T = Int } in 1", Type(22, "+A(")),
+  ("module M = { let x = foo } in 1", Type(22, "(")),
+  ("module M = { module N = foo } in 1", Type(25, "(")),
+  ("module M = { foo } in 1", Type(14, "(")),
+  ("module M = { let x = 1; foo } in 1", Type(25, "(")),
+  ("module M = { foo } in 1", Type(13, "f(")),
+  ("module M = { type T = Int } in 1", Type(25, " if")),
+  ("type T = Int in 1", Type(12, " if")),
+];
+
 /* A key typed into symbols, or into a number, cuts all that touches it as typed
    from the left: `++` `>` `>`, and `12a` `.` `5`. */
 let edits_into_a_run = [
@@ -3391,6 +3459,16 @@ let strings_over_lines = [
   ("\"a\\\"++\"\nb\"", "\"a\\\nb\""),
 ];
 
+let value_of = z => {
+  let (_, elaborated) =
+    Statics.mk(
+      settings,
+      Builtins.ctx_init(Some(Int)),
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    );
+  Test_MenhirFuzz.print_core(Test_Evaluator_Prelude.evaluate(elaborated));
+};
+
 /* Pasted, loaded, and saved and loaded again, and `typed` too if it can be, the
    text stays as it is and has the value. */
 let has_value = (~typed, (text, value)) =>
@@ -3404,19 +3482,7 @@ let has_value = (~typed, (text, value)) =>
           text,
           print(Zipper.zip(z)),
         );
-        let (_, elaborated) =
-          Statics.mk(
-            settings,
-            Builtins.ctx_init(Some(Int)),
-            MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
-          );
-        Alcotest.(check(string))(
-          entry,
-          value,
-          Test_MenhirFuzz.print_core(
-            Test_Evaluator_Prelude.evaluate(elaborated),
-          ),
-        );
+        Alcotest.(check(string))(entry, value, value_of(z));
       };
       let load = text =>
         PersistentZipper.parse_text(~source="test", ~root=Exp, text)
@@ -3430,6 +3496,77 @@ let has_value = (~typed, (text, value)) =>
       check("loaded", loaded);
       check("saved and loaded", load(PersistentZipper.to_string(loaded)));
     },
+  );
+
+/* A space makes a word a `case`, and the bars and arrows after it its rules
+   (#1955). */
+let space_after_case = {
+  let text = "let xs = 1 in casexs | 1 => 2 | _ => 3 end";
+  let edit = Type(18, " ");
+  [
+    edit_case(`Quick, (text, edit)),
+    Alcotest.test_case(show_edit((text, edit)) ++ " is 2", `Quick, () =>
+      Alcotest.(check(string))(
+        "value",
+        "2",
+        value_of(snd(List.last_exn(steps(text, edit)))),
+      )
+    ),
+  ];
+};
+
+/* What is cut from between the two, and pasted back, reads whole. The `)` that
+   it leaves closes the bracket of the type while it is pasted (#2308). */
+let cut_and_pasted_back = ((left, cut, right)) =>
+  Alcotest.test_case(
+    left ++ "[" ++ cut ++ "]" ++ right,
+    `Quick,
+    () => {
+      let text = left ++ cut ++ right;
+      let from = String.length(left);
+      let until = from + String.length(cut);
+      let selected =
+        Zipper.unzip(read_whole(text))
+        |> move_to(from)
+        |> select_until(from, until);
+      let copied =
+        Printer.copied(~shown=false, ~holes="", ~concave_holes="", selected).
+          text;
+      Alcotest.(check(string))("copied", cut, copied);
+      let rest = perform(selected, Cut);
+      Alcotest.(check(string))(
+        "left by the cut",
+        left ++ right,
+        print(Zipper.zip(rest)),
+      );
+      Alcotest.(check(option(string)))(
+        "pasted back",
+        None,
+        difference(text, read_whole(text), perform(rest, Paste(copied))),
+      );
+    },
+  );
+
+let cut_across_a_type =
+  List.map(
+    ~f=cut_and_pasted_back,
+    [
+      ("", "let f: (Int) = g(x", ") in f"),
+      ("", "let f: (Int) = fun x -> (x", ") in f"),
+      ("", "let f: (Int) = if a then b else (c", ") in f"),
+      ("", "let f: (Int) = case a | b => (c", ") end in f"),
+      ("", "let f: (Int) = fix g -> (g", ") in f"),
+      ("", "let f: (Int) = fun a -> if b then c else (d", ") in f"),
+      ("", "let f: (Int) = if a then if b then c else d else (e", ") in f"),
+      ("", "let f: (Int) = fun a -> fun b -> fun c -> (d", ") in f"),
+      ("", "let f: (Int) = let b = f(a", ") in b in f"),
+      ("", "let f: (Int) = let (x) = f(tl", ") in x in f"),
+      (
+        "",
+        "let partition_at : ([Int], Int) -> ([Int], [Int]) = fun (xs, x) -> case xs | [] => ([], []) | hd::tl => let (s, b) = partition_at(tl",
+        ", x) in (s, b) end in partition_at",
+      ),
+    ],
   );
 
 /* The parser of finished programs refuses these. */
@@ -4952,6 +5089,7 @@ let tests = [
     ],
   ),
   ("Typing Order: Histories", histories),
+  ("Typing Order: Cut And Pasted Back", cut_across_a_type),
   ("Typing Order: Suggestions", suggestions),
   ("Typing Order: Ranges", range_tests @ layout),
   (
@@ -5320,7 +5458,8 @@ let tests = [
         edits_around
         @ edits_beside_decimals
         @ edits_into_a_run
-        @ edits_of_delimiters,
+        @ edits_of_delimiters
+        @ edits_of_members,
         ~f=edit_case(`Quick, _),
       )
     @ List.map(edits, ~f=edit_case(`Slow, _))
@@ -5345,8 +5484,10 @@ let tests = [
     @ [projected]
     @ owed_spaces
     @ kept
+    @ space_after_case
     @ single_edits
     @ action_sequences
+    @ rules_outlive_their_case
     @ [wrapped_blank]
     @ digit_edits,
   ),
