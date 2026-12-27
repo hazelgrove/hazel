@@ -2569,7 +2569,9 @@ let qcheck_dependencies = {
           );
         let expected =
           Util.Maps.StringMap.equal(
-            Poly.equal, visible(before, previous), visible(now, current),
+            Poly.equal,
+            visible(before, previous),
+            visible(now, current),
           );
         let agrees = parent =>
           Bool.equal(
@@ -2577,10 +2579,14 @@ let qcheck_dependencies = {
             expected,
           );
         agrees(None)
-        && List.for_all([0, 1, 2], ~f=n => {
-          let tail = List.drop(current, n);
-          agrees(Some(project(now, tail))) && agrees(Some(project(before, tail)));
-        });
+        && List.for_all(
+             [0, 1, 2],
+             ~f=n => {
+               let tail = List.drop(current, n);
+               agrees(Some(project(now, tail)))
+               && agrees(Some(project(before, tail)));
+             },
+           );
       };
       let agrees = agrees_on(clean, now, current);
       /* Independent environments rarely differ in just one flag or type.
@@ -2589,39 +2595,35 @@ let qcheck_dependencies = {
         Util.Maps.StringMap.for_alli(
           clean,
           ~f=(~key, ~data) => {
-            let dirty =
+            let changed =
+                (~source=data.source, ~path=data.path, ~flag=Clean, ()) =>
               Util.Maps.StringMap.set(
                 clean,
                 ~key,
                 ~data={
-                  ...data,
-                  flag: Dirty,
+                  source,
+                  path,
+                  flag,
                 },
               );
+            let dirty = changed(~flag=Dirty, ());
             /* Store a dirty new binding via a parent. It must be
                clean when the next evaluation looks it up. */
-            let tail = List.filter(previous, ~f=((x, _)) => !String.equal(x, key));
+            let tail =
+              List.filter(previous, ~f=((x, _)) => !String.equal(x, key));
             let names = [(key, []), ...tail];
-            let parent = Some(project(Util.Maps.StringMap.remove(clean, key), tail));
+            let parent =
+              Some(project(Util.Maps.StringMap.remove(clean, key), tail));
             let extended = cache(~parent, dirty, names);
-            let changed = (data: provenance) =>
-              Util.Maps.StringMap.set(clean, ~key, ~data);
             let ascribed = t =>
-              Util.Maps.StringMap.set(
-                clean,
-                ~key,
-                ~data={
-                  ...data,
-                  path: [Ascribed(Typ.fresh(Atom(t)))],
-                },
-              );
+              changed(~path=[Ascribed(Typ.fresh(Atom(t)))], ());
             let before = ascribed(Int);
             let typed = cache(before, previous);
             let source = sources[Id.equal(data.source, sources[0]) ? 1 : 0];
             let path = List.is_empty(data.path) ? [ConsHead] : [];
             Option.is_some(hit(extended, clean, names))
-            && agrees_on(clean, changed({...data, source}), previous, prev)
-            && agrees_on(clean, changed({...data, path}), previous, prev)
+            && agrees_on(clean, changed(~source, ()), previous, prev)
+            && agrees_on(clean, changed(~path, ()), previous, prev)
             && agrees_on(clean, dirty, previous, prev)
             && agrees_on(before, before, previous, typed)
             && agrees_on(before, ascribed(String), previous, typed)
