@@ -1984,7 +1984,7 @@ let reads_otherwise = (~before: string, edit, text, z): bool => {
                    [0, 1],
                  ),
                ),
-               ("with", (Tok("with"), _, [0])),
+               ("with", (Tok("with") | TokInfix("with"), _, [0])),
              ) =>
              switch (edit) {
              | Copied(_, _, _) => again(word)
@@ -3509,6 +3509,10 @@ let tests = [
         ~speed=`Quick,
         "of_jdmt matched_sum with end",
         Copied(19, 24, 19),
+      ),
+      no_fault_case(
+        "of_jdmt matched_prod ? with ? end",
+        Copied(19, 33, 21),
       ),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
