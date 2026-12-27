@@ -122,15 +122,11 @@ EXERCISE_TEMPLATES = {
 
 # Reviewers asked to retain these APIs in 780d9e5b25 and #3619.
 KEPT_ON_PURPOSE = {
-    "src/language/grammar/Token.re": {"empty", "listlit_lbl", "mod_lbl"},  # #2389
-    "src/haz3lcore/tiles/Tile.re": {"sorted_children"},  # #2374
-    "src/language/term/Abbreviate.re": {"abbreviate_pat"},  # #2115
     # Keep constructors consistent across module patterns, modules and signatures.
-    "src/language/term/MPat.re": {"fresh", "temp"},
+    "src/language/term/MPat.re": {"temp"},
     "src/language/term/Mod.re": {"temp"},
-    "src/language/term/Sig.re": {"temp"},
     "src/haz3lcore/projectors/implementations/ProbeProj.re": {
-        "Debug.stack", "Debug.str",  # inspect probe samples
+        "Debug.str",  # inspect probe samples
     },
     "src/web/app/Log.re": {"to_actions"},  # inspect recorded actions
     "src/util/JsUtil.re": {"print_timestamp"},  # browser-local timestamps
@@ -514,7 +510,7 @@ class Analyzer:
         for s in self.openers(path, defline):
             m = MOD_PLAIN.match(s)
             if m:
-                mods.append(m.group(1))
+                mods.insert(0, m.group(1))
                 continue
             if MOD_SIG.match(s):
                 return "sig-module", mods
@@ -583,7 +579,7 @@ class Analyzer:
             scope, mods = self.scope_of(path, d.line, defindent)
             qual = ".".join(mods + [name])
             sup = []
-            if qual in KEPT_ON_PURPOSE.get(path, ()):
+            if kind == "DEAD" and qual in KEPT_ON_PURPOSE.get(path, ()):
                 sup.append("kept-on-purpose")
             if path in ENTRY_FILES or ENTRY_GLOB.match(path):
                 sup.append("entry-point")
@@ -706,6 +702,12 @@ def key(r):
     return f"{r['file']}::{r['qual']}"
 
 
+def stale_entries(rows):
+    expected = {(path, name) for path, names in KEPT_ON_PURPOSE.items() for name in names}
+    unused = {(r["file"], r["qual"]) for r in rows if r["kind"] == "DEAD"}
+    return sorted(expected - unused)
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Find definitions nothing references, via ocaml-index.",
@@ -729,7 +731,7 @@ and the blank exercise templates. See the module docstring for details.""",
     ap.add_argument(
         "--check",
         action="store_true",
-        help="with --baseline, exit 1 if any finding is not in the baseline",
+        help="with --baseline, exit 1 for new findings or stale KEPT_ON_PURPOSE entries",
     )
     ap.add_argument(
         "--write-baseline", metavar="FILE", help="write current findings as a baseline"
@@ -749,6 +751,14 @@ and the blank exercise templates. See the module docstring for details.""",
     check_freshness()
 
     rows, skipped = Analyzer(load_occurrences(indexes), build_module_map()).run()
+
+    stale = stale_entries(rows)
+    if stale:
+        print("KEPT_ON_PURPOSE entries now used or missing:", file=sys.stderr)
+        for path, name in stale:
+            print(f"  {path}::{name}", file=sys.stderr)
+        if args.check:
+            sys.exit(1)
 
     if args.write_baseline:
         kept = [r for r in rows if not r["sup"]]
