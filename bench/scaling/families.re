@@ -437,7 +437,7 @@ let all: list(t) = [
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
-    largest: 64,
+    largest: 256,
     probed: false,
   },
   {
@@ -449,7 +449,7 @@ let all: list(t) = [
         Printf.sprintf("let (x%d, y%d, r) = (%s, 1, 2)", i, i, lit(i))
       ),
     edit_after: middle_lit,
-    largest: 64,
+    largest: 256,
     probed: false,
   },
   {
