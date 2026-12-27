@@ -20,6 +20,7 @@ import os
 import statistics
 import subprocess
 import sys
+import time
 
 # See docs/performance.md for the calibration.
 BLOCK_PCT = 1
@@ -438,9 +439,6 @@ def compare_incr(base, head):
     for side in ("base", "head"):
         agg[side]["round_ratio"] = (statistics.median(ranges[side])
                                     if ranges[side] else None)
-    b_med, h_med = agg["base"]["round_ratio"], agg["head"]["round_ratio"]
-    ratio_pct = (100.0 * (h_med - b_med) / b_med
-                 if b_med and h_med is not None else None)
     return {
         # A wrong result is something found, even if no program could be timed.
         "available": any(r["base"] for r in rows) or bool(stale["head"]),
@@ -452,7 +450,6 @@ def compare_incr(base, head):
         "aggregate": agg,
         "ratio_programs": len(paired),
         "round_medians": ranges,
-        "ratio_pct": ratio_pct,
         # A wrong result on the head counts even if the base has it too.
         "significant": (bool(stale["head"])
                         or any(r["significant"] for r in rows)),
@@ -577,12 +574,22 @@ def compare_timings(base, head, rounds, reps):
 
 # Only the local --time experiment uses a timing to draw a conclusion.
 MAX_LOAD = 2.0
+# How long to wait for the load of the builds just before to go.
+SETTLE_S = 5 * 60
 
 
 def quiet_machine():
     load = os.getloadavg()[0]
     if load > MAX_LOAD:
         raise SystemExit(f"Use a quiet machine. One-minute load {load:.2f} exceeds {MAX_LOAD:g}.")
+
+
+def settle():
+    """perf-compare.sh has just built both sides, which alone puts the load
+    over the limit. Later samples refuse at once: that load is not ours."""
+    deadline = time.monotonic() + SETTLE_S
+    while os.getloadavg()[0] > MAX_LOAD and time.monotonic() < deadline:
+        time.sleep(5)
 
 
 def manual_difference(control, trial):
@@ -619,6 +626,7 @@ def manual_timing(args, js, scratch):
     if args.rounds < 5:
         raise SystemExit("Use at least five rounds for --time.")
     print(f"Use a quiet machine. Maximum one-minute load is {MAX_LOAD:g}.", flush=True)
+    settle()
 
     control = timing_experiment(args, scratch, "base-base", js["base"], js["base"])
     trial = timing_experiment(args, scratch, "base-head", js["base"], js["head"])
@@ -705,7 +713,7 @@ HARNESS_FILE = {"blocks": "bench/hazel_bench.re", "work": "bench/perf_work.re",
 NAME = {"blocks": "stage work", "work": "evaluator work",
         "incr": "incremental re-evaluation"}
 NOUN = {"blocks": "block counter", "work": "work counter",
-        "incr": "incremental harness", "time": "timing harness"}
+        "incr": "incremental harness"}
 
 
 def unavailable(m, harness):
@@ -733,7 +741,7 @@ def unavailable(m, harness):
     elif base["status"] == "unsupported":
         why = "the base's harness has no block counters"
     else:
-        why = "it is measured only once the work counter has run on both sides"
+        raise ValueError(f"no reason for {base['status']!r} and {head['status']!r}")
     return f"**⚠️ Not compared:** {why}.{last_line}"
 
 

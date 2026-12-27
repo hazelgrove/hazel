@@ -163,7 +163,7 @@ class Verdict(unittest.TestCase):
 
     def test_significant_report_names_what_was_not_compared(self):
         rep = report(work=pr.compare_work(work_side(a=1000), failed()),
-                     blocks=pr.compare_blocks(NOT_RUN, NOT_RUN))
+                     blocks=pr.compare_blocks({"status": "unsupported"}, NOT_RUN))
         self.assertEqual(pr.verdict(rep), "true")
         self.assertIn("ran.** Not compared: stage work. Advisory", opening(rep))
 
@@ -279,11 +279,31 @@ class Failures(unittest.TestCase):
 
 class BlockFailure(unittest.TestCase):
     OK = block_side(**{"let100/move": 100})
+
     def test_old_harness_has_no_counter(self):
         result = pr.compare_blocks({"status": "unsupported"}, NOT_RUN)
         rep = report(blocks=result)
         self.assertEqual(pr.verdict(rep), "incomplete: stage work")
         self.assertIn("no block counters", pr.render(rep))
+
+    def test_what_counts_as_a_count(self):
+        """measure_blocks on what a harness may write, on each side."""
+        for case, data, base, head in (
+                ("counts", {"blocks": {"x": 50}, "skipped": {}}, "ok", "ok"),
+                ("no counter", {"results": {"x": 1.5}}, "unsupported", "failed"),
+                ("none", {"blocks": {}}, "failed", "failed"),
+                ("zero", {"blocks": {"x": 0}}, "failed", "failed"),
+                ("not whole", {"blocks": {"x": 1.5}}, "failed", "failed"),
+                ("a benchmark raised", {"blocks": {"x": 50}, "skipped": {"y": "Failure"}},
+                 "failed", "failed")):
+            for side, expected in (("base", base), ("head", head)):
+                with self.subTest(case=case, side=side), \
+                        mock.patch.object(pr, "run_json", return_value=(data, None)):
+                    run = pr.measure_blocks("a.js", "scratch", side, 1, families=("f",))
+                    self.assertEqual(run["status"], expected)
+                    if expected == "failed":
+                        self.assertEqual(run["failure"]["kind"], "invalid")
+                        self.assertIn("f: ", run["failure"]["last_line"])
 
     def test_failure_keeps_evaluator_results(self):
         work = pr.compare_work(work_side(a=1000), work_side(a=2000))
@@ -566,6 +586,23 @@ class ManualTiming(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, f"exceeds {pr.MAX_LOAD:g}"):
                 pr.quiet_machine()
 
+    def test_waits_for_the_load_of_the_builds(self):
+        for loads, waits in (([9, 5, 1, 1], 2), ([1, 1], 0)):
+            with self.subTest(loads=loads), mock.patch.object(pr.time, "sleep") as sleep, \
+                    mock.patch.object(os, "getloadavg",
+                                      side_effect=[(load, 0, 0) for load in loads]):
+                pr.settle()
+                pr.quiet_machine()
+                self.assertEqual(sleep.call_count, waits)
+
+    def test_stops_waiting(self):
+        with mock.patch.object(pr.time, "sleep"), \
+                mock.patch.object(pr.time, "monotonic", side_effect=[0, 1, pr.SETTLE_S]), \
+                mock.patch.object(os, "getloadavg", return_value=(9, 0, 0)):
+            pr.settle()
+            with self.assertRaises(SystemExit):
+                pr.quiet_machine()
+
     def test_empty_control_stops_before_head(self):
         args = argparse.Namespace(rounds=5, reps=1, timeout=1, eval_bench=None,
                                   base_time_harness="head")
@@ -819,7 +856,6 @@ class CompareIncr(unittest.TestCase):
         i = pr.compare_incr(base, head)
         self.assertEqual(i["round_statuses"]["head"]["base.hz"], ["absent"] * 5)
         self.assertEqual(i["round_medians"], {"base": [0.5] * 5, "head": [0.5] * 5})
-        self.assertEqual(i["ratio_pct"], 0)
 
     def test_zero_scratch_time_removes_ratio_from_both_sides(self):
         common = incr_program("both.hz", [10.0], [5.0])
