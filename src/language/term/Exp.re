@@ -63,22 +63,9 @@ let equal = fast_equal;
 let annotation_trace = (e: t): IdTagged.annotation_trace =>
   Equality.annotation_trace(Exp(e));
 
-/* fast_equal plus annotation_trace. Recompute/caching gates must use this
-   variant or Equality.syntactic_with_annotations, or lexeme-only and
-   completion-only edits serve stale results (cf. IncrEval.reuse_check). */
-let fast_equal_with_annotations =
-  Equality.(
-    with_annotations(
-      equality({
-        ...syntactic_settings,
-        /* The trace has an entry for each parenthesis, but not where it is: it
-           is another program, with other samples, if one moves. */
-        ignore_parens: false,
-        ignore_projectors: true,
-      }),
-    )
-  ).
-    exp;
+/* The page must notice where a parenthesis or projector is, as well as
+   changes to lexemes and completion. A probe there can have a new value. */
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.exp;
 
 /* Whether two terms are the same term, one of them perhaps reached at
    runtime: a list built along another path carries a different element
