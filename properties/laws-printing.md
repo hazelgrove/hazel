@@ -267,3 +267,30 @@ Defined in 1083–1102,1161–72,2262–84, EditingPrelude 6, Segment 20–81.
 **Exceptions.** Rejection passes and perturbation can leave all spaces alone.  
 **For us.** Readable no, the same four checks follow a separate quote scanner | Claims more 2326,2342 excuse parse failures and 2300–12 need no actual edit | Weak or wrong dropping every comment during initial parsing passes if the resulting segment is stable.  
 Defined in 2289–2356,1083–1102,1161–72, Segment 20–81.
+
+### Completion on edited segments
+
+Keep this separate from the parser cases. It starts empty, exercises completion and uses weaker mold equality. All editor laws below use Test_RoundtripFuzz.apply (23–28), which retains the preceding zipper on either an action error or an exception. The seeded examples use edits_of and edited (124–140), moving up to 24 tokens left and applying 1–8 generated edits.
+
+### editor-action fuzz: completion roundtrip on reachable states (Test_RoundtripFuzz:262)
+**Statement.** After erasing the buffer, completion must finish all nested tiles and masked reading and reprinting must preserve grout-hidden text and the relaxed piece comparison.  
+**Inputs.** 10–60 action_of edits from empty, inserting from a fixed alphabet or whitespace, moving by character or deleting left.  
+**Exceptions.** Failed actions skipped. No projector commands. Ignore grout, accept any mold for incomplete original tiles and either two defined molds for the label or matching nib shapes for complete tiles. Lines 286–303 list past failures including seed 108 losing a parenthesis, without exempting them.  
+**For us.** Readable no, the mold flag changes several branches of recursive equality | Claims more 12–16 say strict molds but 162 disables that | Weak or wrong changing an incomplete tile's mold passes, as can switching between defined molds for one label.  
+Defined in 23–79,142–178,262–276, Test_ExpToSegment 1083, Segment 20–81,1462.
+
+## Reading edited programs
+
+### editor-action fuzz: a tile molded as a label is read as one (Test_RoundtripFuzz:230)
+**Statement.** Unless some found tile lacks shard zero, every found label ID must have a cached Label term and sort and remolding must preserve the set of label IDs.  
+**Inputs.** Ten label examples with label_edit insertions, deletions, moves, selections and wraps.  
+**Exceptions.** Failed actions skipped. One unmatched closer exempts the whole state, and tile search stops at projectors.  
+**For us.** Readable no, the bypass and the cache and remolding checks are separated | Claims more 231,239–248 exempt unrelated labels too, as in a program containing the closer discussed at 235–37 | Weak or wrong a wrong spelling alone passes, and an empty label set before and after remolding suffices.  
+Defined in 23–28,124–140,180–255, EditingPrelude 32–81.
+
+### editor-action fuzz: a parse repeats itself, and reuses the right skeletons (Test_MakeTerm:82)
+**Statement.** Two parses of the same completed segment with the same masks must structurally match in term, terms, term data, projectors and projector list, and for every sort each collected level with a skeleton must yield the freshly computed skeleton.  
+**Inputs.** Label examples plus module, signature, projector and judgment sources edited with Test_RoundtripFuzz.label_edit.  
+**Exceptions.** Skip failed edits and discard completion Assert_failure including the wrapped first delimiter in {let} x = 1 in 2. Skip levels without skeletons. For Mod or Sig with concave grout, skel_of recomputes.  
+**For us.** Readable no, the separate level collection and fallback determine which reuse is tested | Claims more 85,32–43 check results without requiring any reuse | Weak or wrong always recomputing passes, as does a deterministic wrong term if skeletons agree.  
+Defined in 22–106, Test_RoundtripFuzz 124–153,200–225, MakeTerm 288–305,2324–2343.
