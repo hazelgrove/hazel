@@ -551,6 +551,15 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* In a function that calls itself, whose parts are walked repeatedly
+     while the type of x is open. */
+  (
+    pair
+    ++ "let run : (a -> b) -> (a -> b) = fun f -> f in run(fun x -> let f = fun y -> if pair(1, true) == [1] then x else f(y) in f(0))",
+    [
+      "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
+    ],
+  ),
   /* The type of id's argument still contains a ?. Once it settles,
      the first branch is wrong and there is no conflict at p. */
   (

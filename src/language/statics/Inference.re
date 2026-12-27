@@ -261,7 +261,9 @@ let next = (t: t): known => {
           | Nothing => None
           }
         )
-        |> Id.Map.of_alist_exn;
+        /* A definition that calls itself is walked more than once for its
+           type, so one use can be listed twice. */
+        |> Id.Map.of_alist_reduce(~f=(why, _) => why);
       if (!Id.Map.is_empty(failures)) {
         let refused =
           List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
