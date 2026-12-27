@@ -1112,12 +1112,13 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
    Memoization is likely not a net win here anyway: the cache key is a full segment list
    (expensive structural comparison) and segments change on every edit, so hit rates
    are low. Revisit with profiling data if performance is a concern. */
-let skel = (~sort=Sort.Exp, seg) => {
+let indexed_pieces = seg =>
   seg
   |> List.mapi(~f=(i, p) => (i, p))
-  |> List.filter(~f=((_, p)) => !Piece.is_secondary(p))
-  |> Skel.mk(~sort);
-};
+  |> List.filter(~f=((_, p)) => !Piece.is_secondary(p));
+
+let skel = (~sort=Sort.Exp, seg) => Skel.mk(~sort, indexed_pieces(seg));
+let pending = (~sort, seg) => Skel.pending(~sort, indexed_pieces(seg));
 
 module Trim = {
   type seg = t;

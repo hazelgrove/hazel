@@ -398,6 +398,18 @@ let arb_tokens_with = (~often) => {
         oneof_list(gaps),
       )
     );
+  /* Give a later operator a chance to change a probe's argument,
+     with a possible cut between the two. */
+  let probed =
+    QCheck.Gen.(
+      map3(
+        (arg, sep, rest) =>
+          [("^^probe(" ++ arg ++ ")", " "), (sep, " "), ...rest],
+        oneof_list(["a + b", "a +", "f(x)", "let x in a", "a, b"]),
+        oneof_list([";", ";", "*", "+", ","]),
+        QCheck.gen(any),
+      )
+    );
   /* Keep descending after each comma. The ordinary token draw
      almost never repeats a split inside a new, unfinished child.
      Start with an outer cut for [that_are_cut] too. */
@@ -416,7 +428,12 @@ let arb_tokens_with = (~often) => {
   QCheck.(
     any
     |> set_gen(
-         Gen.oneof_weighted([(8, gen(any)), (1, operators), (2, nested)]),
+         Gen.oneof_weighted([
+           (8, gen(any)),
+           (1, operators),
+           (2, nested),
+           (2, probed),
+         ]),
        )
     |> set_print(tokens_text)
   );
@@ -514,6 +531,28 @@ let long = c => String.make(100, c);
 let tests = (
   "Parser: pieces read as the whole",
   [
+    same(
+      "a later probe can reach across multiplication",
+      ~min_segment_size=1,
+      "^^probe(1*2) * : ^^probe(+) => | ",
+    ),
+    Alcotest.test_case(
+      "a semicolon after a settled probe permits a cut",
+      `Quick,
+      () => {
+        let text = "^^probe(1+2); let x = 1 in x";
+        Alcotest.(check(bool))(
+          "cut",
+          true,
+          is_cut(~min_segment_size=1, text, ~root=Exp),
+        );
+        Alcotest.(check(bool))(
+          "whole",
+          true,
+          reads_as_whole(~min_segment_size=1, text, ~root=Exp),
+        );
+      },
+    ),
     same(
       "a probe on a sum before multiplication",
       ~min_segment_size=1,
