@@ -1195,6 +1195,158 @@ let unfinished_operands = {
     );
 };
 
+/* An unfinished program prints with nothing in it that nobody typed, and reads
+   back as the same program. */
+module Unfinished = {
+  /* THE PROPERTIES. [typed] is the program's own text as pieces, [printed] its
+     print, [term] what both are to be read as. */
+
+  /* What the pieces of a print are read as, once they settle in an editor. */
+  let read_pieces = (printed: Segment.t): Language.Exp.t => {
+    let concave = Nib.Shape.concave();
+    let pieces = Segment.regrout((concave, concave), printed);
+    MakeTerm.from_zip_for_sem(Zipper.unzip(pieces), ~root=Exp).term;
+  };
+
+  /* The print is read as the program it was printed from: its pieces, and its
+     text, where a hole is a `?`. */
+  let reads_back = (term: Language.Exp.t, printed: Segment.t): bool => {
+    let same = Test_Printed.Law.overlooking_parens.exp(term);
+    same(read_pieces(printed))
+    && same(
+         Option.value_exn(
+           Parser.to_term(EditingPrelude.print_seg(printed), ~root=Exp),
+         ),
+       );
+  };
+
+  /* Apart from space and parentheses, the print is what was typed. A hole that
+     only stands in the pieces is no text, a `?` is. */
+  let adds_nothing = (typed: Segment.t, printed: Segment.t): bool => {
+    let tokens = seg =>
+      String.filter(print_g(seg), ~f=c =>
+        !Char.is_whitespace(c)
+        && !List.mem(['(', ')'], c, ~equal=Char.equal)
+      );
+    String.equal(tokens(typed), tokens(printed));
+  };
+
+  /* Printing what the pieces are read as gives the same text. */
+  let stays = (print, printed: Segment.t): bool =>
+    String.equal(print_g(printed), print_g(print(read_pieces(printed))));
+
+  /* THE PROGRAMS: one to three lines. In each, one of the forms of [Written] up
+     to some delimiter, with its operands, which may be such forms themselves.
+     [wide]: also without its first delimiters, or one in the middle, and items
+     of a module. */
+  let gen = (~wide: bool): QCheck.Gen.t(string) => {
+    open QCheck.Gen;
+    let forms =
+      Array.append(Written.closed(Exp), Written.prefix(Exp))
+      |> Array.filter(~f=((delims, _)) =>
+           wide || !String.is_prefix(List.hd_exn(delims), ~prefix="{")
+         );
+    let rec operand = (sort: Sort.t, depth) => {
+      let atom = oneof_array(Written.atoms(sort));
+      switch (sort) {
+      | Exp when depth > 0 =>
+        let infix = oneof_list([" + ", " * ", ", "]);
+        oneof_weighted([
+          (3, atom),
+          (1, map3((l, op, r) => l ++ op ++ r, atom, infix, atom)),
+          (2, form(depth - 1)),
+        ]);
+      /* patterns and types are names here */
+      | _ => atom
+      };
+    }
+    and form = depth => {
+      let* (delims, sorts) = oneof_array(forms);
+      /* after the last delimiter, an expression */
+      let operand = i =>
+        operand(Option.value(List.nth(sorts, i), ~default=Sort.Exp), depth);
+      let closes = i => i > 0 && i >= List.length(sorts);
+      let n = List.length(delims);
+      let* first =
+        wide
+          ? oneof_weighted([(3, return(0)), (1, int_bound(n - 1))])
+          : return(0);
+      let* last = int_range(first, n - 1);
+      let* missing =
+        !wide || last - first < 2
+          ? return(None)
+          : oneof_weighted([
+              (2, return(None)),
+              (1, map(Option.some, int_range(first + 1, last - 1))),
+            ]);
+      let* ends = oneof_weighted([(3, return(closes(last))), (1, bool)]);
+      let* before =
+        first == 0 ? return([]) : map(x => [x], operand(first - 1));
+      let+ rest =
+        flatten_list(
+          List.map(
+            List.range(first, last + 1),
+            ~f=i => {
+              let delim =
+                Poly.equal(missing, Some(i))
+                  ? [] : [List.nth_exn(delims, i)];
+              i == last && ends
+                ? return(delim) : map(x => delim @ [x], operand(i));
+            },
+          ),
+        );
+      String.concat(~sep=" ", before @ List.concat(rest));
+    };
+    let line = oneof_weighted([(3, form(1)), (1, operand(Exp, 1))]);
+    let+ first = form(1)
+    and+ others =
+      list_size(
+        int_bound(2),
+        map2((++), oneof_list(["\n", "\n\n"]), line),
+      );
+    first ++ String.concat(others);
+  };
+
+  let holds_for = (text: string): bool => {
+    let typed = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+    /* A cut may take nothing, and [is_exception] says what a term leaves out. */
+    QCheck.assume(
+      !Segment.deep_tile_complete(typed) && !is_exception(typed),
+    );
+    let term = Option.value_exn(Parser.to_term(text, ~root=Exp));
+    List.for_all(
+      [true, false],
+      ~f=inline => {
+        let print =
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline),
+          );
+        let printed = print(term);
+        let holds = (property, name) =>
+          property
+          || QCheck.Test.fail_reportf(
+               "%s: %S printed as %S",
+               name,
+               text,
+               EditingPrelude.print_seg(printed),
+             );
+        holds(reads_back(term, printed), "reads_back")
+        && holds(adds_nothing(typed, printed), "adds_nothing")
+        && holds(stays(print, printed), "stays");
+      },
+    );
+  };
+
+  let law = (name, ~wide) =>
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=400,
+      name,
+      QCheck.make(~print=Fn.id, gen(~wide)),
+      holds_for,
+    );
+};
+
 /* A missing closer must not borrow a parenthesis added by the printer.
    Remove grouping from the input term, so printing has to put back the
    parentheses for the arithmetic even when a later type is unfinished. */
@@ -1286,7 +1438,10 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Printed Programs",
-    [stray_operators, ...unfinished] @ unfinished_operands @ printed_programs,
+    [stray_operators, ...unfinished]
+    @ unfinished_operands
+    @ Unfinished.law("an unfinished program prints as itself", ~wide=false)
+    @ printed_programs,
   ),
   (
     "Round-Trip: Fuzz",
