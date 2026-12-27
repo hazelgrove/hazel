@@ -4,7 +4,15 @@ open Zipper;
 open Poly;
 
 let local = (d: Direction.t, z: t): option(t) =>
-  if (z.caret == Outer) {
+  if (d != z.selection.focus
+      && !z.selection.smart_rounded
+      && z.selection.anchor_caret != Outer
+      && List.length(z.selection.content) == 1) {
+    /* Cross an anchor inside this token without dropping the token. */
+    Some(
+      Zipper.set_focus(z, d) |> Zipper.Caret.set(Outer),
+    );
+  } else if (z.caret == Outer) {
     Zipper.select(d, z);
   } else if (!Selection.is_empty(z.selection)) {
     /* The token under an inner focus already belongs to the range.

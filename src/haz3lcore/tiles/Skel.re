@@ -198,6 +198,29 @@ let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
   List.hd(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
 };
 
+/* The subtree rooted at the indicated operator, including the
+   operands inside a chain. Indices refer to the untrimmed segment. */
+let rec at = (i, tree) => {
+  let op = root(tree);
+  if (i == Aba.first_a(op)) {
+    Some(tree);
+  } else if (i < Aba.first_a(op)) {
+    switch (tree) {
+    | Post(l, _)
+    | Bin(l, _, _) => at(i, l)
+    | _ => None
+    };
+  } else if (i > Aba.last_a(op)) {
+    switch (tree) {
+    | Pre(_, r)
+    | Bin(_, _, r) => at(i, r)
+    | _ => None
+    };
+  } else {
+    List.find_map(Aba.get_bs(op), ~f=at(i));
+  };
+};
+
 let rec range = (skel: t): (int, int) =>
   switch (skel) {
   | Op(root) => (Aba.first_a(root), Aba.last_a(root))
