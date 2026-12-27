@@ -674,6 +674,21 @@ let stops_at_limit = (text, steps) => {
   };
 };
 
+/* The limit is looked at before the first key and after each one. Only what is
+   inside a string, a comment or a quoted label is read in one step. */
+let looks_after_each_key = (text, steps) => {
+  let keys = List.length(Token.to_list(text));
+  String.exists(text, ~f=c =>
+    Token.is_string_or_comment_delim(String.of_char(c))
+  )
+  || List.length(steps) > keys
+  || QCheck.Test.fail_reportf(
+       "%d looks at the limit for %d keys",
+       List.length(steps),
+       keys,
+     );
+};
+
 /* Each blank may revisit the whole prefix once per typing pass. */
 let blank_limit = n => 8 * (n + 2) * (n + 2);
 
@@ -712,6 +727,7 @@ let budget_law =
           recovered(result),
           recovered((seg, expected.refractors.manuals)),
         )
+        && looks_after_each_key(text, steps^)
         && stops_at_limit(text, steps^)
       };
     },
