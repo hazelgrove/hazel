@@ -753,6 +753,46 @@ let caret_move_maketerm_test = () => {
   );
 };
 
+/* What the page walks to find which code still waits, while an evaluation of a
+   chain of n definitions runs: over all batches of results, each part of the
+   program once, when it is finished. Walking the rest of the chain again for
+   each `let` that finished froze the page for seconds on 2,000 lines. */
+let waiting_code_test = () =>
+  List.iter(
+    [100, 200],
+    ~f=n => {
+      let (_, batches, _) =
+        Test_Evaluator_Incremental.eval_in_batches(
+          ~step_budget=100,
+          ~prev=IncrEval.empty,
+          EditorWork.statics(EditorWork.zipper_of(EditorWork.let_chain(n))).
+            term,
+        );
+      check(
+        bool,
+        Printf.sprintf("many batches for %d definitions", n),
+        true,
+        List.length(batches) >= n / 10,
+      );
+      let (walked, _) =
+        List.fold(
+          batches,
+          ~init=(0, IncrEval.empty_outbox),
+          ~f=((walked, seen), batch) => {
+            let finished = seen.completed;
+            let ids = IncrEval.visible_ids(~finished, batch.completed);
+            (walked + List.length(ids), IncrEval.merge_outbox(batch, seen));
+          },
+        );
+      within_budget(
+        Printf.sprintf("waiting code: terms walked, %d definitions", n),
+        ~what=Nodes,
+        ~budget=n * 9,
+        walked,
+      );
+    },
+  );
+
 let tests = (
   "PerfBudgets",
   [
@@ -813,6 +853,11 @@ let tests = (
       "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
       `Quick,
       caret_move_maketerm_test,
+    ),
+    test_case(
+      "Waiting code: a batch walks only what it finished",
+      `Quick,
+      waiting_code_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

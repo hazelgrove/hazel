@@ -117,8 +117,7 @@ let view_typ_with =
   /* Its names are read as the reader does, who sees no binder of them: one
      that means another binding there is tagged (Typ.show_vars_in). */
   | Some((tp, body)) when hide =>
-    let (_, tp, body) = Language.Typ.under_binder(ctx, tp, body);
-    let ctx = Language.(Typ.bind_unseen(ctx, TPat.binders_of(tp)));
+    let (_, _, body) = Language.Typ.under_binder(ctx, tp, body);
     plain(~ctx, body);
   | Some((tp, body)) =>
     let names =
