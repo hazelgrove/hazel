@@ -962,10 +962,22 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* Programs whose term does not say all of their text, or whose print takes
-   parentheses that make it another program:
-   - a signature's items beside other code, `1 : ({ let x = 1; x } && x)`, are a
-     hole that does not print the `{` and the `;`;
+/* Whether there are braces where a type belongs. A module's items in them,
+   `1 : ({ let x = 1; x } && x)`, are a hole that does not print the `{` and the
+   `;`, or that prints parentheses around an item. */
+let rec has_signature = (seg: Segment.t): bool =>
+  List.exists(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(ModBody), sort: Typ, _ }) => true
+    | Tile(t) => List.exists(t.children, ~f=has_signature)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
+/* Other programs whose term does not say all of their text, or whose print
+   takes parentheses that make it another program:
    - the space in a sum's `A (Int)`;
    - an `=` after an ascription that is not in parentheses takes all before it
      for a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses,
@@ -989,8 +1001,7 @@ let rec is_exception = (seg: Segment.t): bool => {
     | [_, ...rest] => has_spaced_argument(rest)
     | [] => false
     };
-  has(ModBody, Typ)
-  || has(TypeAsc, Exp)
+  has(TypeAsc, Exp)
   && has(TupleLabeled, Typ)
   || has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
@@ -1085,6 +1096,7 @@ let printed_programs =
       QCheck.assume(
         Segment.deep_tile_complete(seg)
         && !has_implied_operand(seg)
+        && !has_signature(seg)
         && !is_exception(seg),
       );
       let e = term(seg);
@@ -1273,20 +1285,23 @@ module Unfinished = {
 
   let law = (name, ~quick, ~count, ~settles, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
-    let excused = QuickAndSlow.aim("excused");
+    let signature = QuickAndSlow.aim("excused for a signature");
+    let code_for_name = QuickAndSlow.aim("for code as a type's name");
     QuickAndSlow.law(
       ~quick,
       ~count,
-      ~aims=[compared, excused],
+      ~aims=[compared, signature, code_for_name],
       name,
       QCheck.make(~print=Fn.id, programs),
       typed => {
         let seg = UnfinishedPrints.pieces(typed);
         /* a cut may take nothing */
         QCheck.assume(!Segment.deep_tile_complete(seg));
-        if (is_exception(seg)
-            || has_code_for_name(UnfinishedPrints.read(typed))) {
-          QuickAndSlow.reach(excused);
+        if (has_signature(seg)) {
+          QuickAndSlow.reach(signature);
+          true;
+        } else if (has_code_for_name(UnfinishedPrints.read(typed))) {
+          QuickAndSlow.reach(code_for_name);
           true;
         } else {
           QuickAndSlow.reach(compared);
@@ -1309,6 +1324,11 @@ module Unfinished = {
      print. Once one is repaired its test fails: then it belongs in
      IncompleteLayout. */
   let known_changes = [
+    (
+      "a module's item where a type belongs, below another type",
+      "f @< a\n{ let (x) = 1",
+      ("reads_back", "f @< a \n{ (let (x)=1)"),
+    ),
     (
       "a line that starts with `-` in an unclosed bracket of a type's definition",
       "{ type t = (\n- 1, 2",
