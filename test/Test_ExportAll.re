@@ -463,10 +463,24 @@ let share_roundtrip =
     },
   );
 
+let truncated_share = () => {
+  let scratch = Editors.Store.load_scratch(~settings);
+  with_query("name=Bad&share=100%25", () => {
+    let loaded = ScratchMode.integrate_share(~settings, scratch);
+    check(
+      bool,
+      "no change to the scratchpads",
+      true,
+      phys_equal(scratch, loaded),
+    );
+  });
+};
+
 let tests = (
   "ExportAll",
   share_roundtrip
   @ [
+    test_case("a cut-off share link is ignored", `Quick, truncated_share),
     test_case(
       "derivation doc slides are exported before Documentation is opened",
       `Quick,

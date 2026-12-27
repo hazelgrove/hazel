@@ -634,7 +634,12 @@ let integrate_share =
     let name =
       JsUtil.QueryParams.get_param("name")
       |> Option.value(~default="Unknown Share");
-    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
+    switch (StringUtil.decompress(data)) {
+    | text => add_shared(~settings, ~name, ~text, model)
+    | exception _ =>
+      prerr_endline("Ignoring share link with invalid URL encoding.");
+      model;
+    };
   };
 
 module Update = {
