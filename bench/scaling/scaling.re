@@ -308,7 +308,7 @@ let with_caret_at =
           | Some(shards) => ends_there(shards)
           | None => false
           },
-        Id.Map.to_alist(measured.chunk_of_id),
+        Id.Map.to_alist(Lazy.force(measured.chunk_of_id)),
       );
     Move.jump_to_side_of_id(Right, zipper, id);
   };

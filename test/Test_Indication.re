@@ -1160,7 +1160,7 @@ let walk = (program: string): list(string) => {
       Option.value_map(s, ~default=[], ~f=((_, id)) => form_ids(id))
     );
   let unreached =
-    Id.Map.to_alist(syntax.measured.chunk_of_id)
+    Id.Map.to_alist(Lazy.force(syntax.measured.chunk_of_id))
     |> List.filter_map(~f=((id, _)) =>
          List.mem(reached, id, ~equal=Id.equal)
          || Option.is_none(Measured.find_shards_by_id(id, syntax.measured))

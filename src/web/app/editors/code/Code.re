@@ -125,6 +125,7 @@ let view_tokens =
     (
       ~classes=no_classes,
       ~extras=no_extras,
+      ~chunk=?,
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
@@ -203,12 +204,11 @@ let view_tokens =
     );
   };
 
-  let measure_of = p => Measured.find_p(~msg="Text", p, measured);
-
   let of_secondary = (secondary: Secondary.t) =>
     switch (secondary.content) {
     | Whitespace(str) when String.equal(str, Token.linebreak) =>
-      let indent = measure_of(Secondary(secondary)).last.col;
+      let indent =
+        Measured.find_w(~chunk?, ~msg="Text", secondary, measured).last.col;
       let token = whitespace_token(DeferredLinebreaks.of_secondary(), indent);
       Node.text(lb_icon ++ token);
     | Whitespace(str) when String.equal(str, Token.space) =>
@@ -246,7 +246,8 @@ let view_tokens =
         [text({|⋱|})],
       )
     | _ =>
-      let indent = measure_of(Projector(pr)).last.col;
+      let indent =
+        Measured.find_pr(~chunk?, ~msg="Text", pr, measured).last.col;
       let size = DeferredLinebreaks.of_projector(pr, shape_map);
       let token =
         whitespace_token(size.row, size.row == 0 ? size.col : indent);
@@ -439,7 +440,7 @@ let buffer_chunks = (measured: Measured.t, ids) =>
     switch (Id.Map.find(measured.split, id)) {
     | Some((head, foot)) => Id.Set.add(Id.Set.add(anchors, head), foot)
     | None =>
-      switch (Id.Map.find(measured.chunk_of_id, id)) {
+      switch (Id.Map.find(Lazy.force(measured.chunk_of_id), id)) {
       | Some(anchor) => Id.Set.add(anchors, anchor)
       | None => anchors
       }
@@ -483,6 +484,7 @@ let view_chunked =
   let render = (~on_sort=?, ch: Measured.chunk, final: bool) => {
     let children =
       view_tokens(
+        ~chunk=ch,
         ~on_sort?,
         ~measured,
         ~settings,

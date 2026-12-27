@@ -139,6 +139,10 @@ let after_edits = (~root) => {
     ++ Sort.show(root),
     Fuzz.edits_of(programs),
     ((start, left, _) as case) => {
+      /* A layout can be read for the first time after later edits have
+         reused its chunks. Keep the first snapshot unobserved until then. */
+      let cache = M.Incr.mk_cache();
+      let first = ref(None);
       let previous: ref(option(CachedSyntax.t)) = ref(None);
       let path = ref([]);
       let observe = (action, z) => {
@@ -149,6 +153,17 @@ let after_edits = (~root) => {
             | None => CachedSyntax.init(~root, z)
             | Some(old) => recalculate(~root, z, old)
             };
+          let measured =
+            M.Incr.of_segment(
+              ~root,
+              ~cache,
+              syntax.segment,
+              Id.Map.empty,
+              Id.Map.empty,
+            );
+          if (Option.is_none(first^)) {
+            first := Some((syntax.segment, measured));
+          };
           check(~root, z, syntax);
           check_normalization(
             ~root,
@@ -180,6 +195,13 @@ let after_edits = (~root) => {
           ~edit=n => [Fuzz.wide_action_of(n)],
           case,
         ),
+      );
+      Option.iter(first^, ~f=((seg, measured)) =>
+        layout_agrees(
+          "earlier snapshot",
+          M.of_segment(seg, Id.Map.empty, Id.Map.empty),
+          measured,
+        )
       );
       true;
     },

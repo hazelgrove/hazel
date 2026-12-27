@@ -46,7 +46,7 @@ type chunk = {
 type t = {
   chunks: array(chunk),
   /* piece id -> owning chunk's anchor; a split tile maps to its foot */
-  chunk_of_id: Util.Id.Map.t(Util.Id.t),
+  chunk_of_id: Lazy.t(Util.Id.Map.t(Util.Id.t)),
   /* a tile split between an item's head and foot -> (head, foot) */
   split: Util.Id.Map.t((Util.Id.t, Util.Id.t)),
   /* anchor -> index in [chunks] */
@@ -56,10 +56,13 @@ type t = {
 /* a tile's shards; None when the tile is not measured, e.g. in a fold */
 let find_shards_by_id: (Util.Id.t, t) => option(Shards.t);
 let find_shards: (~msg: string=?, Tile.t, t) => Shards.t;
-let find_w: (~msg: string=?, Secondary.t, t) => measurement;
+/* A renderer walking a chunk can supply it for a token it contains.
+   This avoids forcing the program-wide index to draw a line break. */
+let find_w: (~chunk: chunk=?, ~msg: string=?, Secondary.t, t) => measurement;
 let find_g: (~msg: string=?, Grout.t, t) => measurement;
-let find_pr: (~msg: string=?, Base.projector, t) => measurement;
-let find_pr_opt: (Base.projector, t) => option(measurement);
+let find_pr:
+  (~chunk: chunk=?, ~msg: string=?, Base.projector, t) => measurement;
+let find_pr_opt: (~chunk: chunk=?, Base.projector, t) => option(measurement);
 let find_p: (~msg: string=?, Piece.t, t) => measurement;
 /* Whether the piece has a place on screen. The syntax inside a projector has
    none, and then `find_p` and the like raise. */

@@ -1275,10 +1275,7 @@ let cold_editor_tests = {
     ),
     budget(
       "Cold syntax after statics",
-      /* The measured chunks need a persistent index from each piece to
-         its chunk. It costs about 220k of the 455k calls on a cold read.
-         Later edits update only the changed bindings. */
-      ~budget=485000,
+      ~budget=255000,
       () => {
         let z = program();
         let st = statics(z);
@@ -1295,6 +1292,18 @@ let cold_editor_tests = {
            The measured paste builds a new program with fresh ids. */
         ignore(perform(Zipper.init(), paste));
         () => ignore(perform(z, paste));
+      },
+    ),
+    /* Drawing the rows needs no reverse map. Keep the cost of the first
+       arbitrary lookup in view even when a cold layout skips it. */
+    budget(
+      "First measured position by id",
+      ~budget=245000,
+      () => {
+        let z = program();
+        let s = syntax(z, statics(z));
+        let id = Piece.id(List.hd_exn(s.segment));
+        () => ignore(Option.value_exn(Measured.find_by_id(id, s.measured)));
       },
     ),
   ];

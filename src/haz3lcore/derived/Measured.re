@@ -554,7 +554,7 @@ type t = {
   /* piece id -> owning chunk's anchor (stable across repartitions,
      unlike indices); persistent, so old generations stay valid. A split
      tile maps to its foot, which applies its refractor rows */
-  chunk_of_id: Id.Map.t(Id.t),
+  chunk_of_id: Lazy.t(Id.Map.t(Id.t)),
   /* a tile split between a module's head and foot -> (head, foot) */
   split: Id.Map.t((Id.t, Id.t)),
   /* anchor -> index in [chunks] (rebuilt O(#chunks) per generation) */
@@ -628,7 +628,7 @@ let chunk_of_anchor = (anchor: Id.t, m: t): option(chunk) =>
   };
 
 let chunk_for_id = (id: Id.t, m: t): option(chunk) =>
-  switch (Id.Map.find(m.chunk_of_id, id)) {
+  switch (Id.Map.find(Lazy.force(m.chunk_of_id), id)) {
   | None => None
   | Some(anchor) => chunk_of_anchor(anchor, m)
   };
@@ -660,9 +660,20 @@ let shift_shards = (s: int, shards: Shards.t): Shards.t =>
 
 /* [id]'s binding in one of its chunk's maps, in absolute rows */
 let find_in =
-    (field: flat => Id.Map.t('a), shift: (int, 'a) => 'b, id: Id.t, m: t)
+    (
+      ~chunk=?,
+      field: flat => Id.Map.t('a),
+      shift: (int, 'a) => 'b,
+      id: Id.t,
+      m: t,
+    )
     : option('b) =>
-  switch (chunk_for_id(id, m)) {
+  switch (
+    switch (chunk) {
+    | Some(_) => chunk
+    | None => chunk_for_id(id, m)
+    }
+  ) {
   | Some(ch) =>
     Id.Map.find(field(ch.c_flat), id) |> Option.map(~f=shift(ch.c_start))
   | None => None
@@ -696,14 +707,18 @@ let find_shards_by_id = (id: Id.t, m: t): option(Shards.t) =>
   };
 let find_shards = (~msg="", t: Tile.t, m: t): Shards.t =>
   or_fail("find_shards", msg, find_shards_by_id(t.id, m));
-let find_w = (~msg="", w: Secondary.t, m: t): measurement =>
-  or_fail("find_w", msg, find_in(f => f.secondary, shift_m, w.id, m));
+let find_w = (~chunk=?, ~msg="", w: Secondary.t, m: t): measurement =>
+  or_fail(
+    "find_w",
+    msg,
+    find_in(~chunk?, f => f.secondary, shift_m, w.id, m),
+  );
 let find_g = (~msg="", g: Grout.t, m: t): measurement =>
   or_fail("find_g", msg, find_in(f => f.grout, shift_m, g.id, m));
-let find_pr_opt = (p: Base.projector, m: t): option(measurement) =>
-  find_in(f => f.projectors, shift_m, p.id, m);
-let find_pr = (~msg="", p: Base.projector, m: t): measurement =>
-  or_fail("find_pr", msg, find_pr_opt(p, m));
+let find_pr_opt = (~chunk=?, p: Base.projector, m: t): option(measurement) =>
+  find_in(~chunk?, f => f.projectors, shift_m, p.id, m);
+let find_pr = (~chunk=?, ~msg="", p: Base.projector, m: t): measurement =>
+  or_fail("find_pr", msg, find_pr_opt(~chunk?, p, m));
 let find_p = (~msg="", p: Piece.t, m: t): measurement =>
   try(
     p
@@ -815,10 +830,12 @@ let of_segment_inner =
     | [] => Id.invalid
     };
   let chunk_of_id =
-    List.fold_left(
-      ~f=(acc, id) => Id.Map.set(acc, ~key=id, ~data=anchor),
-      ~init=Id.Map.empty,
-      ids_of_flat(f),
+    lazy(
+      List.fold_left(
+        ~f=(acc, id) => Id.Map.set(acc, ~key=id, ~data=anchor),
+        ~init=Id.Map.empty,
+        ids_of_flat(f),
+      )
     );
   mk_chunked(
     ~chunk_of_id,
@@ -1314,7 +1331,7 @@ module Incr = {
      values never consult the cache) */
   type cache = {
     mutable gen: int,
-    mutable prev: option((Id.Map.t(Id.t), IdTbl.t(entry))),
+    mutable prev: option((Lazy.t(Id.Map.t(Id.t)), IdTbl.t(entry))),
     /* the last split tiles and their map */
     mutable split: (list((Id.t, (Id.t, Id.t))), Id.Map.t((Id.t, Id.t))),
   };
@@ -1329,13 +1346,13 @@ module Incr = {
 
   /* bindings grouped by owning anchor under [map], descending by id */
   let slices_of =
-      (map: Id.Map.t(Id.t), bindings: list((Id.t, 'a)))
+      (map: Lazy.t(Id.Map.t(Id.t)), bindings: list((Id.t, 'a)))
       : IdTbl.t(list((Id.t, 'a))) => {
     let h = IdTbl.create(8);
     List.iter(
       ~f=
         ((id, v)) =>
-          switch (Id.Map.find(map, id)) {
+          switch (Id.Map.find(Lazy.force(map), id)) {
           | Some(anchor) =>
             let cur =
               switch (IdTbl.find_opt(h, anchor)) {
@@ -1374,7 +1391,7 @@ module Incr = {
     let (prev_map, prev_entries) =
       switch (cache.prev) {
       | Some((m, e)) => (m, e)
-      | None => (Id.Map.empty, IdTbl.create(1))
+      | None => (Lazy.from_val(Id.Map.empty), IdTbl.create(1))
       };
     cache.gen = cache.gen + 1;
     let gen = cache.gen;
@@ -1429,67 +1446,78 @@ module Incr = {
           },
         parts,
       );
-    /* diff the previous chunk_of_id: drop the ids of the entries this
-       build didn't reach (vanished or rebuilt chunks), then add the
-       rebuilt ones' ids (O(changed), no dead ids). A chunk rebuilt under
-       its old anchor keeps most of its ids, which stay put */
-    let map = ref(prev_map);
-    /* A cold read has no ids to remove or preserve. Build the reverse
-       index directly, without a second copy in the change table. */
-    if (Id.Map.is_empty(prev_map)) {
-      List.iter(chunks, ~f=((anchor, _, e: entry, _)) =>
-        List.iter(e.e_ids, ~f=id =>
-          map := Id.Map.set(map^, ~key=id, ~data=anchor)
-        )
-      );
-    } else {
-      let rebuilt = IdTbl.create(64);
-      List.iter(
-        ~f=
-          ((anchor, _, e: entry, carried)) =>
-            if (!carried) {
+    /* A draw by row already knows the chunk. Until a lookup by id,
+       there is no reverse index to maintain. A deferred build reads
+       only this snapshot's immutable ids and splits, never a predecessor
+       thunk or a later generation's cache. Once built, patch it eagerly:
+       the diff reads e_gen while it still names this generation. */
+    let prev_map =
+      Lazy.is_val(prev_map) ? Lazy.force(prev_map) : Id.Map.empty;
+    let index = () => {
+      /* diff the previous chunk_of_id: drop the ids of the entries this
+         build didn't reach (vanished or rebuilt chunks), then add the
+         rebuilt ones' ids (O(changed), no dead ids). A chunk rebuilt under
+         its old anchor keeps most of its ids, which stay put */
+      let map = ref(prev_map);
+      /* A cold read has no ids to remove or preserve. Build the reverse
+         index directly, without a second copy in the change table. */
+      if (Id.Map.is_empty(prev_map)) {
+        List.iter(chunks, ~f=((anchor, _, e: entry, _)) =>
+          List.iter(e.e_ids, ~f=id =>
+            map := Id.Map.set(map^, ~key=id, ~data=anchor)
+          )
+        );
+      } else {
+        let rebuilt = IdTbl.create(64);
+        List.iter(
+          ~f=
+            ((anchor, _, e: entry, carried)) =>
+              if (!carried) {
+                List.iter(
+                  ~f=id => IdTbl.replace(rebuilt, id, anchor),
+                  e.e_ids,
+                );
+              },
+          chunks,
+        );
+        IdTbl.iter(
+          (anchor, old_e: entry) =>
+            if (old_e.e_gen != gen) {
               List.iter(
-                ~f=id => IdTbl.replace(rebuilt, id, anchor),
-                e.e_ids,
+                ~f=
+                  id =>
+                    switch (IdTbl.find_opt(rebuilt, id)) {
+                    | Some(a) when phys_equal(a, anchor) => ()
+                    | _ => map := Id.Map.remove(map^, id)
+                    },
+                old_e.e_ids,
               );
             },
-        chunks,
+          prev_entries,
+        );
+        IdTbl.iter(
+          (id, anchor) =>
+            switch (Id.Map.find(map^, id)) {
+            | Some(a) when phys_equal(a, anchor) => ()
+            | _ => map := Id.Map.set(map^, ~key=id, ~data=anchor)
+            },
+          rebuilt,
+        );
+      };
+      /* a split tile is in two chunks: it maps to its foot */
+      List.iter(
+        ~f=
+          ((id, (_, foot))) =>
+            switch (Id.Map.find(map^, id)) {
+            | Some(a) when phys_equal(a, foot) => ()
+            | _ => map := Id.Map.set(map^, ~key=id, ~data=foot)
+            },
+        splits,
       );
-      IdTbl.iter(
-        (anchor, old_e: entry) =>
-          if (old_e.e_gen != gen) {
-            List.iter(
-              ~f=
-                id =>
-                  switch (IdTbl.find_opt(rebuilt, id)) {
-                  | Some(a) when phys_equal(a, anchor) => ()
-                  | _ => map := Id.Map.remove(map^, id)
-                  },
-              old_e.e_ids,
-            );
-          },
-        prev_entries,
-      );
-      IdTbl.iter(
-        (id, anchor) =>
-          switch (Id.Map.find(map^, id)) {
-          | Some(a) when phys_equal(a, anchor) => ()
-          | _ => map := Id.Map.set(map^, ~key=id, ~data=anchor)
-          },
-        rebuilt,
-      );
+      map^;
     };
-    /* a split tile is in two chunks: it maps to its foot */
-    List.iter(
-      ~f=
-        ((id, (_, foot))) =>
-          switch (Id.Map.find(map^, id)) {
-          | Some(a) when phys_equal(a, foot) => ()
-          | _ => map := Id.Map.set(map^, ~key=id, ~data=foot)
-          },
-      splits,
-    );
-    let chunk_of_id = map^;
+    let chunk_of_id =
+      Id.Map.is_empty(prev_map) ? lazy(index()) : Lazy.from_val(index());
     let shape_slices = slices_of(chunk_of_id, shape_bindings);
     let refr_slices = slices_of(chunk_of_id, refr_bindings);
     List.iter(

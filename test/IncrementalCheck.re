@@ -59,9 +59,13 @@ let layout_agrees = (name, expected: M.t, measured: M.t) => {
   );
   require(
     name ++ " measured ids",
-    Id.Map.equal((_, _) => true, expected.chunk_of_id, measured.chunk_of_id),
+    Id.Map.equal(
+      (_, _) => true,
+      Lazy.force(expected.chunk_of_id),
+      Lazy.force(measured.chunk_of_id),
+    ),
   );
-  Id.Map.iteri(expected.chunk_of_id, ~f=(~key as id, ~data as _) =>
+  Id.Map.iteri(Lazy.force(expected.chunk_of_id), ~f=(~key as id, ~data as _) =>
     if (M.find_opt_by_id(id, expected) != M.find_opt_by_id(id, measured)
         || M.find_shards_by_id(id, expected)
         != M.find_shards_by_id(id, measured)) {
@@ -175,7 +179,7 @@ let check_drawn =
       seg,
       measured,
     ) => {
-  layout_agrees(name, M.of_segment(seg, shapes, rows), measured);
+  let cold = !Lazy.is_val(measured.M.chunk_of_id);
   let nodes =
     chunked_view(
       ~settings,
@@ -187,6 +191,13 @@ let check_drawn =
       ~term_data,
       measured,
     );
+  if (cold && List.is_empty(buffer_ids)) {
+    require(
+      name ++ " draws by row without an id index",
+      !Lazy.is_val(measured.chunk_of_id),
+    );
+  };
+  layout_agrees(name, M.of_segment(seg, shapes, rows), measured);
   check_html(
     name,
     measured,
