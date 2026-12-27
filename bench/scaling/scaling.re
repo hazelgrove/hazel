@@ -170,8 +170,8 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* The fast parser (menhirParser) has no derivations, so
-       these are typed in a character at a time. */
+    /* The fast parser (menhirParser) has no derivations, so these are typed in a
+       character at a time. */
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),

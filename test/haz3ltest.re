@@ -78,6 +78,7 @@ let suites =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ [Test_ModulePrinting.tests]
     @ [Test_TyVar.tests]
     @ Test_Typ.tests
     @ Test_TypForms.tests

@@ -963,7 +963,29 @@ and remold_mpat_uni =
       )
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None => (acc, shape, seg)
+      | None =>
+        /* A `?` has no form as a name. Where the name is expected it is the
+           name all the same, and what follows is still the binder's, as the
+           `:Int` of `module ?:Int`. */
+        let is_hole =
+          switch (Tile.label(t)) {
+          | [token] =>
+            Token.is_explicit_hole(token) || Token.is_llm_hole(token)
+          /* Any other number of delimiters is a form, not a hole. */
+          | _ => false
+          };
+        switch (shape) {
+        | Concave(_) when is_hole =>
+          let stray = remold_stray(shape, t);
+          remold_mpat_uni(
+            [Tile(stray), ...acc],
+            snd(Tile.shapes(stray)),
+            tl,
+            parent_sorts,
+          );
+        | Concave(_)
+        | Convex => (acc, shape, seg)
+        };
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some(t) =>
         switch (Tile.nibs(t)) {

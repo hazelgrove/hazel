@@ -1034,8 +1034,8 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             TyAlias(tp, t, e);
           },
           {
-            /* Module literal bound by a let. Members are value and type
-               items, and half of the types name one from before. */
+            /* Module literal bound by a let. Members are of every kind, and
+               half of the types name one from before. */
 
             let* name = gen_ident;
             let* sizes = gen_sized_array((n - 1) / 2);
@@ -1054,6 +1054,15 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                           let* tp = gen_tpat_alias;
                           let+ t = gen_typ_sized(size / 2);
                           ModItemType(tp, t);
+                        },
+                        {
+                          let+ e = self(size);
+                          ModItemExp(e);
+                        },
+                        {
+                          let* m = gen_constructor_ident;
+                          let+ e = self(size);
+                          ModItemModule(VarMPat(m), e);
                         },
                       ]),
                   sizes,
@@ -1119,6 +1128,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
     let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
     let gen_tpat = gen_tpat(~minimal_idents);
     let gen_tpat_binder = gen_tpat_binder(~minimal_idents);
+    let gen_tpat_alias = gen_tpat_alias(~minimal_idents);
     let leaf_nodes =
       oneof([
         return(StringType),
@@ -1230,6 +1240,34 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               let* t1 = self((n - 1) / 2);
               let+ t2 = self((n - 1) / 2);
               ProdExtension(t1, t2);
+            },
+            {
+              let* sizes = gen_non_empty_array(n - 1);
+              let+ items =
+                flatten_array(
+                  Array.map(
+                    ~f=
+                      size =>
+                        oneof([
+                          {
+                            let* x = gen_ident;
+                            let+ t = self(size);
+                            SigItemLet(AscPat(VarPat(x), t));
+                          },
+                          {
+                            let* tp = gen_tpat_alias;
+                            let+ t = self(size);
+                            SigItemType(tp, t);
+                          },
+                          {
+                            let+ m = gen_constructor_ident;
+                            SigItemModule(VarMPat(m));
+                          },
+                        ]),
+                    sizes,
+                  ),
+                );
+              Sig(Array.to_list(items));
             },
           ])
         },
