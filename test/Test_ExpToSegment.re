@@ -2720,6 +2720,10 @@ let hidden_fixpoint_tests = (
               Builtins.ctx_init(Some(Int)),
               Option.value_exn(Parser.to_term(src, ~root=Exp)),
             );
+          switch (elab.term) {
+          | Let(_, { term: FixF(_), _ }, _) => ()
+          | _ => fail("expected a recursive let with a fixpoint")
+          };
           let settings = {
             ...exp_to_segment_settings,
             show_ascriptions,
@@ -2727,12 +2731,9 @@ let hidden_fixpoint_tests = (
           };
           let printed =
             ExpToSegment.exp_to_segment(~settings, elab) |> print_seg;
-          check(
-            bool,
-            "no fix in " ++ printed,
-            false,
-            String.is_substring(printed, ~substring="fix"),
-          );
+          let expected =
+            show_ascriptions ? "let f = fun x:(?) -> f(x) in f" : src;
+          check(string, "whole recursive definition", expected, printed);
           let proof = Typ.fresh(ProofOf(elab));
           check(
             string,
