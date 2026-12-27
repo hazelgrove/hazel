@@ -33,3 +33,19 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 **Inputs.** 30 slow cases, 10–40 inserts, moves and backspaces from empty (Test_RoundtripFuzz.re:66–80), indentation skipping off, walk left then sweep right by character (262–287).  
 **Exceptions.** Action errors and exceptions skip setup edits or end a walk (46–51, 265–67), but fail an offered Tab. No action passes 133–36. Strict comparison is off even for the known replanning examples `?) x\na) ?` and `[ (\n i` (102–133). No overlap check with no owned chips (217–256).  
 **For us.** Readable no, the sweep combines an optional strict test with a separate layout algorithm | Claims more at 20–27, 103–108 and 430 | Weak because closing the wrong one of two gaps passes 147–166, and suppressing Tab can pass even with a bubble (183–202).
+
+## Piece identity and copies
+
+### the walks give what the old ones gave, and keep the rest (Test_MapPieceIdentity.re:644)
+
+**Statement.** For each update the piece, segment, local and restore results must structurally match the old walks, including IDs, with the same segment visit sequence and zipper visit multiset. Designated untouched parts must retain physical identity, projector model changes must match the old local update, and each of nesting, selection, projector and unfinished form must occur in at least 5% of targeted cases.  
+**Inputs.** 30 cases before long-run scaling. Printed expressions (Test_ParserPieces.re:68–86) or unfinished forms, up to 40 moves left, four edits, five selects and two fold attempts, one mostly tile target, eight transformations including copy, deletion, expansion and kind-wide changes (269–476).  
+**Exceptions.** Empty target sets pass uncounted, so zero targets also meets every minimum (660–704). Only tile children are traversed. Restore skips identity checks on repeated IDs and may rebuild sublists (609–622). Reversed segment transforms check content only. Local callbacks narrow to a matching neighbor (533–577).  
+**For us.** Readable no, `Old` (70–162), `keeps` (198–265) and `wrong_in` (506–626) use different notions of sameness | Claims more at 68–70 and 645 for restore | Weak against rebuilding all objects during restore whenever two shards share an ID.
+
+### a copy: same text, fresh ids, same probes, no completion (Test_Derivation.re:727)
+
+**Statement.** The refreshed zipper must print like the unbuffered source, share no enumerated piece ID with it, and retain the sorted pairs of first piece index and displayed manual entry with no extra manuals.  
+**Inputs.** 300 expression or derivation roots, 2–14 token and gap pairs (Test_ParserPieces.re:173–234), random manual probes plus one orphan, plain, attempted left selection or a comment or `+ 2` buffer (758–802).  
+**Exceptions.** Missing selection falls back to plain. Orphans drop out of the expected probes. Printer.re:105–115 under `src/haz3lcore/zipper` erases buffers. Segment.re:1677–85 includes projector syntax.  
+**For us.** Readable no, the observations at 804–835 depend on hidden printer and ID traversal rules | Claims more at 728, disjointness does not establish consistent renaming and no assertion inspects buffer state | Weak against a stale completion flag or merging two unprobed IDs in a plain `a + a` copy.
