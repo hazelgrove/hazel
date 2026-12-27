@@ -463,6 +463,7 @@ let act =
        nuclear option for weird missing-shard states */
     Parser.to_zipper(
       ~root,
+      ~loading=true,
       ~zipper_init=Zipper.init(),
       Printer.of_zipper(~holes="", z),
     )
@@ -734,27 +735,13 @@ let act =
       /* Preserve the positions of existing operand holes and their spaces
          on both sides of the caret while the parser reassembles the tile. */
       let protect_right = CompletionQuery.accepts_right_hole(z);
-      let protect =
-        List.map(
-          ~f=
-            fun
-            | Piece.Grout({ shape: Convex, _ } as g) =>
-              Zipper.protect_hole(g)
-            | p => p,
+      let (mark, restore) =
+        Zipper.hole_markers(
+          ~protect=_ => true,
+          ~added=id => !List.mem(old_markers^, id, ~equal=Id.equal),
+          (),
         );
-      /* They come back as they were, with the spaces they owe. */
-      let protected =
-        List.filter_map(
-          Siblings.zip(z.relatives.siblings),
-          ~f=
-            fun
-            | Piece.Grout({ shape: Convex, id, _ } as g) => Some((id, g))
-            | Grout(_)
-            | Tile(_)
-            | Secondary(_)
-            | Projector(_) => None,
-        )
-        |> Id.Map.of_alist_exn;
+      let protect = List.map(~f=mark);
       let (l, r) = z.relatives.siblings;
       let protected_z = {
         ...z,
@@ -764,23 +751,7 @@ let act =
         },
       };
       Parser.to_zipper(~root, ~was=z, ~zipper_init=protected_z, text)
-      |> Option.map(
-           ~f=
-             ZipperBase.MapPiece.go(p =>
-               switch (p) {
-               | Tile({ id, form: Tok(marker), _ })
-                   when
-                     String.equal(marker, Token.implicit_hole_marker)
-                     && !List.mem(old_markers^, id, ~equal=Id.equal) => [
-                   Piece.Grout(
-                     Id.Map.find(protected, id)
-                     |> Option.value(~default=Grout.mk(~id, Convex)),
-                   ),
-                 ]
-               | p => [p]
-               }
-             ),
-         )
+      |> Option.map(~f=restore)
       |> return(Cant_put_down);
     }
   | ApplyCompletion(All) => Ok(Materialize.all(z, ~root))
