@@ -16,6 +16,7 @@ let go:
     ~d: Util.Direction.t=?,
     /* A delimiter put down whole must stay a token of its own. */
     ~merge_tokens: bool=?,
+    ~deleted: bool=?,
     ~reassociate: Zipper.t => Zipper.t=?,
     Zipper.t,
     ~root: Sort.t
