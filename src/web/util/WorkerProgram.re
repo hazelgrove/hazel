@@ -251,6 +251,24 @@ let map_entries = (rows, f) => {
   );
 };
 
+/* Re-evaluating a module or signature seal mints fresh ids on its ModVal and
+   ModType items, so structural equality alone misses unchanged captures. Keep
+   every semantic and display-significant detail (closure env ids, floats,
+   written type names, lexemes), ignoring only fresh node ids. */
+let same_entry = (a: Sample.Env.entry, b: Sample.Env.entry) =>
+  phys_equal(a, b)
+  || Poly.equal(a, b)
+  || Binding.equal(a.binding, b.binding)
+  && (
+    switch (a.value, b.value) {
+    | (Val(x), Val(y)) =>
+      phys_equal(x, y) || Equality.syntactic_with_annotations.exp(x, y)
+    | (Opaque, Opaque) => true
+    | (Val(_), Opaque)
+    | (Opaque, Val(_)) => false
+    }
+  );
+
 let shorten = (copies, key, probes) =>
   switch (Map.find(copies.caches, key)) {
   | Some([(revision, old)]) =>
@@ -269,7 +287,7 @@ let shorten = (copies, key, probes) =>
               | [] => entry
               | [was, ...rest] =>
                 previous := rest;
-                if (phys_equal(was, entry) || Poly.equal(was, entry)) {
+                if (same_entry(was, entry)) {
                   refs := [i, ...refs^];
                   {
                     ...entry,

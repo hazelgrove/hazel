@@ -27,6 +27,36 @@ let program = (kind, n) => {
     ++ " + 423"
   | `Bound => list() ++ "let n = length(xs) in\nn + 423"
   | `Direct => list() ++ "length(xs) +\n423"
+  | `Signature =>
+    let sig_items =
+      String.concat(
+        ~sep=";\n",
+        List.init(n, ~f=i =>
+          if (i mod 5 == 0) {
+            Printf.sprintf("  type T%d = ?", i);
+          } else if (i mod 5 == 1) {
+            Printf.sprintf("  type T%d = Int", i);
+          } else {
+            Printf.sprintf("  let x%d : Int", i);
+          }
+        ),
+      );
+    let mod_items =
+      String.concat(
+        ~sep=";\n",
+        List.init(n, ~f=i =>
+          if (i mod 5 == 0 || i mod 5 == 1) {
+            Printf.sprintf("  type T%d = Int", i);
+          } else {
+            Printf.sprintf("  let x%d = %d", i, i);
+          }
+        ),
+      );
+    Printf.sprintf(
+      "module M : {\n%s\n} = {\n%s;\n  let unlisted = 99\n} in\nmodule N = M in\nN.x2 + 423",
+      sig_items,
+      mod_items,
+    );
   };
 };
 
@@ -108,12 +138,14 @@ let budget = (name, kind, n) => {
             let bytes = List.sum((module Int), sizes^, ~f=snd);
             let (_, value) = shown(page);
             let term = Int.of_string("423" ++ String.make(key, '1'));
-            check(
-              string,
-              "value",
-              Int.to_string(term + (Poly.equal(kind, `Chain) ? 1 : n)),
-              value,
-            );
+            let base =
+              switch (kind) {
+              | `Chain => 1
+              | `Signature => 2
+              | `Bound
+              | `Direct => n
+              };
+            check(string, "value", Int.to_string(term + base), value);
             check(
               bool,
               "same captures",
@@ -157,5 +189,10 @@ let tests = (
         budget(name, kind, n)
       )
     )
-  ),
+  )
+  @ List.map([32, 200], ~f=n =>
+      Alcotest.test_case("signature " ++ Int.to_string(n), `Quick, () =>
+        budget("signature", `Signature, n)
+      )
+    ),
 );
