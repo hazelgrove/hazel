@@ -22,27 +22,41 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
-/* The printed triggers omit display state. Collect syntax projector
-   models in print order, including those inside other projectors. */
+/* The printed triggers omit display state. Collect the models of manual
+   probes and syntax projectors in print order, including those inside other
+   projectors. The ids of the probed terms are left out: a text-backed
+   original mints fresh ones on every load. */
 let text_and_models = (z: Zipper.t) => {
   let models = ref([]);
+  let record = model => models := [model, ...models^];
   let projector_to_segment = (p: Base.projector) => {
-    models := [p.model, ...models^];
+    record(p.model);
     Triggers.projector_to_invoke(p);
   };
-  let text = MarkerParse.to_text(~projector_to_segment, z);
+  let refractor_seg_to_seg =
+    Triggers.refractor_seg_to_seg_with(
+      ~wrapper=({ kind, model }: Refractors.entry, seg) => {
+      record(model);
+      Triggers.refractor_to_invoke(~model, kind, seg);
+    });
+  let text =
+    MarkerParse.to_text(~projector_to_segment, ~refractor_seg_to_seg, z);
   (text, models^);
+};
+
+let changed = (~text, ~models, z) => {
+  let (current, current_models) = text_and_models(z);
+  !String.equal(current, text)
+  || !List.equal(String.equal, current_models, Lazy.force(models));
 };
 
 /* Leave untouched instructor cells to the exercise so later changes to
    the exercise are seen. Ignore caret, selection and transient probes. */
-let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) =>
-  Refractors.RefractorList.equal(
-    zipper.refractors.manuals,
-    original.refractors.manuals,
-  )
-  && Poly.equal(text_and_models(zipper), text_and_models(original))
-    ? None : Some(persist(zipper));
+let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) => {
+  let (text, models) = text_and_models(original);
+  changed(~text, ~models=lazy(models), zipper)
+    ? Some(persist(zipper)) : None;
+};
 
 /* A text-backed slide: the program text (a committed .hz file) is the
    only source. The empty zipper string marks the text path as
@@ -156,3 +170,11 @@ let unpersist = (persisted: t, ~root) =>
       from_backup_text(persisted.backup_text, ~root);
     };
   };
+
+/* For a built-in slide, read the original models only once, and only if
+   the text matches. Keep no parsed editor or generated ids. */
+let changed_from_source = (~root, source) => {
+  let text = StringUtil.strip_final_newline(source.backup_text);
+  let models = lazy(unpersist(source, ~root) |> text_and_models |> snd);
+  changed(~text, ~models);
+};

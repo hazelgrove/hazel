@@ -313,7 +313,66 @@ let a_non_theme_keeps_the_cached_theme = () => {
   );
 };
 
+let slide_models = () => {
+  let load = CM.Model.unpersist(~settings=Language.CoreSettings.on);
+  let defaults = CM.StoreConfig.default();
+  let original = load(defaults);
+  let zipper = (cell: Web.CellEditor.Model.t) =>
+    cell.editor.editor.state.zipper;
+  let edit = ((ct, cell)) => {
+    let z = zipper(cell);
+    let edited =
+      ZipperBase.MapPiece.go(
+        fun
+        | Projector(p) => [
+            Projector({
+              ...p,
+              model: p.model ++ " ",
+            }),
+          ]
+        | piece => [piece],
+        z,
+      );
+    check(bool, "edited projectors", false, phys_equal(z, edited));
+    check(
+      string,
+      "same text",
+      PersistentZipper.to_string(z),
+      PersistentZipper.to_string(edited),
+    );
+    (ct, Web.CellEditor.Model.mk(Editor.Model.mk(edited, ~root=Exp)));
+  };
+  let edited = {
+    ...original,
+    configs: List.map(original.configs, ~f=edit),
+  };
+  let saved = CM.Model.persist(edited);
+  List.iter(snd(saved), ~f=((name, cell)) =>
+    check(bool, name, true, Option.is_some(cell))
+  );
+  check(
+    bool,
+    "unchanged defaults",
+    true,
+    Poly.equal(defaults, CM.Model.persist(original)),
+  );
+  let programs = (m: CM.Model.t) =>
+    List.map(m.configs, ~f=((_, cell)) =>
+      PersistentZipper.persist(zipper(cell)).zipper
+    );
+  check(
+    bool,
+    "saved models survive reload",
+    true,
+    Poly.equal(programs(edited), programs(load(saved))),
+  );
+};
+
 let tests = [
+  (
+    "ConfigurationMode.models",
+    [test_case("save model-only changes", `Slow, slide_models)],
+  ),
   (
     "ConfigurationMode.default_source",
     List.map(

@@ -161,62 +161,81 @@ let probe_card_case = (name, source, card, expected) =>
     expected,
   );
 
-let model_save_case = (source, kind) =>
-  test_case(
-    "save a model edit in " ++ source,
-    `Quick,
-    () => {
+/* As in Test_Undo, a trailing space changes only the stored model. */
+let model_survives = (save, z, parsed: MakeTerm.t, kind, idx) => {
+  let model = (syntax: MakeTerm.t, z) =>
+    ProjectorPerform.model_at(
+      ~projector_list=syntax.projector_list,
+      ~projectors=syntax.projectors,
+      z,
+      kind,
+      idx,
+    )
+    |> Option.value_exn;
+  let changed = model(parsed, z) ++ " ";
+  let edited =
+    ProjectorPerform.go(
+      parsed.term_data,
+      SetModel(idx, kind, changed),
+      z,
+      parsed.projector_list,
+      ProjectorPerform.refractor_list(z),
+      ~elaborated=parsed.term,
+      ~root=Exp,
+    )
+    |> Result.ok
+    |> Option.value_exn;
+  String.equal(
+    PersistentZipper.to_string(edited),
+    PersistentZipper.to_string(z),
+  )
+  && Option.exists(
+       save(edited),
+       ~f=saved => {
+         let restored = PersistentZipper.unpersist(saved, ~root=Exp);
+         String.equal(
+           changed,
+           model(MakeTerm.from_zip_for_sem(restored, ~root=Exp), restored),
+         );
+       },
+     );
+};
+
+/* The same printed program gets new ids on reload. The manuals list is
+   ordered by when the probes were added, independently of their position. */
+let reload_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=200,
+    "a reload changes nothing, and changing any model survives a save",
+    Test_MenhirFuzz.arb_fuzzed,
+    ((text, choices)) => {
+      let source =
+        "let x = ^^probe("
+        ++ Test_MenhirFuzz.fuzz_whitespace(choices, text)
+        ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(1))";
       let original = parse(source);
-      let parsed = MakeTerm.from_zip_for_sem(original, ~root=Exp);
-      let model = z => {
-        let syntax = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-        ProjectorPerform.model_at(
-          ~projector_list=syntax.projector_list,
-          ~projectors=syntax.projectors,
-          z,
-          kind,
-          0,
-        )
-        |> Option.value_exn;
-      };
+      QCheck.assume(
+        String.equal(PersistentZipper.to_string(original), source),
+      );
       let save = PersistentZipper.persist_changed(~original);
-      check(bool, "unchanged", true, Option.is_none(save(original)));
-      let changed = model(original) ++ " ";
-      let edited =
-        ProjectorPerform.go(
-          parsed.term_data,
-          SetModel(0, kind, changed),
-          original,
-          parsed.projector_list,
-          ProjectorPerform.refractor_list(original),
-          ~elaborated=parsed.term,
-          ~root=Exp,
-        )
-        |> Result.ok
-        |> Option.value_exn;
-      check(
-        string,
-        "same text",
-        PersistentZipper.to_string(original),
-        PersistentZipper.to_string(edited),
-      );
-      check(
-        string,
-        "model after reload",
-        changed,
-        save(edited)
-        |> Option.value_exn
-        |> PersistentZipper.unpersist(~root=Exp)
-        |> model,
-      );
+      let reloaded = parse(source);
+      let reordered = ZipperBase.update_manuals(List.rev, reloaded);
+      let parsed = MakeTerm.from_zip_for_sem(reordered, ~root=Exp);
+      let survives = model_survives(save, reordered, parsed);
+      Option.is_none(save(reloaded))
+      && Option.is_none(save(reordered))
+      && survives(Probe, 0)
+      && survives(Probe, 1)
+      && survives(Fold, 0)
+      && survives(Fold, 1);
     },
   );
 
 let tests = (
   "Projector edits",
-  [
-    model_save_case("^^probe(1)", Probe),
-    model_save_case("(^^fold(1))", Fold),
+  reload_law
+  @ [
     case_(
       "single card can be changed repeatedly",
       "^^card((Spades, Jack))",
