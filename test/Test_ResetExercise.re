@@ -234,9 +234,67 @@ let doc_drv_reset_test = () => {
   );
 };
 
+/* #3559 made Measured.t.chunk_of_id lazy; Memo.general's polymorphic
+   comparison on DerivationExercise.stitch_term must not compare Editor.t
+   structurally across derivation exercises. */
+let stitch_multiple_derivations_test = () => {
+  let specs =
+    List.filter_map(ExerciseSettings.exercises, ~f=spec =>
+      switch (spec) {
+      | Exercise.Derivation(s) => Some(s)
+      | Code(_)
+      | Theorem(_) => None
+      }
+    )
+    @ List.map(Init.documentation_drv_slides, ~f=snd);
+  let mk = spec =>
+    DerivationExercise.mapi(spec, pos =>
+      Haz3lcore.Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
+    );
+  List.iter(
+    specs,
+    ~f=spec => {
+      let eds1 = mk(spec);
+      let fresh_measured = (ed: Haz3lcore.Editor.t) => {
+        let measured =
+          Haz3lcore.Measured.Incr.of_segment(
+            ~root=ed.root,
+            ~cache=Haz3lcore.Measured.Incr.mk_cache(),
+            ed.syntax.segment,
+            ed.syntax.shape_map,
+            ed.syntax.refractor_rows,
+          );
+        {
+          ...ed,
+          syntax: {
+            ...ed.syntax,
+            measured,
+          },
+        };
+      };
+      let eds2 =
+        DerivationExercise.mapi(eds1, (_, ed) => fresh_measured(ed));
+      let first = DerivationExercise.stitch_term(eds1);
+      let second = DerivationExercise.stitch_term(eds1);
+      check(
+        bool,
+        "memo hit on same editors",
+        true,
+        phys_equal(first, second),
+      );
+      ignore(DerivationExercise.stitch_term(eds2));
+    },
+  );
+};
+
 let tests = (
   "ResetExercise",
   [
+    test_case(
+      "Derivation: stitching multiple exercises with unforced measurements",
+      `Quick,
+      stitch_multiple_derivations_test,
+    ),
     test_case(
       "Exercises: the registered exercises cover every kind",
       `Quick,

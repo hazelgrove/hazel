@@ -8,6 +8,7 @@ type question = {
   previous: option(int),
   probe_sites: option(list(Id.t)),
   ancestor: option(Id.t),
+  adjacent: list(Id.t),
   gap: option((Direction.t, Id.t)),
   indicated: option(Id.t),
   nearby: list(Id.t),

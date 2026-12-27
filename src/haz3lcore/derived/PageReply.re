@@ -12,6 +12,7 @@ type question = {
   previous: option(int),
   probe_sites: option(list(Id.t)),
   ancestor: option(Id.t),
+  adjacent: list(Id.t),
   gap: option((Direction.t, Id.t)),
   indicated: option(Id.t),
   nearby: list(Id.t),
@@ -25,6 +26,7 @@ let display = {
   previous: None,
   probe_sites: None,
   ancestor: None,
+  adjacent: [],
   gap: None,
   indicated: None,
   nearby: [],
@@ -39,6 +41,8 @@ let question = (editor: Editor.t) => {
   let selection =
     Selection.is_empty(z.selection) || Selection.is_buffer(z.selection)
       ? None : Segment.root_id_opt(z.selection.content);
+  let indicated = Indicated.site(z);
+  let adjacent = List.filter_opt([piece_id(left), piece_id(right)]);
   {
     ...display,
     check_only: false,
@@ -47,13 +51,12 @@ let question = (editor: Editor.t) => {
       Option.map(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
         ancestor.id
       ),
+    adjacent,
     gap: ImpliedHole.site(z),
-    indicated: Indicated.site(z),
+    indicated,
     nearby:
       List.filter_opt([
         Indicated.index(z),
-        piece_id(left),
-        piece_id(right),
         piece_id(Siblings.neighbor(Left, z.relatives.siblings)),
         selection,
         Option.bind(selection, ~f=_ =>
@@ -64,6 +67,11 @@ let question = (editor: Editor.t) => {
           )
         ),
       ])
+      /* Secondary notation borrows context from a non-secondary neighbor only
+         when no piece is indicated. Putting an adjacent separator (`;`, `in`)
+         in `nearby` while typing a member drags the enclosing Module or Let
+         into every check reply. */
+      @ (Option.is_none(indicated) ? adjacent : [])
       @ syntax.projector_list
       /* Type displays need information but don't request samples. */
       @ List.filter_map(
@@ -351,12 +359,15 @@ let answer =
         let parent =
           Option.bind(Q.optional(Q.parent(source, id)), ~f=parent =>
             switch (Q.optional(Q.lookup(parent, source))) {
-            /* A let includes the rest of the file. Its body is not a local detail. */
+            /* A let, module or signature includes all its items. Its body is
+               not a local detail. */
             | Some(
                 InfoExp({
-                  user_term: { term: Let(_) | Seq(_) | ModuleExp(_), _ },
+                  user_term:
+                    { term: Let(_) | Seq(_) | ModuleExp(_) | Module(_), _ },
                   _,
-                }),
+                }) |
+                InfoTyp({ user_term: { term: Sig(_), _ }, _ }),
               ) =>
               None
             | Some(
@@ -403,7 +414,10 @@ let answer =
   let anchor_sites =
     Option.is_none(q.probe_sites)
       ? []
-      : Option.to_list(q.indicated) @ q.nearby @ Option.to_list(q.ancestor);
+      : Option.to_list(q.indicated)
+        @ q.adjacent
+        @ q.nearby
+        @ Option.to_list(q.ancestor);
   let toplevel =
     collect(anchor_sites, id =>
       AutoProbePerform.toplevel_def_body_id(~statics=source, ~id)

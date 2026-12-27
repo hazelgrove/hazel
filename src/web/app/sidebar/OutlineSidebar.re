@@ -119,7 +119,7 @@ let row =
         : Attr.create("style", "--depth: " ++ Int.to_string(depth)),
       current ? Attr.create("aria-current", "location") : Attr.empty,
       current ? OutlineFollow.reveal : Attr.empty,
-      Poly.equal(entry.kind, Module)
+      Option.is_some(entry.body)
         ? Attr.create("data-module", "true") : Attr.empty,
       Poly.equal(entry.kind, Result)
         ? Attr.create("data-result", "true")

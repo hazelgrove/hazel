@@ -1441,10 +1441,66 @@ let row_focus = () => {
   );
 };
 
+let alias_drop_target = () => {
+  let rows = of_text("module M = { let x = 1 } in module N = M in N.x");
+  let node =
+    Web.OutlineSidebar.view(
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~marks=Tree.empty,
+      ~path=[],
+      Web.OutlineSidebar.create(),
+      rows,
+    )
+    |> H.unsafe_convert_exn;
+  let has_module_attr = id =>
+    switch (
+      H.select_first_exn(node, ~selector="#" ++ Web.OutlineFollow.row_id(id))
+    ) {
+    | Element({ attributes, _ }) =>
+      List.Assoc.mem(attributes, "data-module", ~equal=String.equal)
+    | Text(_)
+    | Widget => fail("expected a row")
+    };
+  let m = List.nth_exn(rows, 0);
+  let n = List.nth_exn(rows, 1);
+  check(
+    bool,
+    "module literal accepts drops inside",
+    true,
+    has_module_attr(m.id),
+  );
+  check(
+    bool,
+    "module alias does not advertise drop-into",
+    false,
+    has_module_attr(n.id),
+  );
+  check(
+    bool,
+    "middle of module alias lands before instead of refused into",
+    true,
+    Poly.equal(
+      Cmd.landing(
+        ~module_=has_module_attr(n.id),
+        ~result=false,
+        ~fraction=0.4,
+        n.id,
+      ),
+      ("before", EntryEdit.Before(n.id)),
+    ),
+  );
+};
+
 let tests = (
   "EntryPath",
   [
     test_case("closing brace changes the cached buttons", `Quick, zoom_button),
+    test_case(
+      "module alias is not a drop-into container",
+      `Quick,
+      alias_drop_target,
+    ),
     test_case("a test after a dot", `Quick, after_dot),
     test_case("repeated names have their own paths", `Quick, repeated),
   ]
