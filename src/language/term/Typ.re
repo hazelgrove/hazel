@@ -1487,30 +1487,13 @@ let rec below_constructors = (ctx: Ctx.t, tp: TPat.t, def: t): Ctx.t =>
 
 /* The field a signature's `let` item declares: `let x : T` gives
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
-   Projector on both the item and the bound variable. Other patterns
-   declare no field. */
-let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
-  let var_of = (p: Pat.t): option(Var.t) =>
-    switch (Pat.strip_wrappers(p).term) {
-    | Var(name) => Some(name)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Parens(_)
-    | Projector(_)
-    | Ap(_)
-    | Asc(_) => None
-    };
+   Projector. Of two types, `let x : A : B`, it has the outer one, as in
+   MPat.parts. Other patterns declare no field. */
+let rec sig_let_field = (pat: Pat.t): option((Var.t, option(t))) =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) => Some((name, None))
-  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
+  | Asc(p, typ) =>
+    sig_let_field(p) |> Option.map(~f=((name, _)) => (name, Some(typ)))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -1525,7 +1508,6 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   | Projector(_)
   | Ap(_) => None
   };
-};
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
@@ -6535,10 +6517,13 @@ let rec print_written = (ty: t): string =>
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, items))
     ++ " }";
   }
-and mpat_pretty_print = (mp: TermBase.MPat.t) =>
+/* In `M : A : B`, A ends where the next `:` begins, so it is written as the head
+   of a postfix form is. */
+and mpat_pretty_print = (~print_type=print_written, mp: TermBase.MPat.t) =>
   switch (IdTagged.term_of(mp)) {
   | Var(x) => x
-  | Asc(mp, t) => mpat_pretty_print(mp) ++ " : " ++ print_written(t)
+  | Asc(mp, t) =>
+    mpat_pretty_print(~print_type=print_head, mp) ++ " : " ++ print_type(t)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => "?"
