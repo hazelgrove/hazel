@@ -199,6 +199,30 @@ let holds_other_terms: typ_t => bool = {
   go;
 };
 
+/* MakeTerm.parse_sum_term puts the application mask on the argument.
+   Its tile is the constructor's second id (ExpToSegment.go_constructor).
+   Follow that id in this occurrence, even when the sum is copied twice. */
+let map_sum_argument = (map, before, after, arg) => {
+  let arg: typ_t = map(arg);
+  switch (before, after, arg.annotation.incomplete) {
+  | ([_, old, ..._], [_, id, ..._], [_, ..._] as masks)
+      when !Id.equal(old, id) && List.Assoc.mem(masks, old, ~equal=Id.equal) =>
+    let incomplete =
+      List.map(masks, ~f=((key, mask)) =>
+        (Id.equal(key, old) ? id : key, mask)
+      );
+    {
+      ...arg,
+      annotation: {
+        ...arg.annotation,
+        incomplete,
+      },
+    };
+  /* No application tile, no mask, or the tile kept its id. */
+  | _ => arg
+  };
+};
+
 /* map_eq maps a labeled entry's `=` annotation, which no term holds */
 let map_tuple_entry =
     (
@@ -992,7 +1016,10 @@ and Typ: {
                           ids,
                           secondary: ann.secondary,
                         },
-                        Option.map(~f=typ_map_term, t),
+                        Option.map(
+                          ~f=map_sum_argument(typ_map_term, ann.ids, ids),
+                          t,
+                        ),
                       )
                     | t => BadEntry(typ_map_term(t))
                     };

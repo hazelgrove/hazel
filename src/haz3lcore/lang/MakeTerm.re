@@ -292,13 +292,6 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
            Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
          );
 
-/* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
-   mask under that tile's id, so a `)` not yet typed isn't printed. */
-let hole_parens_annotation = (id: Id.t): IdTagged.IdTag.t => {
-  ...IdTagged.IdTag.hole_parens(id),
-  incomplete: get_incomplete([id]),
-};
-
 let kids_of_unsorted =
   fun
   | Op(tiles) => kids_of_tiles(tiles)
@@ -308,7 +301,7 @@ let kids_of_unsorted =
      `b c`, losing the `( )` tile (`x:a b(c) + 1` strands the type `b(c)` in
      expression position, where it has no form). */
   | Post(l, ([(id, (F(Compound(Parens | Ap)), [kid]))], [])) => {
-      let annotation = hole_parens_annotation(id);
+      let annotation = IdTagged.IdTag.hole_parens(id);
       let kid: Any.t =
         switch (kid) {
         | Exp(e) =>
@@ -345,7 +338,7 @@ let kids_of_unsorted =
   /* `f()` falling back to a hole: the `()` has no kid, so keep it as a unit
      in the head's sort (`?:1() l]` would otherwise print as `?:1 l]`). */
   | Post(l, ([(id, (F(f), []))], [])) when is_empty_tuple_form(f) => {
-      let annotation = hole_parens_annotation(id);
+      let annotation = IdTagged.IdTag.hole_parens(id);
       [
         l,
         switch (l) {
@@ -679,22 +672,20 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
                 annotation:
                   { ids: ids_ctr, secondary: (inner_before, _), _ },
               }),
-              Typ({
-                term: Parens(u),
-                annotation: { incomplete, _ } as parens,
-              }),
+              Typ({ term: Parens(u), annotation: parens }),
             ]),
           ),
         ),
-      annotation: { ids: [ap_id], secondary: (_, outer_after), _ },
+      annotation:
+        { ids: [ap_id], secondary: (_, outer_after), incomplete, _ },
     }
       /* Only a postfix keeps the opening token. In `A !!! (Int)` the parens
          belong to the right operand and the operator must survive. */
       when IdTagged.IdTag.is_hole_parens(parens) =>
     /* For constructor applications, use the inner before (constructor's leading space)
        and outer after (trailing space on the whole application) for round-tripping.
-       An argument whose `)` is still to be typed carries the parens' mask, so
-       the application prints without one. */
+       The hole owns the application tile and its mask. A variant has no
+       mask field, so its argument keeps the mask (see TermBase). */
     Variant(
       TyVar.written(ctr),
       {
@@ -1990,7 +1981,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             MultiHole([
               Typ(t),
               Typ({
-                annotation: hole_parens_annotation(id),
+                annotation: IdTagged.IdTag.hole_parens(id),
                 term: Parens(arg),
               }),
             ]),

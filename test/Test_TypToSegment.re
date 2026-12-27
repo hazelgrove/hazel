@@ -845,6 +845,58 @@ let applied_tests = [
   ),
 ];
 
+let shown_text = ty => {
+  let show = Typ.show_vars_in([ty]);
+  let (seg, _) = TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+  Printer.of_segment(~holes="?", seg);
+};
+
+/* Omit the closer inside a list, so the unfinished type has the same
+   precedence alone and as a tuple entry. */
+let unfinished_types = {
+  open QCheck.Gen;
+  let gen = {
+    let* opener = oneof_list(["+ A(", "+ A + B(", "(", "(x=", "["]);
+    let+ ty = quick_types.gen;
+    "[" ++ opener ++ QCheck_Util.show_core_typ(ty) ++ "]";
+  };
+  QCheck.make(~print=Fn.id, gen);
+};
+
+let shown_twice =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=500,
+    "an unfinished type prints the same in both copies",
+    unfinished_types,
+    text => {
+      let e = AtOnce.exp("1 : " ++ text);
+      let ty =
+        switch (e.term) {
+        | Asc(_, t) => t
+        | _ => QCheck.Test.fail_report("expected an ascription")
+        };
+      let unfinished = ref(false);
+      TermTags.iter(
+        ~types=Fn.id,
+        tag =>
+          if (!List.is_empty(tag.incomplete)) {
+            unfinished := true;
+          },
+        Typ(ty),
+      );
+      if (! unfinished^) {
+        QCheck.Test.fail_report("no missing delimiter");
+      };
+      let single = shown_text(ty);
+      let pair = Typ.fresh(Prod([Unlabeled(ty), Unlabeled(ty)]));
+      let expected = "(" ++ single ++ ", " ++ single ++ ")";
+      let actual = shown_text(pair);
+      String.equal(expected, actual)
+      || QCheck.Test.fail_reportf("Expected %s, got %s", expected, actual);
+    },
+  );
+
 let shown_var_tests = [
   test_case("Unfinished types keep their missing delimiters", `Quick, () =>
     List.iter(
@@ -864,14 +916,33 @@ let shown_var_tests = [
         ("1 : [test a -> b]", "[test a -> b]"),
         ("let p : proof_of x.(a end = ? in p", "proof_of x. (a end"),
         ("let p : [(Int] = ? in (p, p)", "([(Int], [(Int])"),
+        ("let p : [+ A(Int] = ? in (p, p)", "([(+ A(Int)], [(+ A(Int)])"),
+        ("let p : [+A(Int] = ? in (p, p) + 1", "([(+ A(Int)], [(+ A(Int)])"),
+        (
+          "let p : proof_of (type T = + A(Int) + B(Bool in 1) end = ? in (p, p)",
+          "(proof_of(type T = (+ A(Int) + B(Bool) in 1) end, proof_of(type T = (+ A(Int) + B(Bool) in 1) end)",
+        ),
+        (
+          "let p : proof_of (module M = { type T = + A(Int } in 1) end = ? in (p, p)",
+          "(proof_of(module M = { type T = + A(Int } in 1) end, proof_of(module M = { type T = + A(Int } in 1) end)",
+        ),
       ],
       ~f=((src, expected)) => {
+        let e = AtOnce.exp(src);
+        /* In the addition error the inspector shows the left operand. */
         let ty =
-          Test_Statics_Prelude.(type_of(parse_exp(src))) |> Option.value_exn;
-        let show = Typ.show_vars_in([ty]);
-        let (seg, _) =
-          TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
-        check(string, src, expected, Printer.of_segment(~holes="?", seg));
+          switch (e.term) {
+          | Let(_, _, { term: BinOp(_, pair, _), _ }) =>
+            let info =
+              Statics.Map.lookup_exp(
+                Exp.rep_id(pair),
+                Test_Statics_Prelude.statics(e),
+              )
+              |> Option.value_exn;
+            info.syn_ty;
+          | _ => Test_Statics_Prelude.type_of(e) |> Option.value_exn
+          };
+        check(string, src, expected, shown_text(ty));
       },
     )
   ),
@@ -1184,7 +1255,7 @@ let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
   ("TypToSegment.Applied", applied_tests),
-  ("TypToSegment.ShownVars", shown_var_tests),
+  ("TypToSegment.ShownVars", shown_var_tests @ shown_twice),
   (
     "TypToSegment.Ids",
     count_tests

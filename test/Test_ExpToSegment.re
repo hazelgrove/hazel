@@ -1969,8 +1969,54 @@ let exp_to_segment_roundtrip_settings: ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let exp_to_segment_roundtrip =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_roundtrip_settings);
+/* Only the argument of a sum constructor may carry a mask for another
+   tag, specifically the application tile printed around that argument. */
+let check_mask_owners = term => {
+  let arguments =
+    lazy({
+      let args = ref(Id.Map.empty);
+      let record =
+        fun
+        | ConstructorMap.Variant(
+            _,
+            { ids: [_, ap, ..._], _ },
+            Some(arg: Typ.t),
+          ) =>
+          args := Id.Map.set(args^, ~key=ap, ~data=arg.annotation)
+        /* Only applications have an argument. */
+        | _ => ();
+      let f_typ = (continue, ty: Typ.t) => {
+        switch (ty.term) {
+        | Sum(variants) => List.iter(variants, ~f=record)
+        /* Only sums declare constructors. */
+        | _ => ()
+        };
+        continue(ty);
+      };
+      ignore(Exp.map_term(~f_typ, term));
+      args^;
+    });
+  let check = (tag: IdTagged.IdTag.t) =>
+    List.iter(tag.incomplete, ~f=((id, _)) =>
+      if (!List.mem(tag.ids, id, ~equal=Id.equal)
+          && !
+               Option.exists(
+                 Id.Map.find(Lazy.force(arguments), id),
+                 ~f=phys_equal(tag),
+               )) {
+        failf("Mask for %s is on the wrong tag", Id.to_string(id));
+      }
+    );
+  Exp.each_tag(check, term);
+};
+
+let exp_to_segment_roundtrip = term => {
+  check_mask_owners(term);
+  ExpToSegment.exp_to_segment(
+    ~settings=exp_to_segment_roundtrip_settings,
+    term,
+  );
+};
 
 /* Text-only roundtrip: for forms with known segment-level infidelities
    (drv printers hardcode child sorts, e.g. Truth printed at Drv Prop where

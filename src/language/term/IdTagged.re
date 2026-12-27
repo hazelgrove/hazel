@@ -88,9 +88,9 @@ module IdTag = {
     List.equal(Id.equal, ids, [Id.invalid]);
 
   /* Compute the new ids only once. A mask names one of these tiles,
-     or a tile held elsewhere (e.g. a sum argument holds its constructor's
-     parens mask). The latter keeps its key. Prefixes name pieces of the
-     original input, not the tile they complete. */
+     except for the application mask on a sum argument, which
+     TermBase.map_sum_argument renames with the constructor. Prefixes
+     name pieces of the original input, not the tile they complete. */
   let with_ids = (~keep_source=true, tag: t, ids): t =>
     if (!keep_source) {
       {
