@@ -571,6 +571,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         term,
       };
     };
+    let short = (text): Exp.term => Var(abbreviate_str(available^, text));
     let wrap_or = (term, str): Exp.term =>
       if (available^ >= String.length(str)) {
         available := available^ - String.length(str);
@@ -603,8 +604,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         )
         : Exp.term =>
       if (available^ <= cost) {
-        available := available^ - ellipsis_cost;
-        Var(flat_ellipses);
+        short(flat_ellipses);
       } else {
         available := available^ - cost;
         let e1' = abbreviate_exp(e1);
@@ -620,8 +620,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
     let handle_unary =
         (~cost: int, ~make_term: Exp.t => Exp.term, e: Exp.t): Exp.term =>
       if (available^ <= cost) {
-        available := available^ - ellipsis_cost;
-        Var(flat_ellipses);
+        short(flat_ellipses);
       } else {
         available := available^ - cost;
         make_term(abbreviate_exp(e));
@@ -637,8 +636,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         )
         : Exp.term =>
       if (available^ < 4) {
-        available := available^ - ellipsis_cost;
-        Var(flat_ellipses);
+        short(flat_ellipses);
       } else {
         let (e, _) =
           AbbrevBudget.with_budget(~budget=available^ - 3, ~run=() =>
@@ -659,7 +657,6 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
     /* ExpToSegment.parenthesize supplies parentheses for nonempty tuples
        unless the enclosing parentheses or application already do. */
     let tuple_parens = already_paren ? 0 : 2;
-    let short = (text): Exp.term => Var(abbreviate_str(available^, text));
     let invalid = (text): Exp.term =>
       Invalid(abbreviate_str(available^, text));
     let term: Exp.term =
@@ -667,9 +664,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       | Fun(_, _, _, Some(s))
       | BuiltinFun(s) => short("<" ++ s ++ ">")
       | Fun(_, _, _, None) => short("<function>")
-      | Tuple([_]) when available^ < tuple_parens + 3 =>
-        available := available^ - ellipsis_cost;
-        Var(flat_ellipses);
+      | Tuple([_]) when available^ < tuple_parens + 3 => short(flat_ellipses)
       | Tuple([Unlabeled(e)]) =>
         available := available^ - tuple_parens - 2; /* implicit "_=" */
         Tuple([Unlabeled(abbreviate_field(e))]);
@@ -711,16 +706,14 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         EmptyHole;
       | ListLit(([], t)) =>
         if (available^ < 2) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else {
           available := available^ - 2;
           ListLit(([], t));
         }
       | Tuple([]) =>
         if (available^ < 2) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else {
           available := available^ - 2;
           Tuple([]);
@@ -739,8 +732,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       // composite literal cases
       | ListLit((xs, t)) =>
         if (available^ < 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else {
           available := available^ - 2; /* brackets */
           ListLit((abbreviate_list_seq(xs), t));
@@ -784,8 +776,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       | Parens(e) =>
         if (available^ < 3) {
           /* Min: ( + 1 content + ) = 3 */
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else {
           available := available^ - 2;
           Parens(abbreviate_exp(~already_paren=true, e));
@@ -857,8 +848,9 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
         if (available^ < op_cost + 2) {
           /* Not enough for op + minimum 1-char operands */
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(
+            flat_ellipses,
+          );
         } else {
           available := available^ - op_cost;
           let e1' = abbreviate_exp(e1);
@@ -872,8 +864,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | TupleExtension(e1, e2) =>
         if (available^ <= 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else {
           available := available^ - 3; // "..."
           let e1' = abbreviate_exp(e1);
@@ -907,8 +898,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       | If(e1, e2, e3) =>
         if (available^ <= 14) {
           // "if then else "
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else {
           available := available^ - 14;
           let e1' = abbreviate_exp(e1);
@@ -934,8 +924,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | Let(p, e1, e2) =>
         if (available^ < 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ < 4) {
           short("let");
         } else if (available^ < 6) {
@@ -968,8 +957,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | Theorem(p, e1, e2) =>
         if (available^ < 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ < 8) {
           short("thm");
         } else if (available^ < 10) {
@@ -1002,8 +990,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | ProofObject(t) =>
         if (available^ < 8) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ <= 12) {
           short("proof_object");
         } else if (available^ <= 13) {
@@ -1018,8 +1005,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | Use(t1, e1) =>
         if (available^ < 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ <= 3) {
           short("use");
         } else if (available^ <= 4) {
@@ -1049,8 +1035,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | TyAlias(tp, t, e) =>
         if (available^ < 4) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ <= 4) {
           short("type");
         } else if (available^ <= 6) {
@@ -1071,8 +1056,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | FixF(p, e, t) =>
         if (available^ < 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ <= 3) {
           short("fix");
         } else if (available^ <= 5) {
@@ -1103,8 +1087,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | Match(exp, pat_exp_pairs) =>
         if (available^ <= 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ <= 4) {
           short("case");
         } else if (available^ <= 7) {
@@ -1142,8 +1125,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       | TypAp(e, t) =>
         // <e> "@<"" <t> ">"
         if (available^ < 5) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ < 8) {
           short("…@<…>");
         } else {
@@ -1156,8 +1138,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | TypFun(tpat, e, name) =>
         if (available^ < 6) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ <= 6) {
           short("typfun");
         } else if (available^ <= 7) {
@@ -1176,8 +1157,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | Forall(p, e) =>
         if (available^ < 6) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else if (available^ <= 6) {
           short("forall");
         } else if (available^ <= 7) {
@@ -1211,8 +1191,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
 
       | MultiHole(things) =>
         if (available^ <= 1) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else {
           available := available^ - 1; // space
           MultiHole(List.map(~f=abbreviate_any, things));
@@ -1220,8 +1199,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       | Filter(_) =>
         //TODO
 
-        available := available^ - ellipsis_cost;
-        Var(flat_ellipses);
+        short(flat_ellipses)
       | Projector(data, e) => Projector(data, abbreviate_exp(e))
       | Module(items) =>
         /* Modules should typically be expanded to labeled tuples before
