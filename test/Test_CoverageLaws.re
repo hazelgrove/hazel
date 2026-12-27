@@ -338,9 +338,13 @@ let tests = (
           | (Nat, Atom(Nat(_)))
           | (SInt, Atom(SInt(_))) =>
             !covered(~holes=true, arms, of_example(p))
+          /* The law asks for a number of the type: any other pattern, of
+             whatever form, breaks it. */
           | _ => false
           }
-        | _ => false
+        /* So does an example that is no pattern, whatever it is. */
+        | Exhaustive
+        | Inexhaustive(_) => false
         }
       )
     ),
@@ -367,6 +371,7 @@ let tests = (
              matches(~holes=false, example, v)
              && !covered(~holes=true, arms, v)
            );
+      /* An example that is no pattern breaks the law, whatever it is. */
       | Inexhaustive(_) => false
       }
     ),
@@ -375,6 +380,7 @@ let tests = (
       switch (check((ty, arms)).exhaustiveness) {
       | Exhaustive => true
       | Inexhaustive(Pat(example)) => has_labels_of(ty, example)
+      /* as in the law above */
       | Inexhaustive(_) => false
       }
     ),
