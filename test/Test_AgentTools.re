@@ -5458,8 +5458,53 @@ let module_member_tests = (
       },
     ),
     test_case(
-      "reject several compact sums before starting recovery",
+      "the recovered probe still names the inserted piece",
       `Quick,
+      () => {
+        let recover = (~reused=false, z, text) =>
+          switch (
+            CompositionGo.Local.PerformUtils.introduce_slow(
+              ~root=Exp,
+              z,
+              text,
+            )
+          ) {
+          | Error(e) => fail(Action.Failure.show(e))
+          | Ok(result) =>
+            switch (result.refractors.manuals) {
+            | [] when reused =>
+              let id = Piece.id(List.hd_exn(z.selection.content));
+              check(
+                bool,
+                text,
+                true,
+                Option.is_some(Segment.find_ctx(Zipper.zip(result), id)),
+              );
+            | [(id, _)] when !reused =>
+              check(
+                bool,
+                text,
+                true,
+                Option.is_some(Segment.find_ctx(Zipper.zip(result), id)),
+              )
+            | _ => fail("unexpected manuals in " ++ text)
+            }
+          };
+        recover(Zipper.init(), "^^probe(1 + 2)");
+        let selected =
+          Zipper.replace_and_select(
+            Left,
+            Zipper.zip(mk_zipper("1")),
+            Zipper.unzip([]),
+          );
+        /* As on the fast path, reuse keeps the old piece's own pins. */
+        recover(~reused=true, selected, "^^statics(1)");
+        recover(selected, "^^statics(2)");
+      },
+    ),
+    test_case(
+      "stop recovery on several compact sums",
+      `Slow,
       () => {
         let sum = String.concat(~sep="+", List.init(740, ~f=_ => "111"));
         let code =
@@ -5491,7 +5536,7 @@ let module_member_tests = (
           );
         | _ => Alcotest.fail("expected a recovery budget error")
         };
-        check(int, "refused before typing", before, Segment.tiles_remolded^);
+        check(bool, "started typing", true, before < Segment.tiles_remolded^);
       },
     ),
     test_case(

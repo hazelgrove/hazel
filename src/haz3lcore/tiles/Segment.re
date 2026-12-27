@@ -91,13 +91,18 @@ let fold_right = (f, xs, acc) =>
   List.fold_left(~f=(acc, x) => f(x, acc), ~init=acc, List.rev(xs));
 let rev = List.rev;
 
+/* A retained piece is scanned for each delimiter search. Incomplete
+   tiles also have their missing shards rebuilt and searched. */
 let incomplete_tiles =
-  List.filter_map(
-    ~f=
-      fun
-      | Piece.Tile(t) when !Tile.is_complete(t) => Some(t)
-      | _ => None,
-  );
+  List.filter_map(~f=p => {
+    TypingWork.add(4);
+    switch (p) {
+    | Piece.Tile(t) when !Tile.is_complete(t) =>
+      TypingWork.add(20);
+      Some(t);
+    | _ => None
+    };
+  });
 
 /* Stack-safe accumulator traversal (preserves traversal order): segments can
  * be tens of thousands of pieces and stdlib concat/concat_map recursion
@@ -1112,12 +1117,13 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
    Memoization is likely not a net win here anyway: the cache key is a full segment list
    (expensive structural comparison) and segments change on every edit, so hit rates
    are low. Revisit with profiling data if performance is a concern. */
-let skel = (~sort=Sort.Exp, seg) => {
+let indexed_pieces = seg =>
   seg
   |> List.mapi(~f=(i, p) => (i, p))
-  |> List.filter(~f=((_, p)) => !Piece.is_secondary(p))
-  |> Skel.mk(~sort);
-};
+  |> List.filter(~f=((_, p)) => !Piece.is_secondary(p));
+
+let skel = (~sort=Sort.Exp, seg) => Skel.mk(~sort, indexed_pieces(seg));
+let pending = (~sort, seg) => Skel.pending(~sort, indexed_pieces(seg));
 
 module Trim = {
   type seg = t;
@@ -1485,20 +1491,10 @@ let freed_id = (t: Tile.t) =>
  * label's once the word is `letter`. Should the word be a `let` again, `rescan`
  * finds the `=` by its text. `opened` has the forms around that have their
  * first token, and `sort` is that of the place. The molds are to be right. */
-let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
+let set_free = (~next_sort, ~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   let is_lost = (opened, t: Tile.t) =>
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
   let freed = ref(false);
-  let next_sort = (sort, t: Tile.t) =>
-    /* A dot takes just one label (remold_label_uni). Keep the surrounding
-       sort across both, so the = after T.a can stand alone when module
-       becomes modules. */
-    if (is_unmolded(t)) {
-      sort;
-    } else {
-      let right = snd(Tile.nibs(t)).sort;
-      Sort.equal(right, Label) ? sort : right;
-    };
   let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
@@ -1796,49 +1792,29 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
-/* A probe owns the argument exactly when its root spans the same
-   pieces in context. Use the ordinary shunting and grouting rules,
-   including associativity and the holes at either boundary. */
-let refractor_target = (~left: t, ~right: t, seg: t) => {
+/* On entry the next operator is unknown. Keep the invocation's pair
+   on a compound argument and pin the group itself. */
+let probe_argument = (~loading, seg: t) => {
   let tree = skel(seg);
-  let id = root_id(tree, seg);
   let (lo, hi) = Skel.range(tree);
-  let sort = sort_of(tree, seg);
-  let owns_argument = () => {
-    let bare =
-      remold(left @ seg @ right, sort)
-      |> regrout(Nib.Shape.(concave(), concave()));
-    let same = (a, b) =>
-      Id.equal(
-        Piece.id(List.nth_exn(seg, a)),
-        Piece.id(List.nth_exn(bare, b)),
-      );
-    switch (List.findi(bare, ~f=(_, p) => Id.equal(Piece.id(p), id))) {
-    | None => false
-    | Some((i, _)) =>
-      Option.exists(
-        Skel.at(i, skel(~sort, bare)),
-        ~f=at => {
-          let (a, b) = Skel.range(at);
-          same(lo, a) && same(hi, b);
-        },
-      )
+  let root = List.nth_exn(seg, Aba.first_a(Skel.root(tree)));
+  /* A call already ends in its own delimiter and is one operand.
+     Its probe must sample the application to see arguments and frames.
+     Grouping a labeled entry would construct a singleton tuple. */
+  let single =
+    switch (root) {
+    | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
+    | Tile(t) => Tile.is_tuple_label_eq(t)
+    | _ => false
     };
+  /* On disk, the invocation is only a decoration. Any pair in the
+     program has already been printed inside it. */
+  if (loading || lo == hi || single) {
+    (Piece.id(root), seg);
+  } else {
+    let group = mk_duo(sort_of(tree, seg), seg);
+    (Piece.id(group), [group]);
   };
-  /* A missing operator is an error, not a call. Keep a compound
-     operand intact on its right, even when grout binds loosely. */
-  let after_operand = () =>
-    shape_affix(
-      Left,
-      List.filter(left, ~f=p => !Piece.is_grout(p)),
-      Nib.Shape.concave(),
-    )
-    == Convex;
-  let group =
-    lo != hi
-    && deep_tile_complete(seg)
-    && (after_operand() || !owns_argument());
-  (id, group);
 };
 
 let unparenthesize = (seg: t): t =>
@@ -1941,6 +1917,7 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
     switch (ps) {
     | [] => None
     | [p, ...rest] =>
+      TypingWork.add(1);
       if (Id.equal(Piece.id(p), id)) {
         Some((seg, i, p));
       } else {
@@ -1953,7 +1930,7 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
         | Some(r) => Some(r)
         | None => go(i + 1, rest)
         };
-      }
+      };
     };
   go(0, seg);
 };
@@ -2014,7 +1991,7 @@ module IDs = {
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
-  let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
+  let replace = (~make=Id.mk, seg: t): (t, Id.Map.t(Id.t)) => {
     let renaming = ref(Id.Map.empty);
     /* Visit the owner before the delimiters it can take back. Only
        enter a derived id in renaming if that delimiter really exists. */
@@ -2024,7 +2001,7 @@ module IDs = {
       | Some(id) => id
       | None =>
         let new_id =
-          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=Id.mk);
+          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=make);
         renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
         new_id;
       };
