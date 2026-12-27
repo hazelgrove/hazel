@@ -6,7 +6,11 @@ open Haz3lcore;
    edited in place, one at a time, ids kept (as a text edit keeps them), and
    the edited program evaluated both ways must agree. Programs that do not
    evaluate to a value within the step limit, or have no int literal, are
-   skipped; enough must be compared for the test to mean something. */
+   skipped; enough must be compared for the test to mean something.
+
+   The required checks run `perf_incr --compare` (docs/performance.md, "Stale
+   results"): the same comparison (SameResults) after one edit, of the last
+   literal. This takes more edits, and also compares probe samples. */
 
 let edits_per_program = 3;
 let min_compared = 120;
@@ -39,7 +43,6 @@ let tests = (
                   ~step_limit=200000,
                   ~compared,
                   ~literal_index,
-                  ~testable=Test_Evaluator_Properties.testable_core_exp,
                   ~msg=
                     Printf.sprintf(
                       "%s, literal %d: incremental and fresh agree",

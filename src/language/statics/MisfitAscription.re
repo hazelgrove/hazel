@@ -157,18 +157,10 @@ let rec misfits =
             }
           )
           |> List.unzip;
-        let ctx =
-          List.fold(TPat.binders_of(ann_tp), ~init=ctx, ~f=(ctx, tp) =>
-            switch (TPat.tyvar_of_utpat(tp)) {
-            | Some(name) =>
-              Typ.bind_named(ctx, ~name, ~typ_kind, tp, Abstract)
-            | None => ctx
-            }
-          );
         misfits(
           ~any_kind,
           ~known,
-          ctx,
+          Typ.bind_binders(~typ_kind, ctx, TPat.binders_of(ann_tp)),
           ~ann=ann_body,
           ~ana=Typ.subst_many(names, renamed, ana_body),
         );

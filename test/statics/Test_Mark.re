@@ -33,6 +33,10 @@ let ordered = (): list(Mark.t) => [
   UnexpectedLabelSort("a"),
   TPatNotAVar(NotCapitalized),
   TypFreeTypeVariable("a"),
+  TypVariableCalled({
+    name: "a",
+    called: "b",
+  }),
   TypParseFailure,
   IsDeferral(InAp),
   FreeConstructor("C"),

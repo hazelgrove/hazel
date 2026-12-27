@@ -70,7 +70,7 @@ let find_tvar_binding =
     | None =>
       switch (info) {
       | InfoTPat({ user_term: { term: Var(n), _ }, _ })
-          when TyVar.equal(n, TyVar.of_written(name)) =>
+          when String.equal(TyVar.written(n), name) =>
         Some((id, info))
       | _ => None
       }
@@ -84,7 +84,7 @@ let find_tvar_refs =
     nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
-        when TyVar.equal(n, TyVar.of_written(name)) => [
+        when String.equal(TyVar.written(n), name) => [
         (id, ti),
         ...acc,
       ]
@@ -380,7 +380,7 @@ let find_ctr_def =
           expects: ConstructorExpected(_, _) | VariantExpected(_),
           _,
         })
-          when TyVar.equal(n, TyVar.of_written(name)) =>
+          when String.equal(TyVar.written(n), name) =>
         Some((id, info))
       | _ => None
       }

@@ -224,21 +224,27 @@ let program = (~fuel, random): string => {
     let x = value_name();
     let (ty_arg, arg_written) = written_type(scope);
     let arg = small(scope, ty_arg);
+    /* The type it is annotated with, if it is: a `poly` that calls the variable
+       [m]. In the definition [m] then means nothing else, and nothing at all if
+       the `typfun` has another name. */
+    let m = type_name();
+    let in_poly = hide(scope, m);
+    let result = write(in_poly, ty) |> Option.filter(~f=_ => below(3) > 0);
+    let around = Option.is_some(result) ? in_poly : scope;
     let body =
       less(
         with_value(
           {
-            ...scope,
-            types: [Binder(v), ...scope.types],
+            ...around,
+            types: [Binder(v), ...around.types],
           },
           x,
           Var(v),
         ),
         ty,
       );
-    let m = type_name();
-    switch (write(hide(scope, m), ty)) {
-    | Some(result) when below(3) > 0 =>
+    switch (result) {
+    | Some(result) =>
       let f = value_name();
       Printf.sprintf(
         "(let %s : poly %s -> %s -> %s = typfun %s -> fun %s -> %s in %s@<%s>(%s))",
@@ -253,7 +259,6 @@ let program = (~fuel, random): string => {
         arg_written,
         arg,
       );
-    | Some(_)
     | None =>
       Printf.sprintf(
         "(typfun %s -> fun (%s : %s) -> %s)@<%s>(%s)",

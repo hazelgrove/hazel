@@ -20,28 +20,12 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
-  let go = (a: Action.t, z: Zipper.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let statics =
-      CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-    Perform.go(
-      ~settings,
-      ~statics,
-      ~syntax=CachedSyntax.init(z),
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  };
-  switch (go(a, z, ~root=Sort.Exp)) {
+let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (Test_Editing.perform_one(~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
   };
-};
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
@@ -158,13 +142,22 @@ let edited =
 let print_g =
   Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
-let roundtrips = (seg: Segment.t): bool => {
+/* An edit state as the semantic parse reads it: completed, and which of its
+   tiles were unfinished */
+let complete = (seg: Segment.t) => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
-  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  (
+    CanonicalCompletion.masks_of_records(result.shard_records),
+    result.completed_seg,
+  );
+};
+
+let roundtrips = (seg: Segment.t): bool => {
+  let (masks, completed) = complete(seg);
+  let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
-    Segment.deep_tile_complete(result.completed_seg)
+    Segment.deep_tile_complete(completed)
     && String.equal(print_g(seg), print_g(seg2))
     && Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2);
   if (!ok) {
@@ -174,7 +167,7 @@ let roundtrips = (seg: Segment.t): bool => {
       ++ String.escaped(Printer.of_segment(~holes="?", ~refractors=[], s))
       ++ "\"";
     let why =
-      (Segment.deep_tile_complete(result.completed_seg) ? "" : " INCOMPLETE")
+      (Segment.deep_tile_complete(completed) ? "" : " INCOMPLETE")
       ++ (String.equal(print_g(seg), print_g(seg2)) ? "" : " TEXT")
       ++ (
         Segment.equiv_mod_grout(~mold_sorts=false, seg, seg2) ? "" : " EQUIV"
@@ -186,8 +179,7 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
-/* Edits around labels, from programs that have some: what comes before and
-   after a label is typed and deleted, and parts are selected and wrapped. */
+/* Programs with labels */
 let label_programs = [|
   "(a=1, b=2)",
   "e.a",
@@ -206,6 +198,8 @@ let label_chars =
     List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
     @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
   );
+/* Edits for [edited]: text is typed and deleted around the caret, and parts are
+   selected and wrapped. */
 let label_edit = (n: int): list(Action.t) => {
   let k = n / 14;
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
@@ -228,6 +222,10 @@ let label_edit = (n: int): list(Action.t) => {
   | _ => [Destruct(Local(d, ByChar))]
   };
 };
+
+let show_actions = actions =>
+  String.concat(~sep=", ", List.map(actions, ~f=Action.show));
+
 let fuzz_labels =
   QCheck.Test.make(
     ~name="editor-action fuzz: a tile molded as a label is read as one",
@@ -252,7 +250,7 @@ let fuzz_labels =
         QCheck.Test.fail_reportf(
           "%s, after %s: `%s` has %s",
           label_programs[start],
-          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          show_actions(actions),
           EditingPrelude.print_seg(Zipper.zip(final)),
           String.concat(~sep="; ", tiles),
         )

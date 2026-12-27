@@ -7,9 +7,6 @@ open Util.OptUtil.Syntax;
 open Util.WebUtil;
 open Poly;
 
-/* Re-export visible_rows type from Globals for convenience */
-type visible_rows = Globals.VisibleRows.t;
-
 let offside_offset = 4; /* Num characters offset to the right of the end of the line */
 
 /* Cache projector view results to avoid expensive P.view() calls
@@ -98,32 +95,6 @@ module ViewCache = {
     misses := 0;
   };
 };
-
-/* Filter projector data to only include items in visible row range.
- * For multi-line projectors (like large text areas), we check if ANY part
- * of the projector overlaps with the visible range, not just the origin. */
-let filter_by_visibility =
-    (
-      visible: option(visible_rows),
-      data: list('a),
-      get_row_range: 'a => (int, int),
-    )
-    : list('a) =>
-  switch (visible) {
-  | None => data
-  | Some({ first, last }) =>
-    List.filter(
-      ~f=
-        item => {
-          let (origin_row, last_row) = get_row_range(item);
-          /* Projector is visible if it overlaps with visible range:
-           * - Starts before visible area ends: origin_row <= last
-           * - Ends after visible area starts: last_row >= first */
-          origin_row <= last && last_row >= first;
-        },
-      data,
-    )
-  };
 
 module Model = {
   type status = ProjectorBase.View.status;
@@ -214,7 +185,10 @@ module Model = {
           let* p = Id.Map.find(projectors, id);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
+            /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
@@ -387,16 +361,28 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (~background=false, ~bare=false, ~classes=?, font_metrics, _sort, segment)
+    (
+      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
+      ~background=false,
+      ~bare=false,
+      ~classes=?,
+      font_metrics,
+      _sort,
+      segment,
+    )
     : Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
+  let settings = {
+    ...Settings.Model.init,
+    core: core_settings,
+  };
   let code =
     Code.view(
       ~classes?,
       ~measured,
-      ~settings=Settings.Model.init,
+      ~settings,
       ~shape_map,
       ~refractor_rows,
       ~font_metrics,
@@ -448,6 +434,7 @@ let text_code = (segment): Node.t =>
 
 let flex_code =
     (
+      ~core_settings: Language.CoreSettings.t,
       ~font_metrics,
       ~background=?,
       ~text_only=false,
@@ -459,6 +446,7 @@ let flex_code =
   text_only
     ? text_code(segment)
     : simple_code(
+        ~core_settings,
         ~background?,
         ~bare?,
         ~classes?,
@@ -543,6 +531,7 @@ let mk_view =
         view_seg:
           (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(
+            ~core_settings,
             ~font_metrics,
             ~background?,
             ~classes?,
@@ -646,7 +635,7 @@ let all =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
-      ~visible: option(visible_rows)=?,
+      ~visible: option(Globals.VisibleRows.t)=?,
       projector_data: list(Model.projector_data),
       projector_list: list(Id.t),
     ) => {
@@ -662,7 +651,7 @@ let all =
   );
   let (base_views, overlay_views) =
     projector_data
-    |> filter_by_visibility(visible, _, get_row_range)
+    |> Globals.VisibleRows.filter(visible, _, get_row_range)
     |> List.sort(~compare=by_measurement)
     |> List.map(
          ~f=

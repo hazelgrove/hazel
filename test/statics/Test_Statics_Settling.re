@@ -4,6 +4,14 @@ open Test_Statics_Prelude;
 module T = IdTagged.FreshGrammar.Typ;
 module TP = IdTagged.FreshGrammar.TPat;
 
+/* Typed, not read at once: AtOnce reads the binder `?` of a `poly` as a hole
+   left open, which a message prints as nothing. */
+let parse_exp = (text: string): Exp.t =>
+  switch (Haz3lcore.Parser.to_term(text, ~root=Exp)) {
+  | Some(exp) => exp
+  | None => fail("Failed to parse expression: " ++ text)
+  };
+
 /* The message of each of a node's marks, not only of its highest, which is
    the one shown to the user: a mark repeated on a node, or hidden behind
    another, is listed too. */
@@ -239,20 +247,21 @@ let ascriptions_exp = (name, exp, n) =>
 let ascriptions = (name, program, n) =>
   ascriptions_exp(name, lazy(parse_exp(program)), n);
 
+/* [syn] refined by [ana], both resolved, as the types statics holds are. */
+let refined = (ana: Typ.t, syn: Typ.t): Typ.t => {
+  let ctx = Builtins.ctx_init(Some(Int));
+  StaticsBase.refined_where_consistent(
+    ctx,
+    Typ.resolve_vars(ctx, ana),
+    Typ.resolve_vars(ctx, syn),
+  );
+};
+
 /* A binder that conflicts with what is expected in one part still takes
    what is expected of the others. */
 let refines = (name, ~ana, ~syn, expected) =>
   test_case(name, `Quick, () =>
-    check(
-      testable_typ,
-      "refined",
-      expected,
-      StaticsBase.refined_where_consistent(
-        Builtins.ctx_init(Some(Int)),
-        ana,
-        syn,
-      ),
-    )
+    check(testable_typ, "refined", expected, refined(ana, syn))
   );
 
 /* As `refines`, with the types as written. This shows the order of a sum's
@@ -263,12 +272,7 @@ let refines_written = (~speed_level=`Quick, name, ~ana, ~syn, expected) =>
       string,
       "refined",
       expected,
-      StaticsBase.refined_where_consistent(
-        Builtins.ctx_init(Some(Int)),
-        parse_typ(ana),
-        parse_typ(syn),
-      )
-      |> Typ.pretty_print,
+      refined(parse_typ(ana), parse_typ(syn)) |> Typ.pretty_print,
     )
   );
 
@@ -987,7 +991,7 @@ let tests = (
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f = (?) in\ntrue end",
+        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f:(poly a -> a) = (?:(poly Int -> Int)) in\ntrue end",
         "Typ: Expecting type poly a -> a but got inconsistent type poly Int -> Int",
       ],
     ),

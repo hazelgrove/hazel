@@ -2,27 +2,9 @@ module Utils: {
   let exp_to_info:
     (Language.Exp.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
     Language.Statics.Info.t;
-  let exp_to_exp:
-    (Language.Exp.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-    Language.Statics.Info.exp;
-  let pat_to_info:
-    (Language.Pat.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-    Language.Statics.Info.t;
-  let pat_to_pat:
-    (Language.Pat.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-    Language.Statics.Info.pat;
-  let tpat_to_info:
-    (Language.TPat.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-    Language.Statics.Info.t;
-  let tpat_to_tpat:
-    (Language.TPat.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-    Language.Statics.Info.tpat;
   let typ_to_info:
     (Language.Typ.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
     Language.Statics.Info.t;
-  let typ_to_typ:
-    (Language.Typ.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-    Language.Statics.Info.typ;
   let child_expressions_of_exp:
     Language.TermBase.exp_t => list(Language.TermBase.exp_t);
   let top_level_term_of:

@@ -60,8 +60,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       message,
       ip,
     )
-  | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-    CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
+  | InfoTyp(info) => CursorInspector.typ_view(~globals, info)
   | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
     CursorInspector.tpat_view(
       ~globals,

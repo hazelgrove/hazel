@@ -204,16 +204,35 @@ module Typ = {
       )
     );
 
-  let expected: Info.t => Typ.t =
-    fun
-    | InfoExp({ ana, _ })
-    | InfoPat({ ana, _ }) => ana
-    | _ => Unknown(Internal) |> Typ.fresh;
+  /* Whether a form of type [self_ty] fits at [ci]. Where a `poly` is
+     expected, an operand may also fit under the implicit typfuns that an
+     introduction form gets there: `fun ` where `poly a -> a -> a` is. */
+  let fits = (~is_operand: bool, ci: Info.t): (Typ.t => bool) =>
+    switch (ci) {
+    | InfoExp({ ana, ctx, _ }) when is_operand =>
+      let (ctx_intro, ana_intro) =
+        ImplicitQuantification.under_typfuns(ctx, ana);
+      (
+        self_ty =>
+          Typ.is_consistent(ctx, ana, self_ty)
+          || Typ.is_consistent(ctx_intro, ana_intro, self_ty)
+      );
+    | InfoExp({ ana, ctx, _ })
+    | InfoPat({ ana, ctx, _ }) => Typ.is_consistent(ctx, ana)
+    /* nothing says what is expected */
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoLabel(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => (_ => true)
+    };
 
   let filter_by =
       (
-        ctx: Ctx.t,
-        expected_ty: Typ.t,
+        ~fits: Typ.t => bool,
         self_tys: list((Token.t, Typ.t)),
         delims: list(string),
       )
@@ -224,8 +243,7 @@ module Typ = {
           switch (List.Assoc.find(self_tys, delim, ~equal=Poly.equal)) {
           | _ when Form.is_annoying_delim(delim) => None
           | None => Some((delim, unk))
-          | Some(self_ty) when Typ.is_consistent(ctx, expected_ty, self_ty) =>
-            Some((delim, self_ty))
+          | Some(self_ty) when fits(self_ty) => Some((delim, self_ty))
           | Some(_) => None
           },
       delims,
@@ -233,13 +251,12 @@ module Typ = {
 };
 
 let suggest_form =
-    (ty_map, delims_of_sort, ci: Info.t): list(TyDiSuggestion.t) => {
+    (~is_operand, ty_map, delims_of_sort, ci: Info.t): list(TyDiSuggestion.t) => {
   let sort = Info.sort_of(ci);
   let delims = delims_of_sort(sort);
   let filtered =
     Typ.filter_by(
-      Info.ctx_of(ci),
-      Typ.expected(ci),
+      ~fits=Typ.fits(~is_operand, ci),
       Lazy.force(ty_map),
       delims,
     );
@@ -301,10 +318,10 @@ let suggest_form =
 };
 
 let suggest_operator: Info.t => list(TyDiSuggestion.t) =
-  suggest_form(Typ.of_infix_delim, Delims.infix);
+  suggest_form(~is_operand=false, Typ.of_infix_delim, Delims.infix);
 
 let suggest_operand: Info.t => list(TyDiSuggestion.t) =
-  suggest_form(Typ.of_const_mono_delim, Delims.const_mono);
+  suggest_form(~is_operand=true, Typ.of_const_mono_delim, Delims.const_mono);
 
 let suggest_leading: Info.t => list(TyDiSuggestion.t) =
-  suggest_form(Typ.of_leading_delim, Delims.leading);
+  suggest_form(~is_operand=true, Typ.of_leading_delim, Delims.leading);

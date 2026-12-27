@@ -48,7 +48,8 @@ let add_abbr:
 let del_abbr: (p('a), ~index: int) => p('a);
 let del_premise: (p('a), ~pos: pos) => p('a);
 let pop_premise: (p('a), ~pos: pos) => p('a);
-let push_premise: (p('a), ~pos: pos) => p('a);
+let push_premise:
+  (p(Haz3lcore.Editor.Model.t), ~pos: pos) => p(Haz3lcore.Editor.Model.t);
 let switch_rule:
   (
     p(Haz3lcore.Editor.Model.t),

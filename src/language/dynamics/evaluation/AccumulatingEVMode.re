@@ -2,8 +2,7 @@ open Transition;
 
 /* EV_MODE instance for analysis passes that walk an expression's transition
  * requirements accumulating a monoid, without actually evaluating. Used by
- * ReusePass (accumulating reusable cache entries) and StreamCollector
- * (accumulating evaluator state from streamed entries). */
+ * StreamCollector (accumulating evaluator state from streamed entries). */
 
 module type ACC = {
   type t;

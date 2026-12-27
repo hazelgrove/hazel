@@ -696,12 +696,15 @@ module GroupByLabel = {
             Forward,
             var("group_by_label"),
             tuple([
-              list_lit([
-                tuple_entries([
-                  labeled("a", string("hello")),
-                  labeled("b", int(3)),
-                ]),
-              ]),
+              list_lit(
+                ~ty=FIError.Typ.unknown(SynSwitch),
+                [
+                  tuple_entries([
+                    labeled("a", string("hello")),
+                    labeled("b", int(3)),
+                  ]),
+                ],
+              ),
               label_lit(
                 ~ann=Some(Marks([InvalidLabel("c", ["a", "b"])])),
                 "c",
@@ -720,12 +723,15 @@ module GroupByLabel = {
             Forward,
             var("group_by_label"),
             tuple([
-              list_lit([
-                tuple_entries([
-                  labeled("a", int(1)),
-                  labeled("b", int(3)),
-                ]),
-              ]),
+              list_lit(
+                ~ty=FIError.Typ.unknown(SynSwitch),
+                [
+                  tuple_entries([
+                    labeled("a", int(1)),
+                    labeled("b", int(3)),
+                  ]),
+                ],
+              ),
               label_lit(
                 ~ann=
                   Some(
@@ -747,12 +753,15 @@ module GroupByLabel = {
             Forward,
             var("group_by_label"),
             tuple([
-              list_lit([
-                tuple_entries([
-                  labeled("a", string("hello")),
-                  labeled("b", int(3)),
-                ]),
-              ]),
+              list_lit(
+                ~ty=FIError.Typ.unknown(SynSwitch),
+                [
+                  tuple_entries([
+                    labeled("a", string("hello")),
+                    labeled("b", int(3)),
+                  ]),
+                ],
+              ),
               int(~ann=Some(Marks([BadLabel(Exp(Exp.int(5)))])), 5),
             ]),
           )
@@ -789,12 +798,15 @@ module GroupByLabel = {
             Forward,
             var("group_by_label"),
             tuple([
-              list_lit([
-                tuple_entries([
-                  labeled("a", string("hello")),
-                  labeled("b", int(3)),
-                ]),
-              ]),
+              list_lit(
+                ~ty=FIError.Typ.unknown(SynSwitch),
+                [
+                  tuple_entries([
+                    labeled("a", string("hello")),
+                    labeled("b", int(3)),
+                  ]),
+                ],
+              ),
               label_lit(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a"),
               label_lit(~ann=Some(Marks([UnexpectedLabelSort("b")])), "b"),
             ]),
@@ -814,12 +826,15 @@ module GroupByLabel = {
               labeled(
                 ~label_ann=Some(Marks([InvalidLabel("table", [])])),
                 "table",
-                list_lit([
-                  tuple_entries([
-                    labeled("kind", string("x")),
-                    labeled("n", int(1)),
-                  ]),
-                ]),
+                list_lit(
+                  ~ty=FIError.Typ.unknown(SynSwitch),
+                  [
+                    tuple_entries([
+                      labeled("kind", string("x")),
+                      labeled("n", int(1)),
+                    ]),
+                  ],
+                ),
               ),
               labeled(
                 ~label_ann=Some(Marks([InvalidLabel("key", [])])),
@@ -840,13 +855,16 @@ module GroupByLabel = {
             Forward,
             var("group_by_label"),
             tuple([
-              list_lit([
-                tuple_entries([
-                  labeled("a", string("hello")),
-                  labeled'(FIError.Label.empty_hole(), int(3)),
-                  labeled("c", int(4)),
-                ]),
-              ]),
+              list_lit(
+                ~ty=FIError.Typ.unknown(SynSwitch),
+                [
+                  tuple_entries([
+                    labeled("a", string("hello")),
+                    labeled'(FIError.Label.empty_hole(), int(3)),
+                    labeled("c", int(4)),
+                  ]),
+                ],
+              ),
               label_lit("a"),
             ]),
           )
@@ -876,15 +894,18 @@ module GroupByLabel = {
               Forward,
               var("group_by_label"),
               tuple([
-                list_lit([
-                  asc(
-                    tuple_entries([
-                      labeled("a", string("hello")),
-                      labeled("b", int(3)),
-                    ]),
-                    Typ.unknown(Internal),
-                  ),
-                ]),
+                list_lit(
+                  ~ty=FIError.Typ.unknown(SynSwitch),
+                  [
+                    asc(
+                      tuple_entries([
+                        labeled("a", string("hello")),
+                        labeled("b", int(3)),
+                      ]),
+                      Typ.unknown(Internal),
+                    ),
+                  ],
+                ),
                 label_lit("b"),
               ]),
             )
@@ -905,12 +926,15 @@ module GroupByLabel = {
               Forward,
               var("group_by_label"),
               tuple([
-                list_lit([
-                  tuple_entries([
-                    labeled("a", string("hello")),
-                    labeled("b", int(3)),
-                  ]),
-                ]),
+                list_lit(
+                  ~ty=FIError.Typ.unknown(SynSwitch),
+                  [
+                    tuple_entries([
+                      labeled("a", string("hello")),
+                      labeled("b", int(3)),
+                    ]),
+                  ],
+                ),
                 asc(
                   ~ann=
                     Some(

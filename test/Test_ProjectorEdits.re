@@ -8,6 +8,7 @@ open CardTypes;
    parentheses needed by the value itself (notably a card's tuple). */
 let info = p =>
   ProjectorInfo.mk_info(
+    ~show_implicit_quantifiers=false,
     p,
     ~sample_focus=Sample.Focus.init,
     ~statics=Statics.Map.empty,
@@ -79,7 +80,7 @@ let resyntax_case = (name, kind, source, inner, expected) =>
       let refractor_list = ProjectorPerform.refractor_list(z);
       let syntax = Zipper.unselect_and_zip(parse(inner));
       let seg =
-        ProjectorInfo.utility.lift_syntax(~inline=false, Fun.id, syntax)
+        ProjectorInfo.utility_shown.lift_syntax(~inline=false, Fun.id, syntax)
         |> Option.value_exn;
       let z' =
         ProjectorPerform.go(

@@ -104,6 +104,34 @@ let rec head_name_of = (tpat: t): option(TyVar.t) =>
   | Tuple(_) => None
   };
 
+let head_of = (tpat: t): option((TyVar.t, t, list(t))) => {
+  let tpat = unwrap_parens(tpat);
+  switch (tpat.term) {
+  | Var(written) => Some((written, tpat, []))
+  | Param(head, params) =>
+    let head = unwrap_parens(head);
+    head_name_of(head) |> Option.map(~f=written => (written, head, params));
+  | Tuple(_)
+  | Parens(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+};
+
+let rec rename_head = (x: TyVar.t, params: list(t), tp: t): t => {
+  let (term, rewrap) = IdTagged.unwrap(tp);
+  switch (term) {
+  | Parens(inner) => (Parens(rename_head(x, params, inner)): term) |> rewrap
+  | Param(head, _) => (Param(rename(x, head), params): term) |> rewrap
+  | Var(_)
+  | Tuple(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => rename(x, tp)
+  };
+};
+
 let binds_any_number = (tpat: t): bool =>
   switch (binders_of(tpat)) {
   | [tpat] => Option.is_none(tyvar_of_utpat(tpat))

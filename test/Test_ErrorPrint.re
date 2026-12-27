@@ -17,8 +17,8 @@ let info_map = (code: string): Statics.Map.t =>
     )
   };
 
-/* Programs where statics renames a shadowing type binder (Typ.unshadow),
-   each with an error mentioning a type it renamed. */
+/* Programs where a type binder shadows another, each with an error mentioning
+   a type one of the two is in. */
 let shadowing = [
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> ((t, u) : (T, T))",
@@ -262,9 +262,29 @@ let hint_tests = (
   ],
 );
 
+/* A list or a tuple has several ids, with an Info at each. Statics says after
+   that Info what the program has there (Statics.in_program), at all of them:
+   else the errors at each would count as others. */
+let repeated_error_tests = (
+  "ErrorPrint.RepeatedErrors",
+  List.map(
+    ~f=
+      code =>
+        test_case(code, `Quick, () =>
+          check(int, "errors", 1, List.length(errors_of(code)))
+        ),
+    [
+      "let l = [1, true, 2] in l",
+      "let m : (a=Int, b=Int, c=Int) = { let a = 1; let b = 2 } in m",
+      "let f = fun (x : Int, y : Int) -> x in f(1, 2, 3)",
+    ],
+  ),
+);
+
 let tests = [
   unknown_entry_tests,
   hint_tests,
+  repeated_error_tests,
   (
     "ErrorPrint.TypeNames",
     [
@@ -577,6 +597,22 @@ let tests = [
           ++ "(Int)$",
         )
       ),
+      /* Regression (2955/F4): static error messages must show outermost
+         implicit `poly` quantifiers so the mismatch is intelligible. */
+      test_case(
+        "implicit poly is shown in type mismatch error messages",
+        `Quick,
+        () => {
+          check_has(
+            "let id : a -> a = fun x -> x in id(1)",
+            "Expecting type ? -> ? but got inconsistent type poly a -> a -> a",
+          );
+          check_has(
+            "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
+            "Expecting elements to have consistent types but got types: poly a -> a -> a, ? -> ?",
+          );
+        },
+      ),
     ],
   ),
   (
@@ -605,6 +641,39 @@ let tests = [
           ],
           errors_of("let x : Int(Bool) = 1 in x"),
         )
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint shadowed types",
+    [
+      test_case(
+        "a shadowed type is told apart in a message of one type, and in a proposition",
+        `Quick,
+        () => {
+          check_has(
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
+            "values of type T~",
+          );
+          check_has(
+            "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
+            "Function argument type \"T~",
+          );
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
+            "id @< T~",
+          );
+          /* The two propositions differ in the type of `z` alone. */
+          check_has(
+            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
+            "z:(n~",
+          );
+          /* A module's name is not the type that has the same name. */
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
+            "id @< M.T >",
+          );
+        },
       ),
     ],
   ),
