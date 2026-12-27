@@ -2526,6 +2526,22 @@ let of_semantic_source =
     },
   );
 
+/* The default hash stops before the first id. Sample each list at its
+   head (the nearest left sibling is at the far end). Select All can leave
+   only the selection, and an empty level only its parent. */
+let zipper_hash = (z: Zipper.t) => {
+  let first = pieces => Option.map(List.hd(pieces), ~f=Piece.id);
+  let (left, right) = z.relatives.siblings;
+  let parent = Ancestors.parent(z.relatives.ancestors);
+  Stdlib.Hashtbl.hash((
+    z.caret,
+    first(right),
+    first(left),
+    first(z.selection.content),
+    Option.map(parent, ~f=a => a.id),
+  ));
+};
+
 /* Keyed on the zipper. Memoizing the curried function on the zipper alone
    cached only its partial application, so every call reran completion and
    MakeTerm (Tutorial's stitch does, on every calculate). This outer memo
@@ -2535,20 +2551,9 @@ let of_semantic_source =
    (caret-independent, provenance-recorded), always at Exp, so ~root goes
    unused. */
 let from_zip_for_sem_with_completion = {
-  /* The default hash of a zipper stops before the first id, and so is the
-     same for unrelated programs. An edit is made at the caret, so what is
-     beside it tells programs, their versions and carets apart. */
-  let hash = (z: Zipper.t) =>
-    Stdlib.Hashtbl.(
-      hash((
-        z.caret,
-        hash(Siblings.neighbor(Left, z.relatives.siblings)),
-        hash(Siblings.neighbor(Right, z.relatives.siblings)),
-      ))
-    );
   let of_zipper =
     memo_by_size(
-      ~hash,
+      ~hash=zipper_hash,
       ~is_large=(_, (is_large, _)) => is_large,
       z => of_semantic_source(semantic_source(z)),
     );
