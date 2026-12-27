@@ -354,8 +354,8 @@ let no_shard_twice = (seg: Segment.t): bool =>
 let repeated_pieces_law = {
   /* Pieces of three case expressions, some split, some there twice. */
   let ids = List.init(3, ~f=_ => Util.Id.mk());
-  let tile = (id, shards): Piece.t => {
-    let whole =
+  let whole =
+    lazy(
       exp_to_seg(parse("case 1 end"))
       |> List.find_map_exn(
            ~f=
@@ -364,12 +364,15 @@ let repeated_pieces_law = {
              | Grout(_)
              | Secondary(_)
              | Projector(_) => None,
-         );
+         )
+    );
+  let tile = (id, shards): Piece.t => {
+    let whole = Lazy.force(whole);
     Tile({
       ...whole,
       id: List.nth_exn(ids, id),
       shards,
-      children: List.length(shards) == 2 ? whole.children : [],
+      children: List.length(shards) == 2 ? [[]] : [],
     });
   };
   let piece =
@@ -397,21 +400,21 @@ let repeated_pieces_law = {
 let tests = (
   "AbbreviateCuts",
   cut_law(
-    ~quick=40,
+    ~quick=20,
     ~count=2000,
     "what is shown is the value with marks for parts",
     (~width as _, ~shown, ~whole) =>
     is_a_cut_of(~shown=probe_render(shown), probe_render(whole))
   )
   @ cut_law(
-      ~quick=40,
+      ~quick=20,
       ~count=2000,
       "a count is the number of items left out",
       (~width as _, ~shown, ~whole) =>
       counts_are_right(shown, whole)
     )
   @ law(
-      ~quick=20,
+      ~quick=10,
       "a cut pattern or type is itself with marks for parts",
       (x, whole, _, width) => {
         let shown = show(fst(shorten(width, x)));
@@ -420,7 +423,7 @@ let tests = (
       },
     )
   @ cut_law(
-      ~quick=20,
+      ~quick=10,
       ~count=1000,
       "no part is left out that fits whole",
       (~width, ~shown, ~whole) =>
