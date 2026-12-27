@@ -1589,54 +1589,16 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
     div_err([text("Invalid label")])
   };
 
-let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
-  switch (Mark.highest(marks)) {
-  | None => div_ok([text(Cls.show(cls))])
+let item_view = (ci: Info.t) =>
+  switch (Mark.highest(Info.marks_of(ci))) {
+  | None => div_ok([text(Cls.show(Info.cls_of(ci)))])
   | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
-  | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
-  /* Not marks statics puts on a module's name. */
-  | Some(
-      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
-      Free(_) |
-      IsBadPartialAp(_) |
-      InexhaustiveMatch(_) |
-      InvalidUseMode(_) |
-      BadTrivAp(_) |
-      DotOperatorRequiresTuple |
-      TupleExtensionRequiresTuples |
-      BadOperator(_) |
-      BadLivelitModel(_) |
-      BadTheorem(_) |
-      IsLivelitName(_) |
-      ExpectationMismatch(_) |
-      UnexpectedLabelSort(_) |
-      TPatShadowsType(_) |
-      TPatNotAVar(_) |
-      TPatParamNotAtAliasHead(_) |
-      TypFreeTypeVariable(_) |
-      TypVariableCalled(_) |
-      TypKindMismatch(_) |
-      TypParamApplyNonArrowKind(_) |
-      TypParamApplyArityMismatch(_) |
-      TypFunApplyArityMismatch(_) |
-      TypDuplicateConstructor(_) |
-      TypWantTypeFoundAp |
-      TypWantProduct(_) |
-      TypWantConstructorFoundType(_) |
-      TypWantConstructorFoundAp |
-      TypParseFailure |
-      IsDeferral(_) |
-      FreeConstructor(_) |
-      CtrPatMissingArg(_) |
-      CompareFun(_) |
-      NoMeet(_) |
-      Redundant |
-      ExpectedConstructor |
-      ExpectedSignatureName |
-      ExpectedStringLiteral |
-      DuplicateVar(_),
-    ) =>
-    div_err([text("Invalid module name")])
+  | Some(mark) =>
+    switch (ci) {
+    | InfoMPat(_) => div_err([text("Invalid module name")])
+    | _ =>
+      div_err([text(Haz3lcore.ErrorPrint.string_of_marks(ci, [mark]))])
+    }
   };
 
 /* A well-formed label of a tuple's entry, with its value's type: `b : Int` */
@@ -1672,11 +1634,9 @@ let view_of_info =
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
-  | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoSig({ cls, _ }) =>
-    let view = Info.is_error(ci) ? div_err : div_ok;
-    wrapper(view([text(Cls.show(cls))]));
-  | InfoMPat({ cls, marks, _ }) => wrapper(mpat_view(cls, marks))
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_) => wrapper(item_view(ci))
   | InfoLabel(info) =>
     wrapper(
       Option.bind(entry_value, ~f=entry_view(~globals, info))
