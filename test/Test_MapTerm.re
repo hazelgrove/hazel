@@ -307,6 +307,76 @@ let keeps_results = (any: Any.t) => {
   true;
 };
 
+/* The deriver sees the ids of variants as well as ordinary annotations,
+   including inside derivations and environments. Erase only those fields
+   so losing e.g. a FixF environment also fails the comparison. Terms.any
+   gives each occurrence one id. */
+let shape_and_ids = term => {
+  let ids = ref([]);
+  let rec erase: Sexp.t => Sexp.t =
+    fun
+    | List([Atom("ids"), List([id])]) => {
+        ids := [id, ...ids^];
+        Sexp.Atom("ids");
+      }
+    | List([Atom("ids"), _]) => QCheck.Test.fail_report("expected one id")
+    | List(xs) => List(List.map(xs, ~f=erase))
+    | Atom(_) as a => a;
+  let shape = erase(Any.sexp_of_t(term));
+  (shape, ids^);
+};
+
+let check_copy = (name, (shape, original), copy) => {
+  let (after, ids) = shape_and_ids(copy);
+  if (!Sexp.equal(shape, after)) {
+    QCheck.Test.fail_reportf("%s changed more than ids", name);
+  };
+  let seen = Hash_set.Poly.of_list([Id.sexp_of_t(Id.invalid), ...original]);
+  List.iter(
+    ids,
+    ~f=id => {
+      if (Hash_set.mem(seen, id)) {
+        QCheck.Test.fail_reportf("%s reused %s", name, Sexp.to_string(id));
+      };
+      Hash_set.add(seen, id);
+    },
+  );
+};
+
+/* A hole admits every sort into both kinds of copy. */
+let copies = any => {
+  let e = Exp.fresh(MultiHole([any]));
+  let original = shape_and_ids(Exp(e));
+  let copy = Exp.replace_all_ids(e);
+  check_copy("replace_all_ids", original, Exp(copy));
+  let stable = BuiltinsUtil.with_stable_ids("test");
+  let builtin = stable(e);
+  check_copy("with_stable_ids", original, Exp(builtin));
+  if (!Sexp.equal(Exp.sexp_of_t(builtin), Exp.sexp_of_t(stable(copy)))) {
+    QCheck.Test.fail_report("builtin ids depended on the input ids");
+  };
+  let t = Typ.fresh(Unknown(Hole(MultiHole([any]))));
+  let (shape, _) as original = shape_and_ids(Typ(t));
+  check_copy(
+    "replace_all_ids_typ",
+    original,
+    Typ(Exp.replace_all_ids_typ(t)),
+  );
+  let temp = Typ.all_ids_temp(t);
+  let (after, ids) = shape_and_ids(Typ(temp));
+  if (!Sexp.equal(shape, after)
+      || !List.for_all(ids, ~f=Sexp.equal(Id.sexp_of_t(Id.invalid)))) {
+    QCheck.Test.fail_report(
+      "all_ids_temp must change just the ids to temporary ids",
+    );
+  };
+  check_copy("replace_temp", original, Typ(Typ.replace_temp(temp)));
+  if (!Sexp.equal(Typ.sexp_of_t(t), Typ.sexp_of_t(Typ.replace_temp(t)))) {
+    QCheck.Test.fail_report("replace_temp changed a permanent id");
+  };
+  true;
+};
+
 let cases = depth =>
   QCheck.make(
     ~print=x => Sexp.to_string_hum(Grammar.sexp_of_any_t(annotation, x)),
@@ -519,6 +589,13 @@ let tests = (
       "The rebuilt term keeps every tag returned by a callback",
       cases(2),
       keeps_results,
+    )
+  @ QuickAndSlow.law(
+      ~quick=24,
+      ~count=10000,
+      "Copies preserve the term and replace every id, reproducibly for builtins",
+      cases(2),
+      copies,
     )
   @ [
     Alcotest.test_case(
