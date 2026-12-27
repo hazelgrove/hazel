@@ -2948,6 +2948,14 @@ let edits_out_of_order = [
 ];
 
 let edits = [
+  ("f()", Over(Typed, 2, 3, "1)")),
+  ("letzz", Over(Typed, 3, 5, " x = 1 in x")),
+  ("if_ a then b else c", Over(Typed, 2, 3, " ")),
+  ("letzz = 1 in 2", Wrap(3, 5, "(")),
+  ("()", Cut(1, 2)),
+  ("[]", Cut(1, 2)),
+  ("{}", Cut(1, 2)),
+  ("letx", Cut(3, 4)),
   /* A delimiter displaced by reassociation, and one left beyond the
      caret, its parent or a label. */
   ("fun x : Int -> a) -> x", Type(4, "(")),
@@ -3559,6 +3567,12 @@ let range_tests = {
       Alcotest.(check(string))("selection", expected, selected(after));
     });
   [
+    Alcotest.test_case("comment pasted over part of a token", `Quick, () => {
+      let z = Test_Editing.parse_zipper("let abcdef§gh¦");
+      let z = perform(z, Paste("#p\n q#\n1"));
+      let line = List.nth_exn(String.split(print(Zipper.unselect_and_zip(z)), ~on='\n'), 1);
+      Alcotest.(check(int))("continuation", 11, Token.leading_spaces(line));
+    }),
     check("let x §=¦ 1 in x", [Insert("(")], "="),
     check("let§ x =\n  1 in¦\nx", [AdjustIndent(Right, Always), AdjustIndent(Left, Always)], " x =\n  1 in"),
     check("let§ x =\n  1 in¦\nx", [Format(Indent)], " x =\n  1 in"),

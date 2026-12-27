@@ -345,7 +345,7 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
 
 /* The action that `a` stands for where the caret is, and what it acts on */
 let resolve =
-    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (~settings: Language.CoreSettings.t, ~root, a: Action.t, z: Zipper.t)
     : (Action.t, Zipper.t) =>
   switch (a) {
   | Format(Preferred) => (
@@ -371,7 +371,14 @@ let resolve =
       ),
       Buffer.buffer_clear(z),
     )
-  | Paste(clipboard) => (Paste(StringUtil.unix_linebreaks(clipboard)), z)
+  | Paste(clipboard) =>
+    let clipboard = StringUtil.unix_linebreaks(clipboard);
+    /* Snapshot the kept characters only once. The comment indenter
+       identifies pasted pieces by the ids absent from that snapshot. */
+    let z = Zipper.has_char_selection(z)
+      && !(String.contains(clipboard, '\n') && Zipper.within_string_or_label(z))
+      ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
+    (Paste(clipboard), z);
   | _ => (a, z)
   };
 
@@ -411,15 +418,7 @@ let act =
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
-    /* A char-level selection (one starting or ending inside a token) holds
-       whole pieces, but only part of them is selected: split off and keep
-       the unselected characters first, as typing over it does
-       (Insert.go), so every paste path below sees a token-aligned caret
-       and never replaces the unselected rest of a token. */
     let was = z;
-    let z =
-      Zipper.has_char_selection(z)
-        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     switch (Parser.try_segment_paste(clipboard, z)) {
     | Some(z) => Ok(z)
     | None =>
@@ -829,13 +828,12 @@ let reformat =
   | Paste(clipboard) =>
     let completed = completed();
     let before_pieces = pieces_before();
-    let caret = Zipper.normalize_char_selection(z).caret;
     let comment_pieces =
       LocalReformat.snapshot_pieces(
         ~enabled=
           String.contains(clipboard, '#')
           && String.contains(clipboard, '\n')
-          && Zipper.equal_caret(caret, Outer),
+          && Zipper.equal_caret(z.caret, Outer),
         z,
       );
     (
@@ -944,7 +942,7 @@ let settle =
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
-  let (a, z) = resolve(~settings, a, state.zipper);
+  let (a, z) = resolve(~settings, ~root, a, state.zipper);
   let reformat = reformat(~settings, a, z);
   act(
     ~settings,
@@ -957,5 +955,5 @@ let go =
       zipper: z,
     },
   )
-  |> Result.map(~f=z' => settle(~statics, ~was=z, ~root, a, z') |> reformat);
+  |> Result.map(~f=z' => settle(~statics, ~was=state.zipper, ~root, a, z') |> reformat);
 };

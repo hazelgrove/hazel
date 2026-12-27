@@ -310,6 +310,12 @@ let tests =
     (
       "Introduce.introduce.expression",
       [
+        test_case("Function after a keyword", `Quick, () => {
+          let before = "let f : Int -> Int = let y = 1 in";
+          let z = Test_Editing.perform(Haz3lcore.Zipper.init(),
+            Test_Editing.string_to_ltr_actions(before) @ [Introduce]);
+          check(string, "separate words", before ++ " fun ? -> ?", Haz3lcore.Printer.of_zipper(~holes="?", z));
+        }),
         test_case("Tuple", `Quick, () => {
           introduction_test(
             "let x : (Int, Int) =in x",

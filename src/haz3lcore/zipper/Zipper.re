@@ -252,21 +252,42 @@ let unselect = (~erase_buffer=false, z: t): t => {
   };
 };
 
-/* Create a monotile piece from a token string with a generic mold.
- * Used for remainder pieces when splitting partial tokens during
- * char-level selection destruction. Callers' remold_regrout will
- * assign the correct mold. */
-let mk_remainder_piece = (tok: Token.t): Piece.t =>
-  if (Token.is_secondary(tok)) {
-    Secondary(Secondary.mk(Id.mk(), tok));
+/* What Form.Expansion.typed asks about the place of the caret. */
+let place = (z: t, ~root): Form.Expansion.place => {
+  local: Relatives.sort(~root, z.relatives),
+  parent: Ancestors.sort(root, z.relatives.ancestors),
+  in_case:
+    lazy(
+      List.exists(
+        ~f=
+          (p: Piece.t) =>
+            switch (p) {
+            | Tile({ shards: [0], _ } as t) => Tile.is_case(t)
+            | Tile(_)
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false
+            },
+        fst(z.relatives.siblings),
+      )
+      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
+           Form.has_label_of(a.form, Case)
+         )
+    ),
+};
+
+/* Typed tokens and the parts of tokens left by a selection have the
+   same expansions. Rescan assigns their missing partners at the seam. */
+let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t =>
+  if (Token.is_secondary(t)) {
+    Piece.mk_secondary(id, t);
   } else {
-    Tile({
-      id: Id.mk(),
-      form: Form.Tok(tok),
-      sort: Sort.Any,
-      shards: [0],
-      children: [],
-    });
+    let (sort, label, delim_d) = Form.Expansion.typed(place(z, ~root), t);
+    let (form, sort) = Form.classify_label(sort, label);
+    let shard =
+      Tile.split_shards(id, form, sort, List.mapi(~f=(i, _) => i, label))
+      |> (Direction.equal(delim_d, Right) ? List.last_exn : List.hd_exn);
+    Tile(shard);
   };
 
 let destroy_selection = (z: t): t =>
@@ -334,37 +355,18 @@ let splittable_token = (p: Piece.t): option(Token.t) =>
   | _ => None
   };
 
-/* Fragments inherit the source tile's mold, because they can land outside
- * the following remold pass (wrap_balanced moves them into the ancestor
- * frame) where an Any-sorted placeholder attracts spurious grout. Shards
- * have no mold to reuse. A fragment without a form in any sort also
- * needs the generic monotile, as remolding will leave its sort alone. */
-let split_piece = (p: Piece.t, tok: Token.t): Piece.t =>
-  switch (p) {
-  | Tile({ shards: [0], _ } as t)
-      when Tile.arity(t) == 1 && !List.is_empty(Form.base_candidates([tok])) =>
-    /* Tok at the source tile's stored sort, so mold_of lands on that
-     * sort's mold rather than the Any fallback mk_remainder_piece gives */
-    Tile({
-      ...t,
-      id: Id.mk(),
-      form: Form.Tok(tok),
-    })
-  | _ => mk_remainder_piece(tok)
-  };
-
 /* (unselected head, selected pieces, unselected tail). Nothing is deleted or
  * placed — callers decide where the remainders go, unlike
  * normalize_char_selection, which drops the selection and rejoins them.
  * Returns `([], content, [])` when nothing is partially selected. */
-let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
+let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
   if (!has_char_selection(z)) {
     ([], z.selection.content, []);
   } else {
     let content = z.selection.content;
     let (left_offset, right_offset) = char_selection_offsets(z);
-    let seg = (p: Piece.t, tok: Token.t): Segment.t =>
-      tok == "" ? [] : [split_piece(p, tok)];
+    let seg = (tok: Token.t): Segment.t =>
+      tok == "" ? [] : [typed_piece(~id=Id.mk(), tok, z, ~root)];
     /* Offsets are token positions of the caret, one past the char they name */
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
@@ -383,7 +385,7 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
         let hi = max(lo, min(hi, len));
         let (head, rest) = cut(tok, lo);
         let (mid, tail) = cut(rest, hi - lo);
-        (seg(p, head), seg(p, mid), seg(p, tail));
+        (seg(head), seg(mid), seg(tail));
       }
     | [first, ...rest] =>
       let (middle, last) = ListUtil.split_last(rest);
@@ -391,14 +393,14 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
         switch (left_offset, splittable_token(first)) {
         | (Some(n), Some(tok)) =>
           let (head, sel) = cut(tok, n + 1);
-          (seg(first, head), seg(first, sel));
+          (seg(head), seg(sel));
         | _ => ([], [first])
         };
       let (last_sel, right_rem) =
         switch (right_offset, splittable_token(last)) {
         | (Some(n), Some(tok)) =>
           let (sel, tail) = cut(tok, n + 1);
-          (seg(last, sel), seg(last, tail));
+          (seg(sel), seg(tail));
         | _ => ([last], [])
         };
       (left_rem, first_sel @ middle @ last_sel, right_rem);
@@ -410,7 +412,7 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
  * portions, setting caret appropriately. Must be called explicitly
  * by top-level actions (Destruct, Insert) — NOT from internal helpers
  * like replace_shard which set Inner caret for other purposes. */
-let normalize_char_selection = (z: t): t =>
+let normalize_char_selection = (z: t, ~root): t =>
   if (!has_char_selection(z)) {
     z;
   } else {
@@ -499,6 +501,7 @@ let normalize_char_selection = (z: t): t =>
         );
       };
 
+    let mk_remainder_piece = tok => typed_piece(~id=Id.mk(), tok, z, ~root);
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
@@ -559,10 +562,9 @@ let normalize_char_selection = (z: t): t =>
  * char-level selection, then delete the selected pieces. Shared by Insert
  * and Perform's Paste so the two stay in step. */
 let normalize_and_destroy_selection = (z: t, ~root): t =>
-  normalize_char_selection(z)
+  normalize_char_selection(z, ~root)
   |> destroy_selection
-  /* The characters kept have no mold yet (mk_remainder_piece), and it tells
-     which form the token put after them opens (Relatives.sort). */
+  /* The next token reads the sort of the new seam. */
   |> remold(~root);
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
