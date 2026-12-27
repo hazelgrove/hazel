@@ -97,6 +97,14 @@ let nested = (~depth, level): Exp.t => {
     Alcotest.(check(int, "places for the inner let", 1, places^));
     exp;
   };
+  /* A missed name can leave a well-typed chain of shadowing definitions.
+     Compare like holes: in Int (x), x would parse as a type. */
+  Alcotest.check(
+    testable_exp,
+    "renaming the template gives level 2",
+    AtOnce.exp(level(2, inner)),
+    put(2, AtOnce.exp(inner)),
+  );
   let body =
     List.range(0, depth - 1)
     |> List.fold_right(~init=AtOnce.exp(level(depth - 1, "x")), ~f=put);
