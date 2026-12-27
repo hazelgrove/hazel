@@ -5131,6 +5131,14 @@ let arb_module_program: QCheck.arbitrary(string) =
     ),
   );
 
+/* What stands after the dot: half the time a leaf, as a name is where the
+   parentheses matter most and a term of size 3 is seldom one. */
+let arb_projected: QCheck.arbitrary(Exp.t) =
+  QCheck.oneof([
+    QCheck_Util.arb_exp(~minimal_idents=true, 0),
+    QCheck_Util.arb_exp(~minimal_idents=true, 3),
+  ]);
+
 /* The names that the text binds with `module`. */
 let module_names = (text: string): list(string) =>
   String.split_on_chars(text, ~on=[' ', '\n', '(', ')', ';'])
@@ -5242,7 +5250,7 @@ let shown_binding_tests = (
       ~quick=8,
       ~count=500,
       "a computed projection stays computed",
-      QCheck_Util.arb_exp(~minimal_idents=true, 3),
+      arb_projected,
       a_computed_projection_stays_computed,
     ),
   ]),
