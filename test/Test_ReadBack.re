@@ -1350,6 +1350,19 @@ let tests = [
           );
         },
       ),
+      /* Elaboration flattens signatures to products. Exercise the display
+         before that happens, while the signature still has a pattern. */
+      test_case(
+        "A signature keeps its field type when casts are hidden", `Quick, () =>
+        ignore(
+          elaboration_reads_back(
+            ~show_ascriptions=false,
+            ~show_fixpoints=false,
+            ~show_implicit_quantifiers=false,
+            AtOnce.exp("(typfun t -> 1)@<{ let a : Int }>"),
+          ),
+        )
+      ),
       ...elaborated,
     ],
   ),

@@ -1278,9 +1278,6 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
-  /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
-  | Asc(e, t) when show_ascriptions && Ascriptions.says_nothing_new(e, t) =>
-    parenthesize(e)
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
@@ -1322,23 +1319,7 @@ let rec parenthesize =
     |> rewrap
   | UnOp(Bool(Not), e) =>
     UnOp(Bool(Not), parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
-  | UnOp(Float(Minus), e) =>
-    let e = parenthesize(e);
-    if (is_float_by_form(e)) {
-      UnOp(Float(Minus), e |> paren_at(Precedence.neg)) |> rewrap;
-    } else {
-      /* MakeTerm reads a unary - as Int(Minus), and Statics may leave it so
-         here. -0.0 -. e is -. e bit for bit; 0.0 -. 0.0 would give 0.0, not
-         -0.0 */
-      let zero = Exp.fresh(Atom(Float(-0.0)));
-      BinOp(
-        Float(Minus),
-        parenthesize(zero) |> paren_assoc_at(Precedence.plus),
-        e |> paren_at(Precedence.plus),
-      )
-      |> rewrap;
-    };
-  | UnOp((Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
+  | UnOp((Float(Minus) | Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
     UnOp(op, parenthesize(e) |> paren_at(Precedence.neg)) |> rewrap
   | BinOp(op, e1, e2) =>
     /* Dot and extension already enclose type applications by precedence.
@@ -5643,8 +5624,7 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
-let any_to_segment =
-    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
@@ -5655,7 +5635,20 @@ let any_to_segment =
     | DynamicErrorHole(x, _)
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
-    | Asc(x, _) when hidden_asc => x
+    | Asc(x, t) when hidden_asc || Ascriptions.says_nothing_new(x, t) => x
+    | Fun(p, body, Some(_), name) when hidden_asc => {
+        ...e,
+        term: Fun(p, body, None, name),
+      }
+    /* A bare minus reads as integer negation until statics. Where the
+       operand cannot settle it, subtract from negative zero to preserve
+       the sign even for 0.0. */
+    | UnOp(Float(Minus), x) when !is_float_by_form(x) =>
+      let zero = IdTagged.FreshGrammar.Exp.(un_op(Int(Minus), float(0.0)));
+      {
+        ...e,
+        term: BinOp(Float(Minus), zero, x),
+      };
     /* The fixpoint added by elaboration binds the same pattern, possibly
        with a cast inserted by cast_param. Compare before adding parens. */
     | Let(p, { term: FixF(bound, def, _), _ }, body)
@@ -5741,12 +5734,16 @@ let any_to_segment =
   let any =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
-  let written =
-    /* Cut before anything else goes through the term, as all of that does so
-       place by place. */
-    (settings.cut_types ? Any.with_types_cut(any) : any)
-    |> Any.written_apart
-    |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+  /* Cut before anything else goes through the term, as all of that does so
+     place by place. */
+  (settings.cut_types ? Any.with_types_cut(any) : any)
+  |> Any.written_apart
+  |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+};
+
+let any_to_segment =
+    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+  let written = displayed(~settings, any);
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,
