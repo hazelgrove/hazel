@@ -415,7 +415,7 @@ and subsort_of = (sort: Sort.t): list(Sort.t) =>
    So its mold depends on the text and not on the order of the keystrokes.
    In a derivation, IN_DRV, that is an expression of a derivation if it can be:
    a malformed part of one keeps no others (Any.drv_hole). */
-and remold_stray = (~in_drv=false, shape, t: Tile.t): Tile.t =>
+and remold_stray = (~in_drv=false, ~in_module=false, shape, t: Tile.t): Tile.t =>
   switch (
     List.find_map(
       in_drv ? [Sort.Drv(Exp), Exp] : [Exp],
@@ -424,7 +424,18 @@ and remold_stray = (~in_drv=false, shape, t: Tile.t): Tile.t =>
   ) {
   | Some(t) => t
   | None =>
-    let (form, sort) = Form.classify_label(Exp, Tile.label(t));
+    /* A signature's one-piece keyword may open a longer expression.
+       Losing the braces around `module M : S` leaves the first shard
+       of `module ... = ... in`, just as typing it here would. In a module
+       body leave the keyword free to pair with its own equals sign. */
+    let label = Tile.label(t);
+    let label =
+      switch (label) {
+      | [word] when !in_module && is_item_keyword(t) =>
+        fst(Form.Expansion.get(Exp, word))
+      | _ => label
+      };
+    let (form, sort) = Form.classify_label(Exp, label);
     with_form(t, form, sort);
   }
 /* What follows an unfinished form is its child, also after a stray one:
@@ -913,7 +924,12 @@ and remold_mod = (acc: t, shape, seg: t): t =>
            `remold_exp_uni` always takes this tile. */
         switch (remold_tile(Exp, shape, t)) {
         | None when !is_unmolded(t) =>
-          remold_after_tile(Mod, acc, remold_stray(shape, t), tl)
+          remold_after_tile(
+            Mod,
+            acc,
+            remold_stray(~in_module=true, shape, t),
+            tl,
+          )
         | None
         | Some(_) =>
           let (acc, shape, rest) = remold_exp_uni(acc, shape, seg, [Mod]);
