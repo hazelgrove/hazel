@@ -157,6 +157,19 @@ let builtins: Lazy.t(list((Var.t, found))) =
     )
   );
 
+/* Closing a returned function substitutes Hazel library definitions too.
+   Their bodies are not elaborated. Match the closed definition, since a
+   program can bind a recursive function of the same name. */
+let is_library_definition = (name, e) =>
+  Option.exists(Environment.lookup(Builtins.env_init, name), ~f=def =>
+    Exp.fast_equal(e, Substitution.in_exp(Environment.empty, def))
+  );
+
+let builtin_type = name =>
+  Option.join(
+    List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
+  );
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -183,10 +196,10 @@ let rec type_of =
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
-    | BuiltinFun(name) =>
-      Option.join(
-        List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
-      )
+    | BuiltinFun(name) => builtin_type(name)
+    | FixF({ term: Var(name), _ }, _, _)
+        when is_library_definition(name, e) =>
+      builtin_type(name)
     | Constructor(_, Some(Some(ty))) => Some(ty)
     | Asc(operand, ty) =>
       Option.iter(go(operand), ~f=from => at(e, Cast(from, ty)));

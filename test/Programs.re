@@ -677,7 +677,7 @@ and gen_intro = (scope, t, fuel, st): string => {
   | Arrow(Void, _) when percent(80, st) =>
     let x = name(scope, Void, st);
     Printf.sprintf("(fun %s : Void -> case %s end)", x, x);
-  | Arrow(t1, Sum(_, constructors))
+  | Arrow(t1, Sum(_, constructors) as sum)
       when
         percent(40, st)
         && List.exists(meant(constructors), ~f=((_, t)) =>
@@ -685,8 +685,17 @@ and gen_intro = (scope, t, fuel, st): string => {
            ) =>
     /* A constructor without its argument */
     let takes = ((_, t)) => Option.exists(t, ~f=Poly.equal(t1));
-    fst(pick(List.filter(meant(constructors), ~f=takes), st));
-  | Arrow(t1, t2) when fuel > 0 && percent(20, st) =>
+    let name = fst(pick(List.filter(meant(constructors), ~f=takes), st));
+    /* A bare Some has no argument to determine its type parameter. */
+    !scope.options.unknowns && Option.is_some(of_option(sum))
+      ? Printf.sprintf("%s@<%s>", name, show(t1)) : name;
+  /* Pairing the parameter with another argument hides it from the body.
+     That can leave no way to produce a value of its abstract type. */
+  | Arrow(t1, t2)
+      when
+        fuel > 0
+        && (scope.options.unknowns || !mentions(Poly.equal(Param), t1))
+        && percent(20, st) =>
     gen_partial_application(scope, t1, t2, fuel, st)
   | Arrow(t1, t2) =>
     let x = name(scope, t1, st);

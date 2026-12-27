@@ -696,6 +696,9 @@ let tests = (
         )
       )
     ),
+    holds_of(
+      "fun (x : Int) -> option_bind((Some(x) : Option(Int)), Some@<Int>)",
+    ),
     ...law,
   ],
 );
