@@ -590,7 +590,7 @@ let tests = (
         "shadowing",
         ctxs_of(
           "shadowing",
-          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in let concat = 2 in Some(concat)",
+          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in module Attr = { type T = Int } in let concat = 2 in Some(concat)",
         ),
       )
     ),
