@@ -1794,11 +1794,10 @@ let colour_tests = [
   ),
 ];
 
-/* Matching generates tiny literals. Here field names, string contents and
-   decimal digits compete for space with later fields and nested groups. */
-/* Construct a fitting display independently of the search. Replacing more
-   of the tail may save a digit in its count, or remove the count entirely. */
-let display_atom = {
+/* Negative runtime atoms read as unary operations, and exact scientific
+   abbreviations like 1e-12 are display tokens, not Hazel literals.
+   Use source literals for readback, the full number generator elsewhere. */
+let source_atom = {
   QCheck.Gen.(
     oneof([
       map(
@@ -1807,9 +1806,12 @@ let display_atom = {
       ),
       map(n => E.int(n), oneof_list([1, 42, 400, 123456789])),
       map(b => E.bool(b), bool),
+      map(n => E.float(Float.of_int(n) /. 4.0), int_range(1, 100)),
     ])
   );
 };
+let display_atom =
+  QCheck.Gen.(oneof([source_atom, map(a => E.basic(a), gen_number)]));
 /* No printed token can witness this invariant. Inspect the metadata even
    after the abbreviation has opened a list operation to fill its slots. */
 let hidden_law = {
@@ -1859,19 +1861,21 @@ let hidden_law = {
     },
   );
 };
-let display_record = {
+let record_of = atom => {
   QCheck.Gen.(
-    map(
-      xs =>
+    map2(
+      (label, xs) =>
         E.tuple_entries(
           List.mapi(xs, ~f=(i, x) =>
-            E.labeled(String.of_char(Char.of_int_exn(97 + i)), x)
+            E.labeled(i == 0 ? label : "f" ++ string_of_int(i), x)
           ),
         ),
-      list_size(int_range(1, 12), display_atom),
+      oneof_list(["a", "id", "name", "population", "a b", "let"]),
+      list_size(int_range(1, 12), atom),
     )
   );
 };
+let display_record = record_of(display_atom);
 let unequal = {
   open QCheck.Gen;
   let list = item => list_size(int_range(2, 30), item);
@@ -1953,68 +1957,118 @@ let first_law =
     }
   );
 
-let display_values = {
-  module E = IdTagged.FreshGrammar.Exp;
+/* These are displayable data, so the same trees can be turned into
+   patterns for the readback law. Runtime placeholders have no such syntax. */
+let display_values = atom => {
+  let record = record_of(atom);
   open QCheck.Gen;
-  let label = oneof_list(["a", "id", "name", "population"]);
-  let labels = pair(label, oneof_list(["b", "xyz", "description"]));
-  let text =
-    oneof_list(["a", "blue", "Alexandria", "界面", "the quick brown fox"]);
-  let atom =
-    oneof([
-      map(s => E.string(s), text),
-      map(n => E.int(n), oneof_list([1, 42, 400, 123456789])),
-      map(b => E.bool(b), bool),
-    ]);
-  let record =
-    oneof([
-      map2((l, a) => E.tuple_entries([E.labeled(l, a)]), label, atom),
-      map3(
-        ((l, r), a, b) =>
-          E.tuple_entries([E.labeled(l, a), E.labeled(r, b)]),
-        labels,
-        atom,
-        atom,
-      ),
-    ]);
+  let constructor =
+    map(
+      s => E.constructor(s, None),
+      oneof_list(["A", "Some", "Temperature"]),
+    );
   let item =
     oneof([
       record,
-      map2(
-        (name, x) => E.ap(Forward, E.constructor(name, None), x),
-        oneof_list(["A", "Some", "Temperature"]),
-        atom,
-      ),
       atom,
+      constructor,
+      map2(E.ap(Forward), constructor, atom),
+      map(x => E.parens(x), atom),
+      return(E.tuple([])),
     ]);
+  let pair = map2((x, y) => E.tuple([x, y]), item, item);
+  let list = map(values, list_size(int_range(0, 12), item));
   oneof([
+    item,
+    pair,
+    list,
     record,
-    map2((x, y) => E.tuple([x, y]), item, record),
-    map2((x, y) => E.tuple([x, y]), record, item),
-    map2((x, y) => E.tuple([x, y]), record, record),
     map2((x, y) => E.tuple([E.tuple([x, y]), y]), item, record),
-    map(
-      xs => E.list_lit(~ty=Typ.unsettled, xs),
-      list_size(int_range(2, 12), item),
+    map2(
+      (x, y) => E.tuple_entries([E.labeled("a", x), Unlabeled(y)]),
+      item,
+      item,
     ),
+    map2(E.cons(~ty=Typ.unsettled), item, list),
   ]);
 };
 
-/* Use the values and patterns that exercise matching, and the same type
-   applications, binders, sums and records as the parser laws. */
-let samples = {
-  module G = Test_PatternMatch.Laws;
-  let pair = G.arb(G.types);
+let samples = atom => {
+  let data = QCheck.make(display_values(atom));
   QCheck.oneof([
-    QCheck.map((v): Any.t => Exp(v), QCheck.make(display_values)),
-    QCheck.map(((_, v)): Any.t => Exp(v), pair),
-    QCheck.map(((p, _)): Any.t => Pat(G.with_wilds(p)), pair),
+    QCheck.map((v): Any.t => Exp(v), data),
+    QCheck.map((v): Any.t => Pat(ProofHacks.exp_to_pat(v)), data),
     QCheck.map(
       (t): Any.t => Typ(t),
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
     ),
   ]);
 };
+let runtime_values = {
+  open QCheck.Gen;
+  let name = map(n => String.make(n, 'f'), int_range(12, 32));
+  let error = E.dynamic_error_hole(E.int(1), DivideByZero);
+  let fn =
+    map(
+      s =>
+        E.fn(IdTagged.FreshGrammar.Pat.var("x"), E.int(1), None, Some(s)),
+      name,
+    );
+  let builtin = map(s => E.builtin_fun(s), name);
+  let raw = oneof([return(error), fn, builtin, display_atom]);
+  let wrap =
+    oneof_list([
+      x => E.closure(Environment.empty, x),
+      x =>
+        E.projector(
+          {
+            kind: ProjectorKind.Fold,
+            model: "",
+          },
+          x,
+        ),
+      x => E.asc(x, Typ.unsettled),
+      x => E.filter(Residue(0, (Step, One)), x),
+      x =>
+        E.filter(
+          Filter({
+            act: (Eval, All),
+            pat: E.int(0),
+          }),
+          x,
+        ),
+    ]);
+  map2((wrap, x) => (wrap(x), x), wrap, raw);
+};
+
+/* A list of two placeholders can have a plateau from one whole item to
+   both. A bound taken from the source can end in the middle of it. */
+let wider_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "stepping wider reaches the full probe value",
+    QCheck.make(
+      ~print=((wrapped, _)) => QCheck_Util.show_core_exp(wrapped),
+      runtime_values,
+    ),
+    ((wrapped, x)) => {
+      let pair = values([wrapped, wrapped]);
+      let width = b => snd(ProbeUtil.abbreviated_seg_of(utility, b, pair));
+      let full = width(256);
+      let start = width(full - 1);
+      let next = ProbeUtil.wider_budget(utility, ~budget=full - 1, pair);
+      String.equal(displayed(6, wrapped), displayed(6, x))
+      && (start == full || width(next) > start)
+      || QCheck.Test.fail_reportf(
+           "before %s, next %s, full %s",
+           displayed(full - 1, pair),
+           displayed(next, pair),
+           displayed(256, pair),
+         );
+    },
+  );
+
 let show = any => seg_to_str(fst(measure(any)));
 let shorten = (available, any: Any.t): (Any.t, int) =>
   switch (any) {
@@ -2037,13 +2091,13 @@ let shorten = (available, any: Any.t): (Any.t, int) =>
   | Label(_) => assert(false)
   };
 
-let law = (~quick=12, name, holds) =>
+let law = (~quick=6, ~atom=display_atom, name, holds) =>
   QuickAndSlow.law(
     ~quick,
     ~count=500,
     name,
     QCheck.(
-      pair(samples, int_range(1, 32))
+      pair(samples(atom), int_range(1, 32))
       |> set_print(((x, b)) =>
            sprintf(
              "%s at %d",
@@ -2244,25 +2298,46 @@ let share_law =
 
 /* Plain data has no line breaks. The block printer runs all the
    preparation and repair passes that inline printing can skip. */
-let inline_law =
+let inline_law = {
+  let inputs =
+    QCheck.Gen.(
+      oneof([
+        display_values(display_atom),
+        map(fst, runtime_values),
+        return(E.constructor("+", None)),
+        return(E.var("x")),
+        map(x => E.basic(x), gen_number),
+      ])
+    );
+  let agrees = x => {
+    let inline = utility.exp_to_seg(~inline=true, x);
+    let block = utility.exp_to_seg(~inline=false, x);
+    String.equal(seg_to_str(inline), seg_to_str(block))
+    && token_sorts(inline) == token_sorts(block)
+    || QCheck.Test.fail_reportf(
+         "inline %s, block %s",
+         seg_to_str(inline),
+         seg_to_str(block),
+       );
+  };
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=8,
     ~count=200,
-    "inline data agrees with the full printer",
-    QCheck.make(~print=render_exp, display_values),
-    x => {
-      let print = inline => utility.exp_to_seg(~inline, x);
-      let inline = print(true);
-      let block = print(false);
-      String.equal(seg_to_str(inline), seg_to_str(block))
-      && token_sorts(inline) == token_sorts(block);
-    },
+    "inline data agrees with the full printer, even after cutting",
+    QCheck.make(
+      ~print=((x, b)) => sprintf("%s at %d", render_exp(x), b),
+      QCheck.Gen.(pair(inputs, int_range(1, 40))),
+    ),
+    ((x, b)) =>
+    agrees(x) && agrees(fst(ProbeUtil.abbreviate(utility, b, x)))
   );
+};
 
 let laws =
   hidden_law
   @ prefix_law
   @ first_law
+  @ wider_law
   @ inline_law
   @ share_law
   @ law("printed width agrees and never exceeds the limit", (x, _, _, b) => {
@@ -2284,7 +2359,10 @@ let laws =
         at(boundary) <= b && (w <= b || boundary < w && at(boundary + 1) > b);
       },
     )
-  @ law("the display reads back with holes for cuts", (x, _, _, b) =>
+  @ law(
+      ~atom=source_atom,
+      "the display reads back with holes for cuts",
+      (x, _, _, b) =>
       reads(fst(shorten(b, x)))
     );
 
