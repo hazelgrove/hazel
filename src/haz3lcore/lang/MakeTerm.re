@@ -2526,20 +2526,22 @@ let of_semantic_source =
     },
   );
 
-/* The default hash stops before the first id. Sample each list at its
-   head (the nearest left sibling is at the far end). Select All can leave
-   only the selection, and an empty level only its parent. */
+/* Give each neighbor its own hash budget so both ids are reached.
+   The left neighbor takes a walk along the list, but distinguishes edits
+   near its end. Select All can leave only the selection, and an empty
+   level only its parent. */
 let zipper_hash = (z: Zipper.t) => {
-  let first = pieces => Option.map(List.hd(pieces), ~f=Piece.id);
-  let (left, right) = z.relatives.siblings;
+  let (left, right) = Siblings.neighbors(z.relatives.siblings);
   let parent = Ancestors.parent(z.relatives.ancestors);
-  Stdlib.Hashtbl.hash((
-    z.caret,
-    first(right),
-    first(left),
-    first(z.selection.content),
-    Option.map(parent, ~f=a => a.id),
-  ));
+  Stdlib.Hashtbl.(
+    hash((
+      z.caret,
+      hash(left),
+      hash(right),
+      Option.map(List.hd(z.selection.content), ~f=Piece.id),
+      Option.map(parent, ~f=a => a.id),
+    ))
+  );
 };
 
 /* Keyed on the zipper. Memoizing the curried function on the zipper alone
