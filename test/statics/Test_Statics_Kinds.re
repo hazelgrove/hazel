@@ -770,6 +770,37 @@ let qcheck_recorded =
     },
   );
 
+/* MatchedTyp.is_unknown may answer without reducing a type, but only as its
+   head would. The types are as written, so many are not reduced yet. */
+let unknown_as_head =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "A type is unknown when its head is",
+    arb_program(~wild=true),
+    items => {
+      List.iter(types_in(statics(parse(items))), ~f=info =>
+        List.iter(
+          [info.user_term, Typ.temp(Parens(info.user_term))],
+          ~f=ty => {
+            let head = MatchedTyp.head(info.ctx, ty);
+            if (!
+                  Bool.equal(
+                    MatchedTyp.is_unknown(info.ctx, ty),
+                    Typ.is_unknown(head),
+                  )) {
+              says(
+                info,
+                "is judged unlike its head " ++ Typ.pretty_print(head),
+              );
+            };
+          },
+        )
+      );
+      true;
+    },
+  );
+
 /* A repeated field has one mark, and reads back at unknown type with
    its original value. Check the written type too, before looking up a
    field could hide a failure to recover the duplicate. */
@@ -859,5 +890,9 @@ let repeated_fields = {
 
 let tests = (
   "Statics.Kinds",
-  qcheck_well_kinded @ qcheck_recorded @ qcheck_one_mark @ repeated_fields,
+  qcheck_well_kinded
+  @ qcheck_recorded
+  @ qcheck_one_mark
+  @ unknown_as_head
+  @ repeated_fields,
 );
