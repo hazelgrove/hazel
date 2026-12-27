@@ -833,7 +833,7 @@ let check_syntax_error =
     Mark.is_syntax_error(sort, marks),
   );
 
-let exp_pat_syntax_error = (sort: Language.Sort.t, ()) => {
+let highest_decides = (sort: Language.Sort.t, ()) => {
   check_syntax_error(sort, [], false);
   check_syntax_error(sort, [BadToken("?")], true);
   check_syntax_error(sort, [IsMulti], true);
@@ -889,8 +889,11 @@ let is_syntax_error_cases = [
       ],
     )
   ),
-  test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
-  test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
+  test_case("Exp: highest mark decides", `Quick, highest_decides(Exp)),
+  test_case("Pat: highest mark decides", `Quick, highest_decides(Pat)),
+  test_case("Sig: highest mark decides", `Quick, highest_decides(Sig)),
+  test_case("MPat: highest mark decides", `Quick, highest_decides(MPat)),
+  test_case("Label: highest mark decides", `Quick, highest_decides(Label)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
   test_case(
     "Other sorts never report a syntax error",

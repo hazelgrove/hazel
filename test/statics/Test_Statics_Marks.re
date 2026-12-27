@@ -4,7 +4,7 @@ module K = Test_Statics_Kinds;
 module G = IdTagged.FreshGrammar;
 
 let coverage = names => {
-  /* The reader need not produce an Invalid module item or rule.
+  /* The reader need not produce an Invalid rule.
      Count those if produced, and require every other draw in a full run. */
   let aims =
     List.map(
@@ -12,7 +12,6 @@ let coverage = names => {
       ~f=what => {
         let minimum =
           switch (what) {
-          | "mod"
           | "rules" => 0
           | _ => 1
           };
@@ -38,9 +37,20 @@ let rec place = (~product, rs) => {
     switch (t) {
     | K.Entry(p, l) => [(true, p, (p => K.Entry(p, l)))]
     | Extend(_) => K.parts(t)
-    | _ when product => []
-    | Ap(_) => List.filter(K.parts(t), ~f=((proper, _, _)) => proper)
-    | _ => K.parts(t)
+    | Ap(_) =>
+      product ? [] : List.filter(K.parts(t), ~f=((proper, _, _)) => proper)
+    | Int
+    | Var(_)
+    | List(_)
+    | Tuple(_)
+    | Record(_)
+    | Arrow(_)
+    | Sum(_)
+    | Parens(_)
+    | Poly(_)
+    | Rec(_)
+    | Abs(_)
+    | Signature(_) => product ? [] : K.parts(t)
     };
   switch (choices) {
   | [] => place(~product, rs)
@@ -79,6 +89,7 @@ let read = t =>
       term
   ) {
   | Asc(_, t) => t
+  /* The text is an annotation, so any other form is a fault of the reader. */
   | _ => failwith("expected a type annotation")
   };
 
@@ -144,6 +155,7 @@ let type_case = rs => {
         (go, t: Typ.t) =>
           switch (t.term) {
           | Var(x) when String.equal(TyVar.written(x), "Target") => bad
+          /* Only a variable is replaced. */
           | _ => go(t)
           },
       read(around),
@@ -233,6 +245,7 @@ let change = (token, e) => {
                  ...t,
                  form: Tok(token),
                })
+             /* Only a name is replaced. */
              | p => p,
          ),
          _,
@@ -252,6 +265,7 @@ let token_case = {
       (e: Exp.t) =>
         switch (e.term) {
         | TyAlias(_, { term: Sig(members), _ }, _) => members
+        /* Only the alias that gen_item_exp_full makes holds a signature. */
         | _ => []
         },
       items,
@@ -277,22 +291,33 @@ let token_case = {
 
 let invalid = (any: Any.t) =>
   switch (any) {
-  | Exp({ term: Invalid(_), _ }) => Some("exp")
-  | Pat({ term: Invalid(_), _ }) => Some("pat")
-  | Typ({ term: Unknown(Hole(Invalid(_))), _ }) => Some("typ")
-  | TPat({ term: Invalid(_), _ }) => Some("tpat")
-  | MPat({ term: Invalid(_), _ }) => Some("mpat")
-  | Mod({ term: Invalid(_), _ }) => Some("mod")
-  | Sig({ term: Invalid(_), _ }) => Some("sig")
-  | Label({ term: Invalid(_), _ }) => Some("label")
-  | Rul({ term: Invalid(_), _ }) => Some("rules")
-  | _ => None
+  | Exp({ term: Invalid(token), _ }) => Some(("exp", token))
+  | Pat({ term: Invalid(token), _ }) => Some(("pat", token))
+  | Typ({ term: Unknown(Hole(Invalid(token))), _ }) =>
+    Some(("typ", token))
+  | TPat({ term: Invalid(token), _ }) => Some(("tpat", token))
+  | MPat({ term: Invalid(token), _ }) => Some(("mpat", token))
+  | Mod({ term: Invalid(token), _ }) => Some(("mod", token))
+  | Sig({ term: Invalid(token), _ }) => Some(("sig", token))
+  | Label({ term: Invalid(token), _ }) => Some(("label", token))
+  | Rul({ term: Invalid(token), _ }) => Some(("rules", token))
+  /* Derivations keep their errors apart from marks (DrvInfo). */
+  | Drv(_)
+  | Exp(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | MPat(_)
+  | Mod(_)
+  | Sig(_)
+  | Label(_)
+  | Rul(_)
+  | Any () => None
   };
 
 /* Read the actual terms by id, independently of statics. Looking only
    through Info would miss any invalid term the checker skipped altogether.
-   MakeTerm reads lone module tokens as expressions or holes, so count
-   the items visited too. */
+   Count the items visited as well as the invalid terms. */
 let token_marks = {
   open Haz3lcore;
   let (aims, count) =
@@ -332,14 +357,29 @@ let token_marks = {
           switch ((data: Any.t)) {
           | Mod(_) => count("module item")
           | Sig(_) => count("signature item")
+          /* Only these two are counted by their sort. */
           | _ => ()
           };
           Option.iter(
             invalid(data),
-            ~f=sort => {
+            ~f=((sort, token)) => {
               count(sort);
-              if (!Id.Map.mem(Lazy.force(marks), key)) {
-                QCheck.Test.fail_reportf("unmarked invalid %s", sort);
+              let found =
+                Id.Map.find(Lazy.force(marks), key)
+                |> Option.value(~default=[]);
+              let right = (mark: Mark.t) =>
+                switch (data, mark) {
+                | (TPat(_), TPatNotAVar(_)) => true
+                | (TPat(_), _) => false
+                /* Every other sort must name the offending token. */
+                | _ => equal_mark(mark, BadToken(token))
+                };
+              if (!List.exists(found, ~f=right)) {
+                QCheck.Test.fail_reportf(
+                  "wrong or missing error for invalid %s %S",
+                  sort,
+                  token,
+                );
               };
             },
           );

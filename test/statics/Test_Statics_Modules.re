@@ -1438,11 +1438,21 @@ let test_sig_let_name =
     `Quick,
     () => {
       List.iter(
-        ["3 : Int", "_ : Int", "true : Bool", "(x, y) : (Int, Int)"], ~f=p =>
-        check_marks(
-          "type S = { let " ++ p ++ " } in 1",
-          [Marks([ExpectedSignatureName])],
-        )
+        ["3 : Int", "_ : Int", "true : Bool", "(x, y) : (Int, Int)"],
+        ~f=p => {
+          let src = "type S = { let " ++ p ++ " } in 1";
+          let m = statics(parse_exp(src));
+          switch (errors(m)) {
+          | [(id, [ExpectedSignatureName])] =>
+            switch (Language.Statics.Map.lookup_pat(id, m)) {
+            | Some({ user_term: { term: Wild | Atom(_) | Tuple(_), _ }, _ }) =>
+              ()
+            /* A mark on the annotation misses the offending pattern. */
+            | _ => Alcotest.fail(src)
+            }
+          | _ => Alcotest.fail(src)
+          };
+        },
       );
       check_marks("type S = { let (x) : Int; let ? : Int } in 1", []);
       check_marks("let (x, y) = (1, 2) in x", []);
@@ -1697,6 +1707,9 @@ let tests = (
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
     test_sig_type_member_in_scope,
+    Alcotest.test_case("An invalid token alone as a module item", `Quick, () =>
+      check_marks("module M = { ^o^ } in 1", [Marks([BadToken("^o^")])])
+    ),
     inconsistent_typecheck(
       "An implicit type function cannot fill an Int field",
       "module M : { let x : (l = Int) } = { let x = fun y : a -> y } in M.x.l + 1",
