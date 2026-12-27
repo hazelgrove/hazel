@@ -62,20 +62,13 @@ let rec move_to_start = (z: t): t =>
   | None => z
   };
 
-/* IDs of the cursor's "same-segment predecessors": left siblings at the
-   current level and at each ancestor level. */
-let collect_predecessor_ids = (z: t): Id.Map.t(unit) => {
-  let current_preds = z.relatives.siblings |> fst |> List.map(~f=Piece.id);
-  let ancestor_preds =
-    z.relatives.ancestors
-    |> List.concat_map(~f=((_, sibs): Ancestors.generation) =>
-         sibs |> fst |> List.map(~f=Piece.id)
-       );
-  current_preds
-  @ ancestor_preds
-  |> List.map(~f=id => (id, ()))
+/* Fall back only to predecessors in the same child. An outer
+   sibling would move the caret outside its enclosing form. */
+let collect_predecessor_ids = (z: t): Id.Map.t(unit) =>
+  z.relatives.siblings
+  |> fst
+  |> List.map(~f=p => (Piece.id(p), ()))
   |> Id.Map.of_list;
-};
 
 /* Find position based on same-segment predecessors. Scans left-to-right,
    tracking the rightmost position where the piece to our left is a predecessor. */
@@ -154,31 +147,12 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
   go(z, None);
 };
 
-let move_to_id =
-    (d_init: Direction.t, caret_init: Caret.t, z: t, id: Id.t): option(t) => {
-  let rec go = (z: t): option(t) => {
-    let (found, needs_adjust) =
-      switch (z.relatives.siblings) {
-      | (_, [p, ..._]) when Direction.equal(d_init, Right) => (
-          Id.equal(Piece.id(p), id),
-          false,
-        )
-      | ([_, ..._] as l, _) when Direction.equal(d_init, Left) => (
-          Id.equal(Piece.id(List.last_exn(l)), id),
-          false,
-        )
-      | (_, [p, ..._]) when Zipper.equal_caret(caret_init, Outer) => (
-          Id.equal(Piece.id(p), id),
-          Zipper.equal_caret(caret_init, Outer),
-        )
-      | _ => (false, false)
-      };
-    found
-      ? needs_adjust ? Move.local(ByToken, Left, z) : Some(z)
-      : Option.bind(Move.local(ByToken, Right, z), ~f=go);
+let rec move_to_id = (d: Direction.t, z: t, id: Id.t): option(t) =>
+  switch (Siblings.neighbor(d, z.relatives.siblings)) {
+  | Some(p) when Id.equal(Piece.id(p), id) => Some(z)
+  | _ =>
+    Option.bind(Move.local(ByToken, Right, z), ~f=z => move_to_id(d, z, id))
   };
-  go(z);
-};
 
 /* Reposition cursor after a transform, using layered fallback strategy:
    1. Try to find the exact piece the cursor was on (by ID)
@@ -194,7 +168,7 @@ let reposition_cursor =
       ~caret_init: Caret.t,
     )
     : Zipper.t =>
-  switch (move_to_id(d_init, caret_init, z, id_init)) {
+  switch (move_to_id(d_init, z, id_init)) {
   | Some(z) => {
       ...z,
       caret: caret_init,

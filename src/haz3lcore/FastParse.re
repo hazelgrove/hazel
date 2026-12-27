@@ -151,6 +151,7 @@ let weave =
     (
       ~materialize: materialize,
       ~collect_refractors: bool,
+      ~context,
       tokens: list(tok),
       seg: Segment.t,
     )
@@ -284,6 +285,9 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
+  /* The scaffold still has all the neighbors, including the
+     unwoven suffix. A paste can supply more on the outside. */
+  let scaffold = seg;
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -346,14 +350,24 @@ let weave =
     | [_, ..._] when !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* refractor decoration: consume the trigger, splice the wrapped
-         pieces bare, and record the target for the caller to re-pin */
+      /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      refractors :=
-        [
-          (Segment.root_id(Segment.skel(inner), inner), trigger),
-          ...refractors^,
-        ];
+      let (left, right) =
+        switch (Segment.find_ctx(scaffold, Piece.id(List.hd_exn(seg)))) {
+        | Some((scope, i, _)) =>
+          let (l, r) = phys_equal(scope, scaffold) ? context : ([], []);
+          (l @ List.take(scope, i), rest @ r);
+        | None => raise(Mismatch)
+        };
+      let (id, grouped) = Segment.refractor_target(~left, ~right, inner);
+      let (id, inner) =
+        if (grouped) {
+          let p = Segment.parenthesize(inner);
+          (Piece.id(p), [p]);
+        } else {
+          (id, inner);
+        };
+      refractors := [(id, trigger), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
@@ -481,7 +495,12 @@ type parsed = {
 };
 
 let attempt =
-    (~materialize: materialize, ~collect_refractors: bool, text: string)
+    (
+      ~materialize: materialize,
+      ~collect_refractors: bool,
+      ~context,
+      text: string,
+    )
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
@@ -509,7 +528,9 @@ let attempt =
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
-        switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
+        switch (
+          weave(~materialize, ~collect_refractors, ~context, tokens, seg)
+        ) {
         | exception _ => None
         | (woven, refractors) =>
           Some({
@@ -623,13 +644,14 @@ let parsed_of_text =
     (
       ~materialize: materialize=(_, _) => None,
       ~collect_refractors: bool=false,
+      ~context=([], []),
       ~root: Sort.t,
       text: string,
     )
     : result(parsed, string) => {
   bail_note := None;
   let text = StringUtil.unix_linebreaks(text);
-  let attempt = attempt(~collect_refractors);
+  let attempt = attempt(~collect_refractors, ~context);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));
   if (root == Sort.Mod) {

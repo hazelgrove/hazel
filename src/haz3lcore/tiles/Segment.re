@@ -1574,11 +1574,7 @@ let take_back = (seg: t): t => {
              | Grout(_)
              | Projector(_) => false,
          );
-  let owed_by = (t: Tile.t): Tile.t => {
-    ...t,
-    shards: [Tile.l_shard(t) - 1],
-    children: [],
-  };
+  let owed_by = (t: Tile.t) => Tile.shard_of(t, Tile.l_shard(t) - 1);
   /* From right to left, the innermost form first */
   let (_, seg', taken) =
     List.fold_right(
@@ -1800,6 +1796,51 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
+/* A probe owns the argument exactly when its root spans the same
+   pieces in context. Use the ordinary shunting and grouting rules,
+   including associativity and the holes at either boundary. */
+let refractor_target = (~left: t, ~right: t, seg: t) => {
+  let tree = skel(seg);
+  let id = root_id(tree, seg);
+  let (lo, hi) = Skel.range(tree);
+  let sort = sort_of(tree, seg);
+  let owns_argument = () => {
+    let bare =
+      remold(left @ seg @ right, sort)
+      |> regrout(Nib.Shape.(concave(), concave()));
+    let same = (a, b) =>
+      Id.equal(
+        Piece.id(List.nth_exn(seg, a)),
+        Piece.id(List.nth_exn(bare, b)),
+      );
+    switch (List.findi(bare, ~f=(_, p) => Id.equal(Piece.id(p), id))) {
+    | None => false
+    | Some((i, _)) =>
+      Option.exists(
+        Skel.at(i, skel(~sort, bare)),
+        ~f=at => {
+          let (a, b) = Skel.range(at);
+          same(lo, a) && same(hi, b);
+        },
+      )
+    };
+  };
+  /* A missing operator is an error, not a call. Keep a compound
+     operand intact on its right, even when grout binds loosely. */
+  let after_operand = () =>
+    shape_affix(
+      Left,
+      List.filter(left, ~f=p => !Piece.is_grout(p)),
+      Nib.Shape.concave(),
+    )
+    == Convex;
+  let group =
+    lo != hi
+    && deep_tile_complete(seg)
+    && (after_operand() || !owns_argument());
+  (id, group);
+};
+
 let unparenthesize = (seg: t): t =>
   switch (seg) {
   | [piece] => Piece.unparenthesize(piece)
@@ -1975,23 +2016,43 @@ module IDs = {
      and its syntax) still do. Also returns the renaming. */
   let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
     let renaming = ref(Id.Map.empty);
+    /* Visit the owner before the delimiters it can take back. Only
+       enter a derived id in renaming if that delimiter really exists. */
+    let released = ref(Id.Map.empty);
     let fresh = id =>
       switch (Id.Map.find(renaming^, id)) {
       | Some(id) => id
       | None =>
-        let new_id = Id.mk();
+        let new_id =
+          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=Id.mk);
         renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
         new_id;
       };
-    let rec segment = (seg: t): t => List.map(~f=piece, seg)
+    let rec segment = (seg: t): t =>
+      fold_right((p, rest) => [piece(p), ...rest], seg, [])
     and piece = (p: Piece.t): Piece.t =>
       switch (p) {
       | Tile(t) =>
+        let id = fresh(t.id);
+        if (Tile.l_shard(t) > 1) {
+          List.iter(Tile.left_missing_shards(t), ~f=shard =>
+            released :=
+              Id.Map.set(
+                released^,
+                ~key=freed_id(shard),
+                ~data=
+                  freed_id({
+                    ...shard,
+                    id,
+                  }),
+              )
+          );
+        };
         Tile({
           ...t,
           children: List.map(~f=segment, t.children),
-          id: fresh(t.id),
-        })
+          id,
+        });
       | Grout(grout) =>
         Grout({
           ...grout,
