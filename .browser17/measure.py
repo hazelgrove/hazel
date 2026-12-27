@@ -132,7 +132,7 @@ with sync_playwright() as pw:
             opts.append(f'--js-flags=--stack-size={stack_kib}')
         b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=opts)
         try:
-            for trial,order in enumerate([[0,3,-3],[-3,3,0],[3,0,-3],[-3,0,3]]):
+            for trial,order in enumerate([[-3,3,0],[0,3,-3],[-3,0,3],[3,0,-3]]):
                 previous=None
                 for cap in order:
                     keys=['1',undo,redo,undo,'2','3',undo,undo,redo,redo,undo,undo,'4',undo]
