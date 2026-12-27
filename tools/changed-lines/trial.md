@@ -1,0 +1,98 @@
+# Changed-line trial on the backlog
+
+I resolved the GitHub PR heads against dev at cf00c94ecb. The merge bases below
+also match the base SHAs returned by GitHub. I did not merge, repair or push
+any PR branch. These are different historical test programs, all run on batcat
+with the hazel-js-upgrade switch, seed 42, cap 60, four build cores and two
+concurrent Node processes. No CI job or permanent test was added.
+
+Lines count added or replaced lines with source tokens in tracked `src/**/*.re`
+and `.ml` files. The larger numbers in the brief include deletions and tests.
+Generated counts edits with a whole replacement span inside a diff hunk.
+Tried counts reached edits in the sample. Noticed includes hangs. A dash
+means missing data. Build and run costs are CPU seconds rounded to the nearest
+second. Wall minutes include setup and waiting. Build cost depends on Dune's
+shared cache. Runs include the full quick control, checks of each distinct
+selection and the mutant processes.
+
+| PR | Head | Merge base | Lines | Generated | Tried | Noticed | Hung | Unnoticed | Unreached | Left out | Gaps | Harmless | Build | Runs | Min |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| #3127 | cd0b615b23 | dad0d53fb8 | 10 | 4 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 196 | 75 | 1.56 |
+| #3117 | 614bfbb469 | 05039d1801 | 50 | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 251 | 137 | 2.2 |
+| #2970 | a32764dee7 | b387837973 | 84 | 9 | 9 | 6 | 0 | 3 | 0 | 0 | 0 | 3 | 221 | 95 | 1.75 |
+| #3107 | 862ffa7060 | 004553cce8 | 128 | — | — | — | — | — | — | — | — | — | 39 | — | 0.22 |
+| #2961 | 535d1ecd5a | 004553cce8 | 644 | — | — | — | — | — | — | — | — | — | 5 | — | 0.11 |
+| #3159 | ca520b175a | 20b0331067 | 532 | 66 | 55 | 48 | 2 | 7 | 5 | 6 | 4 | 3 | 234 | 877 | 8.12 |
+| #3053 | f6d38be717 | 895813ef50 | 1359 | — | — | — | — | — | — | — | — | — | 6 | — | 0.1 |
+| #3036 | 8f5d71b3f0 | ef2cd48f0c | 1152 | 239 | 26 | 21 | 0 | 5 | 34 | 179 | 5 | 0 | 39 | 165 | 1.75 |
+| #3076 | a05f3df0da | 591c14cfb7 | 91 | 11 | 11 | 6 | 0 | 5 | 0 | 0 | 2 | 3 | 71 | 111 | 1.25 |
+| #3141 | d456ee53d3 | e55e743611 | 500 | — | — | — | — | — | — | — | — | — | 6 | — | 0.11 |
+
+Across the six successful runs, 1,919 source lines gave 331 candidates.
+The cap left out 185. Quick cases missed 39 entirely and reached 107.
+Of those, 87 were noticed, including two hangs and ten startup failures.
+The six runs used 1,011 build and 1,459 test CPU seconds in 16.64 wall minutes.
+
+## What ran
+
+* #3107, #2961 and #3053 failed unmodified `@check` in src/util/dune and src/web/dune. They need `bonsai.web`, which this switch lacks. I tried both substitutes. #3076 worked and #3141 had the same dependency failure. For these four failures only, CPU and wall time cover the failed check alone. There was no test run.
+* On #3127 and #3117 the temporary wrapper split the cases by parity. The later runs used Hazel's equivalent SuiteShard split and verified the selected mutation guard was activated. Each successful head had one instrumented build and one complete quick pass, followed by unmutated controls for the distinct lists of covering cases and fresh mutant processes.
+* #3159 took 91 CPU seconds inside the initial 7,333 cases and 504 more inside 23,225 case executions across 47 filtered controls. The remaining 282 CPU seconds include process overhead and mutant runs. Two changes to Select.re:952 hit the limit during line selection. Five edits were never reached, including one in Highlight.re.
+* #3036 hit ten duplicate keys in the startup map after builtin names were merged. Those ten count as noticed, alongside eleven test failures. The first attempt stopped because Core printed an exception in a different format. After adding a check for Core's printer, I repeated the measurement in a new clone with the same 60 IDs. The table gives the completed run with a warm build cache. Setup alone does not give coverage to a case, so the 34 unreached edits include code to construct cached builtins.
+* #3663 was only a smoke test. Its two edits were caught by Pattern Coverage case 7650 in the temporary numbering. The unchanged controls passed. I did not score it with the backlog.
+
+## Review of all 20 survivors
+
+Eleven were worth reading, representing nine distinct test ideas. I checked each of the eleven against a focused example in the disposable builds, comparing the control with that one mutation at QCheck seed 42. The probes are outside the timings. They show what an edit would change. They do not establish bugs in the PRs. Numbers in parentheses are Mutaml's local IDs. In the selection examples `¦` marks the caret and `§` the anchor.
+
+### #2970
+
+* Comment.re:77 (0) means the same. Every caller omits `before`, so the empty prefix inserts no characters whose indentation could change.
+* Comment.re:77 (1) means the same. The suffix `after` also defaults to empty at all four calls, including the retained rows inserted separately as pieces.
+* Comment.re:265 (6) means the same here. The anchor is already Outer, so rounding it to Outer has no effect before replacement or unselection clears the flag.
+
+### #3076
+
+* PrettySegment.re:316 (2) is not worth a test. The lookup is for the piece after an unfinished tile, which resets the flag itself. The flag after a projector, grout or comment is irrelevant there.
+* PrettySegment.re:319 (4) is not worth a test. Marking the first piece of a segment adds no line break after an unfinished tile in that segment.
+* PrettySegment.re:653 (5) is a gap. At width 25, a probe of `of_jdmt consistent Int ~ Bool end` broke before `~`. The mutant kept `~` on the first line and broke after it.
+* PrettySegment.re:670 (7) is a gap. At width 80 the same probe stayed on one line. The mutant forced `Bool` onto the next line like a binding body.
+* PrettySegment.re:660 (9) is not worth a test. With no rest, the fallback adds an empty body and a group. The tested incomplete header has no soft break of its own.
+
+### #3159
+
+* Perform.re:394 (0) is not worth a test. Normalizing an empty selection keeps the caret, then destroying it only reassembles already joined relatives.
+* Select.re:889 (12) is a gap. By-token selection down from just before `#a\nb\nc#` selected the comment across three rows. The mutant did not move.
+* Zipper.re:712 (15) is a gap. Asking for the current focus in `§foo¦ + bar` left it alone. The mutant swapped the two ends.
+* Selection.re:140 (6) means the same for its sole caller. When popping the last token from an inner anchor, Zipper.shrink discards the popped selection and keeps that token.
+* Select.re:913 (13) is a gap. After three smart left steps from `ab¦cde fgh`, pointing by token at column 3 selected `de`. The mutant kept `abc` selected.
+* CaretPreserving.re:295 (7) is not worth a formatting test. The primary place already wins for a surviving token with an inner caret. A transform that deletes the token could expose an invalid offset on its neighbor.
+* CaretPreserving.re:277 (4) is a gap. Spacing `if (x)¦then 1 else 2` kept the caret after `)`. The mutant moved it past the new space.
+
+### #3036
+
+* Transition.re:272 (0) is a gap. Calling `string_sub("hello", 1, _)` through `apply` with a probe on `f(x)` produced a frame named `string_sub`. The mutant left it unnamed. Check the name directly, since CallStack.equal_frame compares only ids.
+* Atom.re:365 (19) is a gap. From String, the probe found two conversions to Bool and none to Float. Check exactly one target of every other class for every source class.
+* Atom.re:352 (32) is a gap. The same check found two Float to SInt conversions and none to Int.
+* Atom.re:347 (37) is a gap. The same check found two Nat to SInt conversions and none to Int.
+* BuiltinsTupleOperations.re:123 (1) is a gap. The existing `from_lvs` label-hole example returned a MultiHole containing an EmptyHole instead of an EmptyHole. Inspect the label constructor because the evaluator test helper ignores hole provenance.
+
+## What I reused and checked
+
+* `instrument` extends Mutaml 0.4's `src/ppx/entry.ml:53` and `mutaml_ppx.ml:235,310` in the clone. The existing mapper knows which patterns can share a branch. It has no changed-line filter or per-case counter. I kept its mutation IDs, restricted the mapper by path and span, and recorded hits at the switch it already emits. I used the compiler lexers for line counts and Git attributes for generated files.
+* `exercise` uses `test/run_node.sh:101` for Node flags, `test/SuiteShard.re:43` for partitioning and the CPU measurement from `test/SuiteRunner.re:20`. The existing case timer has no mutation IDs and several heads predate SuiteRunner. The temporary wrapper numbers cases before sharding, clears hits before each case and keeps the original index through the filtered run. The driver checks the ordered indices against an unmutated selection and uses Alcotest bail. No extra generator or production traversal is involved.
+* Temporary checks covered an empty diff, a rename, interfaces, generated files, comment-only changes and comment markers inside strings. Across 100 uneven collections of hunks and files I checked unique picks, repeatable prefixes and counts differing by at most one among groups with candidates remaining. Simulated runs checked ordering, skipped cases, rejection of runner errors and the tenfold deadline. There are zero extra seconds in the normal quick suite.
+* On an unmodified Hazel checkout I ran `@check`, `make fmt`, `make ci-check`, the JS build, two direct quick shards (4,752 and 4,707 cases passed) and `make ci-test-perf`. All passed. I did not run the slow tests, try native execution or test browser interaction.
+* For #3159 the existing selection laws at `test/Test_Editing.re:7754` draw focus changes but do not demand that setting the current focus is an identity. Their programs also miss a tall comment. For #3036, `test/Test_Atom.re:13` asks for full coverage from Int only, and `test/evaluator/Test_Evaluator_Prelude.re:6` explicitly ignores hole provenance. The probes used the existing targets, formatting, editing, evaluation and sample helpers. I left the PRs and their tests unchanged.
+
+## Planning estimates
+
+The median observed build cost was 208 CPU seconds. Allow another 75 for quick discovery, between the 61 and 91 measured inside cases on the two capped heads. The median density was about 0.12 edits per source line. After discovery the two capped runs used about 1.7 and 13.1 CPU seconds per sampled slot, including controls and unreached slots. Applying those two rates to 12, 36 and 60 slots gives the planning range below. Cache state and case overlap can put a run outside it. There was no 300-line measurement.
+
+## Recommendation
+
+I would keep this as an optional review tool for editor behavior, formatting and builtin contracts.
+I would skip routine use on message-only edits and pages that quick cases barely exercise.
+Sample above 60 candidates, around 500 new source lines at the median density and nearer 300 for mechanical builtin tables.
+Budget roughly 300–440, 340–760 and 390–1,070 CPU seconds at 100, 300 and 1,000 source lines respectively, with observed wall times of 1.25–8.12 minutes.
+I would suppress logging-only changes and merges with identical results and guards, and flag cached startup code separately.
