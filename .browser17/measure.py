@@ -31,9 +31,40 @@ addEventListener('keydown',e=>{
 def program(n):
     return ''.join(f'let a{i} = 1 in\nlet b{i} = '+('a0' if not i else f'a{i} + b{i-1}')+' in\n' for i in range(n//2))+f'b{n//2-1} + 5'
 
-def start(b,cap):
+# The adaptive policy uses measured intervals between edits, not the
+# driver's target cadence. Only the delay hook changes the timer in Hazel.
+policy_js="""
+;(()=>{
+window.__delays=[];
+window.__work=[];
+let lastSchedule=-Infinity, recentGap=0, recentCost=0, work=0;
+const record=window.__mk, finish=window.__refresh;
+window.__mk=t=>{
+    const now=performance.now();
+    work+=now-t;
+    __work.push([now,now-t]);
+    record(t);
+};
+window.__refresh=(...args)=>{
+    if(work>0) recentCost=0.75*recentCost+0.25*work;
+    work=0;
+    finish(...args);
+};
+window.__nextDelay=()=>{
+    const now=performance.now(), gap=now-lastSchedule;
+    lastSchedule=now;
+    recentGap=gap<225 ? (recentGap ? 0.6*recentGap+0.4*gap : gap) : 0;
+    const adaptive=Math.min(225,Math.round(Math.max(85,1.4*recentGap)+Math.min(65,recentCost)));
+    const ms=POLICY==='adaptive' ? adaptive : Number(POLICY);
+    __delays.push([now,ms,recentGap,recentCost]);
+    work=0;
+    return ms;
+};
+})();
+"""
+def start(b,cap,policy='225'):
     ctx=b.new_context(viewport={'width':1366,'height':850},permissions=['clipboard-read','clipboard-write'])
-    ctx.add_init_script(init.replace('CAP',str(cap)))
+    ctx.add_init_script(init.replace('CAP',str(cap))+policy_js.replace('POLICY',json.dumps(policy)))
     page=ctx.new_page()
     page.on('pageerror',lambda err:print('ERROR',str(err)[:320]))
     page.goto(origin,wait_until='domcontentloaded')

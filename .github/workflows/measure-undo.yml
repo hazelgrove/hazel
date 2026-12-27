@@ -32,6 +32,7 @@ jobs:
           cp -R .inputs/ml/src src/adapton_ml
           printf '(library (name adapton) (flags (:standard -w -a)))\n' > src/adapton_ml/dune
           python3 .browser17/definitions.py
+          python3 .browser17/timer.py
           dune build src --profile release
           tar -C _build/default/src/web/www -czf bundle.tgz .
       - uses: actions/upload-artifact@v4
@@ -70,9 +71,8 @@ jobs:
           .pw/bin/pip -q install playwright==1.55.0
           google-chrome --version
           python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
-          .pw/bin/python -u .browser17/sessions.py | tee browser.log
-          .pw/bin/python .browser17/summary.py . > summary.txt
-          .pw/bin/python .browser17/forward.py . >> summary.txt
+          .pw/bin/python -u .browser17/debounce_sessions.py | tee browser.log
+          .pw/bin/python .browser17/debounce_stats.py . | tee summary.txt
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
