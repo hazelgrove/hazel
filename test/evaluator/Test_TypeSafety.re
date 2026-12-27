@@ -414,14 +414,11 @@ type case = {
 
 /* Most edits leave an error, which one run of statics tells, so a program has
    many of them. They are what shows an error that statics does not see: most
-   put a literal where another type is expected. Without members that have the
-   name of a label: see "a member with the name of its value's only field" in
-   Test_Evaluator_Properties. */
+   put a literal where another type is expected. */
 let gen = (~size=Programs.running.size, ~edits: int, st): case => {
   let options = {
     ...Programs.running,
     shadows: true,
-    own_label: false,
     unknowns: false,
     quotations: Programs.percent(50, st),
     size,

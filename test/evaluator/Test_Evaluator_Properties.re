@@ -269,13 +269,10 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
 };
 
 let stepper_laws = {
-  /* Without the known faults below, for which a type function that is in a module
-     is not found, and its application is left */
   let programs =
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      own_label: false,
       size: 2,
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
@@ -300,17 +297,21 @@ let stepper_laws = {
   @ any_step_law(~quick=100, ~count=10000, "any expressions", expressions);
 };
 
-let known_faults = {
-  let gives = (expected, src) =>
-    Equality.ignoring_ascriptions.exp(
-      evaluate(elaborate(parse_exp(src))),
-      parse_exp(expected),
+let module_and_tuple_tests = {
+  let gives = (name, expected, src) =>
+    test_case(name, `Quick, () =>
+      check(
+        testable_ignoring_ascriptions,
+        src,
+        parse_exp(expected),
+        evaluate(elaborate(parse_exp(src))),
+      )
     );
   [
-    /* The member is matched with the field, as if by an annotation. Repaired by
-       the new modules. */
-    known_fault("a member with the name of its value's only field", () =>
-      gives("3", "module M = { let a = (a=3) } in M.a.a")
+    gives(
+      "a member with the name of its value's only field",
+      "3",
+      "module M = { let a = (a=3) } in M.a.a",
     ),
     /* Test_TypeSafety has the law that a step keeps the type, for programs
        without `?`. */
@@ -324,10 +325,10 @@ let known_faults = {
         }
       )
     ),
-    /* So is a module that is the only member of one of its own name. Repaired
-       by the new modules. */
-    known_fault("a module in a module of the same name", () =>
-      gives("1", "module M = { module M = { let a = 1 } } in M.M.a")
+    gives(
+      "a module in a module of the same name",
+      "1",
+      "module M = { module M = { let a = 1 } } in M.M.a",
     ),
   ];
 };
@@ -650,8 +651,6 @@ let cast_to_alias_law = {
       Programs.gen_typed({
         ...Programs.running,
         shadows: true,
-        /* See the known faults. */
-        own_label: false,
         quantifiers: false,
       }),
     ),
@@ -1362,7 +1361,7 @@ let tests = (
   @ numbers_are_decided_once_tests
   @ cast_to_alias_law
   @ stepper_laws
-  @ known_faults
+  @ module_and_tuple_tests
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,
 );
