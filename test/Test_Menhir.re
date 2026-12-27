@@ -283,6 +283,72 @@ let may_give_up = (e: Exp.t): bool => {
   found^;
 };
 
+/* [e] without what Menhir may give up on: its tokens of no sort made holes,
+   and no hint. If Menhir reads that, the token or the hint is why it gave up,
+   and not something else in the same program. */
+let without_excuse = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, x) =>
+        switch (x.term) {
+        | Invalid(_) => {
+            ...x,
+            term: EmptyHole,
+          }
+        | HintedTest(body, hint) =>
+          continue({
+            ...x,
+            term:
+              HintedTest(
+                body,
+                {
+                  ...hint,
+                  term: Atom(String("")),
+                },
+              ),
+          })
+        /* Every other form is kept. */
+        | _ => continue(x)
+        },
+    ~f_pat=
+      (continue, x) =>
+        switch (x.term) {
+        | Invalid(_) => {
+            ...x,
+            term: EmptyHole,
+          }
+        /* Every other form is kept. */
+        | _ => continue(x)
+        },
+    ~f_typ=
+      (continue, x) =>
+        switch (x.term) {
+        | Unknown(Hole(Invalid(_))) => {
+            ...x,
+            term: Unknown(Hole(EmptyHole)),
+          }
+        /* Every other form is kept. */
+        | _ => continue(x)
+        },
+    ~f_label=
+      (continue, x) =>
+        switch (x.term) {
+        | Invalid(_) => {
+            ...x,
+            term: EmptyHole,
+          }
+        /* Every other form is kept. */
+        | _ => continue(x)
+        },
+    e,
+  );
+
+let reads = (text: string): bool =>
+  switch (Interface.parse_program(text)) {
+  | _ => true
+  | exception (Failure(_)) => false
+  };
+
 /* A printed term's text as Menhir reads it, or None if it leaves it to the
    editor's parser, which it may do only for the programs of may_give_up. */
 let menhir_reads_print = (e: Exp.t, text: string): option(Exp.t) =>
@@ -294,7 +360,9 @@ let menhir_reads_print = (e: Exp.t, text: string): option(Exp.t) =>
         Conversion.Exp.of_menhir_ast(ast),
       ),
     )
-  | exception (Failure(_)) when may_give_up(e) => None
+  | exception (Failure(_))
+      when may_give_up(e) && reads(print_exp(without_excuse(e))) =>
+    None
   | exception exn =>
     QCheck.Test.fail_reportf("%s on: %s", Exn.to_string(exn), text)
   };
