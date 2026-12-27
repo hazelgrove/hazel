@@ -2424,6 +2424,49 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
+/* Strict definitions, no branches, and only literal edits: the cold cache
+   for the previous version has every entry, with the very same ids.
+   Rotate through several definitions so their skipped calls come from
+   different runs. Each call depends on f, p and q. */
+let qcheck_keep_work = {
+  let program = n =>
+    parse_exp(
+      "let f = fun (x, y) -> x * y in let p = 12 in let q = 2 in "
+      ++ "let a = f(p, q) + 1 in "
+      ++ String.concat(
+           ~sep=" ",
+           List.init(n, ~f=i => Printf.sprintf("let d%d = f(p, q) + %d in", i, 100 + i)),
+         )
+      ++ " d0",
+    );
+  let run = (prev, (elab, eval_info)) =>
+    Evaluator.evaluate_counting_work(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "Alternating edits cost no more than keeping every entry",
+    QCheck.(triple(int_bound(2), int_bound(3), int_bound(4))),
+    ((extra, start, rounds)) => {
+      let n = 2 + extra;
+      let exp = program(n);
+      let ((_, first), _) = run(IncrEval.empty, StandaloneProgram.prepare(exp));
+      let rec edit = (i, exp, prev, all) => {
+        let from = 100 + (i + start) mod n + i / n * n;
+        let exp = replace_int_lit(~from, ~to_=from + n, exp);
+        let prepared = StandaloneProgram.prepare(exp);
+        let ((result, actual), steps) = run(prev, prepared);
+        let ((expected, _), kept) = run(all, prepared);
+        steps <= kept && Exp.fast_equal(result, expected) && has_reuse(actual.incr_eval)
+        && (i >= n + rounds || {
+          let ((_, cold), _) = run(IncrEval.empty, prepared);
+          edit(i + 1, exp, actual.incr_eval, cold.incr_eval);
+        });
+      };
+      edit(0, exp, first.incr_eval, first.incr_eval);
+    },
+  );
+};
+
 /* Vary the sources, pattern paths and dirtiness independently of the
    free names. A program edit rarely reorders names without also changing
    the term, in which case reuse would already have failed. */
@@ -2451,7 +2494,9 @@ let qcheck_dependencies = {
   let context = ns => List.map(ns, ~f=n => (Int.to_string(n), []));
   let expression = Exp.fresh(Var("x"));
   let id = Exp.rep_id(expression);
-  let root = Exp.fresh(Parens(expression));
+  let sibling = Exp.fresh(Var("y"));
+  let other = Exp.rep_id(sibling);
+  let root = Exp.fresh(Seq(expression, sibling));
   let targets = EvalInfo.ProbeTargets(SubexpProbeTargets.empty);
   let same = Equality.syntactic_with_annotations;
   let cache = (map, co_ctx) =>
@@ -2483,6 +2528,7 @@ let qcheck_dependencies = {
     (((a, b), (xs, ys), aligned)) => {
       let previous = context(xs);
       let prev = cache(env(a), previous);
+      let prev = add_entry(other, {...Id.Map.find_exn(prev.entries, id), prev_program_term: sibling}, prev);
       let clean = env(~clean=true, a);
       let current = context(aligned ? xs : ys);
       let now = env(b);
@@ -2514,7 +2560,8 @@ let qcheck_dependencies = {
             let before = ascribed(Int);
             let prev = cache(before, previous);
             agrees_on(before, before, previous, prev)
-            && agrees_on(before, ascribed(String), previous, prev);
+            && agrees_on(before, ascribed(String), previous, prev)
+            && agrees_on(before, ascribed(String), List.rev(previous), prev);
           },
         );
       let skip = prev =>
@@ -2524,8 +2571,7 @@ let qcheck_dependencies = {
           ~prev,
           empty,
         );
-      /* If every edit is outside this subtree, its one source run
-         still suffices when we finally edit inside it. */
+      /* A second skip must keep both descendants too. */
       let carried = skip(prev);
       let carried_again = skip(carried);
       /* Reordering and adding an unbound name preserve the projection.
@@ -2536,6 +2582,9 @@ let qcheck_dependencies = {
         Option.is_some(hit(prev, clean, previous))
         && Option.is_some(hit(carried, clean, previous))
         && Option.is_some(hit(carried_again, clean, previous))
+        && Id.Map.mem(carried.entries, other)
+        && Id.Map.mem(carried_again.entries, other)
+        && agrees_on(clean, clean, previous @ context(ys), prev)
         && agrees(prev)
         && agrees(carried)
         && agrees(carried_again)
@@ -4540,5 +4589,6 @@ let tests = (
     )
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_remembering_equality_agrees
-  @ qcheck_dependencies,
+  @ qcheck_dependencies
+  @ qcheck_keep_work,
 );
