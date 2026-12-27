@@ -16,6 +16,7 @@ let go:
     ~d: Util.Direction.t=?,
     /* A delimiter put down whole must stay a token of its own. */
     ~merge_tokens: bool=?,
+    ~deleted: bool=?,
     ~reassociate: Zipper.t => Zipper.t=?,
     Zipper.t,
     ~root: Sort.t
@@ -25,11 +26,18 @@ let go:
  * now written out. That reads the terms in the code it takes, so it comes when
  * they are settled, and is settled itself. */
 let trigger:
-  (~ci: option(Language.Info.t)=?, Zipper.t, ~root: Sort.t) => Zipper.t;
+  (
+    ~loading: bool=?,
+    ~ci: option(Language.Info.t)=?,
+    Zipper.t,
+    ~root: Sort.t
+  ) =>
+  Zipper.t;
 /* Type the characters `cs` one by one, as the user would. `was` is the settled
  * code before, if some of it is gone since. */
 let type_text:
   (
+    ~loading: bool=?,
     ~was: Zipper.t=?,
     ~auto_indent: bool=?,
     list(string),

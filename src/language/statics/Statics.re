@@ -2781,13 +2781,15 @@ and uexp_to_info_map_core =
                  List.is_empty(info.marks)
                );
           let (hint_elab, m) =
+            /* Discard any inserted casts along with the rejected hint.
+               Its own id is the one with the program entry. */
             in_program(
-              hint_elab =>
+              e =>
                 {
-                  ...hint_elab,
+                  ...e,
                   term: EmptyHole,
                 },
-              hint_elab,
+              hint.user_term,
               m,
             );
           (
@@ -4648,7 +4650,8 @@ and uexp_to_info_map_core =
           expanded,
           m,
         );
-      /* It has the let's id, so what the program has there is the let's too. */
+      /* The binding shares the let's id. Keep the marks and casts that
+         the let already received, with its entry inside those casts. */
       let info: Info.exp = {
         ...expanded_info,
         user_term: uexp,

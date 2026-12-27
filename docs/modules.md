@@ -216,6 +216,11 @@ one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `Modul
 and `Dot` in `Statics.re`, with `ModuleHelpers.re` for a module against a signature. A
 module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
 `Ascriptions.re`; which modules go through `?` is decided in `StaticsBase.at_unknown`.
-What a type is called where it is shown is `Naming.called_here`. Which module a
-variable is a second name for is noted by `ModuleNames.note` (`Ctx.var_entry`'s
-`stands_for`), and `Typ.canonical_path` reads a path through it.
+`Naming.called_here` chooses a name in the scope where a type is shown.
+`ModuleNames.note` records which module a second name denotes in the
+`stands_for` field of `Ctx.var_entry`. `Typ.canonical_path` follows that link.
+
+Menhir keeps module names in their own sort, `mpat`, in expressions,
+definitions and declarations. In the editor, `Form.Expansion.effective_sort`
+falls back to expressions when a token cannot start an item. This also
+lets the editor read unfinished signatures. A semicolon still separates items.

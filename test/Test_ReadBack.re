@@ -81,7 +81,8 @@ let depends_on_layout = (text, term) =>
 
 /* Completion uses layout. Print over several lines so that an unfinished
    form has the same extent when the editor reads it again. */
-let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
+let unfinished_reads_back =
+    (~on_layout=() => fail("layout-dependent fallback"), typed, term) => {
   let printed =
     ExpToSegment.exp_to_segment(
       ~ctx=ExpToSegment.in_scope_everywhere,
@@ -108,11 +109,53 @@ let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
   };
 };
 
+/* The term does not say which separators are missing. Printing a
+   semicolon can change the sort of a piece in the next item's hole.
+   Still check that the print can be read. */
+let missing_signature_separator = term => {
+  let stranded = (item: Sig.t) =>
+    switch (item.term) {
+    /* A type becomes an expression in x:{type T=w abs a -> b}.
+       A definition becomes a declaration in x:{let x let,
+       x:{let x module or x:{let x type. */
+    | MultiHole([
+        Typ(_) | Exp({ term: Let(_) | ModuleExp(_) | TyAlias(_), _ }),
+      ])
+    /* A stray ascription can attach to the next piece instead:
+       x:{let x : {let a : Int}  x : Int  ); let y : Int}
+       x:{module _ : Int x : Int  (Int, Bool); ()} */
+    | MultiHole([Pat(_), Typ({ term: Parens(_), _ })])
+    | MultiHole([MPat(_), Typ({ term: TypParamAp(_), _ })])
+    /* Two definitions can share a hole after an unfinished type:
+       x:{type _ : {let a : Int}; type ? : () type _ =
+       x:{type _ : {let a : Int}; type _ : _ module x */
+    | MultiHole([
+        Exp({ term: TyAlias(_), _ }),
+        Exp({ term: TyAlias(_) | ModuleExp(_), _ }),
+      ]) =>
+      true
+    /* Check all other items for equality and stable printing. */
+    | _ => false
+    };
+  let found = ref(false);
+  let _ =
+    Exp.map_term(term, ~f_typ=(continue, t: Typ.t) =>
+      switch (t.term) {
+      | Sig(Open([_, ...rest])) when List.exists(rest, ~f=stranded) =>
+        found := true;
+        t;
+      /* A signature can also be nested. */
+      | _ => continue(t)
+      }
+    );
+  found^;
+};
+
 let typed_invalid_forms = {
   let layout = ref(0);
   let total = ref(0);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=6,
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ~count=200,
@@ -132,11 +175,17 @@ let typed_invalid_forms = {
         ignore(
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
-        print_reads_back(~typed=text, term)
-        && (
-          !is_incomplete(term)
-          || unfinished_reads_back(~on_layout=() => incr(layout), text, term)
-        );
+        missing_signature_separator(term)
+          ? Option.is_some(Typed.read(defensive_print(term)))
+          : print_reads_back(~typed=text, term)
+            && (
+              !is_incomplete(term)
+              || unfinished_reads_back(
+                   ~on_layout=() => incr(layout),
+                   text,
+                   term,
+                 )
+            );
       };
     },
   )
@@ -1166,6 +1215,99 @@ let invalid_input_tests = (
           unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
         )
       )
+    ),
+    test_case(
+      "The line after an unclosed signature stays outside it",
+      `Quick,
+      () => {
+        let text = "() w : {module\nx : ()";
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        );
+      },
+    ),
+    test_case("Grouping beside a missing delimiter", `Quick, () => {
+      List.iter(
+        [
+          "1 * let x = 2 ) in 3",
+          "1 * let ) = 2",
+          "1 * if x ) then 1 else 2",
+          "1 * fun ) -> 1",
+          "1 * let x = 2 )\nz",
+          "1 * module M = 2 )\nz",
+          "1 * type T = Int )\nz",
+          "!let x = true )\nz",
+          "{ let q = let f = | x => 1 ) }",
+          "(module ? = x y, x",
+          "module x y,",
+          "(type t = x y, x",
+          "(use Int x, y",
+          "(debug x y, x",
+          "if f\n1, 2\nelse 3",
+          "hint f\n1, 2\nend",
+          "type T\nInt, Bool\nin 1",
+          "let f\n1, 2\nin 3",
+          "(theorem x = x y, x",
+        ],
+        ~f=text =>
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        )
+      )
+    }),
+    test_case("Signature items keep their pieces", `Quick, () => {
+      List.iter(
+        [
+          {|x:{module x:"s"(x)}|},
+          "x:{type t; let x : Int}",
+          "x:{module M y x : Int}",
+          "x:{module !!! x : ?}",
+          "x:{proof_of 1 end; let y : Int}",
+          "x:{rec a -> {let a = 1}}",
+          "x:{let x poly; let y : Int}",
+          "x:{module _ : Int ()}",
+          "x:{module $_$ : Int () ()}",
+          "x:{module M : Int () ()}",
+          "x:{module x $_$ : (x=Int)}",
+          "x:{module M rec a -> b}",
+          "x:{module x !}",
+          "x:{let x !}",
+          "x:{type t=x !}",
+        ],
+        ~f=text => {
+          let term = Option.value_exn(Typed.read(text));
+          check(
+            bool,
+            text,
+            true,
+            print_reads_back(~typed=text, term)
+            && unfinished_reads_back(text, term),
+          );
+        },
+      )
+    }),
+    test_case(
+      "Binary expression following a signature item",
+      `Quick,
+      () => {
+        let text = {|let x : { let a : Int  1 * "a" } = {} in x|};
+        let term = Option.value_exn(Typed.read(text));
+        check(
+          bool,
+          text,
+          true,
+          Exp.fast_equal(
+            term,
+            Option.value_exn(Typed.read(defensive_print(term))),
+          ),
+        );
+      },
     ),
     ...typed_invalid_forms,
   ],

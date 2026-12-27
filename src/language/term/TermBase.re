@@ -213,27 +213,9 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
              ~f=in_item,
            )
          )
-    | Unknown(Hole(MultiHole(tms))) =>
-      /* `Typ.ill_kinded(t)` wraps a type as `MultiHole([Typ(t)])`, which holds
-         no non-type terms unless `t` itself does. */
-      ObjectTable.find_or_add(table, ty, () =>
-        List.exists(
-          tms,
-          ~f=
-            fun
-            | Typ(inner) => go(inner)
-            | Exp(_)
-            | Pat(_)
-            | TPat(_)
-            | Rul(_)
-            | Drv(_)
-            | Mod(_)
-            | Sig(_)
-            | MPat(_)
-            | Label(_)
-            | Any(_) => true,
-        )
-      )
+    /* Even Typ.ill_kinded(t), a hole holding just Typ(t), has an Any
+       wrapper to visit. A walk must enter the hole to reach it. */
+    | Unknown(Hole(MultiHole(_))) => true
     | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
     | Atom(_)
     | DrvQuoteTy(_)
