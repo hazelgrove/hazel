@@ -16,6 +16,76 @@ the tool through its last edit, excluding the additional coverage and
 focused checks below. All probes were temporary in the review clones.
 They add zero seconds to CI.
 
+## How I checked the lines
+
+Only 32 edits came out of 1,067 changed source lines. I went back to the
+same two builds and replaced the mutation pass with counters in the clone's
+PPX. I reused the tool's merge-base hunks, token filter and per-case recorder,
+tracking startup separately. I counted function entries, match arms and
+guards, branches, calls and sequencing. For shared alternatives in Triggers,
+CompositionView, Code and ContextMenu I counted the individual patterns too.
+Both reruns matched the original quick controls case for case, including
+skips (8,525 and 8,578 case records). I inspected the unhit spans against the
+source. Ranges below include continuation lines of the same expression.
+Declarations, closing delimiters and table entries have no independent
+runtime outcome. A hit on a shared body cannot prove every possible input
+or subpattern was tested. This covers the tool's Reason and OCaml scope,
+not CSS or browser layout.
+
+The examples below are compact test recipes using the named test modules'
+existing helpers. Each passed on its PR head. I then checked failures
+against the individual surviving edits, or against temporary faults for
+paths with no edit. Those extra faults do not enter the table.
+
+## #3447 · HTML values and the livelit bridge
+
+**Two of three survivors merit tests.** All three ran through HazelDOM.
+The existing dispatch tests discard the reason for failure, and the shape
+printer discards the actual node's namespace. The existing namespace tests
+check the decision before the node is made.
+
+| HazelDOM.re | What survived | Checked in Test_HazelDOM |
+|---|---|---|
+| 141–143 | A handler returning a hole gets the step-limit message. | Call `msg_of(eval("fun x -> ?"), int_exp(0))` and require an error containing `not a value`. ID 5 failed this assertion. |
+| 163 | Removing the payload error log changes stderr only. | Low value. Keep testing that no message is dispatched. |
+| 551–552 | A custom HTML element is constructed as SVG. | Render `Node("x-widget", [], [])` and `Node("svg", [], [])`. On `Vdom.Node.to_raw` check `Js.Opt.test(Js.Unsafe.get(raw, "namespace"))` is false then true. ID 19 failed on the widget. |
+
+### Lines the quick cases missed
+
+Five more tests are useful. The first four use Test_HazelDOM. Use raw
+`Test_Statics_Prelude.parse_exp` where indicated so evaluation cannot erase
+the form being checked.
+
+| File and lines | Checked test | Fault it caught in the clone |
+|---|---|---|
+| HazelJson.re 76 | Decode parsed `Int(-(3))` with `HazelJson.JsonADT.exp_to_yojson` and expect the integer −3. | Omitting wrapper removal on the operand rejected it. |
+| HazelDOM.re 23–24, 54, 557–558 | Map `draw` over parsed `Text(1)`, `f(1)`, `Text`, `Br(1)`. Each must give the same marked `hazel-dom-error` hole as the render table. | Accepting bad arity drew a line break for bare Text. |
+| HazelDOM.re 219–221 | Call `relative_pos` with `currentTarget=null`, `offsetX=2.6`, `offsetY=7.1`. Compare with the Hazel pair (3, 7). | Reading Y twice gave (7, 7). I exposed the helper in the clone's interface because the event simulator rejects a null target. |
+| HazelDOM.re 386–391 | Draw parsed `Div([?, Id("ok")], [Text("x")])` and expect `div[id=ok]('x')`. | Emitting a bogus attribute instead of dropping just the hole changed the shape. ID 12 itself only deletes the log at 387, which I would ignore. |
+| LivelitProj.re 230 and Livelit.re 416, 418–419, 421–427 | In Test_LivelitProj use `info_of_first_projector` and `view_of` on `^^livelit(^js("1 + 1", ""))`. Click its button and require exactly one printed rewrite, `^js("1 + 1", "2")`. | Appending a zero to the computed result wrote “20”. The existing JS test edits the input directly. |
+
+I would leave the remaining cold paths alone.
+
+* HazelDOM.re 36, 376, 530, 540, 555 follow successful exact-length
+  unboxing (Unboxing.re 138–143). A list of another length cannot get there.
+  Line 151 catches an unexpected OCaml exception. Ordinary Hazel failures
+  are values or limited evaluations. I found no user input needing a
+  separate exception test.
+* Livelit.re 115 and 208 encode slider and emotion actions on the OCaml
+  callback path. Their new HTML views construct the action in Hazel
+  instead. The existing slider and emotion tests exercise that path.
+* The other two unreached edits are startup constants in HazelDOM.re.
+  At 62, adding one step to 100,000 is too fine a boundary to freeze.
+  At 264 the existing HazelDOM case 25 **did fail** when I explicitly
+  enabled ID 8 before startup. It noticed the missing autofocus attribute.
+* The rest of the startup or declaration lines are the HazelDOM types and
+  tables (2–16, 236–346, 395–474, 596), HtmlValue and action types in
+  Livelit.re (9–10, 41–50, 63, 108, 200, 349), BuiltinsADT.re
+  (220–397, 1006–1007, 1025–1028, 1037–1038) and LivelitCtx.re
+  (20–22, 33, 58). The existing constructor-name, typing, rendering and
+  event tables already exercise the resulting data. DHExp.re 21–68 had
+  no missed executable span. I found no further gap from these lines.
+
 # Changed-line trial on the backlog
 
 I resolved the GitHub PR heads against dev at cf00c94ecb. The merge bases below
