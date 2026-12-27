@@ -66,15 +66,21 @@ let parent =
 let sort =
     (~root, ~skip_labels=false, { siblings: (pre, _), ancestors }: t)
     : Sort.t => {
-  /* Read only as far back as needed at a keystroke. */
-  let rec go = (before: Segment.t): Sort.t =>
+  /* Read only as far back as needed at a keystroke. `crossed`: over a tile
+     that no sort has a form for. */
+  let rec go = (~crossed, before: Segment.t): Sort.t => {
+    let found = sort => crossed ? Segment.after_unmolded(sort) : sort;
     switch (before) {
     | [Tile(t), ...rest] =>
-      Segment.after_tile(~skip_labels, () => go(rest), t)
-    | [Grout(_) | Secondary(_) | Projector(_), ...rest] => go(rest)
-    | [] => Ancestors.sort(root, ancestors)
+      switch (Segment.after_tile(~skip_labels, t)) {
+      | Some(sort) => found(sort)
+      | None => go(~crossed=crossed || Segment.is_unmolded(t), rest)
+      }
+    | [Grout(_) | Secondary(_) | Projector(_), ...rest] => go(~crossed, rest)
+    | [] => found(Ancestors.sort(root, ancestors))
     };
-  go(List.rev(pre));
+  };
+  go(~crossed=false, List.rev(pre));
 };
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {

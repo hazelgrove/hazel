@@ -159,24 +159,27 @@ let separate = (~only_joins, sort_prev, sort_next, a, b) =>
  * between two shard tokens) */
 let rec go =
         (~only_joins=false, ~canonicalize=false, seg: Segment.t): Segment.t =>
+  List.rev(rev_go(~only_joins, ~canonicalize, [], seg))
+/* What is done, last piece first: a list can be longer than the stack. */
+and rev_go = (~only_joins, ~canonicalize, done_: Segment.t, seg: Segment.t) =>
   switch (seg) {
-  | [] => []
-  | [p] => [normalize_piece(~only_joins, ~canonicalize, p)]
+  | [] => done_
+  | [p] => [normalize_piece(~only_joins, ~canonicalize, p), ...done_]
   | [p1, ...rest] =>
     let p1 = normalize_piece(~only_joins, ~canonicalize, p1);
     let (run, rest) =
       canonicalize ? Segment.split_space_run(rest) : ([], rest);
-    switch (last_token(p1), rest) {
-    | (Some(a), [p2, ..._]) =>
-      switch (first_token(p2)) {
-      | Some(b) =>
-        /* canonicalize: policy-confident junctions get exactly their
-           canonical spacing (inserting or deleting); elsewhere an
-           existing run collapses to one space and a bare junction is
-           preserved as authored (gaining a space only for glom
-           repair). Repair mode (run always []) only ever inserts. */
-        let policy = canonicalize ? canonical_sep(p1, a, p2, b) : None;
-        let sep =
+    let sep =
+      switch (last_token(p1), rest) {
+      | (Some(a), [p2, ..._]) =>
+        switch (first_token(p2)) {
+        | Some(b) =>
+          /* canonicalize: policy-confident junctions get exactly their
+             canonical spacing (inserting or deleting); elsewhere an
+             existing run collapses to one space and a bare junction is
+             preserved as authored (gaining a space only for glom
+             repair). Repair mode (run always []) only ever inserts. */
+          let policy = canonicalize ? canonical_sep(p1, a, p2, b) : None;
           switch (policy, run) {
           | (Some(false), _) => []
           | (_, [first, ..._]) => [first]
@@ -191,11 +194,16 @@ let rec go =
             )
               ? [space()] : []
           };
-        [p1] @ sep @ go(~only_joins, ~canonicalize, rest);
-      | None => [p1] @ run @ go(~only_joins, ~canonicalize, rest)
-      }
-    | _ => [p1] @ run @ go(~only_joins, ~canonicalize, rest)
-    };
+        | None => run
+        }
+      | _ => run
+      };
+    rev_go(
+      ~only_joins,
+      ~canonicalize,
+      List.rev_append(sep, [p1, ...done_]),
+      rest,
+    );
   }
 and normalize_piece =
     (~only_joins=false, ~canonicalize=false, p: Piece.t): Piece.t =>

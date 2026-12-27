@@ -1283,22 +1283,29 @@ let rec reassemble = (seg: t): t => {
  * of a module or a signature that starts with one is an
  * expression, as it is with the missing operand written: the
  * `type` of `{ !!! type t = Int }` and of `{ ? !!! type t = Int }`.
- * `before` is the sort where the tile stands. */
-let after_tile = (~skip_labels, before, t: Tile.t) =>
+ * None: the sort where the tile stands holds after it too, but for
+ * `after_unmolded`. */
+let after_tile = (~skip_labels, t: Tile.t): option(Sort.t) =>
   if (is_unmolded(t)) {
-    switch (before()) {
-    | Sort.Mod
-    | Sig => Sort.Exp
-    | sort => sort
-    };
+    None;
   } else {
     /* A dot takes just one label. For the token after it, keep the
        surrounding sort across both the dot and its label. */
     let right = snd(Tile.nibs(t)).sort;
-    skip_labels && Sort.equal(right, Label) ? before() : right;
+    skip_labels && Sort.equal(right, Label) ? None : Some(right);
+  };
+let after_unmolded = (sort: Sort.t): Sort.t =>
+  switch (sort) {
+  | Mod
+  | Sig => Exp
+  | sort => sort
   };
 
-let next_sort = (sort, t) => after_tile(~skip_labels=true, () => sort, t);
+let next_sort = (sort, t) =>
+  switch (after_tile(~skip_labels=true, t)) {
+  | Some(sort) => sort
+  | None => is_unmolded(t) ? after_unmolded(sort) : sort
+  };
 
 /* Label-based rescan: walk a segment left-to-right, and for each
  * standalone monotile whose token matches a missing shard of an
