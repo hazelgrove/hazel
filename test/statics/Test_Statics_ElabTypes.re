@@ -589,39 +589,44 @@ let differing =
     };
   ignore(type_of(~at, Lazy.force(builtins), elab): found);
   Id.Map.iter(
+    /* At an inferred label the cursor describes the entry, even when
+       the displayed type includes an implicit typfun around the tuple.
+       Compare the entry with its own type. The wrapper has its own ID. */
     ~f=
-      fun
-      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) =>
-        switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
-        | None => ()
-        /* An ascription that is written takes the place of the one that was
-           put under it, and then the node is not as recorded, nor needs to
-           be. */
-        | Some((e, ty)) =>
-          let recorded = Typ.normalize(ctx, elab_syn_ty);
-          if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
-              && Exp.fast_equal(e, elab_term)) {
-            differences :=
-              [
-                Printf.sprintf(
-                  "%s\n  is of type %s\n  and statics says %s",
-                  text(e),
-                  Typ.pretty_print(ty),
-                  Typ.pretty_print(recorded),
-                ),
-                ...differences^,
-              ];
-          };
-        }
-      | InfoDrv(_)
-      | InfoPat(_)
-      | InfoLabel(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | Secondary(_) => (),
+      info =>
+        switch (Info.pre_labeled_info(info)) {
+        | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) =>
+          switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
+          | None => ()
+          /* An ascription that is written takes the place of the one that was
+             put under it, and then the node is not as recorded, nor needs to
+             be. */
+          | Some((e, ty)) =>
+            let recorded = Typ.normalize(ctx, elab_syn_ty);
+            if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
+                && Exp.fast_equal(e, elab_term)) {
+              differences :=
+                [
+                  Printf.sprintf(
+                    "%s\n  is of type %s\n  and statics says %s",
+                    text(e),
+                    Typ.pretty_print(ty),
+                    Typ.pretty_print(recorded),
+                  ),
+                  ...differences^,
+                ];
+            };
+          }
+        | InfoDrv(_)
+        | InfoPat(_)
+        | InfoLabel(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | Secondary(_) => ()
+        },
     info_map,
   );
   List.sort(differences^, ~compare=(a, b) =>
@@ -1544,6 +1549,7 @@ let label_from_the_type =
     test_case("a label that the tuple does not have", `Quick, () =>
       List.iter(
         [
+          "let u : poly p -> (x=Int) = 1 in u",
           "let t : (z=Int, x=Int) = (1, ?=2) in t",
           "type P(s, t) = (z=s, x=t) in let t : P(Int, Int) = (1, ?=2) in t",
         ],
