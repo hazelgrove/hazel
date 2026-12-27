@@ -425,20 +425,11 @@ let tests = (
     ),
     law("An arm surely covered by earlier arms is redundant", ((ty, arms)) => {
       let vs = values(ty);
-      /* An arm that fits no value can hide the redundancy of arms before
-         or after it. On (Bool, Bool), the last arm in (true, _), (false, _),
-         (_, _), ((1 : ?), _) hides the redundancy of the third. On Bool,
-         (1 : ?) in true, false, (1 : ?), _ hides the redundancy of the last.
-         On Void every arm is unreachable. */
-      QCheck.assume(
-        ty == void
-        || List.for_all(arms, ~f=arm =>
-             List.exists(vs, ~f=matches(~holes=true, arm))
-           ),
-      );
       let redundant_rows = check((ty, arms)).redundant_rows;
-      List.for_alli(arms, ~f=(idx, _) =>
+      List.for_alli(arms, ~f=(idx, arm) =>
         List.mem(redundant_rows, idx, ~equal=Int.equal)
+        || ty != void
+        && !List.exists(vs, ~f=matches(~holes=true, arm))
         || !surely_covered(vs, arms, idx)
       );
     }),

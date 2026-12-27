@@ -1154,11 +1154,21 @@ module CheckMatrix: CheckMatrix = {
             switch (col_tys_of(ctr)) {
             | [] => redundant_rows
             | [_, ..._] as col_tys =>
+              /* Wildcards and holes were copied into this branch. Check
+                 all rows together, but only a row headed by this foreign
+                 constructor needs to be redundant here. */
+              let copied =
+                List.filter_map(m, ~f=(row: Matrix.row) =>
+                  switch (row.cols) {
+                  | [Truth | Hole(_), ..._] => Some(row.idx)
+                  | _ => None
+                  }
+                );
               still_redundant(
                 submatrix,
-                check_matrix(submatrix, col_tys).redundant_rows,
+                copied @ check_matrix(submatrix, col_tys).redundant_rows,
                 redundant_rows,
-              )
+              );
             }
           );
 
