@@ -13,13 +13,12 @@ open Language;
 /* --- Counting --- */
 
 /* The work done since the last call (count_work.js). */
-let take_work = (): int =>
-  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+let take_work = EditorWork.take_work;
 
 /* The result of RUN, and the work it did, along with any done since the last
    count: call skip_uncounted first unless one count follows another. Taking
    the counts is slow enough not to do it twice for each. */
-let count = (run: unit => 'a): ('a, int) => {
+let count = (run: unit => 'a): ('a, float) => {
   let result = run();
   (result, take_work());
 };
@@ -151,6 +150,9 @@ let known: list(exception_) = {
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
+    /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
+       resolve the inner expressions in each enclosing scope. */
+    hold(2., Statics, ["nested proof types with types"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -161,7 +163,7 @@ let known: list(exception_) = {
    type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+let statics_only = ["nested type holes"];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */
@@ -173,13 +175,12 @@ let eval_only = ["growing list", "growing tree"];
    each at twice the size of the one before. Fitting the fixed cost a too is
    what lets small programs show their growth: it would otherwise hide it.
    Work that does not grow over the last doubling fits as 0. */
-let exponent = (works: list(int)): option(float) =>
+let exponent = (works: list(float)): option(float) =>
   switch (List.rev(works)) {
   | [w4, w2, w1, ..._] =>
-    let (late, early) = (float_of_int(w4 - w2), float_of_int(w2 - w1));
+    let (late, early) = (w4 -. w2, w2 -. w1);
     Some(
-      late <= 0.01 *. float_of_int(w2)
-        ? 0. : Float.log2(late /. Float.max(early, 1.)),
+      late <= 0.01 *. w2 ? 0. : Float.log2(late /. Float.max(early, 1.)),
     );
   | [_, _]
   | [_]
@@ -262,7 +263,7 @@ let with_caret_at =
 
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
-let measure = (family: Families.t, n: int): list((stage, int)) => {
+let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
   let settings = {
     ...EditorWork.settings,
     probe_all: family.probed,
@@ -350,13 +351,28 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   };
 };
 
+/* Count just Menhir here. Loading a zipper would hide the cost of
+   checking each operand under the cost of building the editor model. */
+let measure = (family: Families.t, n: int) =>
+  if (List.exists(
+        (f: Families.t) => f.name == family.name,
+        Families.menhir_only,
+      )) {
+    let text = family.text(n);
+    skip_uncounted();
+    let (_, work) = count(() => MenhirParser.Interface.parse_program(text));
+    [(Parse, work)];
+  } else {
+    measure_editor(family, n);
+  };
+
 /* --- Checking --- */
 
 type row = {
   family: string,
   stage,
   /* n and the work at n, smallest first */
-  points: list((int, int)),
+  points: list((int, float)),
 };
 
 let known_exponent = (family: string, stage: stage): option(float) =>
@@ -378,8 +394,7 @@ let smallest = (family: Families.t): int => max(1, family.largest / 16);
    lower. */
 let last_doubling = (row: row): option(float) =>
   switch (List.rev(row.points)) {
-  | [(_, w2), (_, w1), ..._] =>
-    Some(Float.log2(float_of_int(w2) /. float_of_int(w1)))
+  | [(_, w2), (_, w1), ..._] => Some(Float.log2(w2 /. w1))
   | [_]
   | [] => None
   };
@@ -445,13 +460,12 @@ let show_points = (row: row): string => {
     | [] => []
     | [(n, work), ...rest] => [
         Printf.sprintf(
-          "      n = %-4d %12d%s",
+          "      n = %-4d %12.0f%s",
           n,
           work,
           switch (previous) {
           | None => ""
-          | Some(p) =>
-            Printf.sprintf("  x%.1f", float_of_int(work) /. float_of_int(p))
+          | Some(p) => Printf.sprintf("  x%.1f", work /. p)
           },
         ),
         ...go(Some(work), rest),
@@ -523,6 +537,44 @@ let problem = (row: row): option(string) => {
   };
 };
 
+let probe = "probe display";
+let probe_row = (stage, sizes, measure) => {
+  let rec next = (row, sizes) =>
+    switch (sizes) {
+    | [] => row
+    | [n, ...rest] =>
+      let row = {
+        ...row,
+        points: row.points @ [(n, measure(n))],
+      };
+      runaway(row) ? row : next(row, rest);
+    };
+  next(
+    {
+      family: probe,
+      stage,
+      points: [],
+    },
+    sizes,
+  );
+};
+
+/* Moving the caret from in x| to in |x leaves the list tile physically
+   shared. MakeTerm should hit both caches without walking the list. */
+let caret_work = n => {
+  let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
+  let z = EditorWork.zipper_of(text);
+  let make = (z, seg) => {
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
+    ignore(MakeTerm.go(seg));
+  };
+  make(z, Zipper.unselect_and_zip(z));
+  let moved = Option.get(Zipper.move(Util.Direction.Left, z));
+  let seg = Zipper.unselect_and_zip(moved);
+  skip_uncounted();
+  snd(count(() => make(moved, seg)));
+};
+
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
    its rule were wrong. */
@@ -555,6 +607,16 @@ let self_test = () => {
       show_exponent(two),
     );
     exit(2);
+  };
+  /* Stop on the first runaway doubling even if later counts would flatten. */
+  let jump = probe_row(ProbeValue, [1, 2, 4], n => n == 1 ? 100. : 800.);
+  if (List.length(jump.points) != 2 || Option.is_none(problem(jump))) {
+    prerr_endline("scaling: probe row missed a runaway doubling");
+    exit(2);
+  };
+  /* The last difference exceeds a signed JS integer in js_of_ocaml. */
+  if (!near(2., exponent([250000000., 1000000000., 4000000000.]))) {
+    failwith("scaling: lost quadratic growth above 2^31 blocks");
   };
   /* The rule for stale entries: held to, fitted, needed. */
   List.iter(
@@ -589,29 +651,22 @@ let self_test = () => {
 /* Probe samples already are values. Grow the samples, the list behind
    one sample and the number of columns independently. Measure a redraw
    after the linked list's exact length is known. */
-let probe = "probe display";
 let probe_rows = () => {
   module E = IdTagged.FreshGrammar.Exp;
   let list = n =>
     E.list_lit(~ty=Typ.unsettled, List.init(n, i => E.int(i mod 10)));
   let show = (w, x) =>
     ignore(ProbeUtil.abbreviated_seg_of(ProjectorInfo.utility_shown, w, x));
-  let row = (stage, sizes, prepare) => {
-    let points =
-      List.map(
-        n => {
-          let run = prepare(n);
-          skip_uncounted();
-          (n, snd(count(run)));
-        },
-        sizes,
-      );
-    {
-      family: probe,
+  let row = (stage, sizes, prepare) =>
+    probe_row(
       stage,
-      points,
-    };
-  };
+      sizes,
+      n => {
+        let run = prepare(n);
+        skip_uncounted();
+        snd(count(run));
+      },
+    );
   let widths = (kind, sizes, data) => {
     show(20, data);
     row(ProbeWidth(kind), sizes, (n, ()) => show(n, data));
@@ -697,6 +752,16 @@ let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
+    let small = caret_work(50);
+    let large = caret_work(500);
+    if (large > 2. *. small) {
+      Printf.eprintf(
+        "Caret move: MakeTerm grew from %.0f blocks (50 items) to %.0f (500)\n",
+        small,
+        large,
+      );
+      exit(1);
+    };
     print_endline(probe);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)

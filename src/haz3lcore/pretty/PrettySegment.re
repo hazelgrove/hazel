@@ -96,7 +96,7 @@ let rec cats = (docs: list(doc)): doc =>
 
 /* === Width computation === */
 
-let rec piece_width = (p: Piece.t): int =>
+let rec piece_width = (~intact=false, p: Piece.t): int =>
   switch (p) {
   | Tile(t) =>
     /* Use effective_label to only count tokens for present shards.
@@ -105,10 +105,11 @@ let rec piece_width = (p: Piece.t): int =>
     let label_w =
       List.sum((module Int), Tile.effective_label(t), ~f=Token.length);
     let children_w =
-      List.sum((module Int), t.children, ~f=segment_flat_width);
+      List.sum((module Int), t.children, ~f=segment_flat_width(~intact));
     label_w + children_w;
   | Grout(_) => 1
-  /* Layout replaces these spaces and breaks, even inside nested tiles. */
+  /* Only intact pieces retain their source spacing. */
+  | Secondary(w) when intact && Secondary.is_space(w) => 1
   | Secondary({ content: Whitespace(_), _ }) => 0
   | Secondary(s) =>
     /* Only the first row shares this line. Counting indentation added
@@ -119,8 +120,8 @@ let rec piece_width = (p: Piece.t): int =>
     }
   | Projector(_) => 10
   }
-and segment_flat_width = (seg: Segment.t): int =>
-  List.sum((module Int), seg, ~f=piece_width);
+and segment_flat_width = (~intact=false, seg: Segment.t): int =>
+  List.sum((module Int), seg, ~f=piece_width(~intact));
 
 /* === Greedy layout algorithm (Lindig-style for strict evaluation) === */
 
@@ -166,8 +167,16 @@ type output =
 let layout =
     (width: int, col: int, cmds: list((int, mode, doc))): list(output) => {
   /* Push ONewline then N OSpaces of indent onto the reversed acc. */
-  let break_with_indent = (indent: int, acc: list(output)): list(output) =>
+  let break_with_indent = (indent: int, acc: list(output)): list(output) => {
+    /* A trailing operator can break just before a partition boundary.
+       Keep only the new indentation. restore_breaks owns blank rows. */
+    let acc =
+      switch (List.drop_while(acc, ~f=o => o == OSpace)) {
+      | [ONewline, ...rest] => rest
+      | _ => acc
+      };
     List.init(indent, ~f=_ => OSpace) @ [ONewline, ...acc];
+  };
   let rec go =
           (acc: list(output), col: int, cmds: list((int, mode, doc)))
           : list(output) =>
@@ -348,6 +357,14 @@ let is_infix = (p: Piece.t): bool =>
     && !Piece.is_comma(p)
     && !Piece.is_semi(p)
   | _ => false
+  };
+
+/* Keep the projection separate when typing its dot would extend the
+   preceding token (e.g. 1.x). Layout and tightening must agree. */
+let joins_dot = p =>
+  switch (SpaceNormalize.last_token(p)) {
+  | Some(token) => SpaceNormalize.joins(token, ".")
+  | None => false
   };
 
 /* Label binding = in records/labeled tuples (not ==) */
@@ -531,7 +548,7 @@ let split_at_comma =
 
 /* === Doc construction from segment content === */
 
-let piece_doc = (p: Piece.t): doc => Piece(p, piece_width(p));
+let piece_doc = (p: Piece.t): doc => Piece(p, piece_width(~intact=true, p));
 
 /* A line no deeper than an unfinished tile can end its partition.
    Start its content on the same line, and nest any further breaks
@@ -696,8 +713,28 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
       ])
     };
 
-  /* A partial tile has only its present shards. Keep it whole. */
-  let fallback = () => tile_with_rest(piece_doc(Tile.to_piece(t)));
+  /* Use the actual shards on both sides of each child. A partial tile
+     may start in the middle of its label or lack its final delimiter. */
+  let interleave = (before, after) => {
+    let children =
+      List.map(triples, ~f=((_, child, right)) =>
+        cats([
+          before,
+          Nest(indent_unit, child_doc(s, child)),
+          after,
+          piece_doc(Tile.to_piece(right)),
+        ])
+      );
+    cats([shard(Tile.l_shard(t)), ...children]);
+  };
+  let fallback = () => {
+    /* Keep partial headers together even when the body breaks. Punctuation
+       alone (as in a substitution) does not need keyword spacing. */
+    let gap =
+      List.exists(Tile.label(t), ~f=SpaceNormalize.spaced(~sort=t.sort))
+        ? Space : Empty;
+    tile_with_rest(Group(interleave(gap, gap)));
+  };
 
   switch (t.form) {
   /* Definition forms: let/=/in, type/=/in, theorem/=/in, module/=/in */
@@ -1055,20 +1092,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   /* Generic multi-keyword tile: interleave shards and children with Break.
      Children get Nest so multi-line children indent relative to keywords. */
   | _ =>
-    let rec build_rest =
-            (idx, triples: list((Tile.t, Segment.t, Tile.t))): doc =>
-      switch (triples) {
-      | [] => Empty
-      | [(_, child, _), ...rest_triples] =>
-        cats([
-          Space,
-          Nest(indent_unit, child_doc(s, child)),
-          Break,
-          shard(idx),
-          build_rest(idx + 1, rest_triples),
-        ])
-      };
-    let tile_doc = cats([shard(0), build_rest(1, triples)]);
+    let tile_doc = interleave(Space, Break);
     switch (rest) {
     | [] => tile_doc
     | _ => cats([tile_doc, body_doc(false)])
@@ -1219,9 +1243,14 @@ and seg_loop =
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
     };
 
-  /* Dot accessor: keep tight, no space or break */
+  /* Keep a projection on one line. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
-    seg_loop(s, [Cat(piece_doc(p), piece_doc(op)), ...acc_rev], rest)
+    let sep = joins_dot(p) ? Space : Empty;
+    seg_loop(
+      s,
+      [cats([piece_doc(p), sep, piece_doc(op)]), ...acc_rev],
+      rest,
+    );
 
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,
@@ -1456,7 +1485,8 @@ let tighten_applications = (outputs: list(output)): list(output) => {
         when is_right_convex(prev) && is_paren_or_bracket(next) =>
       go([OPiece(prev), ...acc], [OPiece(next), ...rest])
     /* Remove space before dot */
-    | [OPiece(prev), OSpace, OPiece(dot), ...rest] when Piece.is_dot(dot) =>
+    | [OPiece(prev), OSpace, OPiece(dot), ...rest]
+        when Piece.is_dot(dot) && !joins_dot(prev) =>
       go([OPiece(prev), ...acc], [OPiece(dot), ...rest])
     /* Remove space after dot */
     | [OPiece(dot), OSpace, OPiece(next), ...rest] when Piece.is_dot(dot) =>
@@ -1502,18 +1532,29 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
    Grout.equal already disregards the fresh ids from regrouting. */
 let completion = seg =>
   Segment.map_deep(
-    strip_whitespace,
+    List.filter_map(~f=(p: Piece.t) =>
+      switch (p) {
+      /* follow_comments moves continuation rows with the opening #.
+         Keep their full indentation in the separate layout check. */
+      | Secondary({ content: Comment(text), _ } as w) =>
+        let text = Token.map_continuation_indents(~f=(_, _) => 0, text);
+        Some(
+          Piece.Secondary({
+            ...w,
+            content: Comment(text),
+          }),
+        );
+      | _ => Piece.is_whitespace(p) ? None : Some(p)
+      }
+    ),
     CanonicalCompletion.for_make_term(seg).completed_seg,
   );
 
 /* Main entry point: pretty-print a segment to fit within width columns */
 let try_prettify =
-    (
-      ~width: int=default_settings.width,
-      ~settings=default_settings,
-      seg: Segment.t,
-    )
+    (~width: option(int)=?, ~settings=default_settings, seg: Segment.t)
     : option(Segment.t) => {
+  let width = Option.value(width, ~default=settings.width);
   let render = seg => {
     let out =
       format_segment(

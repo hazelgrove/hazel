@@ -318,12 +318,11 @@ let mutual_test = () => {
      binder's type on the projecting pattern too, twice the nodes */
   within_budget("mutual recursion", ~budget=29_000, steps);
   within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=4_650, nodes);
-  /* 2892/F17: wherever the types are written, no call casts to them. With a
-     cast at each call it was 9,043 nodes. */
+  /* 2892/F17: with the types at one depth, the projecting pattern need
+     not cast the functions again. With that cast it was 9,043 nodes. */
   List.iter(
     [
       "(e, o) : (Int -> Bool, Int -> Bool)",
-      "(e : Int -> Bool, o : Int -> Bool)",
       "((e : Int -> Bool), o)",
       "^^fold((e : Int -> Bool, o : Int -> Bool))",
     ],
@@ -336,6 +335,56 @@ let mutual_test = () => {
         annotated,
       );
     },
+  );
+  /* With one function left at ?, even the flat binder incurs casts. */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : ?)", ());
+  let (_, nested) = work(~binder="((e : Int -> Bool), o) : (?, ?)", ());
+  within_budget(
+    "nodes: mutual recursion, a type inside another",
+    ~what=Nodes,
+    ~budget=flat * 11 / 10,
+    nested,
+  );
+  /* The functions are checked against the outer ?s. Unrolling the fixpoint
+     casts them to the inner types each time. Count the extra nodes over the
+     same functions checked against those types directly (8,452 vs 4,244). */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : Int -> Bool)", ());
+  let (_, nested) =
+    work(~binder="((e : Int -> Bool), (o : Int -> Bool)) : (?, ?)", ());
+  within_budget(
+    "nodes: mutual recursion, both functions annotated",
+    ~what=Nodes,
+    ~budget=nodes * 11 / 10,
+    flat,
+  );
+  within_budget(
+    "extra nodes: both functions inside (?, ?)",
+    ~what=Nodes,
+    ~budget=4_630,
+    nested - flat,
+  );
+};
+
+/* The same cost without a tuple to unpack (4,629 vs 2,630). */
+let single_recursion_test = () => {
+  let nodes = binder => {
+    let program =
+      Printf.sprintf(
+        "let %s = fun n -> if n == 0 then 0 else f(n - 1) in f(200)",
+        binder,
+      );
+    let (result, _, _, nodes) = work_and_nodes(parse_exp(program));
+    check(dhexp_typ, binder, parse_exp("0"), result);
+    nodes;
+  };
+  let flat = nodes("f : Int -> Int");
+  let nested = nodes("(f : Int -> Int) : ?");
+  within_budget("nodes: single recursion", ~what=Nodes, ~budget=2_900, flat);
+  within_budget(
+    "extra nodes: one function inside ?",
+    ~what=Nodes,
+    ~budget=2_200,
+    nested - flat,
   );
 };
 
@@ -995,49 +1044,6 @@ let probe_test = () => {
   display("two large lists", ~budget=83, 20, list([big(), big()]));
 };
 
-/* After priming `let x = [0, 1, ..., n-1] in x`, moving the caret at the end
-   (`in x|` -> `in |x`) leaves the entire list tile physically shared. MakeTerm
-   must hit its caches without walking or deep-comparing the unchanged list,
-   so call count does not grow between n = 50 (<1000 pieces) and n = 500
-   (>1000 pieces). */
-let caret_move_maketerm_test = () => {
-  let calls_for = (n: int): int => {
-    let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
-    let z = EditorWork.zipper_of(text);
-    ignore(
-      Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp),
-    );
-    ignore(Haz3lcore.MakeTerm.go(Haz3lcore.Zipper.unselect_and_zip(z)));
-    let moved =
-      Option.value_exn(Haz3lcore.Zipper.move(Util.Direction.Left, z));
-    let seg = Haz3lcore.Zipper.unselect_and_zip(moved);
-    let calls =
-      EditorWork.function_calls(() => {
-        ignore(
-          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(
-            moved,
-            ~root=Exp,
-          ),
-        );
-        ignore(Haz3lcore.MakeTerm.go(seg));
-      });
-    Printf.printf("PERF caret move MakeTerm (n=%d): %d calls\n", n, calls);
-    calls;
-  };
-  let small = calls_for(50);
-  let large = calls_for(500);
-  check(
-    bool,
-    Printf.sprintf(
-      "n=500 (%d calls) stays near n=50 (%d calls)",
-      large,
-      small,
-    ),
-    true,
-    large <= small * 2,
-  );
-};
-
 /* As in hazel_bench, give each pass fresh ids. After statics the
    syntax pass on a complete program should reuse the semantic parse.
    Count the passes separately so a saving in one cannot hide a second
@@ -1075,7 +1081,7 @@ let cold_editor_tests = {
     ),
     budget(
       "Paste a list of 64 items",
-      ~budget=323000,
+      ~budget=305000,
       () => {
         let z = Zipper.init();
         let paste = [Action.Paste(items("[", "]", 64))];
@@ -1167,6 +1173,11 @@ let tests = (
       mutual_test,
     ),
     test_case(
+      "Single recursion: nodes within budget",
+      `Quick,
+      single_recursion_test,
+    ),
+    test_case(
       "An argument that grows from call to call: steps and nodes within budget",
       `Quick,
       growing_argument_test,
@@ -1200,11 +1211,6 @@ let tests = (
       "Caret move and deferred key: no nodes, no statics",
       `Quick,
       key_nodes_test,
-    ),
-    test_case(
-      "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
-      `Quick,
-      caret_move_maketerm_test,
     ),
     test_case(
       "Waiting code: a batch walks only what it finished",

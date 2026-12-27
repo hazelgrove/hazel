@@ -54,12 +54,6 @@ let zipper_of = (text: string): Zipper.t =>
   | None => failwith("editorWork: cannot parse a generated program")
   };
 
-/* The same program with every id fresh. Every memo table along the
-   pipeline is keyed on syntax that includes ids, so this is a program
-   none of them has seen, without clearing anything. */
-let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => fst(Segment.IDs.replace([p])), z);
-
 /* --- The pipeline --- */
 
 let statics =
@@ -81,7 +75,16 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
     z,
   );
 
-let prime = (z: Zipper.t): unit => ignore(syntax(z, statics(z)));
+/* Preload scaling/count_work.js before the bundle. Use a JS number here
+   so a long evaluation cannot wrap at the OCaml integer limit. */
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+
+/* The same program with every id fresh. Every memo table along the
+   pipeline is keyed on syntax that includes ids, so this is a program
+   none of them has seen, without clearing anything. */
+let fresh_copy = (z: Zipper.t): Zipper.t =>
+  ZipperBase.MapPiece.go(p => fst(Segment.IDs.replace([p])), z);
 
 let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
   List.fold_left(
@@ -105,12 +108,6 @@ let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
     z,
     actions,
   );
-
-let move: list(Action.t) = [Move(Local(Left, ByChar))];
-/* the trailing `+ 0` becomes `+ 1` */
-let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
-
-/* --- Counting --- */
 
 /* How many function calls RUN makes in this bundle, leaving out Node and its
    GC. js_of_ocaml stubs Gc.counters, but V8 precise coverage counts calls even

@@ -1844,7 +1844,7 @@ let hidden_law = {
     },
   );
 };
-let record_of = atom => {
+let record_of = (~max_fields=12, atom) => {
   QCheck.Gen.(
     map2(
       (label, xs) =>
@@ -1854,10 +1854,230 @@ let record_of = atom => {
           ),
         ),
       oneof_list(["a", "id", "name", "population", "a b", "let"]),
-      list_size(int_range(1, 12), atom),
+      list_size(int_range(1, max_fields), atom),
     )
   );
 };
+let probe_render = e =>
+  utility.exp_to_seg(~inline=true, e) |> utility.seg_to_string;
+
+/* A cut fits its budget and reports the columns its term prints in a probe. */
+let printed_width_law = (~available, ~reported, printed) =>
+  reported <= available && reported == display_width(printed);
+
+let check_widths = (~limit, term) => {
+  for (available in 1 to limit) {
+    let (abbr, reported) = ProbeUtil.abbreviate(utility, available, term);
+    let printed = probe_render(abbr);
+    if (!printed_width_law(~available, ~reported, printed)) {
+      failf(
+        "printed width law for %s: budget %d, printed %s in %d columns, reported %d",
+        probe_render(term),
+        available,
+        printed,
+        display_width(printed),
+        reported,
+      );
+    };
+  };
+};
+
+/* At its own width a probe keeps its full display, including runtime names. */
+let check_form_width = (~through=0, term) => {
+  let full = probe_render(Abbreviate.full_value(term));
+  let limit = display_width(full);
+  check_widths(~limit=max(limit, through), term);
+  check(
+    string,
+    "whole at its printed width: " ++ full,
+    full,
+    displayed(limit, term),
+  );
+};
+
+/* Fill the grammar samples' expression holes. Give empty containers an
+   element, and use a real label and a rule for the projection and case. */
+let form_sample = (cls: Exp.cls, inner: Exp.t) => {
+  module G = IdTagged.FreshGrammar;
+  let sample =
+    Test_Grammar.sample_expression(cls)
+    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+  switch (cls) {
+  | ListLit => values([inner])
+  | Module =>
+    G.Exp.module_([
+      G.Mod.mod_let(G.Pat.var("x"), inner),
+      G.Mod.mod_exp(inner),
+    ])
+  | Tuple => G.Exp.tuple([inner, G.Exp.int(1)])
+  | Dot => G.Exp.dot(inner, G.Label.label("foo"))
+  | Match => G.Exp.match(inner, [(G.Pat.var("x"), G.Exp.int(2))])
+  | TyAlias => G.Exp.ty_alias(G.TPat.var("a"), G.Typ.int(), inner)
+  | Fun => G.Exp.fn(G.Pat.var("x"), inner, None, None)
+  | LivelitAp =>
+    G.Exp.livelit_ap(Forward, G.Exp.livelit_name("slider"), inner)
+  | DeferredAp =>
+    G.Exp.deferred_ap(G.Exp.var("f"), [G.Exp.deferral(InAp), inner])
+  | EmptyHole => sample
+  | _ =>
+    Exp.map_term(
+      ~f_exp=
+        (go, e: Exp.t) =>
+          switch (e.term) {
+          | EmptyHole => inner
+          | _ => go(e)
+          },
+      sample,
+    )
+  };
+};
+
+let form_test = (name, make) =>
+  test_case(
+    "printed width law: " ++ name,
+    `Slow,
+    () => {
+      let term = make(E.var("x"));
+      check_form_width(term);
+      check_form_width(make(term));
+      check_form_width(E.bin_op(Int(Plus), term, E.int(1)));
+      check_form_width(E.bin_op(Int(Plus), E.int(1), term));
+    },
+  );
+
+let form_tests =
+  List.map(Exp.all_of_cls, ~f=cls =>
+    form_test(Exp.show_cls(cls), form_sample(cls))
+  )
+  @ [
+    form_test("pipeline", e => E.ap(Reverse, E.var("f"), e)),
+    form_test("type-applied function", e =>
+      E.ap(
+        Forward,
+        E.typ_ap(E.var("f"), IdTagged.FreshGrammar.Typ.int()),
+        e,
+      )
+    ),
+  ];
+
+let identity = name =>
+  E.fn(IdTagged.FreshGrammar.Pat.var("x"), E.var("x"), None, name);
+
+let value_hard_cap_tests = {
+  let fn = identity(None);
+  let closed = E.closure(Environment.empty, fn);
+  List.map(
+    [
+      ("functions in a list", values([fn, closed, identity(None)])),
+      ("function field", E.tuple_entries([E.labeled("f", closed)])),
+      ("application under a closure", E.ap(Forward, closed, E.int(1))),
+      (
+        "application of a builtin",
+        E.ap(Forward, E.builtin_fun("f"), E.int(1)),
+      ),
+      ...List.map(
+           [
+             "?.foo.bar",
+             "x.a.b",
+             "longname.b",
+             "x.`a b`",
+             "[]:: case 77 end",
+             "f()",
+             "f(1)",
+             "f((1, 2))",
+             "string_sub(_, 1, 2)",
+             "f(_, 1)",
+             "of_alfa_exp fun x -> x end",
+           ],
+           ~f=s =>
+           (s, parse(s))
+         ),
+    ],
+    ~f=((name, value)) =>
+    test_case("printed width law: " ++ name, `Quick, () =>
+      check_form_width(~through=40, value)
+    )
+  );
+};
+
+/* Nest runtime placeholders inside data and incomplete calls left in probes. */
+let gen_value = {
+  open QCheck.Gen;
+  let leaf =
+    oneof([
+      map(
+        identity,
+        oneof_list([
+          None,
+          Some("f"),
+          Some("界界"),
+          Some("long_function_name"),
+        ]),
+      ),
+      map(E.builtin_fun, oneof_list(["string_of_float", "int_of_string"])),
+      display_atom,
+      map(E.string, oneof_list(["", "abc", "a界bc"])),
+      return(E.dynamic_error_hole(E.int(1), DivideByZero)),
+      return(E.constructor("None", None)),
+      return(E.tuple([])),
+      return(E.empty_hole()),
+      map(E.label_lit, oneof_list(["a b", "let", "界"])),
+      return(parse("f()")),
+    ]);
+  let rec value = depth =>
+    if (depth == 0) {
+      leaf;
+    } else {
+      let inner = value(depth - 1);
+      oneof([
+        leaf,
+        map(E.closure(Environment.empty), inner),
+        map(values, list_size(int_range(0, 5), inner)),
+        map(E.tuple, list_size(int_range(1, 4), inner)),
+        map(E.parens, inner),
+        map2(
+          (e, name) => E.dot(e, IdTagged.FreshGrammar.Label.label(name)),
+          inner,
+          oneof_list(["foo", "a b"]),
+        ),
+        map(e => E.ap(Forward, E.var("f"), e), inner),
+        map2(
+          (x, y) =>
+            E.tuple_entries([E.labeled("a b", x), Grammar.Unlabeled(y)]),
+          inner,
+          inner,
+        ),
+        map(e => E.ap(Forward, E.constructor("Some", None), e), inner),
+        record_of(~max_fields=3, inner),
+        map(
+          args =>
+            E.deferred_ap(
+              E.builtin_fun("string_sub"),
+              [E.deferral(InAp), ...args],
+            ),
+          list_size(int_range(0, 2), inner),
+        ),
+        map(
+          e => E.typ_fun(IdTagged.FreshGrammar.TPat.var("a"), e, None),
+          inner,
+        ),
+      ]);
+    };
+  value(3);
+};
+
+let value_width_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=500,
+    "abbreviated values fit and report their printed width",
+    QCheck.make(~print=probe_render, gen_value),
+    value => {
+      check_widths(~limit=40, value);
+      true;
+    },
+  );
+
 let display_record = record_of(display_atom);
 let unequal = {
   open QCheck.Gen;
@@ -2031,6 +2251,85 @@ let runtime_values = {
     ]);
   map2((wrap, x) => (wrap(x), x), wrap, raw);
 };
+
+/* Pair a runtime value with the same value before invisible wrappers. */
+let hidden_values = {
+  module G = IdTagged.FreshGrammar;
+  open QCheck.Gen;
+  let implicit = (tag: IdTagged.IdTag.t) => {
+    ...tag,
+    ids: [Util.Id.mk_implicit()],
+  };
+  let tp = G.TPat.var("a");
+  let abstract = (body, name) =>
+    E.typ_fun(
+      {
+        ...tp,
+        annotation: implicit(tp.annotation),
+      },
+      body,
+      name,
+    );
+  let constructor = name => {
+    let c = E.constructor(name, None);
+    (
+      E.typ_ap(
+        {
+          ...c,
+          annotation: implicit(c.annotation),
+        },
+        Typ.unsettled,
+      ),
+      c,
+    );
+  };
+  let items = (ascribe, n) => {
+    let (inserted, plain) = constructor("Some");
+    let item = (c, i) => E.ap(Forward, c, E.int(i));
+    let first = item(plain, n);
+    let list = x => values([x, item(plain, n + 1)]);
+    let wrapped = ascribe ? E.asc(first, Typ.unsettled) : item(inserted, n);
+    (list(wrapped), list(first));
+  };
+  oneof([
+    runtime_values,
+    map2(items, bool, int_range(0, 8)),
+    map(constructor, oneof_list(["Some", "LongConstructor"])),
+    map(x => (abstract(x, None), x), oneof([gen_value, source_atom])),
+    map(
+      name => (abstract(identity(None), name), identity(name)),
+      oneof_list([Some("id"), Some("long_function_name")]),
+    ),
+  ]);
+};
+
+/* Hiding a wrapper leaves exactly the same probe text at every budget. */
+let same_cut = (width, wrapped, plain) => {
+  let u = ProjectorInfo.utility_hidden;
+  let show = x =>
+    ProbeUtil.abbreviated_seg_of(u, width, x) |> fst |> u.seg_to_string;
+  let (got, expected) = (show(wrapped), show(plain));
+  String.equal(got, expected)
+  || QCheck.Test.fail_reportf(
+       "same cut at %d: %s, expected %s",
+       width,
+       got,
+       expected,
+     );
+};
+
+let hidden_cut_law =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "hidden wrappers leave the same cut",
+    QCheck.make(
+      ~print=((x, _)) => QCheck_Util.show_core_exp(x),
+      hidden_values,
+    ),
+    ((wrapped, plain)) =>
+    List.for_all(List.range(1, 17), ~f=w => same_cut(w, wrapped, plain))
+  );
 
 /* A list of two placeholders can have a plateau from one whole item to
    both. A bound taken from the source can end in the middle of it. */
@@ -2372,8 +2671,7 @@ let laws =
   @ share_law
   @ law("printed width agrees and never exceeds the limit", (x, _, _, b) => {
       let (y, n) = shorten(b, x);
-      let w = display_width(show(y));
-      w == n && w <= b;
+      printed_width_law(~available=b, ~reported=n, show(y));
     })
   @ law("the exact width keeps everything", (x, full, w, _) =>
       String.equal(full, show(fst(shorten(w, x))))
@@ -2430,7 +2728,11 @@ let closure_tests = [
 
 let tests = (
   "Abbreviate",
-  field_search_tests
+  hidden_cut_law
+  @ value_hard_cap_tests
+  @ form_tests
+  @ value_width_law
+  @ field_search_tests
   @ prefix_tests
   @ closure_tests
   @ number_tests

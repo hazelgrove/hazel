@@ -334,6 +334,35 @@ let corpus = () => {
   );
 };
 
+/* Reindenting a sibling or a continuation across a blank line must
+   preserve the extent of an unfinished opener and settle in one pass. */
+let reindent_preserves_reading = input => {
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+  check_format(
+    z => CaretPreserving.transform(z, Indentation.reindent_segment),
+    z,
+  );
+};
+
+let boundaries = {
+  open QCheck.Gen;
+  let* (left, right) =
+    oneof_list([("", ""), ("[", "]"), ("let v = ", " in v")]);
+  let* atom = Test_Printed.Law.exp(0);
+  let* nested = oneof_list(["", "\n  (2"]);
+  let+ tail = oneof_list(["\n2", "\n  \n  + 2"]);
+  left ++ "(" ++ String.concat(atom) ++ nested ++ tail ++ right;
+};
+
+let reindent =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=100,
+    "reindent keeps the reading across unfinished boundaries and settles",
+    QCheck.make(~print=Printf.sprintf("%S"), boundaries),
+    reindent_preserves_reading,
+  );
+
 let tests = [
   (
     "Format reading",
@@ -414,9 +443,61 @@ let tests = [
         "let half = fun x -> if x > 60 then x / 2\nhalf(85)",
       ),
       example(
-        ~expected="if true then 2 + 3",
-        "still format the body of an unfinished if",
-        "if true then 2+3",
+        ~expected="if 1 + 2 == 3 then 4 + 5",
+        "format the condition and body of an unfinished if",
+        "if 1+2==3 then 4+5",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="( 1 #a\n     b#",
+        "a multiline comment follows an unfinished opener",
+        "(1 #a\n    b#",
+      ),
+      test_case(
+        "a closing shard after a blank line stays flush",
+        `Quick,
+        () => {
+          let input = "[(1\n\n]";
+          let seg = Option.value_exn(Parser.to_segment(~root=Exp, input));
+          check(
+            string,
+            "closing shard",
+            input,
+            Printer.of_segment(~holes="", Indentation.reindent_segment(seg)),
+          );
+        },
+      ),
+      test_case(
+        "intact tiles count spaces at configured and explicit widths",
+        `Quick,
+        () => {
+          let input = "1 + (x          = 1).x";
+          let seg = Option.value_exn(Parser.to_segment(~root=Exp, input));
+          let settings = {
+            ...PrettySegment.default_settings,
+            width: 20,
+          };
+          let show = seg => Printer.of_segment(~holes="", seg);
+          let once = PrettySegment.prettify(~settings, seg);
+          check(
+            string,
+            "configured width",
+            "1\n+ (x          = 1).x",
+            show(once),
+          );
+          check(
+            string,
+            "stable",
+            show(once),
+            show(PrettySegment.prettify(~settings, once)),
+          );
+          check(
+            string,
+            "explicit override",
+            input,
+            show(PrettySegment.prettify(~width=22, ~settings, seg)),
+          );
+        },
       ),
       test_case(
         "Cmd-S explains a refused layout",
@@ -439,7 +520,11 @@ let tests = [
           };
         },
       ),
+      test_case("a comma already broke before the next partition", `Quick, () =>
+        check(bool, "one break", true, holds(("let: ,\nT )", 6)))
+      ),
     ]
+    @ reindent
     @ progress
     @ law
     @ [test_case("formatting the corpus twice", `Slow, corpus)],

@@ -174,9 +174,18 @@ let parens_edge_case = (char: string, z: t): bool =>
   | ("[", Some("]" as closer), None)
   | ("(", Some(")" as closer), None) =>
     switch (z.relatives.ancestors) {
-    | [(_, (_, [Tile(t), ..._])), ..._] =>
-      Tile.effective_label(t) != [closer]
-    | _ => true
+    | [(_, (_, right)), ..._] =>
+      !
+        List.exists(
+          right,
+          ~f=
+            fun
+            | Piece.Tile(t) => Tile.effective_label(t) == [closer]
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false,
+        )
+    | [] => true
     }
   | _ => false
   };
@@ -231,6 +240,8 @@ let sibling_appendability = (char: string, z: t): appendability =>
         Token.is_potential_token(Token.append(t, char))
         && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
+  /* Let merge_or_noop see both the dot and the following digits. */
+  | (_, Some(".")) when Token.is_int(char) => None
   | (_, Some(t))
       when
         Token.is_potential_token(Token.append(char, t))
@@ -240,39 +251,65 @@ let sibling_appendability = (char: string, z: t): appendability =>
   | _ => None
   };
 
-/* If the insertion will 'fill a hole', i.e. replace an
- * existing grout,we make a best-effort approach to transfer
- * the UUID. See also Destruct.capture. The spaces the hole owes
- * go where it was. */
-let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
+/* Fill the adjacent hole and put back any spaces it stood for.
+   Typing reuses the id. A pasted operand already has an id of its own. */
+let take_grout = (~accept, z: t) => {
   let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
-  let protected = (g: Grout.t) =>
-    Zipper.has_manual(z, g.id)
-    && (
-      Token.is_potential_operator(char)
-      || Option.is_some(Zipper.find_missing_shard(char, z))
-    );
   switch (Siblings.neighbors(z.relatives.siblings)) {
-  | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (
-      Id.mk(),
-      z,
-    )
-  /* A delimiter taken by an open form does not fill the probed hole
-     beside it. insert_shard uses the form's id for that delimiter. */
-  | (Some(Grout(g)), _) when protected(g) => (Id.mk(), z)
-  | (_, Some(Grout(g))) when protected(g) => (Id.mk(), z)
-  | (Some(Grout(g)), _) => (
+  | (Some(Grout(g)), _) when accept(g.id) =>
+    Some((
       g.id,
       update_siblings(
-        ((l, r)) => (fst(ListUtil.split_last(l)) @ owed(g), r),
+        ((l, r)) => (List.drop_last_exn(l) @ owed(g), r),
         z,
       ),
-    )
-  | (_, Some(Grout(g))) => (
+    ))
+  | (_, Some(Grout(g))) when accept(g.id) =>
+    Some((
       g.id,
       update_siblings(((l, r)) => (l, owed(g) @ List.tl_exn(r)), z),
-    )
-  | _ => (Id.mk(), z)
+    ))
+  | _ => None
+  };
+};
+
+let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
+  /* An operator or a delimiter taken by an open form leaves a probed
+     operand empty. insert_shard uses the form's id for the delimiter. */
+  let accept = id =>
+    !Zipper.has_manual(z, id)
+    || !(
+         Token.is_potential_operator(char)
+         || Option.is_some(Zipper.find_missing_shard(char, z))
+       );
+  if (Token.is_comment_delim(char) || Token.is_secondary(char)) {
+    (Id.mk(), z);
+  } else {
+    take_grout(~accept, z)
+    |> Option.value_or_thunk(~default=() => (Id.mk(), z));
+  };
+};
+
+/* A missing operator comes just before the second operand, even when
+   a newline or comment splits one word into two. Restore any typed space
+   before the separator and leave a new comment next to the caret. */
+let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
+  let put = insert_shard(~auto_indent, ~id, ~d=Left, char, _, ~root);
+  let gap =
+    char == Token.linebreak || Token.is_comment_delim(char)
+      ? Siblings.neighbor(Left, z.relatives.siblings) : None;
+  switch (gap) {
+  | Some(Grout({ shape: Concave, _ })) =>
+    let (id, z) = take_grout(~accept=_ => true, z) |> Option.value_exn;
+    let side: Direction.t = char == Token.linebreak ? Left : Right;
+    Zipper.put_down_seg(
+      side,
+      [Piece.Grout(Grout.mk(~id, Concave))],
+      put(z),
+    );
+  | None
+  | Some(Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_)) =>
+    put(z)
   };
 };
 
@@ -294,14 +331,14 @@ let split =
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
-  /* As at an outer caret, join the symbol on the left if possible.
-     Inserting = in >|= gives >= followed by =. Inserting ) in (|)
-     leaves a unit before the closing delimiter. */
+  /* Join on the left as at an outer caret. Inserting = in >|= gives
+     >= followed by =. Inserting a in _|. makes _a followed by a dot. */
   let prefix = Token.append(l, char);
   let joined =
     Token.is_potential_token(prefix)
     && (
       Token.is_potential_operator(prefix)
+      || Token.is_potential_operand(prefix)
       || Token.is_empty_tuple(prefix)
       || Token.is_empty_list(prefix)
       || Token.is_empty_module(prefix)
@@ -377,7 +414,7 @@ let split =
   | None
   | Some(Grout(_) | Tile(_) | Secondary(_) | Projector(_)) =>
     z
-    |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
+    |> insert_at_caret(~auto_indent, ~id=Id.mk(), char, ~root)
     |> move_into_string_or_comment(char)
   };
 };
@@ -471,7 +508,7 @@ let insert_or_append =
       switch (appendability) {
       | None =>
         let (id, z') = preserve_grout_id(char, z);
-        let z' = insert_shard(~auto_indent, ~id, ~d=Left, char, z', ~root);
+        let z' = insert_at_caret(~auto_indent, ~id, char, z', ~root);
         /* What the bracket is to hold keeps it apart from the one there */
         let hole = [Piece.mk_grout(Convex)];
         Some(

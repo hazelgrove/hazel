@@ -690,25 +690,27 @@ let gen_signature_member =
   gen_full(n => QCheck.Gen.map(item => Sig([item]), gen_sig_item_sized(n)));
 /* A closing angle immediately before a dot or equals can become a
    comparison. Draw the pair together, including in shallow programs. */
-let after_angle = (name, label) => {
+let after_angle = (~allow_sum=true, name, label) => {
   open QCheck.Gen;
   let* x = name;
   let* l = label;
   let m = TypAp(Var(x), IntType);
-  oneof_weighted([
+  let pairs = [
     (3, pure(Dot(m, Label(l)))),
     (1, pure(TupleExtension(m, Var(x)))),
     (1, pure(BinExp(m, PolyOp(Equals), Var(x)))),
     (1, pure(BinExp(m, FloatOp(Equals), Var(x)))),
-    (
-      1,
-      pure(
-        BinExp(BinExp(Var(x), IntOp(Plus), m), PolyOp(Equals), Var(x)),
-      ),
-    ),
-  ]);
+  ];
+  if (allow_sum) {
+    let sum = BinExp(Var(x), IntOp(Plus), m);
+    oneof_weighted(
+      pairs @ [(1, pure(BinExp(sum, PolyOp(Equals), Var(x))))],
+    );
+  } else {
+    oneof_weighted(pairs);
+  };
 };
-let gen_exp_full = {
+let gen_exp_mixed = after_angle => {
   let all = gen_full(gen_exp_sized);
   /* Through an arbitrary expression the signature spends its fuel
      before a binder can draw its annotation. Start at the item. */
@@ -725,6 +727,18 @@ let gen_exp_full = {
       (2, signature),
       (2, gen_module_member(~size=2, ~fuel=2, ())),
     ]);
+};
+
+/* TypAp under a projection or comparison needs two levels. Putting
+   the application in a sum first needs three. */
+let gen_exp_full = {
+  let general = gen_full(gen_exp_sized);
+  let pairs = gen_exp_mixed(after_angle(~allow_sum=false));
+  let triples = gen_exp_mixed(after_angle(~allow_sum=true));
+  (~size=?, ~fuel=full_fuel, ()) => {
+    let gen = fuel < 2 ? general : fuel / 2 < 2 ? pairs : triples;
+    gen(~size?, ~fuel, ());
+  };
 };
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from

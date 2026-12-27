@@ -116,9 +116,14 @@ let has_end = (d: Direction.t, t) =>
   };
 
 let nibs = (t: t) => {
-  let (l, _) = Mold.nibs(~index=l_shard(t), mold(t));
-  let (_, r) = Mold.nibs(~index=r_shard(t), mold(t));
-  (l, r);
+  let mold = mold(t);
+  switch (t.shards) {
+  | [index] => Mold.nibs(~index, mold)
+  | _ =>
+    let (l, _) = Mold.nibs(~index=l_shard(t), mold);
+    let (_, r) = Mold.nibs(~index=r_shard(t), mold);
+    (l, r);
+  };
 };
 
 let shapes = (t: t) => {

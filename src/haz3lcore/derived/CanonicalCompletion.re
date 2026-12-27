@@ -1175,16 +1175,17 @@ let partition_segment =
          leave suggested indentation between the two breaks. */
       | Some(_)
           when
-            (absorb_empty_lines || List.is_empty(spaces))
-            && Option.value_map(
-                 List.hd(after_spaces),
-                 ~default=false,
-                 ~f=Piece.is_linebreak,
-               ) =>
-        let current = List.rev([p, ...acc]);
+            Option.value_map(
+              List.hd(after_spaces),
+              ~default=false,
+              ~f=Piece.is_linebreak,
+            ) =>
+        /* Multiline closers anchor at the end of the blank line's
+           indentation. Keep it with the form that owns the closer. */
+        let current = List.rev_append([p, ...acc], spaces);
         go(
           [(current, List.rev(incomplete_acc)), ...parts],
-          rest,
+          after_spaces,
           [],
           [],
           0,
@@ -1900,7 +1901,7 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, seg: Segment.t): Segment.t => {
   let ((_, changed), items) =
     List.fold_map(
       seg, ~init=(false, false), ~f=((at_item, changed), p: Piece.t) =>
@@ -1911,6 +1912,7 @@ let module_items = (seg: Segment.t): Segment.t => {
       | Tile(t)
           when
             at_item
+            && Option.for_all(only_tile, ~f=Id.equal(t.id))
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
@@ -2165,7 +2167,7 @@ let rec complete_segment =
              @ middle_insertions(chosen)
              @ wrap_ins;
            /* aggregate-append viz anchor: the partition's last piece (the
-              trailing linebreak for blank-line partitions) */
+              linebreak or its indentation for blank-line partitions) */
            let aggregate_anchor = List.last(subseg);
            let wrap_inserts =
              wraps
@@ -2431,7 +2433,7 @@ and complete_segment_deep =
     )
     : completion_result => {
   let seg = Segment.take_back(seg);
-  let seg = Sort.equal(sort, Mod) ? module_items(seg) : seg;
+  let seg = Sort.equal(sort, Mod) ? module_items(~only_tile, seg) : seg;
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>

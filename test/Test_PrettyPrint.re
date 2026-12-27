@@ -106,6 +106,27 @@ let flat_tests = [
     ~expected="(-1, - -2, 1 - -3)",
     (),
   ),
+  test_case(
+    "A projection dot stays separate from the digits",
+    `Quick,
+    () => {
+      let input = "- 1 .x";
+      let once = format_seg(input);
+      let read = text =>
+        switch (Parser.to_term(text, ~root=Exp)) {
+        | Some(exp) => exp
+        | None => fail("Failed to parse: " ++ text)
+        };
+      check(
+        bool,
+        "same term",
+        true,
+        Language.Printed.equal.exp(read(input), read(once)),
+      );
+      check(string, "spacing", "-1 .x", once);
+      check(string, "stable formatting", once, format_seg(once));
+    },
+  ),
   test_format(
     ~name="Simple let",
     ~input="let x = 5 in x + 1",
