@@ -305,7 +305,6 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
   ("A wildcard module binder", ["x : {module _ : Int}"]),
-  ("A missing module binder", ["x : {module ? : Int}"]),
   (
     "An invalid module name keeps its annotation",
     ["x : { module $_$ : Int }"],
@@ -510,6 +509,10 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "A missing module binder",
+    ["x : {module ? : Int}", "x : {module ¿ : Int}"],
+  ),
   (
     "a string with a backslash, which is a character like any other",
     [{|"a\nb"|}, {|"a\"|}, {|"\\"|}, {|let s = "a\nb" in s ++ "\"|}],

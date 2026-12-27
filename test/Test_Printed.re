@@ -82,19 +82,40 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
   );
 };
 
-/* The first is the one test meant to take every form of term through `form`.
-   Keep the trees shallow and bound the list sizes in the quick sample.
-   The full run still takes 300 deep terms. */
+/* Keep expression trees shallow in the quick sample. The full run
+   still takes 300 deep terms. */
 let normal_form_tests =
   QuickAndSlow.law(
     ~quick=200,
     ~count=300,
     ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     "the form of a term is a normal form",
-    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ~size=12, ()), QCheck.int),
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ~size=8, ()), QCheck.int),
     ((e, seed)) =>
     is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
   )
+  /* Shallow expressions seldom contain a compound pattern or type. */
+  @ QuickAndSlow.law(
+      ~quick=200,
+      ~count=500,
+      "the forms of patterns and types are normal",
+      QCheck.pair(
+        MenhirParser.AST.(
+          QCheck.make(
+            ~print=show_pat,
+            ~shrink=shrink_pat,
+            gen_pat_full(~fuel=2, ~size=3, ()),
+          )
+        ),
+        QCheck_Util.arb_typ_full(~fuel=2, ~size=3, ()),
+      ),
+      ((p, t)) => {
+        let p =
+          MenhirParser.Conversion.Pat.of_menhir_ast(p)
+          |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh());
+        is_normal_form(Pat(p)) && is_normal_form(Typ(t));
+      },
+    )
   @ QuickAndSlow.law(
       ~quick=300,
       ~count=1000,
@@ -118,17 +139,15 @@ let read = text =>
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
 let print_reads_back_test =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="a type with shadowing equals its print read back",
-      ~count=300,
-      QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
-      ty => {
-        let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
-        Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
-      },
-    ),
+  QuickAndSlow.law(
+    ~quick=140,
+    ~count=300,
+    "a type with shadowing equals its print read back",
+    QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
+    ty => {
+      let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
+      Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
+    },
   );
 
 /* The law of `Printed.equal`: two programs are equal exactly when their prints
@@ -1592,7 +1611,6 @@ let tests = (
         },
       )
     ),
-    print_reads_back_test,
-    ...Law.tests @ normal_form_tests,
+    ...print_reads_back_test @ Law.tests @ normal_form_tests,
   ],
 );

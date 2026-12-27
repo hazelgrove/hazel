@@ -1426,14 +1426,22 @@ let test_sig_invalid_module_name =
     "a module name in a signature that is none is an error",
     `Quick,
     () => {
-      let bad_name = (token, src) =>
+      let bad_name = (token, src) => {
+        let map = statics(parse_exp(src));
         Alcotest.(check(list(testable_issue)))(
           src,
           [Marks([BadToken(token)])],
-          List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
-            Marks(ms)
+          List.map(errors(map), ~f=((id, ms)) =>
+            switch (Language.Id.Map.find_exn(map, id)) {
+            | InfoMPat({ user_term: { term: Invalid(t), _ }, _ })
+            | InfoPat({ user_term: { term: Invalid(t), _ }, _ })
+                when String.equal(t, token) =>
+              Marks(ms)
+            | _ => Alcotest.fail("BadToken is not on the invalid name")
+            }
           ),
         );
+      };
       bad_name("_", "let x : { module _ : { let a : Int } } = ? in 1");
       bad_name("$_$", "let x : { module $_$ : { let a : Int } } = ? in 1");
       /* A definition's name is a pattern too, and has its error once. */

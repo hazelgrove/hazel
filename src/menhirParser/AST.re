@@ -649,7 +649,8 @@ and mod_item =
   | ModItemLet(pat, exp)
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(mpat, exp)
+  /* The annotation on a nested module needs both this and AscMPat. */
+  | [@weight 4] ModItemModule(mpat, exp)
 
 /* A module binder, MakeTerm's MPat sort. */
 and mpat =
@@ -678,6 +679,7 @@ let gen_full =
     with_ppx_size(size, st => tree(fuel, st));
 };
 let gen_typ_full = gen_full(gen_typ_sized);
+let gen_pat_full = gen_full(gen_pat_sized);
 /* Exercise both sorts of item without spending the first level of
    fuel reaching the enclosing module or signature. */
 let gen_module_member =
@@ -721,6 +723,7 @@ let gen_exp_full = {
       (10, all(~size?, ~fuel?, ())),
       (1, after_angle(Var.gen, Label.gen)),
       (2, signature),
+      (2, gen_module_member(~size=2, ~fuel=2, ())),
     ]);
 };
 

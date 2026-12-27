@@ -369,14 +369,18 @@ let qcheck_menhir_maketerm_equivalent_tests =
     },
   );
 
-/* Vary the size so this law and parser agreement do not draw the same prefix. */
-let qcheck_menhir_serialized_equivalent_tests =
+/* Split the random stream so parser agreement and this law draw different programs. */
+let qcheck_menhir_serialized_equivalent_tests = {
+  let cases = AST.arb_exp_full(~fuel=2, ~size=5, ());
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=60,
     ~slow_cases=AST.arb_exp_full(),
     ~count=1000,
     "Menhir through ExpToSegment and back",
-    AST.arb_exp_full(~fuel=2, ~size=4, ()),
+    QCheck.set_gen(
+      state => cases.gen(Stdlib.Random.State.split(state)),
+      cases,
+    ),
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
       let core_exp =
@@ -397,7 +401,7 @@ let qcheck_menhir_serialized_equivalent_tests =
       || QCheck.Test.fail_reportf("Mismatch on: %s", serialized);
     },
   );
-
+};
 /* Concave-grout marker (`⧖`) parity. The editor side loads through
    MarkerParse.of_text, which strips the marker to real grout — the
    state a persisted document actually reaches (kept as a marker TILE,
