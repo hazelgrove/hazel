@@ -8,17 +8,19 @@ concurrent Node processes. No CI job or permanent test was added.
 
 Lines count added or replaced lines with source tokens in tracked `src/**/*.re`
 and `.ml` files. The larger numbers in the brief include deletions and tests.
-Generated counts edits with a whole replacement span inside a diff hunk.
-Tried counts reached edits in the sample. Noticed includes hangs. A dash
-means missing data. Build and run costs are CPU seconds rounded to the nearest
+Generated edits have a whole replacement span inside a diff hunk.
+Tried edits are those the quick tests reached in the sample. Noticed includes
+hangs, startup exceptions and individually confirmed crashes. The Gaps
+column counts surviving edits worth a test. The rest were equivalent or
+not worth a test. Build and run costs are CPU seconds rounded to the nearest
 second. Wall minutes include setup and waiting. Build cost depends on Dune's
 shared cache. Runs include the full quick control, checks of each distinct
 selection and the mutant processes.
 
-| PR | Head | Merge base | Lines | Generated | Tried | Noticed | Hung | Unnoticed | Unreached | Left out | Gaps | Harmless | Build | Runs | Min |
+| PR | Head | Merge base | Lines | Generated | Tried | Noticed | Hung | Unnoticed | Unreached | Left out | Gaps | Low value | Build | Runs | Min |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | #3127 | cd0b615b23 | dad0d53fb8 | 10 | 4 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 196 | 75 | 1.56 |
-| #3117 | 614bfbb469 | 05039d1801 | 50 | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 251 | 137 | 2.2 |
+| #3117 | 614bfbb469 | 05039d1801 | 50 | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 251 | 137 | 2.20 |
 | #2970 | a32764dee7 | b387837973 | 84 | 9 | 9 | 6 | 0 | 3 | 0 | 0 | 0 | 3 | 221 | 95 | 1.75 |
 | #3107 | 862ffa7060 | 004553cce8 | 128 | 4 | 3 | 2 | 0 | 1 | 1 | 0 | 0 | 1 | 24 | 71 | 1.03 |
 | #2961 | 535d1ecd5a | 004553cce8 | 644 | 155 | 19 | 17 | 0 | 2 | 41 | 95 | 2 | 0 | 73 | 90 | 1.15 |
@@ -29,18 +31,24 @@ selection and the mutant processes.
 | #3076 | a05f3df0da | 591c14cfb7 | 91 | 11 | 11 | 6 | 0 | 5 | 0 | 0 | 2 | 3 | 71 | 111 | 1.25 |
 | #3141 | d456ee53d3 | e55e743611 | 500 | 33 | 33 | 17 | 0 | 16 | 0 | 0 | 6 | 10 | 8 | 505 | 3.53 |
 
-Across the six successful runs at cap 60, 1,919 source lines gave 331 candidates.
-The cap left out 185. Quick cases missed 39 entirely and reached 107.
-Of those, 87 were noticed, including two hangs and ten startup failures.
-The six runs used 1,011 build and 1,459 test CPU seconds in 16.64 wall minutes.
+**At cap 60, 23 of 46 survivors were worth a test, representing 20 distinct
+test ideas.** Across ten PRs, 4,550 source lines gave 599 candidates. The
+cap excluded 296. Quick cases missed 111 entirely and reached 192. Of those,
+146 were noticed, including three hangs, ten startup exceptions and three
+confirmed Node crashes. The runs cost 1,125 build and 2,447 test CPU seconds
+in 24.78 wall minutes, summed before rounding.
+
+Replacing the sample on #3036 with its full run gives 46 gaps among 69
+survivors but only 22 distinct test ideas. The four older heads alone gave
+12 gaps among 26 survivors. Neither total counts the same edit twice.
 
 ## What ran
 
-* The original switch, `hazel-js-upgrade`, lacked `bonsai.web` for #3107, #3053, #3141 and #2961. For the retries I used `default` (OCaml 5.2.0, Bonsai v0.16.0) read-only. Its Dune 3.19 and PPXlib 0.35 predate Mutaml 0.4's requirements. In a temporary copy of the driver I built the same vendored PPX as a standalone executable under `_driver` in each clone with `hazel-js-upgrade`. I fed it binary syntax trees from `default`'s refmt with `-apply mutaml -seed 42 -mut-rate 100 -gadt false` and the original source paths. Hazel's original PPXs then processed those trees with `default`. This also avoided running the deriving pass twice. No switch installs. The checked-in script targets the newer switch only.
+* The original switch, `hazel-js-upgrade`, lacked `bonsai.web` for #3107, #3053, #3141 and #2961. For the retries I used `default` (OCaml 5.2.0, Bonsai v0.16.0) read-only. Its Dune 3.19 and PPXlib 0.35 predate Mutaml 0.4's requirements. In a temporary copy of the driver I built the same vendored PPX as a standalone executable under `_driver` in each clone with `hazel-js-upgrade`. I fed it binary syntax trees from `default`'s refmt with `-apply mutaml -seed 42 -mut-rate 100 -gadt false` and the original source paths. Hazel's original PPXs then processed those trees with `default`. This also avoided running the deriving pass twice. No switch installs. The checked-in script targets the newer switch only and stops on a process signal. I counted a signal only after reproducing the crash with that mutation active and seeing the same case pass unchanged. This temporary change applied to three mutations.
 * These heads precede SuiteShard. Splitting #3107 by parity failed the unchanged AgentControlFlow dispatch case due to test order (see 796541aeb7). I used the original unsharded quick order on the older heads and up to two workers for filtered controls and mutations. The table covers completed runs, excluding failed attempts and probes. #3107 had a warm cache after the retry.
-* On #3127 and #3117 the temporary wrapper split the cases by parity. The later runs used Hazel's equivalent SuiteShard split and verified the selected mutation guard was activated. Each successful head had one instrumented build and one complete quick pass, followed by unmutated controls for the distinct lists of covering cases and fresh mutant processes.
+* On #3127 and #3117 the temporary wrapper split the cases by parity. The other four newer heads used SuiteShard. Later runs also checked activation of the selected mutation. Each completed measurement used one instrumented build and one complete quick pass, followed by unmutated controls for the distinct lists of covering cases and fresh mutant processes.
 * #3159 took 91 CPU seconds inside the initial 7,333 cases and 504 more inside 23,225 case executions across 47 filtered controls. The remaining 282 CPU seconds include process overhead and mutant runs. Two changes to Select.re:952 hit the limit during line selection. Five edits were never reached, including one in Highlight.re.
-* #3036 hit ten duplicate keys in the startup map after builtin names were merged. Those ten count as noticed, alongside eleven test failures. The first attempt stopped because Core printed an exception in a different format. After adding a check for Core's printer, I repeated the measurement in a new clone with the same 60 IDs. The table gives the completed run with a warm build cache. Setup alone does not give coverage to a case, so the 34 unreached edits include code to construct cached builtins.
+* At cap 60, #3036 hit ten duplicate keys in the startup map after builtin names were merged. Those ten count as noticed, alongside eleven test failures. The first attempt stopped because Core printed an exception in a different format. After adding a check for Core's printer, I repeated the measurement in a new clone with the same 60 IDs. The table gives the completed run with a warm build cache. Setup alone does not give coverage to a case, so the 34 unreached edits include code to construct cached builtins.
 * #3663 was only a smoke test. Its two edits were caught by Pattern Coverage case 7650 in the temporary numbering. The unchanged controls passed. I did not score it with the backlog.
 
 ## How much did the cap miss on #3036?
@@ -58,6 +66,23 @@ sampler on the complete manifest at seed 42 reproduced the first 60 IDs in
 order. The two extra ideas appeared at picks 86 and 126. Thus 60 of 239
 found three of five ideas, 120 found four, and 126 found all five. This
 is one ordering on one PR, insufficient to set a general line threshold.
+
+To check dependence on the ordering, I replayed `sample` at seeds 0 through
+999 on the same 239 measured edits. Only the selection changed. These are
+retrospective counts, with no extra test runs or changes to the PPX seed.
+
+| Cap | Ideas at seed 42 | Mean ideas out of 5 | Samples finding all 5 out of 1,000 |
+|---:|---:|---:|---:|
+| 60 | 3 | 3.24 | 13 |
+| 120 | 4 | 3.94 | 206 |
+| 150 | 5 | 4.30 | 424 |
+| 180 | 5 | 4.71 | 733 |
+| 210 | 5 | 5.00 | 1,000 |
+
+File balancing gives small files several chances even at 60. It can still
+miss isolated defects in a large table. I would group all 24 conversion reports
+as one finding. Only two of the 23 additional survivors
+needed a reader to propose a new check.
 
 ## Review of the original 20 survivors
 
@@ -222,17 +247,34 @@ reply helpers. No assistant service was called.
 * `instrument` extends Mutaml 0.4's `src/ppx/entry.ml:53` and `mutaml_ppx.ml:235,310` in the clone. The existing mapper knows which patterns can share a branch. It has no changed-line filter or per-case counter. I kept its mutation IDs, restricted the mapper by path and span, and recorded hits at the switch it already emits. I used the compiler lexers for line counts and Git attributes for generated files.
 * `exercise` uses `test/run_node.sh:101` for Node flags, `test/SuiteShard.re:43` for partitioning and the CPU measurement from `test/SuiteRunner.re:20`. The existing case timer has no mutation IDs and several heads predate SuiteRunner. The temporary wrapper numbers cases before sharding, clears hits before each case and keeps the original index through the filtered run. The driver checks the ordered indices against an unmutated selection and uses Alcotest bail. No extra generator or production traversal is involved.
 * Temporary checks covered an empty diff, a rename, interfaces, generated files, comment-only changes and comment markers inside strings. Across 100 uneven collections of hunks and files I checked unique picks, repeatable prefixes and counts differing by at most one among groups with candidates remaining. Simulated runs checked ordering, skipped cases, rejection of runner errors and the tenfold deadline. There are zero extra seconds in the normal quick suite.
-* On an unmodified Hazel checkout I ran `@check`, `make fmt`, `make ci-check`, the JS build, two direct quick shards (4,752 and 4,707 cases passed) and `make ci-test-perf`. All passed. I did not run the slow tests, try native execution or test browser interaction.
+* In the original trial, on an unmodified Hazel checkout I ran `@check`, `make fmt`, `make ci-check`, the JS build, two direct quick shards (4,752 and 4,707 cases passed) and `make ci-test-perf`. All passed. I did not run the slow tests, try native execution or test browser interaction.
 * For #3159 the existing selection laws at `test/Test_Editing.re:7754` draw focus changes but do not demand that setting the current focus is an identity. Their programs also miss a tall comment. For #3036, `test/Test_Atom.re:13` asks for full coverage from Int only, and `test/evaluator/Test_Evaluator_Prelude.re:6` explicitly ignores hole provenance. The probes used the existing targets, formatting, editing, evaluation and sample helpers. I left the PRs and their tests unchanged.
 
 ## Planning estimates
 
-The median observed build cost was 208 CPU seconds. Allow another 75 for quick discovery, between the 61 and 91 measured inside cases on the two capped heads. The median density was about 0.12 edits per source line. After discovery the two capped runs used about 1.7 and 13.1 CPU seconds per sampled slot, including controls and unreached slots. Applying those two rates to 12, 36 and 60 slots gives the planning range below. Cache state and case overlap can put a run outside it. There was no 300-line measurement.
+The measurements span 8–251 build CPU seconds, with a median of 72.
+The two fastest builds reused the cache after a failed run. Allow about
+60 CPU seconds for discovery, between the 21 and 33 seconds inside quick
+cases on #2961 and #3053 and the 61 and 91 on #3036 and #3159. At the median
+density of 0.114 edits per line, 100, 300 and 1,000 source lines give
+about 11, 34 and 60 sampled edits at cap 60.
+
+After subtracting discovery case time, #2961 used 1.14 CPU seconds per
+sampled edit and #3141 used 14.47. These rates include unreached slots,
+process startup and filtered controls. Using them as low and high examples
+gives these rough totals. Builds with less cache reuse can cost another
+180 CPU seconds. There was no 300-line measurement.
+
+| Added or changed source lines | Sampled edits | Estimated build and run CPU seconds |
+|---:|---:|---:|
+| 100 | 11 | 145–290 |
+| 300 | 34 | 170–625 |
+| 1,000 | 60 | 200–1,000 |
 
 ## Recommendation
 
-I would keep this as an optional review tool for editor behavior, formatting and builtin contracts.
-I would skip routine use on message-only edits and pages that quick cases barely exercise.
-Sample above 60 candidates, around 500 new source lines at the median density and nearer 300 for mechanical builtin tables.
-Budget roughly 300–440, 340–760 and 390–1,070 CPU seconds at 100, 300 and 1,000 source lines respectively, with observed wall times of 1.25–8.12 minutes.
-I would suppress logging-only changes and merges with identical results and guards, and flag cached startup code separately.
+Keep this optional for changes to type checking, evaluation, builtins and editor behavior.
+Review unreached code first on panel PRs, and check that reuse guards actually generated mutations.
+Run all edits through 60 candidates, about 525 source lines at the median density, and treat 60 out of 200 or more as a first pass.
+Budget by covering cases as well as size, since 33 edits on #3141 cost 505 test CPU seconds and 60 on #2961 cost 90.
+Group repeated table defects, omit logging and capacity constants, and keep history labels that distinguish actions.
