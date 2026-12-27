@@ -799,7 +799,8 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
-/* A following expression can start with syntax molded as a type.
+/* Whether a piece reads the same bare after one that ends in a type.
+   A following expression can start with syntax molded as a type.
    In `x:a b(c) + 1` the left operand of `+` still holds the type pieces
    of `b(c)`. Closing the ascription would make them expressions. */
 let rec starts_in_type = (piece: Any.t): bool =>
@@ -825,37 +826,38 @@ let rec starts_in_type = (piece: Any.t): bool =>
     /* A literal is no type, so it reads the same after one (`x:Int  2`). */
     | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
       external_precedence(Exp(e)) == Precedence.max
+    /* Nor do these start with anything a type could go on with. */
+    | Atom(Bool(_))
+    | Undefined
+    | LivelitName(_)
+    | DrvQuote(_)
+    | ProofObject(_)
+    | Test(_)
+    | HintedTest(_)
+    | Match(_)
+    | If(_)
+    | Fun(_)
+    | TypFun(_)
+    | FixF(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Filter(_)
+    | ModuleExp(_) => true
     | MultiHole([])
     | ListLit(_)
     | Invalid(_)
     | EmptyHole
     | Deferral(_)
-    | Undefined
-    | Atom(Bool(_))
-    | DrvQuote(_)
     | Constructor(_)
     | LabelLit(_)
-    | LivelitName(_)
     | Var(_)
-    | ProofObject(_)
-    | Test(_)
-    | HintedTest(_)
     | Parens(_)
     | Projector(_)
     | BuiltinFun(_)
-    | Match(_)
     | Module(_)
-    | Fun(_)
-    | TypFun(_)
-    | FixF(_)
-    | Forall(_)
-    | Let(_)
-    | Theorem(_)
-    | TyAlias(_)
-    | Use(_)
-    | Filter(_)
-    | ModuleExp(_)
-    | If(_)
     | UnOp(_)
     | Tuple(_)
     | DynamicErrorHole(_)
@@ -928,16 +930,21 @@ let paren_juxtaposed =
     && (i == last || reads_bare(Left, open_at(Right)))
       ? (piece, edges) : (enclose(piece), closed);
   };
-  let rec close_types = pieces =>
+  /* Parens after grout read as a call, so without an operator only the first
+     piece can take them. */
+  let can_enclose = i => i == 0 || Option.is_some(op_lexeme(ann));
+  let rec close_types = (i, pieces) =>
     switch (pieces) {
     /* A piece ending in a type would take in the pieces after it
        (`x:[Bool]  [1, 2]` reads `[1, 2]` into the type). A type is a piece of a
        term's hole only where it follows a type (the `y` of
        `fun x : Int  y -> 1`): parens would give it a term to follow. */
     | [(piece, edges), (next, _) as pair, ...rest] => [
-        edges.last_token() == InType && !starts_in_type(next)
+        can_enclose(i)
+        && edges.last_token() == InType
+        && !starts_in_type(next)
           ? enclose(piece) : piece,
-        ...close_types([pair, ...rest]),
+        ...close_types(i + 1, [pair, ...rest]),
       ]
     | [(piece, _)] => [piece]
     | [] => []
@@ -948,7 +955,7 @@ let paren_juxtaposed =
     let pieces = List.mapi(pieces, ~f=operand);
     /* In a type binder a `:` is no ascription, and no type goes on after it. */
     operator_ends_type(ann) || Sort.equal(sort, TPat)
-      ? List.map(pieces, ~f=fst) : close_types(pieces);
+      ? List.map(pieces, ~f=fst) : close_types(0, pieces);
   };
 };
 
@@ -1271,9 +1278,6 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
-  /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
-  | Asc(e, t) when show_ascriptions && Ascriptions.says_nothing_new(e, t) =>
-    parenthesize(e)
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
@@ -1315,23 +1319,7 @@ let rec parenthesize =
     |> rewrap
   | UnOp(Bool(Not), e) =>
     UnOp(Bool(Not), parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
-  | UnOp(Float(Minus), e) =>
-    let e = parenthesize(e);
-    if (is_float_by_form(e)) {
-      UnOp(Float(Minus), e |> paren_at(Precedence.neg)) |> rewrap;
-    } else {
-      /* MakeTerm reads a unary - as Int(Minus), and Statics may leave it so
-         here. -0.0 -. e is -. e bit for bit; 0.0 -. 0.0 would give 0.0, not
-         -0.0 */
-      let zero = Exp.fresh(Atom(Float(-0.0)));
-      BinOp(
-        Float(Minus),
-        parenthesize(zero) |> paren_assoc_at(Precedence.plus),
-        e |> paren_at(Precedence.plus),
-      )
-      |> rewrap;
-    };
-  | UnOp((Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
+  | UnOp((Float(Minus) | Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
     UnOp(op, parenthesize(e) |> paren_at(Precedence.neg)) |> rewrap
   | BinOp(op, e1, e2) =>
     /* Dot and extension already enclose type applications by precedence.
@@ -5685,8 +5673,7 @@ let rec complete_data = (e: Exp.t) =>
     }
   );
 
-let any_to_segment =
-    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
@@ -5697,7 +5684,20 @@ let any_to_segment =
     | DynamicErrorHole(x, _)
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
-    | Asc(x, _) when hidden_asc => x
+    | Asc(x, t) when hidden_asc || Ascriptions.says_nothing_new(x, t) => x
+    | Fun(p, body, Some(_), name) when hidden_asc => {
+        ...e,
+        term: Fun(p, body, None, name),
+      }
+    /* A bare minus reads as integer negation until statics. Where the
+       operand cannot settle it, subtract from negative zero to preserve
+       the sign even for 0.0. */
+    | UnOp(Float(Minus), x) when !is_float_by_form(x) =>
+      let zero = IdTagged.FreshGrammar.Exp.(un_op(Int(Minus), float(0.0)));
+      {
+        ...e,
+        term: BinOp(Float(Minus), zero, x),
+      };
     /* The fixpoint added by elaboration binds the same pattern, possibly
        with a cast inserted by cast_param. Compare before adding parens. */
     | Let(p, { term: FixF(bound, def, _), _ }, body)
@@ -5780,6 +5780,18 @@ let any_to_segment =
     | EmptyHole
     | MultiHole(_) => continue(item)
     };
+  let any =
+    settings.show_implicit_quantifiers
+      ? any : ImplicitQuantification.strip_any(any);
+  /* Cut before anything else goes through the term, as all of that does so
+     place by place. */
+  (settings.cut_types ? Any.with_types_cut(any) : any)
+  |> Any.written_apart
+  |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+};
+
+let any_to_segment =
+    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let ready =
     switch (any) {
     | Exp(x)
@@ -5791,17 +5803,7 @@ let any_to_segment =
     /* Only closed data expressions get the shortcut. */
     | _ => false
     };
-  let any =
-    ready || settings.show_implicit_quantifiers
-      ? any : ImplicitQuantification.strip_any(any);
-  let written =
-    /* Cut before anything else goes through the term, as all of that does so
-       place by place. */
-    ready
-      ? any
-      : (settings.cut_types ? Any.with_types_cut(any) : any)
-        |> Any.written_apart
-        |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+  let written = ready ? any : displayed(~settings, any);
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,

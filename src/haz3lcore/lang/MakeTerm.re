@@ -1069,22 +1069,49 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
    following declaration, still start separate items. */
 let module_body = (skel: Skel.t, level: level): Skel.t =>
   switch (skel) {
-  | Bin(Pre(header, body), (ops, middle) as join, last)
+  | Bin(first, (ops, middle), last)
       when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
-    let first = level.pieces[Aba.first_a(header)];
-    let (_, sort) = Piece.nib_sorts(first);
-    let in_body = part =>
-      switch (level.pieces[Aba.first_a(Skel.root(part))]) {
-      | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
-      | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+    /* Keep each gap paired with its right operand. Split at every
+       declaration, including one whose own body has a missing operator. */
+    let join = (left, rest) =>
+      switch (rest) {
+      | [] => left
+      | _ =>
+        let (gaps, parts) = List.unzip(rest);
+        let (inner, right) = ListUtil.split_last(parts);
+        Skel.Bin(left, Aba.mk(gaps, inner), right);
       };
-    if (Sort.equal(fst(Piece.sort(first)), Mod)
-        && in_body(last)
-        && List.for_all(middle, ~f=in_body)) {
-      Pre(header, Bin(body, join, last));
-    } else {
-      skel;
-    };
+    let group = (part: Skel.t, rest) =>
+      switch (part) {
+      | Pre(header, body)
+          when
+            Sort.equal(
+              fst(Piece.sort(level.pieces[Aba.first_a(header)])),
+              Mod,
+            ) =>
+        let (_, sort) = Piece.nib_sorts(level.pieces[Aba.first_a(header)]);
+        let (inside, rest) =
+          List.split_while(rest, ~f=((_, next)) =>
+            switch (level.pieces[Aba.first_a(Skel.root(next))]) {
+            | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+            | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+            }
+          );
+        (Skel.Pre(header, join(body, inside)), rest);
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) => (part, rest)
+      };
+    let rec items = (acc, rest) =>
+      switch (rest) {
+      | [] => List.rev(acc)
+      | [(gap, part), ...tail] =>
+        let (item, rest) = group(part, tail);
+        items([(gap, item), ...acc], rest);
+      };
+    let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
+    join(head, items([], rest));
   /* Only a definition followed by grout can lose part of its body. */
   | _ => skel
   };
@@ -2564,13 +2591,30 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
+  /* In a derivation, an operator that stands in for the rest of a delimiter
+     (the `-` of `->`) makes no term, only parts. A part without a form at its
+     sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+     as (Segment.remold_stray): read as a pattern, nothing would be left. */
+  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
+    switch (Aba.first_a(root), s) {
+    | (Tile(t), Drv(_))
+        when
+          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
+          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
+      Drv(Exp)
+    | _ => s
+    };
 
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
   | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
   | Bin(l, _, r) =>
-    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level))
+    Bin(
+      go_s(operand_sort(l_sort, l), l, level),
+      tiles,
+      go_s(operand_sort(r_sort, r), r, level),
+    )
   };
 };
 

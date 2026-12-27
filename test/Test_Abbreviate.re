@@ -1794,8 +1794,7 @@ let colour_tests = [
   ),
 ];
 
-/* Negative runtime atoms read as unary operations, and exact scientific
-   abbreviations like 1e-12 are display tokens, not Hazel literals.
+/* Negative runtime atoms read as unary operations.
    Use source literals for readback, the full number generator elsewhere. */
 let source_atom = {
   QCheck.Gen.(
@@ -2111,6 +2110,8 @@ let law = (~quick=6, ~atom=display_atom, name, holds) =>
 /* Interpret a cut token as a hole, independently in the term and in
    the actual inline text. Read the latter as ordinary source. */
 let reads = kept => {
+  /* A shortened number is held in a Var for display. An exact scientific
+     spelling has no ellipsis and reads as a float in either sort. */
   let marked = s => String.is_substring(s, ~substring=ellipsis);
   let segment = fst(measure(kept));
   let tokens =
@@ -2130,6 +2131,8 @@ let reads = kept => {
           switch (e.term) {
           | Var(s)
           | Atom(String(s)) when marked(s) => Exp.fresh(EmptyHole)
+          | Var(s) when Token.is_float(s) =>
+            Exp.fresh(Atom(Float(float_of_string(s))))
           /* Unmarked syntax keeps its constructor. Look inside for cuts. */
           | _ => k(e)
           },
@@ -2138,6 +2141,8 @@ let reads = kept => {
           switch (p.term) {
           | Var(s)
           | Atom(String(s)) when marked(s) => Pat.fresh(EmptyHole)
+          | Var(s) when Token.is_float(s) =>
+            Pat.fresh(Atom(Float(float_of_string(s))))
           /* Unmarked syntax keeps its constructor. Look inside for cuts. */
           | _ => k(p)
           },
@@ -2442,6 +2447,24 @@ let tests = (
   @ count_annotation_tests
   @ unit_cost_atom_tests
   @ module_abbreviation_tests
+  @ [
+    test_case(
+      "An exact exponent reads as a number in expressions and patterns",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (Exp(E.float(10.0)): Any.t),
+          Pat(IdTagged.FreshGrammar.Pat.float(10.0)),
+        ],
+        ~f=x => {
+          let (short, _) = shorten(3, x);
+          check(string, "exact exponent", "1e1", show(short));
+          check(bool, "read back", true, reads(short));
+        },
+      )
+    ),
+  ]
   @ item_tests
   @ annotation_tests
   @ laws,

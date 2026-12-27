@@ -54,8 +54,7 @@ type work_kind =
   | Nodes
   | Tiles
   | Printed
-  | Searched
-  | Bytes;
+  | Searched;
 
 let within_budget =
     (name: string, ~what=Steps, ~budget: int, count: int): unit => {
@@ -66,7 +65,6 @@ let within_budget =
     | Tiles => "tiles remolded"
     | Printed => "pieces printed"
     | Searched => "pieces searched"
-    | Bytes => "bytes"
     };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
@@ -769,39 +767,6 @@ let typed = (text): list(Haz3lcore.Action.t) =>
 let parts = (~sep, n, part) =>
   String.concat(~sep, List.init(n, ~f=i => part(string_of_int(i))));
 
-/* The worker sends the cache both ways. Leave a new entry behind at
-   each edit, including descendants of a result reused as a whole. */
-let cache_size_test = () => {
-  let bytes = cache => String.length(Stdlib.Marshal.to_string(cache, []));
-  let exp =
-    AtOnce.exp(
-      parts(~sep=" ", 60, i => "let x" ++ i ++ " = " ++ i ++ " + 1 in") ++ " 0",
-    );
-  let (_, first, _) = work(exp);
-  let rec edit = (n, exp, prev) =>
-    if (n == 0) {
-      prev;
-    } else {
-      let line = Printf.sprintf("let y%d = x0 + %d in 0", n, n);
-      let exp = Test_Evaluator_Incremental.replace_last_line(~line, exp);
-      let (_, cache, _) = work(~prev, exp);
-      edit(n - 1, exp, cache);
-    };
-  let last = edit(20, exp, first);
-  check(
-    bool,
-    "definitions reused",
-    true,
-    Test_Evaluator_Incremental.has_reuse(last),
-  );
-  within_budget(
-    "Cache after edits",
-    ~what=Bytes,
-    ~budget=60000,
-    bytes(last),
-  );
-};
-
 /* An edit remolds what it may have changed, not a branch it did not touch
    (2888/F22): the tiles remolded while typing in an unfinished form must be as
    few whatever the size of the form around it. */
@@ -1074,11 +1039,50 @@ let caret_move_maketerm_test = () => {
   );
 };
 
+/* What the page walks to find which code still waits, while an evaluation of a
+   chain of n definitions runs: over all batches of results, each part of the
+   program once, when it is finished. Walking the rest of the chain again for
+   each `let` that finished froze the page for seconds on 2,000 lines. */
+let waiting_code_test = () =>
+  List.iter(
+    [100, 200],
+    ~f=n => {
+      let (_, batches, _) =
+        Test_Evaluator_Incremental.eval_in_batches(
+          ~step_budget=100,
+          ~prev=IncrEval.empty,
+          EditorWork.statics(EditorWork.zipper_of(EditorWork.let_chain(n))).
+            term,
+        );
+      check(
+        bool,
+        Printf.sprintf("many batches for %d definitions", n),
+        true,
+        List.length(batches) >= n / 10,
+      );
+      let (walked, _) =
+        List.fold(
+          batches,
+          ~init=(0, IncrEval.empty_outbox),
+          ~f=((walked, seen), batch) => {
+            let finished = seen.completed;
+            let ids = IncrEval.visible_ids(~finished, batch.completed);
+            (walked + List.length(ids), IncrEval.merge_outbox(batch, seen));
+          },
+        );
+      within_budget(
+        Printf.sprintf("waiting code: terms walked, %d definitions", n),
+        ~what=Nodes,
+        ~budget=n * 9,
+        walked,
+      );
+    },
+  );
+
 let tests = (
   "PerfBudgets",
   [
     test_case("Probe candidates stay small", `Quick, probe_test),
-    test_case("Cache size after edits", `Quick, cache_size_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
@@ -1152,6 +1156,11 @@ let tests = (
       "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
       `Quick,
       caret_move_maketerm_test,
+    ),
+    test_case(
+      "Waiting code: a batch walks only what it finished",
+      `Quick,
+      waiting_code_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

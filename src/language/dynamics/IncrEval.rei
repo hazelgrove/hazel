@@ -21,15 +21,6 @@ type provenance = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
-/* A fresh entry shares the map and co-context of its run. Projecting
-   every nested let in a module would copy all its preceding members.
-   When a subtree is skipped, only the dependencies of its descendants
-   need to survive from that run. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type dependencies =
-  | InScope(reuse_map, CoCtx.t)
-  | Projected(reuse_map);
-
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_program_term: Exp.t,
@@ -37,7 +28,7 @@ type entry('state) = {
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
-  dependencies,
+  prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
@@ -78,7 +69,7 @@ let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
 let copy_descendant_entries:
   (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
   t('state);
-let visible_ids: t('state) => list(Util.Id.t);
+let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
 let equal_provenance:
   (~same_typ: (Typ.t, Typ.t) => bool, provenance, provenance) => bool;

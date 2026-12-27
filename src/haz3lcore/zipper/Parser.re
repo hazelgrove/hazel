@@ -413,6 +413,10 @@ let put_back = (z, cuts) => {
   List.is_empty(cuts) ? z : Zipper.update_siblings(add, z);
 };
 
+type read_error =
+  | Budget_exceeded
+  | Typing_failed;
+
 /* Keep settled pieces in reverse order. Outer pieces stay aside until
    the end. Inner cuts last as long as their opener is unchanged. Restore
    newest first so each offset refers to the zipper that made the cut. */
@@ -446,14 +450,13 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
      one step per batch, including a whole run of quoted text. */
   let rec go = (settled, cuts, remaining, steps, chars, z: Zipper.t, cs) =>
     switch (cs) {
-    | [] => Some((settled, put_back(z, cuts)))
-    | [_, ..._] when limited && square(steps + 1) > remaining => None
+    | [] => Ok((settled, put_back(z, cuts)))
+    | [_, ..._] when limited && square(steps + 1) > remaining =>
+      Error(Budget_exceeded)
     | [_, ..._] =>
       let (keys, rest) = next_keys(z, cs);
       switch (type_keys(~name, ~root, z, keys)) {
-      | None when !List.is_empty(cuts) =>
-        go(settled, [], remaining, steps, chars, put_back(z, cuts), cs)
-      | None => None
+      | None => Error(Typing_failed)
       | Some(next) =>
         /* Let the ordinary insertion decide which delimiter this is. If
            it took in a cut, settle that key with its full contents. */
@@ -476,7 +479,8 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
       };
     };
   let cs = Token.to_list(str);
-  limited && !fits(budget, 0, cs) ? None : go([], [], budget, 0, 0, z, cs);
+  limited && !fits(budget, 0, cs)
+    ? Error(Budget_exceeded) : go([], [], budget, 0, 0, z, cs);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -521,12 +525,14 @@ let to_zipper =
       Settle.go(~was, zipper_init, ~root)
     );
   read(~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  |> Result.ok
   |> Option.map(~f=restore);
 };
 
 let read_in_pieces =
     (~min_segment_size=100, ~max_uncut=?, str: string, ~root)
-    : option((list(Segment.t), Refractors.t)) => {
+    : result((list(Segment.t), Refractors.t), read_error) => {
+  open Util.Result.Syntax;
   let+ (settled, z) =
     read(
       ~name="to_segment",
@@ -540,20 +546,26 @@ let read_in_pieces =
   (List.rev([final_seg, ...settled]), z.refractors);
 };
 
-let to_pieces = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
+let pieces_result = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
   read_in_pieces(~min_segment_size?, ~max_uncut?, str, ~root)
-  |> Option.map(~f=fst);
+  |> Result.map(~f=fst);
+
+let to_pieces = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
+  pieces_result(~min_segment_size?, ~max_uncut?, str, ~root) |> Result.ok;
 
 /* The pieces, concatenated, with a final top-level regrout to make shapes
    consistent across the boundaries. */
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
+let to_segment_result = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
+  pieces_result(~min_segment_size?, ~max_uncut?, str, ~root)
+  |> Result.map(~f=join_pieces);
+
 let to_segment =
     (~min_segment_size=?, ~max_uncut=?, str: string, ~root)
     : option(Segment.t) =>
-  to_pieces(~min_segment_size?, ~max_uncut?, str, ~root)
-  |> Option.map(~f=join_pieces);
+  to_segment_result(~min_segment_size?, ~max_uncut?, str, ~root) |> Result.ok;
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces.
    Under the Menhir path unbalanced text just fails to parse and falls
@@ -669,7 +681,8 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ (pieces, { manuals, _ }) = read_in_pieces(clipboard, ~root);
+  let+ (pieces, { manuals, _ }) =
+    read_in_pieces(clipboard, ~root) |> Result.ok;
   Zipper.insert_segment(z, join_pieces(pieces))
   |> ZipperBase.update_manuals(were => manuals @ were);
 };

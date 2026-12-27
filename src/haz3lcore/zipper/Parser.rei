@@ -29,6 +29,13 @@ let to_pieces:
 let to_segment:
   (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
   option(Segment.t);
+/* Preserve the reason when reporting a refused edit to the assistant. */
+type read_error =
+  | Budget_exceeded
+  | Typing_failed;
+let to_segment_result:
+  (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
+  Core.result(Segment.t, read_error);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
 let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;
