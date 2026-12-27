@@ -210,7 +210,11 @@ let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
   let written = t => written(scope, t, st);
   let intro = () =>
     switch (t) {
-    | Int => Int.to_string(QCheck.Gen.int_range(0, 9, st))
+    | Int =>
+      let n = Int.to_string(QCheck.Gen.int_range(0, 9, st));
+      percent(25, st) ? "^slider(" ++ n ++ ")" : n;
+    | String when percent(25, st) =>
+      pick([{|^js("1", "1")|}, "^emotion(50)"], st)
     | String => pick(["\"s\"", "\"t\""], st)
     | Bool => pick(["true", "false"], st)
     | Param => "?"

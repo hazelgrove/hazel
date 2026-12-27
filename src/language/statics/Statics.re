@@ -2201,6 +2201,14 @@ and uexp_to_info_map_core =
           // try to expand
           switch (expand(arg.user_term)) {
           | Some(expanded) =>
+            /* Expansion makes a fresh value on every check. Its place in
+               the program belongs to this application. */
+            let expanded =
+              IdTagged.derived(
+                ~salt="livelit-expansion",
+                Exp.rep_id(uexp),
+                expanded.term,
+              );
             let (info, elab, m) =
               add(
                 ~elab_term=expanded,

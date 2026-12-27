@@ -3,6 +3,50 @@
    run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
    its form belongs in `forms`. */
 
+/* At each source site the evaluator should see the same program id
+   on both runs. Bypass Statics.mk's memo table to elaborate twice. */
+let stable_ids = {
+  open Language;
+  let prepare = exp => {
+    let (_, _, map) =
+      Statics.uexp_to_info_map(
+        ~ctx=Builtins.ctx_init(Some(Int)),
+        ~ana=Typ.temp(Unknown(SynSwitch)),
+        ~ancestors=[],
+        exp,
+        Id.Map.empty,
+      );
+    StandaloneProgram.eval_info(map);
+  };
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=150,
+    "Preparing a program twice gives each source site the same program id",
+    QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
+    src => {
+      let exp = Test_Evaluator_IncrTypes.parse(src);
+      let first = prepare(exp);
+      let second = prepare(exp);
+      let f_exp = (continue, e) => {
+        let id = info =>
+          EvalInfo.find_opt(Exp.rep_id(e), info)
+          |> Option.map(~f=(entry: EvalInfo.entry) =>
+               Exp.rep_id(entry.program_term)
+             );
+        if (!Option.equal(Id.equal, id(first), id(second))) {
+          QCheck.Test.fail_reportf(
+            "Unstable id for %s",
+            QCheck_Util.show_core_exp(e),
+          );
+        };
+        continue(e);
+      };
+      ignore(Exp.map_term(~f_exp, exp));
+      true;
+    },
+  );
+};
+
 let random_programs =
   QuickAndSlow.law(
     ~quick=4,
@@ -122,6 +166,7 @@ let corpus = () => {
 let tests = (
   "Evaluator.ProgramEntries",
   random_programs
+  @ stable_ids
   @ random_expressions
   @ [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
