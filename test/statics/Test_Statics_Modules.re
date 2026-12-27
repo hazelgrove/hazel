@@ -1421,9 +1421,6 @@ let test_definition_type_exports =
     },
   );
 
-/* The errors of a signature's items: a use before the member is declared,
-   a definition whose value does not have the member's type, and a type
-   function used as a type, marked once, at the use. */
 let test_sig_invalid_module_name =
   Alcotest.test_case(
     "a module name in a signature that is none is an error",
@@ -1457,6 +1454,9 @@ let test_sig_invalid_module_name =
     },
   );
 
+/* The errors of a signature's items: a use before the member is declared,
+   a definition whose value does not have the member's type, and a type
+   function used as a type, marked once, at the use. */
 let test_sig_type_member_errors =
   Alcotest.test_case(
     "a signature's type member is checked where it is used",

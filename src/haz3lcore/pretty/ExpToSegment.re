@@ -803,20 +803,9 @@ let paren_typ_assoc_at =
    A following expression can start with syntax molded as a type.
    In `x:a b(c) + 1` the left operand of `+` still holds the type pieces
    of `b(c)`. Closing the ascription would make them expressions. */
-let rec starts_in_type = (piece: Any.t): bool => {
-  /* A leading minus can still bind. */
-  let literal = (atom, ~boolean) =>
-    switch ((atom: Atom.t)) {
-    | Bool(_) => boolean
-    | Int(_)
-    | SInt(_)
-    | Nat(_)
-    | Float(_)
-    | String(_) => external_precedence(piece) == Precedence.max
-    };
+let rec starts_in_type = (piece: Any.t): bool =>
   switch (piece) {
   | Typ(_) => true
-  | Pat({ term: Atom(a), _ }) => literal(a, ~boolean=false)
   | Exp(e) =>
     switch (e.term) {
     | BinOp(_, l, _)
@@ -834,8 +823,11 @@ let rec starts_in_type = (piece: Any.t): bool => {
     /* A list molded at type sort keeps its body as a single type
        inside an expression hole (MakeTerm.exp_term). */
     | ListLit(([{ term: MultiHole([Typ(_)]), _ }], _)) => true
-    | Atom(a) => literal(a, ~boolean=true)
+    /* A literal is no type, so it reads the same after one (`x:Int  2`). */
+    | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
+      external_precedence(Exp(e)) == Precedence.max
     /* Nor do these start with anything a type could go on with. */
+    | Atom(Bool(_))
     | Undefined
     | LivelitName(_)
     | DrvQuote(_)
@@ -886,7 +878,6 @@ let rec starts_in_type = (piece: Any.t): bool => {
   | MPat(_)
   | Any(_) => false
   };
-};
 
 /* Parens around a piece, whatever binds in it. A type binder's are a hole
    around it (see tpat_to_pretty). Sorts without parens stay as they are. */
@@ -5067,7 +5058,7 @@ let append_spaced =
   | (_, []) => List.rev_append(after, before)
   };
 
-let missing_shards =
+let incomplete_mask_for_tile =
     (masks: Id.Map.t(IdTagged.IdTag.incomplete_mask), t: Tile.t) => {
   let rec is_subsequence = (xs: list(int), ys: list(int)) =>
     switch (xs, ys) {
@@ -5110,7 +5101,7 @@ let drop_crossed_parens =
   /* Line breaks need the original children. Inspect the ends as they
      will be after stripping synthesized shards, without stripping yet. */
   let visible = (t: Tile.t) =>
-    switch (missing_shards(masks, t)) {
+    switch (incomplete_mask_for_tile(masks, t)) {
     | Some({ present: [_, ..._] as shards, _ }) => {
         ...t,
         shards,
@@ -5122,7 +5113,7 @@ let drop_crossed_parens =
      application. Child i follows shard i. The operand outside the
      tile follows its last shard. */
   let missing = (t: Tile.t, i) =>
-    Option.exists(missing_shards(masks, t), ~f=mask =>
+    Option.exists(incomplete_mask_for_tile(masks, t), ~f=mask =>
       !List.mem(mask.present, i, ~equal=Int.equal)
     );
   /* An unfinished definition with an equals sign needs grouping in a module, or
@@ -5426,7 +5417,7 @@ let rec strip_synthesized_shards =
           ~f=strip_synthesized_shards(~secondary, ~written_holes, masks),
           t.children,
         );
-      switch (missing_shards(masks, t)) {
+      switch (incomplete_mask_for_tile(masks, t)) {
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */

@@ -369,13 +369,14 @@ let qcheck_menhir_maketerm_equivalent_tests =
     },
   );
 
+/* Vary the size so this law and parser agreement do not draw the same prefix. */
 let qcheck_menhir_serialized_equivalent_tests =
   QuickAndSlow.law(
     ~quick=20,
     ~slow_cases=AST.arb_exp_full(),
     ~count=1000,
     "Menhir through ExpToSegment and back",
-    AST.arb_exp_full(~fuel=2, ~size=5, ()),
+    AST.arb_exp_full(~fuel=2, ~size=4, ()),
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
       let core_exp =
@@ -3334,18 +3335,24 @@ let shrink_and_convert_group = {
     ]
     /* The print laws convert before printing, so a lost annotation can
        disappear from both sides. Types can change form in conversion
-       (e.g. a lone _), but should change alike inside and outside M. */
+       (e.g. a lone _), but should change alike inside and outside a signature. */
     @ QuickAndSlow.law(
         ~quick=20,
         ~count=200,
         ~slow_cases=AST.arb_typ_full(),
-        "A signature keeps its module's type through conversion",
+        "A signature keeps its members' types through conversion",
         AST.arb_typ_full(~fuel=2, ~size=5, ()),
         t => {
-          let member = t =>
-            AST.(Sig([SigItemModule(AscMPat(VarMPat("M"), t))]));
+          let members = t =>
+            AST.(
+              Sig([
+                SigItemLet(AscPat(VarPat("x"), t)),
+                SigItemType(VarTPat("T"), t),
+                SigItemModule(AscMPat(VarMPat("M"), t)),
+              ])
+            );
           let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
-          AST.equal_typ(convert(member(t)), member(convert(t)));
+          AST.equal_typ(convert(members(t)), members(convert(t)));
         },
       ),
   );

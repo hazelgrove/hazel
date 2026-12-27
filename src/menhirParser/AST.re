@@ -209,8 +209,6 @@ module Constructor = {
     );
 };
 
-let gen_module_name = QCheck.Gen.oneof([Var.gen, Constructor.gen]);
-
 /* Names that only backticks make a label: with a space, a keyword, a number, an
    operator, a constructor's, a quotation mark, and none at all. */
 let quoted_names = ["a b", "let", "1", "a-b", "A", "a\"b", ""];
@@ -509,7 +507,7 @@ and sumtype = list(sumterm)
 
 and pat =
   | ParenPat(pat)
-  | AscPat(pat, typ)
+  | [@weight 8] AscPat(pat, typ)
   | EmptyHolePat
   /* Not generated, like `BinHoleTPat`. */
   | [@weight 0] BinHolePat([@gen not_generated] pat, [@gen not_generated] pat) /* concave grout (the `⧖` marker) */
@@ -577,7 +575,7 @@ and exp =
     )
   /* A binary expression draws a family and then one of up to eleven
      operators. Give those choices room in shallow samples too. */
-  | [@weight 10] BinExp(exp, bin_op, exp)
+  | [@weight 9] BinExp(exp, bin_op, exp)
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
@@ -657,8 +655,8 @@ and mod_item =
 and mpat =
   | InvalidMPat([@gen gen_invalid_token] string)
   | EmptyHoleMPat
-  | VarMPat([@gen gen_module_name] string)
-  | AscMPat(mpat, typ)
+  | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
+  | [@weight 8] AscMPat(mpat, typ)
 
 and sig_item =
   | SigItemLet(pat)
@@ -708,23 +706,21 @@ let after_angle = (name, label) => {
     ),
   ]);
 };
-/* Even at full fuel, exp (5) -> Sig (2) -> SigItemModule (1) leaves
-   the module pattern at 0, where it cannot draw AscMPat. Draw the
-   annotated member together so shallow round trips exercise it too. */
-let module_in_signature = {
-  open QCheck.Gen;
-  let* x = Var.gen;
-  let* name = gen_mpat_sized(0);
-  let+ typ = gen_typ_full(~fuel=1, ~size=2, ());
-  Asc(Var(x), Sig([SigItemModule(AscMPat(name, typ))]));
-};
 let gen_exp_full = {
   let all = gen_full(gen_exp_sized);
+  /* Through an arbitrary expression the signature spends its fuel
+     before a binder can draw its annotation. Start at the item. */
+  let signature = {
+    open QCheck.Gen;
+    let* x = Var.gen;
+    let+ t = gen_signature_member(~size=2, ~fuel=2, ());
+    Asc(Var(x), t);
+  };
   (~size=?, ~fuel=?, ()) =>
     QCheck.Gen.oneof_weighted([
       (10, all(~size?, ~fuel?, ())),
       (1, after_angle(Var.gen, Label.gen)),
-      (2, module_in_signature),
+      (2, signature),
     ]);
 };
 
