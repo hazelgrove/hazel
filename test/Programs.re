@@ -788,6 +788,7 @@ and gen_stuck = (t: ty, st): string => {
   let rec accepts_int =
     fun
     | Labeled([(_, field)]) => accepts_int(field)
+    /* No other type takes a value of another one for its own. */
     | t => Poly.equal(t, Int);
   let miscast =
     Printf.sprintf(

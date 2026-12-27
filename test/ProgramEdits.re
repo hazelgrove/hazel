@@ -218,6 +218,7 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
                   ),
                 ),
             }
+          /* The map visits a name as a type only in a sum. */
           | _ => continue(t)
           };
         change_if(is_here, apply_change(change), parts, t);
@@ -276,6 +277,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
     switch (item.term) {
     | ModType(p, t) when List.is_empty(Typ.free_vars(t)) =>
       types := Id.Map.set(types^, ~key=TPat.rep_id(p), ~data=t)
+    /* No other item gives a type a name. */
     | _ => ()
     };
     continue(item);
@@ -295,6 +297,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
              term: Exp.replace_all_ids_typ(ty).term,
            }
          );
+    /* Every other type is no such name, though one may be in it. */
     | _ => None
     };
   at_place(
