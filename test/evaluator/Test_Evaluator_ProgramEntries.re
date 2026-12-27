@@ -36,11 +36,9 @@ let random_laws =
     ~quick=3,
     ~count=500,
     "random programs",
-    /* Without the fault below */
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      module_types: false,
       size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
     }),
   )
@@ -55,20 +53,12 @@ let random_laws =
       ),
     );
 
-/* The module is elaborated with an ascription around it, which its entry has
-   and the program does not. Repaired by the new modules. */
-let tuple_type_of_module = () =>
-  Test_Evaluator_Prelude.parse_exp(
-    "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
-  )
-  |> ProgramEntries.differences
-  |> List.is_empty;
-
 /* Forms that the others seldom or never have */
 let forms = () =>
   List.iter(
     [
       "1 2 3",
+      "let (x=_) = case _ | _ => (module ? = _ in _) end in ()",
       "hint ?=(), ^x test _ end",
       "hint \"a\" ++ \"b\" test true end",
       "let y = 1 in proof_object y == 3 end",
@@ -93,6 +83,7 @@ let forms = () =>
       "let f : a -> a = ((fun x -> x) : ?) in f(1)",
       "let f = fun (x : a) -> x in f(1)",
       /* A module binding that a cast is put around */
+      "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "module B = { type T = Bool } in let y : B.T = (module B = { type T = Int } in true) in y",
       "type T = Int in module B = { type T = Bool; let x = true } in B.x",
       "module B = { type T = Int; let x : T = 1 } in let y : B.T = (module B = { type T = Bool; let x = true } in B.x) in y",
@@ -157,10 +148,6 @@ let tests = (
   [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
-    Test_Evaluator_Prelude.known_fault(
-      "a tuple type out of a module, inside an ascribed tuple",
-      tuple_type_of_module,
-    ),
   ]
   @ random_laws
   @ quick_programs,

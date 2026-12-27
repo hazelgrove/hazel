@@ -3804,15 +3804,19 @@ and uexp_to_info_map_core =
           )
         | _ => m
         };
-      add(
-        ~elab_term=ModuleHelpers.moduleexp_elab(expanded_elab),
-        ~elab_syn_ty=expanded_info.elab_syn_ty,
-        ~syn_ty=expanded_info.syn_ty,
-        ~marks=[],
-        ~co_ctx=expanded_info.co_ctx,
-        ~probe_targets=expanded_info.probe_targets,
-        m,
-      );
+      let (info, elab, m) =
+        add(
+          ~elab_term=ModuleHelpers.moduleexp_elab(expanded_elab),
+          ~elab_syn_ty=expanded_info.elab_syn_ty,
+          ~syn_ty=expanded_info.syn_ty,
+          ~marks=[],
+          ~co_ctx=expanded_info.co_ctx,
+          ~probe_targets=expanded_info.probe_targets,
+          m,
+        );
+      /* A cast around the expanded let has its own id. Record the let
+         at the module binding and the cast around it, as for Module. */
+      (info, elab, record_program(Exp.value_path(elab), m));
     };
   };
 
