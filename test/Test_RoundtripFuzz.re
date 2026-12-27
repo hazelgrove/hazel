@@ -1197,6 +1197,108 @@ let unfinished =
     },
   );
 
+/* The text of a print. An operand that is still to be written is left out, as
+   the editor shows a hole there and no character. */
+let printed_text = (seg: Segment.t): string =>
+  Printer.of_segment(~holes=" ", ~concave_holes=" ", ~refractors=[], seg);
+
+/* The print has the words of the program, in their order. */
+let keeps_words = (text: string, printed: string): bool => {
+  let words = String.filter(~f=c => !String.contains(" ()\n", c));
+  String.equal(words(text), words(printed));
+};
+
+/* As many parentheses are open in the print as in the program: the print adds
+   them only in pairs, and closes none that the user left open. */
+let keeps_open_parens = (text: string, printed: string): bool => {
+  let count = (t, c) => String.count(t, ~f=Char.equal(c));
+  let still_open = t => count(t, '(') - count(t, ')');
+  still_open(text) == still_open(printed);
+};
+
+/* The print is the same program, as pieces and as a text. */
+let keeps_reading = (text: string, printed: Segment.t): bool => {
+  let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+  let same = Test_Printed.Law.same_reading(read(text));
+  same(MakeTerm.from_zip_for_sem(Zipper.unzip(printed), ~root=Exp).term)
+  && same(read(printed_text(printed)));
+};
+
+/* Whether only `(` and `[` are unfinished, and none in a type's binder. Known to
+   fail without this: a definition without its `in` before another term,
+   `let x = 1 x`, and `f @< rec (t -> poly t -> a >`. */
+let rec only_brackets_open = (seg: Segment.t): bool =>
+  List.for_all(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      (
+        Tile.is_complete(t)
+        || List.mem(["(", "["], Tile.token(t, 0), ~equal=String.equal)
+        && !Sort.equal(t.sort, TPat)
+      )
+      && List.for_all(t.children, ~f=only_brackets_open)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => true
+    }
+  );
+
+/* A program of [Written] as it is while it is typed: up to one of its words, or
+   without one of its closing brackets. */
+let unfinished_text: QCheck.arbitrary(string) = {
+  open QCheck.Gen;
+  let gen = {
+    let* program = Written.gen;
+    let words = String.split(Written.text(program), ~on=' ');
+    let words = List.take(words, 30);
+    let closers =
+      List.filter_mapi(words, ~f=(i, w) =>
+        List.mem([")", "]"], w, ~equal=String.equal) ? Some(i) : None
+      );
+    let cut =
+      map(n => List.take(words, n), int_range(1, List.length(words)));
+    let+ words =
+      switch (closers) {
+      | [] => cut
+      | [_, ..._] =>
+        let without_closer =
+          map(
+            i => List.filteri(words, ~f=(j, _) => i != j),
+            oneof_list(closers),
+          );
+        oneof([cut, without_closer]);
+      };
+    String.concat(~sep=" ", words);
+  };
+  QCheck.make(~print=Fn.id, gen);
+};
+
+let unfinished_programs =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=400,
+    "an unfinished program keeps its words, open parentheses and reading",
+    unfinished_text,
+    text => {
+      /* A label cut off within its quotes gets the closing one. */
+      QCheck.assume(String.count(text, ~f=Char.equal('`')) % 2 == 0);
+      QCheck.assume(
+        only_brackets_open(
+          Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+        ),
+      );
+      let printed =
+        Test_ExpToSegment.exp_to_segment(
+          Option.value_exn(Parser.to_term(text, ~root=Exp)),
+        );
+      /* Its text would read as a call. */
+      QCheck.assume(!has_marked_hole(printed));
+      keeps_words(text, printed_text(printed))
+      && keeps_open_parens(text, printed_text(printed))
+      && keeps_reading(text, printed);
+    },
+  );
+
 /* An operator no form has a place for is printed as the tile the reader makes
    of it, so what binds tighter is the same for both. */
 let stray_operators =
@@ -1244,7 +1346,7 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Printed Programs",
-    [stray_operators, ...unfinished] @ printed_programs,
+    [stray_operators, ...unfinished] @ printed_programs @ unfinished_programs,
   ),
   (
     "Round-Trip: Fuzz",
