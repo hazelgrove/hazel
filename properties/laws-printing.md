@@ -236,3 +236,34 @@ Defined in 11–63,88–157,324–333.
 **Exceptions.** Same cut gate and wrapper removal, default minimum 100 parser characters.  
 **For us.** Readable yes | Claims more 5–7 also omit the stored-sort caveat here | Weak or wrong swapping identical repeated interiors can leave the observed result unchanged.  
 Defined in 11–86,124–165,334–343, Parser 261.
+
+## Round trips
+
+### Canonical text
+
+### TextRoundtrip: parser-canonical exp text round-trips (Test_TextRoundtrip:215)
+**Statement.** For every generated print the first marker load must succeed and its marker text must be identical after another successful load and save.  
+**Inputs.** Minimal-identifier arb_exp of size 5 rendered inline with question marks.  
+**Exceptions.** Both rejections fail. Marker saving erases the buffer and prints manual refractors and hole markers. The initial render is never compared directly.  
+**For us.** Readable yes | Claims more 4 mentions persist, but 43–44 and 221–224 call only the marker operations | Weak or wrong a first load that drops the whole input and always yields the same empty zipper passes.  
+Defined in 37–44,206–226, MarkerParse 36–50,89–94.
+
+### PreserveExact on parsed segments
+
+These duplicate the test body. The second body could go if the first took both the unchanged and perturbed text as explicit cases. Keep the marker test above, which requires acceptance and exercises a different load path.
+
+Here “survives” means MakeTerm.go followed by a structural PreserveExact print preserves question-mark text, ordered tile token/ID and projector ID lists, and Segment.equiv_mod_grout. That comparison skips grout, checks tile IDs, labels, molds, shards and children, secondary IDs and content, and only projector IDs and kinds. A second MakeTerm.go must also agree syntactically including lexemes, incomplete masks and sum leading plus (Exp 68, IdTagged 314, Equality 1012,1548). The baseline is already parsed.
+
+### ExpToSegment: PreserveExact segment fixpoint on generated exps (Test_ExpToSegment:2259)
+**Statement.** Every successfully parsed inline print must survive the segment and term checks above.  
+**Inputs.** Minimal-identifier size-5 arb_exp printed with question marks and no refractors.  
+**Exceptions.** Parser.to_segment returning None passes outright.  
+**For us.** Readable no, four comparisons have different omissions | Claims more 2260,2272 accept every rejection, and 2254–57 conversely understate the unconditional ID check on success | Weak or wrong returning None everywhere passes.  
+Defined in 1083–1102,1161–72,2262–84, EditingPrelude 6, Segment 20–81.
+
+### ExpToSegment: secondary-perturbed segment fixpoint on generated exps (Test_ExpToSegment:2324)
+**Statement.** Every successfully parsed perturbed print must survive the same segment and term checks.  
+**Inputs.** Same expressions plus nat_small seed to replace spaces outside double quotes by spaces, newlines or comments.  
+**Exceptions.** Rejection passes and perturbation can leave all spaces alone.  
+**For us.** Readable no, the same four checks follow a separate quote scanner | Claims more 2326,2342 excuse parse failures and 2300–12 need no actual edit | Weak or wrong dropping every comment during initial parsing passes if the resulting segment is stable.  
+Defined in 2289–2356,1083–1102,1161–72, Segment 20–81.
