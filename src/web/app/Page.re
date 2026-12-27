@@ -1,7 +1,6 @@
 /* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
 [@alert "-deprecated"];
 
-open Js_of_ocaml;
 open Virtual_dom.Vdom;
 open Node;
 open Util;
@@ -400,9 +399,6 @@ module Update = {
       TutorialSlideInit.set_user_autoprobe(
         imported.globals.settings.autoprobe_mode,
       );
-      /* Not the live culling range: the imported program may be shorter,
-         and the range would hide its probes until the scroll position
-         caught up. */
       imported
       |> Model.keep_environment(~live_rows=false, ~from=model)
       |> return;
@@ -1162,7 +1158,7 @@ module View = {
         ~info_map=current_editor.statics.info_map,
       );
 
-    let on_scroll = (_evt: Js.t(Dom_html.event)) =>
+    let on_scroll = _evt =>
       Option.value_map(
         follow_rows(model),
         ~default=Effect.Ignore,

@@ -34,11 +34,9 @@ let edge_speed_tests = [
 ];
 
 let reveal = (el_left, el_right) =>
-  Util.JsUtil.CodeScroll.reveal_delta(
-    ~left=0.,
-    ~right=1000.,
-    ~el_left,
-    ~el_right,
+  Util.JsUtil.reveal_delta(
+    ~viewport=(0., 1000.),
+    ~element=(el_left, el_right),
   );
 
 let reveal_tests = [

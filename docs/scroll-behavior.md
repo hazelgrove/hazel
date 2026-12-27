@@ -93,10 +93,13 @@ from mouse position — do not scroll.** Everything else does:
 
 ### How scroll-to-caret works
 
-After rendering, the `after_display` hook in `Main.re` calls
-`JsUtil.scroll_cursor_into_view_if_needed`, which:
+After rendering, `Main.re` calls `EditorLayout.after_display`. It requests
+`CaretReveal.reveal` when the caret should be brought into view. In the
+layout pass, display placement and corrections for drawer and focus bar
+movement come first. Before menus and the caret glide measure their
+destinations, `CaretReveal` takes these steps.
 
-1. Finds the `#caret` SVG element in the DOM
+1. Finds the `#caret` SVG element in the selected cell
 2. Scrolls the caret's code box sideways, if it has one, by the least that
    brings the caret within the visible code (the box less its line numbers),
    with a **margin** of 10% of that width on each side
@@ -116,13 +119,14 @@ and doesn't continuously track.
 **Key files:**
 - `CodeEditable.re` — `scroll_active` in `Updated.return`
 - `Main.re` — `scroll_to_caret` ref, `after_display` hook
-- `JsUtil.re` — `scroll_cursor_into_view_if_needed`,
-  `find_scroll_container`, `adjust_scroll`, `CodeScroll.scroll_into_view`
+- `CaretReveal.re` — finds the caret and scrolls to it
+- `EditorLayout.re` — registers the clients for the current frame
+- `AfterLayout.re` — places displays, scrolls, then measures and writes the final positions
+- `JsUtil.re` — `find_scroll_container`, `adjust_scroll`, `reveal_delta`
 
-**Tuning:** The margin is 10% both ways: in `scroll_vertically_into_view`,
-and in `CodeScroll.reveal_delta` for the code box. Increase for more context around the
-caret after scroll; decrease to allow the caret closer to the viewport
-edge before triggering.
+**Tuning:** The margin is 10% both ways, in `JsUtil.reveal_delta`. Increase for
+more context around the caret after scroll; decrease to allow the caret closer
+to the viewport edge before triggering.
 
 ## Edge-Scrolling (Mouse Drag)
 

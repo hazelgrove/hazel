@@ -220,8 +220,7 @@ let execute = (): bool =>
   | Some(Stay(el)) =>
     scheduled := None;
     let active = Js.Opt.to_option(Dom_html.document##.activeElement);
-    if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
-        && !Option.exists(active, ~f=phys_equal(el))) {
+    if (JsUtil.connected(el) && !Option.exists(active, ~f=phys_equal(el))) {
       focus_no_scroll(el);
       true;
     } else {

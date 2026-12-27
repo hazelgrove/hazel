@@ -158,7 +158,7 @@ module Page = {
 
   let row_height = 25.;
 
-  /* How far the page has scrolled once the render is over. */
+  /* How far the page has scrolled at the first paint after the render. */
   let scrolled_by =
       ({ probe, own_cell, grown, anchored, connected }: t): float => {
     let page = Js.Unsafe.fun_call(make, [||]);
@@ -215,9 +215,18 @@ module Page = {
         let after_render = render(drawer(10 + grown));
         let px = float_of_int(grown) *. row_height;
         own_cell ? set("probe", 100. +. px) : set("cell", 700. +. px);
-        set("scroll", 300. +. anchored);
         set("connected", Js.bool(connected));
         after_render();
+        check(
+          float(0.),
+          "no correction before layout",
+          300.,
+          get("scroll"),
+        );
+        /* The browser can anchor the page during layout. Apply only the
+           remaining correction, even when it anchored by whole pixels. */
+        set("scroll", 300. +. anchored);
+        FakePage.layout();
         get("scroll") -. 300.;
       },
     );
