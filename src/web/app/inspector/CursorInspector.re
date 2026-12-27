@@ -1687,20 +1687,19 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
-  /* Look up projector error for the indicated piece */
-  let projector_err =
-    switch (Cursor.indicated_projector(cursor), cursor.editor) {
-    | (Some({ id, _ }), Some(editor)) =>
-      Id.Map.find(editor.syntax.projector_errors, id)
-    | (None, _)
-    | (_, None) => None
-    };
   let quiver = globals.settings.quiver;
   /* An implied hole is beside the projector, not the projector */
   let projector: option(Haz3lcore.Base.projector) =
     switch (implied_hole(~quiver, cursor)) {
     | Some(_) => None
     | None => Cursor.indicated_projector(cursor)
+    };
+  let projector_err =
+    switch (projector, cursor.editor) {
+    | (Some({ id, _ }), Some(editor)) =>
+      Id.Map.find(editor.syntax.projector_errors, id)
+    | (None, _)
+    | (_, None) => None
     };
   switch (info_for_view(~quiver, cursor)) {
   | _ when !globals.settings.core.statics => div_empty
