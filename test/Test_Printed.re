@@ -252,7 +252,12 @@ module Law = {
             }
           | t => t
           },
-      read(show(e)),
+      /* The concave markers written by show stand for missing operators.
+         Even when Menhir declines the text, read them back as grout. */
+      Haz3lcore.MarkerParse.of_text(~root=Exp, show(e))
+      |> Option.value_exn
+      |> Haz3lcore.MakeTerm.from_zip_for_sem(~root=Exp)
+      |> (parsed => parsed.term),
     );
 
   /* Syntactic equality compares every sum entry in order, even repeated
@@ -774,6 +779,28 @@ let postfix_unit_test =
 let tests = (
   "Printed",
   [
+    test_case(
+      "A changed type hole keeps adjacent missing operators", `Quick, () =>
+      List.iter(
+        ["1 2 3:??", "1 ? a:??"],
+        ~f=text => {
+          let original = Law.program(text);
+          let changed = Law.disguise(253, original);
+          check(
+            bool,
+            text,
+            false,
+            String.equal(Law.show(original), Law.show(changed)),
+          );
+          check(
+            bool,
+            text,
+            true,
+            Printed.equal.exp(changed, Law.read_back(changed)),
+          );
+        },
+      )
+    ),
     law_tells_sums_apart,
     postfix_unit_test,
     law_disguises_no_malformed_type,
