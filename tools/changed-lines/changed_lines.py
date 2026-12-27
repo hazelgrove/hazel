@@ -224,7 +224,17 @@ def instrument(hunks, seed):
 
 TRACE = """
 let hits : (string, unit) Hashtbl.t = Hashtbl.create 64
-let hit id = Hashtbl.replace hits id ()
+(* Some targets, e.g. the builtins index, also run at module initialization.
+   Leave evidence before a selected arm can raise, even before Alcotest starts. *)
+let pending = ref (Sys.getenv_opt "MUTAML_MUTANT")
+let hit id =
+  Hashtbl.replace hits id ();
+  match !pending with
+  | Some key when String.equal key id ->
+    pending := None;
+    Out_channel.with_open_text (Sys.getenv "CHANGED_LOG" ^ ".active")
+      (fun ch -> output_string ch id)
+  | _ -> ()
 """
 
 CASES = r"""
@@ -260,12 +270,7 @@ let select suites =
     suite, List.map (fun case ->
       incr n; !n, wrap suite !n case) cases) suites in
   match Sys.getenv_opt "CHANGED_PLAN" with
-  | None ->
-    let shard = int_of_string (Sys.getenv "CHANGED_SHARD") in
-    List.filter_map (fun (title, cases) ->
-      let keep = List.filter_map (fun (i, c) ->
-        if i mod 2 = shard then Some c else None) cases in
-      if keep = [] then None else Some (title, keep)) indexed
+  | None -> List.map (fun (title, cases) -> title, List.map snd cases) indexed
   | Some plan ->
     let all = Array.of_list (List.concat_map snd indexed) in
     let chosen = In_channel.with_open_text plan In_channel.input_lines in
@@ -294,7 +299,8 @@ def hook_tests():
             break
     else:
         raise ValueError("unknown haz3ltest suite layout")
-    text = text.replace('"junit_tests.xml"', 'Stdlib.Sys.getenv("HAZEL_JUNIT_PATH")')
+    if not Path("test/SuiteShard.re").exists():
+        text = text.replace('"junit_tests.xml"', 'Stdlib.Sys.getenv("HAZEL_JUNIT_PATH")')
     runner.write_text(text)
 
 
@@ -341,8 +347,8 @@ def invoke(tag, *, plan=None, mutant=None, timeout=None):
                QCHECK_SEED="42")
     if plan:
         env["CHANGED_PLAN"] = plan
-    else:
-        env["CHANGED_SHARD"] = str(tag)
+    elif Path("test/SuiteShard.re").exists():
+        env["HAZEL_TEST_SHARD"] = f"{tag}/2"
     if mutant:
         env["MUTAML_MUTANT"] = mutant
     start = time.monotonic()
@@ -356,8 +362,16 @@ def invoke(tag, *, plan=None, mutant=None, timeout=None):
     elapsed = time.monotonic() - start
     hits = Path(env["CHANGED_LOG"])
     rows = [s.split("\t") for s in hits.read_text().splitlines()] if hits.exists() else []
-    if mutant and proc.returncode == 1 and rows and rows[-1][0] == "fail":
-        return "noticed", rows, elapsed
+    if mutant:
+        active = Path(str(hits) + ".active")
+        if not active.exists() or active.read_text() != mutant:
+            raise RuntimeError(f"{mutant} never activated in its filtered run")
+        if proc.returncode == 1 and rows and rows[-1][0] == "fail":
+            return "noticed", rows, elapsed
+        if proc.returncode and not rows:
+            fatal = re.search(r"Fatal error: exception [^\n]+", log.read_text(errors="replace"))
+            if fatal:
+                return "startup", [[fatal[0][:300]]], elapsed
     if proc.returncode or not rows or any(row[0] not in ("ok", "skip") for row in rows):
         raise RuntimeError(f"{tag}: invalid run, exit {proc.returncode}\n" +
                            log.read_text(errors="replace")[-2400:])
@@ -367,7 +381,8 @@ def invoke(tag, *, plan=None, mutant=None, timeout=None):
 def coverage(pool):
     cases = defaultdict(list)
     seen = set()
-    for _, rows, _ in pool.map(invoke, (0, 1)):
+    shards = (0, 1) if Path("test/SuiteShard.re").exists() else (0,)
+    for _, rows, _ in pool.map(invoke, shards):
         for status, index, seconds, suite, *ids in rows:
             if index in seen:
                 raise ValueError(f"case {index} ran twice")
@@ -416,6 +431,8 @@ def exercise(edits):
             edit.update(status=status, control_seconds=seconds, wall_seconds=elapsed)
             if status == "noticed":
                 edit["failed_case"] = int(rows[-1][1])
+            if status == "startup":
+                edit.update(status="noticed", startup_exception=rows[0][0])
             print(edit["id"], status, file=sys.stderr, flush=True)
 
         list(pool.map(attempt, enumerate(edits)))
@@ -432,8 +449,10 @@ def worker(stage):
     if stage == "build":
         hunks = report.pop("hunks")
         report["source_lines"] = source_count(hunks)
-        build(hunks, report["seed"])
-        edits = manifest(hunks)
+        edits = []
+        if report["source_lines"]:
+            build(hunks, report["seed"])
+            edits = manifest(hunks)
         report["generated"] = len(edits)
         report["edits"] = sample(edits, report["cap"], report["seed"])
     else:
@@ -450,7 +469,7 @@ def review(args, clone):
     root = git("rev-parse", "--show-toplevel")
     steve(1, 1, "git", "clone", "-q", "--shared", "--no-checkout", root, clone)
     os.chdir(clone)
-    run("git", "switch", "-q", "--detach", head)
+    steve(1, 1, "git", "switch", "-q", "--detach", head)
     hunks = changes(fork, head, args.only)
     report = dict(base=base, head=head, merge_base=fork, cap=args.cap, seed=args.seed,
                   generated=0, source_lines=0, edits=[])

@@ -31,3 +31,7 @@ This measures exercised guards inside quick cases. It misses module setup,
 other tests and edits outside the operator set. A survivor needs review.
 Some heads, unusual Dune layouts, or pattern merges across GADT branches
 can fail to build. Failures of the harness or controls abort the review.
+
+An edit reached during a test can also run at module initialization. A fatal
+OCaml exception during startup counts as noticed only with a matching
+activation record. It is identified separately in JSON by `startup_exception`.
