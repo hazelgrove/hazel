@@ -139,58 +139,21 @@ let layer = (root, f: Any.t => Any.t) => {
   Any.map_term(
     ~f_exp=visit(x => Exp(x), as_exp),
     ~f_pat=visit(x => Pat(x), as_pat),
-    ~f_typ=visit(x => Typ(x), as_typ),
+    /* TermBase already skips constructor annotations. The element types
+       on list operations are also invisible, so never make them slots. */
+    ~f_typ=
+      switch ((root: Any.t)) {
+      | Exp({ term: ListLit(_) | Cons(_) | ListConcat(_), _ }) => (
+          (_, t) => t
+        )
+      | _ => visit(x => Typ(x), as_typ)
+      },
     ~f_tpat=visit(x => TPat(x), x => Option.value_exn(Any.is_tpat(x))),
     ~f_mod=visit(x => Mod(x), x => Option.value_exn(Any.is_mod(x))),
     ~f_sig=visit(x => Sig(x), x => Option.value_exn(Any.is_sig(x))),
-    ~f_mpat=
-      visit(
-        x => MPat(x),
-        fun
-        | MPat(x) => x
-        | Exp(_)
-        | Pat(_)
-        | Typ(_)
-        | TPat(_)
-        | Rul(_)
-        | Drv(_)
-        | Mod(_)
-        | Sig(_)
-        | Label(_)
-        | Any(_) => assert(false),
-      ),
-    ~f_rul=
-      visit(
-        x => Rul(x),
-        fun
-        | Rul(x) => x
-        | Exp(_)
-        | Pat(_)
-        | Typ(_)
-        | TPat(_)
-        | Drv(_)
-        | Mod(_)
-        | Sig(_)
-        | MPat(_)
-        | Label(_)
-        | Any(_) => assert(false),
-      ),
-    ~f_label=
-      visit(
-        x => Label(x),
-        fun
-        | Label(x) => x
-        | Exp(_)
-        | Pat(_)
-        | Typ(_)
-        | TPat(_)
-        | Rul(_)
-        | Drv(_)
-        | Mod(_)
-        | Sig(_)
-        | MPat(_)
-        | Any(_) => assert(false),
-      ),
+    ~f_mpat=visit(x => MPat(x), x => Option.value_exn(Any.is_mpat(x))),
+    ~f_rul=visit(x => Rul(x), x => Option.value_exn(Any.is_rul(x))),
+    ~f_label=visit(x => Label(x), x => Option.value_exn(Any.is_label(x))),
     root,
   );
 };

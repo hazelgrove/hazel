@@ -1810,6 +1810,55 @@ let display_atom = {
     ])
   );
 };
+/* No printed token can witness this invariant. Inspect the metadata even
+   after the abbreviation has opened a list operation to fill its slots. */
+let hidden_law = {
+  let ty = Typ.fresh(Atom(String));
+  let operations = {
+    open QCheck.Gen;
+    let list =
+      map(
+        xs => E.list_lit(~ty, xs),
+        list_size(int_range(2, 6), display_atom),
+      );
+    oneof([
+      list,
+      map2(E.cons(~ty), display_atom, list),
+      map2(E.list_concat(~ty), list, list),
+    ]);
+  };
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=80,
+    "hidden element types are never display slots",
+    QCheck.make(~print=render_exp, operations),
+    value => {
+      let (shown, _) = ProbeUtil.abbreviate(utility, 12, value);
+      ignore(
+        Exp.map_term(
+          ~f_exp=
+            (k, e) => {
+              switch (e.term) {
+              | ListLit((_, t))
+              | Cons(_, _, t)
+              | ListConcat(_, _, t) =>
+                if (!Typ.is_unknown(t)) {
+                  QCheck.Test.fail_reportf(
+                    "element type in %s was changed to a token",
+                    render_exp(shown),
+                  );
+                }
+              | _ => ()
+              };
+              k(e);
+            },
+          shown,
+        ),
+      );
+      true;
+    },
+  );
+};
 let display_record = {
   QCheck.Gen.(
     map(
@@ -2211,7 +2260,8 @@ let inline_law =
   );
 
 let laws =
-  prefix_law
+  hidden_law
+  @ prefix_law
   @ first_law
   @ inline_law
   @ share_law
