@@ -562,6 +562,12 @@ let rec same_type_function = (ctx: Ctx.t, fn1: Typ.t, fn2: Typ.t): bool =>
    itself. Its argument can double each time. */
 let max_refining_unrollings = 8;
 
+/* Pair equal-sized tuples in the order of the binder or synthesized type. */
+let refine_entries = (~place, tys, entries, ~f) => {
+  let tys = TupleEntry.arrange(~place, ~entry=Typ.label_claim, entries, tys);
+  List.map2_exn(tys, entries, ~f);
+};
+
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
    otherwise, for products of one size (entry by entry, unless the two have
    different labels), arrows, lists, the arguments of the constructors two
@@ -661,16 +667,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
           switch (ana_head.term, syn_head.term) {
           | (Prod(anas), Prod(syns))
               when List.length(anas) == List.length(syns) =>
-            /* Paired by label where they share one, as a tuple's entries are,
-               and otherwise in order. The result keeps syn's order. */
-            let anas =
-              TupleEntry.arrange(
-                ~place=Typ.label_claim,
-                ~entry=Typ.label_claim,
-                syns,
-                anas,
-              );
-            Prod(List.map2_exn(anas, syns, ~f=refine_entry)) |> Typ.temp;
+            Prod(refine_entries(~place=Typ.label_claim, anas, syns, ~f=refine_entry))
+            |> Typ.temp
           | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
             Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out))
             |> Typ.temp
@@ -1067,7 +1065,8 @@ let names_typ = (ctx: Ctx.t, m: Map.t, whole: Typ.t, p: Pat.t): Typ.t => {
         go(~inside=false, refined_by_binder(ctx, m, ty, p), p)
       | Prod(tys) when List.length(tys) == List.length(ps) =>
         let entries =
-          List.map2_exn(tys, ps, ~f=(entry, p) =>
+          /* Behind a ?, the binder can still be in its written order. */
+          refine_entries(~place=TupleEntry.term_claim, tys, ps, ~f=(entry, p) =>
             TupleEntry.map(t => go(~inside, t, TupleEntry.value(p)), entry)
           );
         let refined = Prod(entries) |> Typ.temp;
