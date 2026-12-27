@@ -1,0 +1,37 @@
+name: Browser undo measurements
+on:
+  pull_request:
+    paths: ['.browser17/measure.py', '.github/workflows/measure-undo.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser
+          github-token: ${{ github.token }}
+          run-id: 52028705753
+      - run: |
+          mkdir site
+          tar -xzf bundle.tgz -C site
+          python3 -m venv .pw
+          .pw/bin/pip -q install playwright==1.55.0
+          google-chrome --version
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
+          .pw/bin/python -u .browser17/measure.py | tee browser.log
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: measurements
+          path: |
+            browser.log
+            probe.png
+            rows.jsonl
