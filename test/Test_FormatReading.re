@@ -212,15 +212,21 @@ let wrapped_items = {
   ++ " in xs";
 };
 
-/* A row no deeper than an unfinished opener, before and after it moves */
+/* A row beside an unfinished opener, also in a child that moves */
 let boundaries = {
   open QCheck.Gen;
   let* (left, right) =
-    oneof_list([("", ""), ("[", "]"), ("let v = ", " in v")]);
+    oneof_list([
+      ("", ""),
+      ("[", "]"),
+      ("let v = ", " in v"),
+      ("case\nx | ", " =>\n1\nend"),
+    ]);
+  let* opener = oneof_list(["(", ")"]);
   let* atom = Test_Printed.Law.exp(0);
   let* nested = oneof_list(["", "\n  (2"]);
-  let+ tail = oneof_list(["\n2", "\n  \n  + 2"]);
-  left ++ "(" ++ String.concat(atom) ++ nested ++ tail ++ right;
+  let+ tail = oneof_list(["\n2", "\n 2", "\n  \n  + 2"]);
+  left ++ opener ++ String.concat(atom) ++ nested ++ tail ++ right;
 };
 
 /* Keep the smaller malformed programs from the printing law, including
@@ -345,7 +351,7 @@ let programs = (~size, ~fuel) => {
       (2, pieces),
       (5, broken),
       (2, unfinished),
-      (1, boundaries),
+      (2, boundaries),
     ]);
   QCheck.make(
     ~print=
@@ -357,7 +363,7 @@ let programs = (~size, ~fuel) => {
 /* === The laws === */
 
 /* A formatter that refuses or does nothing keeps everything. */
-let accepted = QuickAndSlow.aim(~minimum=380, "not refused");
+let accepted = QuickAndSlow.aim(~minimum=385, "not refused");
 let unfinished_drawn = QuickAndSlow.aim(~minimum=150, "unfinished");
 let changed = QuickAndSlow.aim(~minimum=300, "changed");
 
@@ -542,7 +548,7 @@ let corpus_layout = () => {
   };
 };
 
-let example = (~auto_indent=true, ~expected, name, input) =>
+let example = (~auto_indent=true, ~format=pretty, ~expected, name, input) =>
   test_case(
     name,
     `Quick,
@@ -555,8 +561,8 @@ let example = (~auto_indent=true, ~expected, name, input) =>
           ~root=Exp,
         )
         |> Option.value_exn;
-      check(string, "text", expected, text(pretty(z)));
-      check(bool, "keeps the program", true, formatting_keeps(pretty, z));
+      check(string, "text", expected, text(format(z)));
+      check(bool, "keeps the program", true, formatting_keeps(format, z));
     },
   );
 
@@ -743,6 +749,48 @@ let tests = [
           "case xs\n| x::\n  # the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx#\n  rest => 1 + length(rest)\nend",
         "indentation inside a pattern does not count toward the width",
         "case xs\n| x::\n# the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx#\nrest => 1 + length(rest)\nend",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="{\n?a() #a\n    b#",
+        "the rows of a comment stay together at each format",
+        "{\n?a\n() #a\n  b#",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="case x\n| 1 =>\n  # one #\n  f(1)\n 4",
+        "a comment on its own line stays inside an unfinished case",
+        "case x\n| 1 =>\n  # one #\n  f(1)\n4",
+      ),
+      example(
+        ~auto_indent=false,
+        ~format=or_same(command(Indent)),
+        ~expected="case\n  y | )\n  _ =>\n    1\nend",
+        "a line that is outside an unfinished part stays outside",
+        "case\ny | )\n _ =>\n1\nend",
+      ),
+      test_case(
+        "a caret in a later row of a comment moves with it",
+        `Quick,
+        () => {
+          let z =
+            Option.value_exn(
+              Parser.to_zipper(~root=Exp, "[   true #a\n         b# ]"),
+            );
+          let z =
+            Test_Editing.perform(
+              z,
+              [Test_Editing.move_point(~row=1, ~col=10, ())],
+            );
+          List.iter([Action.Pretty, Indent, Spacing], ~f=kind =>
+            check(
+              int,
+              "place of the caret",
+              caret_place(z),
+              caret_place(or_same(command(kind), z)),
+            )
+          );
+        },
       ),
       test_case("a comma already broke before the next partition", `Quick, () =>
         check(bool, "one break", true, keeps_program(("let: ,\nT )", 6)))
