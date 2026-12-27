@@ -336,9 +336,88 @@ let unknown_entries = [
   ("let x : ((?), Int) = ? in x, 1", "x, 1", "((?,Int),Int)"),
 ];
 
+let goto_def =
+    (info_map, syntax: Haz3lcore.CachedSyntax.t, z: Haz3lcore.Zipper.t) =>
+  Haz3lcore.Move.go(
+    ~statics=info_map,
+    ~problem_ids=Sequence.empty,
+    ~col_target=0,
+    ~measured=syntax.measured,
+    ~refractor_rows=Id.Map.empty,
+    Goal(BindingSiteOfIndicatedVar),
+    z,
+  );
+
 let tests = (
   "CursorInspector",
   [
+    test_case(
+      "A module reference in a copied proof type points into its own copy",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let src = "let f = fun x -> (x : proof_of module M = {let a = true} in M.a end) in (f,f)";
+        let result =
+          Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(src))));
+        let settings = {
+          ...CoreSettings.on,
+          evaluation: {
+            ...CoreSettings.Evaluation.init,
+            show_ascriptions: true,
+            show_fn_bodies: true,
+          },
+        };
+        /* As in EvalResult, the tiles come from printing the result, but
+           statics sees the result itself. */
+        let view =
+          Web.CodeSelectable.(
+            Model.mk_from_exp(~settings, ~root=Exp, result)
+            |> Update.calculate(
+                 ~settings,
+                 ~stitch=_ => result,
+                 ~is_dynamic_term=true,
+                 ~is_edited=true,
+                 ~dynamics=Dynamics.Map.empty,
+               )
+          );
+        let m = view.statics.info_map;
+        let names =
+          EditingPrelude.find_tiles(
+            t => String.equal(Tile.token(t, 0), "M"),
+            view.editor.syntax.segment,
+          );
+        switch (names) {
+        | [first, first_use, second, second_use] =>
+          let pair = (binding: Tile.t, use: Tile.t) => {
+            let z =
+              Option.value_exn(
+                Move.jump_to_tile(view.editor.state.zipper, use.id),
+              );
+            let ref_info = Option.value_exn(Indicated.ci_of(z, m));
+            let ids = Statics.Map.var_highlight_ids(m, ref_info);
+            let dest = goto_def(m, view.editor.syntax, z);
+            let landed =
+              Option.bind(dest, ~f=z => Indicated.ci_of(z, m))
+              |> Option.map(~f=Info.id_of);
+            check(
+              option(testable(Id.pp, Id.equal)),
+              "jump to the local module",
+              Some(binding.id),
+              landed,
+            );
+            check(
+              list(testable(Id.pp, Id.equal)),
+              "highlight just this pair",
+              List.sort([binding.id, use.id], ~compare=Id.compare),
+              List.sort(ids, ~compare=Id.compare),
+            );
+          };
+          pair(second, second_use);
+          pair(first, first_use);
+        | _ => fail("expected two bindings and two uses of M")
+        };
+      },
+    ),
     test_case(
       "a projection shows its type at its label, and an entry's label its value's",
       `Quick,
@@ -1077,16 +1156,7 @@ let tests = (
             }
           )
           |> Info.id_of;
-        let goto_def = (z: Zipper.t) =>
-          Move.go(
-            ~statics=info_map,
-            ~problem_ids=Sequence.empty,
-            ~col_target=0,
-            ~measured=syntax.measured,
-            ~refractor_rows=Id.Map.empty,
-            Goal(BindingSiteOfIndicatedVar),
-            z,
-          );
+        let goto_def = goto_def(info_map, syntax);
         /* Jump from L in M.L(Int) to type L(a) = ... */
         let z_on_l =
           switch (Move.jump_to_tile(z0, l_use_id)) {
