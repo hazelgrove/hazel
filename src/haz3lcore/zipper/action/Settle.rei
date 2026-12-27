@@ -14,6 +14,8 @@ let go:
     ~was: Zipper.t,
     ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,
+    /* A delimiter put down whole must stay a token of its own. */
+    ~merge_tokens: bool=?,
     ~reassociate: Zipper.t => Zipper.t=?,
     Zipper.t,
     ~root: Sort.t
