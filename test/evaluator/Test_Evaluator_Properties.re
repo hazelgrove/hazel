@@ -302,6 +302,11 @@ let stepper_laws = {
 };
 
 let known_faults = {
+  let keeps_type = src =>
+    switch (types_over_a_step(parse_exp(src))) {
+    | Some((before, after)) => Typ.is_more_precise(Ctx.empty, after, before)
+    | None => true
+    };
   let gives = (expected, src) =>
     Equality.ignoring_ascriptions.exp(
       evaluate(elaborate(parse_exp(src))),
@@ -315,15 +320,11 @@ let known_faults = {
     ),
     /* Test_TypeSafety has the law that a step keeps the type, for programs
        without `?`. */
-    known_fault(
-      "a step makes the type of a tuple with a hole less precise", () =>
-      List.for_all(["(_=?, ())", "[(), []].x"], ~f=src =>
-        switch (types_over_a_step(parse_exp(src))) {
-        | Some((before, after)) =>
-          Typ.is_more_precise(Ctx.empty, after, before)
-        | None => true
-        }
-      )
+    known_fault("a step drops the explicit nonlabel of a hole", () =>
+      keeps_type("_=?, ()")
+    ),
+    known_fault("a step loses precision in a column projection", () =>
+      keeps_type("[(), []].x")
     ),
     /* So is a module that is the only member of one of its own name. Repaired
        by the new modules. */
