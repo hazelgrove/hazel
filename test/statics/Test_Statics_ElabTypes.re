@@ -70,18 +70,23 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
     | Some(Prod(ts)) when List.length(ts) == List.length(entries) =>
       /* The elaborated pattern is already in field order. Arranging it
          again can change which occurrence of a repeated label came first.
-         Use the written labels on both sides. An unnamed place still
-         supplies its type under a marked label (match_entries), but a
-         different written name cannot supply it. */
+         Only a conflicting name takes away the field's type. A mark
+         on an unnamed field or on an explicit _ leaves the value's
+         type in place (LabeledTupleStaticsHelpers.match_entries). */
       List.map2_exn(
         entries,
         ts,
         ~f=(p, t) => {
-          let fits = TupleEntry.(may_line_up(term_claim(p), term_claim(t)));
-          bound(
-            TupleEntry.value(p),
-            Some(fits ? TupleEntry.value(t) : unknown),
-          );
+          let field =
+            switch (
+              TupleEntry.known_label_name(p),
+              TupleEntry.known_label_name(t),
+            ) {
+            | (Some(a), Some(b)) when !LabeledTuple.equal_label(a, b) => unknown
+            | (Some(_), _)
+            | (None, _) => TupleEntry.value(t)
+            };
+          bound(TupleEntry.value(p), Some(field));
         },
       )
       |> List.concat

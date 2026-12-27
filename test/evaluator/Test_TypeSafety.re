@@ -1098,6 +1098,7 @@ let tests = (
     holds_of(
       "let f:(poly t -> String -> Int) = fun y:String -> 1 in f @<Bool,Int>(7)",
     ),
+    holds_of("let (a=_,_=x):(a=Int,b=Int)=(a=1,b=2) in x"),
     holds_of("if true then 1 else 2"),
     holds_of("let f:Int -> Int = fun x -> x in f(1)"),
     ...List.append(law(~original=true), law(~original=false)),
