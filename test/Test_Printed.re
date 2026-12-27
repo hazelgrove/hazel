@@ -297,10 +297,10 @@ module Law = {
 
   /* An application where a type or a binder goes. It is none there, so a hole
      keeps it. */
-  let applied = arg =>
+  let applied = (~heads=["1", "1x", "2.5"], arg) =>
     map2(
       (f, arg) => [f] @ arg,
-      oneof_list(["1", "1x", "2.5"]),
+      oneof_list(heads),
       oneof([one(["()"]), parens(arg)]),
     );
 
@@ -342,6 +342,14 @@ module Law = {
         ),
         (3, map2((e, t) => e @ [":"] @ t, e, typ(n / 2))),
         (1, map2((e, t) => e @ [":"] @ t, e, applied(e))),
+        (
+          1,
+          map2(
+            (mp, body) => ["module"] @ mp @ ["=", "1", "in"] @ body,
+            applied(~heads=["M", "N"], exp(0)),
+            e,
+          ),
+        ),
         (
           1,
           map2(
@@ -603,20 +611,30 @@ module Law = {
 
   let print = case => {
     let (text_a, text_b) = texts(case);
-    let (a, b) = programs(case);
     Printf.sprintf(
-      "%s\n%s\nseeds %d, %d\nprints:\n%s\n%s\nread back and printed:\n%s\n%s\nequal: %b, prints read back: %b",
+      "%s\n%s\nseeds %d, %d",
       text_a,
       text_b,
       fst(case.seeds),
       snd(case.seeds),
-      show(a),
-      show(b),
-      show(read_back(a)),
-      show(read_back(b)),
-      Printed.equal.exp(a, b),
-      same_read_back(a, b),
     );
+  };
+
+  /* Printed equality agrees with reading both prints, including their hole tokens. */
+  let agrees = (what, a, b) => {
+    let equal = Printed.equal.exp(a, b);
+    let same = same_read_back(a, b);
+    Bool.equal(equal, same)
+    || QCheck.Test.fail_reportf(
+         "%s\nprints:\n%s\n%s\nread back and printed:\n%s\n%s\nequal: %b, prints read back: %b",
+         what,
+         show(a),
+         show(b),
+         show(read_back(a)),
+         show(read_back(b)),
+         equal,
+         same,
+       );
   };
 
   let shrink = (case, yield) => {
@@ -672,22 +690,14 @@ module Law = {
       cases([1, 2, 3]),
       case => {
         let (a, b) = programs(case);
-        /* A program and its own print read back are such a pair too. */
-        Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
-        && Bool.equal(
-             Printed.equal.exp(a, read_back(a)),
-             same_read_back(a, read_back(a)),
-           )
-        /* Two programs drawn seldom differ in this alone. */
-        && {
-          let applied = program(fst(texts(case)));
-          let apart = side_by_side(applied);
+        let applied = program(fst(texts(case)));
+        let apart = side_by_side(applied);
+        agrees("edited programs", a, b)
+        && agrees("program and its print read back", a, read_back(a))
+        && (
           same_reading(applied, apart)
-          || Bool.equal(
-               Printed.equal.exp(applied, apart),
-               same_read_back(applied, apart),
-             );
-        };
+          || agrees("postfix vs separate piece", applied, apart)
+        );
       },
     );
   };
