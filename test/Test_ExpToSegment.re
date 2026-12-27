@@ -4250,9 +4250,9 @@ module Enclosed = {
   );
 };
 
-/* An incomplete program prints as typed, without holes or space for the
-   delimiters it lacks, and on one line or several it reads back as the same
-   term: line breaks tell which operand a missing delimiter comes before. */
+/* An unfinished program prints on one line as it was typed, and on one or
+   several as UnfinishedPrints says: line breaks tell which operand a missing
+   delimiter comes before. */
 let incomplete_layout_tests = (
   "ExpToSegment.IncompleteLayout",
   List.map(
@@ -4289,48 +4289,45 @@ let incomplete_layout_tests = (
       "let y = 1\n\ni",
       "if true then 1\n\ne",
       "{ let _; let y }",
+      "let y ?",
+      "if ? 1",
+      "let x 1, 2 in x",
+      "if x 1, 2 else 3",
+      "let y = 1\n\n}",
+      "(1\n\n]",
+      "let x = 1; 2\n\n}",
+      "case\n\n)",
+      "case 1 | let x =",
+      "case x | A [1",
+      "x then 1 else 2",
+      "{ let ( module M = 1",
+      "x(\n\n+ 1",
+      "{ let x = (\n(1",
+      "fun A x)",
+      "if x else 1 \nx]",
     ],
-    ~f=text =>
+    ~f=typed =>
     test_case(
-      text,
+      typed,
       `Quick,
       () => {
-        let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
-        let print_without_grout =
-          Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
-        let term = read(text);
-        let eq =
-          Equality.(
-            equality({
-              ...syntactic_settings,
-              ignore_parens: true,
-            })
-          );
-        List.iter(
-          [true, false],
-          ~f=inline => {
-            let seg =
-              ExpToSegment.exp_to_segment(
-                ~settings=ExpToSegment.Settings.editable(~inline),
-                term,
-              );
-            let printed = print_seg(seg);
-            if (inline) {
-              /* the hole between two pieces prints as a space otherwise */
-              check(
-                string,
-                "on one line",
-                text,
-                print_without_grout(seg),
-              );
-            };
-            check(
-              bool,
-              "reads back: " ++ printed,
-              true,
-              eq.exp(term, read(printed)),
-            );
-          },
+        let printed = UnfinishedPrints.(print(~inline=true, read(typed)));
+        check(
+          string,
+          "on one line",
+          typed,
+          Printer.of_segment(
+            ~holes="",
+            ~concave_holes="",
+            ~refractors=[],
+            printed,
+          ),
+        );
+        check(
+          option(pair(string, string)),
+          "no property broken",
+          None,
+          UnfinishedPrints.broken(typed),
         );
       },
     )

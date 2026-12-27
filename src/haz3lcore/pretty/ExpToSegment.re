@@ -5188,19 +5188,20 @@ let rec strip_synthesized_shards =
   /* A line break tells what comes before a missing delimiter from what comes
      after (CanonicalCompletion, PARTITION), so before one, on_one_line, there
      is none but that which an unclosed bracket needs. */
-  let seg =
-    is_exact || !on_one_line
-      ? seg
-      : List.map(seg, ~f=(p: Piece.t) =>
-          switch (p) {
-          | Secondary(w) when is_linebreak(w) =>
-            Piece.Secondary(mk_space(w.id))
-          | Secondary(_)
-          | Tile(_)
-          | Grout(_)
-          | Projector(_) => p
-          }
-        );
+  let as_space = (p: Piece.t): Piece.t =>
+    switch (p) {
+    | Secondary(w) when is_linebreak(w) => Secondary(mk_space(w.id))
+    | Secondary(_)
+    | Tile(_)
+    | Grout(_)
+    | Projector(_) => p
+    };
+  let without_line_break = (seg: Segment.t): Segment.t =>
+    switch (seg) {
+    | [p, ...seg] => [as_space(p), ...seg]
+    | [] => []
+    };
+  let seg = is_exact || !on_one_line ? seg : List.map(~f=as_space, seg);
   let has_mold = (~sort=?, ~infix: bool, t: Tile.t): bool =>
     List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
       Option.for_all(sort, ~f=Sort.equal(mold.out))
@@ -5315,22 +5316,31 @@ let rec strip_synthesized_shards =
   let is_added = (t: Tile.t): bool =>
     Poly.equal(t.form, Compound(Parens))
     && Option.exists(written, ~f=written => !Id.Set.mem(written, t.id));
+  let can_be_item = (acc: Segment.t): bool =>
+    switch (List.find(acc, ~f=p => !Piece.is_secondary(p))) {
+    | None => true
+    | Some(Tile(t)) => Tile.is_semi(t)
+    | Some(Grout(_) | Projector(_) | Secondary(_)) => false
+    };
   /* Whether a piece, once the delimiters that its term lacks are out, lacks its
-     first or last one, or leaves such a piece outside of those that it has. */
-  let rec lacks_end = (p: Piece.t): bool =>
+     first or last one, or leaves such a piece outside of those that it has.
+     [is_item]: it stands where an item of a module can (see is_unclosed). */
+  let rec lacks_end = (~is_item: bool, p: Piece.t): bool =>
     switch (p) {
     | Tile(t) =>
-      let any_lacks_end = List.exists(~f=List.exists(~f=lacks_end));
+      let any_lacks_end =
+        List.exists(~f=List.exists(~f=lacks_end(~is_item)));
       switch (Id.Map.find(masks, t.id)) {
       | None => is_added(t) && any_lacks_end(t.children)
       | Some({ present: [], _ }) => any_lacks_end(t.children)
       | Some({ present: [first, ..._] as shards, _ }) =>
+        let t = {
+          ...t,
+          shards,
+        };
         first > 0
-        || is_unclosed({
-             ...t,
-             shards,
-           })
-        || any_lacks_end(List.drop(t.children, List.last_exn(shards)))
+        || (is_item ? is_unclosed(t) : !Tile.has_end(Right, t))
+        || any_lacks_end(List.drop(t.children, List.last_exn(shards)));
       };
     | Grout(_)
     | Secondary(_)
@@ -5341,7 +5351,9 @@ let rec strip_synthesized_shards =
     | [] => List.rev(acc)
     /* What follows the parentheses then follows what is in them. */
     | [Tile({ children: [child], _ } as t), ...rest]
-        when is_added(t) && List.exists(child, ~f=lacks_end) =>
+        when
+          is_added(t)
+          && List.exists(child, ~f=lacks_end(~is_item=can_be_item(acc))) =>
       let inside = is_exact ? List.append(child, rest) : spaced(child, rest);
       switch (acc) {
       | [last, ...before] => go(before, spaced([last], inside))
@@ -5498,6 +5510,24 @@ let rec strip_synthesized_shards =
           shards: orig,
           children: kept_slots(orig),
         };
+        /* Where the form is read around one before its first delimiter that
+           lacks its closing one, or all that would follow it, a blank line has
+           ended that one: `case`, `)`. */
+        let is_cut = (i, p: Piece.t): bool =>
+          switch (p) {
+          | Tile(t) =>
+            !Tile.has_end(Right, t)
+            && (
+              i == 0
+              || Nib.Shape.equal(snd(Tile.mold(t).nibs).shape, Convex)
+            )
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false
+          };
+        let before =
+          !is_exact && List.existsi(last_line(List.rev(before)), ~f=is_cut)
+            ? before @ newlines(~blank=true, ()) : before;
         let emitted = join([before, [Piece.Tile(kept_tile)], after]);
         let acc =
           if (is_exact || first == 0) {
@@ -5518,17 +5548,23 @@ let rec strip_synthesized_shards =
           } else {
             append_spaced(~secondary, acc, emitted);
           };
+        let takes_operand =
+          switch (snd(Tile.shapes(t))) {
+          | Concave(_) => true
+          | Convex => false
+          };
         let (acc, rest) =
           present(last_shard)
-            ? (acc, rest)
+            /* On the next line, the last operand would be read apart from the
+               form: `if x else 1`, and `x]` below it. */
+            ? (
+              acc,
+              !is_exact && takes_operand ? without_line_break(rest) : rest,
+            )
             : after_missing_end(
                 acc,
                 ~form=kept_tile,
-                ~takes_operand=
-                  switch (snd(Tile.shapes(t))) {
-                  | Concave(_) => true
-                  | Convex => false
-                  },
+                ~takes_operand,
                 ~has_prefix=!List.is_empty(tok(last_shard)),
                 rest,
               );
