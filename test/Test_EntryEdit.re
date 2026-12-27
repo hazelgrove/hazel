@@ -20,6 +20,12 @@ let expect = (src, ns, op, want) => {
 };
 let examples = () => {
   expect(
+    "module M = {\n  let a = 1;\n      let b = 2\n} in\nM.a",
+    [1],
+    at => E.Move(After(at(0))),
+    "module M = {\n      let b = 2\n} in\nlet a = 1 in\nM.a",
+  );
+  expect(
     "case 1 | 1 => let a = 1 in let b = 2 in b | _ => 0 end",
     [1],
     _ => E.Delete,

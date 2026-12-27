@@ -236,7 +236,15 @@ let render = (~permutation=false, b, items) => {
           permutation
             ? slots[k].gap
             : k == 0
-                ? first_gap
+                ? switch (first_gap, i.gap) {
+                  /* When the first member leaves, the next line already
+                     has its own indentation. Keep its pieces, including
+                     the boundary before any attached blank lines. */
+                  | ([a, ..._], [b, ..._])
+                      when Piece.is_linebreak(a) && Piece.is_linebreak(b) =>
+                    i.gap
+                  | _ => first_gap
+                  }
                 : List.is_empty(i.gap) || phys_equal(i.gap, first_gap)
                     ? fresh_gap(i.col) : i.gap;
         /* The first newline is a boundary. If the item starts with
