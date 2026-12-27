@@ -18,10 +18,9 @@ open Test_Statics_Prelude;
 
 type member =
   | ValueMember
-  | TypeMember
-  | Submodule;
-
-type ty =
+  | TypeMember(list(string), option(ty))
+  | Submodule
+and ty =
   | Int
   | Var(string)
   | List(ty)
@@ -112,16 +111,19 @@ let parts = (t: ty): list((bool, ty, ty => ty)) => {
       (true, a, (a => Extend(a, b))),
       (true, b, (b => Extend(a, b))),
     ]
-  | Signature(member, t) => [
-      (
-        switch (member) {
-        | TypeMember => false
-        | ValueMember
-        | Submodule => true
-        },
-        t,
-        (t => Signature(member, t)),
-      ),
+  | Signature(TypeMember(params, later), t) => [
+      (false, t, (t => Signature(TypeMember(params, later), t))),
+      ...Option.to_list(later)
+         |> List.map(~f=ty =>
+              (
+                true,
+                ty,
+                (ty => Signature(TypeMember(params, Some(ty)), t)),
+              )
+            ),
+    ]
+  | Signature((ValueMember | Submodule) as member, t) => [
+      (true, t, (t => Signature(member, t))),
     ]
   | Entry(Record(ts), l) => entries(ts, ts => Entry(Record(ts), l))
   /* What a module exports is no type of its own. */
@@ -131,6 +133,8 @@ let parts = (t: ty): list((bool, ty, ty => ty)) => {
 
 module Print = {
   let commas = String.concat(~sep=", ");
+
+  let parameters = xs => List.is_empty(xs) ? "" : "(" ++ commas(xs) ++ ")";
 
   let rec typ =
     fun
@@ -161,22 +165,25 @@ module Print = {
       ++ ")"
     | Extend(a, b) => "(" ++ typ(a) ++ " ... " ++ typ(b) ++ ")"
     | Signature(member, t) => {
-        let head =
+        let item =
           switch (member) {
-          | ValueMember => "let x : "
-          | TypeMember => "type Z = "
-          | Submodule => "module M : "
+          | ValueMember => "let x : " ++ typ(t)
+          | TypeMember(params, later) =>
+            "type Z"
+            ++ parameters(params)
+            ++ " = "
+            ++ typ(t)
+            ++ Option.value_map(later, ~default="", ~f=t =>
+                 "; let x : " ++ typ(t)
+               )
+          | Submodule => "module M : " ++ typ(t)
           };
-        "{ " ++ head ++ typ(t) ++ " }";
+        "{ " ++ item ++ " }";
       }
     | Entry(t, l) => typ(t) ++ "." ++ l;
 
   let decl = ({ name, params, def, _ }) =>
-    "type "
-    ++ name
-    ++ (List.is_empty(params) ? "" : "(" ++ commas(params) ++ ")")
-    ++ " = "
-    ++ typ(def);
+    "type " ++ name ++ parameters(params) ++ " = " ++ typ(def);
 
   let item =
     fun
@@ -260,6 +267,24 @@ module Gen = {
     };
   };
 
+  /* u and v do not capture a generated name of t. The recursive
+     mention and the later use both require the declared arity. */
+  let family = (t, rs) => {
+    let ps = List.take(["u", "v"], 1 + int_bound(1, rs));
+    let call = arg => Ap(Var("Z"), List.map(ps, ~f=x => Some(arg(x))));
+    Signature(
+      TypeMember(ps, Some(call(_ => Int))),
+      Tuple(t, List(call(x => Var(x)))),
+    );
+  };
+  let signature = (t, rs) =>
+    switch (int_bound(3, rs)) {
+    | 0 => Signature(ValueMember, t)
+    | 1 => Signature(Submodule, t)
+    | 2 => Signature(TypeMember([], None), t)
+    | _ => family(t, rs)
+    };
+
   let rec typ = (env, k: TypKind.t, fuel, rs): ty => {
     let k = env.wild && one_in(8, rs) ? kind(rs) : k;
     let fuel = fuel - 1;
@@ -340,13 +365,7 @@ module Gen = {
                 Record([("y", part(env, rs))]),
               )
           ),
-          (
-            rs =>
-              Signature(
-                oneof_list([ValueMember, TypeMember, Submodule], rs),
-                part(env, rs),
-              )
-          ),
+          (rs => signature(part(env, rs), rs)),
         ]
       };
     let common = [
@@ -452,6 +471,30 @@ module Gen = {
     entries: [],
   };
 
+  /* In a quick case concentrate on one declaration or annotation.
+     A signature puts both uses of a member in that single annotation.
+     Exercise erasure in each proper position also when little is drawn. */
+  let short_program = (~wild, rs) => {
+    let env = empty(wild);
+    let t = typ(env, Type, 1, rs);
+    let ill: ty = Abs(["u"], t);
+    switch (int_bound(7, rs)) {
+    | 0 when wild => [Annotation(List(ill))]
+    | 1 when wild => [Annotation(Arrow(Int, ill))]
+    | 2 when wild => [Annotation(Tuple(ill, Int))]
+    | 3 => [Annotation(family(t, rs))]
+    | 4 => [
+        Alias({
+          name: "T",
+          params: [],
+          def: t,
+          kind: Type,
+        }),
+      ]
+    | _ => [Annotation(t)]
+    };
+  };
+
   let program = (~wild, rs): list(item) => {
     let env = empty(wild);
     let rec go = (n, env) =>
@@ -528,12 +571,8 @@ module Shrink = {
     <+> QCheck.Shrink.list_elems(item, items);
 };
 
-let arb_program = (~wild) =>
-  QCheck.make(
-    Gen.program(~wild),
-    ~print=Print.program,
-    ~shrink=Shrink.program,
-  );
+let arb_program = gen =>
+  QCheck.make(gen, ~print=Print.program, ~shrink=Shrink.program);
 
 let parse = items =>
   Test_Statics_ParameterizedTypes.parse_menhir_exp(Print.program(items));
@@ -562,7 +601,7 @@ let says = (info: Info.typ, what) =>
   QCheck.Test.fail_reportf("%s: %s", Typ.pretty_print(info.user_term), what);
 
 /* The kind recorded for the name of each declaration. The names of `rec` types,
-   which begin with R or S, and signature members Z are left out. */
+   which begin with R or S, are left out. */
 let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
   Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data, kinds) =>
     switch ((data: Info.t)) {
@@ -571,7 +610,7 @@ let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
         message: Some(TPatOk(TypeAlias({ name, kind }))),
         _,
       })
-        when !List.mem(['R', 'S', 'Z'], name.[0], ~equal=Char.equal) => [
+        when !List.mem(['R', 'S'], name.[0], ~equal=Char.equal) => [
         (name, kind),
         ...kinds,
       ]
@@ -585,26 +624,50 @@ let show_kinds = kinds =>
   |> List.sort(~compare=String.compare)
   |> String.concat(~sep="; ");
 
+/* All generated member definitions have a proper result. Include
+   members nested inside an annotation or another declaration. */
+let rec member_kinds = (t: ty) => {
+  let children =
+    List.concat_map(parts(t), ~f=((_, t, _)) => member_kinds(t));
+  switch (t) {
+  | Signature(TypeMember(ps, _), _) => [
+      ("Z", TypKind.of_param_count(List.length(ps))),
+      ...children,
+    ]
+  /* No other type introduces an alias. */
+  | _ => children
+  };
+};
+let declared = d => [(d.name, d.kind), ...member_kinds(d.def)];
+
 let qcheck_well_kinded =
   QuickAndSlow.law(
-    ~quick=14,
+    ~quick=50,
     ~count=500,
     "A type made for a kind has it, and no kind error",
-    arb_program(~wild=false),
+    ~slow_cases=arb_program(Gen.program(~wild=false)),
+    arb_program(Gen.short_program(~wild=false)),
     items => {
       let m = statics(parse(items));
       List.iter(types_in(m), ~f=info =>
         if (has_kind_mark(info)) {
           says(info, "has a kind error");
+        } else {
+          /* A member's uses, including in later items, must know its kind. */
+          switch (info.user_term.term, info.typ_kind) {
+          | (Var(x), Unknown) when String.equal(TyVar.written(x), "Z") =>
+            says(info, "lost the kind of the member")
+          | _ => ()
+          };
         }
       );
       let made =
         List.concat_map(items, ~f=item =>
           switch (item) {
-          | Alias(d) => [(d.name, d.kind)]
-          | Module(_, ds) => List.map(ds, ~f=d => (d.name, d.kind))
-          | Annotation(_)
-          | Use(_) => []
+          | Alias(d) => declared(d)
+          | Module(_, ds) => List.concat_map(ds, ~f=declared)
+          | Annotation(t)
+          | Use(t) => member_kinds(t)
           }
         )
         |> show_kinds;
@@ -689,19 +752,22 @@ let qcheck_one_mark = {
     "TypParamApplyArityMismatch",
     "TypParamApplyNonArrowKind",
   ];
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=500,
-    "One kind error gives one mark, and leaves the others as they are",
+  let cases = gen =>
     QCheck.make(
-      QCheck.Gen.(pair(Gen.program(~wild=false), int_bound(10_000))),
+      QCheck.Gen.(pair(gen, int_bound(10_000))),
       ~print=
         case => {
           let (items, broken) = break_(case);
           Print.program(Option.value(broken, ~default=items));
         },
       ~shrink=QCheck.Shrink.(pair(Shrink.program, int)),
-    ),
+    );
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=500,
+    "One kind error gives one mark, and leaves the others as they are",
+    ~slow_cases=cases(Gen.program(~wild=false)),
+    cases(Gen.short_program(~wild=false)),
     case => {
       let (items, broken) = break_(case);
       QCheck.assume(Option.is_some(broken));
@@ -745,10 +811,11 @@ let has_hole =
 
 let qcheck_recorded =
   QuickAndSlow.law(
-    ~quick=14,
+    ~quick=50,
     ~count=500,
     "The recorded kind of a type is that it has in its scope, and what is marked is erased",
-    arb_program(~wild=true),
+    ~slow_cases=arb_program(Gen.program(~wild=true)),
+    arb_program(Gen.short_program(~wild=true)),
     items => {
       let m = statics(parse(items));
       let infos = types_in(m);
@@ -854,29 +921,32 @@ let taking_from_a_parameter = {
       ++ ", c=Int) } in let x : D.F(D) = ? in x",
   ];
   let wrap = (ty, (before, after)) => before ++ ty ++ after;
-  let gen =
+  let gen = depth =>
     QCheck.Gen.(
-      let ways = list_size(int_range(0, 3), oneof_list(around));
+      let ways = list_size(int_range(0, depth), oneof_list(around));
       let* inside = ways;
       let* take = oneof_list(takes);
       let* outside = ways;
       /* What is taken is a `?`, and to take from that is no other error. */
       let* again = oneof_list([("", ""), ...takes]);
       let+ program = oneof_list(programs);
-      "type Id(q) = q in type First(q, r) = q in type At(q) = (b=q) in "
-      ++ program(
-           List.fold(
-             inside @ [take] @ outside @ [again],
-             ~init="p",
-             ~f=wrap,
-           ),
-         )
+      let ty =
+        List.fold(inside @ [take] @ outside @ [again], ~init="p", ~f=wrap);
+      /* Only check the helper declarations this program uses. */
+      let define = (name, definition) =>
+        String.is_substring(ty, ~substring=name ++ "(")
+          ? "type " ++ name ++ definition ++ " in " : "";
+      define("Id", "(q) = q")
+      ++ define("First", "(q, r) = q")
+      ++ define("At", "(q) = (b=q)")
+      ++ program(ty)
     );
   QuickAndSlow.law(
     ~quick=40,
     ~count=1000,
     "What is taken from a parameter is one error, however the parameter is written",
-    QCheck.make(gen, ~print=Fn.id),
+    ~slow_cases=QCheck.make(gen(3), ~print=Fn.id),
+    QCheck.make(gen(1), ~print=Fn.id),
     program => {
       /* Parentheses show the marks of what is in them too. */
       let before = TypWalk.work^;

@@ -74,7 +74,7 @@ let form = (t: K.ty) =>
   | Poly(_) => "poly"
   | Rec(_) => "rec"
   | Signature(ValueMember, _) => "sig let"
-  | Signature(TypeMember, _) => "sig type"
+  | Signature(TypeMember(_), _) => "sig type"
   | Signature(Submodule, _) => "sig module"
   | Abs(_) => "abs"
   | Int
@@ -92,6 +92,57 @@ let read = t =>
   /* The text is an annotation, so any other form is a fault of the reader. */
   | _ => failwith("expected a type annotation")
   };
+
+/* An alias must demand its own entry to discover its head. In a
+   recursive tuple only the selected field should count. */
+let own_entry = rs => {
+  let label = QCheck.Gen.oneof_list(["x", "y"], rs);
+  let own: K.ty = Entry(Var("Z"), label);
+  let z: K.ty = Var("Z");
+  let applied: K.ty = Ap(z, [Some(Var("p"))]);
+  let ps = K.Gen.params(QCheck.Gen.int_range(1, 3, rs), rs);
+  let count = QCheck.Gen.int_range(1, List.length(ps), rs);
+  let args = List.map(ps, ~f=p => Some(K.Var(p)));
+  let slots =
+    QCheck.Gen.shuffle_list(
+      List.init(count, ~f=_ => None) @ List.drop(args, count),
+      rs,
+    );
+  let partial: K.ty = Ap(z, slots);
+  let deferred: K.ty =
+    Ap(
+      QCheck.Gen.bool(rs) ? partial : Parens(partial),
+      List.take(args, count),
+    );
+  let next: K.ty = QCheck.Gen.bool(rs) ? Var("R") : Entry(Var("R"), "b");
+  let rec_entry: K.ty =
+    Entry(
+      Rec("R", Record([("b", Record([("c", own), ("e", next)]))])),
+      "b",
+    );
+  QCheck.Gen.oneof_list(
+    [
+      ([], K.Entry(Entry(Record([("a", z)]), "a"), label)),
+      ([], Entry(Record([("a", own)]), "a")),
+      ([], Entry(Signature(ValueMember, own), "x")),
+      ([], Entry(Ap(Abs(["q"], Var("q")), [Some(z)]), label)),
+      ([], Abs(["p"], Entry(applied, label))),
+      (
+        ["p"],
+        Abs(["q"], Entry(Ap(applied, [Some(Var("q"))]), label)),
+      ),
+      ([], Rec("R", own)),
+      (["p"], Rec("R", Entry(applied, label))),
+      ([], Entry(rec_entry, "c")),
+      ([], Entry(z, "?")),
+      (["p"], Entry(applied, "?")),
+      (["p"], Entry(Ap(Ap(z, [None]), [Some(Var("p"))]), label)),
+      (ps, Entry(deferred, label)),
+      (ps, Extend(deferred, Record([("c", Int)]))),
+    ],
+    rs,
+  );
+};
 
 /* No binder in Gen.typ binds Unbound, Option or Target. A type function
    alone can define a type member, or be the body of a rec or abs (which
@@ -118,21 +169,8 @@ let wrong = (~proper, rs) => {
     let item = G.Sig.sig_let(G.Pat.asc(G.Pat.wild(), read(x)));
     ("missing name", Typ.fresh(Sig([item])));
   | 9 =>
-    let label = QCheck.Gen.oneof_list(["x", "y"], rs);
-    let own: K.ty = Entry(Var("Z"), label);
-    /* Select a field to get the definition itself. A tuple containing
-       a recursive field is a different case: it already has a shape. */
-    let def: K.ty =
-      QCheck.Gen.oneof_list(
-        [
-          K.Entry(Entry(Record([("a", Var("Z"))]), "a"), label),
-          Entry(Record([("a", own)]), "a"),
-          Entry(Signature(ValueMember, own), "x"),
-          Entry(Ap(Abs(["q"], Var("q")), [Some(Var("Z"))]), label),
-        ],
-        rs,
-      );
-    ("own entry", read(Signature(TypeMember, def)));
+    let (params, def) = own_entry(rs);
+    ("own entry", read(Signature(TypeMember(params, None), def)));
   | _ => (
       "malformed",
       G.Typ.unknown(
