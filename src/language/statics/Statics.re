@@ -4957,7 +4957,17 @@ and type_decl_to_info_map =
       decl.def,
       m,
     );
-  m;
+  /* The definition is where a type that needs its own entries has its error, and
+     no use of it: a use cannot tell this from a hole in the definition. */
+  List.fold(TypeDecl.needs_entries_of_itself(decl), ~init=m, ~f=(m, ty) =>
+    switch (Map.lookup(Typ.rep_id(ty), m)) {
+    | Some(info) when List.is_empty(Info.marks_of(info)) =>
+      append_mark_typ(m, ty, [TypWantProduct(ty)])
+      |> Option.value(~default=m)
+    | Some(_)
+    | None => m
+    }
+  );
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
    it refers to as resolve_vars resolved it, and its binders, named apart
@@ -5075,18 +5085,6 @@ and resolved_utyp_to_info_map_once =
       | [] => ok(o)
       | [mark, ..._] => err(mark)
       };
-    /* Where entries are taken from this type, it is asked what it is, however
-       it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
-       type may have them, or has its error where it is written; but one is also
-       unknown as it has no value yet: `P` in `P.b` after `type P(a) = (b=a)`. */
-    let has_entries = (message: Typ.t => Message.ok_typ) => {
-      let found = shape(m, utyp);
-      switch (Typ.tuple_type(found)) {
-      | Entries(_)
-      | MayBeTuple => ok_of_kind(message(found))
-      | NoTuple => err(TypWantProduct(found))
-      };
-    };
     switch (expects, utyp.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (
@@ -5102,8 +5100,7 @@ and resolved_utyp_to_info_map_once =
               unnormalized: utyp,
               whnormalized: ty',
             });
-          TypExpectation.equal(expects, ProductExpected)
-            ? has_entries(_ => entry) : ok_of_kind(entry);
+          ok_of_kind(entry);
         | None =>
           ok(
             Message.TypeUnderdetermined(
@@ -5180,7 +5177,6 @@ and resolved_utyp_to_info_map_once =
           ),
         )
       }
-    | (ProductExpected, _) => has_entries(ty => Message.Type(ty))
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
@@ -5189,7 +5185,7 @@ and resolved_utyp_to_info_map_once =
     | (VariantExpected(Duplicate, _), Var(name))
     | (ConstructorExpected(Duplicate, _), Var(name)) =>
       err(TypDuplicateConstructor(TyVar.written(name)))
-    | (TypeExpected | AnyKindExpected, Var(name)) =>
+    | (TypeExpected | AnyKindExpected | ProductExpected, Var(name)) =>
       let kind_marks = kind_marks_for_expected_type(~expects, typ_kind);
       switch (Ctx.is_alias(ctx, name)) {
       | false =>
@@ -5221,12 +5217,15 @@ and resolved_utyp_to_info_map_once =
       };
     | (ConstructorExpected(_), _)
     | (VariantExpected(_), _) => err(TypWantConstructorFoundType(utyp))
-    | (TypeExpected | AnyKindExpected, TypTuple(_)) =>
+    | (TypeExpected | AnyKindExpected | ProductExpected, TypTuple(_)) =>
       /* `TypTuple` is the multi-arg bundle inside a `TypParamAp` —
          not a stand-alone type. Elements are checked at the
          enclosing `TypParamAp` site. */
       ok(Message.Default)
-    | (TypeExpected | AnyKindExpected, TypParamAp(fn, _arg)) =>
+    | (
+        TypeExpected | AnyKindExpected | ProductExpected,
+        TypParamAp(fn, _arg),
+      ) =>
       /* `T(a, …)` parses as `TypParamAp(T, TypTuple([a, …]))`;
          single-arg `T(a)` arrives as `TypParamAp(T, a)`. We treat
          the latter as a length-1 list against the callee's kind. A
@@ -5296,7 +5295,7 @@ and resolved_utyp_to_info_map_once =
                 },
             }),
           );
-        } else if (TypExpectation.equal(expects, TypeExpected)
+        } else if (!TypExpectation.equal(expects, AnyKindExpected)
                    && !TypKind.consistent(applied, TypKind.Type)) {
           err(
             Mark.TypKindMismatch({
@@ -5314,7 +5313,7 @@ and resolved_utyp_to_info_map_once =
       };
     /* Where a type is expected, a form with no rule of its own above is judged
        by its kind alone. */
-    | (TypeExpected | AnyKindExpected, _) =>
+    | (TypeExpected | AnyKindExpected | ProductExpected, _) =>
       ok_of_kind(
         switch (typ_kind) {
         | Arrow(_) => Message.TypeFunction(utyp, typ_kind)
@@ -5322,6 +5321,28 @@ and resolved_utyp_to_info_map_once =
         | Unknown => Message.Type(utyp)
         },
       )
+    };
+  };
+  /* The status of a type that entries are taken from, given the one it has as
+     any type. It is asked what it is, however it is written: `(b=p).b` is the
+     parameter `p`, which has none. An unknown type may have them, if it is a
+     hole or has its error where it is written, as `A` has in its definition
+     `type A = A.b` (type_decl_to_info_map). */
+  let status_with_entries =
+      (status: (list(Mark.t), option(Message.ok_typ)), m)
+      : (list(Mark.t), option(Message.ok_typ)) => {
+    let found = shape(m, utyp);
+    switch (Typ.tuple_type(found), status) {
+    | (NoTuple, _) => ([TypWantProduct(found)], None)
+    | (Entries(_) | MayBeTuple, ([_, ..._], _)) => status
+    | (Entries(_) | MayBeTuple, ([], message)) =>
+      switch (utyp.term) {
+      /* Says which entry it is, or why it is unknown. */
+      | ProdProjection(_)
+      | ProdExtension(_) => ([], message)
+      /* Whatever else it is, what it is shown as is the type with entries. */
+      | _ => ([], Some(Message.Type(found)))
+      }
     };
   };
   let add_with_status =
@@ -5366,7 +5387,12 @@ and resolved_utyp_to_info_map_once =
         m,
       ) => {
     let (marks, ok_msg) =
-      status_for_node(~expects, ~typ_kind, ~ap_kinds?, utyp, m);
+      status_for_node(~expects, ~typ_kind, ~ap_kinds?, utyp, m)
+      |> (
+        status =>
+          TypExpectation.equal(expects, ProductExpected)
+            ? status_with_entries(status, m) : status
+      );
     add_with_status(
       ~expects,
       ~typ_kind,
@@ -5764,7 +5790,7 @@ and utpat_to_info_map =
      `duplicate_binders`: names bound more than once by the enclosing
      binder list (`poly a, a`) or alias head (`type E(a, a)`); a `Var`
      among them is marked, as duplicate pattern variables are. */
-  let ids = IdTagged.(own_ids(ids(utpat)));
+  let ids = IdTagged.ids(utpat);
   let term = IdTagged.term_of(utpat);
   let rec status_for_node =
           (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
@@ -5925,7 +5951,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: IdTagged.place(param),
+                  id: TPat.rep_id(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -5969,7 +5995,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: IdTagged.place(tp),
+                  id: TPat.rep_id(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -6214,6 +6240,26 @@ and sig_to_info_map =
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+    /* An item has no marks, so what stands beside one, e.g. `B : T` in
+       `module A B : T`, is marked itself, as what is broken of its sort is. */
+    let mark = (tm: Any.t): Mark.t =>
+      switch (tm) {
+      | Typ(_) => TypParseFailure
+      | TPat(_) => TPatNotAVar(Other)
+      | Exp(_)
+      | Pat(_)
+      | Rul(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Label(_)
+      | Drv(_)
+      | Any () => IsMulti
+      };
+    let m =
+      List.fold(tms, ~init=m, ~f=(m, tm) =>
+        append_mark_any(m, tm, [mark(tm)])
+      );
     (CoCtx.union(co_ctxs), Sig(s_term), add_sig_info(m));
   | SigLet(p) =>
     let hole_co_ctx =
@@ -6243,6 +6289,8 @@ and sig_to_info_map =
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }
+/* A module's name, with its type or without, is checked as the pattern it is
+   (MPat.to_pat), and shown as a module's name, with that pattern's marks. */
 and mpat_to_info_map =
     (
       ~only_type,
@@ -6253,44 +6301,53 @@ and mpat_to_info_map =
       m: Map.t,
     )
     : (CoCtx.t, Any.t, Map.t) => {
-  let ids = IdTagged.ids(mp_term);
-  let cls = Cls.MPat(MPat.cls_of_term(mp_term.term));
-  let add_mpat_info = m =>
+  let (_, _, m) =
+    upat_to_info_map(
+      ~only_type,
+      ~is_synswitch=false,
+      ~co_ctx=
+        CoCtx.singleton(
+          "$hole",
+          IdTagged.rep_id(mp_term),
+          Unknown(Internal) |> Typ.temp,
+        ),
+      ~ancestors,
+      ~ctx,
+      ~probe_ids,
+      MPat.to_pat(mp_term),
+      m,
+    );
+  let rec show_as_name = (~ancestors, mp: MPat.t, m) => {
+    let m =
+      switch (mp.term) {
+      | Asc(inner, _) =>
+        show_as_name(
+          ~ancestors=[IdTagged.rep_id(mp), ...ancestors],
+          inner,
+          m,
+        )
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Var(_) => m
+      };
     add_info(
-      ids,
+      IdTagged.ids(mp),
       InfoMPat({
-        id: IdTagged.rep_id(mp_term),
-        user_term: mp_term,
-        cls,
+        id: IdTagged.rep_id(mp),
+        user_term: mp,
+        cls: MPat(MPat.cls_of_term(mp.term)),
         sort: MPat,
         ctx,
         ancestors,
-        marks: [],
+        marks:
+          Id.Map.find(m, IdTagged.rep_id(mp))
+          |> Option.value_map(~default=[], ~f=Info.marks_of),
       }),
       m,
     );
-  switch (mp_term.term) {
-  | Invalid(_)
-  | EmptyHole
-  | Var(_) => (CoCtx.empty, MPat(mp_term), add_mpat_info(m))
-  | MultiHole(tms) =>
-    let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
-    (CoCtx.union(co_ctxs), MPat(mp_term), add_mpat_info(m));
-  | Asc(inner, typ) =>
-    let (_, _, m) =
-      any_to_info_map(
-        ~only_type,
-        ~ctx,
-        ~ancestors,
-        ~probe_ids,
-        MPat(inner),
-        m,
-      );
-    let (_, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, Typ(typ), m);
-    (CoCtx.empty, MPat(mp_term), add_mpat_info(m));
   };
+  (CoCtx.empty, MPat(mp_term), show_as_name(~ancestors, mp_term, m));
 }
 /* ~marks are the errors only the label's context can see, like a label
    the analyzed type doesn't have */
