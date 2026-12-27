@@ -112,6 +112,16 @@ let divide = (s, root, z) =>
     );
   };
 
+let pane_statics = (syntax: CachedSyntax.t, statics: CachedStatics.t) => {
+  let here = List.filter(~f=id => Id.Map.mem(syntax.term_data, id));
+  {
+    ...statics,
+    error_ids: here(statics.error_ids),
+    warning_ids: here(statics.warning_ids),
+    catch_up: None,
+  };
+};
+
 /* The whole editor already did the type check and evaluation. A copy
    needs layout for local clicks and selections. Keep the binding and
    call information even for ids outside it. Never catch up on a copy. */
@@ -192,13 +202,7 @@ let refresh = (previous, whole: CellEditor.Model.t) => {
                 },
                 syntax,
               );
-            let here = List.filter(~f=here);
-            let statics = {
-              ...w.statics,
-              error_ids: here(w.statics.error_ids),
-              warning_ids: here(w.statics.warning_ids),
-              catch_up: None,
-            };
+            let statics = pane_statics(syntax, w.statics);
             /* The column that up and down keep to is the caret's: an edit of
                the program has cleared it there, not on the copy. */
             let state =
@@ -318,7 +322,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
     let (scope, _, _, _) = scope(s, result.model.editor.editor);
     focus(select(scope, id), result.model);
   };
-  let put = (id, local: CodeEditable.Model.t) => {
+  let put = (~whole=whole, id, local: CodeEditable.Model.t) => {
     let w = whole.editor.editor;
     let (s, root, z, put_back) = scope(s, w);
     let (_, _, place) = divide(s, root, z);
@@ -436,7 +440,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
     | Some(local) =>
       let was_active = active(s, id);
       let s = select(s, id);
-      let with_pane = local => {
+      let with_pane = (~s=s, local) => {
         ...s,
         panes:
           List.map(s.panes, ~f=((i, m)) =>
@@ -444,8 +448,39 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
           ),
       };
       let navigate = () => {
+        /* A pane never catches up on its own fragment, so catch up on
+           the whole program when a local query (e.g. menu or smart
+           selection) needs current statics. */
+        let (s, local, whole) =
+          if (CachedStatics.outdated(whole.editor.statics)
+              && CodeEditable.Update.reads_statics(a, local)) {
+            let statics =
+              CachedStatics.up_to_date(
+                whole.editor.editor.state.zipper,
+                whole.editor.statics,
+              );
+            let whole = {
+              ...whole,
+              editor: {
+                ...whole.editor,
+                statics,
+              },
+            };
+            let refresh_pane = (p: CodeEditable.Model.t) => {
+              ...p,
+              statics: pane_statics(p.editor.syntax, statics),
+            };
+            let s = {
+              ...s,
+              panes:
+                List.map(s.panes, ~f=((i, p)) => (i, refresh_pane(p))),
+            };
+            (s, refresh_pane(local), whole);
+          } else {
+            (s, local, whole);
+          };
         let* local = CodeEditable.Update.update(~settings, a, local);
-        (with_pane(local), put(id, local));
+        (with_pane(~s, local), put(~whole, id, local));
       };
       /* The hidden braces are outside the editable range. Check on
          the module, since a member edge can be well inside it. */
