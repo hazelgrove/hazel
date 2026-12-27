@@ -4,8 +4,8 @@ open Web;
 
 /* Undo and redo, on random programs, edits and rows of undos and redos: the
    page restored is the page that was there, kept whole beside the history: the
-   program, caret and selection, the types and errors, and the results once
-   evaluation is done. An undo entry drops much of its page (History.slim) and
+   slide, program, caret and selection, the types and errors, and the results once
+   evaluation is done, including steps and proof verdicts. An undo entry drops much of its page (History.slim) and
    leaves it to be made again.
 
    The page runs as in the browser (Main.apply): each action is an update and a
@@ -128,7 +128,11 @@ let finished = (page: Page.Model.t): Page.Model.t => {
       waiting := true;
       {
         ...c,
-        result: EvalResult.Model.init,
+        result: {
+          ...EvalResult.Model.init,
+          display: c.result.display,
+          theorems: c.result.theorems,
+        },
       };
     } else {
       c;
@@ -169,7 +173,21 @@ let cells = (page: Page.Model.t): list(CellEditor.Model.t) => {
     found := [c, ...found^];
     c;
   };
-  ignore(Editors.Model.map_editors(~cell=note, page.editors));
+  /* Only the current slide is calculated. The others may still hold
+     placeholders, including after undo. */
+  let current = (m: ScratchMode.Model.t): ScratchMode.Model.t => {
+    current: 0,
+    scratchpads: [List.nth_exn(m.scratchpads, m.current)],
+  };
+  let shown: Editors.Model.t =
+    switch (page.editors) {
+    | Scratch(m) => Scratch(current(m))
+    | Documentation(m) => Documentation(current(m))
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => page.editors
+    };
+  ignore(Editors.Model.map_editors(~cell=note, shown));
   List.rev(found^);
 };
 let statics_of = (c: CodeEditable.Model.t): CachedStatics.t =>
@@ -378,13 +396,20 @@ let zipper_faults = (kept: Zipper.t, now: Zipper.t): list(string) => {
 
 /* What the page shows at once. */
 let shown_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
-  zip_with(
-    "editors",
-    (a: Editor.t, b: Editor.t) =>
-      zipper_faults(a.state.zipper, b.state.zipper),
-    editors(kept),
-    editors(now),
+  (
+    String.equal(
+      Editors.Model.editor_key(kept.editors),
+      Editors.Model.editor_key(now.editors),
+    )
+      ? [] : ["another slide or mode"]
   )
+  @ zip_with(
+      "editors",
+      (a: Editor.t, b: Editor.t) =>
+        zipper_faults(a.state.zipper, b.state.zipper),
+      editors(kept),
+      editors(now),
+    )
   @ (
     Poly.equal(kept.selection, now.selection)
       ? [] : ["another cell is selected"]
@@ -419,6 +444,27 @@ let show_probes = (r: Refractors.t): string => {
     ids(Id.Map.keys(r.multis.ephemerals)),
   );
 };
+/* Compare the steps the user took and the verdict calculated for them.
+   The theorem map also remembers proofs no longer in the program. */
+let proofs = (result: EvalResult.Model.t) => {
+  let steps = s => (
+    Test_Undo.steps_of(s),
+    StepperView.Model.get_validity(s),
+  );
+  let display =
+    switch (result.display) {
+    | Evaluation(_) => None
+    | Stepper(s) => Some(steps(s))
+    };
+  let thms = result.theorems;
+  let visible =
+    Util.Calc.get_saved([], thms.thms)
+    |> List.map(~f=id =>
+         (id, steps(Id.Map.find_exn(thms.thm_map, id).stepper_view))
+       );
+  (display, visible);
+};
+
 /* What it shows when all is done. */
 let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
   shown_faults(~kept, now)
@@ -427,6 +473,10 @@ let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
       (a: CellEditor.Model.t, b: CellEditor.Model.t) => {
         let (due, now) = (probes(a), probes(b));
         outcome_faults(b.editor.statics.term, outcome_of(a), outcome_of(b))
+        @ (
+          Poly.equal(proofs(a.result), proofs(b.result))
+            ? [] : ["different steps or verdict"]
+        )
         @ (
           Refractors.equal(due, now)
             ? []
@@ -445,6 +495,11 @@ let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
 type step =
   | Load
   | Edit(Action.t)
+  | Slide(int)
+  | ChangeMode
+  | OpenStepper
+  | Forward
+  | Prove
   | Pause
   | Wait /* until all is done */
   | Undo
@@ -537,29 +592,40 @@ let shares_id = (e: Editor.t): bool =>
   Test_ConfigurationMode.duplicate_ids(Zipper.zip(e.state.zipper)) > 0;
 /* The page after a step, and the one kept of that time if the step went
    back or forth to it. */
-let step = (w: world, step: step): (world, option(Page.Model.t)) =>
+let step = (w: world, step: step): (world, option(Page.Model.t)) => {
+  let record = (~check_slide=false, model: History.Model.t) => {
+    let next =
+      phys_equal(model.undo_stack, w.model.undo_stack)
+        ? {
+          ...w,
+          model,
+        }
+        : {
+          model,
+          undos: [w.model.current, ...w.undos],
+          redos: [],
+        };
+    /* A slide brought back must finish just as it would from scratch,
+       even when switching to it made no history entry. */
+    (next, check_slide ? Some(model.current) : None);
+  };
+  let result = a =>
+    record(act(w.model, Editors(Scratch(CellAction(ResultAction(a))))));
   switch (step, w.undos, w.redos) {
-  | (Load, _, _) => (
-      {
-        ...w,
-        model: act(w.model, Refresh),
-      },
-      None,
+  | (Load, _, _) => record(act(w.model, Refresh))
+  | (Pause, _, _) => record(pause(w.model))
+  | (Wait, _, _) => record(settle(w.model))
+  | (Slide(i), _, _) =>
+    record(~check_slide=true, act(w.model, Test_SaveLeft.slide(i)))
+  | (ChangeMode, _, _) =>
+    record(
+      ~check_slide=true,
+      act(w.model, Test_SaveLeft.switch_mode(Documentation)),
     )
-  | (Pause, _, _) => (
-      {
-        ...w,
-        model: pause(w.model),
-      },
-      None,
-    )
-  | (Wait, _, _) => (
-      {
-        ...w,
-        model: settle(w.model),
-      },
-      None,
-    )
+  | (OpenStepper, _, _) => result(ToggleStepper)
+  | (Forward, _, _) => result(StepperAction(StepForward(0)))
+  | (Prove, _, _) =>
+    result(TheoremsAction(TheoremUpdate(0, StepForward(0))))
   | (Edit(a), _, _) =>
     /* An edit that crashes, now or when statics sees it, leaves the page as it
        was, as CrashHandling does. Other laws are about those. */
@@ -578,19 +644,8 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) =>
         scheduled := [];
         w.model;
       };
-    (
-      phys_equal(model.undo_stack, w.model.undo_stack)
-        ? {
-          ...w,
-          model,
-        }
-        : {
-          model,
-          undos: [w.model.current, ...w.undos],
-          redos: [],
-        },
-      None,
-    );
+
+    record(model);
   | (Undo, [kept, ...undos], _) => (
       {
         model: act(w.model, Globals(Undo)),
@@ -610,6 +665,7 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) =>
   | (Undo, [], _)
   | (Redo, _, []) => (w, None)
   };
+};
 
 let programs =
   Array.append(
@@ -694,9 +750,9 @@ let page_of = (editors: Editors.Model.t): Page.Model.t => {
   explain_this: ExplainThisModel.init,
   selection: Editors.Selection.default_selection(editors),
 };
-let slides = (): ScratchMode.Model.t => {
+let slides = (~others=[], ()): ScratchMode.Model.t => {
   current: 0,
-  scratchpads: [ScratchMode.Scratchpad.blank_code("undo")],
+  scratchpads: [ScratchMode.Scratchpad.blank_code("undo"), ...others],
 };
 /* The first exercise of a kind, with the editor of its answer selected. */
 let exercise = (kind): Page.Model.t => {
@@ -744,13 +800,63 @@ let slow_law = (~count, mode, page) => {
   );
 };
 
-/* For the quick tests: one row of undos and one of redos. */
-let short_cases = cases(~most_edits=12, ~most_rows=1, programs);
+/* Start at the end of a short program and always try both undo and redo. */
+let short_cases = {
+  let draw = Test_RoundtripFuzz.edit_seeds(~number=QCheck.Gen.return(4), ());
+  QCheck.make(
+    ~print=show_steps,
+    QCheck.Gen.map(
+      ns => ("1 + 2", edits(ns) @ [Undo, Redo]),
+      QCheck.gen(draw),
+    ),
+  );
+};
+
+let on_slides = (~other, case) =>
+  Test_SaveLeft.with_clean_store(
+    () => holds(page_of(Scratch(slides(~others=[other], ()))), case),
+    (),
+  );
 
 let example = (name, steps) =>
   Alcotest.test_case(name, `Quick, () =>
     ignore(holds(page_of(Scratch(slides())), ("1 + 2", steps)): bool)
   );
+
+/* Start with a reducible expression or theorem so the step is available.
+   Edit the other slide long enough to evict the proof caches in older entries. */
+let across = {
+  open QCheck.Gen;
+  let+ proof = bool
+  and+ n = int_range(1, 9)
+  and+ depth = int_range(1, 12)
+  and+ mode = bool;
+  let term = string_of_int(n) ++ " + 2";
+  let (program, open_) =
+    proof
+      ? ("theorem t = 1 == 1 in " ++ term, [Prove])
+      : (term, [OpenStepper, Forward]);
+  let repeat = (count, a) => List.init(count, ~f=_ => a);
+  (
+    program,
+    open_
+    @ [
+      Edit(Insert("3")),
+      Pause,
+      Slide(1),
+      Wait,
+      Slide(0),
+      Wait,
+      Slide(1),
+    ]
+    @ repeat(depth, Edit(Insert("4")))
+    @ [Pause, Slide(1)]
+    @ (mode ? [ChangeMode] : [])
+    @ repeat(depth + 4, Undo)
+    @ [Slide(1)]
+    @ repeat(depth + 4, Redo),
+  );
+};
 
 let tests = (
   "UndoLaw",
@@ -762,6 +868,14 @@ let tests = (
     example(
       "undo during an evaluation does not show its result",
       [Edit(Insert("3")), Pause, Undo],
+    ),
+    Alcotest.test_case("return during evaluation", `Quick, () =>
+      ignore(
+        on_slides(
+          ~other=ScratchMode.Scratchpad.blank_code("other"),
+          ("1", [Edit(Insert("2")), Pause, Slide(1), Wait, Slide(0)]),
+        ): bool,
+      )
     ),
   ]
   @ {
@@ -777,6 +891,15 @@ let tests = (
     );
   }
   @ [
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      QCheck.Test.make(
+        ~count=12,
+        ~name="steps and proofs across slides and modes",
+        QCheck.make(~print=show_steps, across),
+        on_slides(~other=ScratchMode.Scratchpad.dormant_code("other")),
+      ),
+    ),
     slow_law(
       ~count=20,
       "Documentation",
