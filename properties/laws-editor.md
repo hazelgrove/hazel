@@ -127,3 +127,19 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 **Inputs.** 20/1500 programs allowing stuck parts, random subset of pending IDs, active display on, first row 0–19 and last up to five rows later (163–215).  
 **Exceptions.** An empty subset or off-page interval is allowed. Placement uses the same TermData function as Highlight.re:990–1031.  
 **For us.** Readable yes | Claims more no for visible ranges | Weak against always returning everything inactive in text order or duplicating each inactive ID consistently.
+
+## Occurrences and labeled entries
+
+### nth_exp finds the term exp_idx counted to (Test_ProofHacks.re:39)
+
+**Statement.** For each expression visited by the expression walk, looking up its occurrence index in the same tree with the same query must return an expression with its representative ID.  
+**Inputs.** 1000 small-name expressions, size parameter 30 (13–44, QCheck_Util.re:47–67).  
+**Exceptions.** None beyond the walk's domain.  
+**For us.** Readable yes | Claims more no | Weak because both sides use `occurrences` (src/language/proof/ProofHacks.re:13–47). Reversing its order swaps the two index meanings in `x + x` and still passes.
+
+### Entries arranged stay as they are (Test_LabeledTuple.re:273)
+
+**Statement.** Arranging numbered entries must agree with name order whenever that returns a result, and arranging again must leave both the first result and its label-filled version unchanged.  
+**Inputs.** 20,000 cases, 2–9 places, usually as many entries, otherwise 0–9, using a, b, c, omitted, open, explicit nonlabel and hole (6–24, 48, 256–286).  
+**Exceptions.** At 184–250 filling only replaces empty or open labels opposite a name at equal lengths. Name order requires distinct matching name sets (src/language/term/TupleEntry.re:512–537).  
+**For us.** Readable yes | Claims more no | Weak against leaving every unequal-length input unchanged. Neither name order nor filling constrains that case.
