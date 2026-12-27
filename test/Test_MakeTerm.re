@@ -1366,8 +1366,16 @@ x",
           check_mod("{ let x = 1 let y = 2 }", [ModLet, ModExp]);
           check_mod(
             "{ let x = 1; type T = Int; module M = {}; ?; 1abc }",
-            [ModLet, ModType, ModuleMod, EmptyHole, EmptyHole],
+            [ModLet, ModType, ModuleMod, EmptyHole, Invalid],
           );
+          let misplaced = bracket_at(ModBody, Typ);
+          switch (
+            parse_seg([tile_at(Exp, ["{", "}"], [[misplaced]])]).term
+          ) {
+          | Module([{ term: ModExp({ term: MultiHole([Sig(_)]), _ }), _ }]) =>
+            ()
+          | _ => Alcotest.fail("expected the signature inside a broken item")
+          };
           check_mod("{ ^^check(true) }", [ModExp]);
           check_mod("{ let x = 1 ^^check(true) }", [ModLet, ModExp]);
           /* Verify the Typ operand in `{ x : Int }` is wrapped in a cross-sort

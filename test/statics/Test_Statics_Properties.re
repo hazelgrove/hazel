@@ -551,14 +551,21 @@ f|},
     ...elaboration_laws,
   ]
   @ [
-    /* Repaired in #3651. At seed 101 of qcheck_types_resolved,
-       status_with_entries replaces TypFreeTypeVariable with TypWantProduct
-       in `? : y.x`. The unbound y then looks like the inner alias. */
-    Test_Evaluator_Prelude.known_fault(
-      "the product check loses the unbound name in a proof type",
+    /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
+       not bound, it looks like the inner alias. */
+    Alcotest.test_case(
+      "The product check keeps the unbound name in a proof type",
+      `Quick,
       () => {
         let exp = parse_exp("(type y = ? in ?) : proof_of ? : y.x end");
-        List.is_empty(unresolved_types(statics_unchecked(exp)));
+        Alcotest.(
+          check(
+            list(string),
+            "unresolved",
+            [],
+            unresolved_types(statics_unchecked(exp)),
+          )
+        );
       },
     ),
   ],
