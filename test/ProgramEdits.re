@@ -293,7 +293,8 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   let f_mod = (continue, item: Mod.t) => {
     switch (item.term) {
     | ModType(p, t) =>
-      types := Id.Map.set(types^, ~key=TPat.rep_id(p), ~data=t)
+      types :=
+        Id.Map.set(types^, ~key=TPat.rep_id(TPat.unwrap_parens(p)), ~data=t)
     /* Only type members define a type to copy. */
     | _ => ()
     };
@@ -305,21 +306,29 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
     switch (t.term) {
     | ProdProjection(_) =>
       let map = Lazy.force(statics);
-      /* As in ImplicitQuantification.means_here, compare the bindings
-         of written names, including any shadowing at the use. */
-      let binding = (ty, x) =>
-        Statics.Map.lookup(Typ.rep_id(ty), map)
-        |> Option.bind(~f=info => Ctx.lookup_in_term(Info.ctx_of(info), x));
+      /* Shadowed modules can have the same written type name. Check
+         the binding site as well as the name statics gives it. */
+      let binding = (ty, x) => {
+        open Util.OptUtil.Syntax;
+        let* info = Statics.Map.lookup(Typ.rep_id(ty), map);
+        let ctx = Info.ctx_of(info);
+        let* name = Ctx.lookup_in_term(ctx, x);
+        let+ id = Ctx.lookup_tvar_id(ctx, name);
+        (name, id);
+      };
       Statics.Map.lookup(Typ.rep_id(t), map)
       |> Option.bind(~f=Statics.Map.binding_site_of(map))
       |> Option.bind(~f=Id.Map.find(types^))
+      /* free_vars skips names inside signatures and proofs. */
       |> Option.filter(~f=ty =>
-           List.for_all(Typ.free_vars(ty), ~f=x =>
-             switch (binding(ty, x), binding(t, x)) {
-             | (Some(a), Some(b)) => TyVar.equal(a, b)
-             | _ => false /* An unresolved name cannot safely travel. */
-             }
-           )
+           !TermBase.holds_other_terms(ty)
+           && List.for_all(Typ.free_vars(ty), ~f=x =>
+                switch (binding(ty, x), binding(t, x)) {
+                | (Some((a, i)), Some((b, j))) =>
+                  TyVar.equal(a, b) && Id.equal(i, j)
+                | _ => false /* An unresolved name cannot safely travel. */
+                }
+              )
          )
       |> Option.map(~f=ty =>
            {

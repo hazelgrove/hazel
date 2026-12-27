@@ -1823,14 +1823,17 @@ and gen_two = (scope, part, types, st) => {
 /* The fast parser has no derivation terms and no names with $, and the other
    parser is slow. So for the fast one a quotation is written as a call, which
    here becomes the quotation, and $ is written d, which starts no other name. */
-let without_quotations = (src: string): string =>
+let without_quotations = (src: string): string => {
+  /* Only encode operands understood by quoted_typ. Leave other
+     derivation types to the full parser. */
+  let atom = {|\(Num\|\$[a-zA-Z][a-zA-Z0-9_']*\)|};
   src
   |> Str.global_replace(
-       Str.regexp({|of_alfa_typ \([^ ]+\) -> \([^ ]+\) end|}),
+       Str.regexp("of_alfa_typ " ++ atom ++ " -> " ++ atom ++ " end"),
        {|of_alfa_typ(\1, \2)|},
      )
   |> Str.global_replace(
-       Str.regexp({|of_alfa_typ \([^ ]+\) end|}),
+       Str.regexp("of_alfa_typ " ++ atom ++ " end"),
        {|of_alfa_typ(\1)|},
      )
   |> Str.global_replace(
@@ -1838,6 +1841,7 @@ let without_quotations = (src: string): string =>
        {|of_alfa_exp(\1, \2)|},
      )
   |> String.tr(~target='$', ~replacement='d');
+};
 let with_quotations = (exp: Exp.t): Exp.t => {
   let named = (x: Var.t): Var.t =>
     switch (String.chop_prefix(x, ~prefix="d")) {

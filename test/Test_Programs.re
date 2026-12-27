@@ -136,6 +136,15 @@ let test_spell_out = () => {
   edits_reach(shadowed, spell, [shadowed]);
   let local = "module M = { type U = Int; type T = U } in (1 : M.T)";
   edits_reach(local, spell, [local]);
+  let modules = ty =>
+    "module N = { type U = Int } in module M = { type T = "
+    ++ ty
+    ++ " } in module N = { type U = String } in (1 : M.T)";
+  edits_reach(modules("N.U"), spell, [modules("Int")]);
+  let proof = "module M = { let x = 1; type T = proof_of x == 1 end } in (? : M.T)";
+  edits_reach(proof, spell, [proof]);
+  let parens = "module M = { type (T) = Int } in ";
+  edits_reach(parens ++ "(1 : M.T)", spell, [parens ++ "(1 : Int)"]);
 };
 
 let test_written_types = () => {
@@ -211,6 +220,12 @@ let test_places = () => {
 };
 
 let test_quoted = () => {
+  let src = "of_alfa_typ a end";
+  Alcotest.(check(bool))(
+    src,
+    true,
+    Exp.fast_equal(AtOnce.exp(src), Programs.parse(src)),
+  );
   let quote = (binder, ty) =>
     Printf.sprintf(
       "(let %s = of_alfa_typ Num end in of_alfa_typ %s end)",
