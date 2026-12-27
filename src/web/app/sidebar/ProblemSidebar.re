@@ -449,10 +449,12 @@ let view =
     };
   div_c(
     "problems-panel",
-    if (!has_any_problems) {
-      [div_c("no-problems-message", [text("No problems")])];
-    } else {
-      [legend_view(collection.counts), toggle_view] @ group_sections;
+    switch (collection.checking) {
+    | Some(message) => [div_c("checking-message", [text(message)])]
+    | None when !has_any_problems => [
+        div_c("no-problems-message", [text("No problems")]),
+      ]
+    | None => [legend_view(collection.counts), toggle_view] @ group_sections
     },
   );
 };

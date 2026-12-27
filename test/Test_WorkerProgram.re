@@ -607,6 +607,72 @@ let long_program = () => {
   });
 };
 
+/* A check can overtake evaluation, even for an edit that leaves the
+   expensive part of the expression intact. Don't drain the old run. */
+let interrupt_range = () =>
+  Loop.with_worker((~send, ~take_posted) => {
+    let ask = (request_id, z) => {
+      let value = raw(MakeTerm.semantic_source(z));
+      let question = {
+        ...PageReply.display,
+        check_only: request_id == 2,
+      };
+      send({
+        request_id,
+        batch: [
+          (
+            "",
+            {
+              ...value,
+              input: {
+                ...value.input,
+                question: Some(question),
+              },
+            },
+          ),
+        ],
+      });
+    };
+    let checked = id =>
+      List.exists(
+        take_posted(),
+        ~f=
+          fun
+          | WorkerServer.ServerMessage.Checked({
+              request_id,
+              reply: Some(_),
+              _,
+            }) =>
+            request_id == id
+          | Checked({ reply: None, _ })
+          | NeedFull(_)
+          | Ack(_)
+          | Checking(_)
+          | Stream(_)
+          | Result(_)
+          | Coverage(_) => false,
+      );
+    let text = "length(range(1, 5000000))";
+    let z = Test_Editing.parse_zipper(text ++ "¦");
+    ask(1, z);
+    Loop.run_slice();
+    check(bool, "first check", true, checked(1));
+    check(int, "evaluation is running", 1, Loop.queued^);
+    Loop.run_slice();
+    ask(
+      2,
+      Test_Editing.act_exn(
+        ~root=Exp,
+        ~statics=CachedStatics.empty,
+        z,
+        Insert("+"),
+      ),
+    );
+    Loop.run_slice();
+    check(bool, "next slice checks the edit", true, checked(2));
+    check(int, "old evaluation stopped", 0, Loop.queued^);
+  });
+
 /* Renaming the first unused binder changes every following context.
    None of the following warnings needs another copy of that context. */
 let many_problems = (n, rhs) => {
@@ -874,10 +940,63 @@ let failed_question = () => {
     },
   );
 };
+let same_deadline = () => {
+  module Client = Web.WorkerClient;
+  let v = program("length(range(1, 3000))");
+  let expired = ref(false);
+  Loop.with_timers(advance =>
+    Loop.with_client((~receive) => {
+      let ask = nearby => {
+        let q = {
+          ...PageReply.display,
+          check_only: false,
+          nearby,
+        };
+        Client.request(
+          ~request_id=Client.new_request_id(),
+          ~on_result=(~value_answer as _, _) => fail("early result"),
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+          ~on_timeout=_ => expired := true,
+          [
+            (
+              "",
+              {
+                ...v,
+                input: {
+                  ...v.input,
+                  question: Some(q),
+                },
+              },
+            ),
+          ],
+        );
+        receive();
+        Loop.run_slice();
+        receive();
+      };
+      ask([]);
+      advance(15000.);
+      ask([Id.mk()]);
+      advance(5001.);
+      check(bool, "same evaluation budget", true, expired^);
+    })
+  );
+};
 let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case(
+      "a caret question keeps the evaluation deadline",
+      `Quick,
+      same_deadline,
+    ),
+    test_case(
+      "Checking during a five-million-element range",
+      `Slow,
+      interrupt_range,
+    ),
     test_case("rename before 100 errors", `Slow, () =>
       many_problems(100, " : Int = true in")
     ),

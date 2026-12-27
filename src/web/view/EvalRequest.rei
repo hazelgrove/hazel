@@ -13,6 +13,7 @@ let queue: (t, WorkerServer.key, WorkerServer.Request.value) => int;
 let send:
   /* None ends a failed check. A check-only request has no value to wait for. */
   (
+    ~schedule: (int, unit => unit) => unit=?,
     ~checked: (int, option(Haz3lcore.PageReply.t)) => unit=?,
     t,
     ~pos_of_key: WorkerServer.key => 'pos,

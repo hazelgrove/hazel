@@ -188,14 +188,40 @@ let bound_constructor_aps =
  * needs the token and `name.` to be prefixes one of the other. Checked
  * before the entry's type is normalized, which is the cost here, for every
  * variable in scope on every keystroke. No prefix: keep everything. */
-let could_qualify = (~prefix: option(string), name: string): bool =>
+let could_start = (~prefix: option(string), head: string): bool =>
   switch (prefix) {
   | None => true
   | Some(tok) =>
-    let head = name ++ ".";
     String.is_prefix(head, ~prefix=tok)
-    || String.is_prefix(tok, ~prefix=head);
+    || String.is_prefix(tok, ~prefix=head)
   };
+
+let could_qualify = (~prefix, name) => could_start(~prefix, name ++ ".");
+
+/* Even lookahead only appends to the written head. Skip incompatible
+   entries before testing their types. Keep shadowing in the full scope:
+   a livelit and an ordinary variable may shadow one another even though
+   their suggestions begin differently. */
+let candidates = (~prefix, scope) => {
+  let visible = Ctx.filter_shadowed(scope);
+  switch (prefix) {
+  | None => visible
+  | Some(_) =>
+    Ctx.of_entries(
+      ~use_mode=visible.use_mode,
+      List.filter(
+        visible.entries,
+        ~f=
+          fun
+          | VarEntry({ name, _ })
+          | ConstructorEntry({ name, _ })
+          | TVarEntry({ name, _ }) =>
+            could_start(~prefix, TyVar.written(name))
+          | LivelitEntry({ name, _ }) => could_start(~prefix, "^" ++ name),
+      ),
+    )
+  };
+};
 
 /* The named fields of a labeled tuple type or the value members of a
  * signature type, with their types (a signature's own manifest type members
@@ -337,17 +363,10 @@ let bound_types =
   );
 };
 
-/* NOTE(perf): suggest_variable and suggest_lookahead_variable each iterate
- * over ctx.entries multiple times (currently ~7 passes in suggest_variable,
- * up to ~33 in lookahead worst case for Bool). At typical context sizes
- * (<500 entries) this is negligible. If it becomes a bottleneck, the main
- * optimization is a single-pass refactor that classifies entries into
- * buckets in one traversal, and/or pre-caching results for the fixed
- * builtin context. */
 let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Info.ctx_of(ci);
   let scope = ctx;
-  let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
+  let ctx = candidates(~prefix, scope);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A constructor, applied or not, is checked under the implicit typfuns
@@ -407,14 +426,18 @@ let suggest_lookahead_variable =
   };
   let ctx = Info.ctx_of(ci);
   let scope = ctx;
-  let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
+  let ctx = candidates(~prefix, scope);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A list or a tuple literal is checked under implicit typfuns, as in
        suggest_variable; a comparison is not. */
     let (scope_intro, ana_intro) =
       ImplicitQuantification.under_typfuns(scope, ana);
-    let intro = (scope_intro, Ctx.filter_shadowed(scope_intro));
+    let intro = (
+      scope_intro,
+      phys_equal(scope_intro, scope)
+        ? ctx : candidates(~prefix, scope_intro),
+    );
     let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_variables(~scope, ty, ctx)
       @ bound_qualified(~scope, ~prefix?, ty, ctx)

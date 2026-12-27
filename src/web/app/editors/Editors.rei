@@ -25,6 +25,7 @@ module Model: {
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
+  let shows_derivation: t => bool;
   let extra_main_classes: t => list(string);
 };
 module StoreMode: {
@@ -72,6 +73,8 @@ module Update: {
     Updated.t(Model.t);
   let calculate:
     (
+      ~starting: bool,
+      ~show_incremental_deco: bool,
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
       ~is_edited: bool,

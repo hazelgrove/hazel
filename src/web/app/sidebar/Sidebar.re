@@ -139,7 +139,7 @@ let coverage_tab: option(Node.t) =
   );
 
 let problems_tab_icon =
-    (counts: list((SidebarModel.Settings.problem_category, int))): Node.t => {
+    (collection: Haz3lcore.ProblemCollection.problem_collection): Node.t => {
   open SidebarModel.Settings;
   let digit_cls = n =>
     n >= 100 ? "digits-3" : n >= 10 ? "digits-2" : "digits-1";
@@ -160,7 +160,7 @@ let problems_tab_icon =
           };
         },
       ~init=[],
-      counts,
+      collection.counts,
     );
   let sorted =
     List.sort(
@@ -168,15 +168,19 @@ let problems_tab_icon =
       grouped,
     );
   let (status_class, icon_text, title) =
-    switch (List.find(~f=((_, (n, _, _))) => n > 0, sorted)) {
-    | Some((cls, (n, _, label))) =>
-      let plural = n > 1 ? label ++ "s" : label;
-      (
-        cls ++ " " ++ digit_cls(n),
-        string_of_int(n),
-        string_of_int(n) ++ " " ++ plural,
-      );
-    | None => ("no-errors", {|✓|}, "No errors")
+    switch (collection.checking) {
+    | Some(message) => ("unchecked", "…", message)
+    | None =>
+      switch (List.find(~f=((_, (n, _, _))) => n > 0, sorted)) {
+      | Some((cls, (n, _, label))) =>
+        let plural = n > 1 ? label ++ "s" : label;
+        (
+          cls ++ " " ++ digit_cls(n),
+          string_of_int(n),
+          string_of_int(n) ++ " " ++ plural,
+        );
+      | None => ("no-errors", {|✓|}, "No errors")
+      }
     };
   div(
     ~attrs=[
@@ -191,13 +195,13 @@ let problems_tab =
     (
       ~globals: Globals.t,
       ~state: SidebarModel.Settings.panel_state,
-      ~counts: list((SidebarModel.Settings.problem_category, int)),
+      ~collection: Haz3lcore.ProblemCollection.problem_collection,
     )
     : Node.t =>
   tab_of(
     ~panel=Problems,
     ~cls=["problems-button"],
-    ~icon=problems_tab_icon(counts),
+    ~icon=problems_tab_icon(collection),
     ~tooltip="Switch to Problems Panel",
     ~globals,
     ~state,
@@ -218,7 +222,7 @@ let persistent_view =
     (
       ~globals: Globals.t,
       ~state: SidebarModel.Settings.panel_state,
-      ~counts: list((SidebarModel.Settings.problem_category, int)),
+      ~collection: Haz3lcore.ProblemCollection.problem_collection,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
   /* Unavailable panels get no tab, so `state` alone says which of the
@@ -241,7 +245,7 @@ let persistent_view =
           explain_this_tab(~globals, ~state),
           assistant_tab(~globals, ~state),
           probes_tab(~globals, ~state),
-          problems_tab(~globals, ~state, ~counts),
+          problems_tab(~globals, ~state, ~collection),
           settings_tab(~globals, ~state),
         ]
         @ (
@@ -430,7 +434,7 @@ let view =
       ~signal,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
-  let problem_collection =
+  let make = () =>
     Haz3lcore.ProblemCollection.make(
       ~display_warnings=globals.settings.core.display_warnings,
       List.map(
@@ -452,7 +456,8 @@ let view =
         problem_editors,
       ),
     );
-  let counts = problem_collection.counts;
+  let (problem_collection, inspected) =
+    SlideCheck.problems(~make, ~inspected=cursor.inspected, editor);
   /* See Page.calculate: use the live selection so Prelude/Setup focus
      doesn't show up as "in a derivation" via the stale model.pos. */
   let derivation_info =
@@ -501,7 +506,10 @@ let view =
           | Problems =>
             ProblemSidebar.view(
               ~globals,
-              ~cursor,
+              ~cursor={
+                ...cursor,
+                inspected,
+              },
               ~collection=problem_collection,
             )
           | TaskReference(context) =>
@@ -522,6 +530,14 @@ let view =
     };
   div(
     ~attrs=[Attr.id("sidebars")],
-    [sub, persistent_view(~globals, ~state, ~counts, ~tutorial_reference)],
+    [
+      sub,
+      persistent_view(
+        ~globals,
+        ~state,
+        ~collection=problem_collection,
+        ~tutorial_reference,
+      ),
+    ],
   );
 };

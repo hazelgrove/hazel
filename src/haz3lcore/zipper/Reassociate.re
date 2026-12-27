@@ -695,7 +695,17 @@ let go_with = (~thorough: bool, z: t): t => {
   };
 };
 
-let go = (z: t): t => go_with(~thorough=false, z);
+let go = (z: t): t => {
+  /* Both the token request and the orphan check descend through
+     every child of every sibling. The incomplete tiles already kept
+     for indentation and completion can rule out both walks. A parent
+     can itself request a missing middle shard. */
+  let { siblings: (pre, suf), ancestors }: Relatives.t = z.relatives;
+  List.is_empty(ancestors)
+  && List.is_empty(Segment.incomplete_tiles_incr(pre))
+  && List.is_empty(Segment.incomplete_tiles_incr(suf))
+    ? z : go_with(~thorough=false, z);
+};
 
 /* Thorough variant for Paste (a rare bulk edit): admits a full-relatives scan
    for incomplete forms left anywhere in the pasted region. */

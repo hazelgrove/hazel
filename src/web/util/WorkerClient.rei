@@ -1,3 +1,10 @@
+/* Browser boot selects Slides after creating a worker. A failed startup
+   selects Unavailable. Tests and tools start in Local. */
+type slide_mode =
+  | Local
+  | Slides
+  | Unavailable;
+let slide_mode: ref(slide_mode);
 type callbacks = {
   on_checked: (string, option(Haz3lcore.PageReply.t)) => unit,
   on_result:

@@ -58,6 +58,8 @@ type t = {
   revision: int,
   requested: int,
   touched: option(Util.Id.Map.t(unit)),
+  mark_grace: bool,
+  check_failed: bool,
 };
 
 let fresh_revision = {
@@ -89,6 +91,8 @@ let empty: t = {
   probe_all: false,
   catch_up: None,
   touched: None,
+  mark_grace: false,
+  check_failed: false,
   revision: 0,
   requested: 0,
 };
@@ -268,6 +272,8 @@ let init_from_term =
     probe_all: settings.probe_all,
     catch_up: None,
     touched: None,
+    mark_grace: false,
+    check_failed: false,
     revision,
     requested: revision,
   };

@@ -8,6 +8,7 @@ module Update: {
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
   exception CantReset;
+  let reads_term_info: (Haz3lcore.Action.t, Haz3lcore.Zipper.t) => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   /* A SetModel is an undo step only if undo would visibly restore
    * something. */

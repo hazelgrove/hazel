@@ -3574,19 +3574,12 @@ let program = {
   /* Compare the masks before the text. The source and its completion
      can share a long prefix but differ at the first missing shard. */
   let memo =
-    ProgramMemo.incremental(
-      ~is_large=((_, _, seg), _) => is_large_seg(seg),
-      (prior, (root, masks, seg)) =>
-        Incr.go_incr(
-          ~root,
-          ~masks,
-          ~previous=?Option.bind(prior, ~f=snd),
-          seg,
-        ),
+    ProgramMemo.incremental((prior, ((root, masks), seg)) =>
+      Incr.go_incr(~root, ~masks, ~previous=?Option.bind(prior, ~f=snd), seg)
     );
   (~root, ~masks=Id.Map.empty, ~previous=?, seg) => {
-    let previous = Option.map(previous, ~f=ps => (root, Id.Map.empty, ps));
-    fst(memo(~previous?, (root, masks, seg)));
+    let previous = Option.map(previous, ~f=ps => ((root, Id.Map.empty), ps));
+    fst(memo(~previous?, ((root, masks), seg)));
   };
 };
 

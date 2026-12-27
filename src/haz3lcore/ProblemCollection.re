@@ -301,6 +301,8 @@ type problem_group = {
 /* Top-level payload for the Problems sidebar. `counts` is aggregated
    across groups (drives the tab badge). */
 type problem_collection = {
+  /* Counts are provisional while any contributing check is missing. */
+  checking: option(string),
   groups: list(problem_group),
   counts: list((problem_category, int)),
 };
@@ -416,7 +418,14 @@ let make =
            ),
          )
        );
+  let checking =
+    List.find_map(inputs, ~f=group =>
+      List.find_map(group.sources, ~f=source =>
+        PageStatics.checking(PageStatics.of_cache(source.statics))
+      )
+    );
   {
+    checking,
     groups,
     counts,
   };

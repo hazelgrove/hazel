@@ -573,7 +573,7 @@ let probe = () => {
    Counting fields by walking JS objects would miss that edge. Give each
    walk a private marker and let V8 count the survivors after a full GC.
    Keep the last walk live through the count. */
-let retained = () => {
+let walk_counter = () => {
   open Js_of_ocaml;
   let mark =
     Js.Unsafe.eval_string(
@@ -588,6 +588,10 @@ let retained = () => {
     );
   let count = (walk): int =>
     Js.Unsafe.fun_call(mark, [|Js.Unsafe.inject(walk)|]);
+  (walk => ignore(count(walk)), () => count(0));
+};
+let retained = () => {
+  let (mark, living) = walk_counter();
   let seg = CorpusUtil.seg_of("let a = 1 in let b = a in b");
   let (changed, _) =
     CorpusUtil.edit_token(~keep_id=true, ~needle="1", ~repl="true", seg);
@@ -605,11 +609,11 @@ let retained = () => {
           ~stitch=Fn.id,
           versions[n mod 2],
         );
-      ignore(count(Option.value_exn(st.definitions)));
+      mark(Option.value_exn(st.definitions));
       edit(n - 1, st);
     };
   let last = edit(100, CachedStatics.empty);
-  let alive = count(0);
+  let alive = living();
   check(bool, "last walk exists", true, Option.is_some(last.definitions));
   check(int, "only the current walk survives", 1, alive);
 };

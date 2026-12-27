@@ -1,7 +1,7 @@
 open Virtual_dom.Vdom;
 open Language;
 
-/* rendered on every page render, hovered or not: the deduction view
+/* rendered on every derivation render, hovered or not: the deduction view
    parses two editors and runs statics, so it is memoized on the rule
    and the globals it reads */
 let memo:
