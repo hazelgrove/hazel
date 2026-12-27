@@ -50,6 +50,7 @@ let label_hole =
   Typ.somewhere(t =>
     switch (Typ.term_of(t)) {
     | Prod(es) => List.exists(es, ~f=TupleEntry.label_unknown)
+    /* Only a product has field labels. Typ.somewhere visits subtypes. */
     | _ => false
     }
   );
@@ -210,7 +211,8 @@ type fault =
 type value_check =
   | Incomplete
   | Complete
-  | Counterexample(problem, bool);
+  | Known_option_bind
+  | Counterexample(problem);
 
 type judged =
   | Known_fault(fault)
@@ -259,7 +261,7 @@ let module_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t) => {
       | (None, _)
       | (_, None) => ()
       }
-    /* No other form defines a module. */
+    /* Only these bindings take a module type out of scope. */
     | _ => ()
     };
     continue(e);
@@ -279,8 +281,10 @@ let module_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t) => {
         if (!Types.agree(actual, expected)) {
           found := Some(Module_exports);
         };
+      /* Only a module promises a signature for its exports. */
       | _ => ()
       }
+    /* A module elaborates to a tuple, so only check these reports. */
     | _ => ()
     };
   ignore(Exp.map_term(~f_exp=leaves_scope, exp));
@@ -304,8 +308,10 @@ let option_bind_cast = (operand, target, arg, fn, expected) => {
       true
     | (_, Some("None")) =>
       Typ.fast_equal(actual, output) && Typ.fast_equal(target, expected)
+    /* Neither the payload cast nor the None result cast. */
     | _ => false
     }
+  /* The fault needs a known option, callback and incompatible cast. */
   | _ => false
   };
 };
@@ -359,6 +365,7 @@ let bad_test = (~complete, info, state) =>
            ) {
            | (Some(samples), _) => samples
            | (None, Asc(v, _) | Parens(v) | Projector(_, v)) => probes(v)
+           /* Only the transparent wrappers above share a probe. */
            | (None, _) => []
            };
          let samples = probes(body);
@@ -456,11 +463,15 @@ let preservation =
     &&& (check_statics ? has_no_static_error(next) : Holds),
   );
 
+type observation =
+  | Steps
+  | Stops(Final.status);
+
 /* Every program steps or is final. */
 let progress =
   fun
-  | None => Holds /* a step was taken */
-  | Some(status) => property("progress", final(status));
+  | Steps => Holds
+  | Stops(status) => property("progress", final(status));
 
 let is_value = (e, status) =>
   switch (status) {
@@ -476,11 +487,11 @@ let is_value = (e, status) =>
    such as 1 / 0, 2 ** (-1), int_of_string("a") and string_sub("abc",5,9).
    The unknowns in option_bind's library type are invisible to is_complete.
    The counterexamples below still have to satisfy general progress. */
-let progress_for_complete_programs = (e, stopped, typ) =>
-  switch (stopped) {
-  | None
-  | Some(Final.Indeterminate(Undefined_operation)) => Holds
-  | Some(status) =>
+let progress_for_complete_programs = (e, observation, typ) =>
+  switch (observation) {
+  | Steps
+  | Stops(Indeterminate(Undefined_operation)) => Holds
+  | Stops(status) =>
     property(
       "progress for complete programs",
       is_value(e, status) &&& has_type(e, typ),
@@ -534,21 +545,22 @@ let run =
   let require_value = f =>
     switch (value^) {
     | Incomplete
-    | Counterexample(_, false) => ()
+    | Counterexample(_) => ()
     | Complete
-    | Counterexample(_, true) =>
+    | Known_option_bind =>
       switch (f()) {
       | Holds => ()
       | Fails(problem) =>
         value :=
-          Counterexample(problem, known_cast(info_map, elab, problem.cast))
+          known_cast(info_map, elab, problem.cast)
+            ? Known_option_bind : Counterexample(problem)
       }
     };
   let check_progress = (e, ~next) => {
-    let stopped =
-      Option.is_some(next) ? None : Some(Final.classify(info_map, e));
-    require_value(() => progress_for_complete_programs(e, stopped, typ));
-    progress(stopped);
+    let observation =
+      Option.is_some(next) ? Steps : Stops(Final.classify(info_map, e));
+    require_value(() => progress_for_complete_programs(e, observation, typ));
+    progress(observation);
   };
   let breaks = (~typing=false, { at, why, _ }) =>
     switch (typing ? module_fault(info_map, exp, elab) : None) {
@@ -702,7 +714,7 @@ let gen =
 
 let report =
   fun
-  | Safe(_, _, Counterexample({ at, why, _ }, false)) =>
+  | Safe(_, _, Counterexample({ at, why, _ })) =>
     Breaks(why ++ "\n" ++ Types.text(at))
   | (Safe(_) | Breaks(_) | Known_fault(_) | Too_long) as result => result;
 
@@ -807,8 +819,9 @@ let law = (~original) => {
       let check =
         fun
         | Complete => true
-        | Incomplete => false
-        | Counterexample(_) => {
+        | Incomplete
+        | Counterexample(_) => false
+        | Known_option_bind => {
             reach(counterexample);
             false;
           };
@@ -861,7 +874,7 @@ let law = (~original) => {
       );
       switch (report(judged)) {
       | Safe(_, _, Complete) => true
-      | Safe(_, _, Incomplete | Counterexample(_))
+      | Safe(_, _, Incomplete | Known_option_bind | Counterexample(_))
       | Known_fault(_)
       | Too_long
       | Breaks(_) =>
@@ -903,9 +916,9 @@ let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> 
 let option_bind_fault = (~known=false, name, src) =>
   Test_Evaluator_Prelude.known_fault(name, () =>
     switch (law_of(src)) {
-    | Safe(_, _, Counterexample(_, matched)) when Bool.equal(matched, known) =>
-      false
-    | Safe(_, _, Counterexample({ why, _ }, _))
+    | Safe(_, _, Known_option_bind) when known => false
+    | Safe(_, _, Counterexample(_)) when !known => false
+    | Safe(_, _, Counterexample({ why, _ }))
     | Breaks(why) => Alcotest.fail(why)
     | Safe(_) => true
     | Known_fault(_)
@@ -927,6 +940,7 @@ let tests = (
         let body =
           switch (exp.term) {
           | Let(_, _, body) => body
+          /* Any other parse would make this test meaningless. */
           | _ => Alcotest.fail("expected a let")
           };
         Alcotest.check(
@@ -1080,6 +1094,10 @@ let tests = (
     ),
     holds_of("to_lvs(1)"),
     holds_of("let (a=f,b=_):(c=(Int->Int),d=Int)=? in f(1)"),
+    holds_of("let (b=x,b=y):(a=Int,b=Bool)=(a=1,b=true) in x"),
+    holds_of(
+      "let f:(poly t -> String -> Int) = fun y:String -> 1 in f @<Bool,Int>(7)",
+    ),
     holds_of("if true then 1 else 2"),
     holds_of("let f:Int -> Int = fun x -> x in f(1)"),
     ...List.append(law(~original=true), law(~original=false)),

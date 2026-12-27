@@ -66,20 +66,26 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Tuple(entries) =>
     let without_fields = t =>
       List.concat_map(entries, ~f=p => bound(TupleEntry.value(p), t));
-    switch (Option.map(ty, ~f=t => (t, head(t)))) {
-    | Some((ty, Prod(ts))) when List.length(ts) == List.length(entries) =>
-      /* A wrong label can leave the value's type known at an
-         unlabeled place, but it cannot borrow a different name's
-         type. Match the pattern against its annotation as in Statics. */
-      open LabeledTupleStaticsHelpers;
-      let expected_labels = expected_labels_of_ana(Ctx.empty, ty, entries);
-      let (matched, fields, _) =
-        match_entries(Ctx.empty, ~expected_labels, ty, entries);
-      List.map2_exn(matched, fields, ~f=((_, p), t) =>
-        bound(TupleEntry.value(p), Some(TupleEntry.value(t)))
+    switch (Option.map(ty, ~f=head)) {
+    | Some(Prod(ts)) when List.length(ts) == List.length(entries) =>
+      /* The elaborated pattern is already in field order. Arranging it
+         again can change which occurrence of a repeated label came first.
+         Use the written labels on both sides. An unnamed place still
+         supplies its type under a marked label (match_entries), but a
+         different written name cannot supply it. */
+      List.map2_exn(
+        entries,
+        ts,
+        ~f=(p, t) => {
+          let fits = TupleEntry.(may_line_up(term_claim(p), term_claim(t)));
+          bound(
+            TupleEntry.value(p),
+            Some(fits ? TupleEntry.value(t) : unknown),
+          );
+        },
       )
-      |> List.concat;
-    | Some((_, Unknown(_))) => without_fields(Some(unknown))
+      |> List.concat
+    | Some(Unknown(_)) => without_fields(Some(unknown))
     /* No other type supplies the right number of fields. */
     | Some(_)
     | None => without_fields(None)
@@ -323,6 +329,26 @@ let rec type_of =
   /* A step can reveal more of the function's type while the argument
      is still at ?. A library body can also expose the cast on a
      parameter that will check an inconsistent argument. */
+  /* At the wrong arity statics casts the instantiation to ?. The cast
+     may step away before the type application. Then a whole chain of
+     calls was checked at ?, although the function now says more.
+     Keep its result type, as a binder of poly ? may also become known. */
+  let rec wrong_arity = fn =>
+    switch (Exp.strip_wrappers(fn).term) {
+    | Ap(_, f, _) => wrong_arity(f)
+    | TypAp(f, arg) =>
+      switch (Option.map(go(f), ~f=head)) {
+      | Some(Poly(tp, _)) =>
+        !TPat.binds_any_number(tp)
+        && List.length(TPat.binders_of(tp))
+        != List.length(TypDeferral.slots(arg))
+      /* No other type declares a number of type arguments. */
+      | Some(_)
+      | None => false
+      }
+    /* Only calls can continue that chain. */
+    | _ => false
+    };
   let check_arg = (fn: Exp.t, input, actual, expected) => {
     let checked_at_call = () =>
       Typ.is_consistent(Ctx.empty, actual, expected)
@@ -330,6 +356,8 @@ let rec type_of =
         switch (Exp.strip_wrappers(fn).term) {
         | Asc(_) => true
         | Fun(p, _, _, _) => at_least(cast_by(p, input), input)
+        | Ap(_)
+        | TypAp(_) => wrong_arity(fn)
         /* No other form carries a cast on the argument. */
         | _ => false
         }
