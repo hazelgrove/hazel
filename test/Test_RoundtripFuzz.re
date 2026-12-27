@@ -1141,6 +1141,60 @@ let printed_programs =
     },
   );
 
+/* Each operand stays in its own unfinished form in both editable layouts. */
+let keeps_operands = text => {
+  let read = s => Option.value_exn(Parser.to_term(s, ~root=Exp));
+  let term = read(text);
+  List.for_all(
+    [true, false],
+    ~f=inline => {
+      let printed =
+        ExpToSegment.exp_to_segment(
+          ~settings=ExpToSegment.Settings.editable(~inline),
+          term,
+        )
+        |> EditingPrelude.print_seg;
+      Equality.syntactic.exp(term, read(printed))
+      || QCheck.Test.fail_reportf(
+           "%S changed when printed as %S",
+           text,
+           printed,
+         );
+    },
+  );
+};
+
+/* Written generates complete delimiters. Here the line breaks are part
+   of the input, separating siblings that completion would otherwise join. */
+let unfinished_operands = {
+  open QCheck.Gen;
+  let atom = oneof_array(Written.atoms(Exp));
+  let law = (name, gen) =>
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=24,
+      name,
+      QCheck.make(~print=Fn.id, gen),
+      keeps_operands,
+    );
+  law(
+    "sibling lists missing openers",
+    map2((x, y) => x ++ "]\n" ++ y ++ "]", atom, atom),
+  )
+  @ law(
+      "operator outside a missing closer",
+      {
+        let* op = oneof_list(["+", "*", "=="]);
+        let+ x = atom;
+        "[" ++ x ++ "\n\n" ++ op ++ " 2";
+      },
+    )
+  @ law(
+      "alias body inside an unfinished definition",
+      map(x => "let z = type T e " ++ Int.to_string(x), int_bound(99)),
+    );
+};
+
 /* A missing closer must not borrow a parenthesis added by the printer.
    Remove grouping from the input term, so printing has to put back the
    parentheses for the arithmetic even when a later type is unfinished. */
@@ -1232,7 +1286,7 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Printed Programs",
-    [stray_operators, ...unfinished] @ printed_programs,
+    [stray_operators, ...unfinished] @ unfinished_operands @ printed_programs,
   ),
   (
     "Round-Trip: Fuzz",

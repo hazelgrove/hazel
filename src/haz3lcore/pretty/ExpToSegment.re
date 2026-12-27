@@ -5144,6 +5144,7 @@ let remold_printed = (sort, seg) => Segment.remold_deep(seg, sort);
    a stack frame per piece would overflow on a long one. */
 let rec strip_synthesized_shards =
         (
+          ~flattened_definition=false,
           ~secondary: Settings.secondary_handling,
           ~written_holes: Id.Set.t,
           masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
@@ -5234,9 +5235,9 @@ let rec strip_synthesized_shards =
       | [Grout(_) | Secondary(_) | Projector(_), ..._]
       | [] => false
       };
-    let on_next_line = (next: Segment.t) => {
+    let on_next_line = (~blank, next: Segment.t) => {
       let newlines =
-        List.init(goes_on(next) ? 2 : 1, ~f=_ =>
+        List.init(blank ? 2 : 1, ~f=_ =>
           Piece.Secondary(mk_newline(Id.mk()))
         );
       (newlines @ acc, next);
@@ -5248,7 +5249,7 @@ let rec strip_synthesized_shards =
         : (
           switch (List.split_while(rest, ~f=Piece.is_secondary)) {
           | (space, []) => (acc, space)
-          | (_, rest) when goes_on(rest) => on_next_line(rest)
+          | (_, rest) when goes_on(rest) => on_next_line(~blank=true, rest)
           | (_, [p, ...rest]) => (
               switch (append_spaced(~secondary, acc, [p])) {
               | [_, ...acc] => acc
@@ -5262,14 +5263,17 @@ let rec strip_synthesized_shards =
     | _ when is_exact || has_prefix => (acc, rest)
     /* the space before the next delimiter around the form: `debug (x in 1` */
     | [] => (acc, rest)
-    | [_, ..._] when takes_operand => on_next_line(next)
+    | [_, ..._] when takes_operand =>
+      on_next_line(~blank=goes_on(next), next)
     | [Grout({ shape: Concave, _ }) as g, ...rest] => (
         /* the hole ends the line: before the operand, it would indent it */
         [Piece.Secondary(mk_newline(Id.mk())), g, ...acc],
         List.drop_while(rest, ~f=Piece.is_secondary),
       )
-    /* the form is the operand of what follows, which cannot start a line but
-       goes on the one before (CanonicalCompletion, PARTITION) */
+    /* A same-sort operator can continue the last child across a single
+       newline. A change of sort already separates them, as in `1:(a > b`. */
+    | [Tile(t), ..._] when Sort.equal(form.sort, t.sort) && goes_on(next) =>
+      on_next_line(~blank=true, next)
     | [
         Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_),
         ..._,
@@ -5283,9 +5287,17 @@ let rec strip_synthesized_shards =
     switch (seg) {
     | [] => List.rev(acc)
     | [Tile(t), ...rest] =>
-      let children =
-        List.map(
-          ~f=strip_synthesized_shards(~secondary, ~written_holes, masks),
+      let children = (~flattened_definition) =>
+        List.mapi(
+          ~f=
+            (i, child) =>
+              strip_synthesized_shards(
+                ~flattened_definition=flattened_definition && i == 1,
+                ~secondary,
+                ~written_holes,
+                masks,
+                child,
+              ),
           t.children,
         );
       let rec is_subsequence = (xs: list(int), ys: list(int)) =>
@@ -5300,7 +5312,8 @@ let rec strip_synthesized_shards =
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
         go(
-          List.fold_left(children, ~init=acc, ~f=(acc, child) =>
+          List.fold_left(
+            children(~flattened_definition=false), ~init=acc, ~f=(acc, child) =>
             is_exact
               ? List.rev_append(child, acc)
               : append_spaced(~secondary, acc, trim(child))
@@ -5348,12 +5361,29 @@ let rec strip_synthesized_shards =
           };
         let present = j => List.mem(orig, j, ~equal=Int.equal);
         let last_shard = List.length(t.shards) - 1;
+        let children =
+          children(
+            ~flattened_definition=
+              Tile.is_definition_form(t) && !present(last_shard),
+          );
+        /* A nested definition loses its line break before the body when
+           the outer definition lacks `in`. Keep the missing type in its
+           slot or completion gives the body to the outer definition. */
+        let keep_type =
+          flattened_definition
+          && !is_exact
+          && Tile.has_label_of(t, TypeAlias)
+          && !present(last_shard)
+          && Option.exists(
+               List.find(rest, ~f=p => !Piece.is_secondary(p)), ~f=p =>
+               !is_implied_hole(p)
+             );
         /* Child i, between shards i and i+1: as printed between the two,
            else as what is left of it. */
         let child = i => {
           let c = List.nth_exn(children, i);
           present(i) && present(i + 1)
-            ? c : present(i) ? trim(c) : operand(c);
+            ? c : present(i) || i == 1 && keep_type ? trim(c) : operand(c);
         };
         let join = List.fold_left(~f=spaced, ~init=[]);
         /* children a..b-1 with prefix tokens at interior dropped-
@@ -5399,10 +5429,10 @@ let rec strip_synthesized_shards =
         let acc =
           if (is_exact || first == 0) {
             List.rev_append(emitted, acc);
-          } else if (Tile.has_label(t, Token.tuple_lbl)
+          } else if (Token.is_opening_bracket(Tile.token(t, 0))
                      && !List.is_empty(acc)) {
             /* Start the partition where the reader supplied the opening
-               paren. On one line the closer can also take the preceding
+               delimiter. On one line the closer can also take the preceding
                operand or function: x) and y) on successive lines. */
             List.rev_append(
               emitted,
@@ -5436,7 +5466,7 @@ let rec strip_synthesized_shards =
           [
             Piece.Tile({
               ...t,
-              children,
+              children: children(~flattened_definition=false),
             }),
             ...acc,
           ],
