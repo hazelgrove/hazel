@@ -318,6 +318,15 @@ let solve =
     /* Only an open argument can receive labels. */
     | _ => []
     };
+  let from_unknown = (ctx, ty, given) =>
+    List.filter_map(opens(ty), ~f=((id, path)) =>
+      List.is_empty(path)
+        ? Some((id, (path, (PartOfUnknown, (ctx, given))))) : None
+    );
+  /* Either side is a value. A given ? also supplies the parts of
+     the other side, as when a branch has type ? beside None. */
+  let beside = (ctx, a, b) =>
+    is_unsought(a) ? from_unknown(ctx, b, a) : labels(ctx, a, b);
   /* Keep the path where each expression was checked. In particular the
      type of a tuple entry may be given by a different argument. */
   let given_to =
@@ -327,7 +336,7 @@ let solve =
         fun
         | (Alike(_), compared) =>
           List.concat_map(compared, ~f=((ctx, a, b)) =>
-            labels(ctx, a, b) @ labels(ctx, b, a)
+            beside(ctx, a, b) @ beside(ctx, b, a)
           )
         | (Fits({ ctx, expected, source, _ }), compared) => {
             let direct = Typ.is_unknown(MatchedTyp.head(ctx, expected));
@@ -351,11 +360,7 @@ let solve =
                 | _ =>
                   switch (labels(ctx, expected, given), given.term) {
                   | ([_, ..._] as offers, _) => offers
-                  | ([], Unknown(_)) =>
-                    List.filter_map(opens(expected), ~f=((id, path)) =>
-                      List.is_empty(path)
-                        ? Some(offer(id, path, PartOfUnknown, given)) : None
-                    )
+                  | ([], Unknown(_)) => from_unknown(ctx, expected, given)
                   /* Only unknowns can receive an offer here. */
                   | _ => []
                   }

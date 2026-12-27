@@ -1674,6 +1674,10 @@ let gen_unknown_constructor = rs => {
   ++ Gen.oneof_list(
        [
          dynamic("Some@<?>(u)", value),
+         dynamic(
+           "if true then u else " ++ empty,
+           "Some@<?>(" ++ value ++ ")",
+         ),
          x ++ " :: [" ++ y ++ "]",
          "[" ++ x ++ "] @ [" ++ y ++ "]",
          "[[" ++ x ++ "], [" ++ y ++ "]]",
