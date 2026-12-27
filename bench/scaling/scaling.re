@@ -180,6 +180,10 @@ let known: list(exception_) = {
     /* CoCtx.union looks up each name in the growing association list
        of a module's members (VarMap.contains). */
     hold(2., Statics, ["typed module"]),
+    /* IncrEval.restrict_to_co_ctx projects the growing set of module
+       dependencies at each binding until the separate cache change lands. */
+    hold(2., Eval, ["typed module"]),
+    hold(2., Reeval, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
