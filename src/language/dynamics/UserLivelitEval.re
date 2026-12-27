@@ -39,7 +39,7 @@ let step_limit = 100000;
    once, on an event, not at every redraw as a definition is looked up and
    a view drawn, so it may take longer: a game's update steps the whole
    game, and Gnome Dig's NewGame builds a level. */
-let update_step_limit = 1000000;
+let update_step_limit = 1000000000; /* BISECT */
 
 /* Which limit the run going on is under, for the message when it is hit. */
 let limit_hit: ref(string) = ref("");
@@ -77,6 +77,7 @@ let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
       )
     ) {
     | Some(((value, _), steps)) =>
+      Printf.eprintf("BISECT steps=%d\n%!", steps);
       /* At least one, so every continuation applied costs a step. */
       budget := budget^ - Int.max(steps, 1);
       Ok(value);
