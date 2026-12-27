@@ -3799,7 +3799,7 @@ and uexp_to_info_map_core =
       let (b, m) = let_binding(~ctx, binder, def, m);
       let (body, body_elab, m) = go(~ctx=b.ctx_scope, ~ana, body, m);
       let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
-      let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
+      let m = FunctionSugar.add_binder_infos(m, ~user_pat=p, ~binder);
       let (out, m, _) =
         leaving(
           ~inner=b.ctx_scope,
@@ -4502,7 +4502,7 @@ and uexp_to_info_map_core =
             ~scope_co_ctx=CoCtx.union([c.co_ctx, ...export_uses]),
             m,
           );
-        let m = FunctionSugar.add_binder_infos(m, ~user_pat);
+        let m = FunctionSugar.add_binder_infos(m, ~user_pat, ~binder=p);
         let m =
           switch (item.term) {
           | ModLet(Private, _, _) =>
@@ -5605,7 +5605,7 @@ and upat_to_info_map =
           body,
           m,
         );
-      let m = FunctionSugar.add_binder_infos(m, ~user_pat=upat);
+      let m = FunctionSugar.add_binder_infos(m, ~user_pat=upat, ~binder=name);
       add(
         ~typ_co_ctx=body.co_ctx,
         ~elab_term=EmptyHole |> rewrap,

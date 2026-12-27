@@ -58,44 +58,41 @@ let rec result_of = e =>
 /* [m] has what the parts of [e] were found to be. */
 let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
   let e = result_of(e);
-  let analyzed =
-    switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
-    | Some(InfoExp(info)) => Some(info)
-    | Some(
-        InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
-        InfoSig(_) |
-        InfoMPat(_) |
-        InfoLabel(_) |
-        Secondary(_),
-      )
-    | None => None
-    };
-  switch (e.term, analyzed) {
-  | (
-      Var(_) | Constructor(_) | Dot(_) | Atom(_) | Asc(_) | Ap(_) | TypAp(_),
-      Some({ ctx, marks: [], _ }),
-    ) =>
-    let root = inner => {
-      /* A block can stand at the root of a projection. Only descend
-         when the block has a result expression of its own. */
-      let result = result_of(inner);
-      if (phys_equal(inner, result)) {
-        None;
-      } else {
-        switch (named_by(m, result)) {
-        | Module(path) => Some(path)
-        | Members(_)
-        | Parts(_)
-        | Nothing => None
+  let analyzed = () => StaticsBase.Map.lookup_exp(Exp.rep_id(e), m);
+  switch (e.term) {
+  | Var(_)
+  | Constructor(_)
+  | Dot(_)
+  | Atom(_)
+  | Asc(_)
+  | Ap(_)
+  | TypAp(_) =>
+    switch (analyzed()) {
+    | Some({ ctx, marks: [], _ }) =>
+      let root = inner => {
+        /* A block can stand at the root of a projection. Only descend
+           when the block has a result expression of its own. */
+        let result = result_of(inner);
+        if (phys_equal(inner, result)) {
+          None;
+        } else {
+          switch (named_by(m, result)) {
+          | Module(path) => Some(path)
+          | Members(_)
+          | Parts(_)
+          | Nothing => None
+          };
         };
       };
-    };
-    Option.value_map(
-      ModuleHelpers.path_of(~root, ctx, m, e), ~default=Nothing, ~f=p =>
-      Module(Typ.canonical_path(ctx, p))
-    );
-  | (Parens(inner), _) => named_by(m, inner)
-  | (Module(items), _) =>
+      Option.value_map(
+        ModuleHelpers.path_of(~root, ctx, m, e), ~default=Nothing, ~f=p =>
+        Module(Typ.canonical_path(ctx, p))
+      );
+    | Some(_)
+    | None => Nothing
+    }
+  | Parens(inner) => named_by(m, inner)
+  | Module(items) =>
     Members(
       List.concat_map(items, ~f=item =>
         switch (StaticsBase.Map.lookup(Mod.rep_id(item), m)) {
@@ -105,58 +102,56 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
         }
       ),
     )
-  | (Tuple(entries), Some({ label_inference, elab_syn_ty, _ })) =>
-    switch (
-      as_matched(~rep_id=Exp.rep_id, label_inference, entries),
-      Typ.term_of(elab_syn_ty),
-    ) {
-    | (Some(es), Prod(fields)) when List.length(es) == List.length(fields) =>
-      Parts(List.map(es, ~f=named_by(m)))
-    /* One with a label twice has fewer fields than entries. */
-    | (Some(_) | None, _) => Nothing
+  | Tuple(entries) =>
+    switch (analyzed()) {
+    | Some({ label_inference, elab_syn_ty, _ }) =>
+      switch (
+        as_matched(~rep_id=Exp.rep_id, label_inference, entries),
+        Typ.term_of(elab_syn_ty),
+      ) {
+      | (Some(es), Prod(fields))
+          when List.length(es) == List.length(fields) =>
+        Parts(List.map(es, ~f=named_by(m)))
+      /* One with a label twice has fewer fields than entries. */
+      | (Some(_) | None, _) => Nothing
+      }
+    | None => Nothing
     }
-  | (
-      Projector(_) | Let(_) | TyAlias(_) | ModuleExp(_) | Theorem(_) | Use(_) |
-      Filter(_) |
-      Seq(_) |
-      Var(_) |
-      Constructor(_) |
-      Dot(_) |
-      Tuple(_) |
-      Asc(_) |
-      Ap(_) |
-      DeferredAp(_) |
-      TypAp(_) |
-      If(_) |
-      Match(_) |
-      ListLit(_) |
-      Cons(_) |
-      ListConcat(_) |
-      TupleExtension(_) |
-      Fun(_) |
-      TypFun(_) |
-      FixF(_) |
-      Forall(_) |
-      ProofObject(_) |
-      Test(_) |
-      HintedTest(_) |
-      UnOp(_) |
-      BinOp(_) |
-      BuiltinFun(_) |
-      Closure(_) |
-      Atom(_) |
-      DrvQuote(_) |
-      LivelitName(_) |
-      LabelLit(_) |
-      Deferral(_) |
-      Undefined |
-      Invalid(_) |
-      EmptyHole |
-      MultiHole(_) |
-      DynamicErrorHole(_),
-      _,
-    ) =>
-    Nothing
+  | Projector(_)
+  | Let(_)
+  | TyAlias(_)
+  | ModuleExp(_)
+  | Theorem(_)
+  | Use(_)
+  | Filter(_)
+  | Seq(_)
+  | DeferredAp(_)
+  | If(_)
+  | Match(_)
+  | ListLit(_)
+  | Cons(_)
+  | ListConcat(_)
+  | TupleExtension(_)
+  | Fun(_)
+  | TypFun(_)
+  | FixF(_)
+  | Forall(_)
+  | ProofObject(_)
+  | Test(_)
+  | HintedTest(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Closure(_)
+  | DrvQuote(_)
+  | LivelitName(_)
+  | LabelLit(_)
+  | Deferral(_)
+  | Undefined
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_) => Nothing
   };
 };
 
@@ -253,22 +248,13 @@ let exported = (ctx, entries) =>
       : []
   );
 
-let note =
-    (
-      ~ctx: Ctx.t,
-      ~scope: Ctx.t,
-      ~declared: list(Var.t)=[],
-      (pat: Pat.t, m_pat: StaticsBase.Map.t),
-      (def: Exp.t, m_def: StaticsBase.Map.t),
-    )
-    : Ctx.t => {
+let note_named = (~ctx, ~scope, ~declared, (pat: Pat.t, m_pat), named) => {
   let is_declared = ((x, _)) =>
     List.mem(declared, TyVar.written(x), ~equal=String.equal);
   let is_bound = path =>
     List.for_all(Typ.free_vars(path), ~f=Typ.is_bound(ctx));
   /* A module before those in it, `P` before `P.A`, whatever the order they are
      bound in: they are named by it. */
-  let named = named_by(m_def, def);
   let seals =
     switch (pat.term, named) {
     | (Asc({ term: Var(x), _ } as p, _), Module(path)) when is_bound(path) => [
@@ -339,4 +325,20 @@ let note =
       }
     );
   Ctx.note_modules(notes, scope);
+};
+
+let note =
+    (
+      ~ctx: Ctx.t,
+      ~scope: Ctx.t,
+      ~declared: list(Var.t)=[],
+      binding,
+      (def: Exp.t, m_def: StaticsBase.Map.t),
+    )
+    : Ctx.t => {
+  switch (named_by(m_def, def)) {
+  | Nothing => scope
+  | (Module(_) | Members(_) | Parts(_)) as named =>
+    note_named(~ctx, ~scope, ~declared, binding, named)
+  };
 };

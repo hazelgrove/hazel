@@ -17,12 +17,13 @@ include SugaredLet;
    inspector renders them with the same clean "var-like" shape
    regardless of whether the user wrote a return-type annotation. */
 let add_binder_infos =
-    (m: StaticsBase.Map.t, ~user_pat: Pat.t): StaticsBase.Map.t => {
-  switch (
-    Option.bind(SugaredLet.detect(user_pat), ~f=((f_name, _, _)) =>
-      StaticsBase.Map.lookup_pat(Pat.rep_id(f_name), m)
-    )
-  ) {
+    (m: StaticsBase.Map.t, ~user_pat: Pat.t, ~binder: Pat.t)
+    : StaticsBase.Map.t => {
+  /* desugar returns the original pattern when there was no header. */
+  let info =
+    phys_equal(user_pat, binder)
+      ? None : StaticsBase.Map.lookup_pat(Pat.rep_id(binder), m);
+  switch (info) {
   | None => m
   | Some(f_info) =>
     let binder_info: Info.pat = {
