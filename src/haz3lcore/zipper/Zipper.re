@@ -277,10 +277,12 @@ let splittable_token = (p: Piece.t): option(Token.t) =>
 /* Fragments inherit the source tile's mold, because they can land outside
  * the following remold pass (wrap_balanced moves them into the ancestor
  * frame) where an Any-sorted placeholder attracts spurious grout. Shards
- * have no mold to reuse and fall back to the generic monotile. */
+ * have no mold to reuse. A fragment without a form in any sort also
+ * needs the generic monotile, as remolding will leave its sort alone. */
 let split_piece = (p: Piece.t, tok: Token.t): Piece.t =>
   switch (p) {
-  | Tile({ shards: [0], _ } as t) when Tile.arity(t) == 1 =>
+  | Tile({ shards: [0], _ } as t)
+      when Tile.arity(t) == 1 && !List.is_empty(Form.base_candidates([tok])) =>
     /* Tok at the source tile's stored sort, so mold_of lands on that
      * sort's mold rather than the Any fallback mk_remainder_piece gives */
     Tile({

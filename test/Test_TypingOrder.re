@@ -3456,6 +3456,10 @@ let tests = [
     ]
     /* Deleting the dot must join the two names. */
     @ [edit_case(`Quick, ("(e.a = 1)", Key(3, Left)))]
+    @ [
+      edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
+      edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
+    ]
     @ List.map(edits, ~f=edit_case(`Slow, _))
     @ List.map(edits_out_of_order, ~f=((text, edit)) =>
         no_fault_case(text, edit)
