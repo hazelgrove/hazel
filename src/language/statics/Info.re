@@ -683,6 +683,16 @@ let get_binding_site = (info: t): option(Id.t) => {
     }
   | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
     ctr_binding_id(~ctx, ~ana, name)
+  /* A livelit defined in the program is bound with the variable its uses
+     record; a builtin's definition has no place in it. */
+  | InfoExp({ user_term: { term: LivelitName(name), _ }, ctx, _ }) =>
+    switch (Ctx.lookup_livelit(ctx, name)) {
+    | Some({ impl: LivelitCtx.Defined, use_var, _ }) =>
+      Ctx.lookup_var(ctx, use_var)
+      |> Option.map(~f=(v: Ctx.var_entry) => v.id)
+    | Some({ impl: Builtin(_), _ })
+    | None => None
+    }
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
     ctr_binding_id(~ctx, ~ana, name)
   /* A Var where a constructor is expected is that constructor's own

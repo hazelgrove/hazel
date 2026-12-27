@@ -250,6 +250,35 @@ let typed_space = [
   ("a binder", "let ^slider¦ = 1 in 2", "let ^slider  = 1 in 2"),
 ];
 
+/* The definition a use, and the livelit in the ctx, lead to. */
+let definition_of_a_use = () => {
+  open Language;
+  let program = Test_Statics_Prelude.parse_exp(def("^dbl(3)"));
+  let m = Test_Statics_Prelude.statics(program);
+  switch (program.term) {
+  | Let(binder, _, { term: Ap(_, name, _), _ }) =>
+    let info = Option.value_exn(Statics.Map.lookup(Exp.rep_id(name), m));
+    let binder_id = Some(Id.to_string(Pat.rep_id(binder)));
+    check(
+      option(string),
+      "from the use",
+      binder_id,
+      Option.map(Info.get_binding_site(info), ~f=Id.to_string),
+    );
+    check(
+      option(string),
+      "from the ctx",
+      binder_id,
+      Ctx.lookup_livelit(Info.ctx_of(info), "dbl")
+      |> Option.map(~f=livelit =>
+           Id.to_string(Ctx.get_id(LivelitEntry(livelit)))
+         ),
+    );
+  /* def makes a let of a use: any other form fails the test. */
+  | _ => fail("not a let of a use")
+  };
+};
+
 let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
 let tests = (
@@ -269,6 +298,11 @@ let tests = (
       "a use's ctx, compared with the one an edit elsewhere makes",
       `Quick,
       statics_after_an_edit,
+    ),
+    test_case(
+      "a use and its ctx lead to the definition",
+      `Quick,
+      definition_of_a_use,
     ),
   ]
   @ List.map(typed_space, ~f=((name, init, goal)) =>
