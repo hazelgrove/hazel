@@ -331,17 +331,10 @@ let of_splice_ref = (r: Exp.t): option((string, Exp.t)) =>
   | None => None
   };
 
-/* The command names other than Pure and Bind, which [step] answers. */
-let step_names = [
-  "NewSplice",
-  "SetSplice",
-  "EvalSplice",
-  "Editor",
-  "ResultView",
-  "NewForeign",
-  "SetForeign",
-  "GetForeign",
-];
+/* The command names other than Pure and Bind, which [step] answers: read
+   from the command types' arms, so a new arm is walked here, and a step
+   that does not know it says so. */
+let step_names = BuiltinsADT.livelit_command_names;
 
 /* What a command asks for next: an answer, with its effects, for the
    continuations waiting on it, innermost first; or a command to walk

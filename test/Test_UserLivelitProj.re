@@ -794,6 +794,22 @@ let foreign_tests = {
     };
   };
   let int = IdTagged.FreshGrammar.Exp.int;
+  /* The store without the entries a test wrote, so the next starts as it
+     found it. */
+  let forget = (ids: list(string)) =>
+    ForeignStore.replace_all(
+      List.filter(ForeignStore.snapshot(), ~f=((id, _)) =>
+        !List.mem(ids, id, ~equal=String.equal)
+      ),
+    );
+  /* An update that writes, then answers no command: it fails. */
+  let failing =
+    "let ^g = { type Model = ForeignRef; type Action = Int; type Expansion = Int; "
+    ++ "let init = foreign_new(1); "
+    ++ "let update = fun m -> fun a -> Bind((foreign_set((m, 9)), fun u -> 5)); "
+    ++ "let view = fun m -> Pure(Text(\"g\")); "
+    ++ "let expand = fun m -> 0 "
+    ++ "} in ^^livelit(^g(ForeignRef((\"g0\", 1))))";
   [
     test_case(
       "init's foreign_new stores its value under a fresh id", `Quick, () =>
@@ -806,7 +822,8 @@ let foreign_tests = {
             "the store",
             Some(int(1)),
             ForeignStore.find(id),
-          )
+          );
+          forget([id]);
         | None => fail("the model is not a ForeignRef")
         }
       | Ok(_) => fail("init made splices")
@@ -840,6 +857,39 @@ let foreign_tests = {
           )
         | Error(err) => fail(err)
         };
+        forget(["f-update"]);
+      },
+    ),
+    test_case(
+      "an update that fails writes nothing",
+      `Quick,
+      () => {
+        let model = UserLivelitEval.foreign_ref("f-fail", int(1));
+        switch (
+          UserLivelitEval.update_effects(
+            defined_value(failing, "g"),
+            model,
+            int(4),
+          )
+        ) {
+        | Ok(_) => fail("the update answered")
+        | Error(_) => ()
+        };
+        check(
+          option(P.dhexp_typ),
+          "nothing stored",
+          None,
+          ForeignStore.find("f-fail"),
+        );
+      },
+    ),
+    test_case(
+      "the worker's copy of the store is not a write",
+      `Quick,
+      () => {
+        let before = ForeignStore.version^;
+        ForeignStore.replace_all(ForeignStore.snapshot());
+        check(Alcotest.int, "the version", before, ForeignStore.version^);
       },
     ),
     test_case(
@@ -863,6 +913,7 @@ let foreign_tests = {
             "foreign_query(ForeignRef((\"q-never\", 3)), fun x -> x + 1, 1.)",
           ),
         );
+        forget(["q-store"]);
       },
     ),
     /* (^ticket(1071)) a field read or a case on a query value elaborates
@@ -905,6 +956,13 @@ let foreign_tests = {
           int(21),
           P.parse_and_evaluate(q ++ "case q | (n = a, m = b) => a + b end"),
         );
+        check(
+          P.dhexp_typ,
+          "a program's own foreign_query is not the read's",
+          int(11),
+          P.parse_and_evaluate(q ++ "let foreign_query = fun _ -> 0 in q.n"),
+        );
+        forget(["q-read"]);
       },
     ),
   ];

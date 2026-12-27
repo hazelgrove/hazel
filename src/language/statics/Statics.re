@@ -35,38 +35,58 @@ let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) =>
       | Some((_, project)) =>
         switch (Typ.weak_head_normalize(ctx, project).term) {
         | Arrow(_, t) => Some(t)
-        | _ => Some(Unknown(Internal) |> Typ.temp)
+        /* A project of unknown type may be a function: its answer is
+           unknown too. */
+        | Unknown(_) => Some(Unknown(Internal) |> Typ.temp)
+        /* Any other project is not a function, so this is no query: a read
+           of it is an ordinary one, and statics says what is wrong with
+           it, before it runs. */
+        | _ => None
         }
       | None => None
       };
     } else {
       None;
     };
+  /* Only a product of the three labels is a query. */
   | _ => None
   };
-/* foreign_query((q.foreign_ref, fun v -> read(q.project(v)), q.period)),
-   the call under the read's own ids (rewrap): the compiled program keeps
-   an answer per call site, by that id, so it must not change from one
-   check of the program to the next. q is written three times, not bound:
-   it is pure, and a binder would take the read's id. */
+/* (fun %q -> %foreign_query((%q.foreign_ref,
+     fun %v -> read(%q.project(%v)), %q.period)))(q),
+   under the read's own ids (rewrap), so the read's probes and marks stay
+   where it is. q is run once. Every name the elaboration adds starts with
+   %, which no program can write, so a program's own foreign_query, or a
+   variable of any name in q or in read's code, refers to what it refers
+   to in the program (BuiltinsADT.foreign_query_name). */
 let query_read =
     (~rewrap: Exp.term => Exp.t, q: Exp.t, read: Exp.t => Exp.t): Exp.t => {
   module F = IdTagged.FreshGrammar;
-  let field = l => F.Exp.dot(q, F.Label.label(l));
-  let v = "foreign_v__";
+  let (qv, v) = ("%foreign_q", "%foreign_v");
+  let field = l => F.Exp.dot(F.Exp.var(qv), F.Label.label(l));
   F.Exp.ap(
     Operators.Forward,
-    F.Exp.var("foreign_query"),
-    F.Exp.tuple([
-      field("foreign_ref"),
-      F.Exp.fn(
-        F.Pat.var(v),
-        read(F.Exp.ap(Operators.Forward, field("project"), F.Exp.var(v))),
-        None,
-        None,
+    F.Exp.fn(
+      F.Pat.var(qv),
+      F.Exp.ap(
+        Operators.Forward,
+        F.Exp.var(BuiltinsADT.foreign_query_name),
+        F.Exp.tuple([
+          field("foreign_ref"),
+          F.Exp.fn(
+            F.Pat.var(v),
+            read(
+              F.Exp.ap(Operators.Forward, field("project"), F.Exp.var(v)),
+            ),
+            None,
+            None,
+          ),
+          field("period"),
+        ]),
       ),
-      field("period"),
-    ]),
+      None,
+      None,
+    ),
+    q,
   )
   |> Exp.term_of
   |> rewrap;

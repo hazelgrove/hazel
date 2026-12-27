@@ -553,6 +553,26 @@ module LivelitCmd = {
   let view_t: Typ.t = TypAbs(List.hd_exn(params), view_body) |> Typ.fresh;
 };
 
+/* The commands the editor answers, other than Pure and Bind, by their
+   constructors' names: read from UpdateCmd's and ViewCmd's arms, so the
+   editor's walk (UserLivelitEval) knows every command the types have. */
+let livelit_command_names: list(string) =
+  List.concat_map([LivelitCmd.update_body, LivelitCmd.view_body], ~f=t =>
+    switch (Typ.term_of(t)) {
+    | Sum(variants) =>
+      List.filter_map(variants, ~f=variant =>
+        switch (variant) {
+        | ConstructorMap.Variant("Pure" | "Bind", _, _) => None
+        | ConstructorMap.Variant(name, _, _) => Some(name)
+        | ConstructorMap.BadEntry(_) => None
+        }
+      )
+    /* sum_type makes a sum */
+    | _ => []
+    }
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
+
 /* The types a command names. */
 module Splices = {
   /* A type, as a value: enough to name the type a splice holds. AnyT
@@ -586,6 +606,9 @@ module Splices = {
    init (the value the ForeignRef carries in the text). foreign_query reads
    a ref by it. `%` is not lexable, so no program can name or shadow it. */
 let foreign_value_name = "%foreign_value";
+/* foreign_query's other name, `%foreign_query`, by which a query's read
+   calls it (Statics.query_read): no program can name or shadow it. */
+let foreign_query_name = "%foreign_query";
 let foreign_value: BuiltinsUtil.fn = {
   name: foreign_value_name,
   arg:
@@ -652,6 +675,68 @@ module SpliceFns = {
       ),
     );
   };
+  let foreign_query = (name: string): hazel_fn => {
+    /* (^ticket(1071), Matthew 2026-12-17: a read from outside the livelit
+       is a query, "a special form of foreign_get, with a projection given
+       somehow (a pure function?), and a request for how often it's
+       updated for that context")
+       foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
+       applied to the value the editor stores under the ref's id (the value
+       the ref carries, until something is stored); the Float is how stale
+       the answer may be, in seconds, which the interpreter, reading the
+       store each time, does not need. */
+
+    name,
+    arg:
+      Prod([
+        Unlabeled(LivelitCmd.builtin("ForeignRef")),
+        Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+        Unlabeled(float()),
+      ]),
+    ret: Unknown(Internal),
+    str: {|fun (r, f, period) -> case r
+             | ForeignRef(id, v) => f(%foreign_value((id, v)))
+           end|},
+    imp: {
+      let ctor =
+        Pat.constructor(
+          "ForeignRef",
+          Some(
+            Some(
+              arrow(
+                prod([string(), unknown(Internal)]),
+                Splices.foreign_ref,
+              ),
+            ),
+          ),
+        );
+      fixpoint(
+        name,
+        Exp.fn(
+          Pat.tuple([Pat.var("r"), Pat.var("f"), Pat.var("period")]),
+          Exp.match(
+            Exp.var("r"),
+            [
+              (
+                Pat.ap(ctor, Pat.tuple([Pat.var("id"), Pat.var("v")])),
+                Exp.ap(
+                  Forward,
+                  Exp.var("f"),
+                  Exp.ap(
+                    Forward,
+                    Exp.builtin_fun(foreign_value_name),
+                    Exp.tuple([Exp.var("id"), Exp.var("v")]),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          None,
+          Some(name ++ "+"),
+        ),
+      );
+    },
+  };
   let builtins: list(hazel_fn) = [
     {
       name: "new_splice",
@@ -710,68 +795,8 @@ module SpliceFns = {
       str: {|fun r -> GetForeign((r, fun x -> Pure(x)))|},
       imp: wrap(~fn_name="foreign_get", ~args=["r"], "GetForeign"),
     },
-    {
-      /* (^ticket(1071), Matthew 2026-12-17: a read from outside the livelit
-         is a query, "a special form of foreign_get, with a projection given
-         somehow (a pure function?), and a request for how often it's
-         updated for that context")
-         foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
-         applied to the value the editor stores under the ref's id (the value
-         the ref carries, until something is stored); the Float is how stale
-         the answer may be, in seconds, which the interpreter, reading the
-         store each time, does not need. */
-
-      name: "foreign_query",
-      arg:
-        Prod([
-          Unlabeled(LivelitCmd.builtin("ForeignRef")),
-          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
-          Unlabeled(float()),
-        ]),
-      ret: Unknown(Internal),
-      str: {|fun (r, f, period) -> case r
-               | ForeignRef(id, v) => f(%foreign_value((id, v)))
-             end|},
-      imp: {
-        let ctor =
-          Pat.constructor(
-            "ForeignRef",
-            Some(
-              Some(
-                arrow(
-                  prod([string(), unknown(Internal)]),
-                  Splices.foreign_ref,
-                ),
-              ),
-            ),
-          );
-        fixpoint(
-          "foreign_query",
-          Exp.fn(
-            Pat.tuple([Pat.var("r"), Pat.var("f"), Pat.var("period")]),
-            Exp.match(
-              Exp.var("r"),
-              [
-                (
-                  Pat.ap(ctor, Pat.tuple([Pat.var("id"), Pat.var("v")])),
-                  Exp.ap(
-                    Forward,
-                    Exp.var("f"),
-                    Exp.ap(
-                      Forward,
-                      Exp.builtin_fun(foreign_value_name),
-                      Exp.tuple([Exp.var("id"), Exp.var("v")]),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            None,
-            Some("foreign_query+"),
-          ),
-        );
-      },
-    },
+    foreign_query("foreign_query"),
+    foreign_query(foreign_query_name),
   ];
 };
 
