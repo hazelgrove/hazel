@@ -565,7 +565,15 @@ let rec child_doc = (s: doc_context, child: Segment.t): doc => {
   | [(_, _)] => part(child)
   | parts =>
     parts
-    |> List.map(~f=((seg, _)) => Group(part(seg)))
+    /* A newline before the closing shard can be a partition by itself.
+       The enclosing form supplies its break. restore_breaks keeps any
+       actual blank line before the shard. */
+    |> List.filter_map(~f=((seg, _)) =>
+         switch (part(seg)) {
+         | Empty => None
+         | doc => Some(Group(doc))
+         }
+       )
     |> List.intersperse(~sep=HardBreak)
     |> cats
   };

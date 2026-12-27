@@ -27,6 +27,7 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
+let pending: (~sort: Sort.t, t) => t;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
@@ -61,7 +62,14 @@ let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
 let presplit_orphans: t => t;
 /* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;
-let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
+let set_free:
+  (
+    ~next_sort: (Sort.t, Tile.t) => Sort.t,
+    ~opened: list(Util.Id.t),
+    t,
+    Sort.t
+  ) =>
+  t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
@@ -73,6 +81,7 @@ let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
 let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
+let probe_argument: (~loading: bool, t) => (Util.Id.t, t);
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
@@ -87,7 +96,9 @@ let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let is_padded: t => bool;
 module IDs: {
-  let replace: Piece.segment => (t, Util.Id.Map.t(Util.Id.t));
+  let replace:
+    (~make: unit => Util.Id.t=?, Piece.segment) =>
+    (t, Util.Id.Map.t(Util.Id.t));
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
 };

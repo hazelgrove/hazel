@@ -187,15 +187,43 @@ module Stacks = {
   let finish = (~sort: Sort.t, stacks) => push_output(~sort, stacks);
 };
 
+let shunt = (~sort, seg: list(ip)) =>
+  List.fold_left(
+    seg,
+    ~f=Fun.flip(Stacks.push_shunted(~sort)),
+    ~init=Stacks.empty,
+  );
+
+/* Stop before the final flush. Only the operators still on this
+   stack can take operands from a continuation of the prefix. */
+let pending = (~sort, seg) => shunt(~sort, seg).shunted |> List.map(~f=snd);
+
 let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
-  let stacks =
-    seg
-    |> List.fold_left(
-         ~f=Fun.flip(Stacks.push_shunted(~sort)),
-         ~init=Stacks.empty,
-       )
-    |> Stacks.finish(~sort);
+  let stacks = Stacks.finish(~sort, shunt(~sort, seg));
   List.hd(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
+};
+
+/* The subtree rooted at the indicated operator, including the
+   operands inside a chain. Indices refer to the untrimmed segment. */
+let rec at = (i, tree) => {
+  let op = root(tree);
+  if (i == Aba.first_a(op)) {
+    Some(tree);
+  } else if (i < Aba.first_a(op)) {
+    switch (tree) {
+    | Post(l, _)
+    | Bin(l, _, _) => at(i, l)
+    | _ => None
+    };
+  } else if (i > Aba.last_a(op)) {
+    switch (tree) {
+    | Pre(_, r)
+    | Bin(_, _, r) => at(i, r)
+    | _ => None
+    };
+  } else {
+    List.find_map(Aba.get_bs(op), ~f=at(i));
+  };
 };
 
 let rec range = (skel: t): (int, int) =>
