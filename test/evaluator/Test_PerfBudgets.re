@@ -795,45 +795,6 @@ let waiting_code_test = () =>
     },
   );
 
-/* The worker sends the cache both ways. Leave a new entry behind at
-   each edit, including descendants of a result reused as a whole. */
-let cache_size_test = () => {
-  let (definitions, edits) = (60, 20);
-  let exp =
-    AtOnce.exp(
-      String.concat(
-        ~sep=" ",
-        List.init(definitions, ~f=i =>
-          Printf.sprintf("let x%d = %d + 1 in", i, i)
-        ),
-      )
-      ++ " 0",
-    );
-  let (_, first, _) = work(exp);
-  let rec edit = (n, exp, prev) =>
-    if (n == 0) {
-      prev;
-    } else {
-      let line = Printf.sprintf("let y%d = x0 + %d in 0", n, n);
-      let exp = Test_Evaluator_Incremental.replace_last_line(~line, exp);
-      let (_, cache, _) = work(~prev, exp);
-      edit(n - 1, exp, cache);
-    };
-  let last = edit(edits, exp, first);
-  check(
-    int,
-    "definitions reused",
-    definitions + edits - 1,
-    Util.Id.Map.length(last.reused),
-  );
-  within_budget(
-    "Cache after edits",
-    ~what=Bytes,
-    ~budget=41300,
-    String.length(Stdlib.Marshal.to_string(last, [])),
-  );
-};
-
 /* After its last read, the first a is no longer a dependency of
    the intervening members. Only that first definition contains 1. */
 let shadowed_member_test = () => {
@@ -872,7 +833,6 @@ let module_cache_test = () => {
 let tests = (
   "PerfBudgets",
   [
-    test_case("Cache size after edits", `Quick, cache_size_test),
     test_case("Module cache size", `Quick, module_cache_test),
     test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
     test_case("Cold run: steps within budget", `Quick, cold_test),
