@@ -268,14 +268,13 @@ let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t =>
 
 /* Whether a hole's operator is a term's also between types: it ends a type
    before it (`x:a == y`). */
-let operator_ends_type =
-    (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
-  Option.exists(
-    op_lexeme(ann),
-    ~f=op => {
-      let sort = snd(op_form(operator_sort(Sort.Typ, pieces), op));
-      Sort.equal(sort, Exp) || Sort.equal(sort, Pat);
-    },
+let operator_ends_type = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
+  Option.exists(op_lexeme(ann), ~f=op =>
+    switch (op_form(operator_sort(Sort.Typ, pieces), op)) {
+    /* the start of a keyword, which has a form at every sort */
+    | (TokInfix(_), _) => false
+    | (_, sort) => Sort.equal(sort, Exp) || Sort.equal(sort, Pat)
+    }
   );
 
 /* The precedence of what joins a hole's pieces: a postfix `(…)`, the operator
@@ -1344,11 +1343,20 @@ let rec parenthesize =
          ),
     )
     |> rewrap
-  /* A lone type in an expression hole is one the reader found between
-     brackets (`[1, 2]` in a type hole reads its comma as a tuple type's),
-     where it reads back bare. */
-  | MultiHole([Typ(t)]) when Option.is_none(op_lexeme(exp.annotation)) =>
-    MultiHole([Typ(parenthesize_typ(~already_paren=true, t))]) |> rewrap
+  /* A lone piece of another sort is in the parentheses that its hole is in. A
+     type is one the reader found between brackets (`[1, 2]` in a type hole
+     reads its comma as a tuple type's), where it reads back bare. */
+  | MultiHole([piece]) when Option.is_none(op_lexeme(exp.annotation)) =>
+    MultiHole([
+      parenthesize_any(
+        ~parenthesization,
+        ~already_paren=already_paren || Option.is_some(Any.is_typ(piece)),
+        ~show_ascriptions,
+        ~show_filters,
+        piece,
+      ),
+    ])
+    |> rewrap
   | MultiHole(xs) =>
     MultiHole(
       List.map(
@@ -3412,7 +3420,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(exp.annotation));
     let+ x = any_to_pretty(~settings, x);
-    wrap(exp, prefixed(~settings, pre_op_tile(exp |> Exp.rep_id, Sort.Exp, op), x));
+    wrap(
+      exp,
+      prefixed(~settings, pre_op_tile(exp |> Exp.rep_id, Sort.Exp, op), x),
+    );
   | MultiHole([l, r]) when Option.is_some(op_lexeme(exp.annotation)) =>
     /* Unknown infix operator (see MakeTerm's exp Bin fallthrough) */
     let op = Option.value_exn(op_lexeme(exp.annotation));
@@ -4089,7 +4100,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(pat.annotation));
     let+ x = any_to_pretty(~settings, x);
-    wrap(pat, prefixed(~settings, pre_op_tile(pat |> Pat.rep_id, Sort.Pat, op), x));
+    wrap(
+      pat,
+      prefixed(~settings, pre_op_tile(pat |> Pat.rep_id, Sort.Pat, op), x),
+    );
   | MultiHole([l, r]) when Option.is_some(op_lexeme(pat.annotation)) =>
     /* Unknown infix operator in pattern position (see MakeTerm's pat
        Bin fallthrough) */
@@ -4203,7 +4217,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(typ.annotation));
     let+ x = any_to_pretty(~settings, x);
-    wrap(typ, prefixed(~settings, pre_op_tile(typ |> Typ.rep_id, Sort.Typ, op), x));
+    wrap(
+      typ,
+      prefixed(~settings, pre_op_tile(typ |> Typ.rep_id, Sort.Typ, op), x),
+    );
   | Unknown(Hole(MultiHole([l, r])))
       when Option.is_some(op_lexeme(typ.annotation)) =>
     /* Unknown infix operator in type position (see MakeTerm's typ Bin
@@ -4421,7 +4438,14 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     /* Stranded prefix op (see MakeTerm's Pre captures) */
     let op = Option.value_exn(op_lexeme(tpat.annotation));
     let+ x = any_to_pretty(~settings, x);
-    wrap(tpat, prefixed(~settings, pre_op_tile(tpat |> TPat.rep_id, Sort.TPat, op), x));
+    wrap(
+      tpat,
+      prefixed(
+        ~settings,
+        pre_op_tile(tpat |> TPat.rep_id, Sort.TPat, op),
+        x,
+      ),
+    );
   | MultiHole([first, ...rest])
       when Option.is_some(op_lexeme(tpat.annotation)) =>
     /* A malformed binder keeps one tile for each comma. */

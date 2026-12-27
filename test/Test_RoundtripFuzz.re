@@ -351,17 +351,9 @@ let type_string = (name: string, s: string): Zipper.t =>
      share a single lexeme slot.
    - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
      piece-level diff needed to attribute.
-   And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
-   are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
-   - 25: `(`, and `e le` on the next line: completion closes the `(` at once
-     and reads `e` as an operator (so it did before 2888).
-   - 1: `?:l e?|?+?` loses `|`, as `type t = l e?|? in 1` did before 2888,
-     which reads the `?` after the `|` as a type here too.
-   - 108: `:? ?(>` loses `(`.
-   - 110: `:[|l[` loses `|`.
-   - 116: `:1()l` loses `()`.
-   - 123: `:]` <- `[>` prints the same text with a different structure. */
+   Of the seeds that failed in a sweep of 50 on 2026-12-22, one still does, by
+   QCHECK_SEED (the arrows are caret moves):
+   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`. */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
@@ -398,6 +390,9 @@ let typed_regressions = (
     /* From fuzz seeds 108 and 116: a hole's pieces after a `:` */
     typed_case("stranded paren and operator at typ", ":? ?(>"),
     typed_case("unit applied at typ", ":1()l"),
+    /* From fuzz seeds 1 and 110 */
+    typed_case("operator before a hole at typ", "?:l e?|?+?"),
+    typed_case("operator in an unclosed list at typ", ":[|l["),
     typed_case("typ-side incomplete paren", "?:?("),
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),

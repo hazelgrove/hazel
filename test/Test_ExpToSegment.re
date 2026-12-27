@@ -439,7 +439,10 @@ let tests = (
           "prints with the hole marked that read back as something else",
           [],
           List.concat_map(marked, ~f=e =>
-            [[Language.Grammar.Exp(typed), Exp(e)], [Exp(typed), Exp(e), Exp(one)]]
+            [
+              [Language.Grammar.Exp(typed), Exp(e)],
+              [Exp(typed), Exp(e), Exp(one)],
+            ]
           )
           |> List.map(~f=Exp.multi_hole)
           |> List.filter(~f=e => !Test_Printed.Law.reads_back(e))
