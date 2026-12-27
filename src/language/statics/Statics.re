@@ -4959,7 +4959,7 @@ and type_decl_to_info_map =
     );
   /* The definition is where a type that needs its own entries has its error, and
      no use of it: a use cannot tell this from a hole in the definition. */
-  List.fold(TypeDecl.needs_entries_of_itself(decl), ~init=m, ~f=(m, ty) =>
+  List.fold(decl.needs_entries_of_itself, ~init=m, ~f=(m, ty) =>
     switch (Map.lookup(Typ.rep_id(ty), m)) {
     | Some(info) when List.is_empty(Info.marks_of(info)) =>
       append_mark_typ(m, ty, [TypWantProduct(ty)])

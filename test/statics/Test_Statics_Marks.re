@@ -95,12 +95,15 @@ let wrong = (~proper, rs) => {
   | 9 =>
     let label = QCheck.Gen.oneof_list(["x", "y"], rs);
     let own: K.ty = Entry(Var("Z"), label);
+    /* Select a field to get the definition itself. A tuple containing
+       a recursive field is a different case: it already has a shape. */
     let def: K.ty =
       QCheck.Gen.oneof_list(
         [
-          K.Record([(label, own)]),
+          K.Entry(Entry(Record([("a", Var("Z"))]), "a"), label),
           Entry(Record([("a", own)]), "a"),
-          Entry(Entry(Record([("a", Var("Z"))]), "a"), label),
+          Entry(Signature(ValueMember, own), "x"),
+          Entry(Ap(Abs(["q"], Var("q")), [Some(Var("Z"))]), label),
         ],
         rs,
       );

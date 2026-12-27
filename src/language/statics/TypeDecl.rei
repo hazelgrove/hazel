@@ -16,6 +16,9 @@ type t = {
      alias. Ill-kinded parts of [def], which are marked where they are
      written, are the unknown type. */
   meaning: Typ.alias_def,
+  /* The operands that need the alias's own entries to determine its head,
+     as A in type A = (a=A.b).a. */
+  needs_entries_of_itself: list(Typ.t),
   /* [meaning] as a type, with every unbound name in it unknown. */
   typ: Typ.t,
 };
@@ -41,10 +44,6 @@ let bind_in_def: (Ctx.t, t) => Ctx.t;
    `type L = M.List`, gets the constructors the family's own definition would
    give it. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
-
-/* Where the definition takes entries from the declared type itself, to find out
-   what that is: `A` in `type A = A.b`, but not in `type A = (a=A.b)`. */
-let needs_entries_of_itself: t => list(Typ.t);
 
 /* [ctx] extended with the type member a signature's item declares, if any:
    it is in scope in the items after it. */

@@ -3501,7 +3501,7 @@ and pick_entries =
   | (Prod(tys), _) => pick(tys)
   | (_, None) =>
     if (Option.is_some(var_of(callee(ty)))) {
-      on_variable();
+      on_variable(Some(ty));
     };
     None;
   | (_, Some(spine)) =>
@@ -3523,7 +3523,7 @@ and pick_entries =
                 !List.mem(own, x, ~equal=TyVar.equal)
                 && !Ctx.is_alias(ctx, x)
               )) {
-            on_variable();
+            on_variable(None);
           };
           /* Entries within entries come here each time. So what is found is kept
              from the start, and with what was found around it. */
@@ -3873,7 +3873,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
             let ty' =
               weak_head_normalize(
                 ~recursive_names=true,
-                ~on_variable=() => blocked := true,
+                ~on_variable=_ => blocked := true,
                 ctx,
                 ty,
               );
@@ -4726,7 +4726,7 @@ let is_first = (ty: t): met => {
    variable, which is taken for `?`. */
 let reduce_head = (ctx: Ctx.t, ty: t): (t, bool) => {
   let blocked = ref(false);
-  let ty = weak_head_normalize(~on_variable=() => blocked := true, ctx, ty);
+  let ty = weak_head_normalize(~on_variable=_ => blocked := true, ctx, ty);
   (ty, blocked^);
 };
 

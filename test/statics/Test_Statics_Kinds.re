@@ -944,67 +944,143 @@ let through_a_type_function =
     )
   );
 
-/* So are these, but that is not what is wrong with them. */
-let from_an_unknown_type =
-  Alcotest.test_case(
-    "Only a hole may have entries: what is unknown for an error has that error",
-    `Quick,
-    () =>
-    List.iter(
-      [
-        (
-          "1 : Int(Int).a",
-          ["Type parameter application: TypParamApplyNonArrowKind"],
-        ),
-        (
-          "type P(a) = (b=a) in type T = P(Int, Int) ... (c=Int) in 1",
-          ["Type parameter application: TypParamApplyArityMismatch"],
-        ),
-        (
-          "type F(p) = p(Int).b in 1",
-          ["Type parameter application: TypParamApplyNonArrowKind"],
-        ),
-        (
-          "type Q = Int in let x : Q(Int).b = 1 in x",
-          ["Type parameter application: TypParamApplyNonArrowKind"],
-        ),
-        (
-          "type P(a, b) = (x=a) in (1 : P(Int, _).x)",
-          ["Type parameter application: TypKindMismatch"],
-        ),
-        ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
-        (
-          "type A(p) = A(Int).b in 1",
-          ["Type parameter application: TypWantProduct"],
-        ),
-        (
-          "let a : (Int Bool).x = 1 in a",
-          [
-            "Broken type: TypParseFailure",
-            "Parenthesized type: TypParseFailure",
-          ],
-        ),
-        ("1 : Nope.b", ["Type variable: TypFreeTypeVariable"]),
-        ("1 : (Nope ... (b=Int)).b", ["Type variable: TypFreeTypeVariable"]),
-        ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
-        /* A use has no error of its own. */
-        (
-          "type A = (A.b ... (c=Int)) in 1 : A.d",
-          ["Type variable: TypWantProduct"],
-        ),
-        ("type T = (a=T).c in 1 : T.d", ["Label: InvalidLabel"]),
-        ("type T = (a=T) ... ? in 1 : T.a", []),
-        ("type T = (a=T).? in 1 : T.d", []),
-        ("1 : ?.a", []),
-        ("1 : ?(Int).a", []),
-      ],
-      ~f=((program, errors)) =>
+let check_type_errors = (name, programs) =>
+  Alcotest.test_case(name, `Quick, () =>
+    List.iter(programs, ~f=((program, errors)) =>
       Alcotest.(check(list(string)))(
         program,
         errors,
         Test_Statics_AlphaRenaming.errors(parse_exp(program)),
       )
     )
+  );
+
+/* These types are unknown because of errors of their own. */
+let from_an_unknown_type =
+  check_type_errors(
+    "Only a hole may have entries: what is unknown for an error has that error",
+    [
+      (
+        "1 : Int(Int).a",
+        ["Type parameter application: TypParamApplyNonArrowKind"],
+      ),
+      (
+        "type P(a) = (b=a) in type T = P(Int, Int) ... (c=Int) in 1",
+        ["Type parameter application: TypParamApplyArityMismatch"],
+      ),
+      (
+        "type F(p) = p(Int).b in 1",
+        ["Type parameter application: TypParamApplyNonArrowKind"],
+      ),
+      (
+        "type Q = Int in let x : Q(Int).b = 1 in x",
+        ["Type parameter application: TypParamApplyNonArrowKind"],
+      ),
+      (
+        "type P(a, b) = (x=a) in (1 : P(Int, _).x)",
+        ["Type parameter application: TypKindMismatch"],
+      ),
+      ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
+      (
+        "type A(p) = A(Int).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "let a : (Int Bool).x = 1 in a",
+        [
+          "Broken type: TypParseFailure",
+          "Parenthesized type: TypParseFailure",
+        ],
+      ),
+      ("1 : Nope.b", ["Type variable: TypFreeTypeVariable"]),
+      ("1 : (Nope ... (b=Int)).b", ["Type variable: TypFreeTypeVariable"]),
+      ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
+      /* A use has no error of its own. */
+      (
+        "type A = (A.b ... (c=Int)) in 1 : A.d",
+        ["Type variable: TypWantProduct"],
+      ),
+      ("type T = (a=T).c in 1 : T.d", ["Label: InvalidLabel"]),
+      ("type T = (a=T) ... ? in 1 : T.a", []),
+      ("type T = (a=T).? in 1 : T.d", []),
+      ("1 : ?.a", []),
+      ("1 : ?(Int).a", []),
+    ],
+  );
+
+/* Beside each, the errors that there were before a hole could have entries: the
+   definitions with one had it then too, or were unknown in silence. */
+let recursive_entries =
+  check_type_errors(
+    "An alias may contain a recursive field but cannot depend on it for its shape",
+    [
+      /* the same */
+      ("type A = (a=A.b).a in 1", ["Type variable: TypWantProduct"]),
+      /* the same */
+      ("type A = ((a=(A.b))).a in 1", ["Type variable: TypWantProduct"]),
+      /* the same */
+      (
+        "type A(t) = (a=A(t).b).a in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      /* the same */
+      (
+        "type A = ((a=Int) ... (a=A.b)).a in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      /* the same */
+      ("type A = (a=(b=A.c).b).a in 1", ["Type variable: TypWantProduct"]),
+      /* the same */
+      ("type A = (a=A.b, c=?).a in 1", ["Type variable: TypWantProduct"]),
+      /* none */
+      ("type A = (b=A).b.a in 1", ["Type variable: TypWantProduct"]),
+      /* none */
+      ("type A = (a=(b=A)).a.b.c in 1", ["Type variable: TypWantProduct"]),
+      /* none */
+      ("type A = (a=A).a in 1", []),
+      /* none */
+      ("type A = (a=Int, b=[A]) in 1", []),
+      /* none */
+      ("type A = (a=A.a) ... (b=Int) in 1", []),
+      /* none */
+      ("type A = (a=(b=Int, c=A)).a.b in 1", []),
+      /* the same */
+      ("type A = (a=A).c.d in 1", ["Label: InvalidLabel"]),
+      /* none */
+      ("type A = (a=?, b=A).a.c in 1", []),
+      /* one, at the hole */
+      ("type A = ((a=A) ... ?).a.b in 1", []),
+    ],
+  );
+
+let recursive_applications =
+  check_type_errors(
+    "Only entries needed by the head of a type function or signature block it",
+    [
+      (
+        "type Id(q) = q in type A = Id(A).b in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type P(q) = (b=q) in type A = P(A.c).b in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type A = (abs q -> (b=q))(A).b.c in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      ("type A = { let b : A.c }.b in 1", ["Type variable: TypWantProduct"]),
+      (
+        "type A = { type B = Int; let a : A.b }.a in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      ("type A = A.b(Int) in 1", ["Type variable: TypWantProduct"]),
+      ("type A = (a=A.b, a=Int).a in 1", ["Label: DuplicateLabel"]),
+      ("type A = (a=A.b, b=Int) in 1", []),
+      ("type A = (a=A.b) in 1", ["Label: InvalidLabel"]),
+      ("type A = (a=A.a) in 1", []),
+      ("type Drop(q) = (b=Int) in type A = Drop(A.b) in 1", []),
+    ],
   );
 
 let extension_is_explained =
@@ -1050,6 +1126,8 @@ let tests = (
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
+    recursive_entries,
+    recursive_applications,
     extension_is_explained,
   ],
 );
