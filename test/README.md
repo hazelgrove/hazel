@@ -219,6 +219,11 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   key it checks that the text is
   right, that there is a term, that every tile has the mold of its place, and,
   where no form is broken, that it reads like its text read whole.
+  The same law follows sequences of actions in expressions and modules.
+  After each action it reruns molding and hole placement and checks that
+  only fresh hole IDs can differ.
+  The full suite also reads a sample of every template and checks the resulting
+  tiles against the compound and atomic forms registered for each sort.
 
 ## Performance Budgets
 
