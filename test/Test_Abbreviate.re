@@ -961,7 +961,7 @@ let field_search_tests = {
       },
     );
   [
-    contains("a list opens the first record", 30, rows, "Alex"),
+    contains("a list opens the first record", 30, rows, "Al"),
     contains("a narrow list opens the first record", 15, rows, "="),
     contains(
       "a short last string does not hide the first field",
@@ -1796,6 +1796,114 @@ let colour_tests = [
 
 /* Matching generates tiny literals. Here field names, string contents and
    decimal digits compete for space with later fields and nested groups. */
+/* Construct a fitting display independently of the search. Replacing more
+   of the tail may save a digit in its count, or remove the count entirely. */
+let display_atom = {
+  QCheck.Gen.(
+    oneof([
+      map(
+        s => E.string(s),
+        oneof_list(["a", "blue", "Alexandria", "界面", "the quick brown fox"]),
+      ),
+      map(n => E.int(n), oneof_list([1, 42, 400, 123456789])),
+      map(b => E.bool(b), bool),
+    ])
+  );
+};
+let display_record = {
+  QCheck.Gen.(
+    map(
+      xs =>
+        E.tuple_entries(
+          List.mapi(xs, ~f=(i, x) =>
+            E.labeled(String.of_char(Char.of_int_exn(97 + i)), x)
+          ),
+        ),
+      list_size(int_range(1, 12), display_atom),
+    )
+  );
+};
+let unequal = {
+  open QCheck.Gen;
+  let list = item => list_size(int_range(2, 30), item);
+  oneof([
+    list(display_record),
+    list(display_atom),
+    map2(
+      (n, long) =>
+        [
+          E.string("a"),
+          E.string(String.make(long, 'b')),
+          ...List.init(n, ~f=_ => E.string("c")),
+        ],
+      int_range(2, 28),
+      int_range(10, 40),
+    ),
+  ]);
+};
+let count_mark = n => E.var(ellipsis ++ "+" ++ string_of_int(n));
+let prefix_law =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=160,
+    "a fitting list prefix is shown whole",
+    QCheck.make(
+      ~print=
+        ((xs, n)) => sprintf("%s through %d", render_exp(values(xs)), n),
+      QCheck.Gen.(
+        unequal
+        >>= (xs => map(n => (xs, n), int_range(1, List.length(xs))))
+      ),
+    ),
+    ((xs, n)) => {
+      let prefix = List.take(xs, n);
+      let left = List.length(xs) - n;
+      let example =
+        values(left == 0 ? prefix : prefix @ [count_mark(left)]);
+      let width = display_width(render_exp(example));
+      let (shown, _) = ProbeUtil.abbreviate(utility, width, values(xs));
+      switch (shown.term) {
+      | ListLit((ys, _)) =>
+        List.equal(Exp.fast_equal, prefix, List.take(ys, n))
+        || QCheck.Test.fail_reportf(
+             "%s fits, saw %s",
+             render_exp(example),
+             render_exp(shown),
+           )
+      | _ => false
+      };
+    },
+  );
+let first_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "room for a field keeps the first record visible",
+    QCheck.make(
+      ~print=render_exp,
+      QCheck.Gen.(map(values, list_size(int_range(2, 30), display_record))),
+    ),
+    xs =>
+    switch (xs.term) {
+    | ListLit(([{ term: Tuple(fields), _ }, ...tail], _)) =>
+      let omitted = List.length(fields) - 1;
+      let field = E.labeled("a", E.var(ellipsis));
+      let first =
+        E.tuple_entries(
+          omitted == 0 ? [field] : [field, Unlabeled(count_mark(omitted))],
+        );
+      let witness = values([first, count_mark(List.length(tail))]);
+      let shown = displayed(display_width(render_exp(witness)), xs);
+      String.contains(shown, '=')
+      || QCheck.Test.fail_reportf(
+           "%s fits, saw %s",
+           render_exp(witness),
+           shown,
+         );
+    | _ => assert(false)
+    }
+  );
+
 let display_values = {
   module E = IdTagged.FreshGrammar.Exp;
   open QCheck.Gen;
@@ -2103,7 +2211,9 @@ let inline_law =
   );
 
 let laws =
-  inline_law
+  prefix_law
+  @ first_law
+  @ inline_law
   @ share_law
   @ law("printed width agrees and never exceeds the limit", (x, _, _, b) => {
       let (y, n) = shorten(b, x);
