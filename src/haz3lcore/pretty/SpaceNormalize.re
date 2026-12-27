@@ -1,11 +1,8 @@
 /* Insert spacing at bare token junctions in a printed segment.
  *
- * In a PARSED buffer, two adjacent tokens with nothing between them
- * cannot occur — the lexer would have merged them at typing time. So
- * any junction with no secondary in roundtrip-printed output is
- * provably a boundary of SYNTHESIZED syntax (refactorings, agent
- * edits), and this pass can be generous there without ever touching
- * user-authored spacing.
+ * In pasted source, preserve authored spacing except where typing
+ * would join tokens that the file parser read separately. Generated
+ * code also gets spaces around keywords and between symbols.
  *
  * With ~canonicalize=true the pass additionally rewrites pure-space
  * runs between two tokens to policy width (one space or none). Runs
@@ -150,17 +147,23 @@ let first_token = (p: Piece.t): option(Token.t) =>
   | _ => None
   };
 
+let separate = (~only_joins, ~sort_prev, ~sort_next, a, b) =>
+  only_joins
+    ? Token.is_symbolic(a) && Token.is_symbolic(b) && joins(a, b)
+    : needs_space(~sort_prev, ~sort_next, a, b);
+
 /* Normalize one level: insert a space between adjacent tile pieces
  * whose junction has no secondary (and, canonicalizing, collapse
  * token-to-token space runs to policy width); recurse into children,
  * including the shard<->child junctions (a tile's child segment sits
  * between two shard tokens) */
-let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
+let rec go =
+        (~only_joins=false, ~canonicalize=false, seg: Segment.t): Segment.t =>
   switch (seg) {
   | [] => []
-  | [p] => [normalize_piece(~canonicalize, p)]
+  | [p] => [normalize_piece(~only_joins, ~canonicalize, p)]
   | [p1, ...rest] =>
-    let p1 = normalize_piece(~canonicalize, p1);
+    let p1 = normalize_piece(~only_joins, ~canonicalize, p1);
     let (run, rest) =
       canonicalize ? Segment.split_space_run(rest) : ([], rest);
     switch (last_token(p1), rest) {
@@ -179,7 +182,8 @@ let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
             | (Some(true), [first, ..._]) => [first]
             | (Some(false), _) => []
             | (None, []) =>
-              needs_space(
+              separate(
+                ~only_joins,
                 ~sort_prev=sort_of_piece(p1),
                 ~sort_next=sort_of_piece(p2),
                 a,
@@ -189,7 +193,8 @@ let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
             | (None, [first, ..._]) => [first]
             };
           } else {
-            needs_space(
+            separate(
+              ~only_joins,
               ~sort_prev=sort_of_piece(p1),
               ~sort_next=sort_of_piece(p2),
               a,
@@ -197,20 +202,21 @@ let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
             )
               ? [space()] : [];
           };
-        [p1] @ sep @ go(~canonicalize, rest);
-      | None => [p1] @ run @ go(~canonicalize, rest)
+        [p1] @ sep @ go(~only_joins, ~canonicalize, rest);
+      | None => [p1] @ run @ go(~only_joins, ~canonicalize, rest)
       }
-    | _ => [p1] @ run @ go(~canonicalize, rest)
+    | _ => [p1] @ run @ go(~only_joins, ~canonicalize, rest)
     };
   }
-and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
+and normalize_piece =
+    (~only_joins=false, ~canonicalize=false, p: Piece.t): Piece.t =>
   switch (p) {
   | Tile(t) =>
     let shards_tokens = Tile.effective_label(t);
     let children =
       t.children
       |> List.mapi(~f=(i, child) => {
-           let child = go(~canonicalize, child);
+           let child = go(~only_joins, ~canonicalize, child);
            /* pad the child against its surrounding shards */
            let left = List.nth(shards_tokens, i);
            let right = List.nth(shards_tokens, i + 1);
@@ -235,7 +241,13 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
                switch (first_token(Piece.Tile(hd))) {
                | Some(b)
                    when
-                     needs_space(~sort_prev=t.sort, ~sort_next=hd.sort, l, b) => [
+                     separate(
+                       ~only_joins,
+                       ~sort_prev=t.sort,
+                       ~sort_next=hd.sort,
+                       l,
+                       b,
+                     ) => [
                    space(),
                    ...child,
                  ]
@@ -269,7 +281,13 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
              switch (last_token(Piece.Tile(lastp))) {
              | Some(a)
                  when
-                   needs_space(~sort_prev=lastp.sort, ~sort_next=t.sort, a, r) =>
+                   separate(
+                     ~only_joins,
+                     ~sort_prev=lastp.sort,
+                     ~sort_next=t.sort,
+                     a,
+                     r,
+                   ) =>
                List.rev([space(), Piece.Tile(lastp), ...revrest])
              | _ => child
              }

@@ -6,7 +6,9 @@ let zip: t => Segment.t;
 let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
 let caret_to_start: t => t;
 let refresh_ids: t => t;
-let protect_hole: Grout.t => Piece.t;
+let hole_markers:
+  (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
+  (Piece.t => Piece.t, t => t);
 let has_manual: (t, Util.Id.t) => bool;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
