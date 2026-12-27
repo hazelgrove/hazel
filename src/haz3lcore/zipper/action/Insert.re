@@ -191,10 +191,10 @@ let step_over_hole = (char: string, z: t): t => {
   let step = d => move(d, z) |> Option.value(~default=z);
   z.caret == Outer && Token.is_potential_operator(char)
     ? switch (Siblings.neighbors(z.relatives.siblings)) {
-      | (Some(Grout({ shape: Convex, spaces: 0, _ })), _) =>
+      | (Some(Grout({ shape: Convex, _ }) as p), _) when Piece.is_gap(p) =>
         let left = step(Left);
         joins(Left, left, Token.append(_, char)) ? left : z;
-      | (_, Some(Grout({ shape: Convex, spaces: 0, _ }))) =>
+      | (_, Some(Grout({ shape: Convex, _ }) as p)) when Piece.is_gap(p) =>
         /* Keep sibling_appendability's left bias, including when that
            neighbor is a delimiter of the enclosing form. */
         let right = step(Right);

@@ -1481,20 +1481,10 @@ let freed_id = (t: Tile.t) =>
  * label's once the word is `letter`. Should the word be a `let` again, `rescan`
  * finds the `=` by its text. `opened` has the forms around that have their
  * first token, and `sort` is that of the place. The molds are to be right. */
-let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
+let set_free = (~next_sort, ~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   let is_lost = (opened, t: Tile.t) =>
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
   let freed = ref(false);
-  let next_sort = (sort, t: Tile.t) =>
-    /* A dot takes just one label (remold_label_uni). Keep the surrounding
-       sort across both, so the = after T.a can stand alone when module
-       becomes modules. */
-    if (is_unmolded(t)) {
-      sort;
-    } else {
-      let right = snd(Tile.nibs(t)).sort;
-      Sort.equal(right, Label) ? sort : right;
-    };
   let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
@@ -1982,7 +1972,7 @@ module IDs = {
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
-  let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
+  let replace = (~make=Id.mk, seg: t): (t, Id.Map.t(Id.t)) => {
     let renaming = ref(Id.Map.empty);
     /* Visit the owner before the delimiters it can take back. Only
        enter a derived id in renaming if that delimiter really exists. */
@@ -1992,7 +1982,7 @@ module IDs = {
       | Some(id) => id
       | None =>
         let new_id =
-          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=Id.mk);
+          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=make);
         renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
         new_id;
       };

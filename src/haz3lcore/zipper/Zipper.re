@@ -39,14 +39,47 @@ let caret_to_start = (z: t): t => {
 
 /* During completion and regrouting a protected operand hole must count
    as an operand in its own right. Keep its id through the substitution. */
-let protect_hole = (g: Grout.t): Piece.t =>
-  Tile({
-    id: g.id,
-    form: Tok(Token.implicit_hole_marker),
-    sort: Exp,
-    shards: [0],
-    children: [],
-  });
+let hole_markers = (~protect, ~added=?, ()) => {
+  let holes = ref(Id.Map.empty);
+  let mark = (p: Piece.t) =>
+    switch (p) {
+    | Grout({ shape: Convex, id, _ }) when protect(id) =>
+      holes := Id.Map.set(holes^, ~key=id, ~data=p);
+      Piece.Tile({
+        id,
+        form: Tok(Token.implicit_hole_marker),
+        sort: Exp,
+        shards: [0],
+        children: [],
+      });
+    | Grout(_)
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => p
+    };
+  let restore = z =>
+    Option.is_none(added) && Id.Map.is_empty(holes^)
+      ? z
+      : MapPiece.go(
+          p =>
+            switch (p) {
+            | Tile({ id, form: Tok(marker), _ })
+                when marker == Token.implicit_hole_marker =>
+              switch (Id.Map.find(holes^, id)) {
+              | Some(hole) => [hole]
+              | None =>
+                Option.exists(added, ~f=f => f(id))
+                  ? [Piece.Grout(Grout.mk(~id, Convex))] : [p]
+              }
+            | Grout(_)
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => [p]
+            },
+          z,
+        );
+  (mark, restore);
+};
 
 let has_manual = (z: t, id) =>
   List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
@@ -58,22 +91,8 @@ let keep_probed_holes = (f, z: t) =>
   if (List.is_empty(z.refractors.manuals)) {
     f(z);
   } else {
-    let holes = ref(Id.Map.empty);
-    let protect = (p: Piece.t) =>
-      switch (p) {
-      | Grout({ shape: Convex, _ } as g) when has_manual(z, g.id) =>
-        holes := Id.Map.set(holes^, ~key=g.id, ~data=p);
-        [protect_hole(g)];
-      | _ => [p]
-      };
-    let z = f(MapPiece.go(protect, z));
-    Id.Map.is_empty(holes^)
-      ? z
-      : MapPiece.go(
-          p =>
-            [Option.value(Id.Map.find(holes^, Piece.id(p)), ~default=p)],
-          z,
-        );
+    let (mark, restore) = hole_markers(~protect=has_manual(z), ());
+    MapPiece.go(p => [mark(p)], z) |> f |> restore;
   };
 
 let regrout = (d: Direction.t, z: t): t => {
@@ -107,8 +126,9 @@ let keep_probe_groups = (~was=[], before: t, z: t) =>
             t.form == Compound(ApEmpty)
             && (
               switch (Segment.find_ctx(was, id)) {
-              | Some((_, _, Tile({ form: Compound(Ap), _ }))) => true
-              | _ => false
+              | Some((_, _, Tile(old))) => old.form == Compound(Ap)
+              | None
+              | Some((_, _, Grout(_) | Secondary(_) | Projector(_))) => false
               }
             );
           switch (merged ? None : Segment.find_ctx(Lazy.force(old), id)) {
@@ -118,9 +138,15 @@ let keep_probe_groups = (~was=[], before: t, z: t) =>
                 form: old.form,
               }),
             ]
-          | _ => [p]
+          | None
+          | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) => [
+              p,
+            ]
           };
-        | _ => [p]
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => [p]
         },
       z,
     );

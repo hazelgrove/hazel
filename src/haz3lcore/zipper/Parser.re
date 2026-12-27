@@ -40,20 +40,12 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
     let last_char = List.last_exn(chars);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
-    let is_gap = (p: Piece.t) =>
-      switch (p) {
-      | Grout({ spaces: 0, _ }) => true
-      | Grout(_)
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => false
-      };
     let z =
       Zipper.update_siblings(
         ((l, r)) =>
           (
-            List.rev(l) |> List.drop_while(~f=is_gap) |> List.rev,
-            List.drop_while(r, ~f=is_gap),
+            List.rev(l) |> List.drop_while(~f=Piece.is_gap) |> List.rev,
+            List.drop_while(r, ~f=Piece.is_gap),
           ),
         z,
       );

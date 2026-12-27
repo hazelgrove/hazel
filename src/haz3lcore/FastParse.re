@@ -590,14 +590,14 @@ let as_typed =
                    (before, i);
                  },
                );
-          let (_, after) = Mold.nibs(~index=Tile.r_shard(t), mold);
+          let local = Relatives.next_sort(place.local, t);
           (
             before,
-            Sort.equal(after.sort, place.local) || Segment.is_unmolded(t)
+            Sort.equal(local, place.local)
               ? place
               : {
                 ...place,
-                local: after.sort,
+                local,
               },
           );
         };

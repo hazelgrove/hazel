@@ -44,17 +44,14 @@ let around_caret =
 /* A deletion may have removed one side of a hole. Test
    whether the tokens now join across it. Never cross a typed space. */
 let without_gap = (~was, z: Zipper.t) => {
-  let gap = (p: Piece.t) =>
-    switch (p) {
-    /* Only an old gap can have lost a neighbor. Introduce, for
-       example, puts the caret at a new hole inside Wrap(?). */
-    | Grout({ spaces: 0, id, _ }) =>
-      !Zipper.has_manual(z, id)
-      && List.exists(Segment.holes(was), ~f=(g: Grout.t) =>
-           Id.equal(g.id, id)
-         )
-    | _ => false
-    };
+  /* Only an old gap can have lost a neighbor. Introduce, for
+     example, puts the caret at a new hole inside Wrap(?). */
+  let gap = p =>
+    Piece.is_gap(p)
+    && !Zipper.has_manual(z, Piece.id(p))
+    && List.exists(Segment.holes(was), ~f=(g: Grout.t) =>
+         Id.equal(g.id, Piece.id(p))
+       );
   let (l, r) = z.relatives.siblings;
   switch (Siblings.neighbors((l, r))) {
   | (Some(p), _) when gap(p) =>
@@ -92,7 +89,8 @@ let around_selection =
     |> around_caret(~was, ~settled=[], ~d=Left, ~root)
     |> reassociate;
   /* A delimiter can change id or even become part of an ancestor.
-     Walk the old and new ranges one token at a time. Only the holes
+     Unlike CaretPreserving.restore_selection, which can rely on stable
+     ids across layout changes, walk the old and new ranges one token at a time. Only the holes
      can change in number. Relatives.pop also crosses a new boundary. */
   let rec take = (old, rs, acc) =>
     switch (Siblings.pop(Right, old), Relatives.pop(Right, rs)) {
