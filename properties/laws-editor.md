@@ -88,3 +88,42 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 **Inputs.** 1000 small-name expressions of size parameter 12 (QCheck_Util.re:47–67, src/menhirParser/AST.re:860 onward).  
 **Exceptions.** Any exception from statics passes at 34–35. An empty map requires nothing. Only the default choice is visited (12–22, 36–48), unlike the separate golden sweep at 135–166.  
 **For us.** Readable yes | Claims more at 6–10 about any subterm, qualified at 30–33 | Weak against a crash confined to a fallback form, or always returning `NoDoc`.
+
+### every toggle changes the arrow shown (Test_TypeProjToggle.re:115)
+
+**Statement.** For every expression or pattern info, the rendered mode text for each of Expected, Self and Dynamic must differ from that for the model returned by one direct ToggleDisplay update.  
+**Inputs.** 50/100 small-name expressions of size parameter 15, static info only, dummy segment rendering (12–19, 38–72, 120–163). Test_Statics_Prelude.re:385 also checks unresolved types and, outside quick runs, ProgramEntries.re:20–174 checks existing evaluation entries, free names and probe coverage.  
+**Exceptions.** Other info kinds pass. No dynamics, real click or requirement that either kind occur.  
+**For us.** Readable yes for the toggle | Claims more no, 111–113 specifies the two kinds | Weak against broken click wiring or a cycle skipping a distinct reading while changing glyph each time.
+
+## Waiting for evaluation
+
+All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs have fuel 4–12, integer leaves, branching, bindings, functions and modules, optionally holes, free names, division by zero or a bad annotation. A seed drives batching or drawing. EditorWork (bench/editorWork.re:49–82) fast-parses and builds statics and syntax. A place is the pair of extreme measured points. The first two laws share a fold but neither implies the other.
+
+### each batch leaves what is not finished (Test_PendingCode.re:78)
+
+**Statement.** Starting from locatable pending IDs, after every batch the remaining keys must be exactly those not yet encountered among expression annotation IDs in completed entries' previous program terms. This must hold again using the previous evaluation after replacing every expression literal 2 with 7.  
+**Inputs.** 3/1500 programs allowing stuck parts, 20–419 steps per slice, draining through completion (evaluator/Test_Evaluator_Incremental.re:51–97).  
+**Exceptions.** Both runs use the original layout. No 2 means an unchanged rerun. No requirement of multiple batches, reuse or even a pending key (`held` 62–73, fold 82–109).  
+**For us.** Readable no, initial filtering, prior outboxes and the independent walk are scattered | Claims more at 74–80 if “finished” means actual work, since the reported entries define it | Weak because empty pending sets or empty completed maps throughout can pass.
+
+### nothing waits when all is finished (Test_PendingCode.re:114)
+
+**Statement.** The locatable pending set must start nonempty and become empty after removing streamed IDs through completion.  
+**Inputs.** 13/1500 programs with stuck alternatives disabled, same slice budgets (115–133).  
+**Exceptions.** Unlocatable IDs are filtered at 28–30. No intermediate observation.  
+**For us.** Readable yes | Claims more no within visible code (27) | Weak against clearing the whole set in the first batch.
+
+### what is in a function does not wait by itself (Test_PendingCode.re:138)
+
+**Statement.** Rechecking after replacing each encountered function body with an empty hole carrying its representative ID must give the same locatable pending keys as rechecking the original.  
+**Inputs.** 20/1500 programs allowing stuck parts, expression walk stopping at each replaced function (139–158).  
+**Exceptions.** Both sides use the old layout. No requirement that a function occur or that its body have children.  
+**For us.** Readable yes | Claims more at 138, equality does not exclude the body root | Weak because marking the body root of `fun x -> x` and the replacement hole alike can pass.
+
+### what is drawn is the waiting code on the rows shown (Test_PendingCode.re:162)
+
+**Statement.** Unrestricted active then inactive ranges, collapsing adjacent duplicates, must equal the sorted distinct locatable waiting ranges. The restricted active option and inactive list must exactly equal their unrestricted IDs filtered by inclusive row intersection.  
+**Inputs.** 20/1500 programs allowing stuck parts, random subset of pending IDs, active display on, first row 0–19 and last up to five rows later (163–215).  
+**Exceptions.** An empty subset or off-page interval is allowed. Placement uses the same TermData function as Highlight.re:990–1031.  
+**For us.** Readable yes | Claims more no for visible ranges | Weak against always returning everything inactive in text order or duplicating each inactive ID consistently.
