@@ -4,7 +4,18 @@ module K = Test_Statics_Kinds;
 module G = IdTagged.FreshGrammar;
 
 let coverage = names => {
-  let aims = List.map(names, ~f=QuickAndSlow.aim);
+  /* The reader need not produce an Invalid module item or rule.
+     Count those if produced, and require every other draw in a full run. */
+  let aims =
+    List.map(names, ~f=what => {
+      let minimum =
+        switch (what) {
+        | "mod"
+        | "rules" => 0
+        | _ => 1
+        };
+      QuickAndSlow.aim(~minimum, what);
+    });
   let count = what =>
     QuickAndSlow.reach(
       List.find_exn(aims, ~f=a => String.equal(a.what, what)),
