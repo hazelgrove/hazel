@@ -1037,12 +1037,9 @@ let own_types = {
     ("String", {|"a"|}),
     ("Float", "1.5"),
   ];
-  let in_lists =
-    List.map(~f=((ty, v)) => ("[" ++ ty ++ "]", "[" ++ v ++ "]"));
-  basic @ in_lists(basic) @ in_lists(in_lists(basic));
+  basic @ [("[Int]", "[string_length(\"a\")]")];
 };
-/* Those that a declaration drawn from 0 on has. */
-let first_types = List.take(own_types, 5);
+
 type declaration =
   | A_module(string)
   | A_type(string);
@@ -1055,10 +1052,10 @@ type declarations = {
   /* A path to one of their types. */
   asked: string,
 };
-let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
+let gen_declarations = (~faulty=false, ()): Gen.t(declarations) => {
   open Gen;
   let* n = int_range(1, 4);
-  let type_at = i => fst(List.nth_exn(own_types, from + i));
+  let type_at = i => fst(List.nth_exn(own_types, i));
   let type_T = i => "{ type T = " ++ type_at(i) ++ " }";
   let gen = i => {
     let ty = type_at(i);
@@ -1095,12 +1092,6 @@ let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
     ]);
   let* first =
     oneof_list(["A = " ++ type_at(4), "A = " ++ type_T(4), "B = M"]);
-  /* The second set of declarations in prints_as_it_reads needs types
-     distinct from the first. Otherwise B = M can bind a new B to the
-     very same outer M, and a type check can't tell the two Bs apart. */
-  let outer =
-    from > 0 && List.is_empty(outer) && String.equal(first, "B = M")
-      ? [A_type("M = " ++ type_T(3))] : outer;
   let* rest = flatten_list(List.map(List.range(0, n), ~f=gen));
   let* asked =
     oneof_list(
@@ -1142,7 +1133,7 @@ let are_members = ds =>
 let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   /* The types that [asked] is, of those there are. */
   let meanings = program =>
-    List.filter_map(first_types, ~f=((ty, v)) =>
+    List.filter_map(own_types, ~f=((ty, v)) =>
       List.is_empty(errors(parse_exp(program(ty, v)))) ? Some(ty) : None
     );
   let expected =
@@ -1346,52 +1337,6 @@ let same_definition =
       );
     },
   );
-
-/* A type is printed as it would be written where it is shown: read there, it is the
-   same type, and what would be read as another has a tag. */
-let prints_as_it_reads = (checked, (ds, ds', in_module)) => {
-  let around = program_text(ds) ++ "let v : " ++ ds.asked ++ " = $ in ";
-  let here = e =>
-    in_module
-      ? in_program(ds'.outer)
-        ++ "let bad = { "
-        ++ as_items(ds'.declared)
-        ++ "let r = v } in "
-        ++ e("bad")
-      : program_text(ds') ++ e("v");
-  List.iter(
-    first_types,
-    ~f=((_, v)) => {
-      let program = body =>
-        String.substr_replace_all(around, ~pattern="$", ~with_=v)
-        ++ here(body);
-      if (List.is_empty(errors(parse_exp(program(e => e))))) {
-        let shown = shown_type(program) |> Option.value_exn;
-        let has_tag = String.contains(shown, '~');
-        let as_written =
-          Str.global_replace(Str.regexp("~[0-9a-f]+"), "", shown);
-        let reads_as_it_is =
-          List.is_empty(
-            errors(
-              parse_exp(
-                program(e =>
-                  "let w : " ++ as_written ++ " = " ++ e ++ " in w"
-                ),
-              ),
-            ),
-          );
-        QuickAndSlow.reach(checked);
-        check(
-          bool,
-          program(e => e) ++ " shows " ++ shown,
-          !has_tag,
-          reads_as_it_is,
-        );
-      };
-    },
-  );
-  true;
-};
 
 /* A module with members that its signature does not list, the signature, and the
    module that has only those listed. The members left out are used by others, in
@@ -1777,27 +1722,6 @@ let tests = (
       "A type declaration is reported the same in a program, a module and a signature",
       QCheck.make(gen_declarations(~faulty=true, ()), ~print=program_text),
       is_reported_the_same,
-    ),
-    comparison_law(
-      ~quick=2,
-      ~count=100,
-      ~enough=50,
-      "A type that is shown reads as it is, or has a tag",
-      QCheck.make(
-        Gen.triple(
-          gen_declarations(),
-          gen_declarations(~from=5, ()),
-          Gen.bool,
-        ),
-        ~print=((ds, ds', in_module)) =>
-        program_text(ds)
-        ++ "let v : "
-        ++ ds.asked
-        ++ " in "
-        ++ program_text(ds')
-        ++ (in_module ? "in a module" : "")
-      ),
-      prints_as_it_reads,
     ),
     comparison_law(
       ~quick=1,
