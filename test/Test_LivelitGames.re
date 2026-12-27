@@ -199,7 +199,7 @@ let tests = (
     ),
     test_case(
       "Gnome Dig: init stores a state, updates change it, and the view draws",
-      `Quick,
+      `Slow,
       play(
         ~file="gnome-dig-aside.hz",
         ~name="dig",
