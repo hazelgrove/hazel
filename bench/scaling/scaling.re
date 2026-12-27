@@ -178,8 +178,10 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested proof types", "nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* CoCtx.union looks up each name in the growing association list
-       of a module's members (VarMap.contains). */
+    /* Most of the work is LabeledTuple.get_duplicate_labels scanning
+       the export labels. Statics also combines growing co-contexts
+       (CoCtx.union) and checks their keys along the module path
+       (StaticsBase.program_names). The editor repeats statics. */
     hold(2., Statics, ["module members", "after module"]),
     hold(2., Edit, ["module members", "after module"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
@@ -363,12 +365,17 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       let re_evaluate = (state: EvaluatorState.t, edited) => {
         let edited_info = eval_info(edited);
         skip_uncounted();
-        count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
+        let (after, work) =
+          count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
+        if (family.repeat_edit && Id.Map.is_empty(after.incr_eval.reused)) {
+          failwith("scaling: nothing reused in " ++ family.name);
+        };
+        (after, work);
       };
       let ((model, edited), edit) = count(() => insert(model, cached));
       let (after, reeval) = re_evaluate(state, edited);
       let again =
-        if (family.name == "after module") {
+        if (family.repeat_edit) {
           let (_, twice) = insert(model, edited);
           [(ReevalAgain, snd(re_evaluate(after, twice)))];
         } else {
