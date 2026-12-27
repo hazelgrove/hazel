@@ -245,6 +245,7 @@ let probes =
   [
     test_case("P pinball parse", `Slow, probe_parse("pinball-aside.hz", ~name="pinball")),
     test_case("P pinball statics", `Slow, probe_statics("pinball-aside.hz", ~name="pinball")),
+    test_case("P pinball errors", `Slow, () => ignore(stamp("errors", () => errors(read("pinball-aside.hz"), ~name="pinball")))),
     test_case("P dig statics", `Slow, probe_statics("gnome-dig-aside.hz", ~name="dig")),
   ]
   @ List.map([0, 1, 2, 3, 4, 5], ~f=upto =>
