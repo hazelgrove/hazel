@@ -1019,8 +1019,8 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             TyAlias(tp, t, e);
           },
           {
-            /* Module literal bound by a let. Members are value and type
-               items, and half of the types name one from before. */
+            /* Module literal bound by a let. Members are of every kind, and
+               half of the types name one from before. */
 
             let* name = gen_ident;
             let* sizes = gen_sized_array((n - 1) / 2);
@@ -1039,6 +1039,15 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                           let* tp = gen_tpat_alias;
                           let+ t = gen_typ_sized(size / 2);
                           ModItemType(tp, t);
+                        },
+                        {
+                          let+ e = self(size);
+                          ModItemExp(e);
+                        },
+                        {
+                          let* m = gen_constructor_ident;
+                          let+ e = self(size);
+                          ModItemModule(VarMPat(m), e);
                         },
                       ]),
                   sizes,
