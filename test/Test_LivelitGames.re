@@ -26,39 +26,86 @@ let read = (file: string): string => {
   In_channel.read_all(path);
 };
 
-/* The program's term, read at once (FastParse), as a slide is. If it
-   cannot be, this fails with why, and does not fall back on typing the
-   text, which is quadratic in its length and runs past the timeout on a
-   program this long. */
-let term = (text: string): Exp.t =>
-  switch (
-    FastParse.parsed_of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~collect_refractors=true,
-      ~root=Exp,
-      ParsedCorpus.normalize(text),
-    )
-  ) {
-  | Ok({ segment, _ }) =>
-    MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp).term
-  | Error(why) => fail("the program does not read at once: " ++ why)
-  };
+/* Menhir, and so FastParse, does not yet read `let ^name = { ... }`, and
+   the editor's fallback, typing the text, is quadratic in its length and
+   runs past the timeout on programs this long. So each definition's
+   binder is read as a stand-in variable and put back as the editor's term
+   has it, the pattern `Var("^name")` (MakeTerm). */
+let stand_in = "livelit_binder_";
 
-let errors = (text: string): list(string) =>
-  ErrorPrint.all(Test_Statics_Prelude.statics_unchecked(term(text)))
+/* The program's term, with `^name` bound, and the id of the body of the
+   definition's let, where the livelit is in the ctx. */
+let term = (text: string, ~name: string): (Exp.t, Util.Id.t) => {
+  let text =
+    String.substr_replace_all(
+      text,
+      ~pattern="let ^",
+      ~with_="let " ++ stand_in,
+    );
+  let parsed =
+    switch (
+      FastParse.parsed_of_text(
+        ~materialize=Triggers.invoked_projector,
+        ~collect_refractors=true,
+        ~root=Exp,
+        ParsedCorpus.normalize(text),
+      )
+    ) {
+    | Ok({ segment, _ }) =>
+      MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp).term
+    | Error(why) => fail("the program does not read at once: " ++ why)
+    };
+  let body = ref(None);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    switch (e.term) {
+    | Let({ term: Var(x), _ }, _, b) when String.equal(x, stand_in ++ name) =>
+      body := Some(Exp.rep_id(b))
+    | _ => ()
+    };
+    continue(e);
+  };
+  let f_pat = (continue, p: Pat.t): Pat.t =>
+    switch (p.term) {
+    | Var(x) when String.is_prefix(x, ~prefix=stand_in) => {
+        ...p,
+        term: Var("^" ++ String.chop_prefix_exn(x, ~prefix=stand_in)),
+      }
+    | _ => continue(p)
+    };
+  let term = TermBase.Exp.map_term(~f_exp, ~f_pat, parsed);
+  switch (body^) {
+  | Some(id) => (term, id)
+  | None => fail("no definition of ^" ++ name)
+  };
+};
+
+let errors = (text: string, ~name: string): list(string) =>
+  ErrorPrint.all(
+    Test_Statics_Prelude.statics_unchecked(fst(term(text, ~name))),
+  )
   |> List.dedup_and_sort(~compare=String.compare);
 
-let program_checks = (file, ()) =>
-  check(list(string), file ++ " checks", [], errors(read(file)));
+let program_checks = (file, ~name, ()) =>
+  check(list(string), file ++ " checks", [], errors(read(file), ~name));
 
-/* The definition's value, run as the editor runs it, from the statics at
-   the program's first livelit use, which is the game's. */
+/* The definition's value, run as the editor runs it, from the statics of
+   the program at the body of the definition's let. */
 let definition = (text: string, name: string): Exp.t => {
-  let (_, info) = Test_LivelitProj.info_of_first_projector(text);
-  switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, name)) {
+  let (term, body) = term(text, ~name);
+  let statics = Test_Statics_Prelude.statics_unchecked(term);
+  let ctx =
+    switch (Statics.Map.lookup_exp(body, statics)) {
+    | Some((info: Info.exp)) => info.ctx
+    | None => fail("no statics at the definition's body")
+    };
+  switch (Ctx.lookup_livelit(ctx, name)) {
   | Some({ impl: Defined(Some(def)), id, _ }) =>
     switch (
-      UserLivelitEval.definition(~statics_at=info.statics_at, ~binder=id, def)
+      UserLivelitEval.definition(
+        ~statics_at=id => Statics.Map.lookup(id, statics),
+        ~binder=id,
+        def,
+      )
     ) {
     | Ok(value) => value
     | Error(e) => fail(name ++ "'s definition did not run: " ++ e)
@@ -140,16 +187,16 @@ let tests = (
     test_case(
       "Pinball: the program checks",
       `Quick,
-      program_checks("pinball-aside.hz"),
+      program_checks("pinball-aside.hz", ~name="pinball"),
     ),
     test_case(
       "Gnome Dig: the program checks",
       `Quick,
-      program_checks("gnome-dig-aside.hz"),
+      program_checks("gnome-dig-aside.hz", ~name="dig"),
     ),
     test_case(
       "Gnome Dig: init stores a state, updates change it, and the view draws",
-      `Slow,
+      `Quick,
       play(
         ~file="gnome-dig-aside.hz",
         ~name="dig",
@@ -165,7 +212,7 @@ let tests = (
     ),
     test_case(
       "Pinball: init stores a state, updates change it, and the view draws",
-      `Slow,
+      `Quick,
       play(
         ~file="pinball-aside.hz",
         ~name="pinball",
