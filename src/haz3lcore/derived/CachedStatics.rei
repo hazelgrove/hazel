@@ -16,7 +16,9 @@ type t = {
      only while an edit is waiting for statics. Ids can survive edits. */
   revision: int,
   requested: int,
-  touched: option(Util.Id.Map.t(unit)),
+  /* Membership hides a decoration. At the first piece of a slice,
+     remember which checked pieces have already been indexed. */
+  touched: option(Util.Id.Map.t(Segment.t)),
 };
 let fresh_revision: unit => int;
 let outdated: t => bool;

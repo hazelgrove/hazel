@@ -26,7 +26,7 @@ type t = {
   catch_up: option((t, Zipper.t) => t),
   revision: int,
   requested: int,
-  touched: option(Util.Id.Map.t(unit)),
+  touched: option(Util.Id.Map.t(Segment.t)),
 };
 
 let fresh_revision = {

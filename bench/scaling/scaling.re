@@ -923,7 +923,7 @@ let large_item_budget = () => {
 
 /* Editing a literal can replace the row for a whole table. Updating
    its paths must cost a fraction of reindexing all the pieces. */
-let paths_budget = () => {
+let table_budget = () => {
   let n = 128;
   let text = EditorWork.definition(LocalRows, n);
   let z = EditorWork.zipper_of(text);
@@ -936,7 +936,8 @@ let paths_budget = () => {
     cache => Outline.build(~terms, cache, seg);
   };
   let old = EntryPath.update(EntryPath.empty, rows(z, cache));
-  let outline = rows(EditorWork.perform(z, [Insert("1")]));
+  let edited = EditorWork.perform(z, [Insert("1")]);
+  let outline = rows(edited);
   skip_uncounted();
   let (_, rebuild) = count(() => outline(Outline.create()));
   let (changed, update) = count(() => outline(cache));
@@ -955,6 +956,32 @@ let paths_budget = () => {
       "scaling: updating paths for one digit takes %d blocks, over a quarter of indexing the table (%d)\n",
       warm,
       cold,
+    );
+    exit(1);
+  };
+  /* A second key before statics catches up invalidates exactly the same
+     checked item. It should not rebuild the set of hidden decorations. */
+  let st = EditorWork.statics(~is_dynamic_term=false, z);
+  let again = EditorWork.perform(edited, [Insert("2")]);
+  skip_uncounted();
+  let (touched, first) =
+    count(() => PageStatics.touched(~root=Exp, edited, st));
+  let (_, repeat) =
+    count(() =>
+      PageStatics.touched(
+        ~root=Exp,
+        again,
+        {
+          ...st,
+          touched,
+        },
+      )
+    );
+  if (4 * repeat > first) {
+    Printf.eprintf(
+      "scaling: invalidating the same definition twice takes %d blocks on the second key, over a quarter of the first (%d)\n",
+      repeat,
+      first,
     );
     exit(1);
   };
@@ -993,7 +1020,7 @@ let () =
     self_test();
     large_item_budget();
     siblings_budget();
-    paths_budget();
+    table_budget();
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

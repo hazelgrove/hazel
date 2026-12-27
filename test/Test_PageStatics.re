@@ -499,6 +499,16 @@ let module_marks = () => {
     "keep its member's error",
     List.length(Q.display_marks(source).errors) == 1,
   );
+  /* Replace the entire module while the edit to its name is waiting.
+     The old first piece is the same, but now x must disappear too. */
+  let removed = {
+    ...waiting.statics,
+    touched: Q.touched(~root=Exp, Zipper.init(), waiting.statics),
+  };
+  require(
+    "removing the whole module hides its member's error",
+    List.is_empty(Q.display_marks(Q.of_cache(removed)).errors),
+  );
 };
 let moved_offer = () => {
   let ui = {
@@ -677,15 +687,69 @@ let interleaved = {
   };
 };
 
+/* While several edits await one check, the hidden ids must be the
+   union of the ids each edit hides relative to that check. */
+let accumulated = (~root) => {
+  let waiting = ref(None);
+  z =>
+    switch (waiting^) {
+    | None =>
+      waiting :=
+        Some(
+          CachedStatics.init(
+            ~settings,
+            ~root,
+            ~stitch=Fn.id,
+            ~is_dynamic_term=false,
+            z,
+          ),
+        )
+    | Some(st) =>
+      let keys = set => Option.value_map(set, ~default=[], ~f=Id.Map.keys);
+      let touched = Q.touched(~root, z, st);
+      let alone =
+        Q.touched(
+          ~root,
+          z,
+          {
+            ...st,
+            touched: None,
+          },
+        );
+      require(
+        "hidden ids across an edit sequence",
+        List.equal(
+          Id.equal,
+          keys(touched),
+          List.dedup_and_sort(
+            keys(st.touched) @ keys(alone),
+            ~compare=Id.compare,
+          ),
+        ),
+      );
+      waiting :=
+        Some({
+          ...st,
+          touched,
+        });
+    };
+};
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~count=100,
-    "answers agree with direct reads at both roots",
+    "untouched decorations survive a sequence of deferred edits",
     cases,
-    through_edits((~root, z) => agreement(~root, z)),
+    through_edits(accumulated),
   )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "answers agree with direct reads at both roots",
+      cases,
+      through_edits((~root, z) => agreement(~root, z)),
+    )
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=100,
