@@ -4,7 +4,9 @@ Change the last 2 in `let x = 1 in x + 2` to 3. The worker needs the new
 piece with its id. Repeating the key could choose another id, putting a
 probe sample somewhere the page cannot find.
 
-The page owns the zipper, history and the types used for drawing and editing.
+The page owns the zipper and history. On a slide the worker also checks the
+types that the page draws and edits with, and `PageReply` carries the selected
+ones back. Elsewhere the page checks them itself.
 For each cell `WorkerProgram` keeps the last posted source on both sides.
 The first request sends the source from the page's completion snapshot.
 A deferred refresh keeps the old snapshot with its term. A restored

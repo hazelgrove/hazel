@@ -154,6 +154,7 @@ type t =
   | InfoLabel(label)
   | Secondary(secondary);
 let sort_of: t => Sort.t;
+let sort_needs_statics: Sort.t => bool;
 let refine_sort_from_mold:
   (~info_map: Util.Id.Map.t(t), ~id: Util.Id.t, Sort.t) => Sort.t;
 let class_of: t => string;

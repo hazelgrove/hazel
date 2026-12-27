@@ -1114,8 +1114,51 @@ in
   ),
 ];
 
+let every_caret = () => {
+  let rec visit = (~root, z) => {
+    let actual = Reassociate.go(~root, z);
+    let full = Reassociate.go_with(~root, ~thorough=false, z);
+    check(
+      bool,
+      "same repair",
+      true,
+      phys_equal(actual, full) || Zipper.equal(actual, full),
+    );
+    Option.iter(Zipper.move(Right, z), ~f=visit(~root));
+  };
+  /* Join separately read pieces so that a closer really is unmatched
+     until the full rule runs. A complete parse alone can miss a shortcut
+     that always returns its input. */
+  let parts = CorpusUtil.seg_of("(") @ CorpusUtil.seg_of("1)");
+  let pending = Zipper.unzip(~direction=Left, parts);
+  check(
+    bool,
+    "a repair is required",
+    true,
+    !
+      phys_equal(
+        pending,
+        Reassociate.go_with(~root=Exp, ~thorough=false, pending),
+      ),
+  );
+  visit(~root=Exp, pending);
+  List.iter([Sort.Exp, Mod], ~f=root =>
+    Array.iter(Test_RoundtripFuzz.item_programs(~root), ~f=src =>
+      visit(
+        ~root,
+        Zipper.unzip(~direction=Left, CorpusUtil.seg_of(~root, src)),
+      )
+    )
+  );
+};
 let tests = [
-  ("Editing.DeepReassociate", deep_reassociate_tests),
+  (
+    "Editing.DeepReassociate",
+    [
+      test_case("full rule at every caret", `Slow, every_caret),
+      ...deep_reassociate_tests,
+    ],
+  ),
   ("Editing.CommentToggleReassociate", comment_toggle_reassociate_tests),
   ("Editing.WrapReassociate", wrap_reassociate_tests),
   ("Editing.ReassociateRegressions", reassociate_regression_tests),

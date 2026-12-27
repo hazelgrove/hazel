@@ -236,10 +236,24 @@ let sort_of: t => Sort.t =
    is the source of truth when we need the precise Drv sub-sort (e.g. to pick
    a CSS class like `.token.Drv` vs `.token.Exp`). For any non-Drv mold or
    when no InfoDrv entry is present, we defer to the mold's outer sort. */
+let sort_needs_statics = (mold_out: Sort.t) =>
+  switch (mold_out) {
+  | Drv(_) => true
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Exp
+  | Mod
+  | Sig
+  | MPat
+  | Label => false
+  };
+
 let refine_sort_from_mold =
     (~info_map: Id.Map.t(t), ~id: Id.t, mold_out: Sort.t): Sort.t =>
-  switch (mold_out) {
-  | Drv(_) =>
+  if (sort_needs_statics(mold_out)) {
     switch (Id.Map.find(info_map, id)) {
     | Some(InfoDrv(drv)) => Drv(DrvInfo.sort_of(drv))
     | Some(
@@ -250,17 +264,9 @@ let refine_sort_from_mold =
         Secondary(_),
       )
     | None => mold_out
-    }
-  | Any
-  | Pat
-  | Typ
-  | TPat
-  | Rul
-  | Exp
-  | Mod
-  | Sig
-  | MPat
-  | Label => mold_out
+    };
+  } else {
+    mold_out;
   };
 
 let class_of: t => string =

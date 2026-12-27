@@ -116,36 +116,49 @@ let pack = infos => {
   let tails = PhysMemo.create();
   let numbers = Hashtbl.Poly.create();
   let scopes = ref(IntMap.empty);
-  let rec index = entries =>
-    if (phys_equal(entries, builtins.entries)) {
-      (-1);
-    } else {
-      switch (entries) {
-      | [] => 0
-      | [binding, ...rest] =>
-        PhysMemo.find_or_add(
-          tails,
-          entries,
-          ~compute=() => {
-            let parent = index(rest);
-            Hashtbl.find_or_add(
-              numbers,
-              (parent, binding),
-              ~default=() => {
-                let n = Hashtbl.length(numbers) + 1;
-                scopes :=
-                  IntMap.add(
-                    n,
-                    (parent, Ctx.extend(Ctx.empty, binding)),
-                    scopes^,
-                  );
-                n;
-              },
-            );
-          },
-        )
+  /* A single question at the end of a long program can be the first
+     to name any of its scopes. Walk to the shared tail without using
+     a stack frame per binding, then number the parents first. */
+  let index = entries => {
+    let rec collect = (entries, acc) =>
+      if (phys_equal(entries, builtins.entries)) {
+        ((-1), acc);
+      } else {
+        switch (entries) {
+        | [] => (0, acc)
+        | [_, ...rest] =>
+          switch (PhysMemo.find(tails, entries)) {
+          | Some(parent) => (parent, acc)
+          | None => collect(rest, [entries, ...acc])
+          }
+        };
       };
-    };
+    let (parent, missing) = collect(entries, []);
+    List.fold(
+      missing,
+      ~init=parent,
+      ~f=(parent, entries) => {
+        let binding = List.hd_exn(entries);
+        let index =
+          Hashtbl.find_or_add(
+            numbers,
+            (parent, binding),
+            ~default=() => {
+              let n = Hashtbl.length(numbers) + 1;
+              scopes :=
+                IntMap.add(
+                  n,
+                  (parent, Ctx.extend(Ctx.empty, binding)),
+                  scopes^,
+                );
+              n;
+            },
+          );
+        PhysMemo.set(tails, entries, index);
+        index;
+      },
+    );
+  };
   let details =
     List.map(
       Id.Map.to_alist(infos),
@@ -561,6 +574,8 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
       ...pending,
       revision: request_id,
       touched: None,
+      mark_grace: false,
+      check_failed: false,
       relations:
         Some(
           reply.waiting_for_value

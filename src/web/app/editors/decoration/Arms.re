@@ -207,7 +207,7 @@ let paths =
       tiles: tile_data,
       line_clss: list(string),
       font_metrics: FontMetrics.t,
-      rows: Measured.t,
+      min_col: int,
       (first, last): (Point.t, Point.t),
     )
     : list(Node.t) =>
@@ -219,7 +219,6 @@ let paths =
     assert(!List.is_empty(shards));
     let path_cls = ["child-line", Sort.class_of(sort)] @ line_clss;
     let hx = Float.abs(ShardDec.offset_of(fst(rep_tips(tiles))));
-    let min_col = min_col(~first, ~last, ~rows);
     let shard_rows = Shards.split_by_row(shards);
     List.concat([
       l_path(
@@ -272,6 +271,21 @@ let shards =
     tiles,
   );
 
+/* The glyphs and paths of a mark read just their shards, refined
+   sorts and range, plus the leftmost column along that range. Preserve
+   the VDOM nodes across checks and edits elsewhere on the page. Never
+   retain an attribute (which can hold an event handler) or a row map. */
+type drawing = (
+  tile_data,
+  list(Sort.t),
+  (Point.t, Point.t),
+  int,
+  FontMetrics.t,
+  list(string),
+  option(string),
+);
+let drawings: Swept.t(Id.t, (drawing, list(Node.t))) = Swept.mk();
+
 /* This draws the indication decoration for a term, comprising shard
  * decorations and paths between the shards and the edges of the term */
 let term =
@@ -286,8 +300,34 @@ let term =
       range: (Point.t, Point.t),
     )
     : list(Node.t) =>
-  shards(~refine_sort, ~attr?, ~font_metrics, ~base_clss, tiles)
-  @ paths(~refine_sort, tiles, line_clss, font_metrics, rows, range);
+  switch (tiles) {
+  | [] => []
+  | [(id, _, _), ..._] =>
+    let left = min_col(~first=fst(range), ~last=snd(range), ~rows);
+    let render = () =>
+      shards(~refine_sort, ~attr?, ~font_metrics, ~base_clss, tiles)
+      @ paths(~refine_sort, tiles, line_clss, font_metrics, left, range);
+    if (Option.is_some(attr)) {
+      render();
+    } else {
+      let drawing = (
+        tiles,
+        List.map(tiles, ~f=((id, mold, _)) => refine_sort(id, mold.out)),
+        range,
+        left,
+        font_metrics,
+        line_clss,
+        base_clss,
+      );
+      switch (Swept.find_opt(drawings, id)) {
+      | Some((previous, nodes)) when previous == drawing => nodes
+      | _ =>
+        let nodes = render();
+        Swept.replace(drawings, id, (drawing, nodes));
+        nodes;
+      };
+    };
+  };
 
 /* the rep id of [id]'s term, and that term; None when the syntax lacks
    either (a piece its parse left out), so a decoration draws nothing */
@@ -602,7 +642,8 @@ module Errors = {
         ~syntax: CachedSyntax.t,
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         error_ids,
-      ) =>
+      ) => {
+    Swept.next_view(drawings);
     div_c(
       is_warning ? "warnings" : "errors",
       List.map(error_ids, ~f=id =>
@@ -620,6 +661,7 @@ module Errors = {
         )
       ),
     );
+  };
 };
 
 module Indicated = {

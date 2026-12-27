@@ -4,6 +4,8 @@ module Touched: {
   type t;
   let empty: t;
   let add: (t, Util.Id.t, Segment.t) => t;
+  /* Hide only changed pieces inside a surviving item. */
+  let change: (t, Segment.t, Segment.t) => t;
   let mem: (t, Util.Id.t) => bool;
 };
 
@@ -57,6 +59,8 @@ type t = {
   revision: int,
   requested: int,
   touched: option(Touched.t),
+  mark_grace: bool,
+  check_failed: bool,
 };
 let fresh_revision: unit => int;
 let outdated: t => bool;

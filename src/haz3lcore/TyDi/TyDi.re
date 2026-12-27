@@ -148,15 +148,15 @@ let suggest =
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
     let forms =
-      TyDiForms.suggest_leading(ci)
-      @ TyDiForms.suggest_operand(ci)
+      TyDiForms.suggest_leading(~prefix?, ci)
+      @ TyDiForms.suggest_operand(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
       TyDiCtx.suggest_variable(~prefix?, ci)
       @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
-      TyDiForms.suggest_operator(ci)
+      TyDiForms.suggest_operator(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     /* An expected label is the most specific signal there is */
     let entry_labels =

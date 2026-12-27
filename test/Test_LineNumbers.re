@@ -50,6 +50,21 @@ let cell_view = (~line_numbers, ~lines=?, code) =>
     cell(code),
   );
 
+let row_ends = () => {
+  let has_ends = code =>
+    renders(
+      "[data-row-ends]",
+      html([cell_view(~line_numbers=false, code)]),
+    );
+  check(bool, "plain code needs no line ends", false, has_ends("1 + 2"));
+  check(
+    bool,
+    "projectors get the cell's line ends",
+    true,
+    has_ends("^^slider(42)"),
+  );
+};
+
 let cell_default = () => {
   check(
     bool,
@@ -295,6 +310,7 @@ let numbers = (~caret=Haz3lcore.Move.to_start, ~relative, ()): list(string) => {
 let tests = (
   "LineNumbers",
   [
+    test_case("line ends for offside displays", `Quick, row_ends),
     test_case("cells show line numbers by default", `Quick, cell_default),
     test_case("Configuration honours the setting", `Quick, configuration),
     test_case(
