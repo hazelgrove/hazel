@@ -2607,65 +2607,92 @@ let qcheck_remembering_equality_agrees = {
     ignore(visit(None));
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
-  QuickAndSlow.law(
-    ~quick=200,
-    ~count=2000,
-    "Remembering comparisons does not change an answer",
-    /* Small, so that there can be many: the rarer sorts of term need that, and
-       the time grows with the square of the size. */
+  let agrees = ((e, t, n)) => {
+    let e = Exp.fresh(Asc(e, t));
+    let versions =
+      [Exp.map_term(e)]
+      @ List.filter_map(
+          [
+            `Hole,
+            `Paren,
+            `Plus,
+            `Exp,
+            `Pat,
+            `Typ,
+            `TPat,
+            `Rul,
+            `Mod,
+            `Sig,
+            `MPat,
+            `Label,
+          ],
+          ~f=kind =>
+          change_nth(n, kind, e)
+        );
+    let same = Equality.syntactic_with_annotations_remembering();
+    let listing = Equality.(with_annotations(syntactic));
+    let agree = (same, listing, xs, ys) =>
+      List.for_all(xs, ~f=x =>
+        List.for_all(ys, ~f=y =>
+          !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
+          || Bool.equal(same(x, y), listing(x, y))
+        )
+      );
+    let (exps, typs) = terms(e);
+    List.for_all(
+      versions,
+      ~f=version => {
+        let (exps', typs') = terms(version);
+        agree(same.exp, listing.exp, exps, exps')
+        && agree(same.exp, listing.exp, exps', exps)
+        && agree(same.typ, listing.typ, typs, typs')
+        && agree(same.typ, listing.typ, typs', typs);
+      },
+    );
+  };
+  let cases = size =>
     QCheck.(
       triple(
-        QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
+        QCheck_Util.arb_exp_full(~size, ~fuel=2, ~loose_rules=true, ()),
         /* So few of the expressions have a type that some of its forms would
            hardly be drawn. */
-        QCheck_Util.arb_typ_full(~size=8, ~fuel=2, ()),
+        QCheck_Util.arb_typ_full(~size, ~fuel=2, ()),
         nat_small,
       )
-    ),
-    ((e, t, n)) => {
-      let e = Exp.fresh(Asc(e, t));
-      let versions =
-        [Exp.map_term(e)]
-        @ List.filter_map(
-            [
-              `Hole,
-              `Paren,
-              `Plus,
-              `Exp,
-              `Pat,
-              `Typ,
-              `TPat,
-              `Rul,
-              `Mod,
-              `Sig,
-              `MPat,
-              `Label,
-            ],
-            ~f=kind =>
-            change_nth(n, kind, e)
-          );
-      let same = Equality.syntactic_with_annotations_remembering();
-      let listing = Equality.(with_annotations(syntactic));
-      let agree = (same, listing, xs, ys) =>
-        List.for_all(xs, ~f=x =>
-          List.for_all(ys, ~f=y =>
-            !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
-            || Bool.equal(same(x, y), listing(x, y))
-          )
-        );
-      let (exps, typs) = terms(e);
-      List.for_all(
-        versions,
-        ~f=version => {
-          let (exps', typs') = terms(version);
-          agree(same.exp, listing.exp, exps, exps')
-          && agree(same.exp, listing.exp, exps', exps)
-          && agree(same.typ, listing.typ, typs, typs')
-          && agree(same.typ, listing.typ, typs', typs);
-        },
-      );
-    },
-  );
+    );
+  let members = {
+    MenhirParser.AST.(
+      QCheck.(
+        triple(
+          QCheck_Util.core_exps(
+            make(gen_module_member(~size=2, ~fuel=1, ())),
+          ),
+          QCheck_Util.core_typs(
+            make(gen_signature_member(~size=2, ~fuel=1, ())),
+          ),
+          nat_small,
+        )
+      )
+    );
+  };
+  let name = "Remembering comparisons does not change an answer";
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=2000,
+    ~slow_cases=cases(8),
+    name,
+    /* Comparing all descendants is quadratic. */
+    cases(2),
+    agrees,
+  )
+  /* The generated programs rarely have a member of either sort. */
+  @ QuickAndSlow.law(
+      ~quick=50,
+      ~count=200,
+      name ++ " for module and signature items",
+      members,
+      agrees,
+    );
 };
 
 let parse_completed = (src: string): Exp.t =>

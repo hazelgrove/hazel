@@ -732,16 +732,12 @@ let counted = (counter: ref(int), ~before, ~after, actions): int => {
   let syntax = CachedSyntax.init(Zipper.init());
   let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
     switch (
-      Perform.go(
+      Test_Editing.perform_one(
         ~settings=CoreSettings.on,
         ~statics=CachedStatics.empty,
         ~syntax,
-        ~root=Exp,
         a,
-        {
-          zipper: z,
-          col_target: None,
-        },
+        z,
       )
     ) {
     | Ok(z) => z

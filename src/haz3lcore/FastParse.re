@@ -171,6 +171,7 @@ type materialize = (string, Segment.t) => option(Piece.t);
 let weave =
     (
       ~materialize: materialize,
+      ~loading,
       ~collect_refractors: bool,
       tokens: list(tok),
       seg: Segment.t,
@@ -179,7 +180,7 @@ let weave =
   let toks = Array.of_list(tokens);
   let idx = ref(0);
   /* Refractor triggers (^^probe/^^statics, optionally ^^kind_opt) consumed
-     from the source: (target term id, verbatim trigger token). Accumulated
+     from the source: (target term id, verbatim trigger token, grouping). Accumulated
      alongside idx because both are written deep in weave_seg's recursion,
      and returned so callers never read parser state after the fact — the
      token is parsed back into a kind by Triggers.refractor_of_invoke_token,
@@ -367,14 +368,10 @@ let weave =
     | [_, ..._] when !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* refractor decoration: consume the trigger, splice the wrapped
-         pieces bare, and record the target for the caller to re-pin */
+      /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      refractors :=
-        [
-          (Segment.root_id(Segment.skel(inner), inner), trigger),
-          ...refractors^,
-        ];
+      let (id, inner) = Segment.probe_argument(~loading, inner);
+      refractors := [(id, trigger), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
@@ -502,7 +499,12 @@ type parsed = {
 };
 
 let attempt =
-    (~materialize: materialize, ~collect_refractors: bool, text: string)
+    (
+      ~materialize: materialize,
+      ~loading,
+      ~collect_refractors: bool,
+      text: string,
+    )
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
@@ -530,7 +532,7 @@ let attempt =
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
-        switch (weave(~materialize, ~collect_refractors, toks, seg)) {
+        switch (weave(~materialize, ~loading, ~collect_refractors, toks, seg)) {
         | exception _ => None
         | (woven, refractors) =>
           Some({
@@ -552,14 +554,12 @@ let attempt =
    What a symbol is where, remolding says: Menhir has another `+` in
    `(1 : A + B)`. */
 let as_typed =
-    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
+    (~separate=false, ~place: Form.Expansion.place, seg: Segment.t)
+    : option(Segment.t) => {
   open OptUtil.Syntax;
-  let joins = (before: option(Token.t), t: Token.t) =>
-    Option.exists(before, ~f=before =>
-      Token.is_potential_token(
-        Token.append(before, fst(Token.split_nth(t, 1))),
-      )
-    );
+  /* Only complete parsed source may supply missing separators.
+     A cached segment must still agree with its clipboard text. */
+  let joined = ref(false);
   /* `before` is the token that the next one would stand against, if any; and
      `place.local` what comes after the last tile, as in Relatives.sort */
   let rec go =
@@ -578,22 +578,31 @@ let as_typed =
           let mold = Tile.mold(t);
           let opens_the_same = token => {
             let (_, label, _) = Form.Expansion.typed(place, token);
-            List.equal(String.equal, label, Tile.label(t));
+            /* A complete expression is also a module member. With its
+               `in` already present, a let need not open a ModLet. */
+            List.equal(String.equal, label, Tile.label(t))
+            || place.local == Mod
+            && t.sort == Exp
+            && Tile.is_complete(t)
+            && Form.is_compound(Tile.label(t), place.local);
           };
           let shard = (before, i) => {
             let token = Tile.token(t, i);
             let is_token =
               Tile.arity(t) > 1 || Token.is_potential_token(token);
-            joins(before, token)
+            let fused =
+              Option.exists(before, ~f=prev =>
+                SpaceNormalize.joins(prev, token)
+              );
+            if (fused) {
+              joined := true;
+            };
+            fused
+            && !separate
             || !is_token
             || i == 0
             && !opens_the_same(token)
               ? None : Some(Some(token));
-          };
-          let inside = i => {
-            ...place,
-            Form.Expansion.local: Mold.child_sort(mold, i),
-            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
           };
           let+ (before, _) =
             Aba.mk(t.shards, t.children)
@@ -604,20 +613,21 @@ let as_typed =
                  },
                  (state, child, i) => {
                    let* (before, last) = state;
-                   let inside = inside(last);
+                   let inside =
+                     Form.Expansion.inside(place, t.form, mold, last);
                    let* (before, _) = go((before, inside), child);
                    let+ before = shard(before, i);
                    (before, i);
                  },
                );
-          let (_, after) = Mold.nibs(~index=Tile.r_shard(t), mold);
+          let local = Relatives.next_sort(place.local, t);
           (
             before,
-            Sort.equal(after.sort, place.local) || Segment.is_unmolded(t)
+            Sort.equal(local, place.local)
               ? place
               : {
                 ...place,
-                local: after.sort,
+                local,
               },
           );
         };
@@ -625,7 +635,7 @@ let as_typed =
     );
   let seg = Segment.settle(~was=[], seg, place.local);
   switch (go((None, place), seg)) {
-  | Some(_) => Some(seg)
+  | Some(_) => Some(joined^ ? SpaceNormalize.go(~only_joins=true, seg) : seg)
   | None =>
     note("typed, it has other tokens");
     None;
@@ -651,6 +661,7 @@ let strip_appended_hole = (seg: Segment.t): option(Segment.t) =>
 let parsed_of_text =
     (
       ~materialize: materialize=(_, _) => None,
+      ~loading=false,
       ~collect_refractors: bool=false,
       ~root: Sort.t,
       text: string,
@@ -658,7 +669,7 @@ let parsed_of_text =
     : result(parsed, string) => {
   bail_note := None;
   let text = StringUtil.unix_linebreaks(text);
-  let attempt = attempt(~collect_refractors);
+  let attempt = attempt(~loading, ~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));
   if (root == Sort.Mod) {

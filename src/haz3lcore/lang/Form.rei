@@ -45,13 +45,14 @@ module Expansion: {
     parent: Sort.t,
     in_case: Lazy.t(bool),
   };
+  let inside: (place, t, Mold.t, int) => place;
   let typed: (place, Token.t) => (Sort.t, FormLabel.t, Util.Direction.t);
   let is_leading: Token.t => bool;
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
 let base_candidates: FormLabel.t => list((t, Mold.t));
-/* How many tokens' candidates are kept, which has a bound. */
-let remembered_tokens: unit => int;
+/* Entries in the atomic and base candidate tables, respectively. */
+let remembered_tokens: unit => (int, int);
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;

@@ -205,3 +205,8 @@ one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `Modul
 and `Dot` in `Statics.re`, with `ModuleHelpers.re` for a module against a signature. A
 module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
 `Ascriptions.re`; which modules go through `?` is decided in `StaticsBase.at_unknown`.
+
+Menhir keeps module names in their own sort, `mpat`, in expressions,
+definitions and declarations. In the editor, `Form.Expansion.effective_sort`
+falls back to expressions when a token cannot start an item. This also
+lets the editor read unfinished signatures. A semicolon still separates items.

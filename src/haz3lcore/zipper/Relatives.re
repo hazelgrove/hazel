@@ -72,27 +72,33 @@ let parent =
  * of a module or a signature that starts with one is an
  * expression, as it is with the missing operand written: the
  * `type` of `{ !!! type t = Int }` and of `{ ? !!! type t = Int }`. */
-let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
-  let rec go = (~passed, before: Segment.t): Sort.t =>
-    switch (before) {
-    | [Tile(t), ...before] when Segment.is_unmolded(t) =>
-      go(~passed=true, before)
-    | [Grout(_) | Secondary(_) | Projector(_), ...before] =>
-      go(~passed, before)
-    | [Tile(_), ..._]
-    | [] =>
-      let sort =
-        switch (before) {
-        | [Tile(t), ..._] => snd(Tile.nibs(t)).sort
-        | _ => Ancestors.sort(root, ancestors)
-        };
-      switch (sort) {
-      | Mod
-      | Sig when passed => Exp
-      | _ => sort
-      };
+let after_tile = (~skip_labels, before, t: Tile.t) =>
+  if (Segment.is_unmolded(t)) {
+    switch (before()) {
+    | Sort.Mod
+    | Sig => Sort.Exp
+    | sort => sort
     };
-  go(~passed=false, List.rev(pre));
+  } else {
+    /* A dot takes just one label. For the token after it, keep the
+       surrounding sort across both the dot and its label. */
+    let right = snd(Tile.nibs(t)).sort;
+    skip_labels && Sort.equal(right, Label) ? before() : right;
+  };
+
+let next_sort = (sort, t) => after_tile(~skip_labels=true, () => sort, t);
+
+let sort =
+    (~root, ~skip_labels=false, { siblings: (pre, _), ancestors }: t)
+    : Sort.t => {
+  /* Read only as far back as needed at a keystroke. */
+  let rec go = (before: Segment.t): Sort.t =>
+    switch (before) {
+    | [Tile(t), ...rest] => after_tile(~skip_labels, () => go(rest), t)
+    | [Grout(_) | Secondary(_) | Projector(_), ...rest] => go(rest)
+    | [] => Ancestors.sort(root, ancestors)
+    };
+  go(List.rev(pre));
 };
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
@@ -195,7 +201,7 @@ let settle =
 let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
   let freed = ref(false);
   let set_free = (~opened, seg, sort) => {
-    let seg' = Segment.set_free(~opened, seg, sort);
+    let seg' = Segment.set_free(~next_sort, ~opened, seg, sort);
     if (!phys_equal(seg, seg')) {
       freed := true;
     };
@@ -205,36 +211,35 @@ let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
     List.filter_map(ancestors, ~f=((a: Ancestor.t, _)) =>
       List.mem(fst(a.shards), 0, ~equal=Int.equal) ? Some(a.id) : None
     );
-  let beside = ((pre, suf): Siblings.t, ancestors): Siblings.t => {
+  let beside = ((pre, suf): Siblings.t, ancestors, right): Siblings.t => {
     let was_opened =
       List.filter_map(Segment.incomplete_tiles(pre), ~f=(t: Tile.t) =>
         Tile.has_end(Left, t) ? Some(t.id) : None
       );
     (
       set_free(~opened, pre, Ancestors.sort(root, ancestors)),
-      set_free(
-        ~opened=was_opened @ opened,
-        suf,
-        sort(
-          ~root,
-          {
-            siblings: (pre, suf),
-            ancestors,
-          },
-        ),
-      ),
+      set_free(~opened=was_opened @ opened, suf, right),
     );
   };
   let rec around = (ancestors: Ancestors.t): Ancestors.t =>
     switch (ancestors) {
     | [] => []
     | [(a, sibs), ...outer] => [
-        (a, beside(sibs, outer)),
+        (a, beside(sibs, outer, snd(Ancestor.nibs(a)).sort)),
         ...around(outer),
       ]
     };
+  let right =
+    sort(
+      ~root,
+      ~skip_labels=true,
+      {
+        siblings,
+        ancestors,
+      },
+    );
   let rs = {
-    siblings: beside(siblings, ancestors),
+    siblings: beside(siblings, ancestors, right),
     ancestors: around(ancestors),
   };
   freed^ ? Some(rs) : None;

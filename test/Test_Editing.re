@@ -35,24 +35,37 @@ let default_settings = {
 /* An action reads its pre-state's statics. They are built anew each time:
  * their ids are the state's own, and two parses of one text differ in ids. */
 let statics_of =
-    (~settings: Language.CoreSettings.t, z: Zipper.t): CachedStatics.t =>
+    (~settings: Language.CoreSettings.t, ~root=Sort.Exp, z: Zipper.t)
+    : CachedStatics.t =>
   CachedStatics.init_from_term(
     ~settings,
     ~is_dynamic_term=true,
-    MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    MakeTerm.from_zip_for_sem(z, ~root).term,
   );
 
-let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
+let perform_one =
+    (
+      ~settings=default_settings,
+      ~root=Sort.Exp,
+      ~syntax=?,
+      ~statics=?,
+      a: Action.t,
+      z: Zipper.t,
+    ) =>
   Perform.go(
     ~settings,
-    ~statics=statics_of(~settings, z),
-    ~syntax=CachedSyntax.init(z),
+    ~statics=
+      Option.value_or_thunk(statics, ~default=() =>
+        statics_of(~settings, ~root, z)
+      ),
+    ~syntax=
+      Option.value_or_thunk(syntax, ~default=() => CachedSyntax.init(z)),
     a,
     {
       zipper: z,
       col_target: None,
     },
-    ~root=Exp,
+    ~root,
   );
 
 let perform =
@@ -3729,7 +3742,7 @@ let segment_cache_test =
       /* Populate the segment cache */
       let seg = Parser.to_segment(cache_text, ~root=Exp);
       Parser.set_segment_cache(seg, cache_text);
-      let result = Parser.try_segment_paste(paste_text, z);
+      let result = Parser.try_segment_paste(paste_text, z, ~root=Exp);
       let got =
         switch (result) {
         | Some(_) => `Hit
@@ -3784,7 +3797,7 @@ let segment_cache_tests = [
         bool,
         "hit",
         true,
-        Option.is_some(Parser.try_segment_paste("foo", z)),
+        Option.is_some(Parser.try_segment_paste("foo", z, ~root=Exp)),
       );
     },
   ),
@@ -8038,12 +8051,12 @@ let fold_tests = [
           ),
         ),
       );
-      /* By word it opens the fold: it goes to the front of the token first, and
-         would otherwise delete the fold with what is in it. */
+      /* The caret is in &&. Removing that token leaves an operator
+         hole (printed as a space) between the intact fold and u. */
       check(
         string,
-        "by word, the fold's content stays",
-        "t&&u",
+        "by word, both ampersands go and the fold stays closed",
+        "^^fold(t) u",
         Printer.of_segment(
           Zipper.unselect_and_zip(
             perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
