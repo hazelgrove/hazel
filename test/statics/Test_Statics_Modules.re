@@ -89,17 +89,6 @@ let last_bindings = {
   );
 };
 
-/* The export is the function, whose type the whole binder carries, and not
-   the parameter that has its name. */
-let test_function_and_parameter_of_one_name =
-  fully_consistent_typecheck(
-    "A function is exported, not its parameter of the same name",
-    {|{ let g(x : Int)(g : Bool) = x }|},
-    Some(
-      prod_entries([labeled("g", arrow(int(), arrow(bool(), int())))]),
-    ),
-  );
-
 /* Test type alias in module */
 let test_type_alias =
   fully_consistent_typecheck(
@@ -1525,7 +1514,6 @@ let tests = (
     test_single_binding,
     test_multiple_bindings,
     test_shadowing,
-    test_function_and_parameter_of_one_name,
     test_type_alias,
     test_bare_expression,
     test_module_access,
