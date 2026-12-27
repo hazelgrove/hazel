@@ -246,6 +246,17 @@ let on_key = (dom, handler, evt) =>
 let on_text = (dom, handler, _evt, text: string) =>
   on_payload(dom, "input", handler, Exp.string(text));
 
+/* A bool property, set again on every draw, as virtual_dom sets value: it
+   sets any other property only when the drawing changes, so a click that the
+   model turns down would stay on the page. */
+let bool_property = (name: string, b: bool): Attr.t =>
+  Attr.property(
+    name,
+    Js_of_ocaml.Js.Unsafe.(
+      meth_call(global, "SoftSetHook", [|inject(Js_of_ocaml.Js.bool(b))|])
+    ),
+  );
+
 /* How an attribute's argument is read and drawn. */
 type attr =
   | Str(string => Attr.t)
@@ -399,7 +410,7 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
     b ? attr : Attr.empty;
   | BoolProp(prop) =>
     let+ b = unbox(Atom(Bool), arg);
-    Attr.bool_property(prop, b);
+    bool_property(prop, b);
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));

@@ -674,6 +674,42 @@ let event_tests =
     ),
   ];
 
+/* A property of what html draws, after a redraw over an element where the
+   user has set it to `now`. */
+let redrawn = (html: string, prop: string, ~now: bool): bool => {
+  let get = (o, field) => Js.Unsafe.get(o, Js.string(field));
+  let drawn =
+    Virtual_dom.Vdom.Node.to_raw(
+      HazelDOM.render(
+        ignore_msgs,
+        Test_Evaluator_Prelude.parse_and_evaluate(html),
+      ),
+    );
+  let element = Js.Unsafe.obj([|(prop, Js.Unsafe.inject(Js.bool(now)))|]);
+  let hook = get(get(drawn, "properties"), prop);
+  let _: Js.Unsafe.any =
+    Js.Unsafe.meth_call(
+      hook,
+      "hook",
+      [|Js.Unsafe.inject(element), Js.Unsafe.inject(Js.string(prop))|],
+    );
+  Js.to_bool(get(element, prop));
+};
+
+/* virtual_dom sets a plain property only when the drawing changes, so these
+   would keep what the user did against the model. */
+let redraw_tests =
+  List.map(
+    [
+      ({|Input([Checked(false)])|}, "checked", false),
+      ({|Input([Checked(true)])|}, "checked", true),
+    ],
+    ~f=((html, prop, expected)) =>
+    test_case("a redraw resets " ++ html, `Quick, () =>
+      check(bool, prop, expected, redrawn(html, prop, ~now=!expected))
+    )
+  );
+
 /* Whether firing event_name at what html draws calls preventDefault. */
 let prevented = (html: string, event_name: string): bool => {
   let prevented = ref(false);
@@ -1137,6 +1173,7 @@ let tests = (
   @ dispatch_tests
   @ makes_msg_tests
   @ event_tests
+  @ redraw_tests
   @ prevent_tests
   @ livelit_tests
   @ strip_tests
