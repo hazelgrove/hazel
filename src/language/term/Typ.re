@@ -3479,8 +3479,28 @@ let rec weak_head_normalize =
       | TypParamAp(_)
       | ProdProjection(_)
       | ProdExtension(_) when !apply => Some(ty)
-      /* A missing label still needs the operand. */
-      | _ =>
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | Label(_)
+      | Parens(_)
+      | Deferral
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_) =>
+        /* A missing label still needs the operand. */
         pick_entries(
           ~written,
           ~on_variable,
