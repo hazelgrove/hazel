@@ -2701,7 +2701,7 @@ and uexp_to_info_map_core =
       | None =>
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
-        let project = (ts, ~projected) => {
+        let project = (~elab=?, ts, ~projected) => {
           let labels =
             List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
           let (elab_syn_ty, label_marks) =
@@ -2716,79 +2716,38 @@ and uexp_to_info_map_core =
             | MultiHole(_)
             | ExplicitNonlabel => (unknown, [])
             };
-          dot(~cls=TupleProjection, ~label_marks, ~labels, elab_syn_ty);
+          dot(
+            ~cls=TupleProjection,
+            ~label_marks,
+            ~labels,
+            ~elab?,
+            elab_syn_ty,
+          );
         };
-        let not_a_tuple = () =>
+        let not_a_tuple = (~elab=?, ()) =>
           dot(
             ~cls=Dot,
             ~marks=[DotOperatorRequiresTuple],
             ~label_marks=[],
             ~labels=[],
+            ~elab?,
             unknown,
           );
-        let query_field =
-          switch (l.term) {
-          | Label(name)
-              when !List.mem(query_labels, name, ~equal=String.equal) =>
-            query_answer_typ(ctx, info_e1.elab_syn_ty)
-          | ExplicitNonlabel
-          | Label(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => None
-          };
-        switch (query_field) {
-        /* (^ticket(1071)) a field of a query's answer: the read goes inside
-           the projection */
-        | Some(answer) =>
-          let elab = l_elab =>
-            query_read(~rewrap, e1_elab, answer =>
-              IdTagged.FreshGrammar.Exp.dot(answer, l_elab)
-            );
-          switch (MatchedTyp.head(ctx, answer).term) {
-          | Prod(ts) =>
-            let labels =
-              List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
-            let (elab_syn_ty, label_marks) =
-              switch (l.term) {
-              | Label(name) =>
-                switch (Typ.project_type(ts, name)) {
-                | Some(typ) => (typ, [])
-                | None => (unknown, [Mark.LabelNotFound(name, labels)])
-                }
-              | Invalid(_)
-              | EmptyHole
-              | MultiHole(_)
-              | ExplicitNonlabel => (unknown, [])
-              };
-            dot(
-              ~cls=TupleProjection,
-              ~label_marks,
-              ~labels,
-              ~elab,
-              elab_syn_ty,
-            );
-          | _ =>
-            dot(
-              ~cls=TupleProjection,
-              ~label_marks=[],
-              ~labels=[],
-              ~elab,
-              unknown,
-            )
-          };
-        | None =>
-          switch (MatchedTyp.head(ctx, info_e1.elab_syn_ty).term) {
-          | Prod(ts) => project(ts, ~projected=Fun.id)
+        /* The field of a tuple, the column of a list of tuples, or a mark
+           that it is neither: of e1's type, or of a query's answer. */
+        let field_of = (~elab=?, typ) =>
+          switch (MatchedTyp.head(ctx, typ).term) {
+          | Prod(ts) => project(~elab?, ts, ~projected=Fun.id)
           | List(elem) =>
             switch (MatchedTyp.head(ctx, elem).term) {
             | Prod(ts) =>
-              project(ts, ~projected=typ => List(typ) |> Typ.fresh)
+              project(~elab?, ts, ~projected=typ => List(typ) |> Typ.fresh)
             | Unknown(_) =>
               dot(
                 ~cls=TupleProjection,
                 ~label_marks=[],
                 ~labels=[],
+                ~elab?,
                 List(unknown) |> Typ.temp,
               )
             | Parens(_)
@@ -2811,11 +2770,17 @@ and uexp_to_info_map_core =
             | ProdProjection(_)
             | ProdExtension(_)
             | TypeMember(_)
-            | Sig(_) => not_a_tuple()
+            | Sig(_) => not_a_tuple(~elab?, ())
             }
           /* a hole may be filled with a tuple */
           | Unknown(_) =>
-            dot(~cls=TupleProjection, ~label_marks=[], ~labels=[], unknown)
+            dot(
+              ~cls=TupleProjection,
+              ~label_marks=[],
+              ~labels=[],
+              ~elab?,
+              unknown,
+            )
           | Parens(_)
           | Projector(_)
           | Splice(_)
@@ -2835,8 +2800,32 @@ and uexp_to_info_map_core =
           | ProdProjection(_)
           | ProdExtension(_)
           | TypeMember(_)
-          | Sig(_) => not_a_tuple()
-          }
+          | Sig(_) => not_a_tuple(~elab?, ())
+          };
+        let query_field =
+          switch (l.term) {
+          | Label(name)
+              when !List.mem(query_labels, name, ~equal=String.equal) =>
+            query_answer_typ(ctx, info_e1.elab_syn_ty)
+          | ExplicitNonlabel
+          | Label(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => None
+          };
+        switch (query_field) {
+        /* (^ticket(1071)) a field of a query's answer: the read goes inside
+           the projection */
+        | Some(answer) =>
+          field_of(
+            ~elab=
+              l_elab =>
+                query_read(~rewrap, e1_elab, answer =>
+                  IdTagged.FreshGrammar.Exp.dot(answer, l_elab)
+                ),
+            answer,
+          )
+        | None => field_of(info_e1.elab_syn_ty)
         };
       };
     | Test(e) =>

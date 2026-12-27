@@ -978,6 +978,25 @@ let foreign_tests = {
         forget(["q-store"]);
       },
     ),
+    /* A field of a query whose answer is no tuple is marked, as a field of
+       any value that is no tuple is (3445/F11). */
+    test_case("a field of a query of an Int is marked", `Quick, () =>
+      check(
+        bool,
+        "marked",
+        false,
+        List.is_empty(
+          Test_Statics_Prelude.errors(
+            Test_Statics_Prelude.statics(
+              Test_Statics_Prelude.parse_exp(
+                "let q : Query(Int) = (foreign_ref = ForeignRef((\"a\", 1)), "
+                ++ "period = 1., project = fun x : Int -> x) in q.n",
+              ),
+            ),
+          ),
+        ),
+      )
+    ),
     /* (^ticket(1071)) a field read or a case on a value of type Query(T)
        elaborates to foreign_query, so it reads the store live */
     test_case(
