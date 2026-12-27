@@ -233,6 +233,9 @@ let step_over_hole = (char: string, z: t): t => {
       | ([Grout({ shape: Convex, spaces: 0, _ }), Tile(t), ..._], _)
           when joins(t, Token.append(_, char)) =>
         step(Left)
+      /* Keep sibling_appendability's left bias. In >|?+ the = can
+         extend > without stepping over the hole to make =+. */
+      | ([Tile(t), ..._], _) when joins(t, Token.append(_, char)) => z
       | (_, [Grout({ shape: Convex, spaces: 0, _ }), Tile(t), ..._])
           when joins(t, Token.append(char)) =>
         step(Right)

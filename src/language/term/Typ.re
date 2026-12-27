@@ -789,7 +789,7 @@ let bind =
     {
       name,
       in_term,
-      id: IdTagged.place(tp),
+      id: TPat.rep_id(tp),
       kind,
       typ_kind,
     },
@@ -1136,7 +1136,7 @@ let keep_written =
         {
           name,
           in_term: name,
-          id: IdTagged.place(TPat.unwrap_parens(b)),
+          id: TPat.rep_id(TPat.unwrap_parens(b)),
           kind,
           typ_kind: TypKind.of_param_count(arity),
         },
@@ -1195,7 +1195,7 @@ let puts_under_typfun = (tp: TPat.t, body: t): bool => {
 
 /* Where the types come from that a definition gives the name it is bound to. */
 type module_types =
-  /* A module written out, whose items may declare some. */
+  /* A module written out, whose items may define some. */
   | Items(list(TermBase.Mod.t))
   /* Another name of a module, with its types. */
   | Types_of(t);
@@ -1487,30 +1487,13 @@ let rec below_constructors = (ctx: Ctx.t, tp: TPat.t, def: t): Ctx.t =>
 
 /* The field a signature's `let` item declares: `let x : T` gives
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
-   Projector on both the item and the bound variable. Other patterns
-   declare no field. */
-let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
-  let var_of = (p: Pat.t): option(Var.t) =>
-    switch (Pat.strip_wrappers(p).term) {
-    | Var(name) => Some(name)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Parens(_)
-    | Projector(_)
-    | Ap(_)
-    | Asc(_) => None
-    };
+   Projector. Of two types, `let x : A : B`, it has the outer one, as in
+   MPat.parts. Other patterns declare no field. */
+let rec sig_let_field = (pat: Pat.t): option((Var.t, option(t))) =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) => Some((name, None))
-  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
+  | Asc(p, typ) =>
+    sig_let_field(p) |> Option.map(~f=((name, _)) => (name, Some(typ)))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -1525,7 +1508,6 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   | Projector(_)
   | Ap(_) => None
   };
-};
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
@@ -1901,7 +1883,7 @@ let show_vars_in_displayed =
            {
              node: TPat.rep_id(b),
              var,
-             bound_at: Some(IdTagged.place(b)),
+             bound_at: Some(TPat.rep_id(b)),
              shadowed: false,
            }
          )
@@ -2012,26 +1994,18 @@ let show_vars_in_displayed =
     );
   let in_all_types = lazy(List.concat_map(tys, ~f=occurrences(ctx)));
   /* A tag shows the start of its site's id: three characters, or as many
-     more as tell apart the sites tagged under one written name. Two variables
-     can have one site: that of an implicit `poly` and that of the implicit
-     `typfun` in its definition are both written there. The second has a prime
-     after the id. */
+     more as tell apart the sites tagged under one written name. */
   let site_tag = {
-    let variables =
+    let tagged =
       Lazy.force(in_all_types)
       |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
            switch (bound_at) {
            | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
-             Some((var, id))
+             Some((TyVar.written(var), id))
            | Some(_)
            | None => None
            }
          )
-      |> ListUtil.dedup_f(((x, id), (y, id')) =>
-           TyVar.equal(x, y) && Id.equal(id, id')
-         );
-    let tagged =
-      List.map(variables, ~f=((x, id)) => (TyVar.written(x), id))
       |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
            Id.compare(id, id')
          );
@@ -2045,14 +2019,7 @@ let show_vars_in_displayed =
           ~compare=String.compare,
         );
     let rec from = len => tells_apart(len) ? len : from(len + 1);
-    let start = start(from(3));
-    (x, id) => {
-      let earlier =
-        List.filter(variables, ~f=((_, id')) => Id.equal(id, id'))
-        |> List.findi(~f=(_, (y, _)) => TyVar.equal(x, y))
-        |> Option.value_map(~default=0, ~f=fst);
-      start(id) ++ String.make(earlier, '\'');
-    };
+    start(from(3));
   };
   /* How each of a type's variables shows, [site] giving where the program
      binds what the type or ctx binds under an id. */
@@ -2116,8 +2083,7 @@ let show_vars_in_displayed =
             tag:
               switch (occurrence.shadowed, site) {
               | (false, Some(_) | None) => None
-              | (true, Some(id)) =>
-                Some("~" ++ site_tag(occurrence.var, id))
+              | (true, Some(id)) => Some("~" ++ site_tag(id))
               | (true, None) =>
                 List.Assoc.find(
                   primes,
@@ -2159,8 +2125,8 @@ let show_vars_in_displayed =
       )
       |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
-       temporary id, nor a builtin's, nor that of an implicit quantifier with
-       no place. A repeated binder's site is that of the binder it repeats. */
+       temporary id, nor a builtin's, nor an implicit quantifier's. A
+       repeated binder's site is that of the binder it repeats. */
     let site = id => {
       let id = Option.value(Id.Map.find(repeats, id), ~default=id);
       Option.some_if(
@@ -6551,10 +6517,13 @@ let rec print_written = (ty: t): string =>
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, items))
     ++ " }";
   }
-and mpat_pretty_print = (mp: TermBase.MPat.t) =>
+/* In `M : A : B`, A ends where the next `:` begins, so it is written as the head
+   of a postfix form is. */
+and mpat_pretty_print = (~print_type=print_written, mp: TermBase.MPat.t) =>
   switch (IdTagged.term_of(mp)) {
   | Var(x) => x
-  | Asc(mp, t) => mpat_pretty_print(mp) ++ " : " ++ print_written(t)
+  | Asc(mp, t) =>
+    mpat_pretty_print(~print_type=print_head, mp) ++ " : " ++ print_type(t)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => "?"
