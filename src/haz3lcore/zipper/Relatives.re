@@ -72,7 +72,9 @@ let parent =
  * of a module or a signature that starts with one is an
  * expression, as it is with the missing operand written: the
  * `type` of `{ !!! type t = Int }` and of `{ ? !!! type t = Int }`. */
-let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
+let sort =
+    (~root, ~skip_labels=false, { siblings: (pre, _), ancestors }: t)
+    : Sort.t => {
   let rec go = (~passed, before: Segment.t): Sort.t =>
     switch (before) {
     | [Tile(t), ...before] when Segment.is_unmolded(t) =>
@@ -87,6 +89,10 @@ let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
         | _ => Ancestors.sort(root, ancestors)
         };
       switch (sort) {
+      /* As in Segment.set_free, the dot and its label leave the
+         surrounding sort in force for what follows them. */
+      | Label when skip_labels && !List.is_empty(before) =>
+        go(~passed, List.tl_exn(before))
       | Mod
       | Sig when passed => Exp
       | _ => sort
@@ -223,20 +229,15 @@ let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
         ...around(outer),
       ]
     };
-  /* As in Segment.set_free, a label does not set the sort after it. */
   let right =
-    switch (
-      sort(
-        ~root,
-        {
-          siblings,
-          ancestors,
-        },
-      )
-    ) {
-    | Label => Ancestors.sort(root, ancestors)
-    | other => other
-    };
+    sort(
+      ~root,
+      ~skip_labels=true,
+      {
+        siblings,
+        ancestors,
+      },
+    );
   let rs = {
     siblings: beside(siblings, ancestors, right),
     ancestors: around(ancestors),

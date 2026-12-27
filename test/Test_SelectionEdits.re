@@ -100,7 +100,7 @@ let faults = (z: Zipper.t): list(string) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=20,
     ~count=1000,
     "edits keep the caret in a token, and delete what is selected or next",
     QCheck.pair(
@@ -162,6 +162,27 @@ let tests = (
   "Editing.Selections",
   [delete_suffix, ...law]
   @ [
+    Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
+      List.iter(
+        [
+          ("ab§c¦def + g", Util.Direction.Left, "ab"),
+          ("foo ¦b§ar", Right, "ar"),
+        ],
+        ~f=((text, d, expected)) => {
+          let z =
+            Test_Editing.parse_zipper(text)
+            |> Test_Editing.perform(
+                 _,
+                 [Select(Resize(Local(d, ByToken)))],
+               );
+          Alcotest.(check(string))(
+            text,
+            expected,
+            Printer.copied(~shown=false, z).text,
+          );
+        },
+      )
+    ),
     Alcotest.test_case(
       "switch to tokens inside a comment",
       `Quick,

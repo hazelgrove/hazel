@@ -135,8 +135,9 @@ let wide_action_of = (n: int): Action.t => {
         Paste("1"),
         Paste("^^probe()"),
         Probe(ToggleManual),
+        Probe(RemoveAll),
       ],
-      k mod 5,
+      k mod 6,
     )
   | 8 =>
     List.nth_exn(
