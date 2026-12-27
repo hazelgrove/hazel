@@ -59,10 +59,10 @@ let all_ids_temp: t => t;
 
 let replace_temp: t => t;
 
-/* ty with each type, type pattern, label and `=` tile's ids its own: an id
+/* ty with each node and `=` tile's ids its own, in every sort: an id
    an earlier node holds is replaced by a fresh one, save that a singleton
-   product's `=` keeps holding its product's ids. With it, the id each fresh id
-   replaces. A type built from source repeats ids: statics puts one alias
+   tuple or product keeps the ids it shares with its `=`. The map takes each
+   fresh id to the id it replaced. Statics puts one alias
    body in every position that mentions the alias, and instantiating a
    polymorphic type copies its nodes. */
 let uniquify_ids: t => (t, Id.Map.t(Id.t));

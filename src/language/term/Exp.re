@@ -1016,4 +1016,5 @@ let free_vars = (e: t): list(Var.t) => {
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 
-let each_tag = (note, e) => TermTags.iter(~types=TypWalk.once, note, Exp(e));
+let each_tag = (note, e) =>
+  TermTags.iter(~types=TypWalk.once, note, Exp(e));

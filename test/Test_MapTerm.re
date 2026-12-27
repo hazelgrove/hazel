@@ -375,6 +375,31 @@ let check_temporary = (t, (shape, _) as original) => {
   };
 };
 
+/* Two occurrences with identical ids. Read one back so even the captured
+   environments are two objects (a single shared tail stays one). */
+let check_repeats = t => {
+  let pair = Typ.fresh(Arrow(t, Typ.t_of_sexp(Typ.sexp_of_t(t))));
+  let (shape, ids) = shape_and_ids(Typ(pair));
+  let (shown, repeats) = Typ.uniquify_ids(pair);
+  let (after, distinct) = shape_and_ids(Typ(shown));
+  let restore = id =>
+    switch (Id.Map.find(repeats, Id.t_of_sexp(id))) {
+    | Some(original) => Id.sexp_of_t(original)
+    | None => id
+    };
+  let unique = Hash_set.Poly.of_list(distinct);
+  if (!Sexp.equal(shape, after)
+      || Hash_set.mem(unique, Id.sexp_of_t(Id.invalid))
+      || !List.equal(Sexp.equal, ids, List.map(distinct, ~f=restore))
+      || Hash_set.length(unique) != List.length(ids)
+      || Id.Map.length(repeats) != List.length(ids)
+      - Hash_set.length(Hash_set.Poly.of_list(ids))) {
+    QCheck.Test.fail_report(
+      "uniquify_ids must replace just the repeats and record what each replaced",
+    );
+  };
+};
+
 /* A hole admits every sort into both kinds of copy. */
 let copies = any => {
   let e = Exp.fresh(MultiHole([any]));
@@ -395,6 +420,7 @@ let copies = any => {
     Typ(Exp.replace_all_ids_typ(t)),
   );
   check_temporary(t, original);
+  check_repeats(t);
   true;
 };
 

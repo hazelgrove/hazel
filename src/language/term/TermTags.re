@@ -6,13 +6,46 @@ module Exp = TermBase.Exp;
 module Typ = TermBase.Typ;
 module Pat = TermBase.Pat;
 
-let map = (~types, change, map_term, root) => {
-  let f = (continue, node) =>
-    continue({
+let map = (~types, ~keep_singletons=false, change, map_term, root) => {
+  /* A singleton tuple may be drawn by its only `=`. In that case the
+     tuple and the `=` have the same ids. Keep that association only
+     within this occurrence, even if another tuple is nested inside. */
+  let owner = ref(None);
+  let visit = (continue, node, owns_eq) => {
+    let annotation = change(node.Annotated.annotation);
+    let mapped = {
       ...node,
-      Annotated.annotation: change(node.Annotated.annotation),
-    });
-  let f_typ = types(f);
+      annotation,
+    };
+    if (keep_singletons) {
+      let outer = owner^;
+      owner := owns_eq ? Some(annotation.IdTagged.IdTag.ids) : None;
+      let result = continue(mapped);
+      owner := outer;
+      result;
+    } else {
+      continue(mapped);
+    };
+  };
+  let f = (continue, node) => visit(continue, node, false);
+  let f_eq = (tag: IdTagged.IdTag.t) =>
+    switch (owner^) {
+    | Some(ids) => {
+        ...tag,
+        ids,
+      }
+    | None => change(tag)
+    };
+  let owns = (node, eq: IdTagged.IdTag.t) =>
+    keep_singletons && List.equal(Id.equal, IdTagged.ids(node), eq.ids);
+  let f_typ =
+    types((continue, ty: Typ.t) =>
+      switch (ty.term) {
+      | Prod([Labeled(eq, _, _)]) => visit(continue, ty, owns(ty, eq))
+      /* Only a singleton product can own its `=`. */
+      | _ => f(continue, ty)
+      }
+    );
   let drv = DrvGrammar.map_any_annotation(change);
   let f_any = (continue, any: TermBase.Any.t) =>
     switch (any) {
@@ -40,7 +73,7 @@ let map = (~types, change, map_term, root) => {
       ~f_sig=?Some(f),
       ~f_mpat=?Some(f),
       ~f_label=?Some(f),
-      ~f_eq=?Some(change),
+      ~f_eq=?Some(f_eq),
       ~f_any=?Some(f_any),
       node,
     );
@@ -52,7 +85,12 @@ let map = (~types, change, map_term, root) => {
   and typ = t => apply(Typ.map_term, f_exp, f_pat, t)
   and environment = env => Environment.map(~memo=envs, exp, env)
   and f_exp = (continue, e: Exp.t): Exp.t => {
-    let e = f(continue, e);
+    let e =
+      switch (e.term) {
+      | Tuple([Labeled(eq, _, _)]) => visit(continue, e, owns(e, eq))
+      /* Only a singleton tuple can own its `=`. All forms are checked below. */
+      | _ => f(continue, e)
+      };
     switch (e.term) {
     | Constructor(c, Some(Some(t))) => {
         ...e,
@@ -118,7 +156,12 @@ let map = (~types, change, map_term, root) => {
     };
   }
   and f_pat = (continue, p: Pat.t): Pat.t => {
-    let p = f(continue, p);
+    let p =
+      switch (p.term) {
+      | Tuple([Labeled(eq, _, _)]) => visit(continue, p, owns(p, eq))
+      /* Only a singleton tuple can own its `=`. All forms are checked below. */
+      | _ => f(continue, p)
+      };
     switch (p.term) {
     | Constructor(c, Some(Some(t))) => {
         ...p,

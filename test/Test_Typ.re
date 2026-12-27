@@ -3385,6 +3385,65 @@ let id_refresh_tests = {
           );
         },
       ),
+      test_case(
+        "show_vars_in gives each occurrence of a proof its own ids",
+        `Quick,
+        () => {
+          let p =
+            F.Typ.proof_of(F.Exp.tuple([F.Exp.var("a"), F.Exp.var("b")]));
+          let ty = F.Typ.arrow(p, p);
+          let (shown, _) = Typ.show_vars_in([ty], ty);
+          let ids = ids_of_typ(shown);
+          check(int, "all nine nodes", 9, List.length(ids));
+          check(
+            int,
+            "distinct ids",
+            9,
+            List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+          );
+        },
+      ),
+      test_case(
+        "a singleton tuple in a proof owns its own =, also in a pattern",
+        `Quick,
+        () => {
+          let ann = IdTagged.IdTag.fresh();
+          let pat =
+            F.Pat.(tuple_entries(~ann, [labeled(~ann, "a", var("x"))]));
+          let exp =
+            F.Exp.(tuple_entries(~ann, [labeled(~ann, "a", var("y"))]));
+          let proof = F.Typ.proof_of(F.Exp.let_(pat, exp, F.Exp.var("x")));
+          let (shown, repeats) = Typ.uniquify_ids(proof);
+          let owns = (node, entries) =>
+            check(
+              id_list,
+              "the tuple and its =",
+              IdTagged.ids(node),
+              TupleEntry.eq_ids(entries),
+            );
+          switch (shown.term) {
+          | ProofOf({
+              term:
+                Let(
+                  { term: Tuple(ps), _ } as p,
+                  { term: Tuple(es), _ } as e,
+                  _,
+                ),
+              _,
+            }) =>
+            owns(p, ps);
+            owns(e, es);
+            check(
+              bool,
+              "the two tuples apart",
+              false,
+              Id.equal(IdTagged.rep_id(p), IdTagged.rep_id(e)),
+            );
+            check(int, "only one id replaced", 1, Id.Map.length(repeats));
+          | _ => fail("expected a proof with two tuples")
+          };
+        },
+      ),
       /* (a=Int) -> (a=Int), one singleton product twice, its = holding the
          product's ids as a printed singleton's does */
       test_case(

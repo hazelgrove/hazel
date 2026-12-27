@@ -2,7 +2,9 @@
    derivations, the types of constructors and captured environments, and of what
    has a tag but is no node: the `=` of a labeled entry and the name of a
    constructor in a sum. The ids of environments stay. A node's tag is changed
-   before those inside it.
+   before those inside it. With [keep_singletons], a singleton tuple or
+   product drawn by its `=` gives that tile its new ids too, without a
+   second call to [change].
 
    [types] says how long a changed type is remembered, so that a type object
    shared by many places stays one: TypWalk.once, TypWalk.once_in_term, or
@@ -17,6 +19,7 @@ let map:
         TermBase.Typ.t
       ) =>
       TermBase.Typ.t,
+    ~keep_singletons: bool=?,
     IdTagged.IdTag.t => IdTagged.IdTag.t,
     (
       ~f_exp:
