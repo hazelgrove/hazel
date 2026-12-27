@@ -801,7 +801,9 @@ let strip_tests = {
    target answers the selector in_text_field asks as the browser would, a
    slider (a range input) is not read-write and a text input is. So these
    check in_text_field's read of the target and the handler's use of it:
-   a key that stays is stopped, one that reaches the editor bubbles. */
+   a key that stays is stopped, one that reaches the editor bubbles. The
+   selector is pinned whole, so an edit to it fails here; whether a
+   browser classifies it as meant is for a browser run. */
 let keep_keys_tests = {
   let stopped = (~ctrl, ~meta, ~text_field) => {
     let stopped = ref(false);
@@ -813,9 +815,9 @@ let keep_keys_tests = {
             Js.wrap_callback(selector =>
               Js.bool(
                 text_field
-                && String.is_substring(
+                && String.equal(
                      Js.to_string(selector),
-                     ~substring="input:read-write",
+                     "textarea:read-write, input:read-write, [contenteditable]:read-write",
                    ),
               )
             ),
