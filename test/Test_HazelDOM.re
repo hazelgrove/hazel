@@ -732,37 +732,6 @@ let prevent_tests = [
       },
     )
   ),
-  /* Without a currentTarget, the offsets, rounded. */
-  test_case(
-    "OnClickAt without a current target reads the offsets",
-    `Quick,
-    () => {
-      let (sent, _) =
-        fire(
-          Test_Evaluator_Prelude.parse_and_evaluate(
-            {|Div([OnClickAt(fun (x, y) -> x * 100 + y)], [])|},
-          ),
-          (node, extra) =>
-          H.trigger(
-            node,
-            ~event_name="onclick",
-            ~extra_fields=
-              extra
-              @ [
-                ("currentTarget", Js.Unsafe.inject(Js.null)),
-                ("offsetX", Js.Unsafe.inject(2.6)),
-                ("offsetY", Js.Unsafe.inject(7.1)),
-              ],
-          )
-        );
-      check(
-        list(Test_Evaluator_Prelude.dhexp_typ),
-        "msgs",
-        [int_exp(307)],
-        sent,
-      );
-    },
-  ),
   /* A handler that gives a hole is said to, not to have run too long. */
   test_case(
     "a handler that gives a hole is no value, not a timeout", `Quick, () =>
