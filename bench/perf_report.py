@@ -100,7 +100,7 @@ def measure_work(js, programs, scratch, side, timeout):
 
 def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=FAMILIES):
     """A fresh memo table and pinned ids for every family, as in scaling/run.js."""
-    blocks, heap = {}, {}
+    blocks, heap, skipped = {}, {}, {}
     if eval_bench:
         families = (*families, "eval-bench")
     for family in families:
@@ -113,16 +113,17 @@ def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=FAMILIE
             return {"status": "failed", "failure": failure}
         if "blocks" not in data and side == "base":
             return {"status": "unsupported"}
-        counts = data.get("blocks", {})
-        if data.get("skipped") or not counts or not all(
-                isinstance(n, (int, float)) and 0 < n < 2**53 and n == int(n)
-                for n in counts.values()):
-            reason = data.get("skipped") or "missing or invalid block counts"
+        counts, errors = data.get("blocks"), data.get("skipped", {})
+        if (not isinstance(counts, dict) or not isinstance(errors, dict)
+                or not (counts or errors) or not all(
+                    type(n) in (int, float) and 0 < n < 2**53 and n == int(n)
+                    for n in counts.values())):
             return {"status": "failed", "failure": {
-                "kind": "invalid", "last_line": f"{family}: {reason}"}}
+                "kind": "invalid", "last_line": f"{family}: missing or invalid block counts"}}
+        skipped.update(errors)
         blocks.update({name: int(n) for name, n in counts.items()})
         heap.update(data.get("heap", {}))
-    return {"status": "ok", "blocks": blocks, "heap": heap}
+    return {"status": "ok", "blocks": blocks, "heap": heap, "skipped": skipped}
 
 
 # Round-validation failure statuses returned by incr_round_status.
@@ -177,19 +178,29 @@ def not_made(base, head):
 def compare_blocks(base, head):
     if base["status"] != "ok" or head["status"] != "ok":
         return not_made(base, head)
+    # A benchmark can have several stages. Report its exception only once,
+    # even when it failed during setup and the entire family was skipped.
+    b_errors, h_errors = base.get("skipped", {}), head.get("skipped", {})
+    lost = set()
     rows = []
     for name, b in sorted(base["blocks"].items()):
+        key = skip_key(h_errors, name)
+        if key is not None:
+            lost.add(key)
+            continue
         h = head["blocks"].get(name)
         rows.append({
             "name": name, "base": b, "head": h,
             "pct": 100 * (h - b) / b if h is not None else None,
             "significant": h is None or 100 * abs(h - b) >= BLOCK_PCT * b,
         })
+    skipped = [{"name": key, "base": b_errors.get(key), "head": h_errors.get(key),
+                "significant": key in lost} for key in sorted(b_errors.keys() | h_errors.keys())]
     b, h = base.get("heap", {}), head.get("heap", {})
     heap = [{"name": name, "base": int(b[name]), "head": int(h[name])}
             for name in sorted((b.keys() & h.keys()) - UNSTEADY_HEAP)]
-    return {"available": bool(rows), "passes": rows, "heap": heap,
-            "significant": any(r["significant"] for r in rows)}
+    return {"available": bool(base["blocks"]), "passes": rows, "heap": heap,
+            "skipped": skipped, "significant": bool(lost) or any(r["significant"] for r in rows)}
 
 
 def work_sides(work_js, measure):
@@ -755,12 +766,21 @@ def harness_note(harness):
 
 def render_blocks(blocks, lines, full, harness):
     lines.extend(["### Stage work (V8 block counts)", ""])
+    if blocks.get("skipped"):
+        lines.extend(["| Skipped benchmark | Base error | Head error | |", "|:--|:--|:--|:-:|"])
+        for row in blocks["skipped"]:
+            flag = "⚠️" if row["significant"] else ""
+            lines.append(f"| {code(row['name'])} | {md(row['base'] or '—')} | "
+                         f"{md(row['head'] or '—')} | {flag} |")
+        lines.append("")
     if not blocks["available"]:
         lines.extend([unavailable(blocks, harness), ""])
         return  # the base has no pass to show
     note = harness_note(harness)
     if note:
         lines.extend([note, ""])
+    if not blocks["passes"]:
+        return
     lines.extend([f"A change of at least {BLOCK_PCT}% before rounding in either direction is significant.", "",
                   "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
     for r in blocks["passes"]:

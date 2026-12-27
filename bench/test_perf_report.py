@@ -292,10 +292,12 @@ class BlockFailure(unittest.TestCase):
                 ("counts", {"blocks": {"x": 50}, "skipped": {}}, "ok", "ok"),
                 ("no counter", {"results": {"x": 1.5}}, "unsupported", "failed"),
                 ("none", {"blocks": {}}, "failed", "failed"),
+                ("boolean", {"blocks": {"x": True}}, "failed", "failed"),
+                ("missing on skip", {"skipped": {"x": "Failure"}}, "unsupported", "failed"),
                 ("zero", {"blocks": {"x": 0}}, "failed", "failed"),
                 ("not whole", {"blocks": {"x": 1.5}}, "failed", "failed"),
                 ("a benchmark raised", {"blocks": {"x": 50}, "skipped": {"y": "Failure"}},
-                 "failed", "failed")):
+                 "ok", "ok")):
             for side, expected in (("base", base), ("head", head)):
                 with self.subTest(case=case, side=side), \
                         mock.patch.object(pr, "run_json", return_value=(data, None)):
@@ -304,6 +306,33 @@ class BlockFailure(unittest.TestCase):
                     if expected == "failed":
                         self.assertEqual(run["failure"]["kind"], "invalid")
                         self.assertIn("f: ", run["failure"]["last_line"])
+
+    def test_exception_leaves_other_benchmarks_comparable(self):
+        failed = {"blocks": {}, "skipped": {"rich/tydi": "Failure | bad"}}
+        ran = {"blocks": {"rich/tydi/completion": 100}}
+        good = {"blocks": {"let100/cold/read": 100}}
+        changed = {"blocks": {"let100/cold/read": 110}}
+        for base, head, other, verdict in (
+                (failed, failed, good, "false"), (failed, ran, changed, "true"),
+                (ran, failed, good, "true"), (failed, failed, changed, "true")):
+            with self.subTest(base=base, head=head, other=other), mock.patch.object(
+                    pr, "run_json", side_effect=[(d, None) for d in (base, good, head, other)]):
+                sides = pr.work_sides({"base": "a", "head": "b"}, lambda side:
+                    pr.measure_blocks("a.js", "scratch", side, 1, families=("rich", "let100")))
+                blocks = pr.compare_blocks(*sides)
+                self.assertTrue(blocks["available"])
+                rep = report(blocks=blocks)
+                self.assertEqual(pr.verdict(rep), verdict)
+                text = pr.render(rep, full=False)
+                self.assertIn("let100/cold/read", text)
+                self.assertIn("rich/tydi", text)
+                self.assertIn(r"Failure \| bad", text)
+
+    def test_no_base_counts_shows_why(self):
+        skipped = {**block_side(), "skipped": {"rich": "failed to prepare"}}
+        rep = report(blocks=pr.compare_blocks(skipped, skipped))
+        self.assertEqual(pr.verdict(rep), "incomplete: stage work")
+        self.assertIn("failed to prepare", pr.render(rep))
 
     def test_failure_keeps_evaluator_results(self):
         work = pr.compare_work(work_side(a=1000), work_side(a=2000))
