@@ -1,10 +1,9 @@
 name: Browser undo measurements
 on:
   pull_request:
-    paths: ['.browser17/measure.py', '.github/workflows/measure-undo.yml']
+    paths: ['.browser17/**', '.github/workflows/measure-undo.yml']
 permissions:
   contents: read
-  actions: read
 jobs:
   measure:
     runs-on: ubuntu-latest
@@ -13,14 +12,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: browser
-          github-token: ${{ github.token }}
-          run-id: 52028705753
+      - uses: ./.github/actions/setup-hazel-toolchain
       - run: |
-          mkdir site
-          tar -xzf bundle.tgz -C site
+          python3 .browser17/instrument.py
+          dune build src --profile release
+          ln -s _build/default/src/web/www site
           python3 -m venv .pw
           .pw/bin/pip -q install playwright==1.55.0
           google-chrome --version

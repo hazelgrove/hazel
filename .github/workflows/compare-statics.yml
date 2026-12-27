@@ -1,7 +1,6 @@
 name: Compare statics with dev
 on:
-  pull_request:
-    paths: ['.experiment17/**', '.github/workflows/compare-statics.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

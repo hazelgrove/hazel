@@ -13,13 +13,17 @@ change('src/haz3lcore/derived/CachedStatics.re', [
     ('let last_inits:', '''/* Only ordinary top-level unstitched expressions enter recent. */
 let recent: ref(list((Zipper.t, cache_entry))) = ref([]);
 let capacity = (): int => Js_of_ocaml.Js.Unsafe.js_expr("(globalThis.__capacity || 0)");
+/* Exclude the tutorial and sidebar snippets from timing and eviction. */
+let workload = (st: t) => Id.Map.length(st.info_map) > 80;
 let observed = (kind: int, st: t) => {
+  if (!workload(st)) {st} else {
   let _ = Js_of_ocaml.Js.Unsafe.fun_call(
     Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__stat || function(){}"),
     [|Js_of_ocaml.Js.Unsafe.inject(kind), Js_of_ocaml.Js.Unsafe.inject(List.length(st.error_ids)),
       Js_of_ocaml.Js.Unsafe.inject(List.length(st.warning_ids))|],
   );
   st;
+  };
 };
 let keep = (n, z, e) =>
   recent := [(z, e), ...List.take(List.filter(recent^, ~f=((old, _)) =>
@@ -29,7 +33,7 @@ let last_inits:'''),
     ('remember(entry(~settings, z, st));', '''let e = entry(~settings, z, st);
     remember(e);
     let n = Int.abs(capacity());
-    if (n > 0) {keep(n, z, e)};'''),
+    if (n > 0 && workload(st)) {keep(n, z, e)};'''),
     ('''  settings.statics
     ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
     : empty;''', '''  if (!settings.statics) {empty} else {

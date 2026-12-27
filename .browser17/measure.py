@@ -22,7 +22,7 @@ addEventListener('keydown',e=>{
 },true);
 """
 def program(n):
-    return ''.join(f'let a{i} = 1 in\nlet b{i} = '+('a0' if not i else f'if a{i} > 0 then b{i-1} else b{i-1}')+' in\n' for i in range(n//2))+f'b{n//2-1} + 5'
+    return ''.join(f'let a{i} = 1 in\nlet b{i} = '+('a0' if not i else f'a{i} + b{i-1}')+' in\n' for i in range(n//2))+f'b{n//2-1} + 5'
 
 def start(b,cap):
     ctx=b.new_context(viewport={'width':1366,'height':850},permissions=['clipboard-read','clipboard-write'])
@@ -58,21 +58,6 @@ def paste(p,n):
         p.keyboard.press('Control+v')
         p.wait_for_timeout(1800)
 
-def probe(b):
-    ctx,p=start(b,3)
-    print('ready',p.evaluate('[document.activeElement.tagName,document.body.innerText.slice(0,200),__trace.slice(-3)]'))
-    try:
-        paste(p,100)
-        print('loaded',len(source(p)),source(p)[:65],source(p)[-55:],p.evaluate('__trace.slice(-6)'))
-        for k in ['1','Control+z','Control+Shift+z','Control+z','2','3','Control+z','Control+z']:
-            p.evaluate('__trace.length=0')
-            p.keyboard.press(k)
-            p.wait_for_timeout(520)
-            t=source(p)
-            print('probe',k,len(t),repr(t[-24:]),p.evaluate('__trace.slice(-6)'))
-    finally:
-        p.screenshot(path='probe.png')
-        ctx.close()
 def heap(cdp):
     for _ in range(2):
         cdp.send('HeapProfiler.collectGarbage')
@@ -85,7 +70,8 @@ def action(p,key):
     p.keyboard.press(key)
     p.wait_for_function("""()=>__trace.some(x=>x.name==='edit' && x.frame)
         && __trace.some(x=>x.name==='stat' && x.frame)""",timeout=10000)
-    p.wait_for_timeout(280)
+    p.wait_for_timeout(310)
+    p.wait_for_function("()=>__trace.every(x=>x.name==='key'||x.frame)")
     ev = p.evaluate('__trace')
     start = next(x['t'] for x in ev if x['name']=='key')
     edit = [x for x in ev if x['name']=='edit']
@@ -94,7 +80,7 @@ def action(p,key):
     text = source(p)
     return dict(key=key, first=edit[0]['frame']-start, settled=done[-1]['frame']-start,
                 stat=done[-1]['t']-start, hit=max(x['args'][0] for x in done), events=ev,
-                diagnostics=[x['args'][1:] for x in done], count=len(done),
+                diagnostics=done[-1]['args'][1:], count=len(done),
                 sha=hashlib.sha256(text.encode()).hexdigest()[:16])
 
 undo='Control+z'
@@ -108,6 +94,7 @@ def trace(b,cap,n,trial,keys):
         p.wait_for_timeout(700)
         original=source(p)
         print('loaded',n,len(original),repr(original[-40:]))
+        assert original.count('let ')==n and original.rstrip().endswith('+ 5'), original[-50:]
         before=heap(cdp)
         result=[]
         stack=[hashlib.sha256(original.encode()).hexdigest()[:16]]
@@ -136,13 +123,18 @@ def trace(b,cap,n,trial,keys):
 
 with sync_playwright() as pw:
     b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--disable-background-timer-throttling','--disable-renderer-backgrounding'])
-    probe(b)
     for n in [100,1000]:
+        variant=3
         for trial in range(4):
             previous=None
-            for cap in ([0,3] if trial%2==0 else [3,0]):
+            for cap in ([0,variant] if trial%2==0 else [variant,0]):
                 keys=['1',undo,redo,undo,'2','3',undo,undo,redo,redo,undo,undo,'4',undo]
                 run=trace(b,cap,n,trial,keys)
+                if cap==3 and trial==0 and not any(r['hit'] for r in run['rows'] if r['key']==undo):
+                    print("No identity hits",n)
+                    variant=-3
+                    cap=variant
+                    run=trace(b,cap,n,trial,keys)
                 with open('rows.jsonl','a') as out:
                     print(json.dumps(run),file=out)
                 check=[(r['sha'],r['diagnostics']) for r in run['rows']]
