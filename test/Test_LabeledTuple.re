@@ -176,6 +176,35 @@ let arrange_fits_as_many_as_can = every => {
   );
 };
 
+/* A name that several entries have and no place has says nothing of where they
+   go: they are arranged as they are without it. */
+let repeated_names_say_nothing = every => {
+  let named = (name, l) => String.equal(l, name);
+  let numbers = (places, entries) =>
+    arrange(places, List.mapi(entries, ~f=(i, l) => (l, i + 1)));
+  each_pair(~every, all_tuples, (places, entries) =>
+    List.iter(["a", "b"], ~f=name =>
+      if (List.count(entries, ~f=named(name)) > 1
+          && !List.exists(places, ~f=named(name))) {
+        let unlabeled = List.map(entries, ~f=l => named(name, l) ? any : l);
+        if (!
+              List.equal(
+                Int.equal,
+                numbers(places, entries),
+                numbers(places, unlabeled),
+              )) {
+          failf(
+            "(%s) at (%s) goes elsewhere than (%s)",
+            written(entries),
+            written(places),
+            written(unlabeled),
+          );
+        };
+      }
+    )
+  );
+};
+
 /* What is arranged stays as it is when it is arranged again, whatever is wrong
    with it: a label twice, more entries than places, a label with no place. So
    it does once the entries without a label have those of their places, as
@@ -367,6 +396,11 @@ let laws_of_small_tuples =
         "Arranging gives a place that fits to as many entries as any order",
         arrange_fits_as_many_as_can,
         23,
+      ),
+      (
+        "Entries with a repeated name that no place has go as unlabeled ones",
+        repeated_names_say_nothing,
+        17,
       ),
       (
         "Entries arranged stay as they are: all small tuples",
