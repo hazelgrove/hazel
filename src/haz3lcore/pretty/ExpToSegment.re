@@ -4951,30 +4951,11 @@ and label_to_pretty =
    children into the parent segment (no regrout here — consumers parse
    or measure the result, re-deriving grout). Applies in all print
    modes: the completion is a semantic device, not user-typed syntax.
-   Limitations: masks on Drv terms are not collected (drv has its own
-   traversal machinery), and projector-internal syntax is left alone. */
+   Quoted derivations keep their masks too. Projector-internal syntax
+   is left alone. */
 
-let iter_annotations = (record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
-  let f = (continue, t: IdTagged.t(_)) => {
-    record(t.annotation);
-    continue(t);
-  };
-  let _ =
-    Any.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      /* A list or cast holds a whole type, one object at many of them. */
-      ~f_typ=TypWalk.once_in_term(f),
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      ~f_label=f,
-      any,
-    );
-  ();
-};
+/* A list or cast holds a whole type, one object at many of them. */
+let iter_annotations = TermTags.iter(~types=TypWalk.once_in_term);
 
 let collect_shard_masks =
     (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) => {

@@ -52,3 +52,18 @@ let map:
     'term
   ) =>
   'term;
+
+/* Observe the same tags as map, starting at a term of any sort. */
+let iter:
+  (
+    ~types:
+      (
+        (TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t,
+        TermBase.Typ.t => TermBase.Typ.t,
+        TermBase.Typ.t
+      ) =>
+      TermBase.Typ.t,
+    IdTagged.IdTag.t => unit,
+    TermBase.Any.t
+  ) =>
+  unit;

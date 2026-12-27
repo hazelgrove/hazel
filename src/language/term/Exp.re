@@ -1016,10 +1016,4 @@ let free_vars = (e: t): list(Var.t) => {
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 
-let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
-  let keep = tag => {
-    note(tag);
-    tag;
-  };
-  ignore(TermTags.map(~types=TypWalk.once, keep, map_term, e): t);
-};
+let each_tag = (note, e) => TermTags.iter(~types=TypWalk.once, note, Exp(e));

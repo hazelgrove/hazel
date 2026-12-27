@@ -144,3 +144,11 @@ let map = (~types, change, map_term, root) => {
   };
   apply(map_term, f_exp, f_pat, root);
 };
+
+let iter = (~types, note, any) => {
+  let keep = tag => {
+    note(tag);
+    tag;
+  };
+  ignore(map(~types, keep, TermBase.Any.map_term, any): TermBase.Any.t);
+};
