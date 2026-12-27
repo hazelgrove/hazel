@@ -894,8 +894,8 @@ let check_incremental_runs =
          result, and the programs after it are not run. */
       ~may_diverge=false,
       ~check_entries=true,
-      /* Called with what each run with a cache left, once it is compared */
-      ~on_compared: EvaluatorState.t => unit=ignore,
+      /* Adjacent programs, the elaboration and state actually compared. */
+      ~on_compared=(_, _, _, _) => (),
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -922,7 +922,7 @@ let check_incremental_runs =
       };
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
-  /* `prev` is the cache of the run before, if there was one. */
+  /* The previous program and its cache, if there was a previous run. */
   let rec go = (~prev, runs) =>
     switch (runs) {
     | [] => ()
@@ -936,9 +936,9 @@ let check_incremental_runs =
         | Some(StepLimitExceeded) =>
           no_comparison("the unedited program did not evaluate to a result")
         | Some(LimitedCompleted((_, state))) =>
-          go(~prev=Some(state.incr_eval), rest)
+          go(~prev=Some((exp, state.incr_eval)), rest)
         }
-      | (Some((eval_info, elab)), Some(prev)) =>
+      | (Some((eval_info, elab)), Some((before, prev))) =>
         switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
         | (
             Some(LimitedCompleted((_, state_fresh) as fresh)),
@@ -962,8 +962,8 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
-          on_compared(state_incr);
-          go(~prev=Some(state_incr.incr_eval), rest);
+          on_compared(before, exp, elab, state_incr);
+          go(~prev=Some((exp, state_incr.incr_eval)), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>
           ()
