@@ -530,9 +530,11 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
     };
   };
 
-/* A polymorphic function can stand alone. In [id, fun (x : Int) -> x]
-   only the join asks for its instance. Constructors are already uses
-   on the first walk, even in a chain of branches. */
+/* In id(id)(1) the argument must remain polymorphic until the
+   surrounding call asks for its instance, whereas Some(None) needs
+   an option value on the first walk. Instantiating every nested
+   function would lose that polymorphic argument, so only a failed
+   join asks for an instance of a function that already fits. */
 let rec at_join = (t, ctx, m, sites, tys) => {
   let poly = is_poly(ctx);
   if (List.exists(tys, ~f=poly)) {
@@ -629,6 +631,36 @@ let meet_all = (t, ctx, m, ~empty, sites, tys) => {
   let met = meet_named(~sites, ~empty, ctx, tys);
   alike(t, ctx, tys);
   if (!t.is_last && Option.is_none(met)) {
+    at_join(t, ctx, m, sites, tys);
+  };
+  met;
+};
+
+/* At :: and @ it is the elements that meet. A polymorphic element
+   in a literal can be instantiated at its own site, as in a single
+   list literal. A variable of list type supplies no such site. */
+let meet_elements = (t, ctx, m, (a: Info.exp, x), (b: Info.exp, y)) => {
+  alike(t, ctx, [x, y]);
+  let met = Typ.meet_all(~empty=Typ.temp(Unknown(Internal)), ctx, [x, y]);
+  if (!t.is_last && Option.is_none(met)) {
+    let elements = (e: Info.exp, ty) =>
+      if (!is_poly(ctx, ty) || is_poly(ctx, e.elab_syn_ty)) {
+        [(e, ty)];
+      } else {
+        switch (Exp.strip_wrappers(e.user_term).term) {
+        | ListLit((es, _)) =>
+          List.filter_map(es, ~f=el =>
+            Option.map(
+              StaticsBase.Map.lookup_exp(Exp.rep_id(el), m),
+              ~f=(info: Info.exp) =>
+              (info, info.elab_syn_ty)
+            )
+          )
+        /* Only a literal has individual element sites. */
+        | _ => []
+        };
+      };
+    let (sites, tys) = List.unzip(elements(a, x) @ elements(b, y));
     at_join(t, ctx, m, sites, tys);
   };
   met;

@@ -68,7 +68,9 @@ let apply: (~user_term: Exp.t, Exp.t, list(list(Typ.t))) => Exp.t;
 /* What statics compares, for the solver: an expression of type [given] where
    [expected] is, and parts that are to have one type. */
 let fits: (t, Ctx.t, Exp.t, ~expected: Typ.t, ~given: Typ.t) => unit;
-let alike: (t, Ctx.t, list(Typ.t)) => unit;
+let meet_elements:
+  (t, Ctx.t, StaticsBase.Map.t, (Info.exp, Typ.t), (Info.exp, Typ.t)) =>
+  option(Typ.t);
 
 let meet_named:
   (~sites: list(Info.exp)=?, ~empty: Typ.t, Ctx.t, list(Typ.t)) =>

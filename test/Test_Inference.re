@@ -1563,7 +1563,27 @@ let callback = rs => {
       rs,
     );
   let apply = library ++ "let run = fun g -> " ++ body ++ " in run";
-  (apply ++ "(f)", apply ++ "(fun x -> f(x))");
+  if (int_bound(3, rs) == 0) {
+    let form =
+      oneof_list(
+        [
+          "%s :: [fun (x:Int) -> x]",
+          "[%s] @ [fun (x:Int) -> x]",
+          "[%s, fun (x:Int) -> x]",
+        ],
+        rs,
+      );
+    let run = f =>
+      id
+      ++ "case ("
+      ++ String.substr_replace_all(form, ~pattern="%s", ~with_=f)
+      ++ ") | g :: _ => g("
+      ++ atom
+      ++ ") | [] => 0 end";
+    (run("id"), run("(fun (x:Int) -> id(x))"));
+  } else {
+    (apply ++ "(f)", apply ++ "(fun x -> f(x))");
+  };
 };
 
 let len = "let len : [a] -> Int = fun xs -> 7 in ";
@@ -2256,14 +2276,21 @@ let tests = (
         },
       ),
       test_case(
-        "only the join asks for the instance of a function",
-        `Quick,
-        () => {
-          let src = id ++ "[id, fun (x:Int) -> x]";
-          let (m, _) = checked(AtOnce.exp(src));
-          check(list(string), src, [], messages(m));
-        },
-      ),
+        "only the join asks for the instance of a function", `Quick, () => {
+        List.iter(
+          [
+            "[id, fun (x:Int) -> x]",
+            "id :: [fun (x:Int) -> x]",
+            "[id] @ [fun (x:Int) -> x]",
+            "[fun (x:Int) -> x] @ [id]",
+          ],
+          ~f=expr => {
+            let src = id ++ expr;
+            let (m, _) = checked(AtOnce.exp(src));
+            check(list(string), src, [], messages(m));
+          },
+        )
+      }),
     ],
     [
       /* Pending the maintainer's decision on previously accepted

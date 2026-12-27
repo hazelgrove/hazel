@@ -2107,15 +2107,29 @@ and uexp_to_info_map_core =
           carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]), ~default=() =>
           Typ.all_ids_temp(hd.elab_syn_ty)
         );
-      let tail_ana_ty = Typ.match_synswitch(ana, List(elem_ty) |> Typ.temp);
+      /* A polymorphic head must not quantify a function in the tail.
+         Ask what type the tail gives it, as in a list literal. */
+      let poly = ConstructorStaticsHelpers.is_poly(elem_ty);
+      let tail_ana_ty =
+        Typ.match_synswitch(ana, List(poly ? syn : elem_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
-      /* As with @, a name in the tail may give the head a parameter
-         that is absent from the body of the element type. */
-      Inference.alike(
-        definition,
-        ctx,
-        [elem_ty, MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty)],
-      );
+      let other = MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty);
+      let met =
+        Inference.meet_elements(
+          definition,
+          ctx,
+          m,
+          (hd, elem_ty),
+          (tl, other),
+        );
+      let marks =
+        if (poly && Option.is_none(met)) {
+          let ids =
+            List.map([hd, tl], ~f=(e: Info.exp) => Exp.rep_id(e.user_term));
+          [Mark.NoMeet(List, Typ.add_source(ids, [elem_ty, other]))];
+        } else {
+          [];
+        };
       let elab_term =
         Cons(
           ascribe(ctx, Some(elem_ty), hd_elab, hd.elab_syn_ty),
@@ -2140,7 +2154,7 @@ and uexp_to_info_map_core =
             ),
           )
           |> Typ.temp,
-        ~marks=[],
+        ~marks,
         ~co_ctx=CoCtx.union([hd.co_ctx, tl.co_ctx]),
         ~probe_targets=
           SubexpProbeTargets.union_all([hd.probe_targets, tl.probe_targets]),
@@ -2158,12 +2172,13 @@ and uexp_to_info_map_core =
          a non-list constructor type but the result should still be `[?]`). */
       let elem_ty1 = MatchedTyp.list_tolerant(ctx, e1.elab_syn_ty);
       let elem_ty2 = MatchedTyp.list_tolerant(ctx, e2.elab_syn_ty);
-      Inference.alike(definition, ctx, [elem_ty1, elem_ty2]);
       let elem_meet =
-        Typ.meet_all(
-          ~empty=Unknown(Internal) |> Typ.temp,
+        Inference.meet_elements(
+          definition,
           ctx,
-          [elem_ty1, elem_ty2],
+          m,
+          (e1, elem_ty1),
+          (e2, elem_ty2),
         );
       /* As for Cons. */
       let elem_meet =
