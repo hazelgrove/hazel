@@ -31,6 +31,22 @@
  * lists: the ones free in the expression. */
 type avoid = list(Var.t);
 
+/* Set by [in_exp_keeping_functions] while it runs: a function's closure,
+   or a recursive function's FixF with its environment, is left as it is,
+   not expanded. Its environment already holds all its body needs. */
+let keep_functions = ref(false);
+
+/* A closure's body that is a function, under parentheses and ascriptions. */
+let rec is_function = (e: Exp.t): bool =>
+  switch (e.term) {
+  | Parens(inner)
+  | Asc(inner, _) => is_function(inner)
+  | Fun(_)
+  | TypFun(_)
+  | FixF(_) => true
+  | _ => false
+  };
+
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
   go(free, prepare(env, free), exp);
@@ -93,6 +109,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         /* A closure can be expanded at several places, as a value used twice
            is; each expansion gets its own ids, as a substituted variable's
            copy does, so binders stay distinct (#2493/F32) */
+        | Closure(_, body) when keep_functions^ && is_function(body) => e
+        | FixF(_, _, Some(_)) when keep_functions^ => e
         | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
         | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
         | Fun(p, e, t, n) =>
@@ -381,3 +399,21 @@ and in_pat =
    of a signature's items, which name its members and bind nothing here. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(~f_exp=_ => go(avoid, env), typ);
+
+/* As [in_exp], but a function's closure is left a closure. Substituting
+   its environment into it copies the code of every function it reaches,
+   once for each path there: a value holding functions defined after many
+   others, as a livelit's definition does, grows by as much. */
+let in_exp_keeping_functions =
+    (env: Environment.t(Exp.t), exp: Exp.t): Exp.t => {
+  let outer = keep_functions^;
+  keep_functions := true;
+  switch (in_exp(env, exp)) {
+  | result =>
+    keep_functions := outer;
+    result;
+  | exception exn =>
+    keep_functions := outer;
+    raise(exn);
+  };
+};
