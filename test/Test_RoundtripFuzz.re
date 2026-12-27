@@ -111,8 +111,12 @@ let deletions = (d: Util.Direction.t): list(Action.t) =>
 /* action_of's edits, and selecting, unselecting, deleting both ways and by
    word, projecting and probing: for laws whose domain includes projectors. */
 let wide_action_of = (n: int): Action.t => {
-  let k = n / 5;
-  switch (n mod 5) {
+  let k = n / 10;
+  switch (n mod 10) {
+  | 5 => select_of(k)
+  | 6 => List.nth_exn([Action.Insert("("), Insert("["), Insert("{"), Insert("x"), Insert("=")], k mod 5)
+  | 7 => List.nth_exn([Action.Put_down, ApplyCompletion(Next), Paste("1"), Paste("^^probe()"), Probe(ToggleManual)], k mod 5)
+  | 8 => List.nth_exn([Action.Format(Indent), Format(Spacing), Format(Pretty), AdjustIndent(Right, Always), AdjustIndent(Left, Always), ToggleLineComment], k mod 6)
   | 0 => select_of(k)
   | 1 =>
     switch (k mod 6) {

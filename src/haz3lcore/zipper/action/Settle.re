@@ -72,10 +72,6 @@ let merging = (~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zip
 let around_selection =
     (~was: Segment.t, z: Zipper.t, ~reassociate, ~root): Zipper.t => {
   let { selection, caret, _ }: Zipper.t = z;
-  /* A wrap selects the entire child. Its end survives even when its
-     last delimiter changes owner (and id) or joins another piece. */
-  let through_end = List.is_empty(snd(z.relatives.siblings));
-  let is_hole = Piece.is_grout;
   let z: Zipper.t =
     {
       ...z,
@@ -85,32 +81,24 @@ let around_selection =
     }
     |> around_caret(~was, ~settled=[], ~d=Left, ~root)
     |> reassociate;
-  let ids =
-    List.filter_map(selection.content, ~f=p =>
-      is_hole(p) ? None : Some(Piece.id(p))
-    );
-  let (l, r) = z.relatives.siblings;
-  let last =
-    List.foldi(r, ~init=0, ~f=(i, n, p) =>
-      (through_end ? !is_hole(p) : List.mem(ids, Piece.id(p), ~equal=Id.equal))
-        ? i + 1 : n
-    );
-  let (content, r) = ListUtil.split_n(last, r);
-  let (holes, r) =
-    Option.exists(List.last(selection.content), ~f=is_hole)
-      ? List.split_while(r, ~f=is_hole) : ([], r);
-  {
-    ...z,
-    caret,
-    selection: {
-      ...selection,
-      content: content @ holes,
-    },
-    relatives: {
-      ...z.relatives,
-      siblings: (l, r),
-    },
-  };
+  /* A delimiter can change id or even become part of an ancestor.
+     Walk the old and new ranges one token at a time. Only the holes
+     can change in number. Relatives.pop also crosses a new boundary. */
+  let rec take = (old, rs, acc) =>
+    switch (Siblings.pop(Right, old), Relatives.pop(Right, rs)) {
+    | (None, _)
+    | (_, None) => (rs, Segment.reassemble(List.rev(acc)))
+    | (Some((before, rest)), Some((after, rs'))) =>
+      switch (Piece.is_grout(before), Piece.is_grout(after)) {
+      | (true, false) => take(rest, rs, acc)
+      | (false, true) when List.is_empty(acc) =>
+        take(old, Relatives.push(Left, after, rs'), acc)
+      | (false, true) => take(old, rs', [after, ...acc])
+      | _ => take(rest, rs', [after, ...acc])
+      }
+    };
+  let (relatives, content) = take(([], selection.content), z.relatives, []);
+  {...z, caret, selection: {...selection, content}, relatives};
 };
 
 let go =

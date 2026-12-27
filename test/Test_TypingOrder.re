@@ -1699,9 +1699,45 @@ let fold_and = (text, z, then_): option((string, Zipper.t)) => {
   (one_of(texts, z), z);
 };
 
+/* The zipper keeps the whole boundary tokens of a partial selection.
+   Compare what would actually be copied, including both inner offsets. */
+let selected = z =>
+  Printer.copied(~shown=false, ~holes="", ~concave_holes="", z).text;
+
+let check_ids = seg => {
+  let ids =
+    EditingPrelude.find_tiles(_ => true, seg)
+    |> List.map(~f=(t: Tile.t) => t.id);
+  if (List.contains_dup(ids, ~compare=Id.compare)) {
+    failwith("two tiles share an id in " ++ print(seg));
+  };
+};
+
+let check_selection = (before: Zipper.t, a: Action.t, after) => {
+  let words = String.filter(~f=c => !Char.is_whitespace(c));
+  let check = (f, expected) => {
+    let got = selected(after);
+    if (!String.equal(f(expected), f(got))) {
+      failwith(Printf.sprintf("%s selected %S instead of %S", Action.show(a), got, expected));
+    };
+  };
+  switch (a) {
+  | Insert(c) when Token.is_opening_bracket(c) =>
+    /* A boundary inside a literal rounds out to keep it closed. */
+    let literal = p => Option.exists(Piece.token_of(p), ~f=Token.is_string_or_comment);
+    let content = before.selection.content;
+    if (!(Zipper.has_char_selection(before) &&
+        (Option.exists(List.hd(content), ~f=literal) || Option.exists(List.last(content), ~f=literal)))) {
+      check(Fn.id, selected(before));
+    }
+  | AdjustIndent(_)
+  | Format(_) => check(words, selected(before))
+  | _ => ()
+  };
+};
+
 /* What there is after each key of the edit, with the text it should have. */
-let steps = (text, edit): list((string, Zipper.t)) => {
-  let z = enter(Typed, Zipper.init(), text);
+let steps_from = (z, text, edit): list((string, Zipper.t)) => {
   let selected = (from, until) =>
     z |> move_to(from) |> select_until(from, until);
   let after = z => [(indented(text_after(text, edit), z), z)];
@@ -1716,7 +1752,10 @@ let steps = (text, edit): list((string, Zipper.t)) => {
       },
     )
   | Wrap(from, until, c) =>
-    after(selected(from, until) |> perform(_, Insert(c)))
+    let before = selected(from, until);
+    let z = perform(before, Insert(c));
+    check_selection(before, Insert(c), z);
+    after(z);
   | Cut(from, until) =>
     after(
       selected(from, until) |> perform(_, Destruct(Local(Left, ByChar))),
@@ -1734,12 +1773,12 @@ let steps = (text, edit): list((string, Zipper.t)) => {
       Printer.copied(~shown=false, ~holes="", ~concave_holes="", copied).text;
     /* As CodeEditable does: not for a part of a token. */
     let content = copied.selection.content;
+    let cache = Parser.segment_cache^;
     if (String.equal(print(content), s)) {
       Parser.set_segment_cache(Some(content), s);
     };
-    let z = perform(move_to(i, z), Paste(s));
-    Parser.segment_cache := None;
-    after(z);
+    Exn.protect(~f=() => after(perform(move_to(i, z), Paste(s))),
+      ~finally=() => Parser.segment_cache := cache);
   | Folded(from, until, then_) => [
       fold_and(text, selected(from, until), then_)
       |> Option.value(~default=(text, z)),
@@ -1756,46 +1795,16 @@ let steps = (text, edit): list((string, Zipper.t)) => {
     /* Inside a token there is no place for one. */
     | Inner(_) => [(text, z)]
     | Outer =>
-      after(
-        z
-        |> perform(_, Buffer(Set(LLM(s))))
-        |> perform(_, Buffer(Accept)),
-      )
+      let shown = perform(z, Buffer(Set(LLM(s))));
+      ignore(MakeTerm.from_zip_for_sem(shown, ~root=Exp));
+      after(perform(shown, Buffer(Accept)))
     };
   };
 };
 
-/* The zipper keeps the whole boundary tokens of a partial selection.
-   Compare what would actually be copied, including both inner offsets. */
-let selected = z =>
-  Printer.copied(~shown=false, ~holes="", ~concave_holes="", z).text;
+let steps = (text, edit) => steps_from(enter(Typed, Zipper.init(), text), text, edit);
 
-let check_ids = seg => {
-  let ids =
-    EditingPrelude.find_tiles(_ => true, seg)
-    |> List.map(~f=(t: Tile.t) => t.id);
-  if (List.contains_dup(ids, ~compare=Id.compare)) {
-    failwith("two tiles share an id in " ++ print(seg));
-  };
-};
-
-let check_selection = (before, a: Action.t, after) => {
-  let words = String.filter(~f=c => !Char.is_whitespace(c));
-  let check = (f, expected) => {
-    let got = selected(after);
-    if (!String.equal(f(expected), f(got))) {
-      failwith(Printf.sprintf("%s selected %S instead of %S", Action.show(a), got, expected));
-    };
-  };
-  switch (a) {
-  | Insert(c) when Token.is_opening_bracket(c) =>
-    check(Fn.id, selected(before))
-  | AdjustIndent(_)
-  | Format(_) => check(words, selected(before))
-  | _ => ()
-  };
-};
-
+[@deriving show]
 type fault =
   | Raises(string)
   | Other_text(string)
@@ -1806,7 +1815,7 @@ type fault =
 /* A second pass on the same pieces must preserve even the sorts, the
    placement of holes among spaces and the spaces owed. Only the IDs of
    newly made holes can differ. */
-let unsettled = (~root, seg) => {
+let unsettled = (~root, ~z: Zipper.t, seg) => {
   let without_grout_ids =
     Zipper.MapPiece.of_segment(
       fun
@@ -1818,14 +1827,18 @@ let unsettled = (~root, seg) => {
         ]
       | p => [p],
     );
+  /* A probe on an empty operand makes it explicit, as when saved. */
+  let operands = Zipper.MapPiece.of_segment(fun
+    | Grout({shape: Convex, _} as g) when List.Assoc.mem(z.refractors.manuals, g.id, ~equal=Id.equal) =>
+      [Piece.mk_tile((Tok(Token.implicit_hole_marker), Exp), [])]
+    | p => [p], seg);
   let outside = Nib.Shape.concave();
   if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
     Some(Stale_molds);
-  } else if (!
-               Poly.equal(
-                 without_grout_ids(seg),
+  } else if (!Poly.equal(
+                 without_grout_ids(operands),
                  without_grout_ids(
-                   Segment.regrout((outside, outside), seg),
+                   Segment.regrout((outside, outside), operands),
                  ),
                )) {
     Some(Stale_holes);
@@ -1841,7 +1854,7 @@ let fault_of = (text, z): option(fault) => {
     Some(Other_text(print(seg)));
   } else {
     let _: MakeTerm.t = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    unsettled(~root=Exp, seg);
+    unsettled(~root=Exp, ~z, seg);
   };
 };
 
@@ -2262,6 +2275,10 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
     Action.Move(Point(Util.Point.mk(~row, ~col), None));
   let delete = Action.Destruct(Local(Right, ByChar));
   [
+    /* DeepReassociate keeps the outer let complete as the inner
+       one is typed. Both close when the i goes before the n. */
+    (Exp, "let a = 1 in n", [point(0,8)] @ Test_Editing.string_to_ltr_actions("let b = ")
+      @ [point(0,21), Insert("i"), Insert("z")]),
     (Sort.Exp, "(a\n1)", [point(1, 0), Insert("=")]),
     (Exp, "(a\n= 1)", [point(1, 2), delete]),
     (
@@ -2311,21 +2328,42 @@ let gen_actions = (~size) => {
   );
 };
 
-let check_actions = ((root, text, actions)) => {
-  let step = (z, a) => {
-    let z = perform_at(~root, ~syntax=CachedSyntax.init(z), z, a);
-    let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-    switch (unsettled(~root, seg)) {
-    | None => z
-    | Some(fault) =>
-      QCheck.Test.fail_reportf(
-        "stale %s after %s in %S",
-        Poly.equal(fault, Stale_molds) ? "molds" : "holes",
-        Action.show(a),
-        print(seg),
-      )
-    };
+/* Run the same observations on every prefix, including the one before
+   another edit could accidentally repair it. A quote may step over its
+   matching closer and a key can replace the same selected text. */
+let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
+  let seg = Zipper.unselect_and_zip(Buffer.buffer_clear(z));
+  let fail = what =>
+    QCheck.Test.fail_reportf("%s after %s in %S", what, Action.show(a), print(seg));
+  check_ids(seg);
+  ignore(MakeTerm.from_zip_for_sem(z, ~root));
+  if (!Selection.is_empty(before.selection) && !Selection.is_buffer(before.selection)) {
+    check_selection(before, a, z);
   };
+  switch (a) {
+  | Insert(c) when !Token.is_string_or_comment_delim(c)
+      && Selection.is_empty(before.selection)
+      && !String.equal(c, " ") && !String.equal(c, "\n")
+      && String.equal(print(seg), print(Zipper.unselect_and_zip(before))) =>
+    fail("lost printed key")
+  | _ => ()
+  };
+  let ids = List.map(z.refractors.manuals, ~f=fst);
+  if (List.contains_dup(ids, ~compare=Id.compare)) {
+    fail("duplicate probe");
+  };
+  switch (unsettled(~root, ~z, seg)) {
+  | None => ()
+  | Some(Stale_molds) => fail("stale molds")
+  | Some(_) => fail("stale holes")
+  };
+  z;
+};
+
+let check_actions = ((root, text, actions)) => {
+  let step = (z, a) =>
+    perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
+    |> observe(~root, z, a);
   let z =
     String.fold(text, ~init=Zipper.init(), ~f=(z, c) =>
       step(z, Insert(String.of_char(c)))
@@ -2333,6 +2371,68 @@ let check_actions = ((root, text, actions)) => {
   ignore(List.fold(actions, ~init=z, ~f=step));
   true;
 };
+
+/* Histories not obtained by editing a tree just once. An edit can expose
+   another delimiter of a form, then a second edit changes its owner.
+   Offsets are those of the current text, so reuse steps and its oracle. */
+let gen_history = {
+  open QCheck.Gen;
+  let* bracket = oneof_list(["(", "[", "{"]);
+  let* word = oneof_list(["a", "x", "y"]);
+  let* digit = oneof_list(["1", "2", "3"]);
+  let* binder = oneof_list(["fun", "fix"]);
+  let* declaration = oneof_list(["let", "type"]);
+  let* entry = oneof_list([Typed, Pasted]);
+  let* tail = oneof_list(["z", "x", "b"]);
+  let prefix = declaration ++ " x = ";
+  let i = String.length(prefix);
+  let start = prefix ++ word ++ " in " ++ word;
+  let pair = bracket ++ closing(bracket);
+  let name = binder ++ " f : ";
+  oneof_list([
+    (start, [Over(Typed, i, i+1, "1 in " ++ digit), Wrap(i+5, i+9, bracket)]),
+    (start, [Wrap(i-2, i-1, bracket)]),
+    ("(let x 1, " ++ word ++ " = 2)", [Type(7, "= "), Over(Pasted, 10, 10, " in z")]),
+    ("f((a " ++ word ++ "))", [Type(4, ")"), Key(9, Left)]),
+    (pair, [Cut(1,2), Type(1, digit ++ closing(bracket))]),
+    ("let" ++ tail, [Cut(3,4), Type(3," x = 1 in x")]),
+    ("f(1)" ++ word, [Over(entry,1,4,tail)]),
+    (name ++ " -> 3", [Over(entry,8,8,"Int -> Int")]),
+    (name ++ "Int > Int -> 3", [Type(12,"-")]),
+    ("let " ++ word ++ " in a)", [Type(4,"(")]),
+    ("(e." ++ word ++ " let x = 3)", [Cut(5,10)]),
+    ("case let x = 1 | 2 => " ++ digit ++ " end", [Cut(5,10)]),
+    ("(r." ++ word ++ "(x) let (y) = 3)", [Cut(6,14)]),
+  ]);
+};
+
+let check_history = ((text, edits)) => {
+  let step = ((text, z), edit) => {
+    let results = steps_from(z, text, edit);
+    List.iter(results, ~f=((now, z)) => {
+      let fail = reason => QCheck.Test.fail_reportf("%s after %s in %S", reason, show_edit((text, edit)), now);
+      switch (fault_of(now, z)) {
+      | Some(_) => fail("changed text, stale mold or hole")
+      | None => ()
+      };
+      switch (difference(now, read_whole(now), z)) {
+      | None => ()
+      | Some(d) => fail(show_failure((Entering, d)))
+      };
+    });
+    List.last_exn(results);
+  };
+  ignore(List.fold(edits, ~init=(text, enter(Typed, Zipper.init(), text)), ~f=step));
+  true;
+};
+
+let histories = {
+  let show = ((text, edits)) =>
+    String.concat(~sep=", ", List.map(edits, ~f=e => show_edit((text, e))));
+  QuickAndSlow.law(~quick=4, ~count=200, "read each edit as a whole",
+    QCheck.make(~print=show, gen_history), check_history);
+};
+
 
 let no_faults = {
   let cases = size => {
@@ -2362,7 +2462,10 @@ let no_faults = {
     "leave no stale molds or holes",
     cases(3),
     fun
-    | `Edit(text, edit) => Option.is_none(fault_after(text, edit))
+    | `Edit(text, edit) => switch(fault_after(text, edit)) {
+      | None => true
+      | Some(fault) => QCheck.Test.fail_reportf("%s", show_fault(fault))
+      }
     | `Actions(a) => check_actions(a),
   );
 };
@@ -3524,15 +3627,27 @@ let gen_trigger = {
       ("(", " + 3", keys(name ++ "(" ++ arg) @ [Put_down]),
       ("", "", keys(name ++ "(" ++ arg) @ [ApplyCompletion(All)]),
       ("", "", [Paste(whole)]),
+      ("let a = ", "", keys(whole ++ " in a")),
+      ("f(", "", keys(whole ++ ")")) ,
     ]);
   (left, right, actions, name, arg);
 };
 
 let check_trigger = ((left, right, actions, name, arg)) => {
   let z = enter(Typed, Zipper.init(), left ++ right) |> move_to(String.length(left));
-  let z = List.fold(actions, ~init=z, ~f=perform);
+  let z = List.fold(actions, ~init=z, ~f=(z,a) => {
+    let after = perform(z, a);
+    let seg = Zipper.unselect_and_zip(after);
+    check_ids(seg);
+    ignore(MakeTerm.from_zip_for_sem(after, ~root=Exp));
+    List.iter(after.refractors.manuals, ~f=((id,_)) =>
+      if (!List.mem(Segment.ids(seg), id, ~equal=Id.equal)) {
+        QCheck.Test.fail_reportf("lost target after %s", Action.show(a));
+      }
+    );
+    after;
+  });
   let seg = Zipper.unselect_and_zip(z);
-  check_ids(seg);
   let target = String.is_empty(arg) ? Token.implicit_hole_marker : arg;
   let expected = name ++ "(" ++ target ++ ")";
   !List.mem(tokens_in(seg), name, ~equal=String.equal)
@@ -3585,6 +3700,7 @@ let range_tests = {
       let line = List.nth_exn(String.split(print(Zipper.unselect_and_zip(z)), ~on='\n'), 1);
       Alcotest.(check(int))("continuation", 11, Token.leading_spaces(line));
     }),
+    check("iz§n¦", [AdjustIndent(Left, Always), Format(Spacing)], "n"),
     check("let x §=¦ 1 in x", [Insert("(")], "="),
     check("let§ x =\n  1 in¦\nx", [AdjustIndent(Right, Always), AdjustIndent(Left, Always)], " x =\n  1 in"),
     check("let§ x =\n  1 in¦\nx", [Format(Indent)], " x =\n  1 in"),
@@ -3621,7 +3737,7 @@ let suggestions = {
     Alcotest.test_case("accept part of a suggestion", `Quick, () => {
       let z = after(suggest("f¦", "(1, 2)"), [resize(Right), Buffer(Clear)]);
       Alcotest.(check(string))("accepted", "f(", print(Zipper.zip(z)));
-      Alcotest.(check(bool))("settled", true, Option.is_none(unsettled(~root=Exp, Zipper.zip(z))));
+      Alcotest.(check(bool))("settled", true, Option.is_none(unsettled(~root=Exp, ~z, Zipper.zip(z))));
       ignore(after(z, [Move(Local(Left, ByChar))]));
     }),
     Alcotest.test_case("suggestion is separate from the program", `Quick, () => {
@@ -3636,6 +3752,7 @@ let suggestions = {
 };
 
 let tests = [
+  ("Typing Order: Histories", histories),
   ("Typing Order: Suggestions", suggestions),
   ("Typing Order: Ranges", range_tests),
   ("Typing Order: Triggers", triggers @ [

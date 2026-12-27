@@ -522,10 +522,10 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
             when
               !Tile.is_complete(t)
               && List.mem(outer_ids, t.id, ~equal=Poly.equal) =>
-          Piece.Tile({
-            ...t,
-            id: Id.mk(),
-          })
+          switch (Tile.effective_label(t)) {
+          | [token] => Zipper.typed_piece(~id=Id.mk(), token, z, ~root)
+          | _ => Piece.Tile({...t, id: Id.mk()})
+          }
         | p => p,
       content,
     );
