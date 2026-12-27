@@ -108,15 +108,16 @@ let invoked_projector = (name: string, syntax: Segment.t): option(Piece.t) => {
 };
 
 /* Re-pin the refractor triggers a ~collect_refractors parse consumed from
-   the source. FastParse reports (id, verbatim token) but stays below the
+   the source. FastParse reports (id, verbatim token, grouping) but stays below the
    action layer, so the token is parsed back into a kind here. Shared by
    every fast-first parse: text-slide loading and paste. */
-let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
+let apply_refractors = (refractors: list((Id.t, string, bool)), z: t): t =>
   List.fold_left(
     ~f=
-      (z, (id, trigger)) =>
+      (z, (id, trigger, grouped)) =>
         switch (refractor_of_invoke_token(trigger)) {
-        | Some((kind, model)) => ZipperBase.add_manual(~model?, id, kind, z)
+        | Some((kind, model)) =>
+          ZipperBase.add_manual(~grouped, ~model?, id, kind, z)
         | None => z
         },
     ~init=z,
@@ -164,21 +165,10 @@ let expand_projector = (z: t): option(t) => {
           refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
           (of_refractor_trigger(Tile.token(nt, 0)), None)
         );
-      let (id, grouped) =
-        Segment.refractor_target(~left=List.rev(rest), ~right=r, syntax);
-      let (id, syntax) =
-        grouped
-          ? (
-            parens.id,
-            [
-              Piece.Tile({
-                ...parens,
-                form: Compound(Parens),
-              }),
-            ],
-          )
-          : (id, syntax);
-      replace(syntax) |> Zipper.add_manual(~model?, id, kind) |> Option.some;
+      let (id, syntax, grouped) = Segment.probe_argument(syntax);
+      replace(syntax)
+      |> Zipper.add_manual(~grouped, ~model?, id, kind)
+      |> Option.some;
     } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
       let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
       replace([piece]);
@@ -490,18 +480,7 @@ let refractor_seg_to_seg_with =
       let arg =
         switch (result) {
         | [Tile({ form: Compound(Parens), children: [inner], _ })]
-            when {
-              let (i, j) = Skel.range(skel);
-              /* Tuple renderers require their own pair. */
-              !List.exists(inner, ~f=Piece.is_comma)
-              && snd(
-                   Segment.refractor_target(
-                     ~left=List.take(seg, i),
-                     ~right=List.drop(seg, j + 1),
-                     inner,
-                   ),
-                 );
-            } => inner
+            when entry.grouped => inner
         | _ => result
         };
       (
