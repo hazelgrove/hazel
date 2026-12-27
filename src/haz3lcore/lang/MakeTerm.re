@@ -522,6 +522,27 @@ let hosted_exp = (e: Exp.t): Any.t =>
     },
   });
 
+/* The items of a signature's body. A stray form was in a hole with its ids
+ * (hosted_exp), as an item; flatten_sig puts it into one with an id of its
+ * own, so the ids are the form's again. */
+let split_sig = (body: Sig.t): list(Sig.t) => {
+  let items = flatten_sig(body);
+  List.iter(items, ~f=item =>
+    switch (item.term) {
+    | MultiHole(kids) =>
+      List.iter(kids, ~f=kid =>
+        map := TermMap.set_all(Any.ids(kid), kid, map^)
+      )
+    | SigLet(_)
+    | SigType(_, _)
+    | SigModule(_)
+    | EmptyHole
+    | Invalid(_) => ()
+    }
+  );
+  items;
+};
+
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
  *
  * PROBLEM: List literals and case expressions are multi-tile forms where the
@@ -1060,22 +1081,49 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
    following declaration, still start separate items. */
 let module_body = (skel: Skel.t, level: level): Skel.t =>
   switch (skel) {
-  | Bin(Pre(header, body), (ops, middle) as join, last)
+  | Bin(first, (ops, middle), last)
       when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
-    let first = level.pieces[Aba.first_a(header)];
-    let (_, sort) = Piece.nib_sorts(first);
-    let in_body = part =>
-      switch (level.pieces[Aba.first_a(Skel.root(part))]) {
-      | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
-      | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+    /* Keep each gap paired with its right operand. Split at every
+       declaration, including one whose own body has a missing operator. */
+    let join = (left, rest) =>
+      switch (rest) {
+      | [] => left
+      | _ =>
+        let (gaps, parts) = List.unzip(rest);
+        let (inner, right) = ListUtil.split_last(parts);
+        Skel.Bin(left, Aba.mk(gaps, inner), right);
       };
-    if (Sort.equal(fst(Piece.sort(first)), Mod)
-        && in_body(last)
-        && List.for_all(middle, ~f=in_body)) {
-      Pre(header, Bin(body, join, last));
-    } else {
-      skel;
-    };
+    let group = (part: Skel.t, rest) =>
+      switch (part) {
+      | Pre(header, body)
+          when
+            Sort.equal(
+              fst(Piece.sort(level.pieces[Aba.first_a(header)])),
+              Mod,
+            ) =>
+        let (_, sort) = Piece.nib_sorts(level.pieces[Aba.first_a(header)]);
+        let (inside, rest) =
+          List.split_while(rest, ~f=((_, next)) =>
+            switch (level.pieces[Aba.first_a(Skel.root(next))]) {
+            | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+            | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+            }
+          );
+        (Skel.Pre(header, join(body, inside)), rest);
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) => (part, rest)
+      };
+    let rec items = (acc, rest) =>
+      switch (rest) {
+      | [] => List.rev(acc)
+      | [(gap, part), ...tail] =>
+        let (item, rest) = group(part, tail);
+        items([(gap, item), ...acc], rest);
+      };
+    let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
+    join(head, items([], rest));
   /* Only a definition followed by grout can lose part of its body. */
   | _ => skel
   };
@@ -1459,7 +1507,13 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | { term: EmptyHole, _ } => ret(Module([body]))
         | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
-          (Module(flatten_mod(body)), ids);
+          let items = flatten_mod(body);
+          /* An item that was a piece of the hole until now, a stray `?`
+             or token, is still there as the expression it was. */
+          List.iter(items, ~f=item =>
+            map := TermMap.set_all(IdTagged.ids(item), Mod(item), map^)
+          );
+          (Module(items), ids);
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
@@ -1468,7 +1522,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            each item is one of the module, as a hole; see the cross-sort parens
            case, and the module's above for the ids of the `;`s. */
         let items =
-          List.map(flatten_sig(body), ~f=s => cross_sort_item(Sig(s)));
+          List.map(split_sig(body), ~f=s => cross_sort_item(Sig(s)));
         switch (body) {
         | { annotation: { ids, _ }, term: MultiHole(_) }
             when List.length(items) > 1 =>
@@ -1978,8 +2032,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             && List.for_all(kids, ~f=kid => Option.is_some(Any.is_sig(kid))) =>
         let ids = body.annotation.ids;
         adopted_ids := ids @ adopted_ids^;
-        (Sig(flatten_sig(body)), ids);
-      | MultiHole(_) => ret(Sig(flatten_sig(body)))
+        (Sig(split_sig(body)), ids);
+      | MultiHole(_) => ret(Sig(split_sig(body)))
       | SigLet(_)
       | SigType(_)
       | SigModule(_)
@@ -2549,13 +2603,30 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
+  /* In a derivation, an operator that stands in for the rest of a delimiter
+     (the `-` of `->`) makes no term, only parts. A part without a form at its
+     sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+     as (Segment.remold_stray): read as a pattern, nothing would be left. */
+  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
+    switch (Aba.first_a(root), s) {
+    | (Tile(t), Drv(_))
+        when
+          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
+          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
+      Drv(Exp)
+    | _ => s
+    };
 
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
   | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
   | Bin(l, _, r) =>
-    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level))
+    Bin(
+      go_s(operand_sort(l_sort, l), l, level),
+      tiles,
+      go_s(operand_sort(r_sort, r), r, level),
+    )
   };
 };
 

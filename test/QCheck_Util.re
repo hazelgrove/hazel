@@ -17,6 +17,24 @@ let show_core_exp = exp =>
      )
   |> Printer.of_segment(~holes="?", _);
 
+/* A dynamic error hole is stripped before printing, but the parenthesizer,
+   which strips it, does not go into modules, and the printer raises on one it
+   finds there. So strip them here, everywhere. */
+let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
+  /* Every other form is kept, with the stripping done inside it: also right
+     for a form added later. */
+  | _ => continue(e)
+  };
+
+let print_generated = (~settings, e: AST.exp): string =>
+  Conversion.Exp.of_menhir_ast(e)
+  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+  |> Exp.map_term(~f_exp=strip_error_hole)
+  |> ExpToSegment.exp_to_segment(~settings)
+  |> Printer.of_segment(~holes="?", ~refractors=[]);
+
 /* Types with each `proof_of` erased to `?`, for properties that compare
    types. A theorem's binder has a `proof_of` type quoting its proposition,
    which elaboration and stepping both rewrite, and a join of a `proof_of`
@@ -269,4 +287,94 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
     };
   go(0, 0, None);
   Core.Buffer.contents(buf);
+};
+
+/* The text of a program for the evaluator, over several lines: names are bound,
+   and it ends, as no function calls itself. Definitions, also inside
+   definitions, functions and modules, casts to and from `?`, and what leaves
+   out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
+   holes, unbound names, divisions by zero and a cast that fails. Every
+   expression is an Int. */
+let gen_program = (~stuck: bool): Gen.t(string) => {
+  let sp = Printf.sprintf;
+  rs => {
+    let names = ref(0);
+    let fresh = prefix => {
+      incr(names);
+      sp("%s%d", prefix, names^);
+    };
+    let pick = weighted => Gen.oneof_list_weighted(weighted, rs, ());
+    let rec exp = (scope, fuel) => {
+      let part = () => exp(scope, fuel / 2);
+      let rest = scope => exp(scope, fuel - 1);
+      let leaf = () => Gen.oneof_list(["1", "2", ...scope @ scope], rs);
+      let never = () => Gen.oneof_list(["?", "nope", "(1 / 0)"], rs);
+      let case = () => {
+        let x = fresh("x");
+        let other = exp([x, ...scope], fuel / 2);
+        sp("case %s\n| 0 => %s\n| %s => %s end", part(), part(), x, other);
+      };
+      let let_ = () => {
+        let (binding, bound) = binding(scope, fuel);
+        sp("%s in\n%s", binding, rest(bound @ scope));
+      };
+      let before = () => {
+        let forms = ["type T = Int in", "use Int in", "test true end;"];
+        let body = rest(scope);
+        let prefix = Gen.oneof_list(forms, rs);
+        /* A bare semicolon in a module separates members. Keep the test
+           and its continuation together even inside a member's body. */
+        let text = sp("%s\n%s", prefix, body);
+        String.equal(prefix, "test true end;") ? sp("(%s)", text) : text;
+      };
+      fuel <= 1
+        ? pick([(9, leaf), (stuck ? 1 : 0, never)])
+        : pick([
+            (2, () => sp("(%s) + (%s)", part(), part())),
+            (
+              1,
+              () => sp("if 1 < (%s) then %s else %s", part(), part(), part()),
+            ),
+            (1, case),
+            (8, let_),
+            (1, before),
+          ]);
+    }
+    /* `let` or `module` up to its end, and what it binds */
+    and binding = (scope, fuel) => {
+      let def = () => exp(scope, fuel / 2);
+      let value = () => {
+        let x = fresh("v");
+        let typ = Gen.oneof_list(["", " : ?", " : Int"], rs);
+        (sp("let %s%s = %s", x, typ, def()), [x]);
+      };
+      let miscast = () => {
+        let x = fresh("v");
+        (sp("let %s : Int = false && (1 < (%s))", x, def()), [x]);
+      };
+      let function_ = () => {
+        let (f, x) = (fresh("f"), fresh("x"));
+        let body = exp([x, ...scope], fuel / 2);
+        (sp("let %s = fun %s -> %s", f, x, body), [f ++ "(2)"]);
+      };
+      let module_ = () => {
+        let m = fresh("M");
+        let (item1, bound1) = binding(scope, fuel / 2);
+        let (item2, bound2) = binding(bound1 @ scope, fuel / 2);
+        (
+          sp("module %s = {\n%s;\n%s\n}", m, item1, item2),
+          List.map(bound1 @ bound2, ~f=x => m ++ "." ++ x),
+        );
+      };
+      fuel <= 1
+        ? value()
+        : pick([
+            (4, value),
+            (stuck ? 1 : 0, miscast),
+            (1, function_),
+            (2, module_),
+          ]);
+    };
+    exp([], Gen.int_range(4, 12, rs));
+  };
 };
