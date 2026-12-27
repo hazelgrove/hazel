@@ -3114,6 +3114,9 @@ let in_any_order = [
   entered_case(["1 : ", "{ let x : Int; type T = Int -> Int }"], [2, 1]),
 ];
 
+/* As it can come from a file. Enter in a string makes a text box instead. */
+let string_over_lines = "\"b\n  c\"";
+
 /* Code without spaces, where a symbol often stands before the sign that
    begins an operand: a negative number, a negation or a sum type. */
 let compact_source = {
@@ -3121,7 +3124,15 @@ let compact_source = {
   let* sum = int_bound(3) >|= Int.equal(0);
   let* tree =
     int_bound(4)
-    >>= (size => sum ? pure(leaf(T, "A+B")) : gen_tree(E, size));
+    >>= (
+      size =>
+        sum
+          ? pure(leaf(T, "A+B"))
+          : oneof_weighted([
+              (4, gen_tree(E, size)),
+              (1, pure(leaf(E, string_over_lines))),
+            ])
+    );
   let* op = sum ? pure("+") : oneof_list(["-", "!"]);
   let* (around, tail) =
     sum
@@ -3192,7 +3203,7 @@ let reads_as_typed = text => {
 
 let annotated_child = {
   open QCheck.Gen;
-  let* term = oneof_list(["1", "a", "f()", "^^slider(2)"]);
+  let* term = oneof_list(["1", "a", "f()", "^^slider(2)", string_over_lines]);
   let* annotation = oneof_list(["A + B", "A ... b", "+ A", "Int", "(A + B)"]);
   let child = term ++ " : " ++ annotation;
   let* child =
@@ -3284,6 +3295,15 @@ let has_definition_with_in_as_item = (tree: tree): bool => {
   has(tree);
 };
 
+/* What is loaded, pasted or read is what was in the text. */
+let keeps_text = (text, z) =>
+  String.equal(print(Zipper.zip(z)), text)
+  || QCheck.Test.fail_reportf(
+       "keeps_text: %S became %S",
+       text,
+       print(Zipper.zip(z)),
+     );
+
 /* Entered so, complete compact code is the program that it is in a file. */
 let reads_as_in_a_file = (enter, text) => {
   let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
@@ -3291,7 +3311,9 @@ let reads_as_in_a_file = (enter, text) => {
     PersistentZipper.parse_text(~source="compact", ~root=Exp, text)
     |> Option.value_exn;
   let entered = enter(text);
-  Test_MenhirFuzz.equal_terms(term(file), term(entered))
+  keeps_text(text, file)
+  && keeps_text(text, entered)
+  && Test_MenhirFuzz.equal_terms(term(file), term(entered))
   || QCheck.Test.fail_reportf(
        "reads_as_in_a_file: file %s, entered as %s; terms %s / %s",
        Test_Editing.printer(file),
@@ -3371,10 +3393,22 @@ let touching_symbols = [
   ("1===2", "1 === 2"),
 ];
 
-/* Typed, pasted and loaded, the text stays as it is and has the value. */
-let has_value = ((text, value)) =>
+/* Strings with a line break in them, and their values. */
+let strings_over_lines = [
+  ("\"a\nb\"", "\"a\nb\""),
+  ("let x = \"a\nb\" in x", "\"a\nb\""),
+  ("let x=\"a\n   b\"in\nx++\"c\"", "\"a\n   bc\""),
+  ("let m = {let x = \"\n\"} in m.x", "\"\n\""),
+  ("case \"a\nb\" | \"a\nb\" => 1 | _ => 2 end", "1"),
+  /* A quote after a backslash ends the string, as everywhere. */
+  ("\"a\\\"++\"\nb\"", "\"a\\\nb\""),
+];
+
+/* Pasted, loaded, and saved and loaded again, and `typed` too if it can be, the
+   text stays as it is and has the value. */
+let has_value = (~typed, (text, value)) =>
   Alcotest.test_case(
-    text ++ " is " ++ value,
+    String.escaped(text) ++ " is " ++ String.escaped(value),
     `Quick,
     () => {
       let check = (entry, z) => {
@@ -3397,14 +3431,40 @@ let has_value = ((text, value)) =>
           ),
         );
       };
-      check("typed", enter(Typed, Zipper.init(), text));
-      check("pasted", enter(Pasted, Zipper.init(), text));
-      check(
-        "loaded",
+      let load = text =>
         PersistentZipper.parse_text(~source="test", ~root=Exp, text)
-        |> Option.value_exn,
-      );
+        |> Option.value_exn;
+      if (typed) {
+        check("typed", enter(Typed, Zipper.init(), text));
+      };
+      check("read by the typing parser", Zipper.unzip(read_whole(text)));
+      check("pasted", enter(Pasted, Zipper.init(), text));
+      let loaded = load(text);
+      check("loaded", loaded);
+      check("saved and loaded", load(PersistentZipper.to_string(loaded)));
     },
+  );
+
+/* The parser of finished programs refuses these. */
+let strings_over_lines_in_unfinished_code =
+  List.map(
+    [
+      "let x = \"a\n  b\" in let y = ",
+      "(1 + \"a\nb\"",
+      "let x = `a\n  b` in let y = ",
+    ],
+    ~f=text =>
+    Alcotest.test_case(String.escaped(text) ++ " stays", `Quick, () =>
+      List.iter(
+        [
+          PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+          |> Option.value_exn,
+          enter(Pasted, Zipper.init(), text),
+        ],
+        ~f=z =>
+        Alcotest.(check(string))("text", text, print(Zipper.zip(z)))
+      )
+    )
   );
 
 /* 2888/F47: strings that Menhir has and typing does not. */
@@ -3424,11 +3484,6 @@ let pasted_strings = {
     );
   [
     pasted_case("with an escaped quote: as typed", {|"a\"b"|}, {|"a\"b"|}),
-    pasted_case(
-      "over two lines: no string, as typed",
-      "let s = \"a\nb\" in s",
-      "let s = \"a\nb\" in s",
-    ),
     /* 2888/F55 */
     pasted_case(
       "over two lines, from Windows",
@@ -5434,7 +5489,12 @@ let tests = [
   ),
   (
     "Typing Order: Touching Symbols",
-    List.map(touching_symbols, ~f=has_value),
+    List.map(touching_symbols, ~f=has_value(~typed=true)),
+  ),
+  (
+    "Typing Order: Strings Over Lines",
+    List.map(strings_over_lines, ~f=has_value(~typed=false))
+    @ strings_over_lines_in_unfinished_code,
   ),
   (
     "Typing Order: Any Order",

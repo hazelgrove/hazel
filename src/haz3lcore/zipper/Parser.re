@@ -133,10 +133,7 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
           '`';
         };
       (
-        c =>
-          !String.contains(c, delim)
-          && !String.is_prefix(c, ~prefix="\r")
-          && (Token.is_comment(t) || !String.equal(c, Token.linebreak))
+        c => !String.contains(c, delim) && !String.is_prefix(c, ~prefix="\r")
       );
     | _ => (_ => false)
     };
@@ -428,8 +425,7 @@ let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
   read_segment(~min_segment_size?, str, ~root) |> Option.map(~f=fst);
 
 /* An open quote or bracket needs typing at the caret: splicing a
-   segment parsed in isolation leaves the caret after its closing quote.
-   Only comments can carry quoted text across a line break. */
+   segment parsed in isolation leaves the caret after its closing quote. */
 let has_balanced_delimiters = (s: string): bool => {
   let chars = Token.to_list(s);
   let stack = ref([]);
@@ -441,10 +437,6 @@ let has_balanced_delimiters = (s: string): bool => {
       c =>
         switch (c) {
         | _ when quote^ == Some(c) => quote := None
-        | "\n"
-        | "\r"
-        | "\r\n" when Option.is_some(quote^) && quote^ != Some("#") =>
-          ok := false
         | _ when Option.is_some(quote^) => ()
         | _ when Token.is_string_or_comment_delim(c) => quote := Some(c)
         | "(" => stack := [")", ...stack^]

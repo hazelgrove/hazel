@@ -13,7 +13,6 @@ let compare = String.compare;
 let equal = String.equal;
 let concat = (sep, xs) => String.concat(~sep, xs);
 let starts_with = (~prefix, s) => String.is_prefix(s, ~prefix);
-let split_on_char = (on, s) => String.split(s, ~on);
 let sort_uniq = xs => List.dedup_and_sort(xs, ~compare);
 let match = StringUtil.match;
 let regexp = StringUtil.regexp;
@@ -56,11 +55,16 @@ let is_secondary = t =>
 
 /* STRINGS: special-case syntax */
 
-/* is_string: last clause is a somewhat hacky way of making sure
-   there are at most two quotes, in order to prevent merges */
-let string_regexp = regexp("^\"[^\n]*\"$"); /* Multiline strings not supported */
-let is_string = t =>
-  match(string_regexp, t) && List.length(split_on_char('"', t)) < 4;
+/* A text up to the next of its delimiters, over line breaks too: Enter in a
+   string makes a text box and not such a line break, but a program that is
+   loaded or pasted can have one, and stays as it is. A backslash is a character
+   like any other. */
+let is_delimited_by = (delim: char, t: t): bool =>
+  String.length(t) >= 2
+  && Char.equal(t.[0], delim)
+  && Char.equal(t.[String.length(t) - 1], delim)
+  && String.count(t, ~f=Char.equal(delim)) == 2;
+let is_string = is_delimited_by('"');
 let string_delim = "\"";
 let empty_string = append(string_delim, string_delim);
 let is_string_delim = y => String.equal(string_delim, y);
@@ -100,8 +104,7 @@ let bounding_box = (t: t): Point.t => {
   Point.mk(~row, ~col);
 };
 
-let quoted_label_regexp = regexp("^`[^`\n]*`$");
-let is_quoted_label = t => match(quoted_label_regexp, t);
+let is_quoted_label = is_delimited_by('`');
 let label_delim = "`";
 let is_quoted_label_delim = y => String.equal(label_delim, y);
 let label_quote = s => label_delim ++ s ++ label_delim;
@@ -182,14 +185,14 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
 
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
-   its comment opened on, so it keeps its place relative to the `#`. Scan
+   its comment opened on, so it keeps its place relative to the `#`, and one of
+   a string or a quoted label loses nothing. Scan
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace = (s: string): string => {
   let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
-  let escaped = ref(false);
   let line_start = ref(true);
   /* columns dropped from the current line, and from the line the open
      comment started on */
@@ -202,10 +205,6 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
-          if (!Option.equal(Char.equal, quote^, Some('#'))) {
-            quote := None;
-          };
-          escaped := false;
         } else if (line_start^
                    && (Char.equal(c, ' ') || Char.equal(c, '\t'))
                    && (
@@ -220,16 +219,8 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := false;
           switch (quote^) {
-          | Some('#') =>
-            if (Char.equal(c, '#')) {
-              quote := None;
-            }
           | Some(q) =>
-            if (escaped^) {
-              escaped := false;
-            } else if (Char.equal(c, '\\')) {
-              escaped := true;
-            } else if (Char.equal(c, q)) {
+            if (Char.equal(c, q)) {
               quote := None;
             }
           | None =>

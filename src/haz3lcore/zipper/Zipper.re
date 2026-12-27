@@ -1248,7 +1248,7 @@ let caret_token = (z: t): option(Token.t) =>
   };
 
 /* Caret (and any selection) within one string or quoted label, where an
-   inserted linebreak would split the token. */
+   Enter makes a text box or does nothing. */
 let within_string_or_label = (z: t): bool =>
   switch (z.caret, z.selection.content, caret_token(z)) {
   | (Inner(_), [] | [_], Some(t)) =>
@@ -1267,7 +1267,7 @@ let text_linebreak_on = (d: Direction.t, z: t): bool =>
   | _ => linebreak_on(d, generalized_neighbors(z))
   };
 
-/* Token-wise Home/End remains cheap on code; within multiline comments
+/* Token-wise Home/End remains cheap on code; within multiline tokens
    the caller steps by grapheme so internal line boundaries are reachable. */
 let rec do_until_text_linebreak = (step, d: Direction.t, z: t): option(t) =>
   if (text_linebreak_on(d, z)) {
@@ -1286,7 +1286,7 @@ let multiline_step = (d: Direction.t, z: t): bool => {
     | Outer => neighbor_token(d, z)
     };
   switch (token) {
-  | Some(token) => String.contains(token, '\n') && Token.is_comment(token)
+  | Some(token) => String.contains(token, '\n')
   | None => false
   };
 };
