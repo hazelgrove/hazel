@@ -32,10 +32,6 @@ open Util;
 type entry = {
   kind: ProjectorCore.Kind.t,
   model: string,
-  /* This probe supplied its target's parentheses. An explicit inner
-     pair, as in ^^probe((x + y)), belongs to the argument instead. */
-  [@yojson.default false] [@sexp.default false] [@sexp_drop_default.sexp]
-  grouped: bool,
 };
 
 module Map = {
@@ -93,12 +89,6 @@ let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
   )
   |> Option.map(~f=(entry: entry) => entry.kind);
 
-let is_grouped = (id, refractors: t) =>
-  Option.exists(
-    List.Assoc.find(refractors.manuals, id, ~equal=Id.equal), ~f=entry =>
-    entry.grouped
-  );
-
 /* Whether the probe on this term takes part in choosing the sample focus.
  * Every automatic choice of a call asks this, or draws from
  * `focus_probe_ids`. */
@@ -126,9 +116,9 @@ let for_serialization = (refractors: t): t => {
 };
 
 /* Refractors store a simplified `entry` type in Zipper.Refractor.Map
- * (kind, model and grouping), avoiding redundant id/syntax in serialization.
+ * (just kind + model), avoiding redundant id/syntax in serialization.
  * When the full Base.projector is needed for rendering, use `to_projector`. */
-let mk_entry = (~grouped=false, ~model=?, kind: ProjectorCore.Kind.t): entry => {
+let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
   let (module P) = ProjectorInit.to_module(kind);
   let model =
     model
@@ -144,7 +134,6 @@ let mk_entry = (~grouped=false, ~model=?, kind: ProjectorCore.Kind.t): entry => 
   {
     kind,
     model,
-    grouped,
   };
 };
 

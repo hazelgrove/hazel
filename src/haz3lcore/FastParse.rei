@@ -9,11 +9,12 @@ type materialize = (string, Segment.t) => option(Piece.t);
 let float_equal_toks: (string, string) => bool;
 type parsed = {
   segment: Segment.t,
-  refractors: list((Util.Id.t, string, bool)),
+  refractors: list((Util.Id.t, string)),
 };
 let parsed_of_text:
   (
     ~materialize: materialize=?,
+    ~loading: bool=?,
     ~collect_refractors: bool=?,
     ~root: Sort.t,
     string
