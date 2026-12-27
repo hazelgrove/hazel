@@ -151,13 +151,17 @@ jobs:
 
       # Rounds, reps and timeout are bench/perf_report.py's defaults.
       # DUNE_CACHE lets the second build reuse the first's unchanged modules.
-      # Take the counter, harnesses and their tests together. A head that
-      # predates block coverage can already have a timing-only hazel_bench.
+      # A head without the block counter gets the whole harness, as its files
+      # belong together. Any other head keeps its own and gets what it lacks.
       - name: Measure base and head
         run: |
           mkdir -p bench/scaling
+          all=0
+          grep -q take_work bench/hazel_bench.re 2>/dev/null || all=1
           for f in perf-compare.sh perf_report.py scaling/count_work.js dune editorWork.re editorWork.rei sameResults.re sameResults.rei perf_work.re perf_incr.re test_perf_incr.py hazel_bench.re; do
-            cp -p "_perf/tooling/bench/$f" "bench/$f"
+            if [ "$all" = 1 ] || [ ! -f "bench/$f" ]; then
+              cp -p "_perf/tooling/bench/$f" "bench/$f"
+            fi
           done
           [ -f bench/eval-bench.hz ] || cp -p _perf/tooling/bench/eval-bench.hz bench/
           export DUNE_CACHE=enabled
