@@ -1,7 +1,7 @@
 /* Module-related helper functions used during statics/elaboration. */
 
 /* A type a module exports: its name, its type, and the id of the
-   declaration that binds it (where jump-to-definition and var-highlight
+   definition that binds it (where jump-to-definition and var-highlight
    on `M.T` land). */
 type type_export = {
   name: Var.t,
@@ -227,7 +227,7 @@ let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): list((Var.t, Typ.t)) =>
   };
 
 /* The labeled tuple of a module's type exports, the last of each name
-   winning. Each label carries its declaration's id, so var-highlight on
+   winning. Each label carries its definition's id, so var-highlight on
    the label of `M.T` can find where `T` is bound. */
 let type_exports_type = (exports: list(type_export)): Typ.t => {
   let deduped =
