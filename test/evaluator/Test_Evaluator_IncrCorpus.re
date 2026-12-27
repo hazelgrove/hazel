@@ -54,13 +54,13 @@ let tests = (
                   /* Probe the same places across the edit. Probing every
                      node in the larger corpus programs is too expensive. */
                   let probing = ProgramEdits.gen_probing(probes);
-                  let few = exp => {
+                  let few = {
                     ...ProgramEdits.probes_of(exp, probing),
                     all: false,
                   };
                   Test_Evaluator_Properties.check_incremental_against_fresh(
-                    ~probes_before=few(exp),
-                    ~probes_after=few(edited),
+                    ~probes_before=few,
+                    ~probes_after=few,
                     ~same=
                       Alcotest.equal(
                         Test_Evaluator_IncrTypes.testable_as_shown,
