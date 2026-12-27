@@ -397,6 +397,83 @@ let qcheck_menhir_serialized_equivalent_tests =
     },
   );
 
+/* The known printer fault that both laws below meet: what stands right of a
+   dot or a type projection loses its parentheses unless it is one piece, as
+   in `x.(use Int in ?); b`. */
+let dots_take_names = (e: Exp.t): bool => {
+  let ok = ref(true);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, x) => {
+          switch (x.term) {
+          | Dot(_, { term: MultiHole(_), _ }) => ok := false
+          /* no other form has a dot */
+          | _ => ()
+          };
+          continue(x);
+        },
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | ProdProjection(_, { term: Label(_), _ }) => ()
+          | ProdProjection(_) => ok := false
+          /* no other form has a dot */
+          | _ => ()
+          };
+          continue(t);
+        },
+      e,
+    );
+  ok^;
+};
+
+/* Small programs of the forms that the two parsers only now agree on: a
+   constructor's name as a label, an ascribed module member and `+ Void`. */
+let gen_new_forms: QCheck.Gen.t(AST.exp) = {
+  open QCheck.Gen;
+  open AST;
+  let* e = AST.arb_exp_full(~size=2, ~fuel=2, ()).gen;
+  let* t = AST.arb_typ_full(~size=2, ~fuel=2, ()).gen;
+  let* c = oneof_list(["A", "Bee"]);
+  oneof_list([
+    Module([ModItemExp(Asc(e, t))]),
+    Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
+    TupleExp([TupLabel(Label(c), e)]),
+    Dot(Var("x"), Label(c)),
+    Asc(e, TupleType([TupLabelType(LabelType(c), t)])),
+    Fun(TuplePat([TupLabelPat(LabelPat(c), VarPat("x"))]), e, None),
+    Asc(e, SumTyp([BadEntry(VoidType)])),
+  ]);
+};
+
+/* A printed program of the new forms is read by Menhir, as the editor reads
+   it, and as the program printed. */
+let new_forms_read_alike = (ast: AST.exp): bool => {
+  let e =
+    Conversion.Exp.of_menhir_ast(ast)
+    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+    |> unmark_fields;
+  QCheck.assume(dots_take_names(e));
+  let text = print_exp(e);
+  switch (menhir_reads_print(e, text)) {
+  | None => true
+  | Some(by_menhir) =>
+    same_reading(make_term_read(text), by_menhir)
+    && Printed.equal.exp(e, by_menhir)
+    || QCheck.Test.fail_reportf("Mismatch on: %s", text)
+  };
+};
+
+let new_forms_tests =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=500,
+    "Menhir reads the new forms as the editor does",
+    QCheck.make(~print=AST.show_exp, gen_new_forms),
+    new_forms_read_alike,
+  );
+
 /* Concave-grout marker (`⧖`) parity. The editor side loads through
    MarkerParse.of_text, which strips the marker to real grout — the
    state a persisted document actually reaches (kept as a marker TILE,
@@ -4091,7 +4168,8 @@ let tests = [
     agreement_cases
     @ label_tests
     @ found_agreement
-    @ qcheck_menhir_maketerm_equivalent_tests,
+    @ qcheck_menhir_maketerm_equivalent_tests
+    @ new_forms_tests,
   ),
   /* A term printed by ExpToSegment reads back through Menhir (and MakeTerm)
      as the term printed. */
