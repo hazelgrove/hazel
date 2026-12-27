@@ -75,7 +75,7 @@ let wrong = (~proper, rs) => {
   let x =
     K.Gen.typ(K.Gen.empty(false), Type, QCheck.Gen.int_bound(1, rs), rs);
   let option: K.ty = Var("Option");
-  switch (QCheck.Gen.int_bound(8, rs)) {
+  switch (QCheck.Gen.int_bound(9, rs)) {
   | 0
   | 7 => ("nonfunction", read(K.apply_nonfunction(x)))
   | 1
@@ -87,6 +87,13 @@ let wrong = (~proper, rs) => {
       read(Entry(QCheck.Gen.bool(rs) ? Int : List(x), "a")),
     )
   | 5 => ("duplicate", read(Record([("a", x), ("a", Int)])))
+  | 9 =>
+    let label = QCheck.Gen.oneof_list(["x", "y"], rs);
+    let own: K.ty = Entry(Var("Z"), label);
+    let def: K.ty =
+      QCheck.Gen.bool(rs)
+        ? Record([(label, own)]) : Entry(Record([("a", own)]), "a");
+    ("own entry", read(Signature(TypeMember, def)));
   | _ => (
       "malformed",
       G.Typ.unknown(
@@ -126,6 +133,7 @@ let type_marks = {
       "no entries",
       "duplicate",
       "malformed",
+      "own entry",
       "list",
       "tuple",
       "record",
@@ -145,9 +153,7 @@ let type_marks = {
   let marks = t =>
     collect_errors(statics_unchecked(G.Exp.asc(G.Exp.empty_hole(), t)));
   let print = ((_, _, bad, inside)) =>
-    QCheck_Util.show_core_typ(bad)
-    ++ " inside "
-    ++ QCheck_Util.show_core_typ(inside);
+    Typ.pretty_print(bad) ++ " inside " ++ Typ.pretty_print(inside);
   QuickAndSlow.law(
     ~quick=64,
     ~count=1500,

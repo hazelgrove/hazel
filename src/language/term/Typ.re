@@ -4329,6 +4329,26 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   go(~depth=0, ~equal_to=TypWalk.visits(), ctx, a, b);
 };
 
+/* The entries of a tuple type written out, as they are once it is reduced. */
+let rec written_entries = (tuple: t): option(list(TupleEntry.t(t))) =>
+  switch (term_of(strip_wrappers(tuple))) {
+  | Prod(tys) =>
+    let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, tys);
+    Some(remove_duplicate_labels(~duplicate_labels, tys));
+  | ProdExtension(t1, t2) =>
+    let* tys1 = written_entries(t1);
+    let* tys2 = written_entries(t2);
+    /* None also where an entry of one may take the place of one of the
+       other. That is `?`, and uses nothing, but like any other part that is
+       not written out, it counts whole. */
+    let* extended = product_extension(tys1, tys2);
+    written_entries(extended);
+  /* A tuple type of any other form has to be reduced to one. */
+  | _ => None
+  };
+let written_entry = (tuple, label) =>
+  Option.bind(written_entries(tuple), ~f=project_type(_, label));
+
 /* What a type uses: [vars], those of the variables bound around it that matter
    in it, and, if it is a type function, whether each of its parameters does.
    [rest] answers for the parameters past those listed. */
@@ -4368,26 +4388,6 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
   };
   let mem = (xs, x) => List.mem(xs, x, ~equal=TyVar.equal);
   let without = (xs, ys) => List.filter(xs, ~f=x => !mem(ys, x));
-  /* The entries of a tuple type written out, as they are once it is reduced. */
-  let rec written_entries = (tuple: t): option(list(TupleEntry.t(t))) =>
-    switch (term_of(strip_wrappers(tuple))) {
-    | Prod(tys) =>
-      let duplicate_labels =
-        LabeledTuple.get_duplicate_labels(get_label, tys);
-      Some(remove_duplicate_labels(~duplicate_labels, tys));
-    | ProdExtension(t1, t2) =>
-      let* tys1 = written_entries(t1);
-      let* tys2 = written_entries(t2);
-      /* None also where an entry of one may take the place of one of the
-         other. That is `?`, and uses nothing, but like any other part that is
-         not written out, it counts whole. */
-      let* extended = product_extension(tys1, tys2);
-      written_entries(extended);
-    /* A tuple type of any other form has to be reduced to one. */
-    | _ => None
-    };
-  let written_entry = (tuple, label) =>
-    Option.bind(written_entries(tuple), ~f=project_type(_, label));
   /* An alias mentions no variable bound here, and is looked at once. VALID for
      this ctx, which does not change on the way: what is bound on the way is in
      [bound], and is looked for there first. */

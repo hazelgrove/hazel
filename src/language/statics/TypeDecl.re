@@ -163,7 +163,30 @@ let needs_entries_of_itself = (decl: t): list(Typ.t) => {
     switch (Typ.term_of(ty)) {
     | Parens(ty)
     | Projector(_, ty) => go(~taken, ty)
-    | ProdProjection(ty, _) => go(~taken=true, ty)
+    | ProdProjection(ty, label) =>
+      switch (Option.bind(Label.name(label), ~f=Typ.written_entry(ty))) {
+      | Some(entry) => go(~taken, entry)
+      | None => go(~taken=true, ty)
+      }
+    /* A tuple guards recursion, but the type of a field cannot be just
+       that very field. Other fields may refer to it. */
+    | Prod(entries) when !taken =>
+      List.filter_map(entries, ~f=entry =>
+        switch (Typ.match_tup_label(entry)) {
+        | Some((name, field)) =>
+          switch (Typ.term_of(Typ.strip_wrappers(field))) {
+          | ProdProjection(base, { term: Label(l), _ })
+              when String.equal(l, name) =>
+            let base = Typ.strip_wrappers(base);
+            switch (base.term) {
+            | Var(x) when TyVar.equal(x, decl.name) => Some(base)
+            | _ => None
+            };
+          | _ => None
+          }
+        | None => None
+        }
+      )
     | ProdExtension(ty1, ty2) => go(~taken=true, ty1) @ go(~taken=true, ty2)
     | Var(name) => taken && TyVar.equal(name, decl.name) ? [ty] : []
     | TypParamAp(fn, _) => List.is_empty(go(~taken, fn)) ? [] : [ty]

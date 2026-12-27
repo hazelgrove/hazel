@@ -973,6 +973,10 @@ let from_an_unknown_type =
           ["Type parameter application: TypKindMismatch"],
         ),
         ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
+        ("type A = (a=A.b).a in 1", ["Type variable: TypWantProduct"]),
+        ("type A = (a=A.a) in 1 : A.a.b", ["Type variable: TypWantProduct"]),
+        ("type A = (a=Int, b=A.a) in 1 : A.b", []),
+        ("type A = (a=A) in 1", []),
         (
           "type A(p) = A(Int).b in 1",
           ["Type parameter application: TypWantProduct"],

@@ -487,6 +487,9 @@ let equal_with_annotations: (t, t) => bool;
    unknown while an open entry (is_open_entry) may be that field. */
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
 
+/* The selected field when a tuple is written out, including extensions. */
+let written_entry: (t, string) => option(t);
+
 let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 
 /* The type of a tuple of the first product extended with one of the second.
