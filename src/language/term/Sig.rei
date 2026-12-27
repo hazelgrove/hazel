@@ -4,7 +4,8 @@ type cls =
   | EmptyHole
   | MultiHole
   | SigLet
-  | SigType;
+  | SigType
+  | SigModule;
 include (module type of TermBase.Sig);
 let fast_equal: (t, t) => bool;
 let fast_equal_with_annotations: (t, t) => bool;

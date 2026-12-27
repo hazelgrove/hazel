@@ -24,7 +24,10 @@
    writes one only where its name means it (`writable`).
 
    Not generated: recursive types and calls that recur, which
-   Statics.ImplicitQuantification covers by example. */
+   Statics.ImplicitQuantification covers by example.
+
+   `Programs` puts such definitions among its own, with the quantifiers left
+   out: the laws about running programs see them there. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
@@ -129,7 +132,12 @@ let rec instantiate = (args: list((string, typ)), t: typ): typ => {
 
 /* The aliases that types are written with: one that drops a parameter, one that
    reorders them and one without any. */
-let alias_declarations = "type Const(x, y) = x; type Swap(x, y) = (y, x); type T = Int";
+let alias_declarations = (prefix: string): list(string) =>
+  List.map(["Const(x, y) = x", "Swap(x, y) = (y, x)", "T = Int"], ~f=alias =>
+    "type " ++ prefix ++ alias
+  );
+let alias_items = String.concat(~sep="; ", alias_declarations(""));
+let alias_module = "module lib = { " ++ alias_items ++ " }";
 
 /* In an ill-typed program the names can start with one of these, which nothing
    binds: `gone.Const` has a module and `goneConst` a type function that is not
@@ -336,8 +344,9 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
     | Alias(_, _, t) => gen(t, rs)
     };
   let with_definition = () => {
-    let (definition, use, result) =
+    let (definition, gen_use) =
       gen_definition(~ill, counter, env, fuel / 2, rs);
+    let (use, result) = gen_use(rs);
     let y = fresh(counter, "y");
     let env = {
       ...env,
@@ -385,9 +394,10 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
   };
 }
 
-/* A definition, up to its `in`, a use of what it defines, and the type of
-   the use. */
-and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
+/* A definition, up to its `in`, and uses of what it defines, each at types of
+   its own and with the type that it has. */
+and gen_definition =
+    (~ill, counter, env, fuel, rs): (src, Gen.t((src, typ))) => {
   let form =
     Gen.oneof_list(
       [Annotated, PolyAnnotated, Half, Sugar, Literal, Aliased],
@@ -436,23 +446,25 @@ and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
     !is_half && Gen.int_bound(2, rs) == 0
       ? gen_copy(~ill, counter, env, fuel, (f, quantified, signature), rs)
       : (same(""), f);
-  let args = gen_typ_args(~aliases=env.aliases, quantified, fuel, rs);
-  let groups = is_half ? List.map(args, ~f=arg => [arg]) : [args];
-  let use = (env, rs) =>
-    cat(
-      [
-        same(f),
-        ...List.map(groups, ~f=args =>
-             same("@<" ++ print_typ_args(args) ++ ">")
-           ),
-      ]
-      @ [gen_args(~ill, counter, env, fuel, args, params, rs)],
+  let gen_use = rs => {
+    let args = gen_typ_args(~aliases=env.aliases, quantified, fuel, rs);
+    let groups = is_half ? List.map(args, ~f=arg => [arg]) : [args];
+    let use = (env, rs) =>
+      cat(
+        [
+          same(f),
+          ...List.map(groups, ~f=args =>
+               same("@<" ++ print_typ_args(args) ++ ">")
+             ),
+        ]
+        @ [gen_args(~ill, counter, env, fuel, args, params, rs)],
+      );
+    (
+      gen_where_taken(counter, env, quantified, use, rs),
+      instantiate(args, result),
     );
-  (
-    cat([definition, copy]),
-    gen_where_taken(counter, env, quantified, use, rs),
-    instantiate(args, result),
-  );
+  };
+  (cat([definition, copy]), gen_use);
 }
 
 /* [use], maybe where the name of a variable that it instantiates means another
@@ -1142,10 +1154,11 @@ and gen_args = (~ill, counter, env, fuel, args, params, rs): src =>
     ),
   );
 
-/* A module whose signature's lines quantify, and a use of each. An item may
+/* A module whose signature's lines quantify, and a use of each with its type. An item may
    quantify variables of its own. No two of the names are the same, as an
    item's `a` is not its line's. */
-let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
+let gen_module =
+    (~ill, counter, outside, fuel, rs): (src, list((src, typ))) => {
   /* The module's own aliases, or those from outside. */
   let env =
     Gen.bool(rs)
@@ -1155,7 +1168,7 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
       }
       : outside;
   let aliases = env.aliases;
-  let members = String.is_empty(aliases) ? [same(alias_declarations)] : [];
+  let members = String.is_empty(aliases) ? [same(alias_items)] : [];
   let names = rs =>
     List.init(1 + Gen.int_bound(1, rs), ~f=_ => fresh(counter, "v"));
   let fields =
@@ -1225,7 +1238,7 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
     cat([head, same(" = "), items, same(" in ")]),
     List.map(
       fields,
-      ~f=((p, (params, _) as s)) => {
+      ~f=((p, (params, result) as s)) => {
         let quantified = vars(typ_of(s));
         let args =
           gen_typ_args(~aliases=outside.aliases, quantified, fuel, rs);
@@ -1236,7 +1249,10 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
             same("M." ++ p ++ "@<" ++ print_typ_args(args) ++ ">"),
             gen_args(~ill, counter, env, fuel, args, params, rs),
           ]);
-        gen_where_taken(counter, outside, quantified, use, rs);
+        (
+          gen_where_taken(counter, outside, quantified, use, rs),
+          instantiate(args, expand(result)),
+        );
       },
     ),
   );
@@ -1257,15 +1273,15 @@ let gen_program = (~ill): Gen.t(src) =>
       Gen.int_bound(2, rs) == 0
         ? gen_module(~ill, counter, env, fuel, rs)
         : {
-          let (definition, use, _) =
+          let (definition, gen_use) =
             gen_definition(~ill, counter, env, fuel, rs);
-          (definition, [use]);
+          (definition, [gen_use(rs)]);
         };
     cat([
-      same("module lib = { " ++ alias_declarations ++ " } in "),
+      same(alias_module ++ " in "),
       definition,
       same("("),
-      sep_by(", ", uses @ [same("0")]),
+      sep_by(", ", List.map(uses, ~f=fst) @ [same("0")]),
       same(")"),
     ]);
   };
