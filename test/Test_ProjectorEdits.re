@@ -212,9 +212,45 @@ let model_save_case = (source, kind) =>
     },
   );
 
+/* The ids of an exercise that is kept as text are new on every load, so a
+   saved cell and the exercise agree on the program and not on the ids. */
+let reload_case = source =>
+  test_case(
+    "a reload changes nothing in " ++ source,
+    `Quick,
+    () => {
+      let save = PersistentZipper.persist_changed(~original=parse(source));
+      check(bool, "unchanged", true, Option.is_none(save(parse(source))));
+    },
+  );
+
+/* `manuals` lists the latest probe first, wherever it is in the program. */
+let probe_order_case =
+  test_case(
+    "the order in which probes were added is no change",
+    `Quick,
+    () => {
+      let original = parse("let x = ^^probe(1) in\n^^probe(x)");
+      let reordered = ZipperBase.update_manuals(List.rev, original);
+      check(
+        bool,
+        "unchanged",
+        true,
+        Option.is_none(
+          PersistentZipper.persist_changed(~original, reordered),
+        ),
+      );
+    },
+  );
+
 let tests = (
   "Projector edits",
   [
+    reload_case("1 + 2"),
+    reload_case("(^^fold(1))"),
+    reload_case("^^probe(1)"),
+    reload_case("let x = ^^probe(1) in\n^^probe_table(x)"),
+    probe_order_case,
     model_save_case("^^probe(1)", Probe),
     model_save_case("(^^fold(1))", Fold),
     case_(

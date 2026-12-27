@@ -22,26 +22,32 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
-/* The printed triggers omit display state. Collect syntax projector
-   models in print order, including those inside other projectors. */
+/* The printed triggers omit display state. Collect the models of manual
+   probes and syntax projectors in print order, including those inside other
+   projectors. The ids of the probed terms are left out: a text-backed
+   original mints fresh ones on every load. */
 let text_and_models = (z: Zipper.t) => {
   let models = ref([]);
+  let record = model => models := [model, ...models^];
   let projector_to_segment = (p: Base.projector) => {
-    models := [p.model, ...models^];
+    record(p.model);
     Triggers.projector_to_invoke(p);
   };
-  let text = MarkerParse.to_text(~projector_to_segment, z);
+  let refractor_seg_to_seg =
+    Triggers.refractor_seg_to_seg_with(
+      ~wrapper=({ kind, model }: Refractors.entry, seg) => {
+      record(model);
+      Triggers.refractor_to_invoke(~model, kind, seg);
+    });
+  let text =
+    MarkerParse.to_text(~projector_to_segment, ~refractor_seg_to_seg, z);
   (text, models^);
 };
 
 /* Leave untouched instructor cells to the exercise so later changes to
    the exercise are seen. Ignore caret, selection and transient probes. */
 let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) =>
-  Refractors.RefractorList.equal(
-    zipper.refractors.manuals,
-    original.refractors.manuals,
-  )
-  && Poly.equal(text_and_models(zipper), text_and_models(original))
+  Poly.equal(text_and_models(zipper), text_and_models(original))
     ? None : Some(persist(zipper));
 
 /* A text-backed slide: the program text (a committed .hz file) is the

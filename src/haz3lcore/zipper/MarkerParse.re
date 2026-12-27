@@ -38,6 +38,7 @@ let seg_to_text =
       ~implicit_hole=default_implicit_hole,
       ~refractors=[],
       ~projector_to_segment=?,
+      ~refractor_seg_to_seg=?,
       segment,
     )
     : string =>
@@ -46,6 +47,7 @@ let seg_to_text =
     ~concave_holes=Token.concave_hole_marker,
     ~refractors,
     ~projector_to_segment?,
+    ~refractor_seg_to_seg?,
     segment,
   );
 
@@ -53,12 +55,14 @@ let to_text =
     (
       ~implicit_hole=default_implicit_hole,
       ~projector_to_segment=?,
+      ~refractor_seg_to_seg=?,
       z: Zipper.t,
     )
     : string =>
   seg_to_text(
     ~implicit_hole,
     ~projector_to_segment?,
+    ~refractor_seg_to_seg?,
     ~refractors=z.refractors.manuals,
     Zipper.unselect_and_zip(~erase_buffer=true, z),
   );
