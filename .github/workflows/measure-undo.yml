@@ -1,4 +1,4 @@
-name: Matched Hazel checkers
+name: Hazel prefix schedules
 on:
   pull_request:
     paths: ['.browser17/**', '.github/workflows/measure-undo.yml']
@@ -30,7 +30,7 @@ jobs:
           cp -R .inputs/experiment/.browser17 .
           cp -R .inputs/ml/src src/adapton_ml
           printf '(library (name adapton) (flags (:standard -w -a)))\n' > src/adapton_ml/dune
-          python3 .browser17/equal.py
+          python3 .browser17/prefix.py
           dune build src --profile release
           tar -C _build/default/src/web/www -czf bundle.tgz .
       - uses: actions/upload-artifact@v4
@@ -71,7 +71,7 @@ jobs:
           .pw/bin/pip -q install playwright==1.55.0
           google-chrome --version
           python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
-          .pw/bin/python -u .browser17/matched.py | tee browser.log
+          .pw/bin/python -u .browser17/spines.py | tee browser.log
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
