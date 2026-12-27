@@ -501,6 +501,16 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
+/* An annotation with nothing after it that could be read as more of the type.
+   It reads bare, but for a `+` right after the `:` and for a hole between two
+   types, which would end it. */
+let paren_last_typ = (~parenthesization, t: Typ.t): Typ.t =>
+  paren_typ_at(
+    ~parenthesization,
+    Equality.has_leading_plus(t) ? Precedence.asc : Precedence.min,
+    t,
+  );
+
 let paren_any_at =
     (
       ~parenthesization: Settings.parenthesization,
@@ -1080,6 +1090,7 @@ and parenthesize_pat =
       ~show_filters: bool,
       ~show_ascriptions: bool,
       ~already_paren=false,
+      ~in_signature=false,
       pat: Pat.t,
     )
     : Pat.t => {
@@ -1193,12 +1204,16 @@ and parenthesize_pat =
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
     /* A parameter's annotation must leave the function's arrow free, so what
-       is looser than a type application takes parentheses. */
+       is looser than a type application takes parentheses. A signature's `let`
+       has no arrow after it. */
+    let t = parenthesize_typ(t);
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_sum_ap),
+      in_signature
+        ? paren_last_typ(~parenthesization, t)
+        : paren_typ_assoc_at(Precedence.type_sum_ap, t),
     )
-    |> rewrap
+    |> rewrap;
   | Asc(p, _) => parenthesize_pat(~already_paren, p) // skip ascription if not showing
   };
 }
@@ -1421,6 +1436,7 @@ and parenthesize_typ =
               ~parenthesization,
               ~show_filters,
               ~show_ascriptions,
+              ~in_signature=true,
               p,
             )
             |> paren_pat_at(~parenthesization, Precedence.concave_grout);
@@ -1482,7 +1498,6 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* A type reads bare up to the `=`, but not a `+` right after the `:`. */
   | Asc(inner, t) =>
     let t =
       parenthesize_typ(
@@ -1511,8 +1526,7 @@ and parenthesize_mpat =
       | EmptyHole
       | MultiHole(_) => inner
       },
-      Equality.has_leading_plus(t)
-        ? paren_typ_at(~parenthesization, Precedence.asc, t) : t,
+      paren_last_typ(~parenthesization, t),
     )
     |> rewrap;
   };

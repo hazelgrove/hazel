@@ -9,7 +9,8 @@ let print = (e: Exp.t): Segment.t =>
     ~settings=ExpToSegment.Settings.editable(~inline=true),
     e,
   );
-let text = Printer.of_segment(~holes="?");
+let text =
+  Printer.of_segment(~holes="?", ~concave_holes=Token.concave_hole_marker);
 
 let same = (a: Exp.t, b: Exp.t): bool =>
   Test_Printed.Law.(
@@ -27,13 +28,14 @@ let menhir = (text: string): option(Exp.t) =>
   | exception _ => None
   };
 
-/* A pair of parentheses in a print, with the tiles beside it and the one it
-   stands in. */
+/* A pair of parentheses in a print, with the tiles beside it, the one it stands
+   in, and that one's first, which may be the `let` of an item. */
 type pair = {
   inside: Segment.t,
   left: option(Tile.t),
   right: option(Tile.t),
   around: option(Tile.t),
+  first: option(Tile.t),
 };
 
 /* Each pair of parentheses in a print, with the print without it. */
@@ -85,6 +87,7 @@ let rec pairs = (~around=None, seg: Segment.t): list((pair, Segment.t)) =>
               left,
               right: beside(after),
               around,
+              first: beside(seg),
             },
             before @ space @ inside @ after,
           ),
@@ -134,7 +137,7 @@ module Exceptions = {
   /* By the editor's own forms, an operand of what stands inside would go to
      the form beside it: an operator of the same precedence is met as its
      associativity says. */
-  let is_looser = ({ inside, left, right, around }: pair): bool => {
+  let is_looser = ({ inside, left, right, around, _ }: pair): bool => {
     let loosest =
       List.concat_map(
         inside,
@@ -182,12 +185,17 @@ module Exceptions = {
   };
 
   /* `fun f:(Int -> Int) -> f` needs them, and the printer does not know which
-     binder a pattern belongs to. */
+     binder a pattern belongs to. In a signature it does: there only a type with
+     another after it (`{ let f:(A -> B):C }`) keeps them. */
   let annotation = {
     name: "the type of a pattern",
     example: "let f:(Int -> Int) = g in f",
-    excuses: ({ left, _ }) =>
-      Option.exists(left, ~f=is([TypeAsc], [Pat])),
+    excuses: ({ left, right, first, _ }) =>
+      Option.exists(left, ~f=is([TypeAsc], [Pat]))
+      && (
+        !Option.exists(first, ~f=is([SigLet], [Sig]))
+        || Option.exists(right, ~f=is([TypeAsc], [Pat]))
+      ),
   };
 
   /* `A + B -> C` reads as `(A + B) -> C`, which few people would guess. */
@@ -348,7 +356,11 @@ module Programs = {
   let around = (sort: Sort.t, t: string): list(string) =>
     switch (sort) {
     | Exp => [t]
-    | Pat => ["let (" ++ t ++ ") = x in x", "fun (" ++ t ++ ") -> x"]
+    | Pat => [
+        "let (" ++ t ++ ") = x in x",
+        "fun (" ++ t ++ ") -> x",
+        "type t = { let (" ++ t ++ ") } in x",
+      ]
     | Typ => ["type t = (" ++ t ++ ") in x"]
     | MPat => ["module " ++ t ++ " = x in x"]
     | TPat => ["type " ++ t ++ " = A in x"]
@@ -462,6 +474,14 @@ let examples = [
     "module M:(rec a -> a):B = N in M",
   ),
   ("{ module M : T(Int) = N }", "{ module M:T(Int) = N }"),
+  (
+    "type t = { let f : (A -> B); module M : N.T } in 1",
+    "type t = { let f:A -> B; module M:N.T } in 1",
+  ),
+  (
+    "type t = { let x : (A ⧖ B); module M : (A ⧖ B) } in 1",
+    "type t = { let x:(A ⧖B); module M:(A ⧖B) } in 1",
+  ),
   ("hint x test true end", "hint x test true end"),
   ({|hint "a" ++ "b" test true end|}, {|hint "a" ++ "b" test true end|}),
   (
@@ -486,16 +506,18 @@ let examples = [
 let is_read_by_menhir = program =>
   Option.is_some(menhir(text(print(program))));
 
-/* How many pairs each exception excuses, and how many prints are not compared. */
-let not_needed_in = (programs: list(Exp.t)): list((string, int)) => {
-  let used =
-    List.concat_map(programs, ~f=needless)
-    |> List.filter_map(~f=Exceptions.of_pair);
+/* Of the prints that Menhir reads too: how many pairs are needed, and how many
+   each exception excuses. */
+let counts = (programs: list(Exp.t)): list((string, int)) => {
+  let (compared, not_compared) =
+    List.partition_tf(programs, ~f=is_read_by_menhir);
+  let all_pairs = List.concat_map(compared, ~f=p => pairs(print(p)));
+  let not_needed = List.concat_map(compared, ~f=needless);
+  let used = List.filter_map(not_needed, ~f=Exceptions.of_pair);
   [
-    (
-      "not compared, as Menhir gives up on the print",
-      List.count(programs, ~f=p => !is_read_by_menhir(p)),
-    ),
+    ("prints compared", List.length(compared)),
+    ("prints that Menhir gives up on", List.length(not_compared)),
+    ("pairs needed", List.length(all_pairs) - List.length(not_needed)),
     ...List.map(Exceptions.all, ~f=({ name, _ }) =>
          (
            name,
@@ -545,16 +567,18 @@ let tests = (
         Alcotest.(
           check(
             list(pair(string, int)),
-            "excused",
+            "counts",
             [
-              ("not compared, as Menhir gives up on the print", 267),
+              ("prints compared", 6838),
+              ("prints that Menhir gives up on", 283),
+              ("pairs needed", 2248),
               ("a tuple or a labeled entry", 50),
               ("a looser form in a tighter one", 555),
               ("the type of a pattern", 3),
               ("a sum type in another type", 17),
               ("an operand of `...`", 29),
             ],
-            not_needed_in(programs),
+            counts(programs),
           )
         );
       },
