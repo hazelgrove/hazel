@@ -515,9 +515,6 @@ let rec of_quantified = (t: Quantified.typ): ty =>
 /* Of numbers that can also divide */
 let float = pick(["0.5", "1.5", "2.25"]);
 
-/* A derivation type quoting another type. */
-let quoted_type = "(let $t = of_alfa_typ Num end in of_alfa_typ $t -> $t end)";
-
 /* A test of what `condition` gives, with a hint or without */
 let gen_test = (condition: string, st): string =>
   pick(["", "", "hint \"a\" ", "hint \"b\" "], st)
@@ -1419,7 +1416,11 @@ and gen_thrown_away = (scope, st): string => {
       ? gen_ty(scope, 1, st) : snd(pick(vars(scope), st));
   let value =
     scope.options.quotations && Poly.equal(t, Quoted) && percent(50, st)
-      ? quoted_type : gen_exp(scope, t, 0, st);
+      ? Printf.sprintf(
+          "(let $t = of_alfa_typ Num end in of_alfa_typ %s end)",
+          pick(["$t -> $t", "$t -> Num", "Num -> $t"], st),
+        )
+      : gen_exp(scope, t, 0, st);
   "let _ = " ++ value;
 }
 /* A test that runs once, or once for each of two numbers */
@@ -1824,13 +1825,20 @@ and gen_two = (scope, part, types, st) => {
    here becomes the quotation, and $ is written d, which starts no other name. */
 let without_quotations = (src: string): string =>
   src
-  |> Str.global_replace(Str.regexp_string(quoted_type), "quoted_type")
+  |> Str.global_replace(
+       Str.regexp({|of_alfa_typ \([^ ]+\) -> \([^ ]+\) end|}),
+       {|of_alfa_typ(\1, \2)|},
+     )
+  |> Str.global_replace(
+       Str.regexp({|of_alfa_typ \([^ ]+\) end|}),
+       {|of_alfa_typ(\1)|},
+     )
   |> Str.global_replace(
        Str.regexp({|of_alfa_exp \([^ ]+\) \+ \([^ ]+\) end|}),
        {|of_alfa_exp(\1, \2)|},
      )
   |> String.tr(~target='$', ~replacement='d');
-let with_quotations = (~type_quote, exp: Exp.t): Exp.t => {
+let with_quotations = (exp: Exp.t): Exp.t => {
   let named = (x: Var.t): Var.t =>
     switch (String.chop_prefix(x, ~prefix="d")) {
     | Some(rest) => "$" ++ rest
@@ -1844,6 +1852,18 @@ let with_quotations = (~type_quote, exp: Exp.t): Exp.t => {
        quotation was not read as meant. */
     | _ => failwith("not an operand of a quotation: " ++ Exp.show(e))
     };
+  let rec quoted_typ = (e: Exp.t): Drv.Typ.t => {
+    let term: Drv.Typ.term =
+      switch (e.term) {
+      | Constructor("Num", _) => Num
+      | Var(x) => Quote(named(x))
+      | Tuple([Unlabeled(a), Unlabeled(b)]) =>
+        Arrow(quoted_typ(a), quoted_typ(b))
+      /* These are all the type forms gen_thrown_away quotes. */
+      | _ => failwith("not a quoted type: " ++ Exp.show(e))
+      };
+    IdTagged.fresh(term);
+  };
   Exp.map_term(
     ~f_pat=
       (continue, p) =>
@@ -1879,15 +1899,17 @@ let with_quotations = (~type_quote, exp: Exp.t): Exp.t => {
             ...e,
             term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
           };
-        | Var("quoted_type") when type_quote =>
-          /* Parse each use for fresh ids inside the quotation too. */
-          Test_Evaluator_Prelude.parse_exp(quoted_type)
+        | Ap(_, { term: Var("of_alfa_typ"), _ }, arg) => {
+            ...e,
+            term: DrvQuote(Typ(quoted_typ(arg)), Typ),
+          }
+        | Var("of_alfa_typ")
         | Var("of_alfa_exp") => failwith("a quotation not read as a call")
         | Var(x) => {
             ...e,
             term: Var(named(x)),
           }
-        /* Only this call stands for something else, whatever forms there
+        /* Only these calls stand for something else, whatever forms there
            are. */
         | _ => continue(e)
         },
@@ -1903,11 +1925,7 @@ let parse = (src: string): Exp.t =>
       without_quotations(src),
     )
   ) {
-  | Some(segment) =>
-    with_quotations(
-      ~type_quote=String.is_substring(src, ~substring=quoted_type),
-      MakeTerm.go(segment).term,
-    )
+  | Some(segment) => with_quotations(MakeTerm.go(segment).term)
   /* It does not know every form, such as `fun x : (a=Int) -> x`. */
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };

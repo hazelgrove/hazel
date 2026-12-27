@@ -211,17 +211,22 @@ let test_places = () => {
 };
 
 let test_quoted = () => {
-  let quote = (binder, use) =>
-    "(let "
-    ++ binder
-    ++ " = of_alfa_typ Num end in of_alfa_typ "
-    ++ use
-    ++ " -> "
-    ++ use
-    ++ " end)";
-  let src = quote("$t", "$t");
-  one(Rename(0, true), src, quote("$tr", "$tr"));
-  one(Rename(0, false), src, quote("$tr", "$t"));
+  let quote = (binder, ty) =>
+    Printf.sprintf(
+      "(let %s = of_alfa_typ Num end in of_alfa_typ %s end)",
+      binder,
+      ty,
+    );
+  one(
+    Rename(0, true),
+    quote("$t", "$t -> $t"),
+    quote("$tr", "$tr -> $tr"),
+  );
+  one(
+    Rename(0, false),
+    quote("$u", "Num -> $u"),
+    quote("$ur", "Num -> $u"),
+  );
 };
 
 let test_module_name = () => {
