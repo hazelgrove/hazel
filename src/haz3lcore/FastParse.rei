@@ -12,13 +12,12 @@ type materialize = (string, Segment.t) => option(Piece.t);
 let float_equal_toks: (string, string) => bool;
 type parsed = {
   segment: Segment.t,
-  refractors: list((Util.Id.t, string)),
+  refractors: list((Util.Id.t, string, bool)),
 };
 let parsed_of_text:
   (
     ~materialize: materialize=?,
     ~collect_refractors: bool=?,
-    ~context: (Segment.t, Segment.t)=?,
     ~root: Sort.t,
     string
   ) =>
@@ -32,5 +31,8 @@ let of_text:
   ) =>
   option(Segment.t);
 /* A parsed segment as typing its text at `place` would give it, or None if that
-   has other tokens. */
-let as_typed: (~place: Form.Expansion.place, Segment.t) => option(Segment.t);
+   has other tokens. For file syntax separate adjacent symbols
+   that would join, preserving the rest of the supplied spacing. */
+let as_typed:
+  (~separate: bool=?, ~place: Form.Expansion.place, Segment.t) =>
+  option(Segment.t);
