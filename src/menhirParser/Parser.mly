@@ -263,16 +263,28 @@ let same_after_typ = function
   | TyAlias (_, _, _) | ModuleExp (_, _, _) | TupleExtension (_, _)
   | Module _ -> false
 
+(* A right operand can start with parentheses even when an operator follows
+   them, as in `^o^ ⧖ (x) + 1`. Follow only the left edge of that operand. *)
+let rec starts_with_parens = function
+  | ParenExp _ | TupleExp [] -> true
+  | BinExp (e, _, _) | BinHole (e, _) | Cons (e, _) | ListConcat (e, _)
+  | PipelineExp (e, _) | TupleExtension (e, _) | Seq (e, _) | Dot (e, _)
+  | ApExp (e, _) | TypAp (e, _) | Asc (e, _) -> starts_with_parens e
+  | _ -> false
+
 (* Expressions around a `⧖`. After a bare ascription the editor reads what
    follows as a type, `1 : Int ⧖ y`. Only at the start of a program does loading
    mold Menhir's reading, an expression, so again. *)
 let hole_exp ~at_start (e1, earlier_asc) e2 =
-  let open_asc =
-    earlier_asc ||
+  let ends_in_asc =
     match exp_end e1 with
+    (* Loading remolds an invalid token next to parentheses as an application,
+       erasing the hole between them. Leave the marker to the editor. *)
+    | InvalidOperand when starts_with_parens e2 -> give_up ()
     | Ascription _ -> true
     | BodyAfterIn | InvalidOperand | OtherExp -> false
   in
+  let open_asc = earlier_asc || ends_in_asc in
   if open_asc && not (at_start && same_after_typ e2) then give_up ()
   else BinHole (e1, e2), open_asc
 
@@ -697,12 +709,14 @@ typ_proj:
    other types MakeTerm accepts there (`? + A`, `` `a` + b ``), classified by
    sumterm_of_typ. `+` is tighter than `->` and `...`, so an entry holds neither
    of them bare: `A + B -> C` is `(A + B) -> C`. A binder's body takes in every
-   `+` after it, so a binder is the last entry. *)
-noLeadSumTerm:
+   `+` after it, so a binder is the last entry. Inline the entry so after
+   a constructor's `~`, PLUS shifts into the sum before TYP_END can reduce
+   a plain type or end the sum. *)
+%inline noLeadSumTerm:
     | t = typ_proj { sumterm_of_typ t }
 
 noLeadSumRest:
-    | v = noLeadSumTerm { [v] }
+    | v = noLeadSumTerm { [v] } %prec TYP_END
     | v = noLeadSumTerm; PLUS; rest = noLeadSumRest { v :: rest }
     | t = binderTyp(typ) { [BadEntry t] }
 
@@ -762,7 +776,7 @@ nonAscriptingPat:
     | l = QUOTED_LABEL { LabelPat(l) }
     | OPEN_SQUARE_BRACKET; l = separated_list(COMMA, pat); CLOSE_SQUARE_BRACKET; { ListPat(l) }
     | c = CONSTRUCTOR_IDENT { ConstructorPat(c, None)}
-    | c = CONSTRUCTOR_IDENT; TILDE; t = exp_asc_typ;  { AscPat(ConstructorPat(c, None), t) }
+    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { AscPat(ConstructorPat(c, None), t) }
     (* Base-type keywords are ordinary constructors in pat position too
        (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
@@ -937,7 +951,7 @@ plainExp:
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
-    | c = CONSTRUCTOR_IDENT; TILDE; t = exp_asc_typ;  { Constructor(c, Some(Some(t))) }
+    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { Constructor(c, Some(Some(t))) }
     | e = exp; COLON; t = exp_asc_typ { Asc(left_exp e, t) }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }

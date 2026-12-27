@@ -89,11 +89,10 @@ let verdict = (text: string): verdict =>
         |> Zipper.unselect_and_zip(~erase_buffer=true);
       let lands = f =>
         Option.for_all(landed, ~f=seg => agrees(read(f(seg))));
-      if (agrees(term) && lands(Fn.id)) {
-        Agrees;
-      } else if (!lands(load)) {
+      /* Remolding can change even a segment the readers agreed on. */
+      if (!lands(load)) {
         Disagrees("another program loads");
-      } else if (only_loading_counts(text)) {
+      } else if (agrees(term) && lands(Fn.id) || only_loading_counts(text)) {
         Agrees;
       } else {
         Disagrees("only loading makes it the same program");
@@ -307,6 +306,10 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  (
+    "a hole before parentheses must survive loading",
+    ["^o^ ⧖ (x)", "^o^ ⧖ ()", "^o^ ⧖ (x) + 1", "a ⧖ ^o^ ⧖ ()"],
+  ),
   (
     "an invalid token at the start of a longer pattern",
     [

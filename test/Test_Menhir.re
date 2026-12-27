@@ -3051,6 +3051,36 @@ let shrink_and_convert_group = {
 };
 
 let found_parse = [
+  test_case("A tilde takes a sum in expressions and patterns", `Quick, () => {
+    AST.(
+      List.iter(
+        [
+          ("A~A + B", [Variant("A", None), Variant("B", None)]),
+          ("A~ + A", [Variant("A", None)]),
+        ],
+        ~f=((constructor, entries)) => {
+          let typ = SumTyp(entries);
+          check(
+            testable(pp_exp, equal_exp),
+            constructor,
+            Constructor("A", Some(Some(typ))),
+            Interface.parse_program(constructor),
+          );
+          let text = "let " ++ constructor ++ " = x in y";
+          check(
+            testable(pp_exp, equal_exp),
+            text,
+            Let(
+              AscPat(ConstructorPat("A", None), typ),
+              Var("x"),
+              Var("y"),
+            ),
+            Interface.parse_program(text),
+          );
+        },
+      )
+    )
+  }),
   /* The lexer spells out the face set itself, so check it agrees. */
   test_case("Every invalid token example lexes as one token", `Quick, () =>
     List.iter(
