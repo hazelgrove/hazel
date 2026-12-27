@@ -60,6 +60,7 @@ let module_members = [
   "(module M = 1 in x)",
   "fun y -> (1; 2)",
   "fun y -> (let z = 1 in z)",
+  "use Int in (let z = 1 in (1; 2))",
   "if x then 1 else (1; 2)",
   "use Int in (1; 2)",
   "typfun A -> (1; 2)",
