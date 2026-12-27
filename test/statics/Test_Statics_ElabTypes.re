@@ -64,23 +64,26 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Parens(p)
   | Projector(_, p) => bound(p, ty)
   | Tuple(entries) =>
-    let ps = List.map(entries, ~f=TupleEntry.value);
-    let tys =
-      switch (Option.map(ty, ~f=head)) {
-      | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        /* Statics has arranged the pattern. A field whose written label
-           still disagrees cannot bind the value at that position. */
-        List.map2_exn(entries, tys, ~f=(p, t) =>
-          TupleEntry.may_line_up(
-            TupleEntry.term_claim(p),
-            Typ.label_claim(t),
-          )
-            ? Some(TupleEntry.value(t)) : Some(unknown)
-        )
-      | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
-      | _ => List.map(ps, ~f=_ => None)
-      };
-    List.concat(List.map2_exn(ps, tys, ~f=bound));
+    let without_fields = t =>
+      List.concat_map(entries, ~f=p => bound(TupleEntry.value(p), t));
+    switch (Option.map(ty, ~f=t => (t, head(t)))) {
+    | Some((ty, Prod(ts))) when List.length(ts) == List.length(entries) =>
+      /* A wrong label can leave the value's type known at an
+         unlabeled place, but it cannot borrow a different name's
+         type. Match the pattern against its annotation as in Statics. */
+      open LabeledTupleStaticsHelpers;
+      let expected_labels = expected_labels_of_ana(Ctx.empty, ty, entries);
+      let (matched, fields, _) =
+        match_entries(Ctx.empty, ~expected_labels, ty, entries);
+      List.map2_exn(matched, fields, ~f=((_, p), t) =>
+        bound(TupleEntry.value(p), Some(TupleEntry.value(t)))
+      )
+      |> List.concat;
+    | Some((_, Unknown(_))) => without_fields(Some(unknown))
+    /* No other type supplies the right number of fields. */
+    | Some(_)
+    | None => without_fields(None)
+    };
   | ListLit(ps) => List.concat_map(ps, ~f=bound(_, element(ty)))
   | Cons(p1, p2) => bound(p1, element(ty)) @ bound(p2, ty)
   | Ap(fn, p) =>
@@ -89,6 +92,7 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
       | (Some(Sum(entries)), Some(c)) =>
         Option.join(ConstructorMap.get_entry(c, entries))
       | (Some(Unknown(_)), _) => Some(unknown)
+      /* Only a sum supplies the constructor payload. */
       | _ => None
       };
     bound(p, payload);
@@ -104,6 +108,7 @@ and element = (ty: found): found =>
   switch (Option.map(ty, ~f=head)) {
   | Some(List(ty)) => Some(ty)
   | Some(Unknown(_)) => Some(unknown)
+  /* Only a list supplies an element type. */
   | _ => None
   };
 
@@ -201,12 +206,14 @@ let custom_output = (kind: Ctx.custom_statics, input, output) => {
       let fields =
         switch (head(TupleEntry.value(row))) {
         | Prod(es) => es
+        /* Only a product supplies known fields. */
         | _ => []
         };
       let labels =
         List.map(labs, ~f=e =>
           switch (head(TupleEntry.value(e))) {
           | Label(l) => Some(l)
+          /* Only a singleton label type identifies the requested field. */
           | _ => None
           }
         );
@@ -219,6 +226,7 @@ let custom_output = (kind: Ctx.custom_statics, input, output) => {
       | OmitLabels =>
         switch (head(TupleEntry.value(row))) {
         | Prod(_) => type_(omit(List.filter_opt(labels), fields))
+        /* Without a known tuple keep the declared result. */
         | _ => output
         }
       | OmitAllLabels
@@ -322,6 +330,7 @@ let rec type_of =
         switch (Exp.strip_wrappers(fn).term) {
         | Asc(_) => true
         | Fun(p, _, _, _) => at_least(cast_by(p, input), input)
+        /* No other form carries a cast on the argument. */
         | _ => false
         }
       );
@@ -336,8 +345,10 @@ let rec type_of =
     | Var(name) when gradual =>
       switch (List.Assoc.find(env, name, ~equal=String.equal)) {
       | Some(None) => custom_builtin(name)
+      /* A local binding can hide the builtin. */
       | _ => None
       }
+    /* Only a builtin or its name has special statics. */
     | _ => None
     };
   /* The one type of all of these. */
@@ -553,6 +564,7 @@ let rec type_of =
         let (binders, args) = DHExp.type_args(tp, arg);
         Some(Typ.subst_many(args, binders, body));
       | Unknown(_) => Some(unknown)
+      /* Only a polymorphic type can be instantiated. */
       | _ => indet
       };
     | Ap(_, fn, arg) =>
@@ -564,9 +576,11 @@ let rec type_of =
         Option.iter(arg_ty, ~f=ty => check_arg(fn, ty_in, ty, ty_in));
         switch (custom(fn), arg_ty) {
         | (Some((kind, _)), Some(ty)) => Some(custom_output(kind, ty, out))
+        /* The ordinary arrow result needs no specialization. */
         | _ => Some(out)
         };
       | Unknown(_) => Some(unknown)
+      /* Only an arrow takes an argument. */
       | _ => indet
       };
     /* A function of the arguments left out. Those given are held as they are. */
@@ -583,6 +597,7 @@ let rec type_of =
       let arrow =
         switch (head(fn_ty)) {
         | Arrow(input, output) => Some((input, output))
+        /* No other type supplies an input or output for the vacant slots. */
         | _ when gradual => Some((unknown, unknown))
         | _ => None
         };
