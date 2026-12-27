@@ -88,7 +88,24 @@ type verdict =
 
 let verdict = (text: string): verdict =>
   switch (menhir_term(text)) {
-  | None => GivesUp
+  | None =>
+    /* FastParse tries again with a hole after the text: what loads then counts
+       like any other fast load. */
+    switch (
+      PersistentZipper.fast_load(~root=Exp, text),
+      editor_zipper(text),
+    ) {
+    | (Error(_), _) => GivesUp
+    | (Ok(_), None) => Disagrees("the editor does not read it")
+    | (Ok((_, loaded)), Some(editor)) =>
+      if (!same_term(read(segment(editor)), read(segment(loaded)))) {
+        Disagrees("another program loads, with a hole after it");
+      } else if (!same_text(loaded, editor)) {
+        Disagrees("another text loads, with a hole after it");
+      } else {
+        Agrees;
+      }
+    }
   | Some(term) =>
     switch (editor_zipper(text)) {
     | None => Disagrees("the editor does not read it")
@@ -361,6 +378,10 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  (
+    "an operator hole with a hole after it",
+    ["x ⧖ ¿", "x ⧖", "1 + 2 ⧖ ¿", "let y = x ⧖ ¿ in y"],
+  ),
   (
     "a hole before an ambiguous tile must survive loading",
     [
