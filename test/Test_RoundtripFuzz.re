@@ -810,6 +810,12 @@ module Written = {
         ["{", "let", name, "=", "(x", "y)", ";", "1", "}"],
         ["1", ":", "(a", ">", name, "->", "c)"],
         ["type", "t", "=", "?", "**", "Int", "+", "a", "in", name],
+        /* a number ends the type that it stands in */
+        ["1", ":", "rec", "t", "->", "Int", "->", "2.5", "=", name],
+        ["1", ":", "poly", "t", "->", "Int", ":", "2.5", name],
+        ["fun", name, ":", "2.5", "=", "x", "->", "1"],
+        /* a type's binder, in an expression once the first `(` is closed */
+        ["1", ":", "(", "a", ">", "(", "rec t ->", "a", ")", ",", name, ")"],
       ]);
     List.map(words, ~f=t => Token(t));
   };
@@ -1140,12 +1146,13 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
         ~settings=ExpToSegment.Settings.editable(~inline),
       );
     let printed = print(e);
-    let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
     let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
     let labeled =
       excused(
         Excused.labeled,
-        has_label_after_ascription(seg) && parens(printed) > parens(exact),
+        has_label_after_ascription(seg)
+        && parens(printed)
+        > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e)),
       );
     let called = excused(Excused.called, has_marked_hole(printed));
     let text = [
