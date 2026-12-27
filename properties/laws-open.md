@@ -9,7 +9,7 @@ Two things hold for all of them. The cases that a law assumes away (`QCheck.assu
 <!-- SUMMARY -->
 ## #2888 Give the same program the same meaning however it was typed
 
-29 laws: 18 in `test/Test_TypingOrder.re` (all new; `TO` below) and 11 beside it that change. 17 can be read in a minute, 12 cannot. The 4 laws of `test/statics/Test_ModuleDesign.re`, whose texts change a little, are with the reader of the modules.
+29 laws: 18 in `test/Test_TypingOrder.re` (all new; `TO` below) and 11 beside it that change. 21 can be read in a minute, 8 cannot. The 4 laws of `test/statics/Test_ModuleDesign.re`, whose texts change a little, are with the reader of the modules.
 Words. *Read whole*: the text read from left to right in one go. *The same code*: the same tokens, read as the same forms and sorts, with the same spaces and projectors; ids are never compared, and where a hole stands among spaces is not either.
 
 ### Typing and reading
@@ -164,3 +164,313 @@ Words. *Read whole*: the text read from left to right in one go. *The same code*
 **Exceptions.** none.
 **For us.** readable now: no, 90 lines build the case before four checks; `program_with(probes, source)` | claims more: no | weak: no.
 
+
+## #3651 A wrong type stays wrong inside any other type, and every invalid name has an error
+
+6 laws: 2 in `test/statics/Test_Statics_Marks.re` (new), 4 in `test/statics/Test_Statics_Kinds.re` (they now also draw signatures, type members and extensions). 5 readable, 1 not.
+
+### What is wrong is marked, once, at its place
+
+#### A wrong type keeps its marks at the same places (Marks:233)
+**Statement.** For every type with a mistake in it, and every correct type into which it is put at any place: each error that the wrong type has when it stands alone, it also has inside, on the same part.
+**Inputs.** Ten kinds of mistake (a type applied that takes no argument, wrong number of arguments, unknown name, wrong kind, entry of a type without entries, a label twice, a missing name, an alias that needs itself, a malformed type) in random well-made types; 64 and 1,500 cases. Each kind and each kind of place must be met at least once.
+**Exceptions.** One known fault, stated in a comment, is kept out by the generator: the extended type of a field that is selected.
+**For us.** readable now: yes | claims more: no | weak: errors that appear only because of the surrounding type are not looked at; the law on one kind error below has that for kinds only.
+
+#### Each token read as invalid has a mark of its own (Marks:391)
+**Statement.** For every program in which all names are replaced by a word that cannot be a name there: every such word that the reader calls invalid has an error on itself that says which word it is, and none is read as an empty hole.
+**Inputs.** Random programs, and one of `_`, `let`, `+`, `1`, `A`, `^o^`; 42 and 1,500 cases; every word and ten sorts of place must be met.
+**Exceptions.** For the name of a type any "this is not a variable" will do. Derivations are left out (stated).
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### One kind error gives one mark, and leaves the others as they are (Kinds:775)
+**Statement.** For every program whose types are well kinded, if one type is replaced by one of the wrong kind: there is exactly one kind error more, and all other errors are the same as before.
+**Inputs.** Random declarations of types; 10 and 500 cases.
+**Exceptions.** Programs without a place to break are assumed away. The mark on parentheses is not counted beside the one within.
+**For us.** readable now: yes | claims more: no | weak: yes, "the same as before" compares the messages and not where they stand, so an error that moves to another part with the same text passes. (By reading.)
+
+#### What is taken from a parameter is one error, however the parameter is written (Kinds:954)
+**Statement.** For every type function whose body selects an entry of its parameter: there is exactly one error, "this needs entries", whether the parameter is written plainly, in parentheses or through an alias; and checking it takes at most 20,000 steps.
+**Inputs.** Random spellings; 40 and 1,000 cases.
+**Exceptions.** The marks on parentheses.
+**For us.** readable now: yes | claims more: no; the limit on steps is checked and not named | weak: no.
+
+### The kind of a type
+
+#### A type made for a kind has it, and no kind error (Kinds:654)
+**Statement.** For every type that is made to have a certain kind: the checker finds no kind error in it, and records for each declared name the kind it was made for.
+**Inputs.** Random declarations with type functions, modules, signatures, type members and extensions; 18 and 500 cases.
+**Exceptions.** The two names bound by `rec` are not compared. Four known faults, pinned by `skip_known_bug`, are kept out of the generator (a recursive tuple hides an error of an alias, `type A = (a=A.b, b=Int)`, a field defined by itself, an extension with a circular field).
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### The recorded kind of a type is that it has in its scope, and what is marked is erased (Kinds:823)
+**Statement.** For every program, right or wrong: the kind recorded for a type is the kind worked out anew where it stands; erasing wrong types gives the same with the recorded kinds as without; a type in which something was erased has an error in it; and a type with an error is erased.
+**Inputs.** Random declarations, half of them with mistakes; 26 and 500 cases.
+**Exceptions.** The last part is not asked inside something of unknown kind.
+**For us.** readable now: no, four statements in one of about a hundred lines; `recorded_kind_is_computed_kind`, `erasing_needs_no_records` and `erased_iff_marked` would do | claims more: no | weak: "worked out anew" uses the same function that made the record, so a wrong rule for a kind passes here; the law above has that.
+
+## #3655 Random edits reach more of the places that a person can edit
+
+No new law. The generator of running programs (`test/Programs.re`) now also makes quoted types, parts that get stuck, and small counterexamples; 13 laws read it or are changed. All readable but the 4 on edits.
+
+### Evaluating again after an edit
+
+#### (four laws by one helper) "programs that run", "with shadowing and stuck parts", "with types of modules", "any expressions" (test/evaluator/Test_Evaluator_IncrTypes.re:457, 471, 484, 496)
+**Statement.** For every program and one to four edits of it: after each edit, evaluating with what was remembered from the run before gives the same result, the same test reports and the same probe values as evaluating from nothing.
+**Inputs.** Random running programs, without or with names that shadow each other, stuck parts and ascribed modules (1 case quick, 400 full), and any expressions, mostly ill typed (10 and 2,000). Edits replace, wrap, remove or copy a part. At least 10 runs must be edited and 1 must reuse something.
+**Exceptions.** Programs that take over 100,000 steps are assumed away, and an edit after which neither way ends stops the case. Two failures of the evaluator are swallowed ("type application in dynamics", "Type meet of ap"). Of "any expressions", those that the type checker fails on or that do not end pass silently. "With types of modules" does not compare the entries of types, for a pinned fault. Tests without an id of their own are compared together.
+**For us.** readable now: no, the comparison is spread over the helper and its flags; `rerun_equals_fresh_run(before, edit)` would do | claims more: no | weak: only one edited run must reuse anything, so a cache that is hardly ever used passes; that is a loss of speed, not a wrong result.
+
+### Evaluator and stepper
+
+#### Evaluator and stepper are consistent: "programs that run", "any expressions" (test/evaluator/Test_Evaluator_Properties.re:246)
+**Statement.** For every program: taking the first offered step again and again ends with the same result as the evaluator, and one of the two ends if the other does.
+**Inputs.** Running programs with shadowing (1 and 600); any expressions (30 and 10,000).
+**Exceptions.** If neither ends within its limit (300 steps for the stepper) the case passes. Known faults with type functions in modules are kept out of the generator (comment at 320).
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### Whichever offered step is taken, the result is the evaluator's: "programs that run", "any expressions" (same file:278)
+**Statement.** For every program and every choice among the offered steps: if the steps come to an end, the result is that of the evaluator.
+**Inputs.** The same programs, with a random choice at every step; 1 and 600, 40 and 10,000. At least 5 cases must take a step that is not the first.
+**Exceptions.** Bodies of functions and other parts not evaluated are not compared (stated). If one of the two does not end, the case passes.
+**For us.** readable now: yes | claims more: no | weak: a choice of steps that never ends passes; stated in a comment as unavoidable.
+
+*These two stand together. Neither can go: the first compares the bodies of functions, the second the order.*
+
+#### A branch cast to a type alias gives the branch's value (same file:667)
+**Statement.** For every `if` or `case` whose branch is converted to a named type: the value is that of the branch, without the conversion.
+**Inputs.** Random programs; 10 and 300 cases, at least 100 compared, 20 with an alias, 1 with one of a module.
+**Exceptions.** Results in which a conversion is left are skipped.
+**For us.** readable now: yes | claims more: no | weak: yes, a conversion that is wrongly left standing is just what is skipped. (By reading.)
+
+### Programs and types
+
+#### Random programs are well typed and end (test/Test_Programs.re:10)
+**Statement.** Every random "running" program has no type error and evaluates to an end; it is a law about the generator that the others rest on.
+**Inputs.** 2 and 500 cases; at least 250 long ones and 10 with a type argument left out.
+**Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### An entry is of the program's expression: random programs (test/evaluator/Test_Evaluator_ProgramEntries.re:11)
+**Statement.** For every program: each value that the evaluator records for display belongs to an expression that stands in the program.
+**Inputs.** 3 and 500 cases.
+**Exceptions.** none. #3649 rewrites this law; see there.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### Elaboration preserves type: "programs that run", "any expressions" (test/statics/Test_Statics_Properties.re:96)
+**Statement.** For every program: the type of the program and the type of its elaborated form are consistent, that is, equal but where one of them is unknown.
+**Inputs.** Running programs (2 and 1,000); any expressions (30 and 1,000).
+**Exceptions.** none now: a missing type fails, where it was counted before.
+**For us.** readable now: yes | claims more: yes, "preserves"; `?` is consistent with everything, so an elaboration of which the type is unknown passes | weak: only alone; "an elaboration has its type" (#3657) compares exactly, and this one could go for it.
+
+## #3657 Type checking a long module takes about half the work
+
+2 new laws, 3 with wider inputs (and "The recorded kind…", see #3651). 4 readable, 1 not.
+
+### Uses and exports of names
+
+#### a co-context union keeps names and all their uses in order (test/Test_CtxIndex.re:442)
+**Statement.** For every list of tables "name to its uses": their union has each name once, with all of its uses from all tables, in the order in which they came.
+**Inputs.** Random tables; 50 and 500 cases.
+**Exceptions.** none.
+**For us.** readable now: yes, but it should say that the names come out in the reverse order of first appearance | claims more: no | weak: no.
+
+#### exports keep their types and order until a later item shadows them (test/statics/Test_Statics_Modules.re:76)
+**Statement.** For every module: it exports, for each name, what the last item that defines the name gives it, in the order of the items, each with its type.
+**Inputs.** One to five random items; 24 and 100 cases.
+**Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+### Types mean what they name
+
+#### Types that shadow each other are resolved to the bindings they name (test/statics/Test_Statics_TypeBinders.re:229); Statics resolves every type to the bindings it names, and ", more" (test/statics/Test_Statics_Properties.re:292)
+**Statement.** For every program: each name of a type, in every type that the checker records, has been tied to a definition that is in scope where the type stands.
+**Inputs.** Programs in which few names are bound again and again (100 and 2,000); any expressions (60 and 3,000).
+**Exceptions.** Names that the program itself uses unbound, and names of modules. Of "any expressions", those on which the checker raises an error are skipped.
+**For us.** readable now: yes, if the helper were `every_name_has_a_binding_in_scope` | claims more: yes, "the bindings it names": a name tied to the *wrong* definition that is also in scope passes | weak: the same: a checker that takes the outer of two definitions of a name. (By reading; not tried whether another test finds it.)
+*One law with two generators: the one in Statics_Properties could go into the other as a second input.*
+
+### Elaboration
+
+#### an elaboration has its type, and ", more" (test/statics/Test_Statics_ElabTypes.re:1553, 1558)
+**Statement.** For every program: each expression of its elaborated form has exactly the type that was recorded for it, as a second, independent type checker finds it; and in the result of evaluation every constructor holds an argument of its type or a failed conversion.
+**Inputs.** Random programs, now also with a label twice; 5 and 3,000 cases.
+**Exceptions.** Forms for which the second checker gives no type; built-in functions with typing rules of their own; an expression that a written type stands in place of; the type arguments that are filled in by themselves.
+**For us.** readable now: no, two statements, and a second checker in a file of over 1,500 lines; `elaborated_types_are_recorded_types` and `constructor_arguments_fit` | claims more: no | weak: no limit is set on how often the second checker gives no type.
+
+## #3661 Going through a term reaches every part of it
+
+2 new laws in `test/Test_MapTerm.re`; both readable.
+
+### Going through a term
+
+#### In a term without sharing, visit each node once and preserve the term (512)
+**Statement.** For every term in which no part occurs twice: going through it calls the function for each sort exactly once on every part of that sort, and if the functions change nothing, the term is unchanged.
+**Inputs.** Random terms with every constructor of the syntax (a test of its own checks that all are drawn); 68 small and 10,000 larger; with all functions at once or one at a time. What parts there are is read from the printed data, not from the walk.
+**Exceptions.** Not entered, and stated: derivations inside a program, environments of closures and fixpoints, types remembered on constructors.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### The rebuilt term keeps every tag returned by a callback (519)
+**Statement.** For every term: what the functions put in the place of its parts is all in the new term, each once.
+**Inputs.** The same terms; 180 and 10,000 cases.
+**Exceptions.** The same.
+**For us.** readable now: yes, but "tag" needs a word: a fresh id that the test puts on each new part | claims more: no | weak: no.
+
+## #3663 A redundant case is marked also beside a case that fits no value
+
+7 laws in `test/Test_CoverageLaws.re`, all there before; two are stronger now ("Every instance of a redundant arm…", "An arm surely covered…"), and the cases now have tuples of `_` and lists beside tuples. All readable. Their inputs are the same: a random type and random cases for it, 500 and 3,000 (the first law 50 and 500). *Possible* means that a hole in a pattern may fit, *sure* that it does not count. Values of infinite types are a listed sample; which value fits which pattern is decided by a matcher of the test's own.
+
+### Is the match complete?
+
+#### Every value of a complete match has a possible arm (434)
+**Statement.** For every match that the checker calls complete: every value of its type fits one of the cases, holes counted as fitting.
+**Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### A missing-case example stands for a value without a possible arm (446)
+**Statement.** For every match that the checker calls incomplete: the example that it shows stands for at least one value that fits none of the cases.
+**Exceptions.** Types with a part that has no values (stated).
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### A missing-case example has the labels known of its type (462)
+**Statement.** For every match that is called incomplete: the example has the labels of the type where the type has labels.
+**Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### Literal arms leave a fresh literal of their own type (397)
+**Statement.** For every match on a number or a text with only literals as cases: the example is a literal of the same type that is not among them; also when the match is on a pair with it in front.
+**Exceptions.** No cases at all.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+### Is a case redundant?
+
+#### Every instance of a redundant arm has a sure earlier match (473)
+**Statement.** For every case that is marked redundant: every value that fits it surely fits an earlier case.
+**Exceptions.** Types with a part that has no values.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### An arm surely covered by earlier arms is redundant (484)
+**Statement.** The other way round: if every value that fits a case surely fits an earlier one, the case is marked redundant.
+**Exceptions.** The type without values itself, and cases that fit no value.
+**For us.** readable now: yes | claims more: no | weak: no; what is left out is the next law's.
+
+#### Repeating a hole-free arm is redundant (496)
+**Statement.** Every case without holes that repeats an earlier one is marked redundant.
+**Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no. *Follows from the law above but for cases that fit no value, and for these it stays.*
+
+## #2884 Use the editor's parse when the fast parser would disagree
+
+4 laws of two readers: 1 new, 3 changed. All readable. The paste law of #2888 is hurt; see the end.
+
+### The fast parser and the editor
+
+#### random texts (10), and slowly (20000) (test/Test_ParserAgreement.re:275)
+**Statement.** For every text, sensible or not: the fast parser gives the same program as the editor, or gives up.
+**Inputs.** Random programs of every form with up to two tokens dropped, changed or added, and chains of operators without parentheses at 60 or so places; 10 in the quick tests, 20,000 in the full ones, of which at least 20 % must be read and not given up.
+**Exceptions.** Parentheses count, folds and probes do not. For a text with a missing operator (`⧖`) beside `:` or `{`, or with a probe, only what is loaded in the end is compared (stated).
+**For us.** readable now: yes, but the name says nothing: "the fast parser reads as the editor or gives up" | claims more: no | weak: the quick run asks for no share, so there a parser that always gives up passes; the full run and the table `agree` (quick) exclude it.
+
+#### Menhir and MakeTerm agree on whitespace-fuzzed text (test/Test_MenhirFuzz.re:111)
+**Statement.** For every printed program, with any other spaces and line breaks: the fast parser reads it, and as the editor does.
+**Inputs.** 300 random programs.
+**Exceptions.** What the editor cannot read is assumed away.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### Menhir and maketerm are equivalent (test/Test_Menhir.re:163)
+**Statement.** For every printed program: the fast parser reads it, and as the editor does.
+**Inputs.** 1,000 random programs. **Exceptions.** Parentheses. #2902 changes this law and the next; see there.
+**For us.** readable now: yes, but "maketerm" is no word for a reader | claims more: no | weak: no.
+*The same as the law above with the spaces of the printer: this one could go.*
+
+#### Menhir through ExpToSegment and back (test/Test_Menhir.re:211)
+**Statement.** For every program: printed and read by the fast parser it is the same program.
+**Inputs.** 1,000 random programs. **Exceptions.** Parentheses; forms that have two spellings are made one first.
+**For us.** readable now: yes, but the name should say "printed and read back" | claims more: no | weak: no.
+
+### What this does to pasting
+
+#### paste reads complete compact code as a file (test/Test_TypingOrder.re)
+The text of the law stays as in #2888. But the fast parser now refuses operators that stand together (`1+-2`), the generator still makes them, and what it refuses is not compared. **Run here at the head of #2884: of 8,000 cases 7,273 were refused, so 727, 9 %, were compared; at the head of #2888 it was 800 of 1,330, 60 %.** The law passes and says less. The generator should put a space between such operators, or a least number of compared cases be set.
+
+## #2894 to #2903: what is printed reads back as the same program
+
+One subject, ten pull requests, 16 laws. #2894, #2896 and #2898 bring examples and no law. The general laws come late (#2901, #2903); the small ones before them each came with one repair. 14 readable, 2 not.
+Lines are those at the head of #2901, #2902 or #2903. *Words.* The *careful* print adds the parentheses that are needed; the *exact* one gives the text as it was written.
+
+### The exact print
+
+#### ExpToSegment: PreserveExact segment fixpoint on generated exps (#2901, test/Test_ExpToSegment.re:3348)
+**Statement.** For every printed program: reading its text and printing it exactly gives the same text, the same tokens with their ids and the same shapes, and reading that gives the same term with the same ids.
+**Inputs.** Programs of every form; 5 and 50 cases. **Exceptions.** Which hole stands where among the pieces is overlooked.
+**For us.** readable now: yes, `exact_print_is_identity`; the name is not for people | claims more: no | weak: 50 cases in the full run are few for the whole grammar.
+
+#### ExpToSegment: secondary-perturbed segment fixpoint on generated exps (#2901, same file:3373)
+**Statement.** The same, after every space was changed at random into other spaces, line breaks or a comment.
+**Inputs.** As above; 5 and 50. **Exceptions.** As above.
+**For us.** readable now: as above | claims more: no | weak: as above.
+*The one above is this one without the change of spaces: it could go, and this one get its cases.*
+
+#### TextRoundtrip: parser-canonical exp text round-trips (#2901, test/Test_TextRoundtrip.re:219)
+**Statement.** For every printed program: loading its text and saving it gives the same text.
+**Inputs.** Programs of every form; 2 and 50. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+### The careful print
+
+#### a program reads back as itself (#2897, test/Test_RoundtripFuzz.re:1118)
+**Statement.** For every complete program: its exact print is its text; its careful print, on one line or several, also after the grouping parentheses were taken out, reads as the same program, both as it is and as a text; and printing that again changes nothing.
+**Inputs.** Written programs of all forms, made of delimiters and operands; 4 and 150 cases.
+**Exceptions.** Assumed away, and not counted: programs with an operand missing; a `;` list or a signature where a type goes; an `=` beside an ascription; a space before a constructor's argument in a type. If a piece of a hole has another sort than the hole, the print may group it otherwise. If a hole is followed by `(`, it is read with a mark for the hole and not as a plain text.
+**For us.** readable now: no, 80 lines with six statements; `exact_print_is_the_text`, `careful_print_reads_back`, `second_print_is_the_same` and one `is_exception` | claims more: no | weak: no share is set for what is assumed away.
+
+#### unfinished delimiters preserve grouping (#2897, same file:1195)
+**Statement.** For a sum or comparison times something, with an unfinished type after it: taking out the parentheses and printing puts them back.
+**Inputs.** 36 texts in all (3 operators, 3, 4 endings), drawn 3 and 36 times. **Exceptions.** none.
+**For us.** readable now: yes | claims more: yes, "unfinished delimiters" are four written endings of one shape | weak: no. *36 combinations could be a plain list; drawn at random the full run misses about a third of them.*
+
+#### An operand that lacks a delimiter inside reads back (#2899, test/Test_ExpToSegment.re:4474)
+**Statement.** For every sum, difference or product of numbers and of forms with an unclosed bracket inside: its careful print, on one line or several, reads as the same term.
+**Inputs.** Up to three operators over eleven forms; 10 and 400. **Exceptions.** Parentheses.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### a negative value reads as a negation in context (#2900, same file:5588)
+**Statement.** For every negative number put as a function, after a minus or after a negation: its print reads as the negation of the positive number at that place.
+**Inputs.** Whole numbers and floats, with a random program as the other part; 4 and 150. **Exceptions.** none.
+**For us.** readable now: yes | claims more: "in context" is three places; no name for that | weak: no.
+
+#### Printing an annotated binder twice adds no parentheses (#2895, same file:5711)
+**Statement.** For `fun x : T`, `let x : T` and `module M : T`: the second print is the same as the first.
+**Inputs.** 3 binders and 6 types, 18 texts in all; 5 and 50. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no. *A list of 18 examples; the law of #2903 has it for all programs. Could go.*
+
+#### a shared id does not turn a type beside a hole into a hole (#2897, same file:3631)
+**Statement.** For every type beside a list of holes: it prints the same when all its parts have one id as when each has its own.
+**Inputs.** Random types with shared parts; 6 and 100. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no. "Printing does not look at ids" would be the law.
+
+#### ReadBack: typed invalid input prints stably and reads back (#2903, test/Test_ReadBack.re:61)
+**Statement.** For every text, however broken: it can be read, checked and printed without a failure. If no delimiter is missing in it, all its characters are in the print, the print reads as the same program, and the second and third prints are the same. If one is missing, the print over several lines reads as the same program.
+**Inputs.** Printed programs of every form with one to three tokens dropped or added; 3 and 200 cases.
+**Exceptions.** For four kinds of program only "no failure" is asked, and that is said in comments with `TODO(#2856)`: a delimiter is missing; a hole is joined by a keyword; a piece of a hole opens with `(`; an item of a module is a hole without an expression in it. An unfinished text with a line break after an open `(` is left out of the last sentence.
+**For us.** readable now: no, 100 lines in `print_reads_back`, and which cases are asked how much is known only from a comment; `is_not_followed_up(term)` and three named statements | claims more: yes, "prints stably and reads back": not for the four kinds, and how many of the 200 these are is nowhere counted | weak: by these. #3577 makes it stricter.
+
+### Both parsers on what is printed
+
+#### Menhir and maketerm are equivalent; Menhir through ExpToSegment and back (#2902, test/Test_Menhir.re:354, 377)
+**Statement.** As in #2884, now for programs of every form; the fast parser may give up on a program with a token of no sort, or with a hint that has a `test` in it.
+**Inputs.** 5 and 100; 20 and 1,000 cases. **Exceptions.** Those two; the error mark of a field that is no name is taken off first.
+**For us.** readable now: yes, `may_give_up` is a good name | claims more: "are equivalent", but for what it gives up | weak: no share is set for giving up, but the exception is narrow.
+
+### The colours of a type found at run time
+
+Four laws of #2901 in `test/Test_TypToSegment.re`, now over every form of type; 20 and 300 cases (the last 30 and 500). All readable, none claims more, none weak.
+
+#### every dynamic id appears in the printed segment (593)
+**Statement.** For every two types, the one known before the run and the one found by it: each part that is marked as learned is in the print. **Exceptions.** The hole of a malformed label with one piece.
+#### a wholly runtime-derived type has every tile green (613)
+**Statement.** If nothing was known before, every token of the type is marked as learned. **Exceptions.** Types that are unknown themselves are assumed away.
+#### a type identical to the static one dynamic_ids nothing (640)
+**Statement.** If both types are the same, nothing is marked. **Exceptions.** none. The name has lost its verb.
+#### a prepared type carries every id printing it consumes (674)
+**Statement.** For every type made ready for printing: the printer makes no new id. **Exceptions.** none.
