@@ -119,6 +119,10 @@ let zipper_law = (~mistyped, name) =>
     },
   );
 
+/* Equal up to the names of ids: also the spaces that each hole stands for. */
+let same_segment = (a, b) =>
+  Sexp.equal(canonical(Zipper.unzip(a)), canonical(Zipper.unzip(b)));
+
 let reads_as_whole = (~min_segment_size=?, text, ~root) => {
   let in_pieces =
     Haz3lcore.Parser.to_segment(~min_segment_size?, text, ~root);
@@ -131,7 +135,7 @@ let reads_as_whole = (~min_segment_size=?, text, ~root) => {
   let show =
     Option.value_map(~default="no parse", ~f=EditingPrelude.print_seg);
   same_zipper(text, ~root, typed)
-  && Option.equal(EditingPrelude.equal_segment, in_pieces, whole)
+  && Option.equal(same_segment, in_pieces, whole)
   || QCheck.Test.fail_reportf(
        "text:      %S\nin pieces: %S\nwhole:     %S",
        text,
