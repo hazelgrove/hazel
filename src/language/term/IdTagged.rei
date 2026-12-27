@@ -102,6 +102,9 @@ let with_names: (IdTag.names, t('a)) => t('a);
 let called: t('a) => list(IdTag.called);
 let with_called: (list(IdTag.called), t('a)) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
+/* A cast inserted by elaboration derives its id from the term it wraps. */
+let elab_ascription: (t('a), 'a) => t('a);
+let is_elab_ascription: (t('a), t('a)) => bool;
 type annotation_entry = IdTag.annotation_entry;
 /* What the nodes of a term are annotated with, in the order of a traversal.
    `annotated` has those with a lexeme, a mask or a leading plus, the latest

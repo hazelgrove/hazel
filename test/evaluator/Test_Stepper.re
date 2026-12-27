@@ -770,6 +770,7 @@ m.two@<Int>(4)|},
       "let id_all : poly a -> [a] -> [a] = typfun a -> fun l -> case l | [] => [] | h :: t => h :: id_all@<a>(t) end in id_all@<Int>([3])",
     ),
     no_marks_when_stepped(
+      ~speed=`Slow,
       "Stepper: a constructor's type in an unrolled polymorphic function",
       "type L(a) = + Nil + Cons(a, L(a)) in let copy : poly a -> L(a) -> L(a) = typfun a -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, copy@<a>(t)) end in copy@<Int>(Cons(5, Nil))",
     ),

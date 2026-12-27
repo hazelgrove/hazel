@@ -3827,14 +3827,13 @@ and uexp_to_info_map_core =
         | Var(_) => true
         | _ => false
         };
-      /* The evaluator records the proposition with its cast to Bool
-         if it needed one. Keep a well-typed proposition as written. */
-      let proposition = List.is_empty(e1'.program.inserted) ? e1 : e1_elab;
+      /* The runtime Boolean check belongs to the elaborated expression.
+         Quote the written proposition, even on rechecking. */
       let expected =
         named
           ? ImplicitQuantification.resolve_written(
               ctx,
-              Typ.fresh(ProofOf(proposition)),
+              Typ.fresh(ProofOf(without_inserted_ascription(e1))),
             )
           : syn;
       let p' = binder_info(~ana=expected, p);
@@ -3880,7 +3879,10 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
         ~elab_syn_ty=
-          ImplicitQuantification.resolve_written(ctx, Typ.temp(ProofOf(e))),
+          ImplicitQuantification.resolve_written(
+            ctx,
+            Typ.temp(ProofOf(without_inserted_ascription(e))),
+          ),
         ~marks=[],
         /* Evaluation records the theorem with its variables' values. */
         ~co_ctx=info.co_ctx,

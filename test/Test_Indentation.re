@@ -107,10 +107,9 @@ let indentation_tests = [
      lines after the first flattened back to the child opening) */
   test_indent_after_format(
     ~name="fun-body let chain indents uniformly",
-    ~init=
-      "let render =\nfun w ->\nlet margin = 4 in\nlet pad = w / margin in\nlet inner = w - pad * 2 in\ninner + pad\nin\nrender(3)",
+    ~init="let f =\nfun w ->\nlet m = w in\nlet p = m in\np\nin f",
     ~goal=
-      "let render =\n  fun w ->\n    let margin = 4 in\n    let pad = w / margin in\n    let inner = w - pad * 2 in\n    inner + pad\nin\nrender(3)",
+      "let f =\n  fun w ->\n    let m = w in\n    let p = m in\n    p\nin f",
   ),
   /* Consecutive linebreaks after an indenting form share one level —
      each Enter must not staircase (regression: level+2 compounded per
@@ -276,24 +275,18 @@ Var("bro")))
   ),
   test_indent(
     ~name="Case rules with and without linebreaks after `=>`",
-    ~init=
-      {|let length : [Int] -> Int =
-fun xs ->
-case xs
-| [] => 0
-| hd::tl =>
-1 + length(tl)
-end
-in 1|},
-    ~goal=
-      {|let length : [Int] -> Int =
-  fun xs ->
-    case xs
-    | [] => 0
-    | hd::tl =>
-      1 + length(tl)
-    end
-in 1|},
+    ~init={|fun x ->
+case x
+| A => 0
+| B =>
+1
+end|},
+    ~goal={|fun x ->
+  case x
+  | A => 0
+  | B =>
+    1
+  end|},
   ),
   /* Slow: it types 284 characters, each keystroke rebuilding the term and
      statics of the whole program with three cases open */

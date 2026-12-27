@@ -748,34 +748,39 @@ let known = [
   "let l = [$] in case l | [m] => * | _ => (0 : ?) end",
 ];
 
-let gen_with_hole: Gen.t(with_hole) = {
+let gen_hole_use = (~short): Gen.t(with_hole) => {
   open Gen;
-  let gen_literal_items = list_size(int_bound(2), gen_literal_item);
+  let gen_literal_items =
+    list_size(int_bound(short ? 1 : 2), gen_literal_item);
   let* before = gen_literal_items;
   let* after = gen_literal_items;
   let* s = gen_sig;
   let* s' = gen_sig;
   let* x = oneof_list(["x", "y"]);
   let* asked =
-    oneof_list([
-      "m." ++ x,
-      "(m : " ++ s ++ ")",
-      "(m : " ++ s ++ ")." ++ x,
-      "((m : " ++ s ++ ") : " ++ s' ++ ")",
-      "(let k : " ++ s ++ " = m in k)",
-      "(let k : " ++ s ++ " = m in 0)",
-      "(let k : ? = (m : " ++ s ++ ") in (k : " ++ s' ++ "))",
-      "([m] : [" ++ s ++ "])",
-      "(m, 0)",
-    ]);
+    short
+      ? return("m." ++ x)
+      : oneof_list([
+          "m." ++ x,
+          "(m : " ++ s ++ ")",
+          "(m : " ++ s ++ ")." ++ x,
+          "((m : " ++ s ++ ") : " ++ s' ++ ")",
+          "(let k : " ++ s ++ " = m in k)",
+          "(let k : " ++ s ++ " = m in 0)",
+          "(let k : ? = (m : " ++ s ++ ") in (k : " ++ s' ++ "))",
+          "([m] : [" ++ s ++ "])",
+          "(m, 0)",
+        ]);
   let* through_unknown = oneof_list_weighted([(4, true), (1, false)]);
   let* way =
-    through_unknown
-      ? oneof_list(
-          List.map(through_unknown_ways_before, ~f=w => w ++ "*")
-          @ through_unknown_around,
-        )
-      : oneof_list(known);
+    short
+      ? return(through_unknown ? "let m : ? = $ in " : "let m = $ in ")
+      : through_unknown
+          ? oneof_list(
+              List.map(through_unknown_ways_before, ~f=w => w ++ "*")
+              @ through_unknown_around,
+            )
+          : oneof_list(known);
   return({
     before,
     after,
@@ -786,6 +791,8 @@ let gen_with_hole: Gen.t(with_hole) = {
     through_unknown,
   });
 };
+
+let gen_with_hole = gen_hole_use(~short=false);
 
 let with_hole_filled = ({ before, after, use, _ }, item) =>
   String.substr_replace_all(
@@ -1038,11 +1045,12 @@ type declarations = {
   /* A path to one of their types. */
   asked: string,
 };
+let with_member_T = ty => "{ type T = " ++ ty ++ " }";
 let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
   open Gen;
   let* n = int_range(1, 4);
   let type_at = i => fst(List.nth_exn(own_types, from + i));
-  let type_T = i => "{ type T = " ++ type_at(i) ++ " }";
+  let type_T = i => with_member_T(type_at(i));
   let gen = i => {
     let ty = type_at(i);
     let with_T = type_T(i);
@@ -1078,6 +1086,12 @@ let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
     ]);
   let* first =
     oneof_list(["A = " ++ type_at(4), "A = " ++ type_T(4), "B = M"]);
+  /* The second set of declarations in prints_as_it_reads needs types
+     distinct from the first. Otherwise B = M can bind a new B to the
+     very same outer M, and a type check can't tell the two Bs apart. */
+  let outer =
+    from > 0 && List.is_empty(outer) && String.equal(first, "B = M")
+      ? [A_type("M = " ++ type_T(3))] : outer;
   let* rest = flatten_list(List.map(List.range(0, n), ~f=gen));
   let* asked =
     oneof_list(
@@ -1287,9 +1301,46 @@ let declarations_reported =
     )
   );
 
+/* Both Bs name the same M, so rechecking alone cannot tell whether
+   the printer confused them. Naming writes out the hidden B.T. */
+let same_definition =
+  test_case(
+    "A shadowed alias of the same type is written out",
+    `Quick,
+    () => {
+      let program = around =>
+        "type M = { type T = Float } in type B = M in "
+        ++ "module M = { type T = Int } in module M = { type T = Bool } in "
+        ++ "let v : B.T = 1.5 in "
+        ++ "let bad = { type B = M; module M = { type T = [Bool] }; let r = v } in "
+        ++ around("bad");
+      let shown = Option.value_exn(shown_type(program));
+      check(
+        string,
+        "The hidden B.T is written out",
+        "{ type B = M; module M:{ type T = [Bool] }; let r:Float }",
+        shown,
+      );
+      check(
+        list(string),
+        "Both Bs name the same type",
+        [],
+        errors(
+          parse_exp(
+            program(e =>
+              "("
+              ++ e
+              ++ " : { type B = M; module M : { type T = [Bool] }; let r : B.T })"
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
 /* A type is printed as it would be written where it is shown: read there, it is the
    same type, and what would be read as another has a tag. */
-let prints_as_it_reads = ((ds, ds', in_module)) => {
+let prints_as_it_reads = (((ds, values), ds', in_module)) => {
   let around = program_text(ds) ++ "let v : " ++ ds.asked ++ " = $ in ";
   let here = e =>
     in_module
@@ -1300,7 +1351,7 @@ let prints_as_it_reads = ((ds, ds', in_module)) => {
         ++ e("bad")
       : program_text(ds') ++ e("v");
   List.iter(
-    first_types,
+    values,
     ~f=((_, v)) => {
       let program = body =>
         String.substr_replace_all(around, ~pattern="$", ~with_=v)
@@ -1664,10 +1715,47 @@ let test_running_is_linear =
   );
 
 let drawn = width => QCheck.make(gen_drawn(width), ~print=show_drawn);
+/* The full law tries each possible value at the path it drew. For a
+   quick comparison, draw a single declaration of M.T with its value,
+   and another declaration to shadow it. */
+let shown_cases = (~short) => {
+  let group = from => {
+    Gen.(
+      if (short) {
+        let* (ty, _) as value =
+          oneof_list(List.take(List.drop(own_types, from), 5));
+        let t = with_member_T(ty);
+        let+ member = oneof_list([A_module(t), A_type("M = " ++ t)]);
+        (
+          {
+            outer: [],
+            declared: [member],
+            asked: "M.T",
+          },
+          [value],
+        );
+      } else {
+        let+ ds = gen_declarations(~from, ());
+        (ds, first_types);
+      }
+    );
+  };
+  QCheck.make(
+    Gen.triple(group(0), Gen.map(fst, group(5)), Gen.bool),
+    ~print=(((ds, _), ds', in_module)) =>
+    program_text(ds)
+    ++ "let v : "
+    ++ ds.asked
+    ++ " in "
+    ++ program_text(ds')
+    ++ (in_module ? "in a module" : "")
+  );
+};
+
 let tests = (
   "Evaluator.ModuleLaws",
   List.concat([
-    [test_running_is_linear, ...declarations_reported],
+    [test_running_is_linear, same_definition, ...declarations_reported],
     [
       Alcotest.test_case(
         "a cast on the sibling of a nested module",
@@ -1739,25 +1827,13 @@ let tests = (
       is_reported_the_same,
     ),
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=100,
       ~enough=50,
       "A type that is shown reads as it is, or has a tag",
-      QCheck.make(
-        Gen.triple(
-          gen_declarations(),
-          gen_declarations(~from=5, ()),
-          Gen.bool,
-        ),
-        ~print=((ds, ds', in_module)) =>
-        program_text(ds)
-        ++ "let v : "
-        ++ ds.asked
-        ++ " in "
-        ++ program_text(ds')
-        ++ (in_module ? "in a module" : "")
-      ),
-      prints_as_it_reads,
+      ~slow_cases=shown_cases(~short=false),
+      shown_cases(~short=true),
+      QuickAndSlow.count_applicable(prints_as_it_reads),
     ),
     QuickAndSlow.law(
       ~quick=3,
@@ -1782,12 +1858,17 @@ let tests = (
       whole_modules_do_not_wait,
     ),
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=100,
       ~enough=100,
       "A program gives around a hole that an item binds what it gives around a hole item, or waits",
-      QCheck.make(gen_with_hole, ~print=with_hole_filled(_, "?")),
-      binds_a_hole_as_a_hole_item,
+      ~slow_cases=
+        QCheck.make(gen_with_hole, ~print=with_hole_filled(_, "?")),
+      QCheck.make(
+        gen_hole_use(~short=true),
+        ~print=with_hole_filled(_, "?"),
+      ),
+      QuickAndSlow.count_applicable(binds_a_hole_as_a_hole_item),
     ),
   ]),
 );

@@ -770,9 +770,10 @@ let suggestible_tests = {
 let type_tests = (
   "TyDi.Types",
   [
-    tydi_test(
+    member_test(
       ~name="A hidden type of the result of a call",
-      ~code="let make : Int -> { type Ticket } = ? in let t : make(1).Ti¦",
+      ~prefix="let make : Int -> { type Ticket } = ? in ",
+      ~code="let t : make(1).Ti¦",
       ~expect=Some("cket"),
     ),
     member_test(
@@ -882,10 +883,10 @@ let type_tests = (
       ~expect=
         Some("module M = { type ListM(a) = (a, a) } in let x : M.ListM(¦?"),
     ),
-    tydi_test(
+    member_test(
       ~name="Another name for a module's type function",
-      ~code=
-        "module M = { type ListM(a) = (a, a); type Other = ListM } in let x : M.Ot¦",
+      ~prefix="module M = { type ListM(a) = (a, a); type Other = ListM } in ",
+      ~code="let x : M.Ot¦",
       ~expect=Some("her("),
     ),
     tydi_test(
@@ -903,10 +904,10 @@ let type_tests = (
       ~code="module M = { type ListM(a) = (a, a) } in let x : M.Li¦(Int)",
       ~expect=Some("stM"),
     ),
-    tydi_test(
+    member_test(
       ~name="A module's type of kind Type stands alone",
-      ~code=
-        "module M = { type ListM(a) = (a, a); type Single = Int } in let x : M.Si¦",
+      ~prefix="module M = { type ListM(a) = (a, a); type Single = Int } in ",
+      ~code="let x : M.Si¦",
       ~expect=Some("ngle"),
     ),
     tydi_test(

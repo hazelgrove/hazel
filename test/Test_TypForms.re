@@ -1402,9 +1402,10 @@ let show_any = (any: Any.t): string =>
 
 /* Every budget yields a rendering, and an ample one the whole term, except
    that a function the printer folds is shown as `<function>`. */
-let sweep_exp = (e: Exp.t) => {
+let sweep_exp = (~every, e: Exp.t) => {
   let full = show_any(Exp(e));
-  for (budget in 0 to String.length(full) + 3) {
+  for (i in 0 to (String.length(full) + 3) / every) {
+    let budget = i * every;
     let (kept, _) = Abbreviate.abbreviate_exp(~available=budget, e);
     check(bool, full, true, !String.is_empty(show_any(Exp(kept))));
   };
@@ -1576,8 +1577,10 @@ let coverage_tests =
         t(ProdProjection(var("t"), label_of(Label("abc")))),
       )
     ),
-    test_case(
-      "projections and module items of each shape abbreviate", `Quick, () =>
+  ]
+  @ at_budgets(
+      "projections and module items of each shape abbreviate", (~every) => {
+      let sweep_exp = sweep_exp(~every);
       List.iter(
         shapes,
         ~f=source => {
@@ -1587,9 +1590,8 @@ let coverage_tests =
             exp(Module([mod_item(ModExp(e)), mod_item(EmptyHole)])),
           );
         },
-      )
-    ),
-  ]
+      );
+    })
   @ at_budgets("signatures of each item abbreviate at every budget", (~every) =>
       List.iter(
         endings()

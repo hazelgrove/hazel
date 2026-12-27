@@ -877,6 +877,17 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
   | heads => List.for_all(~f=is_exp_only_head(~host), heads)
   };
 
+/* Would the reader keep this printed expression whole in a hole of
+   the host sort? Check the root forms, as in all_exp_only. */
+let hosts_expression = (~host, seg: Segment.t) =>
+  try({
+    let roots = Segment.skel(seg) |> Skel.root |> Aba.get_as;
+    let pieces = Array.of_list(seg);
+    List.for_all(roots, ~f=i => is_exp_only_head(~host, head(pieces[i])));
+  }) {
+  | Skel.Nonconvex_segment => false
+  };
+
 /* What an operator joins among the items of a module or a signature: a `?`
    there is a hole of an expression, as the hole that a missing operand leaves
    is. */
@@ -972,6 +983,60 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
   typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
 };
 
+/* Skel gives grout in a module the precedence of a missing semicolon.
+   When the pieces after a definition still have the sort of its body,
+   the missing operator belongs inside the body instead. Group it there
+   before recording term ranges. A stray hole or invalid token, and a
+   following declaration, still start separate items. */
+let module_body = (skel: Skel.t, level: level): Skel.t =>
+  switch (skel) {
+  | Bin(Pre(header, body), (ops, middle) as join, last)
+      when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
+    /* The modifier takes a Mod operand. Only the definition inside it
+       can take another expression or type into its body. In particular,
+       a following Mod starts a new item even without the semicolon. */
+    let group = (header, body) => {
+      let first = level.pieces[Aba.first_a(header)];
+      let (_, sort) = Piece.nib_sorts(first);
+      let in_body = part =>
+        switch (level.pieces[Aba.first_a(Skel.root(part))]) {
+        | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+        | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+        };
+      if (Sort.equal(fst(Piece.sort(first)), Mod)
+          && !Sort.equal(sort, Mod)
+          && in_body(last)
+          && List.for_all(middle, ~f=in_body)) {
+        Some(Skel.Pre(header, Bin(body, join, last)));
+      } else {
+        None;
+      };
+    };
+    let grouped =
+      switch (level.pieces[Aba.first_a(header)], body) {
+      | (Tile({ form: Compound(Private | Readonly), _ }), Pre(inner, def)) =>
+        Option.map(group(inner, def), ~f=inner => Skel.Pre(header, inner))
+      | _ => group(header, body)
+      };
+    Option.value(grouped, ~default=skel);
+  /* Only a definition followed by grout can lose part of its body. */
+  | _ => skel
+  };
+
+let module_definition: unsorted => option(TermBase.Mod.term) =
+  fun
+  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
+    Some(ModLet(Plain, p, e))
+  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
+    Some(ModuleMod(Plain, mp, e))
+  /* ModType: type t = T - the tpat is inside the tile, type is the body */
+  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
+    Some(ModType(Plain, tp, ty))
+  /* No other form binds a name in a module. */
+  | _ => None;
+
 let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {
   | Drv(drv) =>
@@ -991,7 +1056,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
   | Exp => Exp(exp(unsorted(Exp, skel, level)))
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
+  | Mod => Mod(mod_(unsorted(Mod, module_body(skel, level), level)))
   | Sig => Sig(sig_(unsorted(Sig, skel, level)))
   | MPat => MPat(mpat(unsorted(MPat, skel, level)))
   | Label =>
@@ -1281,7 +1346,22 @@ and exp = unsorted => {
 }
 and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   let ret = (tm: Exp.term) => (tm, []);
-  let hole = unsorted => Exp.hole(hole_kids(unsorted));
+  /* An orphan closer can enclose a module definition in expression
+     parens. Keep the whole item, with secondary on the outer hole only. */
+  let hole = (tm: unsorted): Exp.term =>
+    switch (module_definition(tm)) {
+    | Some(item) =>
+      let ids = ids(tm);
+      let m =
+        IdTagged.mk(
+          ~incomplete=get_incomplete(ids),
+          ids,
+          IdTagged.IdTag.empty_secondary,
+          item,
+        );
+      MultiHole([Mod(m)]);
+    | None => Exp.hole(hole_kids(tm))
+    };
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -2070,6 +2150,9 @@ and tpat_term: unsorted => TPat.term = {
     | _ => Some([tp])
     };
   fun
+  | tm when all_exp_only(~host=Sort.TPat, tm) =>
+    /* Keep the expression's delimiters, as in pat_term. */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2201,6 +2284,11 @@ and mod_term: unsorted => TermBase.Mod.term = {
     };
   };
   fun
+  | Pre(_) as tm =>
+    switch (module_definition(tm)) {
+    | Some(item) => item
+    | None => as_mod_exp(tm)
+    }
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2227,19 +2315,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
-  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
-    ret(ModLet(Plain, p, e))
-  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
-    ret(ModuleMod(Plain, mp, e))
-  /* ModType: type t = T - the tpat is inside the tile, type is the body */
-  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(ModType(Plain, tp, ty))
   /* Wrap as ModExp whenever `exp` can form a real term (including
      `e:T` = Bin(Exp, Typ)); only true leftovers become a hole, which
      flatten_mod would split into separate items. */
-  | (Bin(_) | Pre(_) | Post(_)) as tm => ret(as_mod_exp(tm));
+  | (Bin(_) | Post(_)) as tm => ret(as_mod_exp(tm));
 }
 and sig_ = unsorted => {
   let (term, ids) =
@@ -2281,6 +2360,21 @@ and sig_term: unsorted => TermBase.Sig.term = {
     | Some(op) =>
       set_lexeme(op);
       Sig.hole(joined_by_op(kids));
+    /* A gap can join a stranded expression to an explicit `?`, now
+       molded as a signature item. Keep the operands of that one broken
+       expression together. A declaration or a semicolon still splits it. */
+    | None
+        when
+          List.exists(kids, ~f=is_exp_kid)
+          && List.for_all(
+               root_heads(tm),
+               ~f=
+                 fun
+                 | F(Tok(" ")) => true
+                 | _ => false,
+             ) =>
+      let operands = joined_by_op(kids);
+      Sig.hole(List.for_all(operands, ~f=is_exp_kid) ? operands : kids);
     | None => Sig.hole(kids)
     };
   };
@@ -2343,6 +2437,9 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
   let hole = unsorted => MPat.hole(hole_kids(unsorted));
   fun
+  | tm when all_exp_only(~host=Sort.MPat, tm) =>
+    /* Keep the expression's delimiters, as in pat_term. */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])
@@ -2630,10 +2727,39 @@ let go_impl =
   };
 };
 
+/* An entry holds a program and its parse, and every edit makes a new program,
+   so only a few large ones are kept. Many small ones are asked for at once:
+   the code blocks of a lesson at every draw, an exercise's cells at every key.
+   Every table of whole programs is made here, so all obey the same bounds.
+   [is_large] is asked of a new entry's key and value, never on a hit. */
+let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
+  open Core.Hash_queue;
+  let table = () => create(Core.Hashtbl.Hashable.poly);
+  let (small, large) = (table(), table());
+  key =>
+    switch (lookup_and_move_to_back(small, key)) {
+    | Some(value) => value
+    | None =>
+      switch (lookup_and_move_to_back(large, key)) {
+      | Some(value) => value
+      | None =>
+        let value = f(key);
+        let (table, bound) =
+          is_large(key, value) ? (large, 8) : (small, 64);
+        if (length(table) >= bound) {
+          ignore(dequeue_front(table));
+        };
+        ignore(enqueue_back(table, key, value));
+        value;
+      }
+    };
+};
+
+let is_large_seg = Segment.has_more_pieces(~than=1000);
+
 let go =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=1000,
+  memo_by_size(
+    ~is_large=(seg, _) => is_large_seg(seg),
     go_impl(~masks=Id.Map.empty),
   );
 
@@ -2725,46 +2851,48 @@ let semantic_source = (z: Zipper.t): Segment.t =>
    earlier result as is, so ids minted during completion (grout) are stable
    across caret moves rather than fresh on each call. */
 let of_semantic_source =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=16,
+  memo_by_size(
+    ~is_large=(_, (is_large, _)) => is_large,
     (seg: Segment.t) => {
       let (completed, records) = CanonicalCompletion.for_make_term(seg);
       let masks = CanonicalCompletion.masks_of_records(records);
+      /* Completion can rebuild unchanged tiles. Share the original
+         segment unless a gap, missing shard or owed space changed it. */
+      let completed =
+        Id.Map.is_empty(masks) && Poly.equal(completed, seg)
+          ? seg : completed;
+      /* When completion found no missing shards, reuse go's parse rather than
+         building and retaining a second copy of the same whole-program parse. */
+      let parsed =
+        Id.Map.is_empty(masks) ? go(completed) : go_impl(~masks, completed);
       (
-        go_impl(~masks, completed),
-        {
-          source: seg,
-          completed,
-        },
+        is_large_seg(seg),
+        (
+          parsed,
+          {
+            source: seg,
+            completed,
+          },
+        ),
       );
     },
   );
 
-let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
-  /* Semantic terms come from the canonical completion of the visible
-   * segment (caret-independent, provenance-recorded), replacing the
-   * old caret-sensitive missing-shard dump. The ~root parameter matches the
-   * dev signature; completion is invoked at Exp. */
-  let _ = root;
-  of_semantic_source(semantic_source(z));
-};
-
-/* Keyed on the (zipper, root) pair. Memoizing the curried function on the
-   zipper alone cached only its partial application, so every call reran
-   completion and MakeTerm (Tutorial's stitch does, on every calculate).
-   Results are whole-program terms and maps, hence the small bound. This
-   outer memo only saves a repeat semantic_source on an equal zipper; the
-   caret-move win comes from of_semantic_source. root is part of the key
-   but ignored by the body (completion is always at Exp), so different roots
-   hold separate entries with equal results. */
+/* Keyed on the zipper. Memoizing the curried function on the zipper alone
+   cached only its partial application, so every call reran completion and
+   MakeTerm (Tutorial's stitch does, on every calculate). This outer memo
+   only saves a repeat semantic_source on an equal zipper; the caret-move
+   win comes from of_semantic_source.
+   Semantic terms come from the canonical completion of the visible segment
+   (caret-independent, provenance-recorded), always at Exp, so ~root goes
+   unused. */
 let from_zip_for_sem_with_completion = {
-  let memo =
-    Core.Memo.general(
-      ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=16, ((z, root)) =>
-      from_zip_for_sem_with_completion(z, ~root)
+  let of_zipper =
+    memo_by_size(
+      ~is_large=(_, (is_large, _)) => is_large,
+      z => of_semantic_source(semantic_source(z)),
     );
-  (z, ~root) => memo((z, root));
+  (z: Zipper.t, ~root as _: Sort.t) => snd(of_zipper(z));
 };
 
 let from_zip_for_sem = (z, ~root) =>

@@ -247,14 +247,24 @@ and judge_form = (scope, ctx, ty) => {
                 term: TypTuple(slots),
               }
             };
-          let ap = rewrap(TypParamAp(Lazy.force(fn.typ), arg));
-          Option.is_some(
-            TypKind.apply_slots(
-              Lazy.force(fn.kind),
-              Lazy.force(slot_kinds),
-            ),
-          )
-            ? ap : at_unknown_args(scope, ctx, ap);
+          let callee = Lazy.force(fn.typ);
+          let ap = rewrap(TypParamAp(callee, arg));
+          switch (
+            TypKind.apply_slots(Lazy.force(fn.kind), Lazy.force(slot_kinds))
+          ) {
+          | None => at_unknown_args(scope, ctx, ap)
+          | Some(Unknown) when TypDeferral.has_deferral(arg) =>
+            /* A hole applied to deferred arguments is a hole (Typ.beta).
+               Expose it even under recursion before a deferred slot can
+               turn (rec R -> ?)(_) into an abstraction of kind Type -> ?. */
+            switch (Typ.unfold_recursive(ctx, callee)) {
+            /* An unsuccessful projection can also produce an unknown.
+               A free name or a loop has no such definition. */
+            | Some(head) when Typ.is_unknown(head) => head
+            | _ => ap
+            }
+          | Some(_) => ap
+          };
         }),
     };
   | Rec(tp, body) =>
@@ -290,22 +300,8 @@ and as_proper = (scope, ctx, { kind, typ }): Typ.t =>
     /* The judged type and not the written one, as what the `?` holds is
        normalized with it. */
     | Arrow(_) => at_unknown_args(scope, ctx, Lazy.force(typ))
-    | Type => Lazy.force(typ)
-    | Unknown =>
-      /* A deferred slot normally makes an abstraction. When the
-         callee unfolds to a hole, as in (rec T -> ?)(_), keep the
-         gradual result of applying a hole even after normalization.
-         A free head or a loop has no such definition. Unknown kind
-         alone is no reason to erase an application. */
-      let ty = Lazy.force(typ);
-      switch (Typ.term_of(Typ.strip_wrappers(ty))) {
-      | TypParamAp(_, arg) when TypDeferral.has_deferral(arg) =>
-        switch (Typ.unfold_recursive(ctx, Typ.callee(ty))) {
-        | Some({ term: Unknown(Hole(EmptyHole)), _ } as hole) => hole
-        | _ => ty
-        }
-      | _ => ty
-      };
+    | Type
+    | Unknown => Lazy.force(typ)
     };
   }
 /* The kind of a type that has been judged: only that is reduced to find it. */
