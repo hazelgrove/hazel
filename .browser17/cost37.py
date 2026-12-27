@@ -51,7 +51,8 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__cells37=[];window.__phases37=[];window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__parseChecks37=[];window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
+    p.evaluate('window.__nestedCalls=[];window.__cells37=[];window.__phases37=[];window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__parseChecks37=[];window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
+    p.evaluate("v=>window.__allowTail37=v",kind=='preserve')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -75,7 +76,7 @@ def step(p,kind,keys):
     early=[r for r in refresh if r['t']<t[-1]]
     w=p.evaluate('__work.slice()')
     s=source(p)
-    return dict(cells=p.evaluate('__cells37'),phases=p.evaluate('__phases37'),identity=p.evaluate('__idStats37'),tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
+    return dict(nested=p.evaluate('__nestedCalls'),cells=p.evaluate('__cells37'),phases=p.evaluate('__phases37'),identity=p.evaluate('__idStats37'),tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
                 lost=len(pre.keys()-post.keys()),delays=p.evaluate('__delays.slice()'),
                 early=len(early),repeat=len(refresh)-1-len(early),
                 early_runs=sum(0 for x in early),
@@ -92,6 +93,7 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
+       window.__method37=v.split('-')[0];
        window.__hiddenDS37=v.includes('HiddenDS');
        window.__userDS37=v.includes('UserDS');
        window.__stable37=v.includes('Stable');
@@ -106,10 +108,10 @@ def session(b,policy,name,trial):
        window.__slots37=v.includes('Slots');
        window.__hits37=0;
        v=v.split('-')[0];
-       window.__ds=v==='DefStatics';
+       window.__ds=true;
        window.__mode37=v==='Standing'?2:v==='Prefix'?1:0;
        window.__profile=true;
-       window.__memo37=!['DefStatics','monolithic'].includes(v);
+       window.__memo37=false;
        window.__nested=['Nested','Combined','Prefix','Standing','TraceCombined'].includes(v);
        window.__prune=['Prune','Combined','Prefix','Standing','TraceCombined'].includes(v);
        window.__parts=[];
@@ -134,7 +136,7 @@ def session(b,policy,name,trial):
                 assert all(all(x.values()) for x in r['parseChecks']),r['parseChecks']
                 assert p.evaluate("(!__checkSyntax37 || __checkSyntax37()) && __assertions37.every(f=>f())"),'parser output changed'
                 r['audit']=p.evaluate("Object.fromEntries(Object.entries(__audit37).map(([k,f])=>[k,f()]))")
-                print('AUDIT',policy,kind,r['cuts'],r['evaluated'],r['audit'])
+                print('AUDIT',policy,kind,r['nested'],r['cuts'],r['evaluated'],r['audit'])
             rows.append(r)
             if trial==0: print("STEP",name,cap,kind,repr(r['tail'][-32:]),r['paths'],r['diag'],round(r['settled']))
             return r['sha']
@@ -142,29 +144,20 @@ def session(b,policy,name,trial):
         def checked(kind,keys,expected):
             assert run(kind,keys)==digest(expected), (kind,source(p)[:55],source(p)[-55:])
             print('OK',policy,kind,rows[-1]['diag'],round(rows[-1]['elapsed']))
-        checked('last',['2'],s+'2')
-        checked('last',['3'],s+'23')
-        checked('last undo',[undo],s+'2')
-        checked('last redo',[redo],s+'23')
-        checked('last',['4'],s+'234')
-        suffix=s+'234'
-        with open('tail.jsonl','a') as out:
-            print(json.dumps(dict(name=name,trial=trial,policy=policy,chars=len(s),rows=rows,before=before,original=digest(s))),file=out)
         p.keyboard.press('Control+Home')
         p.wait_for_timeout(450)
         for _ in range(len('let a0 = 1')):p.keyboard.press('ArrowRight')
         p.wait_for_timeout(800)
-        first=lambda k:suffix.replace('a0 = 1 in','a0 = '+k+' in',1)
-        checked('first',['2'],first('12'))
-        checked('first',['3'],first('123'))
-        checked('first undo',[undo],first('12'))
-        checked('first redo',[redo],first('123'))
-        checked('first',['4'],first('1234'))
-        if name=='chain400':
-            checked('invalid',['x'],first('1234x'))
-            checked('recover',[undo],first('1234'))
+        first=lambda k:s.replace('a0 = 1 in','a0 = '+k+' in',1)
+        for digit in ['2','3','4']:
+            checked('preserve',[digit],first('1234'[:int(digit)]))
+        p.evaluate("navigator.clipboard.writeText('.5')")
+        checked('float',['Control+v'],first('1234.5'))
+        checked('int',[undo],first('1234'))
+        checked('float',[redo],first('1234.5'))
+        checked('int',[undo],first('1234'))
         for r in rows: print('RESULT',policy,r['kind'],round(sum(r['checks']),2),r['evaluated'],r['reuses'],r['tails'],round(r['settled']))
-        assert all(int(policy.startswith('DefStatics')) in r['paths'] for r in rows)
+        assert all(1 in r['paths'] for r in rows)
         p.wait_for_timeout(1050)
         assert 'Exception during' not in p.locator('body').inner_text()[:240]
         return dict(initial=initial,name=name,gap=gap,chars=len(s),cap=cap,policy=policy,trial=trial,original=digest(s),rows=rows,before=before,after=heap(cdp))
@@ -267,39 +260,6 @@ if(globalThis.__cut37 && c===0 && bO>1 && old37 && memo37[c] &&
 return step37''')
 # Compare on the identical parsed, stitched term, after the timed frame.
 patch('if(i)c_O(c_M(a,g,m));return m','''if(i)c_O(c_M(a,g,m));
-if(globalThis.__audit37 && EX[1] && a[1]){
-  globalThis.__audit37[EX[1]]=function(){
-    var ref37=ayn(0,function(){return b0e(a,By(g),l)});
-    function diag37(ans){
-      var out=[];
-      for(var kind of [4,5])for(var ids=ans[kind];ids;ids=ids[2]){
-        var rec=bi(ids[1],ans[3]);
-        if(!rec)throw Error("missing diagnostic");
-        var item=rec[1],v=item[1],tag=item[0];
-        var marks=tag===0?v[5]:ajW(item);
-        var warnings=tag===3?v[9]:tag===4?v[7]:tag===1||tag===2?v[12]:0;
-        out.push([0,kind,ids[1],tag,marks,warnings])
-      }
-      return out
-    }
-    function compare37(x,y){
-      var todo=[[x,y,'']],seen=new WeakMap(),count=0;
-      while(todo.length){
-        var [u,v,path]=todo.pop();count++;
-        if(u===v)continue;
-        if(!Array.isArray(u)||!Array.isArray(v)||u.length!==v.length){
-          if(XD(u,v))continue;
-          return {ok:false,path:path.slice(-100),x:String(Array.isArray(u)?'len'+u.length:u).slice(0,60),y:String(Array.isArray(v)?'len'+v.length:v).slice(0,60)}
-        }
-        if(seen.get(u)===v)continue;seen.set(u,v);
-        for(var ii=u.length-1;ii>=0;ii--)todo.push([u[ii],v[ii],path+'.'+ii])
-      }
-      return {ok:true,count}
-    }
-    var actual=diag37(m),expected=diag37(ref37);
-    return {diag:compare37(actual,expected),elab:compare37(m[2],ref37[2]),n:actual.length,expected:expected.length,root:m[2][1][0]}
-  }
-}
 return m''')
 
 
@@ -308,7 +268,7 @@ return m''')
 patch('bN=u,bM=0;for(;;){var','''tailKey37=EX[1]+"/"+aL(0,X(u)),cache37=globalThis.__tails37,
 prevTail37=cache37&&cache37.get(tailKey37),source37=globalThis.__source37,
 same37=prevTail37 && source37 && source37===prevTail37.source && globalThis.__idStats37.preserved,
-fast37=prevTail37 && (prevTail37.body===ko?(globalThis.__idStats37.identity++,true):same37?(globalThis.__idStats37.key=(globalThis.__idStats37.key||0)+1,true):(globalThis.__idStats37.fallback++,XD(prevTail37.body,ko))),
+fast37=globalThis.__allowTail37 && prevTail37 && (prevTail37.body===ko?(globalThis.__idStats37.identity++,true):same37?(globalThis.__idStats37.key=(globalThis.__idStats37.key||0)+1,true):(globalThis.__idStats37.fallback++,XD(prevTail37.body,ko))),
 bN=u,bM=0;
 if(same37 && globalThis.__audit37)globalThis.__assertions37.push(function(){return !!XD(prevTail37.body,ko)});
 for(;;){var''')
@@ -477,7 +437,13 @@ local37=globalThis.__local37,
 skip37=globalThis.__skip37 && local37 && local37.zip===d,
 g=skip37?[0,bZN(e,f)[1],local37.term]:c9$(e,u,f),
 t237=performance.now(),k=g[1],n=p(j,g[2]),t337=performance.now(),
-c=b0e(o,By(d),n),q=By(d),t437=performance.now();
+c=(function(){
+  var val;globalThis.__config37=o;
+  globalThis.__inHidden37=globalThis.__lane37===2;
+  try{val=b0e(o,By(d),n)}finally{globalThis.__inHidden37=false}
+  if(globalThis.__audit37 && globalThis.__lane37)saveAudit37(o,d,n,val,globalThis.__lane37);
+  return val
+})(),q=By(d),t437=performance.now();
 if(globalThis.__phases37)globalThis.__phases37.push({
   source:t137-t037,semantic:t237-t137,stitch:t337-t237,
   result:t437-t337,skipped:!!skip37,same:n===g[2],
@@ -505,9 +471,83 @@ patch("c=amF(d,aK),e=b[2],f=b[1];function",
       "ds37=fK.__ds||(d?fK.__hiddenDS37:fK.__userDS37),c=amF(d,aK),e=b[2],f=b[1];function")
 patch("[0,fK.__ds?1:0]", "[0,ds37?1:0]")
 patch("a=0;return ayn(a,h)},aa);",'''a=0;
-var startCell37=performance.now(),answerCell37=ayn(ds37?0:a,h);
+var startCell37=performance.now(),answerCell37;
+globalThis.__lane37=d?2:1;
+try{answerCell37=ayn(ds37?0:a,h)}finally{globalThis.__lane37=0}
 if(fK.__cells37 && $===2)fK.__cells37.push({hidden:d,ds:!!ds37,ms:performance.now()-startCell37});
 return answerCell37},aa);''')
+patch('function\nb0e(a,b,c){', '''function saveAudit37(a,g,l,m,lane37){
+  globalThis.__audit37[lane37]=function(){
+    var history=beP[1],ref37;
+    try{beP[1]=0;ref37=ayn(0,function(){return b0e(a,By(g),l)})}
+    finally{beP[1]=history}
+    function diag37(ans){
+      var out=[];
+      for(var kind of [4,5])for(var ids=ans[kind];ids;ids=ids[2]){
+        var rec=bi(ids[1],ans[3]);
+        if(!rec)throw Error("missing diagnostic");
+        var item=rec[1],v=item[1],tag=item[0];
+        var marks=tag===0?v[5]:ajW(item);
+        var warnings=tag===3?v[9]:tag===4?v[7]:tag===1||tag===2?v[12]:0;
+        out.push([0,kind,ids[1],tag,marks,warnings])
+      }
+      return out
+    }
+    function compare37(x,y){
+      var todo=[[x,y,'']],seen=new WeakMap(),count=0;
+      while(todo.length){
+        var [u,v,path]=todo.pop();count++;
+        if(u===v)continue;
+        if(!Array.isArray(u)||!Array.isArray(v)||u.length!==v.length){
+          if(XD(u,v))continue;
+          return {ok:false,path:path.slice(-100),x:String(Array.isArray(u)?'len'+u.length:u).slice(0,60),y:String(Array.isArray(v)?'len'+v.length:v).slice(0,60)}
+        }
+        if(seen.get(u)===v)continue;seen.set(u,v);
+        for(var ii=u.length-1;ii>=0;ii--)todo.push([u[ii],v[ii],path+'.'+ii])
+      }
+      return {ok:true,count}
+    }
+    var actual=diag37(m),expected=diag37(ref37);
+    var first=globalThis.__parsed37.term[1][2],info=wI(X(first),m[3]),typ=info&&info[1][6];
+    if(!globalThis.__types37)globalThis.__types37={};
+    var initial=globalThis.__types37[lane37]||(globalThis.__types37[lane37]=typ);
+    return {hasType:!!info,sameType:!!XD(typ,initial),diag:compare37(actual,expected),elab:compare37(m[2],ref37[2]),n:actual.length,expected:expected.length,root:m[2][1][0]}
+  }
+}
+function
+b0e(a,b,c){''')
+# Run the same DefStatics editor and wrapper for every policy. Intercept
+# only the root of the generated chain in the hidden answer binding.
+patch('var todo=[],result=visit37(s,b,c,bP,e,f,g,u,i);','''
+  var win=globalThis,parsed=win.__parsed37,method=win.__method37;
+  if(win.__inHidden37 && parsed && !win.__inside37 && u[1][0]===16 &&
+     r(H,X(u),X(parsed.term))){
+    var start=performance.now(),out,stats={method},oldCounts=[aU0[1],c_w[1]];
+    win.__inside37=true;
+    try{
+      if(method==='NestedDS'){
+        var prev=win.__innerDS37,probes=e?e[1]:bD;
+        if(prev && (!XD(prev.ctx,s)||!XD(prev.probes,probes)||!XD(prev.expected,b)))prev=null;
+        var visits=win.__workDS37.visited;
+        var chain=bZ_(win.__config37,probes,function(){return 0},0,1,
+                      prev?prev.items:0,0,0,s,bZ0(u));
+        var built=bZ7(probes,0,0,prev?[0,[0,prev.summary,prev.map]]:0,chain[1],chain[2]);
+        var root=wI(X(u),built[2]);
+        if(!root || !built[1] || !built[1][1][6])throw Error('missing nested answer');
+        win.__innerDS37={ctx:s,probes,expected:b,items:chain[1],summary:built[1],map:built[2]};
+        out=[0,root[1],built[1][1][6][1],azC(i,built[2])];
+        stats.visited=win.__workDS37.visited-visits;
+        stats.analyzed=aU0[1]-oldCounts[0];stats.warm=!!prev;
+        aU0[1]=oldCounts[0];c_w[1]=oldCounts[1]
+      }else if(method==='Prefix'||method==='Standing'){
+        out=ayn(1,function(){return c1i(s,b,c,bP,e,f,g,u,i)})
+      }else out=c1i(s,b,c,bP,e,f,g,u,i);
+      stats.ms=performance.now()-start;
+      if(win.__nestedCalls)win.__nestedCalls.push(stats);
+      return out
+    } finally{win.__inside37=false}
+  }
+  var todo=[],result=visit37(s,b,c,bP,e,f,g,u,i);''')
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
@@ -517,8 +557,8 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    both='Standing-ReuseSlotsCutTailIdentityPartial'
-    policies=['DefStatics-IdentityPartial','DefStatics-IdentityPartialStable',both+'HiddenDS',both+'UserDS',both]
+    suffix='-ReuseSlotsCutTailIdentityPartialStable'
+    policies=[m+suffix for m in ('Original','Prefix','Standing','NestedDS')]
     for trial in range(1):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
@@ -533,7 +573,7 @@ with sync_playwright() as pw:
                     prev=check
                     if not trial and not policy.startswith('DefStatics'):
                         for row in result['rows']:
-                            assert set(row['audit'])==({'1'} if 'HiddenDS' in policy else {'2'} if 'UserDS' in policy else {'1','2'})
+                            assert set(row['audit'])=={'1','2'} and row['nested'],row['nested']
                             for cell in row['audit'].values():
                                 assert cell['elab']['ok'] and cell['diag']['ok'] and cell['root']==16,cell
                 except Exception:
