@@ -574,23 +574,12 @@ let add_shared =
       model: Model.t,
     )
     : Model.t => {
-  /* zipper: "" = the intentional text path (share links carry only
-     text); a non-empty sentinel would take the sexp arm and print the
-     stale-serialization warning on every share-link load */
+  /* Share carries editor text. Supply the writer's newline that the
+     backup reader removes, even when the editor ends in a newline. */
   let editor =
-    CellEditor.Model.unpersist(
-      ~settings,
-      {
-        editor: {
-          root: Exp,
-          zipper: {
-            zipper: "",
-            backup_text: text,
-          },
-        },
-        result: EvalResult.Model.init |> EvalResult.Model.persist,
-      },
-    );
+    PersistentZipper.of_text(text ++ "\n")
+    |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+    |> CellEditor.Model.unpersist(~settings);
   let shared = CellEditor.Model.to_string(editor);
   let holds_shared = (sp: Scratchpad.t) => {
     let sp =
