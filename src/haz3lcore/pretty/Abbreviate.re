@@ -110,7 +110,7 @@ let hole = (x: Any.t): Any.t =>
   /* A type variable also works in a sum's name position. Keep actual
      unknown types distinguishable from cuts in the display. */
   | Typ(_) => typ(flat_ellipses)
-  | TPat(_) => TPat(IdTagged.fresh(EmptyHole: TPat.term))
+  | TPat(_) => TPat(TPat.fresh(Var(TyVar.of_written(flat_ellipses))))
   | Label(_) => label(flat_ellipses)
   /* As the item that stands for the rest of them: see [sequence]. */
   | Mod(_) => Mod(IdTagged.fresh(Invalid(flat_ellipses): Mod.term))
@@ -654,20 +654,11 @@ let token = (node: Any.t): option(int => Any.t) => {
   };
 };
 
-/* Keep reservations for short lists of applications and nested lists.
-   Otherwise try whole prefixes before opening individual items. */
+/* A list tries whole prefixes before opening individual items. */
 let batch_first = (~cleanup, node: Any.t) =>
   switch (node) {
-  | Exp({ term: ListLit(([first, ..._] as xs, _)), _ }) =>
-    let first = value(cleanup, first);
-    let reserve =
-      switch (first.term) {
-      | Ap(Forward, fn, _) => is_constructor(cleanup, fn)
-      | Constructor(_)
-      | ListLit(_) => true
-      | _ => false
-      };
-    reserve && list_length(xs) <= 8 ? None : Some(first);
+  | Exp({ term: ListLit(([first, ..._], _)), _ }) =>
+    Some(value(cleanup, first))
   | _ => None
   };
 
