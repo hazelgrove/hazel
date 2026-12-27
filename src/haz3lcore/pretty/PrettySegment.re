@@ -334,10 +334,16 @@ let restore_breaks =
     | [p, ..._] => Piece.is_linebreak(p)
     | [] => false
     };
-  /* n breaks before the next piece. If layout broke here, its indentation
-     stays: a line without it can end an unfinished part. */
+  /* n breaks before the next piece. A line that is not deep enough can end
+     an unfinished part, so keep the indentation if layout broke here, and
+     else, in the middle of a row, go deeper than the row. */
   let breaks = (n, acc) => {
-    (after_break(acc) ? List.take_while(acc, ~f=Piece.is_space) : [])
+    let row = List.take_while(acc, ~f=p => !Piece.is_linebreak(p));
+    let indent = List.take_while(List.rev(row), ~f=Piece.is_space);
+    let deeper = after_break(acc) ? 0 : indent_unit;
+    List.init(List.length(indent) + deeper, ~f=_ =>
+      Piece.secondary(Secondary.mk_space(Id.mk()))
+    )
     @ List.init(n, ~f=_ => Piece.secondary(Secondary.mk_newline(Id.mk())))
     @ List.drop_while(acc, ~f=Piece.is_whitespace);
   };

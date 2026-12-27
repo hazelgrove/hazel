@@ -760,7 +760,13 @@ let tests = [
         ~auto_indent=false,
         ~expected="case x\n| 1 =>\n  # one #\n  f(1)\n 4",
         "a comment on its own line stays inside an unfinished case",
-        "case x\n| 1 =>\n  # one #\n  f(1)\n4",
+        "case x\n| 1 =>\n  # one #\n  f( 1)\n4",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="[\n  (\n    # one #\n    f(1)\n   4\n]",
+        "a comment on its own line stays inside an unfinished pair",
+        "[(\n  # one #\n  f( 1)\n4]",
       ),
       example(
         ~auto_indent=false,
