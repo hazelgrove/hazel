@@ -558,7 +558,13 @@ let as_typed =
           let mold = Tile.mold(t);
           let opens_the_same = token => {
             let (_, label, _) = Form.Expansion.typed(place, token);
-            List.equal(String.equal, label, Tile.label(t));
+            /* A complete expression is also a module member. With its
+               `in` already present, a let need not open a ModLet. */
+            List.equal(String.equal, label, Tile.label(t))
+            || place.local == Mod
+            && t.sort == Exp
+            && Tile.is_complete(t)
+            && Form.is_compound(Tile.label(t), place.local);
           };
           let shard = (before, i) => {
             let token = Tile.token(t, i);
