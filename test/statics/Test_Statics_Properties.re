@@ -217,42 +217,39 @@ let syn_and_elab_of =
   | None => None
   };
 
+/* A fresh check of the elaborated part in its original context and
+   expected type should give its recorded type, up to recursive unfolding. */
+let recheck_part = (info_map, sub) => {
+  open Util.OptUtil.Syntax;
+  let normalize = (ctx, ty) => Typ.normalize(ctx, ty) |> Typ.all_ids_temp;
+  let* (recorded, ana, ctx, elab) = syn_and_elab_of(info_map, sub);
+  switch (safe_statics(~ctx, ~ana, elab)) {
+  | `Skip => None
+  | `Ok(fresh, _) =>
+    let* info = Statics.Map.lookup_exp(Exp.rep_id(elab), fresh);
+    let parent_ty = normalize(ctx, recorded);
+    let fresh_ty = normalize(info.typ_ctx, info.elab_syn_ty);
+    RecursiveTypeEquality.equal(parent_ty, fresh_ty)
+      ? None
+      : Some({
+          sub,
+          parent_ty,
+          fresh_ty,
+        });
+  };
+};
+
 let differing_subs =
-    (~keep_expectation=true, info_map: Statics.Map.t, exp: Language.Exp.t)
-    : list(syn_disagreement) => {
+    (info_map: Statics.Map.t, exp: Language.Exp.t): list(syn_disagreement) => {
   let results = ref([]);
   let _ =
     Exp.map_term(
       ~f_exp=
         (cont, sub) => {
           if (!skip_subexpression_type(sub)) {
-            switch (syn_and_elab_of(info_map, sub)) {
-            | None => ()
-            | Some((recorded_ty, ana, ctx, elab_term)) =>
-              let parent_ty =
-                recorded_ty |> Typ.normalize(ctx) |> Typ.all_ids_temp;
-              let recheck_ana = keep_expectation ? Some(ana) : None;
-              switch (safe_statics(~ctx, ~ana=?recheck_ana, elab_term)) {
-              | `Skip => ()
-              | `Ok(m_elab, _) =>
-                switch (
-                  Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)
-                ) {
-                | None => ()
-                | Some({ elab_syn_ty, typ_ctx: elab_ctx, _ }) =>
-                  let fresh_ty =
-                    elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
-                  if (!RecursiveTypeEquality.equal(parent_ty, fresh_ty)) {
-                    let disagreement = {
-                      sub,
-                      parent_ty,
-                      fresh_ty,
-                    };
-                    results := [disagreement, ...results^];
-                  };
-                }
-              };
-            };
+            Option.iter(recheck_part(info_map, sub), ~f=bad =>
+              results := [bad, ...results^]
+            );
           };
           cont(sub);
         },
@@ -366,40 +363,6 @@ let qcheck_subexp_recheck_preserves_type =
       true;
     },
   );
-
-let qcheck_subexp_synthesis_agrees =
-  QCheck.Test.make(
-    ~name="Sub-expression synthesis agrees with a fresh run",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    exp => {
-      check_no_violations(
-        ~violations=differing_subs(~keep_expectation=false),
-        ~show=show_syn_disagreement,
-        ~msg=
-          "synthesis without the recorded expectation preserves elab_syn_ty",
-        exp,
-      );
-      true;
-    },
-  );
-
-/* Stronger, synthesis-only property: the elaborated term should recover its
-   recorded type without the expectation it was analyzed under, which the
-   property above keeps.
-   Disabled: under a type function that it does not write, `() : (poly x -> x)`,
-   the `()` is recorded with the poly and gives its body `x` when checked again.
-   Around a parenthesized type definition the two can differ in parentheses
-   alone, `((?), (?))` and `(?, (?))` (seed 1). */
-let qcheck_subexp_synthesis_agrees_disabled =
-  Alcotest.test_case(
-    "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(QCheck_alcotest.to_alcotest(qcheck_subexp_synthesis_agrees));
-    }
-  });
 
 /* Property (weak form): every `InfoExp`'s stored `elab_term` is rooted at the
    id of some sub-expression of the user term. The strict form -- elab id ==
@@ -567,6 +530,9 @@ let analytic_expectation_regressions =
         "{} : (poly x -> ?)",
         "[] : (rec x -> ().x)(_, ())",
         "[] : ?(_)",
+        "() : (rec y -> y((), _))",
+        "() : (rec y -> y(_))",
+        "() : (rec y -> ?)({}, _)",
         "theorem y = () in y",
         "proof_object () end",
       ],
@@ -957,7 +923,6 @@ f|},
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),
-    qcheck_subexp_synthesis_agrees_disabled,
     duplicate_sum_recheck_disabled,
     one_label_recheck_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
