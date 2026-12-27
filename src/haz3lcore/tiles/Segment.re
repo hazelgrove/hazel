@@ -1778,7 +1778,7 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
 
 /* On entry the next operator is unknown. Keep the invocation's pair
    on a compound argument and pin the group itself. */
-let probe_argument = (seg: t) => {
+let probe_argument = (~loading, seg: t) => {
   let tree = skel(seg);
   let (lo, hi) = Skel.range(tree);
   let root = List.nth_exn(seg, Aba.first_a(Skel.root(tree)));
@@ -1791,11 +1791,13 @@ let probe_argument = (seg: t) => {
     | Tile(t) => Tile.is_tuple_label_eq(t)
     | _ => false
     };
-  if (lo == hi || single) {
-    (Piece.id(root), seg, false);
+  /* On disk, the invocation is only a decoration. Any pair in the
+     program has already been printed inside it. */
+  if (loading || lo == hi || single) {
+    (Piece.id(root), seg);
   } else {
     let group = mk_duo(sort_of(tree, seg), seg);
-    (Piece.id(group), [group], true);
+    (Piece.id(group), [group]);
   };
 };
 
