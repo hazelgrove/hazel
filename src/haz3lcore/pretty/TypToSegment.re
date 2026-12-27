@@ -29,8 +29,9 @@ let prepare =
   let typ =
     settings.hide_fixpoints
       ? Typ.map_term(
-          ~f_exp=(continue, e) =>
-            ExpToSegment.hide_matching_fixpoint(continue(e)),
+          ~f_exp=
+            (continue, e) =>
+              ExpToSegment.hide_matching_fixpoint(continue(e)),
           typ,
         )
       : typ;
