@@ -656,9 +656,11 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Only recovery is capped. Long definitions with frequent cuts
-       can fit, but all stretches together must cost at most as much
-       as 3,000 typing steps without a cut (Parser.read). */
+    /* Only recovery is capped. Parser.read allows 3,000² steps of
+       work across all stretches. Cutting deeper inside a still-open
+       form leaves its prefix in place and does not restart the count.
+       A chain of 1,000 short definitions can spend over 1,600,000
+       steps. The budget bounds work and gives no time guarantee. */
     let max_chunk_chars = 18000;
     let max_uncut = 3000;
     /* When the batch parser rejected the chunk, its position-bearing
@@ -824,12 +826,19 @@ module Local = {
               ~root,
               String.strip(core),
             )
-            |> Option.bind(
-                 ~f=
-                   FastParse.as_typed(
-                     ~place=Insert.place(z, ~root=splice_root),
-                   ),
-               )
+            |> Option.bind(~f=segment => {
+                 let place = Insert.place(z, ~root=splice_root);
+                 /* The core starts after the removed separator, where
+                    the next member starts, outside the previous body. */
+                 let place =
+                   Option.is_none(lead_sep)
+                     ? place
+                     : {
+                       ...place,
+                       local: root,
+                     };
+                 FastParse.as_typed(~place, SpaceNormalize.go(segment));
+               })
           : None
       ) {
       | Some(segment)
@@ -841,8 +850,8 @@ module Local = {
           ),
         )
       | Some(segment) =>
-        /* Source tokens + formatting verbatim, molds from ExpToSegment +
-           splice-time remold. No size cap needed on this path. */
+        /* Keep the parsed tokens, separating any that typing would join.
+           No size cap needed on this path. */
         let sep_tile = (): Piece.t =>
           Tile({
             id: Id.mk(),
@@ -902,7 +911,7 @@ module Local = {
             ++ string_of_int(String.length(code))
             ++ " chars; limit "
             ++ string_of_int(max_chunk_chars)
-            ++ "): it failed the batch parse, and chunks this size stall the editor in the recovering parser."
+            ++ "). Recovering chunks this size can stall the editor."
             ++ parse_hint()
             ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\") address the parts directly.",
           ),

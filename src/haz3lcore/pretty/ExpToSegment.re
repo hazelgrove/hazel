@@ -820,6 +820,9 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | DeferredAp(l, _)
     | Seq(l, _) => starts_in_type(Exp(l))
     | MultiHole([first, ..._]) => starts_in_type(first)
+    /* In x:a() + 1 the unit following the type belongs to the left
+       operand of +. Closing the ascription changes its reading. */
+    | Tuple([]) => true
     /* A list molded at type sort keeps its body as a single type
        inside an expression hole (MakeTerm.exp_term). */
     | ListLit(([{ term: MultiHole([Typ(_)]), _ }], _)) => true
