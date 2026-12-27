@@ -7,9 +7,38 @@ open Language;
    once per snapshot, without modifying the previous editor's answers. */
 module Touched = {
   module IdTbl = Stdlib.Hashtbl.Make(Id);
+  type lookup =
+    | Scan(list(Id.t), int)
+    | Indexed(IdTbl.t(unit));
   type t = {
     slices: Id.Map.t(list(Segment.t)),
-    hidden: Lazy.t(IdTbl.t(unit)),
+    hidden: Lazy.t(ref(lookup)),
+  };
+  /* Often only a few bindings near the start are marked. Spend at
+     most two passes on direct comparisons across all questions for
+     this snapshot, then switch to constant-time lookups. */
+  let mem = (t, id) => {
+    let lookup = Lazy.force(t.hidden);
+    switch (lookup^) {
+    | Indexed(ids) => IdTbl.mem(ids, id)
+    | Scan(all, left) =>
+      let rec search = (xs, remaining) =>
+        switch (xs) {
+        | [] =>
+          lookup := Scan(all, remaining);
+          false;
+        | _ when Int.equal(remaining, 0) =>
+          let ids = IdTbl.create(List.length(all));
+          List.iter(all, ~f=id => IdTbl.add(ids, id, ()));
+          lookup := Indexed(ids);
+          IdTbl.mem(ids, id);
+        | [x, ..._] when Id.equal(x, id) =>
+          lookup := Scan(all, remaining - 1);
+          true;
+        | [_, ...xs] => search(xs, remaining - 1)
+        };
+      search(all, left);
+    };
   };
   let of_slices = slices => {
     slices,
@@ -21,13 +50,11 @@ module Touched = {
             | [] => [key, ...acc]
             | _ =>
               List.fold(data, ~init=acc, ~f=(acc, seg) =>
-                List.rev_append(Segment.IDs.all(seg), acc)
+                List.append(Segment.IDs.all(seg), acc)
               )
             }
           );
-        let ids = IdTbl.create(List.length(all));
-        List.iter(all, ~f=id => IdTbl.add(ids, id, ()));
-        ids;
+        ref(Scan(all, 2 * List.length(all)));
       }),
   };
   let empty = of_slices(Id.Map.empty);
@@ -43,7 +70,6 @@ module Touched = {
     | _ => of_slices(Id.Map.set(t.slices, ~key=id, ~data=[seg, ...slices]))
     };
   };
-  let mem = (t, id) => IdTbl.mem(Lazy.force(t.hidden), id);
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]

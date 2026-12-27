@@ -2457,21 +2457,18 @@ module IDs = {
   };
 
   /* Unlike Segment.ids, descend into a projector's syntax too. */
-  let rec iter = (seg: t, ~f) => List.iter(seg, ~f=p => iter_piece(p, ~f))
-  and iter_piece = (p: Piece.t, ~f) => {
-    f(Piece.id(p));
+  let rec collect = (acc, seg: t) =>
+    List.fold(seg, ~init=acc, ~f=collect_piece)
+  and collect_piece = (acc, p: Piece.t) => {
+    let acc = [Piece.id(p), ...acc];
     switch (p) {
-    | Tile(t) => List.iter(t.children, ~f=xs => iter(xs, ~f))
+    | Tile(t) => List.fold(t.children, ~init=acc, ~f=collect)
     | Grout(_)
-    | Secondary(_) => ()
-    | Projector(p) => iter_piece(p.syntax, ~f)
+    | Secondary(_) => acc
+    | Projector(p) => collect_piece(acc, p.syntax)
     };
   };
-  let all = seg => {
-    let ids = ref([]);
-    iter(seg, ~f=id => ids := [id, ...ids^]);
-    List.rev(ids^);
-  };
+  let all = seg => List.rev(collect([], seg));
   let all_piece = p => all([p]);
 };
 

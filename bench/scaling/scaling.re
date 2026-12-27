@@ -964,16 +964,20 @@ let table_budget = () => {
   let st = EditorWork.statics(~is_dynamic_term=false, z);
   let again = EditorWork.perform(edited, [Insert("2")]);
   skip_uncounted();
-  /* Include the first decoration lookup, which may build an index. */
-  let hide = (z, st) => {
+  /* Many misses in the same definition must still cost one index. */
+  let hide = (questions, z, st) => {
     let touched = PageStatics.touched(~root=Exp, z, st);
-    ignore(CachedStatics.Touched.mem(Option.get(touched), Id.invalid));
+    for (_ in 1 to questions) {
+      ignore(CachedStatics.Touched.mem(Option.get(touched), Id.invalid));
+    };
     touched;
   };
-  let (touched, first) = count(() => hide(edited, st));
+  let (_, sparse) = count(() => hide(1, edited, st));
+  let (touched, first) = count(() => hide(n, edited, st));
   let (_, repeat) =
     count(() =>
       hide(
+        n,
         again,
         {
           ...st,
@@ -981,6 +985,14 @@ let table_budget = () => {
         },
       )
     );
+  if (2 * sparse > first) {
+    Printf.eprintf(
+      "scaling: one decoration lookup takes %d blocks, over half the work of indexing the definition (%d)\n",
+      sparse,
+      first,
+    );
+    exit(1);
+  };
   if (3 * first > cold) {
     Printf.eprintf(
       "scaling: hiding one definition takes %d blocks, over a third of indexing the table (%d)\n",
