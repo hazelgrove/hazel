@@ -3395,6 +3395,124 @@ let agent_wrote = text =>
     },
   );
 
+/* A binding can be inserted on either side of a member. Make its value
+   longer than the recovery limit so a silent fallback cannot pass. */
+let agent_members = {
+  open QCheck.Gen;
+  let cases = lists => {
+    let gen = triple(oneof_list(["a", "b"]), bool, lists);
+    QCheck.make(gen, ~print=QCheck.Print.(triple(string, bool, bool)));
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=12,
+    ~slow_cases=cases(bool),
+    "a large member goes on either side of another",
+    cases(return(false)),
+    ((target, before, list)) => {
+      let size = CompositionGo.Local.PerformUtils.max_chunk_chars;
+      let value =
+        list
+          ? "["
+            ++ String.concat(
+                 ~sep=",",
+                 List.init(size / 5 + 1, ~f=i => Int.to_string((-100) - i)),
+               )
+            ++ "]"
+          : "\"" ++ String.make(size, 'x') ++ "\"";
+      let member = "let c = " ++ value;
+      let code =
+        Test_AgentTools.apply_and_render(
+          "let M = { let a = 1; let b = 2 } in M.a",
+          Insert(before ? Before : After, "M/" ++ target, member),
+        );
+      let compact = String.filter(~f=c => !Char.is_whitespace(c));
+      let at = part =>
+        String.substr_index_exn(compact(code), ~pattern=compact(part));
+      let c = at(member);
+      let a = at("let a");
+      let b = at("let b");
+      a < b
+      && (
+        String.equal(target, "a")
+          ? before ? c < a : a < c && c < b : before ? a < c && c < b : b < c
+      );
+    },
+  );
+};
+
+/* Form an expression with a junction between two operators. Menhir reads
+   each operator on its own even with no space there. */
+let agent_expression = {
+  open QCheck.Gen;
+  let* i = int_bound(99);
+  let* j = int_bound(99);
+  let* op = oneof_list(["+", "-", "==", "*", ",", "!"]);
+  let+ flag = bool;
+  let left = Int.to_string(i);
+  let right = "-" ++ Int.to_string(j);
+  switch (op) {
+  | "," => "[" ++ left ++ "," ++ right ++ "]"
+  | "!" => "!!" ++ Bool.to_string(flag)
+  | _ => left ++ op ++ right
+  };
+};
+
+let agent_expressions =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "the agent's tokens survive typing the edited program",
+    QCheck.make(agent_expression, ~print=Fn.id),
+    text => {
+      let z =
+        switch (
+          Test_AgentTools.run_agent_action(
+            "let a = 1 in a",
+            Update(Definition, "a", text),
+          )
+        ) {
+        | Error(err) =>
+          QCheck.Test.fail_reportf("%s", Action.Failure.show(err))
+        | Ok(z) => z
+        };
+      let written = Test_AgentTools.render_zipper(z);
+      let expected =
+        Test_MenhirFuzz.menhir_parse("let a = " ++ text ++ " in a")
+        |> Option.value_exn;
+      let typed = read_whole(written);
+      Option.is_none(difference(written, typed, z))
+      && Test_MenhirFuzz.equal_terms(
+           expected,
+           MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+         )
+      || QCheck.Test.fail_reportf("written as %s", written);
+    },
+  );
+
+let agent_previews = {
+  open QCheck.Gen;
+  let gen = {
+    let* text = agent_expression;
+    let+ binding = bool;
+    "let x = " ++ text ++ (binding ? " in" : "");
+  };
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "the preview shows exactly the submitted fragment",
+    QCheck.make(gen, ~print=Fn.id),
+    text => {
+      let shown =
+        AgentToolResult.segment_of_diff_text(text)
+        |> Indentation.shallow_complete_segment
+        |> CompositionView.Public.print_segment;
+      String.equal(text, shown)
+      || QCheck.Test.fail_reportf("shown as %s", shown);
+    },
+  );
+};
+
 let typed_last_case = pieces =>
   Alcotest.test_case(
     String.concat(~sep=" ~ ", pieces),
@@ -3567,6 +3685,7 @@ let tests = [
         ],
       ),
   ),
+  ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),
   ("Typing Order: Any Order", any_order),
   (
     "Typing Order: Known Exceptions",

@@ -106,6 +106,11 @@ let canonical_sep =
     None;
   };
 
+/* Typing the first character of the next token can already join it to
+   the previous one, even for punctuation such as the comma in [1,-2]. */
+let joins = (prev, next) =>
+  Token.is_potential_token(Token.append(prev, fst(Token.split_nth(next, 1))));
+
 let needs_space =
     (
       ~sort_prev: Sort.t=Sort.Exp,
@@ -126,7 +131,7 @@ let needs_space =
     true;
         /* could lex as a longer operator */
   } else {
-    false;
+    joins(prev, next);
   };
 
 let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
