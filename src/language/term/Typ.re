@@ -3279,11 +3279,6 @@ let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
   | None => ty
   };
 
-let report_variable = (on_variable, ty) =>
-  if (Option.is_some(var_of(callee(ty)))) {
-    on_variable(Some(ty));
-  };
-
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
@@ -3406,8 +3401,7 @@ let rec weak_head_normalize =
         |> Option.map(~f=go)
       /* A missing label selects nothing, but the operand still needs entries. */
       | (_, None) =>
-        report_variable(on_variable, tuple);
-        None;
+        pick_entries(~on_variable, ~forms?, ctx, ~pick=_ => None, tuple)
       };
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
@@ -3519,7 +3513,9 @@ and pick_entries =
   switch (term_of(ty), recursive_spine(ty)) {
   | (Prod(tys), _) => pick(tys)
   | (_, None) =>
-    report_variable(on_variable, ty);
+    if (Option.is_some(var_of(callee(ty)))) {
+      on_variable(Some(ty));
+    };
     None;
   | (_, Some(spine)) =>
     let (ctx, tp, ty) = definition(~on_variable, ctx, spine);

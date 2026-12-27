@@ -1062,6 +1062,10 @@ let from_an_unknown_type =
           "Parenthesized type: TypParseFailure",
         ],
       ),
+      (
+        "(type y = ? in ?) : proof_of ? : y.x end",
+        ["Type variable: TypFreeTypeVariable"],
+      ),
       ("1 : Nope.b", ["Type variable: TypFreeTypeVariable"]),
       ("1 : (Nope ... (b=Int)).b", ["Type variable: TypFreeTypeVariable"]),
       ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
@@ -1215,6 +1219,16 @@ let tests = (
           "type A(s,t) = A(s,_)(t).b in 1",
           ["Tuple projection: TypWantProduct"],
         ),
+        ("type A = (rec b -> A).? in 1", ["Type variable: TypWantProduct"]),
+        (
+          "type G(q) = rec b -> q in type A = G(A).? in 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type A = (rec b -> A).^o^ in 1",
+          ["Invalid label: BadToken", "Type variable: TypWantProduct"],
+        ),
+        ("type A = (a=Int, b=A).? in 1", []),
         ("type A = A.? in 1", ["Type variable: TypWantProduct"]),
         ("type A = rec X -> A.b in 1", ["Type variable: TypWantProduct"]),
         (

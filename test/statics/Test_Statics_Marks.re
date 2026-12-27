@@ -137,6 +137,7 @@ let own_entry = rs => {
       (["p"], Rec("R", Entry(applied, label))),
       ([], Entry(rec_entry, "c")),
       ([], Entry(z, "?")),
+      ([], Entry(Rec("R", z), "?")),
       (["p"], Entry(applied, "?")),
       (["p"], Entry(Ap(Ap(z, [None]), [Some(Var("p"))]), label)),
       (ps, Entry(deferred, label)),
