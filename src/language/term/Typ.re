@@ -3171,8 +3171,8 @@ type entry_scope = {
   body: t,
   pending: list((string, Id.t)),
   guarded: list((entry, TyVar.t)),
-  /* A closed result is independent of the path to this entry. */
-  closed: ref(list((entry, t))),
+  /* The entries found that are the same on every path to them. */
+  shared: ref(list((entry, t))),
 }
 and entry =
   | Named(string)
@@ -3602,7 +3602,8 @@ and pick_entries =
     )
     : option(t) => {
   let ty = weak_head_normalize(~on_variable, ~on_cycle, ~forms?, ctx, named);
-  let pick_from = (~forms=?, ctx, ty) =>
+  let pick_from =
+      (~on_variable=on_variable, ~on_cycle=on_cycle, ~forms=?, ctx, ty) =>
     pick_entries(
       ~written,
       ~on_variable,
@@ -3640,7 +3641,7 @@ and pick_entries =
         on_cycle([site, ...List.map(cycle, ~f=snd)]);
         None;
       } else {
-        let head = (_, ctx, body) => {
+        let head = (~on_variable, ~on_cycle, _, ctx, body) => {
           let pending =
             enter_entry(
               forms,
@@ -3649,7 +3650,8 @@ and pick_entries =
                 pending: [(l, site), ...e.pending],
               },
             );
-          let+ picked = pick_from(~forms=pending, ctx, body);
+          let+ picked =
+            pick_from(~on_variable, ~on_cycle, ~forms=pending, ctx, body);
           weak_head_normalize(
             ~on_variable,
             ~on_cycle,
@@ -3658,13 +3660,23 @@ and pick_entries =
             picked,
           );
         };
-        own_entry(ctx, forms, e, Named(l), args, ~head);
+        own_entry(
+          ~on_variable,
+          ~on_cycle,
+          ctx,
+          forms,
+          e,
+          Named(l),
+          args,
+          ~head,
+        );
       };
     | (Some((e, forms)), None) =>
       let+ product = pick_from(~forms, ctx, at_args(e.body, args));
       let position = i => {
-        let head = (forms, ctx, body) => {
-          let* product = pick_from(~forms, ctx, body);
+        let head = (~on_variable, ~on_cycle, forms, ctx, body) => {
+          let* product =
+            pick_from(~on_variable, ~on_cycle, ~forms, ctx, body);
           switch (term_of(product)) {
           | Prod(fields) =>
             Option.map(List.nth(fields, i), ~f=TupleEntry.value)
@@ -3672,7 +3684,16 @@ and pick_entries =
           | _ => None
           };
         };
-        own_entry(ctx, forms, e, Position(i), args, ~head);
+        own_entry(
+          ~on_variable,
+          ~on_cycle,
+          ctx,
+          forms,
+          e,
+          Position(i),
+          args,
+          ~head,
+        );
       };
       open_entries(e.name, ty, product, ~position);
     };
@@ -3694,7 +3715,7 @@ and pick_entries =
           body,
           pending: [],
           guarded: [],
-          closed: ref([]),
+          shared: ref([]),
         };
         let forms = {
           ...forms,
@@ -3715,10 +3736,26 @@ and pick_entries =
   };
 }
 /* Beneath a constructor repeated demands become uses of a fresh binder,
-   as in T.a = (T.a, T.a), which is rec U -> (U, U). A closed result
-   can be shared even across paths through different siblings. */
-and own_entry = (ctx, forms, e, key, args, ~head) => {
+   as in T.a = (T.a, T.a), which is rec U -> (U, U). A result is shared
+   across paths through different siblings unless it depends on the path:
+   it was blocked on the way, which has to be reported each time, or it has
+   a binder of the path in it or a projection that a pending entry blocks. */
+and own_entry = (~on_variable, ~on_cycle, ctx, forms, e, key, args, ~head) => {
   let compute = () => {
+    let blocked = ref(false);
+    let head =
+      head(
+        ~on_variable=
+          operand => {
+            blocked := true;
+            on_variable(operand);
+          },
+        ~on_cycle=
+          sites => {
+            blocked := true;
+            on_cycle(sites);
+          },
+      );
     let name = TyVar.fresh(~taken=is_bound(ctx), e.name);
     let tp = TPat.temp(Var(name));
     let guarded =
@@ -3741,8 +3778,18 @@ and own_entry = (ctx, forms, e, key, args, ~head) => {
       | Plain => field
       | Recursive(rec_) => rec_
       };
-    if (List.is_empty(free_vars(field)) && !has_unknown(field)) {
-      e.closed := [(key, field), ...e.closed^];
+    let depends_on_path = () => {
+      let free = free_vars(field);
+      let is_free = List.mem(free, ~equal=TyVar.equal);
+      let projects = may_project(field);
+      List.exists(forms.entries, ~f=scope =>
+        projects
+        && is_free(scope.name)
+        || List.exists(scope.guarded, ~f=((_, name)) => is_free(name))
+      );
+    };
+    if (! blocked^ && !depends_on_path()) {
+      e.shared := [(key, field), ...e.shared^];
     };
     field;
   };
@@ -3750,7 +3797,7 @@ and own_entry = (ctx, forms, e, key, args, ~head) => {
     switch (List.Assoc.find(e.guarded, key, ~equal=Poly.equal)) {
     | Some(name) => Some(temp(Var(name)))
     | None =>
-      switch (List.Assoc.find(e.closed^, key, ~equal=Poly.equal)) {
+      switch (List.Assoc.find(e.shared^, key, ~equal=Poly.equal)) {
       | Some(field) => Some(field)
       | None => compute()
       }

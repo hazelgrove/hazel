@@ -478,6 +478,13 @@ let entries = (n, defs) =>
     times(n, "Box("),
     times(n, ").x"),
   );
+let entry_chain = (n, first) =>
+  "type T = (x0="
+  ++ first
+  ++ chain(~between="", n, (i, j) =>
+       Printf.sprintf(", x%d=(T.x%d, T.x%d)", i, j, j)
+     )
+  ++ Printf.sprintf(") in let x : T.x%d = ? in 1", n);
 let programs = [
   /* The two are told apart by the limit on arguments that grow, whatever the
      size of the first ones. */
@@ -538,11 +545,13 @@ let programs = [
     entries(n, "type Drop(u, v) = ? in type Box(t) = (x = Drop(t, Box(t)))")
   ),
   program("each entry takes the one before it twice", n =>
-    "type T = (x0=Int"
-    ++ chain(~between="", n, (i, j) =>
-         Printf.sprintf(", x%d=(T.x%d, T.x%d)", i, j, j)
-       )
-    ++ Printf.sprintf(") in let x : T.x%d = ? in 1", n)
+    entry_chain(n, "Int")
+  ),
+  program("each entry takes the one before it twice, from a hole", n =>
+    entry_chain(n, "?")
+  ),
+  program("each entry takes the one before it twice, from a variable", n =>
+    "let f = typfun q -> (" ++ entry_chain(n, "q") ++ ") in 1"
   ),
   /* The kind of an entry is found again where it is taken. */
   program("a program with an entry of nested applications", n =>
