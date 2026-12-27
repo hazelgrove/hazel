@@ -171,13 +171,7 @@ let to_zipper =
       /* No bind: it would leave a frame on the stack for each key. */
       switch (type_keys(~name="to_zipper", ~root, z, cs)) {
       | None => None
-      | Some((z, _, cs)) =>
-        /* A paste into existing code can displace an enclosing
-           delimiter before its final key. Perform settles that last one. */
-        let z =
-          Option.is_some(was) && !List.is_empty(cs)
-            ? Reassociate.go(~root, z) : z;
-        go(z, cs);
+      | Some((z, _, cs)) => go(z, cs)
       }
     };
   go(
@@ -488,6 +482,7 @@ let fast_paste =
       FastParse.parsed_of_text(
         ~materialize=Triggers.invoked_projector,
         ~collect_refractors=true,
+        ~context=z.relatives.siblings,
         ~root,
         clipboard,
       )

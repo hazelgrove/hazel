@@ -340,11 +340,11 @@ let rec expand_scope =
    it would then depend on where the caret is. */
 let repair_fresh_ids =
     (fresh_map: Id.Map.t((Id.t, list(int))), (pre, suf): Siblings.t)
-    : (Siblings.t, list(Id.t)) =>
+    : option(Siblings.t) =>
   if (Id.Map.is_empty(fresh_map)) {
-    ((pre, suf), []);
+    Some((pre, suf));
   } else {
-    let crossed = ref([]);
+    let split = ref(false);
     let scope = Array.of_list(pre @ suf);
     /* Whether the shards of `id` are in order in the scope */
     let in_order = (id: Id.t): bool =>
@@ -390,9 +390,9 @@ let repair_fresh_ids =
           if (!in_order(id)) {
             scope[i] = p;
           } else if (!crosses_none(id)) {
-            /* A wider rescan may still close this form. Check it
-               when scoring the final candidate. */
-            crossed := [id, ...crossed^];
+            /* The old shard is still due. Completing a different form
+               across it would tear this one apart (let (a in a)). */
+            split := true;
             scope[i] = p;
           };
         | None => ()
@@ -402,7 +402,9 @@ let repair_fresh_ids =
       | Projector(_) => ()
       }
     );
-    (ListUtil.split_n(List.length(pre), Array.to_list(scope)), crossed^);
+    split^
+      ? None
+      : Some(ListUtil.split_n(List.length(pre), Array.to_list(scope)));
   };
 
 /* The standard candidate-construction step over a flattened sibling scope:
@@ -411,7 +413,7 @@ let repair_fresh_ids =
    rescan did not actually displace. */
 let crack_rescan_repair =
     (~explode=false, ~fresh_map=Id.Map.empty, siblings: Siblings.t)
-    : (Siblings.t, list(Id.t)) => {
+    : option(Siblings.t) => {
   let cracked = crack_siblings(siblings);
   let cracked =
     explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
@@ -457,9 +459,8 @@ let rec collect_multitiles = (seg: Segment.t): (list(Id.t), int) =>
 
 /* Score a segment's multi-delimiter tiles, counting how many complete ones are
    anchors (ids present in `anchors`). */
-let stats_of =
-    (~anchors: Id.Map.t(unit), (complete_ids, incomplete_multitiles))
-    : repair_stats => {
+let stats_of = (~anchors: Id.Map.t(unit), seg: Segment.t): repair_stats => {
+  let (complete_ids, incomplete_multitiles) = collect_multitiles(seg);
   {
     complete_multitiles: List.length(complete_ids),
     incomplete_multitiles,
@@ -479,7 +480,6 @@ let accept_candidate =
     (
       ~base_scope: Relatives.t,
       ~candidate_siblings: Siblings.t,
-      ~crossed=[],
       ~outer_ancestors: Ancestors.t,
       ~root: Sort.t,
       z: t,
@@ -506,14 +506,8 @@ let accept_candidate =
       ancestors: [],
     }
     |> Relatives.reassemble;
-  let counts = collect_multitiles(Relatives.zip(local_relatives));
-  let candidate_stats = stats_of(~anchors, counts);
-  /* Do not tear an incomplete form apart to complete another
-     (let (a in a)). A displaced closer may have found its own pair. */
-  if (should_accept_repair(base_stats, candidate_stats)
-      && List.for_all(crossed, ~f=id =>
-           List.mem(fst(counts), id, ~equal=Id.equal)
-         )) {
+  let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
+  if (should_accept_repair(base_stats, candidate_stats)) {
     Zipper.settle(
       ~was=Zipper.zip(z),
       ~root,
@@ -606,11 +600,17 @@ let go_request = (~root, z: t): t =>
           z.relatives.ancestors,
           Id.Map.empty,
         );
-      let (siblings, crossed) = crack_rescan_repair(~fresh_map, siblings);
-      /* A wider rescan can complete a form that crossed at this depth. */
-      let (candidate_siblings, crossed, affected_ancestors, outer_ancestors) =
-        if (siblings_have_incomplete(siblings)
-            && !List.is_empty(outer_ancestors)) {
+      let candidate = crack_rescan_repair(~fresh_map, siblings);
+      /* If the result still has incomplete multi-delimiter tiles and
+         there are unflattened outer ancestors, flatten them all and
+         retry. This handles cascading reassociation where completing
+         one layer reveals that an outer ancestor also needs work. */
+      let (candidate, affected_ancestors, outer_ancestors) =
+        switch (candidate) {
+        | Some(siblings)
+            when
+              siblings_have_incomplete(siblings)
+              && !List.is_empty(outer_ancestors) =>
           let (siblings, more_affected, outer, more_fresh) =
             flatten_to_depth(
               ~fresh_map,
@@ -618,28 +618,25 @@ let go_request = (~root, z: t): t =>
               siblings,
               outer_ancestors,
             );
-          let (siblings, more) =
-            crack_rescan_repair(~fresh_map=more_fresh, siblings);
-          (
-            siblings,
-            crossed @ more,
-            affected_ancestors @ more_affected,
-            outer,
-          );
-        } else {
-          (siblings, crossed, affected_ancestors, outer_ancestors);
+          let siblings = crack_rescan_repair(~fresh_map=more_fresh, siblings);
+          (siblings, affected_ancestors @ more_affected, outer);
+        | _ => (candidate, affected_ancestors, outer_ancestors)
         };
-      accept_candidate(
-        ~base_scope={
-          Relatives.siblings: z.relatives.siblings,
-          ancestors: affected_ancestors,
-        },
-        ~candidate_siblings,
-        ~crossed,
-        ~outer_ancestors,
-        ~root,
-        z,
-      );
+      let base_scope = {
+        Relatives.siblings: z.relatives.siblings,
+        ancestors: affected_ancestors,
+      };
+      switch (candidate) {
+      | None => z
+      | Some(candidate_siblings) =>
+        accept_candidate(
+          ~base_scope,
+          ~candidate_siblings,
+          ~outer_ancestors,
+          ~root,
+          z,
+        )
+      };
     } else {
       let cracked = crack_siblings(z.relatives.siblings);
       if (cracked == z.relatives.siblings) {
@@ -688,20 +685,21 @@ let flatten_and_repair = (~root, z: t): t => {
     } else {
       let (flattened, affected_ancestors, outer_ancestors, fresh_map) =
         flatten_to_depth(depth, z.relatives.siblings, z.relatives.ancestors);
-      let (candidate_siblings, crossed) =
-        crack_rescan_repair(~explode=true, ~fresh_map, flattened);
       let result =
-        accept_candidate(
-          ~crossed,
-          ~base_scope={
-            Relatives.siblings: z.relatives.siblings,
-            ancestors: affected_ancestors,
-          },
-          ~candidate_siblings,
-          ~outer_ancestors,
-          ~root,
-          z,
-        );
+        switch (crack_rescan_repair(~explode=true, ~fresh_map, flattened)) {
+        | None => z
+        | Some(candidate_siblings) =>
+          accept_candidate(
+            ~base_scope={
+              Relatives.siblings: z.relatives.siblings,
+              ancestors: affected_ancestors,
+            },
+            ~candidate_siblings,
+            ~outer_ancestors,
+            ~root,
+            z,
+          )
+        };
       !phys_equal(result, z) ? result : ascend(depth + 1);
     };
   /* depth 0 = the sibling scope: the orphan's match can be a sibling

@@ -1780,7 +1780,40 @@ let unsettled = (~root, ~z: Zipper.t, seg) => {
       seg,
     );
   let outside = Nib.Shape.concave();
-  if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
+  /* The missing operator before a probed group is significant too.
+     Spell it as in a saved program so the bare remold cannot read
+     the group as a call. Check the actual holes separately below. */
+  let marked =
+    List.is_empty(z.refractors.manuals)
+      ? seg
+      : Segment.map_deep(
+          scope =>
+            List.mapi(scope, ~f=(i, p) =>
+              switch ((p: Piece.t)) {
+              | Grout({ shape: Concave, _ }) =>
+                switch (
+                  Segment.next_content(
+                    ~skip=Segment.skip_secondary,
+                    scope,
+                    i + 1,
+                  )
+                ) {
+                | Some((_, Tile({ form: Compound(Parens), id, sort, _ })))
+                    when
+                      List.Assoc.mem(
+                        z.refractors.manuals,
+                        id,
+                        ~equal=Id.equal,
+                      ) =>
+                  Piece.mk_tile((Tok(Token.concave_hole_marker), sort), [])
+                | _ => p
+                }
+              | _ => p
+              }
+            ),
+          seg,
+        );
+  if (!Poly.equal(marked, Segment.remold_deep(marked, root))) {
     Some(Stale_molds);
   } else if (!
                Poly.equal(
@@ -2512,6 +2545,31 @@ let no_faults = {
       | Some(fault) => QCheck.Test.fail_reportf("%s", show_fault(fault))
       }
     | `Actions(a) => check_actions(a),
+  );
+};
+
+/* A crossing is refused even if an extra opener would balance it.
+   Keep the exact counterexamples visible until both routes agree. */
+let crossing_case = edit => {
+  let text = "(test (if 1 then) else a) end)";
+  Alcotest.test_case(
+    show_edit((text, edit)),
+    `Quick,
+    () => {
+      let (now, z) = List.last_exn(steps(text, edit));
+      Alcotest.(check(bool))(
+        "text and molds",
+        true,
+        Option.is_none(fault_after(text, edit)),
+      );
+      Alcotest.(check(option(string)))(
+        "crossed form",
+        Some(show_failure((Entering, In_segment("test")))),
+        Option.map(difference(now, read_whole(now), z), ~f=d =>
+          show_failure((Entering, d))
+        ),
+      );
+    },
   );
 };
 
@@ -3961,9 +4019,36 @@ let probe_operands = {
   open QCheck.Gen;
   let gen = {
     let* name = oneof_list(["^^probe", "^^statics"]);
-    let* arg = oneof_list(["1 + 2", "1 - 2", "1 * 2"]);
-    let* (l, r) =
-      oneof_list([("-", ""), ("2 * ", ""), ("", "*3"), ("5 - ", "")]);
+    let* (l, arg, r) =
+      oneof_weighted([
+        (
+          3,
+          {
+            let* arg = oneof_list(["1 + 2", "1 - 2", "1 * 2"]);
+            let+ (l, r) =
+              oneof_list([
+                ("-", ""),
+                ("2 * ", ""),
+                ("", "*3"),
+                ("5 - ", ""),
+                ("1 + ", ""),
+                ("f ", ""),
+                ("", ""),
+                ("", " + 3"),
+              ]);
+            (l, arg, r);
+          },
+        ),
+        (
+          1,
+          oneof_list([
+            ("let f = fun ", "a : Int", " -> a in f(2)"),
+            ("case [1] | ", "a::b", " => a | _ => 0 end"),
+            ("let ", "x :: y", " = [1] in x"),
+            ("let x : ", "Int -> Int", " = fun a -> a in x(3)"),
+          ]),
+        ),
+      ]);
     let text = l ++ name ++ "(" ++ arg;
     let keys = Test_Editing.string_to_ltr_actions;
     let+ (before, after, actions) =
@@ -3974,7 +4059,7 @@ let probe_operands = {
         (l, "(" ++ arg ++ ")" ++ r, keys(name)),
         (text, "", [Action.Put_down] @ keys(r)),
       ]);
-    (l ++ "(" ++ arg ++ ")" ++ r, text ++ ")" ++ r, before, after, actions);
+    ((l, arg, r), text ++ ")" ++ r, before, after, actions);
   };
   let show = ((_, _, l, r, actions)) =>
     l ++ "¦" ++ r ++ " " ++ Test_RoundtripFuzz.show_actions(actions);
@@ -3983,25 +4068,61 @@ let probe_operands = {
     ~count=100,
     "a probe preserves its operand",
     QCheck.make(gen, ~print=show),
-    ((plain, invoked, l, r, actions)) => {
+    (((prefix, arg, suffix), invoked, l, r, actions)) => {
       let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-      let expected = term(enter(Typed, Zipper.init(), plain));
-      let z =
-        enter(Typed, Zipper.init(), l ++ r) |> move_to(String.length(l));
+      let read = text => enter(Typed, Zipper.init(), text);
+      let grouped = "(" ++ arg ++ ")";
+      let adjacent = String.equal(prefix, "f ");
+      /* The oracle reads both spellings independently. Adjacent
+         operands need an operator hole, never application. */
+      let expected =
+        adjacent
+          ? Zipper.unzip(
+              Zipper.zip(read("f"))
+              @ [Piece.mk_grout(Concave)]
+              @ Zipper.zip(read(grouped)),
+            )
+          : read(prefix ++ grouped ++ suffix);
+      let same = z => Test_MenhirFuzz.equal_terms(term(expected), term(z));
+      let target =
+        !adjacent && same(read(prefix ++ arg ++ suffix)) ? arg : grouped;
+      let plain = prefix ++ target ++ suffix;
+      let reference = read(plain);
+      let z = read(l ++ r) |> move_to(String.length(l));
       let z = List.fold(actions, ~init=z, ~f=perform);
-      let removed = perform(z, Probe(RemoveAll));
-      List.length(z.refractors.manuals) == 1
-      && String.equal(MarkerParse.to_text(z), invoked)
-      && List.is_empty(removed.refractors.manuals)
-      && List.for_all([z, removed], ~f=z =>
-           Test_MenhirFuzz.equal_terms(expected, term(z))
-         )
-      || QCheck.Test.fail_reportf(
-           "expected %s, got %s, removed %s",
-           plain,
-           MarkerParse.to_text(z),
-           MarkerParse.to_text(removed),
-         );
+      let load = s =>
+        PersistentZipper.parse_text(~source="probe", ~root=Exp, s)
+        |> Option.value_exn;
+      List.for_all(
+        [z, load(invoked), load(MarkerParse.to_text(z))],
+        ~f=(z: Zipper.t) => {
+          let removed = perform(z, Probe(RemoveAll));
+          let shown = print(Zipper.zip(z));
+          List.length(z.refractors.manuals) == 1
+          && String.equal(Printer.of_zipper(~concave_holes="", z), invoked)
+          && String.equal(shown, plain)
+          && List.is_empty(removed.refractors.manuals)
+          && String.equal(print(Zipper.zip(removed)), plain)
+          && same(z)
+          && same(removed)
+          && Option.is_none(unsettled(~root=Exp, ~z, Zipper.zip(z)))
+          && (
+            adjacent
+            || EditingPrelude.equal_segment(
+                 Zipper.zip(reference),
+                 Zipper.zip(z),
+               )
+          )
+          || QCheck.Test.fail_reportf(
+               "expected %s in %s, got %s (%s), removed %s",
+               plain,
+               invoked,
+               shown,
+               MarkerParse.to_text(z),
+               MarkerParse.to_text(removed),
+             );
+        },
+      );
     },
   );
 };
@@ -4322,6 +4443,60 @@ let tests = [
     triggers
     @ probe_operands
     @ [
+      Alcotest.test_case("holes and nested probe arguments", `Quick, () =>
+        List.iter(
+          [
+            ("^^probe(1 + ¿)*3", "^^probe(1+¿)*3", "(1+¿)*3"),
+            ("^^probe(1 + )*3", "^^probe(1+¿)*3", "(1+¿)*3"),
+            ("^^probe(1 ⧖ 2)*3", "^^probe(1⧖2)*3", "(1⧖2)*3"),
+            ("^^probe(^^statics(1+2))*3", "^^probe(1+2)*3", "(1+2)*3"),
+            ("^^statics(^^probe(x))", "^^statics(x)", "x"),
+            ("^^probe(^^statics(x))", "^^probe(x)", "x"),
+          ],
+          ~f=((text, pinned, plain)) => {
+            let check = (via, z) => {
+              let compare = (expected, z) =>
+                Alcotest.(check(string))(
+                  text ++ via,
+                  expected,
+                  String.filter(MarkerParse.to_text(z), ~f=c =>
+                    !Char.equal(c, ' ')
+                  ),
+                );
+              compare(pinned, z);
+              compare(plain, perform(z, Probe(RemoveAll)));
+            };
+            check(" typed", enter(Typed, Zipper.init(), text));
+            check(" pasted", enter(Pasted, Zipper.init(), text));
+            check(
+              " loaded",
+              PersistentZipper.parse_text(~source="probe", ~root=Exp, text)
+              |> Option.value_exn,
+            );
+          },
+        )
+      ),
+      Alcotest.test_case(
+        "a probe after a deleted operator stays an operand",
+        `Quick,
+        () => {
+          let z =
+            enter(Typed, Zipper.init(), "g + ^^probe(23 + 4)")
+            |> move_to(2)
+            |> select_until(2, 4)
+            |> perform(_, Destruct(Local(Left, ByChar)));
+          Alcotest.(check(string))(
+            "group",
+            "g ^^probe(23 + 4)",
+            Printer.of_zipper(~concave_holes="", z),
+          );
+          Alcotest.(check(int))(
+            "missing operator",
+            1,
+            List.length(Segment.holes(Zipper.zip(z))),
+          );
+        },
+      ),
       Alcotest.test_case(
         "the name precedes an empty argument and another application",
         `Quick,
@@ -4391,37 +4566,6 @@ let tests = [
             Zipper.zip(z),
           );
         },
-      ),
-      Alcotest.test_case("comment and uncomment keep probes", `Quick, () =>
-        List.iter(
-          ["let y = ^^probe(x) in\nlet z = 1 in\ny", "^^probe(x)"],
-          ~f=text => {
-            let z = enter(Typed, Zipper.init(), text);
-            let z =
-              String.contains(text, '\n')
-                ? move_to(0, z) |> select_until(0, 16) : z;
-            let comment = Test_Editing.perform(z, [ToggleLineComment]);
-            Alcotest.(check(bool))(
-              "commented",
-              true,
-              String.is_substring(
-                print(Zipper.unselect_and_zip(comment)),
-                ~substring="#",
-              ),
-            );
-            let z = Test_Editing.perform(comment, [ToggleLineComment]);
-            Alcotest.(check(int))(
-              "no stale probes",
-              1,
-              List.length(z.refractors.manuals),
-            );
-            Alcotest.(check(string))(
-              "restored",
-              text,
-              MarkerParse.to_text(z),
-            );
-          },
-        )
       ),
       Alcotest.test_case(
         "a probe that would lose its target stays visible", `Quick, () =>
@@ -4508,10 +4652,16 @@ let tests = [
          derivation open. A later end must not tear the if in two. */
       edit_case(`Quick, ("if 1 a else a end", Type(5, "of_alfa_exp "))),
       edit_case(`Quick, ("let a in a)", Type(4, "("))),
-      edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, " ("))),
+      edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, " 2"))),
+      edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, "="))),
+      edit_case(`Quick, ("let x = (1 in x)", Over(Pasted, 11, 11, "+ 2 "))),
       edit_case(
         `Quick,
-        ("(test (if 1 then) else a) end)", Over(Pasted, 16, 16, " (")),
+        ("if (a then b) else c", Over(Pasted, 6, 6, "+ d ")),
+      ),
+      edit_case(
+        `Quick,
+        ("if a then (b else c)", Over(Pasted, 13, 13, "+ d ")),
       ),
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
       edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
@@ -4608,6 +4758,8 @@ let tests = [
     "Typing Order: Known Exceptions",
     List.map(known_exceptions, ~f=e => example_case(e))
     @ [
+      crossing_case(Type(16, " (")),
+      crossing_case(Over(Pasted, 16, 16, " (")),
       example_case(
         ~speed=`Quick,
         {

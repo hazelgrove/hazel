@@ -238,7 +238,7 @@ let tests = (
           info,
           [TableTransforms.drop_column("a")],
         ),
-      "^^probe([(a=1, b=2)]\n|> map(_, omit_labels(_, `a`)))",
+      "^^probe(([(a=1, b=2)]\n|> map(_, omit_labels(_, `a`))))",
     ),
     probe_edit_case(
       ~times=2,

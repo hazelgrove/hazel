@@ -120,7 +120,8 @@ let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
         | None => z
         },
     ~init=z,
-    refractors,
+    /* The outer decoration is collected last and prepended. */
+    List.rev(refractors),
   );
 
 /* nt is a single-token tile whose token satisfies is_invoke_tok */
@@ -163,9 +164,20 @@ let expand_projector = (z: t): option(t) => {
           refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
           (of_refractor_trigger(Tile.token(nt, 0)), None)
         );
-      let (id, grouped) = Segment.refractor_target(syntax);
+      let (id, grouped) =
+        Segment.refractor_target(~left=List.rev(rest), ~right=r, syntax);
       let (id, syntax) =
-        grouped ? (parens.id, [Piece.Tile(parens)]) : (id, syntax);
+        grouped
+          ? (
+            parens.id,
+            [
+              Piece.Tile({
+                ...parens,
+                form: Compound(Parens),
+              }),
+            ],
+          )
+          : (id, syntax);
       replace(syntax) |> Zipper.add_manual(~model?, id, kind) |> Option.some;
     } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
       let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
@@ -478,7 +490,18 @@ let refractor_seg_to_seg_with =
       let arg =
         switch (result) {
         | [Tile({ form: Compound(Parens), children: [inner], _ })]
-            when snd(Segment.refractor_target(inner)) => inner
+            when {
+              let (i, j) = Skel.range(skel);
+              /* Tuple renderers require their own pair. */
+              !List.exists(inner, ~f=Piece.is_comma)
+              && snd(
+                   Segment.refractor_target(
+                     ~left=List.take(seg, i),
+                     ~right=List.drop(seg, j + 1),
+                     inner,
+                   ),
+                 );
+            } => inner
         | _ => result
         };
       (

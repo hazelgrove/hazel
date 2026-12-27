@@ -119,6 +119,56 @@ let around_selection =
   };
 };
 
+/* The next key can be a tighter operator. If the old argument
+   survives intact beside the caret, keep the probe on those pieces. */
+let keep_argument = (was, z: Zipper.t, (id, _)) => {
+  open OptUtil.Syntax;
+  let keep = () => {
+    let* () = Zipper.has_manual(z, id) ? Some() : None;
+    let* (scope, i, _) = Segment.find_ctx(was, id);
+    /* A selection can leave a fragment without an operand. Only
+       protect an argument that already had a complete range. */
+    let* term =
+      try(Skel.at(i, Segment.skel(scope))) {
+      | Skel.Nonconvex_segment
+      | Failure(_) => None
+      };
+    let (a, b) = Skel.range(term);
+    let* () = a == b ? None : Some();
+    let old = ListUtil.sublist((a, b + 1), scope);
+    let (l, r) = z.relatives.siblings;
+    let (left, from) =
+      List.split_while(l @ r, ~f=p =>
+        !Id.equal(Piece.id(p), Piece.id(List.hd_exn(old)))
+      );
+    let (arg, right) = List.split_n(from, List.length(old));
+    /* A new word on the right may just be the start of a
+       delimiter (the i in in). It is not an operator. */
+    let* () =
+      switch (Segment.shape_affix(Right, right, Nib.Shape.concave())) {
+      | Convex => None
+      | Concave(_) => Some()
+      };
+    let n = List.length(l) - List.length(left);
+    let* () = n > 0 && n < List.length(old) ? None : Some();
+    let* () =
+      List.equal(Piece.equal, old, arg)
+      && snd(Segment.refractor_target(~left, ~right, arg))
+        ? Some() : None;
+    let p = Segment.parenthesize(arg);
+    let offset =
+      n > 0 ? List.length(l) - List.length(arg) + 1 : List.length(l);
+    Some(
+      Zipper.update_siblings(
+        _ => List.split_n(left @ [p, ...right], offset),
+        z,
+      )
+      |> ProjectorPerform.migrate_refractor(id, Piece.id(p)),
+    );
+  };
+  Option.value(keep(), ~default=z);
+};
+
 let go =
     (
       ~was: Zipper.t,
@@ -154,6 +204,7 @@ let go =
         || List.is_empty(z.refractors.manuals)
       );
     let deleted = deleted || !List.is_empty(selected_code(was));
+    let existing = was.refractors.manuals;
     let was = program(was);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
@@ -164,6 +215,7 @@ let go =
           ...z,
           selection: Selection.empty,
         }
+        |> (z => List.fold(existing, ~init=z, ~f=keep_argument(was)))
         |> (merge_tokens ? merging(~deleted) : around_caret)(
              ~was,
              ~settled,
