@@ -291,6 +291,28 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   };
 };
 
+/* A tuple of wildcards covers a later wildcard or hole. A list arm
+   beside it puts that later arm in a foreign branch with arguments
+   whenever the list pattern is a cons. */
+let gen_arm = ty =>
+  switch (ty) {
+  | Tuple(fields) =>
+    QCheck.Gen.oneof_weighted([
+      (8, gen_pat(ty)),
+      (1, QCheck.Gen.return(C.Tuple(List.map(fields, ~f=_ => C.Truth)))),
+      (1, gen_own_pat(List(Bool))),
+    ])
+  /* Only tuple matches need the extra weight. */
+  | Bool
+  | Int
+  | SInt
+  | Nat
+  | Float
+  | String
+  | Sum(_)
+  | List(_) => gen_pat(ty)
+  };
+
 let arb_match = (gen_type, gen_pat) =>
   QCheck.make(
     ~print=
@@ -315,20 +337,50 @@ let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 let covered = (~holes, arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(~holes, _, v));
 
-let surely_covered = (vs, arms, idx) => {
-  let earlier = List.take(arms, idx);
-  let arm = List.nth_exn(arms, idx);
-  List.for_all(vs, ~f=v =>
-    !matches(~holes=true, arm, v) || covered(~holes=false, earlier, v)
-  );
-};
+/* Keep foreign constructors. Their arguments have unknown types, where
+   one fresh string stands for everything no generated literal names. */
+let rec instances = (ty: option(ty), p: C.t): list(C.t) =>
+  switch (p) {
+  | Truth
+  | Hole(_) => Option.value_map(ty, ~default=[C.String("fresh")], ~f=values)
+  | Tuple(ps) =>
+    let types =
+      switch (ty) {
+      | Some(Tuple(ts)) when List.length(ts) == List.length(ps) =>
+        List.map(ts, ~f=((_, t)) => Some(t))
+      /* A foreign tuple has no known field types. */
+      | _ => List.map(ps, ~f=_ => None)
+      };
+    List.map2_exn(types, ps, ~f=instances)
+    |> product
+    |> List.map(~f=vs => C.Tuple(vs));
+  | Ap(c, Some(arg)) =>
+    let arg_ty =
+      switch (ty) {
+      | Some(Sum(ts)) =>
+        List.Assoc.find(ts, c, ~equal=String.equal) |> Option.join
+      | Some(List(t)) when c == "cons" =>
+        Some(Tuple([(NoLabel, t), (NoLabel, List(t))]))
+      /* No other type gives this constructor an argument type. */
+      | _ => None
+      };
+    List.map(instances(arg_ty, arg), ~f=v => C.Ap(c, Some(v)));
+  | BigInt(_)
+  | SInt(_)
+  | Float(_)
+  | String(_)
+  | Ap(_, None) => [p]
+  };
+
+let surely_covered = (arms, idx, vs) =>
+  List.for_all(vs, ~f=covered(~holes=false, List.take(arms, idx)));
 
 let law = (name, holds) =>
   QuickAndSlow.law(
     ~quick=500,
     ~count=3000,
     name,
-    arb_match(gen_type, gen_pat),
+    arb_match(gen_type, gen_arm),
     holds,
   );
 
@@ -415,31 +467,29 @@ let tests = (
       | Inexhaustive(_) => false
       }
     ),
+    /* An empty column can make a row unreachable even without a prior
+       match. On Void itself every row must be marked. */
     law(
-      "Every possible value of a redundant arm has a sure earlier match",
+      "Every instance of a redundant arm has a sure earlier match",
       ((ty, arms)) =>
-      List.for_all(
-        check((ty, arms)).redundant_rows,
-        ~f=surely_covered(values(ty), arms),
-      )
+      has_void(ty)
+      || List.for_all(
+           check((ty, arms)).redundant_rows,
+           ~f=idx => {
+             let arm = List.nth_exn(arms, idx);
+             surely_covered(arms, idx, instances(Some(ty), arm));
+           },
+         )
     ),
     law("An arm surely covered by earlier arms is redundant", ((ty, arms)) => {
-      let vs = values(ty);
-      /* An arm that fits no value can hide the redundancy of arms before
-         or after it. On (Bool, Bool), the last arm in (true, _), (false, _),
-         (_, _), ((1 : ?), _) hides the redundancy of the third. On Bool,
-         (1 : ?) in true, false, (1 : ?), _ hides the redundancy of the last.
-         On Void every arm is unreachable. */
-      QCheck.assume(
-        ty == void
-        || List.for_all(arms, ~f=arm =>
-             List.exists(vs, ~f=matches(~holes=true, arm))
-           ),
-      );
       let redundant_rows = check((ty, arms)).redundant_rows;
-      List.for_alli(arms, ~f=(idx, _) =>
+      List.for_alli(arms, ~f=(idx, arm) =>
         List.mem(redundant_rows, idx, ~equal=Int.equal)
-        || !surely_covered(vs, arms, idx)
+        || ty != void
+        && {
+          let vs = instances(Some(ty), arm);
+          List.is_empty(vs) || !surely_covered(arms, idx, vs);
+        }
       );
     }),
     /* Exact repeats must be marked even among arms that fit no value. */

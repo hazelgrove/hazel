@@ -92,21 +92,23 @@ let check_elaboration_preserves_type =
 };
 
 let elaboration_law = (~quick, ~count, name, programs) => {
-  let compared = QuickAndSlow.aim(~minimum=10, "compared");
   let left_out = QuickAndSlow.aim("compared with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[compared, left_out],
+    ~aims=[left_out],
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
       if (check_elaboration_preserves_type(exp)) {
-        QuickAndSlow.reach(compared);
         let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
         if (Test_ImplicitQuantificationLaws.inserts(elab)) {
           QuickAndSlow.reach(left_out);
         };
+      } else {
+        Alcotest.fail(
+          "missing root information for the program or its elaboration",
+        );
       };
       true;
     },
@@ -547,5 +549,17 @@ f|},
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
     ...elaboration_laws,
+  ]
+  @ [
+    /* Repaired in #3651. At seed 101 of qcheck_types_resolved,
+       status_with_entries replaces TypFreeTypeVariable with TypWantProduct
+       in `? : y.x`. The unbound y then looks like the inner alias. */
+    Test_Evaluator_Prelude.known_fault(
+      "the product check loses the unbound name in a proof type",
+      () => {
+        let exp = parse_exp("(type y = ? in ?) : proof_of ? : y.x end");
+        List.is_empty(unresolved_types(statics_unchecked(exp)));
+      },
+    ),
   ],
 );

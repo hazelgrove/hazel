@@ -234,6 +234,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
               name,
               in_term,
               id: Id.mk(),
+              written_at: None,
               kind:
                 switch (ty) {
                 | Some(ty) => Singleton(ty)
