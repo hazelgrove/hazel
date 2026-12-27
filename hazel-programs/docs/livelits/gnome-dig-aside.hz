@@ -393,14 +393,11 @@ let ^dig = {
     | Robot => (play = m.play, dir = 4., flash = false, blast = false, clock = m.clock, bot = !m.bot, last = m.last)
     | Frames(n) => frames(m, n)
     end;
-  # update reads the state, steps it and stores it; the model, the ref, #
-  # is as it was #
-  # update is a JS(Model), whose binds run the foreign commands; it runs #
-  # on the interpreter, as a compiled update answers only Pure #
+  # update steps the state where it is stored (foreign_modify reads it, #
+  # applies the step and writes it back); the model, the ref, is as it #
+  # was #
   let update = fun r : Model -> fun a : Action ->
-    let step : JS(Model) =
-      bind(foreign_get(r), fun m -> bind(foreign_set(r, step_state(m)(a)), fun _ -> pure(r))) in
-    step;
+    foreign_modify(r, fun m -> step_state(m)(a));
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let new_game_style : Bool -> [(String, String)] = fun over ->
     if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b")] else [];

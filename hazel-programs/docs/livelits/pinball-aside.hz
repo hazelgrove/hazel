@@ -507,14 +507,11 @@ let ^pinball = {
     | Frames(n) => frames(m, n)
     end);
 
-  # update reads the state, steps it and stores it; the model, the ref, #
-  # is as it was #
-  # update is a JS(Model), whose binds run the foreign commands; it runs #
-  # on the interpreter, as a compiled update answers only Pure #
+  # update steps the state where it is stored (foreign_modify reads it, #
+  # applies the step and writes it back); the model, the ref, is as it #
+  # was #
   let update = fun r : Model -> fun a : Action ->
-    let step : JS(Model) =
-      bind(foreign_get(r), fun m -> bind(foreign_set(r, step_state(m)(a)), fun _ -> pure(r))) in
-    step;
+    foreign_modify(r, fun m -> step_state(m)(a));
 
   # No subscriptions run a livelit, so no tick comes each animation #
   # frame: the frame buttons advance the game. The keys are the table's #
