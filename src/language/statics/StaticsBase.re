@@ -75,7 +75,7 @@ module Map = {
      the carrier through the cursor's ctx to recover the labeled-tuple
      exports type, find the matching entry, and read its label's id, which
      `ModuleHelpers.type_exports_type` sets to the original type-alias
-     declaration's tile id. */
+     definition's tile id. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
     /* Each `_ => None` below: only a label projected out of a labeled type
        has a declaring label to point to, so any other shape has none. */

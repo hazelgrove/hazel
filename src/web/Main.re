@@ -36,36 +36,6 @@ let restart_caret_animation = () =>
   | _ => ()
   };
 
-/* Seed the culling range on the first frame it's needed, so culling activates
-   on load rather than only after the first scroll. Reads the DOM only while
-   visible_rows is None, so it adds no per-frame layout. */
-let seed_visible_rows =
-    (model: CrashHandling.Model.t, ~dispatch: Page.Update.t => unit): unit => {
-  let page = model.model.current.current;
-  let needed =
-    Editors.Model.supports_viewport_culling(page.editors)
-    && Globals.VisibleRows.tracked(page.globals.settings)
-    && Option.is_none(page.globals.live.visible_rows);
-  if (needed) {
-    switch (JsUtil.code_viewport_geometry()) {
-    | None => ()
-    | Some((scroll_top, client_height)) =>
-      dispatch(
-        Page.Update.Globals(
-          UpdateVisibleRows(
-            Globals.VisibleRows.compute(
-              ~scroll_top,
-              ~client_height,
-              ~row_height=page.globals.live.font_metrics.row_height,
-              (),
-            ),
-          ),
-        ),
-      )
-    };
-  };
-};
-
 /* The editor that RefractorShift keeps in place, a key for it, and the drawer
    rows of every cell on the page, as a drawer in one moves those below it.
    In multi-cell views (tutorials, exercises) the cell being worked in need
@@ -384,9 +354,12 @@ let start = default_model => {
            once what they hang from has its place */
         FloatingElement.setup_scroll_listener();
         FloatingElement.update_all();
-        seed_visible_rows(model, ~dispatch=a =>
-          app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
-        );
+        /* Once all is in its place. Not only on a scroll: also when an editor
+           is first shown, and when the window has another size. */
+        CrashHandling.View.follow_rows(model)
+        |> Option.iter(~f=a =>
+             app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
+           );
         model.model.current.current.globals.settings.core.statics
           ? Animation.go() : ();
       },
