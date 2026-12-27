@@ -144,6 +144,12 @@ let match_entries:
     list(TupleEntry.t(Typ.t)),
     bool,
   );
+/* The label that an entry with a repeated one is elaborated with in the place
+   `ty`: Some of the place's, if it has one, where the place does not have the
+   entry's own. None where the entry keeps its own. */
+let label_of_place:
+  (~is_repeated: bool, TupleEntry.t(Typ.t), TupleEntry.t('e)) =>
+  option(option(string));
 let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:

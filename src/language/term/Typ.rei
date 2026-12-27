@@ -524,6 +524,8 @@ let product_extension:
 let remove_duplicate_labels:
   (~duplicate_labels: list(LabeledTuple.label), list(TupleEntry.t(t))) =>
   list(TupleEntry.t(t));
+/* The same with all the labels that the entries repeat */
+let distinct_entries: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 
 /* The normal forms found on one way through types in one ctx, to be passed on
    where many types there are reduced: reducing one that takes an entry of a

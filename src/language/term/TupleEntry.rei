@@ -32,10 +32,6 @@ let claim: (~unwritten: 'e => claim, t('e)) => claim;
 let term_claim: t('e) => claim;
 let value_claim: t('e) => claim;
 
-/* The claim of a name that no label has: of an entry that is to take no
-   other's place. Several of these are not a repeated name. */
-let nowhere: claim;
-
 /* A type entry's claim. Without a written label, it is Open if it is a bare
    `?`, also in a projector, and Closed otherwise: `(?)`, an alias of `?` and
    a type variable take no label. What every function on types keeps to:
@@ -105,15 +101,14 @@ let line_up_all:
 /* The entries in the order of the places they go to, given what each says
    about its label. They stay as they are if they fit or may fit in place
    (line_up_all). Otherwise each goes to the place of its name, if there is
-   one, and the others keep their order as far as line_up lets them. Where no
-   label is repeated, this is an order that may fit whenever some order may,
-   and otherwise one in which as many entries as can have a place that fits.
-   Entries once arranged stay as they are when they are arranged again, also
-   where nothing fits: a repeated label's place goes to the entry that is at
-   it, if one is, and else to the first. Of the entries, or places, with a
-   repeated label, those that no such place, or entry, is left for are taken as
-   unlabeled, and so keep the written order: the error is theirs, and a type
-   need not have their label (StaticsBase.refined_by_binder leaves it out). */
+   one, and the others keep their order as far as line_up lets them. This is
+   an order that may fit whenever some order may, and otherwise one in which as
+   many entries as can have a place that fits. Entries once arranged stay as
+   they are when they are arranged again, also where nothing fits.
+
+   A label that stands twice in a tuple tells none of its entries apart, so all
+   of them, the first too, are arranged as if they had no label. The same holds
+   of the places. */
 let arrange:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) => list('e);
 
@@ -136,6 +131,9 @@ let with_slot: (slot, 'e) => t('e);
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
 let get_label: t('e) => option((LabeledTuple.label, t('e)));
+/* Whether an entry of the tuple has a label that another entry of it has too,
+   before or after it */
+let has_repeated_label: (list(t('e)), t('e)) => bool;
 /* The label an entry placed at a field named `name` is inferred to have:
    only an unlabeled entry takes it. One whose label slot was written,
    even as _ or ?, keeps what it wrote. */
