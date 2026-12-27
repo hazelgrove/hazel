@@ -290,15 +290,15 @@ let stepper_laws = {
     "programs that run",
     programs,
   )
-  @ stepper_law(~quick=100, ~count=10000, "any expressions", expressions)
+  @ stepper_law(~quick=30, ~count=10000, "any expressions", expressions)
   @ any_step_law(
-      ~quick=2,
+      ~quick=1,
       ~count=600,
       ~check_result=check_type_applications_taken,
       "programs that run",
       programs,
     )
-  @ any_step_law(~quick=100, ~count=10000, "any expressions", expressions);
+  @ any_step_law(~quick=40, ~count=10000, "any expressions", expressions);
 };
 
 let known_faults = {

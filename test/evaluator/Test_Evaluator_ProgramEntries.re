@@ -41,6 +41,7 @@ let random_laws =
       ...Programs.running,
       shadows: true,
       module_types: false,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
     }),
   )
   /* Mostly ill typed */
@@ -48,7 +49,10 @@ let random_laws =
       ~quick=60,
       ~count=1000,
       "random expressions",
-      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+      QCheck_Util.arb_exp(
+        ~minimal_idents=true,
+        QuickAndSlow.is_quick_run ? 12 : 30,
+      ),
     );
 
 /* The module is elaborated with an ascription around it, which its entry has
