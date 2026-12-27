@@ -192,7 +192,7 @@ let library_function = (e, tag) =>
 
 /* A name in a quotation must supply a term of the sort in which it
    occurs. Failed substitution leaves an abbreviation error in its place. */
-let check_quotes = (~quoted=(_, _) => (), drv) => {
+let check_quotes = (~quoted=(_, _) => true, drv) => {
   let valid = ref(true);
   let visit = (wrap, continue, node) => {
     let part: Drv.Any.t = wrap(node);
@@ -200,7 +200,10 @@ let check_quotes = (~quoted=(_, _) => (), drv) => {
     | Exp({ term: Quote(x), _ })
     | Pat({ term: Quote(x), _ })
     | Typ({ term: Quote(x), _ })
-    | TPat({ term: Quote(x), _ }) => quoted(x, Drv.Any.sort(part))
+    | TPat({ term: Quote(x), _ }) =>
+      if (!quoted(x, Drv.Any.sort(part))) {
+        valid := false;
+      }
     | Exp({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
     | Pat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
     | Typ({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
@@ -247,11 +250,12 @@ let rec type_of =
     | Atom(c) => Some(Atom(Atom.cls_of_t(c)) |> temp)
     | DrvQuote(drv, sort) =>
       let quoted = (x, expected) =>
-        Option.iter(
-          Option.join(List.Assoc.find(env, x, ~equal=String.equal)),
-          ~f=actual =>
-          at(e, Cast(actual, DrvQuoteTy(expected) |> temp))
-        );
+        switch (Option.join(List.Assoc.find(env, x, ~equal=String.equal))) {
+        | None => false
+        | Some(actual) =>
+          at(e, Cast(actual, DrvQuoteTy(expected) |> temp));
+          true;
+        };
       check_quotes(~quoted, drv) ? Some(DrvQuoteTy(sort) |> temp) : None;
     | EmptyHole
     | Undefined => Some(unknown)

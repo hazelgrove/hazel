@@ -796,6 +796,9 @@ let tests = (
     holds_of(
       "fun (x : Int) -> option_bind((Some(x) : Option(Int)), Some@<Int>)",
     ),
+    holds_of(
+      {|let $e = of_alfa_exp 1 end in fun (y : Int) -> (string_length("a"), of_alfa_exp $e + 2 end)|},
+    ),
     ...law,
   ],
 );
