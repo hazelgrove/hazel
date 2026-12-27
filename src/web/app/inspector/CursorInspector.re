@@ -1588,8 +1588,7 @@ let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
   | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
-      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
-      BuiltinError(_) |
+      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
       Free(_) |
       IsBadPartialAp(_) |
       InexhaustiveMatch(_) |

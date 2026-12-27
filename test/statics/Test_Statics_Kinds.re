@@ -885,10 +885,10 @@ let through_a_type_function =
     )
   );
 
-/* So is a wrong application, but that is the error it has. */
-let from_a_wrong_application =
+/* So are these, but that is not what is wrong with them. */
+let from_an_unknown_type =
   Alcotest.test_case(
-    "What is taken from a wrong application has the application's error",
+    "Only a hole may have entries: what is unknown for an error has that error",
     `Quick,
     () =>
     List.iter(
@@ -898,9 +898,30 @@ let from_a_wrong_application =
           ["Type parameter application: TypParamApplyNonArrowKind"],
         ),
         (
-          "type P(a) = (b=a) in 1 : P(Int, Int).b",
+          "type P(a) = (b=a) in type T = P(Int, Int) ... (c=Int) in 1",
           ["Type parameter application: TypParamApplyArityMismatch"],
         ),
+        (
+          "type F(p) = p(Int).b in 1",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type Q = Int in let x : Q(Int).b = 1 in x",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
+        (
+          "type A(p) = A(Int).b in 1",
+          ["Type parameter application: TypWantProduct"],
+        ),
+        (
+          "let a : (Int Bool).x = 1 in a",
+          [
+            "Broken type: TypParseFailure",
+            "Parenthesized type: TypParseFailure",
+          ],
+        ),
+        ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
         ("1 : ?.a", []),
         ("1 : ?(Int).a", []),
       ],
@@ -919,5 +940,5 @@ let tests = (
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
-  @ [through_a_fold, through_a_type_function, from_a_wrong_application],
+  @ [through_a_fold, through_a_type_function, from_an_unknown_type],
 );
