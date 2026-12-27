@@ -1441,6 +1441,10 @@ let tests = [
     [stray_operators, ...unfinished]
     @ unfinished_operands
     @ Unfinished.law("an unfinished program prints as itself", ~wide=false)
+    @ Unfinished.law(
+        "so does one that lacks its first delimiters",
+        ~wide=true,
+      )
     @ printed_programs,
   ),
   (
