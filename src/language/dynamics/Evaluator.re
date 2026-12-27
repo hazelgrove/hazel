@@ -764,7 +764,9 @@ let evaluate_counting_work_limited =
     | SliceDone(x, steps) =>
       let value =
         keep_closures
-          ? Exp.replace_all_ids(Substitution.in_exp_keeping_functions(env, x))
+          ? Exp.replace_all_ids(
+              Substitution.in_exp_keeping_functions(env, x),
+            )
           : finish(~env, x);
       Some(((value, final_state()), steps));
     | SliceYielded(_) =>
