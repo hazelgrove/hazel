@@ -1,31 +1,31 @@
-# Reading of the tests: #2902 (first version; planting still to come)
+# Reading of the tests: #2902
 
 Base read: origin/finish/lines-2902 (94ce4913e3) against origin/pbt-split/A6.8.
 
 ## For the maintainer (worst first)
 
-1. **The PR's own full-run law is red.** "Menhir through ExpToSegment and back, more"
-   failed at seeds 1, 3, 4 and 42 (42 is the default of `test/run_node.sh`); it passed
-   at seed 2. Tried. PR CI runs only the quick tests, so nothing shows before landing;
-   `make ci-extended` (nightly) and the pre-land full run will. Cause: the printer drops
-   the parentheses around the right side of a `.`:
-   - `x.(use Int in ?); b` (as a term) prints `x.use Int in ?; b`, another program.
-   - `M.(if true then 1 else 2) + 3` prints `M.if true then 1 else 2 + 3`.
-   - `use Void.(rec y -> ()) in ()` prints without the parentheses.
-   This PR does not touch the printer; dev does the same for 9 of 10 such programs
-   (the tenth, `(_.(type t = Void in x), _)`, is right on dev and wrong here; it comes
-   from a step below, not tried which). A user who typed the parentheses keeps them;
-   the fault shows for terms without them (generated, evaluated). Tolerable for users,
-   not for a test.
-2. **The excuse for giving up is far too wide.** Any parse failure is forgiven if the
-   program holds any invalid token anywhere: 23 % of quick draws and 38 % of full draws
-   are excused in advance; 0.4 % and 2 % actually give up.
-3. **The two forms the PR is about are hardly ever drawn.** `{ x : A }`: 0 of 3000
-   quick-size draws, 7 of 3000 full-size (so about one run in five of the 100-case law
-   sees one). A constructor's name as a label: 17 and 57 of 3000.
-4. **The parser-against-parser law shrank from 1000 cases to 100** (5 in the quick run),
-   and the hand-written agreement tables (`agrees_on_each_test`) moved from Quick to
-   Slow, so PR CI no longer runs them.
+1. **The PR's own full-run law is red.** "Menhir through ExpToSegment and back, more" failed
+   at seeds 1, 3, 4, 5, 6 and 42 and passed at seed 2 (tried). 42 is the default of
+   `test/run_node.sh`. PR CI runs only the quick tests; the nightly `make ci-extended` and the
+   pre-land full run will meet it. The printer drops the parentheses around the right side of
+   a `.` (section 5). Fix the printer in its own PR. Not this PR's code.
+2. **Three of the PR's repairs can be undone and every quick test still passes** (tried):
+   - `(A=1)`: constructor names as labels removed from the fast parser.
+   - `{ x : Int }`: the fast parser gives up on it again.
+   - `1 : (+ Void)`: likewise.
+
+   In the full run each is noticed by one hand-written table, and for the last two by no
+   generated law. A new quick law on this branch catches all three at three seeds.
+3. **The quick run's generated laws noticed none of 15 planted mistakes.** They run 5 and 20
+   cases. What the quick run does notice, it notices through hand-written examples.
+4. **The excuse for giving up is too wide.** A parse failure is forgiven if the program holds
+   any invalid token anywhere (23 % of quick draws, 38 % of full ones). In 3000 full draws
+   it forgave 5 failures that the token did not cause; all 5 were the printer fault of point 1.
+5. **The two forms the PR is about are hardly drawn.** `{ x : A }`: 0 of 3000 quick-size
+   draws, 7 of 3000 full-size. A constructor's name as a label: 17 and 57 of 3000.
+6. **Less is checked than before.** The parser-against-parser law went from 1000 cases to 100
+   (5 quick), and the agreement tables (`agrees_on_each_test`) moved from Quick to Slow (read
+   in the diff).
 
 ## 1. The approach
 
@@ -73,6 +73,47 @@ test (not committed). "compared" means a reading was checked against something.
   labels for a builtin) do not reach P1 or P2: both draw from the derived generator
   `gen_exp_full`. Read in AST.re; other suites do use the curated one.
 
+## 3. The holes (planted one at a time, then taken out)
+
+Quick = the `MenhirParser` suites with `-q`, seeds 1, 2, 5. Full = the same suites without
+it, seeds 2, 5, 6. "A" = parser against parser, "B" = round trip, "R" = the random texts of
+Test_ParserAgreement (from the step below). B is red at seeds 5 and 6 without any plant, so
+only seed 2 counts for B.
+
+| Mistake (R = a repair of this PR taken out) | Quick | Full: generated laws | Full: examples |
+|---|---|---|---|
+| M01 R: no constructor names as labels (Parser.mly `label`) | **nothing** | A at seed 5 only | 1 table |
+| M02 R: give up on an ascribed module member | **nothing** | **none** | 4 |
+| M03 R: give up on `+ Void` | **nothing** | **none** | 1 |
+| M04 R: MakeTerm splices `+ Void` again | 1 example (step below) | none | 2 |
+| M05 R: module item not unmarked | 3 examples | none | 3 |
+| M06 R: one-entry tuple label only for `Var`/`Label` | 1 example | none | 1 |
+| M07 R: deferral not unmarked | 1 example | none | 1 |
+| M08 R: `param_slot` without `IndicationTyp` | 2 examples | none | 2 |
+| M09 R: argument list not unmarked | 1 example | none | 1 |
+| M10 `unmarked` drops the outer indication | 1 example | none | 1 |
+| M11 `x : A` as a member loses the type | 1 example | R, B (all 3 seeds) | 5 |
+| M12 a constructor label is lowercased | **nothing** | R, A, B (all 3 seeds) | 1 |
+| M13 an invalid module item loses its token | 2 examples | R | 3 |
+| M14 a labeled `_` does not defer | 2 examples | R | 4 |
+| M15 `f(_)` is an ordinary application | 5 examples | R | 5 |
+
+**Smallest change that closes the quick holes (tried, commit "a law over the forms…"):**
+"Menhir reads the new forms as the editor does": small programs of exactly these forms;
+printed; the fast parser reads them as the editor does and as the program printed. 40 cases
+quick, 500 full.
+- Without a plant it passes at quick seeds 1, 2, 5 and full seeds 2, 5, 6.
+- It fails under M01, M02, M03 and M12 at all six. It was not run against the other plants.
+- It assumes away programs with the printer's dot fault (`dots_take_names`); about 500 of
+  512–514 draws are kept. Remove that assumption when the printer is fixed.
+- Cost in the quick run: not isolated. The quick `MenhirParser` suites took 3.5–4.5 s with it
+  and 2.8–3.9 s without (noisy). If that is over 0.5 s, lower `~quick`.
+- Nearest existing things: the two laws in Test_Menhir.re and `gen_curated_entries` in AST.re.
+  Both draw the whole grammar, where these forms are rare.
+
+The better long-term change is to make the derived generator in AST.re draw an ascribed
+module member and constructor labels often, so every user of it gains. Not tried.
+
 ## 4. The exceptions
 
 | Exception | Excuses | Also lets through | For a user | Verdict |
@@ -83,6 +124,45 @@ test (not committed). "compared" means a reading was checked against something.
 | `same_reading` ignores parentheses and projectors | all of P1 | a fast parser that adds or drops grouping parentheses is fine; the `(…)` kept by a hole also goes uncompared, and so do hole tokens | right for grouping | **narrow**: compare hole tokens too (to be tried by planting) |
 | quick law at 5 cases | — | almost everything | — | **not justified** as a check of the PR (see planting) |
 
-## Not done yet
+Notes on the table:
+- `may_give_up`: the repair is the second test commit (`without_excuse`): excused only if the
+  same program, its invalid tokens made holes and its hint emptied, is read. Measured on 3000
+  full draws: 61 excused before, 56 after; the other 5 all have the dot fault. It was not run
+  as a law. Expect law A's full run to turn red at some seeds until the printer is fixed, so
+  take it after that fix.
+- `same_reading` and hole tokens: read in the code only; no plant was made for it, and the
+  generated prints write every hole `?`. Treat the "narrow" verdict as a suggestion.
+- `dots_take_names` (mine, in the new law): excuses the dot fault only. Justified until fixed.
 
-Planting (section 3), stricter laws on this branch.
+## 5. The fault the laws meet: parentheses lost right of a `.`
+
+Tried by reading each program with the editor's parser, removing all parentheses from the
+term, printing it and reading that. "dev" is origin/dev at 6298662c70.
+
+| Program | This PR prints | dev |
+|---|---|---|
+| `x.(use Int in ?); b` | `x.use Int in ?; b` (differs) | same fault |
+| `M.(if true then 1 else 2) + 3` | `M.if true then 1 else 2 + 3` | same fault |
+| `x.(fun y -> y); z` | `x.fun y -> y; z` | same fault |
+| `x.(fun y -> y)(2)` | `x.fun y -> y(2)` | same fault |
+| `x.(use Int in ?) + 1` | `x.use Int in ? + 1` | same fault |
+| `(x.(let y = 1 in y), z)` | `(x.let y = 1 in y, z)` | same fault |
+| `[(().(type x = _ in _)), _]` | `[().type x = _ in _, _]` | same fault |
+| `^x.(forall ``x`` -> o) \|> c` | `^x .forall ``x`` -> o \|> c` | same fault |
+| `use Void.(rec y -> ()) in ()` | `use Void.rec y -> () in ()` | same fault |
+| `(_.(type t = Void in x), _)` | `(_ .type t = Void in x, _)` | **right on dev** |
+
+The last one is a difference from dev. This PR does not change ExpToSegment.re, so it comes
+from a step below; which one was not looked for. A user who types the parentheses keeps them;
+the fault shows for terms without them (generated, and possibly evaluated or agent-written
+ones; not tried in the editor).
+
+## Not tried
+
+- Fixing the printer.
+- The whole quick suite, `make ci-check`, `make ci-test-perf` (no source change here).
+- Plants at more seeds, and the new law against M04–M11 and M13–M15.
+- The `without_excuse` commit as a law in either run.
+- Anything in the editor or a browser.
+
+The measurements and plants used temporary code that is not committed.
