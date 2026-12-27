@@ -20,6 +20,7 @@ import os
 import statistics
 import subprocess
 import sys
+import time
 
 # See docs/performance.md for the calibration.
 BLOCK_PCT = 1
@@ -573,12 +574,22 @@ def compare_timings(base, head, rounds, reps):
 
 # Only the local --time experiment uses a timing to draw a conclusion.
 MAX_LOAD = 2.0
+# How long to wait for the load of the builds just before to go.
+SETTLE_S = 5 * 60
 
 
 def quiet_machine():
     load = os.getloadavg()[0]
     if load > MAX_LOAD:
         raise SystemExit(f"Use a quiet machine. One-minute load {load:.2f} exceeds {MAX_LOAD:g}.")
+
+
+def settle():
+    """perf-compare.sh has just built both sides, which alone puts the load
+    over the limit. Later samples refuse at once: that load is not ours."""
+    deadline = time.monotonic() + SETTLE_S
+    while os.getloadavg()[0] > MAX_LOAD and time.monotonic() < deadline:
+        time.sleep(5)
 
 
 def manual_difference(control, trial):
@@ -615,6 +626,7 @@ def manual_timing(args, js, scratch):
     if args.rounds < 5:
         raise SystemExit("Use at least five rounds for --time.")
     print(f"Use a quiet machine. Maximum one-minute load is {MAX_LOAD:g}.", flush=True)
+    settle()
 
     control = timing_experiment(args, scratch, "base-base", js["base"], js["base"])
     trial = timing_experiment(args, scratch, "base-head", js["base"], js["head"])

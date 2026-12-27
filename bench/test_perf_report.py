@@ -586,6 +586,23 @@ class ManualTiming(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, f"exceeds {pr.MAX_LOAD:g}"):
                 pr.quiet_machine()
 
+    def test_waits_for_the_load_of_the_builds(self):
+        for loads, waits in (([9, 5, 1, 1], 2), ([1, 1], 0)):
+            with self.subTest(loads=loads), mock.patch.object(pr.time, "sleep") as sleep, \
+                    mock.patch.object(os, "getloadavg",
+                                      side_effect=[(load, 0, 0) for load in loads]):
+                pr.settle()
+                pr.quiet_machine()
+                self.assertEqual(sleep.call_count, waits)
+
+    def test_stops_waiting(self):
+        with mock.patch.object(pr.time, "sleep"), \
+                mock.patch.object(pr.time, "monotonic", side_effect=[0, 1, pr.SETTLE_S]), \
+                mock.patch.object(os, "getloadavg", return_value=(9, 0, 0)):
+            pr.settle()
+            with self.assertRaises(SystemExit):
+                pr.quiet_machine()
+
     def test_empty_control_stops_before_head(self):
         args = argparse.Namespace(rounds=5, reps=1, timeout=1, eval_bench=None,
                                   base_time_harness="head")

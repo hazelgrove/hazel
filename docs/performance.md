@@ -186,8 +186,8 @@ bench/perf-compare.sh --time "$(git merge-base HEAD origin/dev)"
 ```
 
 The command refuses a one-minute load average above 2. It checks before
-building and before each sample, and again after each experiment. A build
-can leave the load too high. Let it settle and run the command again.
+building and before each sample, and again after each experiment. After
+building it waits up to five minutes for the load of the build to go.
 
 First it compares the base with itself. Then it alternates base and head.
 Each experiment runs five pairs by default, each sample in a fresh Node
