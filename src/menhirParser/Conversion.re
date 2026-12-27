@@ -319,7 +319,8 @@ module rec Exp: {
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
-    | Deferral => deferral(InAp)
+    /* An application places its own (see ApExp) */
+    | Deferral => deferral(OutsideAp)
     | ListExp(l) =>
       list_lit(
         ~ty=IndicatedG.Typ.unknown(SynSwitch),

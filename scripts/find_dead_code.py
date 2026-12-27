@@ -532,7 +532,7 @@ class Analyzer:
         for s in self.openers(path, defline):
             m = MOD_PLAIN.match(s)
             if m:
-                mods.append(m.group(1))
+                mods.insert(0, m.group(1))
                 continue
             if MOD_SIG.match(s):
                 return "sig-module", mods

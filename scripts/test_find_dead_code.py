@@ -164,6 +164,23 @@ class Bindings(unittest.TestCase):
 
 
 class Marks(unittest.TestCase):
+    def test_nested_bindings(self):
+        path = "src/haz3lcore/projectors/implementations/ProbeProj.re"
+        analyzer = dead.Analyzer({
+            "ProbeProj.1": {dead.Occurrence(path, 2, 6, 2, 9, "str")},
+            "ProbeProj.2": {dead.Occurrence(path, 4, 8, 4, 11, "str")},
+        }, {"ProbeProj": [path]})
+        analyzer._src = {path + "i": None, path: [
+            "module Debug = {", "  let str = 1;", "  module Inner = {",
+            "    let str = 2;", "  };", "};",
+        ]}
+        analyzer._contracted = set()
+        rows, _ = analyzer.run()
+        self.assertFalse(dead.apply_marks(rows, [(path, 2, "str", "keep")]))
+        self.assertEqual({r["qual"]: r["sup"] for r in rows}, {
+            "Debug.str": ["keep"], "Debug.Inner.str": [],
+        })
+
     def check(self, mark, *, test=False, live=False):
         path = "src/A.re"
         name = "x"

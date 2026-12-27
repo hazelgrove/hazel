@@ -3,6 +3,8 @@ open Language;
 
 module UG = Grammar.UnitGrammar;
 
+/* Up to the names of type variables: an expected result is elaborated from a
+   program of its own, whose binders are at other places. */
 let testable_exp =
     (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
   testable(
@@ -10,6 +12,7 @@ let testable_exp =
     Equality.(
       equality({
         ...syntactic_settings,
+        type_alpha: true,
         ignore_parens: true,
         ignore_function_names: true,
         ignore_function_types: true,
@@ -413,6 +416,44 @@ let single_step = (exp: Exp.t) => {
   | AvailableSteps([]) => None
   };
 };
+
+/* The type of a program and, when it takes a step, the type of what the step
+   makes of it. That is checked with no use mode: it is elaborated already, and
+   the kinds of its numbers are decided. */
+let types_over_a_step = (uexp: Exp.t): option((Typ.t, Typ.t)) => {
+  let (statics, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+  let before = elaborated_type(statics, uexp);
+  single_step(elab)
+  |> Option.map(~f=next => {
+       let (statics, _) =
+         Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
+       switch (Statics.Map.ty_of(Exp.rep_id(next), statics)) {
+       | Some(after) => (before, after)
+       | None =>
+         fail("no type for the stepped " ++ QCheck_Util.show_core_exp(next))
+       };
+     });
+};
+
+/* A step makes a type no less precise. */
+let check_preserved = (~program: string, (before, after): (Typ.t, Typ.t)) =>
+  check(
+    bool,
+    program
+    ++ ": "
+    ++ QCheck_Util.show_core_typ(after)
+    ++ " (after a step) is at least as precise as "
+    ++ QCheck_Util.show_core_typ(before),
+    true,
+    Typ.is_more_precise(Ctx.empty, after, before),
+  );
+
+let one_step_preserves = (program: string) =>
+  switch (types_over_a_step(parse_exp(program))) {
+  | None => fail(program ++ ": expected a step")
+  | Some(types) => check_preserved(~program, types)
+  };
 
 let full_small_step_reduction =
     (~step_limit=1000, exp: TermBase.exp_t): Evaluator.limited_result => {

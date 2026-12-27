@@ -10,7 +10,6 @@ module Rows: {
   });
   type shape = {
     content_start: Util.Point.col,
-    content_end: Util.Point.col,
     max_col: Util.Point.col,
   };
   type t = Util.IntMap.t(shape);
@@ -47,16 +46,6 @@ let find_p: (~msg: string=?, Piece.t, t) => measurement;
 let is_laid_out: (Piece.t, t) => bool;
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
-type row_content_ = {
-  start_opt: option(int),
-  end_col: int,
-};
-type measure_acc = {
-  seg: Segment.t,
-  pos: Point.t,
-  map: t,
-  row_content: row_content_,
-};
 module MkDeferredLinebreaks:
   () =>
    {

@@ -1,13 +1,5 @@
 open Language;
 open Test_Statics_Prelude;
-open Poly;
-
-let is_known_statics_failure = msg =>
-  List.exists(~f=(==)(msg), ["Recursion limit exceeded in all_ctrs_of_typ"])
-  || String.is_prefix(
-       msg,
-       ~prefix="all_ctrs_of_type called with a non-normalized type:",
-     );
 
 let qcheck_statics_does_not_crash =
   QCheck.Test.make(
@@ -18,25 +10,13 @@ let qcheck_statics_does_not_crash =
     switch (statics(exp)) {
     | _m => true
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    | exception (Failure(f) as e) =>
-      if (is_known_statics_failure(f)) {
-        true;
-      } else {
-        raise(e);
-      }
     }
   });
 
-let safe_statics = (~ctx=Builtins.ctx_init(Some(Int)), exp) => {
-  switch (Statics.mk(CoreSettings.on, ctx, exp)) {
+let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
+  switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
-  | exception (Failure(f) as e) =>
-    if (is_known_statics_failure(f)) {
-      `Skip;
-    } else {
-      raise(e);
-    }
   };
 };
 
@@ -76,30 +56,26 @@ let elab_type_of =
   };
 
 /* Property: running statics on the elaborated expression yields the same type
-   as the original expression. */
-let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
-  switch (safe_statics(exp)) {
-  | `Skip => ()
-  | `Ok(m_user, elab) =>
-    switch (elab_type_of(m_user, exp)) {
+   as the original expression. A run that raises fails. */
+let check_elaboration_preserves_type = (exp: Language.Exp.t): unit => {
+  let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
+  let (m_user, elab) = mk(exp);
+  switch (elab_type_of(m_user, exp)) {
+  | None => ()
+  | Some(user_ty) =>
+    let (m_elab, _) = mk(elab);
+    switch (elab_type_of(m_elab, elab)) {
     | None => ()
-    | Some(user_ty) =>
-      switch (safe_statics(elab)) {
-      | `Skip => ()
-      | `Ok(m_elab, _) =>
-        switch (elab_type_of(m_elab, elab)) {
-        | None => ()
-        | Some(elab_ty) =>
-          Alcotest.check(
-            testable_typ,
-            "the elaborated term synthesizes the user term's type",
-            user_ty,
-            elab_ty,
-          )
-        }
-      }
-    }
+    | Some(elab_ty) =>
+      Alcotest.check(
+        testable_typ,
+        "the elaborated term synthesizes the user term's type",
+        user_ty,
+        elab_ty,
+      )
+    };
   };
+};
 
 let qcheck_elaboration_preserves_type =
   QCheck.Test.make(
@@ -176,25 +152,20 @@ let differing_subs =
             | Some((recorded_ty, ctx, elab_term)) =>
               let parent_ty =
                 recorded_ty |> Typ.normalize(ctx) |> Typ.all_ids_temp;
-              switch (safe_statics(~ctx, elab_term)) {
-              | `Skip => ()
-              | `Ok(m_elab, _) =>
-                switch (
-                  Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)
-                ) {
-                | None => ()
-                | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
-                  let fresh_ty =
-                    elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
-                  if (!Typ.fast_equal(parent_ty, fresh_ty)) {
-                    let disagreement = {
-                      sub,
-                      parent_ty,
-                      fresh_ty,
-                    };
-                    results := [disagreement, ...results^];
+              let (m_elab, _) = Statics.mk(CoreSettings.on, ctx, elab_term);
+              switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)) {
+              | None => ()
+              | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
+                let fresh_ty =
+                  elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
+                if (!Typ.fast_equal(parent_ty, fresh_ty)) {
+                  let disagreement = {
+                    sub,
+                    parent_ty,
+                    fresh_ty,
                   };
-                }
+                  results := [disagreement, ...results^];
+                };
               };
             };
           };
@@ -222,10 +193,10 @@ let qcheck_subexp_synthesis_agrees =
     },
   );
 
-/* Disabled: a negation analyzed against Float keeps an Int `elab_term`, so the
-   two sides disagree -- `(()) +. - []` reports parent Float, fresh Int.
-   Module member types are a second witness class. Fails on ~0.3% of generated
-   programs. */
+/* Disabled: under a type function that it does not write, `() : (poly x -> x)`,
+   the `()` is recorded with the poly and gives its body `x` when checked again.
+   Around a parenthesized type definition the two can differ in parentheses
+   alone, `((?), (?))` and `(?, (?))` (seed 1). */
 let qcheck_subexp_synthesis_agrees_disabled =
   Alcotest.test_case(
     "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
@@ -313,6 +284,47 @@ let qcheck_elab_term_ids_in_user_term_disabled =
     }
   });
 
+/* Each program under two type aliases of the names it uses, an expression also
+   in a `proof_of` type, checked against a type from outside. */
+let qcheck_types_resolved = (~name, ~count) =>
+  QCheck.Test.make(
+    ~name,
+    ~count,
+    QCheck.pair(
+      QCheck_Util.arb_exp(~minimal_idents=true, 40),
+      QCheck_Util.arb_exp(~minimal_idents=true, 10),
+    ),
+    ((exp, prop)) => {
+      let alias = (name, body) =>
+        Exp.fresh(
+          TyAlias(
+            IdTagged.FreshGrammar.TPat.var(name),
+            IdTagged.FreshGrammar.Typ.int(),
+            body,
+          ),
+        );
+      let program =
+        alias(
+          "x",
+          alias("A", Exp.fresh(Asc(exp, Typ.fresh(ProofOf(prop))))),
+        );
+      switch (
+        safe_statics(
+          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
+          program,
+        )
+      ) {
+      | `Skip => true
+      | `Ok(info_map, _) =>
+        switch (unresolved_types(info_map)) {
+        | [] => true
+        | unresolved =>
+          QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
+        }
+      };
+    },
+  );
+
 /* Property: a constructor that nothing declares is marked where it stands,
    whatever is expected there. Declared are the constructors of the sums written
    anywhere in the program, and what the context has at the place itself: the
@@ -396,6 +408,20 @@ let qcheck_undeclared_constructors_are_marked =
 let tests = (
   "Statics.Properties",
   [
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_types_resolved(
+        ~name="Statics resolves every type to the bindings it names",
+        ~count=60,
+      ),
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      qcheck_types_resolved(
+        ~name="Statics resolves every type to the bindings it names, more",
+        ~count=3000,
+      ),
+    ),
     /* `fix` types itself from its binder, so the fixpoint a recursive
        `let` elaborates to must carry the function's type there. */
     Alcotest.test_case(
@@ -421,13 +447,18 @@ let tests = (
           "let (e : Int -> ?, o : Int -> Int) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
           "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
         ],
-        ~f=program =>
-        check_no_violations(
-          ~violations=differing_subs,
-          ~show=show_syn_disagreement,
-          ~msg=program,
-          parse_exp(program),
-        )
+        ~f=program => {
+          let exp = parse_exp(program);
+          Alcotest.(
+            check(
+              list(string),
+              program,
+              [],
+              differing_subs(statics(exp), exp)
+              |> List.map(~f=show_syn_disagreement),
+            )
+          );
+        },
       )
     ),
     Alcotest.test_case(

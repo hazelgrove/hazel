@@ -119,6 +119,7 @@ let head_of = (tpat: t): option((TyVar.t, t, list(t))) => {
   };
 };
 
+[@keep "used by #2955 to rename signature type binders"]
 let rec rename_head = (x: TyVar.t, params: list(t), tp: t): t => {
   let (term, rewrap) = IdTagged.unwrap(tp);
   switch (term) {
