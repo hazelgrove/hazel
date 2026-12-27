@@ -356,6 +356,29 @@ let invalid = (any: Any.t) =>
   | Any () => None
   };
 
+/* TPat.head_of needs a valid name. Here the syntax around the
+   invalid token says whether it names the alias or a parameter. */
+let is_alias_name = (terms, id) =>
+  Id.Map.exists(terms, ~f=(any: Any.t) =>
+    switch (any) {
+    | Exp({ term: TyAlias(tp, _, _), _ })
+    /* A module expression shares its id with the item wrapping it. */
+    | Mod({ term: ModExp({ term: TyAlias(tp, _, _), _ }), _ })
+    | Mod({ term: ModType(tp, _), _ })
+    | Sig({ term: SigType(tp, _), _ }) =>
+      let tp = TPat.unwrap_parens(tp);
+      let name =
+        switch (tp.term) {
+        | Param(head, _) => TPat.unwrap_parens(head)
+        /* Only a parameterized alias has a separate head. */
+        | _ => tp
+        };
+      Id.equal(TPat.rep_id(name), id);
+    /* Only a type declaration binds an alias. */
+    | _ => false
+    }
+  );
+
 /* Read the actual terms by id, independently of statics. Looking only
    through Info would miss any invalid term the checker skipped altogether.
    Count the items visited as well as the invalid terms. */
@@ -379,7 +402,7 @@ let token_marks = {
       ],
     );
   QuickAndSlow.law(
-    ~quick=56,
+    ~quick=42,
     ~count=1500,
     ~aims,
     "Each token read as invalid has a mark of its own",
@@ -408,14 +431,17 @@ let token_marks = {
               let found =
                 Id.Map.find(Lazy.force(marks), key)
                 |> Option.value(~default=[]);
-              let right = (mark: Mark.t) =>
-                switch (data, mark) {
-                | (TPat(_), TPatNotAVar(_)) => true
-                | (TPat(_), _) => false
+              let expected: Mark.t =
+                switch (data) {
+                | TPat(_) =>
+                  TPatNotAVar(
+                    is_alias_name(parsed.terms, key)
+                      ? NotCapitalized : NotAParameter,
+                  )
                 /* Every other sort must name the offending token. */
-                | _ => equal_mark(mark, BadToken(token))
+                | _ => BadToken(token)
                 };
-              if (!List.exists(found, ~f=right)) {
+              if (!List.mem(found, expected, ~equal=equal_mark)) {
                 QCheck.Test.fail_reportf(
                   "wrong or missing error for invalid %s %S",
                   sort,

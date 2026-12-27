@@ -476,21 +476,16 @@ module Gen = {
      Exercise erasure in each proper position also when little is drawn. */
   let short_program = (~wild, rs) => {
     let env = empty(wild);
-    let t = typ(env, Type, 1, rs);
+    let t = typ(env, Type, 2 + int_bound(4, rs), rs);
     let ill: ty = Abs(["u"], t);
-    switch (int_bound(7, rs)) {
+    switch (int_bound(8, rs)) {
     | 0 when wild => [Annotation(List(ill))]
     | 1 when wild => [Annotation(Arrow(Int, ill))]
     | 2 when wild => [Annotation(Tuple(ill, Int))]
-    | 3 => [Annotation(family(t, rs))]
-    | 4 => [
-        Alias({
-          name: "T",
-          params: [],
-          def: t,
-          kind: Type,
-        }),
-      ]
+    | 3 when wild => [Annotation(Sum([ill]))]
+    | 4 => [Annotation(family(t, rs))]
+    | 5
+    | 6 => [fst(item(env, rs))]
     | _ => [Annotation(t)]
     };
   };
@@ -642,7 +637,7 @@ let declared = d => [(d.name, d.kind), ...member_kinds(d.def)];
 
 let qcheck_well_kinded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=18,
     ~count=500,
     "A type made for a kind has it, and no kind error",
     ~slow_cases=arb_program(Gen.program(~wild=false)),
@@ -763,7 +758,7 @@ let qcheck_one_mark = {
       ~shrink=QCheck.Shrink.(pair(Shrink.program, int)),
     );
   QuickAndSlow.law(
-    ~quick=30,
+    ~quick=10,
     ~count=500,
     "One kind error gives one mark, and leaves the others as they are",
     ~slow_cases=cases(Gen.program(~wild=false)),
@@ -811,7 +806,7 @@ let has_hole =
 
 let qcheck_recorded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=26,
     ~count=500,
     "The recorded kind of a type is that it has in its scope, and what is marked is erased",
     ~slow_cases=arb_program(Gen.program(~wild=true)),
