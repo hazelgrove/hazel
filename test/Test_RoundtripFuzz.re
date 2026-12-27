@@ -413,21 +413,13 @@ let replay_case = (name, ns) =>
    and comments the user typed beside it are. The caret first steps past the
    empty program's hole, so the text lands between that hole and the closer. */
 let beside_implied_hole = (name, text) =>
-  Alcotest.test_case(
+  actions_case(
     name,
-    `Quick,
-    () => {
-      let z =
-        text
-        |> String.to_list
-        |> List.map(~f=c => Action.Insert(String.make(1, c)))
-        |> List.fold_left(
-             ~f=apply,
-             ~init=apply(Zipper.init(), Move(Local(Right, ByChar))),
-           );
-      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      Alcotest.(check(bool))(name, true, roundtrips(seg));
-    },
+    [
+      Move(Local(Right, ByChar)),
+      ...String.to_list(text)
+         |> List.map(~f=c => Action.Insert(String.make(1, c))),
+    ],
   );
 
 /* A text whose characters are typed in the order given by their places in it,
