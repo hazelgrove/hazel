@@ -507,11 +507,15 @@ let gen_module_definition = (scope: scope, st): (scope, string) => {
       ),
     );
   } else {
+    /* A first a that is read before being shadowed. The free names
+       grow by two, lose a after its last use, then gain a again. */
+    let prefix = percent(50, st) ? "let (a, b) = (1, 2); let _ = a; " : "";
     (
       read,
       Printf.sprintf(
-        "module %s = { %s; let a = %s } in",
+        "module %s = { %s%s; let a = %s } in",
         name,
+        prefix,
         gen_thrown_away(scope, st),
         value,
       ),

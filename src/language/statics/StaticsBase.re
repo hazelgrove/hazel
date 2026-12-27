@@ -272,27 +272,46 @@ let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
   Map.add_info(ids, InfoExp(info), m);
 };
 
-/* Info.program needs the names only. Unlike CoCtx.union (which also
-   combines all uses), share the preceding list as a tail when the
-   union only grows. This lets IncrEval extend a module's projection
-   one binding at a time. The index belongs to just this path. */
+/* Only the keys matter in Info.program. Mark each key seen in this
+   union, adding just the new ones in front of the preceding list.
+   When a key disappears we must also remove it from the index.
+   Both the index and the shared tails are local to this path. */
 let program_names = (extra: CoCtx.t) => {
-  let add = (names, (name, _)) => Set.add(names, name);
-  let outer = List.fold(extra, ~init=String.Set.empty, ~f=add);
-  let previous = ref((String.Set.empty, []));
-  (local: CoCtx.t) => (
-    {
-      let (before, tail) = previous^;
-      let names = List.fold(local, ~init=outer, ~f=add);
-      let (added, tail) =
-        Set.is_subset(before, ~of_=names)
-          ? (Set.diff(names, before), tail) : (names, []);
-      let result =
-        Set.fold(added, ~init=tail, ~f=(acc, name) => [(name, []), ...acc]);
-      previous := (names, result);
-      result;
-    }: CoCtx.t
-  );
+  module Index = Stdlib.Hashtbl;
+  let seen = Index.create(16);
+  let names: ref(CoCtx.t) = ref([]);
+  let item = ref(0);
+  (local: CoCtx.t) => {
+    incr(item);
+    let missing = ref(Index.length(seen));
+    let visit = ((name, _)) =>
+      switch (Index.find_opt(seen, name)) {
+      | None =>
+        Index.add(seen, name, ref(item^));
+        names := [(name, []), ...names^];
+      | Some(last) =>
+        if (last^ != item^) {
+          last := item^;
+          decr(missing);
+        }
+      };
+    List.iter(extra, ~f=visit);
+    List.iter(local, ~f=visit);
+    if (missing^ != 0) {
+      names :=
+        List.filter(
+          names^,
+          ~f=((name, _)) => {
+            let keep = (Index.find(seen, name))^ == item^;
+            if (!keep) {
+              Index.remove(seen, name);
+            };
+            keep;
+          },
+        );
+    };
+    names^;
+  };
 };
 
 /* Records the expressions in `path`, outermost first, as what the elaborated
