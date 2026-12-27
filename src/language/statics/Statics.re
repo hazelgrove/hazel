@@ -5116,20 +5116,16 @@ and resolved_utyp_to_info_map_once =
       | ({ term: Prod(tys), _ }, Label(name)) =>
         switch (Typ.project_type(tys, name)) {
         | Some(ty') =>
-          /* Mark the projection that closes the cycle. At other uses
-             explain the same error without reporting it again. */
+          /* Report a cycle once, at the first of its projections
+             checked. At other uses explain why the entry is unknown. */
           switch (projection) {
-          | Some((_, Some(site))) =>
-            let reported = {
-              open OptUtil.Syntax;
-              let* label = Map.lookup(Label.rep_id(site), m);
-              let* parent = List.hd(Info.ancestors_of(label));
-              Map.lookup_typ(parent, m);
-            };
-            Option.is_some(reported)
-              ? ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)))
-              : err(TypEntryDependsOnItself(utyp))
-          | Some((whnormalized, None)) => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized}))
+          | Some((_, [_, ..._] as sites)) =>
+            let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
+            let seen = List.exists(sites, ~f=id => Option.is_some(Map.lookup_typ(id,m)));
+            here && !seen
+              ? err(TypEntryDependsOnItself(utyp))
+              : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)))
+          | Some((whnormalized, [])) => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized}))
           | None => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized: ty'}))
           };
         | None =>

@@ -167,10 +167,10 @@ and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
          parameterized export reports its full `(Type, …) -> Type` kind. */
       kind:
         kind(() => {
-          let cycle = ref(None);
+          let cycle = ref([]);
           let resolved =
             Typ.weak_head_normalize(
-              ~on_cycle=l => cycle := Some(l),
+              ~on_cycle=sites => cycle := sites,
               ~forms=scope.forms,
               ctx,
               rewrap(projection()),

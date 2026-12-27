@@ -3169,7 +3169,7 @@ let show_vars_in =
 type entry_scope = {
   name: TyVar.t,
   body: t,
-  pending: list(string),
+  pending: list((string, Id.t)),
   guarded: list((entry, TyVar.t)),
   /* A closed result is independent of the path to this entry. */
   closed: ref(list((entry, t))),
@@ -3411,7 +3411,7 @@ let rec weak_head_normalize =
       | TypParamAp(_) | ProdProjection(_) | ProdExtension(_) when !apply => Some(ty)
       /* A missing label selects nothing, but still needs the operand. */
       | _ =>
-        pick_entries(~written, ~on_variable, ~on_cycle, ~forms?, ctx, ~label, tuple)
+        pick_entries(~written, ~on_variable, ~on_cycle, ~forms?, ctx, ~label=(label, rep_id(ty)), tuple)
         |> Option.map(~f=go)
       };
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
@@ -3516,7 +3516,7 @@ and pick_entries =
   switch (term_of(ty), recursive_spine(ty)) {
   | (Prod(tys), _) =>
     switch (label) {
-    | Some(l) => Option.bind(Label.name(l), ~f=project_type(tys))
+    | Some((l,_)) => Option.bind(Label.name(l), ~f=project_type(tys))
     | None => Some(ty)
     }
   | (_, None) =>
@@ -3531,13 +3531,14 @@ and pick_entries =
     | (None, _) =>
       on_variable((x, ty, written));
       None;
-    | (Some((e, forms)), Some(site)) =>
-      let* l = Label.name(site);
-      if (List.mem(e.pending, l, ~equal=String.equal)) {
-        on_cycle(site);
+    | (Some((e, forms)), Some((label,site))) =>
+      let* l = Label.name(label);
+      if (List.Assoc.mem(e.pending, l, ~equal=String.equal)) {
+        let cycle = List.take_while(e.pending, ~f=((name,_)) => !String.equal(l,name));
+        on_cycle([site, ...List.map(cycle, ~f=snd)]);
         None;
       } else {
-        own_entry(~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, Named(l), args);
+        own_entry(~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, Named(l), site, args);
       }
     | (Some((e, forms)), None) =>
       let+ product = pick_from(~forms, ctx, at_args(e.body, args));
@@ -3581,9 +3582,9 @@ and open_entries = (~pick_from, ctx, forms, e, ty, args, product) => {
         entry;
       } else {
         map_entry(_ => switch (entry) {
-          | Labeled(_, ({term: Label(_), _} as l), _) => ProdProjection(ty, l) |> temp
+          | Labeled(_, ({term: Label(_), _} as l), _) => {...field,term: ProdProjection(ty, l)}
           | Labeled(_) | Unlabeled(_) =>
-            own_entry(~on_variable=ignore, ~on_cycle=ignore, ~pick_from, ctx, forms, e, Position(i), args)
+            own_entry(~on_variable=ignore, ~on_cycle=ignore, ~pick_from, ctx, forms, e, Position(i), rep_id(field), args)
             |> Option.value(~default=field)
           }, entry);
       };
@@ -3596,14 +3597,14 @@ and open_entries = (~pick_from, ctx, forms, e, ty, args, product) => {
    pass other arguments. Before its head is known the label is pending.
    Beneath a constructor repeated demands become uses of a fresh binder,
    as in T.a = (T.a, T.a), which is rec U -> (U, U). */
-and own_entry = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, args) => {
+and own_entry = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, site, args) => {
   let field = switch (List.Assoc.find(e.guarded, key, ~equal=Poly.equal)) {
   | Some(name) => Some(Var(name) |> temp)
   | None =>
     switch (List.Assoc.find(e.closed^, key, ~equal=Poly.equal)) {
     | Some(field) => Some(field)
     | None =>
-      let+ field = entry_function(~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, args);
+      let+ field = entry_function(~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, site, args);
       if (List.is_empty(free_vars(field)) && !has_unknown(field)) {
         e.closed := [(key,field), ...e.closed^];
       };
@@ -3613,27 +3614,34 @@ and own_entry = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, args) 
   let+ field = field;
   at_args(field, args);
 }
-and entry_function = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, args) => {
+and entry_function = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, site, args) => {
     let name = TyVar.fresh(~taken=is_bound(ctx), e.name);
     let tp = TPat.temp(Var(name));
     let enter = scope => {...under_names([e.name], forms), entries: [scope, ...forms.entries]};
     let guarded = enter({...e, guarded: [(key, name), ...e.guarded]});
     let rec field = (ctx, body, args) => {
-      let body = weak_head_normalize(~on_variable, ~on_cycle, ~forms, ctx, body);
-      switch (term_of(body), args) {
-      | (TypAbs(params, body), [_, ...rest]) =>
-        let (ctx, params, body) = under_binder(ctx, params, body);
-        let+ field = field(ctx, body, rest);
-        TypAbs(params, field) |> temp;
-      /* Only abstractions bind parameters. */
-      | _ =>
+      switch (args) {
+      | [arg, ...rest] =>
+        /* Abstract each slot of the application. The abstraction need
+           not be visible on the body, as in rec R -> abs t -> ... . */
+        let slots = TypDeferral.map_slots(~f=_ => temp(Deferral), arg);
+        let* abs = TypDeferral.expand(~annotation=IdTagged.IdTag.temp(),body,slots);
+        switch (term_of(abs)) {
+        | TypAbs(params, body) =>
+          let (ctx, params, body) = under_binder(ctx, params, body);
+          let+ field = field(ctx, body, rest);
+          TypAbs(params, field) |> temp;
+        /* expand introduces an abstraction for every deferred group. */
+        | _ => None
+        };
+      | [] =>
         let head = switch (key) {
         | Named(l) =>
-          let pending = enter({...e, pending: [l, ...e.pending]});
-          let+ picked = pick_from(~forms=pending, ctx, at_args(body, args));
+          let pending = enter({...e, pending: [(l,site), ...e.pending]});
+          let+ picked = pick_from(~forms=pending, ctx, body);
           weak_head_normalize(~on_variable, ~on_cycle, ~forms=pending, ctx, picked);
         | Position(i) =>
-          let* product = pick_from(~forms=guarded, ctx, at_args(body, args));
+          let* product = pick_from(~forms=guarded, ctx, body);
           switch (term_of(product)) {
           | Prod(fields) => Option.map(List.nth(fields, i), ~f=TupleEntry.value)
           /* Only tuples have positions. */

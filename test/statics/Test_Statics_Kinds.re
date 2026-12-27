@@ -1408,10 +1408,15 @@ let tests = (
       [
         ("let x : (rec Self -> (x=Int,y=Self.x(Int))).y = ? in let y : Int = x in 0", ["Type parameter application: TypParamApplyNonArrowKind"]),
         ("type A = (x=Int,y=A.x(Int)) in let x : A.y = ? in let y : Int = x in 0", ["Type parameter application: TypParamApplyNonArrowKind"]),
+        ("type A = (a=A.b,b=A.c,c=A.a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
         ("type A = (a=A.b,b=A.a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
         ("type A = (a=(A ... (b=Int)).a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
         ("type A = (a=(x=A.a.x)) in true : A.a.x", ["Tuple projection: TypEntryDependsOnItself"]),
         ("type A = (a=A.b,b=[A.a]) in [] : A.a", []),
+        ("type A = (a=A.b,b=[A.a]) in [] : A.b", []),
+        ("type A = (a=A.b.x,b=(x=A.a)) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
+        ("type A = rec R -> abs t -> (x=Int,y=A(t).x,z=[R(t)]) in 1 : A(Int).y", []),
+        ("type A(t) = abs u -> (x=u, y=A(t)(u).x) in true : A(Bool)(Int).y", ["Boolean literal: ExpectationMismatch"]),
         ("type A = (a=A.b,b=A.c,c=Int) in true : A.a", ["Boolean literal: ExpectationMismatch"]),
         ("type A = (a=[A.b],b=Int) in [true] : A.a", ["Boolean literal: ExpectationMismatch"]),
         ("type A(t) = (a=A([t]).b,b=t) in [true] : A(Int).a", ["Boolean literal: ExpectationMismatch"]),
@@ -1429,6 +1434,22 @@ let tests = (
       Alcotest.(check(list(string)))("A.a", ["The type of entry A.a depends on itself"],
         messages(statics(parse_exp("type A = (a=A.a) in true : A.a"))))
     ),
+    Alcotest.test_case("The inspector explains a use of the entry", `Quick, () => {
+      let at_use = (def, check) => {
+        let m = statics(parse_exp("type A = " ++ def ++ " in 1 : A.a"));
+        types_in(m) |> List.exists(~f=(info: Info.typ) =>
+          String.equal(Typ.pretty_print(info.user_term), "A.a") && check(info.message));
+      };
+      Alcotest.(check(bool))("A.a is equal to Int", true, at_use("(a=A.b,b=Int)", fun
+        | Some(Message.TypOk(WHNormalizedTo({whnormalized: {term: Atom(Int),_},_}))) => true
+        /* Only the resolved entry explains this use. */
+        | _ => false));
+      Alcotest.(check(bool))("A.a depends on itself", true, at_use("(a=A.a)", fun
+        | Some(Message.TypOk(TypeUnderdetermined(EntryDependsOnItself(t)))) =>
+          String.equal(Typ.pretty_print(t),"A.a")
+        /* An error on the definition alone would leave this use unexplained. */
+        | _ => false));
+    }),
     extension_is_explained,
   ],
 );
