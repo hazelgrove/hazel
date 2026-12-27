@@ -3671,28 +3671,28 @@ module AfterAngle = {
   module F = IdTagged.FreshGrammar;
   let x = () => F.Exp.var("x");
   let m = () => F.Exp.typ_ap(F.Exp.var("m"), F.Typ.int());
-  let hole = parts => F.Exp.multi_hole(List.map(parts, ~f=e => Grammar.Exp(e)));
+  let hole = parts =>
+    F.Exp.multi_hole(List.map(parts, ~f=e => Grammar.Exp(e)));
   let bin = (op, l, r) => Exp.fresh(BinOp(op, l, r));
 
-  let lefts: list(unit => Exp.t) =
-    [
-      m,
-      () => bin(Int(Plus), x(), m()),
-      () => bin(Bool(And), x(), m()),
-      () => hole([x(), m()]),
-      () => Exp.fresh(Ap(Reverse, m(), x())),
-      () => Exp.fresh(Fun(Pat.fresh(Wild), m(), None, None)),
-      () => Exp.fresh(If(x(), x(), m())),
-      () => Exp.fresh(Let(Pat.fresh(Var("y")), x(), m())),
-      () => F.Exp.cons(~ty=F.Typ.unknown(Internal), x(), m()),
-      () => F.Exp.list_concat(~ty=F.Typ.unknown(Internal), x(), m()),
-      () => F.Exp.tuple_extension(x(), m()),
-      () => Exp.fresh(Seq(x(), m())),
-      () => F.Exp.tuple([x(), m()]),
-      () => Exp.fresh(UnOp(Int(Minus), m())),
-      /* `-.` is not here: it prints as `-0.0 -. m`, another form. */
-      () => Exp.fresh(UnOp(Bool(Not), m())),
-    ];
+  let lefts: list(unit => Exp.t) = [
+    m,
+    () => bin(Int(Plus), x(), m()),
+    () => bin(Bool(And), x(), m()),
+    () => hole([x(), m()]),
+    () => Exp.fresh(Ap(Reverse, m(), x())),
+    () => Exp.fresh(Fun(Pat.fresh(Wild), m(), None, None)),
+    () => Exp.fresh(If(x(), x(), m())),
+    () => Exp.fresh(Let(Pat.fresh(Var("y")), x(), m())),
+    () => F.Exp.cons(~ty=F.Typ.unknown(Internal), x(), m()),
+    () => F.Exp.list_concat(~ty=F.Typ.unknown(Internal), x(), m()),
+    () => F.Exp.tuple_extension(x(), m()),
+    () => Exp.fresh(Seq(x(), m())),
+    () => F.Exp.tuple([x(), m()]),
+    () => Exp.fresh(UnOp(Int(Minus), m())),
+    /* `-.` is not here: it prints as `-0.0 -. m`, another form. */
+    () => Exp.fresh(UnOp(Bool(Not), m())),
+  ];
 
   /* Those that may begin with `=` or `.`, and two that may not. */
   let quick_followers: list(Exp.t => Exp.t) = [
@@ -3711,6 +3711,15 @@ module AfterAngle = {
 
   let all_followers =
     quick_followers
+    @ [
+      l => F.Exp.cons(~ty=F.Typ.unknown(Internal), l, x()),
+      l => F.Exp.list_concat(~ty=F.Typ.unknown(Internal), l, x()),
+      l => Exp.fresh(Seq(l, x())),
+      l => F.Exp.tuple([l, x()]),
+      l => Exp.fresh(Ap(Forward, l, x())),
+      l => F.Exp.typ_ap(l, F.Typ.int()),
+      l => F.Exp.asc(l, F.Typ.int()),
+    ]
     @ List.map(Operators.all_of_op_bin, ~f=(op, l) => bin(op, l, x()));
 
   /* The only type is Int. */
@@ -3767,23 +3776,26 @@ module AfterAngle = {
     let needless =
       each_pair_dropped(text)
       |> List.count(~f=dropped => reads_as(e, without_the_space(dropped)));
-    let known =
-      String.is_substring(text, ~substring=known_needless) ? 1 : 0;
+    let known = String.is_substring(text, ~substring=known_needless) ? 1 : 0;
     needless > known ? Some(text) : None;
   };
 
   /* Once this fails, the known failing example and its excuse go. */
   let known_test =
-    test_case("known failing: " ++ known_needless, `Quick, () => {
-      let e = F.Exp.tuple_extension(x(), m());
-      check(string, "printed", known_needless, defensive_print(e));
-      check(
-        bool,
-        "reads the same without them",
-        true,
-        reads_as(e, "x ... m @< Int >"),
-      );
-    });
+    test_case(
+      "known failing: " ++ known_needless,
+      `Quick,
+      () => {
+        let e = F.Exp.tuple_extension(x(), m());
+        check(string, "printed", known_needless, defensive_print(e));
+        check(
+          bool,
+          "reads the same without them",
+          true,
+          reads_as(e, "x ... m @< Int >"),
+        );
+      },
+    );
 
   let law = (name, speed, followers, property: Exp.t => option(string)) =>
     test_case(name, speed, () =>
@@ -3800,16 +3812,19 @@ module AfterAngle = {
   let tests = [
     known_test,
     ...List.concat_map(
-      [
-        ("the space after a closing angle is free", space_is_free),
-        ("parentheses after a closing angle are needed", parens_are_needed),
-      ],
-      ~f=((name, property)) =>
-      [
-        law(name, `Quick, quick_followers, property),
-        law(name ++ ", every operator", `Slow, all_followers, property),
-      ]
-    ),
+         [
+           ("the space after a closing angle is free", space_is_free),
+           (
+             "parentheses after a closing angle are needed",
+             parens_are_needed,
+           ),
+         ],
+         ~f=((name, property)) =>
+         [
+           law(name, `Quick, quick_followers, property),
+           law(name ++ ", every operator", `Slow, all_followers, property),
+         ]
+       ),
   ];
 };
 
