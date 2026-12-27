@@ -650,23 +650,41 @@ let at_signatures = [
     /* A name twice: the error is in the signature, at the second. */
 
     signature: "{ let x : Int; let x : Bool }",
-    shown: "(x=?)",
+    shown: "(x=Int, x=Bool)",
     takes: ".x",
     modules: [
       (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "nothing",
+        "{}",
+        Errors([
+          "x: Duplicate label",
+          "{}: Expecting type S but got inconsistent type ()",
+        ]),
+      ),
     ],
   },
   {
     signature: "{ let x : Int; module x : { let a : Bool } }",
-    shown: "(x=?)",
+    shown: "(x=Int, x=(a=Bool))",
     takes: ".x",
     modules: [
       (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "nothing",
+        "{}",
+        Errors([
+          "x: Duplicate label",
+          "{}: Expecting type S but got inconsistent type ()",
+        ]),
+      ),
     ],
   },
   {
     signature: "{ module x : { let a : Bool }; let x : Int; let y : Int }",
-    shown: "(x=?, y=Int)",
+    shown: "(x=(a=Bool), x=Int, y=Int)",
     takes: ".y",
     modules: [
       (
@@ -675,11 +693,20 @@ let at_signatures = [
         "{ let y = 1; let x = true }",
         Errors(["x: Duplicate label"]),
       ),
+      (
+        None,
+        "nothing",
+        "{}",
+        Errors([
+          "x: Duplicate label",
+          "{}: Expecting type S but got inconsistent type ()",
+        ]),
+      ),
     ],
   },
   {
     signature: "{ module x : { let a : Int }; module x : { let a : Bool } }",
-    shown: "(x=?)",
+    shown: "(x=(a=Int), x=(a=Bool))",
     takes: ".x.a",
     modules: [
       (
@@ -687,6 +714,15 @@ let at_signatures = [
         "a module",
         "{ module x = { let a = true } }",
         Errors(["x: Duplicate label"]),
+      ),
+      (
+        None,
+        "nothing",
+        "{}",
+        Errors([
+          "x: Duplicate label",
+          "{}: Expecting type S but got inconsistent type ()",
+        ]),
       ),
     ],
   },
@@ -1190,7 +1226,7 @@ let value_and_errors = (program: string): list(string) => {
       )
       @ acc
     )
-    |> List.dedup_and_sort(~compare=String.compare);
+    |> List.sort(~compare=String.compare);
   [value_of(exp), ...errors];
 };
 
@@ -1442,14 +1478,7 @@ let faults_are_errors =
             module_text(~order, [], members),
           ),
         );
-      /* A value where a tuple of one label is expected has its error twice, on
-         itself and as the tuple's entry. */
-      let sorted = errors => {
-        let (at_value, others) =
-          List.partition_tf(errors, ~f=String.is_prefix(~prefix="\""));
-        List.dedup_and_sort(at_value, ~compare=String.compare)
-        @ List.sort(others, ~compare=String.compare);
-      };
+      let sorted = List.sort(~compare=String.compare);
       List.equal(String.equal, sorted(expected), sorted(found))
       || QCheck.Test.fail_report(
            String.concat(
