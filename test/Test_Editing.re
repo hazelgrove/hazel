@@ -1821,6 +1821,37 @@ let move_tests = [
   ),
 ];
 
+/* The same typed fixture at successive depths of Cmd+D. Each case
+   starts at the original caret, even when run on its own. */
+let select_from = text => {
+  let start = lazy(perform(Zipper.init(), mk(text)));
+  (~name, ~n, ~goal) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let actions = List.init(n, ~f=_ => Select(Term(Current)));
+        check(
+          testable(Fmt.string, String.equal),
+          goal,
+          goal,
+          printer(perform(Lazy.force(start), actions)),
+        );
+      },
+    );
+};
+
+let nested_let_body = select_from({|let x = 1 in let y = 2 in ¦y|});
+let case_body = select_from({|case x | A => ¦1 | B => 2 end|});
+let nested_case =
+  select_from({|case x | A => case y | C => ¦1 | D => 2 end | B => 3 end|});
+let case_in_last_rule =
+  select_from(
+    {|case x | A => 1 | B => 2 | C => ¦case y | D => 3 | E => 4 end end|},
+  );
+let nested_let_sum = select_from({|let x = 1 in let y = 2 in ¦x + y|});
+let let_in_case = select_from({|case x | A => let y = 1 in ¦y | B => 2 end|});
+
 let selection_tests = [
   /* mk_zipper round-trip tests. */
   test_case(
@@ -2550,27 +2581,19 @@ else f|});
       @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§let x = 1 in x¦|},
   ),
-  test(
+  nested_let_body(
     ~name="Cmd+D on nested let body: select body",
-    ~acts=mk({|let x = 1 in let y = 2 in ¦y|}) @ [Select(Term(Current))],
+    ~n=1,
     ~goal={|let x = 1 in let y = 2 in §y¦|},
   ),
-  test(
+  nested_let_body(
     ~name="Cmd+D on nested let body: body then inner let",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦y|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|let x = 1 in §let y = 2 in y¦|},
   ),
-  test(
+  nested_let_body(
     ~name="Cmd+D on nested let body: body through outer let",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦y|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|§let x = 1 in let y = 2 in y¦|},
   ),
   test(
@@ -2586,126 +2609,71 @@ else f|});
       mk({|(1, ¦2, 3)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§(1, 2, 3)¦|},
   ),
-  test(
+  case_body(
     ~name="Cmd+D in case rule body: select body",
-    ~acts=mk({|case x | A => ¦1 | B => 2 end|}) @ [Select(Term(Current))],
+    ~n=1,
     ~goal={|case x | A => §1¦ | B => 2 end|},
   ),
-  test(
+  case_body(
     ~name="Cmd+D in case rule body: body then rule",
-    ~acts=
-      mk({|case x | A => ¦1 | B => 2 end|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|case x §| A => 1¦ | B => 2 end|},
   ),
-  test(
+  case_body(
     ~name="Cmd+D in case rule body: body then rule then case",
-    ~acts=
-      mk({|case x | A => ¦1 | B => 2 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|§case x | A => 1 | B => 2 end¦|},
   ),
-  test(
+  nested_case(
     ~name="Cmd+D nested case: body then inner rule",
-    ~acts=
-      mk({|case x | A => case y | C => ¦1 | D => 2 end | B => 3 end|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|case x | A => case y §| C => 1¦ | D => 2 end | B => 3 end|},
   ),
-  test(
+  nested_case(
     ~name="Cmd+D nested case: inner rule then inner case",
-    ~acts=
-      mk({|case x | A => case y | C => ¦1 | D => 2 end | B => 3 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|case x | A => §case y | C => 1 | D => 2 end¦ | B => 3 end|},
   ),
-  test(
+  nested_case(
     ~name="Cmd+D nested case: inner case then outer rule",
-    ~acts=
-      mk({|case x | A => case y | C => ¦1 | D => 2 end | B => 3 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=4,
     ~goal={|case x §| A => case y | C => 1 | D => 2 end¦ | B => 3 end|},
   ),
-  test(
+  case_in_last_rule(
     ~name="Cmd+D nested case in last rule: step 1 cursor to inner case",
-    ~acts=
-      mk(
-        {|case x | A => 1 | B => 2 | C => ¦case y | D => 3 | E => 4 end end|},
-      )
-      @ [Select(Term(Current))],
+    ~n=1,
     ~goal=
       {|case x | A => 1 | B => 2 | C => §case y | D => 3 | E => 4 end¦ end|},
   ),
-  test(
+  case_in_last_rule(
     ~name="Cmd+D nested case in last rule: step 2 inner case to outer rule",
-    ~acts=
-      mk(
-        {|case x | A => 1 | B => 2 | C => ¦case y | D => 3 | E => 4 end end|},
-      )
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal=
       {|case x | A => 1 | B => 2 §| C => case y | D => 3 | E => 4 end¦ end|},
   ),
-  test(
+  nested_let_sum(
     ~name="Cmd+D nested let compound body: step 1 cursor to x",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦x + y|}) @ [Select(Term(Current))],
+    ~n=1,
     ~goal={|let x = 1 in let y = 2 in §x¦ + y|},
   ),
-  test(
+  nested_let_sum(
     ~name="Cmd+D nested let compound body: step 2 x to x+y",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦x + y|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|let x = 1 in let y = 2 in §x + y¦|},
   ),
-  test(
+  nested_let_sum(
     ~name="Cmd+D nested let compound body: step 3 x+y to inner let",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦x + y|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|let x = 1 in §let y = 2 in x + y¦|},
   ),
-  test(
+  nested_let_sum(
     ~name="Cmd+D nested let compound body: step 4 inner let to outer let",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦x + y|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=4,
     ~goal={|§let x = 1 in let y = 2 in x + y¦|},
   ),
-  test(
+  case_in_last_rule(
     ~name="Cmd+D nested case in last rule: step 3 outer rule to outer case",
-    ~acts=
-      mk(
-        {|case x | A => 1 | B => 2 | C => ¦case y | D => 3 | E => 4 end end|},
-      )
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal=
       {|§case x | A => 1 | B => 2 | C => case y | D => 3 | E => 4 end end¦|},
   ),
@@ -2770,34 +2738,19 @@ else f|});
     ~goal={|§if x then y else z¦|},
   ),
   /* --- Let inside case rule --- */
-  test(
+  let_in_case(
     ~name="Cmd+D let in case rule: body to let",
-    ~acts=
-      mk({|case x | A => let y = 1 in ¦y | B => 2 end|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|case x | A => §let y = 1 in y¦ | B => 2 end|},
   ),
-  test(
+  let_in_case(
     ~name="Cmd+D let in case rule: let to rule",
-    ~acts=
-      mk({|case x | A => let y = 1 in ¦y | B => 2 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|case x §| A => let y = 1 in y¦ | B => 2 end|},
   ),
-  test(
+  let_in_case(
     ~name="Cmd+D let in case rule: rule to case",
-    ~acts=
-      mk({|case x | A => let y = 1 in ¦y | B => 2 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=4,
     ~goal={|§case x | A => let y = 1 in y | B => 2 end¦|},
   ),
   /* --- Case with single rule --- */
