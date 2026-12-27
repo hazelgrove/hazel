@@ -124,29 +124,26 @@ let types_in = (ty: t): list(t) =>
   | Sig(_) => parts(ty)
   };
 
-/* The free variables of [ty] that are in its [parts], each once, as [found] says
-   of the first occurrence, with the variable by [var_of]. They are kept
+/* The free variables of [ty] that are in its [parts], each once. They are kept
    for each object of the forms that can hold one twice, so what substitutes for a
    variable can leave alone the parts it is not in. */
-let free_vars_by =
-    (~found: (t, TyVar.t) => 'x, ~var_of: 'x => TyVar.t, parts: t => list(t))
-    : (t => list('x)) => {
+let free_vars_by = (parts: t => list(t)): (t => list(TyVar.t)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
   let without = (names, xs) =>
-    List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
-  let rec of_parts = (ty: t): list('x) =>
+    List.filter(xs, ~f=x => !List.mem(names, x, ~equal=TyVar.equal));
+  let rec of_parts = (ty: t): list(TyVar.t) =>
     List.fold(
       parts(ty),
       ~init=[],
       ~f=(xs, ty) => {
         let ys = free(ty);
-        List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
+        List.is_empty(ys) ? xs : xs @ without(xs, ys);
       },
     )
-  and free = (ty: t): list('x) =>
+  and free = (ty: t): list(TyVar.t) =>
     switch (ty.term) {
-    | Var(x) => [found(ty, x)]
+    | Var(x) => [x]
     | Rec(tp, _)
     | Poly(tp, _)
     | TypAbs(tp, _) =>
@@ -174,15 +171,8 @@ let free_vars_by =
     };
   free;
 };
-let names_by = free_vars_by(~found=(_, x) => x, ~var_of=Fn.id);
-let free_vars_in_all = names_by(parts);
-let free_vars_in_types = names_by(types_in);
-let first_uses =
-  free_vars_by(
-    ~found=(ty, x) => (x, IdTagged.rep_id(ty)),
-    ~var_of=fst,
-    types_in,
-  );
+let free_vars_in_all = free_vars_by(parts);
+let free_vars_in_types = free_vars_by(types_in);
 let free_vars =
     (~bound: list(TyVar.t)=[], ~types_only=false, ty: t): list(TyVar.t) => {
   let free = types_only ? free_vars_in_types(ty) : free_vars_in_all(ty);

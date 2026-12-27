@@ -12,7 +12,7 @@
    nothing of a term, as statics does, so nothing can be read into it.
 
    NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
-   statics of its own (labels of tuples), tuple extension, names and
+   statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
    come for. Modules are only in the programs of the documentation, and type
@@ -139,6 +139,93 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
   | _ => unknown
   };
 
+/* The variables that every program has */
+let builtins: Lazy.t(list((Var.t, found))) =
+  lazy(
+    List.filter_map(
+      Builtins.ctx_init(Some(Operators.default_mode)).entries,
+      ~f=
+        fun
+        /* What some give depends on more of the arguments than their type. */
+        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
+          Some((name, None))
+        | VarEntry({ name, typ, custom_statics: None, _ }) =>
+          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => None,
+    )
+  );
+
+/* Closing a returned function substitutes Hazel library definitions too.
+   Their bodies are not elaborated. Match the closed definition, since a
+   program can bind a recursive function of the same name. */
+let is_library_definition = (name, e) =>
+  Option.exists(Environment.lookup(Builtins.env_init, name), ~f=def =>
+    Exp.fast_equal(e, Substitution.in_exp(Environment.empty, def))
+  );
+
+let builtin_type = name =>
+  Option.join(
+    List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
+  );
+
+/* Evaluating a library fixpoint gives its body with the recursive name
+   and other library names filled in. The function name narrows the search,
+   but is not unique. A cast can have reached the parameter and result. */
+let library_function = (e, tag) =>
+  List.find_map(
+    Builtins.hazel_fns, ~f=({ name, imp, _ }: BuiltinsUtil.hazel_fn) =>
+    switch (imp.body.term) {
+    | Fun(_, _, _, named)
+        when
+          Option.equal(String.equal, named, tag)
+          && Equality.ignoring_ascriptions.exp(
+               e,
+               Substitution.in_exp(Builtins.env_init, imp.body),
+             ) =>
+      builtin_type(name)
+    /* No other definition yields this function. */
+    | _ => None
+    }
+  );
+
+/* A name in a quotation must supply a term of the sort in which it
+   occurs. Failed substitution leaves an abbreviation error in its place. */
+let check_quotes = (~quoted=(_, _) => true, drv) => {
+  let valid = ref(true);
+  let visit = (wrap, continue, node) => {
+    let part: Drv.Any.t = wrap(node);
+    switch (part) {
+    | Exp({ term: Quote(x), _ })
+    | Pat({ term: Quote(x), _ })
+    | Typ({ term: Quote(x), _ })
+    | TPat({ term: Quote(x), _ }) =>
+      if (!quoted(x, Drv.Any.sort(part))) {
+        valid := false;
+      }
+    | Exp({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | Pat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | Typ({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | TPat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ }) =>
+      valid := false
+    /* Other forms are neither quoted names nor failed substitutions. */
+    | _ => ()
+    };
+    continue(node);
+  };
+  ignore(
+    Drv.Any.map_term(
+      ~f_exp=visit(e => Exp(e)),
+      ~f_pat=visit(p => Pat(p)),
+      ~f_typ=visit(t => Typ(t)),
+      ~f_tpat=visit(p => TPat(p)),
+      drv,
+    ),
+  );
+  valid^;
+};
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -161,10 +248,46 @@ let rec type_of =
   let ty: found =
     switch (e.term) {
     | Atom(c) => Some(Atom(Atom.cls_of_t(c)) |> temp)
-    | DrvQuote(_, sort) => Some(DrvQuoteTy(sort) |> temp)
+    | DrvQuote(drv, sort) =>
+      let quoted = (x, expected) =>
+        switch (Option.join(List.Assoc.find(env, x, ~equal=String.equal))) {
+        | None => false
+        | Some(actual) =>
+          at(e, Cast(actual, DrvQuoteTy(expected) |> temp));
+          true;
+        };
+      check_quotes(~quoted, drv) ? Some(DrvQuoteTy(sort) |> temp) : None;
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
+    | BuiltinFun(name) => builtin_type(name)
+    | Fun(p, body, None, tag) =>
+      let* own = library_function(e, tag);
+      /* A cast can specialize a library type such as map's. The evaluator
+         pushes the two sides of the arrow onto the parameter and body. */
+      switch (head(own)) {
+      | Arrow(input, output) =>
+        let input =
+          switch (p.term) {
+          | Asc(_, ty) => ty
+          | _ => input
+          };
+        let output =
+          switch (body.term) {
+          | Asc(_, ty) => ty
+          | _ => output
+          };
+        let ty = Arrow(input, output) |> temp;
+        if (!Typ.fast_equal(own, ty)) {
+          at(e, Cast(own, ty));
+        };
+        Some(ty);
+      /* Only a function can be one of these definitions. */
+      | _ => None
+      };
+    | FixF({ term: Var(name), _ }, _, _)
+        when is_library_definition(name, e) =>
+      builtin_type(name)
     | Constructor(_, Some(Some(ty))) => Some(ty)
     | Asc(operand, ty) =>
       Option.iter(go(operand), ~f=from => at(e, Cast(from, ty)));
@@ -339,18 +462,32 @@ let rec type_of =
       | Unknown(_) => Some(unknown)
       | _ => None
       };
+    | TupleExtension(left, right) =>
+      /* Visit both operands even if one does not say its type. */
+      let left = go(left);
+      let right = go(right);
+      let* left = left;
+      let* right = right;
+      switch (head(left), head(right)) {
+      | (Prod(xs), Prod(ys)) =>
+        Some(Option.value(Typ.product_extension(xs, ys), ~default=unknown))
+      | (Unknown(_), Prod(_) | Unknown(_))
+      | (Prod(_), Unknown(_)) => Some(unknown)
+      /* Neither operand can supply entries of any other type. */
+      | _ => None
+      };
     | Dot(e, l) =>
       let* ty = go(e);
       switch (head(ty), l.term) {
       | (Prod(tys), Label(l)) => Typ.project_type(tys, l)
       /* That of each element */
-      | (List(ty), Label(l)) =>
-        switch (head(ty)) {
-        | Prod(tys) =>
+      | (List(ty), label) =>
+        switch (head(ty), label) {
+        | (Prod(tys), Label(l)) =>
           let+ ty = Typ.project_type(tys, l);
           List(ty) |> temp;
-        | Unknown(_) => Some(List(unknown) |> temp)
-        /* Only tuples have entries. */
+        | (Unknown(_), _) => Some(List(unknown) |> temp)
+        /* Only a name selects an entry of a known tuple. */
         | _ => None
         }
       | (Unknown(_), _) => Some(unknown)
@@ -383,7 +520,6 @@ let rec type_of =
     | Filter(_, e) => go(e)
     /* See NOT LOOKED AT, above. */
     | Constructor(_, None | Some(None))
-    | Fun(_, _, None, _)
     | Invalid(_)
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -395,8 +531,6 @@ let rec type_of =
     | Forall(_)
     | TyAlias(_)
     | Use(_)
-    | BuiltinFun(_)
-    | TupleExtension(_)
     | Module(_)
     | ModuleExp(_) => None
     };
@@ -420,24 +554,6 @@ let text = (e: Exp.t): string =>
     )
   )
   |> EditingPrelude.print_seg;
-
-/* The variables that every program has */
-let builtins: Lazy.t(list((Var.t, found))) =
-  lazy(
-    List.filter_map(
-      Builtins.ctx_init(Some(Operators.default_mode)).entries,
-      ~f=
-        fun
-        /* What some give depends on more of the arguments than their type. */
-        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
-          Some((name, None))
-        | VarEntry({ name, typ, custom_statics: None, _ }) =>
-          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
-        | ConstructorEntry(_)
-        | TVarEntry(_)
-        | LivelitEntry(_) => None,
-    )
-  );
 
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
@@ -1319,7 +1435,7 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
   };
 };
 
-let program = (rs): string => {
+let program = (~fuel, rs): string => {
   let gen =
     pick(
       [
@@ -1355,7 +1471,7 @@ let program = (rs): string => {
         ...scope,
         vars: [],
       },
-      ~fuel=2,
+      ~fuel=fuel / 2,
       ty,
       rs,
     );
@@ -1366,7 +1482,7 @@ let program = (rs): string => {
     value(left),
     print(right),
     value(right),
-    expression(scope, ~fuel=4, pick([left, right, List(left)], rs), rs),
+    expression(scope, ~fuel, pick([left, right, List(left)], rs), rs),
   );
 };
 
@@ -1390,7 +1506,10 @@ let elaborations = (~speed_level, ~count, name) =>
     QCheck.Test.make(
       ~name,
       ~count,
-      QCheck.make(program, ~print=Fn.id),
+      QCheck.make(
+        program(~fuel=Poly.equal(speed_level, `Quick) ? 2 : 4),
+        ~print=Fn.id,
+      ),
       holds,
     ),
   );
@@ -1500,6 +1619,7 @@ let parameter_binding_nothing =
       List.iter(
         [
           "fun (x, 1) -> x",
+          "(typfun a -> fun (x : a, _ : Int) -> x)@<Bool>(true, 1)",
           "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
           "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
           "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
@@ -1563,7 +1683,7 @@ let tests = (
     slides(
       ~speed_level=`Quick,
       "the elaboration of a slide has its types",
-      String.equal("Polymorphism"),
+      String.equal("Tables"),
     ),
     slides(
       ~speed_level=`Slow,

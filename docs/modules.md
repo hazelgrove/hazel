@@ -2,7 +2,7 @@
 
 ## Overview
 
-Hazel's module system provides ML-style module syntax as a **syntactic gloss over labeled tuples**. Modules use curly-brace syntax with `let` and `type` declarations, but are semantically equivalent to nested definitions producing a labeled tuple value. Module type annotations use **signature syntax** (`Sig` sort) in type position.
+Hazel's module system provides ML-style module syntax as a **syntactic gloss over labeled tuples**. Modules use curly-brace syntax with `let`, `type` and `module` definitions, but are semantically equivalent to nested definitions producing a labeled tuple value. Module type annotations use **signature syntax** (`Sig` sort) in type position.
 
 ## Syntax
 
@@ -196,10 +196,10 @@ The statics has a fallback: if a capitalized name isn't a known constructor, it 
 
 ### Type declarations in signatures are not checked against the module
 
-A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). It is not a part of the labeled tuple that the signature stands for, so the module itself is not checked to declare `T`, or to declare it as `Int`, and `m.T` is the module's own:
+A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). It is not a part of the labeled tuple that the signature stands for, so the module itself is not checked to define `T`, or to define it as `Int`, and `m.T` is the module's own:
 
 ```
--- No error, though the module declares no T:
+-- No error, though the module defines no T:
 let m : { type T = Int; let x : T } = { let x = 1 }
 ```
 
@@ -365,8 +365,8 @@ The sort is threaded from `MakeTerm.re` where tile children are processed — th
 - **Mod items inside Module expressions**: Stored as `InfoExp` with `Cls.Mod(...)` (not `InfoMod`). This is because the `Module(items)` case in `uexp_to_info_map` expands items into nested Let/TyAlias expressions that share IDs with the Mod items. The elaborator looks up these IDs expecting `InfoExp` data (`self`, `ty`, etc.), so we cannot replace `InfoExp` with `InfoMod` without breaking elaboration. Instead, after expansion, we overwrite the cls field to `Cls.Mod(...)` so the cursor inspector displays the correct Mod sort and cls.
 - **Sig items**: Stored as `InfoSig` (dedicated variant in `Info.t`). Sig items don't go through expression expansion, so there's no elaborator conflict.
 - **InfoMod variant**: Exists in `Info.t` but is only used for edge cases (e.g., Mod items in MultiHole from parse errors). Not used for Mod items inside Module expressions.
-- **Mod item cls names**: "Let declaration", "Type declaration", "Module expression"
-- **Sig item cls names**: "Let declaration", "Type declaration"
+- **Mod item cls names**: "Let definition", "Type definition", "Module definition", "Module expression"
+- **Sig item cls names**: "Let declaration", "Type declaration", "Module declaration"
 - **Sort colors**: Both Mod and Sig have dedicated colors in the cursor inspector header, gamma icon, toggle switch, and dividers
 - **Cursor inspector type display**: Mod and Sig items show only the cls name, not a type. The binding type is not directly available from `InfoExp` fields (it lives in the Pat's `InfoPat.ty` in the statics map, which the cursor inspector doesn't receive). Showing the module tuple type would be misleading.
 
@@ -435,7 +435,7 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `test/Test_Equality.re`                    | Module alpha-equivalence tests (ModLet, MPat, ModuleMod)                  |
 | `test/Test_Indentation.re`                 | Module body indentation and nesting tests                                 |
 | `test/Test_RefractorSerialization.re`      | Module syntax round-trip through parse/print                              |
-| `test/Test_MultiProbe.re`                  | Multi-probe in modules: probes definition exprs, not declarations         |
+| `test/Test_MultiProbe.re`                  | Multi-probe in modules: probes definition exprs, not whole items          |
 
 ### In-Editor Documentation
 
