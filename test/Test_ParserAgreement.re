@@ -307,6 +307,8 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("A wildcard module binder", ["x : {module _ : Int}"]),
+  ("A missing module binder", ["x : {module ? : Int}"]),
   (
     "An invalid module name keeps its annotation",
     ["x : { module $_$ : Int }"],
