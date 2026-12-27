@@ -523,7 +523,7 @@ let tests = (
   "Grammar",
   [
     test_case(
-      "The quick Menhir and Printed samples reach every enabled constructor",
+      "The quick Menhir and Printed samples at seed 42 reach every enabled constructor",
       `Quick,
       full_exp_coverage(~quick=true),
     ),
