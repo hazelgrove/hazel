@@ -556,6 +556,7 @@ let like = (ty: typ, rs): typ =>
   /* Repeat an existing label without changing which entries are labeled. */
   | (2, Tuple([(Name(l), a), (Name(_), b)])) =>
     Tuple([(Name(l), a), (Name(l), b)])
+  /* Any type is like itself. */
   | _ => ty
   };
 let payload_of = (scope, ty: typ, c): option(typ) =>
