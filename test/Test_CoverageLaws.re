@@ -426,6 +426,9 @@ let tests = (
     law("An arm surely covered by earlier arms is redundant", ((ty, arms)) => {
       let vs = values(ty);
       let redundant_rows = check((ty, arms)).redundant_rows;
+      /* An arm that fits no value need not be marked, as (1 : ?) after true
+         and false. It still must not hide that another arm is redundant. On
+         Void every arm is marked. */
       List.for_alli(arms, ~f=(idx, arm) =>
         List.mem(redundant_rows, idx, ~equal=Int.equal)
         || ty != void
