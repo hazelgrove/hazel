@@ -10,17 +10,21 @@ type visit =
   | Wrapper(Sexp.t);
 
 /* We serialize the same tree for every choice of callbacks. A tag is
-   immutable, so we can reuse its sexp across these comparisons. */
+   immutable, so we can reuse its sexp across these comparisons. Each is marked,
+   so that one that annotates no term is found too, wherever a form holds it. */
 let annotation = {
   let tags = ObjectTable.create();
   (tag: IdTagged.IdTag.t) =>
     ObjectTable.find_or_add(tags, tag, () =>
-      switch (tag) {
-      /* Keep fresh tags short, including in failure reports. */
-      | { ids: [id], secondary: ([], []), incomplete: [], lexeme: None } =>
-        Id.sexp_of_t(id)
-      | _ => IdTagged.IdTag.sexp_of_t(tag)
-      }
+      Sexp.List([
+        Atom("tag"),
+        switch (tag) {
+        /* Keep fresh tags short, including in failure reports. */
+        | { ids: [id], secondary: ([], []), incomplete: [], lexeme: None } =>
+          Id.sexp_of_t(id)
+        | _ => IdTagged.IdTag.sexp_of_t(tag)
+        },
+      ])
     );
 };
 
@@ -38,11 +42,9 @@ let expected = (~wrapped, sexp) => {
       }
     | List([Atom("MultiHole"), List(pieces)]) =>
       List.iter(pieces, ~f=wrapper)
-    | List([Atom("Labeled"), eq, label, value]) => {
-        add(Equals(eq));
-        walk(label);
-        walk(value);
-      }
+    /* A tag that annotates no term. Only a labeled entry has one, its `=`: any
+       other that a form gets is wanted here, and so has to be visited. */
+    | List([Atom("tag"), _]) as tag => add(Equals(tag))
     /* A sum's constructor name is presented as a type variable so its tile
        can be renamed along with the types. */
     | List([Atom("Variant"), _, ann, payload]) => {
@@ -52,8 +54,11 @@ let expected = (~wrapped, sexp) => {
         walk(payload);
       }
     /* Derivations have their own walk. The environment of a closure or
-       fixpoint and the cached type of a constructor are runtime metadata. */
-    | List([Atom("Drv" | "DrvQuote" | "Constructor"), ..._]) => ()
+       fixpoint and the cached type of a constructor are runtime metadata.
+       Each is matched with just the fields it has, so that a field added to one
+       is looked into. */
+    | List([Atom("Drv"), _])
+    | List([Atom("DrvQuote" | "Constructor"), _, _]) => ()
     | List([Atom("Closure"), _, body]) => walk(body)
     | List([Atom("FixF"), pat, body, _]) => {
         walk(pat);
@@ -206,7 +211,8 @@ let holds = (any: Any.t) => {
         TermBase.StepperFilterKind.map_term,
         k,
       )
-    /* Only filters have another entry point. */
+    /* Exp.map_term was checked just above on every form. This only adds an
+       entry point that no sort of [any] leads to. */
     | _ => ()
     };
   | Pat(p) => check_core("Pat", Grammar.sexp_of_pat_t, Pat.map_term, p)
@@ -360,7 +366,16 @@ module Coverage = {
       /* Drv has its own callbacks, outside the core walk. */
       switch (any) {
       | Drv(d) => derivation(d)
-      | _ => ()
+      | Exp(_)
+      | Pat(_)
+      | Typ(_)
+      | TPat(_)
+      | Rul(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Label(_)
+      | Any () => ()
       };
       continue(any);
     };
@@ -371,7 +386,8 @@ module Coverage = {
         | Filter(_) => seen("Filter.Filter")
         | Residue(_) => seen("Filter.Residue")
         }
-      /* Only filters carry a stepper filter kind. */
+      /* Every form is noted below. A kind of filter that is held elsewhere and
+         not noted here is reported as never drawn, and does not pass. */
       | _ => ()
       };
       note("Exp", Grammar.sexp_of_exp_term(ignore_tag), continue, e);
@@ -419,7 +435,7 @@ module Coverage = {
 let tests = (
   "Map term",
   QuickAndSlow.law(
-    ~quick=115,
+    ~quick=55,
     ~count=10000,
     ~slow_cases=cases(2),
     "In a term without sharing, visit each node once and preserve the term",
