@@ -4638,6 +4638,35 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
+    /* A reserved word where a binder is due is refused by name, also inside
+       the brackets that open a pattern. */
+    test_case("keyword inside a binding pattern is named", `Quick, () =>
+      List.iter(
+        [
+          ("let (eval, x) = (1, 2) in", "eval"),
+          ("let [[test]] = 1 in", "test"),
+          ("let f = fun (eval, y) -> y in", "eval"),
+        ],
+        ~f=((code, word)) =>
+        expect_failure_mentioning(
+          "let a = 1 in a",
+          Insert(After, "a", code),
+          ["Note: `" ++ word ++ "` is a reserved keyword"],
+          code,
+        )
+      )
+    ),
+    /* Past the binder, the same words are ordinary openers. */
+    test_case("a test after a `()` or `_` binder succeeds", `Quick, () =>
+      List.iter(
+        ["let () = test true end in", "let (_) = test true end in"], ~f=code =>
+        check_rendered(
+          code,
+          "let a = 1 in " ++ code ++ " a",
+          apply_and_render("let a = 1 in a", Insert(After, "a", code)),
+        )
+      )
+    ),
     test_case("insert of `let evalStep = ...` succeeds", `Quick, () => {
       check_rendered(
         "insert_let_evalStep",

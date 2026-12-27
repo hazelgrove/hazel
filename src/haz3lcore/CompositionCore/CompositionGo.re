@@ -600,14 +600,20 @@ module Local = {
     let reserved_words: list(Token.t) =
       List.filter(~f=Token.is_var, Form.delims);
 
-    let introduces_binder = token =>
-      token == "let" || token == "fun" || token == "type";
+    /* Whether a binder comes after [token]: `(` and `[` open a pattern, so a
+       binder that was due still is. */
+    let binder_follows = (binder, token) =>
+      token == "let"
+      || token == "fun"
+      || token == "type"
+      || binder
+      && (token == "(" || token == "[");
 
     let reserved = token =>
       List.mem(reserved_words, token, ~equal=String.equal);
 
     /* For diagnostics without a segment, use the lexer's tokens. Comments
-       are gaps, and punctuation interrupts a possible binder. */
+       are gaps. */
     let find_reserved_binder = (code: string): option(string) => {
       let* lexed = FastParse.lex_with_gaps(code);
       let rec scan = (binder, tokens: list(FastParse.tok)) =>
@@ -615,7 +621,7 @@ module Local = {
         | [] => None
         | [{ text, _ }, ...rest] =>
           binder && reserved(text)
-            ? Some(text) : scan(introduces_binder(text), rest)
+            ? Some(text) : scan(binder_follows(binder, text), rest)
         };
       switch (lexed.toks) {
       | [{ text, _ }] when reserved(text) => Some(text)
@@ -755,7 +761,7 @@ module Local = {
           | [0] =>
             let token = Tile.token(t, 0);
             (binder || token == whole) && reserved(token)
-              ? Some(token) : scan(introduces_binder(token), rest);
+              ? Some(token) : scan(binder_follows(binder, token), rest);
           | [_] => scan(false, rest)
           | _ => scan(binder, Tile.disassemble(t) @ rest)
           }
