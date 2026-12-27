@@ -1161,7 +1161,13 @@ module CheckMatrix: CheckMatrix = {
                 List.filter_map(m, ~f=(row: Matrix.row) =>
                   switch (row.cols) {
                   | [Truth | Hole(_), ..._] => Some(row.idx)
-                  | _ => None
+                  | []
+                  | [
+                      BigInt(_) | SInt(_) | Float(_) | String(_) | Ap(_) |
+                      Tuple(_),
+                      ..._,
+                    ] =>
+                    None
                   }
                 );
               still_redundant(
