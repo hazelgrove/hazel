@@ -75,7 +75,7 @@ let wrong = (~proper, rs) => {
   let x =
     K.Gen.typ(K.Gen.empty(false), Type, QCheck.Gen.int_bound(1, rs), rs);
   let option: K.ty = Var("Option");
-  switch (QCheck.Gen.int_bound(9, rs)) {
+  switch (QCheck.Gen.int_bound(10, rs)) {
   | 0
   | 7 => ("nonfunction", read(K.apply_nonfunction(x)))
   | 1
@@ -87,6 +87,11 @@ let wrong = (~proper, rs) => {
       read(Entry(QCheck.Gen.bool(rs) ? Int : List(x), "a")),
     )
   | 5 => ("duplicate", read(Record([("a", x), ("a", Int)])))
+  | 10 =>
+    /* The wildcard is a valid pattern in a value binding but names
+       no member of a signature. Its annotation can be any proper type. */
+    let item = G.Sig.sig_let(G.Pat.asc(G.Pat.wild(), read(x)));
+    ("missing name", Typ.fresh(Sig([item])));
   | 9 =>
     let label = QCheck.Gen.oneof_list(["x", "y"], rs);
     let own: K.ty = Entry(Var("Z"), label);
@@ -134,6 +139,7 @@ let type_marks = {
       "duplicate",
       "malformed",
       "own entry",
+      "missing name",
       "list",
       "tuple",
       "record",
@@ -152,8 +158,10 @@ let type_marks = {
     ]);
   let marks = t =>
     collect_errors(statics_unchecked(G.Exp.asc(G.Exp.empty_hole(), t)));
+  let show = t =>
+    QCheck_Util.show_core_exp(G.Exp.asc(G.Exp.empty_hole(), t));
   let print = ((_, _, bad, inside)) =>
-    Typ.pretty_print(bad) ++ " inside " ++ Typ.pretty_print(inside);
+    show(bad) ++ " inside " ++ show(inside);
   QuickAndSlow.law(
     ~quick=64,
     ~count=1500,

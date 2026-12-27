@@ -396,6 +396,9 @@ let core_mark_err_view =
         | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
       };
+    | ExpectedSignatureName => [
+        text("Expected a variable name in a signature"),
+      ]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -833,6 +836,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => [text("Type error")]
@@ -962,6 +966,7 @@ let exp_mark_err_view =
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
+          ExpectedSignatureName |
           ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
@@ -1113,6 +1118,7 @@ let exp_mark_err_view =
     ])
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1502,6 +1508,7 @@ let tpat_view =
       | NoMeet(_)
       | Redundant
       | ExpectedConstructor
+      | ExpectedSignatureName
       | ExpectedStringLiteral
       | IsMulti
       | DuplicateLabel(_) => div_err([text("Type pattern error")])
@@ -1575,6 +1582,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedSignatureName |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>
@@ -1624,6 +1632,7 @@ let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedSignatureName |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>

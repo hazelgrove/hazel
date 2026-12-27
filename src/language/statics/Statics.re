@@ -6288,6 +6288,17 @@ and sig_to_info_map =
         p,
         m,
       );
+    /* Keep errors in annotations and subpatterns. A signature needs
+       a single name where a value binding could use any pattern. */
+    let name = Pat.unannotated(p);
+    let m =
+      switch (name.term) {
+      | Var(_)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) => m
+      | _ => append_mark_any(m, Pat(name), [ExpectedSignatureName])
+      };
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   | SigType(tp, t) =>
     let m = type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);

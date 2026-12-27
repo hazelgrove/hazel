@@ -1432,6 +1432,23 @@ let check_marks = (src, expected) => {
   );
 };
 
+let test_sig_let_name =
+  Alcotest.test_case(
+    "A signature let declares one name",
+    `Quick,
+    () => {
+      List.iter(
+        ["3 : Int", "_ : Int", "true : Bool", "(x, y) : (Int, Int)"], ~f=p =>
+        check_marks(
+          "type S = { let " ++ p ++ " } in 1",
+          [Marks([ExpectedSignatureName])],
+        )
+      );
+      check_marks("type S = { let (x) : Int; let ? : Int } in 1", []);
+      check_marks("let (x, y) = (1, 2) in x", []);
+    },
+  );
+
 let test_invalid_sig_items =
   Alcotest.test_case("An invalid signature item has its own error", `Quick, () =>
     List.iter(
@@ -1681,6 +1698,7 @@ let tests = (
     test_module_param_base_typ_not_bound,
     test_sig_type_member_in_scope,
     test_invalid_sig_items,
+    test_sig_let_name,
     test_sig_type_member_errors,
     test_definition_type_exports,
     test_sig_line_reaches_item,

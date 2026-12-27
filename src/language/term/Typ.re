@@ -1489,25 +1489,13 @@ let rec below_constructors = (ctx: Ctx.t, tp: TPat.t, def: t): Ctx.t =>
    ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
    Projector. Of two types, `let x : A : B`, it has the outer one, as in
    MPat.parts. Other patterns declare no field. */
-let rec sig_let_field = (pat: Pat.t): option((Var.t, option(t))) =>
-  switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => Some((name, None))
-  | Asc(p, typ) =>
-    sig_let_field(p) |> Option.map(~f=((name, _)) => (name, Some(typ)))
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
-  };
+let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) =>
+  Option.map(Pat.is_var(pat), ~f=name =>
+    switch (Pat.strip_wrappers(pat).term) {
+    | Asc(_, typ) => (name, Some(typ))
+    | _ => (name, None)
+    }
+  );
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */

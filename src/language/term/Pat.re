@@ -151,25 +151,21 @@ let show_cls: cls => string =
   | ApFunc => "Function definition"
   | Asc => "Annotation";
 
-let rec is_var = (pat: t): option(Var.t) => {
-  switch (pat.term) {
-  | Parens(pat)
-  | Projector(_, pat)
-  | Asc(pat, _) => is_var(pat)
-  | Var(v) => Some(v)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Cons(_, _)
-  | Tuple(_)
-  | LabelLit(_)
-  | Constructor(_)
-  | Ap(_) => None
+/* The pattern itself, including a hole or a non-name where a name
+   was required. Keep its id so statics can mark that site. */
+let rec unannotated = (pat: t): t => {
+  let p = strip_wrappers(pat);
+  switch (p.term) {
+  | Asc(inner, _) => unannotated(inner)
+  | _ => p
   };
 };
+
+let is_var = pat =>
+  switch (unannotated(pat).term) {
+  | Var(v) => Some(v)
+  | _ => None
+  };
 
 let rec is_tuple_of_vars = (pat: t) =>
   Option.is_some(is_var(pat))
@@ -197,25 +193,7 @@ let rec is_tuple_of_vars = (pat: t) =>
     }
   );
 
-let rec get_var = (pat: t) => {
-  switch (pat.term) {
-  | Parens(pat)
-  | Projector(_, pat) => get_var(pat)
-  | Var(x) => Some(x)
-  | Asc(x, _) => get_var(x)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Cons(_, _)
-  | LabelLit(_)
-  | Tuple(_)
-  | Constructor(_)
-  | Ap(_) => None
-  };
-};
+let get_var = is_var;
 
 let rec get_num_of_vars = (pat: t) =>
   switch (is_var(pat)) {
