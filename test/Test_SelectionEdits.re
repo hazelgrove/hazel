@@ -10,9 +10,7 @@ open Haz3lcore;
    - Deleting the middle of `end`, `then` or `else` leaves the caret in a token
      that is gone: no program here has `case` or `if`.
    - Backspace by word inside the token after a projector takes the projector:
-     see keeps_projector.
-   - Formatting with a part of a word selected moves the caret: no edit here
-     formats. */
+     see keeps_projector. */
 
 let programs = [|
   "let abx = 1 in 22 + abx",
@@ -52,8 +50,10 @@ let deletions = [
 ];
 /* With something selected, Cut and every deletion delete just that. */
 let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
-let unselecting: list(Action.t) = [
+let caret_edits: list(Action.t) = [
   Unselect,
+  Format(Pretty),
+  Format(Spacing),
   Project(SetIndicated(Specific(Fold))),
   Probe(ToggleManual),
 ];
@@ -64,7 +64,7 @@ let faults = (z: Zipper.t): list(string) => {
   let after = (a, fault) => Action.show(a) ++ ": " ++ fault;
   let caret_faults =
     List.filter_map(
-      next(unselecting @ (selected ? selection_deletions : deletions)),
+      next(caret_edits @ (selected ? selection_deletions : deletions)),
       ~f=((a, z)) =>
       Option.map(caret_fault(z), ~f=after(a))
     );
@@ -310,10 +310,38 @@ let extend_inside_comment = () => {
   );
 };
 
+/* Formatting a word leaves the selected characters alone, in either
+   direction. The next edit must replace only those characters. */
+let format_word = () =>
+  List.iter(
+    ["s§f¦1", "s¦f§1"],
+    ~f=marked => {
+      let z = Test_Editing.mk_zipper(marked);
+      List.iter(
+        [Action.Format(Pretty), Format(Spacing)],
+        ~f=format => {
+          let formatted = Test_Editing.perform(z, [format]);
+          Alcotest.(check(string))(
+            Action.show(format),
+            marked,
+            Test_Editing.printer(formatted),
+          );
+          let edited = Test_Editing.perform(formatted, [Insert("=")]);
+          Alcotest.(check(string))("replace f", "s=1", text(edited));
+        },
+      );
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
     delete_suffix,
+    Alcotest.test_case(
+      "format a selected part of a word",
+      `Quick,
+      format_word,
+    ),
     Alcotest.test_case(
       "Select All after selecting back to the start",
       `Quick,
