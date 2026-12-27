@@ -755,6 +755,37 @@ let option_bind_fault = (~known=false, name, src) =>
 let tests = (
   "TypeSafety",
   [
+    /* In an ordinary let the matching label binds the field. Unlike the
+       module member in Test_Evaluator_Properties, the dot itself is marked. */
+    Alcotest.test_case(
+      "the mark on a projection after a punning let",
+      `Quick,
+      () => {
+        let exp = Test_Evaluator_Prelude.parse_exp("let a = (a=3) in a.a");
+        let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+        let body =
+          switch (exp.term) {
+          | Let(_, _, body) => body
+          | _ => Alcotest.fail("expected a let")
+          };
+        Alcotest.check(
+          Alcotest.bool,
+          "the dot",
+          true,
+          List.mem(
+            Statics.Map.error_ids(info),
+            Exp.rep_id(body),
+            ~equal=Id.equal,
+          ),
+        );
+        Alcotest.check(
+          Test_Evaluator_Prelude.testable_core_exp,
+          "the result",
+          Test_Evaluator_Prelude.parse_exp("3 .a"),
+          Test_Evaluator_Prelude.evaluate(elab),
+        );
+      },
+    ),
     /* 2955 */
     holds_of(
       "module N = { module M : { let x : Int } = { let x = 1 } } in N.M.x + 1",
