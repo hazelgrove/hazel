@@ -787,20 +787,21 @@ let atomic_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
   Hashtbl.create(~size=1024, (module String));
 let base_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
   Hashtbl.create(~size=1024, (module String));
-let memo_candidates = (tbl, compute, t) =>
-  switch (Hashtbl.find(tbl, t)) {
+/* Share the bound on misses. Hits on the path through mold_of are a
+   single lookup, without another call for each token. */
+let remember = (tbl, t, candidates) => {
+  if (Hashtbl.length(tbl) >= candidates_bound) {
+    Hashtbl.clear(tbl);
+  };
+  Hashtbl.set(tbl, ~key=t, ~data=candidates);
+  candidates;
+};
+let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
+  switch (Hashtbl.find(atomic_candidates_tbl, t)) {
   | Some(c) => c
-  | None =>
-    let c = compute(t);
-    if (Hashtbl.length(tbl) >= candidates_bound) {
-      Hashtbl.clear(tbl);
-    };
-    Hashtbl.set(tbl, ~key=t, ~data=c);
-    c;
+  | None => remember(atomic_candidates_tbl, t, atomic_candidates_uncached(t))
   };
 
-let atomic_candidates =
-  memo_candidates(atomic_candidates_tbl, atomic_candidates_uncached);
 let remembered_tokens = () =>
   (Hashtbl.length(atomic_candidates_tbl), Hashtbl.length(base_candidates_tbl));
 
@@ -859,10 +860,13 @@ let base_candidates: FormLabel.t => list((t, Mold.t)) = {
     atomics @ compounds([t]) @ backups;
   };
   /* Memoized as atomic_candidates is: remolding asks for every tile. */
-  let cached = memo_candidates(base_candidates_tbl, of_token);
   label =>
     switch (label) {
-    | [t] => cached(t)
+    | [t] =>
+      switch (Hashtbl.find(base_candidates_tbl, t)) {
+      | Some(c) => c
+      | None => remember(base_candidates_tbl, t, of_token(t))
+      }
     | [_, _, ..._]
     | [] => compounds(label)
     };
