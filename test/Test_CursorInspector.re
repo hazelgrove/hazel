@@ -340,6 +340,58 @@ let tests = (
   "CursorInspector",
   [
     test_case(
+      "What stands for a wrong name in a signature says its error",
+      `Quick,
+      () => {
+        let error = "Expected a variable name in a signature";
+        let item = p => "type S = { let start : Int; let " ++ p ++ " } in 1";
+        let says = (expected, p) => {
+          let shown = at_caret(item(p));
+          check(
+            bool,
+            p ++ " shows: " ++ shown,
+            expected,
+            String.is_substring(shown, ~substring=error),
+          );
+        };
+        List.iter(
+          ~f=says(true),
+          [
+            "(even,¦ odd) : Int",
+            "¦(even, odd) : Int",
+            "(even, odd)¦ : Int",
+            "(even, odd) :¦ Int",
+            "¦((even, odd)) : Int",
+            "((even, odd))¦ : Int",
+            "(even, odd)¦",
+            "¦(3) : Int",
+            "(f(x))¦ : Int",
+            "((_)¦ : Int) : Bool",
+            "((_) :¦ Int) : Bool",
+            "((_) : Int)¦ : Bool",
+            "((_) : Int) :¦ Bool",
+            "^^fold(3)¦ : Int",
+            "^^fold((even, odd))¦ : Int",
+            "(^^fold(3))¦ : Int",
+            "^^probe(3)¦ : Int",
+            "^^probe((even, odd))¦ : Int",
+          ],
+        );
+        /* A part, the type and a right name say what they are. */
+        List.iter(
+          ~f=says(false),
+          [
+            "(¦even, odd) : Int",
+            "(even, ¦odd) : Int",
+            "((even)¦, odd) : Int",
+            "(even, odd) : ¦Int",
+            "¦(x) : Int",
+            "(x) :¦ Int",
+          ],
+        );
+      },
+    ),
+    test_case(
       "a projection shows its type at its label, and an entry's label its value's",
       `Quick,
       () =>

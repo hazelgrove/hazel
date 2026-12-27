@@ -473,6 +473,33 @@ let ids = (p: Pat.t): Id.Set.t => {
   found^;
 };
 
+/* The error that the inspector shows on each part that is only around `inner`:
+   `((3))` has two of them, and `3` itself. */
+let rec errors_around = (statics, p: Pat.t, inner: Pat.t) => {
+  let shown =
+    Haz3lcore.Indicated.presented(
+      statics,
+      Id.Map.find(statics, Pat.rep_id(p)),
+    );
+  [
+    Option.value_map(shown, ~default=[], ~f=Info.marks_of),
+    ...switch (p.term) {
+       | Parens(q)
+       | Projector(_, q)
+       | Asc(q, _) when !phys_equal(p, inner) =>
+         errors_around(statics, q, inner)
+       /* Nothing else is only around another pattern. */
+       | _ => []
+       },
+  ];
+};
+
+/* Where a signature's `let` names no variable, all that stands around the
+   pattern has its error. */
+let what_is_around_no_name_has_its_error = (p: Pat.t) =>
+  errors_around(statics_unchecked(signature_let(p)), p, Pat.unannotated(p))
+  |> List.for_all(~f=List.equal(equal_mark, [ExpectedSignatureName]));
+
 /* The error of a signature's `let` that names no variable does not depend on its
    annotation. */
 let a_signature_name_error_ignores_the_type = (p: Pat.t, t: Typ.t) => {
@@ -480,14 +507,15 @@ let a_signature_name_error_ignores_the_type = (p: Pat.t, t: Typ.t) => {
   let in_pattern = Id.Map.filter_keys(~f=Id.Set.mem(ids(p)));
   let alone = in_pattern(errors(p));
   let annotated = in_pattern(errors(G.Pat.asc(p, t)));
-  let its_own = Id.Map.find(alone, Pat.rep_id(p));
+  let its_own = Id.Map.find(alone, Pat.rep_id(Pat.unannotated(p)));
   let same_marks = List.equal(equal_mark);
   Option.equal(same_marks, its_own, Some([ExpectedSignatureName]))
   && Id.Map.equal(same_marks, alone, annotated);
 };
 
-/* A pattern that names no variable and is no hole, and any type. It has no
-   annotation yet: of two, `_ : a : t`, the first does not bind its `a`. AST
+/* A pattern that names no variable and is no hole, in up to two pairs of
+   parentheses, and any type. It has no annotation yet: of two, `_ : a : t`, the
+   first does not bind its `a`. AST
    draws no application of anything but a constructor. */
 let no_name_case = {
   open QCheck.Gen;
@@ -521,7 +549,12 @@ let no_name_case = {
     let p = Pat.unannotated(oneof_weighted([(5, pat), (1, ap)], rs));
     names_none(p) ? p : no_name(rs);
   };
-  pair(no_name, QCheck_Util.arb_typ_full(~size=2, ~fuel=2, ()).gen);
+  let rec in_parens = (n, p) =>
+    n == 0 ? p : in_parens(n - 1, G.Pat.parens(p));
+  pair(
+    map2(in_parens, int_bound(2), no_name),
+    QCheck_Util.arb_typ_full(~size=2, ~fuel=2, ()).gen,
+  );
 };
 
 let signature_name_marks = {
@@ -534,6 +567,10 @@ let signature_name_marks = {
     QCheck.make(~print, no_name_case),
     ((p, t)) =>
     a_signature_name_error_ignores_the_type(p, t)
+    && (
+      what_is_around_no_name_has_its_error(G.Pat.asc(p, t))
+      || QCheck.Test.fail_report("what_is_around_no_name_has_its_error")
+    )
   );
 };
 

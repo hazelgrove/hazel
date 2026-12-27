@@ -960,6 +960,22 @@ let collect_cases = [
     `Quick,
     wrapped_error_listed_once({|let x : Int = ((((("s"))))) in x|}),
   ),
+  test_case("A wrong name in a signature is listed once", `Quick, () =>
+    List.iter(
+      ~f=
+        p =>
+          wrapped_error_listed_once(
+            "type S = { let start : Int; let " ++ p ++ " } in 1",
+            (),
+          ),
+      [
+        "(even, odd) : Int",
+        "((even, odd)) : Int",
+        "((_) : Int) : Bool",
+        "^^fold((even, odd)) : Int",
+      ],
+    )
+  ),
 ];
 
 let nearest_measured_id_cases = [

@@ -576,7 +576,9 @@ and uexp_to_info_map =
         ana: source.ana,
         syn_ty: source.syn_ty,
         elab_syn_ty: source.elab_syn_ty,
-        label_inference: source.label_inference,
+        /* The labels can be put around the typfun or in it. */
+        label_inference:
+          Option.first_some(source.label_inference, inner.label_inference),
         marks,
         message: source.message,
       };
