@@ -213,30 +213,9 @@ module Law = {
          _,
        );
 
-  /* Around some holes each print adds a pair of parentheses. Doubled ones are
-     made one, or the text would grow each time it is read and printed. */
-  let read_back = (e: Language.Exp.t): Language.Exp.t =>
-    Language.Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (continue(e)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
-          | e => e
-          },
-      ~f_pat=
-        (continue, p) =>
-          switch (continue(p)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
-          | p => p
-          },
-      ~f_typ=
-        (continue, t) =>
-          switch (continue(t)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
-          | t => t
-          },
-      read(show(e)),
-    );
+  /* The print read back as it is: a print that added parentheses around
+     parentheses would fail the law. */
+  let read_back = (e: Language.Exp.t): Language.Exp.t => read(show(e));
 
   /* Each sum written as a chain of sums of one entry. `Equality` matches the
      entries of two sums by constructor, so it overlooks their order and every
