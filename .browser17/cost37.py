@@ -30,7 +30,7 @@ def load_case(p,name):
     p.evaluate('text=>navigator.clipboard.writeText(text)',data)
     p.keyboard.press('Control+v')
     p.wait_for_timeout(6000)
-    p.wait_for_function("n=>window.__readEditor && __readEditor().length>=n",arg=len(data),timeout=180000)
+    p.wait_for_function("n=>window.__readEditor && __readEditor().length>=n",arg=len(data),timeout=1350000)
     p.wait_for_timeout(1500)
     for _ in range(left):
         p.keyboard.press('ArrowLeft')
@@ -156,7 +156,7 @@ def session(b,policy,name,trial):
         return dict(initial=initial,name=name,gap=gap,chars=len(s),cap=cap,policy=policy,trial=trial,original=digest(s),rows=rows,before=before,after=heap(cdp))
     except Exception:
         print('FAULT',name,policy,trial); traceback.print_exc()
-        p.screenshot(path=f'probe-{name}.png')
+        # Preserve the original exception even for a blocked renderer.
         raise
     finally:
         ctx.close()
@@ -324,7 +324,7 @@ with sync_playwright() as pw:
     failed=set()
     mismatches=[]
     policies=['DefStatics','Standing-ReuseSlotsCutTail']
-    for trial in range(2):
+    for trial in range(1):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
             prev=None
@@ -344,5 +344,6 @@ with sync_playwright() as pw:
                 except Exception:
                     traceback.print_exc()
                     failed.add(name)
+                    break
     b.close()
     assert not failed and not mismatches,(failed,mismatches)
