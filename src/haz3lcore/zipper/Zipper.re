@@ -91,7 +91,7 @@ let regrout = (d: Direction.t, z: t): t => {
 /* Remolding normally reads parentheses after an operand as
    application. A probe on the group still owns only that group.
    A probe that was already on a call keeps the call. */
-let keep_probe_groups = (before: t, z: t) =>
+let keep_probe_groups = (~was=[], before: t, z: t) =>
   if (List.is_empty(z.refractors.manuals)) {
     z;
   } else {
@@ -99,17 +99,27 @@ let keep_probe_groups = (before: t, z: t) =>
     MapPiece.go(
       p =>
         switch (p) {
-        | Tile({ form: Compound(Ap), id, _ } as t)
-            when Tile.is_complete(t) && has_manual(z, id) =>
-          switch (Segment.find_ctx(Lazy.force(old), id)) {
-          | Some((_, _, Tile({ form: Compound(Parens), _ }))) => [
+        | Tile({ form: Compound(Ap | ApEmpty), id, _ } as t)
+            when has_manual(z, id) =>
+          /* An empty call can come from merging the shards of a
+             probed call, so consult the form before the merge. */
+          let merged =
+            t.form == Compound(ApEmpty)
+            && (
+              switch (Segment.find_ctx(was, id)) {
+              | Some((_, _, Tile({ form: Compound(Ap), _ }))) => true
+              | _ => false
+              }
+            );
+          switch (merged ? None : Segment.find_ctx(Lazy.force(old), id)) {
+          | Some((_, _, Tile(old))) when Tile.label(t) == Tile.label(old) => [
               Piece.Tile({
                 ...t,
-                form: Compound(Parens),
+                form: old.form,
               }),
             ]
           | _ => [p]
-          }
+          };
         | _ => [p]
         },
       z,
@@ -151,7 +161,7 @@ let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
     ...z,
     relatives,
   }
-  |> keep_probe_groups(z)
+  |> keep_probe_groups(~was, z)
   |> regrout(Direction.toggle(d))
   |> keep_inside;
 };

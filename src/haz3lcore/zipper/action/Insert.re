@@ -220,7 +220,17 @@ let sibling_appendability = (char: string, z: t): appendability =>
   | (Some(t), _)
       when
         Token.is_potential_token(Token.append(t, char))
-        && !parens_edge_case(char, z) =>
+        && !parens_edge_case(char, z)
+        /* A probe's closing parenthesis is no longer a tile, but
+           still ends its atom: ^^probe(a)in must start a new word. */
+        && (
+          List.is_empty(z.refractors.manuals)
+          || !
+               Option.exists(
+                 Siblings.neighbor(Left, z.relatives.siblings), ~f=p =>
+                 Piece.is_convex(p) && Zipper.has_manual(z, Piece.id(p))
+               )
+        ) =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
@@ -241,7 +251,9 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
     Zipper.has_manual(z, g.id)
     && (
       Token.is_potential_operator(char)
-      || Option.is_some(Zipper.find_missing_shard(char, z))
+      || List.exists(Zipper.local_missing_shards(z), ~f=t =>
+           String.is_prefix(Tile.token(t, Tile.l_shard(t)), ~prefix=char)
+         )
     );
   switch (Siblings.neighbors(z.relatives.siblings)) {
   | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (

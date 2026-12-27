@@ -1786,49 +1786,27 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
-/* A probe owns the argument exactly when its root spans the same
-   pieces in context. Use the ordinary shunting and grouting rules,
-   including associativity and the holes at either boundary. */
-let refractor_target = (~left: t, ~right: t, seg: t) => {
+/* On entry the next operator is unknown. Keep the invocation's pair
+   on a compound argument and pin the group itself. */
+let probe_argument = (seg: t) => {
   let tree = skel(seg);
-  let id = root_id(tree, seg);
   let (lo, hi) = Skel.range(tree);
-  let sort = sort_of(tree, seg);
-  let owns_argument = () => {
-    let bare =
-      remold(left @ seg @ right, sort)
-      |> regrout(Nib.Shape.(concave(), concave()));
-    let same = (a, b) =>
-      Id.equal(
-        Piece.id(List.nth_exn(seg, a)),
-        Piece.id(List.nth_exn(bare, b)),
-      );
-    switch (List.findi(bare, ~f=(_, p) => Id.equal(Piece.id(p), id))) {
-    | None => false
-    | Some((i, _)) =>
-      Option.exists(
-        Skel.at(i, skel(~sort, bare)),
-        ~f=at => {
-          let (a, b) = Skel.range(at);
-          same(lo, a) && same(hi, b);
-        },
-      )
+  let root = List.nth_exn(seg, Aba.first_a(Skel.root(tree)));
+  /* A call already ends in its own delimiter and is one operand.
+     Its probe must sample the application to see arguments and frames.
+     Grouping a labeled entry would construct a singleton tuple. */
+  let single =
+    switch (root) {
+    | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
+    | Tile(t) => Tile.is_tuple_label_eq(t)
+    | _ => false
     };
+  if (lo == hi || single) {
+    (Piece.id(root), seg, false);
+  } else {
+    let group = mk_duo(sort_of(tree, seg), seg);
+    (Piece.id(group), [group], true);
   };
-  /* A missing operator is an error, not a call. Keep a compound
-     operand intact on its right, even when grout binds loosely. */
-  let after_operand = () =>
-    shape_affix(
-      Left,
-      List.filter(left, ~f=p => !Piece.is_grout(p)),
-      Nib.Shape.concave(),
-    )
-    == Convex;
-  let group =
-    lo != hi
-    && deep_tile_complete(seg)
-    && (after_operand() || !owns_argument());
-  (id, group);
 };
 
 let unparenthesize = (seg: t): t =>

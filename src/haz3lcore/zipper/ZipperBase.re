@@ -33,16 +33,20 @@ let update_manuals = (f, z: t): t => {
   },
 };
 
-let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
+let add_manual =
+    (~grouped=false, ~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
   /* Drop any existing entry for this id first: `manuals` is consumed both
    * as an assoc list (first match wins) and via Id.Map.of_list (last
    * wins), so a duplicate makes logic and rendering disagree. */
   update_manuals(
-    x =>
+    x => {
+      /* Nested invocations on one term share its group. */
+      let grouped = grouped || Refractors.is_grouped(id, z.refractors);
       [
-        (id, Refractors.mk_entry(~model?, kind)),
+        (id, Refractors.mk_entry(~grouped, ~model?, kind)),
         ...List.filter(~f=((id', _)) => id' != id, x),
-      ],
+      ];
+    },
     z,
   );
 
