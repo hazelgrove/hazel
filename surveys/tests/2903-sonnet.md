@@ -204,11 +204,11 @@ scratch copy but never built it, so it is not committed.
 
 ## Not tried
 
-- Six further mistakes were built and not run: `"` typed before a string no
+- Seven further mistakes were built and not run: `"` typed before a string no
   longer steps over it; comments no longer count as closing; the printer encloses
   a hole's operand on one side only; does not enclose a piece ending in a type;
   `flatten_mod` drops an unreadable token; `flatten_sig` splits an operator's
-  hole. A tenth: no parens for terms in a type hole.
+  hole; no parens for terms in a type hole.
 - No stricter law was built, so this branch holds the report only. The two small
   ones to try: `typed_text_survives` removes `¿` and `⧖` first; the excused
   branch of `print_reads_back` requires `reprint(second) == second` (by the
