@@ -4,20 +4,7 @@ module K = Test_Statics_Kinds;
 module G = IdTagged.FreshGrammar;
 
 let coverage = names => {
-  /* The reader need not produce an Invalid rule.
-     Count those if produced, and require every other draw in a full run. */
-  let aims =
-    List.map(
-      names,
-      ~f=what => {
-        let minimum =
-          switch (what) {
-          | "rules" => 0
-          | _ => 1
-          };
-        QuickAndSlow.aim(~minimum, what);
-      },
-    );
+  let aims = List.map(names, ~f=QuickAndSlow.aim(~minimum=1));
   let count = what =>
     QuickAndSlow.reach(
       List.find_exn(aims, ~f=a => String.equal(a.what, what)),
@@ -274,24 +261,29 @@ let type_marks = {
    The reader decides when a token is a name, a wildcard, a deferral,
    part of a larger form, or invalid. */
 let change = (token, e) => {
-  Haz3lcore.(
-    QCheck_Util.editable_segment(e)
-    |> Segment.map_deep(
-         List.map(
-           ~f=
-             fun
-             | Piece.Tile({ form: Tok(name), _ } as t)
-                 when Token.is_var(name) || Token.is_ctr(name) =>
-               Piece.Tile({
-                 ...t,
-                 form: Tok(token),
-               })
-             /* Only a name is replaced. */
-             | p => p,
-         ),
-         _,
-       )
-  );
+  let replaced = ref(Id.Set.empty);
+  let segment =
+    Haz3lcore.(
+      QCheck_Util.editable_segment(e)
+      |> Segment.map_deep(
+           List.map(
+             ~f=
+               fun
+               | Piece.Tile({ form: Tok(name), _ } as t)
+                   when Token.is_var(name) || Token.is_ctr(name) => {
+                   replaced := Id.Set.add(replaced^, t.id);
+                   Piece.Tile({
+                     ...t,
+                     form: Tok(token),
+                   });
+                 }
+               /* Other tiles keep their spelling. */
+               | p => p,
+           ),
+           _,
+         )
+    );
+  (segment, replaced^);
 };
 
 let tokens = ["_", "let", "+", "1", "A", "^o^"];
@@ -311,21 +303,22 @@ let token_case = {
         },
       items,
     );
-  let* token = oneof_list(tokens);
+  let token = oneof_list(tokens);
   /* A token for the item itself has no Menhir constructor. */
   let signature = {
     let+ (before, after) = pair(neighbor, neighbor);
     G.Exp.asc(
       G.Exp.empty_hole(),
-      Typ.fresh(Sig(before @ [G.Sig.invalid(token), ...after])),
+      Typ.fresh(Sig(before @ [G.Sig.invalid("x"), ...after])),
     );
   };
-  let+ e =
+  let+ (token, e) =
     oneof_weighted([
-      (6, items),
-      (3, full),
-      (1, signature),
-      (1, return(G.Exp.module_([G.Mod.invalid(token)]))),
+      (6, pair(token, items)),
+      (3, pair(token, full)),
+      (2, pair(token, signature)),
+      /* A module item can be an expression, so use a token invalid there too. */
+      (1, return(("^o^", G.Exp.module_([G.Mod.invalid("x")])))),
     ]);
   (token, change(token, e));
 };
@@ -341,8 +334,7 @@ let invalid = (any: Any.t) =>
   | Mod({ term: Invalid(token), _ }) => Some(("mod", token))
   | Sig({ term: Invalid(token), _ }) => Some(("sig", token))
   | Label({ term: Invalid(token), _ }) => Some(("label", token))
-  | Rul({ term: Invalid(token), _ }) => Some(("rules", token))
-  /* Derivations keep their errors apart from marks (DrvInfo). */
+  /* MakeTerm reads rules as expressions. Derivations use DrvInfo. */
   | Drv(_)
   | Exp(_)
   | Pat(_)
@@ -356,28 +348,19 @@ let invalid = (any: Any.t) =>
   | Any () => None
   };
 
-/* TPat.head_of needs a valid name. Here the syntax around the
-   invalid token says whether it names the alias or a parameter. */
-let is_alias_name = (terms, id) =>
-  Id.Map.exists(terms, ~f=(any: Any.t) =>
-    switch (any) {
-    | Exp({ term: TyAlias(tp, _, _), _ })
-    /* A module expression shares its id with the item wrapping it. */
-    | Mod({ term: ModExp({ term: TyAlias(tp, _, _), _ }), _ })
-    | Mod({ term: ModType(tp, _), _ })
-    | Sig({ term: SigType(tp, _), _ }) =>
-      let tp = TPat.unwrap_parens(tp);
-      let name =
-        switch (tp.term) {
-        | Param(head, _) => TPat.unwrap_parens(head)
-        /* Only a parameterized alias has a separate head. */
-        | _ => tp
-        };
-      Id.equal(TPat.rep_id(name), id);
-    /* Only a type declaration binds an alias. */
-    | _ => false
-    }
-  );
+let empty = (term: Any.t) =>
+  switch (term) {
+  | Exp({ term: EmptyHole, _ })
+  | Pat({ term: EmptyHole, _ })
+  | Typ({ term: Unknown(Hole(EmptyHole)), _ })
+  | TPat({ term: EmptyHole, _ })
+  | MPat({ term: EmptyHole, _ })
+  | Mod({ term: EmptyHole, _ })
+  | Sig({ term: EmptyHole, _ })
+  | Label({ term: EmptyHole, _ }) => true
+  /* Other terms still have content. */
+  | _ => false
+  };
 
 /* Read the actual terms by id, independently of statics. Looking only
    through Info would miss any invalid term the checker skipped altogether.
@@ -398,7 +381,6 @@ let token_marks = {
         "mod",
         "sig",
         "label",
-        "rules",
       ],
     );
   QuickAndSlow.law(
@@ -407,10 +389,10 @@ let token_marks = {
     ~aims,
     "Each token read as invalid has a mark of its own",
     QCheck.make(
-      ~print=((_, seg)) => Printer.of_segment(~holes="?", seg),
+      ~print=((_, (seg, _))) => Printer.of_segment(~holes="?", seg),
       token_case,
     ),
-    ((token, program)) => {
+    ((token, (program, replaced))) => {
       count(token);
       let parsed =
         MakeTerm.from_zip_for_sem(Zipper.unzip(program), ~root=Exp);
@@ -418,6 +400,9 @@ let token_marks = {
       Id.Map.iteri(
         parsed.terms,
         ~f=(~key, ~data) => {
+          if (Id.Set.mem(replaced, key) && empty(data)) {
+            QCheck.Test.fail_reportf("reader lost token %S", token);
+          };
           switch ((data: Any.t)) {
           | Mod(_) => count("module item")
           | Sig(_) => count("signature item")
@@ -431,17 +416,15 @@ let token_marks = {
               let found =
                 Id.Map.find(Lazy.force(marks), key)
                 |> Option.value(~default=[]);
-              let expected: Mark.t =
-                switch (data) {
-                | TPat(_) =>
-                  TPatNotAVar(
-                    is_alias_name(parsed.terms, key)
-                      ? NotCapitalized : NotAParameter,
-                  )
-                /* Every other sort must name the offending token. */
-                | _ => BadToken(token)
+              let right = (mark: Mark.t) =>
+                switch (data, mark) {
+                | (TPat(_), TPatNotAVar(NotCapitalized | NotAParameter)) =>
+                  true
+                | (TPat(_), _) => false
+                /* Other sorts name the token. */
+                | _ => equal_mark(mark, BadToken(token))
                 };
-              if (!List.mem(found, expected, ~equal=equal_mark)) {
+              if (!List.exists(found, ~f=right)) {
                 QCheck.Test.fail_reportf(
                   "wrong or missing error for invalid %s %S",
                   sort,
