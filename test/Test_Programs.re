@@ -230,6 +230,36 @@ let reaches_shrink = (src, expected) => {
   Alcotest.(check(bool))(src ++ " shrinks to " ++ expected, true, found^);
 };
 
+/* Statics that raises where the program has a string */
+let test_shrink_raising = () => {
+  let is_string = (e: Exp.term) =>
+    switch (e) {
+    | Atom(String(_)) => true
+    /* No other form is a string. */
+    | _ => false
+    };
+  let statics = exp =>
+    Programs.has(is_string, exp)
+      ? failwith("a string") : StandaloneProgram.statics_and_elab(exp);
+  let found = ref([]);
+  Programs.shrink_with(~statics, Programs.parse("(1, \"s\")"), e =>
+    found := [e, ...found^]
+  );
+  let without_number = Programs.show(Programs.parse("(\"s\")"));
+  Alcotest.(check(bool))(
+    "leaves out what does not matter",
+    true,
+    List.exists(found^, ~f=e =>
+      String.equal(Programs.show(e), without_number)
+    ),
+  );
+  Alcotest.(check(bool))(
+    "only programs for which it still raises",
+    true,
+    List.for_all(found^, ~f=Programs.has(is_string)),
+  );
+};
+
 let tests = (
   "Programs",
   [
@@ -281,6 +311,11 @@ let tests = (
     ),
     Alcotest.test_case("Leave out a list entry", `Quick, () =>
       reaches_shrink("[1,2,3]", "[1,3]")
+    ),
+    Alcotest.test_case(
+      "A program for which statics raises is made smaller",
+      `Quick,
+      test_shrink_raising,
     ),
     Alcotest.test_case("A literal for an alias", `Quick, () =>
       reaches_shrink(

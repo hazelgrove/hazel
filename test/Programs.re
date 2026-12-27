@@ -2020,43 +2020,59 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   List.rev(parts^) @ literals @ fewer;
 };
 
-/* QCheck shrinks outside the handler that reports the failing program.
-   If statics itself failed, keep the original counterexample. */
-let shrink = (exp: Exp.t, yield) =>
-  switch (StandaloneProgram.statics_and_elab(exp)) {
-  | exception _ => ()
-  | (info_map, elab) =>
-    let errors = error_count(info_map);
-    /* A recursive call whose argument or condition is replaced may go on for
-       ever, which is another failure than the one that is made smaller. */
-    let may_not_end = !ends(elab);
-    let is_as_good = shrunk => {
-      switch (StandaloneProgram.statics_and_elab(shrunk)) {
-      | exception _ => false
-      | (info_map, elab) =>
-        error_count(info_map) <= errors && (may_not_end || ends(elab))
-      };
+let shrink_with = (~statics, exp: Exp.t, yield) => {
+  /* QCheck shrinks outside the handler that reports the failing program, so
+     nothing may be raised here. */
+  let checked = exp =>
+    switch (statics(exp)) {
+    | exception _ => None
+    | checked => Some(checked)
     };
-    let all = ref([]);
-    let f_exp = (continue, e: Exp.t) => {
-      all := [e, ...all^];
-      continue(e);
-    };
-    ignore(Exp.map_term(~f_exp, exp));
-    List.iter(List.rev(all^), ~f=e =>
-      List.iter(
-        smaller(info_map, e),
-        ~f=smaller => {
-          let f_exp = (continue, e': Exp.t) =>
-            phys_equal(e, e') ? smaller : continue(e');
-          let shrunk = Exp.map_term(~f_exp, exp);
-          if (is_as_good(shrunk)) {
-            yield(shrunk);
-          };
-        },
+  let (info_map, is_as_good) =
+    switch (checked(exp)) {
+    /* That statics raises is the failure: a smaller program has to keep it. */
+    | None => (
+        Statics.Map.empty,
+        (shrunk => Option.is_none(checked(shrunk))),
       )
-    );
+    | Some((info_map, elab)) =>
+      let errors = error_count(info_map);
+      /* A recursive call whose argument or condition is replaced may go on for
+         ever, which is another failure than the one that is made smaller. */
+      let may_not_end = !ends(elab);
+      (
+        info_map,
+        (
+          shrunk =>
+            switch (checked(shrunk)) {
+            | None => false
+            | Some((info_map, elab)) =>
+              error_count(info_map) <= errors && (may_not_end || ends(elab))
+            }
+        ),
+      );
+    };
+  let all = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    all := [e, ...all^];
+    continue(e);
   };
+  ignore(Exp.map_term(~f_exp, exp));
+  List.iter(List.rev(all^), ~f=e =>
+    List.iter(
+      smaller(info_map, e),
+      ~f=smaller => {
+        let f_exp = (continue, e': Exp.t) =>
+          phys_equal(e, e') ? smaller : continue(e');
+        let shrunk = Exp.map_term(~f_exp, exp);
+        if (is_as_good(shrunk)) {
+          yield(shrunk);
+        };
+      },
+    )
+  );
+};
+let shrink = shrink_with(~statics=StandaloneProgram.statics_and_elab);
 
 let show =
   Fn.compose(

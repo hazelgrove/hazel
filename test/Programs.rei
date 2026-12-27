@@ -98,9 +98,13 @@ let has_vacant_slot: Exp.t => bool;
 
 /* An expression in the program replaced by a part of it (so, a definition left
    out) or by a literal of its type, or one entry, arm or module item less, if
-   that gives no more static errors than before and the program still ends. For
-   any expression. */
+   that gives no more static errors than before and the program still ends. If
+   statics raises an exception, it has to raise one for the smaller program too.
+   For any expression. */
 let shrink: QCheck.Shrink.t(Exp.t);
+/* The same with other statics, to test what is done if they raise */
+let shrink_with:
+  (~statics: Exp.t => (Statics.Map.t, Exp.t)) => QCheck.Shrink.t(Exp.t);
 let show: Exp.t => string;
 
 /* Whether an expression anywhere in the program has this form. */
