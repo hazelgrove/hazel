@@ -1822,6 +1822,20 @@ let rec map_deep = (f: t => t, seg: t): t => {
   ptr_eq(out, seg) ? seg : out;
 };
 
+/* Whether `f` holds of a piece, in the tiles' children too. */
+let rec exists_deep = (~f: Piece.t => bool, seg: t): bool =>
+  List.exists(seg, ~f=(p: Piece.t) =>
+    f(p)
+    || (
+      switch (p) {
+      | Tile(t) => List.exists(t.children, ~f=exists_deep(~f))
+      | Grout(_)
+      | Projector(_)
+      | Secondary(_) => false
+      }
+    )
+  );
+
 /* The segment, its holes owing no spaces (see Grout.t) */
 let without_owed_spaces: t => t =
   map_deep(

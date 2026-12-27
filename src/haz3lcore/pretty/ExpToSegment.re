@@ -5153,17 +5153,8 @@ let heeding_grout =
     | Some(g) => Grout(g)
     | None => p
     };
-  let rec has_grout = (seg: Segment.t): bool =>
-    List.exists(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Grout(_) => true
-      | Tile(t) => List.exists(t.children, ~f=has_grout)
-      | Secondary(_)
-      | Projector(_) => false
-      }
-    );
   /* Most texts have none, and nothing to stand in for. */
-  has_grout(seg)
+  Segment.exists_deep(~f=Piece.is_grout, seg)
     ? seg
       |> Segment.map_deep(List.map(~f=stand_in))
       |> remold
