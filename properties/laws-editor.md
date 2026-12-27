@@ -175,3 +175,42 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 **Inputs.** 50 quick curated small-name expressions with size parameter 20 and 500 slow derived expressions, same generator distinction as above, rewritten at 1744–1785.  
 **Exceptions.** The check at 1679–1715 uses TypWalk.re:129–181 and TermBase.re:97–131 under `src/language/term`. Proof propositions, signatures and most unknown payloads are leaves, but a single type in a multi-hole is traversed. Neither case rechecks the elaboration.  
 **For us.** Readable no for both, scope handling crosses two traversals | Claims more at 1740, 1798 and 1804, since “the same” omits the earlier recheck and idempotence, and quoted types can hide names | Weak against deleting annotations wholesale. Keep both generators under the shared `names_none` predicate, as either alone loses cases.
+
+## Match coverage
+
+All five use 500/3000 cases from `arb_match` (Test_CoverageLaws.re:194–303), with 1–6 arms over small scalar types, sums including void, boolean lists and tuples, with wildcards and possible foreign patterns. The independent matcher at 112–128 treats Truth and holes as wildcards. The representatives at 87–110 include integers and signed integers −1 through 3, naturals 0 through 3, three strings, lists through length three and products of the choices. Generated own list patterns expose at most two cons cells. These bounds matter when judging “every”, since a longer list has the same matching behavior as a representative for these list patterns.
+
+### A match called complete has an arm for every value (Test_CoverageLaws.re:308)
+
+**Statement.** If coverage returns Exhaustive, every listed representative must match at least one arm.  
+**Inputs.** Shared match generator and `covered` at 299.  
+**Exceptions.** Every other verdict passes, as does an empty value domain.  
+**For us.** Readable yes | Claims more no within the generated pattern distinctions | Weak alone against always reporting a missing case.
+
+### A missing-case example stands for a value without an arm (Test_CoverageLaws.re:318)
+
+**Statement.** Each inexhaustive verdict must supply a translatable pattern which, unless the type contains void, matches at least one uncovered representative.  
+**Inputs.** Shared matches, `of_example` at 131–158 strips tuple labels and converts lists to cons chains.  
+**Exceptions.** Exhaustive passes. Translation precedes the void exemption (62–74, 322–329). Unsupported forms fail.  
+**For us.** Readable yes | Claims more at 319 for types containing void, explicitly qualified at 314–317 | Weak against always reporting a wildcard for genuinely incomplete matches. It could also reject a valid missing example of 4 for the sole arm 0 on Int, since 4 is absent.
+
+### A missing-case example has the labels known of its type (Test_CoverageLaws.re:332)
+
+**Statement.** An inexhaustive verdict must yield a pattern whose aligned tuples have the type's arity and known labels in order, unlabeled elsewhere, recursing through aligned tuple fields, cons cells and recognized sum applications with payloads.  
+**Inputs.** Shared matches, `has_labels_of` at 162–192.  
+**Exceptions.** Exhaustive passes. Wrong sum applications in the matched branch fail, but unrecognized shape pairs default to true.  
+**For us.** Readable yes | Claims more at 190–191 and 333 since this law never invokes `of_example` to reject other forms | Weak against hiding a mislabeled tuple under parentheses.
+
+### Every value of an arm marked redundant has an earlier arm (Test_CoverageLaws.re:340)
+
+**Statement.** For every reported redundant index, every listed representative matching that arm must also match some preceding arm.  
+**Inputs.** Shared matches with zero-based prefixes at 343–351.  
+**Exceptions.** No reported index or no matching value makes the corresponding universal check empty.  
+**For us.** Readable yes | Claims more no within these pattern distinctions | Weak alone against reporting no redundancies.
+
+### An arm that repeats an earlier one is marked redundant (Test_CoverageLaws.re:354)
+
+**Statement.** Each arm structurally equal to one in its prefix must have its index in the reported redundant rows.  
+**Inputs.** Shared matches, structural membership via `open Poly` at 2 and 356–360.  
+**Exceptions.** No repetition requires nothing.  
+**For us.** Readable yes | Claims more no | Weak against reporting only exact duplicates, missing the second arm in wildcard followed by true. That implementation also passes the preceding soundness check.
