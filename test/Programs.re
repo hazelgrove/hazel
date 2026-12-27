@@ -1769,77 +1769,12 @@ and gen_two = (scope, part, types, st) => {
   };
 };
 
-/* The fast parser has no derivation terms and no names with $, and the other
-   parser is slow. So for the fast one a quotation is written as a call, which
-   here becomes the quotation, and $ is written d, which starts no other name. */
-let without_quotations = (src: string): string =>
-  src
-  |> Str.global_replace(
-       Str.regexp({|of_alfa_exp \([^ ]+\) \+ \([^ ]+\) end|}),
-       {|of_alfa_exp(\1, \2)|},
-     )
-  |> String.tr(~target='$', ~replacement='d');
-let with_quotations = (exp: Exp.t): Exp.t => {
-  let named = (x: Var.t): Var.t =>
-    switch (String.chop_prefix(x, ~prefix="d")) {
-    | Some(rest) => "$" ++ rest
-    | None => x
-    };
-  let operand = (e: Exp.t): Drv.Exp.t =>
-    switch (e.term) {
-    | Var(x) => IdTagged.fresh(Quote(named(x)): Drv.Exp.term)
-    | Atom(Int(n)) => IdTagged.fresh(NumLit(n): Drv.Exp.term)
-    /* gen_exp writes only these two, so any other form means that a
-       quotation was not read as meant. */
-    | _ => failwith("not an operand of a quotation: " ++ Exp.show(e))
-    };
-  Exp.map_term(
-    ~f_pat=
-      (continue, p) =>
-        switch (p.term) {
-        | Var(x) => {
-            ...p,
-            term: Var(named(x)),
-          }
-        /* No other form of a pattern is a name. */
-        | _ => continue(p)
-        },
-    ~f_exp=
-      (continue, e) =>
-        switch (e.term) {
-        | Ap(
-            _,
-            { term: Var("of_alfa_exp"), _ },
-            { term: Tuple([Unlabeled(a), Unlabeled(b)]), _ },
-          ) =>
-          let sum: Drv.Exp.term = BinOp(Plus, operand(a), operand(b));
-          {
-            ...e,
-            term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
-          };
-        | Var("of_alfa_exp") => failwith("a quotation not read as a call")
-        | Var(x) => {
-            ...e,
-            term: Var(named(x)),
-          }
-        /* Only this call stands for something else, whatever forms there
-           are. */
-        | _ => continue(e)
-        },
-    exp,
-  );
-};
-
 let parse = (src: string): Exp.t =>
   switch (
-    FastParse.of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~root=Exp,
-      without_quotations(src),
-    )
+    FastParse.of_text(~materialize=Triggers.invoked_projector, ~root=Exp, src)
   ) {
-  | Some(segment) => with_quotations(MakeTerm.go(segment).term)
-  /* It does not know every form, such as `fun x : (a=Int) -> x`. */
+  | Some(segment) => MakeTerm.go(segment).term
+  /* Derivation quotations still require the editor. */
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 

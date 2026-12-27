@@ -1186,7 +1186,8 @@ let elaborated = {
        normally pairs these types with editor-only quotation syntax. */
     let derivation =
       map(
-        sort => "(typfun t -> 1)@<" ++ DrvSort.to_string(sort) ++ ">",
+        sort =>
+          "(typfun t -> fun $x : t -> $x)@<" ++ DrvSort.to_string(sort) ++ ">",
         oneof_list(DrvSort.all),
       );
     /* Typing the printed program dominates the cost. Even a single
@@ -1195,7 +1196,7 @@ let elaborated = {
       (2, derivation),
       (
         3,
-        Test_Stepper_TypeNames.program(~compact=false, ~fuel=quick ? 0 : 2),
+        Test_Stepper_TypeNames.program(~compact=quick, ~fuel=quick ? 0 : 2),
       ),
       (1, Test_LabelSoundness.builtin_partial_application),
       (4, map(QCheck_Util.show_core_exp, grammar.gen)),
