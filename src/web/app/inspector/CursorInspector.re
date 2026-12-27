@@ -1137,9 +1137,14 @@ let exp_mark_err_view =
   | DuplicateVar(_, _)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
-  | ExpectationMismatch(_) =>
+  | ExpectationMismatch({ ana, syn, _ }) =>
     switch (
-      ImplicitQuantification.type_arguments_message(ctx, info.user_term, m)
+      ImplicitQuantification.type_arguments_message(
+        ctx,
+        info.user_term,
+        ~ana,
+        ~syn,
+      )
     ) {
     | Some(parts) => div_err([parts_view(parts)])
     | None => common_from_core()

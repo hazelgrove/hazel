@@ -946,28 +946,23 @@ let example_instantiation =
 };
 
 let type_arguments_message =
-    (ctx: Ctx.t, e: Exp.t, m: Mark.t)
+    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t)
     : option(list(LabeledTupleStaticsHelpers.message_part)) =>
-  switch (m) {
-  | ExpectationMismatch({ ana, syn, _ }) =>
-    example_instantiation(ctx, e, ~ana, ~syn)
-    |> Option.map(~f=({ name, arguments, example }) =>
-         LabeledTupleStaticsHelpers.[
-           switch (name) {
-           | Some(name) => Code(name)
-           | None => Text("This")
-           },
-           Text(
-             " needs "
-             ++ (arguments == 1 ? "a type argument" : "type arguments")
-             ++ ", e.g. ",
-           ),
-           Code(example),
-         ]
-       )
-  /* No other error is that a value has another type than expected. */
-  | _ => None
-  };
+  example_instantiation(ctx, e, ~ana, ~syn)
+  |> Option.map(~f=({ name, arguments, example }) =>
+       LabeledTupleStaticsHelpers.[
+         switch (name) {
+         | Some(name) => Code(name)
+         | None => Text("This")
+         },
+         Text(
+           " needs "
+           ++ (arguments == 1 ? "a type argument" : "type arguments")
+           ++ ", e.g. ",
+         ),
+         Code(example),
+       ]
+     );
 
 /* What the annotation of the innermost definition around a place lets it name:
    [here], where the annotation stands in [outside]. [parts]: the same for each
