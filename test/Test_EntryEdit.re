@@ -260,9 +260,9 @@ let laws = (root: Sort.t) => {
   let id = (seg, k) => List.nth_exn(flatten(rows(seg)), k).id;
   let read = src => read(~root, src);
   let name = s => (mod_root ? "Mod: " : "Exp: ") ++ s;
-  let generated = seed => {
+  let generated = (~uniform=false, seed) => {
     let (_, tokens, gone) =
-      Test_CompletionLaw.unfinished_members(~root=Exp, seed);
+      Test_CompletionLaw.unfinished_members(~uniform, ~root=Exp, seed);
     let src =
       Test_CompletionLaw.Broken.text(
         ~without=seed mod 2 == 0 ? gone : [],
@@ -278,6 +278,9 @@ let laws = (root: Sort.t) => {
       String.equal(text(want), text(got))
       && Test_RoundtripFuzz.roundtrips(observe(got)),
     );
+  /* A provisional expression head after a gap can load as a member.
+     Compare the terms the editor checks, preserving parentheses. */
+  let term = ps => fst(MakeTerm.from_segment_for_sem(~root, ps)).term;
   let reload = seg => {
     let loaded = read(text(seg));
     require(
@@ -291,8 +294,8 @@ let laws = (root: Sort.t) => {
            }).
              exp
          )(
-           MakeTerm.go(observe(seg)).term,
-           MakeTerm.go(observe(loaded)).term,
+           term(seg),
+           term(loaded),
          )
       && Test_RoundtripFuzz.roundtrips(observe(seg)),
     );
@@ -451,11 +454,22 @@ let laws = (root: Sort.t) => {
   /* Missing delimiters can become written during the trip. In that
      case compare the program read at the two ends, retaining the
      stronger check on spelling for the finished drawings. */
-  let back = (seed, seg, out) =>
-    if (seed mod 2 == 1) {
+  let back = (~adopt_indent=false, seed, seg, out) =>
+    if (seed mod 2 == 1 && !adopt_indent) {
       same(seg, out);
     } else {
-      let term = ps => fst(MakeTerm.from_segment_for_sem(~root, ps)).term;
+      if (adopt_indent) {
+        let lines = ps =>
+          List.map(String.split_lines(text(ps)), ~f=line =>
+            String.lstrip(line, ~drop=Char.equal(' '))
+          );
+        require(
+          "spelling from " ++ text(seg),
+          out,
+          List.equal(String.equal, lines(seg), lines(out))
+          && Test_RoundtripFuzz.roundtrips(observe(out)),
+        );
+      };
       require(
         "round trip from " ++ text(seg),
         out,
@@ -463,7 +477,8 @@ let laws = (root: Sort.t) => {
         && String.equal(show(rows(seg)), show(rows(out))),
       );
     };
-  let draw = seed => Test_CompletionLaw.typed(~root, generated(seed));
+  let draw = (~uniform=false, seed) =>
+    Test_CompletionLaw.typed(~root, generated(~uniform, seed));
   let members =
     QuickAndSlow.law(
       ~quick=1,
@@ -580,7 +595,9 @@ let laws = (root: Sort.t) => {
         module H = Test_Undo;
         let act = (a: Action.t): Web.Page.Update.t =>
           Globals(ActiveEditor(a));
-        let sep = k => mod_root ? [|"; ", "\n", " "|][k mod 3] : " in ";
+        let boundaries = Test_RoundtripFuzz.member_boundaries;
+        let count = Array.length(boundaries);
+        let sep = k => mod_root ? boundaries[k mod count] : " in ";
         let code =
           Test_CompletionLaw.typed(
             ~root,
@@ -588,7 +605,7 @@ let laws = (root: Sort.t) => {
             ++ Int.to_string(n)
             ++ sep(n)
             ++ "let y = x"
-            ++ sep(n / 3)
+            ++ sep(n / count)
             ++ "let z = y"
             ++ (mod_root ? "" : " in z"),
           );
@@ -723,28 +740,45 @@ let laws = (root: Sort.t) => {
       name("a member out and back keeps its row, spelling and parse"),
       QCheck.int_bound(0xffffff),
       seed => {
-        let seg = draw(seed);
-        let m = List.hd_exn(rows(seg));
-        let k = seed mod List.length(m.children);
-        let a = List.nth_exn(m.children, k);
-        let out = edit(seg, [a.id], Move(After(m.id))).program;
-        let expected = {
-          ...m,
-          children: List.filter(m.children, ~f=r => !Id.equal(a.id, r.id)),
-        };
-        require(
-          "member out",
-          out,
-          String.equal(show([expected, a]), show(List.take(rows(out), 2)))
-          && Id.equal(a.id, List.nth_exn(rows(out), 1).id),
-        );
-        reload(out);
-        let place =
-          switch (List.nth(m.children, k + 1)) {
-          | Some(next) => Before(next.id)
-          | None => Into(m.id)
+        /* Crossing into another block adopts the destination's column.
+           The trip back can restore the exact spacing of a finished
+           program only when the old slot and its neighbour align. */
+        let trip = (~uniform) => {
+          let seg = draw(~uniform, seed);
+          let m = List.hd_exn(rows(seg));
+          let k = seed mod List.length(m.children);
+          let a = List.nth_exn(m.children, k);
+          let out = edit(seg, [a.id], Move(After(m.id))).program;
+          let expected = {
+            ...m,
+            children: List.filter(m.children, ~f=r => !Id.equal(a.id, r.id)),
           };
-        back(seed, seg, edit(out, [a.id], Move(place)).program);
+          require(
+            "member out",
+            out,
+            String.equal(
+              show([expected, a]),
+              show(List.take(rows(out), 2)),
+            )
+            && Id.equal(a.id, List.nth_exn(rows(out), 1).id),
+          );
+          reload(out);
+          let place =
+            switch (List.nth(m.children, k + 1)) {
+            | Some(next) => Before(next.id)
+            | None => Into(m.id)
+            };
+          back(
+            ~adopt_indent=!uniform && seed mod 2 == 1,
+            seed,
+            seg,
+            edit(out, [a.id], Move(place)).program,
+          );
+        };
+        if (seed mod 2 == 1) {
+          trip(~uniform=true);
+        };
+        trip(~uniform=false);
         true;
       },
     );

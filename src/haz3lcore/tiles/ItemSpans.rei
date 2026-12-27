@@ -18,9 +18,6 @@
    Layout and outline can break at member lines ([Read]) and inside
    a member's [chain]. Parsing follows written separators. */
 
-/* Recover member openers typed after an inline missing semicolon.
-   The same pieces in the same positions, possibly with changed molds. */
-let module_items: Segment.t => Segment.t;
 let completion_slices: Segment.t => list(Segment.t);
 
 type kind =
@@ -53,7 +50,7 @@ type span = {
   /* From the first attached comment or blank line to just past the
      last inline comment, excluding the boundary space and indent. */
   attached: (int, int),
-  /* the indentation of the line its core starts on */
+  /* the indentation of its first non-secondary piece */
   base_col: int,
   /* a module literal's brace tile, including the single token {} */
   body: option(Id.t),

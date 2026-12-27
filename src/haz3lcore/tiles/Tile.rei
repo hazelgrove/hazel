@@ -37,6 +37,7 @@ let l_shard: tile => int;
 let r_shard: tile => int;
 let has_end: (Util.Direction.t, tile) => bool;
 let open_member_name: t => bool;
+let opens_members: t => bool;
 let nibs: t => (Nib.t, Nib.t);
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
 let to_piece: tile => piece;

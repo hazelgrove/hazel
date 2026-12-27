@@ -1242,11 +1242,12 @@ let move_up =
     ((extra, bits)) => {
       let count = 3 + extra;
       let idx = 1 + bits mod (count - 2);
+      let boundaries = Test_RoundtripFuzz.member_boundaries;
       let (module_, members) =
-        switch (bits mod 4) {
+        switch (bits mod (Array.length(boundaries) + 1)) {
         | 0 => ("module M = { let inside = 0 } in ", 1)
         | k =>
-          let sep = [|"; ", "\n", " "|][k - 1];
+          let sep = boundaries[k - 1];
           (
             "module M : { let y : Int } = {let x = 1" ++ sep ++ "let y = x} in ",
             2,

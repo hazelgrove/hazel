@@ -1,5 +1,7 @@
 let at_members: Sort.t => bool;
 let is_member_head: Piece.t => bool;
+/* Read declarations after a gap as members, keeping the gap and indices. */
+let recover_heads: (~sort: Sort.t, Segment.t) => Segment.t;
 /* the spaces of one step of indentation */
 let indent_step: int;
 /* an unclosed tile whose open interior is a member list (a module's `{`) */

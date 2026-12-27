@@ -241,18 +241,24 @@ let render = (~permutation=false, b, items) => {
                     ? fresh_gap(i.col) : i.gap;
         /* The first newline is a boundary. If the item starts with
            another newline, its indentation comes after that one. */
-        let gap =
-          if (permutation && phys_equal(slots[k], i)) {
-            gap;
-          } else {
-            switch (gap, List.hd(i.above)) {
-            | ([lb, ...indent], above) when Piece.is_linebreak(lb) =>
-              let blank = Option.exists(above, ~f=Piece.is_linebreak);
+        let (gap, above) =
+          switch (gap) {
+          | _ when permutation && phys_equal(slots[k], i) => (gap, i.above)
+          | [lb, ...indent] when Piece.is_linebreak(lb) =>
+            /* The slot keeps its column when a blank line moves.
+               Its indentation can be in either [above] or [gap]. */
+            let col = permutation ? slots[k].col : i.col;
+            let above =
+              col == i.col
+                ? i.above
+                : Indentation.shift(~keep_blank=true, col - i.col, i.above);
+            let blank = Option.exists(List.hd(above), ~f=Piece.is_linebreak);
+            (
               blank
-                ? [lb]
-                : List.is_empty(indent) ? [lb, ...spaces(i.col)] : gap;
-            | _ => gap /* inline boundary */
-            };
+                ? [lb] : List.is_empty(indent) ? [lb, ...spaces(col)] : gap,
+              above,
+            );
+          | _ => (gap, i.above)
           };
         let term =
           Sort.equal(b.sort, Mod)
@@ -261,7 +267,7 @@ let render = (~permutation=false, b, items) => {
           permutation && Sort.equal(b.sort, Mod)
             ? slots[k].sep
             : term ? List.is_empty(i.sep) ? [semi(b.sort)] : i.sep : [];
-        gap @ i.above @ i.body @ sep @ i.trail;
+        gap @ above @ i.body @ sep @ i.trail;
       },
     );
   let ps = b.prefix @ pieces @ b.suffix;

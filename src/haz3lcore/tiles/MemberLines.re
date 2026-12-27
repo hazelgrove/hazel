@@ -31,6 +31,48 @@ let is_member_head = (p: Piece.t): bool =>
   | Projector(_) => false
   };
 
+/* A missing operator before a declaration is a missing member separator,
+   even on a more indented line. Typing in the previous value can have
+   opened the expression form instead. Keep a written "in", and never
+   squeeze extra shards into a signature's single-word head. */
+let recover_heads = (~sort, seg: Segment.t): Segment.t => {
+  /* Most levels have no such gap. Only copy one that needs a repair. */
+  let pieces = lazy(Array.of_list(seg));
+  let rec scan = (gap, i, ps: Segment.t) =>
+    switch (ps) {
+    | [] => ()
+    | [Secondary(_), ...ps] => scan(gap, i + 1, ps)
+    | [Grout({ shape: Concave, _ }), ...ps] => scan(true, i + 1, ps)
+    | [Tile(t), ...ps]
+        when
+          gap
+          && Tile.is_definition_form(t)
+          && Tile.has_end(Left, t)
+          && !Tile.has_end(Right, t) =>
+      switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
+      | Some((label, _))
+          when
+            Form.is_member_label(label)
+            && Tile.r_shard(t) < List.length(label) =>
+        let (form, sort) = Form.classify_label(sort, label);
+        Lazy.force(pieces)[i] =
+          Piece.Tile({
+            ...t,
+            form,
+            sort,
+          });
+      | _ => ()
+      };
+      scan(false, i + 1, ps);
+    | [_, ...ps] => scan(false, i + 1, ps)
+    };
+  if (at_members(sort)) {
+    scan(false, 0, seg);
+  };
+  Lazy.is_val(pieces)
+    ? Segment.remold(Array.to_list(Lazy.force(pieces)), sort) : seg;
+};
+
 /* ---- line levels ---- */
 
 /* the spaces of one step of indentation, as Indentation gives them */
@@ -167,10 +209,7 @@ let line_has_content = (rest: Segment.t): bool => {
   scan(rest);
 };
 
-/* an unclosed tile whose open interior is a member list (a module's `{`) */
-let opens_members = (t: Tile.t): bool =>
-  !Tile.has_end(Right, t)
-  && at_members(snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort);
+let opens_members = Tile.opens_members;
 
 /* a member list's closer that is a tile by itself, its `{` elsewhere or gone */
 let closes_members = (t: Tile.t): bool =>

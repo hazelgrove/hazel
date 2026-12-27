@@ -312,6 +312,18 @@ let at_boundary = () => {
   );
 };
 let boundary = [
+  Alcotest.test_case("two member cells across a missing separator", `Quick, () =>
+    Array.iter(
+      F.member_boundaries,
+      ~f=gap => {
+        let src = "let x = 1" ++ gap ++ "let y = x";
+        let z = Zipper.unzip(Test_CompletionLaw.typed(~root=Mod, src));
+        let p = Program.divide(~root=Mod, Program.whole(z));
+        check(z, p);
+        Alcotest.(check(int))(src, 2, List.length(Program.cells(p)));
+      },
+    )
+  ),
   Alcotest.test_case(
     "the caret between two cells, and probes in every cell",
     `Quick,

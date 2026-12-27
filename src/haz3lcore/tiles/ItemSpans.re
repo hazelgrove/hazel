@@ -48,7 +48,7 @@ type span = {
   /* From the first attached comment or blank line to just past the
      last inline comment, excluding the boundary space and indent. */
   attached: (int, int),
-  /* the indentation of the line its core starts on */
+  /* the indentation of its first non-secondary piece */
   base_col: int,
   /* a module literal's brace tile, including the single token {} */
   body: option(Id.t),
@@ -623,51 +623,6 @@ let read_part = (arr, (from, until)) => {
   };
 };
 
-/* After a missing semicolon, typing can have opened a declaration as
-   an expression awaiting `in`. Its scope can even extend over later
-   semicolons. Give the opener the same form it would have at the start
-   of an item, before completing any missing delimiters. Keep the grout
-   marking the gap. MemberLines already decides whether an indented
-   line continues the previous expression. Leave that decision intact. */
-let module_items = (seg: Segment.t): Segment.t => {
-  let ((_, _, changed), items) =
-    List.fold_map(
-      seg,
-      ~init=(false, false, false),
-      ~f=((at_item, newline, changed), p: Piece.t) =>
-      switch (p) {
-      | Secondary(_) => (
-          (at_item, newline || Piece.is_linebreak(p), changed),
-          p,
-        )
-      | Grout(g) => ((Poly.equal(g.shape, Concave), newline, changed), p)
-      | Tile(t)
-          when
-            at_item
-            && !newline
-            && Tile.is_definition_form(t)
-            && Tile.has_end(Left, t)
-            && !Tile.has_end(Right, t) =>
-        switch (Form.Expansion.try_get(Mod, Tile.token(t, 0))) {
-        | Some((label, _)) =>
-          let (form, sort) = Form.classify_label(Mod, label);
-          (
-            (false, false, true),
-            Piece.Tile({
-              ...t,
-              form,
-              sort,
-            }),
-          );
-        | None => ((false, false, changed), p)
-        }
-      | Tile(_)
-      | Projector(_) => ((false, false, changed), p)
-      }
-    );
-  changed ? Segment.remold(items, Mod) : seg;
-};
-
 /* a Read member level's raws: each Written item cut where completion
    ends an unfinished member (its units), then at the separators the
    parser sees, including missing semicolons. Also report whether a
@@ -748,12 +703,10 @@ let build =
   let len = Array.length(arr);
   let (raws, cut) =
     !equal_ends(ends, Written) && Sort.equal(sort, Sort.Mod)
-      /* Read the recovered forms to place the cuts, keeping the
-         original pieces, including their grouts, in the slices. */
+      /* Make the cuts on the same heads completion reads. The spans
+         still index the original pieces for layout and the outline. */
       ? {
-        let read =
-          List.is_empty(Segment.incomplete_tiles(seg))
-            ? seg : module_items(seg);
+        let read = MemberLines.recover_heads(~sort, seg);
         read_raws(~line, phys_equal(read, seg) ? arr : Array.of_list(read));
       }
       : (raw_spans(~sort, arr), false);
@@ -793,7 +746,7 @@ let build =
     };
   let line_start = i => i == 0 ? bol : Piece.is_linebreak(arr[i - 1]);
   let floor = ref(0);
-  /* the last core start and its line's indentation */
+  /* the last item head and its line's indentation */
   let known = ref(None);
   let spans =
     Array.init(
@@ -872,8 +825,9 @@ let build =
           line_start(lo)
           && (Piece.is_linebreak(arr[hi - 1]) || hi == len && eol)
             ? Some((lo, hi)) : None;
-        let base_col = indent_at(~outer=indent, ~known=?known^, arr, c0);
-        known := Some((c0, base_col));
+        /* The core can start with the preceding line's comment. */
+        let base_col = indent_at(~outer=indent, ~known=?known^, arr, f);
+        known := Some((f, base_col));
         let body =
           switch (r.r_kind, r.r_head) {
           | (Def, Some(h)) =>

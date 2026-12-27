@@ -174,6 +174,243 @@ let after_edits = (~root) => {
     },
   );
 };
+/* The whole mold and hole passes change nothing in code that an edit has
+   settled. [check_normalization] cannot see a place that the edit left
+   stale: both of its sides start from the code after the edit, and settle
+   that place themselves. */
+let require_settled = (~root, z: Zipper.t) => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let without_grout_ids =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Grout(g) => [
+          Grout({
+            ...g,
+            id: Id.invalid,
+          }),
+        ]
+      | p => [p],
+    );
+  require("molds", same(seg, Segment.remold_deep(seg, root)));
+  let outside = Nib.Shape.concave();
+  require(
+    "holes",
+    same(
+      without_grout_ids(seg),
+      without_grout_ids(Segment.regrout((outside, outside), seg)),
+    ),
+  );
+};
+
+/* Beside the usual edits, the text on which the mold of something further
+   off depends: an `=`, a `;`, an opener without its closer, a comment, and a
+   keyword or its prefix at the start of a line. */
+let settling_edit = {
+  let texts = [|
+    "= ",
+    "; ",
+    "(",
+    ")",
+    "{",
+    "}",
+    ": ",
+    ",",
+    "| ",
+    "=>",
+    "-> ",
+    "#c#",
+    "\n",
+    "\n  ",
+    "\nth",
+    "th",
+    "te",
+    "el",
+    "then ",
+    "else ",
+    "in ",
+    "end",
+    "let ",
+    "type ",
+    "module ",
+    "fun ",
+    "if ",
+    "case ",
+  |];
+  n =>
+    n mod 2 == 0
+      ? Fuzz.wide_edit(n / 2)
+      : texts[n / 2 mod Array.length(texts)]
+        |> String.to_list
+        |> List.map(~f=c => Action.Insert(String.of_char(c)));
+};
+
+let settled = (~root) => {
+  let programs = Array.append(Fuzz.forms, Fuzz.item_programs(~root));
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=600,
+    "after each edit, whole mold and hole passes change nothing at "
+    ++ Sort.show(root),
+    Fuzz.edits_of(programs),
+    ((start, left, _) as case) => {
+      let observe = (action, z) =>
+        try(require_settled(~root, z)) {
+        | exn =>
+          QCheck.Test.fail_reportf(
+            "%s\n%d tokens left, after %s\n%s\n%s",
+            programs[start],
+            left,
+            Option.value_map(action, ~default="loading", ~f=Action.show),
+            EditingPrelude.print_seg(Zipper.zip(z)),
+            Exn.to_string(exn),
+          )
+        };
+      ignore(
+        Fuzz.edited(
+          ~root,
+          ~load,
+          ~observe,
+          programs,
+          ~edit=settling_edit,
+          case,
+        ),
+      );
+      true;
+    },
+  );
+};
+
+/* A gap before a projector goes when the unfinished form above it gets its
+   separator, as before any operand. When it stayed, every read of the program
+   raised Nonconvex_segment. */
+let projector_after_open_form = () =>
+  List.iter(
+    ["if a\n", "case x\n| 1 => 2\n", "(1\n"],
+    ~f=source => {
+      let root = Sort.Mod;
+      let z =
+        List.fold(
+          List.map(String.to_list(source), ~f=c =>
+            Action.Insert(String.of_char(c))
+          )
+          @ [Paste("^^slider(42)")],
+          ~init=Zipper.init(),
+          ~f=Fuzz.apply_at(~root),
+        );
+      check(~root, z, CachedSyntax.init(~root, z));
+    },
+  );
+
+/* Edits that change the mold of something else than what they touch. Each
+   has the code, where the caret goes, the edit, and then the completed code. */
+let settled_cases = {
+  let typed = text =>
+    List.map(String.to_list(text), ~f=c =>
+      Action.Insert(String.of_char(c))
+    );
+  let case = (name, root, source, (row, col), edit, completed) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        let step = (z, a) => {
+          let z = Fuzz.apply_at(~root, z, a);
+          require_settled(~root, z);
+          z;
+        };
+        let z = List.fold(typed(source), ~init=Zipper.init(), ~f=step);
+        let caret = Action.Move(Point(Util.Point.mk(~row, ~col), None));
+        let z = List.fold([caret, ...edit], ~init=z, ~f=step);
+        let (seg, _) =
+          MakeTerm.semantic_segment(~root, MakeTerm.semantic_source(z));
+        Alcotest.(check(string))(
+          "completed",
+          completed,
+          EditingPrelude.print_seg(seg),
+        );
+      },
+    );
+  let delete = Action.Destruct(Local(Right, ByChar));
+  [
+    /* A label is one by its `=`, on whichever line that is. */
+    case(
+      "an = typed on the line after a label",
+      Exp,
+      "(a\n1)",
+      (1, 0),
+      typed("="),
+      "(a\n=  1)",
+    ),
+    case(
+      "the = deleted from the line after a label",
+      Exp,
+      "(a\n= 1)",
+      (1, 2),
+      [delete],
+      "(a \n   1)",
+    ),
+    /* A mid-form keyword's prefix is a name only where it starts its line. */
+    case(
+      "a comment typed before th at the start of a line",
+      Exp,
+      "x\nth 2",
+      (1, 0),
+      typed("#c#"),
+      "x\n#c#th 2",
+    ),
+    /* The first `;` ends a member's unfinished name, and what follows it is
+       the next member, unless it is between the members of a signature. */
+    case(
+      "the name of a module with an open signature",
+      Mod,
+      "module M : { let x : Int; let y : Int",
+      (0, 8),
+      typed("N"),
+      "module MN : { let x : Int; let y : Int}=?",
+    ),
+    case(
+      "a member after one with an open parenthesis in its name",
+      Mod,
+      "let f(x; let y = 2",
+      (0, 18),
+      typed("3"),
+      "let f(x)=?; let y = 23",
+    ),
+    case(
+      "an = cut from behind it, after a ; in the name",
+      Mod,
+      "let b; = 1",
+      (0, 9),
+      [Select(Resize(Local(Left, ByToken))), Cut],
+      "let b=?;  1",
+    ),
+    /* A `let` that has lost its `in` is a member, also where the selection
+       that took the `in` ends inside a later form. */
+    case(
+      "an in deleted with part of the call after it",
+      Mod,
+      "let f = 1 in f(2)",
+      (0, 10),
+      [
+        Select(Resize(Line(Right))),
+        Select(Resize(Local(Left, ByChar))),
+        delete,
+      ],
+      "let f = (1 )",
+    ),
+    /* A signature's `let` is no name, also when the letters before it were one.
+       Only its mold is at issue, and not where completion puts the `=`. */
+    case(
+      "a let typed where a signature has a type",
+      Exp,
+      "module M : { module N : { type T; let x : T le } }",
+      (0, 47),
+      typed("t"),
+      "module M : { module N : { type T=?; let x : T =letin? } }=?in?",
+    ),
+  ];
+};
+
 /* A stray closer takes the preceding members into its operand. Neither
    this edit nor the next digit needs to read those members again. */
 let stray_closer = (~root) => {
@@ -1262,6 +1499,16 @@ let tests = (
   [Alcotest.test_case("deleted module equals", `Quick, deleted_equals)]
   @ after_edits(~root=Exp)
   @ after_edits(~root=Mod)
+  @ settled(~root=Exp)
+  @ settled(~root=Mod)
+  @ settled_cases
+  @ [
+    Alcotest.test_case(
+      "a projector on the line after an unfinished form",
+      `Quick,
+      projector_after_open_form,
+    ),
+  ]
   @ operators
   @ drawers
   @ drawn

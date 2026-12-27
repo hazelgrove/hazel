@@ -378,6 +378,10 @@ let option_program = (~root) => {
   ++ "case x | N => 0 | S(n) => n end";
 };
 
+/* Different spellings of the same member boundary for cuts, moves
+   and references that cross the gap. */
+let member_boundaries = [|"; ", "\n", " ", "\n    "|];
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {

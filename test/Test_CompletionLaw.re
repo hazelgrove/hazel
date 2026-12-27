@@ -492,7 +492,7 @@ let kept = (~root: Sort.t, source: Segment.t): list(string) => {
    tokens to delete, so that any of the members are unfinished, with their `;`
    or without */
 let unfinished_members =
-    (~editing=false, ~root: Sort.t, seed: int)
+    (~editing=false, ~uniform=false, ~root: Sort.t, seed: int)
     : (list(string), list(Broken.token), list(int)) => {
   let r = Stdlib.Random.State.make([|seed|]);
   let pick = xs => Broken.pick(r, xs);
@@ -521,6 +521,9 @@ let unfinished_members =
       ~f=(k, name) => {
         let last = k == List.length(names) - 1;
         let unfinished = !one_in(3);
+        /* A finished value can lose its separator even before a more
+           indented member. Keep unfinished members at the old boundary. */
+        let deeper = !uniform && !unfinished && seed mod 3 != 1;
         let kept = tokens =>
           List.map(tokens, ~f=(t: Broken.token) =>
             {
@@ -531,9 +534,17 @@ let unfinished_members =
         word("let " ++ name ++ " = ")
         @ (unfinished ? definition() : kept(definition()))
         @ word(editing && !last ? " # before #" : "")
-        @ (last ? [] : unfinished && one_in(3) ? delim(";") : word(";"))
+        @ (
+          last
+            ? []
+            : deeper || unfinished && one_in(3) ? delim(";") : word(";")
+        )
         @ word(pick(["", "", "", " # c #"]))
-        @ word(last ? "" : pick(["", "", "", "\n"]) ++ line);
+        @ word(
+            last
+              ? ""
+              : pick(["", "", "", "\n"]) ++ line ++ (deeper ? "    " : ""),
+          );
       },
     );
   let body =

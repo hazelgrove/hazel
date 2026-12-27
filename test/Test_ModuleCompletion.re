@@ -866,24 +866,6 @@ let continues_cases = [
   ),
 ];
 
-/* a line indented past the member continues it: the `let` there is an
-   expression's, its `in` synthesized, no member */
-let member_head_deeper = () => {
-  let z0 = at_line(~root=Exp, counter, "  let after = next + 1");
-  let z = List.last_exn(type_line(~root=Exp, z0, "  let z = 1"));
-  check(
-    bool,
-    "its `in` synthesized",
-    true,
-    CanonicalCompletion.complete_items(
-      ~sort=Exp,
-      MakeTerm.semantic_source(z),
-    ).
-      shard_records
-    != [],
-  );
-};
-
 /* ---- a module typed whose `}` isn't typed yet: Enter starts each line of
    its body at its member level, nested modules included, so a member
    typed there is its own; completion closes it after its last member, and
@@ -1309,8 +1291,8 @@ let loaded = () =>
 /* ---- members indented 4: a member typed on its own line ends at the
    next member line as at 2. MemberLines.member_level puts a member on the
    `{` line at the `{` line's indentation + 2, so there a member line at 4
-   reads as past it and continues the member: `let next` and `let after`
-   become a let-in chain inside its open paren. Pinned ---- */
+   reads as past it. The parenthesis still extends over both lines,
+   but the gap before `let next` no longer causes an invented `in`. ---- */
 
 let counter4 = "module Counter = {\n    let start = 0;\n    let next = start + 1;\n    let after = next + 1\n} in\nCounter.after";
 
@@ -1337,7 +1319,7 @@ let four_space_brace_line = () => {
     [
       "module M = {let q = (1",
       "~let next = 1;",
-      "let after = 2in?)",
+      "let after = 2)",
       "};",
       "M.next",
     ],
@@ -1390,7 +1372,8 @@ let left_edge_ends = () =>
   );
 
 /* the price of the rule: with its `} in` deleted, a module on one line keeps
-   what followed it, as a member after a missing `;` */
+   what followed it. On the line of a definition it goes into that definition,
+   as the `2` of `let x = 1 2` does (ItemSpans.grouped_body) */
 let one_line_deleted = () =>
   check(
     list(string),
@@ -1406,7 +1389,19 @@ let one_line_deleted = () =>
    completed, and what it is read as, since the text can be the same where the
    program is not ---- */
 
-let entered_alike = ((name, root, src), ()) => {
+/* A missing separator before a definition changes the mark at the gap,
+   but the members must be the same as with a written separator. */
+let gap_cases = [
+  (Sort.Mod, "let x = 1", "let y = 2"),
+  (Mod, "let x = 1", "type T = Int"),
+  (Mod, "let x = 1", "module N = {}"),
+  (Exp, "module M = {let x = 1", "let y = 2} in M.y"),
+  (Mod, "module M : {let x : Int", "let y : Int} = {}"),
+  (Mod, "module M : {let x : Int", "type T = Int} = {}"),
+  (Mod, "module M : {let x : Int", "module N : {}} = {}"),
+];
+
+let entered_alike = (~expected=?, (name, root, src), ()) => {
   let term = seg =>
     Test_CompletionLaw.term(
       ~root,
@@ -1418,6 +1413,21 @@ let entered_alike = ((name, root, src), ()) => {
         PersistentZipper.parse_text(~source=name, ~root, src),
       ),
     );
+  Option.iter(
+    expected,
+    ~f=source => {
+      let written = CorpusUtil.seg_of(~root, source);
+      let outline = seg =>
+        OutlineHarness.show(Outline.build(~root, Outline.create(), seg));
+      check(string, "outline", outline(written), outline(loaded));
+      check(
+        bool,
+        "same members as " ++ source,
+        true,
+        Language.Equality.(syntactic.exp)(term(written), term(loaded)),
+      );
+    },
+  );
   List.iter(
     [
       ("typed", typed(~root, Zipper.init(), src)),
@@ -1447,6 +1457,10 @@ let entered_alike = ((name, root, src), ()) => {
    member, or the fast parser leaves the text to the one that reads it key by
    key */
 let let_in_cases = [
+  ("indented value", Sort.Mod, "let x =\n    let y = 2 in y"),
+  ("indented operand", Mod, "let x = 1 +\n    let y = 2 in y"),
+  ("indented body", Mod, "let x = let a = 1 in\n    let y = 2 in y"),
+  ("indented in parentheses", Mod, "let x = (\n    let y = 2 in y)"),
   ("the only member", Sort.Exp, "module M = {\nlet b = 2 in b\n} in\n1"),
   (
     "after a member",
@@ -1568,11 +1582,31 @@ let tests = (
     )
   @ [
     test_case(
-      "a member head on a line past its member",
+      "an indented member typed in Counter",
       `Quick,
-      member_head_deeper,
+      shop(
+        ~root=Exp,
+        ~src=counter,
+        ~line="  let after = next + 1",
+        "  let z = 1",
+        ["start", "next", "after", "z"],
+      ),
     ),
   ]
+  @ List.map(
+      gap_cases,
+      ~f=((root, before, after)) => {
+        let src = before ++ "\n    " ++ after;
+        test_case(
+          "indented after " ++ before ++ " / " ++ after,
+          `Quick,
+          entered_alike(
+            ~expected=before ++ "; " ++ after,
+            ("gap", root, src),
+          ),
+        );
+      },
+    )
   @ List.map(
       ~f=
         ((name, _, _, _, _, _) as c) =>
@@ -1668,7 +1702,9 @@ let tests = (
             ~f=((what, prefix_only)) =>
             test_case(
               "deletion round-trips " ++ name ++ what,
-              `Slow,
+              /* the quick suite has the shorter sweep of each delimiter kind */
+              String.equal(name, "at a Mod root") && prefix_only
+                ? `Quick : `Slow,
               round_trip(~prefix_only, c),
             )
           ),

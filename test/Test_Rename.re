@@ -304,6 +304,33 @@ let tests = (
       "y",
       "module M : { let ¦y : Int } = { let y = 1 } in M.y",
     ),
+    test_case(
+      "a projected name after a member gap in signature and body", `Quick, () =>
+      Array.iter(
+        Test_RoundtripFuzz.member_boundaries,
+        ~f=gap => {
+          let program = name =>
+            Printf.sprintf(
+              "module M : {let x : Int%slet %s : Int} = {let x = 1%slet %s = x} in M.¦%s",
+              gap,
+              name,
+              gap,
+              name,
+              name,
+            );
+          let expected =
+            Test_Editing.printer(
+              Test_Editing.parse_with_caret(program("z")),
+            );
+          check(
+            result,
+            program("y"),
+            Ok(expected),
+            rename(program("y"), "z"),
+          );
+        },
+      )
+    ),
     renames(
       ~name="through nested module alias",
       "module M = { module N = { let x = 1 } } in module A = M in A.N.¦x",

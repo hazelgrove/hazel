@@ -2036,15 +2036,6 @@ let verify_holes =
      );
 };
 
-let has_tile =
-  List.exists(
-    ~f=
-      fun
-      | Piece.Tile(_)
-      | Projector(_) => true
-      | Grout(_)
-      | Secondary(_) => false,
-  );
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
@@ -2219,7 +2210,7 @@ let rec complete_segment =
            let content_follows =
              Option.is_some(follows)
              || List.filteri(~f=(qi, _) => qi > pi, partitioned)
-             |> List.exists(~f=((sg, _, _)) => has_tile(sg));
+             |> List.exists(~f=((sg, _, _)) => has_content(sg));
            let chosen =
              switch (only_tile) {
              | Some(id) =>
@@ -2593,7 +2584,7 @@ and complete_segment_deep =
     )
     : completion_result => {
   let seg = Segment.take_back(~sort, seg);
-  let seg = Sort.equal(sort, Mod) ? ItemSpans.module_items(seg) : seg;
+  let seg = recover_heads(~sort, seg);
   /* each child on the line of its tile, at [level]; a member list at its
      module's member level */
   let complete_children = (~level, t: Tile.t): list(completion_result) =>
@@ -3205,17 +3196,20 @@ let units_of =
   if (List.is_empty(Segment.incomplete_tiles(level))
       && !has_bare_rule(~sort, level)) {
     items;
-  } else if (!phys_equal(Segment.take_back(~sort, level), level)
-             || Sort.equal(sort, Mod)
-             && !phys_equal(ItemSpans.module_items(level), level)) {
+  } else if (!phys_equal(Segment.take_back(~sort, level), level)) {
     [
       /* A later shard can reclaim a delimiter in an earlier item.
-         Likewise, an opener after a gap can become a member head,
-         changing the sort and separators of the following lines.
          Complete them together so the repair can reach that far. */
       level,
     ];
   } else {
+    /* An expression awaiting "in" may span the cut. Recover its member
+       form before partitioning, just as complete_segment_deep does. */
+    let recovered = recover_heads(~sort, level);
+    let items =
+      phys_equal(recovered, level)
+        ? items : joined(ItemSpans.completion_slices(recovered));
+    let level = recovered;
     let parts = partition_segment(~line, level);
     let member_ends = member_ends(~line, ~sort, ~follows=None, level, parts);
     /* each part from [lo] to [hi], and where it ends a member what follows */
@@ -3295,7 +3289,7 @@ let units_of =
        level's last `;`? */
     let reached = (hi, j) => {
       let start = ends[j] - List.length(us[j]);
-      !has_tile(us[j])
+      !has_content(us[j])
       || List.existsi(us[j], ~f=(k, p) => start + k < hi && is_content(p));
     };
     /* can [seg], here after an open form, go on with what is before it once
