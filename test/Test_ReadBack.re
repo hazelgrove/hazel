@@ -27,7 +27,7 @@ let typed_invalid_forms = {
       QuickAndSlow.reach(aim);
     };
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ~count=200,
