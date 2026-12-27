@@ -1843,7 +1843,12 @@ type in_exp = {
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
 let map_types_in_exp =
-    ({ f_typ, f_binder, f_decl }: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t)
+    (
+      ~as_written=false,
+      { f_typ, f_binder, f_decl }: in_exp,
+      ctx: Ctx.t,
+      exp: TermBase.Exp.t,
+    )
     : TermBase.Exp.t => {
   let rec go = (ctx, exp) =>
     TermBase.Exp.map_term(
@@ -1890,7 +1895,11 @@ let map_types_in_exp =
     | Module(items) =>
       let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
       (Module(items): TermBase.Exp.term) |> rewrap;
-    /* The forms above are the ones that bind type variables or values. */
+    /* A proposition quotes what was written. Constructor resolution,
+       even the fact that a constructor was free, belongs to evaluation. */
+    | Constructor(c, Some(_)) when as_written =>
+      (Constructor(c, None): TermBase.Exp.term) |> rewrap
+    /* No further form binds a type variable or a value. */
     | _ => continue(exp)
     };
   }
@@ -2275,6 +2284,7 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
   | None =>
     let resolved =
       map_types_in_exp(
+        ~as_written=true,
         {
           f_typ: (ctx, ty) => resolve_vars(ctx, ty),
           f_binder: (ctx, tp) => keep_written(ctx, tp),
