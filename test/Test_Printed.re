@@ -747,9 +747,19 @@ module Law = {
       }
     );
 
-  /* An ascription or a hole with another piece after it, as in `1 : poly a -> 1 : A 2`:
-     it prints in parentheses, `1:poly a -> (1:A) 2`, or its type would take in
-     the next piece, and those are a type's. */
+  /* What ends in an ascription, or a hole, with another piece after it, as in
+     `1 : poly a -> 1 : A 2`: it prints in parentheses, `1:poly a -> (1:A) 2`, or
+     its type would take in the next piece, and those are a type's. */
+  let rec ends_in_ascription = (e: Language.Exp.t): bool =>
+    switch (e.term) {
+    | Asc(_)
+    | MultiHole(_) => true
+    | BinOp(_, _, e)
+    | Cons(_, e, _)
+    | UnOp(_, e) => ends_in_ascription(e)
+    /* Of the others some end in one, too, but none was seen to need it. */
+    | _ => false
+    };
   let groups_before_a_piece = e =>
     some_hole(e, (_, pieces) =>
       switch (List.drop_last(pieces)) {
@@ -757,7 +767,7 @@ module Law = {
       | Some(before) =>
         List.exists(before, ~f=piece =>
           switch (piece) {
-          | Exp({ term: Asc(_) | MultiHole(_), _ })
+          | Exp(e) => ends_in_ascription(e)
           | Pat({ term: Asc(_) | MultiHole(_), _ }) => true
           /* Any other piece keeps its sort in parentheses. */
           | _ => false
@@ -1065,6 +1075,7 @@ let first_print_tests =
       ("let x : Int -> 1() = 1 in 1", "let x:Int -> 1() = 1 in 1"),
       ("module M : 1() = 1 in 1", "module M:1() = 1 in 1"),
       ("1 : poly a -> rec b -> 1()", "1:poly a -> rec b -> 1()"),
+      ("(1 : poly a -> 1()) + 2", "(1:poly a -> 1()) + 2"),
       ("fun x : 1().a -> 1", "fun x:1().a -> 1"),
       /* A type with no piece of another sort has the parentheses as before. */
       ("1 : poly a -> 1", "1:(poly a -> 1)"),

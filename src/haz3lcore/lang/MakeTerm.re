@@ -2021,9 +2021,6 @@ and tpat_term: unsorted => TPat.term = {
         /* `Parens` is transparent to the semantics but gives the
            parens tiles their own node in the info map */
         | (F(Compound(Parens)), [TPat(body)]) => Parens(body)
-        | (F(Compound(Parens)), [kid]) =>
-          /* Cross-sort kids: see the exp case */
-          Parens(cross_sort_hole(TPat.hole, kid))
         | _ => hole(tm)
         },
       )

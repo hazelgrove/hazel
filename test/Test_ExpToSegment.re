@@ -3551,6 +3551,13 @@ let operator_hole_operand_tests = {
       lexeme: Some(op),
     },
   };
+  /* `(a + b) * c`, two operators that a type binder has not */
+  let malformed_binder = {
+    let hole = (op, l: TPat.t, r: TPat.t) =>
+      TPat.fresh(MultiHole([TPat(l), TPat(r)])) |> with_op_lexeme(op);
+    let var = x => TPat.fresh(Var(TyVar.of_written(x)));
+    hole("*", hole("+", var("a"), var("b")), var("c"));
+  };
   let evar = x => Exp.fresh(Var(x));
   let tvar = x => Typ.fresh(Var(TyVar.of_written(x)));
   let f_y = Exp.fresh(Ap(Forward, evar("f"), evar("y")));
@@ -3827,19 +3834,14 @@ let operator_hole_operand_tests = {
       prints_with_hole_as(
         "type binder's pieces",
         "typfun (a + b) * c -> 1",
-        {
-          let hole = (op, l: TPat.t, r: TPat.t) =>
-            TPat.fresh(MultiHole([TPat(l), TPat(r)]))
-            |> with_op_lexeme(op);
-          let var = x => TPat.fresh(Var(TyVar.of_written(x)));
-          Exp.fresh(
-            TypFun(
-              hole("*", hole("+", var("a"), var("b")), var("c")),
-              int(1),
-              None,
-            ),
-          );
-        },
+        Exp.fresh(TypFun(malformed_binder, int(1), None)),
+      ),
+      prints_with_hole_as(
+        "pieces of the binder of `abs`",
+        "1:(abs (a + b) * c -> A)",
+        Exp.fresh(
+          Asc(int(1), Typ.fresh(TypAbs(malformed_binder, tvar("A")))),
+        ),
       ),
       reads_back_test("1 !: -2", "1 !: - 2"),
       reads_back_test("1: -2", "1:? - 2"),

@@ -570,12 +570,6 @@ let rec holds_other_sort = (typ: Typ.t): bool =>
       pieces,
       ~f=
         fun
-        /* A missing operand prints as a `?`, which is read as a type. */
-        | Exp({ term: EmptyHole, annotation })
-        | Pat({ term: EmptyHole, annotation }) =>
-          Option.exists(hole_lexeme(annotation), ~f=lexeme =>
-            !Token.is_implicit_hole_marker(lexeme)
-          )
         | Exp(_)
         | Pat(_) => true
         | Typ(t) => holds_other_sort(t)
@@ -735,7 +729,8 @@ let paren_typ_beside =
   | Defensive when holds_other_sort(typ) =>
     let loses_operand = p =>
       switch (side) {
-      | Left => Precedence.right_takes_operand(~left=p, ~right=operator)
+      /* A type's operators bind more tightly than what a term leaves open. */
+      | Left => true
       | Right => !Precedence.right_takes_operand(~left=operator, ~right=p)
       };
     Option.exists(
