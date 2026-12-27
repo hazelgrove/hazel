@@ -199,6 +199,30 @@ let tests = (
         ],
       )
     ),
+    test_case("A sum has a space on both sides of each plus", `Quick, () =>
+      List.iter(
+        ~f=
+          text =>
+            check(
+              string,
+              text,
+              "1:(" ++ text ++ ")",
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(
+                    Parser.to_term("1 : (" ++ text ++ ")", ~root=Exp),
+                  ),
+                ),
+              ),
+            ),
+        [
+          "+ B + C(Int) + N",
+          "B + C(Int) + N",
+          "C(Int) + B + D(Int) + N",
+          "+ A + B + C",
+        ],
+      )
+    ),
     test_case(
       "One pattern in a signature stays one item",
       `Quick,
@@ -261,7 +285,7 @@ let tests = (
         );
         check_item(
           Mod.module_mod(MPat.var("M"), binding),
-          "{ module M = (let x = 1 in x); 3 }",
+          "{ module M = let x = 1 in x; 3 }",
         );
       },
     ),
@@ -849,6 +873,33 @@ let tests = (
         let serialized = print_seg(segment);
 
         check(string, "Pause", serialized, {|pause 1 in 2|});
+      },
+    ),
+    test_case(
+      "Hidden filters do not affect tuple field precedence",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let settings = {
+          ...exp_to_segment_settings,
+          show_filters: false,
+        };
+        let field =
+          filter(
+            Filter({
+              pat: int(1),
+              act: (Step, One),
+            }),
+            int(2),
+          );
+        check(
+          Alcotest.string,
+          "filter body",
+          "(2, 3)",
+          print_seg(
+            ExpToSegment.exp_to_segment(~settings, tuple([field, int(3)])),
+          ),
+        );
       },
     ),
     test_case(
@@ -1841,6 +1892,38 @@ let roundtrip_defensive_paren_tests = (
        The type-level construct is `poly` (type poly tpat -> typ). */
     /* Nested rec/poly types */
     roundtrip_test({|Nested rec types|}, {|1 : rec t -> rec u -> (t, u)|}),
+    test_case(
+      "An invalid face in a type needs no parentheses of its own",
+      `Quick,
+      () => {
+        module Fresh = IdTagged.FreshGrammar;
+        let face = Fresh.Typ.unknown(Hole(Invalid("^w^")));
+        let check_type = (t, expected) => {
+          let e =
+            Fresh.Exp.ty_alias(Fresh.TPat.var("R"), t, Fresh.Exp.int(1));
+          let text = print_seg(exp_to_segment(e));
+          check(string, "alias", "type R = " ++ expected ++ " in 1", text);
+          let actual = Parser.to_term(text, ~root=Exp) |> Option.value_exn;
+          let eq =
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+              })
+            );
+          check(bool, "editor round trip", true, eq.exp(e, actual));
+        };
+        open Fresh.Typ;
+        check_type(arrow(face, int()), "^w^ -> Int");
+        check_type(arrow(parens(face), int()), "(^w^) -> Int");
+        check_type(prod([face, int()]), "(^w^, Int)");
+        check_type(
+          arrow(int(), prod_extension(face, int())),
+          "Int -> (^w^ ... Int)",
+        );
+        check_type(sum([ConstructorMap.BadEntry(face)]), "+ ^w^");
+      },
+    ),
   ],
 );
 
@@ -2504,6 +2587,54 @@ let arb_perturbed_fixpoint =
       };
     },
   );
+
+/* A recursive `let` elaborates to a fixpoint, which printing hides when
+   asked, whether or not ascriptions show. */
+let hidden_fixpoint_tests = (
+  "ExpToSegment: Hidden fixpoints",
+  List.map(
+    [true, false],
+    ~f=show_ascriptions => {
+      let name =
+        "Recursive let hides its fixpoint, ascriptions "
+        ++ (show_ascriptions ? "shown" : "hidden");
+      test_case(
+        name,
+        `Quick,
+        () => {
+          let src = "let f = fun x -> f(x) in f";
+          let (_, elab) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              Option.value_exn(Parser.to_term(src, ~root=Exp)),
+            );
+          switch (elab.term) {
+          | Let(_, { term: FixF(_), _ }, _) => ()
+          | _ => fail("expected a recursive let with a fixpoint")
+          };
+          let settings = {
+            ...exp_to_segment_settings,
+            show_ascriptions,
+            hide_fixpoints: true,
+          };
+          let printed =
+            ExpToSegment.exp_to_segment(~settings, elab) |> print_seg;
+          let expected =
+            show_ascriptions ? "let f = fun x:? -> f(x) in f" : src;
+          check(string, "whole recursive definition", expected, printed);
+          let proof = Typ.fresh(ProofOf(elab));
+          check(
+            string,
+            "the type printer hides the same fixpoint in a proposition",
+            ExpToSegment.any_to_segment(~settings, Typ(proof)) |> print_seg,
+            TypToSegment.typ_to_segment(~settings, proof) |> print_seg,
+          );
+        },
+      );
+    },
+  ),
+);
 
 let property_tests = (
   "Round-Trip: Property",
@@ -3514,5 +3645,6 @@ let all = [
   roundtrip_larger_programs,
   roundtrip_grout_string_tests,
   roundtrip_projector_tests,
+  hidden_fixpoint_tests,
   property_tests,
 ];

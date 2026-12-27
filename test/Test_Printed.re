@@ -213,30 +213,9 @@ module Law = {
          _,
        );
 
-  /* Around some holes each print adds a pair of parentheses. Doubled ones are
-     made one, or the text would grow each time it is read and printed. */
-  let print_and_read = (e: Language.Exp.t): Language.Exp.t =>
-    Language.Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (continue(e)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
-          | e => e
-          },
-      ~f_pat=
-        (continue, p) =>
-          switch (continue(p)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
-          | p => p
-          },
-      ~f_typ=
-        (continue, t) =>
-          switch (continue(t)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
-          | t => t
-          },
-      read(show(e)),
-    );
+  /* The print read back as it is: a print that added parentheses around
+     parentheses would fail the law. */
+  let read_back = (e: Language.Exp.t): Language.Exp.t => read(show(e));
 
   /* Each sum written as a chain of sums of one entry. `Equality` matches the
      entries of two sums by constructor, so it overlooks their order and every
@@ -273,8 +252,7 @@ module Law = {
          hole_tokens(b),
        );
 
-  let same_read_back = (a, b) =>
-    same_reading(print_and_read(a), print_and_read(b));
+  let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
 
   /* Programs as lists of tokens, in a few names, with much that is malformed:
      an operator no sort has, an operator or a keyword of another sort, two
@@ -550,7 +528,7 @@ module Law = {
      what is around it, which the print can change. */
   let settled_program = (text: string): Language.Exp.t => {
     let rec settled = (rounds, e) => {
-      let again = print_and_read(e);
+      let again = read_back(e);
       rounds == 0 || same_reading(e, again)
         ? again : settled(rounds - 1, again);
     };
@@ -581,8 +559,8 @@ module Law = {
       snd(case.seeds),
       show(a),
       show(b),
-      show(print_and_read(a)),
-      show(print_and_read(b)),
+      show(read_back(a)),
+      show(read_back(b)),
       Printed.equal.exp(a, b),
       same_read_back(a, b),
     );
@@ -637,7 +615,7 @@ module Law = {
   /* Check the generated pair and the first program paired with its own print. */
   let equality_on_pairs = case => {
     let (a, b) = programs(case);
-    printed_equality(a, b) && printed_equality(a, print_and_read(a));
+    printed_equality(a, b) && printed_equality(a, read_back(a));
   };
 
   /* Reading a malformed program takes long, and the more so the longer it is,
@@ -691,7 +669,7 @@ let law_disguises_no_malformed_type =
           bool,
           Printf.sprintf("seed %d: %s", seed, Law.show(e)),
           true,
-          Printed.equal.exp(e, Law.print_and_read(e)),
+          Printed.equal.exp(e, Law.read_back(e)),
         );
       };
     },

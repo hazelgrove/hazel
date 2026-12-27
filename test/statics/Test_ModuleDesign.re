@@ -159,7 +159,7 @@ let programs = [
   (
     "list",
     two ++ "[A, Other]",
-    "[(start=0, next=fun n:((Int)):(Int) -> n + 1, read=fun n:((Int)):(Int) -> n), (start=0, next=fun n:((Int)):(Int) -> n + 1, read=fun n:((Int)):(Int) -> n)]",
+    "[(start=0, next=fun n:Int:Int -> n + 1, read=fun n:Int:Int -> n), (start=0, next=fun n:Int:Int -> n + 1, read=fun n:Int:Int -> n)]",
   ),
   ("let of let", a ++ "let b = (let c = A in c) in\nA.read(b.start)", "0"),
   (

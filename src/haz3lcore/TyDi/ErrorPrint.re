@@ -30,14 +30,20 @@ module Print = {
     show_implicit_quantifiers: true,
   };
 
-  /* User-written terms: an empty hole is shown as nothing. */
-  let term = (term: Any.t): string =>
-    term
-    |> ImplicitQuantification.strip_any
-    |> Any.with_types_cut
-    |> Any.written_apart
-    |> ExpToSegment.any_to_pretty(~settings)
-    |> seg(~holes="");
+  /* A diagnostic quotes the user's term: with its annotations, even when
+     evaluation hides them, and with no parentheses but the user's. Empty
+     holes are shown as nothing. */
+  let term = (term: Any.t): string => {
+    let settings = {
+      ...settings,
+      show_ascriptions: true,
+      show_filters: true,
+      hide_fixpoints: false,
+      fold_fn_bodies: `NoFold,
+      parenthesization: Structural,
+    };
+    term |> ExpToSegment.any_to_segment(~settings) |> seg(~holes="");
+  };
 
   /* [ty], shown in [ctx] among other types, [together] (see Typ.show_vars_in):
      a type variable's tag follows its name, as `T~3f2` or `T'`. Types in
