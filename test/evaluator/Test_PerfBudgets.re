@@ -755,6 +755,35 @@ let caret_move_maketerm_test = () => {
   );
 };
 
+/* Measure just the closing tuple's exports. The rest of statics still
+   does quadratic work, which can hide a walk over every suffix here. */
+let export_calls = () => {
+  let calls_for = n => {
+    open IdTagged.FreshGrammar;
+    let items =
+      List.init(n, ~f=i =>
+        Mod.mod_let(Pat.var("x" ++ Int.to_string(i)), Exp.int(i))
+      );
+    let exports = ref([]);
+    let calls =
+      EditorWork.function_calls(() =>
+        exports := ModuleHelpers.value_exports(items)
+      );
+    check(int, "all names exported", n, List.length(exports^));
+    Printf.printf("PERF value_exports (n=%d): %d calls\n", n, calls);
+    calls;
+  };
+  /* For four times the input, allow up to 4^1.5 times the work. */
+  let small = calls_for(32);
+  let large = calls_for(128);
+  check(
+    bool,
+    Printf.sprintf("32 items took %d calls, 128 took %d", small, large),
+    true,
+    large <= 8 * small,
+  );
+};
+
 /* What the page walks to find which code still waits, while an evaluation of a
    chain of n definitions runs: over all batches of results, each part of the
    program once, when it is finished. Walking the rest of the chain again for
@@ -892,6 +921,11 @@ let tests = (
       "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
       `Quick,
       caret_move_maketerm_test,
+    ),
+    test_case(
+      "Collecting value exports stays below quadratic",
+      `Quick,
+      export_calls,
     ),
     test_case(
       "Waiting code: a batch walks only what it finished",
