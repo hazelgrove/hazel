@@ -537,6 +537,11 @@ let programs = [
   program("a program with entries that drop entries", n =>
     entries(n, "type Drop(u, v) = ? in type Box(t) = (x = Drop(t, Box(t)))")
   ),
+  program("each entry takes the one before it twice", n =>
+    "type T = (x0=Int"
+    ++ chain(~between="", n, (i,j) => Printf.sprintf(", x%d=(T.x%d, T.x%d)",i,j,j))
+    ++ Printf.sprintf(") in let x : T.x%d = ? in 1",n)
+  ),
   /* The kind of an entry is found again where it is taken. */
   program("a program with an entry of nested applications", n =>
     "type F(a, b) = + C(a, b, F(a, b)) in type R0 = Int in "

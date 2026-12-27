@@ -487,6 +487,39 @@ module Gen = {
     entries: [],
   };
 
+  /* Draw a recursive operand and an entry of it. A guarded reference can
+     return to that very entry. Exercise both written and named binders. */
+  let entry_program = rs => {
+    let terminal = typ(empty(false), Type, int_range(0, 4, rs), rs);
+    if (bool(rs)) {
+      [Annotation(recursive_entry(terminal, rs))];
+    } else {
+      let family = bool(rs);
+      let apply = (t, arg) => family ? Ap(t, [Some(arg)]) : t;
+      let self = apply(Var("A"), Var("t"));
+      let x = family ? Var("t") : terminal;
+      let next = Entry(self, "x");
+      let y = oneof_list([next, List(next), Tuple(next, Entry(self, "y"))], rs);
+      let def = bool(rs) ? Record([("x",x), ("y",y)])
+        : Extend(Record([("x",x)]), Record([("y",y)]));
+      let params = family ? ["t"] : [];
+      let kind = family ? TypKind.arrows([Type], Type) : TypKind.Type;
+      let d = {name: "A", params, def, kind};
+      let (decl, operand) = bool(rs) ? (Alias(d), Var("A"))
+        : (Module("M",[d]), Entry(Var("M"),"A"));
+      let t = apply(operand,terminal);
+      [decl, Annotation(Entry(t,"x")), Annotation(Entry(t,"y"))];
+    };
+  };
+
+  /* The selected field can depend on an outer name while its sibling
+     refers back to the record. */
+  let nested_entry = (own, label, rs) => {
+    let other = bool(rs) ? Var("R") : Entry(Var("R"), "b");
+    let b = Record([("c", own), ("e", other), ("f", Record([("d", Int)]))]);
+    Entry(Entry(Rec("R", Record([("b", b)])), "b"), label);
+  };
+
   /* Exercise an earlier binding at its declared kind, including
      parameterized exports whose kind comes from a projection. */
   let short_program = (~wild, rs) => {
@@ -691,16 +724,19 @@ let no_silent_unknown = (info: Info.typ) => {
 let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
   let body = Option.value_exn(Typ.unroll(ctx, recursive));
   let entry = t => Typ.weak_head_normalize(ctx, Typ.temp(ProdProjection(t, label)));
-  Typ.equal_up_to_aliases(ctx, entry(recursive), entry(body))
+  let (a, b) = (entry(recursive), entry(body));
+  Typ.is_more_precise(ctx, a, b) && Typ.is_more_precise(ctx, b, a)
   || QCheck.Test.fail_reportf("entry_is_entry_of_unrolling: %s versus %s",
-       Typ.pretty_print(entry(recursive)), Typ.pretty_print(entry(body)));
+       Typ.pretty_print(a), Typ.pretty_print(b));
 };
 
+/* An alias has the entry error if and only if its head needs itself. */
+let alias_has_error_iff_head_needs_itself = ((depends, items)) =>
+  List.equal(String.equal, Test_Statics_AlphaRenaming.errors(parse(items)),
+    depends ? ["Type variable: TypWantProduct"] : []);
+
 let entries = {
-  let draw = rs => {
-    let terminal = Gen.typ(Gen.empty(false), Type, QCheck.Gen.int_range(0, 4, rs), rs);
-    [Annotation(Gen.recursive_entry(terminal, rs))];
-  };
+  let draw = Gen.entry_program;
   let check = items => {
     let projections = List.filter_map(checked_types(items), ~f=info =>
       switch (judged(info).term) {
@@ -727,18 +763,11 @@ let alias_needs_itself = {
     open QCheck.Gen;
     let depends = bool(rs);
     let x: ty = Entry(Var("A"), "d");
-    let other: ty = bool(rs) ? Var("R") : Entry(Var("R"), "b");
     let c = bool(rs) ? x : Gen.recursive_entry(x, rs);
-    let b = Record([("c", c), ("e", other), ("f", Record([("d", Int)]))]);
-    let field = Entry(Rec("R", Record([("b", b)])), "b");
-    let def = Entry(field, depends ? "c" : "f");
+    let def = Gen.nested_entry(c, depends ? "c" : "f", rs);
     (depends, [Alias({name: "A", params: [], def, kind: Type})]);
   };
   let cases = QCheck.make(draw, ~print=((_, items)) => Print.program(items));
-  /* An alias has the entry error if and only if its head needs itself. */
-  let alias_has_error_iff_head_needs_itself = ((depends, items)) =>
-    List.equal(String.equal, Test_Statics_AlphaRenaming.errors(parse(items)),
-       depends ? ["Type variable: TypWantProduct"] : []);
   QuickAndSlow.law(~quick=8, ~count=100, "alias_has_error_iff_head_needs_itself",
     cases, alias_has_error_iff_head_needs_itself);
 };
@@ -1382,6 +1411,7 @@ let tests = (
         ("type A = (a=A.b,b=A.a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
         ("type A = (a=(A ... (b=Int)).a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
         ("type A = (a=(x=A.a.x)) in true : A.a.x", ["Tuple projection: TypEntryDependsOnItself"]),
+        ("type A = (a=A.b,b=[A.a]) in [] : A.a", []),
         ("type A = (a=A.b,b=A.c,c=Int) in true : A.a", ["Boolean literal: ExpectationMismatch"]),
         ("type A = (a=[A.b],b=Int) in [true] : A.a", ["Boolean literal: ExpectationMismatch"]),
         ("type A(t) = (a=A([t]).b,b=t) in [true] : A(Int).a", ["Boolean literal: ExpectationMismatch"]),

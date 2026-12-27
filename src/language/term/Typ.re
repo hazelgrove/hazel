@@ -3171,6 +3171,8 @@ type entry_scope = {
   body: t,
   pending: list(string),
   guarded: list((entry, TyVar.t)),
+  /* A closed result is independent of the path to this entry. */
+  closed: ref(list((entry, t))),
 }
 and entry =
   | Named(string)
@@ -3552,7 +3554,7 @@ and pick_entries =
       switch (TPat.tyvar_of_utpat(tp)) {
       | Some(name) when mentions_itself(picked) && may_project(picked) =>
         let forms = Option.value_or_thunk(forms, ~default=() => new_normal_forms());
-        let scope = {name, body, pending: [], guarded: []};
+        let scope = {name, body, pending: [], guarded: [], closed: ref([])};
         let forms = {...forms, entries: [scope, ...forms.entries]};
         let head = weak_head_normalize(~on_variable, ~on_cycle, ~forms, ctx, picked);
         if (mentions_itself(head) && may_project(head)) {
@@ -3595,9 +3597,23 @@ and open_entries = (~pick_from, ctx, forms, e, ty, args, product) => {
    Beneath a constructor repeated demands become uses of a fresh binder,
    as in T.a = (T.a, T.a), which is rec U -> (U, U). */
 and own_entry = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, args) => {
-  switch (List.Assoc.find(e.guarded, key, ~equal=Poly.equal)) {
-  | Some(name) => Some(at_args(Var(name) |> temp, args))
+  let field = switch (List.Assoc.find(e.guarded, key, ~equal=Poly.equal)) {
+  | Some(name) => Some(Var(name) |> temp)
   | None =>
+    switch (List.Assoc.find(e.closed^, key, ~equal=Poly.equal)) {
+    | Some(field) => Some(field)
+    | None =>
+      let+ field = entry_function(~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, args);
+      if (List.is_empty(free_vars(field)) && !has_unknown(field)) {
+        e.closed := [(key,field), ...e.closed^];
+      };
+      field;
+    }
+  };
+  let+ field = field;
+  at_args(field, args);
+}
+and entry_function = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, args) => {
     let name = TyVar.fresh(~taken=is_bound(ctx), e.name);
     let tp = TPat.temp(Var(name));
     let enter = scope => {...under_names([e.name], forms), entries: [scope, ...forms.entries]};
@@ -3630,12 +3646,10 @@ and own_entry = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, args) 
       };
     };
     let+ field = field(bind_apart(ctx, tp), e.body, args);
-    let field = switch (recursive_def(tp, field)) {
+    switch (recursive_def(tp, field)) {
     | Plain => field
     | Recursive(rec_) => rec_
     };
-    at_args(field, args);
-  };
 }
 and normalize =
     (

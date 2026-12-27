@@ -101,12 +101,6 @@ let own_entry = rs => {
       QCheck.Gen.bool(rs) ? partial : Parens(partial),
       List.take(args, count),
     );
-  let next: K.ty = QCheck.Gen.bool(rs) ? Var("R") : Entry(Var("R"), "b");
-  let rec_entry: K.ty =
-    Entry(
-      Rec("R", Record([("b", Record([("c", own), ("e", next)]))])),
-      "b",
-    );
   QCheck.Gen.oneof_list(
     [
       ([], K.Entry(Entry(Record([("a", z)]), "a"), label)),
@@ -121,7 +115,7 @@ let own_entry = rs => {
       ([], Rec("R", own)),
       ([], Rec("R", Entry(Var("R"), label))),
       (["p"], Rec("R", Entry(applied, label))),
-      ([], Entry(rec_entry, "c")),
+      ([], K.Gen.nested_entry(own, "c", rs)),
       ([], Entry(z, "?")),
       ([], Entry(Rec("R", z), "?")),
       (["p"], Entry(applied, "?")),
@@ -190,6 +184,34 @@ let type_case = rs => {
   (error, form(around), bad, inside);
 };
 
+let keeps_marks = (alone, within) => {
+  /* Keeping the location alone would let a product error hide
+     the unbound name in Nope.b. Check the marks themselves too. */
+  Id.Map.iteri(
+    alone,
+    ~f=(~key, ~data) => {
+      let found = Id.Map.find(within, key) |> Option.value(~default=[]);
+      List.iter(data, ~f=mark =>
+        if (!List.mem(found, mark, ~equal=equal_mark)) {
+          QCheck.Test.fail_reportf("lost %s", Mark.show(mark));
+        }
+      );
+    },
+  );
+  true;
+};
+
+/* Every error stays at the same place inside any other type. */
+let wrong_type_keeps_its_marks = (bad, inside) => {
+  let marks = t =>
+    collect_errors(statics_unchecked(G.Exp.asc(G.Exp.empty_hole(), t)));
+  let alone = marks(bad);
+  if (Id.Map.is_empty(alone)) {
+    QCheck.Test.fail_report("the type alone has no mark");
+  };
+  keeps_marks(alone, marks(inside));
+};
+
 let type_marks = {
   let (aims, count) =
     coverage([
@@ -218,8 +240,6 @@ let type_marks = {
       "sig type",
       "sig module",
     ]);
-  let marks = t =>
-    collect_errors(statics_unchecked(G.Exp.asc(G.Exp.empty_hole(), t)));
   let show = t =>
     QCheck_Util.show_core_exp(G.Exp.asc(G.Exp.empty_hole(), t));
   let print = ((_, _, bad, inside)) =>
@@ -233,25 +253,7 @@ let type_marks = {
     ((error, context, bad, inside)) => {
       count(error);
       count(context);
-      let alone = marks(bad);
-      let within = marks(inside);
-      if (Id.Map.is_empty(alone)) {
-        QCheck.Test.fail_report("the type alone has no mark");
-      };
-      /* Keeping the location alone would let a product error hide
-         the unbound name in Nope.b. Check the marks themselves too. */
-      Id.Map.iteri(
-        alone,
-        ~f=(~key, ~data) => {
-          let found = Id.Map.find(within, key) |> Option.value(~default=[]);
-          List.iter(data, ~f=mark =>
-            if (!List.mem(found, mark, ~equal=equal_mark)) {
-              QCheck.Test.fail_reportf("lost %s", Mark.show(mark));
-            }
-          );
-        },
-      );
-      true;
+      wrong_type_keeps_its_marks(bad, inside);
     },
   );
 };
