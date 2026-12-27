@@ -540,7 +540,8 @@ let retype = (side: Util.Direction.t, text, i, z) =>
       |> perform(_, Insert(String.of_char(text.[i])));
 
 /* Report the first disagreement in code or term, on entry or after retyping. */
-let first_disagreement = (~check=_ => (), case: case): option((stage, difference)) => {
+let first_disagreement =
+    (~check=_ => (), case: case): option((stage, difference)) => {
   let text = text_of(case.tree);
   let read = read_whole(text);
   let compare = (stage, enter) =>
@@ -3189,8 +3190,11 @@ let annotated_child_reads_as_typed = ((term, text)) => {
   /* A call to f with no arguments in a fold can require the fallback. */
   let atom = !String.equal(term, "f()");
   reads_as_typed(text)
-  && (!atom || fast_reader_accepts(text)
-      || QCheck.Test.fail_reportf("fast_reader_accepts: %s", text));
+  && (
+    !atom
+    || fast_reader_accepts(text)
+    || QCheck.Test.fail_reportf("fast_reader_accepts: %s", text)
+  );
 };
 
 let paste_whole = {
@@ -3909,11 +3913,13 @@ let compare_probe_edit = (~saved, (prefix, target, i, actions)) => {
         (bare, pinned);
       },
     );
-  (edited_probe_is_live(final)
-   || QCheck.Test.fail_reportf(
-        "edited_probe_is_live: after %s",
-        Test_RoundtripFuzz.show_actions(actions),
-      ))
+  (
+    edited_probe_is_live(final)
+    || QCheck.Test.fail_reportf(
+         "edited_probe_is_live: after %s",
+         Test_RoundtripFuzz.show_actions(actions),
+       )
+  )
   && saved(final);
 };
 
@@ -4680,7 +4686,9 @@ let tests = [
         )
       ),
       Alcotest.test_case(
-        "an update keeps old probes on reused code and new probes on new code", `Quick, () => {
+        "an update keeps old probes on reused code and new probes on new code",
+        `Quick,
+        () => {
         List.iter(
           [
             ("let f = a in f", "^^probe(a)", "let f = a in f", 0),
