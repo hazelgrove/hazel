@@ -129,6 +129,7 @@ let known: list(exception_) = {
         "nested signatures",
         "nested derivations",
         "nested proof types",
+        "nested proof types with types",
       ],
     ),
     hold(
@@ -150,6 +151,7 @@ let known: list(exception_) = {
         "nested signatures",
         "nested derivations",
         "nested proof types",
+        "nested proof types with types",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
@@ -177,6 +179,9 @@ let known: list(exception_) = {
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
+    /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
+       resolve the inner expressions in each enclosing scope. */
+    hold(2., Statics, ["nested proof types with types"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -187,7 +192,7 @@ let known: list(exception_) = {
    type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+let statics_only = ["nested type holes"];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */
