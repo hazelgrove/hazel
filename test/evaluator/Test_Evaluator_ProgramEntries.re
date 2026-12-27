@@ -32,22 +32,20 @@ let random_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
   );
 };
 
-let random_laws = {
-  let options = {
-    ...Programs.running,
-    shadows: true,
-  };
-  /* A single program with nested definitions can take seconds to
-     elaborate. Keep those in the full sample. */
+let random_laws =
+  /* A program with a type that the statics tests draw can take seconds to
+     elaborate: those are for the full run, and the quick one has many small
+     programs of the grammar, which have modules and signatures. */
   random_law(
-    ~quick=2,
-    ~slow_cases=Programs.arb(options),
+    ~quick=100,
+    ~slow_cases=
+      Programs.arb({
+        ...Programs.running,
+        shadows: true,
+      }),
     ~count=500,
     "random programs",
-    Programs.arb({
-      ...options,
-      size: 1,
-    }),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
   )
   /* Mostly ill typed */
   @ random_law(
@@ -57,7 +55,6 @@ let random_laws = {
       "random expressions",
       QCheck_Util.arb_exp(~minimal_idents=true, 8),
     );
-};
 
 /* Forms that the others seldom or never have */
 let forms = () =>
