@@ -130,14 +130,15 @@ test('draft with no comment, or a resolved one: nothing', async () => {
   assert.strictEqual(await pc.onDraft(gh), 'nothing');
 });
 
-test('editor work alone creates a sticky report', async () => {
+test('stage work alone creates a sticky report', async () => {
   const gh = mockGitHub();
-  const report = '### Editor work (V8 function calls)\nlet500/move +50%';
+  const report = '### Stage work (V8 block counts)\nlet500/move/statics +50%';
   const dir = reportDir(true, report);
   try {
     await pc.run({ ...gh, reportDir: dir });
     assert.deepStrictEqual(gh.calls, ['create']);
     assert.ok(gh.comments[0].body.includes(report));
+    assert.match(gh.comments[0].body, /Only counts are compared here, never times\./);
   } finally {
     fs.rmSync(dir, { recursive: true });
   }
@@ -148,15 +149,15 @@ test('an incomplete report keeps the alert, and never resolves it', async () => 
   await pc.run({ ...gh, reportDir: reportDir(true, 'slower') });
   await pc.onDraft(gh);
   for (let push = 0; push < 2; push++) {
-    const missing = push === 0 ? 'editor work' : 'evaluator work, timings';
+    const missing = push === 0 ? 'stage work' : 'evaluator work, incremental re-evaluation';
     const action = await pc.run({
       ...gh, reportDir: reportDir(`incomplete: ${missing}`, 'partial'),
     });
     assert.strictEqual(action, 'mark-incomplete');
   }
   const body = gh.comments[0].body;
-  assert.match(body, /Not compared as of aaaaaaa: evaluator work, timings\./);
-  assert.doesNotMatch(body, /editor work/);
+  assert.match(body, /Not compared as of aaaaaaa: evaluator work, incremental re-evaluation\./);
+  assert.doesNotMatch(body, /stage work/);
   assert.match(body, /slower/);
   assert.doesNotMatch(body, /partial|draft again/);
   assert.ok(!body.includes(pc.RESOLVED));
@@ -168,7 +169,7 @@ test('an incomplete report with no alert does nothing', async () => {
   const resolved = pc.resolvedBody(pc.reportBody('old', 'abc', 'u'), 'abc', 'u');
   for (const comments of [[], [{ id: 1, user: BOT, body: resolved, html_url: 'u' }]]) {
     const gh = mockGitHub({ comments });
-    assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir('incomplete: timings') }), 'nothing');
+    assert.strictEqual(await pc.run({ ...gh, reportDir: reportDir('incomplete: incremental re-evaluation') }), 'nothing');
     assert.deepStrictEqual(gh.calls, []);
   }
 });
@@ -201,7 +202,7 @@ test('a later note goes above the headline of nothing measured', async () => {
   const headline = '**⚠️ Nothing was measured.** `bench/perf_work.re` did not build.';
   const gh = mockGitHub();
   await pc.run({ ...gh, reportDir: reportDir('unmeasured', `${headline}\n\nrest`) });
-  for (const missing of ['timings', 'editor work']) {
+  for (const missing of ['incremental re-evaluation', 'stage work']) {
     const dir = reportDir(`incomplete: ${missing}`);
     assert.strictEqual(await pc.run({ ...gh, reportDir: dir }), 'mark-incomplete');
     const { body } = gh.comments[0];
