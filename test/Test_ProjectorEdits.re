@@ -161,9 +161,62 @@ let probe_card_case = (name, source, card, expected) =>
     expected,
   );
 
+let model_save_case = (source, kind) =>
+  test_case(
+    "save a model edit in " ++ source,
+    `Quick,
+    () => {
+      let original = parse(source);
+      let parsed = MakeTerm.from_zip_for_sem(original, ~root=Exp);
+      let model = z => {
+        let syntax = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        ProjectorPerform.model_at(
+          ~projector_list=syntax.projector_list,
+          ~projectors=syntax.projectors,
+          z,
+          kind,
+          0,
+        )
+        |> Option.value_exn;
+      };
+      let save = PersistentZipper.persist_changed(~original);
+      check(bool, "unchanged", true, Option.is_none(save(original)));
+      let changed = model(original) ++ " ";
+      let edited =
+        ProjectorPerform.go(
+          parsed.term_data,
+          SetModel(0, kind, changed),
+          original,
+          parsed.projector_list,
+          ProjectorPerform.refractor_list(original),
+          ~elaborated=parsed.term,
+          ~root=Exp,
+        )
+        |> Result.ok
+        |> Option.value_exn;
+      check(
+        string,
+        "same text",
+        PersistentZipper.to_string(original),
+        PersistentZipper.to_string(edited),
+      );
+      check(
+        string,
+        "model after reload",
+        changed,
+        save(edited)
+        |> Option.value_exn
+        |> PersistentZipper.unpersist(~root=Exp)
+        |> model,
+      );
+    },
+  );
+
 let tests = (
   "Projector edits",
   [
+    model_save_case("^^probe(1)", Probe),
+    model_save_case("(^^fold(1))", Fold),
     case_(
       "single card can be changed repeatedly",
       "^^card((Spades, Jack))",

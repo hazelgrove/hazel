@@ -34,17 +34,31 @@ let default_implicit_hole = Token.implicit_hole_marker;
    by `Triggers.projector_to_invoke`, which `Printer.of_segment` uses
    by default; the parsers reconstruct the wrapper from that syntax. */
 let seg_to_text =
-    (~implicit_hole=default_implicit_hole, ~refractors=[], segment): string =>
+    (
+      ~implicit_hole=default_implicit_hole,
+      ~refractors=[],
+      ~projector_to_segment=?,
+      segment,
+    )
+    : string =>
   Printer.of_segment(
     ~holes=implicit_hole,
     ~concave_holes=Token.concave_hole_marker,
     ~refractors,
+    ~projector_to_segment?,
     segment,
   );
 
-let to_text = (~implicit_hole=default_implicit_hole, z: Zipper.t): string =>
+let to_text =
+    (
+      ~implicit_hole=default_implicit_hole,
+      ~projector_to_segment=?,
+      z: Zipper.t,
+    )
+    : string =>
   seg_to_text(
     ~implicit_hole,
+    ~projector_to_segment?,
     ~refractors=z.refractors.manuals,
     Zipper.unselect_and_zip(~erase_buffer=true, z),
   );

@@ -3,9 +3,16 @@ let seg_to_text:
   (
     ~implicit_hole: string=?,
     ~refractors: list((Util.Id.t, Refractors.entry))=?,
+    ~projector_to_segment: Base.projector => Segment.t=?,
     Segment.t
   ) =>
   string;
-let to_text: (~implicit_hole: string=?, Zipper.t) => string;
+let to_text:
+  (
+    ~implicit_hole: string=?,
+    ~projector_to_segment: Base.projector => Segment.t=?,
+    Zipper.t
+  ) =>
+  string;
 let of_text:
   (~implicit_hole: string=?, ~root: Sort.t, string) => option(Zipper.t);

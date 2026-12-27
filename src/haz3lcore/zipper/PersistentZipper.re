@@ -22,11 +22,26 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
-/* For a cell only an instructor edits: nothing if its text is still that of
-   `original`, the exercise's own. The cell is then left to the exercise, so
-   that later changes to the exercise are seen. */
+/* The printed triggers omit display state. Collect syntax projector
+   models in print order, including those inside other projectors. */
+let text_and_models = (z: Zipper.t) => {
+  let models = ref([]);
+  let projector_to_segment = (p: Base.projector) => {
+    models := [p.model, ...models^];
+    Triggers.projector_to_invoke(p);
+  };
+  let text = MarkerParse.to_text(~projector_to_segment, z);
+  (text, models^);
+};
+
+/* Leave untouched instructor cells to the exercise so later changes to
+   the exercise are seen. Ignore caret, selection and transient probes. */
 let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) =>
-  String.equal(to_string(zipper), to_string(original))
+  Refractors.RefractorList.equal(
+    zipper.refractors.manuals,
+    original.refractors.manuals,
+  )
+  && Poly.equal(text_and_models(zipper), text_and_models(original))
     ? None : Some(persist(zipper));
 
 /* A text-backed slide: the program text (a committed .hz file) is the
