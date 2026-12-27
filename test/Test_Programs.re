@@ -149,6 +149,11 @@ let test_fresh_names = () => {
     ["let xrr = 1 in let xr = 2 in (xrr, xr)"],
   );
   edits_reach(
+    "let x = 1 in (x=x, xr=2)",
+    _ => ProgramEdits.Rename(0, true),
+    ["let xrr = 1 in (xrr=xrr, xr=2)"],
+  );
+  edits_reach(
     "let n1new = 1 in n1new",
     _ => ProgramEdits.Add(0, false),
     ["let n1new = 1 in let n2new = 5 in n1new"],

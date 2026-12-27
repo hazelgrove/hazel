@@ -413,7 +413,14 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) => {
   let names = bound_names(exp);
   nth_name(index, names)
   |> Option.map(~f=from => {
-       let taken = names @ Exp.free_vars(exp);
+       /* The labels of the name change too, and must not meet another one. */
+       let labels = ref([]);
+       let f_label = (continue, l: Label.t): Label.t => {
+         labels := Option.to_list(Label.name(l)) @ labels^;
+         continue(l);
+       };
+       ignore(Exp.map_term(~f_label, exp));
+       let taken = names @ Exp.free_vars(exp) @ labels^;
        let rec fresh = x =>
          List.mem(taken, x, ~equal=String.equal) ? fresh(x ++ "r") : x;
        let to_ = fresh(from ++ "r");
