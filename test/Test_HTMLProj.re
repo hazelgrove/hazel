@@ -88,7 +88,7 @@ let segment = (src: string): Segment.t =>
    init makes). Returns the view's arguments, the syntax each SetSyntax it
    sends carries, and the projector's own actions, each latest first. */
 let view_args =
-    (~utility=ProjectorInfo.utility, ~holding=?, src: string)
+    (~utility=ProjectorInfo.utility_shown, ~holding=?, src: string)
     : (
         ProjectorBase.View.args(HTMLProj.M.model, HTMLProj.M.action),
         ref(list(Segment.t)),
@@ -218,7 +218,7 @@ let counter = {|Div([], [Text("0"), Button([OnClick(fun h -> case h | Div(a, [Te
 let fire = (src: string, selector: string, act: H.t => unit): list(string) => {
   let (drawn, sent) = view(src);
   act(H.select_first_exn(drawn, ~selector));
-  List.rev_map(sent^, ~f=ProjectorInfo.utility.seg_to_string);
+  List.rev_map(sent^, ~f=ProjectorInfo.utility_shown.seg_to_string);
 };
 
 let click = src => fire(src, "button", node => H.User_actions.click_on(node));
@@ -334,7 +334,7 @@ let fire_in =
     ),
   );
   (
-    List.rev_map(sent^, ~f=ProjectorInfo.utility.seg_to_string),
+    List.rev_map(sent^, ~f=ProjectorInfo.utility_shown.seg_to_string),
     List.fold(List.rev(locals^), ~init=args.model, ~f=(model, action) =>
       HTMLProj.M.update(model, args.info, action)
     ),
@@ -679,7 +679,7 @@ let sort_tests =
           let (args, _, _) =
             view_args(
               ~utility={
-                ...ProjectorInfo.utility,
+                ...ProjectorInfo.utility_shown,
                 seg_to_term: _ => term,
               },
               {|Text("hi")|},

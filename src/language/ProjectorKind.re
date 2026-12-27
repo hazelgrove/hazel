@@ -59,7 +59,8 @@ let shows_samples_per_call = (kind: t): bool =>
   | Table
   | Csv
   | Keybinding
-  | Color => false
+  | Color
+  | HTML => false
   };
 
 /* A friendly name for each projector. This is used

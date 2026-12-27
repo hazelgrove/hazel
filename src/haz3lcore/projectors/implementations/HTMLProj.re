@@ -53,7 +53,7 @@ let program_names = (msg: Exp.t): list(string) =>
 /* Why a msg, or the handler that makes one, made nothing: the names only
    the program defines, if it or the HTML it was applied to uses any, as
    that is what to change; else err. */
-let failure = (~html: Exp.t=?, code: Exp.t, err: string): string =>
+let failure = (~html: option(Exp.t)=?, code: Exp.t, err: string): string =>
   switch (
     Util.ListUtil.dedup(
       program_names(code)
