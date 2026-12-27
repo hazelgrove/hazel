@@ -507,7 +507,9 @@ let budget_law =
       let text = tokens_text(tokens);
       let steps = ref([]);
       let observe = n => steps := [n, ...steps^];
-      let expected = Option.value_exn(Recovery.to_zipper(text, ~root=Exp));
+      /* The assistant reads probes as file decorations, even in recovery. */
+      let expected =
+        Option.value_exn(typed_zipper(~loading=true, text, ~root=Exp));
       let seg =
         Zipper.unselect_and_zip(~erase_buffer=true, expected)
         |> Segment.regrout(Nib.Shape.(concave(), concave()));
@@ -591,6 +593,31 @@ let tests = (
           "whole",
           true,
           reads_as_whole(~min_segment_size=1, text, ~root=Exp),
+        );
+      },
+    ),
+    same(
+      "a probe after a tuple comma",
+      ~min_segment_size=1,
+      "1, ^^probe(2, 3) ",
+    ),
+    same(
+      "a probe after a long sum",
+      String.concat(List.init(26, ~f=_ => "1 + ")) ++ "1, ^^probe(2, 3) in 4",
+    ),
+    Alcotest.test_case(
+      "an operator under a probe permits later cuts",
+      `Slow,
+      () => {
+        let text =
+          "^^probe(x + 1); "
+          ++ String.concat(
+               List.init(300, ~f=i => "x" ++ Int.to_string(i) ++ " + 1; "),
+             );
+        Alcotest.(check(bool))(
+          "several pieces",
+          true,
+          is_cut(text, ~root=Exp),
         );
       },
     ),
@@ -799,41 +826,34 @@ let tests = (
       recovery_corpus,
     ),
     Alcotest.test_case(
-      "a cut keeps the written pair of a probed tuple",
-      `Quick,
-      () => {
-        /* This row also runs before #2888, when entering a standalone
-           probe still removes its pair. Test cuts once entry keeps it. */
-        let bare =
-          Option.value_exn(typed_zipper("^^probe(a, b)", ~root=Exp));
-        if (String.equal(EditingPrelude.print_seg(Zipper.zip(bare)), "a, b")) {
-          Alcotest.skip();
-        };
-        List.iter(
-          [
-            ("1, ^^probe(a, b)", "1, (a, b)"),
-            ("f(1, ^^probe(a, b))", "f(1, (a, b))"),
-            ("[1, ^^probe(2, 3)]", "[1, (2, 3)]"),
-            ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
-          ],
-          ~f=((text, expected)) =>
-          switch (Recovery.recover(text, ~root=Exp)) {
-          | Ok((seg, [(id, _)])) =>
-            Alcotest.(check(string))(
-              text,
-              expected,
-              EditingPrelude.print_seg(seg),
-            );
-            Alcotest.(check(bool))(
-              text,
-              true,
-              Option.is_some(Segment.find_ctx(seg, id)),
-            );
-          | _ => Alcotest.fail(text)
-          }
-        );
-      },
-    ),
+      "a cut keeps the written pair of a probed tuple", `Quick, () => {
+      /* Entry keeps the pair. Recovery reads files, where the pair
+         is just decoration. Both paths cut at the first blank. */
+      List.iter(
+        [
+          ("1, ^^probe(a, b)", "1, (a, b)"),
+          ("f(1, ^^probe(a, b))", "f(1, (a, b))"),
+          ("[1, ^^probe(2, 3)]", "[1, (2, 3)]"),
+          ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
+        ],
+        ~f=((text, expected)) =>
+        switch (Recovery.to_zipper(text, ~root=Exp)) {
+        | Some({ refractors: { manuals: [(id, _)], _ }, _ } as z) =>
+          let seg = Zipper.zip(z);
+          Alcotest.(check(string))(
+            text,
+            expected,
+            EditingPrelude.print_seg(seg),
+          );
+          Alcotest.(check(bool))(
+            text,
+            true,
+            Option.is_some(Segment.find_ctx(seg, id)),
+          );
+        | _ => Alcotest.fail(text)
+        }
+      )
+    }),
     Alcotest.test_case(
       "a missing quote makes later lines costly to type",
       `Quick,

@@ -9,6 +9,7 @@ let pop: (Util.Direction.t, t) => option((Piece.t, t));
 let zip: (~sel: Segment.t=?, t) => Segment.t;
 let local_missing_shards: t => list(Tile.t);
 let parent: (~sel: list(Base.piece)=?, t) => option(Piece.t);
+let next_sort: (Sort.t, Tile.t) => Sort.t;
 let sort: (~root: Sort.t, ~skip_labels: bool=?, t) => Sort.t;
 let remold: (t, Sort.t) => t;
 let regrout: (Util.Direction.t, t) => t;

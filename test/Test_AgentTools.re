@@ -5461,7 +5461,7 @@ let module_member_tests = (
       "the recovered probe still names the inserted piece",
       `Quick,
       () => {
-        let recover = (z, text) =>
+        let recover = (~reused=false, z, text) =>
           switch (
             CompositionGo.Local.PerformUtils.introduce_slow(
               ~root=Exp,
@@ -5470,16 +5470,24 @@ let module_member_tests = (
             )
           ) {
           | Error(e) => fail(Action.Failure.show(e))
-          | Ok(z) =>
-            switch (z.refractors.manuals) {
-            | [(id, _)] =>
+          | Ok(result) =>
+            switch (result.refractors.manuals) {
+            | [] when reused =>
+              let id = Piece.id(List.hd_exn(z.selection.content));
               check(
                 bool,
                 text,
                 true,
-                Option.is_some(Segment.find_ctx(Zipper.zip(z), id)),
+                Option.is_some(Segment.find_ctx(Zipper.zip(result), id)),
+              );
+            | [(id, _)] when !reused =>
+              check(
+                bool,
+                text,
+                true,
+                Option.is_some(Segment.find_ctx(Zipper.zip(result), id)),
               )
-            | _ => fail("expected one manual in " ++ text)
+            | _ => fail("unexpected manuals in " ++ text)
             }
           };
         recover(Zipper.init(), "^^probe(1 + 2)");
@@ -5489,7 +5497,9 @@ let module_member_tests = (
             Zipper.zip(mk_zipper("1")),
             Zipper.unzip([]),
           );
-        recover(selected, "^^statics(1)");
+        /* As on the fast path, reuse keeps the old piece's own pins. */
+        recover(~reused=true, selected, "^^statics(1)");
+        recover(selected, "^^statics(2)");
       },
     ),
     test_case(

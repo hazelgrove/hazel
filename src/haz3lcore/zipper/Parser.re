@@ -38,22 +38,22 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
+    /* Type a single token to transfer the probed hole's id.
+       Keep the linear splice for longer programs. */
+    let fills = (
+      fun
+      | Some(Piece.Grout(g)) => Zipper.has_manual(z, g.id)
+      | _ => false
+    );
+    let (l, r) = Siblings.neighbors(z.relatives.siblings);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
-    let is_gap = (p: Piece.t) =>
-      switch (p) {
-      | Grout({ spaces: 0, _ }) => true
-      | Grout(_)
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => false
-      };
     let z =
       Zipper.update_siblings(
         ((l, r)) =>
           (
-            List.rev(l) |> List.drop_while(~f=is_gap) |> List.rev,
-            List.drop_while(r, ~f=is_gap),
+            List.rev(l) |> List.drop_while(~f=Piece.is_gap) |> List.rev,
+            List.drop_while(r, ~f=Piece.is_gap),
           ),
         z,
       );
@@ -65,7 +65,10 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
         Token.is_potential_token(Token.append(last_char, t))
       );
-    left || right;
+    left
+    || right
+    || (fills(l) || fills(r))
+    && Token.is_potential_token(text);
   };
 };
 
@@ -124,11 +127,13 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
 };
 
 /* Type without auto_indent, so the input is reproduced faithfully. */
-let type_keys = (~name: string, ~root, z: Zipper.t, keys: list(string)) =>
+let type_keys =
+    (~loading, ~name: string, ~root, z: Zipper.t, keys: list(string)) =>
   try(
     keys == ["\r"]
       ? Some(z)
       : Settle.type_text(
+          ~loading,
           ~auto_indent=false,
           [String.concat(keys)],
           z,
@@ -379,55 +384,9 @@ let split_settled = (~root, z: Zipper.t) =>
   | [] => split_left(z, l => cut_at_blank(~root, l))
   };
 
-/* Settle.keep_argument may still group an operator's operands when a
-   tighter operator arrives. Keep that range together. A single operand
-   or a probe inside an already closed tile cannot span a cut here. */
-let probed_operator = (z, p) =>
-  !Piece.is_secondary(p)
-  && !Piece.is_convex(p)
-  && Zipper.has_manual(z, Piece.id(p));
-
-let open_probe = (z: Zipper.t) =>
-  !List.is_empty(z.refractors.manuals)
-  && List.exists(fst(z.relatives.siblings), ~f=probed_operator(z));
-
-/* A top-level semicolon can end an expression with probes. Check
-   that shunting the settled prefix alone has finished every probed
-   operator. For instance, a let can still take the next expression.
-   Keep tighter boundaries such as * intact: a later probe in a type
-   ascription can reach back across them. */
-let probes_settled = (~root, piece, rest) =>
-  Sort.equal(root, Exp)
-  && !open_probe(rest)
-  && List.for_all(snd(rest.relatives.siblings), ~f=Piece.is_grout)
-  && Option.exists(
-       Segment.prev_content(
-         ~skip=Piece.is_secondary,
-         piece,
-         List.length(piece),
-       ),
-       ~f=((_, p)) =>
-       Piece.is_semi(p)
-     )
-  && (
-    try(
-      !
-        List.exists(
-          Segment.pending(~sort=root, piece),
-          ~f=probed_operator(rest),
-        )
-    ) {
-    | Skel.Nonconvex_segment
-    | Failure(_) => false
-    }
-  );
-
 let split = (~root, settled, cuts, z) =>
   switch (List.is_empty(cuts) ? split_settled(~root, z) : None) {
-  | Some((piece, rest)) =>
-    !open_probe(z) || probes_settled(~root, piece, rest)
-      ? Some(([piece, ...settled], cuts, rest)) : None
-  | None when open_probe(z) => None
+  | Some((piece, rest)) => Some(([piece, ...settled], cuts, rest))
   | None =>
     let+ (cut, z) = split_left(z, inside(z.relatives.ancestors));
     (settled, [cut, ...cuts], z);
@@ -472,14 +431,22 @@ let is_blank = c =>
    the end. Inner cuts last as long as their opener is unchanged. Restore
    newest first so each offset refers to the zipper that made the cut. */
 let read =
-    (~name, ~within_budget=() => true, ~min_segment_size, ~root, z, str) => {
+    (
+      ~loading=false,
+      ~name,
+      ~within_budget=() => true,
+      ~min_segment_size,
+      ~root,
+      z,
+      str,
+    ) => {
   let rec go = (settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
       let (keys, rest) = next_keys(z, cs);
-      switch (type_keys(~name, ~root, z, keys)) {
+      switch (type_keys(~loading, ~name, ~root, z, keys)) {
       | None => Error(Typing_failed)
       | Some(next) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -535,6 +502,7 @@ let restore = ((settled, z: Zipper.t)) =>
 let to_zipper =
     (
       ~root,
+      ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
       str: string,
@@ -544,18 +512,25 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.go(~was, zipper_init, ~root)
     );
-  read(~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  read(~loading, ~name="to_zipper", ~min_segment_size=1, ~root, z, str)
   |> Result.ok
   |> Option.map(~f=restore);
 };
 
 let read_in_pieces =
-    (~min_segment_size=100, ~within_budget=?, str: string, ~root)
+    (
+      ~min_segment_size=100,
+      ~loading=false,
+      ~within_budget=?,
+      str: string,
+      ~root,
+    )
     : result((list(Segment.t), Refractors.t), read_error) => {
   open Util.Result.Syntax;
   let+ (settled, z) =
     read(
       ~name="to_segment",
+      ~loading,
       ~min_segment_size,
       ~within_budget?,
       ~root,
@@ -576,10 +551,11 @@ let to_pieces = (~min_segment_size=?, str, ~root) =>
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
-let read_segment = (~min_segment_size=?, ~within_budget=?, str, ~root) => {
+let read_segment =
+    (~min_segment_size=?, ~loading=false, ~within_budget=?, str, ~root) => {
   open Util.Result.Syntax;
   let+ (pieces, { manuals, _ }) =
-    read_in_pieces(~min_segment_size?, ~within_budget?, str, ~root);
+    read_in_pieces(~min_segment_size?, ~loading, ~within_budget?, str, ~root);
   (join_pieces(pieces), manuals);
 };
 
@@ -600,7 +576,13 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
     observe(spent);
     spent <= limit;
   };
-  read_segment(~within_budget, ~min_segment_size=1, str, ~root);
+  read_segment(
+    ~loading=true,
+    ~within_budget,
+    ~min_segment_size=1,
+    str,
+    ~root,
+  );
 };
 
 /* An open quote or bracket needs typing at the caret: splicing a
@@ -683,14 +665,19 @@ let fast_paste =
       FastParse.parsed_of_text(
         ~materialize=Triggers.invoked_projector,
         ~collect_refractors=true,
-        ~context=z.relatives.siblings,
         ~root,
         clipboard,
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
     | Ok({ segment, refractors }) =>
-      switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
+      switch (
+        FastParse.as_typed(
+          ~separate=true,
+          ~place=Insert.place(z, ~root),
+          segment,
+        )
+      ) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
         Ok(
