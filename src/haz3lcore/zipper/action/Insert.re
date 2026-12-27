@@ -240,39 +240,42 @@ let sibling_appendability = (char: string, z: t): appendability =>
   | _ => None
   };
 
-/* If the insertion will 'fill a hole', i.e. replace an
- * existing grout,we make a best-effort approach to transfer
- * the UUID. See also Destruct.capture. The spaces the hole owes
- * go where it was. */
-let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
+/* Fill the adjacent hole and put back any spaces it stood for.
+   Typing reuses the id. A pasted operand already has an id of its own. */
+let take_grout = (~accept, z: t) => {
   let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
-  let protected = (g: Grout.t) =>
-    Zipper.has_manual(z, g.id)
-    && (
-      Token.is_potential_operator(char)
-      || Option.is_some(Zipper.find_missing_shard(char, z))
-    );
   switch (Siblings.neighbors(z.relatives.siblings)) {
-  | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (
-      Id.mk(),
-      z,
-    )
-  /* A delimiter taken by an open form does not fill the probed hole
-     beside it. insert_shard uses the form's id for that delimiter. */
-  | (Some(Grout(g)), _) when protected(g) => (Id.mk(), z)
-  | (_, Some(Grout(g))) when protected(g) => (Id.mk(), z)
-  | (Some(Grout(g)), _) => (
+  | (Some(Grout(g)), _) when accept(g.id) =>
+    Some((
       g.id,
       update_siblings(
-        ((l, r)) => (fst(ListUtil.split_last(l)) @ owed(g), r),
+        ((l, r)) => (List.drop_last_exn(l) @ owed(g), r),
         z,
       ),
-    )
-  | (_, Some(Grout(g))) => (
+    ))
+  | (_, Some(Grout(g))) when accept(g.id) =>
+    Some((
       g.id,
       update_siblings(((l, r)) => (l, owed(g) @ List.tl_exn(r)), z),
-    )
-  | _ => (Id.mk(), z)
+    ))
+  | _ => None
+  };
+};
+
+let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
+  /* An operator or a delimiter taken by an open form leaves a probed
+     operand empty. insert_shard uses the form's id for the delimiter. */
+  let accept = id =>
+    !Zipper.has_manual(z, id)
+    || !(
+         Token.is_potential_operator(char)
+         || Option.is_some(Zipper.find_missing_shard(char, z))
+       );
+  if (Token.is_comment_delim(char) || Token.is_secondary(char)) {
+    (Id.mk(), z);
+  } else {
+    take_grout(~accept, z)
+    |> Option.value_or_thunk(~default=() => (Id.mk(), z));
   };
 };
 
