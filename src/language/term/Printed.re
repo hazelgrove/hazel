@@ -383,6 +383,18 @@ let form = (any: Any.t): Any.t => {
       })
     };
 
+  let mpat = (continue, mp: MPat.t): MPat.t => {
+    let formed: MPat.t = continue(mp);
+    switch (mp.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* Only a hole can have a postfix among its pieces. */
+    | _ => formed
+    };
+  };
+
   any
   |> Any.written_apart
   |> Any.map_term(
@@ -390,6 +402,7 @@ let form = (any: Any.t): Any.t => {
        ~f_pat=pat,
        ~f_typ=typ,
        ~f_tpat=tpat,
+       ~f_mpat=mpat,
        ~f_label=label,
        ~f_eq=without_token,
      );

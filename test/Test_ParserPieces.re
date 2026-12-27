@@ -3,7 +3,8 @@ open Language;
 open MenhirParser;
 
 /* The law of [Parser.to_segment]: parsing a text in pieces gives what typing
-   it whole gives, up to ids. With pieces of one character or more, a short
+   it whole gives, including spaces owed by holes. We ignore ids and the
+   position of a hole among blanks. With pieces of one character or more, a short
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
@@ -15,10 +16,9 @@ let typed_segment = (text, ~root) =>
        |> Segment.regrout(Nib.Shape.(concave(), concave()))
      );
 
-let reads_as_whole = (~min_segment_size=?, text, ~root) => {
-  let in_pieces =
-    Haz3lcore.Parser.to_segment(~min_segment_size?, text, ~root);
-  let whole = typed_segment(text, ~root);
+let same_pieces = (text, in_pieces, whole) => {
+  let normalize = Option.map(~f=EditingPrelude.holes_first);
+  let (in_pieces, whole) = (normalize(in_pieces), normalize(whole));
   let show =
     Option.value_map(~default="no parse", ~f=EditingPrelude.print_seg);
   Option.is_some(whole)
@@ -30,6 +30,14 @@ let reads_as_whole = (~min_segment_size=?, text, ~root) => {
        show(whole),
      );
 };
+
+/* Reading in pieces preserves the code, including all blanks. */
+let reads_as_whole = (~min_segment_size=?, text, ~root) =>
+  same_pieces(
+    text,
+    Haz3lcore.Parser.to_segment(~min_segment_size?, text, ~root),
+    typed_segment(text, ~root),
+  );
 
 let is_cut = (~min_segment_size=?, text, ~root) =>
   switch (Haz3lcore.Parser.to_pieces(~min_segment_size?, text, ~root)) {
@@ -404,7 +412,27 @@ let tests = (
       ~min_segment_size=1,
       "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) -> x ; type T = A + B ; 2 ",
     ),
-    same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
+    Alcotest.test_case(
+      "a cut preserves the space inserted inside ab",
+      `Quick,
+      () => {
+        let z =
+          Test_Editing.parse_zipper("a¦b ; c ")
+          |> Test_Editing.perform(_, [Insert(" "), Move(Line(Right))]);
+        let (prefix, rest) =
+          Option.value_exn(Haz3lcore.Parser.split_settled(~root=Exp, z));
+        Alcotest.(check(bool))(
+          "a b",
+          true,
+          same_pieces(
+            "a b ; c ",
+            Some(prefix @ Zipper.zip(rest)),
+            Some(Zipper.zip(z)),
+          ),
+        );
+      },
+    ),
+    same("holes among spaces", ~min_segment_size=1, "a b + + c ; ; d e "),
     same(
       "an unfinished form inside another that has its end",
       ~min_segment_size=1,
