@@ -87,6 +87,7 @@ module Update = {
       | StepperAction(_)
       | ProbeStepperAction(_)
       | EvalEditorAction(_)
+      | SlideValue(_)
       | UpdateResult(_)
       | StartStreamingEval
       | MergeStreamingEval(_) =>
@@ -380,6 +381,7 @@ module Update = {
     let result =
       EvalResult.Update.calculate(
         ~result_row=!drawers,
+        ~remote=statics_mode == StaticsMode.Remote,
         ~ana?,
         ~settings={
           ...settings,
@@ -435,6 +437,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~tail_probe,
+          ~statics_mode=statics_mode == StaticsMode.Remote ? Remote : Normal,
           ~is_edited=false, /* Not an edit, just resolving a pending cursor */
           ~stitch,
           ~ana?,

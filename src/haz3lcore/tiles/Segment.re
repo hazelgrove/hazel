@@ -2228,6 +2228,12 @@ let sort_of = (skel: Skel.t, seg: t): Sort.t =>
 let root_id = (skel: Skel.t, seg: t): Id.t =>
   skel |> Skel.root |> Util.Aba.first_a |> List.nth_exn(seg) |> Piece.id;
 
+let root_id_opt = (seg: t): option(Id.t) =>
+  switch (root_id(skel(seg), seg)) {
+  | id => Some(id)
+  | exception Skel.Nonconvex_segment => None
+  };
+
 let rec deep_tile_complete = (seg: t): bool =>
   List.for_all(
     ~f=

@@ -493,6 +493,8 @@ let item_programs = (~root): array(string) => {
         "module M : { let a : Int; let b : Bool } = { let (a, b) = (1, true); let x = a }"
         ++ sep
         ++ " M.a",
+        "let j = of_jdmt a |- b end" ++ sep ++ " j",
+        "let f(x) = x + 1" ++ sep ++ " f(^^probe(3))",
         option_program(~root),
         "let m = (length=1, x=2)" ++ sep ++ "\nm.le",
         outer("  type T = Int", "let x : M.T = 1" ++ sep ++ "\nx + x"),

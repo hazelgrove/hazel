@@ -16,6 +16,7 @@ type focus =
   | Stepping(Id.t, option(list(Id.t)));
 [@deriving sexp]
 type input('a) = {
+  question: option(PageReply.question),
   program: program('a),
   settings: CoreSettings.t,
   ana: option(Typ.t),
@@ -28,6 +29,8 @@ type value = {
   /* local parse hint */ input: input(Segment.t),
   prev: EvaluatorState.incr_eval,
 };
+/* A batch is either one slide with a question or any number of ordinary
+   cells without questions. post rejects a mixed batch before transmission. */
 type batch = list((string, value));
 type t = {
   request_id: int,
@@ -53,6 +56,7 @@ type prepared = {
 /* Apply the same full capture to the page's cache key and the worker's
    locally reconstructed targets. Only the probe id travels. */
 let targets: (option(Id.t), Sample.targets) => Sample.targets;
+let focus: (~step_id: Id.t=?, option(list(Id.t))) => focus;
 let input:
   (
     ~settings: CoreSettings.t,
@@ -62,6 +66,10 @@ let input:
     CachedStatics.t
   ) =>
   input(Segment.t);
+let same_input: (input(Segment.t), input(Segment.t)) => bool;
+let checks_only: input('a) => bool;
+let check_program: (~last: CachedStatics.t=?, value) => CachedStatics.t;
+let from_check: (value, CachedStatics.t) => prepared;
 let prepare: value => prepared;
 let of_statics:
   (

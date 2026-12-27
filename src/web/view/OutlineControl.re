@@ -57,7 +57,7 @@ let body =
   control.paths = EntryPath.update(control.paths, entries);
   control.marks =
     OutlineTree.request(
-      ~syntax,
+      ~program=CompletionQuery.engine_seg(~syntax, editor.state.zipper),
       ~paths=control.paths,
       ~problems,
       ~statics=cell.editor.statics,

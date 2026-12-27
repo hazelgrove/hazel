@@ -525,7 +525,7 @@ let toggle_probe =
    params live in the surface binder outside the body's rows, so return their
    pattern ids (one per argument group) to anchor separately.
    Climb to the enclosing Let (not parent_term_of: desugaring inserts Fun parents). */
-let function_sugar_param_anchors =
+let local_function_sugar_param_anchors =
     (info_map: PageStatics.t, def_id: Id.t): list(Id.t) => {
   let anchors = {
     let* ci = PageStatics.optional(PageStatics.lookup(def_id, info_map));
@@ -551,6 +551,13 @@ let function_sugar_param_anchors =
   };
   Option.value(anchors, ~default=[]);
 };
+
+let function_sugar_param_anchors = (info_map, def_id) =>
+  PageStatics.resolve(
+    info_map,
+    ~local=() => local_function_sugar_param_anchors(info_map, def_id),
+    ~remote=r => Option.value(Id.Map.find(r.params, def_id), ~default=[]),
+  );
 
 /* Step into the call that a sample is the result of: when f(x) is called 5
  * times, that one, not all five. (So it is in the sample's menu and not in the

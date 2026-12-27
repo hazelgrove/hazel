@@ -16,6 +16,7 @@ type focus =
   | Stepping(Id.t, option(list(Id.t)));
 [@deriving sexp]
 type input('a) = {
+  question: option(PageReply.question),
   program: program('a),
   settings: CoreSettings.t,
   ana: option(Typ.t),
@@ -68,6 +69,12 @@ let targets = (stepping: option(Id.t), targets: Sample.targets) =>
     )
   };
 
+let focus = (~step_id=?, pinned) =>
+  switch (step_id, pinned) {
+  | (Some(id), _) => Stepping(id, pinned)
+  | (None, Some(call)) => Pinned(call)
+  | (None, None) => Unfocused
+  };
 let input = (~settings, ~ana, ~step_id=?, ~pinned, s: CachedStatics.t) => {
   let program =
     switch (s.completion) {
@@ -76,18 +83,34 @@ let input = (~settings, ~ana, ~step_id=?, ~pinned, s: CachedStatics.t) => {
     | None => Stitched(s.term)
     };
   {
+    question: None,
     program,
     settings,
     ana,
     probe_ids: s.probe_ids,
-    focus:
-      switch (step_id, pinned) {
-      | (Some(id), _) => Stepping(id, pinned)
-      | (None, Some(call)) => Pinned(call)
-      | (None, None) => Unfocused
-      },
+    focus: focus(~step_id?, pinned),
   };
 };
+
+/* A different question about the same program cannot change its check
+   or its value. Compare the actual source including ids, settings,
+   requested samples and pin, even when the wire edit was empty. */
+let same_input = (a: input(Segment.t), b: input(Segment.t)) =>
+  Poly.compare(
+    {
+      ...a,
+      question: None,
+    },
+    {
+      ...b,
+      question: None,
+    },
+  )
+  == 0;
+let checks_only = (input: input(_)) =>
+  Option.exists(input.question, ~f=q =>
+    q.check_only || !input.settings.dynamics
+  );
 
 let of_statics = (~prev, ~targets, ~pinned, s: CachedStatics.t): prepared => {
   expr: s.elaborated,
@@ -101,19 +124,23 @@ let of_statics = (~prev, ~targets, ~pinned, s: CachedStatics.t): prepared => {
   prev,
 };
 
-let prepare =
+let check_program =
     (
-      { previous, input: { program, settings, ana, probe_ids, focus }, prev }: value,
+      ~last=?,
+      { previous, input: { program, settings, ana, probe_ids, _ }, _ }: value,
     ) => {
-  let term =
+  let (term, completion) =
     switch (program) {
-    | Stitched(term) => term
+    | Stitched(term) => (term, None)
     | Pieces(source, root) =>
-      fst(MakeTerm.from_source(~root, ~previous?, source)).term
+      let (parsed, snapshot) =
+        MakeTerm.from_source(~root, ~previous?, source);
+      (parsed.term, Some(snapshot));
     };
-  let statics =
+  let s =
     settings.statics
       ? CachedStatics.init_from_term(
+          ~previous=?last,
           ~settings,
           ~ana?,
           ~probe_ids,
@@ -121,8 +148,14 @@ let prepare =
           term,
         )
       : CachedStatics.empty;
+  {
+    ...s,
+    completion,
+  };
+};
+let from_check = ({ input, prev, _ }: value, statics: CachedStatics.t) => {
   let (step_id, pinned) =
-    switch (focus) {
+    switch (input.focus) {
     | Unfocused => (None, None)
     | Pinned(call) => (None, Some(call))
     | Stepping(id, pinned) => (Some(id), pinned)
@@ -134,6 +167,7 @@ let prepare =
     statics,
   );
 };
+let prepare = value => from_check(value, check_program(value));
 
 /* A posted edit and a finished evaluation advance independently. Identify
    the latter by its Result number on both sides. A cancelled evaluation
@@ -172,6 +206,12 @@ let finished = (copies, revision, response) => {
 };
 
 let post = (copies, { request_id, batch }: t) => {
+  if (List.length(batch) > 1
+      && List.exists(batch, ~f=((_, v: value)) =>
+           Option.is_some(v.input.question)
+         )) {
+    invalid_arg("A type question requires a single slide cell");
+  };
   let sources = ref(copies.sources);
   let caches = ref(copies.caches);
   let batch =

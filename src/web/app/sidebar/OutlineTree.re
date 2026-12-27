@@ -74,7 +74,7 @@ let count =
 
 let request =
     (
-      ~syntax: CachedSyntax.t,
+      ~program: Segment.t,
       ~paths,
       ~problems,
       ~statics: CachedStatics.t,
@@ -89,9 +89,18 @@ let request =
   let source = PageStatics.of_cache(statics);
   let checked =
     settings.statics
-    && Option.exists(
-         PageStatics.optional(PageStatics.completion(source)), ~f=c =>
-         Segment.same_pieces(c.source, syntax.segment)
+    && PageStatics.resolve(
+         source,
+         /* A selected answer has no completion snapshot. PageReply.receive
+            accepted it for the live request. Pending always takes the local
+            path and has no current snapshot. */
+         ~remote=_ => true,
+         ~local=
+           () =>
+             Option.exists(
+               PageStatics.optional(PageStatics.completion(source)), ~f=c =>
+               Segment.same_pieces(c.source, program)
+             ),
        );
   let error_ids =
     !settings.statics

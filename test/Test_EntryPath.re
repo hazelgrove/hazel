@@ -121,7 +121,14 @@ let request = (~syntax, ~paths, ~statics, ~evaluation, old) => {
         },
       ],
     );
-  Tree.request(~syntax, ~paths, ~problems, ~statics, ~evaluation, old);
+  Tree.request(
+    ~program=syntax.segment,
+    ~paths,
+    ~problems,
+    ~statics,
+    ~evaluation,
+    old,
+  );
 };
 
 let structural = () => {

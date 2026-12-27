@@ -290,7 +290,13 @@ module Update = {
       Updated.return_quiet(model);
     | RenameField(Open(row)) =>
       let model = with_current_statics(model);
-      let rename = RenameField.start(row, model.editor, model.statics);
+      let rename =
+        RenameField.start(
+          ~settings=settings.core,
+          row,
+          model.editor,
+          model.statics,
+        );
       Updated.return_quiet({
         ...model,
         context_menu: None,
@@ -711,7 +717,8 @@ module View = {
         globals.color_highlights,
       ),
       VarHighlight.view(
-        ~ids=?Option.map(rename, ~f=(r: RenameField.t) => r.ids),
+        ~highlights=?
+          Option.map(rename, ~f=(r: RenameField.t) => r.highlights),
         ~measured=syntax.measured,
         ~font_metrics=globals.font_metrics,
         ~info_map,

@@ -26,6 +26,7 @@ module Model: {
         option(Language.IncrEval.outbox(Language.EvaluatorState.t)),
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
+    value_answer: option(Haz3lcore.PageReply.t),
     pending_eval_ids: list(Language.Id.t),
     asked: option(int),
     settled: option(settled),
@@ -80,6 +81,7 @@ module Update: {
     | StepperAction(StepperView.Update.t)
     | ProbeStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
+    | SlideValue(Language.ProgramResult.inner, Haz3lcore.PageReply.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
     | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
@@ -93,6 +95,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~ana: Language.Typ.t=?,
+      ~remote: bool=?,
       ~queue_worker: option(WorkerServer.Request.value => int),
       ~pinned: option(list(Language.Id.t)),
       ~result_row: bool=?,

@@ -1,6 +1,6 @@
 let view:
   (
-    ~ids: list(Util.Id.t)=?,
+    ~highlights: list((Util.Id.t, option(Language.Sort.t)))=?,
     ~measured: Haz3lcore.Measured.t,
     ~font_metrics: FontMetrics.t,
     ~info_map: Haz3lcore.PageStatics.t,

@@ -25,6 +25,11 @@ module Model = {
     syntax: CachedSyntax.t /* Calculated */
   };
 
+  /* Use the samples behind the drawn editor, including while the next
+     evaluation is still pending. */
+  let shown = (e: t) =>
+    ProbeFocus.shown_of(~dynamics=e.syntax.sources.dynamics, e.state.zipper);
+
   let mk = (zipper: Zipper.t, ~root): t => {
     root,
     state: {

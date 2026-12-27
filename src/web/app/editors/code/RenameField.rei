@@ -2,7 +2,7 @@
 type t = {
   site: option(Util.Id.t),
   row: option(Util.Id.t),
-  ids: list(Util.Id.t),
+  highlights: list((Util.Id.t, option(Language.Sort.t))),
   name: string,
   error: option(string),
 };
@@ -13,7 +13,13 @@ type action =
   | Cancel;
 
 let start:
-  (option(Util.Id.t), Haz3lcore.Editor.t, Haz3lcore.CachedStatics.t) => t;
+  (
+    ~settings: Language.CoreSettings.t=?,
+    option(Util.Id.t),
+    Haz3lcore.Editor.t,
+    Haz3lcore.CachedStatics.t
+  ) =>
+  t;
 let view:
   (
     ~inject: action => Ui_effect.t(unit),

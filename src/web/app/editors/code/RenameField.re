@@ -7,7 +7,7 @@ open Util;
 type t = {
   site: option(Id.t),
   row: option(Id.t),
-  ids: list(Id.t),
+  highlights: list((Id.t, option(Language.Sort.t))),
   name: string,
   error: option(string),
 };
@@ -17,30 +17,51 @@ type action =
   | Submit(t, string)
   | Cancel;
 
-let start = (row, editor: Editor.t, statics: CachedStatics.t) => {
+let start =
+    (
+      ~settings=Language.CoreSettings.on,
+      row,
+      editor: Editor.t,
+      statics: CachedStatics.t,
+    ) => {
+  /* A row may not even be near the caret. F2, like Rename.go on Enter,
+     needs the complete signature links for this very zipper. Do not put
+     this command's local map in the slide or in its history. */
+  let source =
+    switch (statics.relations) {
+    | None => PageStatics.of_cache(statics)
+    | Some(_) =>
+      PageStatics.local(
+        CompositionGo.Public.mk_statics_with(
+          ~root=editor.root,
+          {
+            ...settings,
+            Language.CoreSettings.statics: true,
+          },
+          editor.state.zipper,
+        ),
+      )
+    };
   let row =
     switch (row) {
     | Some(_) => row
     | None => OutlineFollow.focused_row()
     };
-  switch (
-    Rename.target(
-      ~id=?row,
-      PageStatics.of_cache(statics),
-      editor.state.zipper,
-    )
-  ) {
+  switch (Rename.target(~id=?row, source, editor.state.zipper)) {
   | Error(error) => {
       site: None,
       row,
-      ids: [],
+      highlights: [],
       name: "",
       error: Some(error),
     }
   | Ok({ site, ids, name }) => {
       site: Some(site),
       row,
-      ids: Id.Set.to_list(ids),
+      highlights:
+        List.map(Id.Set.to_list(ids), ~f=id =>
+          (id, PageStatics.display_sort(source, id))
+        ),
       name,
       error: None,
     }

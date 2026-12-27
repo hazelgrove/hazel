@@ -29,6 +29,11 @@ A newer batch carries forward any other cells still waiting. The worker
 applies the changes immediately and checks the newest batch at the next
 slice. Evaluation yields between slices. Type checking cannot yield.
 
+A request can also ask about types. `PageReply.question` names the pieces
+the page shows something for: at the caret, projectors and probes. The
+worker answers in `Checked`, from the check it evaluates with and through
+the same `PageStatics`. See `PageReply.rei`.
+
 `Checking` and `Checked` bracket preparation of each cell. The page pauses
 the five-second acknowledgement and twenty-second evaluation deadlines
 during this interval, even across an edit. A separate sixty-second limit

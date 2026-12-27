@@ -19,18 +19,13 @@ let compute_caret_ids = (~info_map: PageStatics.t, z: Zipper.t): list(Id.t) => {
 
 /* Render a single highlight overlay for an ID using Measured position data */
 let highlight_of_id =
-    (
-      ~measured: Measured.t,
-      ~font_metrics: FontMetrics.t,
-      ~info_map: PageStatics.t,
-      id: Id.t,
-    )
+    (~measured: Measured.t, ~font_metrics: FontMetrics.t, (id: Id.t, sort))
     : list(Node.t) => {
   switch (Measured.find_by_id(id, measured)) {
   | Some(measurement) =>
     let sort_cls =
-      switch (PageStatics.display_info(Decoration, id, info_map)) {
-      | Some(ci) => Sort.to_string(Language.Info.sort_of(ci))
+      switch (sort) {
+      | Some(ci) => Sort.to_string(ci)
       | None => "Any"
       };
     [
@@ -49,22 +44,24 @@ let highlight_of_id =
 /* Main view function: renders variable highlight overlays. */
 let view =
     (
-      ~ids=?,
+      ~highlights=?,
       ~measured: Measured.t,
       ~font_metrics: FontMetrics.t,
       ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Node.t => {
-  let ids =
-    Option.value_or_thunk(ids, ~default=() =>
-      compute_caret_ids(~info_map, z)
+  let highlights =
+    Option.value_or_thunk(highlights, ~default=() =>
+      List.map(compute_caret_ids(~info_map, z), ~f=id =>
+        (id, PageStatics.display_sort(info_map, id))
+      )
     );
   div_c(
     "var-highlights",
     List.concat_map(
-      ~f=highlight_of_id(~measured, ~font_metrics, ~info_map),
-      ids,
+      ~f=highlight_of_id(~measured, ~font_metrics),
+      highlights,
     ),
   );
 };

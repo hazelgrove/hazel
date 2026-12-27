@@ -25,7 +25,7 @@ let rec entry_to_value = (id: Id.t, info_map: PageStatics.t): Id.t => {
 let indicated = (~info_map: PageStatics.t, z: Zipper.t): option(Id.t) =>
   Indicated.index(z) |> Option.map(~f=id => entry_to_value(id, info_map));
 
-let rec target_subterm_ids =
+let rec local_target_subterm_ids =
         (~drill_let=true, id: Id.t, info_map: PageStatics.t) => {
   let id = entry_to_value(id, info_map);
   switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
@@ -51,7 +51,11 @@ let rec target_subterm_ids =
       [IdTagged.rep_id(let_term)];
     } else {
       let def_targets =
-        target_subterm_ids(~drill_let=false, IdTagged.rep_id(def), info_map);
+        local_target_subterm_ids(
+          ~drill_let=false,
+          IdTagged.rep_id(def),
+          info_map,
+        );
       /* Function-sugar keeps params in the binder, so anchor the args pattern too. */
       switch (SugaredLet.detect(pat)) {
       | Some((_f_name, args, _ret_ty)) =>
@@ -60,7 +64,7 @@ let rec target_subterm_ids =
       };
     };
   | Some(InfoExp({ user_term: { term: ModuleExp(_, def, _), _ }, _ })) =>
-    target_subterm_ids(IdTagged.rep_id(def), info_map)
+    local_target_subterm_ids(IdTagged.rep_id(def), info_map)
   | Some(InfoMod({ user_term: item, _ })) =>
     switch (Mod.def(item)) {
     | Some(Exp(def)) =>
@@ -68,7 +72,7 @@ let rec target_subterm_ids =
       | ModLet(pat, _) =>
         /* As a `let`: the def, and the args pattern of the function sugar. */
         let def_targets =
-          target_subterm_ids(
+          local_target_subterm_ids(
             ~drill_let=false,
             IdTagged.rep_id(def),
             info_map,
@@ -85,7 +89,7 @@ let rec target_subterm_ids =
       | ModExp(_)
       | ModuleMod(_)
       | ModRenamed(_)
-      | ModVal(_) => target_subterm_ids(IdTagged.rep_id(def), info_map)
+      | ModVal(_) => local_target_subterm_ids(IdTagged.rep_id(def), info_map)
       }
     | Some(
         Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
@@ -140,6 +144,14 @@ let rec target_subterm_ids =
   };
 };
 
+let target_subterm_ids = (~drill_let=true, id, info_map) => {
+  let local = () => local_target_subterm_ids(~drill_let, id, info_map);
+  drill_let
+    ? PageStatics.resolve(info_map, ~local, ~remote=r =>
+        Option.value_or_thunk(Id.Map.find(r.targets_of, id), ~default=local)
+      )
+    : local();
+};
 type probe_status =
   | Manual(list(Id.t))
   | Statics(list(Id.t))
