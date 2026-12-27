@@ -255,70 +255,69 @@ module Event = {
    Modules II, when they move into Html and Attr modules, as on
    livelits-mvp-core2. */
 module HTML = {
-  /* Elements with attributes and children: (List(Attr), List(HTML)) */
-  let elem_body = () => prod([list(var("Attr")), list(var("HTML"))]);
-  /* Elements with attributes only: List(Attr) */
-  let attrs_only = () => list(var("Attr"));
+  /* Children and attributes all dispatch the enclosing view's message. */
+  let params = [var_tpat("m")];
+  let msg = () => var_typ("m");
+  let items = name => list(TypParamAp(var_typ(name), msg()) |> Typ.fresh);
+  let attrs_only = () => items("Attr");
+  let elem_body = () => prod([attrs_only(), items("HTML")]);
 
   let t: Typ.t =
-    rec_(
-      builtin_binder("HTML"),
-      sum_type([
-        ("Text", Some(string())),
-        /* Structure */
-        ("Div", Some(elem_body())),
-        ("Span", Some(elem_body())),
-        ("P", Some(elem_body())),
-        ("Pre", Some(elem_body())),
-        ("Code", Some(elem_body())),
-        ("Blockquote", Some(elem_body())),
-        /* Headings */
-        ("H1", Some(elem_body())),
-        ("H2", Some(elem_body())),
-        ("H3", Some(elem_body())),
-        ("H4", Some(elem_body())),
-        ("H5", Some(elem_body())),
-        ("H6", Some(elem_body())),
-        /* Lists */
-        ("Ul", Some(elem_body())),
-        ("Ol", Some(elem_body())),
-        ("Li", Some(elem_body())),
-        /* Forms */
-        ("Form", Some(elem_body())),
-        ("Label", Some(elem_body())),
-        ("Input", Some(attrs_only())),
-        ("TextArea", Some(prod([attrs_only(), string()]))), /* attrs, content */
-        ("Button", Some(elem_body())),
-        ("Select", Some(elem_body())),
-        ("Option", Some(prod([attrs_only(), string()]))), /* attrs, label */
-        /* Links and media. <a> is Anchor, not A, a name tests and
-           programs use as their own. */
-        ("Anchor", Some(elem_body())),
-        ("Img", Some(attrs_only())),
-        /* Tables */
-        ("Table", Some(elem_body())),
-        ("Thead", Some(elem_body())),
-        ("Tbody", Some(elem_body())),
-        ("Tr", Some(elem_body())),
-        ("Th", Some(elem_body())),
-        ("Td", Some(elem_body())),
-        /* Sections */
-        ("Header", Some(elem_body())),
-        ("Footer", Some(elem_body())),
-        ("Nav", Some(elem_body())),
-        ("Main", Some(elem_body())),
-        ("Section", Some(elem_body())),
-        ("Article", Some(elem_body())),
-        ("Aside", Some(elem_body())),
-        /* Breaks */
-        ("Br", None),
-        ("Hr", Some(attrs_only())),
-        /* Any other tag: Node(tag, attrs, children). Made in the SVG
-           namespace from an svg down, but not inside a foreignObject, as
-           the browser's parser makes it (HazelDOM.namespace_of). */
-        ("Node", Some(prod([string(), attrs_only(), list(var("HTML"))]))),
-      ]),
-    );
+    sum_type([
+      ("Text", Some(string())),
+      /* Structure */
+      ("Div", Some(elem_body())),
+      ("Span", Some(elem_body())),
+      ("P", Some(elem_body())),
+      ("Pre", Some(elem_body())),
+      ("Code", Some(elem_body())),
+      ("Blockquote", Some(elem_body())),
+      /* Headings */
+      ("H1", Some(elem_body())),
+      ("H2", Some(elem_body())),
+      ("H3", Some(elem_body())),
+      ("H4", Some(elem_body())),
+      ("H5", Some(elem_body())),
+      ("H6", Some(elem_body())),
+      /* Lists */
+      ("Ul", Some(elem_body())),
+      ("Ol", Some(elem_body())),
+      ("Li", Some(elem_body())),
+      /* Forms */
+      ("Form", Some(elem_body())),
+      ("Label", Some(elem_body())),
+      ("Input", Some(attrs_only())),
+      ("TextArea", Some(prod([attrs_only(), string()]))), /* attrs, content */
+      ("Button", Some(elem_body())),
+      ("Select", Some(elem_body())),
+      ("Option", Some(prod([attrs_only(), string()]))), /* attrs, label */
+      /* Links and media. <a> is Anchor, not A, a name tests and
+         programs use as their own. */
+      ("Anchor", Some(elem_body())),
+      ("Img", Some(attrs_only())),
+      /* Tables */
+      ("Table", Some(elem_body())),
+      ("Thead", Some(elem_body())),
+      ("Tbody", Some(elem_body())),
+      ("Tr", Some(elem_body())),
+      ("Th", Some(elem_body())),
+      ("Td", Some(elem_body())),
+      /* Sections */
+      ("Header", Some(elem_body())),
+      ("Footer", Some(elem_body())),
+      ("Nav", Some(elem_body())),
+      ("Main", Some(elem_body())),
+      ("Section", Some(elem_body())),
+      ("Article", Some(elem_body())),
+      ("Aside", Some(elem_body())),
+      /* Breaks */
+      ("Br", None),
+      ("Hr", Some(attrs_only())),
+      /* Any other tag: Node(tag, attrs, children). Made in the SVG
+         namespace from an svg down, but not inside a foreignObject, as
+         the browser's parser makes it (HazelDOM.namespace_of). */
+      ("Node", Some(prod([string(), attrs_only(), items("HTML")]))),
+    ]);
 
   let attr: Typ.t =
     sum_type([
@@ -359,37 +358,28 @@ module HTML = {
       /* data-{name}={value} */
       ("Data", Some(prod([string(), string()]))),
       /* Events with no payload: the handler IS the msg. */
-      ("OnClick", Some(unknown(Internal))),
-      ("OnDoubleClick", Some(unknown(Internal))),
-      ("OnMouseEnter", Some(unknown(Internal))),
-      ("OnMouseLeave", Some(unknown(Internal))),
-      ("OnFocus", Some(unknown(Internal))),
-      ("OnBlur", Some(unknown(Internal))),
-      ("OnSubmit", Some(unknown(Internal))),
+      ("OnClick", Some(msg())),
+      ("OnDoubleClick", Some(msg())),
+      ("OnMouseEnter", Some(msg())),
+      ("OnMouseLeave", Some(msg())),
+      ("OnFocus", Some(msg())),
+      ("OnBlur", Some(msg())),
+      ("OnSubmit", Some(msg())),
       /* Mouse events: MouseEvent -> msg */
-      ("OnMouseDown", Some(arrow(var("MouseEvent"), unknown(Internal)))),
-      ("OnMouseUp", Some(arrow(var("MouseEvent"), unknown(Internal)))),
-      ("OnMouseMove", Some(arrow(var("MouseEvent"), unknown(Internal)))),
+      ("OnMouseDown", Some(arrow(var("MouseEvent"), msg()))),
+      ("OnMouseUp", Some(arrow(var("MouseEvent"), msg()))),
+      ("OnMouseMove", Some(arrow(var("MouseEvent"), msg()))),
       /* Position relative to the element, (x, y) in px -> msg */
-      ("OnClickAt", Some(arrow(prod([int(), int()]), unknown(Internal)))),
-      (
-        "OnMouseDownAt",
-        Some(arrow(prod([int(), int()]), unknown(Internal))),
-      ),
-      (
-        "OnMouseMoveAt",
-        Some(arrow(prod([int(), int()]), unknown(Internal))),
-      ),
-      (
-        "OnMouseUpAt",
-        Some(arrow(prod([int(), int()]), unknown(Internal))),
-      ),
+      ("OnClickAt", Some(arrow(prod([int(), int()]), msg()))),
+      ("OnMouseDownAt", Some(arrow(prod([int(), int()]), msg()))),
+      ("OnMouseMoveAt", Some(arrow(prod([int(), int()]), msg()))),
+      ("OnMouseUpAt", Some(arrow(prod([int(), int()]), msg()))),
       /* Keyboard events: KeyEvent -> msg */
-      ("OnKeyDown", Some(arrow(var("KeyEvent"), unknown(Internal)))),
-      ("OnKeyUp", Some(arrow(var("KeyEvent"), unknown(Internal)))),
+      ("OnKeyDown", Some(arrow(var("KeyEvent"), msg()))),
+      ("OnKeyUp", Some(arrow(var("KeyEvent"), msg()))),
       /* Text events: String -> msg */
-      ("OnInput", Some(arrow(string(), unknown(Internal)))),
-      ("OnChange", Some(arrow(string(), unknown(Internal)))),
+      ("OnInput", Some(arrow(string(), msg()))),
+      ("OnChange", Some(arrow(string(), msg()))),
       /* Any other attribute: (name, value), or a boolean one */
       ("Create", Some(prod([string(), string()]))),
       ("BoolAttr", Some(prod([string(), bool()]))),
@@ -1006,8 +996,18 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("Option", Option.params, Option.t, Option.body),
   ("Either", Either.params, Either.t, Either.body),
   ("JSON", [], JSON.t, JSON.t),
-  ("HTML", [], HTML.t, HTML.t),
-  ("Attr", [], HTML.attr, HTML.attr),
+  (
+    "HTML",
+    HTML.params,
+    rec_(builtin_binder("HTML"), Typ.type_function(HTML.params, HTML.t)),
+    HTML.t,
+  ),
+  (
+    "Attr",
+    HTML.params,
+    Typ.type_function(HTML.params, HTML.attr),
+    HTML.attr,
+  ),
   ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
   ("Shortcut", [], Shortcut.typ, Shortcut.typ),
   ("ColorValue", [], Color.typ, Color.typ),

@@ -57,28 +57,38 @@ let allowed_tests = [
 
 /* Programs, and whether they are well typed. */
 let typing_table: list((string, bool)) = [
-  ({|Text("hi") : HTML|}, true),
+  ({|Text("hi") : HTML(Int)|}, true),
   (
-    {|Div([Class("box"), Style([("color", "red")])], [H1([], [Text("Title")]), Br, Hr([])]) : HTML|},
+    {|Div([Class("box"), Style([("color", "red")])], [H1([], [Text("Title")]), Br, Hr([])]) : HTML(Int)|},
     true,
   ),
   (
-    {|Input([Type("range"), Value("5"), OnInput(fun s -> int_of_string(s))]) : HTML|},
+    {|Input([Type("range"), Value("5"), OnInput(fun s -> int_of_string(s))]) : HTML(Int)|},
     true,
   ),
   (
-    {|Node("svg", [Create("width", "10")], [Node("circle", [], [])]) : HTML|},
+    {|Node("svg", [Create("width", "10")], [Node("circle", [], [])]) : HTML(Int)|},
     true,
   ),
   (
-    {|Button([OnClick(1), OnKeyDown(fun e -> e.key)], [Text("go")]) : HTML|},
+    {|Button([OnClick(1), OnKeyDown(fun e -> e.key)], [Text("go")]) : HTML(Int)|},
+    false,
+  ),
+  ({|OnMouseDownAt(fun (x, y) -> x + y) : Attr(Int)|}, true),
+  (
+    {|type Msg = + Inc + Dec in Div([], [Button([OnClick(Inc)], [Text("+")])]) : HTML(Msg)|},
     true,
   ),
-  ({|OnMouseDownAt(fun (x, y) -> x + y) : Attr|}, true),
-  ({|Text(1) : HTML|}, false),
-  ({|Div([], [Class("x")]) : HTML|}, false),
-  ({|Input([Text("x")]) : HTML|}, false),
-  ({|Img : HTML|}, false),
+  (
+    {|type Msg = + Inc + Dec in Div([], [Button([OnClick(5)], [Text("+")])]) : HTML(Msg)|},
+    false,
+  ),
+  ({|OnInput(fun s -> s) : Attr(Int)|}, false),
+  ({|Button([OnClick(1)], [Text("go")])|}, true),
+  ({|Text(1) : HTML(Int)|}, false),
+  ({|Div([], [Class("x")]) : HTML(Int)|}, false),
+  ({|Input([Text("x")]) : HTML(Int)|}, false),
+  ({|Img : HTML(Int)|}, false),
 ];
 
 let typing_tests =
@@ -1225,8 +1235,10 @@ let rec gen_value =
   switch (Typ.term_of(ty)) {
   | Parens(ty)
   | Rec(_, ty) => gen_value(~fuel, ~shortest, ty)
+  | TypParamAp(head, _) => gen_value(~fuel, ~shortest, head)
   | Var(name) =>
     switch (TyVar.written(name)) {
+    | "m" => pure(Exp.int(1))
     | "HTML" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.t)
     | "Attr" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.attr)
     /* Names are an open set; HTML and Attr name no other type outside a
@@ -1256,7 +1268,6 @@ let rec gen_value =
     )
   /* A handler, and a msg: drawing looks into neither. */
   | Arrow(_) => pure(Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
-  | Unknown(_) => pure(Exp.int(1))
   | Sum(variants) =>
     let* (name, arg) =
       oneof_list(
