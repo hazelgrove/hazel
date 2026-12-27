@@ -9,7 +9,11 @@ def history(a):
 def category(a):
     if history(a):
         if not a['fast']:return 'history: deferred miss'
-        return 'history: both reused' if a['paths'][-2:]==[3,2] else 'history: immediate fallback'
+        # The group-by example runs an ancillary check after the two hits.
+        # A late user-only hit on a deferred miss does not qualify.
+        paths=a['paths']
+        both=any(x==3 and y==2 for x,y in zip(paths,paths[1:]))
+        return 'history: both reused' if both else 'history: immediate fallback'
     if a['kind'] in ('burst','correction'):return 'typing bursts'
     if a['kind'] in ('branch','new branch'):return 'branch edits'
     return a['kind']
@@ -35,7 +39,10 @@ def summarize(name,P):
     latency('history',history)
     for k in sorted({category(v) for d,v in Q}):
         latency(k,lambda a:category(a)==k)
+    forward=lambda r:sum(a['elapsed'] for a in r['rows'] if not history(a) and a['kind']!='pending')
+    compare('forward only incl. gaps',P,forward)
     if name=='ALL':
+        print('Forward-only ms',round(sum(forward(d) for d,v in P)),round(sum(forward(v) for d,v in P)))
         for k in ['deep undo','branch undo','branch redo','redo']:
             latency(k,lambda a:a['kind']==k)
         bursts=[p for p in Q if category(p[1])=='typing bursts']
