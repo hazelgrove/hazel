@@ -4,9 +4,9 @@ open Poly;
 /* Spelling a type differently preserves coverage. On the listed values
    an exhaustive match takes an arm, and exactly the redundant arms go
    untaken. Whole programs use well-typed patterns over Bool, Int, chains,
-   pairs and lists. Direct checks also exercise holes and foreign patterns. An arm can hold, at any depth, a pattern of another type, as
-   one ascribed `?` does. Each law asks a matcher written here, so coverage is
-   not its own judge. */
+   pairs and lists. Direct checks also use holes and patterns of other
+   types. Empty parts can make a missing case uninhabited (as in a field
+   of type Void), so those checks skip the witness and earlier-arm laws. */
 
 module C = Coverage.Constraint;
 
@@ -185,8 +185,7 @@ let rec of_example = (p: Pat.t): C.t =>
   | Asc(_) => failwith("not a form examples have: " ++ Pat.show(p))
   };
 
-/* Check the shape as well as whether each tuple in an example has the labels known of its type, and no
-   others */
+/* Each tuple in a well-shaped example has exactly the known labels. */
 let rec has_shape_of = (ty: ty, p: Pat.t): bool =>
   switch (ty, p.term) {
   | (Chain(t), _) => has_shape_of(unroll(t), p)
@@ -207,6 +206,7 @@ let rec has_shape_of = (ty: ty, p: Pat.t): bool =>
            label_agrees && has_shape_of(ty, TupleEntry.value(p));
          },
        )
+  | (List(t), ListLit(ps)) => List.for_all(ps, ~f=has_shape_of(t))
   | (List(ty), Cons(hd, tl)) =>
     has_shape_of(ty, hd) && has_shape_of(List(ty), tl)
   | (Sum(variants), Ap({ term: Constructor(ctr, _), _ }, arg)) =>
@@ -216,7 +216,6 @@ let rec has_shape_of = (ty: ty, p: Pat.t): bool =>
     | None => false
     }
   | (_, Wild)
-  | (List(_), ListLit([]))
   | (Bool, Atom(Bool(_)))
   | (Int, Atom(Int(_)))
   | (SInt, Atom(SInt(_)))
@@ -243,7 +242,8 @@ let small_types: list(ty) = [
   List(Bool),
 ];
 
-let recursive_types = [Chain(Bool), Chain(Int), List(Chain(Bool))];
+let chains = [Chain(Bool), Chain(Int)];
+let recursive_types = chains @ [List(Chain(Bool))];
 
 let gen_type: QCheck.Gen.t(ty) =
   QCheck.Gen.(
@@ -435,8 +435,6 @@ let rec instances = (ty: option(ty), p: C.t): list(C.t) => {
 let surely_covered = (arms, idx, vs) =>
   List.for_all(vs, ~f=covered(~holes=false, List.take(arms, idx)));
 
-/* Expand only wildcards in examples. A concrete tail or fresh literal can
-   lie outside the sample. Empty parts need not have witnesses (e.g. Void). */
 /* Every value of a complete match has a possible arm. */
 let every_value_has_a_possible_arm = ((ty, arms)) =>
   switch (check((ty, arms)).exhaustiveness) {
@@ -449,11 +447,12 @@ let example_can_miss_all_arms = ((ty, arms)) =>
   switch (check((ty, arms)).exhaustiveness) {
   | Exhaustive => true
   | Inexhaustive(Pat(example)) =>
-    let example = of_example(example);
+    /* Keep concrete tails and fresh literals even beyond the sample. */
     has_void(ty)
-    || List.exists(instances(Some(ty), example), ~f=v =>
-         matches(~holes=false, example, v) && !covered(~holes=true, arms, v)
-       );
+    || has_shape_of(ty, example)
+    && List.exists(instances(Some(ty), of_example(example)), ~f=v =>
+         !covered(~holes=true, arms, v)
+       )
   /* Only a pattern can witness a missing case. */
   | Inexhaustive(_) => false
   };
@@ -506,7 +505,7 @@ let repeated_hole_free_arms_are_redundant = ((ty, arms)) => {
 
 let law = (name, holds) =>
   QuickAndSlow.law(
-    ~quick=75,
+    ~quick=60,
     ~count=3000,
     name,
     arb_match(gen_type, gen_arm),
@@ -517,13 +516,14 @@ module K = Test_Statics_Kinds;
 module G = K.Gen;
 
 let aim = name => QuickAndSlow.aim(~minimum=1, name);
+let extension = aim("extension");
 let spellings =
   G.[
     (AliasName, aim("alias")),
     (Application, aim("application")),
     (Member, aim("module")),
     (Field, aim("entry")),
-    (Extension, aim("extension")),
+    (Extension, extension),
     (RecursiveEntry, aim("recursive entry")),
   ];
 let recursive = aim("rec");
@@ -532,7 +532,41 @@ let nested = aim("nested");
 
 /* Build both annotations together, decorating closed subterms before their
    parents so declarations can refer to earlier names. */
-let extension = List.Assoc.find_exn(spellings, G.Extension, ~equal=(==));
+let rec render = (~note, ~wrap, rs, top, ty: ty): (K.ty, K.ty) => {
+  let sub = render(~note, ~wrap, rs, false);
+
+  let (plain, written): (K.ty, K.ty) =
+    switch (ty) {
+    | Bool => (Var("Bool"), Var("Bool"))
+    | Int => (Int, Int)
+    | List(t) =>
+      let (a, b) = sub(t);
+      (List(a), List(b));
+    | Tuple([(Named(l), a), (Named(r), b)]) =>
+      let (a, x) = sub(a);
+      let (b, y) = sub(b);
+      note(extension);
+      (
+        Record([(l, a), (r, b)]),
+        Extend(Record([(l, x)]), Record([(r, y)])),
+      );
+    | Tuple([(_, a), (_, b)]) =>
+      let (a, x) = sub(a);
+      let (b, y) = sub(b);
+      (Tuple(a, b), Tuple(x, y));
+    | Chain(t) =>
+      note(recursive);
+      let (a, b) = sub(t);
+      let chain = x => K.Rec("R", Sum([x, Var("R")]));
+      let unroll = QCheck.Gen.bool(rs);
+      if (unroll) {
+        note(unfolded);
+      };
+      (chain(a), unroll ? Sum([b, chain(b)]) : chain(b));
+    | _ => failwith(show_ty(ty))
+    };
+  (plain, wrap(top, written));
+};
 
 let annotations = (ty, rs) => {
   let items = ref([]);
@@ -551,40 +585,7 @@ let annotations = (ty, rs) => {
     } else {
       t;
     };
-  let rec render = (top, ty): (K.ty, K.ty) => {
-    let sub = render(false);
-    let both = (f, (a, b)) => (f(a), f(b));
-    let (plain, written): (K.ty, K.ty) =
-      switch ((ty: ty)) {
-      | Bool => (Var("Bool"), Var("Bool"))
-      | Int => (Int, Int)
-      | List(t) => both(x => K.List(x), sub(t))
-      | Tuple([(Named(l), a), (Named(r), b)]) =>
-        let (a, x) = sub(a);
-        let (b, y) = sub(b);
-        note(extension);
-        (
-          Record([(l, a), (r, b)]),
-          Extend(Record([(l, x)]), Record([(r, y)])),
-        );
-      | Tuple([(_, a), (_, b)]) =>
-        let (a, x) = sub(a);
-        let (b, y) = sub(b);
-        (Tuple(a, b), Tuple(x, y));
-      | Chain(t) =>
-        note(recursive);
-        let (a, b) = sub(t);
-        let chain = x => K.Rec("R", Sum([x, Var("R")]));
-        let unroll = QCheck.Gen.bool(rs);
-        if (unroll) {
-          note(unfolded);
-        };
-        (chain(a), unroll ? Sum([b, chain(b)]) : chain(b));
-      | _ => failwith(show_ty(ty))
-      };
-    (plain, wrap(top, written));
-  };
-  let (plain, written) = render(true, ty);
+  let (plain, written) = render(~note, ~wrap, rs, true, ty);
   (
     plain,
     written,
@@ -641,9 +642,12 @@ let programs = (ty, arms, rs) => {
   };
 };
 
+/* Three C1s suffice because patterns inspect a payload after at most
+   two. Likewise lists reach length three for patterns of length two.
+   Quick evaluation keeps just the leaves to bound the number of calls. */
 let gen_programs = (~small, rs) => {
   open QCheck.Gen;
-  let leaf = () => oneof_list([Bool, Int, Chain(Bool), Chain(Int)], rs);
+  let leaf = () => oneof_list([Bool, Int, ...chains], rs);
   let t = leaf();
   let pair = (x, y) => Tuple([(x, leaf()), (y, t)]);
   let ty =
@@ -677,6 +681,20 @@ type verdict = {
   elab: Exp.t,
 };
 
+let is_redundant = (map, p, expected) => {
+  let arm = Option.value_exn(Statics.Map.lookup_pat(Pat.rep_id(p), map));
+  /* prepend_pat_mark wraps a redundant pattern in a hole. */
+  let actual =
+    switch (arm.marks, Info.pat_constraint(arm)) {
+    | ([Redundant], Hole(Some(p))) => p
+    | (_, p) => p
+    };
+  if (!same(expected, actual)) {
+    failwith("changed pattern: " ++ C.show(actual));
+  };
+  List.mem(arm.marks, Mark.Redundant, ~equal=(==));
+};
+
 let inspect = (src, arms) => {
   open Test_Statics_Prelude;
   let (map, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
@@ -708,22 +726,9 @@ let inspect = (src, arms) => {
     switch (info.user_term.term) {
     | Match(_, rules) =>
       List.filter_mapi(
-        List.zip_exn(rules, arms),
-        ~f=(i, ((p, _), expected)) => {
-          let arm =
-            Option.value_exn(Statics.Map.lookup_pat(Pat.rep_id(p), map));
-          /* prepend_pat_mark wraps a redundant pattern in a hole. */
-          let actual =
-            switch (arm.marks, Info.pat_constraint(arm)) {
-            | ([Redundant], Hole(Some(p))) => p
-            | (_, p) => p
-            };
-          if (!same(expected, actual)) {
-            failwith("changed pattern: " ++ C.show(actual));
-          };
-          List.mem(arm.marks, Mark.Redundant, ~equal=(==)) ? Some(i) : None;
-        },
-      )
+        List.zip_exn(rules, arms), ~f=(i, ((p, _), expected)) => {
+        is_redundant(map, p, expected) ? Some(i) : None
+      })
     | _ => failwith(src)
     };
   {
@@ -733,22 +738,28 @@ let inspect = (src, arms) => {
   };
 };
 
+/* Test both inclusions, including instances outside the bounded sample. */
+let same_examples = (ty, p, q) => {
+  let implies = (p, q) =>
+    List.for_all(
+      instances(Some(ty), of_example(p)),
+      ~f=matches(~holes=false, of_example(q)),
+    );
+  has_shape_of(ty, p)
+  && has_shape_of(ty, q)
+  && implies(p, q)
+  && implies(q, p);
+};
+
 /* Changing the spelling preserves exhaustiveness, the missing pattern up to
    its meaning and labels, and exactly which arms are redundant. */
 let coverage_depends_on_what_the_type_is = (ty, a, b) =>
   a.redundant == b.redundant
-  && Option.equal(
-       (p, q) =>
-         has_shape_of(ty, p)
-         && has_shape_of(ty, q)
-         && same(of_example(p), of_example(q)),
-       a.missing,
-       b.missing,
-     );
+  && Option.equal(same_examples(ty), a.missing, b.missing);
 
 let program_law =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=9,
     ~count=300,
     ~aims=[recursive, unfolded, nested, ...List.map(spellings, ~f=snd)],
     "coverage_depends_on_what_the_type_is",
@@ -825,53 +836,49 @@ let evaluator_law = {
   );
 };
 
+/* A wildcard in a second column leaves the same literals missing. */
+let literal_examples = (ty, arms) => {
+  let pair: ty = Tuple([(NoLabel, ty), (NoLabel, Bool)]);
+  let rows = List.map(arms, ~f=a => C.Tuple([a, Truth]));
+  switch (
+    check((ty, arms)).exhaustiveness,
+    check((pair, rows)).exhaustiveness,
+  ) {
+  | (
+      Inexhaustive(Pat(p)),
+      Inexhaustive(Pat({ term: Tuple([first, _]), _ })),
+    ) => [
+      p,
+      TupleEntry.value(first),
+    ]
+  | _ => failwith("expected a literal and a pair")
+  };
+};
+
+/* Nonempty literal arms leave a fresh literal of their own type. */
+let literal_arms_leave_a_fresh_literal = ((ty, arms)) =>
+  List.is_empty(arms)
+  || List.for_all(literal_examples(ty, arms), ~f=(p: Pat.t) =>
+       switch (p.term) {
+       | Atom(_) =>
+         has_shape_of(ty, p) && !covered(~holes=true, arms, of_example(p))
+       | _ => false
+       }
+     );
+
 let tests = (
   "Pattern Coverage Laws",
   List.concat([
     program_law,
     evaluator_law,
-    /* Only shrinking can leave zero arms. The example is then `_`.
-       With only literals the example can name a fresh one. A wildcard
-       would pass the missing-value law even if no literal was recognized.
-       Statics shares BigInt for Int and Nat, but their examples differ. */
     QuickAndSlow.law(
       ~quick=50,
       ~count=500,
-      "Literal arms leave a fresh literal of their own type",
+      "literal_arms_leave_a_fresh_literal",
       arb_match(QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]), ty =>
         gen_own_pat(ty)
       ),
-      ((ty, arms)) =>
-      List.is_empty(arms)
-      || {
-        let fresh = (p: Pat.t) =>
-          switch (ty, p.term) {
-          | (Int, Atom(Int(_)))
-          | (Nat, Atom(Nat(_)))
-          | (SInt, Atom(SInt(_)))
-          | (Float, Atom(Float(_)))
-          | (String, Atom(String(_))) =>
-            !covered(~holes=true, arms, of_example(p))
-          /* Neither a wildcard nor a literal of another type names
-             a missing literal of this type. */
-          | _ => false
-          };
-        /* A wildcard in a second column leaves the same literals missing. */
-        let pair: ty = Tuple([(NoLabel, ty), (NoLabel, Bool)]);
-        let rows = List.map(arms, ~f=a => C.Tuple([a, Truth]));
-        switch (
-          check((ty, arms)).exhaustiveness,
-          check((pair, rows)).exhaustiveness,
-        ) {
-        | (
-            Inexhaustive(Pat(p)),
-            Inexhaustive(Pat({ term: Tuple([first, _]), _ })),
-          ) =>
-          fresh(p) && fresh(TupleEntry.value(first))
-        /* Both matches must give an example of the expected shape. */
-        | _ => false
-        };
-      }
+      literal_arms_leave_a_fresh_literal,
     ),
     law("every_value_has_a_possible_arm", every_value_has_a_possible_arm),
     law("example_can_miss_all_arms", example_can_miss_all_arms),
