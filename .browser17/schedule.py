@@ -82,7 +82,7 @@ wrapper=header+"""  walk37(~ctx, ~ana, ~is_in_filter, ~ancestors, ~probe_ids, ~s
 """+prefix+header.replace('and uexp_to_info_map =','and walk37 =').replace('      uexp: Exp.t,','      prepared37,\n      uexp: Exp.t,')+"""
   let ancestors37 = ancestors;
   let profiling = mode37^ == 3 && memo_lane^ != 0;
-  let t37 = profiling ? now37() : 0.;
+
 """
 branch="""    | Let(p, def, body) =>
       let ((b,m), rest) =
