@@ -241,7 +241,8 @@ let bind_named:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) => Ctx.t;
 
 /* ctx extended with each of [binders] as an abstract type by bind_named, that is
-   under its id and its written name (bind_apart keeps neither). [skip_base]: but not one with the name of a base type. */
+   under its id and its written name (bind_apart keeps neither). [skip_base]: but
+   not one with the name of a base type. */
 let bind_binders:
   (~skip_base: bool=?, ~typ_kind: TypKind.t=?, Ctx.t, list(TPat.t)) => Ctx.t;
 
