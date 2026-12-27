@@ -35,6 +35,25 @@ module F = IdTagged.FreshGrammar;
    worker instead would make drawing a use wait on a reply. */
 let step_limit = 100000;
 
+/* (Matthew, 2026-12-27: "Larger update limit.") An init or an update runs
+   once, on an event, not at every redraw as a definition is looked up and
+   a view drawn, so it may take longer: a game's update steps the whole
+   game, and Gnome Dig's NewGame builds a level. */
+let update_step_limit = 1000000;
+
+/* Which limit the run going on is under, for the message when it is hit. */
+let limit_hit: ref(string) = ref("");
+
+let definition_limit =
+  "The definition, the lets it uses and the commands it answered took more than "
+  ++ string_of_int(step_limit)
+  ++ " steps, too long to run in the editor";
+
+let update_limit =
+  "The update (or init) and the commands it answered took more than "
+  ++ string_of_int(update_step_limit)
+  ++ " steps, the limit for an update, too long to run in the editor";
+
 /* e run within the steps left in [budget], which loses the steps it took.
    A member's run and the walk of its command share one budget (run), so a
    command whose continuations keep answering commands stops as one long
@@ -63,18 +82,16 @@ let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
       Ok(value);
     | None =>
       budget := 0;
-      Error(
-        "The definition and the lets it uses took more than "
-        ++ string_of_int(step_limit)
-        ++ " steps, too long to run in the editor",
-      );
+      Error(String.is_empty(limit_hit^) ? definition_limit : limit_hit^);
     }
   ) {
   | exn => Error(Exn.to_string(exn))
   };
 
-let evaluate = (e: Exp.t): result(Exp.t, string) =>
+let evaluate = (e: Exp.t): result(Exp.t, string) => {
+  limit_hit := definition_limit;
   evaluate_within(~budget=ref(step_limit), e);
+};
 
 /* The `let` whose pattern binds a variable: the Let's id, how deep it is
    in the program, its elaboration's pattern and definition, and the ctx
@@ -522,14 +539,22 @@ let view_step =
 
 /* value.member applied to args, run, and its command walked. */
 let run =
-    (~member: string, ~step, value: Exp.t, args: list(Exp.t))
+    (
+      ~limit=step_limit,
+      ~member: string,
+      ~step,
+      value: Exp.t,
+      args: list(Exp.t),
+    )
     : result((Exp.t, list(splice_effect)), string) => {
   let call =
     List.fold(
       args, ~init=F.Exp.dot(value, F.Label.label(member)), ~f=(f, arg) =>
       F.Exp.ap(Operators.Forward, f, arg)
     );
-  let budget = ref(step_limit);
+  let budget = ref(limit);
+  limit_hit :=
+    Int.equal(limit, update_step_limit) ? update_limit : definition_limit;
   Result.bind(
     evaluate_within(~budget, call),
     ~f=walk(~member, ~step, ~budget, ~waiting=[], ~done_=[]),
@@ -538,12 +563,18 @@ let run =
 
 let init_effects =
     (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
-  run(~member="init", ~step=update_step, value, []);
+  run(~limit=update_step_limit, ~member="init", ~step=update_step, value, []);
 
 let update_effects =
     (value: Exp.t, model: Exp.t, action: Exp.t)
     : result((Exp.t, list(splice_effect)), string) =>
-  run(~member="update", ~step=update_step, value, [model, action]);
+  run(
+    ~limit=update_step_limit,
+    ~member="update",
+    ~step=update_step,
+    value,
+    [model, action],
+  );
 
 /* The last answer of view per use, by the use's id: the definition's value
    and the model view was given, and what it answered. A redraw asks for a
