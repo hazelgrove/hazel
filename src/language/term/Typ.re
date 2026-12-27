@@ -3521,9 +3521,9 @@ and pick_entries =
   switch (term_of(ty), recursive_spine(ty)) {
   | (Prod(tys), _) => pick(tys)
   | (_, None) =>
-    if (Option.is_some(var_of(callee(ty)))) {
-      on_variable(Some((ty, written)));
-    };
+    Option.iter(var_of(callee(ty)), ~f=x =>
+      on_variable(Some((x, ty, written)))
+    );
     None;
   | (_, Some(spine)) =>
     let (ctx, tp, ty) = definition(~on_variable, ctx, spine);

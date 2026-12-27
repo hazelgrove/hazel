@@ -40,11 +40,9 @@ let needs_entries_of_itself = (ctx, name, body) => {
   /* None means some field may depend on a variable. It tells us neither
      which variable nor whether that field was selected. */
   let on_variable = operand =>
-    Option.iter(operand, ~f=((ty, _) as pair) =>
-      switch (Typ.var_of(Typ.callee(ty))) {
-      | Some(x) when TyVar.equal(name, x) => operands := [pair, ...operands^]
-      | Some(_)
-      | None => ()
+    Option.iter(operand, ~f=((x, ty, written)) =>
+      if (TyVar.equal(name, x)) {
+        operands := [(ty, written), ...operands^];
       }
     );
   let rec go = (ctx, ty) => {
