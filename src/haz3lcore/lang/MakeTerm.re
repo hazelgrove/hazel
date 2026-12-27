@@ -517,21 +517,20 @@ let return = (wrap, ~lexeme=None, ids, term) => {
   tm;
 };
 
-/* An expression kept whole inside a hole of another sort. Both are built from
+/* A term kept whole inside a hole of another sort. Both are built from
  * the same root tiles, so both carry the same ids, and `return` would record
  * the whitespace around those tiles on each: printing the term then doubles
  * it. The outer term owns it, so the kid gives it up. */
-let hosted_exp = (e: Exp.t): Any.t =>
-  Exp({
-    ...e,
-    annotation: {
-      ...e.annotation,
-      secondary: IdTagged.IdTag.empty_secondary,
-    },
-  });
+let hosted = (t: IdTagged.t('a)): IdTagged.t('a) => {
+  ...t,
+  annotation: {
+    ...t.annotation,
+    secondary: IdTagged.IdTag.empty_secondary,
+  },
+};
 
 /* The items of a signature's body. A stray form was in a hole with its ids
- * (hosted_exp), as an item; flatten_sig puts it into one with an id of its
+ * (hosted), as an item; flatten_sig puts it into one with an id of its
  * own, so the ids are the form's again. */
 let split_sig = (body: Sig.t) => {
   let ids = ref([]);
@@ -858,7 +857,7 @@ let hole_kids = (tm: unsorted): list(Any.t) =>
   switch (rules_of(tm)) {
   /* Rules outside of a `case`, as those in the pattern of
      `case 1 | _ | _ => m => 1 end`, stay together, so that the hole prints
-     their `|` and `=>` back. The whitespace is the hole's (see hosted_exp). */
+     their `|` and `=>` back. The whitespace is the hole's (see hosted). */
   | Some(rules) =>
     let ids = ids(tm);
     [
@@ -901,12 +900,13 @@ let is_hole_label = (t: string) =>
   || Token.is_concave_hole_marker(t)
   || Token.is_llm_hole(t);
 
-/* A construct whose root tiles are all exp-only forms (if/then/else,
-   case/end, ...) stranded in a non-exp context: no typ/pat pattern can
-   match it, so without rerouting it falls to hole() and the tiles are
-   dropped on print. Labels with a mold at the host sort (parens,
+/* A construct whose root tiles are all forms of one sort only, stranded
+   where another is read: an expression's (if/then/else, case/end, ...) in a
+   type or a pattern, a type's (rec/->, poly/->) in an expression. No case of
+   the host sort can match it, so without rerouting it falls to hole() and the
+   tiles are dropped on print. Labels with a mold at the host sort (parens,
    lists, ->) are NOT rerouted — the sorted cases handle those. */
-let is_exp_only_head = (~host: Sort.t, h: head): bool =>
+let is_stranded_head = (~own: Sort.t, ~host: Sort.t, h: head): bool =>
   switch (h) {
   | F(f) =>
     let label = Form.label_of(f);
@@ -915,10 +915,7 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
       switch (Form.base_candidates(label)) {
       | [] => false
       | cands =>
-        List.exists(
-          ~f=((_, m): (Form.t, Mold.t)) => m.out == Sort.Exp,
-          cands,
-        )
+        List.exists(~f=((_, m): (Form.t, Mold.t)) => m.out == own, cands)
         && List.for_all(
              ~f=((_, m): (Form.t, Mold.t)) => m.out != host,
              cands,
@@ -940,10 +937,10 @@ let root_heads: unsorted => list(head) = tm => {
   };
 };
 
-let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
+let is_stranded = (~own: Sort.t, ~host: Sort.t, tm: unsorted): bool =>
   switch (root_heads(tm)) {
   | [] => false
-  | heads => List.for_all(~f=is_exp_only_head(~host), heads)
+  | heads => List.for_all(~f=is_stranded_head(~own, ~host), heads)
   };
 
 /* A kid at the expected sort, else the kid in a cross-sort hole */
@@ -1386,6 +1383,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   let ret = (tm: Exp.term) => (tm, []);
   let hole = unsorted => Exp.hole(hole_kids(unsorted));
   fun
+  | tm when is_stranded(~own=Typ, ~host=Exp, tm) =>
+    /* A type's binder that an operator took out of its type, once the `(`
+       before it is completed: `1 : (a > (rec u -> a), b` */
+    ret(MultiHole([Typ(hosted(typ(tm)))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     // single-tile case
@@ -1728,9 +1729,9 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
   let ret = (term: Pat.term) => (term, []);
   let hole = unsorted => Pat.hole(hole_kids(unsorted));
   fun
-  | tm when all_exp_only(~host=Sort.Pat, tm) =>
+  | tm when is_stranded(~own=Exp, ~host=Pat, tm) =>
     /* see typ_term: exp-only forms stranded in pattern context */
-    ret(MultiHole([hosted_exp(exp(tm))]))
+    ret(MultiHole([Exp(hosted(exp(tm)))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -1910,11 +1911,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   let ret = (term: Typ.term) => (term, []);
   let hole = unsorted => Typ.hole(hole_kids(unsorted));
   fun
-  | tm when all_exp_only(~host=Sort.Typ, tm) =>
+  | tm when is_stranded(~own=Exp, ~host=Typ, tm) =>
     /* exp-only forms stranded in type context (`? : if ? then ? else
        ?` mid-edit) parse as exp inside a hole wrapper, keeping their
        tiles, ids, and shard masks printable */
-    ret(Unknown(Hole(MultiHole([hosted_exp(exp(tm))]))))
+    ret(Unknown(Hole(MultiHole([Exp(hosted(exp(tm)))]))))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
@@ -2241,7 +2242,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
     Sig.hole(kids_of_unsorted(tm));
   };
   fun
-  | tm when all_exp_only(~host=Sort.Sig, tm) =>
+  | tm when is_stranded(~own=Exp, ~host=Sig, tm) =>
     /* see typ_term: an expression's form stranded among signature items
        (`{ let x; w let y }` reads the second `let` as an expression's)
        stays whole inside a hole, keeping its keyword and its marks */

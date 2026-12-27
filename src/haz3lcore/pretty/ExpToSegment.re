@@ -5146,24 +5146,19 @@ let finish =
       };
     };
   let sort = sort_of_any(any);
-  if (Id.Map.is_empty(masks)) {
-    /* An operator that does not fit where it stands, such as one that is a
-       whole term, needs grout for MakeTerm to read it. Run regrout inside
-       heeding_grout so printed (concave, convex) grout pairs in a hole
-       holding an empty hole or unknown type are not cancelled out. */
-    heeding_grout(
-      seg =>
-        (has_pieces(any) ? remold_printed(sort, seg) : seg)
-        |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
-      seg,
-    );
-  } else {
-    /* CanonicalCompletion reads such a text, and adds that itself. */
-    heeding_grout(
-      remold_printed(sort),
-      seg,
-    );
-  };
+  let remolds = has_pieces(any) || !Id.Map.is_empty(masks);
+  /* An operator that does not fit where it stands, such as one that is a whole
+     term, needs grout for MakeTerm to read it, and so do two terms side by side
+     in a definition that lacks its `in` (`let x = 1 x`): what completes that
+     tells where it ends by the grout. Run regrout inside heeding_grout so
+     printed (concave, convex) grout pairs in a hole holding an empty hole or
+     unknown type are not cancelled out. */
+  heeding_grout(
+    seg =>
+      (remolds ? remold_printed(sort, seg) : seg)
+      |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
+    seg,
+  );
 };
 
 /* Display segments must never contain two tile pieces claiming the same
