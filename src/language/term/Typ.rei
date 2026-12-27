@@ -315,8 +315,9 @@ let bind_binders:
   Ctx.t;
 
 /* The same for the binders of a `poly` that is hidden from who reads its body:
-   each has its site, and its written name goes on meaning what it did, so that
-   show_vars_in tags it where that is something else. Already named apart from ctx
+   the written name of each goes on meaning what it did, so that show_vars_in tags
+   it where that is something else. A parameter of a constructor's type, which the
+   program writes, has its site here. Already named apart from ctx
    (under_binder). */
 let bind_unseen: (Ctx.t, list(TPat.t)) => Ctx.t;
 
@@ -401,17 +402,14 @@ type shown_var = {
   /* Set when [written], read where the variable occurs, would mean
      another binding: text to show after it, telling the two apart. For a
      variable with a site, `~` and the start of the site's id, as much of
-     it as tells apart the sites of that name in the types shown together, and
-     a prime for each variable before it that has the same site (that of an
-     implicit `poly` and that of its definition's `typfun` do); otherwise
-     primes, one more for each such binding of the name in the type, and as
-     many as make a name that nothing there has. */
+     it as tells apart the sites of that name in the types shown together;
+     otherwise primes, one more for each such binding of the name in the
+     type, and as many as make a name that nothing there has. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the
-     context, as a type or, for a path's root (`m` in `m.T`), a value. For a
-     variable that is quantified implicitly, where it is first written
-     (IdTagged.place). None for a builtin, for an unbound name, and for a binder
+     context, as a type or, for a path's root (`m` in `m.T`), a value.
+     None for an inserted binder, a builtin, an unbound name or a binder
      whose id was lost (see all_ids_temp). */
   site: option(Id.t),
 };

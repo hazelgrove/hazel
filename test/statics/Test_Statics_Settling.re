@@ -4,6 +4,14 @@ open Test_Statics_Prelude;
 module T = IdTagged.FreshGrammar.Typ;
 module TP = IdTagged.FreshGrammar.TPat;
 
+/* Typed, not read at once: AtOnce reads the binder `?` of a `poly` as a hole
+   left open, which a message prints as nothing. */
+let parse_exp = (text: string): Exp.t =>
+  switch (Haz3lcore.Parser.to_term(text, ~root=Exp)) {
+  | Some(exp) => exp
+  | None => fail("Failed to parse expression: " ++ text)
+  };
+
 /* The message of each of a node's marks, not only of its highest, which is
    the one shown to the user: a mark repeated on a node, or hidden behind
    another, is listed too. */

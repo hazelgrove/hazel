@@ -276,16 +276,12 @@ let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
   };
 };
 
-/* Cast visibility also controls a function's input type. The fixpoint
-   of a recursive binding and implicit quantifiers have their own switches. */
-let displayed = (~settings: ExpToSegment.Settings.t, e) => {
-  let e =
-    settings.show_implicit_quantifiers
-      ? e : ImplicitQuantification.strip_exp(e);
-  let e = settings.show_ascriptions ? e : DHExp.strip_ascriptions(e);
+/* The reader takes a unary minus as integer negation and a capitalized
+   name as a constructor until statics resolves them. */
+let as_read =
+  /* Only statics closes a signature. Its sibling references print as
+     paths and the reader leaves the declarations open. */
   Exp.map_term(
-    /* Only statics closes a signature. Its sibling references print as
-       paths and the reader leaves the declarations open. */
     ~f_typ=
       (continue, t) =>
         switch (t.term) {
@@ -299,46 +295,22 @@ let displayed = (~settings: ExpToSegment.Settings.t, e) => {
         | _ => continue(t)
         },
     ~f_exp=
-      (continue, e) => {
-        let replace = term =>
+      (continue, e) =>
+        switch (e.term) {
+        | UnOp(Float(Minus), x) =>
           continue({
             ...e,
-            term,
-          });
-        switch (e.term) {
-        | Fun(p, body, Some(_), n) when !settings.show_ascriptions =>
-          replace(Fun(p, body, None, n))
-        | Let(p, { term: FixF(bound, def, _), _ }, body)
-            when
-              settings.hide_fixpoints
-              && Pat.fast_equal(
-                   StaticsBase.without_inserted_casts(p),
-                   StaticsBase.without_inserted_casts(bound),
-                 ) =>
-          replace(Let(p, def, body))
-        | Asc(x, t) when Ascriptions.says_nothing_new(x, t) => continue(x)
-        /* Readers take a unary minus as integer negation until statics.
-           Where the operand does not tell, the print spells it as subtraction
-           from negative zero (including the sign, for 0.0). */
-        | UnOp(Float(Minus), x) =>
-          if (ExpToSegment.is_float_by_form(x)) {
-            replace(UnOp(Int(Minus), x));
-          } else {
-            let zero =
-              IdTagged.FreshGrammar.Exp.(un_op(Int(Minus), float(0.0)));
-            replace(BinOp(Float(Minus), zero, x));
+            term: UnOp(Int(Minus), x),
+          })
+        | Var(name) when Token.is_ctr(name) => {
+            ...e,
+            term: Constructor(name, None),
           }
-        /* A use of a module reads as a constructor until statics. */
-        | Var(name) when Token.is_ctr(name) =>
-          replace(Constructor(name, None))
-        /* Any other form is promised as it stands. One that prints as another
-           fails the law until it has a rule here. */
+        /* Other forms must survive the round trip. */
         | _ => continue(e)
-        };
-      },
-    e,
+        },
+    _,
   );
-};
 
 /* Elaboration has made each module definition a let. The reader knows
    module names as such only at the binder. Use the conversion statics uses
@@ -406,8 +378,10 @@ let elaboration_reads_back =
   /* A type written out by statics reads back by its name in scope.
      The naming laws check that the name still denotes that type. */
   let expected =
-    displayed(~settings, elab)
-    |> Naming.exp(ExpToSegment.in_scope_everywhere);
+    ExpToSegment.displayed(~settings, Exp(elab))
+    |> Any.is_exp
+    |> Option.value_exn
+    |> as_read;
   let check = (parser, read) => {
     let again = print(read);
     let same = Printed.equal.exp(expected, module_bindings(read));
@@ -431,12 +405,22 @@ let elaboration_reads_back =
      sum. Check its meaning even when the fast reader gives up. For the
      second print use that reader, which restores them from the text. */
   let menhir = Test_MenhirFuzz.menhir_parse(text);
+  if (Option.is_none(menhir) && !Programs.has_quotation(editor)) {
+    QCheck.Test.fail_reportf("Menhir declined quotation-free print %s", text);
+  };
   Option.iter(menhir, ~f=ast =>
     if (!Printed.equal.exp(editor, ast)) {
       QCheck.Test.fail_reportf("Menhir disagrees on %s", text);
     }
   );
-  let fast = FastParse.of_text(~root=Exp, text);
+  /* Programs can include folded values. Use the same projector reader
+     as PersistentZipper.parse_text. */
+  let fast =
+    FastParse.of_text(
+      ~materialize=Triggers.invoked_projector,
+      ~root=Exp,
+      text,
+    );
   Option.iter(fast, ~f=seg => check("FastParse", MakeTerm.go(seg).term));
   (Option.is_some(menhir), Option.is_some(fast));
 };

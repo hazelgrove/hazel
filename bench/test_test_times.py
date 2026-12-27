@@ -156,7 +156,7 @@ class ReadTimes(unittest.TestCase):
                 self.assertEqual(tt.limits(argparse.Namespace(numbers=args.out)), 0)
 
     def test_module_names(self):
-        for step in ("test/.haz3ltest.eobjs/jsoo/dune__exe__Test_Editing.cmo.js",
+        for step in ("test/.hazelTests.objs/byte/hazelTests__Test_Editing.cmo",
                      "test/Test_Editing.re.pp.ml"):
             self.assertEqual(tt.module_of(step), "Test_Editing")
         self.assertEqual(tt.module_of("test/haz3ltest.bc.js"), "haz3ltest.bc.js")
@@ -219,6 +219,44 @@ class Compare(unittest.TestCase):
         self.assertTrue(tt.told(run))
         self.assertIn("10.0% more than on dev (200.0 s), +7.0 s from what is new or gone",
                       tt.sentence([run]))
+
+    def test_slow_tests_that_are_new_or_got_slower(self):
+        base = numbers({"slower": .3, "noise": .5, "was slow": 2, "small": .1, "gone": 3}, 100)
+        head = numbers({"slower": .9, "noise": .7, "was slow": 2.9, "small": .4,
+                        "new": 1.2, "new and small": .5, "new, just over": .7}, 100)
+        self.assertEqual(tt.slow_tests([base], head), [
+            {"name": "new", "secs": 1.2}, {"name": "slower", "secs": .9, "baseSecs": .3}])
+        text = tt.summary(head, base, tt.compare_numbers(base, head), [base])
+        self.assertIn("at most 0.5 s (test/README.md). New or slower ones clearly over that: "
+                      "new 1.2 s (new); slower 0.9 s (dev 0.3 s)", text)
+        self.assertIn("clearly over that: none", tt.summary(base, base, [], [base]))
+        # at the speed of dev's machine, which is twice as fast
+        slow = numbers({"new": .9, "slower": .9}, 200, rate=tt.REFERENCE_RATE / 2)
+        self.assertEqual(tt.slow_tests([numbers({"slower": .3}, 100)], slow), [])
+        # as slow as in some recent run of dev
+        self.assertEqual(tt.slow_tests([base, numbers({"slower": .7, "new": .9}, 100)], head), [])
+        # nothing to say what is new, and no more names than a finding can hold
+        self.assertEqual(tt.slow_tests([], head), [])
+        many = tt.slow_tests([base], numbers({f"t{i}": 1 + i for i in range(40)}, 100))
+        self.assertEqual((len(many), many[0]["name"]), (tt.SLOW_TESTS_NAMED, "t39"))
+
+    def test_the_check_run_names_the_slow_tests(self):
+        base, head = numbers({"a": .3}, 100), numbers({"a": .3, "new": 1.2}, 101)
+        sent = []
+
+        def gh(path, *_, stdin=None):
+            if stdin:
+                sent.append(json.loads(stdin))
+            return {"artifacts": [{"name": "test-times-k-h", "created_at": "1"}]}
+        with mock.patch.object(tt, "gh", gh), mock.patch.object(tt, "download", lambda *_: head), \
+                mock.patch.object(tt, "dev_commits", lambda *_: []), \
+                mock.patch.object(tt, "stored", lambda *_: [base]), \
+                mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            tt.compare(argparse.Namespace(repo="r", run_id="1", dev="dev", check=True))
+        data = json.loads(sent[0]["output"]["text"])
+        self.assertEqual((data["version"], data["slowTestSecs"], data["slowTests"]),
+                         (1, .5, [{"name": "new", "secs": 1.2}]))
 
     def test_a_slower_machine_is_no_difference(self):
         base, head = numbers({"a": 10}, 200, rate=4e9), numbers({"a": 15}, 300, rate=8e9 / 3)

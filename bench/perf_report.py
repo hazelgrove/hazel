@@ -137,6 +137,39 @@ def editor_sides(base, head, measure):
     return b, measure("head")
 
 
+# Round-validation failure statuses returned by incr_round_status.
+INCR_ROUND_FAILURES = {
+    "timing": "invalid timing samples",
+    "counts": "invalid counts",
+    "edit": "edit mismatch",
+    "count_mismatch": "count mismatch",
+}
+# Status prefixes that always mean a bug on the head (crashes/mismatches from
+# perf_work.re and perf_incr.re, plus round-validation failures above) rather
+# than an ordinary skipped program.
+HEAD_BROKEN_PREFIXES = ("error:", "mismatch:", *INCR_ROUND_FAILURES.values())
+
+
+def head_broken(h):
+    """A head status that is always a bug on the head (a crash, an
+    incremental/from-scratch mismatch, or inconsistent rounds), not a
+    program the harness simply skips."""
+    statuses = h.get("round_statuses") or [h["status"]]
+    return any(s.startswith(HEAD_BROKEN_PREFIXES) for s in statuses)
+
+
+def as_read(b, h):
+    """The base's result for a program, given the head's. Both sides run the
+    head's programs, so a base with more static errors than the head (syntax
+    the PR adds, say) evaluated another program than the head did: its
+    result is nothing to compare with, unless the head itself crashed or
+    mismatched."""
+    if (not head_broken(h)
+            and b.get("static_errors", 0) > h.get("static_errors", float("inf"))):
+        return {**b, "status": "static-errors", "steps": None}
+    return b
+
+
 def head_failed_where_base_ran(base, head):
     return base["status"] == "ok" and head["status"] == "failed"
 
@@ -194,6 +227,7 @@ def compare_work(base, head):
     for program in sorted(set(base) | set(head)):
         b = base.get(program, {"status": "absent", "steps": None})
         h = head.get(program, {"status": "absent", "steps": None})
+        b = as_read(b, h)
         row = {"program": program, "base": b["steps"], "head": h["steps"],
                "base_status": b["status"], "head_status": h["status"],
                "significant": False}
@@ -259,20 +293,26 @@ INCR_COUNTS = ("statics", "prev_steps", "scratch_steps", "incr_steps",
 INCR_TIMES = ("scratch_ms", "incr_ms")
 
 
+# How perf_incr.re's status starts where evaluating with the cache and from
+# scratch give different results: a fault in the evaluator, not a measurement.
+STALE = "mismatch: "
+
+
 def incr_round_status(p, kept):
     """Validate a run against the first successful round, before pooling."""
     if p["status"] != "ok":
         return p["status"]
     if not p.get("scratch_ms") or len({len(p.get(k, [])) for k in INCR_TIMES}) != 1:
-        return "invalid timing samples"
+        return INCR_ROUND_FAILURES["timing"]
     if not all(isinstance(p.get(k), int) for k in INCR_COUNTS):
-        return "invalid counts"
+        return INCR_ROUND_FAILURES["counts"]
     if "literal" not in kept:
         return "ok"
     if kept["literal"] != p["literal"]:
-        return "edit mismatch"
+        return INCR_ROUND_FAILURES["edit"]
     changed = [f"{k} {kept[k]} → {p[k]}" for k in INCR_COUNTS if kept[k] != p[k]]
-    return "count mismatch (" + ", ".join(changed) + ")" if changed else "ok"
+    return (f"{INCR_ROUND_FAILURES['count_mismatch']} (" + ", ".join(changed) + ")"
+            if changed else "ok")
 
 
 def add_incr_round(side, programs):
@@ -286,6 +326,13 @@ def add_incr_round(side, programs):
             "round_ratios": []})
         statuses = kept["round_statuses"]
         statuses.append(incr_round_status(p, kept))
+        if p["status"].startswith(STALE):
+            # A fault in one round is a fault. Older harnesses give no details.
+            kept.setdefault("stale", {
+                "program": name, "what": p["status"][len(STALE):],
+                "literal": p.get("literal"), "difference": p.get("difference")})
+        if "static_errors" in p:
+            kept["static_errors"] = p["static_errors"]
         if statuses[-1] == "ok" and "literal" not in kept:
             kept.update({k: p[k] for k in ("literal", *INCR_COUNTS)})
         if len(set(statuses)) == 1:
@@ -343,14 +390,22 @@ def incr_aggregate(rows, side):
 
 
 def compare_incr(base, head):
+    """A wrong result (`stale`) is a finding of its own: it stands even if a
+    later round stopped, so that the comparison as a whole was not made."""
+    stale = {key: [p["stale"] for _, p in sorted(side.get("programs", {}).items())
+                   if "stale" in p]
+             for key, side in (("base", base), ("head", head))}
     if base["status"] != "ok" or head["status"] != "ok":
-        return not_made(base, head)
+        made = not_made(base, head)
+        return {**made, "stale": stale,
+                "significant": made["significant"] or bool(stale["head"])}
     rows = []
     skipped = {}
     names = sorted(set(base["programs"]) | set(head["programs"]))
     for program in names:
         b = base["programs"].get(program, {"status": "absent"})
         h = head["programs"].get(program, {"status": "absent"})
+        b = as_read(b, h)
         if b["status"] != "ok" and h["status"] != "ok":
             status = h["status"] if b["status"] == h["status"] else (
                 f"base {b['status']}, head {h['status']}")
@@ -413,8 +468,10 @@ def compare_incr(base, head):
     ratio_significant = (rounds >= TIME_MIN_ROUNDS and ratio_pct is not None
                          and abs(ratio_pct) > TIME_PCT and disjoint)
     return {
-        "available": any(r["base"] for r in rows),
+        # A wrong result is something found, even if no program could be timed.
+        "available": any(r["base"] for r in rows) or bool(stale["head"]),
         "rounds": rounds,
+        "stale": stale,
         "programs": rows,
         "skipped": skipped,
         "round_statuses": round_statuses,
@@ -424,7 +481,9 @@ def compare_incr(base, head):
         "ratio_pct": ratio_pct,
         "ratio_disjoint": disjoint,
         "ratio_significant": ratio_significant,
-        "significant": ratio_significant or any(r["significant"] for r in rows),
+        # A wrong result on the head counts even if the base has it too.
+        "significant": (ratio_significant or bool(stale["head"])
+                        or any(r["significant"] for r in rows)),
     }
 
 
@@ -757,9 +816,37 @@ def fmt_rel(b, h):
     return "–" if not b or h is None else fmt_pct(100.0 * (h - b) / b)
 
 
+def render_stale(stale, lines):
+    """The programs whose results the cache changes, before any number."""
+    head, base = stale["head"], stale["base"]
+    if head:
+        known = {s["program"] for s in base}
+        lines.append(f"**❌ Wrong results on the head: after an edit, {n_programs(len(head))} "
+                     "give another result with the cache than from scratch.** "
+                     "`make test-perf`, a step of the required `Fast checks`, fails on this.")
+        lines.append("")
+        for s in head:
+            edit = f", after the edit {code(s['literal'])}" if s["literal"] else ""
+            detail = f": {code(s['difference'])}" if s["difference"] else ""
+            lines.append(f"- {code(s['program'])}{edit}, in the {md(s['what'])}{detail}"
+                         + (" (on the base too)" if s["program"] in known else ""))
+        lines.append("")
+    gone = [s for s in base if s["program"] not in {h["program"] for h in head}]
+    if gone:
+        lines.append("Wrong results with the cache on the base, and not on the head: "
+                     + ", ".join(code(s["program"]) for s in gone) + ".")
+        lines.append("")
+
+
+def n_programs(n, kind=""):
+    return f"{n} {kind}program{'s' if n != 1 else ''}"
+
+
 def render_incr(incr, lines, full, harness):
     lines.append("### Incremental re-evaluation")
     lines.append("")
+    if "stale" in incr:
+        render_stale(incr["stale"], lines)
     if not incr["available"]:
         lines.append(unavailable(incr, harness))
         lines.append("")
@@ -963,6 +1050,11 @@ def render_timings(timings, lines, harness):
         lines.append("")
 
 
+def wrong_results(m):
+    """The programs whose results the head's cache changes, in comparison m."""
+    return {s["program"] for s in m.get("stale", {}).get("head", [])}
+
+
 def summary(report):
     """The significant findings, one phrase each."""
     sig = []
@@ -971,17 +1063,26 @@ def summary(report):
         if not m["significant"]:
             continue
         if not m["available"]:
-            how = ("timed out" if failure_kind(m["head"]["failure"]) == "timeout"
-                   else "crashed")
-            sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
+            wrong = len(wrong_results(m))
+            if wrong:
+                sig.append(f"{NAME[key]} (❌ wrong results in {n_programs(wrong)})")
+            if head_failed_where_base_ran(m["base"], m["head"]):
+                how = ("timed out" if failure_kind(m["head"]["failure"]) == "timeout"
+                       else "crashed")
+                sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
         elif key == "editor":
             sig.append(NAME[key])
         elif key == "time":
             n = sum(1 for r in m["benchmarks"] if r["significant"])
             sig.append(f"{NAME[key]} ({n} benchmark{'s' if n != 1 else ''})")
         else:
-            n = sum(1 for r in m["programs"] if r["significant"])
-            parts = ([f"{n} program{'s' if n != 1 else ''}"] if n else []) + (
+            # A wrong result also leaves the program without a measurement on
+            # the head, which is significant by itself: count it once.
+            wrong = wrong_results(m)
+            n = sum(1 for r in m["programs"]
+                    if r["significant"] and r["program"] not in wrong)
+            parts = ([f"❌ wrong results in {n_programs(len(wrong))}"] if wrong else []) + (
+                [n_programs(n, "other " if wrong else "")] if n else []) + (
                 ["the median time ratio"] if m.get("ratio_significant") else [])
             sig.append(f"{NAME[key]} ({', '.join(parts)})")
     return sig
@@ -990,8 +1091,9 @@ def summary(report):
 def not_compared(report):
     """The names of the comparisons that were not made. A head that failed
     where the base ran is in `summary` instead."""
-    return [NAME[key] for key in NAME
-            if not (report[key]["available"] or report[key]["significant"])]
+    return [NAME[key] for key, m in ((key, report[key]) for key in NAME)
+            if not m["available"] and not (
+                "base" in m and head_failed_where_base_ran(m["base"], m["head"]))]
 
 
 # The harnesses, and the comparisons each one's bundle is needed for.
@@ -1048,6 +1150,8 @@ def verdict(report):
     comment's findings then stay); "true" if anything is significant; "false" if
     everything was compared, or "incomplete: " and the names of what was not,
     in which case an alert must not be resolved."""
+    if wrong_results(report["incr"]):
+        return "true"
     if nothing_compared(report):
         return "unmeasured"
     if summary(report):
@@ -1206,7 +1310,12 @@ def main():
         print(f"::error::Not measured: {failure['message']}", flush=True)
         for log in failure["logs"]:
             print(f"--- end of {log['name']} ---\n{log['tail']}", flush=True)
-    if report["failures"]:
+    # The one finding that fails the run: not a measurement, but a wrong result.
+    wrong = sorted(wrong_results(incr))
+    for program in wrong:
+        print(f"::error::Wrong result with the evaluator's cache after an edit: {program}",
+              flush=True)
+    if report["failures"] or wrong:
         sys.exit(1)
 
 

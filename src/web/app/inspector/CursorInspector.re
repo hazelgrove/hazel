@@ -2001,10 +2001,10 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
     | MultiHole(_)
     | Asc(_) => div_ok([text(Cls.show(cls))])
     }
+  | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
-      BadToken(_) | IsMulti | InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
-      BuiltinError(_) |
+      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
       Free(_) |
       IsBadPartialAp(_) |
       InexhaustiveMatch(_) |

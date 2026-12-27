@@ -10,7 +10,7 @@ let module_ref = (name: string): group =>
     expandable_id: None,
     explanation:
       sprintf(
-        "`%s` names a module, and the path starting at it reads the module's members: `%s.T` is its type member `T`.",
+        "`%s` names a module. The path `%s.T` reads the type member `T` from its definition or signature declaration.",
         name,
         name,
       ),
