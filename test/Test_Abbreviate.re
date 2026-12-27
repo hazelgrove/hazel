@@ -928,6 +928,106 @@ let count_renders = renders => {
     utility.exp_to_seg(~inline, exp);
   },
 };
+/* Use evaluated tuples. Parsing a record here adds Parens and exercises
+   a different search from the one used for a list of samples. */
+module E = IdTagged.FreshGrammar.Exp;
+let values = xs => E.list_lit(~ty=Typ.unsettled, xs);
+let displayed = (width, x) =>
+  fst(ProbeUtil.abbreviated_seg_of(utility, width, x))
+  |> utility.seg_to_string;
+let long_name = E.string("Alexandria the Great");
+let field_search_tests = {
+  let row = (name, n) =>
+    E.tuple_entries([E.labeled("name", name), E.labeled("id", E.int(n))]);
+  let rows = values([row(long_name, 0), row(E.string("Bob"), 1)]);
+  let strings = (a, b) =>
+    E.tuple_entries([E.labeled("a", a), E.labeled("b", E.string(b))]);
+  let fields = (count, long) =>
+    E.tuple_entries(
+      List.init(count, ~f=i =>
+        E.labeled(
+          String.of_char(Char.of_int_exn(97 + i)),
+          i == long ? long_name : E.int(i + (long == 0 ? 0 : 1)),
+        )
+      ),
+    );
+  let contains = (name, width, x, substring) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let shown = displayed(width, x);
+        check(bool, shown, true, String.is_substring(shown, ~substring));
+      },
+    );
+  [
+    contains("a list opens the first record", 30, rows, "Alex"),
+    contains("a narrow list opens the first record", 15, rows, "="),
+    contains(
+      "a short last string does not hide the first field",
+      30,
+      values([strings(long_name, "x"), strings(E.string("Bob"), "y")]),
+      "Alex",
+    ),
+    contains(
+      "a narrow list keeps the leading id",
+      16,
+      values(
+        List.init(2, ~f=i =>
+          E.tuple_entries([
+            E.labeled("id", E.int(i)),
+            E.labeled("name", E.string(i == 0 ? "Alexandria" : "Bob")),
+          ])
+        ),
+      ),
+      "id=0",
+    ),
+    contains("nine fields still share space", 30, fields(9, 0), "e=4"),
+    contains("a long second field is opened", 25, fields(9, 1), "b="),
+  ];
+};
+let prefix_tests = {
+  let uneven = (first, second, rest) =>
+    values([first, second, ...List.init(98, ~f=_ => rest())]);
+  let prefix = (name, width, x, expected) =>
+    test_case(name, `Quick, () =>
+      check(string, name, expected, displayed(width, x))
+    );
+  let big = "1234567890123456789012345678";
+  let text = String.make(26, 'b');
+  [
+    prefix(
+      "short strings after a long one",
+      60,
+      uneven(E.string("a"), E.string(text), () => E.string("c")),
+      {|["a", "|} ++ text ++ {|", "c", "c", "c", …+95]|},
+    ),
+    prefix(
+      "short numbers after a long one",
+      50,
+      uneven(E.int(1), E.big_int(Util.Bigint.of_string(big)), () =>
+        E.int(1)
+      ),
+      "[1, " ++ big ++ ", 1, 1, 1, …+95]",
+    ),
+    prefix(
+      "two strings can show a final prefix",
+      25,
+      values([E.string("Alexandria"), E.string("Alexandria")]),
+      {|["Alexandria", "Alexan…"]|},
+    ),
+    test_case("cutting a list leaves its hidden type unknown", `Quick, () =>
+      switch (
+        fst(ProbeUtil.abbreviate(utility, 8, AtOnce.exp("[100, 200, 300]"))).
+          term
+      ) {
+      | ListLit((_, { term: Unknown(_), _ })) => ()
+      | _ => fail("expected a list with an unknown element type")
+      }
+    ),
+  ];
+};
+
 let wider_tests = [
   test_case("the last string can show more than a count", `Quick, () =>
     check(
@@ -2054,7 +2154,9 @@ let closure_tests = [
 
 let tests = (
   "Abbreviate",
-  closure_tests
+  field_search_tests
+  @ prefix_tests
+  @ closure_tests
   @ number_tests
   @ colour_tests
   @ float_tests
