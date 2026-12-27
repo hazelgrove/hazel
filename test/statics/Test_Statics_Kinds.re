@@ -911,10 +911,10 @@ let through_a_type_function =
     )
   );
 
-/* So is a wrong application, but that is the error it has. */
-let from_a_wrong_application =
+/* A wrong application or a broken type keeps its own error. */
+let from_a_wrong_type =
   Alcotest.test_case(
-    "What is taken from a wrong application has the application's error",
+    "A type that entries are taken from keeps its own error",
     `Quick,
     () =>
     List.iter(
@@ -926,6 +926,10 @@ let from_a_wrong_application =
         (
           "type P(a) = (b=a) in 1 : P(Int, Int).b",
           ["Type parameter application: TypParamApplyArityMismatch"],
+        ),
+        (
+          "1 : (Int Int).a",
+          ["Broken type: TypParseFailure", "Parenthesized type: TypParseFailure"],
         ),
         ("1 : ?.a", []),
         ("1 : ?(Int).a", []),
@@ -945,5 +949,5 @@ let tests = (
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
-  @ [through_a_fold, through_a_type_function, from_a_wrong_application],
+  @ [through_a_fold, through_a_type_function, from_a_wrong_type],
 );

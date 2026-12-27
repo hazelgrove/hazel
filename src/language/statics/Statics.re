@@ -5089,6 +5089,7 @@ and resolved_utyp_to_info_map_once =
     };
     switch (expects, utyp.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
+    | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (
         TypeExpected | AnyKindExpected | ProductExpected,
         ProdProjection(pty, l),
@@ -5197,7 +5198,6 @@ and resolved_utyp_to_info_map_once =
       }
     | (ProductExpected, _) => has_entries(ty => Message.Type(ty))
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
-    | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
     | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
       ok(Message.Variant(TyVar.written(name), sum_ty))
