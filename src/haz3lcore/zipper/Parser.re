@@ -38,6 +38,14 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
+    /* Type a single token to transfer the probed hole's id.
+       Keep the linear splice for longer programs. */
+    let fills = (
+      fun
+      | Some(Piece.Grout(g)) => Zipper.has_manual(z, g.id)
+      | _ => false
+    );
+    let (l, r) = Siblings.neighbors(z.relatives.siblings);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
     let z =
@@ -57,7 +65,10 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
         Token.is_potential_token(Token.append(last_char, t))
       );
-    left || right;
+    left
+    || right
+    || (fills(l) || fills(r))
+    && Token.is_potential_token(text);
   };
 };
 
@@ -125,13 +136,15 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
 
 /* Type the first of `cs`, without auto_indent, so that the input is reproduced
    faithfully, with no spaces added. Also what was typed and what is left. */
-let type_keys = (~name: string, ~root, z: Zipper.t, cs: list(string)) => {
+let type_keys =
+    (~loading=false, ~name: string, ~root, z: Zipper.t, cs: list(string)) => {
   let (keys, rest) = next_keys(z, cs);
   let z =
     try(
       keys == ["\r"]
         ? Some(z)
         : Settle.type_text(
+            ~loading,
             ~auto_indent=false,
             [String.concat(keys)],
             z,
@@ -151,6 +164,7 @@ let type_keys = (~name: string, ~root, z: Zipper.t, cs: list(string)) => {
 let to_zipper =
     (
       ~root,
+      ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
       str: string,
@@ -161,7 +175,7 @@ let to_zipper =
     | [] => Some(z)
     | [_, ..._] =>
       /* No bind: it would leave a frame on the stack for each key. */
-      switch (type_keys(~name="to_zipper", ~root, z, cs)) {
+      switch (type_keys(~loading, ~name="to_zipper", ~root, z, cs)) {
       | None => None
       | Some((z, _, cs)) => go(z, cs)
       }
@@ -355,7 +369,7 @@ let split_settled =
    last time. What triggers made of the text, such as a probe, is kept beside
    the pieces. */
 let read_in_pieces =
-    (~min_segment_size=100, str: string, ~root)
+    (~min_segment_size=100, ~loading=false, str: string, ~root)
     : option((list(Segment.t), Refractors.t)) => {
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
@@ -366,7 +380,7 @@ let read_in_pieces =
       let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Some((List.rev([final_seg, ...settled]), z.refractors));
     | [_, ..._] =>
-      switch (type_keys(~name="to_segment", ~root, z, cs)) {
+      switch (type_keys(~loading, ~name="to_segment", ~root, z, cs)) {
       | None => None
       | Some((z, keys, cs)) =>
         let chars = chars_since_split + List.length(keys);
@@ -391,9 +405,9 @@ let to_pieces = (~min_segment_size=?, str, ~root) =>
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
-let read_segment = (~min_segment_size=?, str, ~root) => {
+let read_segment = (~min_segment_size=?, ~loading=false, str, ~root) => {
   let+ (pieces, { manuals, _ }) =
-    read_in_pieces(~min_segment_size?, str, ~root);
+    read_in_pieces(~min_segment_size?, ~loading, str, ~root);
   (join_pieces(pieces), manuals);
 };
 
