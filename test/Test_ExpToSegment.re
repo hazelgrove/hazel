@@ -3664,78 +3664,158 @@ let hidden_fixpoint_tests = (
   ),
 );
 
-/* [text] with the space after each type application's closing `>` taken out.
-   A type has no `>` but that of an arrow. */
-let squeeze_closing_angles = (text: string): string => {
-  let out = Stdlib.Buffer.create(String.length(text));
-  let n = String.length(text);
-  let rec go = (i, inside) =>
-    if (i < n) {
-      let c = text.[i];
-      Stdlib.Buffer.add_char(out, c);
-      let at = k => i + k >= 0 && i + k < n ? Some(text.[i + k]) : None;
-      switch (c) {
-      | '<' when Option.equal(Char.equal, at(-1), Some('@')) =>
-        go(i + 1, true)
-      | '>' when inside && !Option.equal(Char.equal, at(-1), Some('-')) =>
-        let rec skip = j =>
-          j < n && Char.is_whitespace(text.[j]) ? skip(j + 1) : j;
-        go(skip(i + 1), false);
-      | _ => go(i + 1, inside)
-      };
-    };
-  go(0, false);
-  Stdlib.Buffer.contents(out);
-};
+/* A closing `>` and a following `=` or `.` are one token to the reader. Every
+   left operand that can end in a type application, before everything that
+   can follow it. */
+module AfterAngle = {
+  module F = IdTagged.FreshGrammar;
+  let x = () => F.Exp.var("x");
+  let m = () => F.Exp.typ_ap(F.Exp.var("m"), F.Typ.int());
+  let hole = parts => F.Exp.multi_hole(List.map(parts, ~f=e => Grammar.Exp(e)));
+  let bin = (op, l, r) => Exp.fresh(BinOp(op, l, r));
 
-/* A type application with something after it that may begin with `=` or `.`. */
-let arb_after_angle = {
-  let part = QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ());
-  QCheck.map(
-    ~rev=_ => failwith("no reverse"),
-    ((f, x, form)) => {
-      module F = IdTagged.FreshGrammar;
-      let m = F.Exp.typ_ap(f, F.Typ.int());
-      let equals = l => Exp.fresh(BinOp(Poly(Equals), l, x));
-      switch (form) {
-      | 0 => equals(m)
-      | 1 => Exp.fresh(BinOp(Float(Equals), m, x))
-      | 2 => equals(Exp.fresh(BinOp(Int(Plus), x, m)))
-      | 3 => F.Exp.dot(m, F.Label.label("a"))
-      | _ => F.Exp.tuple_extension(m, x)
-      };
-    },
-    QCheck.triple(part, part, QCheck.int_bound(4)),
-  )
-  |> QCheck.set_print(defensive_print);
-};
+  let lefts: list(unit => Exp.t) =
+    [
+      m,
+      () => bin(Int(Plus), x(), m()),
+      () => bin(Bool(And), x(), m()),
+      () => hole([x(), m()]),
+      () => Exp.fresh(Ap(Reverse, m(), x())),
+      () => Exp.fresh(Fun(Pat.fresh(Wild), m(), None, None)),
+      () => Exp.fresh(If(x(), x(), m())),
+      () => Exp.fresh(Let(Pat.fresh(Var("y")), x(), m())),
+      () => F.Exp.cons(~ty=F.Typ.unknown(Internal), x(), m()),
+      () => F.Exp.list_concat(~ty=F.Typ.unknown(Internal), x(), m()),
+      () => F.Exp.tuple_extension(x(), m()),
+      () => Exp.fresh(Seq(x(), m())),
+      () => F.Exp.tuple([x(), m()]),
+      () => Exp.fresh(UnOp(Int(Minus), m())),
+      /* `-.` is not here: it prints as `-0.0 -. m`, another form. */
+      () => Exp.fresh(UnOp(Bool(Not), m())),
+    ];
 
-/* The space after a closing angle is not what keeps it apart: the print reads
-   as the same program without it. */
-let space_after_angle_is_free = (e: Exp.t): bool => {
-  let text = defensive_print(e);
-  let read = text =>
+  /* Those that may begin with `=` or `.`, and two that may not. */
+  let quick_followers: list(Exp.t => Exp.t) = [
+    l => bin(Poly(Equals), l, x()),
+    l => bin(Float(Equals), l, x()),
+    l => bin(Int(Plus), l, x()),
+    l => F.Exp.dot(l, F.Label.label("a")),
+    l => F.Exp.tuple_extension(l, x()),
+    l => hole([l, x()]),
+    /* `l` where a label stands, before the label's `=` */
+    l =>
+      F.Exp.tuple_entries([
+        F.Exp.labeled'(F.Label.multi_hole([Exp(l)]), x()),
+      ]),
+  ];
+
+  let all_followers =
+    quick_followers
+    @ List.map(Operators.all_of_op_bin, ~f=(op, l) => bin(op, l, x()));
+
+  /* The only type is Int. */
+  let without_the_space =
+    String.substr_replace_all(~pattern="Int > ", ~with_="Int >");
+
+  let reads_as = (program: Exp.t, text: string): bool =>
     switch (Typed.read(text)) {
-    | Some(term) => holes_as_text(term)
-    | None => QCheck.Test.fail_reportf("Doesn't read: %s", text)
+    | Some(term) => Printed.equal.exp(program, term)
+    | None => false
     };
-  let squeezed = squeeze_closing_angles(text);
-  Printed.equal.exp(read(text), read(squeezed))
-  || QCheck.Test.fail_reportf("Read otherwise: %s\nthan: %s", squeezed, text);
-};
 
-let arb_closing_angle =
-  QuickAndSlow.law(
-    ~quick=20,
-    ~count=300,
-    "ExpToSegment: the space after a closing angle is free",
-    arb_after_angle,
-    space_after_angle_is_free,
-  );
+  /* [text] without one pair of parentheses that closes right after a
+     closing angle, for each such pair. */
+  let each_pair_dropped = (text: string): list(string) => {
+    let rec opening = (i, depth) =>
+      switch (text.[i]) {
+      | '(' when depth == 0 => i
+      | '(' => opening(i - 1, depth - 1)
+      | ')' => opening(i - 1, depth + 1)
+      | _ => opening(i - 1, depth)
+      };
+    String.to_list(text)
+    |> List.filter_mapi(~f=(j, c) =>
+         Char.equal(c, ')') && j > 0 && Char.equal(text.[j - 1], '>')
+           ? {
+             let i = opening(j - 1, 0);
+             Some(
+               String.prefix(text, i)
+               ++ String.sub(text, ~pos=i + 1, ~len=j - i - 1)
+               ++ String.drop_prefix(text, j + 1),
+             );
+           }
+           : None
+       );
+  };
+
+  /* The print reads as the program, with or without the space after a
+     closing angle. */
+  let space_is_free = (e: Exp.t): option(string) => {
+    let text = defensive_print(e);
+    [text, without_the_space(text)]
+    |> List.find(~f=text => !reads_as(e, text));
+  };
+
+  /* Known failing: `x ... (m @< Int >)` needs no parentheses. Dev prints it
+     so too: the printer parenthesizes the operands of `...` as a dot's, though
+     the reader takes `...` as loosely as `+`. */
+  let known_needless = "x ... (m @< Int >)";
+
+  /* No parentheses that close right after a closing angle can be left out. */
+  let parens_are_needed = (e: Exp.t): option(string) => {
+    let text = defensive_print(e);
+    let needless =
+      each_pair_dropped(text)
+      |> List.count(~f=dropped => reads_as(e, without_the_space(dropped)));
+    let known =
+      String.is_substring(text, ~substring=known_needless) ? 1 : 0;
+    needless > known ? Some(text) : None;
+  };
+
+  /* Once this fails, the known failing example and its excuse go. */
+  let known_test =
+    test_case("known failing: " ++ known_needless, `Quick, () => {
+      let e = F.Exp.tuple_extension(x(), m());
+      check(string, "printed", known_needless, defensive_print(e));
+      check(
+        bool,
+        "reads the same without them",
+        true,
+        reads_as(e, "x ... m @< Int >"),
+      );
+    });
+
+  let law = (name, speed, followers, property: Exp.t => option(string)) =>
+    test_case(name, speed, () =>
+      check(
+        list(string),
+        name,
+        [],
+        List.concat_map(followers, ~f=follow =>
+          List.filter_map(lefts, ~f=left => property(follow(left())))
+        ),
+      )
+    );
+
+  let tests = [
+    known_test,
+    ...List.concat_map(
+      [
+        ("the space after a closing angle is free", space_is_free),
+        ("parentheses after a closing angle are needed", parens_are_needed),
+      ],
+      ~f=((name, property)) =>
+      [
+        law(name, `Quick, quick_followers, property),
+        law(name ++ ", every operator", `Slow, all_followers, property),
+      ]
+    ),
+  ];
+};
 
 let property_tests = (
   "Round-Trip: Property",
-  arb_segment_fixpoint @ arb_perturbed_fixpoint @ arb_closing_angle,
+  arb_segment_fixpoint @ arb_perturbed_fixpoint @ AfterAngle.tests,
 );
 
 /* pad_ids: padding/replacement ids must be derived, not minted —
