@@ -286,6 +286,23 @@ let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
   @ [
+    test_case("A recursive let gives each label its own type behind a ?", `Quick, () =>
+      parse_and_evaluate_test(
+        {|""|},
+        {|let ((b=g, a=(f : Int -> Int)) : ?) : (a=?, b=?) =
+            (a=fun n -> if n == 0 then 0 else f(n - 1),
+             b=fun s -> if s == "" then "" else g(""))
+          in g("x")|},
+      )
+    ),
+    runs(
+      "the opposite order behind a ? from the expected type",
+      {|""|},
+      {|let r : (a=?, b=?) = fix ((b=g, a=(f : Int -> Int)) : ?) ->
+          (a=fun n -> if n == 0 then 0 else f(n - 1),
+           b=fun s -> if s == "" then "" else g(""))
+        in r.b("x")|},
+    ),
     runs_in_pair("an unexpected label", "(a=x, y)"),
     runs_in_pair("a repeated unexpected label", "(a=x, a=y)"),
     runs_in_pair("a malformed label", "(1=x, y)"),

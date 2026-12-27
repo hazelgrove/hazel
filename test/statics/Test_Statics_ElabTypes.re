@@ -56,6 +56,10 @@ let at_least = (a: Typ.t, b: Typ.t): bool =>
   || is_meet(~held=false, Ctx.empty, a, b, a);
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
+/* A ? can leave the pattern in a different order from the value's type. */
+let in_pattern_order = (ps, tys) =>
+  TupleEntry.arrange(~place=TupleEntry.term_claim, ~entry=Typ.label_claim, ps, tys);
+
 /* What the variables of a pattern are bound to, matched with a value of type
    [ty], as Ascriptions and PatternMatch do. */
 let rec bound =
@@ -72,7 +76,7 @@ let rec bound =
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=entry => Some(TupleEntry.value(entry)))
+        List.map(in_pattern_order(entries, tys), ~f=entry => Some(TupleEntry.value(entry)))
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)
       };
@@ -138,7 +142,7 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
     let tys =
       switch (head(ty)) {
       | Prod(tys) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=TupleEntry.value)
+        List.map(in_pattern_order(ps, tys), ~f=TupleEntry.value)
       /* Only a tuple of as many entries says what each of these is. */
       | _ => List.map(ps, ~f=_ => unknown)
       };
@@ -952,8 +956,13 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
         labels
           ? Tuple([(Name("x"), a), (Name("y"), b)])
           : Tuple([(Unwritten, a), (Unwritten, b)]);
+      let single = below(2, rs) == 0;
+      /* Behind a ?, the written order survives even when the outer type
+         (on the let or expected of the fix) has the opposite order. */
+      let reversed = !single && labels && below(2, rs) == 0;
+      let outer = reversed ? " : " ++ print(pair_ty(Hole, Hole)) : "";
       let (binder, def, vars) =
-        if (below(2, rs) == 0) {
+        if (single) {
           let ty = of_(t1, result);
           (
             below(4, rs) == 0
@@ -970,6 +979,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           let (tf, tg) = (of_(t1, result), of_(t2, ty));
           (
             switch (below(6, rs)) {
+            | _ when reversed => sp("((y=%s, x=(%s : %s)) : ?)", g, f, print(tf))
             | 0 => sp("%s : %s", pair(f, g), print(pair_ty(tf, tg)))
             | 1 => pair(typed(f, tf), g)
             | 2 => sp("%s : ?", pair(f, g))
@@ -1030,6 +1040,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
       | 0 =>
         let expected =
           switch (vars) {
+          | _ when reversed => outer
           | _ when below(2, rs) == 0 => ""
           | [v] => " : " ++ print(maybe(v.ty))
           | [a, b] => " : " ++ print(pair_ty(maybe(a.ty), maybe(b.ty)))
@@ -1043,7 +1054,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           def,
           body,
         );
-      | _ => sp("(let %s = %s in %s)", binder, def, body)
+      | _ => sp("(let %s%s = %s in %s)", binder, outer, def, body)
       };
     /* A constructor by a name, or taken for a function of another type, or given
        its arguments one by one. */
