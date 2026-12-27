@@ -236,9 +236,11 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   selections and probes after each action. Paste tests compare complete
   source with the file reader and incomplete fragments with typing.
 
-Known limits of probe and delimiter editing include these cases.\n\n- A file containing `-^^probe(1 + 2)` reads as `-1 + 2`. Saving the grouped sum writes `-^^probe((1 + 2))`.
+Known limits of probe and delimiter editing include these cases.
 
-- Typing `let x = ^^probe(a)in x` extends the word to `ain`.
+- A file containing `-^^probe(1 + 2)` reads as `-1 + 2`. Saving the grouped sum writes `-^^probe((1 + 2))`.
+- Typing `let x = ^^probe(a)in x` extends the word to `ain`. Incomplete files such as `let x = ^^probe(1 + 2)in (x, )` can likewise join `2in` in the typing parser. Removing a probe before saving can expose the same boundary.
+- Assistant updates reuse unchanged pieces with their existing probes. Updating `a` to `^^probe(a)` can therefore leave it unprobed.
 - Deleting `)` in `^^probe(1 + 2) * 3` can leave an invocation that reloads as plain code.
 - Entering `let x = 1` before `.2 in x` can leave `1.` and `2` separate.
 - Typing `(` after `g` in `f(g) + h)` can leave a hole in the empty pair.
