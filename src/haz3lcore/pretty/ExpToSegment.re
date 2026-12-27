@@ -3419,12 +3419,12 @@ let hole_pieces =
   };
 };
 
-/* The module name a `let` pattern binds when it is a capitalized variable,
-   with the type it is ascribed (`module M : T = …` elaborates to
-   `let M : T = …`). */
+/* Elaboration marks module names, including lowercase ones for which a
+   `let` could implicitly quantify the definition. A capitalized variable
+   also needs `module` because `let M` reads as a constructor. */
 let rec module_binder = (p: Pat.t): option(MPat.t) =>
   switch (p.term) {
-  | Var(name) when Token.is_ctr(name) =>
+  | Var(name) when Token.is_ctr(name) || MPat.names_module(p) =>
     Some({
       annotation: p.annotation,
       term: Var(name),
@@ -3723,8 +3723,6 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
-  /* Elaboration turns `module M = e in body` into a `let` binding the
-     variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
     switch (module_binder(p)) {
     | Some(m) =>

@@ -1017,6 +1017,26 @@ let tests = (
       },
     ),
     test_case(
+      "An elaborated lowercase module reads back as a module",
+      `Quick,
+      () => {
+        let source = "module m = fun (x:a) -> x in m";
+        let printed =
+          Test_Evaluator_Prelude.(elaborate(parse_exp(source)))
+          |> exp_to_segment
+          |> print_seg;
+        switch (AtOnce.exp(printed).term) {
+        | ModuleExp({ term: Var("m"), _ }, _, _) => ()
+        | _ =>
+          failf(
+            "Expected a module binding after printing %s, got %s",
+            source,
+            printed,
+          )
+        };
+      },
+    ),
+    test_case(
       "An elaborated recursive module binding hides its fix",
       `Quick,
       () => {
