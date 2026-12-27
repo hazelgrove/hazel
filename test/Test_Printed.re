@@ -105,7 +105,16 @@ let normal_form_tests =
       is_normal_form(Typ(ty))
     );
 
-let read = AtOnce.exp;
+/* Only the marker-aware reader turns every printed missing operator back
+   into grout, including in source examples and after a fast parse declines. */
+let read = text =>
+  if (String.is_substring(text, ~substring=Token.concave_hole_marker)) {
+    let z =
+      Haz3lcore.MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
+    Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  } else {
+    AtOnce.exp(text);
+  };
 
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
@@ -252,12 +261,7 @@ module Law = {
             }
           | t => t
           },
-      /* The concave markers written by show stand for missing operators.
-         Even when Menhir declines the text, read them back as grout. */
-      Haz3lcore.MarkerParse.of_text(~root=Exp, show(e))
-      |> Option.value_exn
-      |> Haz3lcore.MakeTerm.from_zip_for_sem(~root=Exp)
-      |> (parsed => parsed.term),
+      read(show(e)),
     );
 
   /* Syntactic equality compares every sum entry in order, even repeated
