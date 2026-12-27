@@ -19,6 +19,8 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 | 656558 | E, S, F, G, I | `` module B = () in forall _ -> B ``<br>`` (let y = ? in theorem _ = y in undefined, 540786) ``<br>`` hint (?=(), ^x) test _ end ``<br>`` hint (x, ?=()) test _ end ``<br>`` (type T = Int in let (a=x, b=y):(a=Option(String), b=(a=ALFAExp, ?=Bool)) = (a=None, b=(a=of_alfa_exp 4 + 9 end, ?=false)) in let x4:(T -> [ALFAExp]) = fun x4n -> if x4n < 1 then [y.a] else x4(x4n - 1) in x4(1), 221007) `` |
 | 695900 | E, S, F, G | `` let x = undefined in theorem _ = () in x ``<br>`` (let x = undefined in theorem _ = () in x, 473533) ``<br>`` hint (`x`, ?= ^x) test _ end ``<br>`` hint (`x`, ?= ^x) test _ end `` |
 | 534341 | E, S | `` let y = () in theorem _ = y in undefined ``<br>`` (let y = () in theorem _ = () in y, 706582) `` |
+| 358334 | E, S, B, J | `` let x = undefined in forall _ -> x ``<br>`` (module A = [] in theorem ? = A in (), 342912) ``<br>`` let x : ? = fix (p0, ?=p1) -> (?=1, 1) in case x \| (p0, _=p1) => p0 \| _ => 0 end ``<br>`` x.a !!! ( hide Void in {} , _ = 1 , ? = false ) ? `` |
+| 793659 | E, S | `` module x = [] in forall _ -> x ``<br>`` (let x = () in theorem ? = () in x, 343732) `` |
 
 ## Laws
 
@@ -32,6 +34,7 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 - **G** — Evaluator.Properties :: Checking a term again after each step changes no literal and no operator
 - **H** — TypeSafety :: A program without errors and unknown types never gets stuck, more
 - **I** — Evaluator.Properties :: Whichever offered step is taken, the result is the evaluator's: programs that run, more
+- **J** — Round-Trip: Printed Programs :: a program reads back as itself, more
 
 ## Prover
 
