@@ -78,6 +78,53 @@ let programs =
       "of_ctx [A] end",
     |],
   );
+/* The memo uses structural comparison (including ids). Replaying one
+   renaming makes equal keys without relying on physical sharing. A single
+   accidental collision is possible, so retry with independent ids. */
+let check_zipper_hash = (z: Haz3lcore.Zipper.t) => {
+  let hash = Haz3lcore.MakeTerm.zipper_hash;
+  let renaming = ref(Util.Id.Map.empty);
+  let copy = EditorWork.fresh_copy(~renaming, z);
+  let replay = EditorWork.fresh_copy(~renaming, z);
+  Poly.equal(copy, replay)
+  && hash(copy) == hash(replay)
+  && (
+    List.is_empty(Haz3lcore.Zipper.zip(z))
+    || hash(z) != hash(copy)
+    || hash(z) != hash(EditorWork.fresh_copy(z))
+  );
+};
+
+let fuzz_zipper_hash = {
+  open Haz3lcore;
+  open Test_RoundtripFuzz;
+  let starts =
+    Array.append([|"1", "()", "[]", "( )"|], Test_SelectionEdits.programs);
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=500,
+    "equal zippers hash alike and fresh programs separate",
+    edits_of(starts),
+    case => {
+      let (_, z) = edited(starts, ~edit=n => [wide_action_of(n)], case);
+      /* Empty tokens like () need not open a level. Also empty the
+         current level explicitly to exercise a bare enclosing tile. */
+      let empty =
+        ZipperBase.update_siblings(
+          _ => ([], []),
+          {
+            ...z,
+            selection: Selection.empty,
+            caret: Outer,
+          },
+        );
+      check_zipper_hash(z)
+      && check_zipper_hash(apply(z, Select(All)))
+      && check_zipper_hash(empty);
+    },
+  );
+};
+
 let fuzz_parse =
   QuickAndSlow.law(
     ~quick=40,
@@ -1819,5 +1866,6 @@ x",
         },
       ),
     ]
-    @ fuzz_parse,
+    @ fuzz_parse
+    @ fuzz_zipper_hash,
   );
