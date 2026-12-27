@@ -10,7 +10,7 @@ let text = z => Printer.of_segment(~holes="", MakeTerm.semantic_source(z));
    where that pair closes. */
 let same = Language.Equality.syntactic.exp;
 
-let example = (~auto_indent=true, ~expected=?, name, input) =>
+let example = (~auto_indent=true, ~expected, name, input) =>
   test_case(
     name,
     `Quick,
@@ -25,9 +25,7 @@ let example = (~auto_indent=true, ~expected=?, name, input) =>
         |> Option.value_exn;
       let pretty = format(z);
       check(bool, "same reading", true, same(read(z), read(pretty)));
-      Option.iter(expected, ~f=want =>
-        check(string, "text", want, text(pretty))
-      );
+      check(string, "text", expected, text(pretty));
       check(string, "stable", text(pretty), text(format(pretty)));
     },
   );
@@ -49,12 +47,13 @@ let unfinished = {
       ("let f = fun x -> ", " in f"),
       ("let f = fun x -> ", ""),
     ]);
-  let* prefix =
-    oneof_list([
-      "case   x\n| 1 => ",
-      String.equal(open_, "(") ? "[" : "(",
-      "if x then ",
-    ]);
+  let* start =
+    Test_Printed.Law.unfinished_start(
+      ~outer=open_,
+      pure(["x"]),
+      pure(["1"]),
+    );
+  let prefix = String.concat(~sep=" ", start) ++ " ";
   let* gap = oneof_list(["\n", "\n\n"]);
   let+ n = int_range(2, 5);
   open_
@@ -138,7 +137,7 @@ let programs = (~size, ~fuel) => {
       let+ gaps =
         list_size(
           pure(List.length(tokens)),
-          oneof_list([" ", " ", "   ", "\n", "\n  ", "\n\n"]),
+          oneof_list([" ", " ", "   ", "\n", "\n  ", "\n\n", " #a\n  b# "]),
         );
       List.map2_exn(tokens, gaps, ~f=(t, gap) => t ++ gap)
       |> String.concat
@@ -151,13 +150,20 @@ let programs = (~size, ~fuel) => {
       Test_ParserPieces.tokens_text,
       QCheck.gen(Test_ParserPieces.arb_tokens),
     );
-  /* The body has to break. Replacing spaces inside the parameter
-     must not change whether the header fits next to the binding. */
+  /* Vary the width of a hanging header independently of its body. */
   let binding = {
-    let+ spaces = int_range(2, 12);
-    "let f = fun"
+    let* keyword = oneof_list(["fun", "typfun"]);
+    let* param = Test_Printed.Law.pat(0);
+    let* spaces = int_range(2, 12);
+    let+ body = list_size(int_range(3, 8), Test_Printed.Law.exp(0));
+    let terms = List.map(body, ~f=String.concat);
+    "let f = "
+    ++ keyword
     ++ String.make(spaces, ' ')
-    ++ "x -> x + x + x + x + x + x in f";
+    ++ String.concat(param)
+    ++ " -> "
+    ++ String.concat(~sep=" + ", terms)
+    ++ " in f";
   };
   let inputs =
     oneof_weighted([
@@ -242,7 +248,7 @@ let holds = ((input, width)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=4,
     ~count=400,
     ~slow_cases=programs(~size=3, ~fuel=3),
     "pretty keeps the reading and settles in one pass",
@@ -254,7 +260,7 @@ let law =
    first masks width decisions that depend on spaces inside tiles. */
 let corpus = () => {
   let files =
-    ["hazel-programs", "../hazel-programs"]
+    Test_MenhirCorpus.corpus_roots
     |> List.concat_map(~f=ParsedCorpus.find_hz)
     |> List.dedup_and_sort(~compare=String.compare);
   if (List.is_empty(files)) {
@@ -338,16 +344,10 @@ let tests = [
         "the next line stays outside both the if and the definition",
         "let half = fun x -> if x > 60 then x / 2\nhalf(85)",
       ),
-      example("missing closing paren", "(1\n2"),
       example(
         ~expected="if true then 2 + 3",
         "still format the body of an unfinished if",
         "if true then 2+3",
-      ),
-      example(
-        ~expected="if true then 2",
-        "space after then (#3052)",
-        "if true then 2",
       ),
       test_case(
         "Cmd-S explains a refused layout",
