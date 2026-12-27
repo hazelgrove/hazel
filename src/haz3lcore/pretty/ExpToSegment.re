@@ -396,10 +396,8 @@ let rec sides = (piece: Any.t): sides => {
     | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
     | Tuple([]) => closed
     | Tuple(es) =>
-      ending(
-        Exp(TupleEntry.value(List.last_exn(es))),
-        infix(List.length(es) == 1 ? Precedence.lab : Precedence.comma),
-      )
+      /* Whatever it ends in: it has parens before another piece. */
+      infix(List.length(es) == 1 ? Precedence.lab : Precedence.comma)
     | Ap(Forward, _, _)
     | TypAp(_)
     | DeferredAp(_) => postfix(Precedence.ap)
@@ -448,10 +446,7 @@ let rec sides = (piece: Any.t): sides => {
     | Asc(_, t) => ending(Typ(t), infix_before(t, Precedence.asc))
     | Tuple([]) => closed
     | Tuple(ps) =>
-      ending(
-        Pat(TupleEntry.value(List.last_exn(ps))),
-        infix(List.length(ps) == 1 ? Precedence.lab : Precedence.comma),
-      )
+      infix(List.length(ps) == 1 ? Precedence.lab : Precedence.comma)
     | Ap(_) => postfix(Precedence.ap)
     | Atom(_)
     | EmptyHole

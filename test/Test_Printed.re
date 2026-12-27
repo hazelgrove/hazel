@@ -551,20 +551,51 @@ module Law = {
     );
   };
 
-  /* The program without the parentheses that group its expressions, as
-     evaluation leaves it: the printer has to find where they belong. Those in a
-     pattern, a type, its binder or a label stay, as some do not group: `-(1)` is
-     no literal there, `(a)` no constructor of a sum, and `x.(a)` has no label. */
+  /* The program without the parentheses that group its expressions and
+     patterns, as evaluation leaves it: the printer has to find where they
+     belong. Where they group nothing, round one token, they stay: in a pattern
+     `-(1)` is no literal, and the `(a)` of `[1] + (a)` says that it is one of
+     the pattern's. So do those in a type, its binder or a label: `(a)` is no
+     constructor of a sum, and `x.(a)` has no label. */
   let ungrouped =
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
           switch (continue(e)) {
+          | {
+              term:
+                Parens({
+                  term:
+                    Deferral(_) | Var(_) | Atom(_) | Constructor(_) |
+                    Invalid(_) |
+                    EmptyHole |
+                    MultiHole([_]),
+                  _,
+                }),
+              _,
+            } as e => e
           | { term: Parens(inner), annotation }
               when !IdTagged.IdTag.is_hole_parens(annotation) => inner
           | e => e
           },
-      ~f_pat=(_, p) => p,
+      ~f_pat=
+        (continue, p) =>
+          switch (continue(p)) {
+          | {
+              term:
+                Parens(
+                  {
+                    term:
+                      Cons(_) | Asc(_) | Tuple([_, ..._]) |
+                      MultiHole([_, _, ..._]),
+                    _,
+                  } as inner,
+                ),
+              annotation,
+            }
+              when !IdTagged.IdTag.is_hole_parens(annotation) => inner
+          | p => p
+          },
       ~f_typ=(_, t) => t,
       ~f_tpat=(_, tp) => tp,
       ~f_label=(_, l) => l,
@@ -761,17 +792,19 @@ module Law = {
     found^;
   };
 
-  /* An expression with a body, such as a `let`, in a type, as in
-     `1 : (Int, let y = 1 in 1)`: it prints in parentheses, which are read as a
-     type's. */
-  let has_a_let_in_a_type = e =>
+  /* An expression with a body in a type that prints in parentheses, which are
+     read as a type's: any `let`, as in `1 : (Int, let y = 1 in 1)`, and a
+     function after an operator, as in `1 : 1x(1 A == fun a -> 1)`. */
+  let has_a_body_in_a_type = e =>
     in_a_type(e, e =>
       switch (e.term) {
       | Let(_)
       | TyAlias(_)
-      | ModuleExp(_) => true
-      /* The generator draws no other form that ends in a body looser than a
-         function's. */
+      | ModuleExp(_)
+      | BinOp(_, _, { term: Fun(_), _ })
+      | Seq(_, { term: Fun(_), _ })
+      | Cons(_, { term: Fun(_), _ }, _) => true
+      /* The generator draws no other form that ends in a body. */
       | _ => false
       }
     );
@@ -808,11 +841,11 @@ module Law = {
   /* In a `let` in a type, as in a call, more than sorts can change: the
      parentheses round `fun y -> 1` in
      `1 : (Int, let x = 1 in 1 2, x :: fun y -> 1)` come with the second print. */
-  let known_to_lose_text = e => groups_a_call(e) || has_a_let_in_a_type(e);
+  let known_to_lose_text = e => groups_a_call(e) || has_a_body_in_a_type(e);
 
   let known_open = e =>
     lacks_an_operand(e)
-    || has_a_let_in_a_type(e)
+    || has_a_body_in_a_type(e)
     || groups_before_a_piece(e)
     || groups_a_call(e);
 
@@ -970,7 +1003,13 @@ let known_open_tests =
         "1 : (Int, let y = 1 in 1)",
         "1:(Int, (let y = 1 in 1))",
         "1:(Int, (let y = 1 in 1))",
-        Some(Law.has_a_let_in_a_type),
+        Some(Law.has_a_body_in_a_type),
+      ),
+      (
+        "1 : 1x(1 A == fun a -> 1)",
+        "1:1x(1 ⧖A == (fun a -> 1))",
+        "1:1x(1 ⧖A == (fun a -> 1))",
+        Some(Law.has_a_body_in_a_type),
       ),
       /* The same. */
       (
@@ -1041,6 +1080,10 @@ let first_print_tests =
       ("fun x : + a : Int -> 1", "fun x: + a:Int -> 1"),
       /* A piece on its own has the parentheses of its hole, not two pairs. */
       ("fun (`a`=1) + [1] -> 1", "fun (`a`=1) + [1] -> 1"),
+      /* A hole ends as its last piece does: that takes the next entry or piece. */
+      ("(1 let x = 1 in 1), 2", "((1 ⧖let x = 1 in 1), 2)"),
+      ("fun (y + x : A) y -> 1", "fun (y + x:A) ⧖y -> 1"),
+      ("1 ⧖(1 + x : A) ⧖y", "1 ⧖(1 + x:A) ⧖y"),
       /* The start of a keyword is no operator that a type ends before. */
       ("(1 : a) el - 2", "(1:a) el - 2"),
     ],
