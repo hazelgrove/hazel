@@ -20,12 +20,17 @@ type send_action = action_exp => Ui_effect.t(unit);
 type view =
   | Vdom(Virtual_dom.Vdom.Node.t)
   | Html(TermBase.Exp.t);
-/* How a livelit's uses run in the editor. */
+/* How a livelit's uses expand, and run in the editor. A ctx is part of the key
+   Statics.mk remembers its answers by, under polymorphic compare, which raises
+   on two functions that are not one object. So only a builtin, made once, may
+   hold functions: a defined livelit's entry is made again by each statics. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type impl =
-  /* Built in (Livelit.re): a new use's model, update and view are OCaml. */
+  /* Built in (Livelit.re): a new use's model, its expansion, None if the
+     model is not one it reads, update and view are OCaml. */
   | Builtin({
       model_default: model_exp,
+      expand: model_exp => option(expansion_exp),
       update: (action_exp, model_exp) => model_exp,
       view: (model_exp, send_action) => view,
     })
@@ -38,19 +43,35 @@ type raw_livelit = {
   name: string,
   id: Id.t,
   /* The variable a use's co-context records: a defined livelit's binder,
-     `^name`, which its expansion reads (UserLivelit.expansion), or a
-     builtin's name, as the statics recorded for every use before. */
+     `^name`, which its expansion reads (expand), or a builtin's name, as the
+     statics recorded for every use before. */
   use_var: string,
   model_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
-  /* A use's expansion, given its model as written and as the statics
-     elaborated it: a builtin reads the model as written, and a defined
-     livelit's expansion runs it, so it takes it elaborated (elab). */
-  expand: (~written: model_exp, ~elab: model_exp) => option(expansion_exp),
   action_t: TermBase.Typ.t,
   size: ProjectorShape.t,
   impl,
 };
+
+module F = IdTagged.FreshGrammar;
+
+/* A use's expansion, given its model as written and as the statics elaborated
+   it: a builtin reads the model as written, and a defined livelit's expansion,
+   `^name.expand(model)`, runs it, so it takes it elaborated. */
+let expand =
+    (livelit: raw_livelit, ~written: model_exp, ~elab: model_exp)
+    : option(expansion_exp) =>
+  switch (livelit.impl) {
+  | Builtin({ expand, _ }) => expand(written)
+  | Defined =>
+    Some(
+      F.Exp.ap(
+        Operators.Forward,
+        F.Exp.dot(F.Exp.var(livelit.use_var), F.Label.label("expand")),
+        elab,
+      ),
+    )
+  };
 
 // referenced in docs/livelits.md
 module type BuiltinLivelit = {
@@ -84,14 +105,14 @@ let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
   use_var: B.name,
   model_t: B.hazel_model_t,
   expansion_t: B.hazel_expansion_t,
-  expand: (~written, ~elab as _) =>
-    B.model_from_hazel(written)
-    |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
   action_t: B.hazel_action_t,
   size: B.size,
   impl:
     Builtin({
       model_default: B.model_to_hazel(B.model_default),
+      expand: model =>
+        B.model_from_hazel(model)
+        |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
       update: (action: action_exp, model: model_exp) =>
         B.model_to_hazel(
           B.update(

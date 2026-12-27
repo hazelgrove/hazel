@@ -2918,12 +2918,14 @@ and uexp_to_info_map_core =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, _ }) =>
+        | Some({ expansion_t, model_t, _ } as livelit) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
           // try to expand
-          switch (expand(~written=arg.user_term, ~elab=arg_elab)) {
+          switch (
+            LivelitCtx.expand(livelit, ~written=arg.user_term, ~elab=arg_elab)
+          ) {
           | Some(expanded) =>
             let (info, elab, m) =
               add(

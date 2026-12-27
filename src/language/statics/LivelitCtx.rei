@@ -16,13 +16,15 @@ type send_action = action_exp => Ui_effect.t(unit);
 type view =
   | Vdom(Virtual_dom.Vdom.Node.t)
   | Html(TermBase.Exp.t);
-/* How a livelit's uses run in the editor: by OCaml, or by the members of a
-   definition in the program, `let ^name = { ... }` (UserLivelit), which the
-   editor does not run yet. */
+/* How a livelit's uses expand, and run in the editor: by OCaml, or by the
+   members of a definition in the program, `let ^name = { ... }` (UserLivelit),
+   which the editor does not run yet. Only a builtin holds functions: a ctx is
+   compared, and two functions are not. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type impl =
   | Builtin({
       model_default: model_exp,
+      expand: model_exp => option(expansion_exp),
       update: (action_exp, model_exp) => model_exp,
       view: (model_exp, send_action) => view,
     })
@@ -35,12 +37,15 @@ type raw_livelit = {
   use_var: string,
   model_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
-  /* A use's expansion, of its model as written and as elaborated. */
-  expand: (~written: model_exp, ~elab: model_exp) => option(expansion_exp),
   action_t: TermBase.Typ.t,
   size: Util.ProjectorShape.t,
   impl,
 };
+/* A use's expansion, of its model as written and as elaborated. None if a
+   builtin cannot read the model. */
+let expand:
+  (raw_livelit, ~written: model_exp, ~elab: model_exp) =>
+  option(expansion_exp);
 module type BuiltinLivelit = {
   let name: string;
   type model_t;

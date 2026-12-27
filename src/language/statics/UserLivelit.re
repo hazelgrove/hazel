@@ -121,14 +121,6 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   TypeDecl.read(ctx, Typ.resolve_vars(ctx, written));
 };
 
-/* `^name.expand(model)`, which evaluates the use. */
-let expansion = (~name: string, model: Exp.t): Exp.t =>
-  F.Exp.ap(
-    Operators.Forward,
-    F.Exp.dot(F.Exp.var("^" ++ name), F.Label.label("expand")),
-    model,
-  );
-
 /* `let ^x = def` where def is not a module expression: marked at def, unless
    it is a hole, which is not yet written at all. */
 let not_module = (def: Exp.t): list(Mark.t) =>
@@ -158,7 +150,6 @@ let entry =
     use_var: "^" ++ name,
     model_t: member_type("Model"),
     expansion_t: member_type("Expansion"),
-    expand: (~written as _, ~elab) => Some(expansion(~name, elab)),
     action_t: member_type("Action"),
     size: {
       ProjectorShape.horizontal: 24,

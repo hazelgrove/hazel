@@ -214,6 +214,35 @@ let evaluation_cases = [
   ),
 ];
 
+/* Statics remembers its answers by the ctx too, comparing it: one that holds a
+   defined livelit must be comparable with the one an edit elsewhere in the
+   program makes, as when a type projector types a sample (DynamicTypInfer). */
+let statics_after_an_edit = () => {
+  open Language;
+  let program = Test_Statics_Prelude.parse_exp(def("^dbl(3)"));
+  let edited =
+    IdTagged.FreshGrammar.Exp.(tuple([string("an edit"), program]));
+  let use =
+    switch (program.term) {
+    | Let(_, _, use) => use
+    /* def makes a let: any other form fails the test. */
+    | _ => fail("not a let")
+    };
+  let value = IdTagged.FreshGrammar.Exp.int(7);
+  let errors_in_ctx_of_use = whole =>
+    Statics.Map.ctx_of(
+      Exp.rep_id(use),
+      Test_Statics_Prelude.statics_unchecked(whole),
+    )
+    |> Option.value_exn
+    |> Statics.mk(CoreSettings.on, _, value)
+    |> fst
+    |> Test_Statics_Prelude.errors
+    |> List.length;
+  check(int, "errors before", 0, errors_in_ctx_of_use(program));
+  check(int, "errors after", 0, errors_in_ctx_of_use(edited));
+};
+
 let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
 let tests = (
@@ -227,5 +256,12 @@ let tests = (
       test_case(name, `Quick, () =>
         Test_Evaluator_Prelude.parse_and_evaluate_test(expected, program)
       )
+    )
+  @ [
+    test_case(
+      "a use's ctx, compared with the one an edit elsewhere makes",
+      `Quick,
+      statics_after_an_edit,
     ),
+  ],
 );
