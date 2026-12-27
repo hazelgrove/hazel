@@ -352,8 +352,9 @@ module Gen = {
     /* And so can an entry. */
     let entry = rs => {
       let part = rs => typ(env, Type, fuel / 2, rs);
-      bool(rs) ? recursive_entry(part(rs), rs)
-      : Entry(Record([("x", part(rs)), ("y", part(rs))]), "y");
+      bool(rs)
+        ? recursive_entry(part(rs), rs)
+        : Entry(Record([("x", part(rs)), ("y", part(rs))]), "y");
     };
     let forms =
       switch (k) {
@@ -499,16 +500,26 @@ module Gen = {
       let self = apply(Var("A"), Var("t"));
       let x = family ? Var("t") : terminal;
       let next = Entry(self, "x");
-      let y = oneof_list([next, List(next), Tuple(next, Entry(self, "y"))], rs);
-      let def = bool(rs) ? Record([("x",x), ("y",y)])
-        : Extend(Record([("x",x)]), Record([("y",y)]));
+      let y =
+        oneof_list([next, List(next), Tuple(next, Entry(self, "y"))], rs);
+      let def =
+        bool(rs)
+          ? Record([("x", x), ("y", y)])
+          : Extend(Record([("x", x)]), Record([("y", y)]));
       let params = family ? ["t"] : [];
       let kind = family ? TypKind.arrows([Type], Type) : TypKind.Type;
-      let d = {name: "A", params, def, kind};
-      let (decl, operand) = bool(rs) ? (Alias(d), Var("A"))
-        : (Module("M",[d]), Entry(Var("M"),"A"));
-      let t = apply(operand,terminal);
-      [decl, Annotation(Entry(t,"x")), Annotation(Entry(t,"y"))];
+      let d = {
+        name: "A",
+        params,
+        def,
+        kind,
+      };
+      let (decl, operand) =
+        bool(rs)
+          ? (Alias(d), Var("A"))
+          : (Module("M", [d]), Entry(Var("M"), "A"));
+      let t = apply(operand, terminal);
+      [decl, Annotation(Entry(t, "x")), Annotation(Entry(t, "y"))];
     };
   };
 
@@ -516,7 +527,8 @@ module Gen = {
      refers back to the record. */
   let nested_entry = (own, label, rs) => {
     let other = bool(rs) ? Var("R") : Entry(Var("R"), "b");
-    let b = Record([("c", own), ("e", other), ("f", Record([("d", Int)]))]);
+    let b =
+      Record([("c", own), ("e", other), ("f", Record([("d", Int)]))]);
     Entry(Entry(Rec("R", Record([("b", b)])), "b"), label);
   };
 
@@ -703,10 +715,18 @@ let checked_types = items => {
   QCheck.assume(List.is_empty(errors(m)));
   /* Constructor names have Info.typ for the inspector, but are not
      type variables. The sum and every argument are checked. */
-  List.filter(types_in(m), ~f=info => switch (info.expects) {
-    | ConstructorExpected(_) | VariantExpected(_) => false
-    | TypeExpected | ProductExpected | AnyKindExpected => true
-  });
+  let types =
+    List.filter(types_in(m), ~f=info =>
+      switch (info.expects) {
+      | ConstructorExpected(_)
+      | VariantExpected(_) => false
+      | TypeExpected
+      | ProductExpected
+      | AnyKindExpected => true
+      }
+    );
+  QCheck.assume(!List.is_empty(types));
+  types;
 };
 
 let judged = (info: Info.typ) =>
@@ -723,38 +743,59 @@ let no_silent_unknown = (info: Info.typ) => {
 /* Taking an entry commutes with unrolling its recursive operand once. */
 let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
   let body = Option.value_exn(Typ.unroll(ctx, recursive));
-  let entry = t => Typ.weak_head_normalize(ctx, Typ.temp(ProdProjection(t, label)));
+  let entry = t =>
+    Typ.weak_head_normalize(ctx, Typ.temp(ProdProjection(t, label)));
   let (a, b) = (entry(recursive), entry(body));
-  Typ.is_more_precise(ctx, a, b) && Typ.is_more_precise(ctx, b, a)
-  || QCheck.Test.fail_reportf("entry_is_entry_of_unrolling: %s versus %s",
-       Typ.pretty_print(a), Typ.pretty_print(b));
+  Typ.is_more_precise(ctx, a, b)
+  && Typ.is_more_precise(ctx, b, a)
+  || QCheck.Test.fail_reportf(
+       "entry_is_entry_of_unrolling: %s versus %s",
+       Typ.pretty_print(a),
+       Typ.pretty_print(b),
+     );
 };
 
 /* An alias has the entry error if and only if its head needs itself. */
 let alias_has_error_iff_head_needs_itself = ((depends, items)) =>
-  List.equal(String.equal, Test_Statics_AlphaRenaming.errors(parse(items)),
-    depends ? ["Type variable: TypWantProduct"] : []);
+  List.equal(
+    String.equal,
+    Test_Statics_AlphaRenaming.errors(parse(items)),
+    depends ? ["Type variable: TypWantProduct"] : [],
+  );
 
 let entries = {
   let draw = Gen.entry_program;
   let check = items => {
-    let projections = List.filter_map(checked_types(items), ~f=info =>
-      switch (judged(info).term) {
-      | ProdProjection(operand, l) =>
-        let ty = Typ.weak_head_normalize(info.ctx, operand);
-        Option.map(Typ.recursive_head(ty), ~f=_ => (info.ctx, ty, l))
-      /* Only projections can witness the law. */
-      | _ => None
-      });
+    let projections =
+      List.filter_map(checked_types(items), ~f=info =>
+        switch (judged(info).term) {
+        | ProdProjection(operand, l) =>
+          let ty = Typ.weak_head_normalize(info.ctx, operand);
+          Option.map(Typ.recursive_head(ty), ~f=_ => (info.ctx, ty, l));
+        /* Only projections can witness the law. */
+        | _ => None
+        }
+      );
     QCheck.assume(!List.is_empty(projections));
     List.for_all(projections, ~f=entry_is_entry_of_unrolling);
   };
-  QuickAndSlow.law(~quick=12, ~count=500, "entry_is_entry_of_unrolling",
-    arb_program(draw), check)
-  @ QuickAndSlow.law(~quick=18, ~count=500, "no_silent_unknown",
-      ~slow_cases=arb_program(QCheck.Gen.oneof([draw, Gen.program(~wild=false)])),
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=500,
+    "entry_is_entry_of_unrolling",
+    arb_program(draw),
+    check,
+  )
+  @ QuickAndSlow.law(
+      ~quick=18,
+      ~count=500,
+      "no_silent_unknown",
+      ~slow_cases=
+        arb_program(QCheck.Gen.oneof([draw, Gen.program(~wild=false)])),
       arb_program(QCheck.Gen.oneof([draw, Gen.short_program(~wild=false)])),
-      items => List.for_all(checked_types(items), ~f=no_silent_unknown))
+      items =>
+      List.for_all(checked_types(items), ~f=no_silent_unknown)
+    );
 };
 
 /* Finding the head needs A exactly when the selected field needs A. */
@@ -765,11 +806,27 @@ let alias_needs_itself = {
     let x: ty = Entry(Var("A"), "d");
     let c = bool(rs) ? x : Gen.recursive_entry(x, rs);
     let def = Gen.nested_entry(c, depends ? "c" : "f", rs);
-    (depends, [Alias({name: "A", params: [], def, kind: Type})]);
+    (
+      depends,
+      [
+        Alias({
+          name: "A",
+          params: [],
+          def,
+          kind: Type,
+        }),
+      ],
+    );
   };
-  let cases = QCheck.make(draw, ~print=((_, items)) => Print.program(items));
-  QuickAndSlow.law(~quick=8, ~count=100, "alias_has_error_iff_head_needs_itself",
-    cases, alias_has_error_iff_head_needs_itself);
+  let cases =
+    QCheck.make(draw, ~print=((_, items)) => Print.program(items));
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "alias_has_error_iff_head_needs_itself",
+    cases,
+    alias_has_error_iff_head_needs_itself,
+  );
 };
 
 let qcheck_well_kinded =
@@ -1391,65 +1448,182 @@ let tests = (
     check_type_errors(
       "A recursive field can take the type of another",
       [
-        ("type A = (rec R -> (b=(c=A.d, e=R.b))).b.c in 1",
-          ["Type variable: TypWantProduct"]),
-        ("type A = (a=A.b, b=Int) in let x : A.a = true in x", ["Boolean literal: ExpectationMismatch"]),
-        ("type A = (a=A.b, b=Int) in let x : A.a = true in x + 1", ["Boolean literal: ExpectationMismatch"]),
-        ("type A(t) = (a=A(t).b, b=t) in true : A(Int).a", ["Boolean literal: ExpectationMismatch"]),
-        ("true : (rec R -> (a=R.b, b=Int)).a", ["Boolean literal: ExpectationMismatch"]),
-        ("module M = { type A = (a=A.b, b=Int) } in type T = M.A in true : T.a", ["Boolean literal: ExpectationMismatch"]),
-        ("type A = (a=A.b) ... (b=Int) in true : A.a", ["Boolean literal: ExpectationMismatch"]),
-        ("type A = (a=A.a) in let x : A.a = true in x + 1", ["Tuple projection: TypEntryDependsOnItself"]),
-        ("type A = (a=A.a) ... (b=Int) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
+        (
+          "type A = (rec R -> (b=(c=A.d, e=R.b))).b.c in 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type A = (a=A.b, b=Int) in let x : A.a = true in x",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A = (a=A.b, b=Int) in let x : A.a = true in x + 1",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A(t) = (a=A(t).b, b=t) in true : A(Int).a",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "true : (rec R -> (a=R.b, b=Int)).a",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module M = { type A = (a=A.b, b=Int) } in type T = M.A in true : T.a",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A = (a=A.b) ... (b=Int) in true : A.a",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A = (a=A.a) in let x : A.a = true in x + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A = (a=A.a) ... (b=Int) in true : A.a",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
       ],
     ),
     check_type_errors(
       "Recursion through a sibling, nested projections and growing arguments",
       [
-        ("let x : (rec Self -> (x=Int,y=Self.x(Int))).y = ? in let y : Int = x in 0", ["Type parameter application: TypParamApplyNonArrowKind"]),
-        ("type A = (x=Int,y=A.x(Int)) in let x : A.y = ? in let y : Int = x in 0", ["Type parameter application: TypParamApplyNonArrowKind"]),
-        ("type A = (a=A.b,b=A.c,c=A.a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
-        ("type A = (a=A.b,b=A.a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
-        ("type A = (a=(A ... (b=Int)).a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
-        ("type A = (a=(x=A.a.x)) in true : A.a.x", ["Tuple projection: TypEntryDependsOnItself"]),
+        (
+          "let x : (rec Self -> (x=Int,y=Self.x(Int))).y = ? in let y : Int = x in 0",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type A = (x=Int,y=A.x(Int)) in let x : A.y = ? in let y : Int = x in 0",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type A = (a=A.b,b=A.c,c=A.a) in true : A.a",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A = (a=A.b,b=A.a) in true : A.a",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type Id(t) = t in type A = (a=Id((A ... (b=Int)).a)) in true : A.a",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A = (a=A ... (b=Int), A ... (b=Int)) in true : A.a.b",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A = (a=(A ... (b=Int)).a) in true : A.a",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A = (a=(x=A.a.x)) in true : A.a.x",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
         ("type A = (a=A.b,b=[A.a]) in [] : A.a", []),
         ("type A = (a=A.b,b=[A.a]) in [] : A.b", []),
-        ("type A = (a=A.b.x,b=(x=A.a)) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
-        ("type A = rec R -> abs t -> (x=Int,y=A(t).x,z=[R(t)]) in 1 : A(Int).y", []),
-        ("type A(t) = abs u -> (x=u, y=A(t)(u).x) in true : A(Bool)(Int).y", ["Boolean literal: ExpectationMismatch"]),
-        ("type A = (a=A.b,b=A.c,c=Int) in true : A.a", ["Boolean literal: ExpectationMismatch"]),
-        ("type A = (a=[A.b],b=Int) in [true] : A.a", ["Boolean literal: ExpectationMismatch"]),
-        ("type A(t) = (a=A([t]).b,b=t) in [true] : A(Int).a", ["Boolean literal: ExpectationMismatch"]),
-        ("type A(t) = (a=A(t).b,b=t) in true : A(A(Int).a).a", ["Boolean literal: ExpectationMismatch"]),
-        ("type A(t) = (a=A([t]).a) in 0 : A(Int).a", ["Tuple projection: TypEntryDependsOnItself"]),
-        ("type A = (a=(x=A.a.y,y=Int)) in true : A.a.x", ["Boolean literal: ExpectationMismatch"]),
-        ("type A = (a=A ... (b=Int)) in true : A.a.b", ["Boolean literal: ExpectationMismatch"]),
+        (
+          "type A = (a=A.b.x,b=(x=A.a)) in true : A.a",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A = rec R -> abs t -> (x=Int,y=A(t).x,z=[R(t)]) in 1 : A(Int).y",
+          [],
+        ),
+        (
+          "type A(t) = abs u -> (x=u, y=A(t)(u).x) in true : A(Bool)(Int).y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A = (a=A.b,b=A.c,c=Int) in true : A.a",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A = (a=[A.b],b=Int) in [true] : A.a",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A(t) = (a=A([t]).b,b=t) in [true] : A(Int).a",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A(t) = (a=A(t).b,b=t) in true : A(A(Int).a).a",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A(t) = (a=A([t]).a) in 0 : A(Int).a",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A = (a=(x=A.a.y,y=Int)) in true : A.a.x",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type A = (a=A ... (b=Int)) in true : A.a.b",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
       ],
     ),
     Test_Statics_EmbeddedTypes.evaluates_to(
-      "Arithmetic at the type of another entry", "4",
-      "type A = (a=A.b, b=Int) in let x : A.a = 3 in x + 1"),
-    Alcotest.test_case(
-      "A circular entry is named", `Quick, () =>
-      Alcotest.(check(list(string)))("A.a", ["The type of entry A.a depends on itself"],
-        messages(statics(parse_exp("type A = (a=A.a) in true : A.a"))))
+      "Arithmetic at the type of another entry",
+      "4",
+      "type A = (a=A.b, b=Int) in let x : A.a = 3 in x + 1",
     ),
-    Alcotest.test_case("The inspector explains a use of the entry", `Quick, () => {
-      let at_use = (def, check) => {
-        let m = statics(parse_exp("type A = " ++ def ++ " in 1 : A.a"));
-        types_in(m) |> List.exists(~f=(info: Info.typ) =>
-          String.equal(Typ.pretty_print(info.user_term), "A.a") && check(info.message));
-      };
-      Alcotest.(check(bool))("A.a is equal to Int", true, at_use("(a=A.b,b=Int)", fun
-        | Some(Message.TypOk(WHNormalizedTo({whnormalized: {term: Atom(Int),_},_}))) => true
-        /* Only the resolved entry explains this use. */
-        | _ => false));
-      Alcotest.(check(bool))("A.a depends on itself", true, at_use("(a=A.a)", fun
-        | Some(Message.TypOk(TypeUnderdetermined(EntryDependsOnItself(t)))) =>
-          String.equal(Typ.pretty_print(t),"A.a")
-        /* An error on the definition alone would leave this use unexplained. */
-        | _ => false));
-    }),
+    Alcotest.test_case("A circular entry is named", `Quick, () =>
+      Alcotest.(check(list(string)))(
+        "A.a",
+        ["The type of entry A.a depends on itself"],
+        messages(statics(parse_exp("type A = (a=A.a) in true : A.a"))),
+      )
+    ),
+    Alcotest.test_case(
+      "The inspector explains a use of the entry",
+      `Quick,
+      () => {
+        let at_use = (def, check) => {
+          let m = statics(parse_exp("type A = " ++ def ++ " in 1 : A.a"));
+          types_in(m)
+          |> List.exists(~f=(info: Info.typ) =>
+               String.equal(Typ.pretty_print(info.user_term), "A.a")
+               && check(info.message)
+             );
+        };
+        Alcotest.(check(bool))(
+          "A.a is equal to Int",
+          true,
+          at_use(
+            "(a=A.b,b=Int)",
+            fun
+            | Some(
+                Message.TypOk(
+                  WHNormalizedTo({
+                    whnormalized: { term: Atom(Int), _ },
+                    _,
+                  }),
+                ),
+              ) =>
+              true
+            /* Only the resolved entry explains this use. */
+            | _ => false,
+          ),
+        );
+        Alcotest.(check(bool))(
+          "A.a depends on itself",
+          true,
+          at_use(
+            "(a=A.a)",
+            fun
+            | Some(
+                Message.TypOk(TypeUnderdetermined(EntryDependsOnItself(t))),
+              ) =>
+              String.equal(Typ.pretty_print(t), "A.a")
+            /* An error on the definition alone would leave this use unexplained. */
+            | _ => false,
+          ),
+        );
+      },
+    ),
     extension_is_explained,
   ],
 );

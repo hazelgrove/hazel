@@ -633,6 +633,20 @@ results, and two casts can be one to the meet of their types. Nothing is lifted
 into a type that is nothing but labels, such as `type R = (x = R)`: that would
 have no end, and the type has no values.
 
+Taking an entry commutes with unrolling once. For
+`type A(t) = (a=A(t).b, b=t)`, the entry `A(Int).a` is `A(Int).b`, hence
+`Int`. Finding the head of an alias or an entry must succeed without first
+knowing that same head. So `type A = A.b` fails at the definition and
+`type A = (a=A.a)` fails at the projection. In `type A = (a=[A.a])`, the
+list already gives the entry a head.
+
+`Typ.pick_entries` opens the recursive binder to see the tuple. It follows
+a demand for a field in that scope, keeping the labels whose heads are
+still needed. Repeating a pending label is a cycle even at growing arguments.
+Under a constructor, the entry can instead refer to itself through a fresh
+recursive binder. This keeps `T.a` finite for `type T = (a=(T.a,T.a))`.
+An extension exposes the fields without demanding their heads.
+
 The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry
 that takes no label takes none for any argument: in `F(?)` with
@@ -758,6 +772,12 @@ mechanics; the parameterized-types specifics:
 Focused coverage lives in:
 
 - `test/Test_Menhir.re` for `type Option(a)` and `Option(Int)` parsing.
+- `test/statics/Test_Statics_Kinds.re` checks that taking an entry commutes
+  with unrolling, that reduction of an error-free, hole-free type introduces
+  no unknown, and that an alias has the entry error exactly when finding its
+  head demands its own entries. The generator covers aliases, modules and type
+  functions. It leaves out proof types. `Test_Statics_Marks.re` checks that a
+  wrong type keeps its marks in a larger type.
 - `test/statics/Test_Statics_ParameterizedTypes.re` for kind errors,
   multi-arg applications, arity mismatches, constructor elaboration, and
   curried `abs` aliases.

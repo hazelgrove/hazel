@@ -31,10 +31,5 @@ let recursive_body: (Ctx.t, TPat.t, list(TPat.t), TypKind.t, Typ.t) => Typ.t;
    A written type is reduced or normalized only once it has been through here:
    an ill-kinded one may have no normal form. */
 let erase_kind_errors:
-  (
-    ~any_kind: bool=?,
-    ~known: Typ.t => option(TypKind.t)=?,
-    Ctx.t,
-    Typ.t
-  ) =>
+  (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
   Typ.t;

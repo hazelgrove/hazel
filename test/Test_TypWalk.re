@@ -539,8 +539,10 @@ let programs = [
   ),
   program("each entry takes the one before it twice", n =>
     "type T = (x0=Int"
-    ++ chain(~between="", n, (i,j) => Printf.sprintf(", x%d=(T.x%d, T.x%d)",i,j,j))
-    ++ Printf.sprintf(") in let x : T.x%d = ? in 1",n)
+    ++ chain(~between="", n, (i, j) =>
+         Printf.sprintf(", x%d=(T.x%d, T.x%d)", i, j, j)
+       )
+    ++ Printf.sprintf(") in let x : T.x%d = ? in 1", n)
   ),
   /* The kind of an entry is found again where it is taken. */
   program("a program with an entry of nested applications", n =>

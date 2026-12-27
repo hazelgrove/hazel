@@ -26,9 +26,12 @@ let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
     switch (decl.meaning) {
     /* Erasing a bad application can remove the only reference to self.
        The written callee still needs the alias to explain that error. */
-    | Plain when !List.mem(Typ.free_vars(decl.def), decl.name, ~equal=TyVar.equal) =>
+    | Plain
+        when
+          !List.mem(Typ.free_vars(decl.def), decl.name, ~equal=TyVar.equal) =>
       bind(~kind=Abstract, ctx, decl)
-    | Plain | Recursive(_) => bind(ctx, decl)
+    | Plain
+    | Recursive(_) => bind(ctx, decl)
     },
     decl.params,
   );
@@ -116,8 +119,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
            params,
          );
-       let body =
-         Kinding.recursive_body(ctx_def, binder, params, kind, def);
+       let body = Kinding.recursive_body(ctx_def, binder, params, kind, def);
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let (typ, needs_entries_of_itself) =

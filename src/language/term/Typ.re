@@ -3299,12 +3299,66 @@ let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
 let at_args = (fn, args) =>
   List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
 
+/* Work at the formal parameters, so that a guarded call can pass
+   other arguments. Abstract each slot as in F(_, _): the parameters
+   can be behind another binder, as in rec R -> abs t -> ... . */
+let rec at_parameters = (ctx, body, args, ~f) =>
+  switch (args) {
+  | [] => f(ctx, body)
+  | [arg, ...rest] =>
+    let slots = TypDeferral.map_slots(~f=_ => temp(Deferral), arg);
+    let* abs =
+      TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), body, slots);
+    switch (term_of(abs)) {
+    | TypAbs(params, body) =>
+      let (ctx, params, body) = under_binder(ctx, params, body);
+      let+ field = at_parameters(ctx, body, rest, ~f);
+      TypAbs(params, field) |> temp;
+    /* expand introduces an abstraction for every deferred group. */
+    | _ => None
+    };
+  };
+
+/* An extension exposes the fields without demanding their types.
+   Keep a reference to each recursive field: copying its definition
+   instead would repeat A ... B inside itself in A = (a=A ... B).
+   There is no projection syntax for a position, so fold it here. */
+let open_entries = (name, ty, product, ~position) => {
+  let expose = (i, entry: TupleEntry.t(t)) =>
+    map_entry(
+      field =>
+        if (!may_project(field)
+            || !List.mem(free_vars(field), name, ~equal=TyVar.equal)) {
+          field;
+        } else {
+          switch (entry) {
+          | Labeled(_, { term: Label(_), _ } as l, _) =>
+            temp(ProdProjection(ty, l))
+          | Labeled(_)
+          | Unlabeled(_) => Option.value(position(i), ~default=field)
+          };
+        },
+      entry,
+    );
+  switch (term_of(product)) {
+  | Prod(tys) => Prod(List.mapi(tys, ~f=expose)) |> temp
+  /* No entries to extend. */
+  | _ => product
+  };
+};
+
+let enter_entry = (forms, scope) => {
+  ...under_names([scope.name], forms),
+  entries: [scope, ...forms.entries],
+};
+
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
           ~apply=true,
           ~recursive_names=false,
-          ~on_variable=ignore, ~on_cycle=ignore,
+          ~on_variable=ignore,
+          ~on_cycle=ignore,
           /* The normal forms found so far, in ctx, for those that taking an
              entry needs. */
           ~forms: option(normal_forms)=?,
@@ -3317,7 +3371,8 @@ let rec weak_head_normalize =
       ~rec_counter=rec_counter + 1,
       ~apply,
       ~recursive_names,
-      ~on_variable, ~on_cycle,
+      ~on_variable,
+      ~on_cycle,
       ~forms?,
       ctx,
       ty,
@@ -3329,7 +3384,8 @@ let rec weak_head_normalize =
       ~rec_counter=rec_counter + 1,
       ~apply,
       ~recursive_names=true,
-      ~on_variable, ~on_cycle,
+      ~on_variable,
+      ~on_cycle,
       ~forms?,
       ctx,
       ty,
@@ -3405,14 +3461,36 @@ let rec weak_head_normalize =
   | ProdProjection(written, label) =>
     let (_, rewrap) = unwrap(written);
     let tuple = operand(written);
+    /* open_entries refers to extended fields by projections without
+       sites. Their demand comes from the written dot. */
+    let follow = entry =>
+      switch (term_of(entry)) {
+      | ProdProjection(_) when IdTagged.is_temp(entry) =>
+        go({
+          ...ty,
+          term: entry.term,
+        })
+      /* Written fields keep their own sites. */
+      | _ => go(entry)
+      };
     let projected =
       switch (term_of(tuple)) {
       /* An application left as it is blocks the projections from it. */
-      | TypParamAp(_) | ProdProjection(_) | ProdExtension(_) when !apply => Some(ty)
-      /* A missing label selects nothing, but still needs the operand. */
+      | TypParamAp(_)
+      | ProdProjection(_)
+      | ProdExtension(_) when !apply => Some(ty)
+      /* A missing label still needs the operand. */
       | _ =>
-        pick_entries(~written, ~on_variable, ~on_cycle, ~forms?, ctx, ~label=(label, rep_id(ty)), tuple)
-        |> Option.map(~f=go)
+        pick_entries(
+          ~written,
+          ~on_variable,
+          ~on_cycle,
+          ~forms?,
+          ctx,
+          ~label=(label, rep_id(ty)),
+          tuple,
+        )
+        |> Option.map(~f=follow)
       };
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
@@ -3467,7 +3545,9 @@ let rec weak_head_normalize =
    there, bound in the ctx returned, as the variable returned. */
 and definition =
     (
-      ~on_variable=ignore, ~on_cycle=ignore, ~forms=?,
+      ~on_variable=ignore,
+      ~on_cycle=ignore,
+      ~forms=?,
       ctx: Ctx.t,
       { binder, body, args, _ }: recursive_spine,
     )
@@ -3493,7 +3573,18 @@ and definition =
     };
   let (ctx, tp, body) = under_binder(ctx, tp, body);
   let forms = Option.map(forms, ~f=under_names(TPat.tyvars_of(tp)));
-  (ctx, tp, body, weak_head_normalize(~on_variable, ~on_cycle, ~forms?, ctx, at_args(body, args)));
+  (
+    ctx,
+    tp,
+    body,
+    weak_head_normalize(
+      ~on_variable,
+      ~on_cycle,
+      ~forms?,
+      ctx,
+      at_args(body, args),
+    ),
+  );
 }
 /* An entry of the recursive type is the entry of its definition with self
    put back. While reducing the entry, only a projection may look through
@@ -3512,11 +3603,19 @@ and pick_entries =
     : option(t) => {
   let ty = weak_head_normalize(~on_variable, ~on_cycle, ~forms?, ctx, named);
   let pick_from = (~forms=?, ctx, ty) =>
-    pick_entries(~written, ~on_variable, ~on_cycle, ~forms?, ctx, ~label?, ty);
+    pick_entries(
+      ~written,
+      ~on_variable,
+      ~on_cycle,
+      ~forms?,
+      ctx,
+      ~label?,
+      ty,
+    );
   switch (term_of(ty), recursive_spine(ty)) {
   | (Prod(tys), _) =>
     switch (label) {
-    | Some((l,_)) => Option.bind(Label.name(l), ~f=project_type(tys))
+    | Some((l, _)) => Option.bind(Label.name(l), ~f=project_type(tys))
     | None => Some(ty)
     }
   | (_, None) =>
@@ -3531,21 +3630,55 @@ and pick_entries =
     | (None, _) =>
       on_variable((x, ty, written));
       None;
-    | (Some((e, forms)), Some((label,site))) =>
+    | (Some((e, forms)), Some((label, site))) =>
       let* l = Label.name(label);
       if (List.Assoc.mem(e.pending, l, ~equal=String.equal)) {
-        let cycle = List.take_while(e.pending, ~f=((name,_)) => !String.equal(l,name));
+        let cycle =
+          List.take_while(e.pending, ~f=((name, _)) =>
+            !String.equal(l, name)
+          );
         on_cycle([site, ...List.map(cycle, ~f=snd)]);
         None;
       } else {
-        own_entry(~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, Named(l), site, args);
-      }
+        let head = (_, ctx, body) => {
+          let pending =
+            enter_entry(
+              forms,
+              {
+                ...e,
+                pending: [(l, site), ...e.pending],
+              },
+            );
+          let+ picked = pick_from(~forms=pending, ctx, body);
+          weak_head_normalize(
+            ~on_variable,
+            ~on_cycle,
+            ~forms=pending,
+            ctx,
+            picked,
+          );
+        };
+        own_entry(ctx, forms, e, Named(l), args, ~head);
+      };
     | (Some((e, forms)), None) =>
       let+ product = pick_from(~forms, ctx, at_args(e.body, args));
-      open_entries(~pick_from, ctx, forms, e, ty, args, product);
+      let position = i => {
+        let head = (forms, ctx, body) => {
+          let* product = pick_from(~forms, ctx, body);
+          switch (term_of(product)) {
+          | Prod(fields) =>
+            Option.map(List.nth(fields, i), ~f=TupleEntry.value)
+          /* Only tuples have positions. */
+          | _ => None
+          };
+        };
+        own_entry(ctx, forms, e, Position(i), args, ~head);
+      };
+      open_entries(e.name, ty, product, ~position);
     };
   | (_, Some(spine)) =>
-    let (ctx, tp, body, ty) = definition(~on_variable, ~on_cycle, ~forms?, ctx, spine);
+    let (ctx, tp, body, ty) =
+      definition(~on_variable, ~on_cycle, ~forms?, ctx, spine);
     let own = TPat.tyvars_of(tp);
     let forms = Option.map(forms, ~f=under_names(own));
     let+ picked = pick_from(~forms?, ctx, ty);
@@ -3554,110 +3687,75 @@ and pick_entries =
     let picked =
       switch (TPat.tyvar_of_utpat(tp)) {
       | Some(name) when mentions_itself(picked) && may_project(picked) =>
-        let forms = Option.value_or_thunk(forms, ~default=() => new_normal_forms());
-        let scope = {name, body, pending: [], guarded: [], closed: ref([])};
-        let forms = {...forms, entries: [scope, ...forms.entries]};
-        let head = weak_head_normalize(~on_variable, ~on_cycle, ~forms, ctx, picked);
+        let forms =
+          Option.value_or_thunk(forms, ~default=() => new_normal_forms());
+        let scope = {
+          name,
+          body,
+          pending: [],
+          guarded: [],
+          closed: ref([]),
+        };
+        let forms = {
+          ...forms,
+          entries: [scope, ...forms.entries],
+        };
+        let head =
+          weak_head_normalize(~on_variable, ~on_cycle, ~forms, ctx, picked);
         if (mentions_itself(head) && may_project(head)) {
           forms.steps := max(forms.steps^, steps_to_keep);
           normalize(~forms, ctx, head);
         } else {
           head;
         };
-      | Some(_) | None => picked
+      | Some(_)
+      | None => picked
       };
     mentions_itself(picked) ? subst(callee(named), tp, picked) : picked;
   };
 }
-/* An extension exposes the fields without demanding their types.
-   Keep a reference to each recursive field: copying its definition
-   instead would repeat A ... B inside itself in A = (a=A ... B).
-   There is no projection syntax for a position, so fold it here. */
-and open_entries = (~pick_from, ctx, forms, e, ty, args, product) => {
-  switch (term_of(product)) {
-  | Prod(tys) =>
-    Prod(List.mapi(tys, ~f=(i, entry) => {
-      let field = TupleEntry.value(entry);
-      if (!may_project(field) || !List.mem(free_vars(field), e.name, ~equal=TyVar.equal)) {
-        entry;
-      } else {
-        map_entry(_ => switch (entry) {
-          | Labeled(_, ({term: Label(_), _} as l), _) => {...field,term: ProdProjection(ty, l)}
-          | Labeled(_) | Unlabeled(_) =>
-            own_entry(~on_variable=ignore, ~on_cycle=ignore, ~pick_from, ctx, forms, e, Position(i), rep_id(field), args)
-            |> Option.value(~default=field)
-          }, entry);
-      };
-    })) |> temp
-  /* No entries to extend. */
-  | _ => product
-  };
-}
-/* Enter a field at the formal parameters, so that a guarded call can
-   pass other arguments. Before its head is known the label is pending.
-   Beneath a constructor repeated demands become uses of a fresh binder,
-   as in T.a = (T.a, T.a), which is rec U -> (U, U). */
-and own_entry = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, site, args) => {
-  let field = switch (List.Assoc.find(e.guarded, key, ~equal=Poly.equal)) {
-  | Some(name) => Some(Var(name) |> temp)
-  | None =>
-    switch (List.Assoc.find(e.closed^, key, ~equal=Poly.equal)) {
-    | Some(field) => Some(field)
-    | None =>
-      let+ field = entry_function(~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, site, args);
-      if (List.is_empty(free_vars(field)) && !has_unknown(field)) {
-        e.closed := [(key,field), ...e.closed^];
-      };
-      field;
-    }
-  };
-  let+ field = field;
-  at_args(field, args);
-}
-and entry_function = (~on_variable, ~on_cycle, ~pick_from, ctx, forms, e, key, site, args) => {
+/* Beneath a constructor repeated demands become uses of a fresh binder,
+   as in T.a = (T.a, T.a), which is rec U -> (U, U). A closed result
+   can be shared even across paths through different siblings. */
+and own_entry = (ctx, forms, e, key, args, ~head) => {
+  let compute = () => {
     let name = TyVar.fresh(~taken=is_bound(ctx), e.name);
     let tp = TPat.temp(Var(name));
-    let enter = scope => {...under_names([e.name], forms), entries: [scope, ...forms.entries]};
-    let guarded = enter({...e, guarded: [(key, name), ...e.guarded]});
-    let rec field = (ctx, body, args) => {
-      switch (args) {
-      | [arg, ...rest] =>
-        /* Abstract each slot of the application. The abstraction need
-           not be visible on the body, as in rec R -> abs t -> ... . */
-        let slots = TypDeferral.map_slots(~f=_ => temp(Deferral), arg);
-        let* abs = TypDeferral.expand(~annotation=IdTagged.IdTag.temp(),body,slots);
-        switch (term_of(abs)) {
-        | TypAbs(params, body) =>
-          let (ctx, params, body) = under_binder(ctx, params, body);
-          let+ field = field(ctx, body, rest);
-          TypAbs(params, field) |> temp;
-        /* expand introduces an abstraction for every deferred group. */
-        | _ => None
-        };
-      | [] =>
-        let head = switch (key) {
-        | Named(l) =>
-          let pending = enter({...e, pending: [(l,site), ...e.pending]});
-          let+ picked = pick_from(~forms=pending, ctx, body);
-          weak_head_normalize(~on_variable, ~on_cycle, ~forms=pending, ctx, picked);
-        | Position(i) =>
-          let* product = pick_from(~forms=guarded, ctx, body);
-          switch (term_of(product)) {
-          | Prod(fields) => Option.map(List.nth(fields, i), ~f=TupleEntry.value)
-          /* Only tuples have positions. */
-          | _ => None
-          };
-        };
-        let+ head = head;
-        may_project(head) && List.mem(free_vars(head), e.name, ~equal=TyVar.equal)
-          ? normalize(~forms=guarded, ctx, head) : head;
+    let guarded =
+      enter_entry(
+        forms,
+        {
+          ...e,
+          guarded: [(key, name), ...e.guarded],
+        },
+      );
+    let field = (ctx, body) => {
+      let+ head = head(guarded, ctx, body);
+      may_project(head)
+      && List.mem(free_vars(head), e.name, ~equal=TyVar.equal)
+        ? normalize(~forms=guarded, ctx, head) : head;
+    };
+    let+ field = at_parameters(bind_apart(ctx, tp), e.body, args, ~f=field);
+    let field =
+      switch (recursive_def(tp, field)) {
+      | Plain => field
+      | Recursive(rec_) => rec_
       };
+    if (List.is_empty(free_vars(field)) && !has_unknown(field)) {
+      e.closed := [(key, field), ...e.closed^];
     };
-    let+ field = field(bind_apart(ctx, tp), e.body, args);
-    switch (recursive_def(tp, field)) {
-    | Plain => field
-    | Recursive(rec_) => rec_
+    field;
+  };
+  let+ field =
+    switch (List.Assoc.find(e.guarded, key, ~equal=Poly.equal)) {
+    | Some(name) => Some(temp(Var(name)))
+    | None =>
+      switch (List.Assoc.find(e.closed^, key, ~equal=Poly.equal)) {
+      | Some(field) => Some(field)
+      | None => compute()
+      }
     };
+  at_args(field, args);
 }
 and normalize =
     (
@@ -3903,7 +4001,15 @@ and normalize_term =
   | ProdProjection(_)
   | ProdExtension(_) =>
     let blocked = ref(false);
-    let reduct = weak_head_normalize(~apply, ~forms=?shared, ~on_variable=_ => blocked := true, ~on_cycle=_ => blocked := true, ctx, ty);
+    let reduct =
+      weak_head_normalize(
+        ~apply,
+        ~forms=?shared,
+        ~on_variable=_ => blocked := true,
+        ~on_cycle=_ => blocked := true,
+        ctx,
+        ty,
+      );
     blocked^ || phys_equal(reduct, ty)
       ? TypWalk.map_parts(normalize(ctx), ty) : normalize(ctx, reduct);
   | Sum(ts) =>

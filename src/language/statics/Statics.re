@@ -5121,13 +5121,28 @@ and resolved_utyp_to_info_map_once =
           switch (projection) {
           | Some((_, [_, ..._] as sites)) =>
             let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
-            let seen = List.exists(sites, ~f=id => Option.is_some(Map.lookup_typ(id,m)));
+            let seen =
+              List.exists(sites, ~f=id =>
+                Option.is_some(Map.lookup_typ(id, m))
+              );
             here && !seen
               ? err(TypEntryDependsOnItself(utyp))
-              : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)))
-          | Some((whnormalized, [])) => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized}))
-          | None => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized: ty'}))
-          };
+              : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)));
+          | Some((whnormalized, [])) =>
+            ok_of_kind(
+              Message.WHNormalizedTo({
+                unnormalized: utyp,
+                whnormalized,
+              }),
+            )
+          | None =>
+            ok_of_kind(
+              Message.WHNormalizedTo({
+                unnormalized: utyp,
+                whnormalized: ty',
+              }),
+            )
+          }
         | None =>
           ok(
             Message.TypeUnderdetermined(
@@ -5412,16 +5427,12 @@ and resolved_utyp_to_info_map_once =
   let add =
       (
         ~expects=expects,
-        ~typ_kind=?,
+        ~typ_kind=kind(m),
+        ~projection=?,
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         ~warnings=[],
         m,
       ) => {
-    let (typ_kind, projection) = switch (typ_kind, term) {
-    | (None, ProdProjection(_)) => Kinding.kind_and_projection(~known=Map.kind_of(m), ctx, utyp)
-    /* All other forms need just the kind. */
-    | _ => (Option.value_or_thunk(typ_kind, ~default=() => kind(m)), None)
-    };
     let (marks, ok_msg) =
       status_for_node(~expects, ~typ_kind, ~projection, ~ap_kinds?, utyp, m)
       |> (
@@ -5437,6 +5448,11 @@ and resolved_utyp_to_info_map_once =
       ~warnings,
       m,
     );
+  };
+  let add_projection = m => {
+    let (typ_kind, projection) =
+      Kinding.kind_and_projection(~known=Map.kind_of(m), ctx, utyp);
+    add(~typ_kind, ~projection?, m);
   };
   let ancestors_inclusive = [Typ.rep_id(utyp)] @ ancestors;
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
@@ -5455,6 +5471,7 @@ and resolved_utyp_to_info_map_once =
   switch (term) {
   /* Whatever the form: only this node's info can be read (see
      any_to_info_map). */
+  | ProdProjection(_) when only_type => add_projection(m)
   | _ when only_type => add(m)
   | Unknown(Hole(MultiHole(tms))) =>
     let (_, _, m) =
@@ -5618,7 +5635,7 @@ and resolved_utyp_to_info_map_once =
         m,
       )
       |> (((_, _, m)) => m);
-    add(m);
+    add_projection(m);
   | ProdExtension(t1, t2) =>
     let m = go(~expects=ProductExpected, t1, m) |> snd;
     let m = go(~expects=ProductExpected, t2, m) |> snd;
@@ -5730,15 +5747,17 @@ and resolved_utyp_to_info_map_once =
       /* As for an alias (TypeDecl.resolve), a sibling's type can be
          demanded inside the definition. Only expose the judged body. */
       let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
-      let body =
-        Kinding.recursive_body(abstract, utpat, [], typ_kind, tbody);
+      let body = Kinding.recursive_body(abstract, utpat, [], typ_kind, tbody);
       let body_ctx =
         Typ.bind_named(
           ctx,
           ~name,
           ~typ_kind,
           TPat.unwrap_parens(utpat),
-          Singleton({...utyp, term: Rec(utpat, body)}),
+          Singleton({
+            ...utyp,
+            term: Rec(utpat, body),
+          }),
         );
       let m =
         resolved_utyp_to_info_map(

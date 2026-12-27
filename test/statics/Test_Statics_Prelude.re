@@ -123,7 +123,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     Constructor.equal(c1, c2)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
-  | (TypEntryDependsOnItself(t1), TypEntryDependsOnItself(t2)) => typ_equal(t1, t2)
+  | (TypEntryDependsOnItself(t1), TypEntryDependsOnItself(t2)) =>
+    typ_equal(t1, t2)
   | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
     typ_equal(t1, t2)
   | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true

@@ -599,14 +599,17 @@ let common_ok_view =
 };
 
 let entry_depends_on_itself = (view_type, ty) => [
-  text("The type of entry"), view_type(ty), text("depends on itself"),
+  text("The type of entry"),
+  view_type(ty),
+  text("depends on itself"),
 ];
 
 let underdetermined_typ_view =
     (~globals, ~ctx: Ctx.t, underdetermined: Message.underdetermined_typ) => {
   let view_type = view_type(~globals, ~ctx);
   switch (underdetermined) {
-  | EntryDependsOnItself(ty) => entry_depends_on_itself(t => view_type(t), ty)
+  | EntryDependsOnItself(ty) =>
+    entry_depends_on_itself(t => view_type(t), ty)
   | ProdExtensionUnderdetermined(tys) => [
       text("Cannot determine type of product extension with argument types:"),
       ...List.intersperse(List.map(~f=view_type, tys), ~sep=text(",")),
@@ -788,7 +791,8 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
-  | TypEntryDependsOnItself(ty) => entry_depends_on_itself(t => view_type(t), ty)
+  | TypEntryDependsOnItself(ty) =>
+    entry_depends_on_itself(t => view_type(t), ty)
   | TypWantProduct(ty) => [
       text("Expected a tuple type, found type"),
       view_type(ty),

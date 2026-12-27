@@ -35,7 +35,8 @@ let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
 
 /* [ctx] extended with what the declaration's own definition may mention:
-   the alias, abstract unless it is recursive, and the parameters. */
+   the alias, abstract unless the written definition refers to it, and
+   the parameters. */
 let bind_in_def: (Ctx.t, t) => Ctx.t;
 
 /* [ctx], where the alias is bound, extended with the constructors the
