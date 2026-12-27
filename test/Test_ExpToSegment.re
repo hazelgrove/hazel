@@ -221,21 +221,6 @@ let tests = (
         );
       },
     ),
-    test_case("A signature before an operator keeps its braces", `Quick, () =>
-      List.iter(
-        ["1 : w { x } + 2", "1 : w { x; y } + 2"],
-        ~f=text => {
-          let e = Option.value_exn(Parser.to_term(~root=Exp, text));
-          let printed = print_seg(exp_to_segment(e));
-          check(
-            bool,
-            printed,
-            true,
-            String.contains(printed, '{') && String.contains(printed, '}'),
-          );
-        },
-      )
-    ),
     test_case(
       "Insert parentheses at module item boundaries",
       `Quick,
@@ -3500,30 +3485,45 @@ let float_text_tests = (
   ],
 );
 
-/* A module body or a signature, read with the parentheses taken out of its
-   term: the printer has to put back the ones it needs. */
+/* ---- Modules and signatures print as text that reads back ---- */
+
+/* The program without the parentheses in its expressions, so that the printer
+   has to put back the ones it needs. */
 let without_parens = (e: Exp.t): Exp.t =>
   Exp.map_term(
     ~f_exp=
       (continue, e) =>
         switch (e.term) {
         | Parens(inner) => continue(inner)
-        /* Every other form is kept, with the same done inside it. */
+        /* Only parentheses are to go, so every other form, a new one too, is
+           kept, with the same done inside it. */
         | _ => continue(e)
         },
     e,
   );
 
+let printed = (program: Exp.t): string =>
+  print_seg(exp_to_segment(program));
+
+/* PROPERTIES */
+
 /* A module or signature prints as text that reads back as the same program. */
-let prints_and_reads_back = (text: string): unit => {
+let prints_and_reads_back = (text: string): bool => {
   let program = without_parens(AtOnce.exp(text));
-  let printed = print_seg(exp_to_segment(program));
-  if (!Printed.equal.exp(program, AtOnce.exp(printed))) {
-    Alcotest.failf("%s\nprints as\n%s\nwhich reads otherwise", text, printed);
-  };
+  Printed.equal.exp(program, AtOnce.exp(printed(program)));
 };
 
-/* Each member and item beside each neighbour, on both sides. */
+/* A module or signature typed one character at a time is the program that
+   reading it at once gives. */
+let typed_as_it_is_read = (text: string): bool =>
+  switch (Parser.to_term(~root=Exp, text)) {
+  | Some(typed) => Printed.equal.exp(typed, AtOnce.exp(text))
+  | None => false
+  };
+
+/* THE PROGRAMS */
+
+/* Each member and item alone and beside each neighbour, on both sides. */
 let beside = (items: list(string), neighbours: list(string)): list(string) =>
   List.concat_map(items, ~f=item =>
     [item]
@@ -3544,6 +3544,7 @@ let module_members = [
   "if x then 1 else (1; 2)",
   "use Int in (1; 2)",
   "typfun A -> (1; 2)",
+  "(a=(1; 2))",
   "x : Int",
   "x !!! x",
   "?",
@@ -3552,6 +3553,7 @@ let module_members = [
   "let v = fun y -> (1; 2)",
   "let y(z) : Int = 1",
   "type T = Int",
+  "type T = + A + B",
   "type T = { let y }",
   "module N = (1; 2)",
   "module N = (let y = 1 in y)",
@@ -3559,49 +3561,115 @@ let module_members = [
   "module 42 = 1",
   "module ?:Int = 1",
 ];
-/* Not `module ?:Int`, which is read as two items (from dev). */
 let signature_items = [
   "let y",
   "let y : Int",
   "let y(z)",
   "let (y z)",
   "type T = Int",
+  "type T = + A + B",
   "type T = { let y }",
   "module M",
   "module M : Int",
   "module ?",
+  "module ?:Int",
   "module 42",
   "?",
   "1abc",
 ];
+let around_modules = [
+  "module M = (1; 2) in x",
+  "module M = x !!! x in 1",
+  "module M = 1 in (2; 3)",
+  "module M = (let y = 1 in y) in x",
+  "module ?:Int = 1 in 2",
+  "1 : w { x } + 2",
+  "1 : w { x; y } + 2",
+  "type (a) = Int in 1",
+  "let (x y) = 1 in 2",
+];
+
+let bodies = (items: list(string)): list(string) =>
+  List.map(items, ~f=body => "{ " ++ body ++ " }");
+let signatures = (items: list(string)): list(string) =>
+  List.map(items, ~f=body => "1 : { " ++ body ++ " }");
+
+let all_bodies = bodies(beside(module_members, ["x", "let v = 1", "?"]));
+let all_signatures = signatures(beside(signature_items, ["let y", "?"]));
+/* For the quick tests: each alone and, for a member, before another one,
+   where the printer has to say where it ends. */
+let quick_programs =
+  bodies(module_members)
+  @ bodies(List.map(module_members, ~f=m => m ++ "; x"))
+  @ signatures(signature_items)
+  @ around_modules;
+
+/* KNOWN TO FAIL, from dev too: a signature has no place for a `=` or for a
+   second expression, and its hole keeps neither. The first prints as
+   `1:({ module M  1 })`, the second as `1:({ x; y })`. */
+let known_not_to_read_back = ["1 : { module M = 1 }", "1 : { x y }"];
+
+/* THE LAW */
+
+/* Fails naming the property, with the program and what it prints as. */
+let check_all =
+    (name: string, property: string => bool, programs: list(string)): unit =>
+  List.iter(programs, ~f=text =>
+    if (!property(text)) {
+      Alcotest.failf(
+        "Not true: %s\nof\n%s\nwhich prints as\n%s",
+        name,
+        text,
+        printed(without_parens(AtOnce.exp(text))),
+      );
+    }
+  );
+
+let reads_back_law = (name, speed, programs) =>
+  Alcotest.test_case(name, speed, () =>
+    check_all(
+      "a module or signature prints as text that reads back",
+      prints_and_reads_back,
+      programs,
+    )
+  );
+let typed_law = (name, speed, programs) =>
+  Alcotest.test_case(name, speed, () =>
+    check_all(
+      "a module or signature is typed as it is read",
+      typed_as_it_is_read,
+      programs,
+    )
+  );
 
 let module_print_tests = (
   "ExpToSegment.Modules",
   [
-    Alcotest.test_case("module bodies print and read back", `Slow, () =>
-      List.iter(beside(module_members, ["x", "let v = 1", "?"]), ~f=body =>
-        prints_and_reads_back("{ " ++ body ++ " }")
-      )
+    reads_back_law("print and read back", `Quick, quick_programs),
+    reads_back_law(
+      "print and read back, more",
+      `Slow,
+      all_bodies @ all_signatures,
     ),
-    Alcotest.test_case("signatures print and read back", `Slow, () =>
-      List.iter(beside(signature_items, ["let y", "?"]), ~f=body =>
-        prints_and_reads_back("1 : { " ++ body ++ " }")
-      )
+    typed_law(
+      "signatures are typed as read",
+      `Quick,
+      signatures(signature_items),
+    ),
+    typed_law(
+      "modules and signatures are typed as read, more",
+      `Slow,
+      all_bodies @ all_signatures @ around_modules,
     ),
     Alcotest.test_case(
-      "module expressions and braces elsewhere print and read back", `Slow, () =>
-      List.iter(
-        ~f=prints_and_reads_back,
-        [
-          "module M = (1; 2) in x",
-          "module M = 1 in (2; 3)",
-          "module M = (let y = 1 in y) in x",
-          "module ?:Int = 1 in 2",
-          "1 : w { x } + 2",
-          "1 : w { x; y } + 2",
-          "type (a) = Int in 1",
-          "let (x y) = 1 in 2",
-        ],
+      "known to fail: junk in a signature does not read back", `Quick, () =>
+      List.iter(known_not_to_read_back, ~f=text =>
+        Alcotest.check(
+          Alcotest.bool,
+          text ++ " reads back now: move it into the law",
+          false,
+          prints_and_reads_back(text),
+        )
       )
     ),
   ],

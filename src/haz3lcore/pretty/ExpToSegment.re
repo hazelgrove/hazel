@@ -934,7 +934,7 @@ let rec parenthesize =
   | ModuleExp(mp, def, body) =>
     ModuleExp(
       mp,
-      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(def),
       parenthesize(body) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
@@ -1037,8 +1037,7 @@ and parenthesize_mod_item =
           ~show_filters,
           ~show_ascriptions,
           t,
-        )
-        |> paren_typ_at(~parenthesization, Precedence.min),
+        ),
       )
     | MultiHole(xs) =>
       MultiHole(
@@ -1425,12 +1424,10 @@ and parenthesize_typ =
             ...item,
             term: (SigLet(p): Sig.term),
           };
-        | SigType(tp, t) =>
-          let t = parenthesize_typ(t) |> paren_typ_at(Precedence.min);
-          {
+        | SigType(tp, t) => {
             ...item,
-            term: (SigType(tp, t): Sig.term),
-          };
+            term: (SigType(tp, parenthesize_typ(t)): Sig.term),
+          }
         | SigModule(_)
         | Invalid(_)
         | EmptyHole
@@ -3705,22 +3702,6 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     let+ l = any_to_pretty(~settings, l)
     and+ r = any_to_pretty(~settings, r);
     wrap(tpat, l @ [op_tile(id, Sort.TPat, op)] @ r);
-  /* A type binder's lone piece was inside a tile the term does not keep,
-     `(a)`: bare, the hole would read back as the piece. */
-  | MultiHole([x]) =>
-    let+ x = any_to_pretty(~settings, x);
-    wrap(
-      tpat,
-      [
-        mk_form(
-          ~secondary=settings.secondary,
-          ~sort=Sort.TPat,
-          Parens,
-          tpat |> TPat.rep_id,
-          [x],
-        ),
-      ],
-    );
   | MultiHole(xs) =>
     let+ xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
     /* Use IDs from the term for grout pieces, like Tuple uses for commas.

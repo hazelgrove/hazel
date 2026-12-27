@@ -1225,6 +1225,34 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               let+ t2 = self((n - 1) / 2);
               ProdExtension(t1, t2);
             },
+            {
+              let* sizes = gen_sized_array((n - 1) / 2);
+              let+ items =
+                flatten_array(
+                  Array.map(
+                    ~f=
+                      size =>
+                        oneof([
+                          {
+                            let* x = gen_ident;
+                            let+ t = self(size);
+                            SigItemLet(AscPat(VarPat(x), t));
+                          },
+                          {
+                            let* tp = gen_tpat_binder;
+                            let+ t = self(size);
+                            SigItemType(tp, t);
+                          },
+                          {
+                            let+ m = gen_constructor_ident;
+                            SigItemModule(VarMPat(m));
+                          },
+                        ]),
+                    sizes,
+                  ),
+                );
+              Sig(Array.to_list(items));
+            },
           ])
         },
       n,
