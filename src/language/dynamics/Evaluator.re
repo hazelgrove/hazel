@@ -484,10 +484,7 @@ let rec evaluate =
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_program_term,
             prev_ascribed: ascribed,
-            prev_reuse_map:
-              IncrEval.make_clean(
-                IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
-              ),
+            dependencies: IncrEval.dependencies(reuse_map, co_ctx),
             prev_probe_targets,
             value:
               omitted_closure^

@@ -37,6 +37,15 @@ type reuse_map = Maps.StringMap.t(provenance);
 
 let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
+/* A module expands to nested lets. Projecting every one would copy
+   all the members before it, so share the scope and the free names
+   from statics. Closed expressions need neither. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type dependencies =
+  | Closed
+  | Projected(reuse_map)
+  | InScope(reuse_map, CoCtx.t);
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_program_term: Exp.t,
@@ -44,7 +53,7 @@ type entry('state) = {
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
-  prev_reuse_map: reuse_map,
+  dependencies,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
@@ -157,24 +166,6 @@ let merge_outbox =
     },
 };
 
-let copy_descendant_entries =
-    (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
-    : t('state) => {
-  let acc = ref(incr);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    let sub_id = Exp.rep_id(e);
-    if (!Id.equal(sub_id, root_id)) {
-      switch (Id.Map.find(prev.entries, sub_id)) {
-      | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
-      | None => ()
-      };
-    };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, root);
-  acc^;
-};
-
 /* An entry covers the program below it, including expressions without an
  * entry of their own. Each entry is rooted at its own id (Info.program),
  * including inserted casts. Stop at another entry: either this batch walks
@@ -247,13 +238,17 @@ let equal_provenance =
   && equal_flag(a.flag, b.flag)
   && List.equal(equal_projection(~same_typ), a.path, b.path);
 
-let make_clean = (reuse_map: reuse_map): reuse_map =>
-  Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
-    {
+let clean = (prov: provenance) =>
+  switch (prov.flag) {
+  | Clean => prov
+  | Dirty => {
       ...prov,
       flag: Clean,
     }
-  );
+  };
+
+let make_clean = (reuse_map: reuse_map): reuse_map =>
+  Maps.StringMap.map(reuse_map, ~f=clean);
 
 let equal_reuse_map =
     (~same_typ: (Typ.t, Typ.t) => bool, a: reuse_map, b: reuse_map): bool =>
@@ -278,6 +273,84 @@ let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
     ~init=empty_reuse_map,
     VarMap.to_list(co_ctx),
   );
+
+let project_previous = (map, co_ctx) =>
+  make_clean(restrict_to_co_ctx(map, co_ctx));
+
+/* A single free name, common even in a long chain of definitions,
+   costs one lookup and lets the cache release the rest of the scope. */
+let dependencies = (map, co_ctx) =>
+  switch (VarMap.to_list(co_ctx)) {
+  | [] => Closed
+  | [_] => Projected(project_previous(map, co_ctx))
+  | [_, _, ..._] => InScope(map, co_ctx)
+  };
+
+/* The skipped descendants have no current environment to substitute.
+   Project each just once, even if it survives many more edits. */
+let compact = entry =>
+  switch (entry.dependencies) {
+  | Closed
+  | Projected(_) => entry
+  | InScope(map, co_ctx) => {
+      ...entry,
+      dependencies: Projected(project_previous(map, co_ctx)),
+    }
+  };
+
+let copy_descendant_entries =
+    (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
+    : t('state) => {
+  let acc = ref(incr);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    let sub_id = Exp.rep_id(e);
+    if (!Id.equal(sub_id, root_id)) {
+      switch (Id.Map.find(prev.entries, sub_id)) {
+      | Some(sub_entry) =>
+        acc := add_entry(sub_id, compact(sub_entry), acc^)
+      | None => ()
+      };
+    };
+    continue(e);
+  };
+  let _ = TermBase.Exp.map_term(~f_exp, root);
+  acc^;
+};
+
+/* Usually the two co-contexts list the same names in the same order.
+   Compare their projections as we go, stopping at the first dirty binding.
+   If the order or the names differ, compare as maps as before. */
+let same_dependencies = (~same_typ, entry, reuse_map, co_ctx) => {
+  let matches = previous =>
+    equal_reuse_map(
+      ~same_typ,
+      previous,
+      restrict_to_co_ctx(reuse_map, co_ctx),
+    );
+  switch (entry.dependencies) {
+  | Closed => matches(empty_reuse_map)
+  | Projected(previous) => matches(previous)
+  | InScope(prev_reuse_map, prev_co_ctx) =>
+    let rec go = (before, now) =>
+      switch (before, now) {
+      | ([], []) => true
+      | ([(x, _), ...xs], [(y, _), ...ys]) when String.equal(x, y) =>
+        let same =
+          Option.equal(
+            (prev: provenance, current) =>
+              equal_provenance(~same_typ, clean(prev), current),
+            Maps.StringMap.find(prev_reuse_map, x),
+            Maps.StringMap.find(reuse_map, y),
+          );
+        same && go(xs, ys);
+      | ([_, ..._], [_, ..._])
+      | ([_, ..._], [])
+      | ([], [_, ..._]) =>
+        matches(project_previous(prev_reuse_map, prev_co_ctx))
+      };
+    go(VarMap.to_list(prev_co_ctx), VarMap.to_list(co_ctx));
+  };
+};
 
 // For builtins
 let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
@@ -394,16 +467,6 @@ let reuse_check =
 
   let* () =
     Option.some_if(
-      equal_reuse_map(
-        ~same_typ=same.typ,
-        entry.prev_reuse_map,
-        restrict_to_co_ctx(reuse_map, program.co_ctx),
-      ),
-      (),
-    );
-
-  let* () =
-    Option.some_if(
       same.exp(entry.prev_program_term, program.program_term),
       (),
     );
@@ -423,5 +486,16 @@ let reuse_check =
       (),
     );
 
-  Some(entry);
+  let* () =
+    Option.some_if(
+      same_dependencies(~same_typ=same.typ, entry, reuse_map, program.co_ctx),
+      (),
+    );
+
+  /* The projections agree. Share this run's environment in both the
+     cache and the outbox, so the entry cannot pin an old one. */
+  Some({
+    ...entry,
+    dependencies: dependencies(reuse_map, program.co_ctx),
+  });
 };

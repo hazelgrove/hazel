@@ -159,7 +159,7 @@ let test_add_stream_keeps_the_streams_entry = () => {
         IncrEval.{
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
-          prev_reuse_map: empty_reuse_map,
+          dependencies: dependencies(empty_reuse_map, CoCtx.empty),
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
           state,
