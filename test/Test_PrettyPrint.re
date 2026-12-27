@@ -268,6 +268,7 @@ let chain_programs = {
         "if " ++ chain ++ " then (" ++ e ++ ") else 0",
         "hint " ++ chain ++ " test " ++ e ++ " end",
         "[(" ++ e ++ "), " ++ chain ++ "]",
+        "let x = [" ++ chain ++ "] in " ++ e,
         "(" ++ chain ++ ", (" ++ e ++ "))",
         "let x = (" ++ e ++ ") in " ++ chain,
       ]);
@@ -657,6 +658,13 @@ let no_hanging: PrettySegment.settings = {
 };
 
 let hanging_delimiter_tests = [
+  test_format_seg(
+    ~name="Single entry fits under a hanging bracket",
+    ~width=15,
+    ~input="let p = [a + b] in p",
+    ~expected="let p = [\n  a + b\n] in\np",
+    (),
+  ),
   /* Default (true): opener stays on = line */
   test_format(
     ~name="Hanging on: tuple in let",
@@ -1054,8 +1062,18 @@ x|},
     ~width=20,
     ~input="let x = { 1 + 2 + 3 + 4 + 5 } in x",
     ~expected={|let x = {
+  1 + 2 + 3 + 4 + 5
+} in
+x|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Block with a chain wider than its line",
+    ~width=20,
+    ~input="let x = { 1 + 2 + 3 + 4 + 5 + 6 } in x",
+    ~expected={|let x = {
   1 + 2 + 3
-  + 4 + 5
+  + 4 + 5 + 6
 } in
 x|},
     (),

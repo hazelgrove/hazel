@@ -650,6 +650,21 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
       }
     };
 
+  /* Ordinary and hanging delimiters share the same interior. Multiple
+     module items always get separate lines. Keep comma sequences vertical
+     when the delimiters break, but let a single entry fit independently. */
+  let delimited_body = (tile: Tile.t, body) => {
+    let { edge, soft_semis } = delimited_breaks(tile, body);
+    let inner = child_doc(with_soft_semis(s, soft_semis), body);
+    let content =
+      switch (inner) {
+      | Empty => Empty
+      | _ when !soft_semis || List.exists(body, ~f=Piece.is_comma) => inner
+      | _ => Group(inner)
+      };
+    (edge, content);
+  };
+
   /* Try hanging delimiter: when content is a single paren/bracket,
      keep the opener on the current line with SoftBreaks for content.
      Returns None if hanging doesn't apply. */
@@ -666,9 +681,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
       let close_s = Tile.to_piece(Tile.shard_of(dt, Tile.arity(dt) - 1));
       switch (Tile.contained_children(dt)) {
       | [(_, inner_child, _)] =>
-        /* Group so the hanging content goes flat when it fits */
-        let { edge, soft_semis } = delimited_breaks(dt, inner_child);
-        let inner = child_doc(with_soft_semis(s, soft_semis), inner_child);
+        let (edge, inner) = delimited_body(dt, inner_child);
         Some(
           Group(
             cats([
@@ -882,8 +895,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Parens | Ap | ListLit | ModBody) =>
     switch (triples) {
     | [(_, content_child, _)] =>
-      let { edge, soft_semis } = delimited_breaks(t, content_child);
-      let inner = child_doc(with_soft_semis(s, soft_semis), content_child);
+      let (edge, inner) = delimited_body(t, content_child);
       let delim_doc =
         switch (inner) {
         | Empty => cats([shard(0), shard(last_shard_idx)])
