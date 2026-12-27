@@ -218,175 +218,82 @@ let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
     },
   );
 
-/* Whether a program has what Menhir leaves to the editor's parser: a token of
-   no sort, which the editor reads by where it stands, or a hint with a `test`
-   of its own (see GIVING UP in Parser.mly). */
-let may_give_up = (e: Exp.t): bool => {
-  let found = ref(false);
-  let look_for_test = (hint: Exp.t) =>
-    ignore(
-      Exp.map_term(
-        ~f_exp=
-          (continue, x) => {
-            switch (x.term) {
-            | Test(_)
-            | HintedTest(_) => found := true
-            /* no other form has the keyword */
-            | _ => ()
-            };
-            continue(x);
-          },
-        hint,
-      ): Exp.t,
-    );
-  let _: Exp.t =
+/* [e] without what Menhir leaves to the editor's parser (see GIVING UP in
+   Parser.mly): a hole stands for each token of no sort, which the editor reads
+   by where it is, and for each `test` inside a hint. */
+let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
+  let no_test =
     Exp.map_term(
       ~f_exp=
-        (continue, x) => {
-          switch (x.term) {
-          | Invalid(_) => found := true
-          | HintedTest(_, hint) => look_for_test(hint)
-          /* no other form is one Menhir leaves */
-          | _ => ()
-          };
-          continue(x);
-        },
-      ~f_pat=
-        (continue, x) => {
-          switch (x.term) {
-          | Invalid(_) => found := true
-          /* no other form is one Menhir leaves */
-          | _ => ()
-          };
-          continue(x);
-        },
-      ~f_typ=
-        (continue, x) => {
-          switch (x.term) {
-          | Unknown(Hole(Invalid(_))) => found := true
-          /* no other form is one Menhir leaves */
-          | _ => ()
-          };
-          continue(x);
-        },
-      ~f_label=
-        (continue, x) => {
-          switch (x.term) {
-          | Invalid(_) => found := true
-          /* no other form is one Menhir leaves */
-          | _ => ()
-          };
-          continue(x);
-        },
-      e,
+        (continue, e) =>
+          switch (e.term) {
+          | Test(_)
+          | HintedTest(_) => {
+              ...e,
+              term: EmptyHole,
+            }
+          /* no other form has the keyword */
+          | _ => continue(e)
+          },
+      _,
     );
-  found^;
-};
-
-/* [e] without what Menhir may give up on: its tokens of no sort made holes,
-   and no hint. If Menhir reads that, the token or the hint is why it gave up,
-   and not something else in the same program. */
-let without_excuse = (e: Exp.t): Exp.t =>
+  /* Below, no other form is one Menhir leaves. */
   Exp.map_term(
     ~f_exp=
-      (continue, x) =>
-        switch (x.term) {
+      (continue, e) =>
+        switch (e.term) {
         | Invalid(_) => {
-            ...x,
+            ...e,
             term: EmptyHole,
           }
         | HintedTest(body, hint) =>
           continue({
-            ...x,
-            term:
-              HintedTest(
-                body,
-                {
-                  ...hint,
-                  term: Atom(String("")),
-                },
-              ),
+            ...e,
+            term: HintedTest(body, no_test(hint)),
           })
-        /* Every other form is kept. */
-        | _ => continue(x)
+        | _ => continue(e)
         },
     ~f_pat=
-      (continue, x) =>
-        switch (x.term) {
+      (continue, p) =>
+        switch (p.term) {
         | Invalid(_) => {
-            ...x,
+            ...p,
             term: EmptyHole,
           }
-        /* Every other form is kept. */
-        | _ => continue(x)
+        | _ => continue(p)
         },
     ~f_typ=
-      (continue, x) =>
-        switch (x.term) {
+      (continue, t) =>
+        switch (t.term) {
         | Unknown(Hole(Invalid(_))) => {
-            ...x,
+            ...t,
             term: Unknown(Hole(EmptyHole)),
           }
-        /* Every other form is kept. */
-        | _ => continue(x)
+        | _ => continue(t)
         },
     ~f_label=
-      (continue, x) =>
-        switch (x.term) {
+      (continue, l) =>
+        switch (l.term) {
         | Invalid(_) => {
-            ...x,
+            ...l,
             term: EmptyHole,
           }
-        /* Every other form is kept. */
-        | _ => continue(x)
+        | _ => continue(l)
         },
     e,
   );
+};
 
-let reads = (text: string): bool =>
-  switch (Interface.parse_program(text)) {
-  | _ => true
-  | exception (Failure(_)) => false
-  };
-
-/* A printed term's text as Menhir reads it, or None if it leaves it to the
-   editor's parser, which it may do only for the programs of may_give_up. */
-let menhir_reads_print = (e: Exp.t, text: string): option(Exp.t) =>
+/* What Menhir reads in a text, or None if it gives up */
+let menhir_read = (text: string): option(Exp.t) =>
   switch (Interface.parse_program(text)) {
   | ast =>
     Some(
-      Grammar.map_exp_annotation(
-        _ => IdTagged.IdTag.fresh(),
-        Conversion.Exp.of_menhir_ast(ast),
-      ),
+      Conversion.Exp.of_menhir_ast(ast)
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
     )
-  | exception (Failure(_))
-      when may_give_up(e) && reads(print_exp(without_excuse(e))) =>
-    None
-  | exception exn =>
-    QCheck.Test.fail_reportf("%s on: %s", Exn.to_string(exn), text)
+  | exception (Failure(_)) => None
   };
-
-/* What Menhir leaves to the editor's parser, that parser reads as the term
-   printed. */
-let editor_reads_print_test = (name: string, exp: AST.exp) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let e =
-        Conversion.Exp.of_menhir_ast(exp)
-        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
-      let text = print_exp(e);
-      check(
-        bool,
-        "Menhir gives up on " ++ text,
-        true,
-        Option.is_none(menhir_reads_print(e, text)),
-      );
-      check(bool, text, true, Printed.equal.exp(e, make_term_read(text)));
-    },
-  );
 
 /* A field that is no name keeps its error mark inside a hole
    (`x. <<1 ? `DivideByZero`>>`), which prints but not the mark, so a program
@@ -413,134 +320,165 @@ let unmark_fields = (e: Exp.t): Exp.t =>
     e,
   );
 
-/* Menhir and MakeTerm read the same printed term the same way. */
-let qcheck_menhir_maketerm_equivalent_tests =
-  QuickAndSlow.law(
-    ~quick=5,
-    ~slow_cases=QCheck_Util.arb_exp_full(),
-    ~count=100,
-    "Menhir and maketerm are equivalent",
-    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
-    core_exp => {
-      let segment =
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(~settings=Settings.editable(~inline=true), core_exp)
-        );
+/* A program, its print, and what each parser reads in that. */
+type printed = {
+  program: Exp.t,
+  text: string,
+  by_editor: Exp.t,
+  by_menhir: option(Exp.t),
+};
+let print_and_read = (program: Exp.t): printed => {
+  let text = print_exp(program);
+  {
+    program,
+    text,
+    by_editor: make_term_read(text),
+    by_menhir: menhir_read(text),
+  };
+};
 
-      let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-      switch (menhir_reads_print(core_exp, serialized)) {
-      | None => true
-      | Some(by_menhir) =>
-        same_reading(make_term_read(serialized), by_menhir)
-        || QCheck.Test.fail_reportf("Mismatch on: %s", serialized)
-      };
+/* The editor reads the print of a program as that program. */
+let editor_reads_it_back = ({ program, by_editor, _ }) =>
+  Printed.equal.exp(program, by_editor);
+
+/* If Menhir reads the print of a program, it reads that program. */
+let menhir_reads_it_back = ({ program, by_menhir, _ }) =>
+  Option.for_all(by_menhir, ~f=Printed.equal.exp(program));
+
+/* If Menhir reads the print of a program, it reads what the editor reads. */
+let menhir_reads_as_the_editor = ({ by_editor, by_menhir, _ }) =>
+  Option.for_all(by_menhir, ~f=same_reading(by_editor));
+
+/* If Menhir gives up on the print of a program, it reads that of the same
+   program without the reasons to give up. */
+let menhir_gives_up_for_a_reason = ({ program, by_menhir, _ }) =>
+  Option.is_some(by_menhir)
+  || Option.is_some(
+       menhir_read(print_exp(without_reasons_to_give_up(program))),
+     );
+
+let print_properties = [
+  ("The editor reads it back", editor_reads_it_back),
+  ("Menhir reads it back", menhir_reads_it_back),
+  ("Menhir reads as the editor", menhir_reads_as_the_editor),
+  ("Menhir gives up for a reason", menhir_gives_up_for_a_reason),
+];
+
+/* A program that Menhir leaves to the editor's parser */
+let left_to_the_editor_test = (name: string, exp: AST.exp) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let printed =
+        Conversion.Exp.of_menhir_ast(exp)
+        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+        |> print_and_read;
+      check(
+        bool,
+        "Menhir gives up on " ++ printed.text,
+        true,
+        Option.is_none(printed.by_menhir),
+      );
+      List.iter(print_properties, ~f=((property, holds)) =>
+        check(bool, property ++ ": " ++ printed.text, true, holds(printed))
+      );
     },
   );
 
-let qcheck_menhir_serialized_equivalent_tests =
-  QuickAndSlow.law(
-    ~quick=20,
-    ~slow_cases=AST.arb_exp_full(),
-    ~count=1000,
-    "Menhir through ExpToSegment and back",
-    AST.arb_exp_full(~fuel=2, ~size=5, ()),
-    exp => {
-      let unit_exp = Conversion.Exp.of_menhir_ast(exp);
-      let core_exp =
-        Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), unit_exp)
-        |> unmark_fields;
-      let segment =
-        Haz3lcore.ExpToSegment.exp_to_segment(
-          ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
-          core_exp,
-        );
-      let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-      let read =
-        switch (menhir_reads_print(core_exp, serialized)) {
-        | Some(by_menhir) => by_menhir
-        | None => make_term_read(serialized)
-        };
-      Printed.equal.exp(core_exp, read)
-      || QCheck.Test.fail_reportf("Mismatch on: %s", serialized);
-    },
-  );
-
-/* The known printer fault that both laws below meet: what stands right of a
-   dot or a type projection loses its parentheses unless it is one piece, as
-   in `x.(use Int in ?); b`. */
-let dots_take_names = (e: Exp.t): bool => {
-  let ok = ref(true);
+/* The rare forms that the law below is to reach */
+type rare_form =
+  | AscribedMember
+  | ConstructorLabel
+  | PlusVoid
+  | FieldNoName;
+let rare_forms_in = (e: Exp.t): list(rare_form) => {
+  let found = ref([]);
+  let note = form => found := [form, ...found^];
+  /* No other term is one of these forms. */
   let _: Exp.t =
     Exp.map_term(
       ~f_exp=
-        (continue, x) => {
-          switch (x.term) {
-          | Dot(_, { term: MultiHole(_), _ }) => ok := false
-          /* no other form has a dot */
+        (continue, e) => {
+          switch (e.term) {
+          | Dot(_, { term: MultiHole(_), _ }) => note(FieldNoName)
           | _ => ()
           };
-          continue(x);
+          continue(e);
+        },
+      ~f_mod=
+        (continue, item) => {
+          switch (item.term) {
+          | ModExp({ term: Asc(_), _ }) => note(AscribedMember)
+          | _ => ()
+          };
+          continue(item);
         },
       ~f_typ=
         (continue, t) => {
           switch (t.term) {
-          | ProdProjection(_, { term: Label(_), _ }) => ()
-          | ProdProjection(_) => ok := false
-          /* no other form has a dot */
+          | Sum([BadEntry({ term: Sum([]), _ })]) => note(PlusVoid)
           | _ => ()
           };
           continue(t);
         },
+      ~f_label=
+        (continue, l) => {
+          switch (l.term) {
+          | Label(name) when Token.is_ctr(name) => note(ConstructorLabel)
+          | _ => ()
+          };
+          continue(l);
+        },
       e,
     );
-  ok^;
+  found^;
 };
 
-/* Small programs of the forms that the two parsers only now agree on: a
-   constructor's name as a label, an ascribed module member and `+ Void`. */
-let gen_new_forms: QCheck.Gen.t(AST.exp) = {
-  open QCheck.Gen;
-  open AST;
-  let* e = AST.arb_exp_full(~size=2, ~fuel=2, ()).gen;
-  let* t = AST.arb_typ_full(~size=2, ~fuel=2, ()).gen;
-  let* c = oneof_list(["A", "Bee"]);
-  oneof_list([
-    Module([ModItemExp(Asc(e, t))]),
-    Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
-    TupleExp([TupLabel(Label(c), e)]),
-    Dot(Var("x"), Label(c)),
-    Asc(e, TupleType([TupLabelType(LabelType(c), t)])),
-    Fun(TuplePat([TupLabelPat(LabelPat(c), VarPat("x"))]), e, None),
-    Asc(e, SumTyp([BadEntry(VoidType)])),
-  ]);
-};
-
-/* A printed program of the new forms is read by Menhir, as the editor reads
-   it, and as the program printed. */
-let new_forms_read_alike = (ast: AST.exp): bool => {
-  let e =
-    Conversion.Exp.of_menhir_ast(ast)
-    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-    |> unmark_fields;
-  QCheck.assume(dots_take_names(e));
-  let text = print_exp(e);
-  switch (menhir_reads_print(e, text)) {
-  | None => true
-  | Some(by_menhir) =>
-    same_reading(make_term_read(text), by_menhir)
-    && Printed.equal.exp(e, by_menhir)
-    || QCheck.Test.fail_reportf("Mismatch on: %s", text)
-  };
-};
-
-let new_forms_tests =
+/* Every program has the print_properties. The quick run draws every other one
+   from the rare forms. */
+let printed_programs_read_back = {
+  let given_up = QuickAndSlow.aim("left to the editor");
+  let aims =
+    QuickAndSlow.[
+      (AscribedMember, aim(~minimum=5, "with an ascribed member")),
+      (ConstructorLabel, aim(~minimum=30, "with a constructor as a label")),
+      (PlusVoid, aim(~minimum=5, "with `+ Void`")),
+      (FieldNoName, aim(~minimum=30, "with a field that is no name")),
+    ];
   QuickAndSlow.law(
-    ~quick=40,
-    ~count=500,
-    "Menhir reads the new forms as the editor does",
-    QCheck.make(~print=AST.show_exp, gen_new_forms),
-    new_forms_read_alike,
+    ~quick=60,
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    ~count=1000,
+    ~aims=[given_up, ...List.map(aims, ~f=snd)],
+    "Printed programs read back, alike in both parsers",
+    QCheck.oneof([
+      QCheck_Util.core_exps(AST.arb_exp_rare_forms),
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+    ]),
+    program => {
+      let program = unmark_fields(program);
+      let printed = print_and_read(program);
+      if (Option.is_none(printed.by_menhir)) {
+        QuickAndSlow.reach(given_up);
+      };
+      let rare_forms = rare_forms_in(program);
+      List.iter(aims, ~f=((form, aim)) =>
+        if (List.exists(rare_forms, ~f=found => phys_equal(found, form))) {
+          QuickAndSlow.reach(aim);
+        }
+      );
+      List.for_all(print_properties, ~f=((property, holds)) =>
+        holds(printed)
+        || QCheck.Test.fail_reportf(
+             "Not so: %s\nPrinted: %s",
+             property,
+             printed.text,
+           )
+      );
+    },
   );
+};
 
 /* Concave-grout marker (`⧖`) parity. The editor side loads through
    MarkerParse.of_text, which strips the marker to real grout — the
@@ -4169,15 +4107,15 @@ let found_read_back = [
   /* An invalid face is an Exp-sorted tile to MakeTerm, so a bare one left of a
      type infix — or anywhere in a bare sum — drags the type out of Typ sort and
      molds to an Exp MultiHole. ExpToSegment parenthesizes to pin the sort. */
-  editor_reads_print_test(
+  left_to_the_editor_test(
     "Invalid face left of arrow type",
     AST.(Asc(EmptyHole, ArrowType(InvalidTyp("^w^"), TupleType([])))),
   ),
-  editor_reads_print_test(
+  left_to_the_editor_test(
     "Invalid face left of type projection",
     AST.(Asc(EmptyHole, ProdProjection(InvalidTyp("^o^"), TupleType([])))),
   ),
-  editor_reads_print_test(
+  left_to_the_editor_test(
     "Invalid face left of prod extension",
     AST.(Asc(EmptyHole, ProdExtension(InvalidTyp("^w^"), IntType))),
   ),
@@ -4235,9 +4173,7 @@ let tests = [
     "MenhirParser: agrees with MakeTerm",
     agreement_cases
     @ label_tests
-    @ found_agreement
-    @ qcheck_menhir_maketerm_equivalent_tests
-    @ new_forms_tests,
+    @ found_agreement,
   ),
   /* A term printed by ExpToSegment reads back through Menhir (and MakeTerm)
      as the term printed. */
@@ -4245,6 +4181,6 @@ let tests = [
     "MenhirParser: printed terms read back",
     read_back_cases
     @ found_read_back
-    @ qcheck_menhir_serialized_equivalent_tests,
+    @ printed_programs_read_back,
   ),
 ];

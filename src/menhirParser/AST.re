@@ -696,13 +696,40 @@ let after_angle = (name, label) => {
     ),
   ]);
 };
-let gen_exp_full = {
+/* Forms that the whole grammar has too rarely for a law to meet them: a
+   constructor's name as a label, an ascribed module member, `+ Void`, and a
+   field that is no name with something after it. */
+let rare_forms = (exp, typ) => {
+  open QCheck.Gen;
+  let* e = exp;
+  let* t = typ;
+  let* c = Constructor.gen;
+  oneof_list([
+    TupleExp([TupLabel(Label(c), e)]),
+    Dot(Var("x"), Label(c)),
+    Asc(e, TupleType([TupLabelType(LabelType(c), t)])),
+    Fun(TuplePat([TupLabelPat(LabelPat(c), VarPat("x"))]), e, None),
+    Module([ModItemExp(Asc(e, t))]),
+    Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
+    Asc(e, SumTyp([BadEntry(VoidType)])),
+    Seq(Dot(Var("x"), e), Var("y")),
+    ApExp(Dot(Var("x"), e), Var("y")),
+  ]);
+};
+let (gen_exp_full, gen_exp_rare_forms) = {
   let all = gen_full(gen_exp_sized);
-  (~size=?, ~fuel=?, ()) =>
+  let rare =
+    rare_forms(
+      all(~size=2, ~fuel=2, ()),
+      gen_typ_full(~size=2, ~fuel=2, ()),
+    );
+  let full = (~size=?, ~fuel=?, ()) =>
     QCheck.Gen.oneof_weighted([
       (12, all(~size?, ~fuel?, ())),
       (1, after_angle(Var.gen, Label.gen)),
+      (2, rare),
     ]);
+  (full, rare);
 };
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
@@ -2356,3 +2383,5 @@ let arb_exp_full = (~size=?, ~fuel=?, ()) =>
     ~shrink=shrink_exp,
     gen_exp_full(~size?, ~fuel?, ()),
   );
+let arb_exp_rare_forms =
+  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_rare_forms);
