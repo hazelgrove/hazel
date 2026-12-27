@@ -1337,7 +1337,42 @@ let missing_semicolon = {
   );
 };
 
+/* A missing operator stays inside its item when the editor rereads the print.
+   These complete examples need no layout or hole exceptions. */
+let item_gap_reads_back = text => {
+  let term = Option.value_exn(Typed.read(text));
+  let printed = defensive_print(term);
+  Printed.equal.exp(term, Option.value_exn(Typed.read(printed)))
+  || QCheck.Test.fail_reportf(
+       "Read differently after printing as %s",
+       printed,
+     );
+};
+
+let item_gaps = {
+  open QCheck.Gen;
+  let* left = int_bound(9);
+  let* right = int_bound(9);
+  let+ (before, after) =
+    oneof_list([
+      ("{let x=", ",3}"),
+      ("x:{", ";let y:Int}"),
+      ("x:{let y:Int;", "}"),
+    ]);
+  before ++ Int.to_string(left) ++ " " ++ Int.to_string(right) ++ after;
+};
+
 let tests = [
+  (
+    "ReadBack: item gaps",
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=30,
+      "a missing operator stays inside its item on read-back",
+      QCheck.make(~print=Fn.id, item_gaps),
+      item_gap_reads_back,
+    ),
+  ),
   ("ReadBack: module definitions", missing_semicolon),
   valid_input_tests,
   invalid_input_tests,
@@ -1361,6 +1396,23 @@ let tests = [
               ~show_implicit_quantifiers=false,
               elab,
             ),
+          );
+        },
+      ),
+      test_case(
+        "Hiding consecutive casts keeps the written pattern",
+        `Quick,
+        () => {
+          let ty = Typ.fresh(Atom(Int));
+          let cast = p => StaticsBase.ascribe_pat(Ctx.empty, p, ty);
+          let written = Pat.fresh(Asc(Pat.fresh(Var("x")), ty));
+          let stripped =
+            StaticsBase.without_inserted_casts(cast(cast(written)));
+          check(
+            bool,
+            "only the written ascription remains",
+            true,
+            Pat.equal(written, stripped),
           );
         },
       ),

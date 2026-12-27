@@ -359,6 +359,14 @@ let is_infix = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* Keep the projection separate when typing its dot would extend the
+   preceding token (e.g. 1.x). Layout and tightening must agree. */
+let joins_dot = p =>
+  switch (SpaceNormalize.last_token(p)) {
+  | Some(token) => SpaceNormalize.joins(token, ".")
+  | None => false
+  };
+
 /* Label binding = in records/labeled tuples (not ==) */
 let is_label_eq = (p: Piece.t): bool =>
   switch (p) {
@@ -1235,9 +1243,14 @@ and seg_loop =
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
     };
 
-  /* Dot accessor: keep tight, no space or break */
+  /* Keep a projection on one line. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
-    seg_loop(s, [Cat(piece_doc(p), piece_doc(op)), ...acc_rev], rest)
+    let sep = joins_dot(p) ? Space : Empty;
+    seg_loop(
+      s,
+      [cats([piece_doc(p), sep, piece_doc(op)]), ...acc_rev],
+      rest,
+    );
 
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,
@@ -1472,7 +1485,8 @@ let tighten_applications = (outputs: list(output)): list(output) => {
         when is_right_convex(prev) && is_paren_or_bracket(next) =>
       go([OPiece(prev), ...acc], [OPiece(next), ...rest])
     /* Remove space before dot */
-    | [OPiece(prev), OSpace, OPiece(dot), ...rest] when Piece.is_dot(dot) =>
+    | [OPiece(prev), OSpace, OPiece(dot), ...rest]
+        when Piece.is_dot(dot) && !joins_dot(prev) =>
       go([OPiece(prev), ...acc], [OPiece(dot), ...rest])
     /* Remove space after dot */
     | [OPiece(dot), OSpace, OPiece(next), ...rest] when Piece.is_dot(dot) =>

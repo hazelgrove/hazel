@@ -1901,7 +1901,7 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, seg: Segment.t): Segment.t => {
   let ((_, changed), items) =
     List.fold_map(
       seg, ~init=(false, false), ~f=((at_item, changed), p: Piece.t) =>
@@ -1912,6 +1912,7 @@ let module_items = (seg: Segment.t): Segment.t => {
       | Tile(t)
           when
             at_item
+            && Option.for_all(only_tile, ~f=Id.equal(t.id))
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
@@ -2407,7 +2408,7 @@ and complete_segment_deep =
     )
     : completion_result => {
   let seg = Segment.take_back(seg);
-  let seg = Sort.equal(sort, Mod) ? module_items(seg) : seg;
+  let seg = Sort.equal(sort, Mod) ? module_items(~only_tile, seg) : seg;
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>

@@ -38,14 +38,6 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
-    /* Type a single token to transfer the probed hole's id.
-       Keep the linear splice for longer programs. */
-    let fills = (
-      fun
-      | Some(Piece.Grout(g)) => Zipper.has_manual(z, g.id)
-      | _ => false
-    );
-    let (l, r) = Siblings.neighbors(z.relatives.siblings);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
     let z =
@@ -65,11 +57,32 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
         Token.is_potential_token(Token.append(last_char, t))
       );
-    left
-    || right
-    || (fills(l) || fills(r))
-    && Token.is_potential_token(text);
+    left || right;
   };
+};
+
+/* The operand that would fill a hole, were [seg] typed there: the first one,
+   as typing an operator, or the minus in `- 1`, leaves a probed hole. */
+let rec first_operand = (seg: Segment.t): option(Id.t) =>
+  switch (seg) {
+  | [] => None
+  | [Secondary(_) | Grout(_), ...rest] => first_operand(rest)
+  | [Projector(pr), ..._] => Some(pr.id)
+  | [Tile(t), ...rest] =>
+    let is_operand =
+      Nib.Shape.equal(fst(Tile.shapes(t)), Convex)
+      && !Token.is_potential_operator(Tile.token(t, Tile.l_shard(t)));
+    is_operand ? Some(t.id) : first_operand(rest);
+  };
+
+/* Regrouting protects a probed hole. Transfer its probe before splicing. */
+let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
+  let filled = {
+    let* (hole, z) = Insert.take_grout(~accept=Zipper.has_manual(z), z);
+    let+ id = first_operand(seg);
+    ProjectorPerform.migrate_refractor(hole, id, z);
+  };
+  Zipper.insert_segment(Option.value(filled, ~default=z), seg);
 };
 
 /* Reuse a complete copy only if its forms agree with typing here.
@@ -97,7 +110,7 @@ let try_segment_paste =
         : place;
     let+ seg = FastParse.as_typed(~place, seg);
     let (seg, _) = Segment.IDs.replace(seg);
-    Zipper.insert_segment(z, seg);
+    splice(z, seg);
   };
 };
 
@@ -192,8 +205,12 @@ let type_keys =
 let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   let rec first_piece = (seg: Segment.t) =>
     switch (seg) {
-    | [Secondary(_) | Grout(_), ...rest] => first_piece(rest)
-    | [(Tile(_) | Projector(_)) as p, ...rest] => Some((p, rest))
+    | [Secondary(_) | Grout(_), ...rest] =>
+      TypingWork.add(1);
+      first_piece(rest);
+    | [(Tile(_) | Projector(_)) as p, ...rest] =>
+      TypingWork.add(1);
+      Some((p, rest));
     | [] => None
     };
   Segment.label_fits_after(shape)
@@ -233,8 +250,10 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
     );
   /* [before] is what is left of [seg], reversed. [cut] is the last place that
      has a blank or a comment after it, and [next] a later one still without.
-     [at_root]: the state's sort is the root's. [due]: its shape is also
-     concave, with no hole since. [shape]: that shape. */
+     [at_root]: the state's sort is the root's. [shape]: the preceding
+     shape. [due]: we can cut after each following blank until a hole
+     or another primary piece. [reads_alike] skips secondary pieces,
+     so its answer holds throughout that run. */
   let rec go =
           (
             ~cut,
@@ -251,7 +270,7 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
       let before = [p, ...before];
       go(
         ~cut=Option.is_some(next) ? next : cut,
-        ~next=due && reads_alike(shape, rest) ? Some((before, rest)) : None,
+        ~next=due ? Some((before, rest)) : None,
         ~at_root,
         ~due,
         ~shape,
@@ -286,9 +305,10 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
         | Some(a) =>
           Sort.equal(t.sort, root) && t.form == a.form && Tile.is_complete(t)
         };
+      let due = due && reads_alike(shape, rest);
       go(
         ~cut,
-        ~next=due && reads_alike(shape, rest) ? Some((before, rest)) : next,
+        ~next=due ? Some((before, rest)) : next,
         ~at_root,
         ~due,
         ~shape,
@@ -680,10 +700,7 @@ let fast_paste =
       ) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
-        Ok(
-          Zipper.insert_segment(z, segment)
-          |> Triggers.apply_refractors(refractors),
-        )
+        Ok(splice(z, segment) |> Triggers.apply_refractors(refractors))
       }
     }
   };
@@ -708,8 +725,11 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let+ (segment, manuals) = read_segment(clipboard, ~root) |> Result.ok;
-  Zipper.insert_segment(z, segment)
-  |> ZipperBase.update_manuals(were => manuals @ were);
+  /* A probe pasted on the operand that fills a probed hole replaces its own. */
+  List.fold_right(
+    manuals, ~init=splice(z, segment), ~f=((id, entry: Refractors.entry), z) =>
+    ZipperBase.add_manual(~model=entry.model, id, entry.kind, z)
+  );
 };
 
 let to_term = (s: string, ~root): option(Language.Exp.t) => {

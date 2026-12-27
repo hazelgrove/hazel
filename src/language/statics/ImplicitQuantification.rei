@@ -163,6 +163,10 @@ let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
 let strip_any: Any.t => Any.t;
 
+/* Remove just the inserted wrappers at the head, for a bounded display
+   that need not visit the whole value. */
+let strip_exp_head: Exp.t => Exp.t;
+
 /* How to write [e], a polymorphic value of type [syn], where [ana] is expected
    and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
    write only the user knows, so Int stands for each, but a variable that has
