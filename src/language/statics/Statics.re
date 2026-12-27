@@ -3737,13 +3737,14 @@ and uexp_to_info_map_core =
 
   /* An expression whose type is not known, cast to ana, which then is the type
      its elaboration synthesizes. The `_` of a partial application stays bare:
-     it takes a value that has been cast. The caller skips this check when
-     ana is unknown and asks for no labels. Otherwise check the result first
-     because only an unknown result needs a cast and [only_if] may walk
-     all of ana. */
+     it takes a value that has been cast. Elsewhere a stray `_` has already
+     become a hole in [elab] and needs the same cast as `?`.
+     The caller skips this check when ana is unknown and asks for no labels.
+     Otherwise check the result first because only an unknown result needs
+     a cast and [only_if] may walk all of ana. */
   let cast_unknown = (~only_if=() => true, (info: Info.exp, elab, m)) =>
     if (Typ.is_unknown(MatchedTyp.head(ctx, info.elab_syn_ty))
-        && !Exp.is_deferral(uexp)
+        && !Exp.is_deferral(elab)
         && only_if()) {
       let ty = Typ.synswitch_to_internal(ana);
       let (elab, m) =
