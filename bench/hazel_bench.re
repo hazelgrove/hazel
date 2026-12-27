@@ -113,7 +113,7 @@ let rich_benches = () => {
         gc();
         let start = now();
         let ci = Indicated.ci_for_completion(z, st.info_map);
-        let result = TyDi.set_buffer(~ci, z);
+        let result = TyDi.set_buffer(~root=Exp, ~ci, z);
         let elapsed = now() -. start;
         if (Option.is_none(result)) {
           failwith("missing module completion");

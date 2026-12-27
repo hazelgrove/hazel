@@ -70,6 +70,49 @@ let insert_shard_core =
   };
 };
 
+/* A complete member can turn out to start a chain: `let x = 1 in x`.
+   On the explicit in give its head the expression form, so the existing
+   missing-shard lookup puts the in there. */
+let retype_member_head = (~tok: Token.t, z: t): t => {
+  let rec go = (~at_caret, after: Segment.t, rev: Segment.t) =>
+    switch (rev) {
+    | [] => None
+    | [Tile(t) as p, ...before] when MemberLines.is_member_head(p) =>
+      let shards = Tile.effective_label(t);
+      let* first = List.hd(shards);
+      let* (label, _) = Form.Expansion.try_get(Exp, first);
+      if (FormLabel.equal(label, shards @ [tok])) {
+        let (form, sort) = Form.classify_label(Exp, label);
+        Some(
+          List.rev_append(
+            before,
+            [
+              Piece.Tile({
+                ...t,
+                form,
+                sort,
+              }),
+              ...after,
+            ],
+          ),
+        );
+      } else {
+        None;
+      };
+    | [Secondary(_) as p, ...before] => go(~at_caret, [p, ...after], before)
+    | [Grout(_) as p, ...before] when at_caret =>
+      go(~at_caret, [p, ...after], before)
+    | [p, ...before] =>
+      MemberLines.is_member_sep(p)
+        ? None : go(~at_caret=false, [p, ...after], before)
+    };
+  let (l, r) = z.relatives.siblings;
+  switch (go(~at_caret=true, [], List.rev(l))) {
+  | Some(l) => update_siblings(_ => (l, r), z)
+  | None => z
+  };
+};
+
 /* Insert a new shard based on token `t` on the `d`-side of the caret */
 let insert_shard =
     (
@@ -80,7 +123,8 @@ let insert_shard =
       z: t,
       ~root,
     )
-    : t =>
+    : t => {
+  let z = String.equal(t, "in") ? retype_member_head(~tok=t, z) : z;
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -95,6 +139,7 @@ let insert_shard =
       ~root,
     );
   };
+};
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);

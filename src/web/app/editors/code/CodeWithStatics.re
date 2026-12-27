@@ -180,7 +180,7 @@ module Update = {
         ctx == None
         && ana == None
         && !is_dynamic_term
-        && editor.root == Sort.Exp
+        && Sort.equal(editor.root, Sort.Exp)
           ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
       ) {
       | Some(st) when phys_equal(stitch(st.term), st.term) => st
@@ -305,7 +305,7 @@ module View = {
         segment,
       );
     /* shared by the error and warning arms */
-    let completion = Arms.lazy_completion(z);
+    let completion = Arms.lazy_completion(~root=model.editor.root, z);
     let error_decos =
       Arms.Errors.of_ids(
         ~refine_sort,

@@ -379,7 +379,16 @@ Before term construction, incomplete segments are given a *canonical
 completion* (`CanonicalCompletion`, used by `MakeTerm.from_zip_for_sem`):
 missing closers are appended, missing openers spliced at their skeleton
 position, and missing middle delimiters filled in place, so every edit
-state gets a well-formed term with full statics.
+state gets a well-formed term with full statics. It is made item by item
+(`complete_items`): the program is divided at its items' ends, and an item with
+nothing missing, or one completed before, costs no more than a look. After any
+edit of a finished program this is read as the completion of the whole would be
+(`Test_CompletionLaw`). An unfinished form is completed with all that it reaches
+into, up to the next line that is indented no deeper, at once: so a key costs no
+more than completing the whole, also in a module that has no `}` yet. A
+module's unfinished member and an unfinished definition end there. A blank line
+ends them too, but not an unfinished `case` whose next line with content begins
+with a rule.
 
 ## Roundtripping Segments and Terms
 

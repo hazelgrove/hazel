@@ -19,6 +19,28 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
+/* The form of a module or signature item, to pin how items split */
+let mod_form = (m: Language.Mod.t): string =>
+  switch (m.term) {
+  | Invalid(_) => "Invalid"
+  | EmptyHole => "EmptyHole"
+  | MultiHole(_) => "MultiHole"
+  | ModLet(_) => "ModLet"
+  | ModType(_) => "ModType"
+  | ModExp(_) => "ModExp"
+  | ModuleMod(_) => "ModuleMod"
+  | ModRenamed(_) => "ModRenamed"
+  | ModVal(_) => "ModVal"
+  };
+let sig_form = (s: Language.Sig.t): string =>
+  switch (s.term) {
+  | Invalid(_) => "Invalid"
+  | EmptyHole => "EmptyHole"
+  | MultiHole(_) => "MultiHole"
+  | SigLet(_) => "SigLet"
+  | SigType(_) => "SigType"
+  | SigModule(_) => "SigModule"
+  };
 /* Whether each id of [term] that `terms` knows is there for a term of a sort
    that [term] has under it: the parse can turn a piece it has registered into a
    term of another sort, as it does with a stray `?` between module items. Terms
@@ -76,7 +98,8 @@ let terms_have_right_sorts =
    pieces they wrap), at which sorts MakeTerm.skel_of reuses a skeleton that
    is not the one Segment.skel makes, and whether `terms` has another sort of
    term than the parse. */
-let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
+let parse_faults =
+    (~require_reuse=false, ~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   module Levels = Haz3lcore.Segment.SecondaryCollection;
   let a = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
   let b = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
@@ -99,6 +122,15 @@ let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   [
     ("term", Poly.equal(a.term, b.term)),
     ("terms", Poly.equal(a.terms, b.terms)),
+    (
+      "some level has a skel to reuse",
+      !require_reuse
+      || Stdlib.Hashtbl.fold(
+           (_, l: Levels.level, found) => found || Option.is_some(l.skel),
+           levels,
+           false,
+         ),
+    ),
     ("terms at their sorts", terms_have_right_sorts(a.terms, a.term)),
     ("term_data", Poly.equal(a.term_data, b.term_data)),
     ("projectors", Poly.equal(a.projectors, b.projectors)),
@@ -186,37 +218,70 @@ let fuzz_parse =
 
 /* As they are, and as typed: only edit states reach some cross-sort tiles, as in
    `?:1(`, where [1] and the parens' kid each take a cross-sort hole */
-let programs_parse_right = () =>
+let programs_parse_right = () => {
+  /* An empty cache would pass the comparison vacuously. These
+     examples must also exercise reuse. */
+  let reused = [
+    "{ let x = 1 let y = 2 }",
+    "let s : { let x : Int let y : Int } = ? in s",
+    "let m = { module Inner = { let x = 1 } } in m",
+    "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
+  ];
+  let examples = [
+    "?:1(",
+    "{ ? !!! 1 }",
+    "1 : { let a let b }",
+    "let b = ^^check(true) in (x=^^check(false))",
+    "let t = (a=1) in\nlet f = fun (b=x) -> x in\nlet g = fun (1=x) -> x in\nlet ty : (c=Int) = (c=2) in\nlet l : [(e=Int)] = [d=3] in\n(if ? then ? else ?)",
+    ...reused,
+  ];
   List.iter(
-    [
-      QuickAndSlow.is_quick_run
-        ? "let f = fun x -> [x] in f(1)"
-        : "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
-      "?:1(",
-      "{ ? !!! 1 }",
-      ...QuickAndSlow.is_quick_run
-           ? ["{ let x = 1 let y = 2 }", "1 : { let a let b }"]
-           : Array.to_list(programs),
-    ],
+    List.stable_dedup(
+      examples
+      @ (
+        QuickAndSlow.is_quick_run
+          ? [
+            "let f = fun x -> [x] in f(1)",
+            "{ let x = 1; Int }",
+            "let s : { let x : Int; (a=1) } = ? in s",
+          ]
+          : Array.to_list(programs)
+      ),
+      ~compare=String.compare,
+    ),
     ~f=s => {
-      let typed =
-        Haz3lcore.Zipper.unselect_and_zip(
-          ~erase_buffer=true,
-          Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+      /* Exercise both readers here. The slow run also types the long
+         fixtures one key at a time, checking types on every key. */
+      if (!QuickAndSlow.is_quick_run || String.length(s) < 20) {
+        let typed =
+          Haz3lcore.Zipper.unselect_and_zip(
+            ~erase_buffer=true,
+            Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+          );
+        let (masks, completed) = Test_RoundtripFuzz.complete(typed);
+        check(
+          list(string),
+          "typed: " ++ s,
+          [],
+          parse_faults(~masks, completed),
         );
-      let (masks, completed) = Test_RoundtripFuzz.complete(typed);
-      check(
-        list(string),
-        "typed: " ++ s,
-        [],
-        parse_faults(~masks, completed),
-      );
+      };
       switch (Haz3lcore.Parser.to_segment(~root=Exp, s)) {
-      | Some(seg) => check(list(string), s, [], parse_faults(seg))
+      | Some(seg) =>
+        check(
+          list(string),
+          s,
+          [],
+          parse_faults(
+            ~require_reuse=List.mem(reused, s, ~equal=String.equal),
+            seg,
+          ),
+        )
       | None => Alcotest.fail("Failed to parse: " ++ s)
       };
     },
   );
+};
 
 /* A lesson draws all its blocks of code each time: none may push another out
    of the memo table */
@@ -1423,6 +1488,38 @@ x",
             ),
           );
         },
+      ),
+      /* A missing `;` leaves concave grout between items, which only a
+         Mod/Sig-sorted skel reads as an item separator, so the Exp-sorted
+         skel recorded by secondary collection must not be reused there.
+         These two pin how such items mold today; the reuse contract
+         itself is checked by "Reused skels match" below */
+      test_case("Module items stay apart across a missing `;`", `Quick, () =>
+        switch (parse_exp({|{ let x = 1 let y = 2 }|}).term) {
+        | Module(items) =>
+          check(
+            Alcotest.(list(string)),
+            "item forms",
+            ["ModLet", "ModLet"],
+            List.map(~f=mod_form, items),
+          )
+        | _ => Alcotest.fail("expected a module")
+        }
+      ),
+      test_case("Signature items stay apart across a missing `;`", `Quick, () =>
+        switch (
+          parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term
+        ) {
+        | Let({ term: Asc(_, { term: Sig(signature), _ }), _ }, _, _) =>
+          /* The second let ends the first type, as a semicolon would. */
+          check(
+            Alcotest.(list(string)),
+            "item forms",
+            ["SigLet", "SigLet"],
+            List.map(~f=sig_form, Language.Sig.items(signature)),
+          )
+        | _ => Alcotest.fail("expected a let ascribed a signature")
+        }
       ),
       test_case(
         "A parse repeats itself, and reuses the right skeletons",

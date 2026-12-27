@@ -4865,7 +4865,15 @@ module Enclosed = {
         `Quick,
         () => {
           let text = "module M = { let x = 1 in x; 2 } in 2";
-          check(string, "printed", text, print(read(text)));
+          /* The member is a complete let-in expression. As for a
+             constructed ModExp, defensive printing groups it inside
+             the braces, leaving the next member outside the parens. */
+          check(
+            string,
+            "printed",
+            "module M = { (let x = 1 in x); 2 } in 2",
+            print(read(text)),
+          );
         },
       ),
       ...QuickAndSlow.law(

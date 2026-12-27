@@ -62,3 +62,5 @@ let remold_candidates: (FormLabel.t, Sort.t) => list((t, Sort.t));
 /* Like remold_candidates, but compound forms only: a single token never
    resolves to an atomic form (a variable) here. */
 let compound_remold_candidates: (FormLabel.t, Sort.t) => list(t);
+
+let is_hole_label: string => bool;

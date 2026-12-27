@@ -1495,7 +1495,7 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
 let completion = seg =>
   Segment.map_deep(
     strip_whitespace,
-    CanonicalCompletion.for_make_term(seg).completed_seg,
+    CanonicalCompletion.for_editor(~root=Exp, seg).completed_seg,
   );
 
 /* Main entry point: pretty-print a segment to fit within width columns */

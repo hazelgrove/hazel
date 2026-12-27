@@ -46,7 +46,10 @@ type stage =
   | Reeval
   | ProbeValue
   | ProbeWidth(string)
-  | ProbeSamples;
+  | ProbeSamples
+  /* an edit with a `(`, which leaves an item unfinished: the action, then
+     the term, for which that item is completed */
+  | Unfinished;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -60,6 +63,7 @@ let stage_name = (stage: stage): string =>
   | ProbeValue => "parts at width 20"
   | ProbeWidth(kind) => "columns for " ++ kind
   | ProbeSamples => "samples at width 20"
+  | Unfinished => "unfinished"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -73,8 +77,10 @@ let expected = (stage: stage): float =>
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
      statics and the syntax cache for the whole program after each one. Lower
-     this when it no longer does. */
-  | Edit => 1.
+     this when it no longer does. The same goes for the action and the term
+     after a key that leaves an item unfinished. */
+  | Edit
+  | Unfinished => 1.
   /* The evaluator goes through everything on the way to the edit again. */
   | Reeval
   | ProbeWidth(_)
@@ -145,7 +151,20 @@ let known: list(exception_) = {
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
-    hold(2., Edit, nested),
+    /* In an unfinished function, completing the definition still
+       traverses its nested body. Only these two families need the
+       allowance from the unfinished-edit benchmark. */
+    hold(
+      1.5,
+      Unfinished,
+      ["nested functions", "nested annotated functions"],
+    ),
+    /* Edits inside nested signatures already scale linearly. */
+    hold(
+      2.,
+      Edit,
+      List.filter(name => !String.equal(name, "nested signatures"), nested),
+    ),
     hold(2., Statics, nested),
     /* A let looks for its names in all its definition holds, and so does
        resolving the names in a type (Typ.resolve_vars). */
@@ -155,13 +174,6 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* CoCtx.union looks up each name in the growing association list
-       of a module's members (VarMap.contains). */
-    hold(2., Statics, ["typed module"]),
-    /* IncrEval.restrict_to_co_ctx projects the growing set of module
-       dependencies at each binding until the separate cache change lands. */
-    hold(2., Eval, ["typed module"]),
-    hold(2., Reeval, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
@@ -345,6 +357,11 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
       skip_uncounted();
+      let (_, unfinished) =
+        count(() => {
+          let model = update(~settings, Insert("("), cached, model);
+          MakeTerm.from_zip_for_sem(model.state.zipper, ~root=Exp);
+        });
       let (edited, edit) =
         count(() => {
           let model = update(~settings, Insert("1"), cached, model);
@@ -364,6 +381,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         (Eval, eval),
         (Edit, edit),
         (Reeval, reeval),
+        (Unfinished, unfinished),
       ];
     };
   };

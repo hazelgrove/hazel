@@ -49,6 +49,13 @@ let go_impl:
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
+/* a program whose root is a module's members, parsed at that sort */
+let go_mod_root_impl:
+  (
+    ~masks: Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask)=?,
+    Segment.t
+  ) =>
+  t;
 let for_projection:
   Core.Memo.fn(
     Segment.t,
@@ -59,6 +66,11 @@ type completion_snapshot = {
   source: Segment.t,
   completed: Segment.t,
 };
+/* the segment semantics reads: [seg] completed per item at [root], and
+   its shard masks */
+let semantic_segment:
+  (~root: Language.Sort.t, Segment.t) =>
+  (Segment.t, Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask));
 let semantic_source: Zipper.t => Segment.t;
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);

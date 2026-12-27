@@ -1108,3 +1108,10 @@ let compound_remold_candidates = (label: FormLabel.t, sort: Sort.t): list(t) =>
   |> List.filter_map(~f=((fam, m): (family, Mold.t)) =>
        Sort.equal(m.out, sort) ? Some(Compound(fam)) : None
      );
+
+let is_hole_label = (t: string) =>
+  String.equal(t, " ")
+  || Token.is_explicit_hole(t)
+  || Token.is_implicit_hole_marker(t)
+  || Token.is_concave_hole_marker(t)
+  || Token.is_llm_hole(t);

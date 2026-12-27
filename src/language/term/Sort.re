@@ -1,3 +1,5 @@
+/* [enumerate] gives [all]: every sort, including each Drv sort. Tests that
+   check a property "at every sort" range over it */
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Drv(DrvSort.t)

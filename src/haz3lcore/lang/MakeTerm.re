@@ -132,37 +132,10 @@ let cross_sort_item = kid => item_of_exp(cross_sort_hole(Exp.hole, kid));
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
    Non-Mod children (from broken parse states during editing) are wrapped as
-   module items to isolate breakage — valid items keep their statics. */
-let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
+   module items to isolate breakage. Wrappers derive their own ids. */
+let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
-  | MultiHole(kids) =>
-    List.concat_map(
-      ~f=
-        fun
-        | Grammar.Mod(m) => flatten_mod(m)
-        /* as as_mod_exp has it for an item between semicolons */
-        | Exp({ term: EmptyHole, annotation }) => [
-            {
-              term: EmptyHole,
-              annotation,
-            },
-          ]
-        | Exp({ term: Invalid(s), annotation }) => [
-            {
-              term: Invalid(s),
-              annotation,
-            },
-          ]
-        | Exp(e) => [item_of_exp(e)]
-        | (
-            Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
-            Label(_) |
-            Any(_)
-          ) as other => [
-            cross_sort_item(other),
-          ],
-      kids,
-    )
+  | MultiHole(kids) => List.concat_map(~f=mod_items_of_any, kids)
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -171,8 +144,31 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   | ModVal(_, _)
   | EmptyHole
   | Invalid(_) => [m]
+  }
+/* the module items of a term parsed where a module was expected */
+and mod_items_of_any = (a: TermBase.Any.t): list(TermBase.Mod.t) =>
+  switch (a) {
+  | Grammar.Mod(m) => flatten_mod(m)
+  | Grammar.Exp({ term: EmptyHole, annotation }) => [
+      {
+        term: EmptyHole,
+        annotation,
+      },
+    ]
+  | Grammar.Exp({ term: Invalid(s), annotation }) => [
+      {
+        term: Invalid(s),
+        annotation,
+      },
+    ]
+  | Grammar.Exp(e) => [item_of_exp(e)]
+  | (
+      Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) | Label(_) |
+      Any(_)
+    ) as other => [
+      cross_sort_item(other),
+    ]
   };
-};
 
 /* Flatten a signature term into a list of signature items.
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
@@ -891,12 +887,7 @@ let item_op = (tm: unsorted): option(Token.t) =>
     Option.filter(lone_op(tm), ~f=Form.is_op_lexeme)
   };
 
-let is_hole_label = (t: string) =>
-  String.equal(t, " ")
-  || Token.is_explicit_hole(t)
-  || Token.is_implicit_hole_marker(t)
-  || Token.is_concave_hole_marker(t)
-  || Token.is_llm_hole(t);
+let is_hole_label = Form.is_hole_label;
 
 /* A construct whose root tiles are all exp-only forms (if/then/else,
    case/end, ...) stranded in a non-exp context: no typ/pat pattern can
@@ -913,7 +904,7 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
       | [] => false
       | cands =>
         List.exists(
-          ~f=((_, m): (Form.t, Mold.t)) => m.out == Sort.Exp,
+          ~f=((_, m): (Form.t, Mold.t)) => Sort.equal(m.out, Sort.Exp),
           cands,
         )
         && List.for_all(
@@ -1100,60 +1091,8 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
   typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
 };
 
-/* Skel gives grout in a module the precedence of a missing semicolon.
-   When the pieces after a definition still have the sort of its body,
-   the missing operator belongs inside the body instead. Group it there
-   before recording term ranges. A stray hole or invalid token, and a
-   following declaration, still start separate items. */
-let module_body = (skel: Skel.t, level: level): Skel.t =>
-  switch (skel) {
-  | Bin(first, (ops, middle), last)
-      when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
-    /* Keep each gap paired with its right operand. Split at every
-       declaration, including one whose own body has a missing operator. */
-    let join = (left, rest) =>
-      switch (rest) {
-      | [] => left
-      | _ =>
-        let (gaps, parts) = List.unzip(rest);
-        let (inner, right) = ListUtil.split_last(parts);
-        Skel.Bin(left, Aba.mk(gaps, inner), right);
-      };
-    let group = (part: Skel.t, rest) =>
-      switch (part) {
-      | Pre(header, body)
-          when
-            Sort.equal(
-              fst(Piece.sort(level.pieces[Aba.first_a(header)])),
-              Mod,
-            ) =>
-        let (_, sort) = Piece.nib_sorts(level.pieces[Aba.first_a(header)]);
-        let (inside, rest) =
-          List.split_while(rest, ~f=((_, next)) =>
-            switch (level.pieces[Aba.first_a(Skel.root(next))]) {
-            | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
-            | piece => Sort.equal(fst(Piece.sort(piece)), sort)
-            }
-          );
-        (Skel.Pre(header, join(body, inside)), rest);
-      | Op(_)
-      | Pre(_)
-      | Post(_)
-      | Bin(_) => (part, rest)
-      };
-    let rec items = (acc, rest) =>
-      switch (rest) {
-      | [] => List.rev(acc)
-      | [(gap, part), ...tail] =>
-        let (item, rest) = group(part, tail);
-        items([(gap, item), ...acc], rest);
-      };
-    let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
-    join(head, items([], rest));
-  /* Only a definition followed by grout can lose part of its body. */
-  | _ => skel
-  };
-
+let module_body = (skel, level: level) =>
+  ItemSpans.grouped_body(level.pieces, skel);
 let module_definition: unsorted => option(TermBase.Mod.term) =
   fun
   /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
@@ -1202,7 +1141,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
     Label(label(root, unsorted(root, skel, level)));
   | Any =>
     let sort = sort_of(skel, level);
-    if (sort == Any) {
+    if (Sort.equal(sort, Sort.Any)) {
       Exp(exp(unsorted(Exp, skel, level)));
     } else {
       go_s(sort, skel, level);
@@ -2753,20 +2692,25 @@ let reset = (~masks=Id.Map.empty, ()) => {
   pending_lexeme := None;
 };
 
-/* Unmemoized parse. ~masks carries shard provenance from canonical
- * completion (tile id -> originally-present shard indices); it cannot be
- * folded into a segment-keyed memo because the same completed segment can
- * arise from different visible segments with different masks. */
-let go_impl =
-    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
+/* A whole parse of SEG by READ, which makes the program's term. ~masks carries
+ * shard provenance from canonical completion (tile id -> originally-present
+ * shard indices); it cannot be folded into a segment-keyed memo because the
+ * same completed segment can arise from different visible segments with
+ * different masks. */
+let parse =
+    (
+      ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
+      seg: Segment.t,
+      read: unit => Exp.t,
+    )
+    : t => {
   reset(~masks, ());
   Fun.protect(
     ~finally=() => reset(),
     () => {
       secondary_map :=
         Segment.SecondaryCollection.collect(~levels=levels^, seg);
-      let term =
-        exp(unsorted(Exp, skel_of(~sort=Exp, level_of(seg)), seg));
+      let term = read();
       consolidate_adopted();
       {
         term,
@@ -2779,35 +2723,42 @@ let go_impl =
   );
 };
 
-/* An entry holds a program and its parse, and every edit makes a new program,
-   so only a few large ones are kept. Many small ones are asked for at once:
-   the code blocks of a lesson at every draw, an exercise's cells at every key.
-   Every table of whole programs is made here, so all obey the same bounds.
-   [is_large] is asked of a new entry's key and value, never on a hit. */
-let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
-  open Core.Hash_queue;
-  let table = () => create(Core.Hashtbl.Hashable.poly);
-  let (small, large) = (table(), table());
-  key =>
-    switch (lookup_and_move_to_back(small, key)) {
-    | Some(value) => value
-    | None =>
-      switch (lookup_and_move_to_back(large, key)) {
-      | Some(value) => value
-      | None =>
-        let value = f(key);
-        let (table, bound) =
-          is_large(key, value) ? (large, 8) : (small, 64);
-        if (length(table) >= bound) {
-          ignore(dequeue_front(table));
-        };
-        ignore(enqueue_back(table, key, value));
-        value;
-      }
-    };
+/* Unmemoized parse of a program that is an expression */
+let go_impl = (~masks=Id.Map.empty, seg: Segment.t): t =>
+  parse(~masks, seg, () =>
+    exp(unsorted(Exp, skel_of(~sort=Exp, level_of(seg)), seg))
+  );
+
+/* The module that a program of members alone is read as. Its id is derived from
+   the first member's: the same for a document from parse to parse, and distinct
+   across documents, but for the empty ones, which share one. */
+let empty_mod_wrap_id: Id.t = Id.mk();
+let wrap_module = (items: list(Mod.t)): Exp.t => {
+  let module_: Exp.term = Module(items);
+  switch (items) {
+  | [first, ..._] =>
+    IdTagged.derived(~salt="module-root", Mod.rep_id(first), module_)
+  | [] => IdTagged.mk_internal([empty_mod_wrap_id], module_)
+  };
 };
 
-let is_large_seg = Segment.has_more_pieces(~than=1000);
+/* Unmemoized parse of a program that is a module's members, which [go_impl]
+   would misread */
+let go_mod_root_impl = (~masks=Id.Map.empty, seg: Segment.t): t =>
+  parse(
+    ~masks,
+    seg,
+    () => {
+      let level = level_of(seg);
+      let members = mod_(unsorted(Mod, skel_of(~sort=Mod, level), seg));
+      let term = wrap_module(flatten_mod(members));
+      map := TermMap.set_all(IdTagged.ids(term), Exp(term), map^);
+      term;
+    },
+  );
+
+let memo_by_size = ProgramMemo.by_size;
+let is_large_seg = ProgramMemo.is_large;
 
 let go =
   memo_by_size(
@@ -2902,33 +2853,53 @@ let semantic_source = (z: Zipper.t): Segment.t =>
   |> Zipper.clear_unparsed_buffer
   |> Zipper.unselect_and_zip(~erase_buffer=true);
 
+/* the segment semantics sees, with its provenance masks: completed per
+   item, so complete items keep their pieces */
+let semantic_segment =
+    (~root: Sort.t, seg: Segment.t)
+    : (Segment.t, Id.Map.t(IdTagged.IdTag.incomplete_mask)) => {
+  let result = CanonicalCompletion.for_editor(~root, seg);
+  (
+    result.completed_seg,
+    CanonicalCompletion.masks_of_records(result.shard_records),
+  );
+};
+
 /* The semantic term depends on the caret-free source alone, so it is
-   memoized on that segment: a caret move or a selection changes the zipper
-   but not its source, and reuses the parse. (Tutorial mode restitches its
-   program on every calculate, caret moves included.) A hit returns the
-   earlier result as is, so ids minted during completion (grout) are stable
-   across caret moves rather than fresh on each call.
+   memoized on that segment (and the sort it is read at): a caret move or
+   a selection changes the zipper but not its source, and reuses the parse.
+   (Tutorial mode restitches its program on every calculate, caret moves
+   included.) A hit returns the earlier result as is, so ids minted during
+   completion (grout) are stable across caret moves rather than fresh on
+   each call.
    With the result comes whether the source is large, for the table of
    zippers below: a caret move misses there, and is not to walk the source. */
 let of_semantic_source =
   memo_by_size(
     ~is_large=(_, (is_large, _)) => is_large,
-    (seg: Segment.t) => {
-      let result = CanonicalCompletion.for_make_term(seg);
-      let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-      /* complete_segment_deep rebuilds tiles even when nothing changed. Keeping
-         the original seg when structurally equal preserves physical sharing
-         with the zipper so memo lookups compare in O(spine) on caret moves
-         instead of deep-comparing every tile, and avoids retaining a copy. */
-      let completed =
-        List.is_empty(result.insertions)
-        && Id.Map.is_empty(masks)
-        && Poly.equal(result.completed_seg, seg)
-          ? seg : result.completed_seg;
-      /* When completion found no missing shards, reuse go's parse rather than
-         building and retaining a second copy of the same whole-program parse. */
+    ((seg: Segment.t, sort: Sort.t)) => {
+      let (completed, masks) = semantic_segment(~root=sort, seg);
+      /* A complete item comes back as the pieces it was. Where all did, the
+         source itself is kept, not a copy, and a lookup by it is quick. */
+      let completed = Segment.ptr_eq(completed, seg) ? seg : completed;
       let parsed =
-        Id.Map.is_empty(masks) ? go(completed) : go_impl(~masks, completed);
+        switch (sort) {
+        | Mod => go_mod_root_impl(~masks, completed)
+        /* What completion found complete, go reads alike, and keeps once.
+           Segment.root_sort gives no sort but Mod and Exp. */
+        | Exp
+        | Drv(_)
+        | Any
+        | Pat
+        | Typ
+        | TPat
+        | Rul
+        | Sig
+        | MPat
+        | Label =>
+          Id.Map.is_empty(masks)
+            ? go(completed) : go_impl(~masks, completed)
+        };
       (
         is_large_seg(seg),
         (
@@ -2942,21 +2913,22 @@ let of_semantic_source =
     },
   );
 
-/* Keyed on the zipper. Memoizing the curried function on the zipper alone
-   cached only its partial application, so every call reran completion and
-   MakeTerm (Tutorial's stitch does, on every calculate). This outer memo
-   only saves a repeat semantic_source on an equal zipper; the caret-move
-   win comes from of_semantic_source.
+/* Keyed on the zipper and the sort. Memoizing the curried function on the
+   zipper alone cached only its partial application, so every call reran
+   completion and MakeTerm (Tutorial's stitch does, on every calculate). This
+   outer memo only saves a repeat semantic_source on an equal zipper; the
+   caret-move win comes from of_semantic_source.
    Semantic terms come from the canonical completion of the visible segment
-   (caret-independent, provenance-recorded), always at Exp, so ~root goes
-   unused. */
+   (caret-independent, provenance-recorded). A Mod root completes and reads as
+   a member list, every other root at Exp. */
 let from_zip_for_sem_with_completion = {
   let of_zipper =
     memo_by_size(
       ~is_large=(_, (is_large, _)) => is_large,
-      z => of_semantic_source(semantic_source(z)),
+      ((z, sort)) => of_semantic_source((semantic_source(z), sort)),
     );
-  (z: Zipper.t, ~root as _: Sort.t) => snd(of_zipper(z));
+  (z: Zipper.t, ~root: Sort.t) =>
+    snd(of_zipper((z, Segment.root_sort(root))));
 };
 
 let from_zip_for_sem = (z, ~root) =>

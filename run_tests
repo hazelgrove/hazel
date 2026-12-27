@@ -6,7 +6,7 @@
 # HAZEL_TEST_SHARDS=1 for one process and a line per test (test/README.md).
 # Examples:
 #   ./run_tests                                    # Run all tests
-#   ./run_tests test 'Statics.*' -q                # Run Statics tests, quick output
+#   ./run_tests test 'Statics.*' -q                # Run Statics' quick tests, no per-edit checks
 #   ./run_tests test 'Evaluator' 19                # Run only Evaluator test 19
 #   ./run_tests --show-skips test 'Evaluator' 19   # Include [SKIP] lines
 #   SHOW_SKIPS=1 ./run_tests test 'Evaluator' 19   # Same via env var

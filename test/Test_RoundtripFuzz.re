@@ -163,18 +163,12 @@ let print_g = (seg: Segment.t): string =>
   Segment.without_owed_spaces(seg)
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
-/* An edit state as the semantic parse reads it: completed, and which of its
-   tiles were unfinished */
-let complete = (seg: Segment.t) => {
-  let result = CanonicalCompletion.for_make_term(seg);
-  (
-    CanonicalCompletion.masks_of_records(result.shard_records),
-    result.completed_seg,
-  );
+let complete = seg => {
+  let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, seg);
+  (masks, completed);
 };
-
 let roundtrips = (seg: Segment.t): bool => {
-  let (masks, completed) = complete(seg);
+  let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, seg);
   let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =

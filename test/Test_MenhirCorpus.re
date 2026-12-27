@@ -98,7 +98,9 @@ let tests = (
   {
     let files =
       corpus_roots
-      |> List.concat_map(~f=ParsedCorpus.find_hz)
+      /* the mega/bench perf corpora: composed from already-swept sources
+         and too slow here; FastParseCorpus covers them */
+      |> List.concat_map(~f=ParsedCorpus.find_hz(~skip=["mega", "bench"]))
       |> List.dedup_and_sort(~compare=Poly.compare);
     switch (files) {
     | [] => [

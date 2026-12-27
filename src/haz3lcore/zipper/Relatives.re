@@ -92,7 +92,18 @@ let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
       | _ => sort
       };
     };
-  go(~passed=false, List.rev(pre));
+  let local = go(~passed=false, List.rev(pre));
+  /* A stray expression operator in an unfinished member pattern
+     (`let a\n1 +`) does not open an expression slot there. */
+  switch (local, Ancestors.sort(root, ancestors)) {
+  | (Exp, Mod) =>
+    switch (Segment.last_unclosed(pre)) {
+    | Some((_, t, _)) when Sort.equal(t.sort, Mod) =>
+      snd(Tile.nibs(t)).sort
+    | _ => local
+    }
+  | _ => local
+  };
 };
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
@@ -194,8 +205,8 @@ let settle =
  * there is nothing to set free. */
 let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
   let freed = ref(false);
-  let set_free = (~opened, seg, sort) => {
-    let seg' = Segment.set_free(~opened, seg, sort);
+  let set_free = (~before=[], ~opened, seg, sort) => {
+    let seg' = Segment.set_free(~before, ~opened, seg, sort);
     if (!phys_equal(seg, seg')) {
       freed := true;
     };
@@ -213,6 +224,7 @@ let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
     (
       set_free(~opened, pre, Ancestors.sort(root, ancestors)),
       set_free(
+        ~before=pre,
         ~opened=was_opened @ opened,
         suf,
         sort(

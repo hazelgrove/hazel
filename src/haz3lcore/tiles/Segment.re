@@ -59,7 +59,7 @@ and piece_equiv_mod_grout = (~mold_sorts, a: Piece.t, b: Piece.t): bool =>
           || shape_eq()
         };
       };
-    ta.id == tb.id
+    Id.equal(ta.id, tb.id)
     && Tile.label(ta) == Tile.label(tb)
     && mold_eq(Tile.mold(ta), Tile.mold(tb))
     && ta.shards == tb.shards
@@ -70,13 +70,13 @@ and piece_equiv_mod_grout = (~mold_sorts, a: Piece.t, b: Piece.t): bool =>
          ~f=equiv_mod_grout(~mold_sorts),
        );
   | (Secondary(wa), Secondary(wb)) =>
-    wa.id == wb.id && wa.content == wb.content
+    Id.equal(wa.id, wb.id) && wa.content == wb.content
   | (Projector(pa), Projector(pb)) =>
     /* projector-internal syntax is regenerated from the term on print
        and is a declared exclusion of the roundtrip property domain —
        compare identity only until projector internals are
        fidelity-tracked */
-    pa.id == pb.id && pa.kind == pb.kind
+    Id.equal(pa.id, pb.id) && pa.kind == pb.kind
   | _ => false
   };
 
@@ -1285,7 +1285,7 @@ and regrout_affix =
 let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   Aba.split(
     fun
-    | Piece.Tile(t) when t.id == id => Either.Second(t)
+    | Piece.Tile(t) when Id.equal(t.id, id) => Either.Second(t)
     | p => Either.First(p),
   );
 
@@ -1403,12 +1403,60 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
   /* `pre`, reversed, without the token at its end that can be a label, and
      that token with what follows it, if there is one. */
   let split_label = (pre: t): option((t, t)) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (
+      List.split_while(pre, ~f=p =>
+        Piece.is_grout(p) || Piece.is_secondary(p)
+      )
+    ) {
     | (gaps, [Tile(t) as p, ...pre]) when can_be_label(t) =>
       Some((pre, [p, ...List.rev(gaps)]))
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
       None
     };
+  /* The same from the first form that is unfinished in `pre` and has other
+     delimiters after it than it had: with its `in` gone, a `let` can be a
+     member, and with its `=` gone, a `;` in its name ends that name. */
+  let split_changed_form = (pre: t, before: t, seg: t): option((t, t)) => {
+    let shards_by_id = (ps: t) =>
+      List.fold(ps, ~init=Id.Map.empty, ~f=(found, p: Piece.t) =>
+        switch (p) {
+        | Tile(t) when !Tile.is_complete(t) =>
+          Id.Map.update(found, t.id, ~f=shards =>
+            Option.value(shards, ~default=[]) @ t.shards
+          )
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => found
+        }
+      );
+    let had = lazy(shards_by_id(before));
+    let has = lazy(shards_by_id(seg));
+    let changed = (p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        !Tile.is_complete(t)
+        && !
+             Option.equal(
+               List.equal(Int.equal),
+               Id.Map.find(Lazy.force(had), t.id),
+               Id.Map.find(Lazy.force(has), t.id),
+             )
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      };
+    switch (List.split_while(List.rev(pre), ~f=p => !changed(p))) {
+    | (_, []) => None
+    | (pre, stale) => Some((List.rev(pre), stale))
+    };
+  };
+  /* What of `pre` to mold again because of what now comes after it */
+  let split_stale = (pre: t, before: t, seg: t): option((t, t)) =>
+    Option.first_some(
+      split_changed_form(pre, before, seg),
+      split_label(pre),
+    );
   let rec go = (~was: option((t, Sort.t)), seg: t, s: Sort.t): t =>
     switch (was) {
     | Some((before, sort))
@@ -1424,7 +1472,7 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
     | ([], []) => List.rev(pre)
     | ([], [_, ..._]) =>
       /* The `=` after a label can be what is gone. */
-      switch (split_label(pre)) {
+      switch (split_stale(pre, before, [])) {
       | None => List.rev(pre)
       | Some((pre, label)) =>
         let pre = List.rev(pre);
@@ -1466,7 +1514,7 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
         | Secondary(_) => p
         };
       let (pre, label) =
-        split_label(pre) |> Option.value(~default=(pre, []));
+        split_stale(pre, before, seg) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre);
       pre @ remold_after(pre, label @ List.map(seg, ~f=inside), s);
     };
@@ -1531,7 +1579,7 @@ let presplit_orphans = (seg: t): t =>
  * label's once the word is `letter`. Should the word be a `let` again, `rescan`
  * finds the `=` by its text. `opened` has the forms around that have their
  * first token, and `sort` is that of the place. The molds are to be right. */
-let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
+let set_free = (~before: t=[], ~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   let is_lost = (opened, t: Tile.t) =>
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
   let freed = ref(false);
@@ -1550,7 +1598,22 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
     | [] => List.rev(acc)
     | [Tile(t), ...tl] when is_lost(opened, t) =>
       let token = Tile.token(t, Tile.l_shard(t));
-      if (Form.is_compound([token], sort)) {
+      /* A member whose binding follows a deleted keyword still owns
+         its = for completion. A name typed through that keyword
+         (`letter`), or a keyword with no binding before the =, leaves
+         an ordinary label instead. */
+      let member =
+        Sort.equal(t.sort, Mod)
+        && List.exists(acc, ~f=p =>
+             !Piece.is_secondary(p) && !Piece.is_grout(p)
+           )
+        && !
+             Option.exists(
+               List.last(before) |> Option.bind(_, ~f=Piece.token_of),
+               ~f=word =>
+               String.is_prefix(word, ~prefix=Tile.token(t, 0))
+             );
+      if (!member && Form.is_compound([token], sort)) {
         freed := true;
         let (form, own_sort) = Form.classify_label(sort, [token]);
         let free: Tile.t = {
@@ -1972,6 +2035,38 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
   go(0, seg);
 };
 
+/* pointer-elementwise equality: caret moves rebuild the top-level list
+   but reuse its pieces, so this cheaply tells moved from edited */
+let ptr_eq = (a: t, b: t): bool => {
+  let rec go = (xs, ys) =>
+    switch (xs, ys) {
+    | ([], []) => true
+    | ([x, ...xs], [y, ...ys]) => phys_equal(x, y) && go(xs, ys)
+    | _ => false
+    };
+  phys_equal(a, b) || go(a, b);
+};
+
+/* whether remolding [a] into [b] changed nothing: it keeps an unchanged
+   tile's record, under a new piece, and every piece that is no tile */
+let same_tiles = (a: t, b: t): bool => {
+  let same = (p: Piece.t, q: Piece.t) =>
+    switch (p, q) {
+    | (Tile(t), Tile(u)) => phys_equal(t, u)
+    | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
+    | (Grout(_) | Secondary(_) | Projector(_), Tile(_)) => false
+    | (
+        Grout(_) | Secondary(_) | Projector(_),
+        Grout(_) | Secondary(_) | Projector(_),
+      ) =>
+      true
+    };
+  switch (List.for_all2(~f=same, a, b)) {
+  | Ok(same) => same
+  | Unequal_lengths => false
+  };
+};
+
 /* what a positional scan may step over — the choice is load-bearing */
 let skip_space = (p: Piece.t): bool => Piece.is_space(p);
 let skip_secondary = (p: Piece.t): bool =>
@@ -2082,6 +2177,64 @@ module IDs = {
 };
 
 let to_string = Base.segment_to_string;
+
+/* the sort at which a program with the root sort ROOT is read: a module's
+   members, or an expression. (A signature is no root.) */
+let root_sort = (root: Sort.t): Sort.t => Sort.equal(root, Mod) ? Mod : Exp;
+
+/* only with its `in`: an unfinished `let x =` runs on into what follows. And
+   only an `in` that something follows: the word by itself is an operand */
+let is_in_tile = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) =>
+    Tile.ends_with_in(t)
+    && List.mem(t.shards, List.length(Tile.label(t)) - 1, ~equal=Int.equal)
+    && (
+      switch (Tile.shapes(t)) {
+      | (_, Concave(_)) => true
+      | (_, Convex) => false
+      }
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+/* top-level item slices: each ends with an `…in` tile or top-level `;`
+   (the rest is the tail). Per-item completion's unit
+   (CanonicalCompletion.complete_items). Why not ItemSpans': see there */
+let top_items = (seg: t): list(t) => {
+  let arr = Array.of_list(seg);
+  let len = Array.length(arr);
+  let slice = (a, b) => Array.to_list(Array.sub(arr, ~pos=a, ~len=b - a));
+  let rec walk = (i, start, acc) =>
+    if (i >= len) {
+      start < len ? List.rev([slice(start, len), ...acc]) : List.rev(acc);
+    } else if (is_in_tile(arr[i]) || Piece.is_semi(arr[i])) {
+      walk(i + 1, i + 1, [slice(start, i + 1), ...acc]);
+    } else {
+      walk(i + 1, start, acc);
+    };
+  walk(0, 0, []);
+};
+
+/* restore piece identity after a whole-segment rebuild: a rebuilt piece
+   equal to [old]'s same-id piece becomes that old object. remold/regrout
+   re-mint every piece, which would make pointer-keyed incremental layers
+   O(program) */
+let restore_identity = (old: t, neu: t): t =>
+  if (phys_equal(old, neu)) {
+    neu;
+  } else {
+    let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
+    List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
+    List.map(neu, ~f=p =>
+      switch (Hashtbl.find(tbl, Piece.id(p))) {
+      | Some(o) when Poly.equal(o, p) => o
+      | Some(_)
+      | None => p
+      }
+    );
+  };
 
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */
