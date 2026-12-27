@@ -283,8 +283,25 @@ module Terms = {
     let e = () => surface_exp(st);
     let t = () => surface_typ(st);
     let p = () => surface_pat(st);
+    /* A piece of each sort, for terms with no depth left. */
+    let small = () =>
+      pick([
+        () => Exp(Exp.fresh(EmptyHole)),
+        () => Pat(Pat.fresh(EmptyHole)),
+        () => Typ(Typ.fresh(Unknown(Hole(EmptyHole)))),
+        () => TPat(TPat.fresh(EmptyHole)),
+        () => Rul(IdTagged.fresh(Invalid("!"): Rul.term)),
+        () => Mod(Mod.fresh(EmptyHole)),
+        () => Sig(Sig.fresh(EmptyHole)),
+        () => MPat(MPat.fresh(EmptyHole)),
+        () => Label(IdTagged.fresh(EmptyHole: Label.term)),
+        () => Drv(drv(0, st)),
+        () => Any(),
+      ]);
     let pieces = () =>
-      depth <= 0 ? [Exp(e())] : [any(depth - 1, st), any(depth - 1, st)];
+      depth <= 0
+        ? [Exp(e()), small(), small()]
+        : [any(depth - 1, st), any(depth - 1, st)];
     let projector: projector_data = {
       kind: Fold,
       model: "",
