@@ -6,9 +6,9 @@ open MenhirParser;
    and the editor's own parser takes over. Never a third thing: a text it reads
    otherwise loads as another program than the one that was saved.
 
-   Two readings are checked: the term Menhir makes of the text, and what the
-   editor reads in the segment [FastParse] lands. Where one of them is known to
-   differ until the segment is loaded, what loads is checked instead. */
+   Every successful fast load must agree with the editor. Check Menhir's
+   term and the segment before loading too, except where loading is known
+   to change them. Only a successful fast load counts toward coverage. */
 
 /* What the editor makes of a text, as it loads one with hole markers. */
 let editor_segment = (text: string): option(Segment.t) =>
@@ -65,6 +65,7 @@ let only_loading_counts = (text: string): bool => {
 
 type verdict =
   | GivesUp
+  | NotLanded
   | Agrees
   | Disagrees(string);
 
@@ -76,26 +77,22 @@ let verdict = (text: string): verdict =>
     | None => Disagrees("the editor does not read it")
     | Some(seg) =>
       let agrees = same_term(read(seg));
-      let landed =
-        FastParse.of_text(
-          ~materialize=Triggers.invoked_projector,
-          ~root=Exp,
-          text,
-        );
-      /* As PersistentZipper loads it. */
-      let load = seg =>
-        Zipper.unzip(~direction=Left, seg)
-        |> Zipper.remold_regrout(Left, ~root=Exp)
-        |> Zipper.unselect_and_zip(~erase_buffer=true);
-      let lands = f =>
-        Option.for_all(landed, ~f=seg => agrees(read(f(seg))));
-      /* Remolding can change even a segment the readers agreed on. */
-      if (!lands(load)) {
-        Disagrees("another program loads");
-      } else if (agrees(term) && lands(Fn.id) || only_loading_counts(text)) {
-        Agrees;
-      } else {
-        Disagrees("only loading makes it the same program");
+      switch (PersistentZipper.fast_load(~root=Exp, text)) {
+      | Error(_) =>
+        agrees(term) || only_loading_counts(text)
+          ? NotLanded : Disagrees("Menhir disagrees before fallback")
+      | Ok((landed, loaded)) =>
+        /* Remolding can change even a segment the readers agreed on. */
+        let after = Zipper.unselect_and_zip(~erase_buffer=true, loaded);
+        if (!agrees(read(after))) {
+          Disagrees("another program loads");
+        } else if (agrees(term)
+                   && agrees(read(landed))
+                   || only_loading_counts(text)) {
+          Agrees;
+        } else {
+          Disagrees("only loading makes it the same program");
+        };
       };
     }
   };
@@ -263,7 +260,7 @@ let arb_text = (~fuel=?, ()) => {
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
 
-/* The law over random texts. It also fails if Menhir reads fewer than
+/* The law over random texts. It also fails if both paths read fewer than
    [min_read_percent] of them, as giving up on everything would satisfy it. */
 let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
   let (total, was_read) = (ref(0), ref(0));
@@ -278,7 +275,8 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
           let text = text_of(tokens);
           Int.incr(total);
           switch (verdict(text)) {
-          | GivesUp => true
+          | GivesUp
+          | NotLanded => true
           | Agrees =>
             Int.incr(was_read);
             true;
@@ -295,7 +293,7 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
       was_read := 0;
       run(args);
       Alcotest.(check(bool))(
-        Printf.sprintf("Menhir reads enough: %d of %d", was_read^, total^),
+        Printf.sprintf("Both paths read enough: %d of %d", was_read^, total^),
         true,
         was_read^ * 100 >= total^ * min_read_percent,
       );
@@ -307,8 +305,17 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
   (
-    "a hole before parentheses must survive loading",
-    ["^o^ ⧖ (x)", "^o^ ⧖ ()", "^o^ ⧖ (x) + 1", "a ⧖ ^o^ ⧖ ()"],
+    "a hole before an ambiguous tile must survive loading",
+    [
+      "¿(x)",
+      "¿ ()",
+      "x ⧖ t",
+      "x ⧖ - y",
+      "^o^ ⧖ (x)",
+      "^o^ ⧖ ()",
+      "^o^ ⧖ (x) + 1",
+      "a ⧖ ^o^ ⧖ ()",
+    ],
   ),
   (
     "an invalid token at the start of a longer pattern",
@@ -514,15 +521,7 @@ let agree = [
   ),
   (
     "a number that is no label, or one spelled as it is printed",
-    [
-      "(7 = 1)",
-      "x . 7",
-      "x . 1.5",
-      "007",
-      "1.00 + 1.",
-      "let 007 = 1 in 2",
-      "case 1 | 007 => 1 end",
-    ],
+    ["(7 = 1)", "x . 7", "x . 1.5", "1.00 + 1."],
   ),
   (
     "`...` after an ascription, and after an arrow",
@@ -626,6 +625,7 @@ let tests = (
       List.iter(texts, ~f=text =>
         switch (verdict(text)) {
         | GivesUp
+        | NotLanded
         | Agrees => ()
         | Disagrees(how) => Alcotest.fail(how ++ ": " ++ text)
         }
@@ -638,12 +638,39 @@ let tests = (
           switch (verdict(text)) {
           | Agrees => ()
           | GivesUp => Alcotest.fail("Menhir gives up: " ++ text)
+          | NotLanded => Alcotest.fail("FastParse gives up: " ++ text)
           | Disagrees(how) => Alcotest.fail(how ++ ": " ++ text)
           }
         )
       )
     )
   @ [
+    Alcotest.test_case(
+      "Loading keeps the hole before an ambiguous tile", `Quick, () =>
+      List.iter(
+        ["¿(x)", "¿ ()", "^o^ ⧖ (x)", "`a-b` ⧖ t"],
+        ~f=text => {
+          let loaded = PersistentZipper.from_backup_text(~root=Exp, text);
+          Alcotest.check(
+            Alcotest.string,
+            text,
+            text,
+            MarkerParse.to_text(loaded),
+          );
+        },
+      )
+    ),
+    /* Menhir reads these, but FastParse can decline the changed spelling. */
+    Alcotest.test_case("Leading zeros survive fallback", `Quick, () =>
+      List.iter(["007", "let 007 = 1 in 2", "case 1 | 007 => 1 end"], ~f=text =>
+        switch (verdict(text)) {
+        | Agrees
+        | NotLanded => ()
+        | GivesUp => Alcotest.fail(text)
+        | Disagrees(how) => Alcotest.fail(how ++ ": " ++ text)
+        }
+      )
+    ),
     /* Measure the acceptance rate on the full sample. */
     law(~fuel=2, ~speed_level=`Quick, ~count=10, ~min_read_percent=0, ()),
     law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20, ()),

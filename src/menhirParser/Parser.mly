@@ -263,28 +263,16 @@ let same_after_typ = function
   | TyAlias (_, _, _) | ModuleExp (_, _, _) | TupleExtension (_, _)
   | Module _ -> false
 
-(* A right operand can start with parentheses even when an operator follows
-   them, as in `^o^ ⧖ (x) + 1`. Follow only the left edge of that operand. *)
-let rec starts_with_parens = function
-  | ParenExp _ | TupleExp [] -> true
-  | BinExp (e, _, _) | BinHole (e, _) | Cons (e, _) | ListConcat (e, _)
-  | PipelineExp (e, _) | TupleExtension (e, _) | Seq (e, _) | Dot (e, _)
-  | ApExp (e, _) | TypAp (e, _) | Asc (e, _) -> starts_with_parens e
-  | _ -> false
-
 (* Expressions around a `⧖`. After a bare ascription the editor reads what
    follows as a type, `1 : Int ⧖ y`. Only at the start of a program does loading
    mold Menhir's reading, an expression, so again. *)
 let hole_exp ~at_start (e1, earlier_asc) e2 =
-  let ends_in_asc =
+  let open_asc =
+    earlier_asc ||
     match exp_end e1 with
-    (* Loading remolds an invalid token next to parentheses as an application,
-       erasing the hole between them. Leave the marker to the editor. *)
-    | InvalidOperand when starts_with_parens e2 -> give_up ()
     | Ascription _ -> true
     | BodyAfterIn | InvalidOperand | OtherExp -> false
   in
-  let open_asc = earlier_asc || ends_in_asc in
   if open_asc && not (at_start && same_after_typ e2) then give_up ()
   else BinHole (e1, e2), open_asc
 
