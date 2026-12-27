@@ -3,7 +3,7 @@
 I resolved the GitHub PR heads against dev at cf00c94ecb. The merge bases below
 also match the base SHAs returned by GitHub. I did not merge, repair or push
 any PR branch. These are different historical test programs, all run on batcat
-with the hazel-js-upgrade switch, seed 42, cap 60 unless marked full, four build cores and two
+with seed 42, cap 60 unless marked full, four build cores and up to two
 concurrent Node processes. No CI job or permanent test was added.
 
 Lines count added or replaced lines with source tokens in tracked `src/**/*.re`
@@ -20,7 +20,7 @@ selection and the mutant processes.
 | #3127 | cd0b615b23 | dad0d53fb8 | 10 | 4 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 196 | 75 | 1.56 |
 | #3117 | 614bfbb469 | 05039d1801 | 50 | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 251 | 137 | 2.2 |
 | #2970 | a32764dee7 | b387837973 | 84 | 9 | 9 | 6 | 0 | 3 | 0 | 0 | 0 | 3 | 221 | 95 | 1.75 |
-| #3107 | 862ffa7060 | 004553cce8 | 128 | — | — | — | — | — | — | — | — | — | 39 | — | 0.22 |
+| #3107 | 862ffa7060 | 004553cce8 | 128 | 4 | 3 | 2 | 0 | 1 | 1 | 0 | 0 | 1 | 24 | 71 | 1.03 |
 | #2961 | 535d1ecd5a | 004553cce8 | 644 | — | — | — | — | — | — | — | — | — | 5 | — | 0.11 |
 | #3159 | ca520b175a | 20b0331067 | 532 | 66 | 55 | 48 | 2 | 7 | 5 | 6 | 4 | 3 | 234 | 877 | 8.12 |
 | #3053 | f6d38be717 | 895813ef50 | 1359 | — | — | — | — | — | — | — | — | — | 6 | — | 0.1 |
@@ -36,7 +36,8 @@ The six runs used 1,011 build and 1,459 test CPU seconds in 16.64 wall minutes.
 
 ## What ran
 
-* #3107, #2961 and #3053 failed unmodified `@check` in src/util/dune and src/web/dune. They need `bonsai.web`, which this switch lacks. I tried both substitutes. #3076 worked and #3141 had the same dependency failure. For these four failures only, CPU and wall time cover the failed check alone. There was no test run.
+* The original switch, `hazel-js-upgrade`, lacked `bonsai.web` for #3107, #3053, #3141 and #2961. For the retries I used `default` (OCaml 5.2.0, Bonsai v0.16.0) read-only. Its Dune 3.19 and PPXlib 0.35 predate Mutaml 0.4's requirements. In a temporary copy of the driver I built the same vendored PPX as a standalone executable under `_driver` in each clone with `hazel-js-upgrade`. I fed it binary syntax trees from `default`'s refmt with `-apply mutaml -seed 42 -mut-rate 100 -gadt false` and the original source paths. Hazel's original PPXs then processed those trees with `default`. This also avoided running the deriving pass twice. No switch installs. The checked-in script targets the newer switch only.
+* These heads precede SuiteShard. Splitting #3107 by parity failed the unchanged AgentControlFlow dispatch case due to test order (see 796541aeb7). I used the original unsharded quick order on the older heads and up to two workers for filtered controls and mutations. The table covers completed runs, excluding failed attempts and probes. #3107 had a warm cache after the retry.
 * On #3127 and #3117 the temporary wrapper split the cases by parity. The later runs used Hazel's equivalent SuiteShard split and verified the selected mutation guard was activated. Each successful head had one instrumented build and one complete quick pass, followed by unmutated controls for the distinct lists of covering cases and fresh mutant processes.
 * #3159 took 91 CPU seconds inside the initial 7,333 cases and 504 more inside 23,225 case executions across 47 filtered controls. The remaining 282 CPU seconds include process overhead and mutant runs. Two changes to Select.re:952 hit the limit during line selection. Five edits were never reached, including one in Highlight.re.
 * #3036 hit ten duplicate keys in the startup map after builtin names were merged. Those ten count as noticed, alongside eleven test failures. The first attempt stopped because Core printed an exception in a different format. After adding a check for Core's printer, I repeated the measurement in a new clone with the same 60 IDs. The table gives the completed run with a warm build cache. Setup alone does not give coverage to a case, so the 34 unreached edits include code to construct cached builtins.
@@ -127,6 +128,18 @@ three conversions above. The additional conversion findings follow.
 * Atom.re:344 (40) is a gap. SInt to Float disappears and SInt to Bool occurs twice.
 * Atom.re:343 (41) is a gap. SInt to Nat disappears and SInt to Float occurs twice.
 * Atom.re:342 (42) is a gap. SInt to Int disappears and SInt to Nat occurs twice.
+
+## Review of the older heads
+
+### #3107
+
+* IncrEval.re:207 (1) is not worth a test. Starting the memo table at 17 instead of 16 changes neither the keys nor the cached answers.
+
+The seeded versus cold result check for `?` becoming `??` caught dropping
+annotations. The call count check caught skipping the memo insertion.
+No quick case compared an ascribed projection on the left against a
+non-ascribed one on the right at line 232. Just four edits were generated.
+The conjunctions in the reuse guard itself did not get a mutation.
 
 ## What I reused and checked
 
