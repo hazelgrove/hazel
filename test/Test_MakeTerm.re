@@ -113,6 +113,39 @@ let fuzz_parse =
     },
   );
 
+/* Completion regrouts only the pieces of a finished level and trusts that what
+   is in them was regrouted at the levels below. */
+let fuzz_completed_is_regrouted =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=800,
+    "editor-action fuzz: completion leaves every level regrouted",
+    Test_RoundtripFuzz.edits_of(programs),
+    ((start, _, _) as case) => {
+      let (actions, z) =
+        Test_RoundtripFuzz.(edited(programs, ~edit=label_edit, case));
+      switch (
+        Test_RoundtripFuzz.complete(
+          Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, z),
+        )
+      ) {
+      /* KNOWN OPEN: as in fuzz_parse */
+      | exception (Assert_failure(_)) => QCheck.assume_fail()
+      | (_, seg) =>
+        let concave = Haz3lcore.Nib.Shape.concave();
+        let regrouted = Haz3lcore.Segment.regrout((concave, concave), seg);
+        Haz3lcore.Segment.equal(seg, regrouted)
+        || QCheck.Test.fail_reportf(
+             "%s, after %s: `%s` regrouts to `%s`",
+             programs[start],
+             Test_RoundtripFuzz.show_actions(actions),
+             EditingPrelude.print_seg(seg),
+             EditingPrelude.print_seg(regrouted),
+           );
+      };
+    },
+  );
+
 /* As they are, and as typed: only edit states reach some cross-sort tiles, as in
    `?:1(`, where [1] and the parens' kid each take a cross-sort hole */
 let programs_parse_right = () =>
@@ -2105,7 +2138,8 @@ x",
            MenhirParser.AST.invalid_token_examples,
          ),
     ]
-    @ fuzz_parse,
+    @ fuzz_parse
+    @ fuzz_completed_is_regrouted,
   );
 
 /* Reading text with errors in it: what the editor and the CLI make of it,
