@@ -2071,60 +2071,53 @@ let changed_words =
     ("case 1 | a => 2 end", "case", "cases"),
   ];
 
-/* A name becomes one that begins with a keyword, or a keyword a longer word. */
+let replacements = fun
+  | ")" => ["]", "}"]
+  | "]" => [")", "}"]
+  | "}" => [")", "]"]
+  | "(" => ["[", "{"]
+  | "[" => ["(", "{"]
+  | "{" => ["(", "["]
+  | "->" => ["=>"]
+  | "=" => ["=="]
+  | _ => [];
+
+/* Choose the kind of edit first, so that programs without a delimiter
+   don't make delimiter edits rarer. */
 let gen_change = (~size): QCheck.Gen.t((tree, change)) => {
   open QCheck.Gen;
-  let* tree = int_bound(size) >>= gen_tree(E);
-  /* A known exception, in whatever order. */
-  let tree =
-    has_definition_with_in_as_item(tree) ? leaf(E, "(a = 1)") : tree;
-  let text = text_of(tree);
-  let words =
-    tokens_of(text)
-    |> List.folding_map(~init=0, ~f=(start, t) =>
-         (start + String.length(t), (start, t))
-       )
-    |> List.filter(~f=((start, t)) =>
-         (Char.is_lowercase(t.[0]) || Char.equal(t.[0], '1'))
-         && !List.mem(["in", "then", "else", "end"], t, ~equal=String.equal)
-         && String.count(String.prefix(text, start), ~f=Char.equal('`'))
-         % 2 == 0
-       );
-  switch (words) {
-  | [] =>
-    return((
-      leaf(E, "a"),
-      {
-        text: "a",
-        at: 0,
-        word: "a",
-        into: "letter",
-      },
-    ))
-  | [_, ..._] =>
-    let* (at, word) = oneof_list(words);
-    let+ into =
-      Form.Expansion.is_leading(word)
-        ? oneof_list([word ++ "s", word ++ "ter"])
-        : oneof_list([
-            "letter",
-            "types",
-            "modules",
-            "theorems",
-            "funny",
-            "iffy",
-            "tests",
-          ]);
-    (
-      tree,
-      {
-        text,
-        at,
-        word,
-        into,
-      },
-    );
+  let* delimiter = bool;
+  let rec draw = () => {
+    let* tree = int_bound(size) >>= gen_tree(E);
+    let text = text_of(tree);
+    let words =
+      tokens_of(text)
+      |> List.folding_map(~init=0, ~f=(start, t) =>
+           (start + String.length(t), (start, t))
+         )
+      |> List.filter(~f=((start, t)) =>
+           delimiter
+             ? !List.is_empty(replacements(t))
+             : (Char.is_lowercase(t.[0]) || Char.equal(t.[0], '1'))
+               && !List.mem(["in", "then", "else", "end"], t, ~equal=String.equal)
+               && String.count(String.prefix(text, start), ~f=Char.equal('`'))
+               % 2 == 0
+         );
+    /* A known exception, in whatever order. */
+    if (List.is_empty(words) || has_definition_with_in_as_item(tree)) {
+      draw();
+    } else {
+      let* (at, word) = oneof_list(words);
+      let+ into = oneof_list(
+        delimiter ? replacements(word) :
+        Form.Expansion.is_leading(word)
+          ? [word ++ "s", word ++ "ter"]
+          : ["letter", "types", "modules", "theorems", "funny", "iffy", "tests"]
+      );
+      (tree, {text, at, word, into});
+    };
   };
+  draw();
 };
 
 /* A known exception: while the word is a keyword it takes the delimiter of the
@@ -2174,8 +2167,8 @@ let changed_word = {
     ((tree, change)) =>
     switch (differences(change)) {
     | (there, back)
-        when
-          List.for_all(
+        when (Option.is_none(there) && Option.is_none(back)) ||
+          List.is_empty(replacements(change.word)) && List.for_all(
             [there, back],
             ~f=delimiter_taken_for_word(tree, change),
           ) =>
