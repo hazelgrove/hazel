@@ -95,15 +95,42 @@ let check_zipper_hash = (z: Haz3lcore.Zipper.t) => {
   );
 };
 
+/* Compare a single insertion or forward deletion with its starting state.
+   Require changed text and a different adjacent piece id or token.
+   Caret moves and edits that restore the text are exempt. */
+let edit_changes_hash = (z: Haz3lcore.Zipper.t, action) => {
+  open Haz3lcore;
+  let after = Test_RoundtripFuzz.apply(z, action);
+  let neighbors = (z: Zipper.t) =>
+    Tuple2.map(
+      Siblings.neighbors(z.relatives.siblings),
+      ~f=Option.map(~f=p => (Piece.id(p), Piece.token_of(p))),
+    );
+  let distinct = (a, b) =>
+    MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  Poly.equal(neighbors(z), neighbors(after))
+  || String.equal(
+       Test_SelectionEdits.text(z),
+       Test_SelectionEdits.text(after),
+     )
+  || distinct(z, after)
+  /* Retry an accidental collision, keeping shared ids shared. */
+  || {
+    let renaming = ref(Util.Id.Map.empty);
+    let copy = EditorWork.fresh_copy(~renaming);
+    distinct(copy(z), copy(after));
+  };
+};
+
 let fuzz_zipper_hash = {
   open Haz3lcore;
   open Test_RoundtripFuzz;
   let starts =
     Array.append([|"1", "()", "[]", "( )"|], Test_SelectionEdits.programs);
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=8,
     ~count=500,
-    "equal zippers hash alike and fresh programs separate",
+    "equal zippers hash alike, fresh programs and local edits separate",
     edits_of(starts),
     case => {
       let (_, z) = edited(starts, ~edit=n => [wide_action_of(n)], case);
@@ -118,9 +145,14 @@ let fuzz_zipper_hash = {
             caret: Outer,
           },
         );
+      /* Leave a prefix before the edit even on a one-token program. */
+      let at_end = Zipper.unzip(Zipper.unselect_and_zip(z));
       check_zipper_hash(z)
       && check_zipper_hash(apply(z, Select(All)))
-      && check_zipper_hash(empty);
+      && check_zipper_hash(empty)
+      && edit_changes_hash(apply(at_end, Insert(" ")), Insert("1"))
+      && edit_changes_hash(z, Insert("1"))
+      && edit_changes_hash(z, Destruct(Local(Right, ByChar)));
     },
   );
 };
