@@ -55,4 +55,5 @@ module CV: {
 let check_value:
   (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
   ValueCheckerEVMode.inner_result;
-let is_value: Exp.t => bool;
+/* Set finished after evaluation has removed the functions' closures. */
+let is_value: (~finished: bool=?, Exp.t) => bool;

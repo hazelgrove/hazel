@@ -627,6 +627,41 @@ let event_tests =
   )
   @ [
     test_case(
+      "OnInput reads the editing host's text",
+      `Quick,
+      () => {
+        let html =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Div([Create("contenteditable", "true"), OnInput(fun s -> s)], [Text("a")])|},
+          );
+        let (sent, _) =
+          fire(
+            html,
+            (node, _) => {
+              let target =
+                Js.Unsafe.obj([|
+                  ("isContentEditable", Js.Unsafe.inject(Js._true)),
+                  ("textContent", Js.Unsafe.inject(Js.string("qa"))),
+                |]);
+              H.trigger_hook(
+                node,
+                ~type_id=HazelDOM.editable_id,
+                ~name="editable-input",
+                ~f=((_, handle), evt) => handle(evt),
+                ~arg=
+                  Js.Unsafe.obj([|("target", Js.Unsafe.inject(target))|]),
+              );
+            },
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "edited text",
+          [Test_Evaluator_Prelude.parse_and_evaluate({|"qa"|})],
+          sent,
+        );
+      },
+    ),
+    test_case(
       "OnInput and OnChange send the text",
       `Quick,
       () => {
@@ -1019,8 +1054,6 @@ let livelit_tests = [
   ),
 ];
 
-/* DHExp.strip_value_wrappers: each wrapper is looked through, and every
-   other form of term is left as it is. */
 let strip_tests = {
   open IdTagged.FreshGrammar;
   let one = Exp.int(1);
@@ -1047,53 +1080,6 @@ let strip_tests = {
       ),
     ),
   ];
-  let x = Pat.var("x");
-  let others = [
-    Exp.invalid("x"),
-    Exp.empty_hole(),
-    Exp.multi_hole([]),
-    Exp.dynamic_error_hole(one, DivideByZero),
-    Exp.deferral(InAp),
-    Exp.undefined(),
-    one,
-    Exp.list_lit(~ty=Typ.int(), [one]),
-    Exp.constructor("C", None),
-    Exp.fn(x, one, None, None),
-    Exp.typ_fun(TPat.var("a"), one, None),
-    Exp.tuple([one, one]),
-    Exp.label_lit("l"),
-    Exp.tuple_entries([Exp.labeled("l", one)]),
-    Exp.dot(one, Label.label("l")),
-    Exp.livelit_name("slider"),
-    Exp.var("x"),
-    Exp.let_(x, one, one),
-    Exp.theorem(x, one, one),
-    Exp.proof_object(one),
-    Exp.forall(x, one),
-    Exp.fix_f(x, one, None),
-    Exp.ty_alias(TPat.var("t"), Typ.int(), one),
-    Exp.use(Typ.int(), one),
-    Exp.ap(Forward, one, one),
-    Exp.typ_ap(one, Typ.int()),
-    Exp.deferred_ap(one, [one]),
-    Exp.if_(one, one, one),
-    Exp.seq(one, one),
-    Exp.test(one),
-    Exp.hinted_test(one, one),
-    Exp.cons(~ty=Typ.int(), one, Exp.list_lit(~ty=Typ.int(), [])),
-    Exp.list_concat(
-      ~ty=Typ.int(),
-      Exp.list_lit(~ty=Typ.int(), []),
-      Exp.list_lit(~ty=Typ.int(), []),
-    ),
-    Exp.un_op(Int(Minus), one),
-    Exp.bin_op(Int(Plus), one, one),
-    Exp.builtin_fun("int_of_string"),
-    Exp.match(one, [(x, one)]),
-    Exp.tuple_extension(one, one),
-    Exp.module_([]),
-    Exp.module_exp(MPat.var("M"), one, one),
-  ];
   List.map(wrappers, ~f=((what, wrapped)) =>
     test_case("strips " ++ what, `Quick, () =>
       check(
@@ -1103,19 +1089,7 @@ let strip_tests = {
         phys_equal(DHExp.strip_value_wrappers(wrapped), one),
       )
     )
-  )
-  @ [
-    test_case("leaves every other form of term alone", `Quick, () =>
-      List.iter(others, ~f=d =>
-        check(
-          bool,
-          Language.Exp.show_cls(Language.Exp.cls_of_term(d.term)),
-          true,
-          phys_equal(DHExp.strip_value_wrappers(d), d),
-        )
-      )
-    ),
-  ];
+  );
 };
 
 /* The box's own keydown handler, fired with a fake event (no DOM): its

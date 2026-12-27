@@ -63,66 +63,7 @@ let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
 /* A handler runs inside the browser's event, so past this it is dropped. */
 let handler_step_limit = 100000;
 
-/* Whether a finished evaluation's result is a value. A function is one,
-   whatever its body; but evaluation has by now taken off the closure
-   around it, and ValueChecker takes a function with none for a step still
-   to make. So each function is put out of sight first. Every other form
-   is listed, so that a new function-like one must be decided here. */
-let is_value = (d: DHExp.t): bool =>
-  ValueChecker.is_value(
-    Language.Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Fun(_)
-          | TypFun(_)
-          | FixF(_) => Exp.tuple([])
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_)
-          | DynamicErrorHole(_)
-          | Deferral(_)
-          | Undefined
-          | Atom(_)
-          | DrvQuote(_)
-          | ListLit(_)
-          | Constructor(_)
-          | Tuple(_)
-          | LabelLit(_)
-          | Dot(_)
-          | LivelitName(_)
-          | Var(_)
-          | Let(_)
-          | Theorem(_)
-          | ProofObject(_)
-          | Forall(_)
-          | TyAlias(_)
-          | Use(_)
-          | Ap(_)
-          | TypAp(_)
-          | DeferredAp(_)
-          | If(_)
-          | Seq(_)
-          | Test(_)
-          | HintedTest(_)
-          | Filter(_)
-          | Closure(_)
-          | Parens(_)
-          | Projector(_)
-          | Cons(_)
-          | ListConcat(_)
-          | UnOp(_)
-          | BinOp(_)
-          | BuiltinFun(_)
-          | Match(_)
-          | TupleExtension(_)
-          | Asc(_)
-          | Module(_)
-          | ModuleExp(_) => continue(e)
-          },
-      d,
-    ),
-  );
+let is_value = d => ValueChecker.is_value(~finished=true, d);
 
 /* The msg a payload event makes: the handler applied to the payload. A
    handler that loops would freeze the editor, so one that runs past
@@ -246,6 +187,66 @@ let on_key = (dom, handler, evt) =>
 let on_text = (dom, handler, _evt, text: string) =>
   on_payload(dom, "input", handler, Exp.string(text));
 
+/* virtual_dom's text handlers read value only on form controls. A browser
+   sends input to the editing host instead when its contents are editable.
+   Keep the listener on the node so bubbling and repeated handlers work. */
+module Editable =
+  Attr.Hooks.Make_js_of_ocaml({
+    open Js_of_ocaml;
+    module Input = {
+      type t = (string, Js.t(Dom_html.event) => Ui_effect.t(unit));
+      let sexp_of_t = ((name, _): t) => Sexplib0.Sexp.Atom(name);
+      let combine = ((name, f), (_, g)) => (
+        name,
+        e => Effect.Many([f(e), g(e)]),
+      );
+    };
+    module State = {
+      type t = (Dom_html.event_listener_id, ref(Input.t));
+    };
+    let init = ((name, _) as input, el) => {
+      let current = ref(input);
+      let listener =
+        Dom_html.addEventListener(
+          el,
+          Dom.Event.make(name),
+          Dom.handler(e => {
+            Effect.Expert.handle_js_of_ocaml(
+              ~on_exn=raise,
+              e,
+              snd(current^, e),
+            );
+            Js._true;
+          }),
+          Js._false,
+        );
+      (listener, current);
+    };
+    let on_mount = `Do_nothing;
+    let update = (~old_input as _, ~new_input, (_, current), _) =>
+      current := new_input;
+    let destroy = (_, (listener, _), _) =>
+      Dom_html.removeEventListener(listener);
+  });
+
+let editable_id = Editable.For_testing.type_id;
+
+let text_handler = (name, control, dom, handler) => {
+  let editable = evt => {
+    let target = js_get(evt, "target");
+    if (Js_of_ocaml.Js.Opt.test(target)
+        && js_bool(target, "isContentEditable")) {
+      on_text(dom, handler, evt, js_str(target, "textContent"));
+    } else {
+      Effect.Ignore;
+    };
+  };
+  Attr.many([
+    control(on_text(dom, handler)),
+    Attr.create_hook("editable-" ++ name, Editable.create((name, editable))),
+  ]);
+};
+
 /* A bool property, set again on every draw, as virtual_dom sets value: it
    sets any other property only when the drawing changes, so a click that the
    model turns down would stay on the page. */
@@ -365,8 +366,8 @@ let attrs: list((string, attr)) = [
   ),
   ("OnKeyDown", Handler((dom, h) => Attr.on_keydown(on_key(dom, h)))),
   ("OnKeyUp", Handler((dom, h) => Attr.on_keyup(on_key(dom, h)))),
-  ("OnInput", Handler((dom, h) => Attr.on_input(on_text(dom, h)))),
-  ("OnChange", Handler((dom, h) => Attr.on_change(on_text(dom, h)))),
+  ("OnInput", Handler(text_handler("input", Attr.on_input))),
+  ("OnChange", Handler(text_handler("change", Attr.on_change))),
   ("Create", Pair(((k, v)) => Attr.create(k, v))),
   ("BoolAttr", NamedFlag),
 ];

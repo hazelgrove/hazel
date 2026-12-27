@@ -42,3 +42,12 @@ let render: (t, DHExp.t) => Node.t;
    text field (a textarea, a text input, a contenteditable element) keeps
    its own shortcuts, as its undo. A slider is no text field. */
 let keep_keys: Attr.t;
+
+/* For firing the editable text hook in renderer tests. */
+let editable_id:
+  Core.Type_equal.Id.t(
+    (
+      string,
+      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => Ui_effect.t(unit),
+    ),
+  );

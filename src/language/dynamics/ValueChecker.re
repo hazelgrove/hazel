@@ -49,9 +49,18 @@ module ValueCheckerEVMode: {
 
 module CV = Transition(ValueCheckerEVMode);
 
-let rec check_value = (~in_closure=?, env, d) =>
-  CV.transition(check_value, ~mode=`Environment, ~in_closure?, env, d);
+/* Finished evaluation removes closures, including those inside containers.
+   A function in that result needs no further step. */
+let rec check = (finished, ~in_closure=?, env, d: DHExp.t) =>
+  switch (d.term) {
+  | Fun(_)
+  | TypFun(_)
+  | FixF(_) when finished => Value
+  /* Transition decides every other form, including nested values. */
+  | _ =>
+    CV.transition(check(finished), ~mode=`Environment, ~in_closure?, env, d)
+  };
 
-/* Check if an expression is a fully-evaluated value */
-let is_value = (exp: Exp.t): bool =>
-  Poly.equal(check_value(Environment.empty, exp), Value);
+let check_value = check(false);
+let is_value = (~finished=false, exp: Exp.t): bool =>
+  Poly.equal(check(finished, Environment.empty, exp), Value);
