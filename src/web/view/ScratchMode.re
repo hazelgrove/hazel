@@ -636,6 +636,8 @@ let integrate_share =
       |> Option.value(~default="Unknown Share");
     switch (StringUtil.decompress(data)) {
     | text => add_shared(~settings, ~name, ~text, model)
+    /* Exceptions are an open type, and whichever one decoding raises, the
+       link has no text to open. */
     | exception _ =>
       prerr_endline("Ignoring share link with invalid URL encoding.");
       model;
