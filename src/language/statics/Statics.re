@@ -2214,7 +2214,9 @@ and uexp_to_info_map_core =
                 ~elab_term=expanded,
                 ~elab_syn_ty=expansion_t,
                 ~marks=[],
-                ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
+                /* The livelit was resolved in the livelit context. Its
+                   name does not read a variable of the same name. */
+                ~co_ctx=arg.co_ctx,
                 ~probe_targets=
                   SubexpProbeTargets.union_all([
                     fn.probe_targets,
