@@ -311,6 +311,8 @@ let tests = (
           ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
+          /* Parentheses around a.b would turn it into a type pattern. */
+          ("typfun a.b.c + d -> 1", "typfun a.b.c + d -> 1"),
           ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
           /* Terms that have left an ascribed type, which parentheses would make
              types */
@@ -1078,6 +1080,26 @@ let tests = (
           ),
           Test_Evaluator_Prelude.parse_exp(printed),
         );
+      },
+    ),
+    test_case(
+      "An elaborated lowercase module reads back as a module",
+      `Quick,
+      () => {
+        let source = "module m = fun (x:a) -> x in m";
+        let printed =
+          Test_Evaluator_Prelude.(elaborate(parse_exp(source)))
+          |> exp_to_segment
+          |> print_seg;
+        switch (AtOnce.exp(printed).term) {
+        | ModuleExp({ term: Var("m"), _ }, _, _) => ()
+        | _ =>
+          failf(
+            "Expected a module binding after printing %s, got %s",
+            source,
+            printed,
+          )
+        };
       },
     ),
     test_case(
@@ -2074,6 +2096,28 @@ let roundtrip_ids_test = (name: string, input: string) =>
 let roundtrip_tests = (
   "Secondary Round-Trip",
   [
+    test_case(
+      "A missing signature separator leaves later tile ids in place",
+      `Quick,
+      () => {
+        let seg =
+          Option.value_exn(
+            Parser.to_segment("1 : { let x y; let z }", ~root=Exp),
+          );
+        let term =
+          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+        let printed = exp_to_segment_roundtrip(term);
+        let semis = seg =>
+          List.filter(tile_ids(seg), ~f=String.is_prefix(~prefix=";:"));
+        check(int, "one source separator", 1, List.length(semis(seg)));
+        check(
+          list(string),
+          "written semicolon",
+          semis(seg),
+          List.tl_exn(semis(printed)),
+        );
+      },
+    ),
     /* Simple atoms */
     roundtrip_test({|Integer literal|}, {|42|}),
     roundtrip_test("Type binder in parentheses", "type (a) = Int in a"),
@@ -3453,21 +3497,26 @@ let hidden_fixpoint_tests = (
               Builtins.ctx_init(Some(Int)),
               Option.value_exn(Parser.to_term(src, ~root=Exp)),
             );
+          switch (elab.term) {
+          | Let(_, { term: FixF(_), _ }, _) => ()
+          | _ => fail("expected a recursive let with a fixpoint")
+          };
+          let settings = {
+            ...exp_to_segment_settings,
+            show_ascriptions,
+            hide_fixpoints: true,
+          };
           let printed =
-            ExpToSegment.exp_to_segment(
-              ~settings={
-                ...exp_to_segment_settings,
-                show_ascriptions,
-                hide_fixpoints: true,
-              },
-              elab,
-            )
-            |> print_seg;
+            ExpToSegment.exp_to_segment(~settings, elab) |> print_seg;
+          let expected =
+            show_ascriptions ? "let f = fun x:(?) -> f(x) in f" : src;
+          check(string, "whole recursive definition", expected, printed);
+          let proof = Typ.fresh(ProofOf(elab));
           check(
-            bool,
-            "no fix in " ++ printed,
-            false,
-            String.is_substring(printed, ~substring="fix"),
+            string,
+            "the type printer hides the same fixpoint in a proposition",
+            ExpToSegment.any_to_segment(~settings, Typ(proof)) |> print_seg,
+            TypToSegment.typ_to_segment(~settings, proof) |> print_seg,
           );
         },
       );
@@ -4103,6 +4152,36 @@ let hole_operator_tests = (
           true,
           Printed.equal.exp(original, read(printed)),
         );
+      },
+    ),
+    test_case(
+      "Standalone type printing keeps a product element open",
+      `Quick,
+      () => {
+        let settings = ExpToSegment.Settings.editable(~inline=true);
+        switch (
+          Option.value_exn(Parser.to_term("1:[a, (b]", ~root=Exp)).term
+        ) {
+        | Asc(_, t) =>
+          check(
+            string,
+            "open element",
+            "[a, (b]",
+            print_seg(TypToSegment.typ_to_segment(~settings, t)),
+          )
+        | _ => fail("expected ascription")
+        };
+      },
+    ),
+    test_case(
+      "Structural printing skips binder body searches",
+      `Quick,
+      () => {
+        let src = "1:poly a -> poly b -> Int";
+        let e = Option.value_exn(Parser.to_term(src, ~root=Exp));
+        let before = ExpToSegment.types_searched^;
+        ignore(exp_to_segment_roundtrip(e));
+        check(int, "type searches", 0, ExpToSegment.types_searched^ - before);
       },
     ),
     /* Two operators side by side do not read as one. */
