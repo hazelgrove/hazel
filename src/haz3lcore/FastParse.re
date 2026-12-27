@@ -71,6 +71,7 @@ let lex_with_gaps = (src: string): option(lexed) => {
           ),
         for_menhir: List.rev(for_menhir^),
       })
+    /* Every other token, one added later too, is kept as its text. */
     | _ =>
       let start = Lexing.lexeme_start(lexbuf);
       let stop = Lexing.lexeme_end(lexbuf);
