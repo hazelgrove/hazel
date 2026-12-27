@@ -5434,48 +5434,19 @@ let float_text_tests = (
   ],
 );
 
-/* Evaluation can return a signed literal where the parser makes a
-   negation. Substitution of either at the same place must read alike.
-   In particular, -5(x) and (-5)(x) have different callees. */
-let negative_numbers = {
-  let cases = size =>
-    QCheck.triple(
-      QCheck.int_bound(999),
-      QCheck.int_bound(5),
-      QCheck_Util.arb_exp(~minimal_idents=true, size),
-    );
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=150,
-    ~slow_cases=cases(5),
-    "a negative value reads as a negation in context",
-    cases(2),
-    ((n, form, other)) => {
-      open IdTagged.FreshGrammar;
-      let number = sign =>
-        form mod 2 == 0
-          ? Exp.int(sign * (n + 1))
-          : Exp.float(Float.of_int(sign) *. Float.of_int(n));
-      let context = value =>
-        switch (form / 2) {
-        | 0 => Exp.ap(Forward, value, other)
-        | 1 => Exp.bin_op(Int(Minus), other, value)
-        | _ => Exp.ap(Forward, Exp.un_op(Int(Minus), value), other)
-        };
-      let expected = context(Exp.un_op(Int(Minus), number(1)));
-      let text = print_seg(exp_to_segment(context(number(-1))));
-      let parsed = Test_Evaluator_Prelude.parse_exp(text);
-      Printed.equal.exp(expected, parsed)
-      || QCheck.Test.fail_reportf("read differently: %s", text);
-    },
-  );
-};
-
-/* A negative number, at any expression or pattern of a program. */
+/* A negative number as evaluation leaves one: a single atom. */
 type negative =
   | Int(int)
   | SInt(int)
-  | Float(float);
+  | Float(float)
+  | ZeroSpelledMinus;
+
+/* How the number stands at its place. A pattern has no unary minus, so a
+   negated number is left alone there. */
+type use =
+  | Alone
+  | Called
+  | Negated;
 
 /* [e] with the node in place [at] replaced, counting expressions and
    patterns in the order of map_term; and how many places there are. */
@@ -5495,26 +5466,58 @@ let replace_at = (at, ~exp, ~pat, e: Language.Exp.t) => {
   (e, seen^);
 };
 
-/* The value as evaluation leaves it: one atom, `-5`. */
-let negative_atom = (n: negative): Language.Atom.t =>
-  switch (n) {
-  | Int(n) => Int(Util.Bigint.of_int(- n))
-  | SInt(n) => SInt(- n)
-  | Float(f) => Float(-. f)
-  };
+/* The number's atom in an expression, the negation that its text reads as,
+   and both of these as patterns, where the text reads as the atom. */
+let negative_terms = (n: negative) => {
+  open IdTagged.FreshGrammar;
+  let atom = (a: Language.Atom.t) => (Exp.basic(a), Pat.basic(a));
+  let (exp, pat, digits) =
+    switch (n) {
+    | Int(n) =>
+      let (e, p) = atom(Int(Util.Bigint.of_int(- n)));
+      (e, p, Exp.int(n));
+    | SInt(n) =>
+      let (e, p) = atom(SInt(- n));
+      (e, p, Exp.int(n));
+    | Float(f) =>
+      let (e, p) = atom(Float(-. f));
+      (e, p, Exp.float(f));
+    | ZeroSpelledMinus =>
+      let (e, p) = atom(Int(Util.Bigint.zero));
+      let spelled = (a: IdTagged.IdTag.t) => {
+        ...a,
+        lexeme: Some("-0"),
+      };
+      (
+        {
+          ...e,
+          annotation: spelled(e.annotation),
+        },
+        {
+          ...p,
+          annotation: spelled(p.annotation),
+        },
+        Exp.int(0),
+      );
+    };
+  (exp, Exp.un_op(Int(Minus), digits), pat);
+};
 
-/* The term the text `-5` is read as in an expression. */
-let negation = (n: negative): Language.Exp.t =>
-  IdTagged.FreshGrammar.Exp.(
-    un_op(
-      Int(Minus),
-      switch (n) {
-      | Int(n)
-      | SInt(n) => int(n)
-      | Float(f) => float(f)
-      },
-    )
-  );
+/* [program] with the number at place [at], and the term that it prints to:
+   [None] for the number's own reading, [Some(e)] for [e] in its stead. */
+let with_number = (program, ~at, ~use, ~exp, ~pat) => {
+  open IdTagged.FreshGrammar;
+  let (exp, pat) =
+    switch (use) {
+    | Alone => (exp, pat)
+    | Called => (
+        Exp.ap(Forward, exp, Exp.var("w")),
+        Pat.ap(pat, Pat.var("w")),
+      )
+    | Negated => (Exp.un_op(Int(Minus), exp), pat)
+    };
+  fst(replace_at(at, ~exp, ~pat, program));
+};
 
 /* The two ways a term is written into a program. */
 let written = [
@@ -5539,10 +5542,26 @@ let written = [
   ),
 ];
 
-/* Wherever a negative number stands in a program, the print reads back with
-   the minus on that number: as the negation of it in an expression, as the
-   literal itself in a pattern. */
-let negative_anywhere = {
+/* The text that [print] makes of [term] reads back as [expected]. */
+let prints_to_read_as = (print, term, expected) =>
+  Printed.equal.exp(
+    expected,
+    Test_Evaluator_Prelude.parse_exp(print_seg(print(term))),
+  );
+
+/* Wherever a negative number stands in a program, alone, called or negated,
+   the print reads back with the minus on that number: as the negation of its
+   digits in an expression, as the number itself in a pattern. */
+let negative_number_keeps_its_minus = (print, program, ~at, ~use, n) => {
+  let (exp, negation, pat) = negative_terms(n);
+  prints_to_read_as(
+    print,
+    with_number(program, ~at, ~use, ~exp, ~pat),
+    with_number(program, ~at, ~use, ~exp=negation, ~pat),
+  );
+};
+
+let negative_numbers = {
   let gen_number =
     QCheck.Gen.(
       oneof([
@@ -5552,49 +5571,62 @@ let negative_anywhere = {
           f => Float(f),
           oneof_list([0.0, 1.0, 2.5, 1e-7, 1e22, Float.max_finite_value]),
         ),
+        return(ZeroSpelledMinus),
       ])
     );
   let cases = size =>
     QCheck.triple(
       QCheck.make(gen_number),
-      QCheck.int_bound(999),
+      QCheck.pair(
+        QCheck.int_bound(999),
+        QCheck.oneof_list([Alone, Called, Negated]),
+      ),
       QCheck_Util.arb_exp(~minimal_idents=true, size),
     );
-  let printed = (print, e) => print_seg(print(e));
-  let reads = (print, e, expected) =>
-    Printed.equal.exp(
-      expected,
-      Test_Evaluator_Prelude.parse_exp(printed(print, e)),
-    );
+  /* Excused: a program that does not read back with a name at that place
+     says nothing about numbers. */
+  let excused = QuickAndSlow.aim("excused, the name does not read back");
+  let compared = QuickAndSlow.aim(~minimum=570, "compared");
   QuickAndSlow.law(
     ~quick=12,
     ~count=600,
     ~slow_cases=cases(5),
+    ~aims=[compared, excused],
     "a negative number keeps its minus wherever it stands",
     cases(3),
-    ((n, place, program)) => {
+    ((n, (place, use), program)) => {
       open IdTagged.FreshGrammar;
-      let atom = negative_atom(n);
       let (_, places) =
         replace_at(-1, ~exp=Exp.var("w"), ~pat=Pat.var("w"), program);
       let at = place mod places;
-      let put = (exp, pat) => fst(replace_at(at, ~exp, ~pat, program));
-      let value = put(Exp.basic(atom), Pat.basic(atom));
-      let expected = put(negation(n), Pat.basic(atom));
-      let control = put(Exp.var("w"), Pat.var("w"));
-      List.for_all(
-        written,
-        ~f=((name, print)) => {
-          /* a program the printer does not give back with a name there
-             says nothing about numbers */
-          QCheck.assume(reads(print, control, control));
-          reads(print, value, expected)
-          || QCheck.Test.fail_reportf(
-               "%s, read differently: %s",
-               name,
-               printed(print, value),
-             );
-        },
+      let control =
+        with_number(
+          program,
+          ~at,
+          ~use,
+          ~exp=Exp.var("w"),
+          ~pat=Pat.var("w"),
+        );
+      if (!
+            List.for_all(written, ~f=((_, print)) =>
+              prints_to_read_as(print, control, control)
+            )) {
+        QuickAndSlow.reach(excused);
+        QCheck.assume_fail();
+      };
+      QuickAndSlow.reach(compared);
+      List.for_all(written, ~f=((name, print)) =>
+        negative_number_keeps_its_minus(print, program, ~at, ~use, n)
+        || QCheck.Test.fail_reportf(
+             "negative_number_keeps_its_minus, %s: %s",
+             name,
+             {
+               let (exp, _, pat) = negative_terms(n);
+               print_seg(
+                 print(with_number(program, ~at, ~use, ~exp, ~pat)),
+               );
+             },
+           )
       );
     },
   );
@@ -5690,7 +5722,7 @@ let precedence_tests = {
 };
 
 let all = [
-  ("Round-Trip: Negative values", negative_numbers @ negative_anywhere),
+  ("Round-Trip: Negative values", negative_numbers),
   hole_operator_tests,
   stranded_type_tests,
   incomplete_layout_tests,

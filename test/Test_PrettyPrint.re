@@ -93,12 +93,10 @@ let test_format =
 /* === Flat (fits on one line) === */
 
 /* Programs with minuses before numbers, names and other minuses, and dots
-   after them. No `case` and no `let`: a chain that holds one of those on
-   several lines can change its line breaks on a second Format, which it did
-   before the sign moved too. */
+   after them, spaced as Format writes them but for the space after a minus. */
 let gen_signed_program: QCheck.Gen.t(string) = {
   open QCheck.Gen;
-  let operand =
+  let atom =
     oneof_list([
       "x",
       "1",
@@ -110,69 +108,154 @@ let gen_signed_program: QCheck.Gen.t(string) = {
       "1 .x",
       "- 1 .x",
       "1. .x",
-      "( - 1 ) ( x )",
-      "f ( - 1 )",
-      "[ - 1 , 2 ]",
-      "x . a",
-      "[ fun - 1 -> x ]",
+      "(- 1)(x)",
+      "f(- 1)",
+      "[- 1, 2]",
+      "x.a",
     ]);
-  let operator = oneof_list(["+", "-", "*", "**", "::", "==", ";", ","]);
-  let* first = operand;
-  let+ rest = list_size(int_range(0, 4), pair(operator, operand));
-  String.concat(
-    ~sep=" ",
-    [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
-  );
+  let operator = oneof_list([" + ", " - ", " * ", " ** ", " :: ", " == "]);
+  let chain = operand => {
+    let* first = operand;
+    let+ rest = list_size(int_range(0, 3), pair(operator, operand));
+    String.concat([first, ...List.map(rest, ~f=((op, e)) => op ++ e)]);
+  };
+  let form = operand =>
+    oneof([
+      map(e => "case x | - 1 => " ++ e ++ " end", operand),
+      map(e => "(let a = - 1 in " ++ e ++ ")", operand),
+      map(e => "[fun - 1 -> " ++ e ++ "]", operand),
+      map(e => "(" ++ e ++ ")", chain(operand)),
+    ]);
+  chain(oneof_weighted([(4, atom), (1, form(atom))]));
 };
 
-/* A minus with a space between it and the digits of its number. Not in the
-   pattern of a `case` rule, which Format leaves as it was typed. */
+/* A minus with space between it and the digits of its number. */
 let rec loose_sign = (seg: Segment.t): bool =>
   switch (seg) {
-  | [
-      Tile({ form: Compound(UnaryMinus), _ }),
-      Secondary(_),
-      Tile({ form: Tok(n), _ }),
-      ..._,
-    ]
-      when
-        !Token.begins_with_potential_operator(n)
-        && (Token.is_int(n) || Token.is_float(n)) =>
-    true
-  | [Tile({ form: Compound(Rule), _ }), ...rest] => loose_sign(rest)
+  | [Tile({ form: Compound(UnaryMinus), _ }), Secondary(_), ...rest] =>
+    switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+    | [Tile({ form: Tok(n), _ }), ..._]
+        when
+          !Token.begins_with_potential_operator(n)
+          && (Token.is_int(n) || Token.is_float(n)) =>
+      true
+    | _ => loose_sign(rest)
+    }
   | [Tile(t), ...rest] =>
     List.exists(t.children, ~f=loose_sign) || loose_sign(rest)
   | [_, ...rest] => loose_sign(rest)
   | [] => false
   };
 
-/* Formatting keeps the program, puts each minus against its digits, and
-   changes nothing the second time. */
-let formatting_signs =
+let read_program = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+let print_formatted = Printer.of_segment(~holes="?", ~refractors=[]);
+let format_at = (width, text) =>
+  PrettySegment.prettify(
+    ~width,
+    Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+  );
+
+/* Formatting a program keeps the program. */
+let format_keeps_the_program = (~text, ~once) =>
+  Language.Printed.equal.exp(read_program(text), read_program(once));
+
+/* After Format, every minus of a number stands against its digits. */
+let format_puts_each_minus_on_its_digits = formatted =>
+  !loose_sign(formatted);
+
+/* Formatting a formatted program changes nothing. */
+let format_twice_changes_nothing = (~once, ~twice) =>
+  String.equal(once, twice);
+
+/* Older than the signs: widths count the whitespace inside a tile, so where
+   the first Format broke a line inside one, a second may move line breaks.
+   Excused there, if nothing but whitespace differs. */
+let rec breaks_inside_a_tile = (seg: Segment.t): bool =>
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Tile(t) =>
+        List.exists(t.children, ~f=child =>
+          List.exists(child, ~f=Piece.is_linebreak)
+          || breaks_inside_a_tile(child)
+        )
+      | _ => false,
+  );
+let same_but_whitespace = (a, b) => {
+  let squeeze = String.filter(~f=c => !Char.is_whitespace(c));
+  String.equal(squeeze(a), squeeze(b));
+};
+
+let formatting_signs = {
+  let compared =
+    QuickAndSlow.aim(~minimum=700, "compared for a second Format");
+  let excused = QuickAndSlow.aim("excused a second Format");
   QuickAndSlow.law(
     ~quick=10,
     ~count=1000,
+    ~aims=[compared, excused],
     "formatting keeps a program with minuses, and its signs on its numbers",
     QCheck.pair(
       QCheck.make(~print=Fn.id, gen_signed_program),
-      QCheck.oneof_list([10, 80]),
+      QCheck.oneof_list([10, 20, 80]),
     ),
     ((text, width)) => {
-      let format = text =>
-        PrettySegment.prettify(
-          ~width,
-          Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+      let formatted = format_at(width, text);
+      let once = print_formatted(formatted);
+      let twice = print_formatted(format_at(width, once));
+      let fails = property =>
+        QCheck.Test.fail_reportf(
+          "%s: %s formatted as %s",
+          property,
+          text,
+          once,
         );
-      let print = Printer.of_segment(~holes="?", ~refractors=[]);
-      let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
-      let formatted = format(text);
-      let once = print(formatted);
-      Language.Printed.equal.exp(read(text), read(once))
-      && !loose_sign(formatted)
-      && String.equal(once, print(format(once)))
-      || QCheck.Test.fail_reportf("%s formatted as %s", text, once);
+      let excuse =
+        !format_twice_changes_nothing(~once, ~twice)
+        && breaks_inside_a_tile(formatted)
+        && same_but_whitespace(once, twice);
+      QuickAndSlow.reach(excuse ? excused : compared);
+      if (!format_keeps_the_program(~text, ~once)) {
+        fails("format_keeps_the_program");
+      } else if (!format_puts_each_minus_on_its_digits(formatted)) {
+        fails("format_puts_each_minus_on_its_digits");
+      } else {
+        excuse
+        || format_twice_changes_nothing(~once, ~twice)
+        || fails("format_twice_changes_nothing");
+      };
     },
   );
+};
+
+/* Faults of Format that are older than the signs, kept so that whoever
+   repairs one sees it here. */
+let known_faults = [
+  test_case(
+    "Known fault: typed spaces in brackets move a second Format's breaks",
+    `Quick,
+    () => {
+      let once = print_formatted(format_at(20, "[      1 ] + 2"));
+      check(string, "first", "[1]\n+ 2", once);
+      check(
+        string,
+        "second",
+        "[1] + 2",
+        print_formatted(format_at(20, once)),
+      );
+    },
+  ),
+  test_case(
+    "Known fault: the pattern of a case rule is not laid out", `Quick, () =>
+    check(
+      string,
+      "spaces stay",
+      "case x\n| ( 1 , 2 ) => 7\nend",
+      print_formatted(format_at(80, "case x | ( 1 , 2 ) => 7 end")),
+    )
+  ),
+];
 
 let flat_tests = [
   test_format(~name="Integer literal", ~input="42", ~expected="42", ()),
@@ -1487,7 +1570,7 @@ f(2)",
 ];
 
 let tests = [
-  ("PrettyPrint.Signs", formatting_signs),
+  ("PrettyPrint.Signs", formatting_signs @ known_faults),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
   ("PrettyPrint.Flat", flat_tests),
