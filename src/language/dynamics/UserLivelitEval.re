@@ -26,8 +26,9 @@ open Util;
    its caller.
 
    After livelits-mvp-core2's LivelitProj (user_view, event_inject), by
-   Matthew Hammer with parts by Andrew Blinn, without its splices, foreign
-   data, jit and optimistic redraws. */
+   Matthew Hammer with parts by Andrew Blinn, without its foreign data and
+   optimistic redraws. hazel-jit, when on, compiles a definition instead
+   (closed_definition, view_of_command; LivelitProj). */
 
 module F = IdTagged.FreshGrammar;
 
@@ -38,22 +39,37 @@ module F = IdTagged.FreshGrammar;
    worker instead would make drawing a use wait on a reply. */
 let step_limit = 100000;
 
-let evaluate = (e: Exp.t): result(Exp.t, string) =>
+/* e run within the steps left in [budget], which loses the steps it took.
+   A member's run and the walk of its command share one budget (run), so a
+   command whose continuations keep answering commands stops as one long
+   run would. */
+let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
   try(
     switch (
-      Evaluator.evaluate_and_limit(~step_limit, ~env=Builtins.env_init, e)
+      Evaluator.evaluate_counting_work_limited(
+        ~step_limit=budget^,
+        ~env=Builtins.env_init,
+        e,
+      )
     ) {
-    | LimitedCompleted((value, _)) => Ok(value)
-    | StepLimitExceeded =>
+    | Some(((value, _), steps)) =>
+      /* At least one, so every continuation applied costs a step. */
+      budget := budget^ - Int.max(steps, 1);
+      Ok(value);
+    | None =>
+      budget := 0;
       Error(
         "The definition and the lets it uses took more than "
         ++ string_of_int(step_limit)
         ++ " steps, too long to run in the editor",
-      )
+      );
     }
   ) {
   | exn => Error(Exn.to_string(exn))
   };
+
+let evaluate = (e: Exp.t): result(Exp.t, string) =>
+  evaluate_within(~budget=ref(step_limit), e);
 
 /* The `let` whose pattern binds a variable: the Let's id, how deep it is
    in the program, its elaboration's pattern and definition, and the ctx
@@ -306,12 +322,7 @@ let text = (d: Exp.t): option(string) =>
 
 /* `SpliceRef((id, value))`: the ref to the splice id, whose code had this
    value in the run a view reads, or a hole when there is none yet. */
-let splice_ref = (id: string, value: Exp.t): Exp.t =>
-  F.Exp.ap(
-    Operators.Forward,
-    F.Exp.constructor("SpliceRef", None),
-    F.Exp.tuple([F.Exp.string(id), value]),
-  );
+let splice_ref = UserLivelit.splice_ref;
 
 /* The id a ref names, and its value. */
 let of_splice_ref = (r: Exp.t): option((string, Exp.t)) =>
@@ -352,9 +363,25 @@ let int_of = (d: Exp.t): option(int) =>
   | DoesNotMatch => None
   };
 
+/* The command names other than Pure and Bind, which [step] answers: read
+   from the command types' arms, so a new arm is walked here, and a step
+   that does not know it says so. */
+let step_names = BuiltinsADT.livelit_command_names;
+
+/* What a command asks for next: an answer, with its effects, for the
+   continuations waiting on it, innermost first; or a command to walk
+   first, with the continuations waiting on its answer. */
+type next =
+  | Answer(Exp.t, list(splice_effect), list(Exp.t))
+  | Descend(Exp.t, list(Exp.t));
+
 /* Walks the command [cmd] to its answer. [step] answers the commands other
    than Pure and Bind, each with its answer and its effects, or None for one
-   this monad doesn't have.
+   this monad doesn't have. [waiting] are the continuations waiting on cmd's
+   answer, innermost first, and [done_] the effects so far, in order, so
+   the walk calls itself only last, and runs in constant stack however long
+   the command is (a JS each walks each turn on its own). Each continuation applied costs at least a step of
+   [budget], so a command that never ends stops when the budget does.
 
    (Matthew and Cyrus, 12-24) In init and update, the command may be a JS(T)
    computation too, which runs only here. It generalizes the commands: a JS
@@ -368,127 +395,123 @@ let rec walk =
           ~step:
              (string, Exp.t) =>
              option(result((Exp.t, list(splice_effect)), string)),
+          ~budget: ref(int),
+          ~waiting: list(Exp.t),
+          ~done_: list(splice_effect),
           cmd: Exp.t,
         )
         : result((Exp.t, list(splice_effect)), string) => {
-  let resume = (k: Exp.t, x: Exp.t, done_: list(splice_effect)) =>
-    Result.bind(evaluate(F.Exp.ap(Operators.Forward, k, x)), ~f=next =>
-      walk(~member, ~step, next)
-      |> Result.map(~f=((answer, rest)) => (answer, done_ @ rest))
-    );
   let malformed = name =>
     Error(member ++ "'s " ++ name ++ " is not a command and a continuation");
-  switch (arm("Pure", cmd)) {
-  | Some(x) => Ok((x, []))
-  | None =>
-    switch (arm("Bind", cmd)) {
-    | Some(body) =>
-      switch (pair(body)) {
-      | Some((c, k)) =>
-        Result.bind(walk(~member, ~step, c), ~f=((x, done_)) =>
-          resume(k, x, done_)
-        )
-      | None => malformed("Bind")
-      }
-    | None when Option.is_some(js_node(cmd)) => walk_js(~member, ~step, cmd)
-    | None =>
-      let names = [
-        "NewSplice",
-        "SetSplice",
-        "EvalSplice",
-        "Editor",
-        "ResultView",
-        "NewForeign",
-        "SetForeign",
-        "GetForeign",
-      ];
+  /* each(i, j, f) from turn i on, walked here (not by the builtin) so that
+     f's turns may be commands too; on the same budget */
+  let rec each = (effects, i: int, j: int, f: Exp.t) =>
+    if (i >= j) {
+      Ok(effects);
+    } else {
       switch (
-        List.find_map(names, ~f=name =>
-          Option.map(arm(name, cmd), ~f=body => (name, body))
+        evaluate_within(
+          ~budget,
+          F.Exp.ap(Operators.Forward, f, F.Exp.int(i)),
         )
       ) {
-      | None => Error("Expected " ++ member ++ " to answer a command")
-      | Some((name, body)) =>
-        switch (pair(body)) {
-        | None => malformed(name)
-        | Some((args, k)) =>
-          switch (step(name, args)) {
-          | None =>
-            Error(name ++ " is not a command " ++ member ++ " can give")
-          | Some(Error(_) as e) => e
-          | Some(Ok((x, done_))) => resume(k, x, done_)
-          }
+      | Error(e) => Error(e)
+      | Ok(turn) =>
+        switch (walk(~member, ~step, ~budget, ~waiting=[], ~done_=[], turn)) {
+        | Error(e) => Error(e)
+        | Ok((_, did)) => each(effects @ did, i + 1, j, f)
         }
       };
-    }
-  };
-}
-and walk_js =
-    (
-      ~member: string,
-      ~step:
-         (string, Exp.t) =>
-         option(result((Exp.t, list(splice_effect)), string)),
-      cmd: Exp.t,
-    )
-    : result((Exp.t, list(splice_effect)), string) => {
-  let resume = (k: Exp.t, x: Exp.t, done_: list(splice_effect)) =>
-    Result.bind(evaluate(F.Exp.ap(Operators.Forward, k, x)), ~f=next =>
-      walk(~member, ~step, next)
-      |> Result.map(~f=((answer, rest)) => (answer, done_ @ rest))
-    );
-  /* each(i, j, f) from turn i on, walked here (not by the builtin) so that
-     f's turns may be commands too */
-  let rec each = (done_, i: int, j: int, f: Exp.t) =>
-    if (i >= j) {
-      Ok((F.Exp.tuple([]), done_));
-    } else {
-      Result.bind(
-        evaluate(F.Exp.ap(Operators.Forward, f, F.Exp.int(i))), ~f=turn =>
-        Result.bind(walk(~member, ~step, turn), ~f=((_, did)) =>
-          each(done_ @ did, i + 1, j, f)
-        )
-      );
     };
-  switch (js_node(cmd)) {
-  | None => Error("Expected " ++ member ++ " to answer a command")
-  | Some(_) when String.equal(member, "view") =>
-    Error("A JS computation runs only in a livelit's init and update")
-  | Some(("%Pure", v)) => Ok((v, []))
-  | Some(("%Bind", body)) =>
-    switch (pair(body)) {
-    | Some((m, k)) =>
-      Result.bind(walk(~member, ~step, m), ~f=((x, done_)) =>
-        resume(k, x, done_)
-      )
-    | None => Error("malformed bind: expected an action and a continuation")
-    }
-  | Some(("%Each", body)) =>
-    switch (Unboxing.unbox(Tuple(3), body)) {
-    | Matches([i, j, f]) =>
-      switch (int_of(i), int_of(j)) {
-      | (Some(i), Some(j)) => each([], i, j, unwrap(f))
-      | _ => Error("each: expected two Ints")
+  /* A node of a JS computation: %Pure and %Bind as Pure and Bind, %Each
+     by each, and any other action (a cell's read or write, an object's
+     fields, a new array) by the builtin that runs JS(T). */
+  let js_next = (cmd: Exp.t): result(next, string) =>
+    switch (js_node(cmd)) {
+    | None => Error("Expected " ++ member ++ " to answer a command")
+    | Some(("%Pure", v)) => Ok(Answer(v, [], waiting))
+    | Some(("%Bind", body)) =>
+      switch (pair(body)) {
+      | Some((m, k)) => Ok(Descend(m, [k, ...waiting]))
+      | None => Error("malformed bind: expected an action and a continuation")
       }
-    | Matches(_)
-    | IndetMatch
-    | DoesNotMatch => Error("malformed each: expected (Int, Int, a function)")
-    }
-  /* any other action (a cell's read or write, an object's fields, a new
-     array): the builtin that runs JS(T) does it */
-  | Some((name, _)) =>
-    switch (
-      evaluate(
-        F.Exp.ap(
-          Operators.Forward,
-          F.Exp.builtin_fun(BuiltinsAct.run_js_name),
-          cmd,
-        ),
-      )
-    ) {
-    | Error(e) => Error("an action: " ++ e)
-    | Ok(v) when stopped(v) => Error("an action stopped: " ++ name)
-    | Ok(v) => Ok((v, []))
+    | Some(("%Each", body)) =>
+      switch (Unboxing.unbox(Tuple(3), body)) {
+      | Matches([i, j, f]) =>
+        switch (int_of(i), int_of(j)) {
+        | (Some(i), Some(j)) =>
+          Result.map(each([], i, j, unwrap(f)), ~f=effects =>
+            Answer(F.Exp.tuple([]), effects, waiting)
+          )
+        | _ => Error("each: expected two Ints")
+        }
+      | Matches(_)
+      | IndetMatch
+      | DoesNotMatch =>
+        Error("malformed each: expected (Int, Int, a function)")
+      }
+    | Some((name, _)) =>
+      switch (
+        evaluate_within(
+          ~budget,
+          F.Exp.ap(
+            Operators.Forward,
+            F.Exp.builtin_fun(BuiltinsAct.run_js_name),
+            cmd,
+          ),
+        )
+      ) {
+      | Error(e) => Error("an action: " ++ e)
+      | Ok(v) when stopped(v) => Error("an action stopped: " ++ name)
+      | Ok(v) => Ok(Answer(v, [], waiting))
+      }
+    };
+  let next: result(next, string) =
+    switch (arm("Pure", cmd)) {
+    | Some(x) => Ok(Answer(x, [], waiting))
+    | None =>
+      switch (arm("Bind", cmd)) {
+      | Some(body) =>
+        switch (pair(body)) {
+        | Some((c, k)) => Ok(Descend(c, [k, ...waiting]))
+        | None => malformed("Bind")
+        }
+      | None
+          when String.equal(member, "view") && Option.is_some(js_node(cmd)) =>
+        Error("A JS computation runs only in a livelit's init and update")
+      | None when Option.is_some(js_node(cmd)) => js_next(cmd)
+      | None =>
+        switch (
+          List.find_map(step_names, ~f=name =>
+            Option.map(arm(name, cmd), ~f=body => (name, body))
+          )
+        ) {
+        | None => Error("Expected " ++ member ++ " to answer a command")
+        | Some((name, body)) =>
+          switch (pair(body)) {
+          | None => malformed(name)
+          | Some((args, k)) =>
+            switch (step(name, args)) {
+            | None =>
+              Error(name ++ " is not a command " ++ member ++ " can give")
+            | Some(Error(e)) => Error(e)
+            | Some(Ok((x, effects))) =>
+              Ok(Answer(x, effects, [k, ...waiting]))
+            }
+          }
+        }
+      }
+    };
+  switch (next) {
+  | Error(e) => Error(e)
+  | Ok(Descend(c, waiting)) =>
+    walk(~member, ~step, ~budget, ~waiting, ~done_, c)
+  | Ok(Answer(x, effects, [])) => Ok((x, done_ @ effects))
+  | Ok(Answer(x, effects, [k, ...waiting])) =>
+    switch (evaluate_within(~budget, F.Exp.ap(Operators.Forward, k, x))) {
+    | Error(e) => Error(e)
+    | Ok(next) =>
+      walk(~member, ~step, ~budget, ~waiting, ~done_=done_ @ effects, next)
     }
   };
 };
@@ -589,6 +612,7 @@ let update_step =
       | Some((id, init)) => Ok((foreign_value(id, ~init), []))
       },
     )
+  /* A view's command, or one no monad has: walk says which. */
   | _ => None
   };
 
@@ -614,6 +638,7 @@ let view_step =
       | Some((id, init)) => Ok((ForeignStore.get(id, ~init), []))
       },
     )
+  /* An update's command, or one no monad has: walk says which. */
   | _ => None
   };
 };
@@ -627,7 +652,11 @@ let run =
       args, ~init=F.Exp.dot(value, F.Label.label(member)), ~f=(f, arg) =>
       F.Exp.ap(Operators.Forward, f, arg)
     );
-  Result.bind(evaluate(call), ~f=walk(~member, ~step));
+  let budget = ref(step_limit);
+  Result.bind(
+    evaluate_within(~budget, call),
+    ~f=walk(~member, ~step, ~budget, ~waiting=[], ~done_=[]),
+  );
 };
 
 /* An init or update run, its foreign writes noted while it runs and
@@ -709,4 +738,12 @@ let view =
    HTML. */
 let view_of_command =
     (~handlers: view_handlers=no_splices, cmd: Exp.t): result(Exp.t, string) =>
-  walk(~member="view", ~step=view_step(handlers), cmd) |> Result.map(~f=fst);
+  walk(
+    ~member="view",
+    ~step=view_step(handlers),
+    ~budget=ref(step_limit),
+    ~waiting=[],
+    ~done_=[],
+    cmd,
+  )
+  |> Result.map(~f=fst);

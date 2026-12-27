@@ -23,8 +23,19 @@ module F = IdTagged.FreshGrammar;
 
 /* Code as text, parsed as an expression. Set by ProjectorInfo, which can
    parse, as the modules that write a new use's model are below the parser
-   (see ProjectorInit's term_printer). */
-let parse: ref(string => option(Exp.t)) = ref(_ => None);
+   (see ProjectorInit's term_printer): Triggers, which writes a new use's
+   model, is below Perform, and ProjectorInfo is above it (through
+   ProjectorInit, ProbeProj, FocusEffect and Editor), so the parser can't be
+   passed down to it. Unset, it says so on every splice it is asked to read,
+   rather than leave each one a hole without a word. */
+let parse: ref(string => option(Exp.t)) =
+  ref(text => {
+    prerr_endline(
+      "SpliceStore.parse is unset (ProjectorInfo sets it), so this splice's code is a hole: "
+      ++ text,
+    );
+    None;
+  });
 
 /* A splice holding code, by its id, in the parens that are its text form. */
 let mk_splice = (id: Id.t, code: Exp.t): Exp.t =>
@@ -39,6 +50,8 @@ let splice_ids = (model: Exp.t): list(string) => {
         (continue, e: Exp.t) => {
           switch (e.term) {
           | Splice(_) => found := [Id.to_string(Exp.rep_id(e)), ...found^]
+          /* Every other form holds no splice itself; map_term goes on into
+             its parts, whatever the form. */
           | _ => ()
           };
           continue(e);
@@ -73,8 +86,9 @@ let blank_refs: Exp.t => Exp.t = map_refs((_, _) => F.Exp.empty_hole());
    - one new_splice made: that splice, with its starting code or a hole;
    - one the use already holds (existing): that splice, whose code the
      syntax keeps;
-   - any other: left as the value it is. It names no splice of this use,
-     and writing a splice for it would invent client code.
+   - any other, even one a set_splice names: left as the value it is. It
+     names no splice of this use, and writing a splice for it would invent
+     client code.
    Code that does not parse starts as a hole. */
 let write_model =
     (
@@ -110,17 +124,25 @@ let write_model =
       | SetSplice(_) => None
       }
     );
-  let splice_for = (id: string): option(Exp.t) =>
-    switch (set_code(id), new_code(id), Id.of_string(id)) {
-    | (Some(code), _, _) => Some(mk_splice(Id.mk(), code_of(code)))
-    | (None, Some(code), Some(i)) =>
-      let code =
-        Option.value_map(code, ~default=F.Exp.empty_hole(), ~f=code_of);
-      Some(mk_splice(i, code));
-    | (None, None, Some(i)) when List.mem(existing, id, ~equal=String.equal) =>
-      Some(mk_splice(i, F.Exp.empty_hole()))
-    | (None, _, _) => None
+  let splice_for = (id: string): option(Exp.t) => {
+    let is_new = Option.is_some(new_code(id));
+    let is_existing = List.mem(existing, id, ~equal=String.equal);
+    switch (is_new || is_existing, set_code(id), new_code(id)) {
+    | (false, _, _) => None
+    | (true, Some(code), _) => Some(mk_splice(Id.mk(), code_of(code)))
+    | (true, None, new_code) =>
+      Option.map(Id.of_string(id), ~f=i =>
+        switch (new_code) {
+        | Some(code) =>
+          mk_splice(
+            i,
+            Option.value_map(code, ~default=F.Exp.empty_hole(), ~f=code_of),
+          )
+        | None => mk_splice(i, F.Exp.empty_hole())
+        }
+      )
     };
+  };
   let rec go = (e: Exp.t): Exp.t =>
     switch (
       Option.bind(UserLivelitEval.of_splice_ref(e), ~f=((id, _)) =>
@@ -152,6 +174,10 @@ let write_model =
           ...e,
           term: Ap(dir, c, go(arg)),
         }
+      /* The forms above are the ones a model value carries parts in, as
+         UserLivelit.expose_splice_refs reads them (a constructor's payload
+         is an Ap). Any other value, such as a number, a string or a
+         function, holds no ref a splice could be written for. */
       | _ => e
       };
     };

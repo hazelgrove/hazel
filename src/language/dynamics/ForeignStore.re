@@ -28,11 +28,6 @@ let set = (id: string, v: Exp.t): unit => {
   incr(version);
 };
 
-let clear = (): unit => {
-  Stdlib.Hashtbl.reset(store);
-  incr(version);
-};
-
 /* Every entry, for the eval worker: the program's queries run there, in a
    JavaScript context of its own, so it gets a copy of the editor's store
    with each run (^ticket(1071)). Sorted by id, so equal stores give equal

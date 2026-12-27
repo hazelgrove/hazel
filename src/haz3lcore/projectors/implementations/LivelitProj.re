@@ -373,6 +373,31 @@ module M: Projector = {
         }
       }
     };
+  /* The last compiled view per use, by the use's id: the closed definition
+     and the model it was given, and what it answered. A redraw asks for a
+     use's drawing twice, for its box's size and for the box, and the
+     compiled view runs once, as the interpreter's does (UserLivelitEval.view):
+     the answer is reused while both read the same (Exp.fast_equal). At most
+     64 uses are kept; one past that empties the table. */
+  let compiled_viewed:
+    Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, option(result(Exp.t, string)))) =
+    Stdlib.Hashtbl.create(8);
+  let compiled_view_once =
+      (~use: Id.t, closed: Exp.t, model: Exp.t)
+      : option(result(Exp.t, string)) =>
+    switch (Stdlib.Hashtbl.find_opt(compiled_viewed, use)) {
+    | Some((c, m, html))
+        when Exp.fast_equal(c, closed) && Exp.fast_equal(m, model) => html
+    | Some(_)
+    | None =>
+      let html = compiled_view_html(closed, model);
+      if (Stdlib.Hashtbl.length(compiled_viewed) >= 64
+          && !Stdlib.Hashtbl.mem(compiled_viewed, use)) {
+        Stdlib.Hashtbl.reset(compiled_viewed);
+      };
+      Stdlib.Hashtbl.replace(compiled_viewed, use, (closed, model, html));
+      html;
+    };
   /* The compiled update on a model and an action, when it answers
      Pure(new model): the new model, with no effects */
   let compiled_update =
@@ -429,7 +454,7 @@ module M: Projector = {
           ~f=value => {
             let compiled =
               Option.bind(jit_closed(info, ~binder, def), ~f=closed =>
-                compiled_view_html(closed, viewed)
+                compiled_view_once(~use=info.id, closed, viewed)
               );
             let html =
               switch (compiled) {
@@ -519,6 +544,33 @@ module M: Projector = {
 
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
+
+  /* An update that fails changes nothing in the program, so nothing draws
+     the box again to say so: its message goes in the box itself, under the
+     drawing, in place of the last one, until the box is next drawn. */
+  let show_update_error = (id: Id.t, err: string): Ui_effect.t(unit) =>
+    Effect.of_sync_fun(
+      () =>
+        switch (JsUtil.get_elem_in_selected_cell(Id.cls(id))) {
+        | Some(box) =>
+          open Js_of_ocaml;
+          switch (
+            Js.Opt.to_option(
+              box##querySelector(Js.string(".livelit-update-error")),
+            )
+          ) {
+          | Some(last) => Dom.removeChild(box, last)
+          | None => ()
+          };
+          let note = Dom_html.createDiv(Dom_html.document);
+          note##.className := Js.string("livelit-error livelit-update-error");
+          note##.title := Js.string(err);
+          note##.textContent := Js.some(Js.string(err));
+          Dom.appendChild(box, note);
+        | None => ()
+        },
+      (),
+    );
 
   let error_view = (err: string): Node.t =>
     Node.div(
@@ -636,7 +688,7 @@ module M: Projector = {
                      )
                    | Error(err) =>
                      prerr_endline("LivelitProj: " ++ err);
-                     Ui_effect.Ignore;
+                     show_update_error(info.id, "update: " ++ err);
                    };
                  };
                  (
