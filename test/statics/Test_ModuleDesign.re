@@ -937,6 +937,15 @@ let two_types =
     )
   );
 
+let missing_of_two_types =
+  line(
+    "a missing member, declared with two types",
+    "let m : { let x : Int : Int; let y : Int } = { let y = 2 } in m.y",
+    Errors([
+      "{ let y = 2 }: Expecting a tuple of 2 elements but got 1 element; missing label x",
+    ]),
+  );
+
 /* A signature and a module for it, drawn member by member: the module's is the
    right one or has a fault. */
 type member =
@@ -1549,6 +1558,7 @@ let tests = (
   @ module_for_a_value
   @ nameless_module
   @ two_types
+  @ [missing_of_two_types]
   @ [
     nested_in_modules("a module with a type", inner =>
       "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "
