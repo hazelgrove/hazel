@@ -1018,8 +1018,9 @@ let strip_tests = {
     Exp.seq(one, one),
     Exp.test(one),
     Exp.hinted_test(one, one),
-    Exp.cons(one, Exp.list_lit(~ty=Typ.int(), [])),
+    Exp.cons(~ty=Typ.int(), one, Exp.list_lit(~ty=Typ.int(), [])),
     Exp.list_concat(
+      ~ty=Typ.int(),
       Exp.list_lit(~ty=Typ.int(), []),
       Exp.list_lit(~ty=Typ.int(), []),
     ),
