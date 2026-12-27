@@ -5317,8 +5317,9 @@ and resolved_utyp_to_info_map_once =
     | (Entries(_) | MayBeTuple, ([_, ..._], _)) => status
     | (Entries(_) | MayBeTuple, ([], message)) =>
       switch (utyp.term) {
-      /* Says which entry it is. */
-      | ProdProjection(_) => ([], message)
+      /* Says which entry it is, or why it is unknown. */
+      | ProdProjection(_)
+      | ProdExtension(_) => ([], message)
       /* Whatever else it is, what it is shown as is the type with entries. */
       | _ => ([], Some(Message.Type(found)))
       }
