@@ -15,6 +15,7 @@ let parsed_of_text:
   (
     ~materialize: materialize=?,
     ~collect_refractors: bool=?,
+    ~context: (Segment.t, Segment.t)=?,
     ~root: Sort.t,
     string
   ) =>

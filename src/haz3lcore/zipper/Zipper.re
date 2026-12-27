@@ -88,12 +88,41 @@ let regrout = (d: Direction.t, z: t): t => {
   );
 };
 
+/* Remolding normally reads parentheses after an operand as
+   application. A probe on the group still owns only that group.
+   A probe that was already on a call keeps the call. */
+let keep_probe_groups = (before: t, z: t) =>
+  if (List.is_empty(z.refractors.manuals)) {
+    z;
+  } else {
+    let old = lazy(zip(before));
+    MapPiece.go(
+      p =>
+        switch (p) {
+        | Tile({ form: Compound(Ap), id, _ } as t)
+            when Tile.is_complete(t) && has_manual(z, id) =>
+          switch (Segment.find_ctx(Lazy.force(old), id)) {
+          | Some((_, _, Tile({ form: Compound(Parens), _ }))) => [
+              Piece.Tile({
+                ...t,
+                form: Compound(Parens),
+              }),
+            ]
+          | _ => [p]
+          }
+        | _ => [p]
+        },
+      z,
+    );
+  };
+
 let remold = (z: t, ~root): t => {
   assert(Selection.is_empty(z.selection));
   {
     ...z,
     relatives: Relatives.remold(z.relatives, root),
-  };
+  }
+  |> keep_probe_groups(z);
 };
 
 let remold_regrout = (d: Direction.t, z: t, ~root): t =>
@@ -122,6 +151,7 @@ let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
     ...z,
     relatives,
   }
+  |> keep_probe_groups(z)
   |> regrout(Direction.toggle(d))
   |> keep_inside;
 };
@@ -599,9 +629,24 @@ let normalize_char_selection = (z: t, ~root): t =>
       } else {
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
          * merge_or_noop which will merge adjacent compatible tokens. */
-        let seg = rem =>
-          Option.to_list(rem) |> List.map(~f=mk_remainder_piece);
-        (seg(left_remainder), seg(right_remainder), Outer);
+        let left =
+          Option.to_list(left_remainder) |> List.map(~f=mk_remainder_piece);
+        /* The left fragment can open a form for the right one, as
+           when deleting the x and first bar in casex ||. */
+        let right =
+          Option.to_list(right_remainder)
+          |> List.map(~f=tok =>
+               typed_piece(
+                 ~id=Id.mk(),
+                 tok,
+                 {
+                   ...z,
+                   relatives: Relatives.prepend(Left, left, z.relatives),
+                 },
+                 ~root,
+               )
+             );
+        (left, right, Outer);
       };
     {
       ...z,
