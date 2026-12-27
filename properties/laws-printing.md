@@ -177,3 +177,62 @@ Defined in 10–125, Equality 1382.
 **Exceptions.** A parse Failure passes for flagged inputs only. Normalization drops nested expression, pattern and type parentheses, resets annotations and applies both conversions.  
 **For us.** Readable no, the conditional catch and normalization surround a long settings record | Claims more 196–98,239–42,284–90 allow failed reads and compare normalized originals | Weak or wrong losing a redundant parenthesis or a distinction already erased by conversion passes. Lines 246–49 illustrate constructor versus label, though the current curated dot generator already draws labels.  
 Defined in 213–292, AST 860,2173.
+
+### Verbatim fast parsing
+
+### what is read at once is the text, each written hole too (Test_FastParse:152)
+**Statement.** For each successful fast expression parse, printing its segment with the implicit hole marker and no refractors must reproduce the fuzzed input byte for byte.  
+**Inputs.** Test_MenhirFuzz.arb_fuzzed and fuzz_whitespace as above.  
+**Exceptions.** Discard FastParse.of_text returning None, including errors converted to None. No minimum success aim supplied.  
+**For us.** Readable yes | Claims more 5–9 also describe term parity and molds, checked separately for examples rather than here | Weak or wrong a wrong mold with the same spelling passes, and rejecting a troublesome family removes it from comparison.  
+Defined in 12–13,152–171, Test_MenhirFuzz 22–70,98–111, FastParse 608, QuickAndSlow 44–49.
+
+### Parsing in pieces versus typing whole
+
+These six instantiate one law at 124–157. One parameterized list could replace the six calls if it kept all six distributions and roots. None subsumes the others.
+
+“Agree” below means equal optional segments after whole typing, left remolding and regrouting, erasing the buffer and final regrouting versus concatenating and regrouting parser pieces. EditingPrelude 9–27 compares ordered tile labels, children, molds, shards, grout shapes, secondary content and projector kind, model and syntax recursively. It ignores IDs and does not independently compare stored sort or form (Base 17–25). The same mold can hide an Any sort on a misplaced tile.
+
+Only draws producing two or more nonempty pieces count. Draw again on rejection or insufficient cuts, fail after 200 attempts. Two absent results compare equal in reads_as_whole, though the cut gate already required to_pieces success. Minimum 1 tries splitting at each blank where possible, with one parser-selected partition per text (Parser 261–311). It never enumerates alternate partitions.
+
+### any tokens, cut everywhere (Test_ParserPieces:277)
+**Statement.** For each admitted expression token text, pieces at minimum 1 and whole typing agree.  
+**Inputs.** 2–14 draws from a fixed token and gap menu including open quotes, comments, projectors and CRLF.  
+**Exceptions.** Cut gate above.  
+**For us.** Readable yes | Claims more 5–7,278 promise agreement up to IDs, but the shared comparison also omits stored sorts | Weak or wrong an incorrect stored sort with the same mold passes.  
+Defined in 11–39,124–157,172–235,277–285.
+
+### any tokens in a derivation, cut everywhere (Test_ParserPieces:295)
+**Statement.** For each admitted token text at a derivation-of-expression root, pieces at minimum 1 and whole typing agree.  
+**Inputs.** Same arb_tokens menu at Drv(Exp).  
+**Exceptions.** Same cut gate.  
+**For us.** Readable yes | Claims more 5–7,296 have the same stored-sort omission | Weak or wrong disabling splitting near projectors can remove precisely those cases if other texts still split.  
+Defined in 11–39,124–157,172–235,295–303.
+
+### any tokens in a module body, cut everywhere (Test_ParserPieces:304)
+**Statement.** For each admitted module token text, pieces at minimum 1 and whole typing agree.  
+**Inputs.** Same menu with six extra semicolon choices at Mod.  
+**Exceptions.** Same cut gate.  
+**For us.** Readable yes | Claims more 5–7,305 have the same stored-sort omission | Weak or wrong a shared insertion bug swallowing a comment in both runs passes.  
+Defined in 11–39,124–157,172–235,304–313.
+
+### Exp programs, cut everywhere (Test_ParserPieces:314)
+**Statement.** For each admitted printed expression, pieces at minimum 1 and whole typing agree.  
+**Inputs.** One or two size-5 full AST expressions optionally joined by a binary operator, inline or multiline, quick fuel 2 and full default.  
+**Exceptions.** Same cut gate, strip dynamic error wrappers before printing.  
+**For us.** Readable yes | Claims more 5–7,315 have the same stored-sort omission | Weak or wrong losing a subexpression in the source printer changes both inputs together.  
+Defined in 11–86,124–157,314–323.
+
+### module bodies, cut everywhere (Test_ParserPieces:324)
+**Statement.** For each admitted printed module interior, pieces at minimum 1 and whole typing agree.  
+**Inputs.** Two or three expression, let, annotated let, type or module members, size-5 expressions and size-3 types, braces removed.  
+**Exceptions.** Same cut gate and wrapper removal, quick expression fuel 2.  
+**For us.** Readable yes | Claims more 5–7,325 have the same stored-sort omission | Weak or wrong a split bug requiring four top-level generated members escapes.  
+Defined in 11–63,88–157,324–333.
+
+### long texts, default pieces (Test_ParserPieces:334)
+**Statement.** For each admitted repeated expression text, default pieces and whole typing agree.  
+**Inputs.** Repeat exp_text with semicolons until over 100 bytes, then append one more copy.  
+**Exceptions.** Same cut gate and wrapper removal, default minimum 100 parser characters.  
+**For us.** Readable yes | Claims more 5–7 also omit the stored-sort caveat here | Weak or wrong swapping identical repeated interiors can leave the observed result unchanged.  
+Defined in 11–86,124–165,334–343, Parser 261.
