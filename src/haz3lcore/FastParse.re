@@ -526,8 +526,12 @@ let attempt =
    What a symbol is where, remolding says: Menhir has another `+` in
    `(1 : A + B)`. */
 let as_typed =
-    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
+    (~separate=false, ~place: Form.Expansion.place, seg: Segment.t)
+    : option(Segment.t) => {
   open OptUtil.Syntax;
+  /* Only complete parsed source may supply missing separators.
+     A cached segment must still agree with its clipboard text. */
+  let joined = ref(false);
   /* `before` is the token that the next one would stand against, if any; and
      `place.local` what comes after the last tile, as in Relatives.sort */
   let rec go =
@@ -552,9 +556,15 @@ let as_typed =
             let token = Tile.token(t, i);
             let is_token =
               Tile.arity(t) > 1 || Token.is_potential_token(token);
-            Option.exists(before, ~f=prev =>
-              SpaceNormalize.joins(prev, token)
-            )
+            let fused =
+              Option.exists(before, ~f=prev =>
+                SpaceNormalize.joins(prev, token)
+              );
+            if (fused) {
+              joined := true;
+            };
+            fused
+            && !separate
             || !is_token
             || i == 0
             && !opens_the_same(token)
@@ -595,7 +605,7 @@ let as_typed =
     );
   let seg = Segment.settle(~was=[], seg, place.local);
   switch (go((None, place), seg)) {
-  | Some(_) => Some(seg)
+  | Some(_) => Some(joined^ ? SpaceNormalize.go(~only_joins=true, seg) : seg)
   | None =>
     note("typed, it has other tokens");
     None;

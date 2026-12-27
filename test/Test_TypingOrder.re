@@ -1159,9 +1159,7 @@ let in_segment = (covers, case, difference) =>
 
 let known_exceptions: list(exception_) = [
   {
-    /* A decimal point can join just one of its two numbers. When a
-       delimiter is already matched or has a hole beside it, entering
-       an empty pair can still leave two shards around a hole. */
+    /* An empty pair beside a hole can still leave two shards. */
 
     name: "a literal entered as separate tokens",
     covers: (_, difference) =>
@@ -1172,15 +1170,7 @@ let known_exceptions: list(exception_) = [
     shows: [Entering],
     examples: [
       (
-        example(leaf(E, "1.2"), ["1", ".2"], [2, 1]),
-        (Entering, Split_atom("1.2")),
-      ),
-      (
         example(leaf(E, "!()*"), ["!()", "*"], [2, 1]),
-        (Entering, Split_atom("()")),
-      ),
-      (
-        example(leaf(E, "(f())"), ["(f(", "))"], [2, 1]),
         (Entering, Split_atom("()")),
       ),
     ],
@@ -3469,6 +3459,8 @@ let in_any_order = [
   entered_case(["(a ", "= type t = a ", "in a, types = a)"], [1, 3, 2]),
   entered_case(["(let ", "x = a ", "in a, b = a)"], [3, 1, 2]),
   entered_case(["if 1 ", "then a else 1"], [2, 1]),
+  entered_case(~speed=`Quick, ["1", ".2"], [2, 1]),
+  entered_case(~speed=`Quick, ["(f(", "))"], [2, 1]),
   entered_case(["hint a test a ", "end"], [2, 1]),
   entered_case(["hint a hint ", "test"], [2, 1]),
   /* Two symbols that make one, with a hole between them. */
@@ -3483,11 +3475,6 @@ let in_any_order = [
   entered_case(["(i", "n (x", ") a)"], [3, 2, 1]),
   /* What the fast parser reads otherwise. */
   entered_case(~entry=Pasted, ["of_alfa_exp ", "a end"], [2, 1]),
-  entered_case(~entry=Pasted, ["", "a::- b"], [1, 2]),
-  /* 2888/F39: two of its tokens are one when typed. */
-  entered_case(~entry=Pasted, ["", "1+-2"], [1, 2]),
-  entered_case(~entry=Pasted, ["", "1*-2"], [1, 2]),
-  entered_case(~entry=Pasted, ["", "a&&!b"], [1, 2]),
   /* And a word that is a derivation's keyword. */
   entered_case(~entry=Pasted, ["of_prop ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["of_ctx ", "a end"], [2, 1]),
@@ -3517,6 +3504,23 @@ let pasted_strings = {
       },
     );
   [
+    pasted_case("negative definition", "let x=-1 in x", "let x= -1 in x"),
+    pasted_case("negative list item", "[1,-2]", "[1, -2]"),
+    pasted_case("negative tuple item", "(1,-2)", "(1, -2)"),
+    pasted_case(
+      "negative function body",
+      "(fun x->-x)(2)",
+      "(fun x-> -x)(2)",
+    ),
+    pasted_case(
+      "negative case body",
+      "case 1|x=>-x end",
+      "case 1|x=> -x end",
+    ),
+    pasted_case("negative summand", "1+-2", "1+ -2"),
+    pasted_case("negative factor", "1*-2", "1* -2"),
+    pasted_case("negation", "a&&!b", "a&& !b"),
+    pasted_case("negative tail", "a::- b", "a:: - b"),
     pasted_case("with an escaped quote: as typed", {|"a\"b"|}, {|"a\"b"|}),
     pasted_case(
       "over two lines: no string, as typed",
@@ -4030,6 +4034,14 @@ let probe_examples = {
   let inner = "^^probe(a + ^^probe(b * c))";
   let outer = "^^statics(^^probe(1 + 2) + 3)";
   let entries = [
+    ("", "^^probe(a=1, b=2)", ".a", "(a=1, b=2)", "(a=1, b=2)"),
+    (
+      "",
+      "^^probe(fun x -> x + 1)",
+      "(3)",
+      "(fun x -> x + 1)",
+      "(fun x -> x + 1)",
+    ),
     ("", sum, "(3)", "(a + b)", "(a + b)"),
     ("", sum, " (3)", "(a + b)", "(a + b)"),
     (
