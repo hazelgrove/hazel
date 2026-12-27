@@ -332,6 +332,7 @@ let rec value_type = (ty: Typ.t) =>
     value_type(
       Typ.subst_many(unknown_arguments(tp), TPat.binders_of(tp), body),
     )
+  /* Only a poly is a schema: any other type is a value's own. */
   | _ => ty
   };
 

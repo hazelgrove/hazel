@@ -1373,6 +1373,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         let own =
           switch (t_unrolled.term) {
           | Poly(_) => ty_con
+          /* At any other type it is a value, of the schema's instance. */
           | _ => DHExp.value_type(ty_con)
           };
         let+ refinement = refinement(own, t);
