@@ -5,6 +5,7 @@ let items: (string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
 /* leaves is a power of two. */
 let poly_placement: (~leaves: int, int) => string;
+let graph_module: string;
 let zipper_of: string => Zipper.t;
 let statics:
   (~settings: Language.CoreSettings.t=?, ~is_dynamic_term: bool=?, Zipper.t) =>
