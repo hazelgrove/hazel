@@ -8,10 +8,8 @@ open Language;
    reason; the goal is an empty list. Cases are `Slow: the editor parse
    dominates and the menhir side is negligible.
 
-   Parses via `Parser.to_segment`, not `Parser.to_zipper`. Both set settled
-   pieces aside, so neither is the definitional editor parse, which settles the
-   whole text after every keystroke. Test_ParserPieces checks both against that,
-   on generated programs.
+   Parse in file mode so a probe is only a decoration. Test_ParserPieces
+   checks the editor's piecewise parse against settling after every key.
 
    Runs when the corpus is reachable (repo root or test dir cwd, as with
    `bash test/run_node.sh test MenhirCorpus`); skips silently otherwise
