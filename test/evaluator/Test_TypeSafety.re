@@ -129,8 +129,12 @@ let rec callable = fn =>
     }
   };
 
+type value_problem =
+  | Stuck_cast(Exp.t, Typ.t)
+  | Problem(string);
+
 /* Why `e` is not a value, if it is not */
-let not_a_value = (e: Exp.t): option(string) => {
+let not_a_value = (e: Exp.t): option(value_problem) => {
   /* ValueChecker considers even a stuck cast or partial application done.
      Check their parts too, including casts inside supplied arguments. */
   let stuck = ref(None);
@@ -140,9 +144,9 @@ let not_a_value = (e: Exp.t): option(string) => {
     | Fun(_)
     | TypFun(_)
     | FixF(_) => e
-    | Asc(_)
+    | Asc(operand, target)
         when !callable(e) && Option.is_none(Ascriptions.cast_constructor(e)) =>
-      stuck := Some("a cast is stuck: " ++ Types.text(e));
+      stuck := Some(Stuck_cast(operand, target));
       e;
     | DeferredAp(fn, args)
         when
@@ -155,16 +159,17 @@ let not_a_value = (e: Exp.t): option(string) => {
                  !Exp.is_deferral(arg) && !ValueChecker.is_value(arg);
                },
              ) =>
-      stuck := Some("a partial application is stuck: " ++ Types.text(e));
+      stuck :=
+        Some(Problem("a partial application is stuck: " ++ Types.text(e)));
       e;
     | DrvQuote(drv, _) when !Types.check_quotes(drv) =>
-      stuck := Some("a quotation is stuck");
+      stuck := Some(Problem("a quotation is stuck"));
       e;
     /* Any other form is what its parts are. */
     | _ => continue(e)
     };
   ignore(Exp.map_term(~f_exp, e));
-  ValueChecker.is_value(e) ? stuck^ : Some("it is not a value");
+  ValueChecker.is_value(e) ? stuck^ : Some(Problem("it is not a value"));
 };
 
 /* What makes a program one that the law says nothing of. A hole, and a type that
@@ -245,9 +250,30 @@ type judged =
 let errors = (info_map: Statics.Map.t): int =>
   List.length(Statics.Map.error_ids(info_map));
 
+/* The two Option(?)s of option_bind lose the link between the callback
+   and the argument and result. Require the very cast that stuck to cross
+   the types that disagree at this call. */
+let option_bind_cast = (operand, target, arg, fn, expected) => {
+  let head = e => Option.map(read(e).typ, ~f=Types.head);
+  switch (read(operand).typ, head(arg), head(fn)) {
+  | (Some(actual), Some(Sum(opts)), Some(Arrow(input, output)))
+      when !Typ.is_consistent(Ctx.empty, actual, target) =>
+    switch (ConstructorMap.get_entry("Some", opts), Exp.ctr_name(operand)) {
+    | (Some(Some(payload)), _)
+        when Typ.fast_equal(actual, payload) && Typ.fast_equal(target, input) =>
+      true
+    | (_, Some("None")) =>
+      Typ.fast_equal(actual, output) && Typ.fast_equal(target, expected)
+    | _ => false
+    }
+  | _ => false
+  };
+};
+
 /* What Known fault tests pin, here or in Test_Evaluator_Properties, and the new
    modules repair */
-let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool => {
+let has_known_fault =
+    (~cast=?, info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool => {
   let found = ref(false);
   let info = e => Statics.Map.lookup_exp(Exp.rep_id(e), info_map);
   /* The end of the program, whose type nothing takes anything for */
@@ -299,7 +325,7 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
     | Some({ cls: Mod(ModLet | ModuleMod), _ }) => true
     | _ => false
     };
-  let takes_out_of_label = (continue, e: Exp.t) => {
+  let in_elab = (continue, e: Exp.t) => {
     switch (e.term) {
     | Let(
         { term: Tuple([Labeled(_, { term: Label(l), _ }, p)]), _ },
@@ -312,7 +338,19 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
       /* No other pattern is a name. */
       | _ => ()
       }
-    /* No other form is a definition. */
+    | Ap(
+        _,
+        { term: Var("option_bind"), _ },
+        { term: Tuple([Unlabeled(arg), Unlabeled(fn)]), _ },
+      ) =>
+      switch (cast, info(e)) {
+      | (Some((op, target)), Some({ ana, ctx, _ })) =>
+        if (option_bind_cast(op, target, arg, fn, Typ.normalize(ctx, ana))) {
+          found := true;
+        }
+      | _ => ()
+      }
+    /* No other form can have either fault. */
     | _ => ()
     };
     continue(e);
@@ -335,7 +373,7 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
     continue(item);
   };
   ignore(Exp.map_term(~f_exp=leaves_scope, ~f_mod=loses_annotation, exp));
-  ignore(Exp.map_term(~f_exp=takes_out_of_label, elab));
+  ignore(Exp.map_term(~f_exp=in_elab, elab));
   found^;
 };
 
@@ -377,11 +415,27 @@ let is_looked_at = n => n < 10 || n mod 5 == 0;
 let run =
     (~max_steps: int, info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t)
     : judged => {
-  let breaks = (what, e, why) =>
-    Breaks(Printf.sprintf("%s: %s\n%s", what, why, Types.text(e)));
+  let breaks = (~cast=?, what, e, why) =>
+    has_known_fault(~cast?, info_map, exp, elab)
+      ? Known_fault
+      : Breaks(Printf.sprintf("%s: %s\n%s", what, why, Types.text(e)));
   let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
   let wrong_result = v =>
-    Option.first_some(not_a_value(v), not_of_type(v, typ));
+    Option.first_some(
+      not_a_value(v),
+      Option.map(not_of_type(v, typ), ~f=why => Problem(why)),
+    );
+  let bad_value = (what, v, problem) =>
+    switch (problem) {
+    | Stuck_cast(op, ty) =>
+      breaks(
+        ~cast=(op, ty),
+        what,
+        v,
+        "a cast is stuck: " ++ Types.text(Exp.temp(Asc(op, ty))),
+      )
+    | Problem(why) => breaks(what, v, why)
+    };
   let rec steps = (n, e) =>
     if (n >= max_steps) {
       Safe(n, false);
@@ -389,7 +443,7 @@ let run =
       switch (Test_Evaluator_Prelude.single_step(e)) {
       | None =>
         switch (wrong_result(e)) {
-        | Some(why) => breaks("where the stepper ends", e, why)
+        | Some(why) => bad_value("where the stepper ends", e, why)
         | None => Safe(n, true)
         }
       | Some(next) when !is_looked_at(n) => steps(n + 1, next)
@@ -431,8 +485,8 @@ let run =
         stuck_sample(state),
         indeterminate_test(state),
       ) {
-      | (Some(why), _, _) => breaks("the result", v, why)
-      | (None, Some((value, why)), _) => breaks("at a probe", value, why)
+      | (Some(why), _, _) => bad_value("the result", v, why)
+      | (None, Some((value, why)), _) => bad_value("at a probe", value, why)
       | (None, None, Some(body)) =>
         breaks("in a test", body, "it did not give a Bool")
       /* The stepper can unfold a builtin into unelaborated code. */
@@ -463,16 +517,7 @@ let judge = (~max_steps: int, exp: Exp.t): judged => {
   } else if (Lazy.force(unknown).typ) {
     With_unknown_type;
   } else {
-    switch (run(~max_steps, info_map, exp, elab)) {
-    /* Most programs of such a shape do not go wrong, and the law holds of
-       them. */
-    | Breaks(_) when has_known_fault(info_map, exp, elab) => Known_fault
-    | (
-        Breaks(_) | Marked | With_hole | With_unknown_type | Known_fault |
-        Too_long |
-        Safe(_)
-      ) as judged => judged
-    };
+    run(~max_steps, info_map, exp, elab);
   };
 };
 
@@ -692,12 +737,14 @@ let holds_of = src =>
 /* The result of option_bind has an unknown payload type. Its caller can
    use the string as a number, a Bool or a function without a static error. */
 let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some("s") : Option(String))) | None => |};
-let option_bind_fault = (name, src) =>
+let option_bind_fault = (~known=false, name, src) =>
   Test_Evaluator_Prelude.known_fault(name, () =>
     switch (law_of(src)) {
     | Marked
     | Safe(_) => true
-    | Breaks(_) => false
+    | Known_fault when known => false
+    | Breaks(_) when !known => false
+    | Breaks(why) => Alcotest.fail(why)
     | With_hole
     | With_unknown_type
     | Known_fault
@@ -746,6 +793,16 @@ let tests = (
     option_bind_fault(
       "a partial application of a nullary constructor from option_bind",
       "type T = + A + B(Int) in case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some(A) : Option(T))) | None => (fun (x : Int, y : Int) -> x)(_, 1) | Some(f) => f(_, 1) end",
+    ),
+    option_bind_fault(
+      ~known=true,
+      "option_bind passes an Int to Some at Bool",
+      "option_bind((Some(0) : Option(Int)), Some@<Bool>)",
+    ),
+    option_bind_fault(
+      ~known=true,
+      "option_bind returns None at Int where Float is expected",
+      "let x : Option(Float) = option_bind((Some(2) : Option(Int)), fun f : Int -> (None : Option(Int))) in x",
     ),
     /* It takes any argument then. Repaired by the new modules. */
     Test_Evaluator_Prelude.known_fault(
