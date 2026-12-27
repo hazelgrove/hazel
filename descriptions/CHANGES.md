@@ -28,3 +28,21 @@ I ran AfterLayout, the drawer and step tests and RefractorShift. I did not try e
 
 **#3575** — Added the last recovered member and replaced timing with the number of rows rebuilt.
 Outline and EntryPath passed at seed 73, including the 4,000-line edit. I did not measure the hidden outline.
+
+**#3607** — Explained which rows the outline and parser share and how missing separators survive.
+The local table diagnostic read two items and rebuilt one of 2,005 chunks at all three positions. The count excludes drawing and cannot establish browser latency.
+
+**#3609** — Added the signature trial, scope reuse, id comparison and cold check.
+All 32 TypesByDefinition cases passed at seed 3589. I counted binding analyses and blocks on the module chain. I did not repeat the 22 dependency omissions.
+
+**#3589** — Added projected names across gaps, the capture explanation and one active field.
+All 61 Rename cases passed, including the signed module. Cell stack checked the closed uses. I did not time opening the field.
+
+**#3579** — Added the caret inside a comment at a cut, which joining the program alone can hide.
+All ten Program cells cases passed at 3589, including the earlier failing edit law.
+
+**#3580** — Explained whole-program commands and how undo rebuilds open editors. Removed the outdated whole-program recheck claim.
+Cell stack checked deferred menus, selection and undo. I did not measure the cost of drawing a closed definition.
+
+**#3581** — Added the implementation brace and how undo finds the zoom again.
+Cell stack checked signed and empty modules, missing braces, reload and undo. I did not reproduce the intermittent missing button.
