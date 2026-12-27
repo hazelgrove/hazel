@@ -17,6 +17,7 @@ bench/test_perf_report.py.
 import argparse
 import json
 import os
+from pathlib import Path
 import statistics
 import subprocess
 import sys
@@ -57,9 +58,12 @@ def last_line(text):
 
 def run_json(cmd, out_path, timeout):
     """Run a harness that writes JSON to out_path. Returns (data, None), or
-    (None, failure) if it exits non-zero or outlives the timeout; failure
-    says which, with the last line it wrote to stderr (the harnesses name
-    the program or benchmark they start on there)."""
+    (None, failure) on a crash, timeout or missing or invalid output."""
+    # A successful exit without a write must not reuse a previous run's counts.
+    try:
+        Path(out_path).unlink(missing_ok=True)
+    except OSError as error:
+        return None, {"kind": "invalid", "last_line": str(error)}
     print("+ " + " ".join(cmd), file=sys.stderr, flush=True)
     try:
         result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,

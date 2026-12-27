@@ -347,13 +347,13 @@ class BlockFailure(unittest.TestCase):
             self.assertIn("| **Total** | 1,000 | 2,000 |", text)
 
     def test_end_to_end(self):
-        """The whole script, with stand-in harnesses, of which one crashes or
-        is missing on one side."""
+        """Run the whole report with one harness missing, crashing or writing nothing."""
         for broken, how, side, expected in (
                 (None, None, None, "false"),
                 ("hazel_bench", "crash", "base", "incomplete: stage work"),
                 ("hazel_bench", "crash", "head", "true"),
                 ("hazel_bench", "no output", "head", "true"),
+                ("hazel_bench", "stale output", "head", "true"),
                 ("perf_work", "missing", "head", "unmeasured"),
                 ("perf_incr", "crash", "base", "incomplete: incremental re-evaluation"),
                 ("perf_incr", "crash", "head", "true"),
@@ -364,18 +364,25 @@ class BlockFailure(unittest.TestCase):
                     os.mkdir(os.path.join(tmp, s))
                     for name in STAND_INS:
                         hit = (name, s) == (broken, side)
-                        if not (hit and how == "missing"):
-                            Path(tmp, s, f"{name}.bc.js").write_text(
-                                "" if hit and how == "no output" else
-                                WITH_CRASH[name].replace("CRASH", "true" if hit else "false"))
-                subprocess.run([sys.executable, SCRIPT, "--base-bundles", "base",
-                                "--head-bundles", "head", "--programs", ".",
-                                "--rounds", "1", "--out", "out"],
-                               cwd=tmp, capture_output=True)
+                        if hit and how == "missing":
+                            continue
+                        crash = hit and how == "crash"
+                        Path(tmp, s, f"{name}.bc.js").write_text(
+                            WITH_CRASH[name].replace("CRASH", "true" if crash else "false"))
+                cmd = [sys.executable, SCRIPT, "--base-bundles", "base", "--head-bundles", "head",
+                       "--programs", ".", "--rounds", "1", "--out", "out"]
+                if how == "stale output":
+                    # Leave real counts from a successful run in the same --out.
+                    subprocess.run(cmd, cwd=tmp, capture_output=True, check=True)
+                if how in ("no output", "stale output"):
+                    Path(tmp, side, f"{broken}.bc.js").write_text("")
+                subprocess.run(cmd, cwd=tmp, capture_output=True)
                 self.assertEqual(Path(tmp, "out/significant").read_text(), expected + "\n")
-                if how == "no output":
+                result = json.loads(Path(tmp, "out/report.json").read_text())
+                if how in ("no output", "stale output"):
+                    self.assertEqual(result["blocks"][side]["failure"]["kind"], "invalid")
                     self.assertIn("returned invalid output", Path(tmp, "out/comment.md").read_text())
-                work = json.loads(Path(tmp, "out/report.json").read_text())["work"]
+                work = result["work"]
                 if (broken, how) != ("perf_work", "missing"):
                     self.assertEqual((work["total_base"], work["total_head"]), (5, 5))
 
