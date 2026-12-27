@@ -13,9 +13,7 @@ let text =
   Printer.of_segment(~holes="?", ~concave_holes=Token.concave_hole_marker);
 
 let same = (a: Exp.t, b: Exp.t): bool =>
-  Test_Printed.Law.(
-    overlooking_parens.exp(entries_in_order(a), entries_in_order(b))
-  );
+  Test_Printed.Law.(overlooking_parens.exp(a, b));
 
 /* Menhir gives up on some programs, which the editor's parser then reads. */
 let menhir = (text: string): option(Exp.t) =>

@@ -244,7 +244,7 @@ let gen_ppx_error: QCheck.Gen.t(string) =
   );
 
 /* Junk tokens MakeTerm classifies as Invalid: single operand-shaped tiles
- * that aren't a real form. Operator-shaped junk (`!!!`) molds as an infix
+ * that aren't a real form. Operator-shaped junk (`===`) molds as an infix
  * with holes instead. The lexer's invalid_face rule (added in #2884) reads
  * exactly this set as INVALID, so print→parse round-trips. */
 let invalid_token_examples: list(string) = [

@@ -183,11 +183,11 @@ let tests = (
         CanonicalCompletion.partition_segment(_),
       ),
     ),
-    /* No sort has a form for `!!!`, so what was before it says the sort. */
+    /* No sort has a form for `===`, so what was before it says the sort. */
     safe(
       "the sort at the caret, after unknown operators",
       on_each(
-        [lazy(repeat(() => [tile(["!!!"]), space()]))],
+        [lazy(repeat(() => [tile(["==="]), space()]))],
         seg => {
           let sort_in = root =>
             Relatives.sort(

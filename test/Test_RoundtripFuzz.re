@@ -320,61 +320,10 @@ let fuzz_labels =
 
 /* --- What a walk may lose --- */
 
-/* The tokens of each that the other lacks, by the longest order they share */
-let lacking = (a: list(Reading.token), b: list(Reading.token)) => {
-  let same = (t: Reading.token, t': Reading.token) =>
-    String.equal(t.word, t'.word);
-  let step = (above, t) => {
-    /* For each prefix of b, how much it shares with a up to t, and what of a
-       and of b it leaves out */
-    let first = {
-      let (n, only_a, only_b) = List.hd_exn(above);
-      (n, [t, ...only_a], only_b);
-    };
-    let better = ((n, _, _) as x, (m, _, _) as y) => m > n ? y : x;
-    let (_, rest) =
-      List.fold_map(
-        List.zip_exn(
-          b,
-          List.zip_exn(List.drop_last_exn(above), List.tl_exn(above)),
-        ),
-        ~init=first,
-        ~f=((ln, la, lb), (t', ((dn, da, db), (un, ua, ub)))) => {
-          let skip = better((un, [t, ...ua], ub), (ln, la, [t', ...lb]));
-          let best = same(t, t') ? better(skip, (dn + 1, da, db)) : skip;
-          (best, best);
-        },
-      );
-    [first, ...rest];
-  };
-  let none =
-    List.folding_map(b, ~init=[], ~f=(only_b, t) =>
-      ([t, ...only_b], (0, [], [t, ...only_b]))
-    );
-  let (_, only_a, only_b) =
-    List.fold(a, ~init=[(0, [], []), ...none], ~f=step) |> List.last_exn;
-  (List.rev(only_a), List.rev(only_b));
-};
-
-/* What a walk may lose, under its name. All of it comes after a `:`, for a
-   type has no place for it: faults, see known_losses. */
-let bracket_in_a_type = "a bracket where a type has none";
+/* What may differ in a walk, under its name. */
 /* `if)t` is printed as `if) t`. */
 let blank_after_closer = "a blank between a closer and a word";
 
-let is_bracket = List.mem(["(", ")", "()"], ~equal=String.equal);
-let name_of_loss = (t: Reading.token): option(string) =>
-  if (is_bracket(t.word)) {
-    Some(bracket_in_a_type);
-  } else {
-    None;
-  };
-
-/* The text but for these tokens */
-let text_without = (text, tokens: list(Reading.token)) =>
-  List.fold_right(tokens, ~init=text, ~f=(t, text) =>
-    String.prefix(text, t.at) ++ String.drop_prefix(text, Reading.stop(t))
-  );
 let without_blanks_after_closers = text => {
   let is_closer = c => String.mem(")]\"", c);
   let rec go = chars =>
@@ -388,9 +337,9 @@ let without_blanks_after_closers = text => {
   String.of_char_list(go(String.to_list(text)));
 };
 
-/* The text and pieces of a walk come back from its term, but for the losses
-   named above: each other token is there, in its order, as the same delimiter,
-   and with the same blanks around it. */
+/* The text and pieces of a walk come back from its term, but for the blanks
+   named above: each token is there, in its order, as the same delimiter, and
+   with the same blanks around it. */
 let walk_comes_back = (seg: Segment.t): Reading.verdict => {
   let (masks, completed) = complete(seg);
   let back =
@@ -400,70 +349,39 @@ let walk_comes_back = (seg: Segment.t): Reading.verdict => {
   let reading = seg =>
     Reading.of_segment(~print=print_g, Segment.without_owed_spaces(seg)).
       tokens;
-  let (lost, added) = lacking(reading(seg), reading(back));
-  let colon = List.find(reading(seg), ~f=t => String.equal(t.word, ":"));
-  let after_colon = (t: Reading.token) =>
-    Option.exists(colon, ~f=colon => colon.at < t.at);
-  let (rest, rest') = (
-    text_without(there, lost),
-    text_without(came, added),
-  );
-  let same_delimiter = ((t: Reading.token, t': Reading.token)) =>
+  let same_token = (t: Reading.token, t': Reading.token) =>
+    String.equal(t.word, t'.word);
+  let same_delimiter = (t: Reading.token, t': Reading.token) =>
     Poly.equal(Form.label_of(t.form), Form.label_of(t'.form))
     && Poly.equal(t.shards, t'.shards);
-  let without = tokens =>
-    List.filter(_, ~f=(t: Reading.token) =>
-      !List.exists(tokens, ~f=(t': Reading.token) => t'.at == t.at)
-    );
   let what = Printf.sprintf("%s: %S came back as %S", _, there, came);
   if (!Segment.deep_tile_complete(completed)) {
     Otherwise(what("not completed"));
-  } else if (List.exists(lost, ~f=t =>
-               !after_colon(t) || Option.is_none(name_of_loss(t))
-             )) {
-    Otherwise(what("lost a token"));
-  } else if (List.exists(added, ~f=t =>
-               List.is_empty(lost) || !is_bracket(t.word)
-             )) {
-    Otherwise(what("an extra token"));
+  } else if (!List.equal(same_token, reading(seg), reading(back))) {
+    Otherwise(what("other tokens"));
   } else if (!
                String.equal(
-                 without_blanks_after_closers(rest),
-                 without_blanks_after_closers(rest'),
+                 without_blanks_after_closers(there),
+                 without_blanks_after_closers(came),
                )) {
     Otherwise(what("other blanks"));
-  } else if (!
-               List.for_all(
-                 List.zip_exn(
-                   without(lost, reading(seg)),
-                   without(added, reading(back)),
-                 ),
-                 ~f=same_delimiter,
-               )) {
+  } else if (!List.equal(same_delimiter, reading(seg), reading(back))) {
     Otherwise(what("another delimiter"));
+  } else if (!String.equal(there, came)) {
+    Excused([blank_after_closer]);
   } else {
-    let names =
-      List.filter_map(lost, ~f=name_of_loss)
-      @ (String.equal(rest, rest') ? [] : [blank_after_closer]);
-    switch (List.dedup_and_sort(names, ~compare=String.compare)) {
-    | [] =>
-      Segment.equiv_mod_grout(~mold_sorts=false, seg, back)
-        ? Alike : Otherwise(what("other pieces"))
-    | names => Excused(names)
-    };
+    Segment.equiv_mod_grout(~mold_sorts=false, seg, back)
+      ? Alike : Otherwise(what("other pieces"));
   };
 };
 
 let fuzz_roundtrip = {
   let alike = QuickAndSlow.aim("come back whole");
-  let losses =
-    List.map([bracket_in_a_type, blank_after_closer], ~f=name =>
-      (name, QuickAndSlow.aim("but for " ++ name))
-    );
+  let but_for_a_blank = QuickAndSlow.aim("but for " ++ blank_after_closer);
   QuickAndSlow.law(
     ~quick=2,
     ~count=200,
-    ~aims=[alike, ...List.map(losses, ~f=snd)],
+    ~aims=[alike, but_for_a_blank],
     "a random walk comes back from its term",
     QCheck.(
       list_size(Gen.int_range(10, 60), int_bound(1000000))
@@ -483,12 +401,8 @@ let fuzz_roundtrip = {
       | Alike =>
         QuickAndSlow.reach(alike);
         true;
-      | Excused(names) =>
-        List.iter(names, ~f=name =>
-          QuickAndSlow.reach(
-            List.Assoc.find_exn(losses, name, ~equal=String.equal),
-          )
-        );
+      | Excused(_) =>
+        QuickAndSlow.reach(but_for_a_blank);
         true;
       | Otherwise(what) => QCheck.Test.fail_reportf("%s", what)
       };
@@ -506,93 +420,19 @@ let type_string = (name: string, s: string): Zipper.t =>
   |> List.map(~f=c => Action.Insert(String.make(1, c)))
   |> apply_all_exn(name);
 
-/* The known walks that lose something: what was typed, what comes back and
-   what dev does. From fuzz seeds, and the smallest of each kind. */
-type known_loss = {
-  lost: string,
-  actions: list(Action.t),
-  there: string,
-  back: string,
-  on_dev: string,
-};
-let known_losses = {
-  let typed = s =>
-    String.to_list(s) |> List.map(~f=c => Action.Insert(String.make(1, c)));
-  let loses = "loses it too";
-  let walk = List.map(~f=action_of);
-  let known = (lost, actions, there, back, on_dev) => {
-    lost,
-    actions,
-    there,
-    back,
-    on_dev,
-  };
-  [
-    known(bracket_in_a_type, typed(":a b(:"), ":a b(:", ":a b:", loses),
-    known(bracket_in_a_type, typed(":2():i"), ":2():i", ":2:i", loses),
-    known(blank_after_closer, typed("if)t"), "if)t", "if) t", loses),
-    /* Seed 108 */
-    known(
-      bracket_in_a_type,
-      walk([
-        768193,
-        393873,
-        636646,
-        264504,
-        982623,
-        138554,
-        143124,
-        681723,
-        878011,
-      ]),
-      ":f\ntd(+(>",
-      ":f\ntd+(>",
-      loses,
-    ),
-    /* Seed 116 */
-    known(
-      bracket_in_a_type,
-      walk([
-        920151,
-        293981,
-        38549,
-        53136,
-        369602,
-        682984,
-        287457,
-        954320,
-        142622,
-        592452,
-      ]),
-      ":\n2():i",
-      ":\n2:i",
-      loses,
-    ),
-  ];
-};
-
-let known_loss_case = ({ lost, actions, there, back, on_dev }) =>
+/* If this comes back as it was, strike `blank_after_closer`. */
+let known_blank =
   Alcotest.test_case(
-    Printf.sprintf("%S loses %s (dev %s)", there, lost, on_dev),
+    "a word that touches a closer moves off it",
     `Quick,
     () => {
       let seg =
-        List.fold_left(~f=apply, ~init=Zipper.init(), actions)
+        type_string("if)t", "if)t")
         |> Zipper.unselect_and_zip(~erase_buffer=true);
-      let (masks, completed) = complete(seg);
-      let term = MakeTerm.go_impl(~masks, completed).term;
-      Alcotest.(check(pair(string, string)))(
-        "comes back so, or strike it from the known losses",
-        (there, back),
-        (
-          print_g(seg),
-          print_g(Test_ExpToSegment.exp_to_segment_roundtrip(term)),
-        ),
-      );
       Alcotest.(check(bool))(
-        "excused under its name alone",
+        "excused",
         true,
-        Poly.equal(walk_comes_back(seg), Reading.Excused([lost])),
+        Poly.equal(walk_comes_back(seg), Excused([blank_after_closer])),
       );
     },
   );
@@ -624,7 +464,18 @@ let typed_regressions = (
     typed_case("unit in list", "[()"),
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
+    /* From fuzz seed 4: it was printed with a second `(` */
+    typed_case("unclosed argument in a sum", "type t = + A(b"),
     typed_case("line-initial prefix minus", "(\n\n-?"),
+    /* From fuzz seeds 108 and 116: a hole's pieces after a `:` */
+    typed_case("stranded paren and operator at typ", ":? ?(>"),
+    typed_case("unit applied at typ", ":1()l"),
+    /* From fuzz seeds 1 and 110 */
+    typed_case("operator before a hole at typ", "?:l e?|?+?"),
+    typed_case("operator in an unclosed list at typ", ":[|l["),
+    /* Each once came back without a bracket, or with it elsewhere. */
+    typed_case("unclosed parens around a colon at typ", ":a b(:"),
+    typed_case("ascribed unit applied at typ", ":2():i"),
     typed_case("typ-side incomplete paren", "?:?("),
     typed_case("orphan closer under incomplete parens", "(?\n(]"),
     typed_case("prefix witness: i completes to in", "let x = 1 i 2"),
@@ -769,6 +620,21 @@ let replay_regressions = (
       "* typed into a type's brackets",
       [128430, 607117, 4040, 0, 0, 0, 14450, 1320],
     ),
+    /* From fuzz seed 108 */
+    replay_case(
+      "operator in two unclosed parens at typ",
+      [
+        768193,
+        393873,
+        636646,
+        264504,
+        982623,
+        138554,
+        143124,
+        681723,
+        878011,
+      ],
+    ),
     deleted_in_an_unfinished_form,
     hole_between_delimiters,
     hole_turned,
@@ -823,7 +689,7 @@ let replay_regressions = (
 );
 
 let tests = [
-  ("Round-Trip: Known Losses", List.map(known_losses, ~f=known_loss_case)),
+  ("Round-Trip: Known Losses", [known_blank]),
   typed_regressions,
   replay_regressions,
   (

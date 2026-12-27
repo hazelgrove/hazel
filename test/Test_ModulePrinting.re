@@ -67,7 +67,7 @@ let module_members = [
   "(a=(1; 2))",
   "a=(1; 2)",
   "x : Int",
-  "x !!! x",
+  "x === x",
   "?",
   "1abc",
   "let v = (1; 2)",
@@ -100,7 +100,7 @@ let signature_items = [
 ];
 let around_modules = [
   "module M = (1; 2) in x",
-  "module M = x !!! x in 1",
+  "module M = x === x in 1",
   "module M = 1 in (2; 3)",
   "module M = (let y = 1 in y) in x",
   "module ?:Int = 1 in 2",

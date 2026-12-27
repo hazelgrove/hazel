@@ -569,28 +569,41 @@ let qcheck_dynamic_ids_are_emitted =
     },
   );
 
-/* COMPLETENESS, in the case that needs no oracle: if statics knew nothing
-   then the whole type came from runtime, so every tile must be green. */
+/* COMPLETENESS, in the case that needs no oracle. If statics knew nothing, the
+   whole type came from runtime, and every tile of its print is green. */
+let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
+  let { dynamic_ids, tiles, _ } =
+    dynamic_ids_and_printed(
+      ~static_typ=Typ.fresh(Unknown(Internal)),
+      ~dynamic_typ,
+    );
+  Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+};
+
+/* Runtime learned nothing from an unknown type, nor from an application that is
+   one, `(abs t -> ?)(Int)`: nothing there should be green. */
+let says_nothing = (typ: Typ.t): bool => {
+  let is_unknown = (typ: Typ.t) =>
+    switch (Typ.term_of(typ)) {
+    | Unknown(_) => true
+    /* A name or a projection says something, whatever it stands for. */
+    | _ => false
+    };
+  switch (Typ.term_of(typ)) {
+  | TypParamAp(_) => is_unknown(Typ.weak_head_normalize(Ctx.empty, typ))
+  /* As above. */
+  | _ => is_unknown(typ)
+  };
+};
+
 let qcheck_fully_dynamic_colours_everything =
   QCheck.Test.make(
     ~name="a wholly runtime-derived type has every tile green",
     ~count=300,
     QCheck_Util.arb_typ(~minimal_idents=false, 12),
     dynamic_typ => {
-      /* Only meaningful when runtime refined something: if the dynamic type
-         is itself unknown, nothing was learned and nothing should be green. */
-      QCheck.assume(
-        switch (Typ.term_of(dynamic_typ)) {
-        | Unknown(_) => false
-        | _ => true
-        },
-      );
-      let { dynamic_ids, tiles, _ } =
-        dynamic_ids_and_printed(
-          ~static_typ=Typ.fresh(Unknown(Internal)),
-          ~dynamic_typ,
-        );
-      Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+      QCheck.assume(!says_nothing(dynamic_typ));
+      every_tile_is_green(dynamic_typ);
     },
   );
 

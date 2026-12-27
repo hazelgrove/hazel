@@ -157,9 +157,9 @@ let shape_affix = (d: Direction.t, affix: t, r: Nib.Shape.t): Nib.Shape.t =>
     }
   );
 
-/* Whether no sort has a form for the tile (`!!!`, `^w^`). Such a tile has
+/* Whether no sort has a form for the tile (`===`, `^w^`). Such a tile has
    no say in which sort's run it sits in: the run goes on past it, so what
-   follows `!!!` in a type is still read as a type, as what follows a `?`
+   follows `===` in a type is still read as a type, as what follows a `?`
    there is. A tile with a form at another sort ends the run instead: it
    is where that sort's run begins. */
 let is_unmolded = (t: Tile.t): bool =>
@@ -1304,7 +1304,7 @@ let rec reassemble = (seg: t): t => {
  * the `rec` of `1 : ^w^ rec t -> t` is a type's. But an item
  * of a module or a signature that starts with one is an
  * expression, as it is with the missing operand written: the
- * `type` of `{ !!! type t = Int }` and of `{ ? !!! type t = Int }`.
+ * `type` of `{ === type t = Int }` and of `{ ? === type t = Int }`.
  * None: the sort where the tile stands holds after it too, but for
  * `after_unmolded`. */
 let after_tile = (~skip_labels, t: Tile.t): option(Sort.t) =>

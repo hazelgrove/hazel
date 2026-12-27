@@ -389,7 +389,7 @@ let tests = (
     same(
       "an unknown operator in a type",
       ~min_segment_size=1,
-      "1 + a : ^w^ rec t -> t + 1 !!! 2 ; 3 ",
+      "1 + a : ^w^ rec t -> t + 1 === 2 ; 3 ",
     ),
     same(
       "types that end at an operator",

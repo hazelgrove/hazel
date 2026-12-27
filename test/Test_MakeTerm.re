@@ -622,8 +622,8 @@ let tests =
       ),
       test_case("An unknown operator stays in one expression item", `Quick, () =>
         exp_check(
-          module_([Mod.mod_exp(parse_exp("x !!! y"))]),
-          "{ x !!! y }",
+          module_([Mod.mod_exp(parse_exp("x === y"))]),
+          "{ x === y }",
         )
       ),
       test_case("Parenthesized sequence as a module item", `Quick, () =>
@@ -2126,6 +2126,36 @@ x",
               ++ Language.Any.show(other),
             )
           };
+        },
+      ),
+      /* An unknown operator joining a module item's operands stays one
+         item, an expression holding the operator, so it prints. */
+      test_case(
+        "Unknown operator in a module item",
+        `Quick,
+        () => {
+          let one_item = (e: Language.Exp.t) =>
+            switch (e.term) {
+            | Module([{ term: ModExp(_), _ }]) => ()
+            /* This assertion requires exactly one expression item. Any
+               other shape, including a future item kind, fails it. */
+            | _ =>
+              Alcotest.fail(
+                "expected one expression item: " ++ Language.Exp.show(e),
+              )
+            };
+          let e = parse_exp("{ x === y }");
+          one_item(e);
+          let printed =
+            Haz3lcore.(
+              ExpToSegment.exp_to_segment(
+                ~settings=ExpToSegment.Settings.editable(~inline=true),
+                e,
+              )
+              |> Printer.of_segment(~holes="?", _)
+            );
+          check(Alcotest.string, "printed", "{ x === y }", printed);
+          one_item(parse_exp(printed));
         },
       ),
       ...List.map(
