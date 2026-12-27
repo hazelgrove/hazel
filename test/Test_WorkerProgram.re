@@ -643,6 +643,7 @@ let tests = (
           "module M : { module N : { let x : (a=Int) } } = { module N = { let x : (a=Int) = 1; let y = } } in M.N.x",
           "let 1 : (a=Int) = 1 in 1",
           "let (x,y) : (a=Int,b=Int) = (1,2) in x",
+          "let f = fun (a=x, b=y) -> x + y in f(1, _)",
         ],
         ~f=text =>
         replay(~root=Exp, [|text|], (0, 0, []))

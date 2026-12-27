@@ -150,8 +150,8 @@ let entry_may_fit:
    place, unless a label hole in the tuple could still be filled with it. A
    tuple of another size is left as it is. */
 let align_entries:
-  (list(TupleEntry.t(t)), list(TupleEntry.t('e))) =>
-  list(TupleEntry.t('e));
+  (list(TupleEntry.t(t)), list(TupleEntry.t(IdTagged.t('e)))) =>
+  list(TupleEntry.t(IdTagged.t('e)));
 
 let match_tup_optional_label:
   TupleEntry.t(t) => option((option(LabeledTuple.label), t));
