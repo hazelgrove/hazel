@@ -358,31 +358,27 @@ let tests = (
         );
       },
     ),
-    test_case(
-      "A float spelled as a name keeps its parentheses after a dot", `Quick, () =>
+    test_case("A literal keeps its parentheses after a dot", `Quick, () =>
       List.iter(
-        [
-          ("t. (infinity)", Float.infinity),
-          ("t. (nan)", Float.nan),
-          ("t. (neg_infinity)", Float.neg_infinity),
-          ("t. 1.5", 1.5),
+        IdTagged.FreshGrammar.Exp.[
+          ("t. (1.5)", float(1.5)),
+          /* spelled as a name */
+          ("t. (infinity)", float(Float.infinity)),
+          ("t. (())", tuple([])),
         ],
-        ~f=((expected, f)) =>
-        IdTagged.FreshGrammar.(
-          check(
-            string,
-            expected,
-            expected,
-            print_seg(
-              ExpToSegment.exp_to_segment(
-                ~settings=ExpToSegment.Settings.editable(~inline=true),
-                Exp.dot(
-                  Exp.var("t"),
-                  Label.multi_hole([Exp(Exp.float(f))]),
-                ),
+        ~f=((expected, e)) =>
+        check(
+          string,
+          expected,
+          expected,
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              IdTagged.FreshGrammar.(
+                Exp.dot(Exp.var("t"), Label.multi_hole([Exp(e)]))
               ),
             ),
-          )
+          ),
         )
       )
     ),
@@ -1014,26 +1010,6 @@ let tests = (
           ),
           Test_Evaluator_Prelude.parse_exp(printed),
         );
-      },
-    ),
-    test_case(
-      "An elaborated lowercase module reads back as a module",
-      `Quick,
-      () => {
-        let source = "module m = fun (x:a) -> x in m";
-        let printed =
-          Test_Evaluator_Prelude.(elaborate(parse_exp(source)))
-          |> exp_to_segment
-          |> print_seg;
-        switch (AtOnce.exp(printed).term) {
-        | ModuleExp({ term: Var("m"), _ }, _, _) => ()
-        | _ =>
-          failf(
-            "Expected a module binding after printing %s, got %s",
-            source,
-            printed,
-          )
-        };
       },
     ),
     test_case(
@@ -1807,7 +1783,7 @@ let tests = (
       check(
         string,
         "",
-        {|1.23 . 4.56|},
+        {|1.23 . (4.56)|},
         print_seg(
           exp_to_segment(
             IdTagged.FreshGrammar.(
@@ -5110,17 +5086,43 @@ let precedence_tests = {
   );
 };
 
+/* The programs of the two laws below, and what they look at. */
+
 /* A program's `module M<n>`s renamed `m<n>`: a module may have a lowercase
    name, and only its binder says that it is a module. */
 let lowercase_modules = (program: string): string =>
   Str.global_replace(Str.regexp("\\bM\\([0-9]+\\)"), "m\\1", program);
 
-/* Every program is put in a lowercase module, so that each case says
-   something: few programs drawn have a module. */
-let in_a_module = (program: string): string =>
-  "module m0 = {\nlet w = " ++ program ++ "\n} in\nm0.w";
+/* A drawn program, put in a lowercase module, so that each case has one to
+   look at: with or without a signature, and with the drawn modules' names in
+   lowercase or not. */
+let arb_module_program: QCheck.arbitrary(string) =
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.(
+      map3(
+        (lower, signature, program) =>
+          "module m0 "
+          ++ (signature ? ": { let w : Int } " : "")
+          ++ "= {\nlet w = "
+          ++ (lower ? lowercase_modules(program) : program)
+          ++ "\n} in\nm0.w",
+        bool,
+        bool,
+        QCheck_Util.gen_program(~stuck=false),
+      )
+    ),
+  );
 
-/* The module names that [e] binds with a `let`. */
+/* The names that the text binds with `module`. */
+let module_names = (text: string): list(string) =>
+  String.split_on_chars(text, ~on=[' ', '\n', '(', ')', ';'])
+  |> List.fold(~init=(false, []), ~f=((after, names), word) =>
+       (String.equal(word, "module"), after ? [word, ...names] : names)
+     )
+  |> snd;
+
+/* The names of [names] that [e] binds with a `let`. */
 let let_bound_modules = (names: list(string), e: Exp.t): list(string) => {
   let found = ref([]);
   let _: Exp.t =
@@ -5143,17 +5145,10 @@ let let_bound_modules = (names: list(string), e: Exp.t): list(string) => {
   found^;
 };
 
-/* The names that the text binds with `module`. */
-let module_names = (text: string): list(string) =>
-  String.split_on_chars(text, ~on=[' ', '\n', '(', ')', ';'])
-  |> List.fold(~init=(false, []), ~f=((after, names), word) =>
-       (String.equal(word, "module"), after ? [word, ...names] : names)
-     )
-  |> snd;
-
-/* What a result and a step of a program show: after elaboration, after each of
-   the first steps, and the body of a function that was evaluated. */
-let shown_while_running = (text: string): list(Exp.t) => {
+/* What a result and the steps of a program show, printed: after elaboration,
+   after each of the first six steps, and the body of a function that was
+   evaluated. */
+let shown_while_running = (text: string): list(string) => {
   let elaborated = src => Test_Evaluator_Prelude.(elaborate(parse_exp(src)));
   let program = elaborated(text);
   let rec steps = (n, e) =>
@@ -5165,66 +5160,50 @@ let shown_while_running = (text: string): list(Exp.t) => {
     Test_Evaluator_Prelude.(
       evaluate(elaborated("fun unused -> (" ++ text ++ ")"))
     );
-  [program, function_, ...steps(6, program)];
-};
-
-/* A module binding is shown as one, however far the program has run: what is
-   printed, read back, binds no module's name with a `let`. */
-let a_module_stays_a_module = (text: string): bool => {
-  let names = module_names(text);
   let settings =
     ExpToSegment.Settings.of_core(
       ~inline=true,
       ~fold_fn_bodies=`NoFold,
       CoreSettings.on,
     );
-  List.for_all(
-    shown_while_running(text),
-    ~f=e => {
-      let printed = print_seg(ExpToSegment.exp_to_segment(~settings, e));
-      List.is_empty(let_bound_modules(names, AtOnce.exp(printed)))
-      || QCheck.Test.fail_reportf(
-           "a module stays a module: %s\nshows\n%s",
-           text,
-           printed,
-         );
-    },
+  List.map([program, function_, ...steps(6, program)], ~f=e =>
+    print_seg(ExpToSegment.exp_to_segment(~settings, e))
   );
 };
 
-/* A literal without its parentheses is read as a broken label, not as itself:
-   `t. 1`, `t. ()`. The law below leaves those out. */
-let is_bare_literal = (e: Exp.t): bool =>
-  switch (e.term) {
-  | Atom(_)
-  | Tuple([]) => true
-  | _ => false
-  };
-
-/* What stands in parentheses after a dot reads back there, also once a step
-   has taken the parentheses away (literals apart): it does not turn into a
-   field name. */
-let a_computed_projection_stays_computed = (e: Exp.t): bool => {
-  let settings = ExpToSegment.Settings.editable(~inline=true);
-  let print = e => print_seg(ExpToSegment.exp_to_segment(~settings, e));
-  let read = text => Parser.to_term(text, ~root=Exp);
-  /* Only what reads back by itself says something of the dot. */
-  QCheck.assume(
-    Option.exists(read(print(e)), ~f=Test_Menhir.same_term(e)),
+let print_editable = (e: Exp.t): string =>
+  print_seg(
+    ExpToSegment.exp_to_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline=true),
+      e,
+    ),
   );
-  open IdTagged.FreshGrammar;
-  let project = rhs => Exp.dot(Exp.var("t"), Label.multi_hole([Exp(rhs)]));
-  let expected = project(Exp.parens(e));
-  List.for_all(
-    is_bare_literal(e) ? [expected] : [expected, project(e)],
-    ~f=term => {
-      let printed = print(term);
-      Option.exists(read(printed), ~f=Test_Menhir.same_term(expected))
-      || QCheck.Test.fail_reportf(
-           "a computed projection stays computed: %s",
-           printed,
-         );
-    },
+let read_back = (text: string): option(Exp.t) =>
+  Parser.to_term(text, ~root=Exp);
+/* `t.` with [rhs] where a label goes. */
+let projection = (rhs: Exp.t): Exp.t =>
+  IdTagged.FreshGrammar.(
+    Exp.dot(Exp.var("t"), Label.multi_hole([Exp(rhs)]))
+  );
+
+/* Printed and read back, no state of a running program binds with `let` a name
+   that its text binds with `module`. */
+let a_module_stays_a_module = (text: string): bool => {
+  let names = module_names(text);
+  List.for_all(shown_while_running(text), ~f=shown =>
+    List.is_empty(let_bound_modules(names, AtOnce.exp(shown)))
+  );
+};
+
+/* `t.(e)` printed and read back is `t.(e)`, also once a step has taken the
+   parentheses away: it does not turn into a field name. */
+let a_computed_projection_stays_computed = (e: Exp.t): bool => {
+  let expected = projection(IdTagged.FreshGrammar.Exp.parens(e));
+  List.for_all([expected, projection(e)], ~f=term =>
+    Option.exists(
+      read_back(print_editable(term)),
+      ~f=Test_Menhir.same_term(expected),
+    )
   );
 };
 
@@ -5235,17 +5214,7 @@ let shown_binding_tests = (
       ~quick=3,
       ~count=40,
       "a module stays a module",
-      QCheck.make(
-        ~print=Fn.id,
-        QCheck.Gen.(
-          map2(
-            (lower, text) =>
-              in_a_module(lower ? lowercase_modules(text) : text),
-            bool,
-            QCheck_Util.gen_program(~stuck=false),
-          )
-        ),
-      ),
+      arb_module_program,
       a_module_stays_a_module,
     ),
     QuickAndSlow.law(
@@ -5253,7 +5222,16 @@ let shown_binding_tests = (
       ~count=500,
       "a computed projection stays computed",
       QCheck_Util.arb_exp(~minimal_idents=true, 3),
-      a_computed_projection_stays_computed,
+      e => {
+        /* only what reads back by itself says something of the dot */
+        QCheck.assume(
+          Option.exists(
+            read_back(print_editable(e)),
+            ~f=Test_Menhir.same_term(e),
+          ),
+        );
+        a_computed_projection_stays_computed(e);
+      },
     ),
   ]),
 );
