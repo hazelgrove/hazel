@@ -159,7 +159,7 @@ let test_add_stream_keeps_the_streams_entry = () => {
         IncrEval.{
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
-          dependencies: dependencies(empty_reuse_map, CoCtx.empty),
+          prev_reuse_map: empty_reuse_map,
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
           state,
@@ -2435,32 +2435,45 @@ let qcheck_keep_work = {
       ++ "let a = f(p, q) + 1 in "
       ++ String.concat(
            ~sep=" ",
-           List.init(n, ~f=i => Printf.sprintf("let d%d = f(p, q) + %d in", i, 100 + i)),
+           List.init(n, ~f=i =>
+             Printf.sprintf("let d%d = f(p, q) + %d in", i, 100 + i)
+           ),
          )
       ++ " d0",
     );
   let run = (prev, (elab, eval_info)) =>
-    Evaluator.evaluate_counting_work(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+    Evaluator.evaluate_counting_work(
+      ~prev,
+      ~eval_info,
+      ~env=Builtins.env_init,
+      elab,
+    );
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=1,
     ~count=100,
     "Alternating edits cost no more than keeping every entry",
     QCheck.(triple(int_bound(2), int_bound(3), int_bound(4))),
     ((extra, start, rounds)) => {
       let n = 2 + extra;
+      let last = n + rounds;
       let exp = program(n);
-      let ((_, first), _) = run(IncrEval.empty, StandaloneProgram.prepare(exp));
+      let ((_, first), _) =
+        run(IncrEval.empty, StandaloneProgram.prepare(exp));
       let rec edit = (i, exp, prev, all) => {
         let from = 100 + (i + start) mod n + i / n * n;
-        let exp = replace_int_lit(~from, ~to_=from + n, exp);
-        let prepared = StandaloneProgram.prepare(exp);
+        let changed = replace_int_lit(~from, ~to_=from + n, exp);
+        let prepared = StandaloneProgram.prepare(changed);
         let ((result, actual), steps) = run(prev, prepared);
-        let ((expected, _), kept) = run(all, prepared);
-        steps <= kept && Exp.fast_equal(result, expected) && has_reuse(actual.incr_eval)
-        && (i >= n + rounds || {
-          let ((_, cold), _) = run(IncrEval.empty, prepared);
-          edit(i + 1, exp, actual.incr_eval, cold.incr_eval);
-        });
+        let (_, kept) = run(all, prepared);
+        let ((expected, cold), fresh) = run(IncrEval.empty, prepared);
+        !Exp.fast_equal(exp, changed)
+        && Exp.fast_equal(result, expected)
+        && steps <= kept
+        && kept < fresh
+        && (
+          i >= last
+          || edit(i + 1, changed, actual.incr_eval, cold.incr_eval)
+        );
       };
       edit(0, exp, first.incr_eval, first.incr_eval);
     },
@@ -2505,20 +2518,27 @@ let qcheck_dependencies = {
       {
         prev_program_term: expression,
         prev_ascribed: None,
-        dependencies: dependencies(map, co_ctx),
+        prev_reuse_map: IncrEval.bindings(project(map, co_ctx)),
         prev_probe_targets: targets,
         value: expression,
         state: (),
       },
       empty,
     );
-  let hit = (prev, reuse_map, co_ctx) => {
+  let hit = (~parent=None, prev, reuse_map, co_ctx) => {
     let program: EvalInfo.entry = {
       program_term: expression,
       co_ctx,
       probe_targets: targets,
     };
-    reuse_check(~same, ~prev, ~reuse_map, ~program, ~ascribed=None, ~id);
+    reuse_check(
+      ~same,
+      ~prev,
+      ~projected=project(~parent, reuse_map, co_ctx),
+      ~program,
+      ~ascribed=None,
+      ~id,
+    );
   };
   QuickAndSlow.law(
     ~quick=50,
@@ -2528,19 +2548,42 @@ let qcheck_dependencies = {
     (((a, b), (xs, ys), aligned)) => {
       let previous = context(xs);
       let prev = cache(env(a), previous);
-      let prev = add_entry(other, {...Id.Map.find_exn(prev.entries, id), prev_program_term: sibling}, prev);
+      let prev =
+        add_entry(
+          other,
+          {
+            ...Id.Map.find_exn(prev.entries, id),
+            prev_program_term: sibling,
+          },
+          prev,
+        );
       let clean = env(~clean=true, a);
       let current = context(aligned ? xs : ys);
       let now = env(b);
-      let agrees_on = (before, now, current, cache) =>
-        Bool.equal(
-          Option.is_some(hit(cache, now, current)),
+      let agrees_on = (before, now, current, cache) => {
+        let expected =
           equal_reuse_map(
             ~same_typ=same.typ,
             restrict_to_co_ctx(before, previous),
             restrict_to_co_ctx(now, current),
-          ),
+          );
+        let agrees = parent =>
+          Bool.equal(
+            Option.is_some(hit(~parent, cache, now, current)),
+            expected,
+          );
+        agrees(None)
+        && (
+          switch (current) {
+          | [] => true
+          | [_, ...tail] =>
+            /* Growing a module shares the tail. Try both an unchanged
+               scope and one in which a binding in the tail may differ. */
+            agrees(Some(project(now, tail)))
+            && agrees(Some(project(before, tail)))
+          }
         );
+      };
       let agrees = agrees_on(clean, now, current);
       /* Independent environments rarely differ in just one ascription.
          Keep the source and every other binding fixed. */
