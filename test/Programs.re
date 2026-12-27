@@ -1865,6 +1865,13 @@ let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
   ignore(Exp.map_term(~f_exp, exp));
   found^;
 };
+let has_quotation =
+  has(
+    fun
+    | DrvQuote(_) => true
+    /* Derivation types alone do not require quotation syntax. */
+    | _ => false,
+  );
 let has_empty_case =
   has(
     fun

@@ -100,7 +100,8 @@ let gen_typed: options => QCheck.Gen.t(typed);
 let shrink: QCheck.Shrink.t(Exp.t);
 let show: Exp.t => string;
 
-/* Whether a `case` without rules is in it, or a test, for the aims of laws */
+/* Forms relevant to the coverage of laws. */
+let has_quotation: Exp.t => bool;
 let has_empty_case: Exp.t => bool;
 let has_test: Exp.t => bool;
 

@@ -1176,7 +1176,14 @@ let elaborated = {
       );
     /* Typing the printed program dominates the cost. Even a single
        recursive definition can expand to a page with casts. */
+    /* A type argument survives even when casts are hidden. Programs
+       normally pairs these types with editor-only quotation syntax. */
+    let derivation = map(
+      sort => "(typfun t -> 1)@<" ++ DrvSort.to_string(sort) ++ ">",
+      oneof_list(DrvSort.all),
+    );
     let small = [
+      (2, derivation),
       (
         3,
         Test_Stepper_TypeNames.program(
@@ -1220,10 +1227,9 @@ let elaborated = {
       QCheck.bool,
     );
   };
-  /* The editor must read every print. Menhir has no quotations and
-     FastParse can also decline a text it cannot reproduce exactly.
-     Both normally miss about 5%. Check each rate after the full sample,
-     allowing 15% so a few quotations in a small sample do not decide it. */
+  /* Menhir must read every quotation-free print, even in quick runs.
+     Also bound the share of quotations and FastParse declines over the
+     full sample so the generator keeps exercising all three readers. */
   let count = 200;
   let reads = ref([]);
   let report = () => {

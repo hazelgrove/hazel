@@ -371,6 +371,9 @@ let elaboration_reads_back =
      sum. Check its meaning even when the fast reader gives up. For the
      second print use that reader, which restores them from the text. */
   let menhir = Test_MenhirFuzz.menhir_parse(text);
+  if (Option.is_none(menhir) && !Programs.has_quotation(editor)) {
+    QCheck.Test.fail_reportf("Menhir declined quotation-free print %s", text);
+  };
   Option.iter(menhir, ~f=ast =>
     if (!Printed.equal.exp(editor, ast)) {
       QCheck.Test.fail_reportf("Menhir disagrees on %s", text);
