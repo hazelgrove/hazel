@@ -4345,7 +4345,15 @@ and normalize_term =
     let normalize_arg = normalize_with(~apply=true, ctx);
     let t2 =
       apply ? normalize_used(~normalize_arg, t1, t2) : normalize_arg(t2);
-    let give = () => beta(t1, t2) |> Option.map(~f=ty => normalize(ctx, ty));
+    let give = () =>
+      switch (t1.term) {
+      /* An unresolved callee has no body to reduce. Keep its slots:
+         expanding R((), _) in rec R -> R((), _) invents an arrow
+         kind on recheck. A following application still fills them
+         through beta, and weak-head reduction exposes them for meet. */
+      | Var(_) => None
+      | _ => beta(t1, t2) |> Option.map(~f=ty => normalize(ctx, ty))
+      };
     let given =
       if (!apply) {
         None;
