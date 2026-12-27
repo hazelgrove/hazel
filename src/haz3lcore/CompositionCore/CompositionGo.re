@@ -796,13 +796,8 @@ module Local = {
        for next. */
     let splice =
         (~d: Direction.t, ~root, ~pin, z: Zipper.t, segment: Segment.t) => {
-      /* A probe in the submitted code names a newly parsed piece.
-         Substituting the old piece here would strand that probe. */
-      let pinned: Zipper.t = pin(z);
-      let segment =
-        phys_equal(z.refractors.manuals, pinned.refractors.manuals)
-          ? EditIdentity.reuse(z.selection.content, segment) : segment;
-      Zipper.insert_segment(pinned, pad_fusing_edges(z, segment))
+      let segment = EditIdentity.reuse(z.selection.content, segment);
+      Zipper.insert_segment(pin(z), pad_fusing_edges(z, segment))
       |> Settle.go(~was=z, ~d, ~root);
     };
 
