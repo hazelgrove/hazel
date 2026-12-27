@@ -8,10 +8,10 @@ open Language;
    reason; the goal is an empty list. Cases are `Slow: the editor parse
    dominates and the menhir side is negligible.
 
-   Parses via `Parser.to_segment`, not `Parser.to_zipper`. Both set settled
-   pieces aside, so neither is the definitional editor parse, which settles the
-   whole text after every keystroke. Test_ParserPieces checks both against that,
-   on generated programs.
+   Parses via `Parser.to_zipper`, as a file is loaded. That sets settled pieces
+   aside, so it is not the definitional editor parse, which settles the whole
+   text after every keystroke. Test_ParserPieces checks it against that, on
+   generated programs.
 
    Runs when the corpus is reachable (repo root or test dir cwd, as with
    `bash test/run_node.sh test MenhirCorpus`); skips silently otherwise
@@ -63,13 +63,13 @@ let equal_terms =
   );
 
 let check_file = (path: string): unit => {
-  /* Normalize as the load path does, rather than String.trim: that is the
-     form the editor ever sees, and it lets ParsedCorpus share the parse with
-     DocSlides.ReparseBackuptext, which checks the same programs. */
   let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
   let mk =
-    ParsedCorpus.to_segment(~root=Exp, txt)
-    |> Option.map(~f=seg => MakeTerm.go(seg).term);
+    /* As a file, where the parentheses of a `^^probe(1 + 2)` only mark it. */
+    Parser.to_zipper(~loading=true, ~root=Exp, txt)
+    |> Option.map(~f=z =>
+         MakeTerm.go(Zipper.unselect_and_zip(~erase_buffer=true, z)).term
+       );
   let mh =
     switch (MenhirParser.Interface.parse_program(txt)) {
     | ast =>
