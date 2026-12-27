@@ -38,10 +38,23 @@ let arb_fuzzed = {
   let gen = {
     open Gen;
     let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 6).gen;
-    let+ choices = array_size(int_bound(24), int_bound(4));
+    let+ choices = array_size(int_bound(24), int_bound(5));
     (QCheck_Util.show_core_exp(core_exp), choices);
   };
   make(~print=((txt, _)) => txt, gen);
+};
+
+/* Spaced anyhow, a printed program is read by the editor, and Menhir reads it
+   as the same program. */
+let readers_agree_however_spaced = ((txt, choices)) => {
+  let fuzzed = QCheck_Util.fuzz_whitespace(choices, txt);
+  let fail = what => QCheck.Test.fail_reportf("%s:\n%s", what, fuzzed);
+  switch (make_term_parse(fuzzed), menhir_parse(fuzzed)) {
+  | (Some(mk), Some(mh)) =>
+    equal_terms(mk, mh) || fail("The two read different programs")
+  | (Some(_), None) => fail("Menhir doesn't read what the editor reads")
+  | (None, _) => fail("The editor doesn't read")
+  };
 };
 
 let qcheck_fuzz_test =
@@ -49,14 +62,7 @@ let qcheck_fuzz_test =
     ~name="Menhir and MakeTerm agree on whitespace-fuzzed text",
     ~count=300,
     arb_fuzzed,
-    ((txt, choices)) => {
-      let fuzzed = QCheck_Util.fuzz_whitespace(choices, txt);
-      switch (make_term_parse(fuzzed), menhir_parse(fuzzed)) {
-      | (Some(mk), Some(mh)) => equal_terms(mk, mh)
-      | (Some(_), None) => false /* menhir must accept what the editor accepts here */
-      | (None, _) => QCheck.assume_fail() /* printer artifact; not this test's business */
-      };
-    },
+    readers_agree_however_spaced,
   );
 
 let tests = ("MenhirFuzz", [QCheck_alcotest.to_alcotest(qcheck_fuzz_test)]);
