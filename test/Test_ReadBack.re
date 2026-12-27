@@ -1181,7 +1181,6 @@ let elaborated = {
         3,
         Test_Stepper_TypeNames.program(
           ~fuel=quick ? 0 : 2,
-          ~recursive_calls=true,
         ),
       ),
       (1, Test_LabelSoundness.builtin_partial_application),
