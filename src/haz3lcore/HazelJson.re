@@ -7,6 +7,38 @@ open Language;
 module JsonADT = {
   module Fresh = Language.IdTagged.FreshGrammar;
 
+  /* Both keys and values use Hazel's newline spelling. Quote backslashes
+     first so a literal backslash followed by n survives a round trip. */
+  let encode =
+    Staged.unstage(
+      String.Escaping.escape_gen_exn(
+        ~escapeworthy_map=[('\n', 'n')],
+        ~escape_char='\\',
+      ),
+    );
+  let decode = s => {
+    let len = String.length(s);
+    let buf = Stdlib.Buffer.create(len);
+    let rec copy = i =>
+      if (i < len) {
+        if (Char.equal(s.[i], '\\')
+            && i
+            + 1 < len
+            && (Char.equal(s.[i + 1], '\\') || Char.equal(s.[i + 1], 'n'))) {
+          Stdlib.Buffer.add_char(
+            buf,
+            Char.equal(s.[i + 1], 'n') ? '\n' : '\\',
+          );
+          copy(i + 2);
+        } else {
+          Stdlib.Buffer.add_char(buf, s.[i]);
+          copy(i + 1);
+        };
+      };
+    copy(0);
+    Stdlib.Buffer.contents(buf);
+  };
+
   let ctr = (name: string): Language.Exp.t =>
     Fresh.Exp.constructor(name, None);
 
@@ -21,7 +53,7 @@ module JsonADT = {
     | `Bool(b) => Ok(ap_ctr("Bool", Fresh.Exp.bool(b)))
     | `Int(i) => Ok(ap_ctr("Int", Fresh.Exp.big_int(Bigint.of_int(i))))
     | `Float(f) => Ok(ap_ctr("Float", Fresh.Exp.float(f)))
-    | `String(s) => Ok(ap_ctr("String", Fresh.Exp.string(s)))
+    | `String(s) => Ok(ap_ctr("String", Fresh.Exp.string(encode(s))))
     | `List(elements) =>
       elements
       |> List.map(~f=yojson_to_exp)
@@ -37,7 +69,7 @@ module JsonADT = {
       |> List.map(~f=((key, value)) =>
            yojson_to_exp(value)
            |> Result.map(~f=v_exp =>
-                Fresh.Exp.tuple([Fresh.Exp.string(key), v_exp])
+                Fresh.Exp.tuple([Fresh.Exp.string(encode(key)), v_exp])
               )
          )
       |> Result.all
@@ -109,6 +141,7 @@ module JsonADT = {
               ++ cls_name(neg_arg),
             )
           };
+        /* Only a float literal or its negation can supply this payload. */
         | _ =>
           Error(
             "JsonADT: Float expects float literal, got: " ++ cls_name(arg),
@@ -116,7 +149,7 @@ module JsonADT = {
         }
       | Constructor("String", _) =>
         switch (Exp.term_of(arg)) {
-        | Atom(String(s)) => Ok(`String(StringUtil.unescape_linebreaks(s)))
+        | Atom(String(s)) => Ok(`String(decode(s)))
         | _ => Error("JsonADT: String expects a string literal")
         }
       | Constructor("List", _) =>
@@ -153,7 +186,7 @@ module JsonADT = {
       /* Unescaped as a String value is, so one literal is one string. */
       | Atom(String(k)) =>
         switch (exp_to_yojson(val_exp)) {
-        | Ok(v) => Ok((StringUtil.unescape_linebreaks(k), v))
+        | Ok(v) => Ok((decode(k), v))
         | Error(_) as e => e
         }
       | _ => Error("JsonADT: Assoc key must be a string literal")
