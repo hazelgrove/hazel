@@ -685,6 +685,41 @@ let event_tests =
     ),
   ];
 
+/* The offsets, rounded. The element is undefined, not null: the event helper
+   wraps every object, and to JavaScript null is one. */
+let offset_tests = [
+  test_case(
+    "OnClickAt without a current target reads the offsets",
+    `Quick,
+    () => {
+      let (sent, _) =
+        fire(
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Div([OnClickAt(fun (x, y) -> x * 100 + y)], [])|},
+          ),
+          (node, extra) =>
+          H.trigger(
+            node,
+            ~event_name="onclick",
+            ~extra_fields=
+              extra
+              @ [
+                ("currentTarget", Js.Unsafe.inject(Js.undefined)),
+                ("offsetX", Js.Unsafe.inject(2.6)),
+                ("offsetY", Js.Unsafe.inject(7.1)),
+              ],
+          )
+        );
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "msgs",
+        [int_exp(307)],
+        sent,
+      );
+    },
+  ),
+];
+
 /* A property of what html draws, after a redraw over an element where the
    user has set it to `now`. */
 let redrawn = (html: string, prop: string, ~now: bool): bool => {
@@ -1194,6 +1229,7 @@ let tests = (
   @ dispatch_tests
   @ makes_msg_tests
   @ event_tests
+  @ offset_tests
   @ redraw_tests
   @ prevent_tests
   @ livelit_tests

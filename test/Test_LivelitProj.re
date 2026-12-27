@@ -420,6 +420,25 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a click on js's Compute writes the result into the program",
+      `Quick,
+      () => {
+        let (p, info) =
+          info_of_first_projector({|^^livelit(^js("1 + 1", ""))|});
+        let sent = ref([]);
+        let view = view_of(~on_syntax=s => sent := [s, ...sent^], info, p);
+        Virtual_dom_test_helpers.Node_helpers.(
+          User_actions.click_on(select_first_exn(view, ~selector="button"))
+        );
+        check(
+          list(string),
+          "syntax sent to the editor",
+          [{|^js("1 + 1", "2")|}],
+          List.map(sent^, ~f=s => Printer.of_segment(s)),
+        );
+      },
+    ),
     /* After a drag the slider keeps focus, and Ctrl+Z must reach the
        editor: the box around the livelit lets it bubble. */
     test_case(
