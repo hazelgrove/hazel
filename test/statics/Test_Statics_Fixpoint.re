@@ -3,10 +3,17 @@ open Alcotest;
 let tests = (
   "Statics.Fixpoint",
   [
-    reports_errors(
-      0,
+    test_case(
       "An inner binder type casts the result without marking the body",
-      {|fix ((f : Int -> Int) : ?) -> fun n -> "x"|},
+      `Quick,
+      () => {
+        let fix = {|fix ((f : Int -> Int) : ?) -> fun n -> "x"|};
+        check(int, "errors", 0, List.length(errors(statics(parse_exp(fix)))));
+        Test_Evaluator_Prelude.parse_and_evaluate_test(
+          {|"x" : Int|},
+          "(" ++ fix ++ ")(0)",
+        );
+      },
     ),
     test_case("Fixpoint with no arguments", `Quick, () => {
       annotated_tree_test(
