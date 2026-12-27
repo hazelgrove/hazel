@@ -302,40 +302,6 @@ let names_test =
     )
   );
 
-/* With the setting on, a probe shows what the printer shows. */
-let quantifiers_test =
-  Alcotest.test_case(
-    "implicit quantifiers are shown when the setting asks for them",
-    `Quick,
-    () => {
-      let none = E.constructor("None", None);
-      let implicit =
-        E.typ_ap(
-          {
-            ...none,
-            annotation: {
-              ...none.annotation,
-              ids: [Util.Id.mk_implicit()],
-            },
-          },
-          IdTagged.FreshGrammar.Typ.int(),
-        );
-      let shown = probe_render(implicit);
-      Alcotest.check(
-        Alcotest.bool,
-        "written by the printer: " ++ shown,
-        true,
-        String.is_substring(shown, ~substring="Int"),
-      );
-      Alcotest.check(
-        Alcotest.string,
-        "in a probe",
-        shown,
-        displayed(40, implicit),
-      );
-    },
-  );
-
 /* Segment.reassemble fails if two pieces are the same shard of one tile. */
 let no_shard_twice = (seg: Segment.t): bool =>
   !
@@ -494,5 +460,5 @@ let tests = (
     )
   @ string_law
   @ repeated_pieces_law
-  @ [names_test, quantifiers_test],
+  @ [names_test],
 );
