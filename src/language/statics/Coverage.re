@@ -1146,6 +1146,22 @@ module CheckMatrix: CheckMatrix = {
             }
           });
 
+        /* The rows headed by a wildcard or a hole, which are copied into the
+           submatrix of each constructor. No value has a foreign one, so there
+           they can make a later row redundant but need not be so themselves. */
+        let copied =
+          List.filter_map(m, ~f=(row: Matrix.row) =>
+            switch (row.cols) {
+            | [Truth | Hole(_), ..._] => Some(row.idx)
+            | []
+            | [
+                BigInt(_) | SInt(_) | Float(_) | String(_) | Ap(_) | Tuple(_),
+                ..._,
+              ] =>
+              None
+            }
+          );
+
         let redundant_rows =
           Ctr.Map.fold(
             foreign_ctrs,
@@ -1154,27 +1170,11 @@ module CheckMatrix: CheckMatrix = {
             switch (col_tys_of(ctr)) {
             | [] => redundant_rows
             | [_, ..._] as col_tys =>
-              /* Wildcards and holes were copied into this branch. Check
-                 all rows together, but only a row headed by this foreign
-                 constructor needs to be redundant here. */
-              let copied =
-                List.filter_map(m, ~f=(row: Matrix.row) =>
-                  switch (row.cols) {
-                  | [Truth | Hole(_), ..._] => Some(row.idx)
-                  | []
-                  | [
-                      BigInt(_) | SInt(_) | Float(_) | String(_) | Ap(_) |
-                      Tuple(_),
-                      ..._,
-                    ] =>
-                    None
-                  }
-                );
               still_redundant(
                 submatrix,
                 copied @ check_matrix(submatrix, col_tys).redundant_rows,
                 redundant_rows,
-              );
+              )
             }
           );
 
