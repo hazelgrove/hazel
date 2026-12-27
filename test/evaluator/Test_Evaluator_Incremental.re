@@ -2471,8 +2471,7 @@ let qcheck_keep_work = {
         && steps <= kept
         && kept < fresh
         && (
-          i >= last
-          || edit(i + 1, changed, actual.incr_eval, cold.incr_eval)
+          i >= last || edit(i + 1, changed, actual.incr_eval, cold.incr_eval)
         );
       };
       edit(0, exp, first.incr_eval, first.incr_eval);
@@ -2614,7 +2613,12 @@ let qcheck_dependencies = {
             agrees_on(clean, dirty, previous, prev)
             && agrees_on(before, before, previous, typed)
             && agrees_on(before, ascribed(String), previous, typed)
-            && agrees_on(before, ascribed(String), List.rev(previous), typed);
+            && agrees_on(
+                 before,
+                 ascribed(String),
+                 List.rev(previous),
+                 typed,
+               );
           },
         );
       let skip = prev =>
