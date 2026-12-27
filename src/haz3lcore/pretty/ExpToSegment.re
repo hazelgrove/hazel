@@ -5934,15 +5934,12 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
 
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+  /* A pasted literal keeps its own spacing. Like a probe prefix it
+     needs no repairs: secondary pieces never change the tile shapes. */
   let ready =
     switch (any) {
-    | Exp(x)
-        when
-          settings.inline
-          && settings.secondary == AutoFormat
-          && !settings.project_tables =>
+    | Exp(x) when settings.inline && !settings.project_tables =>
       complete_data(x)
-    /* Only closed data expressions get the shortcut. */
     | _ => false
     };
   let written = ready ? any : displayed(~settings, any);
