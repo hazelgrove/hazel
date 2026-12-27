@@ -424,64 +424,78 @@ let arb_tokens_with = (~often) => {
 
 let arb_tokens = arb_tokens_with(~often=[]);
 
-let fits = (~min_segment_size=1, ~max_uncut=10, text) =>
-  switch (
-    Haz3lcore.Parser.to_segment_result(
-      ~min_segment_size,
-      ~max_uncut,
-      text,
-      ~root=Exp,
-    )
-  ) {
-  | Ok(_) => true
-  | Error(Budget_exceeded) => false
-  | Error(Typing_failed) => Alcotest.fail("typing failed during recovery")
-  };
+module Recovery = Haz3lcore.Parser;
 
-/* Measure independently of the limit. A split under two distinct
-   openers has retained an outer prefix. Only count a boundary when
-   all pending pieces belong to a single opener, or none remain. */
-let measured_work = (~min_segment_size, text) => {
-  let square = n => n * n;
-  let rec sum = (work, n, steps) =>
-    switch (steps) {
-    | [] => work + square(n)
-    | [Some([]), ...rest] => sum(work + square(n + 1), 0, rest)
-    | [Some([id, ...ids]), ...rest] when List.for_all(ids, ~f=Id.equal(id)) =>
-      sum(work + square(n + 1), 0, rest)
-    | [_, ...rest] => sum(work, n + 1, rest)
-    };
-  switch (Haz3lcore.Parser.read_steps(~min_segment_size, text, ~root=Exp)) {
-  | None => QCheck.Test.fail_reportf("unrestricted typing failed: %S", text)
-  | Some(steps) => sum(0, 0, steps)
-  };
-};
+let fits = text =>
+  Float.(Recovery.recovery_cost(text, ~root=Exp) <= Recovery.recovery_limit);
 
+let repeat = (n, s) => String.concat(List.init(n, ~f=_ => s));
+
+/* Look at the actual zipper before each insertion, even on a retry.
+   Count its sibling and missing-shard visits independently of the
+   text scan. A new cut cannot hide an expensive retained prefix. */
 let budget_law = {
-  let accepted = QuickAndSlow.aim(~minimum=80, "accepted at the boundary");
+  let accepted = QuickAndSlow.aim(~minimum=60, "typed");
   QuickAndSlow.law(
     ~quick=12,
     ~count=200,
     ~aims=[accepted],
-    "accepted edits fit the measured work of the unrestricted reader",
-    QCheck.pair(arb_tokens, QCheck.oneof_list([1, 1, 1, 4, 10, 100])),
-    ((tokens, min_segment_size)) => {
+    "the recovery estimate covers visits to the retained pieces",
+    arb_tokens,
+    tokens => {
       let text = tokens_text(tokens);
-      let work = measured_work(~min_segment_size, text);
-      /* Try the smallest whole limit that covers this reading and
-         the largest one that does not. */
-      let limit = Float.(of_int(work) |> sqrt |> round_up |> to_int);
-      if (fits(~min_segment_size, ~max_uncut=limit, text)) {
-        QuickAndSlow.reach(accepted);
+      let visits = ref(0);
+      let observe = (z: Zipper.t) => {
+        let (l, r) = z.relatives.siblings;
+        visits :=
+          visits^
+          + List.length(l)
+          + List.length(r)
+          + List.length(Siblings.local_missing_shards((l, r)));
       };
-      limit == 0
-      || !fits(~min_segment_size, ~max_uncut=limit - 1, text)
-      || QCheck.Test.fail_reportf(
-           "%S took %d, admitted with %d²",
-           text,
-           work,
-           limit - 1,
-         );
+      switch (Recovery.recover(~observe, text, ~root=Exp)) {
+      | Error(Typing_failed) =>
+        QCheck.Test.fail_reportf("typing failed: %S", text)
+      | Error(Budget_exceeded) => visits^ == 0
+      | Ok(_) =>
+        QuickAndSlow.reach(accepted);
+        Float.(of_int(visits^) <= Recovery.recovery_cost(text, ~root=Exp));
+      };
+    },
+  );
+};
+
+let recovery_corpus = () => {
+  let check = (path, s) => {
+    let check = text =>
+      if (String.length(text)
+          > CompositionGo.Local.PerformUtils.max_chunk_chars
+          || !fits(text)) {
+        Alcotest.failf(
+          "%s (%d bytes) costs %.0f",
+          path,
+          String.length(text),
+          Recovery.recovery_cost(text, ~root=Exp),
+        );
+      };
+    check(s);
+    let cs = Token.to_list(s);
+    check(Token.of_list(List.take(cs, List.length(cs) * 3 / 4)));
+  };
+  let files =
+    ["hazel-programs", "../hazel-programs"]
+    |> List.concat_map(~f=ParsedCorpus.find_hz);
+  Alcotest.(check(bool))("found programs", false, List.is_empty(files));
+  List.iter(files, ~f=path => check(path, In_channel.read_all(path)));
+  let lessons = Web.TutorialText.all();
+  Alcotest.(check(bool))("found lessons", false, List.is_empty(lessons));
+  List.iter(
+    lessons,
+    ~f=(lesson: Web.Tutorial.spec) => {
+      let editor = z => check(lesson.title, MarkerParse.to_text(z));
+      editor(lesson.your_impl);
+      editor(lesson.hidden_tests.tests);
+      Option.iter(lesson.solution, ~f=editor);
     },
   );
 };
@@ -677,80 +691,74 @@ let tests = (
       },
     ),
     Alcotest.test_case(
-      "one recovery budget across cuts inside a form",
+      "keep 1,000-line edits within the recovery budget",
       `Quick,
       () => {
+        let lines = (n, f) => String.concat(List.init(n, ~f));
+        let body = lines(998, i => Printf.sprintf("let y%d = x in\n", i));
+        let chain = lines(999, i => Printf.sprintf("let x%d = 0 in\n", i));
+        let pieces = [
+          chain ++ "0",
+          "let f = fun x -> (\n" ++ body ++ "x",
+          "let f = fun x -> (\nlet x0 = 0 in\n"
+          ++ lines(999, i =>
+               Printf.sprintf("let x%d = x%d + %d in\n", i + 1, i, 1001 + i)
+             )
+          ++ "x999",
+          "case x\n"
+          ++ lines(1000, i => Printf.sprintf("| %d => 1\n", i))
+          ++ "end",
+          "[\n" ++ lines(1000, i => Printf.sprintf("(%d, 1),\n", i)) ++ "]",
+        ];
+        List.iter(pieces, ~f=s =>
+          Alcotest.(check(bool))(
+            "accepted",
+            true,
+            String.length(s)
+            <= CompositionGo.Local.PerformUtils.max_chunk_chars
+            && fits(s),
+          )
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "admit programs and lessons, even without the last quarter",
+      `Slow,
+      recovery_corpus,
+    ),
+    Alcotest.test_case(
+      "decide the whole recovery budget before typing",
+      `Quick,
+      () => {
+        let refused = text => {
+          let observe = _ => Alcotest.fail("started typing");
+          switch (Recovery.recover(~observe, text, ~root=Exp)) {
+          | Error(Budget_exceeded) => ()
+          | _ => Alcotest.fail("expected a budget error")
+          };
+        };
+        List.iter(
+          ["(+ ", "(1, ", "let x = (", "^^probe(a + b) + ", "1+"], ~f=s =>
+          refused(repeat(2997 / String.length(s), s))
+        );
+        refused(repeat(1000, "(") ++ repeat(1000, " "));
+        let cost = text => Recovery.recovery_cost(text, ~root=Exp);
+        Alcotest.(check(float(0.)))(
+          "one quoted batch",
+          cost({|"a"|}),
+          cost({|"a b c d e"|}),
+        );
         Alcotest.(check(bool))(
-          "several short pieces",
+          "closing quote counted",
           true,
-          fits("[1, 2, 3, 4, 5, 6]"),
+          Float.(cost({|"a|}) < cost({|"a"|})),
         );
-        Alcotest.(check(bool))("at the limit", true, fits("1+2+3+4+55"));
-        /* Six keys to the first cut leave room for eight more. */
         Alcotest.(check(bool))(
-          "at the limit in two pieces",
+          "one piece fits",
           true,
-          fits("[111, 2222222]"),
+          fits(repeat(500, "1+")),
         );
-        Alcotest.(check(bool))(
-          "blanks without cuts spend the same budget",
-          false,
-          fits("[111, (((( (((( "),
-        );
-        Alcotest.(check(bool))(
-          "a blank before the separator does not make another cut",
-          false,
-          fits("1+2+3+4 ; 5+6+7"),
-        );
-        /* Opening quote, text, closing quote. */
-        let literal = {|"a b c d e"|};
-        Alcotest.(check(bool))(
-          "text takes one step",
-          true,
-          fits(~max_uncut=3, literal),
-        );
-        Alcotest.(check(bool))(
-          "the closing quote still counts",
-          false,
-          fits(~max_uncut=2, literal),
-        );
-        let before = Segment.tiles_remolded^;
-        Alcotest.(check(bool))(
-          "two pieces over budget together",
-          false,
-          fits("[111, 22222222]"),
-        );
-        Alcotest.(check(int))(
-          "refused before typing either piece",
-          before,
-          Segment.tiles_remolded^,
-        );
-        Alcotest.(check(bool))(
-          "a blank between openers leaves no settled piece",
-          false,
-          fits("((((( ((((("),
-        );
-        let before = Segment.tiles_remolded^;
-        Alcotest.(check(bool))(
-          "a new opener keeps the prefix of the previous cut",
-          false,
-          fits(~max_uncut=6, "(1, (1, x"),
-        );
-        Alcotest.(check(int))(
-          "refused before entering either parenthesis",
-          before,
-          Segment.tiles_remolded^,
-        );
-        Alcotest.(check(bool))(
-          "one long piece after a short one",
-          false,
-          fits("1 ; [1,2,3,4,5,6] ; 7"),
-        );
-        Alcotest.(check(int))(
-          "refused before typing",
-          before,
-          Segment.tiles_remolded^,
-        );
+        refused(repeat(4, repeat(500, "1+") ++ "1; "));
       },
     ),
   ]

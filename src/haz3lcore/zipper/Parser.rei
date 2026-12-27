@@ -18,30 +18,23 @@ let split_settled:
   (~root: Sort.t, Zipper.t) => option((Segment.t, Zipper.t));
 /* The pieces [to_segment] reads, in order. Each ends at the last settled place
    at a blank, at least [min_segment_size] characters (100 by default) after
-   the blank before; the last is what is left. With [max_uncut], the sum of the
-   squared step counts of all stretches, including the last, must fit
-   one stretch of [max_uncut] steps. An inner cut starts a stretch, but
-   until its opener changes, only cuts at that same opener start another.
-   A batch inside quotes or a comment takes one step. */
+   the blank before; the last is what is left. */
 let to_pieces:
-  (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
+  (~min_segment_size: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));
 /* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
 let to_segment:
-  (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
-  option(Segment.t);
-/* For tests. One entry per batch consumed by the unrestricted reader.
-   None for no split, Some([]) for a top-level split, otherwise the
-   opener ids of all the cuts still set aside at that split. */
-let read_steps:
-  (~min_segment_size: int, string, ~root: Sort.t) =>
-  option(list(option(list(Util.Id.t))));
-/* Preserve the reason when reporting a refused edit to the assistant. */
+  (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
+
+/* The assistant's linear preflight estimate in calls. Only recovery is
+   limited. Observe each actual key batch, including retries, in tests. */
+let recovery_limit: float;
+let recovery_cost: (~root: Sort.t, string) => float;
 type read_error =
   | Budget_exceeded
   | Typing_failed;
-let to_segment_result:
-  (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
+let recover:
+  (~observe: Zipper.t => unit=?, string, ~root: Sort.t) =>
   Core.result(Segment.t, read_error);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);

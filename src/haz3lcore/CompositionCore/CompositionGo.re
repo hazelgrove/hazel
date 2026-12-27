@@ -656,13 +656,9 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Only recovery is capped. Parser.read allows 3,000² steps of
-       work across all stretches. Cutting deeper inside a still-open
-       form leaves its prefix in place and does not restart the count.
-       A chain of 1,000 short definitions can spend over 1,600,000
-       steps. The budget bounds work and gives no time guarantee. */
-    let max_chunk_chars = 18000;
-    let max_uncut = 3000;
+    /* Bound the input to Parser.recover as well as the work it
+       estimates. The 1,000-line function can exceed 25,000 bytes. */
+    let max_chunk_chars = 30000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -921,7 +917,7 @@ module Local = {
           ),
         );
       } else {
-        switch (Parser.to_segment_result(~max_uncut, code, ~root)) {
+        switch (Parser.recover(code, ~root)) {
         | Ok(segment)
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
