@@ -6221,10 +6221,24 @@ and sig_to_info_map =
     let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     /* An item has no marks, so what stands beside one, e.g. `B : T` in
-       `module A B : T`, is marked itself. */
+       `module A B : T`, is marked itself, as what is broken of its sort is. */
+    let mark = (tm: Any.t): Mark.t =>
+      switch (tm) {
+      | Typ(_) => TypParseFailure
+      | TPat(_) => TPatNotAVar(Other)
+      | Exp(_)
+      | Pat(_)
+      | Rul(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Label(_)
+      | Drv(_)
+      | Any () => IsMulti
+      };
     let m =
       List.fold(tms, ~init=m, ~f=(m, tm) =>
-        append_mark_any(m, tm, [IsMulti])
+        append_mark_any(m, tm, [mark(tm)])
       );
     (CoCtx.union(co_ctxs), Sig(s_term), add_sig_info(m));
   | SigLet(p) =>

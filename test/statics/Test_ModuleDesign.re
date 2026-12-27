@@ -957,6 +957,11 @@ let nameless_module =
          Unread(["Broken expression"]),
        ),
        line(
+         "a type beside a declared module",
+         "type B = Int in type S = { module A : Int B } in 1",
+         Unread(["Parse failure"]),
+       ),
+       line(
          "a hole for a declared module's name",
          "type S = { module ? : Int } in ()",
          Runs("()"),
