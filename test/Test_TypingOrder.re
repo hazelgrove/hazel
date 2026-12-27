@@ -1310,6 +1310,8 @@ let settled_despite_disagreement = z => {
 let typed_in_any_order = (~skipped, case) =>
   switch (first_disagreement(~check=settled_despite_disagreement, case)) {
   | None => true
+  | Some((_, Split_atom(_)) as failure) =>
+    QCheck.Test.fail_reportf("atoms_stay_whole: %s", show_failure(failure))
   | Some(failure) when is_known_exception(case, failure) =>
     QuickAndSlow.reach(skipped);
     true;
@@ -1396,10 +1398,11 @@ let takes_delimiter = (text, from, until): bool => {
 
 let whole = seg => List.is_empty(Segment.incomplete_tiles_deep(seg));
 
-/* A deletion or replacement with complete forms and the same tokens
+/* A cut, deletion or replacement with complete forms and the same tokens
    must agree even in a definition or beside a repeated delimiter. */
 let must_compare = (edit, seg, read) =>
   switch (edit) {
+  | Cut(_)
   | Key(_)
   | Over(_) =>
     whole(seg) && List.equal(String.equal, tokens_in(seg), tokens_in(read))
@@ -1975,6 +1978,10 @@ let gen_history = {
       ],
     ),
     (start, [Wrap(i - 2, i - 1, bracket)]),
+    /* Removing the context of a module leaves its definition intact. */
+    ("use module M={let x=" ++ digit ++ "} in " ++ word, [Cut(4, 13)]),
+    ("{module M:a={let x=" ++ digit ++ "}}", [Key(4, Right)]),
+    ("{modulemodule M : a={let x=" ++ digit ++ "}}", [Over(entry, 1, 19, word)]),
     (
       "(let x 1, " ++ word ++ " = 2)",
       [Type(7, "= "), Over(Pasted, 10, 10, " in z")],
@@ -3211,13 +3218,20 @@ let paste_whole = {
       QuickAndSlow.reach(skipped);
       QCheck.assume(false);
       true;
-    | (Some(_), Some(_)) =>
+    | (Some(independent), Some(_)) =>
       let file =
         PersistentZipper.parse_text(~source="paste", ~root=Exp, text)
         |> Option.value_exn;
       let paste = enter(Pasted, Zipper.init(), text);
       let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-      Test_MenhirFuzz.equal_terms(term(file), term(paste))
+      (Test_MenhirFuzz.equal_terms(independent, term(file))
+       || QCheck.Test.fail_reportf(
+            "file_agrees_with_menhir: %s gives %s in the file reader and %s in Menhir",
+            text,
+            Test_MenhirFuzz.print_core(term(file)),
+            Test_MenhirFuzz.print_core(independent),
+          ))
+      && Test_MenhirFuzz.equal_terms(term(file), term(paste))
       || QCheck.Test.fail_reportf(
            "file %s, pasted as %s; terms %s / %s",
            Test_Editing.printer(file),
