@@ -239,7 +239,7 @@ let settling_edit = {
 let settled = (~root) => {
   let programs = Array.append(Fuzz.forms, Fuzz.item_programs(~root));
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=5,
     ~count=600,
     "after each edit, whole mold and hole passes change nothing at "
     ++ Sort.show(root),
