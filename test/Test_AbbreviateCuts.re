@@ -1,0 +1,216 @@
+open Haz3lcore;
+open Language;
+open Test_Abbreviate;
+
+/* What a cut value in a probe or a table has to do with the value itself. The
+   laws of Test_Abbreviate ask how wide it is, and that its text reads back as
+   its own term. These hold it against the value, and count the work. */
+
+/* ===== The properties ===== */
+
+/* Put the right text for each `…` and you have the text of the whole value.
+   Left out: blanks, the backticks of labels, the `+` that a sum type of one
+   item starts with (`+ …`), and numbers written by their size (`1.2…e19`),
+   which "a cut number shows its sign, its size and its first digits" has. */
+let is_a_cut_of = (~shown: string, whole: string): bool => {
+  let without = chars => String.filter(_, ~f=c => !String.mem(chars, c));
+  let by_size = Str.regexp({|-?[0-9]\(\.[0-9]*\)?\(…\)?e-?[0-9]+|});
+  let shown =
+    without(" `", shown)
+    |> Str.global_replace(by_size, ellipsis)
+    |> String.substr_replace_all(~pattern="+" ++ ellipsis, ~with_=ellipsis);
+  let whole = without(" `", whole);
+  let parts = Str.split_delim(Str.regexp({|…\(\+[0-9]+\)?|}), shown);
+  let rec in_order = (~from, parts) =>
+    switch (parts) {
+    | [] => false
+    | [last] =>
+      from
+      + String.length(last) <= String.length(whole)
+      && String.is_suffix(whole, ~suffix=last)
+    | [part, ...parts] =>
+      switch (String.substr_index(whole, ~pos=from, ~pattern=part)) {
+      | Some(at) => in_order(~from=at + String.length(part), parts)
+      | None => false
+      }
+    };
+  switch (parts) {
+  | []
+  | [_] => String.equal(shown, whole)
+  | [first, ...rest] =>
+    String.is_prefix(whole, ~prefix=first)
+    && in_order(~from=String.length(first), rest)
+  };
+};
+
+/* The text of a mark that is a whole item: `…` or `…+3`. */
+let mark = (e: Exp.t): option(string) =>
+  switch (e.term) {
+  | Var(s) when String.is_prefix(s, ~prefix=ellipsis) => Some(s)
+  | _ => None
+  };
+
+/* The parts of a cut value beside those of the value. [put] is the cut value
+   with another term for that part. */
+type part = {
+  shown: Exp.t,
+  whole: Exp.t,
+  put: Exp.t => Exp.t,
+};
+let parts = (shown: Exp.t, whole: Exp.t): list(part) => {
+  let with_ = (term): Exp.t => {
+    ...shown,
+    term,
+  };
+  /* A mark that stands for several items is no part. */
+  let items = (xs, ys, one) =>
+    List.take(ys, List.length(xs))
+    |> List.concat_mapi(~f=(i, y) => {
+         let tail =
+           i == List.length(xs) - 1 && List.length(xs) < List.length(ys);
+         let replaced = x => List.mapi(xs, ~f=(j, z) => i == j ? x : z);
+         tail ? [] : one(List.nth_exn(xs, i), y, replaced);
+       });
+  switch (shown.term, whole.term) {
+  | (ListLit((xs, ty)), ListLit((ys, _))) =>
+    items(xs, ys, (x, y, replaced) =>
+      [
+        {
+          shown: x,
+          whole: y,
+          put: e => with_(ListLit((replaced(e), ty))),
+        },
+      ]
+    )
+  | (Tuple(xs), Tuple(ys)) =>
+    items(xs, ys, (x, y, replaced) =>
+      switch (x, y) {
+      | (Grammar.Unlabeled(x), Grammar.Unlabeled(y)) => [
+          {
+            shown: x,
+            whole: y,
+            put: e => with_(Tuple(replaced(Grammar.Unlabeled(e)))),
+          },
+        ]
+      | (Labeled(eq, l, x), Labeled(_, _, y)) => [
+          {
+            shown: x,
+            whole: y,
+            put: e => with_(Tuple(replaced(Grammar.Labeled(eq, l, e)))),
+          },
+        ]
+      | _ => []
+      }
+    )
+  | (Ap(d, f, x), Ap(_, g, y)) => [
+      {
+        shown: f,
+        whole: g,
+        put: e => with_(Ap(d, e, x)),
+      },
+      {
+        shown: x,
+        whole: y,
+        put: e => with_(Ap(d, f, e)),
+      },
+    ]
+  | (Parens(x), Parens(y)) => [
+      {
+        shown: x,
+        whole: y,
+        put: e => with_(Parens(e)),
+      },
+    ]
+  | _ => []
+  };
+};
+
+/* `…+3` stands for three items, at every depth; with no mark none is missing. */
+let rec counts_are_right = (shown: Exp.t, whole: Exp.t): bool => {
+  let here = (n, last, all) =>
+    switch (Option.bind(last, ~f=mark)) {
+    | Some(s) when String.equal(s, ellipsis) => true
+    | Some(s) => String.equal(s, sprintf("%s+%d", ellipsis, all - n + 1))
+    | None => n == all
+    };
+  (
+    switch (shown.term, whole.term) {
+    | (ListLit((xs, _)), ListLit((ys, _))) =>
+      here(List.length(xs), List.last(xs), List.length(ys))
+    | (Tuple(xs), Tuple(ys)) =>
+      here(
+        List.length(xs),
+        Option.map(List.last(xs), ~f=TupleEntry.value),
+        List.length(ys),
+      )
+    | _ => true
+    }
+  )
+  && List.for_all(parts(shown, whole), ~f=p =>
+       counts_are_right(p.shown, p.whole)
+     );
+};
+
+/* ===== The values ===== */
+
+let some = x => E.ap(Forward, E.constructor("Some", None), x);
+/* Each of these forms for all the items of a list: an option, a constructor, a
+   list, a pair, a record, or something plain. */
+let gen_items = {
+  open QCheck.Gen;
+  let option =
+    oneof([map(some, display_atom), return(E.constructor("None", None))]);
+  let constructor =
+    map(s => E.constructor(s, None), oneof_list(["Red", "Green", "Blue"]));
+  let list = map(values, list_size(int_range(0, 4), display_atom));
+  let pair = map2((x, y) => E.tuple([x, y]), display_atom, display_atom);
+  oneof_list([option, constructor, list, pair, display_record, display_atom])
+  >>= (item => list_size(int_range(2, 12), item));
+};
+let gen_any_value =
+  QCheck.Gen.oneof([
+    gen_value,
+    display_values(display_atom),
+    QCheck.Gen.map(values, gen_items),
+  ]);
+
+let cut_law = (~quick, ~count, name, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    name,
+    QCheck.make(
+      ~print=((v, width)) => sprintf("%s at %d", probe_render(v), width),
+      QCheck.Gen.(pair(gen_any_value, int_range(1, 60))),
+    ),
+    ((value, width)) => {
+      let shown = fst(ProbeUtil.abbreviate(utility, width, value));
+      let whole = Abbreviate.full_value(value);
+      holds(~width, ~shown, ~whole)
+      || QCheck.Test.fail_reportf(
+           "%s is shown as %s",
+           probe_render(whole),
+           probe_render(shown),
+         );
+    },
+  );
+
+/* ===== The laws ===== */
+
+let tests = (
+  "AbbreviateCuts",
+  cut_law(
+    ~quick=40,
+    ~count=2000,
+    "what is shown is the value with marks for parts",
+    (~width as _, ~shown, ~whole) =>
+    is_a_cut_of(~shown=probe_render(shown), probe_render(whole))
+  )
+  @ cut_law(
+      ~quick=40,
+      ~count=2000,
+      "a count is the number of items left out",
+      (~width as _, ~shown, ~whole) =>
+      counts_are_right(shown, whole)
+    ),
+);
