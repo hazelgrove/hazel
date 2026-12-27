@@ -396,10 +396,12 @@ def score(tag, mutant, code, log, hits, elapsed):
                                log.read_text(errors="replace")[-1600:])
         if code == 1 and rows and rows[-1][0] == "fail":
             return "noticed", rows, elapsed
-        if code and not rows:
-            fatal = re.search(r"Fatal error: exception [^\n]+", log.read_text(errors="replace"))
+        if code == 2 and not rows:
+            # The OCaml runtime and Core use different exception printers.
+            fatal = re.search(r"^(?:Fatal error: exception|Uncaught exception:)\s+(.+)",
+                              log.read_text(errors="replace"), re.M)
             if fatal:
-                return "startup", [[fatal[0][:300]]], elapsed
+                return "startup", [[fatal[1][:300]]], elapsed
     if code or not rows or any(row[0] not in ("ok", "skip") for row in rows):
         raise RuntimeError(f"{tag}: invalid run, exit {code}\n" +
                            log.read_text(errors="replace")[-2400:])
