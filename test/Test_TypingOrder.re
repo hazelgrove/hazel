@@ -2396,16 +2396,6 @@ let misreadings:
         }),
         ("->", 12),
       ),
-      (
-        Changed({
-          text: "of_alfa_typ rec a -> 1 + a -> a + ? end",
-          at: 16,
-          word: "a",
-          into: "funny",
-          side: Left,
-        }),
-        ("rec", 12),
-      ),
     ],
   ),
 ];
