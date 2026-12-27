@@ -306,6 +306,19 @@ let split =
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
+  /* As at an outer caret, join the symbol on the left if possible.
+     Inserting = in >|= gives >= followed by =. Inserting ) in (|)
+     leaves a unit before the closing delimiter. */
+  let prefix = Token.append(l, char);
+  let joined =
+    Token.is_potential_token(prefix)
+    && (
+      Token.is_potential_operator(prefix)
+      || Token.is_empty_tuple(prefix)
+      || Token.is_empty_list(prefix)
+      || Token.is_empty_module(prefix)
+    );
+  let l = joined ? prefix : l;
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
   let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
@@ -362,9 +375,9 @@ let split =
    * around the caret then, and the forms outside it are out of reach (the last
    * `in` of `let x = 1 in )= 1 in`, with a `(` typed into the first). */
   let halves = Zipper.rescan(z);
-  let z = halves;
-  let z = Zipper.remold_regrout(Right, z, ~root);
+  let z = Zipper.remold_regrout(Right, halves, ~root);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+  | _ when joined => z
   /* A hole takes the place of the space typed. */
   | Some(Grout(g)) when String.equal(Token.space, char) =>
     let hole =

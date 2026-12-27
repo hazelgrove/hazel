@@ -1193,29 +1193,19 @@ let in_segment = (covers, case, difference) =>
 
 let known_exceptions: list(exception_) = [
   {
-    /* An empty pair may stay two delimiters with a hole between them,
-       and a decimal point can join just one of its two numbers. Check the
-       token boundary itself, independently of the source form. */
+    /* A decimal point can join just one of its two numbers. */
 
     name: "a literal entered as separate tokens",
     covers: (_, difference) =>
       switch (difference) {
-      | Split_atom(_) => true
+      | Split_atom(token) => Token.is_float(token)
       | _ => false
       },
-    shows: [Entering, Retyping],
+    shows: [Entering],
     examples: [
       (
         example(leaf(E, "1.2"), ["1", ".2"], [2, 1]),
         (Entering, Split_atom("1.2")),
-      ),
-      (
-        example(leaf(E, "(())"), ["((", ")", ")"], [1, 3, 2]),
-        (Entering, Split_atom("()")),
-      ),
-      (
-        example(~retyped=2, leaf(E, "(())"), ["(())"], [1]),
-        (Retyping, Split_atom("()")),
       ),
     ],
   },
@@ -3160,9 +3150,16 @@ let owed_spaces = {
 };
 
 /* A piece typed last, in the middle. */
-let entered_case = (~entry=Typed, pieces, ranks) => {
-  let case = example(~entry, leaf(E, String.concat(pieces)), pieces, ranks);
-  Alcotest.test_case(show_case(case), `Slow, () =>
+let entered_case = (~speed=`Slow, ~entry=Typed, ~retyped=0, pieces, ranks) => {
+  let case =
+    example(
+      ~entry,
+      ~retyped,
+      leaf(E, String.concat(pieces)),
+      pieces,
+      ranks,
+    );
+  Alcotest.test_case(show_case(case), speed, () =>
     Alcotest.(check(bool))(
       "reads as the text read whole",
       true,
@@ -3173,6 +3170,12 @@ let entered_case = (~entry=Typed, pieces, ranks) => {
 
 /* Once exceptions (2888/F35). */
 let in_any_order = [
+  entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
+  entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
+  entered_case(~speed=`Quick, [">= ", "="], [2, 1]),
+  entered_case(~speed=`Quick, [">. ", "."], [2, 1]),
+  entered_case(~speed=`Quick, ["(", "()", ")"], [3, 2, 1]),
+  entered_case(~speed=`Quick, ~entry=Pasted, ["[", "[]", "]"], [3, 2, 1]),
   entered_case(["a >= 1 ", "+ 1"], [2, 1]),
   /* A space typed between two symbols, where a hole stands in for it. */
   entered_case(["a : ", "+ A(a) + B"], [2, 1]),
