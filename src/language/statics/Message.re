@@ -3,6 +3,15 @@ open Util;
 /* Static messages: the inspector's payloads for unmarked nodes. Marks on Info
    are authoritative for errors (no marks ⇒ no error). */
 
+/* A piece of a message in which more than text is shown, for errors too, so that
+   the inspector and the messages as text say the same: ErrorPrint joins the
+   pieces, and CursorInspector shows each in its own way. */
+type part =
+  | Text(string)
+  | Label(LabeledTuple.label)
+  /* An expression, as `id@<Int>`. */
+  | Code(string);
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_ana =
   | Consistent({

@@ -45,14 +45,13 @@ let name_list_view = (view: string => Node.t, names: list(string)): Node.t =>
 let label_list_view = (labels: list(string)): Node.t =>
   name_list_view(label_view, labels);
 
-let parts_view =
-    (parts: list(LabeledTupleStaticsHelpers.message_part)): Node.t =>
+let parts_view = (parts: list(Message.part)): Node.t =>
   span(
     List.map(
       parts,
       ~f=
         fun
-        | LabeledTupleStaticsHelpers.Text(s) => text(s)
+        | Message.Text(s) => text(s)
         | Label(l) => label_view(l)
         | Code(s) => code(s),
     ),
@@ -263,9 +262,7 @@ let view_typ_name = (~globals, name: string): Node.t =>
    at fault */
 let hidden_label_view = (~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
   LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
-  |> Option.map(~f=parts =>
-       parts_view([LabeledTupleStaticsHelpers.Text("; "), ...parts])
-     )
+  |> Option.map(~f=parts => parts_view([Message.Text("; "), ...parts]))
   |> Option.to_list;
 
 let core_mark_err_view =

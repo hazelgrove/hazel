@@ -88,13 +88,12 @@ module Print = {
 
 let prn = sprintf;
 
-let string_of_parts =
-    (parts: list(LabeledTupleStaticsHelpers.message_part)): string =>
+let string_of_parts = (parts: list(Message.part)): string =>
   parts
   |> List.map(
        ~f=
          fun
-         | LabeledTupleStaticsHelpers.Text(s)
+         | Message.Text(s)
          | Code(s) => s
          | Label(l) => Token.quote_label_when_necessary(l),
      )

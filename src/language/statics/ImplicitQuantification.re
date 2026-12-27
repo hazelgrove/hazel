@@ -947,10 +947,10 @@ let example_instantiation =
 
 let type_arguments_message =
     (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t)
-    : option(list(LabeledTupleStaticsHelpers.message_part)) =>
+    : option(list(Message.part)) =>
   example_instantiation(ctx, e, ~ana, ~syn)
   |> Option.map(~f=({ name, arguments, example }) =>
-       LabeledTupleStaticsHelpers.[
+       Message.[
          switch (name) {
          | Some(name) => Code(name)
          | None => Text("This")

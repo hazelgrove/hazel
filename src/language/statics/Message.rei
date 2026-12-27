@@ -1,3 +1,11 @@
+/* A piece of a message in which more than text is shown, for errors too, so that
+   the inspector and the messages as text say the same: ErrorPrint joins the
+   pieces, and CursorInspector shows each in its own way. */
+type part =
+  | Text(string)
+  | Label(LabeledTuple.label)
+  /* An expression, as `id@<Int>`. */
+  | Code(string);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_ana =
   | Consistent({
