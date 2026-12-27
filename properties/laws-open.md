@@ -1,12 +1,25 @@
 # What we are going to have: the laws of the open pull requests
 
+## In short
+
+**112 laws; 94 can be read in a minute, 18 cannot.** A law with a quick and a slow run, or one that several pull requests change, counts once. The worst:
+
+1. **Reading in pieces** (`test/Test_ParserPieces.re`, six laws): a reader that loses the spaces that holes stand for at every cut passes them, at #2888 and at #3649. Planted.
+2. **Progress and preservation for all programs** (`test/evaluator/Test_TypeSafety.re:517`, in work) is to replace the law for complete programs and accepts what that one forbids: a failed conversion in a program without errors. Planted.
+3. **Pasting reads as a file** (`test/Test_TypingOrder.re`): from #2884 on 9 of 10 cases are not compared; it was 4 of 10. Counted.
+
+Next: broken programs read back (`test/Test_ReadBack.re:161`), where 45 % are asked little more than not to fail; and one edit (`Test_TypingOrder.re:2021`), 1,620 of 6,000 compared.
+
+## How to read this
+
 Written from the code of each pull request at its head, not from names or comments. A law is what goes to `QuickAndSlow.law` or `QCheck.Test.make`, also through a helper. Unless said otherwise, `QuickAndSlow.law` runs `quick` cases in the quick suite and `count` in the full one, of larger programs where there are `slow_cases`.
 
 Two things hold for all of them. The cases that a law assumes away (`QCheck.assume`) are not limited: QCheck only warns if nearly all are. And the numbers that a law reports of its "aims" bind only where the aim has a `minimum`; without one it is information.
 
 "Planted": the fault was put into the code of that pull request and the law was run. "By reading": it was not tried.
 
-<!-- SUMMARY -->
+Read on Dec 27, 2026: #2888 at 7532161508, #2884 at f6f67ace6b, #2903 at 1e9c50bc8b, #3649 at e3c2f9d77f, looked at again at c3cd5b5c6b. The pull requests go on, so line numbers may have moved by a little.
+
 ## #2888 Give the same program the same meaning however it was typed
 
 29 laws: 18 in `test/Test_TypingOrder.re` (all new; `TO` below) and 11 beside it that change. 21 can be read in a minute, 8 cannot. The 4 laws of `test/statics/Test_ModuleDesign.re`, whose texts change a little, are with the reader of the modules.
@@ -47,7 +60,7 @@ Words. *Read whole*: the text read from left to right in one go. *The same code*
 #### editor-action fuzz: completion roundtrip on reachable states (test/Test_RoundtripFuzz.re:317)
 **Statement.** For every program that 10 to 60 random keys make from an empty one: with its missing delimiters filled in none is missing, and the print of its term is the same text and the same tokens, with their ids.
 **Inputs.** 29 characters, space, new line, left, right and Backspace; 40 cases, full tests only.
-**Exceptions.** Holes are overlooked, and so are the sorts of tokens in unfinished forms. An action that fails or raises counts as none. No projectors, no derivations. Pinned: it is known to fail with seven seeds (comment at line 347), and passes because the seed is fixed at 42.
+**Exceptions.** Holes are overlooked, and so are the sorts of tokens in unfinished forms. An action that fails or raises counts as none. No projectors, no derivations. Pinned: it is known to fail with seven seeds (comment at line 347), and passes because the seed is fixed at 42. From #2899 on the comment names one such seed, 25, and two families of texts.
 **For us.** readable now: yes | claims more: yes, the head of the file calls the comparison strict | weak or wrong: **does not hold today**, as the comment says. An edit that raises is passed over; "every short edit of an unfinished form has a term" has that for short ones.
 
 #### editor-action fuzz: a parse repeats itself, and reuses the right skeletons (test/Test_MakeTerm.re:82)
@@ -391,7 +404,7 @@ No new law. The generator of running programs (`test/Programs.re`) now also make
 ### What this does to pasting
 
 #### paste reads complete compact code as a file (test/Test_TypingOrder.re)
-The text of the law stays as in #2888. But the fast parser now refuses operators that stand together (`1+-2`), the generator still makes them, and what it refuses is not compared. **Run here at the head of #2884: of 8,000 cases 7,273 were refused, so 727, 9 %, were compared; at the head of #2888 it was 800 of 1,330, 60 %.** The law passes and says less. The generator should put a space between such operators, or a least number of compared cases be set.
+The text of the law stays as in #2888. But the fast parser now refuses operators that stand together (`1+-2`), the generator still makes them, and what it refuses is not compared. **Run here at the head of #2884: of 8,000 cases 7,273 were refused, so 727, 9 %, were compared; at the head of #2888 it was 800 of 1,330, 60 %. At the head of #3649 it is 714 of 8,000.** The law passes and says less. The generator should put a space between such operators, or a least number of compared cases be set.
 
 ## #2894 to #2903: what is printed reads back as the same program
 
@@ -510,19 +523,19 @@ Four laws of #2901 in `test/Test_TypToSegment.re`, now over every form of type; 
 
 3 new laws and the 6 of #2888 on reading in pieces, all in `test/Test_ParserPieces.re`. All readable.
 
-#### definitions, as typed key by key; mistyped definitions, as typed key by key (758, 759)
+#### definitions, as typed key by key; mistyped definitions, as typed key by key (898, 899)
 **Statement.** For every program of many short definitions, right or mistyped, read from nothing or put into another program: the reader that sets finished pieces aside ends in exactly the state of the editor that one gets by typing every key with nothing set aside, with the caret, the spaces that holes stand for, and ids shared in the same way.
 **Inputs.** 4 to 5 lines (1 case) or 4 to 20 (50 cases), in ten surroundings. **Exceptions.** none.
 **For us.** readable now: yes; the best stated of the stack: one function `same_zipper` | claims more: no | weak: no.
 
-#### accepted edits fit the measured work of the unrestricted reader (466)
-**Statement.** For every text, and every limit that is too small for the work of reading it: the limited reader refuses the text.
-**Inputs.** 2 to 14 random tokens; 12 and 200; at least 80 must be accepted at the exact limit. **Exceptions.** none.
-**For us.** readable now: yes, but the name is a riddle: "a text that needs more than the limit is refused" | claims more: no | weak: **yes**, the work is counted as squares of the numbers of keys between cuts, and time does not follow that for all shapes: `(+ ` 999 times gets past the limit and takes 50 seconds, as the pull request says itself. The law cannot see it.
+#### recovery agrees with unrestricted typing until the first over-budget step (504)
+**Statement.** For every text: the reader that the assistant uses, which has a limit, gives the code and the probes that one gets by typing every key; and with a limit of half the work it stops at the very first step past it.
+**Inputs.** 2 to 14 random tokens, some with probes or nested open forms; 8 and 200. **Exceptions.** none.
+**For us.** readable now: yes, but these are two laws, `limited_reader_reads_the_same` and `stops_at_limit` | claims more: no | weak: no. (It replaced another law on Dec 27, while this was being written.)
 
-#### any tokens…, Exp programs…, module bodies…, long texts… (761–823), as changed
+#### any tokens…, Exp programs…, module bodies…, long texts…, as changed
 **Statement.** As in #2888, and besides, the reader that is used for typing ends in the exact state, as in the first law here.
-**For us.** readable now: yes | claims more: "gives what typing it whole gives, up to ids" is now true of that reader and not of `to_segment`, which pasting uses and which is still compared without the spaces that holes stand for | weak: **yes, planted at the head of #3649**: with these spaces lost at every cut in `read_in_pieces`, all 50 tests of the file pass, slow ones too. `same_zipper` is in the same file; comparing the pieces by it would close this.
+**For us.** readable now: yes | claims more: "gives what typing it whole gives, up to ids" is now true of that reader and not of `to_segment`, which pasting uses and which is still compared without the spaces that holes stand for | weak: **yes, planted at the head of #3649**: with these spaces lost at every cut in `read_in_pieces`, all 59 tests of the file pass, slow ones too. `same_zipper` is in the same file; comparing the pieces by it would close this.
 
 ## #3587 Probes and tables ask the printer how wide a value is
 
@@ -607,7 +620,7 @@ No new law; 2 change. Both readable.
 
 ## #3649 The random programs contain every form of the syntax
 
-4 new laws and 6 changed. 9 readable, 1 not. The laws on typing order of #2888 now also draw the names of modules, also missing and wrong ones; their texts stay.
+4 new laws and 7 changed. 10 readable, 1 not. The laws on typing order of #2888 now also draw the names of modules, also missing and wrong ones; their texts stay.
 
 ### Printing and reading
 
@@ -616,24 +629,24 @@ No new law; 2 change. Both readable.
 **Exceptions.** Those of #2903, and a new one: in a signature in which a `;` is missing and one of five patterns of leftover pieces stands after it, only "the print can be read" is asked. The pull request says so: "Not repaired".
 **For us.** readable now: no | claims more: yes. **Counted here over the suite (the quick and the full cases and a few examples): 101 of 224 programs, 45 %, are asked only not to fail in the one-line print, 99 of them because a delimiter is missing.** For these there is the print over several lines, once, unless line breaks matter | weak: that a second print of an unfinished program holds still is checked nowhere; a law of its own, "an unfinished program prints the same twice", would say so openly.
 
-#### A signature keeps its members' types through conversion (test/Test_Menhir.re:3347)
+#### A signature keeps its members' types through conversion (test/Test_Menhir.re:3353)
 **Statement.** For every type: converted from the fast parser's form and back as the type of a value, a type or a module in a signature, it is as when converted alone.
 **Inputs.** Every form of type; 20 and 200. **Exceptions.** none.
 **For us.** readable now: yes | claims more: no | weak: no.
 
 ### When two printed programs are equal (test/Test_Printed.re)
 
-#### equal exactly when the prints read back are (710), changed by #2896
+#### equal exactly when the prints read back are (720), changed by #2896
 **Statement.** For every two programs: they count as equal in the tests exactly if their prints, read back, are the same program but for parentheses.
 **Inputs.** Programs and small changes of them, some in forms that only evaluation makes; 2 and 500. **Exceptions.** none now: the order of a sum's entries, overlooked before, counts.
 **For us.** readable now: yes | claims more: no | weak: no. *Most laws on printing rest on this one.*
 
-#### the form of a term is a normal form (92); the forms of patterns and types are normal (101, new)
+#### the form of a term is a normal form (112); the forms of patterns and types are normal (121, new)
 **Statement.** For every term: the form into which it is brought to be compared stays the same when it is made again; also with type names that shadow each other.
 **Inputs.** 200 and 300; 200 and 500. **Exceptions.** none.
 **For us.** readable now: yes | claims more: no | weak: no. *One law; the second is there because expressions seldom have large patterns.*
 
-#### a type with shadowing equals its print read back (148)
+#### a type with shadowing equals its print read back (158)
 **Statement.** For every type in which names shadow each other: it is equal to its print read back. **Inputs.** 140 (before 300) and 300. **Exceptions.** none.
 **For us.** readable now: yes | claims more: no | weak: no.
 
@@ -652,3 +665,64 @@ No new law; 2 change. Both readable.
 #### An entry is of the program's expression: "random programs", "random expressions" (test/evaluator/Test_Evaluator_ProgramEntries.re:46, 57)
 **Statement.** As in #3655. **Inputs.** 2 and 500 running programs, now with types of modules, for which the known fault is repaired; 60 and 1,000 any expressions. At least 5 must have a changed expression. **Exceptions.** none now.
 **For us.** readable now: yes | claims more: no | weak: no.
+
+## #3551 Progress and preservation for complete programs
+
+1 law, from `finish/named-properties` (42249a212e, the same commit as `pbt/never-stuck`). Readable.
+
+#### Progress and preservation for complete programs (test/evaluator/Test_TypeSafety.re:717)
+**Statement.** For every program without a type error, a hole or a `?`: its elaborated form has its type; each step keeps the type and brings no type error; the run ends in a value of that type; nothing that is computed and thrown away on the way is stuck, and every `test` gives a `Bool`. The same holds, but for the steps, after an edit that leaves the program complete.
+**Inputs.** Random running programs; 80 in the full tests, with 20 edits each, most of which put a literal where another type is expected; 1 program and 1 edit in the quick ones. At least 20 programs and 50 edits must be compared.
+**Exceptions.** Looked at are the first ten steps and then every fifth, up to 40. Not stepped: programs that use a built-in function. Left out: runs over 100,000 steps; operations without a value for some arguments (`1 / 0`), which are never drawn; a program that breaks the law and has one of the pinned faults (types of modules outside their scope, a member's annotation, a member named as its value's field, `option_bind`). **Counted here: 57 of 80 programs compared, 10 of them stepped to the end, 534 of 1,600 edits compared, 1 excused by a known fault.**
+**For us.** readable now: yes, the model for the others: `is_complete`, `elaboration_keeps_type`, `preservation`, `progress`, `nothing_stuck_inside` | claims more: no, the head of the file states every exception | weak: a pinned fault excuses the whole program, whatever broke; a largest number of such cases (today 1) would close that. The pull request took out one rule of evaluation at a time, and the law failed for each.
+
+## In work: progress and preservation for all programs
+
+1 law, from `pbt/progress-for-all` (c6f5997789, Dec 27). It takes the place of the law above. Readable.
+
+#### Progress and preservation for all programs (test/evaluator/Test_TypeSafety.re:517)
+**Statement.** For every program, also with holes, `?` and type errors: it can be elaborated, and the elaborated form has its type; each step keeps the type; and where no step is left, there is a value, or an expression that waits for a reason from one list: a hole, a failed conversion, a marked error, an unbound name, an operation without a value. The same for all that is computed on the way, and, but for the steps, after an edit, evaluated with what is remembered from before.
+**Inputs.** Random programs, 70 % with stuck parts and 70 % with unknown types; 1 and 80, with 1 or 2 edits. At least 20 programs and 50 edits must be compared.
+**Exceptions.** At most 40 steps, and none beyond a size of 3,000; edits that run over 100,000 steps; two pinned faults of modules, and only if it is the type that is wrong. **Counted: 79 of 80 programs compared, 37 of them with an error, 23 stepped to the end; 158 edits; 1 program and 2 edits excused by a known fault.**
+**For us.** readable now: yes, by the same names as the law above; the list of reasons (`Final.re`, over 300 lines) is long, but its type `reason` says it in five words | claims more: **yes**, the head says that the law for complete programs "is the special case without marks, holes or `?`". It is not: in a complete program a conversion must never fail, and here that is a reason as any other; nor is it asked any more that a step brings no type error | weak: **yes, planted**: a match that takes the entries of a tuple in the wrong order turns `let (x : Int, y : String) = (1, "a") in x + 1` into `"a":Int + 1`. The law for complete programs rejects that program, this one accepts it. The random run found the fault all the same, by other programs. To ask of a complete program that no conversion fails would close it; or both laws stay.
+
+## Proposed for #3447: HTML
+
+2 laws in `test/Test_HazelDOM.re` (commit 65fefbfb2c). Both readable.
+
+#### every value of type HTML is drawn without a marked hole (1022)
+**Statement.** For every value of the type `HTML`: it is drawn, and nothing in the drawing is marked as an error.
+**Inputs.** Values made by following the type itself, so a new constructor is drawn too; lists up to three long and three deep; 100 and 300. **Exceptions.** Truth values are always `true`; handlers and messages are one fixed function and number.
+**For us.** readable now: yes | claims more: no | weak: no; that the right thing is drawn is not claimed.
+
+#### every value of type Attr is read (1030)
+**Statement.** For every attribute: put on a `Span`, it leaves something there: an attribute, a property, a style, a handler or a hook.
+**Inputs.** As above; 100 and 300. **Exceptions.** Flags that are `false` and empty lists, which rightly leave nothing (stated).
+**For us.** readable now: yes, `leaves_a_trace` is what is checked | claims more: a little, "is read" is "leaves a trace" | weak: an attribute drawn under the wrong name passes. (By reading; not tried against the examples of the file.)
+
+## Only wished for
+
+Laws that a comment or a pull request names as missing, or that are written and do not run.
+
+**Printing and reading**
+- *What does not read back yet, does.* For a hole joined by a keyword, a piece of a hole that opens with `(`, an item split out of a module: today only "no failure" is asked (`test/ReadBack.re:69, 95, 126`, `TODO(#2856)`).
+- *An unfinished program prints the same the second time* (`test/ReadBack.re:218`, the same `TODO`): rules of a `case` in an open parenthesis do not yet.
+- *A signature without one of its `;` reads back* (#3649, "Not repaired"): a term does not say which `;` were missing.
+- *Filling in the missing delimiters never fails* (`test/Test_MakeTerm.re:169`, `KNOWN OPEN`): it raises where only the first delimiter of a form was wrapped, `{let} x = 1 in 2`.
+- *Completion roundtrip at every seed* (`test/Test_RoundtripFuzz.re:349`, `KNOWN OPEN FAMILIES`): two families and seed 25 are open.
+
+**Types**
+- *An elaborated program has exactly the type of the program*: `check_elaboration_preserves_type(~exactly)` exists and is used for examples; a comment lists what stands against it (`test/statics/Test_Statics_Properties.re:55`).
+- *Every elaborated part has the id of a part of the program* (line 310) and *a part checked alone has the type that it has in its place* (line 233): both written and switched off; the first fails for about 30 % of the programs.
+- *The checker does not crash, also not by a stack overflow*: an overflow passes today (line 12, issue #1622).
+- *What the function given to `option_bind` returns is checked* (#3551): waits for type hole inference.
+- *Errors in derivation terms are marked* (#3651, "left out").
+
+**Going through terms**
+- The environments that functions carry while a program runs, and the type that a constructor remembers (#3661, "Not covered").
+
+**Showing values**
+- *One more column never shows less* does not hold: 16 of 43,485 neighbouring widths (#3587). It is stated there and no law says it.
+
+**From this reading, named by nobody**
+- *A law that passes says how much it compared, and has a least number for it.* The paste law, formatting and the broken programs of `Test_ReadBack.re` need it most.
