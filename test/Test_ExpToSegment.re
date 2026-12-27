@@ -63,6 +63,14 @@ module TempGrammar =
       lexeme: None,
     };
   });
+/* What the result of [program] prints as. */
+let shown_result = (program: string): string =>
+  print_seg(
+    exp_to_segment(
+      Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(program)))),
+    ),
+  );
+
 let tests = (
   "ExpToSegment",
   [
@@ -390,13 +398,31 @@ let tests = (
         string,
         "result",
         "(a=1). (2)",
-        print_seg(
-          exp_to_segment(
-            Test_Evaluator_Prelude.(
-              evaluate(elaborate(parse_exp("let x = 2 in (a=1).(x)")))
-            ),
-          ),
-        ),
+        shown_result("let x = 2 in (a=1).(x)"),
+      )
+    ),
+    /* Faults that dev has too. Each shows what is printed now, which is wrong:
+       a repair changes the text here. */
+    test_case(
+      "Known failing: a computed entry label shows its name, not the value",
+      `Quick,
+      () =>
+      check(
+        string,
+        "shows (x), where x is 2",
+        "((x)=1, 3)",
+        shown_result("let x = 2 in ((x)=1, 3)"),
+      )
+    ),
+    test_case(
+      "Known failing: an unfinished module shows lets, without types",
+      `Quick,
+      () =>
+      check(
+        string,
+        "no `type T`, no `: T`, no braces",
+        "fun y:(?) -> (let x = y in (x=x))",
+        shown_result("fun y -> { type T = Int; let x : T = y }"),
       )
     ),
     test_case(
