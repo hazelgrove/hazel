@@ -74,9 +74,6 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
   | Var(_) => CoCtx.empty
   };
 
-let single_bound_var = (p: Pat.t): option(Var.t) =>
-  Pat.only_binding(p) |> Option.map(~f=(b: Binding.t) => b.name);
-
 let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
   | Var(n) when String.equal(n, name) => pat
