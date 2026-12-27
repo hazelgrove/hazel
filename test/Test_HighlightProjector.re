@@ -565,20 +565,15 @@ let edit = (n: int): list(Action.t) => {
   };
 };
 
-let rec ids_within = (pr: Base.projector): list(Id.t) =>
-  Segment.ids([pr.syntax])
-  @ List.concat_map(
-      projectors(Piece.unparenthesize(pr.syntax)),
-      ~f=ids_within,
-    );
-
 /* What is wrong with the caret on some piece */
 let faults = (e: editor): option((Piece.t, string)) => {
   let mem = List.mem(~equal=Id.equal);
   let pieces = shown(e.syntax.segment);
   let on_screen = List.map(pieces, ~f=Piece.id);
   let within =
-    List.map(projectors(e.syntax.segment), ~f=pr => (pr, ids_within(pr)));
+    List.map(projectors(e.syntax.segment), ~f=(pr: Base.projector) =>
+      (pr, Segment.IDs.all_piece(pr.syntax))
+    );
   let is_wrong = id => {
     /* Whatever is asked is colored without raising */
     let colored = is_colored(e, id);
