@@ -2111,6 +2111,7 @@ let deleted_opener_tests = [
 ];
 
 let tests = [
+  Test_EnterAbove.tests,
   ("Editing.IndentationLevelMap", level_map_tests),
   ("Editing.Indentation", indentation_tests),
   ("Editing.Indentation.DeletedOpener", deleted_opener_tests),
